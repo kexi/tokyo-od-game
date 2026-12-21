@@ -628,9 +628,12 @@ const GLARE_FLOOR = 0.3;
 /** Scene units per lux: the scene's sun is ~3, so a 15 lx street reads as an overcast day. */
 export const LUX = 0.1;
 
+/** Darkness rain clouds add to the night factor (the photocells switch on a little earlier). */
+export const RAIN_DARKNESS = 0.12;
+
 /** Darkness the photocells see: the night factor, a little earlier under rain clouds. */
 export function darkness(nightFactor: number, raining: boolean): number {
-  return nightFactor + (raining ? 0.12 : 0);
+  return nightFactor + (raining ? RAIN_DARKNESS : 0);
 }
 
 /** How far on a lamp with this switch-on threshold is (ramps over a short band). */

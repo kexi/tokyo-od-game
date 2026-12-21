@@ -95,8 +95,14 @@ export function hazeCover(tau: number, floorFactor: number, brightness: number):
   return Math.max(veil, floorFactor);
 }
 
+/** Koschmieder's optical depth at the visibility: a black object's contrast falls to 2 % (−ln 0.02). */
+export const VISIBILITY_DEPTH = 3.912;
+/** The least visibility (m) the haze is drawn for. */
+export const LEAST_VISIBILITY = 50;
+
 /** Koschmieder: extinction coefficient (1/m) for a meteorological visibility (m). */
-export const extinctionFor = (visibility: number) => 3.912 / Math.max(50, visibility);
+export const extinctionFor = (visibility: number) =>
+  VISIBILITY_DEPTH / Math.max(LEAST_VISIBILITY, visibility);
 
 /**
  * The haze's colour along a view direction (unit vector): the fog's radiance plus the sun's

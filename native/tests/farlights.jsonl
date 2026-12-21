@@ -1,0 +1,15 @@
+{"op":"start","requestId":"drive"}
+{"op":"configure","time":"night","weather":"clear","traffic":false,"hud":false}
+{"op":"expect","path":"/farLights/lit","eq":1}
+{"op":"expect","path":"/farLights/reachM","eq":8000}
+{"op":"expect","path":"/farLights/fill/0","gte":0.26,"lte":0.275}
+{"op":"expect","path":"/farLights/fill/1","gte":0.34,"lte":0.35}
+{"op":"capture","name":"far-night","requestId":"far-night","hud":false}
+{"op":"configure","time":"day"}
+{"op":"expect","path":"/farLights/lit","eq":0}
+{"op":"configure","weather":"rain"}
+{"op":"expect","path":"/farLights/lit","eq":0}
+{"op":"configure","hour":18,"weather":"clear"}
+{"op":"expect","path":"/farLights/lit","eq":0}
+{"op":"configure","weather":"rain"}
+{"op":"expect","path":"/farLights/lit","gte":0.1,"lte":0.9}

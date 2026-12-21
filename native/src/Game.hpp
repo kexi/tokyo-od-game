@@ -332,6 +332,9 @@ struct Game {
     // 広域地図's zoom as last left, apart from the start map's; not saved, as the Web keeps it in memory.
     // Beside the other double: after startPoint it padded the Driver that follows by 8 bytes.
     double wideZoom = atlas::OPEN_ZOOM;
+    // The far lights' slots gone by per flow (farLights.ts gone), summed so a change of pace moves
+    // nobody. Why here rather than in the renderer: a capture and both renderers must see the same cars.
+    std::array<double, 2> farGone{};
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
     // How fast the view turns (rad/s), smoothed every tick as motionBlur.ts does (Frame::yawRate).
@@ -443,6 +446,8 @@ struct Game {
     // the view that is not a turn, such as the API setting the orbit.
     void settleView();
     float replayProgress() const;
+    // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
+    far::FarFrame farLights() const;
 
   private:
     void resetOnRoad(const Match& spawn);

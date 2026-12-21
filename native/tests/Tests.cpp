@@ -89,6 +89,15 @@ void checkDesktopFrames() {
             require(desktopFrame(false, focused, pending) == DesktopFrame::Idle,
                     "hidden or minimized windows keep their pending frame until visible");
     }
+    constexpr unsigned long click = 1, release = 2, move = 5, keyDown = 10, keyUp = 11;
+    for (const auto kind : {click, keyDown}) {
+        require(bringsForward(true, false, kind), "a click or a key in a window behind brings it forward");
+        require(!bringsForward(true, true, kind) && !bringsForward(false, false, kind),
+                "a window already in front, or another window's event, leaves the focus alone");
+    }
+    for (const auto kind : {release, move, keyUp})
+        require(!bringsForward(true, false, kind),
+                "passing the pointer over a window behind does not take the focus");
 }
 void checkSizes() {
     require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
@@ -2187,6 +2196,370 @@ void checkSettings(const Catalog& catalog, City& city) {
     }
 }
 // The view's turn rate the blur's sideways smear reads (Game::followView).
+// The far traffic's lights' plan (tests/farLights.test.ts, the same guarantees on the Mac's metres).
+namespace farcheck {
+namespace rule = rules::far;
+constexpr Geo origin{139.75, 35.65};
+// A point `east`, `north` metres from origin, as the Web's tests place it (lon, lat).
+std::array<double, 2> at(double east, double north) {
+    return {origin.lon + east / (rule::LON_M * std::cos(origin.lat * rad)), origin.lat + north / rule::LAT_M};
+}
+far::Road road(bool oneway = true, vector<double> coords = {}, vector<far::RoadSection> sections = {}) {
+    if (coords.empty()) {
+        const auto a = at(0, 1000), b = at(1000, 1000);
+        coords = {a[0], a[1], b[0], b[1]};
+    }
+    if (sections.empty())
+        sections = {{0, 2, 0, 0}};
+    return {0, oneway, std::move(coords), std::move(sections)};
+}
+struct Slot {
+    std::array<F3, 3> p;
+    int seed = 0, slot = 0, ends = 0;
+    float kind = 0;
+};
+struct Laid {
+    vector<Slot> slots;
+    far::SlotCount count;
+};
+// Slots relative to origin's place, so the checks read as the Web's (its frame's origin is there).
+Laid lay(const vector<far::LightPath>& paths, double reach = 8000, const far::GroundAt& ground = {},
+         size_t capacity = size_t(rule::MAX_SLOTS_full), Geo centre = origin) {
+    vector<float> out(capacity * rule::SLOT_FLOATS);
+    const auto onGround = ground ? ground : far::GroundAt([](Point) { return std::optional(0.f); });
+    Laid laid{{}, far::laySlots(paths, centre, reach, onGround, out)};
+    const Point o = project(origin.lon, origin.lat);
+    for (int i = 0; i < laid.count.slots; ++i) {
+        const float* s = out.data() + size_t(i) * rule::SLOT_FLOATS;
+        Slot slot;
+        for (int j = 0; j < 3; ++j)
+            slot.p[size_t(j)] = F3{s[j * 3] - o.x, s[j * 3 + 1], s[j * 3 + 2] - o.z};
+        slot.seed = int(s[rule::SLOT_seed]);
+        slot.slot = int(s[rule::SLOT_slot]);
+        slot.ends = int(s[rule::SLOT_ends]);
+        slot.kind = s[rule::SLOT_kind];
+        laid.slots.push_back(slot);
+    }
+    return laid;
+}
+bool near(double a, double b, double within) {
+    return std::abs(a - b) <= within;
+}
+} // namespace farcheck
+
+void checkFarLights(const Catalog& catalog) {
+    using namespace farcheck;
+    // The roads file: its version, every row, the deltas there and back, the 幹線 it is said to hold.
+    const auto file = readJson(catalog.root / "data/farlights/roads.json");
+    vector<far::RoadRow> rows;
+    for (const auto& r : file.at("roads"))
+        rows.push_back({r.at(0).get<int>(), r.at(1).get<int>() == 1, r.at(2).get<vector<long long>>(),
+                        r.at(3).get<vector<int>>()});
+    const auto roads = far::readRoads(file.at("version").get<int>(), rows);
+    require(roads && roads->size() == rows.size() && roads->size() > 900,
+            "far lights: every road of roads.json reads at this version");
+    require(!far::readRoads(rule::FAR_ROADS_VERSION + 1, rows),
+            "far lights: another version of the file reads as none");
+    for (size_t i = 0; i < 50; ++i) {
+        const auto row = far::encodeRoad((*roads)[i]);
+        require(row.deltas == rows[i].deltas && row.sections == rows[i].sections &&
+                    far::decodeRoad(row) == (*roads)[i],
+                "far lights: a road comes through the file's deltas unchanged");
+    }
+    const auto streets = far::streetPaths(*roads);
+    double km = 0;
+    std::set<int> classes;
+    bool narrowSecondary = false;
+    for (size_t i = 0; i < roads->size(); ++i) {
+        km += streets[i].cum.back() / 1000;
+        classes.insert((*roads)[i].cls);
+        for (const auto& s : (*roads)[i].sections)
+            narrowSecondary |= (*roads)[i].cls == 2 && std::max(s.forward, s.backward) < 2;
+    }
+    require(
+        km > 1500 && classes == std::set<int>{0, 1, 2} && !narrowSecondary,
+        "far lights: the roads are the 幹線, 国道・主要地方道 and the 都道 of two lanes or more each way");
+
+    {
+        const auto line = road();
+        const auto kept = far::streetPaths(
+            {{}, line, {0, true, {139.7, 35.6}, line.sections}, {0, true, line.coords, {}}, line});
+        require(
+            kept.size() == 2 && kept[0].id == 0 && kept[1].id == 1,
+            "far lights: a road without a line or lanes is left out, and the rest number on without gaps");
+    }
+
+    // The decks: the 本線 in the open, at their stations' own heights, numbered after the streets.
+    const auto& paths = catalog.farPaths();
+    const int deckCount = int(paths.size() - streets.size());
+    require(deckCount > 0 && paths.back() == streets.back() && paths.front().id == int(streets.size()),
+            "far lights: the decks come first in the list and are numbered after the streets");
+    vector<far::DeckChunk> chunks;
+    double litKm = 0;
+    for (const auto& entry : fs::directory_iterator(catalog.root / "data/expressway")) {
+        const auto name = entry.path().filename().string();
+        const bool tile = !name.empty() && std::isdigit(static_cast<unsigned char>(name[0]));
+        if (!tile)
+            continue;
+        const auto tileJson = readJson(entry.path());
+        for (const auto& c : tileJson.at("chunks")) {
+            chunks.push_back({c.at("run").get<string>(), c.at("cls").get<string>(),
+                              c.at("structure").get<string>(), c.at("k").get<int>(), c.at("lanes").get<int>(),
+                              c.at("st").get<vector<double>>()});
+            const auto& d = chunks.back();
+            const bool lit = d.cls != "ramp" && d.structure != "tunnel" && d.structure != "cut";
+            if (lit)
+                litKm += (d.stations[d.stations.size() - rules::STATION_STRIDE] - d.stations[0]) / 1000;
+        }
+    }
+    const auto decks = far::deckPaths(chunks, 1000);
+    double deckKm = 0;
+    std::set<int> ids;
+    bool decksOneWay = true;
+    for (const auto& d : decks) {
+        deckKm += d.cum.back() / 1000;
+        ids.insert(d.id);
+        decksOneWay &= d.oneway && d.heights.size() == d.cum.size();
+    }
+    require(near(deckKm, litKm, .5) && decksOneWay && ids.size() == decks.size(),
+            "far lights: the decks' paths are the 本線 in the open (no ramp, tunnel or cut), one-way, each "
+            "at its height");
+    std::reverse(chunks.begin(), chunks.end());
+    require(far::deckPaths(chunks, 1000) == decks,
+            "far lights: the decks keep their numbers whatever order the tiles came in");
+
+    // Lanes and ways.
+    const auto oneWay = lay(far::streetPaths({road()}));
+    bool alongLine = true;
+    std::set<int> laneRows;
+    for (const auto& s : oneWay.slots) {
+        // The Mac's metres east are 0.1 % longer than the Web's LON_M·cos the slots are counted in.
+        alongLine &= near(s.p[1].x - s.p[0].x, rule::SLOT_M, .1);
+        laneRows.insert(int(std::lround(s.p[0].z * 100)));
+    }
+    require(oneWay.slots.size() > 60 && alongLine && laneRows.size() > 1 &&
+                near(far::laneLeft(true, 2, 0) - far::laneLeft(true, 2, 1), rule::LANE_M, 1e-5),
+            "far lights: a one-way road's lanes run side by side along its line, the way it is driven");
+    const auto twoWay = lay(far::streetPaths({road(false, {}, {{0, 1, 1, 0}})}));
+    const float middle =
+        project(origin.lon, origin.lat + 1000 / rule::LAT_M).z - project(origin.lon, origin.lat).z;
+    int eastbound = 0, westbound = 0;
+    bool keptLeft = true;
+    for (const auto& s : twoWay.slots) {
+        const bool east = s.p[1].x > s.p[0].x;
+        eastbound += east;
+        westbound += !east;
+        // North is −z: eastbound on the north side, westbound on the south (第17条).
+        const float off = east ? middle - s.p[0].z : s.p[0].z - middle;
+        keptLeft &= near(off, rule::LANE_M / 2, .05);
+    }
+    require(eastbound > 30 && westbound == eastbound && keptLeft,
+            "far lights: a two-way road keeps left, eastbound on the north side and westbound on the south");
+    require(far::facing(1).head == 1 && far::facing(1).tail == 0 && far::facing(-1).head == 0 &&
+                far::facing(-1).tail == 1 && far::facing(0).head == 0 && far::facing(0).tail == 0,
+            "far lights: white to an eye the car drives towards, red to one it leaves, neither broadside");
+    {
+        const auto a = at(0, 1000), b = at(0, 2000);
+        const auto north = lay(far::streetPaths({road(false, {a[0], a[1], b[0], b[1]}, {{0, 1, 1, 0}})}));
+        bool redLeft = !north.slots.empty();
+        for (const auto& s : north.slots) {
+            const F3 way = simd_normalize(s.p[1] - s.p[0]);
+            const auto shown = far::facing(simd_dot(way, simd_normalize(-s.p[0])));
+            const bool leftHalf = s.p[0].x < 0;
+            redLeft &= (shown.tail > shown.head) == leftHalf;
+        }
+        require(redLeft,
+                "far lights: from south of a two-way road running north, its left half goes away red");
+    }
+    // Heights: on the ground, a bridge over it by its layer, a deck at its own height.
+    const far::GroundAt twelve = [](Point) { return std::optional(12.f); };
+    const auto street = lay(far::streetPaths({road()}), 8000, twelve);
+    const auto bridge = lay(far::streetPaths({road(true, {}, {{0, 1, 0, 1}})}), 8000, twelve);
+    require(near(street.slots.at(0).p[0].y, 12 + rule::LAMP_HEIGHT, 1e-4) &&
+                near(bridge.slots.at(0).p[0].y, 12 + rule::LAYER_HEIGHT + rule::LAMP_HEIGHT, 1e-4) &&
+                street.slots[0].kind == 0,
+            "far lights: a street stands on the ground, a bridge its layer over it, and nothing raises it");
+    {
+        const auto deck = lay(decks, 8000, twelve);
+        bool ownHeight = deck.slots.size() > 500;
+        for (const auto& s : deck.slots)
+            ownHeight &= s.kind == float(rule::EXPRESSWAY_KIND) || s.kind == 0;
+        const auto& first = decks.front();
+        const auto one =
+            lay({first}, 1e7, twelve, size_t(rule::MAX_SLOTS_full), {first.coords[0], first.coords[1]});
+        ownHeight &=
+            !one.slots.empty() && near(one.slots[0].p[0].y, first.heights[0] + rule::LAMP_HEIGHT, .5);
+        require(ownHeight, "far lights: a deck's lights stand at its stations' height, not the ground's");
+    }
+    // Reach, missing ground, the buffer.
+    {
+        const auto a = at(-20000, 500), b = at(20000, 500);
+        const auto paths1 = far::streetPaths({road(true, {a[0], a[1], b[0], b[1]})});
+        const auto laid = lay(paths1, 3000);
+        float farthest = 0;
+        for (const auto& s : laid.slots)
+            farthest = std::max(farthest, std::hypot(s.p[0].x, s.p[0].z));
+        const auto none = lay(paths1, 3000, [](Point) { return std::optional<float>(); });
+        require(!laid.slots.empty() && farthest <= 3010 && none.slots.empty() && none.count.unplaced > 200,
+                "far lights: nothing is laid beyond the reach, and places without ground are counted");
+    }
+    {
+        int mostFull = 0, mostSimple = 0, droppedAny = 0;
+        vector<float> out(size_t(rule::MAX_SLOTS_full) * 2 * rule::SLOT_FLOATS);
+        const far::GroundAt flat = [](Point) { return std::optional(0.f); };
+        // The Web's grid over the wards: 35.56–35.8 N and 139.6–139.88 E every 0.04°.
+        for (int row = 0; row < 7; ++row)
+            for (int column = 0; column < 8; ++column) {
+                const double lat = 35.56 + row * .04, lon = 139.6 + column * .04;
+                const auto full =
+                    far::laySlots(paths, {lon, lat}, rule::REACH_M::full + rule::REBUILD_M, flat, out);
+                const auto simple =
+                    far::laySlots(paths, {lon, lat}, rule::REACH_M::simple + rule::REBUILD_M, flat, out);
+                mostFull = std::max(mostFull, full.slots);
+                mostSimple = std::max(mostSimple, simple.slots);
+                droppedAny += full.dropped + simple.dropped;
+            }
+        require(droppedAny == 0 && mostFull < rule::MAX_SLOTS_full && mostSimple < rule::MAX_SLOTS_simple &&
+                    mostFull > rule::MAX_SLOTS_full / 2,
+                "far lights: MAX_SLOTS holds the slots wherever the player is in the wards");
+    }
+    {
+        const auto small = lay(far::streetPaths({road()}), 8000, {}, 10);
+        require(small.count.slots == 10 && small.count.dropped > 0,
+                "far lights: a short buffer counts what does not fit instead of writing past its end");
+    }
+    // The streams: cars handed on, kept in order, the hour's fill.
+    const auto standing = [](int seed, int slot, double gone) {
+        const int car = far::carNumber(slot, int(std::floor(gone)) % rule::CAR_CYCLE);
+        return std::pair{car, slot + std::fmod(gone, 1.) + far::carHash(seed, car, 0) * rule::JITTER};
+    };
+    for (const double gone : {0.999999, 17.999999, 4095.999999}) {
+        const auto before = standing(48, 100, gone), after = standing(48, 101, gone + 2e-6);
+        require(after.first == before.first && near(after.second, before.second, 1e-4),
+                "far lights: a car is handed on from slot to slot without a jump");
+    }
+    for (int slot = 0; slot < 400; ++slot) {
+        const double a = standing(7, slot, 3.4).second - slot;
+        require(
+            a >= 0 && a < 2 && standing(7, slot + 1, 3.4).second > standing(7, slot, 3.4).second,
+            "far lights: every car stays within its slot's two pieces, and a lane's cars keep their order");
+    }
+    for (const auto kind : {far::Street, far::Expressway}) {
+        const auto evening = far::streamAt(kind, 19.5f), midnight = far::streamAt(kind, .5f),
+                   peak = far::streamAt(kind, 17);
+        require(
+            evening.fill > midnight.fill * 2 && peak.fill > evening.fill && peak.fill <= 1 &&
+                peak.mps < evening.mps && evening.mps < midnight.mps,
+            "far lights: the road fills as the hour does, 19:30 more than midnight, 17時台 most and slowest");
+    }
+    require(near(far::streamAt(far::Street, 19.5f).fill, .432, .001) &&
+                near(far::streamAt(far::Street, .5f).fill, .149, .001) &&
+                near(far::streamAt(far::Street, 21.25f).fill, .267, .001) &&
+                near(far::streamAt(far::Expressway, 21.25f).fill, .345, .001) &&
+                far::flowAt(far::Street, 0).perKm == 0,
+            "far lights: the census's hours give the Web's fill (19:30 0.432, 0:30 0.149, 21:15 0.267 and "
+            "0.345)");
+    {
+        const float fill = far::streamAt(far::Expressway, 19.5f).fill;
+        double sum = 0;
+        for (int car = 0; car < rule::CAR_CYCLE; ++car)
+            sum += far::onRoad(fill, far::carHash(3, car, 1));
+        const float h = far::carHash(3, 12, 1);
+        require(near(sum / rule::CAR_CYCLE, fill, .05) && far::onRoad(.9f, h) >= far::onRoad(.5f, h) &&
+                    far::onRoad(0, h) == 0,
+                "far lights: about the fill's share of the cars is on the road, the same ones as the hour "
+                "goes on");
+    }
+    {
+        const auto here = lay(streets, 4000);
+        const auto there =
+            lay(streets, 4000, {}, size_t(rule::MAX_SLOTS_full), {origin.lon, origin.lat + .005});
+        std::map<std::pair<int, int>, F3> places;
+        for (const auto& s : there.slots)
+            places[{s.seed, s.slot}] = s.p[0];
+        size_t shared = 0;
+        bool same = true;
+        for (const auto& s : here.slots) {
+            const auto found = places.find({s.seed, s.slot});
+            if (found == places.end())
+                continue;
+            ++shared;
+            same &= simd_distance(found->second, s.p[0]) < .01f;
+        }
+        require(shared > here.slots.size() / 2 && same,
+                "far lights: laid from another centre, the same cars stand in the same places");
+    }
+    {
+        const auto a = at(0, 1000), b = at(500, 1000), c = at(1000, 1000);
+        const auto narrowing = lay(far::streetPaths(
+            {road(true, {a[0], a[1], b[0], b[1], c[0], c[1]}, {{0, 2, 0, 0}, {1, 1, 0, 0}})}));
+        std::map<int, vector<Slot>> lanes;
+        for (const auto& s : narrowing.slots)
+            lanes[s.seed].push_back(s);
+        bool marked = lanes.size() == 2;
+        for (auto& [seed, lane] : lanes) {
+            std::sort(lane.begin(), lane.end(), [](const auto& x, const auto& y) { return x.slot < y.slot; });
+            marked &= (lane.front().ends & rule::ENDS_first) && (lane.back().ends & rule::ENDS_last);
+            for (size_t i = 1; i + 1 < lane.size(); ++i)
+                marked &= lane[i].ends == 0;
+        }
+        require(marked,
+                "far lights: a lane's first and last slots are marked for the lights to come and go there");
+    }
+    require(far::pointSize(4).px == 4 && far::pointSize(4).dim == 1 &&
+                far::pointSize(.05f).px == rule::POINT::minPx &&
+                far::pointSize(.05f).dim == rule::POINT::leastDim &&
+                near(far::pointSize(rule::POINT::minPx / 2).dim, .5, 1e-6),
+            "far lights: never drawn under 1.3 px in radius, dimmed by the radius's share down to 0.1");
+    require(near(far::hash01(0), .0302000, 1e-7) && near(far::hash01(1), .6591631, 1e-7) &&
+                near(far::hash01(12345), .9545696, 1e-7),
+            "far lights: hash01 is the Web's PCG (three's TSL hash) to seven places");
+    const auto night = daylightAt(21.25f).night, noon = daylightAt(13).night;
+    require(far::litAt(night, false) == 1 && far::litAt(noon, false) == 0 && far::litAt(noon, true) == 0,
+            "far lights: lit at 21:15, out at 13:00 and out in the rain at 13:00 (its darkness under "
+            "DARK_BAND.from)");
+    // At dusk: just inside the band, where the rain's darkness neither fills it nor falls short.
+    const float dusk = rule::DARK_BAND::from + .01f;
+    const float fair = far::litAt(dusk, false), wet = far::litAt(dusk, true);
+    require(fair > 0 && wet > fair && wet < 1,
+            "far lights: at dusk they are half up, and rain has them on sooner");
+}
+// The streams' phase is the game's, not the renderer's: the same ticks move the same cars, and they stand
+// still while the lights are out. The scene's layout round the start holds thousands of slots.
+void checkFarStream(const Catalog& catalog, const City& city) {
+    constexpr float dt = 1.f / Game::frequency;
+    Game game(catalog, city), twin(catalog, city);
+    for (auto* g : {&game, &twin}) {
+        g->action(Action::Start);
+        g->prefs.clock = 21.25f;
+        g->prefs.weather = 0;
+    }
+    const auto started = game.ticks;
+    for (int i = 0; i < Game::frequency * 2; ++i) {
+        game.update(dt);
+        twin.update(dt);
+    }
+    const auto frame = game.frame();
+    require(game.farGone == twin.farGone && game.farGone[0] > 0 && frame.far == twin.frame().far &&
+                frame.far.lit == 1 && frame.far.reach == rules::far::REACH_M::full,
+            "far lights: the same ticks at night move the streams the same way, and the frame carries them");
+    // The ticks run at 21:15's street pace: mps · seconds / SLOT_M slots.
+    const double seconds = double(game.ticks - started) / Game::frequency;
+    const double expected = double(far::streamAt(far::Street, 21.25f).mps) * seconds / rules::far::SLOT_M;
+    require(seconds > 1 && std::abs(game.farGone[0] - expected) < 1e-6,
+            "far lights: the street stream runs at the hour's pace");
+    game.prefs.clock = 13;
+    const auto still = game.farGone;
+    for (int i = 0; i < Game::frequency; ++i)
+        game.update(dt);
+    require(game.farGone == still && game.frame().far.lit == 0, "far lights: by day the streams stand still");
+    const auto layout = far::layAround(catalog.farPaths(), city.center,
+                                       [&](Point p) { return std::optional(city.ground(p)); });
+    require(layout.count.slots >= 5000 && layout.count.slots <= rules::far::MAX_SLOTS_full &&
+                layout.count.dropped == 0 &&
+                layout.slots.size() == size_t(layout.count.slots) * rules::far::SLOT_FLOATS,
+            "far lights: round Tokyo Station 5,000 to MAX_SLOTS.full slots are laid and none dropped");
+}
 void checkViewSwing(const Catalog& catalog, City& city) {
     constexpr float dt = 1.f / Game::frequency;
     auto turning = [&](Game& game, int ticks) {
@@ -3687,6 +4060,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkView(city);
     checkSettings(catalog, city);
     checkViewSwing(catalog, city);
+    checkFarStream(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkLinks(catalog, city);
@@ -3766,6 +4140,7 @@ int main(int argc, char** argv) try {
     checkOptics(root);
     checkBlur();
     checkFlare();
+    checkFarLights(catalog);
     checkProjection();
     checkClosures();
     checkRoadFragments();
