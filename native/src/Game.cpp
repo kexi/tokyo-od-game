@@ -415,6 +415,12 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     signalLaw.forgetLane();
     // And its chains afresh: the lane and the heading were read on a chain of the old one.
     segmentLaw.reset();
+    // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
+    // built again would else see it drop and rise.
+    std::erase_if(gateBars, [&](const entrance::Bar& bar) {
+        const auto same = std::ranges::find(next.entrances, bar.run, &entrance::Plan::run);
+        return same == next.entrances.end() || !same->gate;
+    });
     if (relocate) {
         const Place place = relocation ? *relocation : Place{next.center, "", "", ""};
         relocation.reset();

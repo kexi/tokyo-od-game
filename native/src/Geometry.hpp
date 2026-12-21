@@ -71,6 +71,9 @@ struct Assets {
     vector<Picture> images;
     Materials textures;
     int addImage(const string& name, std::span<const uint8_t> data);
+
+  private:
+    int addImage(const string& name, Picture picture);
 };
 struct Placement {
     string model;
@@ -206,6 +209,8 @@ struct Frame {
     // The far traffic's lights: phases, fill, how lit (Game::farLights). Zero lit draws none.
     far::FarFrame far;
     vector<Mat> arrows;
+    // The bars of the 都市高速 entrances' ETC gates (entrance::barPose).
+    vector<Mat> gateBars;
     std::optional<Point> destination;
     Effects effects;
 };

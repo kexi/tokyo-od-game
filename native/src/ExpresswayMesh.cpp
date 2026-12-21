@@ -1,4 +1,5 @@
 #include "ExpresswayMesh.hpp"
+#include "RoadPaint.hpp"
 
 namespace tokyo {
 void drawPier(Mesh& mesh, const DeckPier& pier) {
@@ -35,6 +36,45 @@ bool meetsStreet(const City& city, int node) {
         return leg.layer() == 0 || leg.connector;
     });
 }
+// The top of a cutting's wall over the deck's surface `y` at its station `p`: over the ground beside it.
+// `across` is the unit across the deck there, which leans where two pieces meet.
+float cutWallTop(const City& city, const Road& road, Point p, Point across, float side, float ground,
+                 float y) {
+    const float edge = road.width * .5f * side;
+    for (const float offset : {0.f, CUT_THICKNESS, CUT_THICKNESS + 1.f})
+        ground = std::max(ground, city.terrainHeight(p + across * (edge + side * offset)));
+    return std::max(PARAPET_HEIGHT, ground - y + CUT_ABOVE);
+}
+// The part of a deck's length its parapets stand on, as shares from its start.
+struct ParapetSpan {
+    float start = 0, end = 1;
+};
+// At a ramp foot, the last station lies on the crossing street's axis. The slab continues to it, but a
+// parapet there would span a live lane.
+ParapetSpan parapetSpan(const City& city, const Road& road) {
+    const float outer = road.width * .5f + (road.deck ? PARAPET_WIDTH : .3f);
+    const auto l = left(road.direction());
+    const auto trim = [&](int node, int sign) {
+        const bool opens = road.deck && meetsStreet(city, node);
+        if (!opens)
+            return 0.f;
+        const int pieces = std::max(1, int(std::ceil(road.length() / .25f)));
+        for (int i = 0; i < pieces; ++i) {
+            const float t = float(i) / float(pieces);
+            const auto p = mix(road.start(sign), road.end(sign), t);
+            const auto freeOfStreet = [&](Point q) {
+                const auto site = city.surfaceAt(q);
+                const bool paved = site == Feature::Carriageway || site == Feature::Junction;
+                return !paved && city.roadGap(q) > .45f;
+            };
+            const bool clear = freeOfStreet(p) && freeOfStreet(p + l * outer) && freeOfStreet(p - l * outer);
+            if (clear)
+                return t;
+        }
+        return 1.f;
+    };
+    return {trim(road.from, 1), 1 - trim(road.to, -1)};
+}
 void drawBore(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1, float ya, float yb) {
     constexpr F3 up{0, 1, 0};
     const auto d = road.direction();
@@ -57,12 +97,8 @@ void drawBore(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
         const auto edge = half * side;
         if (!road.tunnel) {
             const float out = (half + CUT_THICKNESS) * side;
-            const auto top = [&](Point p, Point l, float ground, float y) {
-                for (float offset : {0.f, CUT_THICKNESS, CUT_THICKNESS + 1.f})
-                    ground = std::max(ground, city.terrainHeight(p + l * (edge + side * offset)));
-                return std::max(PARAPET_HEIGHT, ground - y + CUT_ABOVE);
-            };
-            const float a = top(road.a, l0, road.rim0, ya), b = top(road.b, l1, road.rim1, yb);
+            const float a = cutWallTop(city, road, road.a, l0, side, road.rim0, ya),
+                        b = cutWallTop(city, road, road.b, l1, side, road.rim1, yb);
             const auto first = mesh.vertices.size();
             mesh.quad(at(0, edge, 0), at(1, edge, 0), at(1, edge, b), at(0, edge, a), rgb(0xb9bab3, -.5f),
                       Concrete, -n);
@@ -140,6 +176,19 @@ void drawBore(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
     }
 }
 } // namespace
+std::optional<float> wallTop(const City& city, const Road& road, float t, float side) {
+    if (road.tunnel)
+        return {};
+    if (!road.underground) {
+        const auto [start, end] = parapetSpan(city, road);
+        const bool stands = start < end && t >= start && t <= end;
+        return stands ? std::optional(PARAPET_HEIGHT) : std::nullopt;
+    }
+    const auto across = [&](int node) { return streetCorner(city.graph, road, node).across; };
+    const float lift = road.pavementLift();
+    return mix(cutWallTop(city, road, road.a, across(road.from), side, road.rim0, road.y0 + lift),
+               cutWallTop(city, road, road.b, across(road.to), side, road.rim1, road.y1 + lift), t);
+}
 void drawDeck(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1, float ya, float yb) {
     constexpr F3 up{0, 1, 0};
     using namespace rules;
@@ -162,29 +211,9 @@ void drawDeck(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
         mesh.quad(xyz(road.a + l0 * x0, ya + h0), xyz(road.b + l1 * x0, yb + h0),
                   xyz(road.b + l1 * x1, yb + h1), xyz(road.a + l0 * x1, ya + h1), colour, surface, normal);
     };
-    // At a ramp foot, the last station lies on the crossing street's axis.
-    // The slab continues to it, but a parapet there would span a live lane.
     const bool opensA = road.deck && meetsStreet(city, road.from),
                opensB = road.deck && meetsStreet(city, road.to);
-    const auto trim = [&](bool opens, int sign) {
-        if (!opens)
-            return 0.f;
-        const int pieces = std::max(1, int(std::ceil(road.length() / .25f)));
-        for (int i = 0; i < pieces; ++i) {
-            const float t = float(i) / pieces;
-            const auto p = mix(road.start(sign), road.end(sign), t);
-            const auto freeOfStreet = [&](Point q) {
-                const auto site = city.surfaceAt(q);
-                const bool paved = site == Feature::Carriageway || site == Feature::Junction;
-                return !paved && city.roadGap(q) > .45f;
-            };
-            const bool clear = freeOfStreet(p) && freeOfStreet(p + l * outer) && freeOfStreet(p - l * outer);
-            if (clear)
-                return t;
-        }
-        return 1.f;
-    };
-    const float start = trim(opensA, 1), end = 1 - trim(opensB, -1);
+    const auto [start, end] = parapetSpan(city, road);
     for (float side : {-1.f, 1.f}) {
         const auto n = xyz(l * side);
         const float edge = half * side, out = outer * side, foot = bottom * side;

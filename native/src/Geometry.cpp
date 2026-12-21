@@ -1,4 +1,5 @@
 #include "Geometry.hpp"
+#include "EntranceRules.hpp"
 #include "ExpresswayMesh.hpp"
 #include "FacadeRules.hpp"
 #include "GuideArt.hpp"
@@ -820,7 +821,7 @@ class Builder {
     void roadway(const Road& r) {
         const Point p = (r.a + r.b) * .5f;
         const float dist = distance(city.center, p);
-        if (dist > 1320)
+        if (dist > City::drawnRoads)
             return;
         auto& mesh = cell(p, r.deck ? 1500 : 930);
         if (r.underpass) {
@@ -901,18 +902,18 @@ class Builder {
             const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
                        b = mix(r.a + l0 * x, r.b + l1 * x, end / len);
             const auto n = left(unit(b - a)) * (.5f * w);
-            if (cut(a + n, a - n, b - n, b + n, .021f, tint, PaintLine, 0))
+            if (cut(a + n, a - n, b - n, b + n, Road::lineLift, tint, PaintLine, 0))
                 return;
             const auto first = mesh.vertices.size();
-            mesh.strip(a, b, mix(ya, yb, begin / len) + .021f, mix(ya, yb, end / len) + .021f, w, tint,
-                       PaintLine);
+            mesh.strip(a, b, mix(ya, yb, begin / len) + Road::lineLift,
+                       mix(ya, yb, end / len) + Road::lineLift, w, tint, PaintLine);
             if (r.deck && r.tunnel)
                 tunnelLighting(mesh, first, r);
         };
         if (r.width >= 4.6f)
             for (int side : {-1, 1}) {
-                const float offset = side * (r.deck ? half - .62f : r.laneSpan() * .5f);
-                line(offset, gapA, len - gapB, .14f, white);
+                const float offset = side * (r.deck ? half - Road::edgeLineInset : r.laneSpan() * .5f);
+                line(offset, gapA, len - gapB, Road::edgeLineWidth, white);
                 if (!r.deck && !from.junction() && !to.junction() && city.junctionGap(p) > 1)
                     strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
             }
@@ -937,6 +938,36 @@ class Builder {
                     }
                 }
             }
+    }
+    // The marks at the 都市高速's entrances (Entrance.cpp), in the decks' own cells. The checks and 「ETC」
+    // are paint, lit and wetted as the lines beside them; the boards take a sign's light at night.
+    void entranceMarks() {
+        for (const auto& plan : city.entrances) {
+            for (const auto& slab : plan.slabs)
+                cell(slab.foot.p, 1500)
+                    .box(xyz(slab.foot.p, slab.foot.y), slab.forward, slab.across, slab.up, slab.along,
+                         rgb(slab.colour), Matte);
+            for (const auto& face : plan.paving)
+                markFace(face, PaintLine);
+            for (const auto& face : plan.faces)
+                markFace(face, Sign);
+        }
+    }
+    void markFace(const entrance::Face& face, Surface surface) {
+        const auto& [bottomLeft, bottomRight, topRight, topLeft] = face.corners;
+        auto& mesh = cell(bottomLeft.p, 1500);
+        const auto at = [](const entrance::Spot& s) { return xyz(s.p, s.y); };
+        const bool level = length(face.facing) == 0;
+        const int texture = face.picture ? tex.find(entrance::layerName(*face.picture)) : 0;
+        mesh.quad(at(topLeft), at(topRight), at(bottomRight), at(bottomLeft), rgb(face.colour), surface,
+                  level ? up : xyz(face.facing), uint32_t(texture));
+        // A texel inside the layer's edge: the sampler repeats, and would bring in the far side.
+        constexpr float inset = 1.f / 512;
+        const auto inside = [](float share) { return mix(inset, 1 - inset, share); };
+        const std::array<F2, 4> uv{
+            {{0, 1 - face.to}, {1, 1 - face.to}, {1, 1 - face.from}, {0, 1 - face.from}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = {inside(uv[i].x), inside(uv[i].y)};
     }
     void junctions() {
         for (const auto& n : city.graph.nodes) {
@@ -1143,6 +1174,7 @@ class Builder {
         utilityPoles();
         for (const auto& r : city.graph.roads)
             roadway(r);
+        entranceMarks();
         junctions();
         kerbItems();
         trees();
