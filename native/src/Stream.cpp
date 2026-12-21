@@ -465,7 +465,10 @@ std::shared_ptr<const far::FarSkyline> Stream::skyline(Point center) {
                 ++skipped;
             }
         });
-    process(jobs, fetch.stop, nullptr);
+    // The far ground's requests at once (MAX_CONCURRENT_LOADS). Why not the survey's five: a town loading
+    // meanwhile (a recentring every 240 m) would ask the same servers for ten, and the skyline is never
+    // waited for.
+    process(jobs, fetch.stop, nullptr, size_t(rules::far::GROUND_LOADS));
     if (fetch.stop)
         return nullptr;
     std::erase_if(tiles, [](const auto& tile) { return !tile || tile->buildings.empty(); });

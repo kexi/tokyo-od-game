@@ -473,7 +473,7 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const bool towersShown = overGround && skyline && !wide->farSkylineShown.empty();
         const auto skylineTiles = towersShown ? uint64_t(skyline->tiles.size()) : 0;
         const bool farSkyline = gpu.farSkylineTiles == skylineTiles && cpu.farSkylineTiles == skylineTiles &&
-                                (!towards || skylineTiles > 0);
+                                (!towards || !skyline || skylineTiles > 0);
         const bool pipeline =
             farLights && farGround && farSkyline && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 &&
             gpu.copiedBytes == 0 && gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&

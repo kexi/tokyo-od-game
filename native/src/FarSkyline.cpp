@@ -159,6 +159,11 @@ SkylineTile skylineTile(string url, const vector<Building>& buildings,
                 walls.emplace_back(v, *n);
                 continue;
             }
+            // A floor at the foot (the city's own buildings keep one for the open ones) is never seen from
+            // afar, and in the outline its edges would pair with the roof's and leave no wall standing.
+            const bool floor = std::max({tri.y[0], tri.y[1], tri.y[2]}) <= b.bottom + .5f;
+            if (floor)
+                continue;
             emit(v, *n, true);
             const Point middle = (tri.p[0] + tri.p[1] + tri.p[2]) / 3;
             for (size_t i = 0; i < 3; ++i) {

@@ -2955,6 +2955,12 @@ void checkSkylineMemory() {
     require(
         roofFirst && walls == 8 && outward == 8,
         "far skyline: the walls stand on the roof's outline, all four facing out, whatever the tile gave");
+    // The same with a floor under it, as some tiles have: the floor neither draws nor hides the walls.
+    auto floored = tower;
+    floored.faces.push_back({{Point{0, 0}, Point{10, 10}, Point{10, 0}}, {0, 0, 0}});
+    floored.faces.push_back({{Point{0, 0}, Point{0, 10}, Point{10, 10}}, {0, 0, 0}});
+    require(far::skylineTile("t", {floored}, nullptr).vertices.size() == 30,
+            "far skyline: a floor at the foot leaves the walls standing and is not drawn");
     require(far::skylineTile("t", {tower}, [](Point) { return true; }).buildings.empty(),
             "far skyline: a landmark's site is left out");
 }
