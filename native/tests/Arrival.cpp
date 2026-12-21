@@ -78,7 +78,6 @@ void checkArrival(const Catalog& catalog, const City& city) {
     game.update(.1f);
     game.action(Action::Camera);
     game.action(Action::Nav);
-    game.action(Action::Back);
     require(game.ticks == ticks && game.camera == camera && game.playing(),
             "under the loading screen the car is held and no key acts");
     Overlay ui;
@@ -100,4 +99,16 @@ void checkArrival(const Catalog& catalog, const City& city) {
     game.keys.throttle = 0;
     game.update(.1f);
     require(game.playing() && game.ticks > ticks, "the drive goes on after the screen");
+
+    shown = Cover{};
+    shown->kind = Kind::Warp;
+    game.relocation = game.home;
+    game.action(Action::Back);
+    require(game.playing() && !game.relocation && shown->cancelled,
+            "Esc gives up a warp and leaves the car where it was");
+    shown = Cover{};
+    game.relocation = game.home;
+    game.action(Action::Back);
+    require(game.screen == Screen::Title && game.relocation,
+            "Esc under a start goes back to the title, which goes on loading the place");
 }

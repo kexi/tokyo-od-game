@@ -76,12 +76,16 @@ enum class Kind { Start, Warp };
 // streets (the long ones), then it fades.
 struct Cover {
     static constexpr int settleFrames = 4;
+    // When the screen says that Esc gives up: most loads are over by about then.
+    static constexpr float hintSeconds = 5;
     static constexpr float fadeSeconds = FADE_MS / 1000.f, timeout = ARRIVAL_TIMEOUT_MS / 1000.f;
     Kind kind = Kind::Start;
     // Where to, as the title says it; empty for a start whose place is already the city's.
     std::string place;
     // Reduce Motion: no fade and a still ring, as the Web with prefers-reduced-motion.
     bool still = false;
+    // The player gave the trip up (Game::giveUpArrival).
+    bool cancelled = false;
     Load load;
     float clock = 0, progress = 0;
 
@@ -107,6 +111,7 @@ struct Cover {
     bool opaque() const { return faded == 0; }
     // The streets came in, or it gave up on them.
     bool finished() const { return settled > 0; }
+    bool offersWayOut() const { return clock >= hintSeconds && !finished(); }
     float opacity() const { return std::clamp(1 - faded / fadeSeconds, 0.f, 1.f); }
     std::string title() const {
         if (kind == Kind::Start)

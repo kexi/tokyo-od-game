@@ -776,8 +776,11 @@ struct Overlay::Painter {
         const bool counted = screen.load.stage != arrival::Stage::Install && screen.load.share > 0;
         if (counted)
             stage += " " + num(int(screen.load.share * 100)) + "%";
+        const string leave =
+            screen.kind == arrival::Kind::Start ? "ESC  タイトルへ戻る" : "ESC  移動をやめる";
+        const string hint = screen.offersWayOut() ? leave : "";
         paintLoading(paint, w, h,
-                     {screen.title(), stage, screen.progress, screen.clock, screen.still, false});
+                     {screen.title(), stage, hint, screen.progress, screen.clock, screen.still, false});
     }
     void render() {
         const auto& arrival = game.environment.arrival;

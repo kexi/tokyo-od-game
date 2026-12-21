@@ -1868,7 +1868,7 @@
           "const": "info"
         },
         "kind": { "enum": ["launch", "start", "warp"] },
-        "reason": { "enum": ["ready", "bundled", "failed", "timeout"] }
+        "reason": { "enum": ["ready", "bundled", "failed", "timeout", "cancelled"] }
       },
       "required": ["kind", "reason", "durationUs"]
     },

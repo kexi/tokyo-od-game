@@ -145,7 +145,9 @@ struct Journey {
             game.environment.loading = false;
             try {
                 auto ready = pending.get();
-                const bool cancelled = game.relocation && (!warping || game.relocation->p != request);
+                // Another place chosen since, or the warp given up under its loading screen.
+                const bool wanted = game.relocation && game.relocation->p == request;
+                const bool cancelled = warping ? !wanted : bool(game.relocation);
                 const bool outdated = online != game.streaming() || cancelled;
                 if (!outdated) {
                     const bool missing =
@@ -202,6 +204,8 @@ struct Journey {
     void cover(float dt, bool still) {
         auto& shown = game.environment.arrival;
         if (game.onTitle()) {
+            if (shown)
+                logLift(*shown, "cancelled");
             shown.reset();
             driven = driven && game.screen != Screen::Title;
             return;
@@ -230,16 +234,20 @@ struct Journey {
         const bool stays = shown->step(dt, waiting && !late, own ? progress->load() : arrival::Load{});
         const bool lifts = !wasFinished && shown->finished();
         if (lifts)
-            log("loading_lifted", {{"kind", kindName(shown->kind)},
-                                   {"reason", waiting                      ? "timeout"
-                                              : retry > 0                  ? "failed"
-                                              : game.city->survey.online() ? "ready"
-                                                                           : "bundled"},
-                                   {"durationUs", int64_t(double(shown->clock) * 1e6)}});
+            logLift(*shown, shown->cancelled             ? "cancelled"
+                            : waiting                    ? "timeout"
+                            : retry > 0                  ? "failed"
+                            : game.city->survey.online() ? "ready"
+                                                         : "bundled");
         if (stays)
             return;
         shown.reset();
         driven = true;
+    }
+    static void logLift(const arrival::Cover& cover, const char* reason) {
+        log("loading_lifted", {{"kind", kindName(cover.kind)},
+                               {"reason", reason},
+                               {"durationUs", int64_t(double(cover.clock) * 1e6)}});
     }
     static const char* kindName(arrival::Kind kind) {
         return kind == arrival::Kind::Start ? "start" : "warp";

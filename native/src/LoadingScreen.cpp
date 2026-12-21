@@ -42,6 +42,7 @@ void paintLoading(Canvas& paint, float w, float h, const LoadingLook& look) {
         paint.text(look.title, x, y + 28, 28, white, Font::Strong, Middle, w - 64);
     paint.text(look.stage, x, y + 62, 15, dim, Font::Normal, Middle, w - 64);
     bar(paint, {x - span / 2, y + 84, span, 6}, look.progress);
+    paint.text(look.hint, x, y + 124, 14, dim, Font::Normal, Middle, w - 64);
 }
 CGImageRef createLoadingImage(int width, int height, const LoadingLook& look) {
     const size_t pitch = size_t(width) * 4;

@@ -249,6 +249,19 @@ void Game::setScreen(Screen next) {
         setQuery("");
     }
 }
+void Game::giveUpArrival() {
+    auto& cover = *environment.arrival;
+    if (cover.finished())
+        return;
+    cover.cancelled = true;
+    // A start goes back to the title, which goes on loading it; a warp leaves the car where it was.
+    if (cover.kind == arrival::Kind::Start) {
+        setScreen(Screen::Title);
+        return;
+    }
+    relocation.reset();
+    say("移動を取りやめました");
+}
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
     start = startIndex;
@@ -456,8 +469,11 @@ void Game::action(Action a, int n) {
     // Pause alone gets through, and once: the window losing its focus must still leave the car
     // stopped when the screen lifts.
     const bool swallowed = covered() && !(a == Pause && playing());
-    if (swallowed)
+    if (swallowed) {
+        if (a == Back)
+            giveUpArrival();
         return;
+    }
     if (onAtlas() && mapAction(a, n))
         return;
     if (a == Accept) {

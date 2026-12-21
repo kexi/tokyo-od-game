@@ -7,6 +7,8 @@ namespace tokyo {
 // name, over a start or a warp with where to.
 struct LoadingLook {
     std::string title, stage;
+    // Under the bar: how to leave, once it has taken a while.
+    std::string hint{};
     // 0..1, and a turn of the ring every .9 s of `clock` unless `still` (Reduce Motion).
     float progress = 0, clock = 0;
     bool still = false, brand = false;

@@ -361,6 +361,10 @@ struct Game {
     // Applies a tokyo-open-drive:// link and says what it did; returns the outcome for the log.
     string openLink(const Link& link);
     void stopGuide();
+    // Esc under the loading screen. Why the Web has no such way out and the Mac does: there the screen
+    // lifts at 20 s whatever is missing, here a warp has no streets to lift onto, and a connection that
+    // stalls could hold it for minutes.
+    void giveUpArrival();
     void say(string text, bool alert = false, float duration = 3.3f);
     void setLive(Live live);
     void orbitBy(float dx, float dy);
