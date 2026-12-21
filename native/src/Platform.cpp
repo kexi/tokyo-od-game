@@ -464,6 +464,14 @@ struct Desktop {
         return send<BOOL>(window, "isVisible") && !send<BOOL>(window, "isMiniaturized") &&
                !send<BOOL>(app, "isHidden");
     }
+    // Why not the launch's activateIgnoringOtherApps: with another app in use macOS turned it down, and
+    // the window stayed behind.
+    void bringForward() {
+        send<void>(window, "makeKeyAndOrderFront:", Obj{});
+        const auto self = send(type("NSRunningApplication"), "currentApplication");
+        constexpr auto allWindows = 1ul << 0, ignoringOtherApps = 1ul << 1;
+        send<BOOL>(self, "activateWithOptions:", allWindows | ignoringOtherApps);
+    }
     string query() const {
         auto editor = send(field, "currentEditor");
         auto text = editor ? send(editor, "string") : send(field, "stringValue");
@@ -802,7 +810,7 @@ struct Input {
         padFlags = buttons;
     }
     // Returns whether a key or the mouse did something, so that a window without the focus is redrawn.
-    bool poll(Desktop& desk, Game& game, Overlay& ui, bool controllers) {
+    bool poll(Desktop& desk, Game& game, Overlay& ui, bool interactive) {
         bool acted = false;
         const auto mode = cocoa::string("kCFRunLoopDefaultMode");
         auto past = send(type("NSDate"), "distantPast");
@@ -814,6 +822,11 @@ struct Input {
             const auto kind = send<unsigned long>(event, "type");
             bool used = false;
             const bool own = send(event, "window") == Obj(desk.window);
+            // A click or a key the game takes is not passed on to AppKit, and left the window behind with
+            // the game's clock stopped. Not in the smoke test: its events are not the player's.
+            const bool reached = interactive && bringsForward(own, desk.active(), kind);
+            if (reached)
+                desk.bringForward();
             if (own && (kind == 10 || kind == 11))
                 used = key(game, desk, event, kind == 10);
             if (own && kind == 12)
@@ -875,7 +888,7 @@ struct Input {
             k.horn = keys[4];
             k.run = modifiers & shift;
         }
-        const bool pollController = controllers && desk.active();
+        const bool pollController = interactive && desk.active();
         if (pollController)
             gamepad(game);
         send<void>(desk.app, "updateWindows");
