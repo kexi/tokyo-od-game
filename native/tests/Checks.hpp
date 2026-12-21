@@ -5,6 +5,7 @@
 namespace tokyo {
 struct Catalog;
 struct City;
+struct Materials;
 } // namespace tokyo
 
 inline void require(bool condition, const char* what) {
@@ -35,6 +36,8 @@ void checkExpresswaySpots(const tokyo::Catalog& catalog);
 void checkExpresswayWarp(const tokyo::Catalog& catalog);
 // A ramp's foot joined to the street, and an entrance's car on that street (RampJoin.cpp).
 void checkRampJoin(const tokyo::Catalog& catalog);
+// The checks, boards and ETC gate at the entrances (Entrance.cpp).
+void checkEntrance(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 // Buildings cut down below the raised decks (DeckCuts.cpp).
 void checkDeckCuts(const tokyo::Catalog& catalog);
 

@@ -566,6 +566,10 @@
           "type": "boolean",
           "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
         },
+        "entranceAudit": {
+          "type": "boolean",
+          "description": "List what stands at each 都市高速 entrance of the loaded region: the checks, the boards and the ETC gate, nearest first."
+        },
         "water": {
           "type": "boolean",
           "description": "Describe the nearest water within radius: its mean level, share of the tide, spring high water and surface at the game's tide."

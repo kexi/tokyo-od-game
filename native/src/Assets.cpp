@@ -1,3 +1,4 @@
+#include "EntranceRules.hpp"
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
 #include "KerbsideRules.hpp"
@@ -203,8 +204,11 @@ class Import {
 int Assets::addImage(const string& name, std::span<const uint8_t> data) {
     if (textures.ids.contains(name))
         return textures.ids.at(name);
+    return addImage(name, decodeImage(data, 512));
+}
+int Assets::addImage(const string& name, Picture picture) {
     const int index = int(images.size());
-    images.push_back(decodeImage(data, 512));
+    images.push_back(std::move(picture));
     textures.ids[name] = index;
     return index;
 }
@@ -232,6 +236,17 @@ Assets::Assets(const Catalog& catalog) {
     }
     for (const auto& [key, path] : catalog.street.faces)
         load(key, path);
+    // The pictures at a 都市高速 entrance, a layer each. Why not the sheet as one layer, with the Web's
+    // UVs: a layer is 512 px square, which would leave the board 「はいっちゃだめ」 284 px across and bring
+    // its neighbours in over the 16 px between them, 4 px there.
+    {
+        using namespace rules::entrance;
+        const auto sheet = decodeImage(readBytes(root / "assets/expressway/entrance/entrance.png"));
+        if (sheet.width != sheet_width || sheet.height != sheet_height)
+            throw std::runtime_error("The entrance sheet's size changed");
+        for (const auto& region : sheetRegions)
+            addImage(region.name, cropImage(sheet, region.px, 512));
+    }
     textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");

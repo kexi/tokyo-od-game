@@ -746,6 +746,46 @@ Json inspectWater(const Game& game, const City& city, float radius) {
             {"highM", rounded(water.high(found->basin))},
             {"surfaceM", rounded(level + share * game.tideNow())}};
 }
+// What stands at each entrance of the region (City::entrances), nearest first.
+Json auditEntrances(const City& city, Point here) {
+    vector<const entrance::Plan*> plans;
+    plans.reserve(city.entrances.size());
+    for (const auto& plan : city.entrances)
+        plans.push_back(&plan);
+    std::ranges::stable_sort(plans, {}, [&](const auto* plan) { return squared(plan->mouth.p - here); });
+    const auto spot = [](const entrance::Spot& s) { return geodetic(xyz(s.p, s.y)); };
+    const auto bearing = [](Point d) { return std::fmod(rounded(540. - yawOf(d) / rad), 360.); };
+    Json rows = Json::array();
+    for (const auto* plan : plans) {
+        int checks = 0, text = 0;
+        for (const auto& face : plan->paving)
+            ++(face.picture ? text : checks);
+        Json boards = Json::array();
+        for (const auto& face : plan->faces) {
+            const entrance::Spot middle{(face.corners[0].p + face.corners[2].p) * .5f,
+                                        (face.corners[0].y + face.corners[2].y) * .5f};
+            boards.push_back({{"picture", entrance::layerName(*face.picture)},
+                              {"point", spot(middle)},
+                              {"facingDeg", bearing(face.facing)}});
+        }
+        Json gate;
+        if (plan->gate)
+            gate = {{"d", rounded(plan->gate->d)},
+                    {"from", plan->gate->atBooth ? "osm" : "assumed"},
+                    {"point", spot(plan->gate->at)},
+                    {"bearing", bearing(plan->gate->travel)},
+                    {"lengthM", rounded(plan->gate->length)}};
+        rows.push_back({{"run", plan->run},
+                        {"name", plan->name.empty() ? Json() : Json(plan->name)},
+                        {"mouth", spot(plan->mouth)},
+                        {"bearing", bearing(plan->travel)},
+                        {"paving", checks},
+                        {"roadText", text},
+                        {"boards", std::move(boards)},
+                        {"gate", std::move(gate)}});
+    }
+    return rows;
+}
 Json surroundings(const Game& game, const Json& request) {
     const auto here = game.position(), facing = game.direction();
     const float radius = request.value("radius", 80.f);
@@ -1450,6 +1490,8 @@ Json Automation::execute(const Json& request) {
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
         if (request.value("water", false))
             result["water"] = inspectWater(g, *city, request.value("radius", 80.f));
+        if (request.value("entranceAudit", false))
+            result["entranceAudit"] = auditEntrances(*city, g.position());
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
         if (!audit && !trees)
