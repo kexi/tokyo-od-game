@@ -54,6 +54,12 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read hud.wipersIntermittent from i18n/ja")
 endif()
 string(APPEND cabinHeader "inline constexpr char wipersIntermittent[] = \"${CMAKE_MATCH_1}\";\n")
+# The settings row フロントガラスの雨粒, as the Web's 画質 menu names it.
+string(REGEX MATCH "\"graphics[.]rainGlass\": \"([^\"]+)\"" found "${japanese}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read graphics.rainGlass from i18n/ja")
+endif()
+string(APPEND cabinHeader "inline constexpr char rainGlassLabel[] = \"${CMAKE_MATCH_1}\";\n")
 string(APPEND cabinHeader "}\n")
 
 # The drop simulation (RainSim, RainGlass.cpp) in double, as the Web runs it in Float64Arrays: the
@@ -73,7 +79,7 @@ foreach(name GLASS_W GLASS_H SIN_RAKE COS_RAKE G RHO RHO_AIR GAMMA MU N_WATER CO
         MP_EXPONENT MM_H_PER_M_S DRAW_SCALE MIN_DRAWN RUNNING_SPEED TAIL_SPEED TAIL_MAX DEPOSIT_SIZE_MIN
         DEPOSIT_SIZE_SPAN DEPOSIT_LEAD_DEG THRESHOLD_MIN THRESHOLD_SPAN SPLASH_STEP SPLASH_PIECES_MAX SPLASH_SPREAD
         SPLASH_SHARE_MIN AIR_BASE AIR_GAIN HOLD_BASE HOLD_GAIN WANDER_SCALE WANDER_OFFSET TRAIL_SHARE_MIN
-        TRAIL_SHARE_SPAN TRAIL_BACK SPLIT_GAP COARSEN_KEEP FILM_CUTOFF TRACE_DIVISOR DRIED_A2)
+        TRAIL_SHARE_SPAN TRAIL_BACK SPLIT_GAP COARSEN_KEEP FILM_CUTOFF TRACE_DIVISOR DRIED_A2 MICRO_CELL)
     rain_value(double ${name})
 endforeach()
 foreach(name FIELD_W FIELD_H DEPOSIT_BEADS MAX_DROPS EVICT_TRIES DEPOSIT_MIST COVER_STEPS COVER_RANGE)
@@ -89,5 +95,24 @@ foreach(name STEP FIELD_STEP)
 endforeach()
 string(APPEND cabinHeader "struct Blade {\n    double pivotU, pivotV, parkDeg, sweepDeg, rIn, rOut;\n};\n")
 string(APPEND cabinHeader "inline constexpr std::array<Blade, 2> WIPER_BLADES{\n${rainBlades}};\n")
+# The drops' glass-space texture, the desktop size of RainGlass's render target.
+string(REGEX MATCH "const DROP_TEXELS = [{] desktop: [[]([0-9]+), ([0-9]+)[]]" found "${rainGlass}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read DROP_TEXELS from rainGlass")
+endif()
+string(APPEND cabinHeader "inline constexpr int DROP_TEXELS_W = ${CMAKE_MATCH_1}, DROP_TEXELS_H = ${CMAKE_MATCH_2};\n")
+# The glass shader's constants (Drive.metal), put before its source as #defines with the TypeScript's
+# own literals. Why not numbers written into the MSL: the shader would keep its copy when the Web
+# retunes. Why text rather than constexpr floats formatted at run time: the angle's sine is derived in
+# the shader, so only the literals travel, and std::sin is not constexpr before C++26.
+set(glassPrefix "")
+foreach(name N_WATER CONTACT_DEG MICRO_CELL GLASS_W GLASS_H)
+    string(REGEX MATCH "const ${name} = ([-0-9.e]+);" found "${rainGlass}")
+    if(NOT found OR "${CMAKE_MATCH_1}" STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${name} from rainGlass")
+    endif()
+    string(APPEND glassPrefix "#define ${name} ${CMAKE_MATCH_1}\\n")
+endforeach()
+string(APPEND cabinHeader "inline constexpr char glassShaderPrefix[] = \"${glassPrefix}\";\n")
 string(APPEND cabinHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/CabinRules.hpp" CONTENT "${cabinHeader}" @ONLY)

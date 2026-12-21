@@ -36,12 +36,15 @@ std::optional<CrossingSpan> wetSpan(const City& city, int edge) {
     int first = n + 1, last = -1;
     float high = -1e6f;
     for (int i = 0; i <= n; ++i) {
-        const auto level = city.water.level(mix(r.a, r.b, float(i) / n));
-        if (!level)
+        const int basin = city.water.basin(mix(r.a, r.b, float(i) / n));
+        if (basin < 0)
             continue;
         first = std::min(first, i);
         last = i;
-        high = std::max(high, *level);
+        // The deck clears the spring high water (Web spanFor: high + DECK_CLEARANCE). Why not the
+        // mean level: the 1.3 m girder under a deck at mean + DECK_CLEARANCE dips into a spring tide.
+        // Held water has no tide, so high(basin) is its level and those decks stay where they were.
+        high = std::max(high, city.water.high(basin));
     }
     if (last < 0)
         return {};

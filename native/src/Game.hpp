@@ -88,6 +88,7 @@ enum class Action {
     MapHere,
     SetDestination,
     WarpHere,
+    RainGlass,
     Notes
 };
 extern const std::map<string, Action> actions;

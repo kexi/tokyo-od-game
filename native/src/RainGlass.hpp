@@ -50,8 +50,9 @@ class RainSim {
     std::vector<float> film;
     // The field as the glass texture wants it: fine-droplet coverage and film, two bytes a cell.
     std::vector<uint8_t> fieldBytes;
-    // Bumped whenever the field changes, so the view uploads it only then.
-    uint64_t fieldVersion = 0;
+    // A number no other field in the process has had: new when the glass is made and whenever the
+    // field changes, so the view uploads it only then and never mistakes another glass's field for it.
+    uint64_t fieldVersion;
 
     bool add(double px, double py, double radius, double velocityX = 0, double velocityY = 0);
     void step(double dt, const RainEnv& env);

@@ -12,6 +12,14 @@
 {"op":"expect","path":"/driver/wipers","eq":2}
 {"op":"step","seconds":3,"requestId":"wiping"}
 {"op":"expect","path":"/glass/film","gte":0.5}
+{"op":"action","name":"rainGlass","requestId":"row-off"}
+{"op":"step","ticks":1,"requestId":"row-off-tick"}
+{"op":"expect","path":"/glass/dry","eq":true}
+{"op":"expect","path":"/options/rainGlass","eq":false}
+{"op":"action","name":"rainGlass","requestId":"row-on"}
+{"op":"expect","path":"/options/rainGlass","eq":true}
+{"op":"step","seconds":1,"requestId":"row-on-rain"}
+{"op":"expect","path":"/glass/dry","eq":false}
 {"op":"configure","rainGlass":false,"requestId":"glass-off"}
 {"op":"step","ticks":1,"requestId":"glass-off-tick"}
 {"op":"expect","path":"/glass/dry","eq":true}
