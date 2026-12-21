@@ -195,6 +195,8 @@ struct Driver {
     float steerTowards(const Guidance& guide) const { return steerTowards(guide, guide.along); }
     float steerTowards(const Guidance& guide, float along) const;
     void follow(float targetSpeed, float turn, float dt, float rain);
+    // The pedals and the wheel follow() drives with.
+    Controls pedals(float targetSpeed, float turn, float rain) const;
     void updateBody(const City& city, float dt);
     void refitWheels(const City& city);
     bool illuminated(float hour, float rain, bool tunnel) const;
@@ -516,10 +518,12 @@ struct Game {
     int pilotIndicator(float dt, float request, bool& hold);
     float frontGap() const;
     float stopAhead() const;
-    // How far (m) the pilot gets at `target` before the car itself comes within `room` of a wall, within
-    // `reach`.
-    std::optional<float> wallAhead(float target, float reach, float room) const;
-    // The speed that takes the pilot's car past the walls it would brush, 0 where none does.
+    // How far (m) the pilot gets at `target` before the car itself comes within 2 cm of a wall, within
+    // `reach`. `squeeze`: up to the wall itself while the car is too slow for a touch to be an accident.
+    std::optional<float> wallAhead(float target, float reach, bool squeeze = false) const;
+    // The speed that takes the pilot's car past the walls it would brush: no limit (infinity) where
+    // `request` clears them, else 3, 2 or, creeping up to the wall itself, 1.2 m/s, and 0 where even
+    // that brushes one.
     float speedPastWalls(float request) const;
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);

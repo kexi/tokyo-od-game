@@ -388,9 +388,10 @@ Point Route::tangent(float s) const {
 }
 float Route::project(Point p, float lower, float upper) const {
     float best = 1e20f, result = 0;
-    for (size_t i = 1; i < path.size(); ++i) {
-        if (at[i] < lower || at[i - 1] > upper)
-            continue;
+    // From the first segment that ends past `lower`, not from the start: the autopilot's look ahead asks
+    // this once a tick of its probe, thousands of times a look, over routes of hundreds of points.
+    const auto first = std::lower_bound(at.begin(), at.end(), lower) - at.begin();
+    for (size_t i = std::max<size_t>(1, size_t(first)); i < path.size() && at[i - 1] <= upper; ++i) {
         const auto f = fraction(p, path[i - 1], path[i]);
         const auto d = squared(p - mix(path[i - 1], path[i], f));
         if (d < best) {

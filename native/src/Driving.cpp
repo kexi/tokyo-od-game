@@ -506,6 +506,8 @@ void Game::navigate() {
 namespace {
 // The front of the car from its centre, where the pilot measures stops from.
 constexpr float pilotNose = 2.16f;
+// How often the pilot looks ahead for walls (speedPastWalls).
+constexpr int lookTicks = Game::frequency / 10;
 } // namespace
 float Game::stopAhead() const {
     for (const auto& entry : guide.lines) {
@@ -516,18 +518,23 @@ float Game::stopAhead() const {
     }
     return std::numeric_limits<float>::infinity();
 }
-std::optional<float> Game::wallAhead(float target, float reach, float room) const {
-    // The game's own tick. Why not every other one, though the probe drives up to five times a look: the
+std::optional<float> Game::wallAhead(float target, float reach, bool squeeze) const {
+    // The game's own tick. Why not every other one, though the probe drives up to four times a look: the
     // steering answers a longer step differently, and a probe a few cm off its car called poles clear
     // until 0.2 s before the car, back at full speed, ran into them.
     constexpr float step = 1.f / frequency, longest = 12;
-    const VehicleBody body{playerBody.halfLength + room, playerBody.halfWidth + room};
+    // The car is not driven quite as the probe (the speed asked for changes on the way), and grazed poles
+    // by millimetres. Why not more: a wider one stopped it on streets it fits through.
+    constexpr float room = .02f;
+    constexpr VehicleBody roomy{playerBody.halfLength + room, playerBody.halfWidth + room};
     const float rain = prefs.rain(environment.weather);
     const auto& route = guide.route;
     Driver probe = driver;
+    WallsNear walls(*city);
     float along = guide.along, gone = 0;
     for (float time = 0; gone < reach && time < longest; time += step) {
         const Pose from = probe.car;
+        const float before = probe.groundSpeed();
         probe.follow(target, probe.steerTowards(guide, along), step, rain);
         along = route.project(probe.car.p, along - 1, along + 3);
         // The slope of the route's road from the car's own height. Why not the road's height itself:
@@ -539,7 +546,10 @@ std::optional<float> Game::wallAhead(float target, float reach, float room) cons
             const auto& road = city->graph.roads[on.edge];
             probe.car.height += road.height(probe.car.p) - road.height(from.p);
         }
-        const bool brushes = BodySweep(from, probe.car, body).walls(*city).has_value();
+        // Both sides of the tick, as the accident rules judge a pole.
+        const bool counts = std::max(before, probe.groundSpeed()) * 3.6f >= law::accidentKmh;
+        const auto& body = squeeze && !counts ? playerBody : roomy;
+        const bool brushes = walls.meets(BodySweep(from, probe.car, body));
         if (brushes)
             return gone;
         gone += distance(from.p, probe.car.p);
@@ -551,28 +561,35 @@ std::optional<float> Game::wallAhead(float target, float reach, float room) cons
 }
 // Guidance::checkBarriers clears the route for a car that keeps to it exactly. On streets hardly wider
 // than the car, one rounding a corner runs wide of it and met the walls and poles there (17 of
-// check-mac-trips' 400 trips), which the accident rules book. Slower it keeps closer to its route;
-// where even that brushes, it stops and hands over as before a barrier. Why not a wider body in
-// checkBarriers: it would close every street the car only just fits.
+// check-mac-trips' 400 trips), which the accident rules book. Slower it keeps closer to its route: the
+// fastest of `brisk`, 2 m/s and `crawl` that clears them is taken. Only where even the crawl brushes a
+// wall does it stop and hand over, as before a barrier. Why not a wider body in checkBarriers: it would
+// close every street the car only just fits.
 float Game::speedPastWalls(float request) const {
     // Far enough to stop, and the way until the next look.
     const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
-    // The car is not driven quite as the probe (the speed asked for changes on the way), and grazed poles
-    // by millimetres. Why not more: a wider one stopped it on streets it fits through.
-    constexpr float room = .02f;
-    const bool clear = !wallAhead(request, reach, room);
+    const bool clear = !wallAhead(request, reach);
     if (clear)
         return std::numeric_limits<float>::infinity();
-    constexpr float past = 9, crawl = 1.2f;
-    for (const float slower : {3.f, 2.f, crawl}) {
-        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past), room);
+    constexpr float past = 9, brisk = 3, crawl = 1.2f;
+    // Well above all of them, whichever is chosen is the same full brake until the next look, so none is
+    // tried yet: from 50 km/h the trials crawled on for up to 12 s each, over 1 ms of one tick.
+    Driver later = driver;
+    constexpr float untilNextLook = float(lookTicks) / frequency;
+    later.speed -= (physics::brakeCar + physics::gravity * std::abs(driver.grade)) * untilNextLook;
+    const bool fullBrake = later.pedals(brisk, 0, prefs.rain(environment.weather)).brake >= 1;
+    if (fullBrake)
+        return brisk;
+    for (const float slower : {brisk, 2.f}) {
+        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past));
         if (clears)
             return slower;
     }
-    // Up to the wall itself, without the room, so a gap the car just fits is still tried. Only at a crawl:
-    // a touch there is under the speed the accident rules count.
+    // Up to the wall itself, so a gap the car just fits is still tried. Only at a crawl: a touch there is
+    // under the speed the accident rules count. Why not the crawl with the room first: where it clears,
+    // this does too, at the same speed.
     static_assert(crawl * 3.6f < law::accidentKmh);
-    const bool creeps = !wallAhead(std::min(request, crawl), reach, 0);
+    const bool creeps = !wallAhead(std::min(request, crawl), reach, true);
     return creeps ? crawl : 0;
 }
 float Game::frontGap() const {
@@ -653,7 +670,6 @@ void Game::pilot(float dt) {
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
     const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
-    constexpr int lookTicks = frequency / 10;
     const bool look = ticks % lookTicks == 0;
     if (look)
         wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();

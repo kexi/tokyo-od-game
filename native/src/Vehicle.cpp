@@ -149,6 +149,10 @@ Impact Driver::collide(const ContactPatch& patch, Traffic::Driver* other) {
 }
 
 void Driver::follow(float targetSpeed, float turn, float dt, float rain) {
+    advance(pedals(targetSpeed, turn, rain), dt, rain);
+}
+
+Controls Driver::pedals(float targetSpeed, float turn, float rain) const {
     Controls input;
     input.turn = turn;
     // Leaving both pedals up at the target made cruise alternate between
@@ -166,7 +170,7 @@ void Driver::follow(float targetSpeed, float turn, float dt, float rain) {
     else
         input.throttle = saturate((wanted + road.coast) / (road.drive + road.coast));
     input.handbrake = targetSpeed < .01f && speed < .2f;
-    advance(input, dt, rain);
+    return input;
 }
 
 void Driver::advance(const Controls& input, float dt, float rain) {
