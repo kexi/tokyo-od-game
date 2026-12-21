@@ -9,12 +9,14 @@
 {"op":"expect","path":"/driver/deckHold","eq":"warp"}
 {"op":"start","requestId":"drive"}
 {"op":"configure","traffic":false}
+{"op":"action","name":"belt"}
 {"op":"expect","path":"/road/deck","eq":true}
 {"op":"warp","spot":"芝公園出口","requestId":"exit-deck"}
 {"op":"expect","path":"/road/deck","eq":true}
 {"op":"expect","path":"/road/xid","eq":"24402611:18"}
 {"op":"expect","path":"/arrival/landing","eq":"deck"}
 {"op":"expect","path":"/arrival/lane","eq":"left"}
+{"op":"expect","path":"/driver/belt","eq":true}
 {"op":"expect","path":"/driver/deckHold","eq":"warp"}
 {"op":"expect","path":"/speedKmh","eq":0}
 {"op":"input","brake":1,"requestId":"brake-while-held"}
