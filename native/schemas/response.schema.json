@@ -246,7 +246,8 @@
             "record",
             "replay",
             "startMap",
-            "wideMap"
+            "wideMap",
+            "notes"
           ]
         },
         "speedKmh": {

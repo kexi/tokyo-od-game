@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースノート（更新内容）」を足した。ノートを release-notes/<版>.ja.md・.en.md に 1 回だけ書き、Web 版のタイトル画面の「更新内容」、Mac アプリの画面 notes、GitHub Release の本文（just release-notes）が同じファイルを読む。リリースの手順にノートを書く段を足した。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.1 を足し、package.json のバージョンを 1.3.1 に上げた。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.0 を足し、package.json のバージョンを 1.3.0 に上げた。
 - **Update**: [袖看板](signboards.md) に、3 m 未満の路地の壁を舗装越しの表通りの壁より後に回す規則（wallRank）と、富士見本通りの手前の建物に看板が無い理由を追記。`no-street` という前の推測を訂正した（左は割合の抽選で外れ、右は 2 列とも裏の路地に付いていた）。6 地点の前後の数と、壁ごとの理由を読む `signboards.explain`。

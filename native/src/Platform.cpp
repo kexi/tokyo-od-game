@@ -717,7 +717,7 @@ struct Input {
                 } else if (inside && kind == 22) {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
-                        game.screen == Screen::Record) {
+                        game.screen == Screen::Notes || game.screen == Screen::Record) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else
