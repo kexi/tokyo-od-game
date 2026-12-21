@@ -304,6 +304,8 @@ void Game::giveUpArrival() {
         return;
     }
     relocation.reset();
+    // It never lands: a later start at the same place would log warp_landed under its span.
+    warpSpan.reset();
     say("移動を取りやめました");
 }
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
