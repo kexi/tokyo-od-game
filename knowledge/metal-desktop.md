@@ -6,8 +6,9 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-20T11:40:00Z }
+updated: { by: claude, at: 2026-12-21T01:10:00Z }
 verified:
+  - { by: "process:desktop-loading-screens", at: 2026-12-21T00:57:00Z }
   - { by: "process:check-mac-optics-rain-glass", at: 2026-12-20T10:09:00Z }
   - { by: "process:rain-glass-captures-both-renderers", at: 2026-12-20T08:22:00Z }
   - { by: "process:check-renderers-rain-glass", at: 2026-12-20T08:33:00Z }
@@ -54,6 +55,8 @@ sources:
   - { resource: native/README.md }
   - { resource: native/src/Platform.cpp }
   - { resource: native/src/Platform.hpp }
+  - { resource: native/src/Arrival.hpp }
+  - { resource: native/src/LoadingScreen.cpp }
   - { resource: native/src/Render.cpp }
   - { resource: native/src/Cabin.cpp }
   - { resource: native/src/Cabin.hpp }
@@ -110,6 +113,14 @@ sources:
 表示中はフォーカスを待たずにタイトルを 1 回描く。描画先を取得できなければ次回に再試行する。最小化中や非表示中は待つ。走行中にフォーカスを失ったときは一時停止画面を描いてから待つ。
 
 修正後の `out/drive --smoke` は 5 回とも `focused=false` のまま 1920 × 1080 の初回描画を開始から 1.07〜1.22 秒で送った。最初の 1 枚でメニューの時間と走行の tick が進まないことも検査する。通常のアプリでも `focused=false` で約 1.06 秒後に送り、クリックする前に街並みとタイトルと開始ボタンが表示されたことを画面で確認した。
+
+### 読み込み画面（2026-12-21）
+
+起動のログ 2 本では、ウインドウができるまで 1.2〜1.8 秒、できてから最初の描画まで 0.6〜2.5 秒が黒いままだった。描画器と同梱の道路は別スレッドで作り、その間は Core Animation のレイヤーに読み込み画面を出す（HUD を描く描画器がまだ無いため）。最初の描画を送ったら外す。
+
+同じ日の別のログでは、フォーカスのないウインドウが 1.8 秒の最初の描画から 48.7 秒まで何も読み込まず、その間に受け付けた開始 4 回と移動も画面に出なかった。待機の判定が `drive.update` より先にあったため。読み込むものがある間は、フォーカスがなくても読み込みと描画を続ける（`DesktopFrame::Load`。ゲームの時間は進めない）。入力を受けたときも描き直す。
+
+スタートとワープの画面は `loading_shown`・`loading_lifted` の `kind`（`launch`・`start`・`warp`）、`reason`（`ready`・`bundled`・`failed`・`timeout`・`cancelled`）、`durationUs` で追える。ワープは着く先の道路ができるまで閉じないので、Esc でやめられる（5 秒後に案内を出す）。`open -g` で背面に起動し、リンクでスタートとワープを送った 1 回では、起動 2.0 秒、スタート 3.4 秒、ワープ 6.4 秒だった（他のビルドと同時、通信の速さで変わる）。
 
 ## 描画の比較
 

@@ -1,6 +1,6 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
-#include "Canvas.hpp"
+#include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include <unordered_set>
 
@@ -121,6 +121,12 @@ struct Overlay::Painter {
             }
         }
     }
+    string percent() const { return num(int(game.environment.loaded * 100)) + "%"; }
+    // How much of the streets around is in.
+    void loaded(Rect track) {
+        paint.rect(track, accent, .18f, 1);
+        paint.rect({track.x, track.y, track.w * game.environment.loaded, track.h}, accent, 1, 1);
+    }
     void title() {
         const float x = w * .07f;
         paint.shade({0, 0}, {w * .69f, 0}, 0x031222, .96f, 0);
@@ -145,11 +151,13 @@ struct Overlay::Painter {
         button({x, by + 68, span, 60}, "ドライブを始める", Action::Start, "ENTER", true);
         button({x, by + 141, span * .5f - 6, 43}, "操作方法", Action::Help, "1");
         button({x + span * .5f + 6, by + 141, span * .5f - 6, 43}, "設定", Action::Settings);
-        const string status = game.environment.loading     ? "周辺データを読み込み中"
+        const string status = game.environment.loading     ? "周辺データを読み込み中  " + percent()
                               : game.city->survey.online() ? "地理院タイル  /  PLATEAU"
                                                            : "オフライン道路";
         paint.circle(x + 4, h - 47, 4, game.environment.loading ? yellow : accent);
         paint.text(status, x + 19, h - 42, 13, dim, Font::Normal);
+        if (game.environment.loading)
+            loaded({x, h - 30, span, 2.5f});
         paint.text("TOKYO  /  23 WARDS", w - 42, h - 42, 13, white, Font::Mono, End);
         if (!game.catalog.release.empty())
             paint.text(game.catalog.release, w - 42, h - 66, 12, dim, Font::Normal, End);
@@ -403,11 +411,8 @@ struct Overlay::Painter {
             paint.text(game.record.points >= 15 ? "免許取消の対象" : "免許停止の対象", w - 136, 155, 14, red,
                        Font::Strong, Middle);
         }
-        if (game.environment.loading) {
-            const float t = std::fmod(game.menuTime, 1.35f) / 1.35f;
-            paint.rect({left + 12, 96, 275, 2.5f}, accent, .18f, 1);
-            paint.rect({left + 12 + 215 * t, 96, 60, 2.5f}, accent, 1, 1);
-        }
+        if (game.environment.loading)
+            loaded({left + 12, 96, 275, 2.5f});
     }
     void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
@@ -806,7 +811,36 @@ struct Overlay::Painter {
                        rowW * (wide ? .45f : .38f));
         }
     }
+    void cover(const arrival::Cover& screen) {
+        string stage = arrival::describe(screen.load.stage);
+        // Of the tiles alone, as the Web gives the town a figure: the install is three long steps. None
+        // either while there is nothing to count yet (the wards' indexes, a load that has not begun).
+        const bool counted = screen.load.stage != arrival::Stage::Install && screen.load.share > 0;
+        if (counted)
+            stage += " " + num(int(screen.load.share * 100)) + "%";
+        const string leave =
+            screen.kind == arrival::Kind::Start ? "ESC  タイトルへ戻る" : "ESC  移動をやめる";
+        const string hint = screen.offersWayOut() ? leave : "";
+        paintLoading(paint, w, h,
+                     {screen.title(), stage, hint, screen.progress, screen.clock, screen.still, false});
+    }
     void render() {
+        const auto& arrival = game.environment.arrival;
+        if (!arrival) {
+            page();
+            return;
+        }
+        // Not the page under it: its buttons would still take clicks.
+        if (arrival->opaque()) {
+            cover(*arrival);
+            return;
+        }
+        page();
+        paint.beginLayer(arrival->opacity());
+        cover(*arrival);
+        paint.endLayer();
+    }
+    void page() {
         switch (game.screen) {
         case Screen::Title:
             title();

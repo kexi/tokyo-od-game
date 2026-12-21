@@ -128,6 +128,7 @@ vector<string> creditLines(const Catalog& catalog) {
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
         tide::credit,
+        tide::use,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
         rules::trees::surveyCredit,
@@ -253,6 +254,19 @@ void Game::setScreen(Screen next) {
         setQuery("");
     }
 }
+void Game::giveUpArrival() {
+    auto& cover = *environment.arrival;
+    if (cover.finished())
+        return;
+    cover.cancelled = true;
+    // A start goes back to the title, which goes on loading it; a warp leaves the car where it was.
+    if (cover.kind == arrival::Kind::Start) {
+        setScreen(Screen::Title);
+        return;
+    }
+    relocation.reset();
+    say("移動を取りやめました");
+}
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
     start = startIndex;
@@ -301,13 +315,13 @@ string Game::openLink(const Link& link) {
         place = catalog.places.at(hits.front());
     }
     // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
-    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    const bool fromTitle = onTitle();
     if (link.kind == Link::Kind::Start) {
         departFrom(place);
-        setScreen(onTitle ? Screen::Title : Screen::Road);
+        setScreen(fromTitle ? Screen::Title : Screen::Road);
         return "start";
     }
-    if (onTitle)
+    if (fromTitle)
         action(Action::Start);
     guideTo(place);
     setScreen(Screen::Road);
@@ -456,6 +470,14 @@ void Game::action(Action a, int n) {
     }
     if (a == Hud) {
         prefs.hud = !prefs.hud;
+        return;
+    }
+    // Pause alone gets through, and once: the window losing its focus must still leave the car
+    // stopped when the screen lifts.
+    const bool swallowed = covered() && !(a == Pause && playing());
+    if (swallowed) {
+        if (a == Back)
+            giveUpArrival();
         return;
     }
     if (onAtlas() && mapAction(a, n))

@@ -204,6 +204,29 @@ class Canvas {
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);
     }
+    // A round light from `c` at the centre to nothing at `radius`.
+    void glow(Point center, float radius, unsigned c, float alpha) {
+        const CGFloat r = ((c >> 16) & 255) / 255., g = ((c >> 8) & 255) / 255., b = (c & 255) / 255.;
+        const CGFloat values[] = {r, g, b, alpha, r, g, b, 0};
+        const CGFloat positions[] = {0, 1};
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient = CGGradientCreateWithColorComponents(space, values, positions, 2);
+        const auto at = CGPointMake(center.x, center.z);
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius, 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    // What is drawn until endLayer() fades as one picture. Why not each shape's own opacity: shapes
+    // over one another would show through.
+    void beginLayer(float opacity) {
+        save();
+        CGContextSetAlpha(ctx, opacity);
+        CGContextBeginTransparencyLayer(ctx, nullptr);
+    }
+    void endLayer() {
+        CGContextEndTransparencyLayer(ctx);
+        restore();
+    }
     void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
               Align align = Start, float maxWidth = 0, float opacity = 1) {
         if (value.empty())

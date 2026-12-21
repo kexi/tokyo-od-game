@@ -167,7 +167,9 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height)
             extend(lens.right, lens.sx),
             extend(lens.top, frame.rain),
             extend(sun, light.day),
-            F4{light.lowSun, frame.exposure, frame.speed, float(frame.cockpit)},
+            // z is the tide for Drive.metal's tidal(): no shader read the speed there, and Uniforms
+            // stays 224 bytes (CullView 256) instead of growing a field for one number.
+            F4{light.lowSun, frame.exposure, frame.tide, float(frame.cockpit)},
             extend(lightRight, shadowRange),
             extend(lightUp, 1.f / shadowSize),
             extend(center, frame.sheltered ? 1.f : -cover),
