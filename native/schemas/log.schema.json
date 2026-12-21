@@ -126,6 +126,27 @@
     "target": {
       "type": "string"
     },
+    "place": {
+      "type": "string",
+      "description": "The place a warp goes to, by name."
+    },
+    "landing": {
+      "enum": ["street", "deck", "ramp", "main"],
+      "description": "How a warp put the car: on a street, on an expressway spot's deck, on an entrance's ramp, or on the main line when the ramp was not found."
+    },
+    "lane": {
+      "enum": ["left", "right"]
+    },
+    "xid": {
+      "type": "string",
+      "pattern": "^[0-9]+:[0-9]+$",
+      "description": "An expressway chunk (run:k)."
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "An expressway run (its OSM way id)."
+    },
     "limit": {
       "type": "number"
     },
@@ -1181,6 +1202,31 @@
     {
       "properties": { "event": { "enum": ["start_chosen"] }, "level": { "const": "info" } },
       "required": ["name", "lat", "lon"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["warp_start"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["street", "expressway"] },
+        "source": { "enum": ["locations", "expressway", "wideMap", "api"] }
+      },
+      "required": ["place", "lat", "lon", "kind", "source"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["warp_landed"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["street", "expressway"] }
+      },
+      "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["warp_approach_missed"] }, "level": { "const": "warn" } },
+      "required": ["place", "run"]
+    },
+    {
+      "properties": { "event": { "enum": ["warp_deck_missed"] }, "level": { "const": "warn" } },
+      "required": ["place", "xid"]
     },
     {
       "properties": {

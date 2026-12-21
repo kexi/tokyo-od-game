@@ -2,6 +2,8 @@
 #include "Arrival.hpp"
 #include "Cabin.hpp"
 #include "Clock.hpp"
+#include "DeckHold.hpp"
+#include "ExpresswayWarp.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
@@ -88,6 +90,7 @@ enum class Action {
     MapHere,
     SetDestination,
     WarpHere,
+    Expressway,
     RainGlass,
     Notes
 };
@@ -289,10 +292,32 @@ struct Game {
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
+    // The last place a 移動 or a start put the car (state /arrival): its name, how it landed and the lane.
+    struct Arrived {
+        string place;
+        Landing landing = Landing::Street;
+        bool rightLane = false;
+    };
+    std::optional<Arrived> arrived;
+    // The span of the 移動 under way and where it goes: its warp_start and warp_landed share the span
+    // (TraceResume). Why the place too: a landing elsewhere (a title ←/→ or a new day while the region
+    // loads) must not log warp_landed under the span of a 移動 that never landed.
+    struct WarpSpan {
+        Trace trace;
+        Point p;
+        string place;
+    };
+    std::optional<WarpSpan> warpSpan;
+    // The chunk id of the deck under the car (`<run>:<k>`), empty off the expressway.
+    string deckId;
     MapScreen mapScreen;
     Navigation nav;
     Screen screen = Screen::Title, previous = Screen::Road;
     Controls keys;
+    // The rows of the lists: a negative id is a listed start (-1 - index), an id from spotBase on a
+    // spot of catalog.expressway, any other a place of catalog.places. Why a third range and not the
+    // spots among the starts: a start's index is saved, cycled on the title and named in the API.
+    static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
     string address, street, notice, query, spoken, subtitle;
@@ -324,6 +349,8 @@ struct Game {
     // How long each street rule's condition has held at this look (checkRules).
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     RoadForm form = RoadForm::Street;
+    // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
+    DeckHold deckHold = DeckHold::None;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
@@ -385,6 +412,12 @@ struct Game {
     void dropStart(Point failed);
     // 広域地図's ここへ移動 (main.ts warpTo): the car to a place, the start, 自宅 and the guidance kept.
     void warpTo(const Place& place);
+    // A 移動's first log (warp_start) in a span of its own, kept for its landing.
+    void beginWarp(const Place& place, const char* source);
+    // Where `place` puts the car in `next` (ExpresswayWarp.hpp arrivalFor).
+    Arrival arrivalFor(const City& next, const Place& place) const;
+    // Whether the 停止 check excuses the car: a 移動's car held where it was put (the law port reads it).
+    bool stopExcused() const { return tokyo::stopExcused(deckHold); }
     // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp).
     void openStartMap();
     void openWideMap();
@@ -412,6 +445,12 @@ struct Game {
 
   private:
     void resetOnRoad(const Match& spawn);
+    // The car put where `arrival` says for `place`, held on a deck unless `hold` is off; logged when a
+    // 移動 is under way.
+    void land(const Place& place, const Arrival& arrival, bool hold = true);
+    // R and the respawn after an accident (main.ts placeOnStreet): a car on a deck back into the deck's
+    // left lane, the way it runs, held; else the nearest street.
+    void replaceOnRoad();
     double pendingTicks = 0;
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
     float lastViewAngle = 0;

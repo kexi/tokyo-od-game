@@ -30,6 +30,9 @@ void checkPoles();
 void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).
 void checkExpresswaySpots(const tokyo::Catalog& catalog);
+// 移動 to the expressway: the deck hold, the landing on a chunk, R back onto a deck, the list
+// (ExpresswayWarp.cpp).
+void checkExpresswayWarp(const tokyo::Catalog& catalog);
 
 struct BendTrial {
     bool complete = false;

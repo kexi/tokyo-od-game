@@ -46,6 +46,17 @@ class TraceSpan {
     TraceSpan(const TraceSpan&) = delete;
     TraceSpan& operator=(const TraceSpan&) = delete;
 };
+// Back in a span begun earlier, for the scope (a 移動's warp_landed frames after its warp_start). Why
+// not a TraceSpan under it: that makes a child span, and the two events would not share one span id.
+class TraceResume {
+    Trace previous;
+
+  public:
+    explicit TraceResume(Trace span);
+    ~TraceResume();
+    TraceResume(const TraceResume&) = delete;
+    TraceResume& operator=(const TraceResume&) = delete;
+};
 struct Definition {
     std::string_view name;
     const char* level;

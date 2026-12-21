@@ -102,13 +102,16 @@ void checkArrival(const Catalog& catalog, const City& city) {
 
     shown = Cover{};
     shown->kind = Kind::Warp;
+    game.beginWarp(game.home, "locations");
     game.relocation = game.home;
     game.action(Action::Back);
     require(game.playing() && !game.relocation && shown->cancelled,
             "Esc gives up a warp and leaves the car where it was");
+    require(!game.warpSpan, "a warp given up has no landing left to log");
     shown = Cover{};
+    game.beginWarp(game.home, "locations");
     game.relocation = game.home;
     game.action(Action::Back);
-    require(game.screen == Screen::Title && game.relocation,
+    require(game.screen == Screen::Title && game.relocation && game.warpSpan,
             "Esc under a start goes back to the title, which goes on loading the place");
 }

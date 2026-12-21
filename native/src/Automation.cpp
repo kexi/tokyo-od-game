@@ -996,6 +996,7 @@ Json Automation::state() const {
              {{"name", g.street},
               {"limitKmh", g.limit},
               {"deck", g.deck},
+              {"xid", g.deckId.empty() ? Json(nullptr) : Json(g.deckId)},
               {"structure", structures[size_t(g.form)]},
               {"underpass", g.underpass},
               {"streetBridge", g.streetBridge},
@@ -1007,6 +1008,7 @@ Json Automation::state() const {
               {"walking", g.walking},
               {"taxi", g.inTaxi()},
               {"autopilot", g.automatic},
+              {"deckHold", holdName(g.deckHold) ? Json(holdName(g.deckHold)) : Json(nullptr)},
               {"camera", cameras[g.camera]},
               {"steer", rounded(d.steering)},
               {"physics",
@@ -1086,7 +1088,11 @@ Json Automation::state() const {
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
-            {"map", mapState()}};
+            {"map", mapState()},
+            {"arrival", g.arrived ? Json{{"place", g.arrived->place},
+                                         {"landing", landingName(g.arrived->landing)},
+                                         {"lane", g.arrived->rightLane ? "right" : "left"}}
+                                  : Json(nullptr)}};
 }
 Json Automation::mapState() const {
     const auto& g = *game;
@@ -1166,13 +1172,17 @@ void Automation::sync() {
     // otherwise change the set of PLATEAU tiles required to replay an identical camera.
     const auto p = relocate ? g.relocation->p : moving ? g.position() : city->center;
     try {
-        auto next = load(p, g.moment());
+        // A relocation must have the landing it will make (a spot's deck or ramp, else a street).
+        auto next = load(p, g.moment(), !relocate);
+        if (relocate && !g.arrivalFor(*next, *g.relocation).match)
+            throw Failure("no_road", "No driveable road at that location");
         g.changeCity(*next, relocate);
         city = std::move(next);
         scene.reset();
         g.refresh = false;
     } catch (...) {
         g.relocation.reset();
+        g.warpSpan.reset();
         if (relocate)
             g.dropStart(p);
         throw;
@@ -1253,6 +1263,12 @@ Json Automation::capture(const Json& request) {
     return result;
 }
 Place Automation::place(const Json& request) const {
+    if (request.contains("spot")) {
+        const int spot = catalog.spotNamed(request.at("spot").get<string>());
+        if (spot < 0)
+            throw Failure("no_match", "No expressway spot of that name");
+        return catalog.spotPlace(spot, request.value("direct", false));
+    }
     if (request.contains("query")) {
         const auto hits = catalog.search(game->position(), request.at("query").get<string>());
         if (hits.empty())
@@ -1487,9 +1503,14 @@ Json Automation::execute(const Json& request) {
         const auto direction =
             align ? heading(float((180. - request.at("bearing").get<double>()) * rad)) : Point{1, 0};
         auto next = load(destination.p, g.moment(), false);
-        const auto choice = next->spawn(destination.p, direction, level, align);
+        // A spot lands as the game's own 移動 does (Game::arrivalFor, held on the deck); any other place
+        // on the lane the layer and the bearing choose.
+        const bool isSpot = destination.spot >= 0;
+        const auto choice = isSpot ? g.arrivalFor(*next, destination).match
+                                   : next->spawn(destination.p, direction, level, align);
         if (!choice)
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");
+        g.beginWarp(destination, "api");
         g.home = destination;
         g.start = request.value("start", 0);
         g.startPoint.reset();
@@ -1498,7 +1519,7 @@ Json Automation::execute(const Json& request) {
         g.didMove = false;
         g.keys = {};
         g.accident.reset();
-        g.changeCity(*next, true, choice);
+        g.changeCity(*next, true, isSpot ? Match{} : choice);
         city = std::move(next);
         scene.reset();
         g.setScreen(Screen::Road);

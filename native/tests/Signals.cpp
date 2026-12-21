@@ -1,36 +1,12 @@
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LogCapture.hpp"
 #include "Schemas.hpp"
 #include <functional>
-#include <iostream>
-#include <sstream>
 
 using namespace tokyo;
 namespace {
 constexpr float dt = 1.f / Game::frequency;
-// The log rows written while it lives (log() writes each to std::clog).
-class LogCapture {
-    std::ostringstream text;
-    std::streambuf* previous;
-
-  public:
-    LogCapture() : previous(std::clog.rdbuf(text.rdbuf())) {}
-    ~LogCapture() { std::clog.rdbuf(previous); }
-    LogCapture(const LogCapture&) = delete;
-    LogCapture& operator=(const LogCapture&) = delete;
-    vector<Json> rows(const string& event) const {
-        vector<Json> found;
-        std::istringstream lines(text.str());
-        for (string line; std::getline(lines, line);) {
-            const auto row = Json::parse(line, nullptr, false);
-            const bool wanted = row.is_object() && row.value("event", "") == event;
-            if (wanted)
-                found.push_back(row);
-        }
-        return found;
-    }
-};
-
 Road street(Point a, Point b, float width, int lanes, int limit = 40) {
     Road road;
     road.a = a;
