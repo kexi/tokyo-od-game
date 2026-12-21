@@ -70,7 +70,11 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
     fitLaneClearance(city, path, body);
     route = std::move(path);
     const auto& g = city.graph;
-    std::unordered_set<int> seen;
+    std::unordered_set<int> seen, driven;
+    const auto key = [](Step step) { return step.edge * 2 + int(step.sign > 0); };
+    for (const auto step : route.source)
+        if (step)
+            driven.insert(key(step));
     for (size_t j = 1; j < route.path.size(); j++) {
         const auto step = route.source[j];
         const bool separate = step && g.roads[step.edge].layer() != 0;
@@ -101,10 +105,20 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
             g.stopGrid.visit(mix(a, b, (k + .5f) / parts), 24, [&](int i) {
                 const auto& stop = g.stops[i];
                 const float alignment = dot(stop.dir, d);
-                if (alignment < .64f || seen.contains(i))
+                // On the line's own approach the turn's curve can begin before the line: the path crossed
+                // it 54° off the street, or at its edge (2 cm outside it with the car inside), or with
+                // the path already counted on the next road. checkStopLines judges the car there, so the
+                // route has the line too. Why not every line that loosely: a neighbouring approach's
+                // would stop the car for another street's light.
+                const bool own = stop.approach && driven.contains(key(stop.approach));
+                constexpr float ownAlong = .1f, otherAlong = .64f, ownBesideM = .5f;
+                if (alignment < (own ? ownAlong : otherAlong) || seen.contains(i))
                     return;
                 const float s = dot(stop.line - a, stop.dir) / alignment;
-                const bool crosses = s >= -.1f && s < len + .1f && stop.covers(a + d * s, step);
+                const Point at = a + d * s;
+                const float across = std::abs(dot(at - stop.line, left(stop.dir)));
+                const bool within = own ? across <= stop.width * .5f + ownBesideM : stop.covers(at, step);
+                const bool crosses = s >= -.1f && s < len + .1f && within;
                 if (!crosses)
                     return;
                 seen.insert(i);
@@ -118,7 +132,7 @@ Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);
 }
 float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
-                         float minimumStop, bool roadsAhead) {
+                         float minimumStop, bool judged) {
     stoppingFor = -1;
     if (route.empty())
         return 0;
@@ -146,7 +160,7 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
     // recorded runs meet (partial-routes.jsonl tokyo-queue-handover then ran into a stopped car).
     const auto first = std::lower_bound(route.at.begin(), route.at.end(), along) - route.at.begin();
     int lastEdge = m ? m.step.edge : -1;
-    for (size_t i = size_t(std::max<std::ptrdiff_t>(first, 1)); roadsAhead && i < route.at.size(); ++i) {
+    for (size_t i = size_t(std::max<std::ptrdiff_t>(first, 1)); judged && i < route.at.size(); ++i) {
         const float ahead = route.at[i - 1] - along;
         if (ahead > lookAheadM)
             break;
@@ -170,15 +184,35 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         target = std::min(target, stoppingSpeed(std::max(0, offset - 7) + corner * corner / 7.4f));
         before = after;
     }
+    // One distance for both questions below: a car that went on for a yellow it could not stop at must
+    // not be asked to stop by the other once its nose is over the line.
+    const float stoppingM = speed * speed / 11;
     for (const auto& entry : lines) {
         const float gap = entry.at - along - nose;
-        if (gap < -.16f)
+        const bool nosePast = gap < -.16f;
+        // The law asks where the car's centre is when it goes by the light (checkStopLines).
+        const float centreGap = gap + nose;
+        const bool passed = nosePast && (!judged || centreGap < 0);
+        if (passed)
             continue;
         if (gap > 65)
             break;
         const auto& stop = g.stops[entry.stop];
         const auto light = stop.signal < 0 ? Lamp::Green : g.signals[stop.signal].lamp(stop.dir, seconds);
-        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && speed * speed / 11 < gap);
+        if (nosePast) {
+            // Over the line with its nose (stopped in a queue, or switched on there), it waits for the
+            // green while its centre can still stop short, as autoDriver.ts blockAhead measures from the
+            // car's place. Why not on red alone: set off on a yellow about to end, it takes its centre
+            // over the line on the red. Why not the other cars too: nobody books them, and holding them
+            // on a crosswalk would change the queues the recorded runs meet.
+            const bool holds = light != Lamp::Green && stoppingM < centreGap;
+            if (!holds)
+                continue;
+            stoppingFor = entry.stop;
+            target = 0;
+            break;
+        }
+        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && stoppingM < gap);
         if (!brake && (!stop.mandatory || entry.at <= clearedAt))
             continue;
         if (gap < 1.9f && speed < .16f && stop.mandatory && !brake) {

@@ -1266,31 +1266,427 @@ void checkStopLines(const Catalog& catalog) {
     require(plansStop({0, 1}), "a bend through the edge of the assigned paint is still a stop");
     require(!plansStop({0, -1}), "the paint margin keeps a neighbouring lane out");
 
-    const auto violation = [&](Point waiting, float yaw, bool rotate = false) {
+    // Paths as a turn's curve leaves them: what checkStopLines judges, the route has to have.
+    const auto plansPath = [&](std::initializer_list<std::pair<Point, Step>> points) {
+        Route route;
+        for (const auto& [p, step] : points)
+            route.append(p, step);
+        Guidance guide;
+        guide.install(city, route);
+        return !guide.lines.empty();
+    };
+    require(plansPath({{{3, -12}, {0, 1}}, {{3, -2}, {0, 1}}, {{-.24f, .35f}, {0, 1}}}),
+            "a line crossed 54° off the street, the turn begun before it, is still a stop");
+    require(plansPath({{{3.2f, -12}, {0, 1}}, {{3.2f, 10}, {0, -1}}}),
+            "a line crossed at its edge with the path counted on the next road is still a stop");
+    // One car, the rules on, on the line's approach.
+    const auto start = [&](Point p) {
         Game g(catalog, city);
         g.prefs.traffic = false;
         g.prefs.rules = true;
         g.traffic = {};
         g.setScreen(Screen::Road);
-        auto& d = g.driver;
-        d = {};
-        d.belt = true;
-        d.car.p = waiting;
-        d.car.yaw = yaw;
+        g.driver = {};
+        g.driver.belt = true;
+        g.driver.car.p = p;
+        return g;
+    };
+    const auto before = [&](float metres) { return line - Point{0, metres}; };
+    // Rolls the car along the approach from where it is until its centre is `past` metres beyond.
+    const auto roll = [&](Game& g, float kmh, float past) {
+        for (int i = 0; i < 60 * Game::frequency && g.driver.car.p.z < past; ++i) {
+            g.driver.speed = kmh / 3.6f;
+            g.update(dt);
+        }
+        require(g.driver.car.p.z >= past, "the car rolls over the line");
+    };
+    const auto booked = [](const Game& g, law::Kind kind) {
+        return std::count_if(g.tickets.begin(), g.tickets.end(),
+                             [&](const Ticket& t) { return t.kind == kind; });
+    };
+    {
+        auto g = start(before(3));
         for (int i = 0; i < Game::frequency; ++i)
             g.update(dt);
-        d.car.yaw = rotate ? .55f : 0.f;
-        d.car.p = line - heading(d.car.yaw) * playerBody.halfLength - Point{0, rotate ? .006f : .01f};
-        d.speed = rotate ? .2f : 4.f;
-        d.yawRate = rotate ? -1.f : 0;
+        roll(g, 10, 4);
+        require(!booked(g, law::Kind::stopSign),
+                "一時停止: a car that stood 3 m short of the line goes on free");
+    }
+    {
+        auto g = start(before(16));
+        g.driver.speed = 10 / 3.6f;
+        roll(g, 10, 4);
+        require(booked(g, law::Kind::stopSign) == 1,
+                "一時停止: rolling over the line at 10 km/h is booked once");
+    }
+    for (const bool rolling : {false, true}) {
+        const float kmh = law::stoodKmh + (rolling ? 1 : -1);
+        auto g = start(before(3));
+        roll(g, kmh, 1);
+        require(booked(g, law::Kind::stopSign) == rolling,
+                rolling ? "一時停止: rolling over the line just above STOOD_KMH is not having stood"
+                        : "一時停止: creeping over the line just under STOOD_KMH counts as having stood");
+    }
+    for (const bool beside : {false, true}) {
+        // The line is painted across its own approach only: past its end, on the oncoming side of the
+        // street, the car has not gone over it.
+        const float across = graph.stops[0].width * .5f + (beside ? .5f : -.5f);
+        auto g = start(before(16) - Point{across, 0});
+        roll(g, 10, 4);
+        require(booked(g, law::Kind::stopSign) == !beside,
+                beside ? "一時停止: passing beside the end of the line is not a crossing"
+                       : "一時停止: crossing just inside the end of the line is booked");
+    }
+    for (const bool stale : {false, true}) {
+        // The stop ages by itself: the clock moved on while the car did not stand near the line again.
+        // From 1 m short the line is under half a second away, so the age is a second off the limit.
+        auto g = start(before(1));
         g.update(dt);
-        return g.tickets.size() == 1 && g.tickets.front().kind == law::Kind::stopSign;
+        g.ticks += uint64_t((law::stoodMs / 1000 + (stale ? 1 : -1)) * Game::frequency);
+        roll(g, 10, 4);
+        require(booked(g, law::Kind::stopSign) == stale,
+                stale ? "一時停止: a stop older than STOOD_MS no longer counts"
+                      : "一時停止: a stop just under STOOD_MS old still counts");
+    }
+    for (const bool far : {false, true}) {
+        auto g = start(before(law::stoodM + (far ? 1 : -1)));
+        g.update(dt);
+        roll(g, 10, 4);
+        require(booked(g, law::Kind::stopSign) == far,
+                far ? "一時停止: a stop farther than STOOD_M short of the line does not count"
+                    : "一時停止: a stop just within STOOD_M of the line counts");
+    }
+    {
+        // The cool-down is the Web rule's: a second pass within it is not booked, one after it is.
+        auto g = start(before(1));
+        const auto cross = [&] {
+            g.driver.car.p = before(1);
+            for (int i = 0; i < Game::frequency / 2; ++i) {
+                g.driver.speed = 20 / 3.6f;
+                g.update(dt);
+            }
+            require(g.driver.car.p.z > 1, "the car goes over the line without standing");
+        };
+        // One pass takes half a second, so the second comes half a second inside the cool-down.
+        cross();
+        g.ticks += uint64_t((law::stopSignCooldownMs / 1000 - 1) * Game::frequency);
+        cross();
+        require(booked(g, law::Kind::stopSign) == 1,
+                "一時停止: a second pass within the cool-down is not booked again");
+        g.ticks += uint64_t(Game::frequency);
+        cross();
+        require(booked(g, law::Kind::stopSign) == 2, "一時停止: a pass after the cool-down is booked again");
+    }
+    {
+        // The front bumper is what stops short of the line; the centre is what crosses it.
+        auto g = start(before(16));
+        g.driver.speed = 10 / 3.6f;
+        roll(g, 10, -.5f);
+        require(dot(g.driver.car.p, {0, 1}) + playerBody.halfLength > 1 && g.tickets.empty(),
+                "一時停止: only the nose over the line is not yet a crossing");
+    }
+    {
+        // The law follows the car's way over the line: an oncoming car's is not this line's.
+        auto g = start(line + Point{0, 3});
+        g.driver.car.yaw = pi;
+        for (int i = 0; i < 4 * Game::frequency; ++i) {
+            g.driver.speed = 10 / 3.6f;
+            g.update(dt);
+        }
+        require(g.driver.car.p.z < -3 && !booked(g, law::Kind::stopSign),
+                "一時停止: a line crossed against its direction is not judged");
+    }
+    {
+        // Put down on the far side less than LAW_JUMP_M on, the car made that way; farther, it did not.
+        for (const bool far : {false, true}) {
+            auto g = start(before(20));
+            g.driver.speed = 10 / 3.6f;
+            g.update(dt);
+            g.driver.car.p = before(far ? 20 - law::jumpM - 1 : 20 - law::jumpM + 1);
+            g.driver.speed = 10 / 3.6f;
+            g.update(dt);
+            require(booked(g, law::Kind::stopSign) == !far,
+                    far ? "a jump over the line crosses nothing" : "a short hop over the line crosses it");
+        }
+    }
+    {
+        // With the rules off the way is not followed: switched on past the line, nothing was crossed.
+        auto g = start(before(5));
+        g.driver.speed = 10 / 3.6f;
+        g.update(dt);
+        g.prefs.rules = false;
+        roll(g, 10, 4);
+        g.prefs.rules = true;
+        g.update(dt);
+        require(g.tickets.empty(), "a line crossed with the rules off is not booked once they are on");
+    }
+}
+
+// A signalled line across a 60 km/h road (the fastest limit on the streets), facing north at z = 0.
+struct LightRoad {
+    City city;
+    Point line;
+    LightRoad() {
+        Road road;
+        road.a = {0, -400};
+        road.b = {0, 400};
+        road.width = 9;
+        road.limit = 60;
+        city.graph.build({road});
+        city.indexRoadSurfaces();
+        auto& graph = city.graph;
+        line = graph.roads[0].lanePoint(1, 400);
+        graph.signals.push_back({line, {0, 1}, 0});
+        graph.stops.push_back({line, {0, 1}, 4.5f, 0, false, {}, 0, {0, 1}});
+        graph.stopGrid.add(0, line, line);
+    }
+    // From `now` on the light is `into` seconds into `lamp`.
+    void show(Lamp lamp, float now, float into = .01f) {
+        const float start = lamp == Lamp::Green    ? 0.f
+                            : lamp == Lamp::Yellow ? float(rules::TWO_PHASE_main)
+                                                   : float(rules::TWO_PHASE_main + rules::TWO_PHASE_yellow);
+        auto& signal = city.graph.signals[0];
+        const float cycle = signal.cycle();
+        signal.offset = std::fmod(start + into - std::fmod(now, cycle) + cycle, cycle);
+        require(signal.lamp({0, 1}, now) == lamp, "the light shows what the test asked for");
+    }
+};
+
+void checkRedLight(const Catalog& catalog) {
+    LightRoad street;
+    const auto start = [&](float z, float kmh) {
+        Game g(catalog, street.city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        g.driver = {};
+        g.driver.belt = true;
+        g.driver.car.p = {street.line.x, z};
+        g.driver.speed = kmh / 3.6f;
+        return g;
     };
-    const Point waiting{6.05f, -2.88f};
-    require(!violation(waiting, -1.01f), "a bumper pointing into its stop on a bend earns the stop");
-    require(violation(waiting, 0), "stopping alongside the paint gives no credit on the next approach");
-    require(violation({line.x, -18}, 0), "a stop far from the line does not release the driver");
-    require(violation({line.x, -18}, 0, true), "the bumper can cross by rotating as the car creeps");
+    const auto reds = [](const Game& g) {
+        return std::count_if(g.tickets.begin(), g.tickets.end(),
+                             [](const Ticket& t) { return t.kind == law::Kind::signal; });
+    };
+    for (const auto lamp : {Lamp::Red, Lamp::Yellow, Lamp::Green}) {
+        auto g = start(-3, 20);
+        for (int i = 0; i < Game::frequency; ++i) {
+            street.show(lamp, g.seconds + dt);
+            g.driver.speed = 20 / 3.6f;
+            g.update(dt);
+        }
+        require(g.driver.car.p.z > 1, "the car crosses the signal's line");
+        require(reds(g) == (lamp == Lamp::Red),
+                lamp == Lamp::Red      ? "赤信号: crossing the line on red is booked once"
+                : lamp == Lamp::Yellow ? "赤信号: crossing on yellow is not booked"
+                                       : "赤信号: crossing on green is not booked");
+    }
+    {
+        // Its nose goes over the line on red and the car stops there: it has not gone by the light.
+        auto g = start(-6, 10);
+        for (int i = 0; i < 3 * Game::frequency; ++i) {
+            street.show(Lamp::Red, g.seconds + dt);
+            g.driver.speed = g.driver.car.p.z < -1 ? 10 / 3.6f : 0.f;
+            g.update(dt);
+        }
+        require(g.driver.car.p.z < 0 && g.driver.car.p.z + playerBody.halfLength > 1 && !reds(g),
+                "赤信号: a car stopped with only its nose over the line is not booked");
+    }
+    {
+        // The cool-down is the Web rule's: a second red within it is not booked, one after it is.
+        auto g = start(-1, 0);
+        const auto cross = [&] {
+            g.driver.car.p = {street.line.x, -1};
+            for (int i = 0; i < Game::frequency / 2; ++i) {
+                street.show(Lamp::Red, g.seconds + dt);
+                g.driver.speed = 20 / 3.6f;
+                g.update(dt);
+            }
+            require(g.driver.car.p.z > 1, "the car goes over the signal's line");
+        };
+        // One pass takes half a second, so the second comes half a second inside the cool-down.
+        cross();
+        g.ticks += uint64_t((law::redLightCooldownMs / 1000 - 1) * Game::frequency);
+        cross();
+        require(reds(g) == 1, "赤信号: a second one within the cool-down is not booked again");
+        g.ticks += uint64_t(Game::frequency);
+        cross();
+        require(reds(g) == 2, "赤信号: another after the cool-down is booked again");
+    }
+}
+
+// On a deck above a street, the street's stop line is another level's.
+void checkStopLineUnderDeck(const Catalog& catalog) {
+    for (const bool above : {false, true}) {
+        Road street;
+        street.a = {0, -200};
+        street.b = {0, 200};
+        street.width = 9;
+        street.limit = 60;
+        Road deck = street;
+        deck.deck = true;
+        deck.forward = 2;
+        deck.backward = 0;
+        deck.y0 = deck.y1 = 8;
+        City city;
+        city.graph.build({street, deck});
+        city.indexRoadSurfaces();
+        auto& graph = city.graph;
+        const auto level = std::find_if(graph.roads.begin(), graph.roads.end(),
+                                        [&](const Road& r) { return r.deck == above; });
+        const Point line = level->lanePoint(1, distance(level->a, {0, 0}));
+        graph.stops.push_back({line, {0, 1}, 4.5f, -1, true, {}, 0, {}});
+        graph.stopGrid.add(0, line, line);
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.setScreen(Screen::Road);
+        g.driver = {};
+        g.driver.belt = true;
+        g.driver.car.p = line - Point{0, 15};
+        g.driver.car.height = above ? 8.f : 0.f;
+        g.driver.layer = above;
+        for (int i = 0; i < 8 * Game::frequency; ++i) {
+            g.driver.speed = 15 / 3.6f;
+            g.update(dt);
+        }
+        require(g.driver.layer == int(above) && g.driver.car.p.z > 2, "the car stays on its level");
+        const auto stops = std::count_if(g.tickets.begin(), g.tickets.end(),
+                                         [](const Ticket& t) { return t.kind == law::Kind::stopSign; });
+        require(stops == !above, above ? "一時停止: over a street's stop line on a deck nothing is booked"
+                                       : "一時停止: the same way over it on the street is booked");
+    }
+}
+
+// The autopilot at a light that turns yellow with it `distance` short of the line, at every distance
+// it may be at: either it stops, or its centre is over the line before the red.
+void checkPilotAtYellow(const Catalog& catalog) {
+    int stopped = 0, crossed = 0;
+    for (int distance = 2; distance <= 60; distance += 2) {
+        LightRoad street;
+        Game g(catalog, street.city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.reset({street.line.x, -300}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.guideTo({street.city.graph.roads[0].lanePoint(1, 780), "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic && !g.guide.lines.empty(), "the pilot's route has the light on it");
+        while (g.driver.car.p.z < -float(distance) && g.seconds < 90) {
+            street.show(Lamp::Green, g.seconds + dt);
+            g.update(dt);
+        }
+        require(g.driver.speed * 3.6f > 55, "the pilot reaches the light at the road's 60 km/h");
+        street.show(Lamp::Yellow, g.seconds);
+        // Up to the end of the red: a cycle that does not come round to green meanwhile.
+        const auto& light = street.city.graph.signals[0];
+        while (light.lamp({0, 1}, g.seconds) != Lamp::Green && g.driver.car.p.z <= 0)
+            g.update(dt);
+        const bool over = g.driver.car.p.z > 0;
+        if (over)
+            require(light.lamp({0, 1}, g.seconds) == Lamp::Yellow,
+                    "a pilot too close to stop at the yellow is over the line before the red");
+        ++(over ? crossed : stopped);
+        for (int i = 0; i < 3 * Game::frequency; ++i)
+            g.update(dt);
+        require(g.tickets.empty(), "the pilot is not booked at a light that turns yellow before it");
+    }
+    require(stopped > 0 && crossed > 0, "the distances cover both stopping and going on");
+}
+
+// Switched on (or left by a queue) with its nose over the line, the pilot waits for the green: on red,
+// and on a yellow that would be red before its centre is over.
+void checkPilotOverLine(const Catalog& catalog) {
+    // `leader`: a car of the traffic drives off just ahead. Behind it the pilot gives no 発進 signal
+    // (Game::pilotIndicator), whose 3 s on an open road outlast the yellow and hide a start on it.
+    const auto holds = [&](float z, Lamp lamp, float into, bool leader) {
+        LightRoad street;
+        Game g(catalog, street.city);
+        g.prefs.traffic = leader;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.reset({street.line.x, z}, {0, 1});
+        g.driver.car.p = {street.line.x, z};
+        g.setScreen(Screen::Road);
+        g.traffic.cars.clear();
+        g.traffic.people.clear();
+        g.traffic.replenish = 120;
+        if (leader) {
+            Traffic::Driver car;
+            car.pose.model = "traffic";
+            Route path;
+            path.append({street.line.x, z + 12}, {0, 1});
+            path.append({street.line.x, 390}, {0, 1});
+            car.guide.install(street.city, std::move(path), car.dimensions());
+            car.pose.p = car.guide.route.path.front();
+            car.pose.yaw = yawOf(car.guide.direction());
+            car.limit = .9f;
+            car.id = 1;
+            g.traffic.cars.push_back(std::move(car));
+        }
+        g.guideTo({street.city.graph.roads[0].lanePoint(1, 700), "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic, "the pilot starts at the line");
+        street.show(lamp, g.seconds, into);
+        const auto& light = street.city.graph.signals[0];
+        while (light.lamp({0, 1}, g.seconds + dt) != Lamp::Green) {
+            g.update(dt);
+            require(g.driver.car.p.z < 0, "the pilot holds with its nose over the line until the green");
+        }
+        for (int i = 0; i < 12 * Game::frequency; ++i)
+            g.update(dt);
+        require(g.driver.car.p.z > 5 && g.tickets.empty(), "and goes on at the green, unbooked");
+    };
+    for (const float z : {-2.f, -1.f, -.3f})
+        holds(z, Lamp::Red, .01f, false);
+    // Tenths of a second of the yellow left: from too short to reach the line to nearly enough.
+    for (const float z : {-2.f, -1.5f, -1.f, -.5f})
+        for (int left = 3; left <= 15; ++left)
+            holds(z, Lamp::Yellow, float(rules::TWO_PHASE_yellow) - float(left) * .1f, true);
+}
+
+// Through a T-junction from a side street with a 止まれ sign, laid by Graph::controls from the survey.
+void checkPilotAtStopSign(const Catalog& catalog) {
+    const auto lane = [](Point a, Point b, float width) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = width;
+        r.limit = 40;
+        return r;
+    };
+    City city;
+    auto& graph = city.graph;
+    graph.build({lane({-200, 0}, {0, 0}, 8), lane({0, 0}, {200, 0}, 8), lane({0, -150}, {0, 0}, 6)});
+    const Ring signs = {{0, -5}};
+    graph.controls({}, signs, {}, {});
+    city.indexRoadSurfaces();
+    require(graph.stops.size() == 1 && graph.stops[0].mandatory,
+            "the sign lays one stop line on the side street");
+    const Point goals[] = {{-150, 0}, {150, 0}};
+    for (const auto goal : goals) {
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.prefs.rules = true;
+        g.traffic = {};
+        g.reset({0, -100}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.guideTo({goal, "終点", "point", ""});
+        g.action(Action::Pilot);
+        bool stood = false;
+        const auto line = graph.stops[0].line;
+        for (int i = 0; i < 90 * Game::frequency && g.automatic && !g.record.trips; ++i) {
+            g.update(dt);
+            const bool atLine = std::abs(g.driver.car.p.z - line.z) < 6 && g.driver.groundSpeed() < .01f;
+            stood |= atLine;
+        }
+        require(stood && g.record.trips == 1, "the pilot stops at the sign and arrives");
+        require(g.tickets.empty(), "the pilot through a junction with a 止まれ sign is not booked");
+    }
 }
 
 void checkWalking(const Catalog& catalog) {
@@ -1443,6 +1839,11 @@ void checkPhysics(const Catalog& catalog) {
     checkStatutoryLimitBySurvey(catalog);
     checkPilotSlowsAhead(catalog);
     checkStopLines(catalog);
+    checkRedLight(catalog);
+    checkStopLineUnderDeck(catalog);
+    checkPilotAtYellow(catalog);
+    checkPilotOverLine(catalog);
+    checkPilotAtStopSign(catalog);
     checkWalking(catalog);
     checkTaxiSpace(catalog);
     checkBoarding(catalog, city);
