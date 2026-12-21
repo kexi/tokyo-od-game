@@ -1,5 +1,6 @@
 # The far traffic's lights (src/world/farLights*.ts): the assumptions, the slots' layout, the hour's
-# traffic and the darkness they come up at, read from the Web game at configure time.
+# traffic, the darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts),
+# read from the Web game at configure time.
 # Why not a build-time step: lint-mac only configures, and clang-tidy needs the header to exist.
 # Why a file of its own rather than StreetRules.cmake: the far-lights batches touch it, the streets do not.
 read_rules(farAssumptionsTs world/farLightsAssumptions)
@@ -8,6 +9,8 @@ read_rules(farLightsTs world/farLights)
 read_rules(farDataTs world/farLightsData)
 read_rules(volumeTableTs world/trafficVolumeTable)
 read_rules(streetLightsTs world/streetLights)
+read_rules(atmosphereTs world/atmosphere)
+read_rules(environmentTs world/environment)
 
 set(header "#pragma once\nnamespace tokyo::rules::far {\n")
 set(farNumber "(-?[0-9][0-9_]*([.][0-9]+)?([eE]-?[0-9]+)?)")
@@ -160,6 +163,20 @@ string(APPEND header "inline constexpr float HOURLY_VOLUME[24] = {${hourList}};\
 
 # streetLights.ts darkness(): what rain clouds add to the night factor.
 far_number(RAIN_DARKNESS streetLightsTs "export const RAIN_DARKNESS = ([0-9.]+);")
+
+# The haze the lights shine through (atmosphere.ts lightThrough, environment.ts update), for their drawing.
+# Why not the Mac's own fog: at night it is about six times as thick, and would put out a lamp 5 km off.
+far_number(LIGHT_FLOOR atmosphereTs "export const LIGHT_FLOOR = ([0-9.]+);")
+far_number(VISIBILITY_DEPTH atmosphereTs "export const VISIBILITY_DEPTH = ([0-9.]+);")
+far_number(LEAST_VISIBILITY atmosphereTs "export const LEAST_VISIBILITY = ([0-9_.]+);")
+string(REGEX MATCH "export const VISIBILITY = [{]([^}]+)[}]" visibility "${environmentTs}")
+foreach(key clear rain)
+    far_number(VISIBILITY_${key} visibility "${key}: ([0-9_.]+)")
+endforeach()
+string(REGEX MATCH "export const HAZE_HEIGHT = [{]([^}]+)[}]" hazeHeight "${environmentTs}")
+foreach(key dry overcast)
+    far_number(HAZE_HEIGHT_${key} hazeHeight "${key}: ([0-9_.]+)")
+endforeach()
 
 string(APPEND header "} // namespace tokyo::rules::far\n")
 file(WRITE "${CMAKE_BINARY_DIR}/FarLightRules.in" "${header}")

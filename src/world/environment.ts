@@ -59,6 +59,11 @@ export type Observation = {
   time: string;
 };
 
+/** Typical visibility (m) where none is observed: a clear Tokyo day, steady rain. */
+export const VISIBILITY = { clear: 25000, rain: 4000 };
+/** Scale height (m) of the haze under a clear sky and a full overcast (the cloud's share between). */
+export const HAZE_HEIGHT = { dry: 1100, overcast: 2500 };
+
 const RAIN_DROPS = 5000;
 const RAIN_BOX = 90;
 /** Seconds for the sky and the light to turn from fair to rain or back. */
@@ -259,13 +264,13 @@ export class Environment {
 
   /**
    * Meteorological visibility (m): observed in リアル weather when the neighbours report it,
-   * otherwise typical values (a clear Tokyo day ~25 km; steady rain ~4 km).
+   * otherwise typical values (VISIBILITY).
    */
   visibility(raining = this.isRaining()): number {
     const observed = this.weatherMode === "real" ? this.observation?.visibility : null;
     // 20000 is the instrument's ceiling ("20 km or more"): read it as a clear day.
-    if (observed != null) return observed >= 20000 ? 25000 : observed;
-    return raining ? 4000 : 25000;
+    if (observed != null) return observed >= 20000 ? VISIBILITY.clear : observed;
+    return raining ? VISIBILITY.rain : VISIBILITY.clear;
   }
 
   /** How hard it rains now (mm/h): the windscreen's drops and the cabin's rain (weatherSpells.ts). */
@@ -364,7 +369,7 @@ export class Environment {
       : extinction;
     ATMOSPHERE.fogAtmo.x = this.extinction;
     // Rain fills the whole column; dry haze sits in the lowest ~1 km of the boundary layer.
-    ATMOSPHERE.fogAtmo.y = MathUtils.lerp(1100, 2500, cloud);
+    ATMOSPHERE.fogAtmo.y = MathUtils.lerp(HAZE_HEIGHT.dry, HAZE_HEIGHT.overcast, cloud);
     ATMOSPHERE.fogSun.x = lightDir.x;
     ATMOSPHERE.fogSun.y = lightDir.y;
     ATMOSPHERE.fogSun.z = lightDir.z;
