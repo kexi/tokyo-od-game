@@ -114,6 +114,9 @@ struct Catalog {
     mutable vector<atlas::IntRing> outline;
     mutable vector<far::LightPath> farLightPaths;
 };
+// Whether a building at `p` gives way to a landmark's own model: in its footprint or within `pad` of its
+// place (the town's buildings and the far skyline's alike; the Rainbow Bridge stands over none).
+bool landmarkSite(const Catalog& catalog, Point p, float pad);
 
 struct Triangle {
     std::array<Point, 3> p;

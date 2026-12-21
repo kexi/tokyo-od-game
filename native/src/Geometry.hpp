@@ -2,6 +2,7 @@
 #include "Cabin.hpp"
 #include "City.hpp"
 #include "FarGround.hpp"
+#include "FarSkyline.hpp"
 #include "Models.hpp"
 #include "OpticsRules.hpp"
 #include "PhysicsRules.hpp"
@@ -118,6 +119,10 @@ struct Scene {
     // The ground beyond the city's own to the horizon, or none (offline, a recording without it): the haze
     // then stays the old thick one, which hides where the city's ground ends.
     std::shared_ptr<const far::FarGround> farGround;
+    // The far skyline (FarSkyline.hpp) and the indices of it this scene draws: none without the far ground,
+    // whose thin haze it stands in (under the old thick fog it would be a wall of towers at the city's end).
+    std::shared_ptr<const far::FarSkyline> farSkyline;
+    vector<uint32_t> farSkylineShown;
     // Why once a scene rather than the Web's laying again every 600 m: the Mac builds the city and its
     // scene again within 300 m of the player, inside the REBUILD_M the slots reach past the lights' reach.
     far::Layout farLights;
@@ -125,7 +130,8 @@ struct Scene {
     uint64_t serial;
     enum class Usage { Render, Inspect };
     Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render,
-          std::shared_ptr<const far::FarGround> ground = nullptr);
+          std::shared_ptr<const far::FarGround> ground = nullptr,
+          std::shared_ptr<const far::FarSkyline> skyline = nullptr);
     void prepareLighting(const City& city, const Catalog& catalog);
 };
 struct Wheel {

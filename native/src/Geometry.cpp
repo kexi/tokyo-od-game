@@ -1237,11 +1237,29 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     farLights = far::layAround(catalog.farPaths(), city.center, ground);
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage,
-             std::shared_ptr<const far::FarGround> ground)
+             std::shared_ptr<const far::FarGround> ground, std::shared_ptr<const far::FarSkyline> skyline)
     : farGround(std::move(ground)) {
     static std::atomic<uint64_t> built{0};
     serial = ++built;
     Builder(*this, city, catalog, materials).build();
+    if (farGround && skyline) {
+        const auto began = std::chrono::steady_clock::now();
+        farSkyline = std::move(skyline);
+        // The city's own copy of a building wins: drawn with its windows, and cut under a deck where the
+        // far one would come up through it (the Web cuts the far tiles' decks as well: buildings.ts
+        // cutDecks). Why not leave both to FAR_DEPTH_PUSH as the Web: the Mac has no cuts for the far copy.
+        farSkylineShown = far::shownIndices(*farSkyline, [&](Point p) {
+            bool covered = false;
+            city.buildingGrid.visit(p, 0,
+                                    [&](int i) { covered = covered || city.buildings[size_t(i)].covers(p); });
+            return covered;
+        });
+        log("far_skyline_shown", {{"tiles", farSkyline->tiles.size()},
+                                  {"triangles", farSkylineShown.size() / 3},
+                                  {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                     std::chrono::steady_clock::now() - began)
+                                                     .count()}});
+    }
     if (usage == Usage::Render)
         prepareLighting(city, catalog);
     size_t triangles = 0;

@@ -1,0 +1,285 @@
+#include "FarSkyline.hpp"
+#include "FacadeRules.hpp"
+
+namespace tokyo::far {
+namespace {
+namespace rule = rules::far;
+// A model's address (buildings.ts isRenderable): content that is not another tileset.
+bool renderable(const Json& tile) {
+    const auto uri = tileset::link(tile);
+    return !uri.empty() && !uri.ends_with(".json");
+}
+float errorOf(const Json& tile) {
+    return tile.value("geometricError", 0.f);
+}
+} // namespace
+
+void pruneTree(Json& tile, float minError, float firstMinError, bool hasContentAbove) {
+    if (!tile.contains("children") || !tile.at("children").is_array() || tile.at("children").empty())
+        return;
+    auto& children = tile.at("children");
+    const bool hasContent = renderable(tile);
+    if (hasContent) {
+        const bool hasFiner = std::any_of(children.begin(), children.end(),
+                                          [&](const Json& c) { return errorOf(c) < minError; });
+        if (hasFiner) {
+            children = Json::array();
+            return;
+        }
+    } else {
+        const float least = hasContentAbove ? minError : firstMinError;
+        Json kept = Json::array();
+        for (auto& c : children) {
+            const bool coarse = !renderable(c) || errorOf(c) >= least;
+            if (coarse)
+                kept.push_back(std::move(c));
+        }
+        children = std::move(kept);
+    }
+    for (auto& c : children)
+        pruneTree(c, minError, firstMinError, hasContentAbove || hasContent);
+}
+
+float screenError(float geometricError, float distance) {
+    const float perMetre = 2 * std::tan(screenFov * .5f * pi / 180) / screenRows;
+    return geometricError / (std::max(distance, 1.f) * perMetre);
+}
+
+namespace {
+void walk(const Json& node, const string& base, Point centre, const tileset::Transform& parent,
+          vector<SkylineFile>& out, int depth) {
+    const float gap = tileset::gapToTile(node, centre);
+    const bool beyond = gap > rule::SKYLINE_RADIUS || depth > 32;
+    if (beyond)
+        return;
+    const auto transform = tileset::combined(parent, node);
+    const auto& children = arrayOf(node, "children");
+    const bool model = renderable(node);
+    const float error = errorOf(node);
+    const bool noFiner =
+        std::any_of(children.begin(), children.end(), [&](const Json& c) { return errorOf(c) >= error; });
+    const bool refines =
+        !children.empty() && (!model || noFiner || screenError(error, gap) > rule::SKYLINE_ERROR_TARGET);
+    const bool additive = node.value("refine", "") == "ADD";
+    if (model && (!refines || additive)) {
+        const auto uri = tileset::link(node);
+        out.push_back({uri.starts_with("https://") ? uri : base + uri, transform, error, gap});
+    }
+    if (!refines)
+        return;
+    for (const auto& child : children)
+        walk(child, base, centre, transform, out, depth + 1);
+}
+} // namespace
+void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out) {
+    walk(root, base, centre, tileset::identity, out, 0);
+}
+
+size_t SkylineTile::bytes() const {
+    return vertices.size() * sizeof(SkylineVertex) + indices.size() * sizeof(uint32_t) +
+           buildings.size() * sizeof(SkylineBuilding) + url.size();
+}
+
+SkylineTile skylineTile(string url, const vector<Building>& buildings,
+                        const std::function<bool(Point)>& cut) {
+    SkylineTile tile;
+    tile.url = std::move(url);
+    // Geometry.cpp's roof colour, sRGB as the city's vertex colours.
+    constexpr std::array<float, 3> roof{150.f / 255, 150.f / 255, 144.f / 255};
+    for (const auto& b : buildings) {
+        const Point p = b.box.center();
+        const bool lost = b.faces.empty() || b.top <= b.bottom || b.open || (cut && cut(p));
+        if (lost)
+            continue;
+        const auto face = district::facade(b);
+        const uint32_t seed = seedAt(p);
+        // The city's tone for the building (Geometry.cpp building), so a tower reads alike near and far.
+        const float k = .80f + random01(seed) * .27f;
+        const std::array<float, 3> tone{k, k * (.94f + random01(seed + 1) * .10f),
+                                        k * (.9f + random01(seed + 2) * .17f)};
+        const float code = float(face.use) + (face.shopFront ? .5f : 0.f);
+        SkylineBuilding out{b.box, uint32_t(tile.indices.size()), 0};
+        for (const auto& tri : b.faces) {
+            std::array<std::array<float, 3>, 3> v{};
+            for (int i = 0; i < 3; ++i)
+                v[size_t(i)] = {tri.p[size_t(i)].x, tri.y[size_t(i)], tri.p[size_t(i)].z};
+            const std::array<float, 3> e1{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]},
+                e2{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+            std::array<float, 3> n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
+                                   e1[0] * e2[1] - e1[1] * e2[0]};
+            const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            if (size < 1e-6f)
+                continue;
+            for (auto& c : n)
+                c /= size;
+            // As the city's walls: a roof faces up, a wall out of the building's middle.
+            const bool isRoof = std::abs(n[1]) > .55f;
+            const Point outward{v[0][0] - p.x, v[0][2] - p.z};
+            const bool flips = isRoof ? n[1] < 0 : n[0] * outward.x + n[2] * outward.z < 0;
+            if (flips)
+                for (auto& c : n)
+                    c = -c;
+            const auto first = uint32_t(tile.vertices.size());
+            for (const auto& q : v) {
+                const auto& colour = isRoof ? roof : tone;
+                tile.vertices.push_back({q[0], q[1], q[2], n[0], n[1], n[2], colour[0], colour[1], colour[2],
+                                         float(face.style), (q[1] - b.bottom) / face.storeyM,
+                                         isRoof ? -1.f : code});
+            }
+            tile.indices.insert(tile.indices.end(), {first, first + 1, first + 2});
+        }
+        out.count = uint32_t(tile.indices.size()) - out.first;
+        if (out.count)
+            tile.buildings.push_back(out);
+    }
+    return tile;
+}
+
+size_t FarSkyline::buildings() const {
+    size_t n = 0;
+    for (const auto& t : tiles)
+        n += t->buildings.size();
+    return n;
+}
+size_t FarSkyline::vertices() const {
+    size_t n = 0;
+    for (const auto& t : tiles)
+        n += t->vertices.size();
+    return n;
+}
+size_t FarSkyline::triangles() const {
+    size_t n = 0;
+    for (const auto& t : tiles)
+        n += t->indices.size() / 3;
+    return n;
+}
+size_t FarSkyline::bytes() const {
+    size_t n = 0;
+    for (const auto& t : tiles)
+        n += t->bytes();
+    return n;
+}
+
+std::shared_ptr<const SkylineTile> SkylineCache::find(const string& url) {
+    const std::lock_guard guard(mutex);
+    const auto it = items.find(url);
+    if (it == items.end())
+        return nullptr;
+    it->second.age = ++age;
+    return it->second.tile;
+}
+void SkylineCache::put(std::shared_ptr<const SkylineTile> tile) {
+    const std::lock_guard guard(mutex);
+    const auto size = tile->bytes();
+    auto [it, added] = items.try_emplace(tile->url, Entry{tile, ++age});
+    if (!added) {
+        held -= it->second.tile->bytes();
+        it->second = {std::move(tile), age};
+    }
+    held += size;
+    // The one just put stays even alone over the limit: it is about to be drawn.
+    while (held > limit && items.size() > 1) {
+        auto old = std::min_element(items.begin(), items.end(),
+                                    [](const auto& a, const auto& b) { return a.second.age < b.second.age; });
+        held -= old->second.tile->bytes();
+        items.erase(old);
+    }
+}
+size_t SkylineCache::bytes() const {
+    const std::lock_guard guard(mutex);
+    return held;
+}
+size_t SkylineCache::size() const {
+    const std::lock_guard guard(mutex);
+    return items.size();
+}
+
+SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree) {
+    SkylinePlan plan;
+    struct Ward {
+        float gap;
+        string url;
+    };
+    vector<Ward> wards;
+    for (const auto& url : roots) {
+        const auto root = tree(url);
+        if (!root) {
+            ++plan.rootsMissing;
+            continue;
+        }
+        for (const auto& ward : arrayOf(root->at("root"), "children")) {
+            const auto path = tileset::link(ward);
+            const float gap = tileset::gapToTile(ward, centre);
+            const bool within = path.ends_with(".json") && gap <= rule::SKYLINE_RADIUS;
+            if (within)
+                wards.push_back({gap, path});
+        }
+    }
+    std::sort(wards.begin(), wards.end(),
+              [](const Ward& a, const Ward& b) { return std::tie(a.gap, a.url) < std::tie(b.gap, b.url); });
+    plan.wards = int(wards.size());
+    for (const auto& ward : wards) {
+        const auto root = tree(ward.url);
+        if (!root) {
+            ++plan.wardsMissing;
+            continue;
+        }
+        const auto base = ward.url.substr(0, ward.url.rfind('/') + 1);
+        coarseFiles(root->at("root"), base, centre, plan.files);
+    }
+    std::stable_sort(plan.files.begin(), plan.files.end(), [](const SkylineFile& a, const SkylineFile& b) {
+        return std::tie(a.distance, a.url) < std::tie(b.distance, b.url);
+    });
+    return plan;
+}
+
+vector<uint32_t> shownIndices(const FarSkyline& skyline, const std::function<bool(Point)>& nearCovers) {
+    vector<uint32_t> out;
+    uint32_t base = 0;
+    for (const auto& tile : skyline.tiles) {
+        for (const auto& b : tile->buildings) {
+            const bool covered = nearCovers && nearCovers(b.box.center());
+            if (covered)
+                continue;
+            for (uint32_t i = b.first; i < b.first + b.count; ++i)
+                out.push_back(base + tile->indices[i]);
+        }
+        base += uint32_t(tile->vertices.size());
+    }
+    return out;
+}
+
+std::shared_ptr<const FarSkyline> patternSkyline(Point centre) {
+    auto skyline = std::make_shared<FarSkyline>();
+    skyline->centre = centre;
+    vector<Building> towers;
+    for (int i = 0; i < 9; ++i) {
+        const float away = 3000 + 500 * float(i), across = 260 * float(i % 3 - 1);
+        // North-west: −x is west, −z north.
+        const Point p = centre + Point{-away * .7f - across * .7f, -away * .7f + across * .7f};
+        const float half = 22 + 6 * float(i % 4), height = 120 + 300 * random01(uint32_t(i) * 977u + 5u);
+        // patternGround's hills under it.
+        const float foot = 6 + 5 * std::sin((p - centre).x / 1700) * std::cos((p - centre).z / 2300);
+        Building b;
+        b.bottom = foot;
+        b.top = foot + height;
+        b.record.seed = uint32_t(i) * 7919u + 13u;
+        b.record.storeys = uint8_t(std::min(height / 4, 250.f));
+        const std::array<Point, 4> c{p + Point{-half, -half}, p + Point{half, -half}, p + Point{half, half},
+                                     p + Point{-half, half}};
+        for (auto q : c)
+            b.box.add(q);
+        for (size_t k = 0; k < 4; ++k) {
+            const auto a = c[k], d = c[(k + 1) % 4];
+            b.faces.push_back({{a, d, d}, {b.bottom, b.bottom, b.top}});
+            b.faces.push_back({{a, d, a}, {b.bottom, b.top, b.top}});
+            b.walls.emplace_back(a, d);
+        }
+        b.faces.push_back({{c[0], c[1], c[2]}, {b.top, b.top, b.top}});
+        b.faces.push_back({{c[0], c[2], c[3]}, {b.top, b.top, b.top}});
+        towers.push_back(std::move(b));
+    }
+    skyline->tiles.push_back(std::make_shared<SkylineTile>(skylineTile("pattern", towers, nullptr)));
+    return skyline;
+}
+} // namespace tokyo::far

@@ -785,6 +785,68 @@
       "minimum": 0,
       "description": "The same, drawn directly"
     },
+    "farSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
+    "cacheBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles kept between gatherings, by their bytes (far_skyline_ready)"
+    },
+    "wards": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The municipalities whose PLATEAU tileset comes within the far skyline's radius"
+    },
+    "wardsSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Those of them (and of the prefectures' roots) not to be had: a recording without them, a failure"
+    },
+    "tilesSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's coarse tiles chosen that a recording lacks or that failed"
+    },
+    "skylineDayPixels": {
+      "type": "integer",
+      "description": "Pixels the made-up far skyline changes by day, from 150 m over the car (far_skyline_verified)"
+    },
+    "skylineDayContrast": {
+      "type": "number",
+      "description": "Their mean change of display luma"
+    },
+    "skylineTopContrast": {
+      "type": "number",
+      "description": "The same over the upper quarter of their rows: the towers' tops"
+    },
+    "skylineFootContrast": {
+      "type": "number",
+      "description": "The same over the lower quarter: their feet, deeper in the haze"
+    },
+    "skylineNightPixels": {
+      "type": "integer",
+      "description": "Pixels it changes at night"
+    },
+    "skylineNightLuma": {
+      "type": "number",
+      "description": "Their mean display luma at night"
+    },
+    "skylineNightSkyLuma": {
+      "type": "number",
+      "description": "The same pixels' without the skyline"
+    },
+    "skylineNightWarmth": {
+      "type": "number",
+      "description": "Red over blue of them at night (the offices' lamps are near white)"
+    },
     "farLightSlots": {
       "type": "integer",
       "minimum": 0,
@@ -1043,6 +1105,9 @@
             },
             "farGroundTiles": {
               "$ref": "#/definitions/distribution"
+            },
+            "farSkylineTiles": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -1062,7 +1127,8 @@
             "instanceBytes",
             "glassPasses",
             "farLightSlots",
-            "farGroundTiles"
+            "farGroundTiles",
+            "farSkylineTiles"
           ],
           "additionalProperties": false
         },
@@ -1784,6 +1850,72 @@
     {
       "properties": {
         "event": {
+          "enum": ["far_skyline_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "buildings",
+        "triangles",
+        "bytes",
+        "cacheBytes",
+        "wards",
+        "wardsSkipped",
+        "tilesSkipped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_skipped"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "wards", "wardsSkipped", "tilesSkipped", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_shown"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "triangles", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "skylineDayPixels",
+        "skylineDayContrast",
+        "skylineTopContrast",
+        "skylineFootContrast",
+        "skylineNightPixels",
+        "skylineNightLuma",
+        "skylineNightSkyLuma",
+        "skylineNightWarmth",
+        "backend",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["far_lights_laid"]
         },
         "level": {
@@ -2250,7 +2382,9 @@
         "farLightSlots",
         "directFarLightSlots",
         "farGroundTiles",
-        "directFarGroundTiles"
+        "directFarGroundTiles",
+        "farSkylineTiles",
+        "directFarSkylineTiles"
       ]
     },
     {

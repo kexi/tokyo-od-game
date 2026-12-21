@@ -44,11 +44,12 @@ struct Region {
     Scene scene;
     Renderer::Upload upload;
     Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, Moment when,
-           arrival::Progress& progress, std::shared_ptr<const far::FarGround> ground = nullptr)
+           arrival::Progress& progress, std::shared_ptr<const far::FarGround> ground = nullptr,
+           std::shared_ptr<const far::FarSkyline> skyline = nullptr)
         : city((progress.begin(arrival::Stage::Install, 3), catalog), center, std::move(survey),
                when.minutes(), when.weekday),
           scene((progress.finish(), city), catalog, renderer.materials(), Scene::Usage::Render,
-                std::move(ground)),
+                std::move(ground), std::move(skyline)),
           upload((progress.finish(), renderer).prepareScene(scene)) {
         progress.finish();
         // This desktop region will only be installed once. Retain the bounds,
@@ -73,6 +74,11 @@ struct Journey {
     std::future<std::shared_ptr<const far::FarGround>> horizon;
     bool horizonArrived = false;
     float retryHorizon = 0;
+    // The far skyline, fetched on its own after the ground (it stands in the ground's thin haze): its
+    // tiles and the municipalities' trees take longer, and the region is built again once it is in.
+    std::future<std::shared_ptr<const far::FarSkyline>> skyline;
+    bool skylineArrived = false;
+    float retrySkyline = 0;
     Point request{};
     // The pending region's, shared with the thread that loads it.
     std::shared_ptr<arrival::Progress> progress;
@@ -94,6 +100,8 @@ struct Journey {
             pending.wait();
         if (horizon.valid())
             horizon.wait();
+        if (skyline.valid())
+            skyline.wait();
     }
     // The surveyed town is in and the ground round it is not, nor has a fetch of it just failed.
     bool wantsHorizon() const {
@@ -135,6 +143,46 @@ struct Journey {
             }
         });
     }
+    // The ring round the town is in and the skyline round it is not, nor has a gathering just failed.
+    bool wantsSkyline() const {
+        const bool surveyed = game.streaming() && game.city->survey.online() && !game.relocation;
+        const auto center = game.city->center;
+        return surveyed && retrySkyline <= 0 && stream.farCurrent(center) && !stream.skylineCurrent(center);
+    }
+    // Gathers the skyline round the car when the one held no longer serves it, and again a minute after
+    // a failure. After the ground's ring, never beside it: both come from the same servers as the town.
+    void updateSkyline(float dt) {
+        retrySkyline -= dt;
+        const bool arrived = skyline.valid() && skyline.wait_for(0s) == std::future_status::ready;
+        if (arrived) {
+            const auto got = skyline.get();
+            const bool drawn = got && region && region->scene.farSkyline == got;
+            skylineArrived |= got && !drawn;
+            retrySkyline = got ? 0.f : 60.f;
+        }
+        const bool idle = !skyline.valid() && !horizon.valid() && !pending.valid();
+        if (!idle || !wantsSkyline())
+            return;
+        skyline = std::async(std::launch::async, [this, center = game.city->center,
+                                                  origin = Trace::current()] {
+            const auto pool = autoreleasePool();
+            const TraceSpan span("skyline", {}, origin);
+            const auto began = std::chrono::steady_clock::now();
+            // Why not let it reach skyline.get(): the window would close over towers it can do without.
+            try {
+                return stream.skyline(center);
+            } catch (const std::exception& e) {
+                const auto spent = std::chrono::steady_clock::now() - began;
+                log("far_skyline_skipped",
+                    {{"reason", e.what()},
+                     {"wards", 0},
+                     {"wardsSkipped", 0},
+                     {"tilesSkipped", 0},
+                     {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+                return std::shared_ptr<const far::FarSkyline>{};
+            }
+        });
+    }
     void start(Point p, bool load) {
         request = p;
         online = load;
@@ -142,6 +190,7 @@ struct Journey {
         warping = bool(game.relocation);
         game.refresh = false;
         horizonArrived = false;
+        skylineArrived = false;
         game.environment.loading = true;
         game.environment.loaded = 0;
         progress = std::make_shared<arrival::Progress>();
@@ -160,7 +209,8 @@ struct Journey {
                                      next = stream.load(p, true, told.get());
                                  // Only what is here already: the region never waits for the horizon.
                                  return std::make_unique<Region>(catalog, renderer, p, std::move(next), time,
-                                                                 *told, load ? stream.farHeld(p) : nullptr);
+                                                                 *told, load ? stream.farHeld(p) : nullptr,
+                                                                 load ? stream.skylineHeld(p) : nullptr);
                              });
     }
     void update(float dt) {
@@ -176,6 +226,7 @@ struct Journey {
             }
         }
         updateHorizon(dt);
+        updateSkyline(dt);
         waitLive -= dt;
         if (game.streaming() && !live.valid() && waitLive <= 0) {
             // The tide table of the game's year rides the live cycle: asked for once a year, so the
@@ -225,6 +276,10 @@ struct Journey {
                     const bool standsOnRing = ground && ground == stream.farHeld(region->city.center);
                     if (standsOnRing)
                         horizonArrived = false;
+                    const auto& towers = region->scene.farSkyline;
+                    const bool standsOnSkyline = towers && towers == stream.skylineHeld(region->city.center);
+                    if (standsOnSkyline)
+                        skylineArrived = false;
                     game.relocation.reset();
                     if (retry > 0)
                         game.say("通信できないため同梱の道路データで続行します", false, 5);
@@ -248,7 +303,7 @@ struct Journey {
             live ? now.minutes() / 5 != built.minutes() / 5 : now.minutes() != built.minutes();
         const bool changeTime = changeMinute || now.date != built.date;
         const bool needStream = wantsStreets();
-        const bool newHorizon = horizonArrived && game.streaming();
+        const bool newHorizon = (horizonArrived || skylineArrived) && game.streaming();
         if (game.relocation || game.refresh || moving || needStream || changeTime || newHorizon) {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
             const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
@@ -259,7 +314,8 @@ struct Journey {
     bool wantsStreets() const { return game.streaming() && !game.city->survey.online() && retry <= 0; }
     // Something is loading or has to: the window keeps going for it even behind another one.
     bool busy() const {
-        const bool ground = horizon.valid() || horizonArrived || wantsHorizon();
+        const bool ground = horizon.valid() || horizonArrived || wantsHorizon() || skyline.valid() ||
+                            skylineArrived || wantsSkyline();
         return pending.valid() || game.relocation || wantsStreets() || ground || game.environment.arrival;
     }
     // The loading screen (Arrival.hpp) over a start whose town is not in, and over every warp. Why a

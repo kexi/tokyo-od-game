@@ -948,6 +948,83 @@ fragment float4 farLand(FarSurface v [[stage_in]],constant Globals& g [[buffer(1
     return float4(max(hazed(col,ray,airlight(-view,g),g),float3(0)),1.);
 }
 
+// ---- The far skyline: src/world/facade.ts's farFacadeMaterial ----
+// far::SkylineVertex in FarSkyline.hpp, field for field.
+struct FarFacadeVertex {
+    packed_float3 point, normal, tone;
+    float layer, storey, code;
+};
+struct FarFacade {
+    float4 position [[position]];
+    float3 point, normal, tone; // the building's place, without the Earth's curve
+    float storey;
+    float layer [[flat]], code [[flat]];
+};
+// The far windows' lamps as the Web's (facade.ts lampColour, USE_K_MEAN, USE_POWER), by the Mac's use.
+constant float useK[4]=FAR_USE_K_MEAN,usePower[4]=FAR_USE_POWER;
+float3 lampColour(float k) {
+    const float s=k*4.;
+    float3 c=mix(RAMP_0,RAMP_1,saturate(s));
+    c=mix(c,RAMP_2,saturate(s-1.));
+    c=mix(c,RAMP_3,saturate(s-2.));
+    return mix(c,RAMP_4,saturate(s-3.));
+}
+// The Mac's one scale on them: the Web's night exposure over the Mac's (0.8 against .91 + .68 in
+// exposureAt), as the far ground's glow takes its photoGain and glowGain. Why not the city's own windows'
+// level (windowLight, some 0.34 of a lamp on a lit pane): averaged over a wall 5 km off that put the
+// towers out in the haze, where the Web's lamps, above 1, keep them lit.
+constant float windowGain=.5;
+// As the far ground: the Earth's curve from the eye and FAR_DEPTH_PUSH along the ray, so a tower stands
+// on the ground it is drawn over, and the city's own copy of a building wins wherever both are drawn.
+vertex FarFacade farSkyline(uint id [[vertex_id]],const device FarFacadeVertex* mesh [[buffer(0)]],
+                            constant Globals& g [[buffer(1)]],constant FarPlace& f [[buffer(2)]]) {
+    const FarFacadeVertex a=mesh[id];
+    FarFacade v;
+    v.point=a.point;v.normal=a.normal;v.tone=a.tone;
+    v.layer=a.layer;v.storey=a.storey;v.code=a.code;
+    float3 q=v.point-g.eye.xyz;
+    q.y-=dot(q.xz,q.xz)*f.own.z;
+    q*=FAR_DEPTH_PUSH;
+    v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
+    return v;
+}
+// No window by window, no rooms, no rain: a wall is its style's average colour and window share (the
+// façade image's last level), lit at night storey by storey by the hour's share for its use, the share
+// itself once a storey is under a pixel; then the same haze as everything else.
+fragment float4 farFacade(FarFacade v [[stage_in]],constant Globals& g [[buffer(1)]],
+                          texture2d_array<float> images [[texture(0)]]) {
+    const float day=g.sun.w,dusk=g.sky.x,rain=g.up.w;
+    const float3 ray=v.point-g.eye.xyz;
+    const float3 view=-normalize(ray);
+    float3 n=normalize(v.normal);
+    const bool wall=v.code>=0.;
+    const float4 mean=images.sample(tileSampler,float2(.5),uint(v.layer),level(16.));
+    const float3 albedo=wall?v.tone*mean.rgb:v.tone;
+    const float share=wall?mean.a:0.;
+    const float3 base=pow(max(albedo,float3(.001)),float3(2.2));
+    const float3 sunlight=sunColor(dusk)*day*(1.-rain*.94);
+    float3 col=base*(skylight(n.y,day,rain)+sunlight*saturate(dot(n,g.sun.xyz)));
+    // The sky in the glass, as the city's windows take the city's reflection.
+    const float f2=(1.-saturate(dot(n,view)))*(1.-saturate(dot(n,view)));
+    col+=airlight(reflect(-view,n),g)*share*(.07+.75*f2*f2+.095);
+    if(wall){
+        const uint use=min(uint(v.code),3u);
+        const float rate=float(g.windows[use].x)*(1./255.);
+        const float seed=hash(v.tone.rg*float2(241.,521.));
+        const float most=clamp(rate*(seed+WINDOWS_spread),0.,WINDOWS_most);
+        const float pick=hash(float2(floor(v.storey)+.5,seed*313.));
+        const float under=smoothstep(WINDOWS_fadeFrom,WINDOWS_fadeTo,fwidth(v.storey));
+        float on=mix(step(pick,most),most,under);
+        // A shop front's first storey takes the shops' share of the hour (Globals.controls.x), as near.
+        const bool shopStorey=fract(v.code)>.25&&v.storey>=0.&&v.storey<1.&&under<.5;
+        if(shopStorey)on=g.controls.x;
+        const float3 lamp=lampColour(useK[use])*usePower[use];
+        // The city's windows' fall from day to night (windowLight), for the Web's uNight.
+        col+=lamp*share*on*WINDOWS_glass*windowGain*(1.-day+dusk*.32);
+    }
+    return float4(max(hazed(col,ray,airlight(-view,g),g),float3(0)),1.);
+}
+
 // The post-processing passes' parameters (OpticsUniforms in Optics.hpp, field for field).
 struct Optics {
     float4 knee; // threshold, threshold - knee, 2*knee, 1/(4*knee)

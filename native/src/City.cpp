@@ -474,22 +474,13 @@ void streets(City& city, Sources& source) {
     if (!city.survey.terrain.empty())
         fitUnderpasses(source.segments, edges, [&](Point p) { return city.ground(p); });
 }
-bool special(const Catalog& catalog, Point p, float pad) {
-    for (const auto& l : catalog.landmarks) {
-        if (distance(p, l.location.p) > 315 || l.model.find("rainbow") != string::npos)
-            continue;
-        if (inside(p, l.footprint) || distance(p, l.location.p) < pad)
-            return true;
-    }
-    return false;
-}
 void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     auto& land = city.buildingGrid;
     int cut = 0;
     auto cutting = cuts.spent;
     auto add = [&](Building b) {
         const auto p = b.box.center();
-        if (special(catalog, p, 12))
+        if (landmarkSite(catalog, p, 12))
             return;
         const bool open = openOverStreet(b, city.graph);
         const auto began = std::chrono::steady_clock::now();
@@ -534,7 +525,7 @@ void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
             return;
         const Box box = bounds(ring);
         const Point p = box.center();
-        if (box.gap(city.center) > 1200 || length(box.hi - box.lo) > 180 || special(catalog, p, 18))
+        if (box.gap(city.center) > 1200 || length(box.hi - box.lo) > 180 || landmarkSite(catalog, p, 18))
             return;
         bool taken = false;
         land.visit(p, 1, [&](int i) {
@@ -587,6 +578,15 @@ void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     }
 }
 } // namespace
+bool landmarkSite(const Catalog& catalog, Point p, float pad) {
+    for (const auto& l : catalog.landmarks) {
+        if (distance(p, l.location.p) > 315 || l.model.find("rainbow") != string::npos)
+            continue;
+        if (inside(p, l.footprint) || distance(p, l.location.p) < pad)
+            return true;
+    }
+    return false;
+}
 
 Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     const auto data = root / "data";

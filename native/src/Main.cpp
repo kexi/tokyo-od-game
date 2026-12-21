@@ -337,6 +337,127 @@ void verifyFarGround(Renderer& renderer, const City& city, const Scene& scene, c
         throw std::runtime_error("The far ground covers the city's own ground or the cabin, does not show "
                                  "through the windscreen, or the city keeps the old fog under it");
 }
+// The far skyline (buildings.ts's coarse tiles under facade.ts's farFacadeMaterial) on the made-up towers 3
+// to 7 km north-west, over the made-up ring, against the same ring without them, from 150 m above the car.
+// By day the towers stand out of the haze, more at their tops than at their feet, where the haze is
+// thicker; at night their windows light them above the air behind; and they are drawn with the ring and
+// not at all without it. Without the lights, the bloom and the flare.
+void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, const Catalog& catalog,
+                      Game& game) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto prefs = game.prefs;
+    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.lensFlare = optics::flareIndex("off");
+    game.prefs.farLights = far::modeIndex("off");
+    const auto ring = far::patternGround(city.center);
+    const auto towers = far::patternSkyline(city.center);
+    const Scene with(city, catalog, renderer.materials(), Scene::Usage::Render, ring, towers);
+    const Scene without(city, catalog, renderer.materials(), Scene::Usage::Render, ring);
+    const Scene bare(city, catalog, renderer.materials(), Scene::Usage::Render, nullptr, towers);
+    const tokyo::Point car = game.driver.car.p, aim = car + tokyo::Point{-1400, -1400};
+    const F3 eye = xyz(car, city.surfaceHeight(car) + 150), at = xyz(aim, city.surfaceHeight(aim));
+    uint64_t tiles = 0;
+    auto shot = [&](const Scene& drawn, float hour) {
+        renderer.setScene(drawn);
+        game.prefs.clock = hour;
+        game.prefs.weather = 0;
+        auto frame = game.frame();
+        frameView(frame, city, 960, 600,
+                  {{"view", {{"eye", geodetic(eye)}, {"lookAt", geodetic(at)}, {"fov", 50}}}});
+        auto image = renderer.draw(drawn, city, frame, 960, 600, nullptr, true);
+        tiles = renderer.captureStats().farSkylineTiles;
+        return image;
+    };
+    constexpr float night = 21.25f, day = 13;
+    const auto dayWith = shot(with, day);
+    const auto drawnTiles = tiles;
+    const auto nightWith = shot(with, night);
+    const auto dayWithout = shot(without, day);
+    const auto nightWithout = shot(without, night);
+    shot(bare, day);
+    const auto bareTiles = tiles;
+    const auto luma = [](const Picture& image, size_t i) {
+        return (.2126 * image.rgba[i] + .7152 * image.rgba[i + 1] + .0722 * image.rgba[i + 2]) / 255;
+    };
+    // The pixels the towers change, their rows, and how much they change.
+    struct Change {
+        int pixels = 0, top = 1 << 30, bottom = -1;
+        double contrast = 0, upper = 0, lower = 0, litLuma = 0, darkLuma = 0, red = 0, blue = 0;
+    };
+    const auto changed = [&](const Picture& a, const Picture& b) {
+        Change c;
+        vector<std::pair<int, double>> rows;
+        for (int y = 0; y < a.height; ++y)
+            for (int x = 0; x < a.width; ++x) {
+                const size_t i = (size_t(y) * size_t(a.width) + size_t(x)) * 4;
+                const int apart = std::abs(a.rgba[i] - b.rgba[i]) + std::abs(a.rgba[i + 1] - b.rgba[i + 1]) +
+                                  std::abs(a.rgba[i + 2] - b.rgba[i + 2]);
+                if (apart < 6)
+                    continue;
+                const double d = std::abs(luma(a, i) - luma(b, i));
+                rows.emplace_back(y, d);
+                c.pixels++;
+                c.top = std::min(c.top, y);
+                c.bottom = std::max(c.bottom, y);
+                c.contrast += d;
+                c.litLuma += luma(a, i);
+                c.darkLuma += luma(b, i);
+                c.red += a.rgba[i];
+                c.blue += a.rgba[i + 2];
+            }
+        if (!c.pixels)
+            return c;
+        // Their upper and lower quarters by row: the towers' tops and feet.
+        const int span = std::max(1, c.bottom - c.top);
+        int upper = 0, lower = 0;
+        for (const auto& [y, d] : rows) {
+            const double at = double(y - c.top) / span;
+            if (at < .25) {
+                c.upper += d;
+                ++upper;
+            } else if (at > .75) {
+                c.lower += d;
+                ++lower;
+            }
+        }
+        c.upper /= std::max(upper, 1);
+        c.lower /= std::max(lower, 1);
+        c.contrast /= c.pixels;
+        c.litLuma /= c.pixels;
+        c.darkLuma /= c.pixels;
+        return c;
+    };
+    const auto byDay = changed(dayWith, dayWithout), atNight = changed(nightWith, nightWithout);
+    const double warmth = atNight.red / std::max(atNight.blue, 1.);
+    game.prefs = prefs;
+    renderer.setScene(scene);
+    const auto elapsed = std::chrono::steady_clock::now() - began;
+    log("far_skyline_verified",
+        {{"tiles", drawnTiles},
+         {"skylineDayPixels", byDay.pixels},
+         {"skylineDayContrast", byDay.contrast},
+         {"skylineTopContrast", byDay.upper},
+         {"skylineFootContrast", byDay.lower},
+         {"skylineNightPixels", atNight.pixels},
+         {"skylineNightLuma", atNight.litLuma},
+         {"skylineNightSkyLuma", atNight.darkLuma},
+         {"skylineNightWarmth", warmth},
+         {"backend", renderer.backend()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    const bool drawn = drawnTiles == uint64_t(towers->tiles.size()) && bareTiles == 0;
+    if (!drawn)
+        throw std::runtime_error("The far skyline must be drawn with the far ground and not without it");
+    // Round the 2,703 pixels and 0.084 measured; the feet 0.035 against the tops' 0.112.
+    const bool outlined = byDay.pixels >= 1000 && byDay.contrast >= .04;
+    const bool sinks = byDay.lower < byDay.upper;
+    if (!outlined || !sinks)
+        throw std::runtime_error("The far skyline is lost in the haze by day, or its feet stand out of it");
+    // A dark wall in the haze is never brighter than the air behind it: only its windows make it so. Round
+    // the 0.085 measured on the made-up towers (0.40 over the sky's 0.32).
+    const bool lit = atNight.pixels >= 100 && atNight.litLuma - atNight.darkLuma >= .04;
+    if (!lit)
+        throw std::runtime_error("The far skyline's windows are not lit at night");
+}
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);
     City city(catalog, {});
@@ -667,6 +788,7 @@ int verify(const Catalog& catalog) {
             "a lit wall or on the instruments");
     verifyFarLights(renderer, city, scene, game);
     verifyFarGround(renderer, city, scene, catalog, game);
+    verifyFarSkyline(renderer, city, scene, catalog, game);
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},
