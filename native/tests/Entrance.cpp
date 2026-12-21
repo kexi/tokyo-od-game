@@ -381,6 +381,13 @@ void checkFoot() {
     require(!wallTop(open, *mouth.road, banner_atM / mouth.road->length(), 1),
             "the street cuts the walls back");
     checkBoards(open, bare);
+    // On a straight ramp a board's far end stays off the whole of the 外側線.
+    for (const auto art : {Art::Banner, Art::KeepOut})
+        for (const auto& corner : boardOf(bare, art)->corners) {
+            const auto at = under(open, "20", corner.p);
+            require(std::abs(at.across) > at.road->width * .5f - lineEdge,
+                    "a board on a straight ramp stays off the 外側線");
+        }
     for (const auto& post : partsOf(bare, Part::Post))
         require(std::abs(post.foot.y - under(open, "20", post.foot.p).y) < .005f,
                 "with no wall beside it a post stands on the road");
