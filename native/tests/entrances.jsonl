@@ -48,4 +48,10 @@
 {"op":"until","path":"/road/xid","eq":"45021976:3","maxTicks":36000,"requestId":"shiodome-in-traffic-on-main-line"}
 {"op":"expect","path":"/violations","eq":0}
 {"op":"expect","path":"/accident","eq":false}
+{"op":"configure","traffic":false}
+{"op":"warp","lat":35.6334763,"lon":139.778439,"bearing":326,"layer":"expressway","requestId":"daiba-entrance"}
+{"op":"inspect","streetAudit":true,"radius":400,"limit":1,"requestId":"daiba-boards"}
+{"op":"warp","lat":35.6632505,"lon":139.75944,"requestId":"shiodome-from-300-m-west"}
+{"op":"warp","lat":35.6632505,"lon":139.75701,"requestId":"shiodome-from-520-m-west"}
+{"op":"warp","lat":35.6534112,"lon":139.7549682,"requestId":"shiba-park-from-460-m-east"}
 {"op":"shutdown"}

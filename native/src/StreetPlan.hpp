@@ -36,6 +36,9 @@ struct SignalSitePlan {
 };
 struct StreetPlan {
     static constexpr float islandRadius = .7f;
+    // The 歩行者用信号 stand by the 横断歩道 this near the City's centre, the nearest end of the posts'
+    // reaches (the vehicles' signals end at 490 m, the signs and lamps at 510).
+    static constexpr float walkHeadReach = 440;
     vector<Point> signalIslands;
     vector<StreetPost> posts;
     vector<StreetSign> signs;

@@ -32,7 +32,7 @@ import { ROUTE_FRAME_ASPECT } from "./routeSymbol";
 const ARROW_CELL = 1.9;
 
 // The shapes below are in letter heights. The Mac build reads the entrance's from here
-// (native/EntranceRules.cmake), so each number keeps its own `key: number`.
+// (native/EntranceBoardRules.cmake), so each number keeps its own `key: number`.
 /** An arrow's stroke and head. */
 const ARROW_SHAPE = { shaft: 0.32, headW: 0.9, headL: 0.66 } as const;
 /** A name block: the 日本字 and the English line under the block's top. */

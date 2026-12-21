@@ -8,11 +8,13 @@
 namespace tokyo::entrance {
 using namespace rules::board;
 namespace {
-// The city is rebuilt once the car is recentreDistance off its centre: the boards of an entrance further
-// off than that, their range and its longest 予告 are never in sight.
-float planReach() {
-    return StreetBoard::range + recentreDistance + float(*std::ranges::max_element(advanceBefore));
-}
+// How far off the City's centre a distance can be judged (m): every post in the sight of a board there
+// stands. The 歩行者用信号 end first (StreetPlan::walkHeadReach, by the middle of their 横断歩道, half a
+// wide street from the head); the surveyed 歩道 reach 497 m, the lamps 510. Why not try the distances
+// beyond too, seen as they are from StreetBoard::range: with a part of the posts missing 汐留's 103-A
+// stood 30 m back, and moved to its 22 m under the driver's eyes when the City was built round the car.
+constexpr float widestHalf = 20;
+constexpr float judgedReach = StreetPlan::walkHeadReach - SIGHT_BEFORE_M - widestHalf;
 // Off the expressway: no deck of it, nor the way at grade up to a ramp's foot (roadClass.ts).
 bool isStreet(const Road& road) {
     return road.chunk < 0 && !road.connector;
@@ -34,15 +36,24 @@ float letterOf(float limitKmh, int lanes) {
 // The symbol in the frame of 118の3 (roadNames.ts routeSymbol), empty for a ref that is none.
 string symbolOf(const string& ref) {
     static const std::regex pattern(ROUTE_SYMBOL_PATTERN);
-    return std::regex_match(ref, pattern) ? ref : string();
+    const auto first = ref.find_first_not_of(" \t\r\n");
+    if (first == string::npos)
+        return {};
+    const auto trimmed = ref.substr(first, ref.find_last_not_of(" \t\r\n") - first + 1);
+    return std::regex_match(trimmed, pattern) ? trimmed : string();
 }
+// The street a ramp leaves from, driven the way `sign` that goes on or turns left into it.
 struct Mouth {
-    int edge = -1;
+    int edge = -1, sign = 1;
     Point p;
     float gap = STREET_REACH_M;
+    // Whether the ramp goes the street's way rather than across it.
+    bool aligned = false;
 };
-// The street at grade nearest the ramp's ground end.
-Mouth streetAt(const Graph& graph, Point mouth) {
+// The street at grade nearest the ramp's ground end, for a ramp heading `up`. Why not one that starts at
+// a dead end there: the bundled map draws the ramps of 芝公園入口 and 汐留入口 as streets of their own,
+// nearer than the street beside them, and no traffic comes along them to read a board.
+Mouth streetAt(const Graph& graph, Point mouth, Point up) {
     Mouth best;
     graph.edges.visit(mouth, STREET_REACH_M, [&](int id) {
         const auto& road = graph.roads[size_t(id)];
@@ -50,8 +61,17 @@ Mouth streetAt(const Graph& graph, Point mouth) {
             return;
         const auto q = nearest(mouth, road.a, road.b);
         const float gap = distance(q, mouth);
-        if (gap < best.gap)
-            best = {id, q, gap};
+        if (gap >= best.gap)
+            return;
+        const auto along = road.direction();
+        const bool aligned = std::abs(dot(along, up)) >= ALIGNED;
+        // Across the street: the travel that turns left into the ramp. Why not the right turn too: it
+        // crosses the oncoming lanes, and the board stands on the left kerb of the street it guides.
+        const int sign = dot(aligned ? along : left(along), up) >= 0 ? 1 : -1;
+        const bool startsHere = graph.nodes[size_t(road.endNode(-sign))].out.size() < 2;
+        if (startsHere)
+            return;
+        best = {id, sign, q, gap, aligned};
     });
     return best;
 }
@@ -63,6 +83,24 @@ bool hides(Point at, Point pole, Point travel) {
 }
 // What a board is moved from behind: everything, all but the lamps and the 電柱, or nothing.
 enum class Sight { Clear, NoPlate, Any };
+// The foot of a board beside `p`: behind the surveyed kerb, or where there is none behind the edge of the
+// carriageway, as far out as the GSI 幅員 and PLATEAU's 車道部 both end. Why not the 幅員 alone, as the
+// Web: before 台場入口 the 車道部 reaches past it at every distance, and no board could stand. Why not in
+// kerbFoot: the 108 are measured with it, and would move with the boards.
+std::optional<KerbFoot> boardFoot(const City& city, const Road& road, Point p, Point out) {
+    const auto foot = kerbFoot(city, road, p, out);
+    if (!foot || foot->kerb)
+        return foot;
+    const float half = road.width * .5f;
+    const auto edge = city.roadwayEdge(p, out, half);
+    if (!edge)
+        return {};
+    const bool isWithin = *edge == half;
+    if (isWithin)
+        return foot;
+    const auto pole = p + out * (*edge + rules::GUIDE_POLE_KERB);
+    return KerbFoot{pole, footHeight(city, pole), rules::GUIDE_POLE_KERB, false};
+}
 // Whether the board hangs clear of the buildings and of whatever runs over the pavement, its posts'
 // feet where one may stand. Why look before it stands: the Web stands it and hides it when it runs into
 // a wall (guideSigns.ts); the next distance keeps the sign.
@@ -97,7 +135,7 @@ class Siting {
         if (!atGrade)
             return {};
         const auto travel = road.direction(spot.step.sign);
-        const auto foot = kerbFoot(city, road, spot.p, left(travel));
+        const auto foot = boardFoot(city, road, spot.p, left(travel));
         if (!foot)
             return {};
         const bool crowded =
@@ -128,7 +166,9 @@ class Siting {
     // lamp or a 電柱; failing that, the first clear of the posts themselves (a street lined with posts: a
     // plate may stand before the board). Why the lamps at all, which the Web does not look at: they
     // stand before its boards are planned here, and one across the names hides them from the lane.
-    void place(BoardText text, Step way, float along, std::span<const int> distances) {
+    // False where a distance tried before any board stood lies past judgedReach: which one it stands at
+    // is for the City built nearer to say, and nothing stands or is told until then.
+    bool place(BoardText text, Step way, float along, std::span<const int> distances) {
         const auto began = std::chrono::steady_clock::now();
         const auto spent = [&] {
             return std::int64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -137,7 +177,7 @@ class Siting {
         };
         if (boards.size() == entrancePages) {
             refuse(text, "no_page", spent());
-            return;
+            return true;
         }
         const bool advance = text.kind == BoardText::Kind::Advance;
         bool reached = false;
@@ -146,6 +186,8 @@ class Siting {
                 const auto spot = walkBack(city.graph, way, along, float(before));
                 if (!spot)
                     continue;
+                if (distance(spot->p, city.center) > judgedReach)
+                    return false;
                 reached = true;
                 if (advance)
                     text.distance = before;
@@ -160,45 +202,46 @@ class Siting {
                                               {"before", before},
                                               {"sightClear", sight == Sight::Clear},
                                               {"durationUs", spent()}});
-                return;
+                return true;
             }
         refuse(text, reached ? "no_site" : advance ? "street_turns_or_ends" : "street_ends", spent());
+        return true;
     }
 
   public:
     Siting(const City& c, Room given) : city(c), room(std::move(given)) {}
     void plan(const DeckEntrance& entrance) {
         const auto mouth = project(entrance.lon, entrance.lat);
-        if (distance(mouth, city.center) > planReach())
+        // No distance of an entrance farther off is within judgedReach.
+        const float farthest = judgedReach + STREET_REACH_M + float(*std::ranges::max_element(advanceBefore));
+        if (distance(mouth, city.center) > farthest)
             return;
         BoardText text{.run = entrance.run,
                        .symbol = symbolOf(entrance.route),
                        .place = {entrance.name, entrance.nameEn},
                        .route = {entrance.routeName, entrance.routeNameEn}};
-        const auto hit = streetAt(city.graph, mouth);
+        const auto up = rampHeading(entrance);
+        const auto hit = streetAt(city.graph, mouth, up);
         if (hit.edge < 0) {
             refuse(text, "no_street", 0);
             return;
         }
         const auto& street = city.graph.roads[size_t(hit.edge)];
-        const auto up = rampHeading(entrance), along = street.direction();
-        const bool aligned = std::abs(dot(along, up)) >= ALIGNED;
-        // Across the street: the travel that turns left into the ramp. Why not the right turn too: it
-        // crosses the oncoming lanes, and the board stands on the left kerb of the street it guides.
-        const int sign = dot(aligned ? along : left(along), up) >= 0 ? 1 : -1;
-        if (!street.lanes(sign)) {
+        if (!street.lanes(hit.sign)) {
             refuse(text, "one_way", 0);
             return;
         }
-        text.letter = letterOf(float(street.limit), street.lanes(sign));
-        const Step way{hit.edge, sign};
-        const float reached = distance(street.start(sign), hit.p);
+        text.letter = letterOf(float(street.limit), street.lanes(hit.sign));
+        const Step way{hit.edge, hit.sign};
+        const float reached = distance(street.start(hit.sign), hit.p);
         // The 104 first. Why not in the Web's order, which lets no board keep off another: before 汐留 the
         // 103-A took the one distance a 104 can stand at, and the 予告 was lost.
         text.kind = BoardText::Kind::Advance;
-        place(text, way, reached, advanceBefore);
+        // The 103-A keeps off the 104, so it waits for it.
+        if (!place(text, way, reached, advanceBefore))
+            return;
         text.kind = BoardText::Kind::Direction;
-        text.arrowDeg = aligned ? 0 : arrowDeg(along * float(sign), up);
+        text.arrowDeg = hit.aligned ? 0 : arrowDeg(street.direction(hit.sign), up);
         place(text, way, reached, directionBefore);
     }
     vector<StreetBoard> take() { return std::move(boards); }

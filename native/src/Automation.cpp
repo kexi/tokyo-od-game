@@ -231,9 +231,9 @@ Json auditGuides(const StreetPlan& street, Point origin, Point center, float rad
     return list;
 }
 // The 103-A・104 within `radius` of `center`, nearest first, each with a view 30 m before it.
-Json auditEntranceBoards(const StreetPlan& street, Point origin, Point center, float radius) {
+Json auditEntranceBoards(const City& city, Point center, float radius) {
     vector<const entrance::StreetBoard*> nearby;
-    for (const auto& board : street.entranceBoards)
+    for (const auto& board : city.street.entranceBoards)
         if (distance(board.pole, center) <= radius)
             nearby.push_back(&board);
     std::ranges::sort(nearby, {}, [&](const auto* board) { return distance(board->pole, center); });
@@ -262,8 +262,9 @@ Json auditEntranceBoards(const StreetPlan& street, Point origin, Point center, f
                                    {"heightM", rounded(board->size.height)},
                                    {"sightClear", board->sightClear},
                                    {"face", face}});
-        if (distance(eye, origin) < 449)
-            row["view"] = {{"eye", geodetic(xyz(eye, board->base + 1.2f))},
+        // By the lane's own height: 30 m before the 103-A of 台場入口 the street lies 1.9 m above its foot.
+        if (distance(eye, city.center) < 449)
+            row["view"] = {{"eye", geodetic(xyz(eye, city.roadHeight(eye, 0, 0) + 1.2f))},
                            {"lookAt", face},
                            {"fov", 23},
                            {"showCar", false}};
@@ -617,7 +618,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inBuilding", indoors},
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
-            {"entranceBoards", auditEntranceBoards(city.street, city.center, center, radius)},
+            {"entranceBoards", auditEntranceBoards(city, center, radius)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
             {"poles", auditPoles(city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};

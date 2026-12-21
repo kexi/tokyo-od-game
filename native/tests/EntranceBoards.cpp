@@ -121,6 +121,57 @@ void checkWords() {
     city.decks.entrances.front().route = "C1 環状";
     require(entrance::planStreetBoards(city, empty()).front().text.symbol.empty(),
             "a ref that is no route symbol is left out");
+    city.decks.entrances.front().route = " C1\t";
+    require(entrance::planStreetBoards(city, empty()).front().text.symbol == "C1",
+            "the spaces round a ref are no part of the symbol");
+}
+// The boards must not move when the City is built again round the car.
+void checkReach() {
+    auto city = town();
+    const auto still = entrance::planStreetBoards(city, empty());
+    const auto from = [&](float x) {
+        city.center = {x, 0};
+        return entrance::planStreetBoards(city, empty());
+    };
+    for (const float x : {200.f, -300.f}) {
+        const auto boards = from(x);
+        require(boards.size() == 2 && near(boards[0].pole, still[0].pole, 1e-3f) &&
+                    near(boards[1].pole, still[1].pole, 1e-3f),
+                "both boards stand at the same places round any centre near them");
+    }
+    const LogCapture logs;
+    const auto behind = from(-150 - 380);
+    require(behind.size() == 1 && behind[0].text.kind == Kind::Advance &&
+                behind[0].before == advanceBefore[0],
+            "the 104 the car comes to first stands before the 103-A can be judged");
+    require(from(StreetPlan::walkHeadReach - 150).empty(),
+            "no nearer distance is taken while the first one is past the posts' reach");
+    require(logs.rows("entrance_board_unplaced").empty(),
+            "a board to be judged later is not told as left out");
+}
+// PLATEAU's 車道部 past the GSI 幅員, with no 歩道 surveyed behind it (台場入口).
+void checkWideRoadway() {
+    const auto paved = [](float half) {
+        auto city = town();
+        const Ring lanes{{-400, -half}, {300, -half}, {300, half}, {-400, half}};
+        const auto box = bounds(lanes);
+        city.surveyedRoadGrid.add(0, box.lo, box.hi);
+        city.surveyedRoads.push_back({Feature::Carriageway, {lanes}});
+        return city;
+    };
+    const auto city = paved(7.6f);
+    auto room = empty();
+    room.foot = [&](Point p, float) { return !city.surveyedRoadway(p); };
+    const auto boards = entrance::planStreetBoards(city, room);
+    require(boards.size() == 2, "the boards of a carriageway wider than its 幅員 stand");
+    for (const auto& board : boards) {
+        const float edge = board.across(board.middle() + board.size.width / 2).z;
+        require(std::abs(edge + 7.6f + KERB_CLEAR) < .03f, "their edges stay 25 cm behind it");
+    }
+    const auto within = entrance::planStreetBoards(paved(5), empty());
+    require(near(within.front().pole, {-150, -6.9f}), "a narrower one moves no board");
+    require(entrance::planStreetBoards(paved(20), empty()).empty(),
+            "a carriageway with no edge near the street leaves them out");
 }
 void checkRoom() {
     const auto city = town();
@@ -232,6 +283,17 @@ void checkWays() {
     require(entrance::planStreetBoards(city, empty()).empty() &&
                 logs.rows("entrance_board_unplaced").at(0).at("reason") == "no_street",
             "an entrance far from any street has none");
+    // The bundled map draws the ramp itself as a street, from the mouth on.
+    city = town([](auto& roads) {
+        for (auto& r : roads) {
+            r.a.z += 5;
+            r.b.z += 5;
+        }
+        roads.push_back(street({0, 0}, {80, -8}));
+    });
+    const auto beside = entrance::planStreetBoards(city, empty());
+    require(beside.size() == 2 && near(of(beside, Kind::Direction)->pole, {-15, -1.9f}, .2f),
+            "a line that starts at the ramp's mouth is not the street before it");
 }
 void checkWalk() {
     // The street before the 160 m junction turns off: 150 m is reached, 180 m is not.
@@ -390,19 +452,25 @@ void checkFace() {
 }
 // The scene stands each board on its posts, its own page the right way round to its drivers.
 void checkScene(const Catalog& catalog, const Materials& materials) {
-    City city(catalog, project(139.75, 35.66));
-    auto boards = entrance::planStreetBoards(town(), empty());
-    require(boards.size() == 2 && city.street.entranceBoards.empty(),
-            "the bundled streets hold no board there");
-    for (auto& board : boards)
-        board.pole += city.center;
-    city.street.entranceBoards = boards;
-    const Scene scene(city, catalog, materials, Scene::Usage::Inspect);
+    // 芝公園入口 on the bundled streets.
+    const City city(catalog, project(139.7498822, 35.6534112));
+    const auto& boards = city.street.entranceBoards;
+    require(boards.size() == 2 && of(boards, Kind::Direction) && of(boards, Kind::Advance),
+            "a city built round an entrance has its 103-A and 104");
+    require(std::ranges::count(city.street.posts, string("entranceBoard"), &StreetPost::kind) == 4,
+            "their posts are the street's");
+    Scene scene(city, catalog, materials, Scene::Usage::Inspect);
     require(std::ranges::count(scene.props, string("GuidePost"), &Placement::model) == 4,
             "two posts a board");
     const auto first = materials.firstGuide + uint32_t(sheetCount(city.street.guides.size()));
+    // The bundled streets carry no 地図板 here, whose pages come after the boards'.
+    scene.mapSites.push_back(city.center);
+    scene.prepareLighting(city, catalog);
     for (size_t i = 0; i < boards.size(); ++i) {
         const auto& board = boards[i];
+        require(scene.guideImages.at(size_t(first - materials.firstGuide) + i) ==
+                    entrance::paintBoard(board.text),
+                "the page a board is drawn with carries its own face");
         int corners = 0;
         for (const auto& chunk : scene.chunks)
             for (const auto& v : chunk.mesh.vertices) {
@@ -425,6 +493,8 @@ void checkScene(const Catalog& catalog, const Materials& materials) {
 void checkEntranceBoards(const Catalog& catalog, const Assets& assets) {
     checkPlaces();
     checkWords();
+    checkReach();
+    checkWideRoadway();
     checkRoom();
     checkWays();
     checkWalk();

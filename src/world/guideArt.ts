@@ -162,7 +162,7 @@ function drawPrefecturalShield(ctx: Ctx, cx: number, cy: number, size: number, n
 
 /**
  * The route symbol's frame: its width in shares of the size, the rest in shares of its height. The Mac
- * build reads it (native/EntranceRules.cmake).
+ * build reads it (native/EntranceBoardRules.cmake).
  */
 const ROUTE_SYMBOL_SHAPE = {
   ends: 0.45,

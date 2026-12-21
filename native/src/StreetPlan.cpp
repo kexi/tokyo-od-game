@@ -331,7 +331,7 @@ class Planner {
         }
         for (size_t i = 0; i < city.crossings.size(); ++i) {
             const auto& crossing = city.crossings[i];
-            if (squared(crossing.center() - city.center) < 440 * 440)
+            if (distance(crossing.center(), city.center) < StreetPlan::walkHeadReach)
                 walkingHeads(crossing, int(i));
         }
     }
