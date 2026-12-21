@@ -1,6 +1,7 @@
 #include "RainGlass.hpp"
 #include "CabinRules.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <numbers>
 
@@ -22,6 +23,14 @@ constexpr double CELL_H = GLASS_H / FIELD_H;
 constexpr double CELL_AREA = CELL_W * CELL_H;
 constexpr double FILM_FULL = FILM_FULL_SHARE * MICRO_SCALE;
 constexpr int CELLS = FIELD_W * FIELD_H;
+// The next fieldVersion, shared by every simulation in the process. Why not a count per RainSim
+// from 0: a glass made again (the setting off and on, a new Game) counted up through the same
+// numbers, and a GlassSlot that had uploaded the old glass's field at that number kept drawing it.
+// Why not a (generation, count) pair in the slot: one number taken from here covers copies too.
+uint64_t nextFieldVersion() {
+    static std::atomic<uint64_t> next{0};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
 
 // Fine-droplet coverage 1 − e^(−w / MICRO_SCALE) as a byte, by w / MICRO_SCALE in 1/32 steps.
 // Truncated as Uint8Array.from stores it, not rounded.
@@ -176,8 +185,9 @@ RainSim::RainSim() : RainSim(MAX_DROPS, 1) {
 }
 RainSim::RainSim(int drops, uint32_t seed)
     : maxDrops(drops), x(size_t(drops)), y(size_t(drops)), a(size_t(drops)), vx(size_t(drops)),
-      vy(size_t(drops)), water(CELLS), film(CELLS), fieldBytes(size_t(CELLS) * 2), trail(size_t(drops)),
-      rng(seed), cellThreshold(CELLS), head(size_t(GRID_W * GRID_H)), link(size_t(drops)) {
+      vy(size_t(drops)), water(CELLS), film(CELLS), fieldBytes(size_t(CELLS) * 2),
+      fieldVersion(nextFieldVersion()), trail(size_t(drops)), rng(seed), cellThreshold(CELLS),
+      head(size_t(GRID_W * GRID_H)), link(size_t(drops)) {
     // The Web builds its blade table here before the thresholds; it draws no random numbers.
     for (auto& threshold : cellThreshold)
         threshold = float(THRESHOLD_MIN + THRESHOLD_SPAN * rng());
@@ -637,7 +647,7 @@ void RainSim::updateField(double dt, double microRate) {
         fieldBytes[c * 2 + 1] = uint8_t(255 * std::min(1., double(film[c])));
     }
     wet = anyWet;
-    ++fieldVersion;
+    fieldVersion = nextFieldVersion();
 }
 
 size_t packDrops(const RainSim& sim, std::span<DropInstance> out) {

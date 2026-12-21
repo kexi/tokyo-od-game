@@ -335,6 +335,21 @@ struct Graph {
     vector<Signal> signals;
     vector<Stop> stops;
     vector<std::array<Step, 2>> through;
+    // The street from junction to junction each road is a piece of (the Web build's Segment): the
+    // pieces joined at a node of two roads, numbered from 0, and whether the road runs the way the
+    // chain is numbered (+1) or against it (-1). A new survey numbers them afresh, so whatever holds
+    // a chain number lets go of it when the survey changes (Game::changeCity).
+    struct ChainLink {
+        int chain = -1, sign = 1;
+    };
+    vector<ChainLink> chainLinks;
+    // The chain of `edge`; a road of a graph never built has a chain of its own.
+    ChainLink chainOf(int edge) const {
+        const bool linked = edge >= 0 && size_t(edge) < chainLinks.size();
+        return linked ? chainLinks[size_t(edge)] : ChainLink{edge, 1};
+    }
+    // The way `sign` along `edge` goes along its chain (+1 the chain's way, -1 against it).
+    int chainWay(int edge, int sign) const { return sign * chainOf(edge).sign; }
     Grid edges{48}, stopGrid{60};
     void build(vector<Road> segments, std::span<const Polygon> pavement = {});
     void fitStreets(std::span<const Polygon> pavement);

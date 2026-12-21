@@ -88,6 +88,7 @@ enum class Action {
     MapHere,
     SetDestination,
     WarpHere,
+    RainGlass,
     Notes
 };
 extern const std::map<string, Action> actions;
@@ -426,7 +427,7 @@ struct Game {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
-    float reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    float phoneTime = 0, replayTime = 0;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
     StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
@@ -434,6 +435,8 @@ struct Game {
     static constexpr float neverSeen = -1e9f;
     std::array<float, 2> indicatorSeen{neverSeen, neverSeen};
     SignalLaw signalLaw;
+    // 進路変更禁止・転回禁止: the lane and the heading last read on the street (SignalLaw.hpp).
+    SegmentLaw segmentLaw;
     std::optional<Point> lawPrevious;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
     // in Guidance, so a new route does not restart it.
@@ -441,7 +444,10 @@ struct Game {
     float hornHeld = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
     Match lawRoad(Point p, Point d) const;
-    void checkSignals(const Match& m, float kmh, bool jumped);
+    // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
+    bool checkSignals(const Match& m, float kmh, bool jumped);
+    // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
+    void checkSegments(const Match& m, bool turning, bool jumped);
     SignalRecord signalRecord(const SignalSample& sample) const;
     void forgetSignals();
     int pilotIndicator(float dt, float request, bool& hold);

@@ -72,7 +72,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"wideMap", Action::WideMap},
                                           {"mapHere", Action::MapHere},
                                           {"setDestination", Action::SetDestination},
-                                          {"warpHere", Action::WarpHere}};
+                                          {"warpHere", Action::WarpHere},
+                                          {"rainGlass", Action::RainGlass}};
 
 namespace {
 string describeAction(Action action) {
@@ -359,6 +360,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
+    // And its chains afresh: the lane and the heading were read on a chain of the old one.
+    segmentLaw.reset();
     if (relocate) {
         if (arrival)
             resetOnRoad(arrival);
@@ -420,7 +423,6 @@ void Game::resetOnRoad(const Match& spawn) {
     guide = Guidance{};
     forgetSignals();
     streetLaw.reset();
-    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -770,6 +772,10 @@ void Game::action(Action a, int n) {
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
         break;
+    case RainGlass:
+        // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
+        prefs.rainGlass = !prefs.rainGlass;
+        break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
@@ -914,6 +920,7 @@ void Game::door() {
     walking = true;
     // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
     streetLaw.reset();
+    segmentLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;

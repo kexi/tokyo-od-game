@@ -1,3 +1,4 @@
+#include "Cabin.hpp"
 #include "FrameView.hpp"
 #include "KerbsideRules.hpp"
 #include "Optics.hpp"
@@ -19,6 +20,9 @@ struct Options {
     string preset = "drive", modeName = "throughput";
     RenderMode mode = RenderMode::Auto;
     int bloom = rules::optics::defaultBloom;
+    // フロントガラスの雨粒 during the run, so the cabin preset can be measured with and without the
+    // windshield's water on one build.
+    bool rainGlass = true;
     int blur = rules::optics::defaultBlur;
 };
 int number(std::string_view text, int lower, int upper) {
@@ -57,6 +61,8 @@ Options options(std::span<char*> args, int locations) {
             opt.preset = value;
         else if (key == "--bloom" && optics::bloomIndex(value) >= 0)
             opt.bloom = optics::bloomIndex(value);
+        else if (key == "--rain-glass" && (value == "on" || value == "off"))
+            opt.rainGlass = value == "on";
         else if (key == "--blur" && optics::blurIndex(value) >= 0)
             opt.blur = optics::blurIndex(value);
         else
@@ -107,6 +113,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     game.prefs.weather = cabin ? 2 : 0;
     game.driver.wipers = cabin ? Driver::wiperLow : 0;
     game.prefs.bloom = opt.bloom;
+    game.prefs.rainGlass = opt.rainGlass;
     game.prefs.motionBlur = opt.blur;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
     // from rendering time without driving the camera through stationary vehicles.
@@ -164,11 +171,13 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                             {"encoderThreads", histogram(results, &FrameStats::workers)},
                             {"indexedDraws", histogram(results, &FrameStats::indexedDraws)},
                             {"tableWrites", histogram(results, &FrameStats::tableWrites)},
-                            {"instanceBytes", histogram(results, &FrameStats::instanceBytes)}};
+                            {"instanceBytes", histogram(results, &FrameStats::instanceBytes)},
+                            {"glassPasses", histogram(results, &FrameStats::glassPasses)}};
     Json result = {{"traceId", Trace::id()},
                    {"build", Trace::build()},
                    {"preset", opt.preset},
                    {"bloom", optics::bloomMode(opt.bloom).name},
+                   {"rainGlass", opt.rainGlass},
                    {"blur", optics::blurMode(opt.blur).name},
                    {"backend", renderer.backend()},
                    {"device", renderer.deviceName()},
@@ -391,11 +400,12 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto flare = optics::flareFor(frame, width, height);
         const auto expectedPasses =
             uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom), flare.ghosts > 0));
-        const bool pipeline = cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
-                              gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
-                              gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible &&
-                              gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
-                              gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses;
+        const bool pipeline =
+            cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
+            gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 && gpu.visible <= gpu.candidates &&
+            gpu.indexedDraws >= gpu.visible && gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
+            gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses &&
+            gpu.glassPasses == cpu.glassPasses && gpu.glassPasses == uint64_t(glassWet(frame));
         // Lost traffic in a side mirror affects only a small part of a 1080p
         // frame. Keep the 8-level channel tolerance for subpixel edges.
         const bool visibleChange = error.mean > .2 || error.significant > .0001;

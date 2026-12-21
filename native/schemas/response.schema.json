@@ -937,6 +937,12 @@
           "minimum": 1,
           "description": "Full-screen passes between the city and the resolve (bloom chain and compose)"
         },
+        "glassPasses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The windshield's drop pass (with the frame's mipmaps): 1 on a frame from the driver's seat with options.rainGlass on and something on the glass, else 0"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
@@ -995,6 +1001,7 @@
         "tableWrites",
         "instanceBytes",
         "postPasses",
+        "glassPasses",
         "optics"
       ],
       "additionalProperties": false

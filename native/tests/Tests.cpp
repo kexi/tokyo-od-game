@@ -2152,6 +2152,9 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool listed = std::any_of(buttons.begin(), buttons.end(),
                                         [](const Button& b) { return b.action == Action::Bloom; });
         require(listed, "the settings screen offers 光のにじみ");
+        const bool drops = std::any_of(buttons.begin(), buttons.end(),
+                                       [](const Button& b) { return b.action == Action::RainGlass; });
+        require(drops, "the settings screen offers フロントガラスの雨粒");
         const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
                                             [](const Button& b) { return b.action == Action::Blur; });
         require(blurListed, "the settings screen offers ブラー");
