@@ -76,6 +76,12 @@ void checkDesktopFrames() {
             "an unfocused launch paints the title without advancing the game");
     require(desktopFrame(true, false, false) == DesktopFrame::Idle,
             "a background window sleeps after its pending frame was submitted");
+    for (const bool pending : {false, true})
+        require(desktopFrame(true, false, pending, true) == DesktopFrame::Load,
+                "a window behind another one goes on loading and shows it, without advancing the game");
+    require(desktopFrame(true, true, false, true) == DesktopFrame::Animate &&
+                desktopFrame(false, false, true, true) == DesktopFrame::Idle,
+            "loading changes nothing for a focused window or a hidden one");
     for (const bool pending : {false, true}) {
         require(desktopFrame(true, true, pending) == DesktopFrame::Animate,
                 "a focused window advances and draws even if the title was already shown");
@@ -3640,6 +3646,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);
     checkStartMap(catalog, city);
+    checkArrival(catalog, city);
     checkWideMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
