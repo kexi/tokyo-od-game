@@ -115,12 +115,38 @@ check-mac-streets tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
 
+# 電柱の検査（高円寺・銀座・浅草・丸の内）に必要な公開地図（柱が読む 5×5 の PLATEAU 道路タイルを含む）を取得し、配置結果と撮影を記録する
+record-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
+
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査し、撮影する
+check-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
+
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/departures.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/departures >.qa/mac/departures.jsonl
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
+
+# 千葉駅から千葉県庁まで自動運転し、千葉駅前大通りの規制を確かめて、使った地図を保存する（check-mac-departures の千葉駅もこの地図で走る）
+record-mac-chiba tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/chiba.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-live >.qa/mac/chiba-live.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-live/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
+
+# 保存した地図だけで千葉駅からの同じ走行を再生し、到着・接触・違反と千葉駅前大通りの規制を検査する
+check-mac-chiba tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/chiba.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-replay >.qa/mac/chiba-replay.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
 
 # 保存済み地図の全出発地で無作為な行程を自動運転し、合図不履行・進路変更禁止を自分で記録しないことを検査する
 check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
@@ -642,6 +668,10 @@ make-guide-data:
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
 
+# 建物の記録に用途地域の無い地域（千葉市）の用途地域を PLATEAU 都市計画決定情報（urf:UseDistrict のベクトルタイル）から public/data/zones に書き出す（地区ルール表が店・袖看板を決めるのに読む。約 40 枚を取得）
+make-use-districts:
+    pnpm exec tsx scripts/useDistricts.ts
+
 # 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
 make-woods *args:
     pnpm exec tsx scripts/woods.ts {{ args }}
@@ -650,17 +680,22 @@ make-woods *args:
 make-station-plazas *args:
     pnpm exec tsx scripts/station-plazas.ts {{ args }}
 
+# 踏切（OSM の railway=level_crossing、通る線路の線と道路の線、遮断機・警報灯・警報音のタグ）を public/data/level-crossings.json に書き出す（踏切の描画と道路交通法第33条の判定 src/world/levelCrossings.ts・src/rules/street/railCrossing.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-level-crossings *args:
+    pnpm exec tsx scripts/level-crossings.ts {{ args }}
+
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・踏切・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
 make-region-data region:
     pnpm exec tsx scripts/regulations.ts --region {{ region }}
     pnpm exec tsx scripts/landuse.ts --region {{ region }}
     pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
     pnpm exec tsx scripts/destinations.ts --region {{ region }}
     pnpm exec tsx scripts/station-plazas.ts --region {{ region }}
+    pnpm exec tsx scripts/level-crossings.ts --region {{ region }}
     pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 

@@ -6,10 +6,10 @@ import {
   type Surroundings,
 } from "../ai/dialogue";
 import { NpcBrain } from "../ai/llm";
-import type { Voice, VoiceFrom } from "../ai/tts";
+import type { Speaker, Voice, VoiceFrom } from "../ai/tts";
 import { bindText, getLocale, t } from "../i18n";
 import { matchJapanese, translateWord } from "../i18n/reverse";
-import type { Pedestrian, PedestrianProfile } from "../world/pedestrians";
+import { isFemalePedestrian, type Pedestrian, type PedestrianProfile } from "../world/pedestrians";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => {
   const el = document.querySelector<T>(sel);
@@ -170,7 +170,7 @@ export class ConversationController {
     this.scroll();
     const spoken = fromModel ?? fallback?.text ?? null;
     const spokenLocale = fromModel !== null ? locale : getLocale();
-    if (spoken) this.voice.speak(spoken, this.voiceFrom?.(p), spokenLocale);
+    if (spoken) this.voice.speak(spoken, this.voiceFrom?.(p), spokenLocale, speakerOf(p.profile));
     this.busy = false;
   }
 
@@ -183,7 +183,10 @@ export class ConversationController {
     this.scroll();
     const p = this.partner;
     const isVoiced = who === "npc" && spoken !== null;
-    if (isVoiced) this.voice.speak(spoken, p ? this.voiceFrom?.(p) : undefined);
+    if (isVoiced) {
+      const speaker = p ? speakerOf(p.profile) : "mio";
+      this.voice.speak(spoken, p ? this.voiceFrom?.(p) : undefined, getLocale(), speaker);
+    }
     return el;
   }
 
@@ -202,4 +205,9 @@ function partnerSub(profile: PedestrianProfile, place: string): string {
   const decade = matchJapanese(profile.age, "talk.age");
   const age = decade ? t("talk.age", decade) : profile.age;
   return t("talk.partnerSub", { age, role: translateWord(profile.role, "talk.role."), place });
+}
+
+/** A woman in the street speaks with chibi-tts's mio, a man with yamato (their given name says which). */
+function speakerOf(profile: PedestrianProfile): Speaker {
+  return isFemalePedestrian(profile.id) ? "mio" : "yamato";
 }

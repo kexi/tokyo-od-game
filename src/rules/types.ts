@@ -106,6 +106,7 @@ export const RULE_IDS = [
   "busPriority",
   "horn",
   "noCrossing",
+  "railCrossing",
 ] as const;
 export type RuleId = (typeof RULE_IDS)[number];
 

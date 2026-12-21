@@ -1,0 +1,13 @@
+The level crossings in level-crossings.json are extracted from OpenStreetMap.
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+This database is made available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (Geofabrik), the time in the file's "extract". Within the play regions
+(the 23 wards and 千葉市中央区, src/geo/playArea.ts): the nodes tagged railway=level_crossing on a
+railway way (rail, light_rail, narrow_gauge, subway, preserved; tram-only crossings left out) and a
+highway way, grouped per crossing (nodes on one road way within 30 m), with each track's line 15 m
+either side of its node, the road's line 12 m either side of the crossing's middle, and the tags
+crossing:barrier, crossing:light, crossing:bell, crossing:supervision (supervised), railway, tracks,
+gauge and electrified. Operators and names are not kept.
+See scripts/level-crossings.ts and src/world/levelCrossingData.ts for the exact rules.
+Coordinates are rounded to 6 decimals.

@@ -438,8 +438,13 @@ const TRIM_INTERVAL_S = 1;
  */
 export function pedestrianKg(id: number, heightScale: number): number {
   const h = (n: number) => Math.abs(Math.imul(id + 1, 2654435761 + n * 97) >>> 0);
-  const isFemale = (h(2) % GIVEN.length) % 2 === 0;
-  return personKg(AGES[h(3) % AGES.length], isFemale, heightScale);
+  return personKg(AGES[h(3) % AGES.length], isFemalePedestrian(id), heightScale);
+}
+
+/** Whether the person with this id has a girl's given name (GIVEN alternates girls' and boys'). */
+export function isFemalePedestrian(id: number): boolean {
+  const given = Math.abs(Math.imul(id + 1, 2654435761 + 2 * 97) >>> 0) % GIVEN.length;
+  return given % 2 === 0;
 }
 
 /** Deterministic profile from an id so the same NPC always has the same name and personality. */

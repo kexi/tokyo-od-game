@@ -10,6 +10,7 @@
 #include <memory_resource>
 
 namespace tokyo {
+class RainSim;
 struct Vertex {
     F3 p, normal;
     F4 color;
@@ -75,6 +76,8 @@ struct Placement {
     Object object;
     Point p;
     float radius, range;
+    // Drawn only from this far off: the far model of something whose near parts end there.
+    float from = 0;
     // A street tree's kind and its own number in [0, 1), for its leaves through the year.
     std::optional<season::TreeKind> tree = std::nullopt;
     float look = 0;
@@ -158,6 +161,7 @@ struct Camera {
 struct Effects {
     int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
+    int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
 };
 struct Frame {
     Camera camera;
@@ -170,6 +174,10 @@ struct Frame {
     // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
     // rate, not the 0-1 factor above that the spray and the road sheen use.
     float rainMmH = 0;
+    // The windshield's drops while フロントガラスの雨粒 is on, borrowed from the Game: a Frame is
+    // copied into the replay's 240 frames, and 1000 drops and a 320 × 180 field each would not fit.
+    // A replayed frame therefore shows the glass as it is now, which the replay does not step.
+    const RainSim* glass = nullptr;
     // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
     float tide = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
@@ -183,6 +191,9 @@ struct Frame {
     // Whether this frame may blur at all: at the wheel on the road, not on foot, in a taxi, a replay
     // or a capture's own view (Web: isInCar, and blur.stop() for replays and photos).
     bool blurOn = false;
+    // The share of the way the sun's reading moves towards this frame's measurement (optics::flareSettle,
+    // lensFlare.ts's visibility). 1 writes the raw reading: a capture, a check, a frame of its own.
+    float flareSettle = 1;
     vector<Mat> arrows;
     std::optional<Point> destination;
     Effects effects;

@@ -269,6 +269,15 @@ Assets::Assets(const Catalog& catalog) {
     lens("pedGo", "ped_go");
     textures.vehicle = catalog.street.vehicle;
     textures.walking = catalog.street.walking;
+    // 電柱: the near parts by what every pole carries and what only some do, and the far one alone
+    // (UtilityPoles.cpp, src/world/utilityPoles.ts). Why not "pole": the signal post holds that name.
+    Import utility(*this, root, "models/utility_pole.glb");
+    for (const string part : {"PoleBody", "PoleHardware", "PoleInsulators"})
+        utility.part("utilityPole", part);
+    utility.part("utilityPoleBand", "PoleBand");
+    utility.part("utilityPoleTransformer", "PoleTransformer");
+    utility.part("utilityPoleClosure", "PoleClosure");
+    utility.part(poles::farModel, "PoleFar");
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -441,9 +450,17 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     if (dresses)
         dresses->refresh(scene, frame.day);
     const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
+    // The group of the model the previous 電柱 or other non-tree prop drew. Props of one model come in
+    // runs (Geometry.cpp lays the 電柱 out a model at a time), so most props reuse it. Why not look every
+    // prop up in the map: with the far 電柱 that was 1,300 and more string-keyed searches a frame, most
+    // of what the poles added to the CPU's frame (knowledge/utility-poles.md).
+    const string* runModel = nullptr;
+    std::pmr::vector<Object>* group = nullptr;
     for (size_t index = 0; index < scene.props.size(); ++index) {
         const auto& prop = scene.props[index];
-        if (squared(eye - prop.p) > prop.range * prop.range)
+        const float gap = squared(eye - prop.p);
+        const bool outside = gap > prop.range * prop.range || gap < prop.from * prop.from;
+        if (outside)
             continue;
         const bool tree = prop.tree.has_value();
         if (tree && frame.showCar && !frame.cockpit &&
@@ -452,11 +469,17 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
             if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
                 continue;
         }
-        if (!tree) {
-            objects[prop.modelAt(frame.hour)].push_back(prop.object);
+        if (tree) {
+            objects[prop.model].push_back(dresses ? dresses->of(index, prop) : dressed(prop, frame.day));
             continue;
         }
-        objects[prop.model].push_back(dresses ? dresses->of(index, prop) : dressed(prop, frame.day));
+        const bool sameRun = runModel && prop.model == *runModel;
+        if (!sameRun) {
+            runModel = &prop.model;
+            // Placement::modelAt depends on the model and the hour alone, both fixed for the run.
+            group = &objects[prop.modelAt(frame.hour)];
+        }
+        group->push_back(prop.object);
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);

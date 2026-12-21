@@ -123,6 +123,10 @@ struct DEM {
 };
 struct Survey {
     vector<std::shared_ptr<const Block>> blocks;
+    // PLATEAU's road tiles over the inner 5×5 (Stream::load), the inner nine of them also in `blocks`:
+    // what the 電柱 read the 車道部 from, so a City rebuilt round a centre up to recentreDistance off
+    // reads the same 車道部 under every pole it draws (UtilityPoles.cpp offRoadway).
+    vector<std::shared_ptr<const Block>> poleRoads;
     vector<std::shared_ptr<const DEM>> terrain;
     vector<std::shared_ptr<const vector<Building>>> models;
     float height(Point p) const;
@@ -442,6 +446,9 @@ struct City {
     float terrainHeight(Point p) const;
     float surfaceHeight(Point p) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
+    // survey.poleRoads' road areas, for surveyedRoadway().
+    vector<Polygon> surveyedRoads;
+    Grid surveyedRoadGrid{24};
     vector<Building> buildings;
     string district;
     // A synthetic road needs an empty scene. Replacing just the graph
@@ -455,6 +462,10 @@ struct City {
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
     bool onSidewalk(Point p) const;
     std::optional<Feature::Kind> surfaceAt(Point p) const;
+    // Within PLATEAU's 車道部 or 車道交差部 and outside its 歩道部 and 島, as survey.poleRoads draw them
+    // (not the City's polygons, which hold the inner nine tiles alone, the planned sidewalks and the
+    // signal islands).
+    bool surveyedRoadway(Point p) const;
     float junctionGap(Point p) const;
     float roadGap(Point p) const;
     bool blocked(Point p, float height, float r) const;

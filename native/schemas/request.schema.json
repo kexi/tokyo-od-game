@@ -139,6 +139,7 @@
             "layout",
             "bloom",
             "blur",
+            "flare",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -297,6 +298,10 @@
         "hud": {
           "type": "boolean"
         },
+        "rainGlass": {
+          "type": "boolean",
+          "description": "Raindrops on the windshield (the Web's フロントガラスの雨粒). Switching it off dries the glass on the next tick"
+        },
         "paint": {
           "type": "integer",
           "minimum": 0,
@@ -330,6 +335,10 @@
         "motionBlur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "lensFlare": {
+          "enum": ["on", "off"],
+          "description": "画質 › レンズフレア (the Web's graphics.ts row): the sun's ghosts, halo and starburst, and the lamps' ghosts at night. The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],
@@ -352,7 +361,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -367,7 +376,7 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
         },
         "bearing": {
           "type": "number",
@@ -419,7 +428,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -434,7 +443,7 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
         }
       },
       "required": ["op"],
@@ -516,6 +525,10 @@
         "streetAudit": {
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
+        },
+        "poleSites": {
+          "type": "boolean",
+          "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
         },
         "trees": {
           "type": "boolean",

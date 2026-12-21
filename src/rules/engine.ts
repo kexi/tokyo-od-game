@@ -10,6 +10,7 @@ import { LaneUseRule } from "./street/laneUse";
 import { NoCrossingRule } from "./street/noCrossing";
 import { OnewayRule } from "./street/oneway";
 import { OvertakeRule } from "./street/overtake";
+import { RailCrossingRule } from "./street/railCrossing";
 import { SlowRule } from "./street/slow";
 import { SpeedRule } from "./street/speed";
 import { StopLineRule } from "./street/stopLine";
@@ -61,7 +62,7 @@ export class RuleEngine {
 /**
  * The street rules of the game: first the ones main.ts judged before the engine, in its order, then
  * the ones added for the signs that stood without a check (追越し禁止, はみ出し禁止, the bus lanes,
- * 警笛鳴らせ, 車両横断禁止).
+ * 警笛鳴らせ, 車両横断禁止), and the 踏切 (第33条・第50条第2項).
  */
 export function streetRules(control: Pick<TrafficControl, "crossed" | "permits" | "permitsBefore">): Rule[] {
   return [
@@ -81,5 +82,6 @@ export function streetRules(control: Pick<TrafficControl, "crossed" | "permits" 
     new BusPriorityRule(),
     new HornRule(),
     new NoCrossingRule(),
+    new RailCrossingRule(control),
   ];
 }
