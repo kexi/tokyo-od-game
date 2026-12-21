@@ -38,6 +38,7 @@ struct Sources {
     Ring stops, painted;
     vector<Road> segments;
     vector<DeckPier> supports;
+    DeckCuts cuts;
     Grid grid{42};
     std::unordered_set<uint64_t> unique;
     Point center;
@@ -339,7 +340,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports, city.decks);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks, source.cuts);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -481,19 +482,27 @@ bool special(const Catalog& catalog, Point p, float pad) {
     }
     return false;
 }
-void architecture(const Catalog& catalog, City& city) {
+void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     auto& land = city.buildingGrid;
+    int cut = 0;
+    auto cutting = cuts.spent;
     auto add = [&](Building b) {
         const auto p = b.box.center();
         if (special(catalog, p, 12))
             return;
         const bool open = openOverStreet(b, city.graph);
+        const auto began = std::chrono::steady_clock::now();
+        cut += cuts.lower(b);
+        cutting += std::chrono::steady_clock::now() - began;
+        // Why it is kept with no walls and not dropped: its site would read as empty ground, and the
+        // footprint below would stand a new block there, across the deck.
+        const bool isFlat = b.top <= b.bottom;
         const int id = int(city.buildings.size());
         land.add(id, b.box.lo, b.box.hi);
-        if (open) {
-            ++city.openStructures;
+        city.openStructures += open;
+        if (open && !isFlat)
             city.roofs.add(id, b.box.lo, b.box.hi);
-        } else {
+        if (!open && !isFlat) {
             for (const auto& [a, c] : b.walls)
                 city.addWall(a, c, b.bottom - 1, b.top);
         }
@@ -505,6 +514,12 @@ void architecture(const Catalog& catalog, City& city) {
                 continue;
             add(b);
         }
+    const bool hasDecks = cuts.size() > 0;
+    if (hasDecks)
+        log("buildings_cut_above_deck",
+            {{"features", cut},
+             {"points", cuts.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(cutting).count()}});
     for (const auto& l : catalog.landmarks) {
         if (distance(l.location.p, city.center) > 2100 || l.model.find("rainbow") != string::npos)
             continue;
@@ -914,7 +929,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     fitRiverCrossings(*this);
     indexRoadSurfaces();
-    architecture(catalog, *this);
+    architecture(catalog, *this, source.cuts);
     // PLATEAU's 歩道部 come with the inner nine road tiles (Stream::load). Beyond them, and offline,
     // nothing tells a surveyed street from an unsurveyed one, so no 歩道 is planned there.
     if (survey.online()) {

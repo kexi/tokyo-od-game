@@ -21,41 +21,35 @@ bool openOverStreet(Building& building, const Graph& graph) {
     if (!eligible)
         return false;
     const auto& box = building.box;
-    const float underside = building.top - rules::OPEN_SLAB;
     float street = -1e6f;
     // A station roof may cross a street far away from its bounding-box centre.
     // Test the real outline and the heights along the covered part of the street.
-    graph.edges.visit(box.center(), length(box.hi - box.lo) * .5f + .1f, [&](int id) {
+    const float reach = length(box.hi - box.lo) * .5f + graph.fit.maxShift + .1f;
+    graph.edges.visit(box.center(), reach, [&](int id) {
         const auto& r = graph.roads[id];
         const bool onGround = r.surveyWidth > 0 && !r.bridge && !r.deck && !r.underground;
-        // A ramp runs under its 料金所's roof (芝公園入口, 9.7 m high): left solid, the box stood across the
-        // deck and nothing could drive up it. Why not in the Web, which asks for a street alone
-        // (openStructures.ts): a roof floats there without its columns either way, but here the car is
-        // stopped by it. A deck level with the roof or over it is another thing: it says nothing.
-        const bool onDeck = r.deck && !r.underground;
-        const auto passes = [&](float height) {
-            const bool isUnder = onGround || height + rules::clearance <= underside;
-            if (isUnder)
-                street = std::max(street, height);
-        };
-        if (!onGround && !onDeck)
+        if (!onGround)
             return;
-        const Point u = r.b - r.a;
-        for (auto p : {r.a, r.b})
-            if (building.covers(p))
-                passes(r.height(p));
+        // By the GSI line, as the Web's openOverStreets. Why not the fitted one the street is drawn on: moved
+        // 2.9 m into the outline of 汐留入口's 料金所, it raised the roof as a slab in the air over the ramp.
+        const Point start = graph.surveyed(r.from), end = graph.surveyed(r.to), u = end - start;
+        if (building.covers(start))
+            street = std::max(street, r.y0);
+        if (building.covers(end))
+            street = std::max(street, r.y1);
         for (const auto& [a, b] : building.walls) {
             const Point v = b - a;
             const float denominator = cross(u, v);
             const bool parallel = std::abs(denominator) < 1e-5f;
             if (parallel)
                 continue;
-            const float t = cross(a - r.a, v) / denominator, s = cross(a - r.a, u) / denominator;
+            const float t = cross(a - start, v) / denominator, s = cross(a - start, u) / denominator;
             const bool meets = t >= 0 && t <= 1 && s >= 0 && s <= 1;
             if (meets)
-                passes(mix(r.y0, r.y1, t));
+                street = std::max(street, mix(r.y0, r.y1, t));
         }
     });
+    const float underside = building.top - rules::OPEN_SLAB;
     const bool clear = street > -1e6f && underside - street >= rules::clearance;
     if (!clear)
         return false;

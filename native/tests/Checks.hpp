@@ -35,6 +35,8 @@ void checkExpresswaySpots(const tokyo::Catalog& catalog);
 void checkExpresswayWarp(const tokyo::Catalog& catalog);
 // A ramp's foot joined to the street, and an entrance's car on that street (RampJoin.cpp).
 void checkRampJoin(const tokyo::Catalog& catalog);
+// Buildings cut down below the raised decks (DeckCuts.cpp).
+void checkDeckCuts(const tokyo::Catalog& catalog);
 
 struct BendTrial {
     bool complete = false;

@@ -116,6 +116,9 @@ struct Building {
     vector<std::pair<Point, Point>> walls;
     district::Record record;
     bool canopy = false, open = false;
+    // The height before the building was cut down under a deck (DeckCuts.cpp); 0 on one that was not. Its
+    // outer walls keep the look of the whole building, as the Web's, which chooses them before the cut.
+    float surveyedHeight = 0;
     bool covers(Point point) const;
 };
 struct Feature {
@@ -388,6 +391,8 @@ struct Graph {
     void build(vector<Road> segments, std::span<const Polygon> pavement = {});
     void fitStreets(std::span<const Polygon> pavement);
     void joinUnderpasses();
+    // Where a node lay on the GSI line, before the PLATEAU fit moved it (fitStreets).
+    Point surveyed(int node) const { return nodes[size_t(node)].p - nodes[size_t(node)].adjustment; }
     vector<Crossing> matchCrossings(std::span<const Crossing> raw, const City* city = nullptr) const;
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);

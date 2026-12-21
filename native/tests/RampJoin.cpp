@@ -274,6 +274,11 @@ void checkCityJoins(const Catalog& catalog) {
     survey.terrain.push_back(dem);
     const City city(catalog, spot.approach->p, survey);
     require(connectors(city.graph.roads) > 0, "a city joins the ramps' feet in it to its streets");
+    const auto arrival = arrivalFor(catalog, city, catalog.spotPlace(catalog.spotNamed("芝公園入口")));
+    require(arrival.match && arrival.landing == Landing::Approach && !roadOf(city, arrival.match).deck &&
+                !isHeldAt(arrival.landing),
+            "移動 to an entrance puts the car on the street before its ramp, free to go, before it tries the "
+            "ramp's deck");
 }
 
 void checkEntranceLanding() {
@@ -363,37 +368,6 @@ void checkEntranceLanding() {
     require(!landing(walled).match && rampLanding(walled, "20", at(0, 20)),
             "a car is not put into a wall before the junction");
 }
-
-void checkTollRoof() {
-    // 芝公園入口's 料金所: a 無壁舎 across the ramp, 9.7 m high.
-    Building roof;
-    roof.bottom = ground;
-    roof.top = ground + 9.7f;
-    roof.canopy = true;
-    const Ring outline{{20, -8}, {32, -8}, {32, 8}, {20, 8}};
-    roof.box = bounds(outline);
-    for (size_t i = 0; i < outline.size(); ++i)
-        roof.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
-    const auto under = siteOf({"20", at(0, 0), at(60, 0)}, {});
-    Graph ramp;
-    ramp.build(under.roads);
-    auto raised = roof;
-    require(openOverStreet(raised, ramp) && raised.open && raised.bottom == roof.top - rules::OPEN_SLAB,
-            "a roof over a ramp is opened for the cars going up it");
-    // A viaduct over the roof is not a road under it.
-    auto over = under.roads;
-    for (auto& r : over)
-        if (r.deck)
-            r.y0 = r.y1 = roof.top + 1;
-    Graph viaduct;
-    viaduct.build(over);
-    auto kept = roof;
-    require(!openOverStreet(kept, viaduct) && !kept.open, "a deck passing over a roof does not open it");
-    over.push_back(street(at(26, -50), at(26, 50)));
-    over.back().surveyWidth = 8;
-    viaduct.build(over);
-    require(openOverStreet(kept, viaduct), "nor does it close one that a street runs under");
-}
 } // namespace
 
 void checkRampJoin(const Catalog& catalog) {
@@ -401,5 +375,4 @@ void checkRampJoin(const Catalog& catalog) {
     checkDeckGoal();
     checkCityJoins(catalog);
     checkEntranceLanding();
-    checkTollRoof();
 }

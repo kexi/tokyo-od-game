@@ -633,7 +633,9 @@ class Builder {
             if (facadeSurface(v.kind))
                 v.uv.y = (b.bottom - v.p.y) / (4.f * face.storeyM);
         }
-        if (distance(p, city.center) > 590 || height < 14 || b.canopy)
+        // A roof cut down under a deck has no room for them: the soffit is 0.3 m over it.
+        const bool isCut = b.surveyedHeight > 0;
+        if (distance(p, city.center) > 590 || height < 14 || b.canopy || isCut)
             return;
         const auto size = b.box.hi - b.box.lo;
         if (size.x > 14 && size.z > 14 && size.x < 80 && size.z < 80) {

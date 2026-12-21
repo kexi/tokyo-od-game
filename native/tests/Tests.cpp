@@ -1127,6 +1127,18 @@ void checkOpenStructures() {
     street.a.x = street.b.x = 68;
     other.build({street});
     require(!openOverStreet(building, other), "a street nearby alone cannot open a canopy");
+    // The PLATEAU fit draws the same street 14 m to the west, under the roof.
+    const Point shift{-14, 0};
+    for (auto& node : other.nodes) {
+        node.p += shift;
+        node.adjustment = shift;
+    }
+    other.edges = Grid(48);
+    other.roads[0].a += shift;
+    other.roads[0].b += shift;
+    other.edges.add(0, other.roads[0].a, other.roads[0].b);
+    other.fit.maxShift = 14;
+    require(!openOverStreet(building, other), "nor one that only the fit of its drawing brings under it");
     require(openOverStreet(building, g), "a real street crossing near the far end opens the roof");
     require(building.open && building.bottom == 11 && building.faces[0].y[0] == building.bottom &&
                 building.faces[0].y[2] == building.top,
@@ -1259,7 +1271,8 @@ void checkExpressway(const fs::path& root) {
             vector<DeckPier> piers;
             vector<Road> roads;
             DeckIndex index;
-            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers, index);
+            DeckCuts cuts;
+            loadDecks({{"chunks", Json::array({chunk})}}, pairAt(st, ST_lon), roads, piers, index, cuts);
             require(index.chunks.size() == 1 && index.chunks[0].id == chunk.at("id").get<string>(),
                     "a chunk is registered once by its id");
             const auto& indexed = index.chunks[0];
@@ -3826,6 +3839,7 @@ int main(int argc, char** argv) try {
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);
+    checkDeckCuts(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     checkTideApi(catalog);

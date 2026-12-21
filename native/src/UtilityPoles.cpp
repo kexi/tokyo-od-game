@@ -41,10 +41,6 @@ float poleWidth(const Road& r) {
 bool before(Point a, Point b) {
     return a.x < b.x || (a.x == b.x && a.z < b.z);
 }
-// Where a node lay on the GSI line, before the PLATEAU fit moved it (Graph::fitStreets).
-Point surveyedAt(const Graph& graph, int node) {
-    return graph.nodes[node].p - graph.nodes[node].adjustment;
-}
 
 // The same street in the same order whatever the graph's numbering: from the end with the smaller x
 // (then z) of the surveyed line. A street that comes back to where it began starts there (at its
@@ -58,14 +54,14 @@ void orient(Chain& chain, const Graph& graph) {
     if (ring) {
         size_t k = 0;
         for (size_t i = 1; i < n; ++i)
-            if (before(surveyedAt(graph, nodes[i]), surveyedAt(graph, nodes[k])))
+            if (before(graph.surveyed(nodes[i]), graph.surveyed(nodes[k])))
                 k = i;
         std::rotate(nodes.begin(), nodes.begin() + long(k), nodes.end() - 1);
         nodes.back() = nodes.front();
         std::rotate(roads.begin(), roads.begin() + long(k), roads.end());
     }
-    const bool backwards = loop ? before(surveyedAt(graph, nodes[n - 1]), surveyedAt(graph, nodes[1]))
-                                : before(surveyedAt(graph, nodes.back()), surveyedAt(graph, nodes.front()));
+    const bool backwards = loop ? before(graph.surveyed(nodes[n - 1]), graph.surveyed(nodes[1]))
+                                : before(graph.surveyed(nodes.back()), graph.surveyed(nodes.front()));
     if (backwards) {
         std::reverse(nodes.begin(), nodes.end());
         std::reverse(roads.begin(), roads.end());
@@ -78,7 +74,7 @@ Chain polyline(const Chain& chain, const Graph& graph, bool surveyed) {
     out.points.clear();
     out.at.clear();
     for (int node : chain.nodes) {
-        const auto p = surveyed ? surveyedAt(graph, node) : graph.nodes[node].p;
+        const auto p = surveyed ? graph.surveyed(node) : graph.nodes[node].p;
         out.at.push_back(out.points.empty() ? 0.f : out.at.back() + distance(out.points.back(), p));
         out.points.push_back(p);
     }
