@@ -80,6 +80,37 @@ size_t SkylineTile::bytes() const {
            buildings.size() * sizeof(SkylineBuilding) + url.size();
 }
 
+namespace {
+using Corner = std::array<float, 3>;
+// A face's unit normal, or none for a sliver.
+std::optional<Corner> normalOf(const std::array<Corner, 3>& v) {
+    const Corner e1{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]},
+        e2{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+    Corner n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+    const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (size < 1e-6f)
+        return std::nullopt;
+    for (auto& c : n)
+        c /= size;
+    return n;
+}
+// A roof's edge by its two ends to the centimetre, either way round.
+using EdgeKey = std::array<int64_t, 4>;
+EdgeKey edgeKey(Point a, Point b) {
+    const auto at = [](float v) { return int64_t(std::llround(double(v) * 100)); };
+    std::array<int64_t, 2> u{at(a.x), at(a.z)}, w{at(b.x), at(b.z)};
+    if (w < u)
+        std::swap(u, w);
+    return {u[0], u[1], w[0], w[1]};
+}
+struct RoofEdge {
+    Point a, b;
+    float ya, yb;
+    Point inside; // the middle of the roof triangle it bounds
+    int count = 0;
+};
+} // namespace
+
 SkylineTile skylineTile(string url, const vector<Building>& buildings,
                         const std::function<bool(Point)>& cut) {
     SkylineTile tile;
@@ -99,34 +130,64 @@ SkylineTile skylineTile(string url, const vector<Building>& buildings,
                                         k * (.9f + random01(seed + 2) * .17f)};
         const float code = float(face.use) + (face.shopFront ? .5f : 0.f);
         SkylineBuilding out{b.box, uint32_t(tile.indices.size()), 0};
-        for (const auto& tri : b.faces) {
-            std::array<std::array<float, 3>, 3> v{};
-            for (int i = 0; i < 3; ++i)
-                v[size_t(i)] = {tri.p[size_t(i)].x, tri.y[size_t(i)], tri.p[size_t(i)].z};
-            const std::array<float, 3> e1{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]},
-                e2{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
-            std::array<float, 3> n{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2],
-                                   e1[0] * e2[1] - e1[1] * e2[0]};
-            const float size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-            if (size < 1e-6f)
-                continue;
-            for (auto& c : n)
-                c /= size;
-            // As the city's walls: a roof faces up, a wall out of the building's middle.
-            const bool isRoof = std::abs(n[1]) > .55f;
-            const Point outward{v[0][0] - p.x, v[0][2] - p.z};
-            const bool flips = isRoof ? n[1] < 0 : n[0] * outward.x + n[2] * outward.z < 0;
-            if (flips)
-                for (auto& c : n)
-                    c = -c;
+        const auto emit = [&](const std::array<Corner, 3>& v, Corner n, bool isRoof) {
             const auto first = uint32_t(tile.vertices.size());
-            for (const auto& q : v) {
-                const auto& colour = isRoof ? roof : tone;
+            const auto& colour = isRoof ? roof : tone;
+            for (const auto& q : v)
                 tile.vertices.push_back({q[0], q[1], q[2], n[0], n[1], n[2], colour[0], colour[1], colour[2],
                                          float(face.style), (q[1] - b.bottom) / face.storeyM,
                                          isRoof ? -1.f : code});
-            }
             tile.indices.insert(tile.indices.end(), {first, first + 1, first + 2});
+        };
+        std::map<EdgeKey, RoofEdge> outline;
+        vector<std::pair<std::array<Corner, 3>, Corner>> walls;
+        for (const auto& tri : b.faces) {
+            std::array<Corner, 3> v{};
+            for (size_t i = 0; i < 3; ++i)
+                v[i] = {tri.p[i].x, tri.y[i], tri.p[i].z};
+            auto n = normalOf(v);
+            if (!n)
+                continue;
+            // As the city's walls: a roof faces up, a wall out of the building's middle.
+            const bool isRoof = std::abs((*n)[1]) > .55f;
+            const Point outward{v[0][0] - p.x, v[0][2] - p.z};
+            const bool flips = isRoof ? (*n)[1] < 0 : (*n)[0] * outward.x + (*n)[2] * outward.z < 0;
+            if (flips)
+                for (auto& c : *n)
+                    c = -c;
+            if (!isRoof) {
+                walls.emplace_back(v, *n);
+                continue;
+            }
+            emit(v, *n, true);
+            const Point middle = (tri.p[0] + tri.p[1] + tri.p[2]) / 3;
+            for (size_t i = 0; i < 3; ++i) {
+                const size_t j = (i + 1) % 3;
+                auto& edge = outline[edgeKey(tri.p[i], tri.p[j])];
+                edge = {tri.p[i], tri.p[j], tri.y[i], tri.y[j], middle, edge.count + 1};
+            }
+        }
+        // The coarse levels' meshes lack walls (東京都庁舎's coarse copy is its roof and two of its four
+        // sides): LOD1 is the footprint raised to one height, so the walls stand on the roof's outline,
+        // the edges no two of its triangles share. Why not the walls as given, as the Web draws them: from
+        // the missing side a tower showed its roof and the inside of its far walls, in shards.
+        const bool hasRoof = !outline.empty();
+        if (!hasRoof)
+            for (const auto& [v, n] : walls)
+                emit(v, n, false);
+        for (const auto& [key, edge] : outline) {
+            const bool inner = edge.count != 1;
+            const Point along = edge.b - edge.a;
+            if (inner || length(along) < .05f)
+                continue;
+            Point side = unit(left(along));
+            if (dot(side, edge.inside - edge.a) > 0)
+                side = -side;
+            const Corner n{side.x, 0, side.z};
+            const Corner a0{edge.a.x, b.bottom, edge.a.z}, b0{edge.b.x, b.bottom, edge.b.z},
+                a1{edge.a.x, edge.ya, edge.a.z}, b1{edge.b.x, edge.yb, edge.b.z};
+            emit({a0, b0, b1}, n, false);
+            emit({a0, b1, a1}, n, false);
         }
         out.count = uint32_t(tile.indices.size()) - out.first;
         if (out.count)

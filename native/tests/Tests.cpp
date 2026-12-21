@@ -2881,7 +2881,7 @@ void checkSkylineReplay(const Catalog& catalog) {
 // fro: standing, nothing is built again; driving between two places, the least recently used go first and
 // neither the tiles kept nor their bytes grow (buildings.ts FAR_CACHE, farMemory.test.ts). A skyline keeps
 // the tiles it holds even once the cache let them go. Its scene leaves out the buildings the city has a
-// copy of, and the tile leaves out a landmark's site.
+// copy of, and the tile leaves out a landmark's site and stands the walls on each roof's outline.
 void checkSkylineMemory() {
     const auto tileAt = [](const string& url) {
         Building b;
@@ -2935,16 +2935,26 @@ void checkSkylineMemory() {
             "far skyline: every building is drawn where the city has none");
     require(far::shownIndices(skyline, [](Point) { return true; }).empty(),
             "far skyline: a building the city draws is not drawn again far");
+    // A tower's coarse copy as PLATEAU has some: its roof and one wall of four.
     Building tower;
     tower.top = 100;
     tower.box.add({0, 0});
     tower.box.add({10, 10});
     tower.faces.push_back({{Point{0, 0}, Point{10, 0}, Point{10, 10}}, {100, 100, 100}});
+    tower.faces.push_back({{Point{0, 0}, Point{10, 10}, Point{0, 10}}, {100, 100, 100}});
     tower.faces.push_back({{Point{0, 0}, Point{10, 0}, Point{10, 0}}, {0, 0, 100}});
     const auto drawn = far::skylineTile("t", {tower}, nullptr);
-    const bool roofAndWall = drawn.vertices.size() == 6 && drawn.vertices[0].code < 0 &&
-                             drawn.vertices[3].code >= 0 && drawn.vertices[0].ny > .99f;
-    require(roofAndWall, "far skyline: a roof faces up and a wall carries its use");
+    const bool roofFirst =
+        drawn.vertices.size() == 30 && drawn.vertices[0].code < 0 && drawn.vertices[0].ny > .99f;
+    int walls = 0, outward = 0;
+    for (size_t i = 6; i < drawn.vertices.size(); i += 3) {
+        const auto& v = drawn.vertices[i];
+        walls += v.code >= 0 && std::abs(v.ny) < 1e-3f ? 1 : 0;
+        outward += v.nx * (v.x - 5) + v.nz * (v.z - 5) > 0 ? 1 : 0;
+    }
+    require(
+        roofFirst && walls == 8 && outward == 8,
+        "far skyline: the walls stand on the roof's outline, all four facing out, whatever the tile gave");
     require(far::skylineTile("t", {tower}, [](Point) { return true; }).buildings.empty(),
             "far skyline: a landmark's site is left out");
 }
