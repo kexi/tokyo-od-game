@@ -185,7 +185,9 @@ void checkImpactTickets(const Catalog& catalog) {
     const auto city = straightRoad();
     Game game(catalog, city);
     rearEndWithRules(game);
-    require(game.tickets.size() == 1 && game.driver.groundSpeed() < 5, "one ticket for the first impact");
+    const float after = game.driver.groundSpeed() * 3.6f;
+    require(game.tickets.size() == 1 && after > law::accidentKmh && after < 18,
+            "one ticket for the first impact, which leaves the car above the speed of an accident");
     const auto& ticket = game.tickets.front();
     require(ticket.kind == law::Kind::safeDriving && ticket.seconds == game.seconds &&
                 ticket.points == game.record.points && ticket.fine == game.record.fines &&
@@ -206,8 +208,8 @@ void checkConsecutiveContacts(const Catalog& catalog) {
     const auto city = straightRoad();
     Game game(catalog, city);
     rearEndWithRules(game, 1.15f);
-    require(game.tickets.size() == 1 && game.driver.groundSpeed() > 3,
-            "the initial contact leaves the car moving");
+    require(game.tickets.size() == 1 && game.driver.groundSpeed() * 3.6f > law::accidentKmh,
+            "the initial contact leaves the car moving, fast enough to be an accident");
     auto& walker = game.traffic.people.emplace_back();
     walker.id = 40;
     walker.pose.p = walker.start = game.driver.car.p + Point{-.7f, 2.58f};
@@ -223,7 +225,8 @@ void checkConsecutiveContacts(const Catalog& catalog) {
     require(game.tickets.size() == 2 && game.tickets.back().kind == law::Kind::injury &&
                 std::abs(game.tickets.back().speedKmh - 3.6f * remaining) < .1f && game.record.points == 5 &&
                 game.record.fines == 9000,
-            "the incident uses its own speed without duplicating the unsafe driving charge");
+            "the injury is recorded at the car's speed going into it, and the unsafe driving charge is not "
+            "repeated within its cooldown");
 }
 
 // A belted drive on the straight road with nobody else about.
