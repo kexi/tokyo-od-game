@@ -80,6 +80,15 @@ Json describePlace(const Place& item, int id, Point p) {
             {"lat", geo.lat},
             {"lon", geo.lon}};
 }
+// The windshield's water for state.glass: drop count and volume, how much of the glass the fine
+// droplets cover on average, the strongest wiper film, and whether nothing is on it at all.
+Json glassState(const RainSim& glass) {
+    return {{"drops", glass.count},
+            {"dropVolumeMm3", rounded(glass.dropVolume() * 1e9)},
+            {"wetShare", rounded(glass.wetShare())},
+            {"film", rounded(glass.mostFilm())},
+            {"dry", glass.isDry()}};
+}
 Json nextLight(const Game& game) {
     if (game.deck || game.underpass)
         return nullptr;
@@ -1040,9 +1049,11 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
+              {"rainGlass", g.prefs.rainGlass},
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
+            {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
@@ -1333,6 +1344,7 @@ void Automation::configure(const Json& request) {
     }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
+    prefs.rainGlass = request.value("rainGlass", prefs.rainGlass);
     g.driver.car.tint = prefs.color();
     if (request.contains("camera"))
         g.camera = indexOf(cameras, request.at("camera").get<string>());

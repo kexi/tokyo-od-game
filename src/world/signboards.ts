@@ -28,6 +28,7 @@ import type { SignWalls } from "./signWalls";
 import { SIGNBOARD_SIZE } from "./signboardAssumptions";
 import {
   faceOf,
+  explainWalls,
   hoursShift,
   kindsOf,
   panelsOf,
@@ -375,10 +376,9 @@ export class Signboards {
     this.logPlan();
   }
 
-  private placeSite(site: Site, around: SignSurroundings, eye: Vector3): void {
+  /** The site's walls in the local frame, and its foot (the lowest y of their bottom edges). */
+  private wallsOf(site: Site): { walls: Wall[]; base: number } {
     const { walls: w, at } = site.copy;
-    const isOpenKnown = Math.hypot(site.x - eye.x, site.z - eye.z) < OPEN_CHECK_M;
-    const before = site.columns;
     const m = this.deps.frame().ecefToLocal;
     const walls: Wall[] = [];
     const a = new Vector3();
@@ -390,6 +390,14 @@ export class Signboards {
       walls.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
       base = Math.min(base, a.y, b.y);
     }
+    return { walls, base };
+  }
+
+  private placeSite(site: Site, around: SignSurroundings, eye: Vector3): void {
+    const { walls: w, at } = site.copy;
+    const isOpenKnown = Math.hypot(site.x - eye.x, site.z - eye.z) < OPEN_CHECK_M;
+    const before = site.columns;
+    const { walls, base } = this.wallsOf(site);
     const plan = planColumns({ seed: site.seed, columns: w.columns[at], zone: w.zone[at], walls }, around);
     site.placedBy = this.generation;
     site.skip = plan.skip;
@@ -596,6 +604,39 @@ export class Signboards {
     return [...this.sites.values()].flatMap((site) =>
       site.columns.map((c) => ({ ...c, seed: site.seed, panels: [...c.panels] })),
     );
+  }
+
+  /**
+   * Why the sign buildings within `radius` m of (x, z) carry what they do (the console and the QA
+   * probes): each one's skip and columns, and every wall with the streets near it and the paving walk
+   * across them (signboardPlan.ts explainWalls). Only the buildings the district rules gave signs.
+   */
+  explain(
+    x: number,
+    z: number,
+    radius = 30,
+  ): Array<{
+    seed: number;
+    d: number;
+    skip: SignSkip | null;
+    wanted: number;
+    columns: number;
+    walls: ReturnType<typeof explainWalls>;
+  }> {
+    const around = this.around;
+    if (!around) return [];
+    return [...this.sites.values()]
+      .map((site) => ({ site, d: Math.hypot(site.x - x, site.z - z) }))
+      .filter(({ d }) => d <= radius)
+      .toSorted((p, q) => p.d - q.d)
+      .map(({ site, d }) => ({
+        seed: site.seed,
+        d,
+        skip: site.skip,
+        wanted: site.copy.walls.columns[site.copy.at],
+        columns: site.columns.length,
+        walls: explainWalls(this.wallsOf(site).walls, around.graph, around.isPaving),
+      }));
   }
 
   private logPlan(): void {

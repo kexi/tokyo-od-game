@@ -1093,6 +1093,7 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
+                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1145,6 +1146,7 @@ void Game::restore(const fs::path& path) {
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
+        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);
