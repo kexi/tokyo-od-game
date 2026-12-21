@@ -3825,7 +3825,7 @@ int main(int argc, char** argv) try {
     checkPoleCity(catalog);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
-    checkRampJoin();
+    checkRampJoin(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
     checkTideApi(catalog);

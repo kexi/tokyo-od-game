@@ -32,6 +32,13 @@ foreach(key RAMP_REACH_M LEAD_M LEG_MAX_DEG VERTEX_CLEARANCE_M EXTENT_MARGIN_M H
     endif()
     string(APPEND header "inline constexpr int XW_${key} = ${value};\n")
 endforeach()
+# The reach of rule (c) is the same number by the Web's own words. Why it is matched and not left out: were
+# it given a value of its own there, this edition alone would keep the old reach.
+string(REGEX MATCH "\nconst SITE_END_REACH_M = RAMP_REACH_M;" found "${xwRoads}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SITE_END_REACH_M from world/expresswayRoads.ts")
+endif()
+string(APPEND header "inline constexpr int XW_SITE_END_REACH_M = XW_RAMP_REACH_M;\n")
 string(REGEX MATCH "\nconst SAMPLE_M = ([0-9]+[.][0-9]+);" found "${xwRoads}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read SAMPLE_M from world/expresswayRoads.ts")

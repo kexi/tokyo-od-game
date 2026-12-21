@@ -87,13 +87,14 @@ struct StreetPoint {
     float t = 0;
     bool onLead = false;
 };
-// Whether the street stands level enough with the foot for a car to drive from one onto the other.
-bool isLevel(const Road& street, float t, const Foot& foot) {
-    return std::abs(mix(street.y0, street.y1, t) - foot.y) <= footRise;
+// Whether the street stands level enough with the deck, at height y there, for a car to drive from one
+// onto the other.
+bool isLevel(const Road& street, float t, float y) {
+    return std::abs(mix(street.y0, street.y1, t) - y) <= footRise;
 }
-// The share a vertex put into a street is moved to, VERTEX_CLEARANCE_M off the piece's ends.
-float keptOffEnds(const Road& street, float t) {
-    const float margin = std::min(.5f, float(XW_VERTEX_CLEARANCE_M) / street.length());
+// The share a vertex put into a street or a deck is moved to, VERTEX_CLEARANCE_M off the piece's ends.
+float keptOffEnds(const Road& r, float t) {
+    const float margin = std::min(.5f, float(XW_VERTEX_CLEARANCE_M) / r.length());
     return clamp(t, margin, 1 - margin);
 }
 struct Ahead {
@@ -109,7 +110,7 @@ Ahead nearestAhead(const vector<Road>& roads, const vector<size_t>& near, const 
     for (const size_t i : near) {
         const auto& r = roads[i];
         const auto hit = crossingOf(foot.p, foot.lead, r.a, r.b);
-        const bool isNearer = hit && hit->first < share && isLevel(r, hit->second, foot);
+        const bool isNearer = hit && hit->first < share && isLevel(r, hit->second, foot.y);
         if (!isNearer)
             continue;
         share = hit->first;
@@ -130,7 +131,7 @@ Ahead nearestAhead(const vector<Road>& roads, const vector<size_t>& near, const 
             const float t = keptOffEnds(r, float(k) / float(count));
             const auto q = mix(r.a, r.b, t);
             const float ahead = foot.ahead(q), d = distance(q, foot.lead);
-            const bool isCandidate = ahead >= XW_LEAD_M && d <= reach && isLevel(r, t, foot);
+            const bool isCandidate = ahead >= XW_LEAD_M && d <= reach && isLevel(r, t, foot.y);
             if (!isCandidate)
                 continue;
             if (d < nearest) {
@@ -146,24 +147,19 @@ Ahead nearestAhead(const vector<Road>& roads, const vector<size_t>& near, const 
     }
     return out;
 }
-// Cuts the street at `at` and returns the point and the street's height there.
-std::pair<Point, float> cutStreet(vector<Road>& roads, const StreetPoint& at) {
-    const auto street = roads[at.road];
-    const float t = keptOffEnds(street, at.t);
-    const auto p = mix(street.a, street.b, t);
-    const float y = mix(street.y0, street.y1, t);
-    auto rest = street;
+// Cuts the street at the point p, at height y, both halves ending there.
+void cutStreet(vector<Road>& roads, size_t road, Point p, float y) {
+    auto rest = roads[road];
     rest.a = p;
     rest.y0 = y;
     rest.landA = false;
     roads.push_back(std::move(rest));
-    auto& head = roads[at.road];
+    auto& head = roads[road];
     head.b = p;
     head.y1 = y;
     head.landB = false;
-    return {p, y};
 }
-// The deck's end moved to the street at `p` (its height the street's), the piece put after the streets:
+// The deck's end put on the street's node at p, at height y, the piece put after the streets:
 // a node takes its first leg for what it is (Geometry junctions), and the street's must come first.
 void landPiece(vector<Road>& roads, size_t piece, bool start, Point p, float y) {
     auto r = roads[piece];
@@ -175,7 +171,11 @@ void landPiece(vector<Road>& roads, size_t piece, bool start, Point p, float y) 
     roads.push_back(std::move(r));
 }
 void joinAhead(vector<Road>& roads, const Foot& foot, const StreetPoint& at) {
-    const auto [p, y] = cutStreet(roads, at);
+    const auto& street = roads[at.road];
+    const float t = keptOffEnds(street, at.t);
+    const auto p = mix(street.a, street.b, t);
+    const float y = mix(street.y0, street.y1, t);
+    cutStreet(roads, at.road, p, y);
     const bool isAtFoot = distance(p, foot.p) < XW_VERTEX_CLEARANCE_M;
     if (isAtFoot) {
         landPiece(roads, foot.piece, foot.start, p, y);
@@ -221,14 +221,16 @@ void joinAhead(vector<Road>& roads, const Foot& foot, const StreetPoint& at) {
         roads.push_back(std::move(r));
     }
 }
-// Rule (c): the street crossing the ramp nearest its end, within RAMP_REACH_M along it: one node there in
-// both, no connector (expresswayRoads.ts joinInside).
+// Rule (c): the street crossing the ramp nearest its end, within SITE_END_REACH_M along it: one node there in
+// both, no connector (expresswayRoads.ts joinInside). The node stands on the deck, at the deck's height,
+// and the street is cut to it. Why not at the street's: a ramp climbing past the street would dip to it
+// and up again within a station or two.
 bool joinInside(vector<Road>& roads, const vector<size_t>& near, const Foot& foot) {
     const auto& end = roads[foot.piece];
     const float s = foot.start ? end.station : end.station + end.stationSpan;
     size_t piece = 0;
-    std::optional<StreetPoint> street;
-    float share = 0, best = float(XW_RAMP_REACH_M);
+    std::optional<size_t> street;
+    float share = 0, best = float(XW_SITE_END_REACH_M);
     for (size_t i = 0; i < roads.size(); ++i) {
         const auto& r = roads[i];
         const bool isOwn = r.deck && r.chunk == end.chunk;
@@ -239,18 +241,22 @@ bool joinInside(vector<Road>& roads, const vector<size_t>& near, const Foot& foo
             if (!hit)
                 continue;
             const float along = std::abs(r.station + r.stationSpan * hit->first - s);
-            const bool isNearer = along < best && isLevel(roads[j], hit->second, foot);
+            const bool isNearer = along < best && isLevel(roads[j], hit->second, mix(r.y0, r.y1, hit->first));
             if (!isNearer)
                 continue;
             best = along;
             piece = i;
             share = hit->first;
-            street = StreetPoint{j, hit->second, false};
+            street = j;
         }
     }
     if (!street)
         return false;
-    const auto [p, y] = cutStreet(roads, *street);
+    // Off the piece's ends: Graph's split drops a piece under half a metre, and the ramp would end there.
+    share = keptOffEnds(roads[piece], share);
+    const auto p = mix(roads[piece].a, roads[piece].b, share);
+    const float y = mix(roads[piece].y0, roads[piece].y1, share);
+    cutStreet(roads, *street, p, y);
     // Both halves of the deck piece end on the street's node.
     auto back = roads[piece];
     back.station += back.stationSpan * share;

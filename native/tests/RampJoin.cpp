@@ -6,6 +6,7 @@
 #include "ExpresswayRules.hpp"
 #include "ExpresswayWarp.hpp"
 #include "StreetRules.hpp"
+#include "Tiles.hpp"
 
 using namespace tokyo;
 namespace {
@@ -170,6 +171,43 @@ void checkJoin() {
     const auto across = graph.plan(at(6, -80), {0, -1}, {at(45, 0), true}, ground, 0);
     require(!across.empty() && distance(across.path.back(), at(45, 0)) < 4,
             "and a route turns from that street up the ramp");
+    // A ramp climbing 1 m in 5: the street is met at the deck's height there, not at the foot's.
+    const auto climbing = [&](float e) {
+        auto site = siteOf(ramp, {street(at(e, -100), at(e, 100))});
+        site.roads.back().y1 = ground + 12;
+        return site;
+    };
+    auto met = climbing(6);
+    require(joinRamps(met.roads, met.decks).inside == 1, "a street 1.2 m under the deck is joined to it");
+    graph.build(met.roads);
+    float bend = 0;
+    int pieces = 0;
+    for (const auto& r : graph.roads) {
+        if (!r.deck)
+            continue;
+        ++pieces;
+        for (const auto& [p, y] : {std::pair{r.a, r.y0}, std::pair{r.b, r.y1}})
+            bend = std::max(bend, std::abs(y - (ground + distance(ramp.foot, p) / 5)));
+    }
+    require(pieces == 2 && bend < .01f,
+            "the ramp's deck climbs on as its data say, with no dip to the street it is joined to");
+    auto passed = climbing(12);
+    require(joinRamps(passed.roads, passed.decks).inside == 0,
+            "a street 2.4 m under the deck passes below it, however level with the foot");
+    // A crossing a hand's breadth short of the deck's next piece, where a piece that short is dropped.
+    auto seam = siteOf(ramp, {street(at(5.8f, -100), at(5.8f, 100))});
+    auto next = seam.roads.back();
+    auto& first = seam.roads.back();
+    first.b = next.a = at(6, 0);
+    first.y1 = next.y0 = ground + .3f;
+    first.stationSpan = next.station = 6;
+    next.stationSpan = 54;
+    seam.roads.push_back(next);
+    require(joinRamps(seam.roads, seam.decks).inside == 1, "a street is joined beside a seam of the deck");
+    graph.build(seam.roads);
+    const auto kept = graph.plan(at(4, -80), {0, -1}, {at(45, 0), true}, ground, 0);
+    require(!kept.empty() && distance(kept.path.back(), at(45, 0)) < 4,
+            "and the way up leads on over the seam");
     // The last rule: a street ending ahead but aside, met only by a leg of more than 45°.
     auto steep = siteOf(ramp, {street(at(-7, 12), at(-7, 100))});
     require(joinRamps(steep.roads, steep.decks).steep == 1 && connectors(steep.roads) >= 1,
@@ -208,6 +246,34 @@ Point centreOf(const City& city, const EntranceLanding& l) {
 bool faces(const City& city, const EntranceLanding& l, Point goal) {
     const auto d = roadOf(city, l.match).direction(l.match.step.sign);
     return dot(d, unit(goal - centreOf(city, l))) > .999f;
+}
+
+void checkDeckGoal() {
+    // A street passing under the end of the ramp, reached from the ramp's own street.
+    auto site = siteOf({"20", at(0, 0), at(60, 0)},
+                       {street(at(-12.6f, -100), at(-12.6f, 100)), street(at(-12.6f, 60), at(55, 60)),
+                        street(at(55, 60), at(55, -60))});
+    const auto city = cityOf(std::move(site));
+    const auto endOf = [&](bool onDeck) {
+        const auto route = city.graph.plan(at(-14, -80), {0, -1}, {at(55, 0), onDeck}, ground, 0);
+        require(!route.empty() && distance(route.path.back(), at(55, 0)) < 5, "the place is reached");
+        return city.graph.roads[size_t(route.steps.back().edge)].deck;
+    };
+    require(endOf(true), "a route to a place on the deck ends on the deck, not on the street under it");
+    require(!endOf(false), "and one to the street ends on the street, not on the deck over it");
+}
+
+// 芝公園入口's town as the city itself builds it: the bundled streets and decks on level ground at the
+// height of the ramp's foot (the bundled data has no terrain, which leaves every street at 0 m).
+void checkCityJoins(const Catalog& catalog) {
+    const auto& spot = catalog.expressway[size_t(catalog.spotNamed("芝公園入口"))];
+    auto dem = std::make_shared<DEM>();
+    dem->tile = Tile::at(spot.approach->p, 15);
+    dem->samples.assign(size_t(256) * 256, ground);
+    Survey survey;
+    survey.terrain.push_back(dem);
+    const City city(catalog, spot.approach->p, survey);
+    require(connectors(city.graph.roads) > 0, "a city joins the ramps' feet in it to its streets");
 }
 
 void checkEntranceLanding() {
@@ -330,8 +396,10 @@ void checkTollRoof() {
 }
 } // namespace
 
-void checkRampJoin() {
+void checkRampJoin(const Catalog& catalog) {
     checkJoin();
+    checkDeckGoal();
+    checkCityJoins(catalog);
     checkEntranceLanding();
     checkTollRoof();
 }
