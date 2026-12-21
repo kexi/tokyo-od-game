@@ -16,6 +16,13 @@ export type DeckHold = { readonly reason: DeckHoldReason } | null;
  */
 export const PEDAL_RELEASE = 0.08;
 
+/**
+ * How far under the car R (and a respawn) looks for the deck it puts the car back on (main.ts
+ * placeOnStreet), in metres; farther off, the car goes to the street. Named and exported, not written
+ * in place, so that the Mac edition reads the same reach (native/ExpresswayRules.cmake).
+ */
+export const DECK_REPLACE_REACH_M = 10;
+
 export type DeckHoldInput = {
   throttle: number;
   /** Whether the engine runs (real mode: off until started). */

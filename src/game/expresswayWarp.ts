@@ -71,6 +71,13 @@ export const EXIT_LEAD_M = 200;
  */
 export const OPEN_END_REACH_M = 100;
 
+/**
+ * The other names a spot is found by in 移動's search (warp.ts searchPlaces reads `aka`): 高速 / 都市高速 /
+ * expressway, whatever the language in force. Why named here: the Mac edition's list reads the same
+ * words at build time (native/ExpresswayRules.cmake).
+ */
+export const EXPRESSWAY_AKA = "高速道路 都市高速 expressway";
+
 type Station = { chunk: XwChunk; s: number; lon: number; lat: number };
 
 /** Metres between two points. */
@@ -255,9 +262,15 @@ export async function fetchExpresswayTiles(
 }
 
 /**
+ * A car is kept this far off a segment's ends (m): a spot's landing (deckLanding), R back onto a
+ * deck (main.ts placeOnStreet) and an entrance's (entranceLanding).
+ */
+export const END_CLEARANCE_M = 2;
+
+/**
  * Where on chunk `xid` a car is put for a spot at local point `p`: the graph's segment of that
- * chunk (a chunk can be cut into several at nodes) nearest p, kept 2 m off its ends. Null while
- * the graph has none of it that `accept` takes (not built yet, or no collider).
+ * chunk (a chunk can be cut into several at nodes) nearest p, kept END_CLEARANCE_M off its ends.
+ * Null while the graph has none of it that `accept` takes (not built yet, or no collider).
  */
 export function deckLanding(
   graph: Pick<RoadGraph, "segments" | "nearestOn">,
@@ -274,7 +287,7 @@ export function deckLanding(
     if (isNearer) best = { seg, s: on.s, dist: on.dist };
   }
   if (!best) return null;
-  const s = Math.min(best.seg.length - 2, Math.max(2, best.s));
+  const s = Math.min(best.seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, best.s));
   return { seg: best.seg, s };
 }
 
@@ -327,8 +340,6 @@ const FOOT_REACH_M = 60;
 const MAX_BACK_HOPS = 8;
 /** A street piece is followed back from J only as straight on as this (deg): not round a corner. */
 const STRAIGHT_ON_DEG = 30;
-/** A car is kept this far off a segment's ends (m), as deckLanding. */
-const END_CLEARANCE_M = 2;
 
 /**
  * Where an entrance's car is put, best first: `approach` on the street that comes into the

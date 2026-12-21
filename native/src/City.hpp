@@ -22,6 +22,11 @@ struct Place {
     Point p;
     string name, category, alias;
     int reward = 0;
+    // A named place of the expressway (an index into Catalog::expressway), -1 for any other place. Its
+    // `p` is where the town is loaded round: an entrance's ramp foot, else the spot on the deck.
+    int spot = -1;
+    // Onto the deck itself, an entrance's too (都市高速へ: the one tap is for getting on now).
+    bool direct = false;
 };
 struct Town {
     Box box;
@@ -81,9 +86,16 @@ struct Catalog {
     // excludeFromWarp), pois.json's spots (poiSpots[i] is places[i]), and what 移動 searches
     // (main.ts warpPlaces): landmarks, wards, 運転免許試験場, 警察署, spots and destinations.
     vector<atlas::Spot> landmarkSpots, poiSpots, warpPlaces;
-    // The 都市高速's entrances as 広域地図 dots: none until its 移動 spots (expresswayPlaces) are
-    // ported, when they fill this and the map draws them in green from z12.
+    // The 都市高速's entrances as 広域地図 dots (main.ts spots: expresswayPlaces of the entrance kind),
+    // drawn in green from z12.
     vector<atlas::Spot> entrances;
+    // A spot of `expressway` as a place to move to (main.ts expresswayPlaces): loaded round its ramp's
+    // foot for an entrance that has one, unless `direct`.
+    Place spotPlace(int index, bool direct = false) const;
+    // The spot of that name, or -1 (the names are one per spot, expresswaySpots).
+    int spotNamed(const string& name) const;
+    // 都市高速の入口 / 出口 / 路線 (warp.kind.xw*).
+    static const char* spotKind(DeckSpot::Role role);
     string display(string text) const;
     // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
     // first use: every CLI start builds a catalog, few draw a map.

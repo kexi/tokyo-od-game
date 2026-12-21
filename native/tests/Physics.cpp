@@ -605,6 +605,7 @@ void checkParallelLanes(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
+        g.driver.belt = true;
         g.driver.car.p = position;
         g.driver.speed = 7;
         for (int i = 0; i < 3 * Game::frequency; ++i)
@@ -637,6 +638,7 @@ void checkStreetRulesOffRoad(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
+        g.driver.belt = true;
         g.driver.car.p = road.lanePoint(1, 20);
         g.driver.speed = 9;
         const auto drive = [&](float seconds) {
@@ -680,6 +682,7 @@ void checkClosedCrossStreet(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
+        g.driver.belt = true;
         // The south arm runs from the junction south; its lane for driving north (sign -1).
         g.driver.car.p = roads[0].lanePoint(-1, 110);
         for (int i = 0; i < int(80 / mps * Game::frequency); ++i) {
@@ -697,6 +700,7 @@ void checkClosedCrossStreet(const Catalog& catalog) {
     g.traffic = {};
     g.setScreen(Screen::Road);
     g.driver = {};
+    g.driver.belt = true;
     g.driver.car.p = roads[3].lanePoint(1, 40);
     g.driver.car.yaw = yawOf(roads[3].direction());
     for (int i = 0; i < 3 * Game::frequency; ++i) {
@@ -746,6 +750,7 @@ void checkWideJunctionPieces(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
+        g.driver.belt = true;
         g.driver.car.p = from;
         g.driver.car.yaw = yawOf(facing);
         for (int i = 0; i < int(seconds * Game::frequency); ++i) {
@@ -924,6 +929,7 @@ void checkStreetRuleBookings(const Catalog& catalog) {
         g.traffic = {};
         g.setScreen(Screen::Road);
         g.driver = {};
+        g.driver.belt = true;
         g.driver.car.p = rightSide ? road.lanePoint(-1, road.length() - 10) : road.lanePoint(1, 10);
         g.driver.car.yaw = yawOf(road.direction());
         vector<size_t> counts;
@@ -1019,6 +1025,7 @@ void checkOneWayAcrossJunctions(const Catalog& catalog) {
     g.traffic = {};
     g.setScreen(Screen::Road);
     g.driver = {};
+    g.driver.belt = true;
     g.driver.car.p = roads.front().lanePoint(1, 5);
     g.driver.car.yaw = yawOf(roads.front().direction());
     // 18 km/h northward for 55 s: about 275 m, past five of the junctions.
@@ -1267,6 +1274,7 @@ void checkStopLines(const Catalog& catalog) {
         g.setScreen(Screen::Road);
         auto& d = g.driver;
         d = {};
+        d.belt = true;
         d.car.p = waiting;
         d.car.yaw = yaw;
         for (int i = 0; i < Game::frequency; ++i)

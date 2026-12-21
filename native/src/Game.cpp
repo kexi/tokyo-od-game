@@ -2,9 +2,11 @@
 #include "CabinRules.hpp"
 #include "Optics.hpp"
 #include "TreeRules.hpp"
+#include <chrono>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace tokyo {
 const std::map<string, Action> actions = {{"start", Action::Start},
@@ -72,7 +74,9 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"wideMap", Action::WideMap},
                                           {"mapHere", Action::MapHere},
                                           {"setDestination", Action::SetDestination},
-                                          {"warpHere", Action::WarpHere}};
+                                          {"warpHere", Action::WarpHere},
+                                          {"expressway", Action::Expressway},
+                                          {"rainGlass", Action::RainGlass}};
 
 namespace {
 string describeAction(Action action) {
@@ -99,6 +103,33 @@ string describeAction(Action action) {
     default:
         return "none";
     }
+}
+// The expressway's spots a query finds in 移動's list (warp.ts searchPlaces: every word of the query
+// in the folded name, kind and other names), nearest first as the list is; all of them before a query.
+// Why not catalog.search's lower-case match: the spots are 移動's own (main.ts expresswayPlaces), found
+// by their kind and 高速 / 都市高速 / expressway as on the Web.
+vector<int> spotsFound(const Catalog& catalog, Point here, const string& query) {
+    // Why not an istringstream's words: it parts them at ASCII spaces only, and a query typed with an
+    // IME's full-width space found nothing here while 広域地図 (atlas::Finder) found it.
+    const auto words = atlas::searchWords(query);
+    vector<std::pair<float, int>> found;
+    for (size_t i = 0; i < catalog.expressway.size(); ++i) {
+        const auto& spot = catalog.expressway[i];
+        const auto hay =
+            atlas::fold(spot.name) + atlas::fold(Catalog::spotKind(spot.role)) + atlas::fold(rules::XW_AKA);
+        const bool isMatch = std::all_of(words.begin(), words.end(),
+                                         [&](const string& w) { return hay.find(w) != string::npos; });
+        if (!isMatch)
+            continue;
+        found.emplace_back(squared(catalog.spotPlace(int(i)).p - here), Game::spotBase + int(i));
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    vector<int> ids;
+    ids.reserve(found.size());
+    for (const auto& [gap, id] : found)
+        ids.push_back(id);
+    return ids;
 }
 string padded(int n) {
     return (n < 10 ? "0" : "") + std::to_string(n);
@@ -214,6 +245,8 @@ Place Game::item(int row) const {
     if (row < 0 || row >= rows())
         return {};
     const int id = choices.at(row);
+    if (id >= spotBase)
+        return catalog.spotPlace(id - spotBase);
     return id < 0 ? catalog.starts.at(-1 - id) : catalog.places.at(id);
 }
 int Game::selectionStart() const {
@@ -227,7 +260,14 @@ void Game::setQuery(const string& search) {
         return;
     }
     choices = catalog.search(position(), query, stations);
-    if (screen == Screen::Locations && query.empty() && !stations)
+    // 移動's list alone has the expressway's spots (main.ts warpPlaces), before the places: the starts,
+    // then the spots, then the places, or the spots found and then the places found. Not 駅のみ.
+    const bool isWarpList = screen == Screen::Locations && !stations;
+    if (!isWarpList)
+        return;
+    const auto spots = spotsFound(catalog, position(), query);
+    choices.insert(choices.begin(), spots.begin(), spots.end());
+    if (query.empty())
         for (int i = int(catalog.starts.size()); i > 0; --i)
             choices.insert(choices.begin(), -i);
 }
@@ -243,6 +283,9 @@ void Game::setScreen(Screen next) {
         wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
+        // Every key is let go here, the horn with them. Why not keep its time as the Web does under its
+        // pause: here every page stops the world, also those the Web plays on under (the phone).
+        hornHeld = 0;
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
     }
     screen = next;
@@ -264,6 +307,8 @@ void Game::giveUpArrival() {
         return;
     }
     relocation.reset();
+    // It never lands: a later start at the same place would log warp_landed under its span.
+    warpSpan.reset();
     say("移動を取りやめました");
 }
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
@@ -272,6 +317,11 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
     startPoint = point;
     stopGuide();
     didMove = false;
+    // The taxi is gone before resetOnRoad reads the player's own belt and wipers, so hand them over.
+    if (parked) {
+        driver.belt = parked->belt;
+        driver.wipers = parked->wipers;
+    }
     parked.reset();
     walking = false;
     driver.halt();
@@ -292,6 +342,9 @@ string Game::openLink(const Link& link) {
     if (link.weather) {
         prefs.weather = *link.weather;
         driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
+        // From a taxi a start goes back to the player's own car (departFrom).
+        if (parked)
+            parked->wipers = driver.wipers;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -362,17 +415,31 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     // And its chains afresh: the lane and the heading were read on a chain of the old one.
     segmentLaw.reset();
     if (relocate) {
-        if (arrival)
-            resetOnRoad(arrival);
-        else
-            reset(relocation ? relocation->p : next.center);
+        const Place place = relocation ? *relocation : Place{next.center, "", "", ""};
         relocation.reset();
+        // A lane the API chose (a layer and a bearing) is taken as it is, not held: the Web has no such
+        // placement, and its checks drive off at once.
+        if (arrival) {
+            const bool isDeck = next.graph.roads[size_t(arrival.step.edge)].deck;
+            land(place, {arrival, isDeck ? Landing::Deck : Landing::Street}, false);
+            return;
+        }
+        const auto chosen = arrivalFor(next, place);
+        if (!chosen.match) {
+            warpSpan.reset();
+            say("近くに走行できる道路がありません。X で出発地を選択", true);
+            return;
+        }
+        land(place, chosen);
         return;
     }
     const bool lockToStreet =
         !didMove && !walking && !parked && !mission && !automatic && screen == Screen::Title;
     if (lockToStreet) {
-        reset(home.p);
+        // Through the same landing as the 移動 that chose it: a start on a spot stays on its deck.
+        const auto chosen = arrivalFor(next, home);
+        if (chosen.match)
+            land(home, chosen);
         return;
     }
     auto& car = driver.car;
@@ -390,6 +457,87 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replan(true);
     environmentUpdate();
 }
+Arrival Game::arrivalFor(const City& next, const Place& place) const {
+    return tokyo::arrivalFor(catalog, next, place);
+}
+void Game::beginWarp(const Place& place, const char* source) {
+    const TraceSpan span("warp");
+    warpSpan = WarpSpan{Trace::current(), place.p, place.name};
+    const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
+    const auto geo = unproject(place.p);
+    Json values = {{"place", place.name},
+                   {"lat", geo.lat},
+                   {"lon", geo.lon},
+                   {"kind", isSpot ? "expressway" : "street"},
+                   {"source", source}};
+    if (isSpot) {
+        const auto& spot = catalog.expressway[size_t(place.spot)];
+        values["xid"] = spot.xid;
+        const bool viaRamp = spot.role == DeckSpot::Role::Entrance && !place.direct && spot.approach;
+        if (viaRamp)
+            values["run"] = spot.approach->run;
+    }
+    log("warp_start", std::move(values));
+}
+void Game::land(const Place& place, const Arrival& arrival, bool hold) {
+    const auto began = std::chrono::steady_clock::now();
+    resetOnRoad(arrival.match);
+    // The planning of the landing (arrivalFor) and the putting of the car with its traffic round it.
+    const auto spentUs = arrival.durationUs + std::chrono::duration_cast<std::chrono::microseconds>(
+                                                  std::chrono::steady_clock::now() - began)
+                                                  .count();
+    const bool onDeck = arrival.landing != Landing::Street;
+    deckHold = hold && onDeck ? DeckHold::Warp : DeckHold::None;
+    arrived = Arrived{place.name, arrival.landing, arrival.rightLane};
+    const auto warp = std::exchange(warpSpan, std::nullopt);
+    const bool isThisWarp = warp && warp->p == place.p && warp->place == place.name;
+    if (!isThisWarp)
+        return;
+    const TraceResume span(warp->trace);
+    const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
+    if (isSpot) {
+        const auto& spot = catalog.expressway[size_t(place.spot)];
+        if (arrival.missedApproach && spot.approach)
+            log("warp_approach_missed", {{"place", place.name}, {"run", spot.approach->run}});
+        if (arrival.missedDeck)
+            log("warp_deck_missed", {{"place", place.name}, {"xid", spot.xid}});
+    }
+    const auto& road = city->graph.roads[size_t(arrival.match.step.edge)];
+    const auto geo = unproject(driver.car.p);
+    Json values = {{"place", place.name},
+                   {"kind", road.deck ? "expressway" : "street"},
+                   {"landing", landingName(arrival.landing)},
+                   {"lane", arrival.rightLane ? "right" : "left"},
+                   {"lat", geo.lat},
+                   {"lon", geo.lon},
+                   {"y", driver.car.height},
+                   {"yaw", driver.car.yaw},
+                   {"durationUs", spentUs}};
+    const bool hasChunk = road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
+    if (hasChunk)
+        values["xid"] = city->decks.chunks[size_t(road.chunk)].id;
+    log("warp_landed", std::move(values));
+}
+void Game::replaceOnRoad() {
+    const bool onDeck = !walking && driver.layer == 1;
+    if (onDeck) {
+        // The deck under the car within DECK_REPLACE_REACH_M (main.ts placeOnStreet nearestOnSurface),
+        // whichever way the car faces, and along the deck past a wall it stopped against (deckLaneAt).
+        // Why not City::spawn with the car's bearing: a car spun round on the deck would find no lane
+        // within 60° of it and drop to the street below.
+        const auto under = city->graph.locate(driver.car.p, float(rules::XW_DECK_REPLACE_REACH_M),
+                                              direction(), driver.car.height, false, 1);
+        const bool isDeck = under && city->graph.roads[size_t(under.step.edge)].deck;
+        const auto lane = isDeck ? deckLaneAt(*city, under.step.edge, driver.car.p) : Match{};
+        if (lane) {
+            resetOnRoad(lane);
+            // Held so that it stands, not excused from the 停止 check (DeckHold.hpp stopExcused).
+            deckHold = DeckHold::Replace;
+            return;
+        }
+    }
+    reset(position(), direction());
+}
 void Game::reset(Point p, Point dir) {
     const Match spawn = city->spawn(p, dir);
     if (!spawn) {
@@ -400,11 +548,17 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
-    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
-    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
-    const int wipers = driver.wipers;
+    // The wiper stalk and the belt stay as the driver left them, as the Web's controls do across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain,
+    // nor its unfastened belt. From a taxi they are the player's own car's.
+    const Driver& own = parked ? *parked : driver;
+    const int wipers = own.wipers;
+    const bool belt = own.belt;
     driver = Driver{};
     driver.wipers = wipers;
+    driver.belt = belt;
+    // Put elsewhere: only a landing on a deck holds the car again (land, replaceOnRoad).
+    deckHold = DeckHold::None;
     auto& car = driver.car;
     driver.layer = road.layer();
     car.p = spawn.p;
@@ -448,6 +602,7 @@ void Game::nextDay() {
     setScreen(Screen::Title);
     didMove = false;
     relocation = home;
+    warpSpan.reset();
 }
 void Game::action(Action a, int n) {
     using enum Action;
@@ -542,6 +697,7 @@ void Game::action(Action a, int n) {
             startPoint.reset();
             didMove = false;
             relocation = home;
+            warpSpan.reset();
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
         else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
@@ -557,7 +713,10 @@ void Game::action(Action a, int n) {
                               {"weekday", now.weekday},
                               {"weather", prefs.weather},
                               {"traffic", prefs.traffic}});
-        say("W で発進　　M で行き先　　1 で操作方法", false, 5);
+        // The Web asks for the belt before the first drive where the driver works the switches
+        // (toast.beltBeforeStart); this build has no 簡単操作 to fasten it.
+        const string fasten = driver.belt ? "" : "B でシートベルト　　";
+        say(fasten + "W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
     }
     case Resume:
@@ -604,7 +763,9 @@ void Game::action(Action a, int n) {
         if (!typing() || n < 0 || n >= rows())
             break;
         if (screen == Screen::Locations) {
-            departFrom(item(n), choices[n] < 0 ? -1 - choices[n] : 0);
+            const auto chosen = item(n);
+            beginWarp(chosen, "locations");
+            departFrom(chosen, choices[n] < 0 ? -1 - choices[n] : 0);
             setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
         } else {
             guideTo(item(n));
@@ -624,10 +785,27 @@ void Game::action(Action a, int n) {
         guideTo(home, false, true);
         setScreen(Screen::Road);
         break;
+    case Expressway: {
+        // 都市高速へ（いちばん近い所）(main.ts #warp-expressway): the spot nearest the car, onto its deck
+        // itself, an entrance's too. Only from 移動's list, where the button is.
+        const bool canGo = screen == Screen::Locations && !catalog.expressway.empty();
+        if (!canGo)
+            break;
+        int nearestSpot = 0;
+        for (int i = 1; i < int(catalog.expressway.size()); ++i)
+            if (squared(catalog.expressway[size_t(i)].p - position()) <
+                squared(catalog.expressway[size_t(nearestSpot)].p - position()))
+                nearestSpot = i;
+        const auto chosen = catalog.spotPlace(nearestSpot, true);
+        beginWarp(chosen, "expressway");
+        departFrom(chosen);
+        setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
+        break;
+    }
     case Reset:
         if (!playing() || inTaxi())
             break;
-        reset(position(), direction());
+        replaceOnRoad();
         didMove = true;
         say("道路に戻りました");
         break;
@@ -636,8 +814,7 @@ void Game::action(Action a, int n) {
             door();
         break;
     case Phone:
-        if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book(charge(law::Kind::phone));
+        checkPhone();
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -664,7 +841,6 @@ void Game::action(Action a, int n) {
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
-            driver.belt = true;
             if (mission)
                 mission->approaches.clear();
             replan();
@@ -690,9 +866,9 @@ void Game::action(Action a, int n) {
     case Lights:
         driver.lights = (driver.lights + 1) % 3;
         driver.high = false;
-        say(driver.lights == 1   ? "ヘッドライト ON"
-            : driver.lights == 2 ? "ヘッドライト OFF"
-                                 : "オートライト");
+        say(driver.lights == 1                  ? "ヘッドライト ON"
+            : driver.lights == Driver::lampsOff ? "ヘッドライト OFF"
+                                                : "オートライト");
         break;
     case Beam:
         driver.high = !driver.high;
@@ -770,6 +946,10 @@ void Game::action(Action a, int n) {
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        break;
+    case RainGlass:
+        // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
+        prefs.rainGlass = !prefs.rainGlass;
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.

@@ -105,6 +105,9 @@ std::array<float, 2> bladeAngles(float swing) {
     return angles;
 }
 
+bool glassWet(const Frame& frame) {
+    return frame.cockpit && frame.glass && !frame.glass->isDry();
+}
 GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin) {
     const Mat body = frame.car.body();
     const auto direction = [&](F3 v) { return extend(simd_normalize(xyz(simd_mul(body, extend(v, 0)))), 0); };
@@ -120,7 +123,7 @@ GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin) {
             direction(cabin.glass.u),
             direction(cabin.glass.v),
             direction(cabin.glass.normal),
-            F4{w, h, 0, 0},
+            F4{w, h, glassWet(frame) ? 1.f : 0.f, 0},
             F4{right.pivotU * w, right.pivotV * h, left.pivotU * w, left.pivotV * h},
             F4{right.rIn, right.rOut, left.rIn, left.rOut},
             F4{right.parkDeg * float(rad), angles[0], left.parkDeg * float(rad), angles[1]}};

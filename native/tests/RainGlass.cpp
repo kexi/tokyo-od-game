@@ -1,4 +1,5 @@
 #include "RainGlass.hpp"
+#include "Cabin.hpp"
 #include "CabinRules.hpp"
 #include "Checks.hpp"
 #include "Data.hpp"
@@ -6,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <numbers>
+#include <unistd.h>
 
 using namespace tokyo;
 namespace {
@@ -224,6 +226,41 @@ void checkPackedDrops() {
             "a slower running drop's tail grows with its speed over TAIL_SPEED");
 }
 
+// A field's version names that field alone in the process: the renderer's per-frame slots upload
+// the field only when the version they hold differs, so two glasses must never share one.
+void checkFieldVersions() {
+    RainSim first = windshieldRain();
+    RainSim second = windshieldRain();
+    require(first.fieldVersion != second.fieldVersion,
+            "two new glasses do not start at the same field version");
+    const RainEnv shower{8, 0, parked};
+    const auto beforeStep = first.fieldVersion;
+    run(first, 1, shower);
+    require(first.fieldVersion != beforeStep, "a field that changed has a new version");
+    // The setting off and on again (Game::rainOnGlass) or a new Game makes the glass again and steps
+    // it as long: the old glass's versions at the same step must not come back.
+    const auto old = first.fieldVersion;
+    first = windshieldRain();
+    run(first, 1, shower);
+    run(second, 1, shower);
+    require(first.fieldVersion != old && second.fieldVersion != old &&
+                first.fieldVersion != second.fieldVersion,
+            "a glass made again and stepped as long never reaches a version another glass has had");
+}
+
+// The glass shader's constants reach Drive.metal as rainGlass.ts writes them.
+void checkShaderConstants() {
+    const std::string_view prefix = rain::glassShaderPrefix;
+    for (const char* line :
+         {"#define N_WATER 1.333\n", "#define CONTACT_DEG 60\n", "#define MICRO_CELL 3.2e-3\n",
+          "#define GLASS_W 1.4719\n", "#define GLASS_H 0.837\n"})
+        require(prefix.find(line) != std::string_view::npos,
+                "the glass shader is given rainGlass.ts's refractive index, contact angle, fine-droplet cell "
+                "and glass size");
+    require(rain::DROP_TEXELS_W == 2048 && rain::DROP_TEXELS_H == 1152,
+            "the drops' texture is the Web's desktop size");
+}
+
 // Eight mm/h at 40 km/h with the blades on LO, a minute of ticks: what the glass adds to a long
 // rainy route (just check-mac-weather) when no GPU draws it. Logged, not asserted.
 void measureRainGlass() {
@@ -255,6 +292,8 @@ void checkRainGlass() {
     checkDropPhysics();
     checkWiperFilm();
     checkPackedDrops();
+    checkFieldVersions();
+    checkShaderConstants();
     measureRainGlass();
 }
 
@@ -290,6 +329,29 @@ void checkGlassWiring(const Catalog& catalog) {
     rainyRun(chase, 0);
     require(chase.glassRain.isDry() && chase.glassRain.count == 0,
             "outside the driver's seat the glass is not stepped, as the Web's cockpit steps it only there");
+    require(glassWet(game.frame()), "a wet glass seen from the driver's seat is drawn");
+    require(!glassWet(chase.frame()), "a dry glass costs the renderer nothing");
+    game.camera = 0;
+    require(!glassWet(game.frame()), "the chase view does not draw the windshield's water");
+    game.camera = 1;
+    game.keys.reverseView = true;
+    require(!glassWet(game.frame()), "looking back from the seat does not draw it either");
+    game.keys.reverseView = false;
+    // The settings row and the API's action "rainGlass" flip the setting, and drive.json keeps it.
+    Game toggled(catalog, city);
+    const bool before = toggled.prefs.rainGlass;
+    toggled.action(Action::RainGlass);
+    require(toggled.prefs.rainGlass == !before, "Action::RainGlass flips フロントガラスの雨粒");
+    const auto file =
+        fs::temp_directory_path() / ("tokyo-rain-glass-" + std::to_string(::getpid()) + ".json");
+    toggled.save(file);
+    Game restored(catalog, city);
+    restored.restore(file);
+    fs::remove(file);
+    require(restored.prefs.rainGlass == !before, "the flipped setting survives drive.json");
+    toggled.action(Action::RainGlass);
+    require(toggled.prefs.rainGlass == before, "a second Action::RainGlass switches it back");
+    require(actions.at("rainGlass") == Action::RainGlass, "the API names the action rainGlass");
     game.prefs.rainGlass = false;
     game.update(1.f / Game::frequency);
     require(game.glassRain.isDry() && game.glassRain.count == 0 && game.frame().glass == nullptr,
