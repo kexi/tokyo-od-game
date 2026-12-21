@@ -331,7 +331,7 @@ class Planner {
         }
         for (size_t i = 0; i < city.crossings.size(); ++i) {
             const auto& crossing = city.crossings[i];
-            if (squared(crossing.center() - city.center) < 440 * 440)
+            if (distance(crossing.center(), city.center) < StreetPlan::walkHeadReach)
                 walkingHeads(crossing, int(i));
         }
     }
@@ -344,6 +344,27 @@ class Planner {
             const auto& board = plan.guides[i];
             reservePost(board.pole, -board.travel, board.base + board.poleHeight, "guide");
         }
+    }
+    // The 103-A・104 last, as the Web plans them: they stand wherever the 108 and the posts leave room.
+    void entranceBoards() {
+        entrance::Room room{
+            .foot = [&](Point p, float h) { return clearCurb(p, rules::POST_FOOT_M, h); },
+            .open = [&](Point p) { return freePost(p, rules::POST_APART_M); },
+            .standing = {},
+            .bare = {},
+        };
+        // Why not keep a board CLEAR_OF_M off the lamps and the 電柱 too: where the Web plans its boards
+        // neither stands yet (main.ts), and doing so left 汐留 no site at all.
+        for (const auto& post : plan.posts)
+            (post.kind == "streetLight" ? room.bare : room.standing).push_back(post.p);
+        for (const auto& pole : plan.utility.poles)
+            room.bare.push_back(pole.p);
+        for (const auto& crossing : city.crossings)
+            room.standing.push_back(crossing.center());
+        plan.entranceBoards = entrance::planStreetBoards(city, std::move(room));
+        for (const auto& board : plan.entranceBoards)
+            for (const auto foot : board.feet())
+                reservePost(foot, -board.travel, board.top(), "entranceBoard");
     }
 
   public:
@@ -359,6 +380,7 @@ class Planner {
         for (const auto& r : city.graph.roads)
             roadside(r);
         guidance();
+        entranceBoards();
         return std::move(plan);
     }
 };

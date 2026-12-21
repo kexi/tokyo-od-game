@@ -413,6 +413,11 @@ const hasBracket = (f: FaceIn) => !f.parallel && !f.twoSided;
 /** The rail behind a plate: 8 tenths of its width, 40 cm at most (a 30 cm plate's rail stays behind it). */
 const railFor = (f: FaceIn) => Math.min(0.4, 0.8 * f.width);
 
+/** The two posts of a wide plate stand this share of its width either side of its middle. */
+const WIDE_POST_SHARE = 0.28;
+/** A guide board's face stands this far before the front of its posts (m): its rails between them. */
+const GUIDE_RAIL_STANDOFF = 0.05;
+
 /**
  * 路側式 on one or two posts. The plates go into columns (partition); more than one column, or a
  * wide plate, stands on two posts. All columns hang from one top: as high as the standard lower
@@ -445,7 +450,7 @@ function resolvePosts(
   const kerbRoom = p.kerbM - KERB_CLEAR.value;
   const postRadius = isGuide ? sizes.guidePostRadius : sizes.postRadius;
   // A guide board's rails (43 mm deep) clamp to the front of its posts.
-  const standoff = isGuide ? sizes.guidePostRadius + 0.05 : sizes.postRadius + 0.02;
+  const standoff = isGuide ? sizes.guidePostRadius + GUIDE_RAIL_STANDOFF : sizes.postRadius + 0.02;
   const faces: MountFace[] = [];
   const members: MountMember[] = [];
   const feet: MountFoot[] = [];
@@ -458,7 +463,7 @@ function resolvePosts(
     const firstX = isGuide ? kerbRoom - half : Math.min(0, kerbRoom - half);
     x = k === 0 ? firstX : x - prevHalf - COLUMN_GAP.value - half;
     const widest = Math.max(...col.plates.map((i) => plates[i].width));
-    const postXs = col.wide ? [x - 0.28 * widest, x + 0.28 * widest] : [x];
+    const postXs = col.wide ? [x - WIDE_POST_SHARE * widest, x + WIDE_POST_SHARE * widest] : [x];
     // GuidePost has its cap and reaches the board's top; a sign post rises a little over its top face.
     const postTop = isGuide ? top : top + POST_OVER.value;
     for (const px of postXs) {
