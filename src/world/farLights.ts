@@ -103,6 +103,8 @@ const LAYOUT_BUDGET_MS = 2;
 export const MAX_SLOTS = { full: 72_000, simple: 30_000 } as const;
 /** The lights' share of their reach over which they go out. */
 const FAR_FADE = 0.85;
+/** A light showing less than this share of itself is not drawn: its quad has no size. */
+const LEAST_SHOWN = 0.002;
 
 export type FarLightsDeps = {
   frame: LocalFrame;
@@ -436,7 +438,7 @@ export class FarLights {
     const drawnPx = max(px, POINT.value.minPx);
     const dim = max(px.div(drawnPx), POINT.value.leastDim);
     // Nothing to show: no size, so no pixel is shaded.
-    const isDrawn = shown.mul(head.add(tail)).greaterThan(0.002);
+    const isDrawn = shown.mul(head.add(tail)).greaterThan(LEAST_SHOWN);
     const size = select(isDrawn, drawnPx.div(perMetre), float(0));
     const corner = positionGeometry.xy;
     const clip = cameraProjectionMatrix.mul(vec4(view.add(vec3(corner.mul(size), 0)), 1));

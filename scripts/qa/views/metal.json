@@ -441,6 +441,120 @@
           }
         }
       ]
+    },
+    {
+      "id": "far-rainbow",
+      "start": [35.6405, 139.7575],
+      "looks": [
+        {
+          "id": "night",
+          "time": "night",
+          "weather": "clear"
+        },
+        {
+          "id": "rain",
+          "time": "night",
+          "weather": "rain"
+        }
+      ],
+      "views": [
+        {
+          "id": "bridge-north",
+          "camera": "free",
+          "eye": {
+            "lat": 35.638,
+            "lon": 139.759,
+            "h": 75,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.656,
+            "lon": 139.756,
+            "h": 10,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "check": "レインボーブリッジの上から北。浜崎橋へ向かう高速と海岸通りに、こちらへ来る車の白と離れる車の赤の帯が流れ、近くには点の光が浮いていない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "far-tower",
+      "start": [35.657, 139.7475],
+      "looks": [
+        {
+          "id": "night",
+          "time": "night",
+          "weather": "clear"
+        },
+        {
+          "id": "rain",
+          "time": "night",
+          "weather": "rain"
+        }
+      ],
+      "views": [
+        {
+          "id": "tower-south",
+          "camera": "free",
+          "eye": {
+            "lat": 35.6586,
+            "lon": 139.7462,
+            "h": 165,
+            "ref": "tp"
+          },
+          "lookAt": {
+            "lat": 35.638,
+            "lon": 139.75,
+            "h": 0,
+            "ref": "tp"
+          },
+          "fov": 50,
+          "expect": {
+            "check": "東京タワーの展望台の高さから南。幹線の帯が見え、遠くほど弱い。雨ではさらに弱まるが消えない"
+          }
+        }
+      ]
+    },
+    {
+      "id": "far-street",
+      "start": [35.6943, 139.7915],
+      "looks": [
+        {
+          "id": "night",
+          "time": "night",
+          "weather": "clear"
+        },
+        {
+          "id": "rain",
+          "time": "night",
+          "weather": "rain"
+        }
+      ],
+      "views": [
+        {
+          "id": "street-east",
+          "camera": "free",
+          "eye": {
+            "lat": 35.69424,
+            "lon": 139.7912,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "lookAt": {
+            "lat": 35.69525,
+            "lon": 139.80886,
+            "h": 1.6,
+            "ref": "ground"
+          },
+          "fov": 45,
+          "expect": {
+            "check": "京葉道路の地上から東。まっすぐな道の先に、左に離れる車の赤、右に来る車の白。建物の手前に光が抜けて出ない"
+          }
+        }
+      ]
     }
   ]
 }

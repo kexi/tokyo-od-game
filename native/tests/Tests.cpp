@@ -2164,6 +2164,29 @@ void checkSettings(const Catalog& catalog, City& city) {
         game.action(Action::Flare);
     require(game.prefs.lensFlare == rules::optics::defaultFlare,
             "the レンズフレア setting cycles through every option and back");
+    const auto farFile = fs::temp_directory_path() / ("tokyo-far-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < far::modeCount; ++i) {
+        game.prefs.farLights = i;
+        game.save(farFile);
+        Game restored(catalog, city);
+        restored.prefs.farLights = (i + 1) % far::modeCount;
+        restored.restore(farFile);
+        require(restored.prefs.farLights == i, "each 遠くの車の光 setting survives drive.json");
+    }
+    auto farSaved = readJson(farFile);
+    farSaved.erase("farLights");
+    std::ofstream(farFile) << farSaved.dump();
+    Game olderFar(catalog, city);
+    olderFar.prefs.farLights = far::modeIndex("off");
+    olderFar.restore(farFile);
+    require(olderFar.prefs.farLights == far::rule::defaultMode,
+            "a save from before the 遠くの車の光 setting gets the default");
+    fs::remove(farFile);
+    game.prefs.farLights = far::rule::defaultMode;
+    for (int i = 0; i < far::modeCount; ++i)
+        game.action(Action::FarLights);
+    require(game.prefs.farLights == far::rule::defaultMode,
+            "the 遠くの車の光 setting cycles through every option and back");
 
     game.setScreen(Screen::Settings);
     Overlay ui;
@@ -2559,6 +2582,57 @@ void checkFarStream(const Catalog& catalog, const City& city) {
                 layout.count.dropped == 0 &&
                 layout.slots.size() == size_t(layout.count.slots) * rules::far::SLOT_FLOATS,
             "far lights: round Tokyo Station 5,000 to MAX_SLOTS.full slots are laid and none dropped");
+    // The setting: 近 draws to its own reach, なし none and stands the streams still (farLights.ts update).
+    game.prefs.clock = 21.25f;
+    game.prefs.farLights = far::modeIndex("simple");
+    require(game.farLights().reach == rules::far::REACH_M::simple && game.farLights().lit == 1,
+            "far lights: 近 draws them to REACH_M.simple");
+    game.prefs.farLights = far::modeIndex("off");
+    const auto held = game.farGone;
+    game.update(dt);
+    require(game.farLights().lit == 0 && game.farGone == held &&
+                far::drawnSlots(layout, game.farLights()) == 0,
+            "far lights: なし lights none, draws none and stands the streams still");
+    // Past the room the slots leave, the reach shrinks with them rather than ending in a cut edge.
+    auto going = frame.far;
+    const auto reachAt = [&](float metres) {
+        going.player = layout.centre + Point{metres, 0};
+        return far::drawnReach(layout, going);
+    };
+    const float room = rules::far::REBUILD_M, whole = rules::far::REACH_M::full;
+    require(reachAt(0) == whole && reachAt(room) == whole &&
+                std::abs(reachAt(room + 300) - (whole - 300)) < .1f &&
+                far::drawnSlots(layout, going) == layout.slotCount() && reachAt(whole + room + 10) == 0 &&
+                far::drawnSlots(layout, going) == 0,
+            "far lights: they reach no farther than their slots when the player has driven past REBUILD_M");
+    // What the shader is given: the frame's streams and the Web's values.
+    going.player = {3, 4};
+    const auto u = far::uniformsFor(layout, going, false);
+    require(u.phase.w == going.phase[3] && u.flow.y == going.fill[1] && u.flow.z == 1 && u.flow.w > 0 &&
+                u.near.x == 3 && u.near.y == 4 && u.near.z == rules::far::NEAR_FADE::from &&
+                u.glare.z == rules::far::LAMP_RADIANCE::head && u.red.w == rules::far::LEAST_SHOWN &&
+                u.point.x == rules::far::POINT::minPx && u.haze.w == rules::far::LIGHT_FLOOR &&
+                u.cars.x == unsigned(rules::far::CAR_CYCLE) && u.pcg.x == rules::far::PCG_MULTIPLIER,
+            "far lights: the shader gets the frame's streams and farLightsAssumptions.ts's values");
+}
+// atmosphere.ts lightThrough on the Web's typical nights: from a car's eye 0.80 of a light comes through
+// 1.5 km of clear air and 0.48 through 5 km, rain takes more, a ray up out of the haze loses less than a
+// level one, and LIGHT_FLOOR is left however far.
+void checkFarHaze() {
+    const auto clear = far::hazeFor(false), rain = far::hazeFor(true);
+    const auto through = [](const far::Haze& haze, float away, float rise = 0) {
+        return far::lightThrough(haze, 1.2f, rise, away);
+    };
+    require(std::abs(through(clear, 1500) - .80f) <= .02f && std::abs(through(clear, 5000) - .48f) <= .03f,
+            "far lights: a clear night lets 0.80 of a light through 1.5 km and 0.48 through 5 km");
+    require(through(rain, 1500) < through(clear, 1500) && through(clear, 5000, 500) > through(clear, 5000),
+            "far lights: rain dims them, and a ray that climbs out of the haze is dimmed less");
+    require(through(rain, 60000) >= rules::far::LIGHT_FLOOR - 1e-4f && through(clear, 0) == 1,
+            "far lights: LIGHT_FLOOR is left at any distance, all of it at none");
+    // The series near level and the quotient meet at LEVEL_RISE.
+    const float edge = rules::far::LEVEL_RISE * clear.height;
+    require(std::abs(through(clear, 3000, edge * .99f) - through(clear, 3000, edge * 1.01f)) < 1e-3f,
+            "far lights: the haze has no step where a ray leaves the level");
 }
 void checkViewSwing(const Catalog& catalog, City& city) {
     constexpr float dt = 1.f / Game::frequency;
@@ -4141,6 +4215,7 @@ int main(int argc, char** argv) try {
     checkBlur();
     checkFlare();
     checkFarLights(catalog);
+    checkFarHaze();
     checkProjection();
     checkClosures();
     checkRoadFragments();

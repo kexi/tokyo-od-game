@@ -66,6 +66,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
                                           {"flare", Action::Flare},
+                                          {"farLights", Action::FarLights},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
@@ -963,6 +964,11 @@ void Game::action(Action a, int n) {
         // The row's own order: あり → なし → あり.
         prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
         break;
+    case FarLights:
+        // The row's own order: 遠 → 近 → なし → 遠. No scene is built again for it: the slots always
+        // reach 遠, and the shader leaves out what is beyond the setting.
+        prefs.farLights = (prefs.farLights + 1) % far::modeCount;
+        break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
         prefs.muted = prefs.volume == 0;
@@ -1299,6 +1305,7 @@ void Game::save(const fs::path& path) const {
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"lensFlare", optics::flareMode(prefs.lensFlare).name},
+                 {"farLights", far::mode(prefs.farLights).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1353,6 +1360,9 @@ void Game::restore(const fs::path& path) {
         const auto flare = dict.value("lensFlare", string());
         const bool knownFlare = optics::flareIndex(flare) >= 0;
         p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
+        const auto farLights = dict.value("farLights", string());
+        const bool knownFar = far::modeIndex(farLights) >= 0;
+        p.farLights = knownFar ? far::modeIndex(farLights) : far::rule::defaultMode;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);

@@ -994,10 +994,12 @@ void Game::followView(float dt) {
 far::FarFrame Game::farLights() const {
     const float hour = moment().hour;
     const float rain = prefs.rain(environment.weather);
+    const float reach = far::mode(prefs.farLights).reach;
+    const bool on = reach > 0;
     return {far::phaseOf(farGone),
             {far::streamAt(far::Street, hour).fill, far::streamAt(far::Expressway, hour).fill},
-            far::litAt(daylightAt(hour).night, isRaining(rain)),
-            far::rule::REACH_M::full,
+            on ? far::litAt(daylightAt(hour).night, isRaining(rain)) : 0.f,
+            reach,
             position()};
 }
 Frame Game::frame() const {

@@ -141,6 +141,7 @@
             "bloom",
             "blur",
             "flare",
+            "farLights",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -342,6 +343,10 @@
         "lensFlare": {
           "enum": ["on", "off"],
           "description": "画質 › レンズフレア (the Web's graphics.ts row): the sun's ghosts, halo and starburst, and the lamps' ghosts at night. The desktop default is the Web's high preset"
+        },
+        "farLights": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 遠くの車の光（夜） (the Web's graphics.ts row): out to 8 km, to 3.5 km, or none. The desktop default is the Web's high preset"
         }
       },
       "required": ["op"],

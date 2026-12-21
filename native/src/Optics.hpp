@@ -182,6 +182,33 @@ static_assert(sizeof(OpticsUniforms) == 512 && offsetof(OpticsUniforms, strength
 // The frame's parameters at the size it is drawn: the blur's focus and aspect depend on it.
 OpticsUniforms opticsFor(const Frame& frame, int width, int height);
 
+namespace far {
+// The far lights' shader parameters: the MSL struct FarLights in Drive.metal, field for field. Every
+// rule goes through here, so the shader holds no copy of the Web's values.
+struct LightUniforms {
+    F4 phase{};         // FarFrame::phase
+    F4 flow{};          // fill of the streets and the expressways, lit, reach
+    F4 near{};          // the player's x and z, NEAR_FADE from and to
+    F4 motion{};        // JITTER, 1 / FILL_BAND, FACING_EDGE, FAR_FADE
+    F4 glare{};         // GLARE_RADIUS head and tail, LAMP_RADIANCE head and tail
+    F4 warm{};          // LAMP_LOOK warm, dimmest
+    F4 cool{};          // LAMP_LOOK cool, brightest
+    F4 red{};           // LAMP_LOOK red, LEAST_SHOWN
+    F4 point{};         // POINT minPx and leastDim, PULL share and leastM
+    F4 haze{};          // Haze, LIGHT_FLOOR
+    F4 level{};         // LEVEL_RISE
+    simd_uint4 cars{};  // CAR_CYCLE, EXPRESSWAY_KIND, ENDS first and last
+    simd_uint4 pcg{};   // PCG_MULTIPLIER, PCG_INCREMENT, PCG_WORD, PCG_OUT_SHIFT
+    simd_uint4 shift{}; // PCG_SHIFT, PCG_SHIFT_BASE
+};
+static_assert(sizeof(LightUniforms) == 224 && offsetof(LightUniforms, glare) == 64 &&
+              offsetof(LightUniforms, point) == 128 && offsetof(LightUniforms, cars) == 176);
+// The slots go to the shader as laid: SLOT_INFO's places are the MSL struct FarSlot's, field for field.
+static_assert(rule::SLOT_FLOATS == 13 && rule::SLOT_seed == 9 && rule::SLOT_slot == 10 &&
+              rule::SLOT_ends == 11 && rule::SLOT_kind == 12);
+LightUniforms uniformsFor(const Layout& layout, const FarFrame& frame, bool raining);
+} // namespace far
+
 // Statistics of a rectangle of an 8-bit picture (display values), for the capture's measure.
 struct Measure {
     size_t pixels = 0;
