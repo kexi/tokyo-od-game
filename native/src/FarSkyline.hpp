@@ -33,14 +33,21 @@ struct SkylineFile {
     tileset::Transform matrix = tileset::identity;
     float error = 0, distance = 0;
 };
+// What a tile's ancestors hand the walk (traverseFunctions.js): the error of the nearest one it may stop at,
+// and whether its parent refines by ADD, with that parent's error.
+struct Ancestry {
+    float conditional = std::numeric_limits<float>::infinity();
+    bool parentAdds = false;
+    float parentError = 0;
+};
 // Walks a (pruned) municipality's tileset from its root as TilesRenderer would round `centre`: a tile whose
-// region lies beyond SKYLINE_RADIUS is left; one is refined while its screen error passes
-// SKYLINE_ERROR_TARGET, and passed through whatever its error where it is at least as coarse as the nearest
-// ancestor that is not (`conditional`; unconditionallyRefine: 港区's root and one child share 453.677 m);
-// the content where the walk stops is kept, but for a passed-through tile's, and an ADD tile's on the way
-// down.
+// region lies beyond SKYLINE_RADIUS is left, and so is one under an ADD parent whose error there already
+// meets SKYLINE_ERROR_TARGET; one is refined while its screen error passes the target, and passed through
+// whatever its error where it is at least as coarse as `conditional` (unconditionallyRefine: 港区's root and
+// one child share 453.677 m); the content where the walk stops is kept, but for a passed-through tile's,
+// and an ADD tile's on the way down.
 void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out,
-                 float conditional = std::numeric_limits<float>::infinity());
+                 const Ancestry& above = {});
 
 // FarFacadeVertex in Drive.metal, field for field. `layer` is the façade style's (district::textures) until
 // the renderer puts its atlas layer there; `storey` counts the façade's storeys from the building's foot;
@@ -108,9 +115,11 @@ struct SkylinePlan {
     int wards = 0, wardsMissing = 0, rootsMissing = 0;
 };
 // The coarse tiles round `centre`: each root's (prefecture's) municipalities within SKYLINE_RADIUS, nearest
-// first, walked by coarseFiles; their files nearest first. `joinedError` is the geometric error of the root
-// joining the prefectures (data/plateau/tileset.json), the walk's first ancestor it may stop at.
-SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError);
+// first, walked by coarseFiles; their files nearest first. `joinedError` and `joinedAdds` are the geometric
+// error and refinement of the root joining the prefectures (data/plateau/tileset.json), the walk's first
+// ancestor it may stop at.
+SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError,
+                        bool joinedAdds);
 
 // The indices a scene draws: of every building but those the city stands one of its own on (that near copy
 // wins, with its windows and its cuts under the decks), into the skyline's vertices laid tile after tile.

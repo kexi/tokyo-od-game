@@ -145,8 +145,10 @@ struct Stream::Cache {
     Memory<vector<Building>> buildings{52};
     std::map<string, string> streets;
     vector<Prefecture> roots;
-    // The joined root's geometric error: the far skyline's walk answers to it (far::planSkyline).
+    // The joined root's geometric error and refinement: the far skyline's walk answers to them
+    // (far::planSkyline).
     float joinedError;
+    bool joinedAdds;
     Geoid geoid;
     // The far ground's own: a tile of it a recording lacks must not mark the survey incomplete, and its
     // ring is held apart from the survey's memories. `farGate` has one fetch at a time; `farHeld` and the
@@ -170,6 +172,8 @@ struct Stream::Cache {
           joinedError(readJson(catalog.root / "data/plateau/tileset.json")
                           .at("root")
                           .value("geometricError", std::numeric_limits<float>::infinity())),
+          joinedAdds(readJson(catalog.root / "data/plateau/tileset.json").at("root").value("refine", "") ==
+                     "ADD"),
           geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(folder, readOnly),
           skylineFetch(std::move(folder), readOnly) {
         auto areas = readJson(catalog.root / "data/areas.json");
@@ -431,7 +435,7 @@ std::shared_ptr<const far::FarSkyline> Stream::skyline(Point center) {
             return nullptr;
         }
     };
-    const auto plan = far::planSkyline(center, roots, tree, c.joinedError);
+    const auto plan = far::planSkyline(center, roots, tree, c.joinedError, c.joinedAdds);
     const bool unrecorded = fetch.readOnly && (plan.wardsMissing > 0 || plan.rootsMissing > 0);
     if (unrecorded) {
         // Once a place: every capture of a recording made before the far skyline would say it again.

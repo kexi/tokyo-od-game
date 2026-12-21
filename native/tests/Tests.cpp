@@ -2842,10 +2842,23 @@ void checkSkylinePrune() {
     {
         vector<far::SkylineFile> files;
         far::coarseFiles(placed(skylineNode(454, {skylineNode(300)}), far15), "https://example.invalid/", {},
-                         files, 454);
+                         files, {.conditional = 454});
         require(files.size() == 1 && files[0].error == 300,
                 "far skyline: a root as coarse as the joined root is passed through");
     }
+    // Under an ADD parent (a ward's root under its pointer, 500 m) the tile is left where the parent already
+    // meets the target there: 15 km off 500 m is 34 px (traverseFunctions.js markUsedTiles), 5 km off 101 px.
+    // A ward's root says REPLACE itself, as PLATEAU's do: it would inherit the pointer's ADD otherwise.
+    auto ward = skylineNode(454, {skylineNode(300)});
+    ward["refine"] = "REPLACE";
+    const auto underPointer = [&](float east) {
+        vector<far::SkylineFile> files;
+        far::coarseFiles(placed(ward, east), "https://example.invalid/", {}, files,
+                         {.parentAdds = true, .parentError = 500});
+        return files.size();
+    };
+    require(underPointer(far15) == 0 && underPointer(5000) == 1,
+            "far skyline: a ward's root is left where its ADD pointer meets the screen error");
     require(walked(placed(skylineNode(454, {skylineNode(300)}), rules::far::SKYLINE_RADIUS + 1000)).empty(),
             "far skyline: nothing beyond the radius");
 }

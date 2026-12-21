@@ -12,6 +12,11 @@ bool renderable(const Json& tile) {
 float errorOf(const Json& tile) {
     return tile.value("geometricError", 0.f);
 }
+// A tile's refinement, its own or else its parent's (TilesRendererBase.js preprocessNode).
+bool refinesAdd(const Json& tile, bool parentAdds) {
+    const auto own = tile.value("refine", "");
+    return own.empty() ? parentAdds : own == "ADD";
+}
 } // namespace
 
 void pruneTree(Json& tile, float minError, float firstMinError, bool hasContentAbove) {
@@ -52,35 +57,42 @@ namespace {
 // where the walk ends on it. Why not refine the parent instead, as the Mac once did: that read a ward
 // 13 km off one level finer than the Web and drew the as-coarse leaves the Web never draws.
 void walk(const Json& node, const string& base, Point centre, const tileset::Transform& parent,
-          float conditional, vector<SkylineFile>& out, int depth) {
+          const Ancestry& above, vector<SkylineFile>& out, int depth) {
     const float gap = tileset::gapToTile(node, centre);
     const bool beyond = gap > rule::SKYLINE_RADIUS || depth > 32;
     if (beyond)
+        return;
+    const float error = errorOf(node);
+    // markUsedTiles: under an ADD parent a tile is left, with all under it, where the parent's error at
+    // the tile's place already meets the target. A ward's root answers to its pointer (500 m) this way,
+    // so at 1,080 rows no ward whose root lies past some 12.7 km is drawn, as on the Web.
+    const bool parentSuffices =
+        above.parentAdds && error > 0 && screenError(above.parentError, gap) <= rule::SKYLINE_ERROR_TARGET;
+    if (parentSuffices)
         return;
     const auto transform = tileset::combined(parent, node);
     const auto& children = arrayOf(node, "children");
     const auto uri = tileset::link(node);
     const bool model = renderable(node);
     const bool pointer = !uri.empty() && !model;
-    const float error = errorOf(node);
-    const bool unconditional = pointer || conditional <= error;
+    const bool unconditional = pointer || above.conditional <= error;
     // canTraverse: an empty group stops under the target as a model does, and so draws nothing.
     const bool traverses = unconditional || screenError(error, gap) > rule::SKYLINE_ERROR_TARGET;
     const bool leaf = !traverses || children.empty();
-    const bool additive = node.value("refine", "") == "ADD";
+    const bool additive = refinesAdd(node, above.parentAdds);
     const bool drawn = model && (additive || (leaf && !unconditional));
     if (drawn)
         out.push_back({uri.starts_with("https://") ? uri : base + uri, transform, error, gap});
     if (leaf)
         return;
-    const float below = unconditional ? conditional : error;
+    const Ancestry below{unconditional ? above.conditional : error, additive, error};
     for (const auto& child : children)
         walk(child, base, centre, transform, below, out, depth + 1);
 }
 } // namespace
 void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out,
-                 float conditional) {
-    walk(root, base, centre, tileset::identity, conditional, out, 0);
+                 const Ancestry& above) {
+    walk(root, base, centre, tileset::identity, above, out, 0);
 }
 
 size_t SkylineTile::bytes() const {
@@ -266,12 +278,13 @@ size_t SkylineCache::size() const {
     return items.size();
 }
 
-SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError) {
+SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError,
+                        bool joinedAdds) {
     SkylinePlan plan;
     struct Ward {
         float gap;
         string url;
-        float conditional;
+        Ancestry above;
     };
     vector<Ward> wards;
     for (const auto& url : roots) {
@@ -282,14 +295,22 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
         }
         // The pointers to the municipalities' tilesets are passed through, so a ward's root answers to the
         // prefecture's root, or past it to the joined root where the prefecture's is as coarse (both 50 km).
-        const float own = errorOf(root->at("root"));
+        const auto& top = root->at("root");
+        const float own = errorOf(top);
         const float conditional = joinedError <= own ? joinedError : own;
-        for (const auto& ward : arrayOf(root->at("root"), "children")) {
+        // The pointer to a prefecture's tileset inherits the joined root's refinement, its root the
+        // pointer's.
+        const bool prefectureAdds = refinesAdd(top, joinedAdds);
+        for (const auto& ward : arrayOf(top, "children")) {
             const auto path = tileset::link(ward);
             const float gap = tileset::gapToTile(ward, centre);
-            const bool within = path.ends_with(".json") && gap <= rule::SKYLINE_RADIUS;
+            const float pointerError = errorOf(ward);
+            // As walk's parentSuffices for the pointer itself under the prefecture's root (50 km: never).
+            const bool rootSuffices =
+                prefectureAdds && pointerError > 0 && screenError(own, gap) <= rule::SKYLINE_ERROR_TARGET;
+            const bool within = path.ends_with(".json") && gap <= rule::SKYLINE_RADIUS && !rootSuffices;
             if (within)
-                wards.push_back({gap, path, conditional});
+                wards.push_back({gap, path, {conditional, refinesAdd(ward, prefectureAdds), pointerError}});
         }
     }
     std::sort(wards.begin(), wards.end(),
@@ -302,7 +323,7 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
             continue;
         }
         const auto base = ward.url.substr(0, ward.url.rfind('/') + 1);
-        coarseFiles(root->at("root"), base, centre, plan.files, ward.conditional);
+        coarseFiles(root->at("root"), base, centre, plan.files, ward.above);
     }
     std::stable_sort(plan.files.begin(), plan.files.end(), [](const SkylineFile& a, const SkylineFile& b) {
         return std::tie(a.distance, a.url) < std::tie(b.distance, b.url);
