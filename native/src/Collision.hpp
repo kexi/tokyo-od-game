@@ -3,6 +3,7 @@
 #include "VehicleRules.hpp"
 
 namespace tokyo {
+struct Barrier;
 struct City;
 struct Pose;
 
@@ -54,9 +55,29 @@ struct BodySweep {
     BodySweep(Point p, Point dir, float y, VehicleBody dimensions = playerBody)
         : origin(p), destination(p), start(dir), finish(dir), shape(dimensions), height(y) {}
     BodySweep(const Pose& from, const Pose& to, VehicleBody dimensions = playerBody);
+    // How far from its start the body gets on the way.
+    float reach() const;
     std::optional<ContactPatch> walls(const City& city) const;
+    // One wall, given reach().
+    std::optional<ContactPatch> against(const Barrier& wall, float reach) const;
     std::optional<ContactPatch> vehicle(const Pose& other, VehicleBody dimensions) const;
     std::optional<ContactPatch> pedestrian(Point p, float y) const;
     bool crossesWalk(Point from, Point to, float y) const;
+};
+
+// The walls around a body that takes many small steps, gathered anew only once it has gone `spare`
+// metres. Why not BodySweep::walls at each: the look ahead asks a few thousand times in one tick, and
+// going through the whole of each 30 m cell was over 40 % of it. The answer is the same.
+class WallsNear {
+    const City& city;
+    static constexpr float spare = 2;
+    Point centre;
+    float radius = 0;
+    vector<const Barrier*> walls;
+    void gather(Point p, float reach);
+
+  public:
+    explicit WallsNear(const City& source) : city(source) {}
+    bool meets(const BodySweep& sweep);
 };
 } // namespace tokyo

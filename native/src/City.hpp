@@ -438,6 +438,10 @@ struct Barrier {
     Point a, b;
     float bottom, top;
     Struck what = Struck::Building;
+    // Its midpoint from `p`: projecting two world positions apart loses narrow clearances.
+    Point middleFrom(Point p) const {
+        return {float((double(a.x) + b.x) * .5 - p.x), float((double(a.z) + b.z) * .5 - p.z)};
+    }
 };
 struct RetainingWall {
     struct End {
