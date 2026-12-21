@@ -233,6 +233,34 @@ void Game::checkHorn() {
     if (!danger)
         book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
 }
+void Game::checkParked() {
+    const bool outside = walking || inTaxi();
+    // Riding a taxi away from the car leaves it just as abandoned as walking off.
+    const Driver& own = parked ? *parked : driver;
+    if (!outside)
+        leftCar = {};
+    else if (!leftCar.judged) {
+        // Where a taxi has taken the driver out of reach the survey no longer holds the whole street:
+        // what was judged before still stands.
+        const bool surveyed = distance(own.car.p, city->center) < City::radius;
+        if (surveyed)
+            leftCar.ban = parkingBan(*city, parkedRoad(city->graph, own.car, own.layer));
+        leftCar.judged = true;
+    }
+    const bool away = outside && distance(position(), own.car.p) > law::leftCarM;
+    const bool abandoned = away && leftCar.ban && !accident && !penalty && prefs.rules;
+    switch (patrol.step(abandoned, own.car.p, seconds)) {
+    case ParkingPatrol::Event::None:
+        return;
+    case ParkingPatrol::Event::Aborted:
+        say(law::parkingAbortedToast, false, 5);
+        return;
+    case ParkingPatrol::Event::Ticketed:
+        penalty = leftCar.ban;
+        say(law::parkingTicketedToast, true, 6);
+        return;
+    }
+}
 void Game::checkCabin() {
     checkHorn();
     // The speed along the car's forward axis, as main.ts reads vehicle.speedKmh(): negative in reverse,
@@ -965,22 +993,7 @@ void Game::tick(float dt) {
     }
     // By the tick, not the frame: a recorded run turns them the same whatever its frames.
     turnGateBars(dt);
-    if (parked || walking) {
-        const Pose& leftCar = parked ? parked->car : driver.car;
-        if (distance(position(), leftCar.p) > 4 && prefs.rules && !penalty) {
-            parkingTime += dt;
-            if (parkingTime >= 18) {
-                const auto m = city->graph.locate(leftCar.p, 15, heading(leftCar.yaw), leftCar.height, false);
-                if (m) {
-                    const auto& r = city->graph.roads[m.step.edge];
-                    penalty = r.stopping ? 3 : r.parking ? 2 : 0;
-                    if (penalty)
-                        say("放置車両確認標章が貼られました", true);
-                }
-                parkingTime = 0;
-            }
-        }
-    }
+    checkParked();
     const bool idle = driver.engine && !walking && !automatic && !inTaxi() && driver.groundSpeed() < .06f;
     stationary = idle ? stationary + dt : 0;
     if (stationary >= 75) {

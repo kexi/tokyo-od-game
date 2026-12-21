@@ -6,7 +6,7 @@ import type { Statute } from "./roadStandards";
  * src/world/kerbsideAssumptions.ts. 第44条第1項 was read in full in two municipal extracts of the Act,
  * 第45条 in a police handout that lists it by article and paragraph (knowledge/kerbside.md names them).
  *
- * Why main.ts's parkingPlace keeps its own 5 m: that is the judgement of the player's violations,
+ * Why main.ts's parkingPlace keeps its own 5 m (src/game/parkingLaw.ts): that is the judgement of the player's violations,
  * being reworked elsewhere; the figures are the same (tests/kerbside.test.ts).
  */
 
