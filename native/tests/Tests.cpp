@@ -2484,6 +2484,11 @@ void checkFarLights(const Catalog& catalog) {
     require(far::litAt(night, false) == 1 && far::litAt(noon, false) == 0 && far::litAt(noon, true) == 0,
             "far lights: lit at 21:15, out at 13:00 and out in the rain at 13:00 (its darkness under "
             "DARK_BAND.from)");
+    // At dusk: just inside the band, where the rain's darkness neither fills it nor falls short.
+    const float dusk = rule::DARK_BAND::from + .01f;
+    const float fair = far::litAt(dusk, false), wet = far::litAt(dusk, true);
+    require(fair > 0 && wet > fair && wet < 1,
+            "far lights: at dusk they are half up, and rain has them on sooner");
 }
 // The streams' phase is the game's, not the renderer's: the same ticks move the same cars, and they stand
 // still while the lights are out. The scene's layout round the start holds thousands of slots.

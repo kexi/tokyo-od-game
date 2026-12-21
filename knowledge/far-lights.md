@@ -21,6 +21,10 @@ verified:
       by: "process:out/drive --script native/tests/farlights.jsonl --tiles .qa/mac/tiles（DEM あり）",
       at: 2026-12-20T22:25:00+09:00,
     }
+  - {
+      by: "process:cmake configure（FarLightRules.hpp の霞の 7 値）・vitest（farLights・atmosphere・environment ほか 17 ファイル）・tsc",
+      at: 2026-12-21T17:55:00+09:00,
+    }
 sources:
   - id: code
     resource: "src/world/farLights.ts・farLightsPlan.ts・farLightsRoads.ts・farLightsData.ts・farLightsAssumptions.ts、scripts/far-roads.ts、tests/farLights.test.ts（2026-12-13）"
