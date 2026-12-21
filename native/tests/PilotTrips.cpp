@@ -331,6 +331,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
+    // The touches too slight to book (Game::touches) are reported, not required to be none: over the first
+    // 480 trips four remain, all at one wall in 千葉 where a car waiting on its route turns into it at
+    // 0.1 km/h (knowledge/mac-accident-law.md).
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
         require(tally.omissions == 0,

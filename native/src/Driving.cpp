@@ -568,10 +568,19 @@ std::optional<float> Game::wallAhead(float target, float reach, bool squeeze) co
 float Game::speedPastWalls(float request) const {
     // Far enough to stop, and the way until the next look.
     const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
+    constexpr float past = 9, brisk = 3, crawl = 1.2f;
+    // Up to the wall itself, so a gap the car just fits is still tried. Only at a crawl: a touch there is
+    // under the speed the accident rules count. Why not the crawl with the room first: where it clears,
+    // this does too, at the same speed.
+    static_assert(crawl * 3.6f < law::accidentKmh);
+    const auto creep = [&] { return wallAhead(std::min(request, crawl), reach, true) ? 0 : crawl; };
+    // Asked for no more than the crawl, the first trial and the last would be the same drive twice.
+    const bool crawling = request <= crawl;
+    if (crawling)
+        return creep();
     const bool clear = !wallAhead(request, reach);
     if (clear)
         return std::numeric_limits<float>::infinity();
-    constexpr float past = 9, brisk = 3, crawl = 1.2f;
     // Well above all of them, whichever is chosen is the same full brake until the next look, so none is
     // tried yet: from 50 km/h the trials crawled on for up to 12 s each, over 1 ms of one tick.
     Driver later = driver;
@@ -585,12 +594,7 @@ float Game::speedPastWalls(float request) const {
         if (clears)
             return slower;
     }
-    // Up to the wall itself, so a gap the car just fits is still tried. Only at a crawl: a touch there is
-    // under the speed the accident rules count. Why not the crawl with the room first: where it clears,
-    // this does too, at the same speed.
-    static_assert(crawl * 3.6f < law::accidentKmh);
-    const bool creeps = !wallAhead(std::min(request, crawl), reach, true);
-    return creeps ? crawl : 0;
+    return creep();
 }
 float Game::frontGap() const {
     float gap = std::numeric_limits<float>::infinity();

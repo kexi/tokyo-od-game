@@ -521,9 +521,9 @@ struct Game {
     // How far (m) the pilot gets at `target` before the car itself comes within 2 cm of a wall, within
     // `reach`. `squeeze`: up to the wall itself while the car is too slow for a touch to be an accident.
     std::optional<float> wallAhead(float target, float reach, bool squeeze = false) const;
-    // The speed that takes the pilot's car past the walls it would brush: no limit (infinity) where
-    // `request` clears them, else 3, 2 or, creeping up to the wall itself, 1.2 m/s, and 0 where even
-    // that brushes one.
+    // The speed that takes the pilot's car past the walls it would brush: no limit (infinity) where a
+    // `request` over 1.2 m/s clears them, else 3, 2 or, creeping up to the wall itself, 1.2 m/s, and 0
+    // where even that brushes one.
     float speedPastWalls(float request) const;
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);
