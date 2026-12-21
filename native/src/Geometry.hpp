@@ -113,6 +113,10 @@ struct Scene {
     int trees = 0, treesWithoutModel = 0;
     Point skyCenter;
     Bytes coverage;
+    // The far traffic's lights' slots round the city's centre, laid with the lighting.
+    // Why once a scene rather than the Web's laying again every 600 m: the Mac builds the city and its
+    // scene again within 300 m of the player, inside the REBUILD_M the slots reach past the lights' reach.
+    far::Layout farLights;
     // Tells one scene from the next, even one built where an old one was freed (TreeDresses).
     uint64_t serial;
     enum class Usage { Render, Inspect };
@@ -197,6 +201,8 @@ struct Frame {
     // The share of the way the sun's reading moves towards this frame's measurement (optics::flareSettle,
     // lensFlare.ts's visibility). 1 writes the raw reading: a capture, a check, a frame of its own.
     float flareSettle = 1;
+    // The far traffic's lights: phases, fill, how lit (Game::farLights). Zero lit draws none.
+    far::FarFrame far;
     vector<Mat> arrows;
     std::optional<Point> destination;
     Effects effects;

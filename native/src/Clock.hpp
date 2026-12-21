@@ -43,6 +43,8 @@ struct Daylight {
     float night;     // the Web's night factor for the elevation, 0 day ... 1 night
 };
 Daylight daylightAt(float hour);
+// Whether the rain (Preferences::rain's 0–1) counts as the Web's yes-or-no rain for the lamps.
+bool isRaining(float rain);
 // The automatic lamps, the player's and the traffic's: dark as the Web judges it, or raining.
 bool lampsLit(float hour, float rain);
 } // namespace tokyo
