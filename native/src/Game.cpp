@@ -360,6 +360,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
+    // And its chains afresh: the lane and the heading were read on a chain of the old one.
+    segmentLaw.reset();
     if (relocate) {
         if (arrival)
             resetOnRoad(arrival);
@@ -421,7 +423,6 @@ void Game::resetOnRoad(const Match& spawn) {
     guide = Guidance{};
     forgetSignals();
     streetLaw.reset();
-    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -919,6 +920,7 @@ void Game::door() {
     walking = true;
     // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
     streetLaw.reset();
+    segmentLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;

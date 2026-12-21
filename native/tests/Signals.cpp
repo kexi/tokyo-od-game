@@ -838,6 +838,232 @@ void checkLaneChangeBan(const Catalog& catalog) {
     require(g.tickets.empty() && g.laneChangesWaived == 1,
             "the pilot's own crossing of a yellow lane line is counted, not booked (it plans no lanes yet)");
 }
+
+int countKind(const Game& g, law::Kind kind) {
+    return int(
+        std::count_if(g.tickets.begin(), g.tickets.end(), [&](const Ticket& t) { return t.kind == kind; }));
+}
+
+void checkChains() {
+    // A street in pieces through nodes of two roads up to a T junction at the origin, on north of it
+    // in pieces, and a side street to the left.
+    const auto city = network(joined(
+        {pieces({0, -200}, {0, 0}, 7, 1), pieces({0, 0}, {0, 200}, 7, 1), pieces({0, 0}, {200, 0}, 7, 1)}));
+    const auto& graph = city.graph;
+    const bool numbered = graph.chainLinks.size() == graph.roads.size() &&
+                          std::all_of(graph.chainLinks.begin(), graph.chainLinks.end(),
+                                      [](const Graph::ChainLink& link) { return link.chain >= 0; });
+    require(numbered, "every road of a built graph has a chain");
+    const auto at = [&](Point p) { return graph.locate(p, 5).step.edge; };
+    const int south = at({0, -150}), southNear = at({0, -10}), north = at({0, 50}), side = at({50, 0});
+    require(south != southNear && graph.chainOf(south).chain == graph.chainOf(southNear).chain,
+            "pieces joined at nodes of two roads are one chain");
+    require(graph.chainWay(south, dot(graph.roads[south].direction(), {0, 1}) > 0 ? 1 : -1) ==
+                graph.chainWay(southNear, dot(graph.roads[southNear].direction(), {0, 1}) > 0 ? 1 : -1),
+            "going one way along the chain is the same way on each of its pieces");
+    const int southChain = graph.chainOf(south).chain;
+    require(graph.chainOf(north).chain != southChain && graph.chainOf(side).chain != southChain &&
+                graph.chainOf(north).chain != graph.chainOf(side).chain,
+            "a junction of three roads ends the chains that meet there");
+}
+
+// Two lanes each way in pieces, marked yellow between the lanes (進路変更禁止) unless `banned` is false.
+City yellowStreet(bool banned = true) {
+    auto roads =
+        joined({pieces({0, -400}, {0, 0}, 14, 2, 19.5f, 60), pieces({0, 0}, {0, 400}, 14, 2, 19.5f, 60)});
+    for (auto& road : roads)
+        road.noChange = banned;
+    return network(roads);
+}
+// Northbound along z at `fromSide` m left of the centre line of a street running +z, moving across to
+// `toSide` over 20 m from z = `across`.
+Route northAcross(float fromSide, float toSide, float across) {
+    Route path;
+    for (int z = -300; z < 300; ++z)
+        path.append({mix(fromSide, toSide, clamp((float(z) - across) / 20, 0.f, 1.f)), float(z)});
+    return path;
+}
+
+void checkLaneChangeRule(const Catalog& catalog) {
+    const auto banned = yellowStreet();
+    const auto& first = roadAt(banned, {0, -100});
+    const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float lane0 = first.laneOffset(north, 0), lane1 = first.laneOffset(north, 1);
+    // The right indicator throughout: only 進路変更禁止 can be booked.
+    const auto drive = [&](const City& city, const Route& path, float from, float to, float kmh) {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveAlong(*g, path, from, to, kmh, [](float) { return 1; });
+        return countKind(*g, law::Kind::laneChange);
+    };
+    const auto across = northAcross(lane0, lane1, -150);
+    require(drive(banned, across, 100, 200, 20) == 1,
+            "moving to the next lane across a yellow line at 20 km/h is booked once");
+    require(drive(banned, across, 130, 190, 4) == 0, "at 4 km/h no lane is counted (LANE_CHANGE_MIN_KMH)");
+    require(drive(yellowStreet(false), across, 100, 200, 20) == 0,
+            "across a white lane line it is no 進路変更禁止");
+    // From beyond the kerb lane's line (on the shoulder, still on the carriageway) into lane 0.
+    const float shoulder = lane0 + first.laneWidth(north) * .5f + .4f;
+    require(drive(banned, northAcross(shoulder, lane0, -150), 100, 200, 20) == 0,
+            "coming in over the edge line crosses no yellow lane line");
+    // Across the joint of two pieces: lane 0 of the one, lane 1 of the next.
+    require(drive(banned, northAcross(lane0, lane1, -10), 250, 330, 20) == 1,
+            "a move across the joint of two pieces of one street is counted, as on one segment");
+}
+
+void checkLaneChangeInTurn(const Catalog& catalog) {
+    // From the south on a street of one lane each way, left at the origin into a yellow street of two
+    // lanes each way running +x, from its lane 1 to lane 0 over 8 m from `move` m past the node.
+    auto side = pieces({0, 0}, {300, 0}, 14, 2, 19.5f, 60);
+    for (auto& road : side)
+        road.noChange = true;
+    const auto city = network(joined({pieces({0, -200}, {0, 0}, 7, 1), pieces({0, 0}, {0, 200}, 7, 1), side,
+                                      pieces({0, 0}, {-200, 0}, 7, 1)}));
+    const auto& yellow = roadAt(city, {100, 0});
+    // The eastbound lanes lie left of +x, that is at -z.
+    const float lane0 = yellow.laneOffset(1, 0), lane1 = yellow.laneOffset(1, 1);
+    const auto drive = [&](float move) {
+        // A quarter turn of 8 m from heading +z at x 1.75 to heading +x in lane 1.
+        constexpr float radius = 8;
+        const Point centre{1.75f + radius, -lane1 - radius};
+        Route path;
+        for (int z = -150; float(z) < centre.z; ++z)
+            path.append({1.75f, float(z)});
+        for (int k = 0; k <= 20; ++k) {
+            const float a = float(k) / 20 * pi * .5f;
+            path.append(centre + Point{-std::cos(a), std::sin(a)} * radius);
+        }
+        for (int x = int(centre.x) + 1; x < 250; ++x)
+            path.append({float(x), -mix(lane1, lane0, clamp((float(x) - move) / 8, 0.f, 1.f))});
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, path, 0, path.length() - 2, 20, [](float) { return -1; });
+        return countKind(g, law::Kind::laneChange);
+    };
+    require(drive(12) == 0,
+            "a move across a yellow line within 25 m of the node of a turn is part of the turn");
+    require(drive(40) == 1, "the same move 40 m past the node is booked");
+}
+
+// A two-way street of one lane each way north from (0, -200) to (0, 200), turned back on at z = 0
+// along a half circle, and driven back south.
+Route turnBack() {
+    Route path;
+    for (int z = -150; z < 0; ++z)
+        path.append({1.75f, float(z)});
+    for (int k = 0; k <= 16; ++k) {
+        const float a = float(k) / 16 * pi;
+        path.append({1.75f * std::cos(a), 1.75f * std::sin(a)});
+    }
+    for (int z = -1; z > -150; --z)
+        path.append({-1.75f, float(z)});
+    return path;
+}
+
+void checkUturnRule(const Catalog& catalog) {
+    const auto street = [](bool noUturn) {
+        auto roads = pieces({0, -200}, {0, 200}, 7, 1);
+        for (auto& road : roads)
+            road.noUturn = noUturn;
+        return network(roads);
+    };
+    const auto path = turnBack();
+    const float turn = path.project({0, 1.75f});
+    const auto drive = [&](const City& city, float kmh) {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveAlong(*g, path, turn - 20, turn + 25, kmh, noIndicator);
+        return countKind(*g, law::Kind::uturn);
+    };
+    const auto banned = street(true);
+    require(drive(banned, 5) == 1,
+            "turning back on a street marked 転回禁止 and going back at 5 km/h is booked once");
+    require(drive(street(false), 5) == 0, "where U-turns are allowed it is not booked");
+    // Round a block instead: north to the corner, left (+x), left (-z), left (-x) and right, back south
+    // on the street the car came up, within 20 s at 40 km/h.
+    auto roads = joined({pieces({0, -200}, {0, -50}, 7, 1), pieces({0, -50}, {0, 0}, 7, 1),
+                         pieces({0, 0}, {0, 100}, 7, 1), pieces({0, 0}, {50, 0}, 7, 1),
+                         pieces({50, 0}, {50, -50}, 7, 1), pieces({50, -50}, {0, -50}, 7, 1)});
+    for (auto& road : roads)
+        road.noUturn = true;
+    const auto block = network(roads);
+    Route around;
+    for (int z = -150; z < -2; ++z)
+        around.append({1.75f, float(z)});
+    for (int x = 2; x < 48; ++x)
+        around.append({float(x), -1.75f});
+    for (int z = -2; z > -48; --z)
+        around.append({48.25f, float(z)});
+    for (int x = 48; x > -2; --x)
+        around.append({float(x), -48.25f});
+    for (int z = -50; z > -150; --z)
+        around.append({-1.75f, float(z)});
+    Game g(catalog, block);
+    prepare(g);
+    driveAlong(g, around, 50, around.length() - 2, 40, noIndicator);
+    require(countKind(g, law::Kind::uturn) == 0,
+            "going round the block and back along the street the other way is no U-turn");
+}
+
+void checkSegmentMemory() {
+    // A street of one lane each way marked 転回禁止 up to a T junction at the origin, on north of it,
+    // a side street to the left; and a yellow street of two lanes each way.
+    auto south = pieces({0, -200}, {0, 0}, 7, 1);
+    for (auto& road : south)
+        road.noUturn = true;
+    const auto city =
+        network(joined({south, pieces({0, 0}, {0, 200}, 7, 1), pieces({0, 0}, {200, 0}, 7, 1)}));
+    const auto& graph = city.graph;
+    const auto look = [&](Point p, Point facing, float kmh, float t, bool jumped = false) {
+        return SegmentSample{graph.locate(p, lawLocateM, facing), facing, kmh, t, false, jumped};
+    };
+    const auto turnsBack = [&](float apart, bool elsewhere) {
+        SegmentLaw law;
+        bool booked = law.step(graph, look({1.75f, -100}, {0, 1}, 20, 0)).uturn;
+        if (elsewhere)
+            booked |= law.step(graph, look({50, -1.75f}, {1, 0}, 0, 1)).uturn;
+        booked |= law.step(graph, look({-1.75f, -100}, {0, -1}, 20, apart)).uturn;
+        return booked;
+    };
+    require(turnsBack(2, false), "north, then south on the same street 2 s later is a U-turn");
+    require(!turnsBack(2, true),
+            "a look on another street between them, even one read at no speed, forgets the heading");
+    require(turnsBack(19, false) && !turnsBack(21, false),
+            "the heading is compared for 20 s (UTURN_WITHIN_MS)");
+    // 進路変更禁止: lane 0, then lane 1 at the next look.
+    const auto yellow = yellowStreet();
+    const auto& first = roadAt(yellow, {0, -100});
+    const float lane0 = first.laneOffset(1, 0), lane1 = first.laneOffset(1, 1);
+    const auto changes = [&](bool jumped) {
+        SegmentLaw law;
+        const auto at = [&](float x, float t, bool jump) {
+            return SegmentSample{
+                yellow.graph.locate({x, -100}, lawLocateM, {0, 1}), {0, 1}, 20, t, false, jump};
+        };
+        law.step(yellow.graph, at(lane0, 0, false));
+        return law.step(yellow.graph, at(lane1, .1f, jumped)).laneChange;
+    };
+    require(changes(false) && !changes(true),
+            "a move between lanes across a jump (LAW_JUMP_M) is not counted");
+}
+
+void checkPilotYellowStreet(const Catalog& catalog) {
+    // The pilot along a yellow street of two lanes each way, through a crossing, to a point 600 m on.
+    auto roads =
+        joined({pieces({0, -400}, {0, 0}, 14, 2, 19.5f, 60), pieces({0, 0}, {0, 400}, 14, 2, 19.5f, 60)});
+    for (auto& road : roads)
+        road.noChange = true;
+    roads.push_back(street({0, 0}, {200, 0}, 7, 1));
+    roads.push_back(street({0, 0}, {-200, 0}, 7, 1));
+    const auto city = network(roads);
+    const auto& first = roadAt(city, {0, -100});
+    const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float lane0 = first.laneOffset(north, 0);
+    Game g(catalog, city);
+    pilotTo(g, {lane0, -300}, {0, 1}, {lane0, 300}, 80);
+    require(g.tickets.empty() && g.laneChangesWaived == 0,
+            "the pilot along a 進路変更禁止 street keeps its lane: nothing booked, nothing waived");
+}
 } // namespace
 
 void checkSignals(const Catalog& catalog) {
@@ -861,4 +1087,10 @@ void checkSignals(const Catalog& catalog) {
     checkSegmentedPreview(catalog);
     checkSharpLeftPlan(catalog);
     checkLaneChangeBan(catalog);
+    checkChains();
+    checkLaneChangeRule(catalog);
+    checkLaneChangeInTurn(catalog);
+    checkUturnRule(catalog);
+    checkSegmentMemory();
+    checkPilotYellowStreet(catalog);
 }
