@@ -9,6 +9,9 @@ const STOOD_KMH = 3;
 /** How long ago (ms) and how near the line's middle (m) the stop still counts. */
 const STOOD_MS = 15000;
 const STOOD_M = 12;
+/** Cool-downs of the two bookings (ms): 信号無視 (either kind) and 指定場所一時不停止等. */
+export const RED_LIGHT_COOLDOWN_MS = 10000;
+export const STOP_SIGN_COOLDOWN_MS = 10000;
 
 /**
  * Signals and 一時停止, judged when the car crosses a stop line heading into the junction:
@@ -26,7 +29,7 @@ export class StopLineRule implements Rule {
 
   constructor(private readonly control: Pick<TrafficControl, "crossed" | "permits" | "permitsBefore">) {
     this.check = new SignalViolationCheck(control, (_now, kind: SignalViolationKind) =>
-      this.sink?.push(violation(VIOLATIONS[kind], 10000)),
+      this.sink?.push(violation(VIOLATIONS[kind], RED_LIGHT_COOLDOWN_MS)),
     );
   }
 
@@ -57,7 +60,7 @@ export class StopLineRule implements Rule {
       for (const ap of crossed) {
         if (ap.kind !== "stop") continue;
         if (hasStoppedAt(ap)) out.push({ type: "praise", what: "fullStop" });
-        else out.push(violation(VIOLATIONS.stopSign, 10000));
+        else out.push(violation(VIOLATIONS.stopSign, STOP_SIGN_COOLDOWN_MS));
       }
     } finally {
       this.sink = null;
