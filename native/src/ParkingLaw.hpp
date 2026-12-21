@@ -1,0 +1,33 @@
+#pragma once
+#include "City.hpp"
+#include "LawRules.hpp"
+#include <optional>
+
+namespace tokyo {
+// The street a car left at `car` stands on, seen from `layer` (Driver::layer): the nearest within
+// PARKED_ROAD_M, whichever way the car faces, as main.ts asks roadGraph.nearest for it.
+Match parkedRoad(const Graph& graph, const Pose& car, int layer);
+// parkingPlace (src/main.ts): 駐停車禁止 (第44条: within NO_STOPPING_M of a junction's side edge or of a
+// crosswalk, or a 規制 of 符号 65), 駐車禁止 (符号 115), or none where a car may be left or `m` is no
+// carriageway of the ground. Not the 5 m round a hydrant (第45条第1項第5号): this build has none.
+std::optional<law::Kind> parkingBan(const City& city, const Match& m);
+
+// 駐車監視員 (src/game/parkingPatrol.ts), by their times alone: the pair is not drawn here. They pass a
+// while after the car is left, walk up to it and stick the 確認標章 on at the end of their check.
+class ParkingPatrol {
+  public:
+    enum class Event { None, Ticketed, Aborted };
+    // Every tick; `abandoned`: the car stands on a street where it may not, with its driver away.
+    Event step(bool abandoned, Point car, float now);
+    // How long after a car is left at `car` the pair sets out. Why from the place, where the Web asks
+    // Math.random: a replayed session must meet them at the same moment.
+    static float delay(Point car);
+
+  private:
+    enum class State { Idle, Approaching, Confirming, Leaving };
+    void leave(float now);
+    State state = State::Idle;
+    // When the state ends; while idle, when the pair sets out (none: no car to come for).
+    std::optional<float> until;
+};
+} // namespace tokyo

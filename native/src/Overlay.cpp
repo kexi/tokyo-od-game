@@ -721,10 +721,12 @@ struct Overlay::Painter {
             button({x + 272, y + 237, 251, 60}, game.accident->police ? "警察に連絡済み" : "警察に連絡",
                    Action::Police, "", !game.accident->police);
         } else {
-            paint.text(game.penalty == 3 ? "駐停車禁止の場所です。" : "駐車禁止の場所です。", x, y + 156, 19,
-                       white, Font::Strong);
-            paint.text("出頭すると、違反点数が " + num(game.penalty) + " 点加算されます。", x, y + 196, 15,
-                       dim);
+            const auto kind = game.penalty.value_or(law::Kind::parking);
+            const bool noStopping = kind == law::Kind::parkingNoStop;
+            paint.text(noStopping ? "駐停車禁止の場所です。" : "駐車禁止の場所です。", x, y + 156, 19, white,
+                       Font::Strong);
+            paint.text("出頭すると、違反点数が " + num(lawSpec(kind).points) + " 点加算されます。", x,
+                       y + 196, 15, dim);
             button({x, y + 237, 251, 60}, "出頭する", Action::Appear);
             button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
         }

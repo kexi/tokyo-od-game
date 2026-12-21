@@ -6,6 +6,7 @@
 #include "ExpresswayWarp.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
+#include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
 #include "StreetLaw.hpp"
@@ -348,8 +349,10 @@ struct Game {
     // Why here rather than in the renderer: a capture draws one frame and check-renderers gives one
     // frame to two renderers, so a rate the renderer smoothed would not repeat.
     float viewSwing = 0;
-    float mapScale = 1, parkingTime = 0, taxiDistance = 0;
-    int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    float mapScale = 1, taxiDistance = 0;
+    int selected = 0, start = 0, camera = 0, limit = 0;
+    // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
+    std::optional<law::Kind> penalty;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
@@ -498,6 +501,14 @@ struct Game {
     // 進路変更禁止・転回禁止: the lane and the heading last read on the street (SignalLaw.hpp).
     SegmentLaw segmentLaw;
     std::optional<Point> lawPrevious;
+    // 放置駐車 (ParkingLaw.hpp): the 駐車監視員, and what the car left behind stands on. Why judged once
+    // and kept, not every tick as main.ts does: the car does not move while its driver is away, and once
+    // a taxi has taken them out of the survey its street is no longer loaded.
+    ParkingPatrol patrol;
+    struct {
+        bool judged = false;
+        std::optional<law::Kind> ban;
+    } leftCar;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;
@@ -521,6 +532,8 @@ struct Game {
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);
     void checkHorn();
+    // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
+    void checkParked();
     // 無灯火, 座席ベルト and 警音器: what the driver does in the seat, on whatever road.
     void checkCabin();
     // 携帯電話, as the phone's page is opened.

@@ -229,6 +229,40 @@ struct Sources {
                 widths.winner(majority) * .1f,
                 divided ? separation[separation.size() / 2] : 0.f};
     }
+    // The 規制 by section (regulations.ts sectionMatcher): each code by itself, at the same points and by
+    // the same majority as the lanes above. Why each by itself: JARTIC draws several over one line
+    // (転回禁止 and 駐停車禁止 by 東京タワー), and the nearest row alone let the first drawn hide the others.
+    void matchSections(Road& road, float surveyed) const {
+        using namespace rules;
+        const auto dir = road.direction();
+        const float parallel = std::cos(PARALLEL_DEGREES * rad);
+        const float reach = std::max(float(MATCH_DIST), surveyed * .5f + 2.f);
+        const int samples = road.length() < 20 ? 1 : 3;
+        const int majority = samples / 2 + 1;
+        constexpr std::array codes{115, 65, 51, 61};
+        std::array<int, codes.size()> votes{};
+        for (int k = 0; k < samples; ++k) {
+            const auto p = mix(road.a, road.b, samples == 1 ? .5f : .2f + .3f * float(k));
+            std::array<bool, codes.size()> found{};
+            grid.visit(p, reach, [&](int i) {
+                const Rule& row = lines[size_t(i)];
+                const auto code = std::find(codes.begin(), codes.end(), row.value);
+                const bool asked = row.kind == Rule::Section && code != codes.end();
+                if (!asked)
+                    return;
+                const bool along = std::abs(dot(unit(row.b - row.a), dir)) > parallel;
+                found[size_t(code - codes.begin())] |=
+                    along && distance(p, nearest(p, row.a, row.b)) <= reach;
+            });
+            for (size_t c = 0; c < codes.size(); ++c)
+                votes[c] += int(found[c]);
+        }
+        const auto [noParking, noStopping, noUturn, slow] = votes;
+        road.stopping = noStopping >= majority;
+        road.parking = road.stopping || noParking >= majority;
+        road.noUturn = noUturn >= majority;
+        road.slow = slow >= majority;
+    }
     void match(Road& road) const {
         // The width surveyed (GSI, the Web build's line.width) before lane data and the lanes widen it.
         const float surveyed = road.width;
@@ -250,13 +284,8 @@ struct Sources {
                 return;
             best[row.kind] = score;
             evidence[row.kind] = &row;
-            if (row.kind == Rule::Section) {
-                road.parking |= row.value == 115 || row.value == 65;
-                road.stopping |= row.value == 65;
-                road.noUturn |= row.value == 51;
-                road.slow |= row.value == 61;
-            }
         });
+        matchSections(road, surveyed);
         if (auto hint = evidence[Rule::Name])
             road.name = hint->name;
         if (auto hint = evidence[Rule::Lanes]) {

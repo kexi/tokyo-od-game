@@ -88,6 +88,7 @@ import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
 import { createLowCar, loadCarModels } from "./game/carModel";
 import { Speedometer } from "./game/speedometer";
+import { CROSSWALK_HALF_M, LEFT_CAR_M, NO_STOPPING_M, PARKED_ROAD_M } from "./game/parkingLaw";
 import { ParkingPatrol } from "./game/parkingPatrol";
 import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
@@ -5656,7 +5657,8 @@ async function main(): Promise<void> {
     // On a deck the street below is not where the car stands: no 監視員 there (第75条の8 is P6's).
     // carOnDeck: the 10 Hz deck check (no second search of every segment each frame).
     const isUpOnDeck = carOnDeck;
-    const carHit = roadGraph && !isUpOnDeck ? roadGraph.nearest(carPos, 15, isSurfaceStreet) : null;
+    const carHit =
+      roadGraph && !isUpOnDeck ? roadGraph.nearest(carPos, PARKED_ROAD_M, isSurfaceStreet) : null;
     const isOnCarriageway = carHit !== null && Math.abs(carHit.lateral) < carHit.seg.line.width / 2;
     const place = isOnCarriageway && carHit ? parkingPlace(carHit) : null;
     // Riding a taxi away from the car leaves it just as abandoned as walking off.
@@ -5664,7 +5666,7 @@ async function main(): Promise<void> {
     const isAbandoned =
       !isInCar &&
       place !== null &&
-      focus.distanceTo(carPos) > 5 &&
+      focus.distanceTo(carPos) > LEFT_CAR_M &&
       !emergency.active &&
       !ticket.visible &&
       !godMode.on;
@@ -6854,11 +6856,10 @@ async function main(): Promise<void> {
       if (ids.length < 3) return false;
       const sideEdge = Math.max(...ids.map((id) => roadGraph?.segments[id].line.width ?? 0)) / 2;
       const fromNode = node === hit.seg.from ? hit.s : hit.seg.length - hit.s;
-      return fromNode < sideEdge + 5;
+      return fromNode < sideEdge + NO_STOPPING_M;
     });
-    // A crosswalk is 4 m wide: its edges are 2 m either side of its centre.
     const crossing = (roadApplied?.crossings ?? []).some(
-      (c) => c.seg === hit.seg && Math.abs(c.s - hit.s) < 2 + 5,
+      (c) => c.seg === hit.seg && Math.abs(c.s - hit.s) < CROSSWALK_HALF_M + NO_STOPPING_M,
     );
     return { junction, crossing, posted: inForce(65), inForce };
   };
