@@ -124,7 +124,7 @@ void City::prepareArrival(Route& route, Point goal) const {
             continue;
         const auto dir = unit(p - route.sample(at - 2));
         const auto m = graph.locate(p, 24, dir);
-        if (!m || graph.roads[m.step.edge].stopping || onSidewalk(p))
+        if (!m || graph.roads[m.step.edge].inForce(rules::noStoppingCode, graph.rulesAt) || onSidewalk(p))
             continue;
         if (back == 0)
             return;

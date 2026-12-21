@@ -37,7 +37,8 @@ bool withinJunction(const Graph& graph, Point p, int layer) {
 }
 } // namespace
 
-StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point facing, float kmh, float now) {
+StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point facing, float kmh, float now,
+                          RuleClock at) {
     StreetSample sample;
     sample.kmh = kmh;
     sample.now = now;
@@ -51,7 +52,7 @@ StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point fac
     sample.oneWay = (road.forward > 0) != (road.backward > 0);
     sample.twoWay = road.forward > 0 && road.backward > 0;
     sample.closed = road.closed();
-    sample.slow = road.slow;
+    sample.slow = road.inForce(rules::slowCode, at);
     const int ahead = road.endNode(m.step.sign), behind = road.endNode(-m.step.sign);
     const bool junctionAhead = ahead >= 0 && graph.nodes[ahead].junction() &&
                                road.length() - m.along < graph.nodes[ahead].radius + junctionMarginM;

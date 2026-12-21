@@ -63,7 +63,7 @@ bool nearCrosswalk(const City& city, const Match& m) {
 }
 } // namespace
 
-std::optional<law::Kind> parkingBan(const City& city, const Match& m) {
+std::optional<law::Kind> parkingBan(const City& city, const Match& m, RuleClock at) {
     if (!m)
         return std::nullopt;
     const auto& road = city.graph.roads[m.step.edge];
@@ -74,10 +74,11 @@ std::optional<law::Kind> parkingBan(const City& city, const Match& m) {
     const bool onCarriageway = std::abs(m.side) < road.width * .5f;
     if (onDeck || !onCarriageway)
         return std::nullopt;
-    const bool noStopping = road.stopping || nearJunction(city.graph, m) || nearCrosswalk(city, m);
+    const bool noStopping =
+        road.inForce(rules::noStoppingCode, at) || nearJunction(city.graph, m) || nearCrosswalk(city, m);
     if (noStopping)
         return law::Kind::parkingNoStop;
-    if (road.parking)
+    if (road.inForce(rules::noParkingCode, at))
         return law::Kind::parking;
     return std::nullopt;
 }

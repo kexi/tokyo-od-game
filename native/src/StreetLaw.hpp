@@ -42,8 +42,9 @@ struct StreetSample {
     // across, against or beside. The junction itself is no part of a closed street either.
     bool nearJunction = false;
 };
-// `p` is the car's centre, where the junctions' reach is measured.
-StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point facing, float kmh, float now);
+// `p` is the car's centre, where the junctions' reach is measured; the 規制 are read at `at`.
+StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point facing, float kmh, float now,
+                          RuleClock at);
 
 struct StreetEvents {
     bool speed = false, noEntry = false, closedRoad = false, keepLeft = false, slow = false;

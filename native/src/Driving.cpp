@@ -185,7 +185,7 @@ bool Game::checkSignals(const Match& m, float kmh, bool jumped) {
 }
 void Game::checkSegments(const Match& m, bool turning, bool jumped) {
     const auto& graph = city->graph;
-    const SegmentSample sample{m, direction(), driver.speed * 3.6f, seconds, turning, jumped};
+    const SegmentSample sample{m, direction(), driver.speed * 3.6f, seconds, turning, jumped, ruleClock()};
     const auto events = segmentLaw.step(graph, sample);
     if (events.uturn)
         book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
@@ -206,6 +206,8 @@ void Game::checkSegments(const Match& m, bool turning, bool jumped) {
 void Game::forgetSignals() {
     signalLaw.reset();
     segmentLaw.reset();
+    noCrossingLaw.reset();
+    hornLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -218,6 +220,13 @@ void Game::timeHorn(float dt) {
     const bool judged = prefs.rules && !walking && !inTaxi();
     const bool sounding = judged && keys.horn;
     hornHeld = sounding ? hornHeld + dt : 0;
+    // main.ts lastHornAt: whenever the horn sounds in the car, the autopilot's tap included. Why the
+    // tap does not add to hornHeld: it is shorter than HORN_HELD_S, and the law asks for it.
+    const bool inCar = !walking && !inTaxi();
+    const bool heard = inCar && (keys.horn || pilotHorn > 0);
+    if (heard)
+        hornAt = seconds;
+    pilotHorn = std::max(0.f, pilotHorn - dt);
 }
 void Game::checkHorn() {
     const bool sounded = hornHeld > law::hornHeldS;
@@ -230,8 +239,51 @@ void Game::checkHorn() {
         danger |= distance(person.pose.p, p) < law::hornPeopleM && dot(person.pose.p - p, d) > 0;
     for (const auto& other : traffic.cars)
         danger |= distance(other.pose.p, p) < law::hornVehiclesM;
-    if (!danger)
+    // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (checkSections, horn.ts isRequired) it is the law's.
+    const bool required = hornLaw.isRequired(seconds);
+    if (!danger && !required)
         book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
+}
+void Game::checkSections(const Match& m, bool jumped) {
+    const auto& graph = city->graph;
+    const SectionSample sample{m,       driver.car.p, direction(), driver.speed * 3.6f,
+                               seconds, hornAt,       ruleClock(), jumped};
+    if (noCrossingLaw.step(graph, sample))
+        book(charge(law::Kind::noCrossing, law::noCrossingDetail), law::noCrossingCooldownMs / 1000);
+    if (hornLaw.step(graph, sample))
+        book(charge(law::Kind::hornRequired, law::hornRequiredDetail), law::hornRequiredCooldownMs / 1000);
+}
+void Game::pilotHornAhead() {
+    // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off
+    // nothing, so a drive the pilot makes there would be booked. The pilot taps the horn as the car
+    // comes within half of BEFORE_MS of a street under the sign that it has not entered yet, and again
+    // if the last tap is older than that (a stop at a light short of it), so the entry finds one.
+    const float lead = law::hornBeforeMs / 1000 * .5f;
+    const bool moving = driver.speed > law::standingMps;
+    const bool recent = seconds - hornAt <= lead;
+    if (!moving || recent || guide.route.empty())
+        return;
+    const auto& graph = city->graph;
+    const auto at = ruleClock();
+    const auto entered = hornLaw.entered();
+    const float reach = driver.speed * lead;
+    const int metres = int(reach);
+    for (int ahead = 0; ahead <= metres; ++ahead) {
+        const float s = guide.along + float(ahead);
+        if (s > guide.route.length())
+            return;
+        const auto step = guide.route.stepAt(s);
+        if (!step)
+            continue;
+        const auto& road = graph.roads[size_t(step.edge)];
+        const bool along = std::abs(dot(guide.route.tangent(s), road.direction())) > law::hornAlign;
+        const bool place = along && road.inForce(rules::hornCode, at);
+        const bool judged = entered && *entered == graph.chainOf(step.edge).chain;
+        if (place && !judged) {
+            pilotHorn = std::min(lead, law::hornHeldS * .5f);
+            return;
+        }
+    }
 }
 void Game::checkParked() {
     const bool outside = walking || inTaxi();
@@ -244,7 +296,7 @@ void Game::checkParked() {
         // what was judged before still stands.
         const bool surveyed = distance(own.car.p, city->center) < City::radius;
         if (surveyed)
-            leftCar.ban = parkingBan(*city, parkedRoad(city->graph, own.car, own.layer));
+            leftCar.ban = parkingBan(*city, parkedRoad(city->graph, own.car, own.layer), ruleClock());
         leftCar.judged = true;
     }
     const bool away = outside && distance(position(), own.car.p) > law::leftCarM;
@@ -303,6 +355,7 @@ void Game::checkRules() {
         segmentLaw.reset();
         // And no stop line is crossed by the way from there (main.ts: lawPrevPos null while not driving).
         lawPrevious.reset();
+        noCrossingLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -319,21 +372,24 @@ void Game::checkRules() {
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
-    checkCabin();
     const auto& graph = city->graph;
     const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
     const auto lawMatch = lawRoad(car.p, d);
+    // Before the cabin: the 警笛鳴らせ rule says where the horn is the law's, which checkHorn reads in
+    // the same look (main.ts runs the rules before its 警音器 check).
+    checkSections(lawMatch, jumped);
+    checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);
     // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
     // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
     // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
     // and starts afresh on the road again, as the Web rules do with road null.
-    const auto street =
-        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds));
+    const auto street = streetLaw.step(
+        streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
     if (street.speed) {
         const int limitKmh = graph.roads[m.step.edge].limit;
         book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
@@ -696,6 +752,8 @@ void Game::pilot(float dt) {
     if (mapped)
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
     const float turn = driver.steerTowards(guide);
+    guide.rulesAt = ruleClock();
+    pilotHornAhead();
     const float braking = std::max(0.f, driver.speed - .8f);
     const float desired =
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;

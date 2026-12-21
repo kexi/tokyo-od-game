@@ -10,6 +10,12 @@ const OFF_ROAD_M = 1;
 const JUNCTION_M = 15;
 /** A crossing takes at most this long (ms) from the left half. */
 const WINDOW_MS = 15000;
+/** The left half is read only with |align| above this (running along the street). */
+export const NO_CROSSING_ALIGN = 0.7;
+/** ... and only faster than this (km/h). */
+export const NO_CROSSING_MIN_KMH = 3;
+/** One 指定横断等禁止違反 is booked at most once in this long (game ms). */
+export const NO_CROSSING_COOLDOWN_MS = 20000;
 
 /**
  * 指定横断等禁止違反 at a 車両横断禁止 (JARTIC 50, sign 312, 第25条の2第2項): the sign forbids crossing
@@ -27,8 +33,8 @@ export class NoCrossingRule implements Rule {
     const isOnLeftHalf =
       road !== null &&
       road.seg.oneway === 0 &&
-      Math.abs(align) > 0.7 &&
-      ctx.kmh > 3 &&
+      Math.abs(align) > NO_CROSSING_ALIGN &&
+      ctx.kmh > NO_CROSSING_MIN_KMH &&
       road.lateral * Math.sign(align) > 0 &&
       ruleInForce(ctx, JARTIC.noVehicleCrossing);
     if (isOnLeftHalf) this.onLeft = { seg: road.seg, dir: align > 0 ? 1 : -1, at: now };
@@ -45,7 +51,9 @@ export class NoCrossingRule implements Rule {
     const fromEnds = Math.min(at.s, w.seg.length - at.s);
     const isOffRight = rightOfCentre > w.seg.line.width / 2 + OFF_ROAD_M;
     if (!isOffRight || fromEnds <= JUNCTION_M) return;
-    out.push(violation(VIOLATIONS.noCrossing, 20000, inJapanese("violationDetail.noCrossing")));
+    out.push(
+      violation(VIOLATIONS.noCrossing, NO_CROSSING_COOLDOWN_MS, inJapanese("violationDetail.noCrossing")),
+    );
     this.onLeft = null;
   }
 

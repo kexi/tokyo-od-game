@@ -111,7 +111,7 @@ struct Sound::Impl {
         mix.rpm = d.rpm();
         mix.load = std::max(game.keys.throttle, saturate(d.acceleration / 4));
         mix.speed = saturate(speed / 32);
-        mix.horn = game.keys.horn && !game.walking;
+        mix.horn = (game.keys.horn || game.pilotHornSounding()) && !game.walking;
         mix.blink = d.blinking;
         mix.skid = std::max(d.skid * saturate(speed / 9), game.keys.handbrake ? saturate(speed / 14) : 0.f);
         mix.gain = sound ? game.prefs.volume * .095f : 0;

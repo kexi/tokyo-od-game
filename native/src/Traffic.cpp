@@ -143,8 +143,10 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
     const auto m = separated ? Match{at, p} : g.locate(p, 10, d);
     // The speed to hold on a road: just under its limit, and on a 徐行 road just under the speed the
     // law counts as 徐行 (slow.ts SLOW_OVER_KMH).
-    const auto roadTarget = [](const Road& road) {
-        float v = road.slow ? law::slowOverKmh / 3.6f - .23f : road.limit / 3.6f - .45f;
+    const auto clock = rulesAt.value_or(g.rulesAt);
+    const auto roadTarget = [clock](const Road& road) {
+        const bool slow = road.inForce(rules::slowCode, clock);
+        float v = slow ? law::slowOverKmh / 3.6f - .23f : road.limit / 3.6f - .45f;
         if (road.width < 5)
             v = std::min(v, 5.f);
         return v;
