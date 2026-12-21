@@ -51,12 +51,13 @@ Match laneAt(const City& city, int chunk, double s) {
     return laneAt(city, landablePieces(city, chunk), s);
 }
 // How far along the chunk, either way from the point nearest the car, a point clear of walls is looked
-// for (m), and in what steps. Why walk at all, not the Web's put-back without a look at walls (main.ts
-// placeOnStreet): the Mac's sweep finds the car inside the wall and leaves it stuck there, and the old
-// "next nearest piece" fell back on the same run distance, so R dropped the car to the street below
-// (the stand-in town's building across the deck 47 m on from 芝公園出口). Why 100 m and not the whole
-// chunk: past that the car would be put where the player never stood; the street is the honest answer.
-constexpr double clearWalkM = 100, clearStepM = 1;
+// for (steps), and how long a step is (m). Why walk at all, not the Web's put-back without a look at walls
+// (main.ts placeOnStreet): the Mac's sweep finds the car inside the wall and leaves it stuck there, and the
+// old "next nearest piece" fell back on the same run distance, so R dropped the car to the street below (the
+// stand-in town's building across the deck 47 m on from 芝公園出口). Why 100 m and not the whole chunk: past
+// that the car would be put where the player never stood; the street is the honest answer.
+constexpr int clearSteps = 100;
+constexpr double clearStepM = 1;
 // The chunk's run distance at the point of piece `road` nearest `p`.
 double runDistance(const Road& road, Point p) {
     return road.station + double(fraction(p, road.a, road.b)) * road.stationSpan;
@@ -85,10 +86,10 @@ Match deckLaneAt(const City& city, int road, Point p) {
     const double first = keptOffEnds(chunk, chunk.s0), last = keptOffEnds(chunk, chunk.s1);
     // Behind before ahead at the same distance: the car came from behind, where the deck was open; ahead
     // would put it beyond the wall it stopped against.
-    for (double k = 0; k <= clearWalkM; k += clearStepM)
+    for (int k = 0; k <= clearSteps; ++k)
         for (const double way : {-1., 1.}) {
             const bool isRepeat = k == 0 && way > 0;
-            const double s = nearestS + way * k;
+            const double s = nearestS + way * k * clearStepM;
             const bool isOffChunk = s < first - 1e-6 || s > last + 1e-6;
             if (isRepeat || isOffChunk)
                 continue;
