@@ -326,6 +326,8 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
+    vector<entrance::Bar> gateBars;
     string address, street, notice, query, spoken, subtitle;
     // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
     // Among the 8-byte members rather than beside firstDay: before the 16-aligned driver its 24 bytes
@@ -536,6 +538,8 @@ struct Game {
     std::deque<Frame> replay;
     void tick(float dt);
     void rainOnGlass();
+    // The ETC gates' bars up while a car is at them, else down.
+    void turnGateBars(float dt);
     void navigate();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);
