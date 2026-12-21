@@ -427,7 +427,7 @@ shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
 record-mac-views tiles=".qa/mac/tiles": build-mac
     pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }} --live
 
-# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal）
+# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal。farGround のセッションは遠い地面のタイルを含む記録でないと失敗する）
 shoot-mac-views tiles=".qa/mac/tiles": build-mac
     pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }}
 
