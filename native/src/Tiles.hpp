@@ -59,9 +59,10 @@ class Stream {
     // The live feeds: AMeDAS and the Toei buses, and the tide table of tideYear unless 0. The
     // desktop alone calls it; the API never downloads the tide (see knowledge/mac-tide.md).
     Live live(int tideYear = 0);
-    // The ground to the horizon round `center` (FarGround.hpp), fetched unless the ring held already is
-    // the one `center` is in; none where a height tile fails or a replay has none of them, and the haze
-    // stays the old one then. Apart from load(): a recording made before the far ground still loads.
+    // The ground to the horizon round `center` (FarGround.hpp), fetched unless the ring held already
+    // serves `center` (FarGround::serves); none where a height tile fails or a replay has none of them,
+    // and the haze stays the old one then. Apart from load(): a recording made before the far ground
+    // still loads.
     std::shared_ptr<const far::FarGround> far(Point center);
     // The one held, if `center` is still on its middle three by three tiles; never waits for a fetch.
     std::shared_ptr<const far::FarGround> farHeld(Point center) const;

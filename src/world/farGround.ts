@@ -101,20 +101,24 @@ export const GLOW_LOOK = {
   darkGain: 0.85,
 } as const;
 /** Tiles fetched at once (DEM, its neighbours and the photo each), after the near terrain's centre. */
-const MAX_CONCURRENT_LOADS = 2;
+export const MAX_CONCURRENT_LOADS = 2;
+/** The Earth's circumference at the equator (m): a web-mercator tile's width there at zoom 0. */
+export const EQUATOR_M = 40_075_016.7;
+/** The latitude a ring's reach is counted at: Tokyo's. */
+export const REACH_LAT = 35.68;
 
 /** A rectangle of z15 tiles: x0 ≤ x < x1, y0 ≤ y < y1. */
 export type TileRect = { x0: number; y0: number; x1: number; y1: number };
 
 /** Width (m, east–west) of a tile of `zoom` at latitude `lat`. */
 export const tileWidth = (zoom: number, lat: number) =>
-  (40_075_016.7 / 2 ** zoom) * Math.cos((lat * Math.PI) / 180);
+  (EQUATOR_M / 2 ** zoom) * Math.cos((lat * Math.PI) / 180);
 
 /**
  * The least distance (m) from a player anywhere in the centre tile to the edge of a ring of `ring`
  * tiles on each side: what the fog's floor may assume is drawn (environment.ts).
  */
-export const farGroundReach = (zoom: number, ring: number, lat = 35.68) => ring * tileWidth(zoom, lat);
+export const farGroundReach = (zoom: number, ring: number, lat = REACH_LAT) => ring * tileWidth(zoom, lat);
 /** This device's reach (device.ts VIEW: ≥ 31 km on every 描画距離). */
 export const FAR_GROUND_REACH = farGroundReach(QUALITY.farGroundZoom, QUALITY.farGroundRing);
 

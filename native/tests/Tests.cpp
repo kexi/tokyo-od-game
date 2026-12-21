@@ -8,6 +8,7 @@
 #include "Expressway.hpp"
 #include "ExpresswayMesh.hpp"
 #include "FacadeRules.hpp"
+#include "Fetch.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
 #include "GuideArt.hpp"
@@ -2754,6 +2755,53 @@ void checkFarStreamReplay(const Catalog& catalog) {
             "far ground: none from a recording without its tiles");
     fs::remove_all(folder);
 }
+// A recording with the ring's tiles is drawn with it: the addresses read from config.ts, the GSI's height
+// PNG and the photo decoded, a tile with neither (a 404 is saved as no bytes) sea with the Web's grey, and
+// the ring kept while the place stays within FarGround::STAY_M of its middle tile, by the API's far() as
+// by the desktop's farCurrent().
+void checkFarStreamRing(const Catalog& catalog) {
+    namespace rule = rules::far;
+    const auto folder = fs::temp_directory_path() / ("far-ring-" + Trace::id());
+    const Point centre{};
+    const auto middle = Tile::at(centre, rule::GROUND_ZOOM);
+    const auto sea = middle.offset(far::FarGround::ring, far::FarGround::ring);
+    {
+        const Fetch names(folder);
+        const auto save = [&](const string& url, const Picture& picture) {
+            const auto file = names.snapshot(url);
+            if (picture) {
+                writeImage(file, picture);
+                return;
+            }
+            std::ofstream{file, std::ios::binary};
+        };
+        // 12.34 m as the GSI writes it: 1234 cm in the RGB's 24 bits.
+        Picture height{256, 256, Bytes(size_t(256) * 256 * 4)}, photo = height;
+        for (size_t i = 0; i < height.rgba.size(); i += 4) {
+            const std::array<uint8_t, 4> cm{0, 4, 210, 255}, grey{120, 120, 120, 255};
+            std::copy(cm.begin(), cm.end(), height.rgba.begin() + std::ptrdiff_t(i));
+            std::copy(grey.begin(), grey.end(), photo.rgba.begin() + std::ptrdiff_t(i));
+        }
+        for (const auto& tile : far::heightTiles(middle))
+            save(string(rule::DEM_URL) + tile.url() + rule::DEM_TYPE, tile == sea ? Picture{} : height);
+        for (const auto& tile : far::photoTiles(middle))
+            save(string(rule::PHOTO_URL) + tile.url() + rule::PHOTO_TYPE, tile == sea ? Picture{} : photo);
+    }
+    Stream replay(catalog, folder, true);
+    const auto ring = replay.far(centre);
+    const auto standing = ring ? ring->heightAt(middle.point(.5, .5)) : std::nullopt;
+    require(ring && ring->tiles() == 25 && ring->photos == 24 && ring->middle == middle && standing &&
+                std::abs(*standing - 12.34f) < 1e-3f && replay.far(centre) == ring,
+            "far ground: a recording's 25 height tiles and 24 photos make the ring, fetched once");
+    // Just inside and just outside the margin east of the middle tile, the next tile over either way.
+    const double width = far::tileWidth(rule::GROUND_ZOOM);
+    const auto east = [&](float metres) { return middle.point(1 + double(metres) / width, .5); };
+    const auto inside = east(far::FarGround::STAY_M - 100), outside = east(far::FarGround::STAY_M + 100);
+    require(replay.farCurrent(inside) && replay.far(inside) == ring && !replay.farCurrent(outside) &&
+                replay.farHeld(outside) == ring,
+            "far ground: the ring is kept to STAY_M past its middle tile, and held a tile further");
+    fs::remove_all(folder);
+}
 // The streams' phase is the game's, not the renderer's: the same ticks move the same cars, and they stand
 // still while the lights are out. The scene's layout round the start holds thousands of slots.
 void checkFarStream(const Catalog& catalog, const City& city) {
@@ -4424,6 +4472,7 @@ int main(int argc, char** argv) try {
     checkFlare();
     checkFarLights(catalog);
     checkFarStreamReplay(catalog);
+    checkFarStreamRing(catalog);
     checkFarHaze();
     checkProjection();
     checkClosures();

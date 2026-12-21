@@ -281,8 +281,10 @@ string(APPEND header "inline constexpr float GROUND_GREY[3] = {${groundLook_grey
 far_number(SEA_LEVEL farGroundTs "export const SEA_LEVEL = (-?[0-9.]+);")
 far_double(EARTH_M ellipsoidTs "export const MEAN_EARTH_M = ([0-9.]+);")
 # The reach the haze's floor counts on: farGroundReach's tile width at its default latitude.
-far_double(EQUATOR_M farGroundTs "[(]([0-9_.]+) / 2 [*][*] zoom[)] [*] Math.cos")
-far_double(REACH_LAT farGroundTs "farGroundReach = [(]zoom: number, ring: number, lat = ([0-9.]+)[)]")
+far_double(EQUATOR_M farGroundTs "export const EQUATOR_M = ([0-9_.]+);")
+far_double(REACH_LAT farGroundTs "export const REACH_LAT = ([0-9.]+);")
+# The ring's requests at once: the Web's tiles at once, each of the Mac's a single request.
+far_integer(GROUND_LOADS farGroundTs "export const MAX_CONCURRENT_LOADS = ([0-9]+);")
 far_integer(TERRAIN_ZOOM farConfigTs "export const TERRAIN_ZOOM = ([0-9]+);")
 # Its tiles: each layer's address up to the zoom, and its extension.
 foreach(pair "DEM dem10" "PHOTO photo")

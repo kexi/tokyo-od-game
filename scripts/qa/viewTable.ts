@@ -337,6 +337,12 @@ export const SessionSchema = z.strictObject({
   /** More URL parameters (expressway: "" for ?expressway). */
   params: z.record(z.string(), z.string()).optional(),
   hide: HideSchema.optional(),
+  /**
+   * The Mac's shots of this session need the ground to the horizon: a capture drawn without its whole
+   * ring (a recording made before it) fails instead of passing in the old fog. The Web's runner ignores
+   * it: the page fetches its own.
+   */
+  farGround: z.boolean().optional(),
   views: z.array(ViewSchema).min(1),
 });
 export type Session = z.infer<typeof SessionSchema>;

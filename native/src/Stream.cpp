@@ -132,7 +132,8 @@ void leaves(const Json& node, const string& base, Point p, Transform parent, vec
 }
 
 using Job = std::function<void()>;
-void process(const vector<Job>& jobs, const std::atomic_bool& stop, arrival::Progress* progress) {
+void process(const vector<Job>& jobs, const std::atomic_bool& stop, arrival::Progress* progress,
+             size_t lanes = 5) {
     std::atomic<size_t> next = 0;
     auto worker = [&, origin = Trace::current()]() {
         const TraceSpan span("tiles", {}, origin);
@@ -152,7 +153,7 @@ void process(const vector<Job>& jobs, const std::atomic_bool& stop, arrival::Pro
         }
     };
     vector<std::thread> threads;
-    for (size_t i = 1; i < std::min<size_t>(5, jobs.size()); ++i)
+    for (size_t i = 1; i < std::min(lanes, jobs.size()); ++i)
         threads.emplace_back(worker);
     worker();
     for (auto& t : threads)
@@ -291,7 +292,9 @@ std::shared_ptr<const far::FarGround> Stream::far(Point center) {
     const std::lock_guard one(c.farGate);
     {
         const std::lock_guard guard(c.farMutex);
-        if (c.farHeld && c.farHeld->middle == middle)
+        // The same margin as farCurrent's: the API's captures and the desktop keep a ring alike.
+        const bool held = c.farHeld && c.farHeld->serves(center);
+        if (held)
             return c.farHeld;
     }
     if (c.farUnrecorded == middle)
@@ -347,7 +350,9 @@ std::shared_ptr<const far::FarGround> Stream::far(Point center) {
                 ++photosFailed;
             }
         });
-    process(jobs, fetch.stop, nullptr);
+    // The Web's tiles at once. Why not the survey's five: a ring fetched while a town loads would ask the
+    // GSI for ten at a time, and the ring is never waited for.
+    process(jobs, fetch.stop, nullptr, size_t(rule::GROUND_LOADS));
     if (fetch.stop)
         return nullptr;
     const auto photoOf = [&](Tile tile) {

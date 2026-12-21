@@ -105,19 +105,35 @@ struct Journey {
         retryHorizon -= dt;
         const bool arrived = horizon.valid() && horizon.wait_for(0s) == std::future_status::ready;
         if (arrived) {
-            const bool got = horizon.get() != nullptr;
-            horizonArrived |= got;
+            const auto ring = horizon.get();
+            // The region already standing on this ring (a load that picked it up through farHeld) is
+            // not built again for it.
+            const bool got = ring != nullptr;
+            const bool drawn = got && region && region->scene.farGround == ring;
+            horizonArrived |= got && !drawn;
             retryHorizon = got ? 0.f : 60.f;
         }
         const bool idle = !horizon.valid() && !pending.valid();
         if (!idle || !wantsHorizon())
             return;
-        horizon =
-            std::async(std::launch::async, [this, center = game.city->center, origin = Trace::current()] {
-                const auto pool = autoreleasePool();
-                const TraceSpan span("horizon", {}, origin);
+        horizon = std::async(std::launch::async, [this, center = game.city->center,
+                                                  origin = Trace::current()] {
+            const auto pool = autoreleasePool();
+            const TraceSpan span("horizon", {}, origin);
+            const auto began = std::chrono::steady_clock::now();
+            // Why not let it reach horizon.get(): the window would close over a ring it can do
+            // without, and the old haze stays as it is offline.
+            try {
                 return stream.far(center);
-            });
+            } catch (const std::exception& e) {
+                const auto spent = std::chrono::steady_clock::now() - began;
+                log("far_ground_skipped",
+                    {{"reason", e.what()},
+                     {"tilesFailed", 0},
+                     {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+                return std::shared_ptr<const far::FarGround>{};
+            }
+        });
     }
     void start(Point p, bool load) {
         request = p;
@@ -204,6 +220,11 @@ struct Journey {
                     renderer.setScene(ready->scene, std::move(ready->upload));
                     game.changeCity(ready->city, warping);
                     region = std::move(ready);
+                    // A ring that came while this region loaded and that it picked up is drawn already.
+                    const auto& ground = region->scene.farGround;
+                    const bool standsOnRing = ground && ground == stream.farHeld(region->city.center);
+                    if (standsOnRing)
+                        horizonArrived = false;
                     game.relocation.reset();
                     if (retry > 0)
                         game.say("通信できないため同梱の道路データで続行します", false, 5);
