@@ -10,6 +10,23 @@ struct Material {
     Surface kind = Matte;
     int tex = 0;
 };
+// A street tree's vertex (the model's second UV, TREE_MARKS) for Drive.metal: a leaf card keeps its
+// turn to fall in w (leafFrom ... 1) and a grey of its shade, which the tree's season colours
+// (objectsFor); wood is -1 and the fine twigs -2 in w, both in the bark's colour. Why a grey: the
+// former green ground muddied the cherry's white and the ginkgo's yellow. The pit (TREE_MARKS.pit)
+// is not imported. Why the grey and the gain in the encoded space: lit opens albedo by pow 2.2.
+F4 treeMark(F2 marks) {
+    namespace trees = rules::trees;
+    const auto [order, shade] = std::pair{double(marks.x), double(marks.y)};
+    const bool leaf = order >= trees::leafFrom / 2;
+    if (leaf) {
+        const float grey =
+            float(std::pow((shade * trees::leafRange + trees::leafLeast) * trees::leafGain, 1 / 2.2));
+        return {grey, grey, grey, float(order)};
+    }
+    const bool twig = order <= trees::twigMark / 2 && order > (trees::pitMark + trees::twigMark) / 2;
+    return rgb(0x675244, twig ? -2.f : -1.f);
+}
 class Import {
     Assets& assets;
     string file;
@@ -157,12 +174,8 @@ class Import {
                 if (simd_length_squared(n) < 1e-6f)
                     n = F3{0, 1, 0};
                 F4 color = m.color;
-                if (m.kind == Foliage) {
-                    const auto [order, shade] = std::pair{vertex.marks.x, vertex.marks.y};
-                    color = order < .02f
-                                ? rgb(0x675244, -1.f)
-                                : F4{shade * .7f + .27f, shade * .75f + .32f, shade * .61f + .21f, order};
-                }
+                if (m.kind == Foliage)
+                    color = treeMark(vertex.marks);
                 mesh.vertices.push_back({p, simd_normalize(n), color, vertex.uv, m.kind, uint32_t(m.tex)});
             }
             for (auto i : source.indices)
@@ -230,8 +243,13 @@ Assets::Assets(const Catalog& catalog) {
     for (const auto& l : catalog.landmarks)
         Import(*this, root, l.model).part(l.model, l.node);
     Import trees(*this, root, "models/street_trees.glb");
-    for (const string tree : {"Round0", "Vase0", "Umbrella0", "Cone0", "Small0", "Round2", "Vase2", "Small2"})
-        trees.part(tree, tree);
+    // Every crown at the near and the far level. Why not the Web's middle level too: the Mac picks a
+    // level once, when the scene is built (Builder::trees), by the distance from the city's centre.
+    for (size_t form = 0; form < std::size(rules::trees::formNames); ++form)
+        for (const int level : {0, 2}) {
+            const auto node = season::treeNode(season::Form(form), level);
+            trees.part(node, node);
+        }
     Import signals(*this, root, "models/signals.glb");
     signals.part("signal", "SignalHead");
     signals.part("lamp", "SignalLamp");
@@ -251,6 +269,15 @@ Assets::Assets(const Catalog& catalog) {
     lens("pedGo", "ped_go");
     textures.vehicle = catalog.street.vehicle;
     textures.walking = catalog.street.walking;
+    // 電柱: the near parts by what every pole carries and what only some do, and the far one alone
+    // (UtilityPoles.cpp, src/world/utilityPoles.ts). Why not "pole": the signal post holds that name.
+    Import utility(*this, root, "models/utility_pole.glb");
+    for (const string part : {"PoleBody", "PoleHardware", "PoleInsulators"})
+        utility.part("utilityPole", part);
+    utility.part("utilityPoleBand", "PoleBand");
+    utility.part("utilityPoleTransformer", "PoleTransformer");
+    utility.part("utilityPoleClosure", "PoleClosure");
+    utility.part(poles::farModel, "PoleFar");
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -373,22 +400,86 @@ const string& Placement::modelAt(float hour) const {
     return stand ? covered : model;
 }
 
-void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
-                const Materials& materials) {
-    objects.clear();
-    const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
-    for (const auto& prop : scene.props) {
-        if (squared(eye - prop.p) > prop.range * prop.range)
+Object dressed(const Placement& tree, float day) {
+    // For every tree when TreeDresses::refresh sees another scene or day (the renderers), else on each
+    // call without dresses (the checks, inspect). Why not baked into the scene: a new date would build
+    // the whole scene again; a tree's leaves are a dozen keys at most (knowledge/street-trees.md).
+    const auto leaves = season::leavesOn(tree.tree->leaf, day, tree.look);
+    const float own = season::ownShade(tree.look);
+    // Drive.metal opens a colour by pow 2.2: the Web's linear colour goes in closed.
+    const auto closed = [&](float v) { return std::pow(std::max(v * own, 0.f), 1 / 2.2f); };
+    auto object = tree.object;
+    object.tint = {closed(leaves.colour.x), closed(leaves.colour.y), closed(leaves.colour.z), leaves.share};
+    // Drive.metal's folded(): lights.x hides the fine twigs among the leaves, as the Web's TWIGS_UNDER.
+    object.lights.x = leaves.share >= float(rules::trees::twigsUnder) ? 1.f : 0.f;
+    return object;
+}
+
+void TreeDresses::refresh(const Scene& next, float today) {
+    const bool current = scene == next.serial && day == today;
+    if (current)
+        return;
+    const TraceSpan span("tree_dresses");
+    const auto started = std::chrono::steady_clock::now();
+    scene = next.serial;
+    day = today;
+    dress.assign(next.props.size(), {});
+    int trees = 0;
+    for (size_t i = 0; i < next.props.size(); ++i) {
+        if (!next.props[i].tree)
             continue;
-        const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
-                          prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+        const auto object = dressed(next.props[i], today);
+        dress[i] = {object.tint, object.lights};
+        ++trees;
+    }
+    log("tree_dresses", {{"treesDressed", trees},
+                         {"dayOfYear", int(today)},
+                         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                            std::chrono::steady_clock::now() - started)
+                                            .count()}});
+}
+Object TreeDresses::of(size_t prop, const Placement& tree) const {
+    auto object = tree.object;
+    std::tie(object.tint, object.lights) = dress.at(prop);
+    return object;
+}
+
+void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
+                const Materials& materials, TreeDresses* dresses) {
+    objects.clear();
+    if (dresses)
+        dresses->refresh(scene, frame.day);
+    const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
+    // The group of the model the previous 電柱 or other non-tree prop drew. Props of one model come in
+    // runs (Geometry.cpp lays the 電柱 out a model at a time), so most props reuse it. Why not look every
+    // prop up in the map: with the far 電柱 that was 1,300 and more string-keyed searches a frame, most
+    // of what the poles added to the CPU's frame (knowledge/utility-poles.md).
+    const string* runModel = nullptr;
+    std::pmr::vector<Object>* group = nullptr;
+    for (size_t index = 0; index < scene.props.size(); ++index) {
+        const auto& prop = scene.props[index];
+        const float gap = squared(eye - prop.p);
+        const bool outside = gap > prop.range * prop.range || gap < prop.from * prop.from;
+        if (outside)
+            continue;
+        const bool tree = prop.tree.has_value();
         if (tree && frame.showCar && !frame.cockpit &&
             frame.camera.eye.y < prop.object.transform.columns[3].y + prop.radius + 3) {
             const auto line = nearest(prop.p, eye, frame.car.p);
             if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
                 continue;
         }
-        objects[prop.modelAt(frame.hour)].push_back(prop.object);
+        if (tree) {
+            objects[prop.model].push_back(dresses ? dresses->of(index, prop) : dressed(prop, frame.day));
+            continue;
+        }
+        const bool sameRun = runModel && prop.model == *runModel;
+        if (!sameRun) {
+            runModel = &prop.model;
+            // Placement::modelAt depends on the model and the hour alone, both fixed for the run.
+            group = &objects[prop.modelAt(frame.hour)];
+        }
+        group->push_back(prop.object);
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);

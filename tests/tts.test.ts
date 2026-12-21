@@ -23,6 +23,11 @@ describe("multilingual TTS input", () => {
     expect(speechChunks("３００m先です。", "ja")).toEqual(["三百メートル先です。"]);
   });
 
+  it("keeps Latin words in Japanese for chibi-yomi, which reads English words", () => {
+    const chunks = speechChunks("ETCレーンは20km/hで通過。OK！", "ja");
+    expect(chunks).toEqual(["ETCレーンは二十キロで通過。", "OK!"]);
+  });
+
   it("keeps every character in long Chinese sentences, without splitting surrogate pairs", () => {
     const original = "前方𠀀".repeat(80) + "。";
     const chunks = speechChunks(original, "zh");
@@ -84,7 +89,7 @@ describe("the shipped sanoTTS resources", () => {
   });
 });
 
-type Request = { type: string; locale: string; id: number; text?: string };
+type Request = { type: string; locale: string; id: number; text?: string; voice?: string };
 class FakeWorker {
   static instance: FakeWorker;
   requests: Request[] = [];
@@ -150,6 +155,23 @@ describe("on-device speech language and cancellation", () => {
     ).toEqual([
       ["en", "Turn right in 300 m."],
       ["zh", "前方300米右转。"],
+    ]);
+  });
+
+  it("asks the Worker for chibi-tts's voice: mio by default, yamato for the police", async () => {
+    vi.stubGlobal("Worker", FakeWorker);
+    const voice = new Voice(() => null);
+    await voice.enable("ja");
+    voice.speak("目的地周辺です。", undefined, "ja");
+    voice.speak("止まりなさい。", undefined, "ja", "yamato");
+    await vi.waitFor(() =>
+      expect(FakeWorker.instance.requests.filter((r) => r.type === "synth")).toHaveLength(2),
+    );
+    expect(
+      FakeWorker.instance.requests.filter((r) => r.type === "synth").map((r) => [r.text, r.voice]),
+    ).toEqual([
+      ["目的地周辺です。", "mio"],
+      ["止まりなさい。", "yamato"],
     ]);
   });
 

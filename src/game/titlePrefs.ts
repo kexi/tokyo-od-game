@@ -1,6 +1,6 @@
 /**
  * The title screen's choices, remembered in this browser so the next visit starts the same way:
- * the start place (the value its picker sends), whether the pedestrians speak (sanoTTS) — the
+ * the start place (the value its picker sends), whether the pedestrians speak (chibi-tts / sanoTTS) — the
  * talking AI's own consent flag lives with the model (ai/llm.ts). Storage blocked (a private
  * window): nothing is remembered and the defaults apply, never an error.
  */

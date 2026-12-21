@@ -5,6 +5,8 @@
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
+#include "StreetLaw.hpp"
+#include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -75,6 +77,7 @@ enum class Action {
     Layout,
     Bloom,
     Blur,
+    Flare,
     StartMap,
     MapZoomIn,
     MapZoomOut,
@@ -84,7 +87,8 @@ enum class Action {
     MapHere,
     SetDestination,
     WarpHere,
-    RainGlass
+    RainGlass,
+    Notes
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -105,7 +109,8 @@ enum class Screen {
     Record,
     Replay,
     StartMap,
-    WideMap
+    WideMap,
+    Notes
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -121,6 +126,8 @@ struct Preferences {
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
+    int lensFlare =
+        rules::optics::defaultFlare; // 画質 › レンズフレア, an index into rules::optics::flareModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
     std::optional<float> clock;
@@ -250,14 +257,21 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
-    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
-    // starts each visit on today's date.
+    // day through the API. `days` (below, among the ints) counts the days ended since; neither is
+    // saved, as the Web also starts each visit on today's date. firstDay alone before record: its 12 bytes
+    // bring Preferences' 52 (rainGlass and lensFlare) to the 8 that record aligns to, and days here
+    // too would leave 4 bytes before record and 8 before the 16-byte aligned driver.
     Date firstDay = fixedDate;
-    int days = 0;
+    Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
+    // The tide tables the desktop fetched (none through the API), and a tide set through the API
+    // (configure tideM) over them.
+    tide::Tides tides;
+    std::optional<float> tideOverride;
+    // The tide at moment(), in metres above the mean level the water is built at.
+    float tideNow() const;
     Driver driver;
     Traffic traffic;
     Guidance guide;
@@ -291,11 +305,15 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The days ended since firstDay (above, by record), among the 4-byte members.
+    int days = 0;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // How long each street rule's condition has held at this look (checkRules).
+    StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
@@ -393,7 +411,9 @@ struct Game {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
-    float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    float reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
+    StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
     // junction being gone through and the lane held, and where the law last looked.
     static constexpr float neverSeen = -1e9f;

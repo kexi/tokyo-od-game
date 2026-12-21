@@ -3,6 +3,7 @@
 #include "Data.hpp"
 #include "Expressway.hpp"
 #include "LaneClearance.hpp"
+#include "LawRules.hpp"
 #include "Traffic.hpp"
 #include <chrono>
 #include <ctime>
@@ -225,6 +226,8 @@ struct Sources {
                 divided ? separation[separation.size() / 2] : 0.f};
     }
     void match(Road& road) const {
+        // The width surveyed (GSI, the Web build's line.width) before lane data and the lanes widen it.
+        const float surveyed = road.width;
         const auto p = (road.a + road.b) * .5f, dir = road.direction();
         std::array<float, Rule::Count> best;
         best.fill(1e4f);
@@ -267,7 +270,10 @@ struct Sources {
             road.backward = road.forward ? 0 : n;
         }
         road.width = std::max(road.width, std::min(3.f * (road.forward + road.backward), road.width + 1.25f));
-        road.limit = road.width >= 6 ? 60 : 30;
+        // roads.ts estimatedLimit. Why not the width just above: widened to fit two lanes, a 4.3 m
+        // street (GSI's class 3–5.5 m) became 5.55 m and would take the 60 km/h of a centre line.
+        const bool hasCentreLine = surveyed >= law::centreLineWidthM;
+        road.limit = int(hasCentreLine ? law::statutoryLimitKmh : law::narrowLimitKmh);
         if (auto hint = evidence[Rule::Speed]) {
             road.limit = hint->value;
             road.posted = true;
@@ -331,7 +337,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -580,6 +586,8 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (!version.empty())
         release =
             "バージョン " + version + "（" + commit + "）" + (day.empty() ? "" : "・" + day + " リリース");
+    // 62 em: the widest line the notes screen holds at 14 pt (Overlay.cpp releaseNotes).
+    notes = notes::readNotes(root / "release-notes", version, 62);
     // Once a run: the city is rebuilt on every change of start, hour or date.
     const auto began = std::chrono::steady_clock::now();
     int unknown = 0, withoutModel = 0;
@@ -605,6 +613,28 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
         readJson(data / "expressway/meta.json").at("version") != 6)
         throw std::runtime_error("Road data format changed");
+    {
+        // Every tile, as the Web's list (expresswayWarp.ts fetchExpresswayTiles): a spot's chain runs
+        // through tiles no city around the car has read. About 450 KB over the shipped range.
+        const auto read = std::chrono::steady_clock::now();
+        const auto xwMeta = readJson(data / "expressway/meta.json");
+        DeckIndex all;
+        int tiles = 0;
+        for (const auto& key : xwMeta.at("tiles")) {
+            const auto file = data / "expressway" / (key.get<string>() + ".json");
+            if (!fs::exists(file))
+                continue;
+            all.add(readJson(file));
+            ++tiles;
+        }
+        expressway = expresswaySpots(all, operatorWords);
+        const auto spent = std::chrono::steady_clock::now() - read;
+        log("expressway_spots_read",
+            {{"tiles", tiles},
+             {"chunks", all.chunks.size()},
+             {"spots", expressway.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    }
     const auto areas = readJson(data / "areas.json");
     for (const auto& a : areas.at("towns")) {
         Town t;
@@ -736,6 +766,16 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
               {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
               {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
               {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+    // The other regions' stations (startPoint.ts START_STATIONS: 千葉駅), read from the Web's table
+    // by AtlasRules.cmake; the ward stands as the alias, as on the start map's dot. Why after the
+    // listed ones and not where the Web lists it (after the towers): a start is kept as its index
+    // (the save's `start`, the API's `warp`/`route` start, the scenarios), so the first nine
+    // keep their numbers.
+    for (const auto& station : atlas::START_STATIONS)
+        starts.push_back({project(station.lon, station.lat), station.name, "station", station.ward});
+}
+std::optional<string> Catalog::routeName(const string& text) const {
+    return tokyo::routeName(text, operatorWords);
 }
 string Catalog::display(string text) const {
     for (const auto& word : operatorWords) {
@@ -790,6 +830,16 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         district = t->name;
     Sources source(c, minutes, weekday);
     dayOff = source.weekday == 0 || source.weekday == 6;
+    for (const auto& block : survey.poleRoads)
+        for (const auto& f : block->features) {
+            const bool area = f.kind == Feature::Carriageway || f.kind == Feature::Junction ||
+                              f.kind == Feature::Walk || f.kind == Feature::Island;
+            if (!area || f.rings.empty())
+                continue;
+            const auto box = bounds(f.rings.front());
+            surveyedRoadGrid.add(int(surveyedRoads.size()), box.lo, box.hi);
+            surveyedRoads.push_back({f.kind, f.rings});
+        }
     const auto tile = Tile::at(c, 14);
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
@@ -833,8 +883,12 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildDeckPiers(source.supports);
     buildWalkways();
     buildRetainingWalls();
+    // The 電柱 come before the posts, from what the hour leaves alone: the posts follow the hour's
+    // closures and one-way, and this City is rebuilt round the same centre every 5 minutes. They are
+    // planned against no posts (an empty StreetPlan); the posts keep off them instead (StreetPlan.cpp).
+    auto utility = poles::plan(*this, StreetPlan{}, poles::PLAN_RADIUS);
     // Traffic controls must keep their sites when optional shopfronts change.
-    street = planStreet(*this, catalog);
+    street = planStreet(*this, catalog, std::move(utility));
     for (const auto p : street.signalIslands) {
         Ring ring;
         constexpr int sides = 16;
@@ -844,6 +898,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         surfaces.add(int(polygons.size()), box.lo, box.hi);
         polygons.push_back({Feature::Island, {std::move(ring)}});
     }
+    // Stood after the posts took their sites round them, before the kerbside fills in round both.
+    poles::install(*this);
     kerbside::furnish(*this, catalog);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
@@ -870,6 +926,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"plannedSidewalks", plannedSidewalks.pieces},
                        {"plannedSidewalkM", std::round(plannedSidewalks.metres)},
                        {"furniture", furniture.size()},
+                       {"utilityPoles", street.utility.poles.size()},
                        {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},
@@ -900,6 +957,20 @@ std::optional<Feature::Kind> City::surfaceAt(Point p) const {
             hit = area.kind;
     });
     return hit;
+}
+bool City::surveyedRoadway(Point p) const {
+    bool road = false, walk = false;
+    surveyedRoadGrid.visit(p, 0, [&](int i) {
+        const auto& area = surveyedRoads[size_t(i)];
+        bool contained = false;
+        for (const auto& ring : area.rings)
+            contained ^= inside(p, ring);
+        if (!contained)
+            return;
+        const bool paved = area.kind == Feature::Walk || area.kind == Feature::Island;
+        (paved ? walk : road) = true;
+    });
+    return road && !walk;
 }
 bool City::onSidewalk(Point p) const {
     const auto area = surfaceAt(p);

@@ -141,6 +141,12 @@ export function ghostSourceUv(u: number, v: number, scale: number): [number, num
   return [0.5 + (u - 0.5) / scale, 0.5 + (v - 0.5) / scale];
 }
 
+/**
+ * How sharply a lamp's ghost fades towards the picture's edges: (1 − distance from the centre /
+ * the half diagonal)^GHOST_FADE.
+ */
+export const GHOST_FADE = 6;
+
 /** Texels of the ghost level between a light and the neighbours it is compared with. */
 export const ISOLATION_STEP = 2;
 /** Ratios of a light to its brightest neighbour from which it makes a ghost, and fully. */
@@ -380,7 +386,7 @@ function lampGhosts(source: TextureNode): V3 {
   for (const { scale, tint } of LAMP_GHOST_TAPS) {
     const at = screenUV.sub(0.5).div(scale).add(0.5);
     // Faint towards the edges (where a real ghost leaves the lens's field).
-    const fade = pow(max(float(1).sub(distance(at, vec2(0.5)).div(Math.SQRT1_2)), 0), 6);
+    const fade = pow(max(float(1).sub(distance(at, vec2(0.5)).div(Math.SQRT1_2)), 0), GHOST_FADE);
     sum = sum.add(
       source
         .sample(at)

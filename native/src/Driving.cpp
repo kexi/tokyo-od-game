@@ -217,8 +217,10 @@ void Game::checkHorn(float dt) {
         book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
 }
 void Game::checkRules(const Pose& before, float dt) {
-    if (!prefs.rules || walking || inTaxi())
+    if (!prefs.rules || walking || inTaxi()) {
+        streetLaw.reset();
         return;
+    }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
     // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
     const int shown = automatic ? pilotSignal : driver.indicator;
@@ -246,6 +248,26 @@ void Game::checkRules(const Pose& before, float dt) {
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
     checkSignals(lawRoad(car.p, d), kmh, jumped);
+    // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
+    // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
+    // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
+    // and starts afresh on the road again, as the Web rules do with road null.
+    const auto street =
+        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds));
+    if (street.speed) {
+        const int limitKmh = graph.roads[m.step.edge].limit;
+        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
+                         graph.roads[m.step.edge].deck),
+             law::speedCooldownMs / 1000);
+    }
+    if (street.noEntry)
+        book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);
+    if (street.closedRoad)
+        book(charge(law::Kind::closedRoad), law::closedRoadCooldownMs / 1000);
+    if (street.keepLeft)
+        book(charge(law::Kind::keepLeft), law::keepLeftCooldownMs / 1000);
+    if (street.slow)
+        book(charge(law::Kind::slow), law::slowCooldownMs / 1000);
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
@@ -254,30 +276,9 @@ void Game::checkRules(const Pose& before, float dt) {
         checkStopLines(before, m.step, onRoad);
     if (!onRoad)
         return;
-    auto persistent = [&](bool bad, float& timer, float threshold) {
-        timer = bad ? timer + dt : 0.f;
-        return timer >= threshold;
-    };
-    if (persistent(kmh >= road.limit + 1, overspeed, 3)) {
-        book(speedTicket(int(kmh) - road.limit, road.deck), 20);
-        overspeed = 0;
-    }
-    const auto alignment = dot(d, road.direction(m.step.sign));
-    const bool moving = driver.speed > 1.5f;
-    const auto& next = graph.nodes[road.endNode(m.step.sign)];
-    const bool junction =
-        (next.junction() && road.length() - m.along < next.radius + 3) ||
-        (graph.nodes[road.endNode(-m.step.sign)].junction() && m.along < road.width * .5f + 3);
-    if (persistent(!junction && moving && (alignment < -.8f || road.closed()), wrongWay, 1.55f))
-        book(charge(road.closed() ? law::Kind::closedRoad : law::Kind::noEntry));
-    if (persistent(!junction && moving && road.forward && road.backward && m.side < -1.15f &&
-                       road.width >= 6 && alignment > .94f,
-                   illegalLane, 2.2f))
-        book(charge(law::Kind::keepLeft));
-    if (road.slow && kmh > 15 && moving)
-        book(charge(law::Kind::slow));
     if (!driver.belt && kmh > 7)
         book(charge(law::Kind::seatBelt), 60);
+    const bool moving = driver.speed > 1.5f;
     if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
         reverseTurn += driver.yawRate * dt;
         if (std::abs(reverseTurn) > 2.7f) {
@@ -547,7 +548,8 @@ void Game::pilot(float dt) {
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
     const float turn = driver.steerTowards(guide);
     const float braking = std::max(0.f, driver.speed - .8f);
-    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt) : braking;
+    const float desired =
+        mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
     const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
@@ -956,11 +958,13 @@ Frame Game::view() const {
     const auto now = moment();
     result.hour = now.hour;
     result.day = season::dayOfYear(now.date);
+    result.tide = tideNow();
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.effects.motionBlur = prefs.motionBlur;
+    result.effects.lensFlare = prefs.lensFlare;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.glass = prefs.rainGlass ? &glassRain : nullptr;

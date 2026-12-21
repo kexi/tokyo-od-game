@@ -343,22 +343,23 @@ foreach(row IN LISTS entrances)
 endforeach()
 string(APPEND header "};\n")
 # The other regions' stations to start at (千葉駅), listed with pois.json's. A ward is written as
-# playArea.ts's constant (CHIBA_CHUO_WARD) or as text; the constant is resolved here.
+# playArea.ts's constant (CHIBA_CHUO_WARD) or as text; the constant is resolved here. The Web's
+# `key` (its label's message key for the top-level entry) is skipped: the app labels it by name.
 string(REGEX MATCH "export const START_STATIONS[^=]*= [[]([^]]+)[]];" found "${startPoint}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read START_STATIONS from startPoint")
 endif()
 atlas_rows(stations "${CMAKE_MATCH_1}"
-    "[{] name: \"[^\";]+\", ward: ([A-Z0-9_]+|\"[^\";]+\"), lat: [0-9.]+, lon: [0-9.]+ [}]"
+    "[{] name: \"[^\";]+\",( key: \"[^\";]+\",)? ward: ([A-Z0-9_]+|\"[^\";]+\"), lat: [0-9.]+, lon: [0-9.]+ [}]"
     "START_STATIONS in startPoint")
 string(APPEND header "inline constexpr StartStation START_STATIONS[] = {\n")
 foreach(row IN LISTS stations)
-    string(REGEX MATCH "name: \"([^\"]+)\", ward: ([A-Z0-9_]+|\"[^\"]+\"), lat: ([0-9.]+), lon: ([0-9.]+)" found
-        "${row}")
+    string(REGEX MATCH "name: \"([^\"]+)\",( key: \"[^\"]+\",)? ward: ([A-Z0-9_]+|\"[^\"]+\"), lat: ([0-9.]+), lon: ([0-9.]+)"
+        found "${row}")
     set(name "${CMAKE_MATCH_1}")
-    set(ward "${CMAKE_MATCH_2}")
-    set(lat "${CMAKE_MATCH_3}")
-    set(lon "${CMAKE_MATCH_4}")
+    set(ward "${CMAKE_MATCH_3}")
+    set(lat "${CMAKE_MATCH_4}")
+    set(lon "${CMAKE_MATCH_5}")
     if(ward MATCHES "^\"(.+)\"$")
         set(ward "${CMAKE_MATCH_1}")
     else()

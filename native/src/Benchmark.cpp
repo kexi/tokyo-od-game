@@ -8,6 +8,7 @@
 #include "Tiles.hpp"
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <future>
 
@@ -278,13 +279,18 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // The night chase at 1001 × 607 and the rainy dusk view of a street map also cover the 画質
     // modes that start the chain at a quarter and that skip it. "speed" is the night cabin at
     // 30 m/s turning at 0.6 rad/s with the strong blur: both paths smear the street alike and keep
-    // the instruments sharp. Last, so the sizes and the scene swap (by index) stay where they were.
-    const Shot cases[] = {{"day", 0, 1, 0, true},      {"night", 0, 3, 0, false, "low"},
-                          {"cabin", 1, 3, 2, true},    {"cabin-day", 1, 1, 0, false},
-                          {"overhead", 3, 1, 0, true}, {"bonnet", 2, 2, 1, false},
-                          {"far", 4, 0, 1, true},      {"back", 0, 3, 2, true},
-                          {"restore", 0, 1, 0, true},  {"sidewalk", 0, 2, 2, false, "off"},
-                          {"speed", 1, 3, 0, false}};
+    // the instruments sharp. "flare" is the morning sun at the upper left of a view 150 m above the
+    // car, looking past the sun: both paths measure the same share of the disc (sunSeen) and draw the
+    // same ghosts, its five frames settling at 60 Hz from none (the flare off) as lensFlare.ts settles
+    // them, so both paths blend the reading across frames alike. The added views go last, so the
+    // sizes and the scene swap (by index) stay where they were.
+    const Shot cases[] = {{"day", 0, 1, 0, true},         {"night", 0, 3, 0, false, "low"},
+                          {"cabin", 1, 3, 2, true},       {"cabin-day", 1, 1, 0, false},
+                          {"overhead", 3, 1, 0, true},    {"bonnet", 2, 2, 1, false},
+                          {"far", 4, 0, 1, true},         {"back", 0, 3, 2, true},
+                          {"restore", 0, 1, 0, true},     {"sidewalk", 0, 2, 2, false, "off"},
+                          {"bare-trees", 4, 1, 0, false}, {"speed", 1, 3, 0, false},
+                          {"flare", 0, 0, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -299,6 +305,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         for (int i = 0; i < 35; ++i)
             game.update(1.f / 60);
         auto frame = game.frame();
+        // Late January: the street trees' fallen leaf cards and their shadows fold in both renderers.
+        if (shot.name == "bare-trees")
+            frame.day = season::dayOfYear(1, 25);
         const bool fast = shot.name == "speed";
         if (fast) {
             frame.speed = 30;
@@ -307,6 +316,16 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             frame.effects.motionBlur = optics::blurIndex("strong");
         }
         const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
+        const bool sunward = shot.name == "flare";
+        if (sunward) {
+            const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
+            constexpr float fov = 50;
+            const auto look = optics::facingSunAt(daylightAt(frame.hour).sun, {.3f, .3f}, fov,
+                                                  float(width) / float(height));
+            frameView(frame, city, width, height,
+                      {{"view",
+                        {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", fov}}}});
+        }
         if (shot.name == "sidewalk") {
             // Keep the vehicle where it was. The probe must follow the camera
             // when inspecting a board far beyond the driver's reflection range.
@@ -337,7 +356,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             metal.setScene(scene, next.get());
             direct.setScene(scene, std::move(fallback));
         }
+        // The sunward case's frames settle from 0: first a frame without the flare, written raw.
+        const float settle = optics::flareSettle(1.f / 60);
+        if (sunward)
+            frame.flareSettle = settle;
         auto render = [&](Renderer& renderer) {
+            if (sunward) {
+                auto unlit = frame;
+                unlit.effects.lensFlare = optics::flareIndex("off");
+                unlit.flareSettle = 1;
+                renderer.draw(scene, city, unlit, width, height);
+            }
             for (int i = 0; i < 4; ++i) {
                 auto pending = renderer.hud(ui, game, width, height);
                 renderer.draw(scene, city, frame, width, height, &pending);
@@ -352,7 +381,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto error = compare(reference, image);
         const auto& cpu = direct.captureStats();
         const auto& gpu = metal.captureStats();
-        const auto expectedPasses = uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom)));
+        const auto flare = optics::flareFor(frame, width, height);
+        const auto expectedPasses =
+            uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom), flare.ghosts > 0));
         const bool pipeline =
             cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
             gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 && gpu.visible <= gpu.candidates &&
@@ -365,9 +396,21 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto blur = optics::blurFor(frame, width, height);
         // The case that sets the speed must blur, or it would compare two sharp pictures.
         const bool blurred = !fast || (blur.active && blur.radial > .05f);
+        // Both paths measure the sun alike, and the case that aims at it does see it.
+        const auto seen = [](const Renderer& renderer) {
+            return renderer.captureReport()["optics"]["flare"]["sunSeen"].get<double>();
+        };
+        const double directSeen = seen(direct), metalSeen = seen(metal);
+        // Five frames of the sun seen whole from none: 1 − (1 − settle)⁵ of it (0.69 at 60 Hz).
+        const double settled = 1 - std::pow(1. - settle, 5.);
+        const bool settledAlike =
+            !sunward || (directSeen >= .9 * settled - .02 && directSeen <= settled + .02);
+        const bool sunAgrees = std::abs(directSeen - metalSeen) <= .02 && settledAlike;
         Json entry = {{"view", shot.name},
                       {"bloom", shot.bloom},
                       {"blur", optics::describe(blur)},
+                      {"flare", optics::describe(flare)},
+                      {"sunSeen", {directSeen, metalSeen}},
                       {"width", width},
                       {"height", height},
                       {"meanRgbError", error.mean},
@@ -378,11 +421,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"directIndexedDraws", cpu.draws}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
-        entry["ok"] = pipeline && !visibleChange && blurred;
+        entry["ok"] = pipeline && !visibleChange && blurred && sunAgrees;
         entry["direct"] = direct.captureReport();
         entry["metal4"] = metal.captureReport();
         std::cout << entry.dump() << '\n';
-        failed |= !pipeline || visibleChange || !blurred;
+        failed |= !pipeline || visibleChange || !blurred || !sunAgrees;
         if (!opt.output.empty()) {
             writeImage(opt.output / (shot.name + "-direct.png"), reference);
             writeImage(opt.output / (shot.name + "-metal4.png"), image);

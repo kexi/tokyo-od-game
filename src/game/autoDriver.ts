@@ -5,6 +5,7 @@ import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
 import type { Approach, TrafficControl } from "../world/trafficControl";
+import { isRoomBeyondBlocked } from "../world/levelCrossingPlace";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import {
@@ -166,10 +167,14 @@ export type DriveWorld = {
 
 const ACCEL = 1.8; // m/s², gentle for passengers
 const BRAKE = 4.5;
+/** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
+const SLOWING_MPS2 = 2.5;
 const TURN_SPEED = 4.2; // m/s (15 km/h) through left/right turns
 /** On a street, the curvature windows bendSpeedAhead reads start this far behind the car (m). */
 const STREET_BEND_BEHIND = 15;
 const STOP_GAP = 3.2; // front bumper this far before a stop line / obstacle
+/** The car does not start over a 踏切 this few seconds (or less) before its alarm starts. */
+const RAIL_START_MARGIN_S = 4;
 const OFF_ROUTE = 14; // m from the route (bumped, spun): plan again from where the car is
 // Throttle that balances the chassis' linear damping at a speed (0.12·m·v / engine force).
 const DRAG_THROTTLE = 0.029;
@@ -996,7 +1001,7 @@ export class AutoDriver {
       const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
       const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
-      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
+      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
     }
     // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
     // no corner of drivePath's: the chunks, and GSI's centrelines since they are drawn as a curve,
@@ -1018,7 +1023,7 @@ export class AutoDriver {
     if (next && !isRounded) {
       const d = Math.max(0, next.at - this.at - 6);
       const vTurn = next.turn === "slightLeft" || next.turn === "slightRight" ? 7 : TURN_SPEED;
-      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * 2.5 * d));
+      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * SLOWING_MPS2 * d));
     }
     return v;
   }
@@ -1044,7 +1049,10 @@ export class AutoDriver {
         approach.kind === "signal"
           ? driverAction(world.control.permits(approach, this.movementAt(route, approach, dist)), canStop)
           : "fullStop";
-      const mustStop = action === "stop";
+      // A 踏切 (第33条): held at the line while it is barred, unless already on its way over it.
+      const rail = approach.kind === "rail" ? this.railHold(approach, world) : null;
+      const isRailBarred = rail !== null && rail.isBarred && this.served !== approach.id;
+      const mustStop = action === "stop" || isRailBarred;
       const isFullStopDue = action === "fullStop" && this.served !== approach.id;
       if (mustStop && world.isEmergency) this.creep = true;
       else if (mustStop) block = dist;
@@ -1053,7 +1061,9 @@ export class AutoDriver {
         this.waited = isStanding ? this.waited + dt : 0;
         // 第43条 (and 赤の点滅 the same way): after the full stop, on only when nobody on the crossing
         // road has to be let by.
-        const isClearToGo = this.waited > 1.5 && !this.mustYield(route, world, true);
+        // At a 踏切 the look is for the room beyond (第50条第2項) and an alarm about to start, not
+        // for traffic on a crossing road.
+        const isClearToGo = this.waited > 1.5 && (rail ? rail.isClear : !this.mustYield(route, world, true));
         if (isClearToGo) {
           this.served = approach.id;
           this.waited = 0;
@@ -1087,6 +1097,23 @@ export class AutoDriver {
     const isObstacleNearer = block < stopBlock;
     if (isObstacleNearer) this.looked.blockBy = "obstacle";
     return block;
+  }
+
+  /**
+   * A 踏切 ahead (a `rail` approach): whether it is barred now (alarm, arms down or moving), and
+   * whether the car may go on after its stop: the room beyond clear of standing vehicles (第50条第2項)
+   * and the alarm not about to start. Read through the control when it can tell (the driving tests'
+   * stand-ins may not): else open.
+   */
+  private railHold(approach: Approach, world: DriveWorld): { isBarred: boolean; isClear: boolean } {
+    const control = world.control as Partial<Pick<TrafficControl, "railState">>;
+    const state = typeof control.railState === "function" ? control.railState(approach) : null;
+    const isBarred = state?.isBarred ?? false;
+    const others = (world.vehicles ?? []).map((v) => ({ position: v.position, speed: v.speed ?? 0 }));
+    const hasRoom =
+      approach.rail === null || !isRoomBeyondBlocked(approach.rail, approach.travel, 4.5, others);
+    const isSoon = state !== null && state.untilAlarm <= RAIL_START_MARGIN_S;
+    return { isBarred, isClear: !isBarred && hasRoom && !isSoon };
   }
 
   /**
@@ -1775,6 +1802,7 @@ export class AutoDriver {
       stop !== null &&
       stop.dist < 17 &&
       (stop.approach.kind === "stop" ||
+        stop.approach.kind === "rail" ||
         driverAction(
           world.control.permits(stop.approach, this.movementAt(route, stop.approach, stop.dist, at)),
           true,
@@ -1842,7 +1870,10 @@ export class AutoDriver {
       if (isEntered) continue;
       const yieldTo = this.crossing(j, world, false);
       if (yieldTo.priority)
-        cap = Math.min(cap, Math.sqrt(SLOW * SLOW + 2 * 2.5 * Math.max(0, j.at - j.half - front - 1)));
+        cap = Math.min(
+          cap,
+          Math.sqrt(SLOW * SLOW + 2 * SLOWING_MPS2 * Math.max(0, j.at - j.half - front - 1)),
+        );
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;

@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
@@ -115,9 +116,12 @@ struct Journey {
         }
         waitLive -= dt;
         if (game.streaming() && !live.valid() && waitLive <= 0) {
-            live = std::async(std::launch::async, [this, origin = Trace::current()] {
+            // The tide table of the game's year rides the live cycle: asked for once a year, so the
+            // 90 s refresh fetches it at most once whether it loads or fails.
+            const int tideYear = game.tides.wanted(game.moment().date.year).value_or(0);
+            live = std::async(std::launch::async, [this, tideYear, origin = Trace::current()] {
                 const TraceSpan span("live", {}, origin);
-                return stream.live();
+                return stream.live(tideYear);
             });
             waitLive = 90;
         }
@@ -158,7 +162,7 @@ struct Journey {
             }
         }
         const auto loc = game.position();
-        const bool moving = distance(loc, game.city->center) > 238;
+        const bool moving = distance(loc, game.city->center) > recentreDistance;
         // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
         // A new day rebuilds too: the weekday's regulations are baked into the city.
         const auto now = game.moment();
@@ -713,7 +717,7 @@ struct Input {
                 } else if (inside && kind == 22) {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
-                        game.screen == Screen::Record) {
+                        game.screen == Screen::Notes || game.screen == Screen::Record) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else
@@ -997,7 +1001,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             window.edit(game, ui);
             redraw = 1.f / 30;
         }
-        const auto view = game.frame();
+        auto view = game.frame();
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;
@@ -1009,6 +1013,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
                 log("photo_failed", {{"reason", e.what()}});
             }
         }
+        // The sun's reading settles over the time since the last frame shown (lensFlare.ts update), the
+        // photo above having taken its own raw reading. Why the window's time and not the game's: the
+        // Web settles over performance.now(), so a paused game still catches up with what the view sees.
+        view.flareSettle = optics::flareSettle(smoke ? 1.f / 60 : dt);
         const bool submitted = renderer.present(drive.region->scene, *game.city, view, width, height, hud);
         if (!submitted) {
             std::this_thread::sleep_for(40ms);

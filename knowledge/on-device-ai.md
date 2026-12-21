@@ -1,7 +1,7 @@
 ---
 type: Reference
-title: 端末内 AI（Gemma 4・sanoTTS-jp・sanoTTS）
-description: LiteRT-LMのGemma 4 E2Bと、日本語sanoTTS-jp・英語/中国語sanoTTSをWorker内で動かす構成の実測と落とし穴。
+title: 端末内 AI（Gemma 4・chibi-tts・sanoTTS-jp・sanoTTS）
+description: LiteRT-LMのGemma 4 E2Bと、日本語chibi-tts（予備にsanoTTS-jp）・英語/中国語sanoTTSをWorker内で動かす構成の実測と落とし穴。
 tags: [ai, mobile, licensing]
 status: stable
 stale_after: 2027-01-01T00:00:00Z
@@ -102,6 +102,18 @@ sources:
 [^tts-build]: TTS ビルド
 
 [^tts-run]: TTS 実測
+
+# 日本語を chibi-tts に（2026-12-21 JST）
+
+けいさんの依頼（2026-12-21「[chibi-tts と chibi-yomi](https://nyosegawa.com/posts/chibi-tts-and-chibi-yomi/) これ使いたい」）で、日本語の声を [chibi-tts](https://github.com/simulacra-inc/chibi-tts)（読みとアクセントは [chibi-yomi](https://github.com/simulacra-inc/chibi-yomi)）に替えた。動かすのは npm の [chibi-runtime](https://github.com/simulacra-inc/chibi-runtime) 0.1.0（Rust の WASM、1 スレッド、SIMD 必須）。
+
+- **なぜ替えたか**: コード・重みとも Apache-2.0 だけで、sanoTTS-jp の重みのようなつくよみちゃんコーパス由来の用途制限と帰属表示の義務が無い。chibi-yomi が数字と英単語（words.tsv）を読むので、英字を捨てずに済む。声が 2 つ（mio・yamato）ある。
+- **声の割り当て**: mio（女性）はナビ・TV・110/119 の通信指令・女性の通行人、yamato（男性）は警察の拡声器・窓口の警官・無線・男性の通行人。通行人の性別は名前の表（GIVEN は女・男の交互）から決める（`isFemalePedestrian`、体重の推定と同じ）。`Voice.speak` の 4 番目の引数 `Speaker`。英語・中国語と予備の sanoTTS-jp は声が 1 つなので無視する。
+- **取得**: モデルは `load("chibi-tts")` が Hugging Face から、パッケージの catalog が固定する revision で取る（chibi-tts int4 3.1 MB・chibi-yomi int4 6.8 MB・words.tsv 0.19 MB、計約 10 MB）。サイズと SHA-256 を毎回照合し、Cache Storage（`chibi-runtime`）に置くので 2 回目は取らない。public/ には置いていない（自前で配るなら `load(..., { base })` に HF と同じ並びのフォルダを渡す）。
+- **予備**: chibi-tts が読み込めない環境（WebAssembly SIMD が無い、Hugging Face に届かない）では、Worker が同梱の sanoTTS-jp を初期化して話す。そのとき `tts_chibi_unavailable` を残す。どちらで話しているかは `tts_ready` の `engine`。
+- **文の下ごしらえ**: 日本語は `readableJapanese`（単位の読み・漢数字）だけ掛けて英字を残す。英字・記号を消す `normalizeForTts` は sanoTTS-jp の予備のときだけ Worker の中で掛ける。純粋な文字列の処理は Worker からも読めるように `src/ai/ttsText.ts` に分けた。
+- **版**: 0.2.0（2026-12-20 公開）は pnpm の minimumReleaseAge（1 日）に掛かるので 0.1.0 にした。chibi-tts int4 の SHA-256 は 0.1.0 と 0.2.0 の catalog で同じ（revision だけ違う）。
+- 記事の数字（Apple M5 の Chrome、1 スレッド）: chibi-yomi 1 文約 10 ms、chibi-tts は実時間の 57〜61 倍。スマートフォンは未計測と記事にある。
 
 # 言語別の音声エンジン（2026-10-06 JST）
 
