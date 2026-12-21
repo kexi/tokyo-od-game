@@ -67,10 +67,12 @@ std::optional<law::Kind> parkingBan(const City& city, const Match& m) {
     if (!m)
         return std::nullopt;
     const auto& road = city.graph.roads[m.step.edge];
-    // On a deck the street below is not where the car stands, and no 監視員 walks there.
-    const bool onGround = road.layer() == 0;
+    // On a deck the street below is not where the car stands, and no 監視員 walks there. Why not every
+    // layer but the ground's: an underpass (layer -1) is a street of its own, which main.ts judges as
+    // any other (only the expressway, `line.xid`, is let off), 規制 and all.
+    const bool onDeck = road.deck;
     const bool onCarriageway = std::abs(m.side) < road.width * .5f;
-    if (!onGround || !onCarriageway)
+    if (onDeck || !onCarriageway)
         return std::nullopt;
     const bool noStopping = road.stopping || nearJunction(city.graph, m) || nearCrosswalk(city, m);
     if (noStopping)

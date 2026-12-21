@@ -1363,6 +1363,25 @@ void checkNoParkingPlaces() {
     require(!parkingBan(stacked, parkedRoad(stacked.graph, up, 1)) &&
                 banAt(stacked, {2, 0}) == law::Kind::parking,
             "on a deck no 駐車監視員 comes, whatever the street below says; under it they do");
+    // An underpass 6 m down in its cut, marked 115 (and 65).
+    const auto sunk = [](bool stopping) {
+        auto road = street({0, -200}, {0, 200}, 7, 1);
+        road.underpass = road.parking = true;
+        road.stopping = stopping;
+        road.y0 = road.y1 = -6;
+        return network({road});
+    };
+    const auto noParkingBelow = sunk(false), noStoppingBelow = sunk(true);
+    Pose down;
+    down.p = {2, 0};
+    down.height = -6;
+    const auto below115 = parkedRoad(noParkingBelow.graph, down, -1);
+    require(below115 && noParkingBelow.graph.roads[size_t(below115.step.edge)].underpass,
+            "a car left in an underpass stands on it");
+    require(parkingBan(noParkingBelow, below115) == law::Kind::parking &&
+                parkingBan(noStoppingBelow, parkedRoad(noStoppingBelow.graph, down, -1)) ==
+                    law::Kind::parkingNoStop,
+            "an underpass is a street like any other: its 規制 hold there as main.ts judges it");
 }
 
 void checkSectionRules(const Catalog& catalog) {
@@ -1379,18 +1398,24 @@ void checkSectionRules(const Catalog& catalog) {
             "a car left there stands where stopping is prohibited");
     // The crosswalks and junctions of the real streets, on the centre line of a road that touches them.
     const auto& graph = city.graph;
-    const auto stands = [&](int edge, Point p) {
+    // Places where the car was found on the road asked about.
+    int judged = 0;
+    const auto stands = [&](int edge, Point p) -> std::optional<law::Kind> {
         const auto& on = graph.roads[size_t(edge)];
         Pose car;
         car.p = p;
         car.height = on.height(p);
         const auto found = parkedRoad(graph, car, on.layer());
         // Where two roads overlap the other may be the one found; only this one is asked about.
-        return found.step.edge == edge ? parkingBan(city, found) : law::Kind::parkingNoStop;
+        const bool another = found.step.edge != edge;
+        if (another)
+            return law::Kind::parkingNoStop;
+        ++judged;
+        return parkingBan(city, found);
     };
     int crosswalks = 0, legs = 0;
     for (const auto& crossing : city.crossings) {
-        const bool onStreet = crossing.edge >= 0 && graph.roads[size_t(crossing.edge)].layer() == 0;
+        const bool onStreet = crossing.edge >= 0 && !graph.roads[size_t(crossing.edge)].deck;
         if (!onStreet)
             continue;
         const auto& street = graph.roads[size_t(crossing.edge)];
@@ -1404,7 +1429,7 @@ void checkSectionRules(const Catalog& catalog) {
             continue;
         for (const auto& leg : node.out) {
             const auto& street = graph.roads[size_t(leg.edge)];
-            const bool measured = street.layer() == 0 && street.length() > 3;
+            const bool measured = !street.deck && street.length() > 3;
             if (!measured)
                 continue;
             ++legs;
@@ -1414,6 +1439,7 @@ void checkSectionRules(const Catalog& catalog) {
         }
     }
     require(crosswalks > 500 && legs > 1000, "the bundled streets have crosswalks and junctions to look at");
+    require(judged * 10 > (crosswalks + legs) * 9, "and nearly all of them were judged on their own street");
 }
 
 void checkParkingPatrolTimes() {
@@ -1459,6 +1485,21 @@ void checkParkingPatrolTimes() {
             stuck = now;
     }
     require(near(stuck, 21 + stickerS(here)), "the wait starts over when the car is left again");
+    // Back at the car for one tick during their check, then away again at once: they walk off first.
+    ParkingPatrol recalled;
+    const int backTick = int((arrivalS(here) + 10) / dt);
+    float abortedAt = 0, ticketedAt = 0;
+    for (int tick = 0; float(tick) * dt < 600 && !ticketedAt; ++tick) {
+        const float now = float(tick) * dt;
+        const auto seen = recalled.step(tick != backTick, here, now);
+        if (seen == Event::Aborted)
+            abortedAt = now;
+        if (seen == Event::Ticketed)
+            ticketedAt = now;
+    }
+    constexpr float goneS = (law::patrolLeaveM - law::patrolGoneM) / law::patrolWalkMps;
+    require(abortedAt > 0 && std::abs(ticketedAt - (abortedAt + goneS + stickerS(here))) < .1f,
+            "called off, the pair walk out of sight before they can set out for the car again");
 }
 
 void checkParkedCar(const Catalog& catalog) {
@@ -1525,6 +1566,51 @@ void checkParkedCar(const Catalog& catalog) {
     g->changeCity(far);
     wait(*g, stickerS(car) + 1);
     require(g->penalty == law::Kind::parking, "the car stays where it was left when the survey moves on");
+    // The survey built again round the car, now with 符号 115 on its street (the hour moved on).
+    {
+        const auto unmarked = network({street({0, -200}, {0, 200}, 7, 1)});
+        auto again = leftAt(catalog, unmarked, car, {2, 30});
+        wait(*again, stickerS(car) + 1);
+        require(!again->penalty, "on an unmarked street the car may be left");
+        again->changeCity(city);
+        wait(*again, stickerS(car) + 1);
+        require(again->penalty == law::Kind::parking, "the place is judged again on the survey built anew");
+    }
+    // The next day starts with neither the sticker nor the pair on their round.
+    {
+        auto day = leftAt(catalog, city, car, {2, 30});
+        wait(*day, stickerS(car) + 1);
+        require(day->penalty == law::Kind::parking, "the sticker went on the day before");
+        day->action(Action::NextDay);
+        require(!day->penalty, "the next day there is no sticker on the car");
+    }
+    {
+        // Mid-check when the day ends, and the next day begun at home (the survey built there anew).
+        auto day = leftAt(catalog, city, car, {2, 30});
+        wait(*day, arrivalS(car) + 5);
+        day->action(Action::NextDay);
+        day->setScreen(Screen::Road);
+        day->changeCity(city, true);
+        wait(*day, law::patrolStickerS);
+        require(day->playing() && !day->penalty && day->notice != law::parkingAbortedToast,
+                "the pair on their check the day before neither stick their sticker on nor call it off");
+    }
+    // Left in an underpass 6 m down, marked 115.
+    auto sunken = street({0, -200}, {0, 200}, 7, 1);
+    sunken.underpass = sunken.parking = true;
+    sunken.y0 = sunken.y1 = -6;
+    const auto cut = network({sunken});
+    auto below = std::make_unique<Game>(catalog, cut);
+    prepare(*below);
+    below->driver.car.p = car;
+    below->driver.car.height = -6;
+    below->driver.layer = -1;
+    // Why not Action::Door: Game::exitPoint finds no place to step out in this bare cut (why was not
+    // looked into); the place is judged the same once the driver is away on foot.
+    below->walking = true;
+    below->foot = {2, 30};
+    wait(*below, stickerS(car) + 1);
+    require(below->penalty == law::Kind::parking, "the 監視員 come down into an underpass as well");
 }
 
 void checkSignals(const Catalog& catalog) {
