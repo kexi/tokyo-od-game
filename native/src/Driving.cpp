@@ -416,10 +416,10 @@ void Game::replan(bool survey) {
     repeatedApproach = false;
     if (automatic)
         guide.planDrive(*city, driver.car, driver.layer,
-                        mission ? std::optional(mission->destination.p) : std::nullopt,
+                        mission ? std::optional(mission->goal()) : std::nullopt,
                         parked ? &parked->car : nullptr);
     else if (mission)
-        guide.install(*city, city->graph.plan(p, d, mission->destination.p,
+        guide.install(*city, city->graph.plan(p, d, mission->goal(),
                                               walking ? city->surfaceHeight(p) : driver.car.height,
                                               walking ? 0 : driver.layer));
     else

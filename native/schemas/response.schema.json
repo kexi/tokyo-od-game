@@ -847,14 +847,14 @@
           "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
         },
         "arrival": {
-          "description": "Where the last warp or start put the car: the place, how it landed (street, an expressway spot's deck, an entrance's ramp, or the main line when the ramp was not found) and the lane. null before any.",
+          "description": "Where the last warp or start put the car: the place, how it landed (street, an expressway spot's deck, the street before an entrance's ramp, the ramp's way in from the street, the ramp itself, or the main line when the ramp was not found) and the lane. null before any.",
           "oneOf": [
             { "type": "null" },
             {
               "type": "object",
               "properties": {
                 "place": { "type": "string" },
-                "landing": { "enum": ["street", "deck", "ramp", "main"] },
+                "landing": { "enum": ["street", "deck", "approach", "connector", "ramp", "main"] },
                 "lane": { "enum": ["left", "right"] }
               },
               "required": ["place", "landing", "lane"],

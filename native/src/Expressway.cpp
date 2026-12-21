@@ -92,9 +92,13 @@ int DeckProfile::pieces() const {
         ++count;
     return count;
 }
-void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers,
-               DeckIndex& index) {
+void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers, DeckIndex& index,
+               DeckCuts& cuts) {
     const auto registered = index.add(tile);
+    const auto inReach = [&](Point p) {
+        const auto local = p - center;
+        return std::abs(local.x) < City::radius + 240 && std::abs(local.z) < City::radius + 240;
+    };
     size_t order = 0;
     for (const auto& chunk : tile.at("chunks")) {
         const int indexed = registered.at(order++);
@@ -105,14 +109,12 @@ void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckP
             throw std::runtime_error("Invalid expressway station or pier record");
         auto base = section(chunk);
         base.chunk = indexed;
+        cuts.add(chunk, inReach);
         const float across = (base.width + 2 * PARAPET_WIDTH) * GIRDER_BOTTOM_SHARE * 2 * PIER_ACROSS_SHARE;
         for (size_t i = STATION_STRIDE; i < points.size(); i += STATION_STRIDE) {
             const auto a = readStation(points, i - STATION_STRIDE), b = readStation(points, i);
-            const auto local = a.p - center;
             const float span = b.s - a.s;
-            const bool skip = std::abs(local.x) >= City::radius + 240 ||
-                              std::abs(local.z) >= City::radius + 240 || distance(a.p, b.p) < .1f ||
-                              span <= 0;
+            const bool skip = !inReach(a.p) || distance(a.p, b.p) < .1f || span <= 0;
             if (skip)
                 continue;
             const DeckProfile profile{span, a.height, b.height, a.grade, b.grade};

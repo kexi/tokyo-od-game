@@ -361,6 +361,11 @@ export type EntranceLanding = {
    */
   lane: "left" | "right";
 };
+/**
+ * The narrowest street a car is put on (m, the GSI width): one lane of it (main.ts isLaneWide). Why
+ * exported: the Mac edition reads it at build time (native/ExpresswayRules.cmake).
+ */
+export const LANE_WIDE_M = 4;
 /** Past this the way onto the connector at J is a turn (deg), not straight on. */
 const TURN_DEG = 30;
 

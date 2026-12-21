@@ -205,6 +205,7 @@ struct Mission {
         double odometer;
     };
     vector<Approach> approaches{};
+    RouteGoal goal() const { return {destination.p, destination.direct}; }
     bool reaches(Point p, bool atEnd) const;
     bool repeats(const Approach& leg);
 };
