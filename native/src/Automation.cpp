@@ -49,6 +49,13 @@ Json opticsState(const Game& game) {
             {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))},
             {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
 }
+// The far lights the hour and the weather give, from the CPU (the slots are the scene's: render).
+Json farLightsState(const Game& game) {
+    const auto far = game.farLights();
+    return {{"lit", rounded(far.lit, 10000)},
+            {"reachM", rounded(far.reach)},
+            {"fill", {rounded(far.fill[0], 10000), rounded(far.fill[1], 10000)}}};
+}
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
     for (const auto& item : request.value("measure", Json::array())) {
@@ -1071,6 +1078,7 @@ Json Automation::state() const {
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
+            {"farLights", farLightsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -1267,7 +1275,9 @@ Place Automation::place(const Json& request) const {
         const int spot = catalog.spotNamed(request.at("spot").get<string>());
         if (spot < 0)
             throw Failure("no_match", "No expressway spot of that name");
-        return catalog.spotPlace(spot, request.value("direct", false));
+        // A route to a spot ends on its deck: the way to an entrance is what is driven, not its goal.
+        const bool isRoute = request.at("op") == "route";
+        return catalog.spotPlace(spot, isRoute || request.value("direct", false));
     }
     if (request.contains("query")) {
         const auto hits = catalog.search(game->position(), request.at("query").get<string>());

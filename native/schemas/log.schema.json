@@ -131,8 +131,8 @@
       "description": "The place a warp goes to, by name."
     },
     "landing": {
-      "enum": ["street", "deck", "ramp", "main"],
-      "description": "How a warp put the car: on a street, on an expressway spot's deck, on an entrance's ramp, or on the main line when the ramp was not found."
+      "enum": ["street", "deck", "approach", "connector", "ramp", "main"],
+      "description": "How a warp put the car: on a street, on an expressway spot's deck, on the street before an entrance's ramp, on the ramp's way in from the street, on the ramp, or on the main line when the ramp was not found."
     },
     "lane": {
       "enum": ["left", "right"]
@@ -146,6 +146,35 @@
       "type": "string",
       "pattern": "^[0-9]+$",
       "description": "An expressway run (its OSM way id)."
+    },
+    "end": {
+      "enum": ["start", "end"],
+      "description": "Which end of the run: an entrance ramp's start or an exit ramp's end."
+    },
+    "feet": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Ramp ground ends within the loaded streets (ramps_joined)."
+    },
+    "ahead": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to a street the way out of the ramp crosses or meets within 45 degrees."
+    },
+    "inside": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to a street crossing the ramp inside its foot."
+    },
+    "steep": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to the nearest street ahead by a turn of more than 45 degrees."
+    },
+    "unattached": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet left a dead end: no street ahead in reach at their height."
     },
     "limit": {
       "type": "number"
@@ -619,6 +648,36 @@
     },
     "durationUs": {
       "type": "integer"
+    },
+    "slots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots laid out (one quad each)."
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots that did not fit the buffer (MAX_SLOTS)."
+    },
+    "unplaced": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' places within reach without known ground."
+    },
+    "decks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' paths along the expressway's decks (the streets' are paths − decks)."
+    },
+    "reachM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres from the player the far lights are drawn to (the slots reach REBUILD_M beyond)."
+    },
+    "paths": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
     },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
@@ -1225,6 +1284,18 @@
       "required": ["place", "run"]
     },
     {
+      "properties": { "event": { "enum": ["ramps_joined"] }, "level": { "const": "info" } },
+      "required": ["feet", "ahead", "inside", "steep", "unattached", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["buildings_cut_above_deck"] }, "level": { "const": "info" } },
+      "required": ["features", "points", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["ramp_unattached"] }, "level": { "const": "info" } },
+      "required": ["run", "end"]
+    },
+    {
       "properties": { "event": { "enum": ["warp_deck_missed"] }, "level": { "const": "warn" } },
       "required": ["place", "xid"]
     },
@@ -1444,6 +1515,28 @@
         }
       },
       "required": ["chunks", "triangles", "props", "treesPlanted", "treesWithoutModel"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_paths_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["roads", "decks", "paths", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_lights_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["slots", "dropped", "unplaced", "paths", "reachM", "durationUs"]
     },
     {
       "properties": {
@@ -1792,6 +1885,7 @@
         "event": {
           "enum": [
             "tile_skipped",
+            "far_lights_failed",
             "ward_failed",
             "plateau_failed",
             "amedas_failed",

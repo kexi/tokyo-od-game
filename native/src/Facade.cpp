@@ -124,7 +124,8 @@ Facade select(const Record& record, float height, double styleDraw, double shopD
 }
 Facade facade(const Building& b) {
     const uint32_t seed = b.record.seed ? b.record.seed : seedAt(b.box.center());
-    return select(b.record, b.top - b.bottom, draw(seed, 0x51), draw(seed, 0x5a0));
+    const float height = b.surveyedHeight > 0 ? b.surveyedHeight : b.top - b.bottom;
+    return select(b.record, height, draw(seed, 0x51), draw(seed, 0x5a0));
 }
 Illumination lighting(float hour, bool dayOff) {
     const double h = std::isfinite(hour) ? double(hour) - 24 * std::floor(double(hour) / 24) : 0;

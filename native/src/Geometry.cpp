@@ -633,7 +633,9 @@ class Builder {
             if (facadeSurface(v.kind))
                 v.uv.y = (b.bottom - v.p.y) / (4.f * face.storeyM);
         }
-        if (distance(p, city.center) > 590 || height < 14 || b.canopy)
+        // A roof cut down under a deck has no room for them: the soffit is 0.3 m over it.
+        const bool isCut = b.surveyedHeight > 0;
+        if (distance(p, city.center) > 590 || height < 14 || b.canopy || isCut)
             return;
         const auto size = b.box.hi - b.box.lo;
         if (size.x > 14 && size.z > 14 && size.x < 80 && size.z < 80) {
@@ -791,7 +793,10 @@ class Builder {
         const auto normal = simd_normalize(up - xyz(d) * ((r.y1 - r.y0) / len));
         const auto start = streetCorner(graph, r, r.from), finish = streetCorner(graph, r, r.to);
         const Point l0 = start.across, l1 = finish.across;
-        const float ya = r.y0 + lift, yb = r.y1 + lift;
+        // A connector rises to the deck's own pavement at its foot: 3 cm lower, the mouth showed a bright
+        // gap under the deck's end.
+        const auto liftAt = [&](bool lands) { return r.connector && !lands ? Road::deckLift : lift; };
+        const float ya = r.y0 + liftAt(r.landA), yb = r.y1 + liftAt(r.landB);
         const bool exposed =
             r.layer() == 0 && !r.bridge && city.openCuts && city.nearCut(p, half + len * .5f + 1);
         // The survey ribbon and the junction fan also cross the median.
@@ -823,6 +828,9 @@ class Builder {
         };
         const bool elevatedStreet = r.raisedStreet();
         strip(0, elevatedStreet ? r.deckSpan() : r.width, 0, base, Asphalt, asphalt);
+        // A ramp's connector is pavement on the ground, unmarked: it crosses the street's own lanes.
+        if (r.connector)
+            return;
         if (elevatedStreet) {
             streetDeck(mesh, r, l0, l1, ya, yb);
         } else if (r.deck || r.bridge) {
@@ -1121,6 +1129,10 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     for (const auto site : mapSites)
         guideImages.push_back(paintAreaMap(city, catalog, site));
     coverage = sky::coverage(city, catalog, skyCenter);
+    // Here, not in the constructor: the API may build an Inspect scene first and light it for a capture
+    // later, and both ways end here once.
+    farLights = far::layAround(catalog.farPaths(), city.center,
+                               [&](Point p) { return std::optional(city.ground(p)); });
 }
 Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
     static std::atomic<uint64_t> built{0};

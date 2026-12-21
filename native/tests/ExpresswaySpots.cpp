@@ -271,9 +271,10 @@ void checkDeckChunks(const vector<Json>& tiles) {
     DeckIndex index;
     vector<Road> roads;
     vector<DeckPier> piers;
+    DeckCuts cuts;
     for (const auto& tile : tiles) {
         const auto& first = tile.at("chunks").at(0).at("st");
-        loadDecks(tile, pairAt(first, rules::ST_lon), roads, piers, index);
+        loadDecks(tile, pairAt(first, rules::ST_lon), roads, piers, index, cuts);
     }
     require(!roads.empty() && index.chunks.size() > 100, "the shipped tiles were cut into deck pieces");
     for (const auto& r : roads) {
