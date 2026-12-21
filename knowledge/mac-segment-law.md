@@ -13,6 +13,8 @@ verified:
   - { by: "process:city-routes-replay-b2", at: 2026-12-20T23:36:00Z }
   - { by: "process:pilot-trips-b2", at: 2026-12-20T23:50:00Z }
   - { by: "process:segment-memory-mutation-b2", at: 2026-12-21T00:40:00Z }
+  - { by: "process:pilot-trips-merged-b2", at: 2026-12-21T00:30:00Z }
+  - { by: "process:departures-merged-b2", at: 2026-12-21T00:20:00Z }
 sources:
   - { resource: src/rules/street/laneChange.ts }
   - { resource: src/rules/street/uturn.ts }
@@ -89,3 +91,4 @@ b0 の合図の車線数えは「同じ辺、または次の辺で車線の並�
 - 変異で落ちることを確かめた: 転回禁止の道の条件を外す → 禁止でない道のテストが落ちる。曲がり中の条件を外す → 曲がりの途中のテストが落ちる。速さの下限を 0 にする → 4 km/h のテストが落ちる。同じ列の比較を外す → 辺の境のテスト（b0 の `checkPieceJoint`）が落ちる。ブロックを回るテストは別の列で読み直すので、記憶を捨てる処理を外しても通る。それを守るために `checkSegmentMemory` で `SegmentLaw::step` を直に 3 回呼ぶ検査（北向き → 別の列の上を 0 km/h → 南向きで記録しない、20 s の窓、飛んだら車線を比べない）を足し、捨てる処理を外す・前の車線の範囲の条件を外す・飛んだ時の処理を外す、の 3 つの変異でそれぞれ落ちることを確かめた。
 - `just check-mac-routes .qa/mac/tiles`: 到着 8 件、違反 0 件。
 - `just check-mac-trips .qa/mac/tiles`（9 地点 × 40 行程、晴れと雨）: 360 行程・到着 292（晴れ・雨とも）、転回禁止 0・進路変更禁止 0・合図不履行 0・街路の 5 規則 0。自動運転の進路変更禁止の見逃し（`laneChangeWaived`）は晴れ 8・雨 8。残る記録は信号（晴れ 4・雨 5）と一時停止（3・3）で、b1 の晴れの基準（信号 4・一時停止 3）と同じ。見逃しの数の b1 との比較はこの走りでは取っていない（b9 で 0 にする対象）。
+- main（千葉駅の出発地を含む）を取り込んだ後: `just check-mac-trips .qa/mac/tiles`（千葉駅を足した 10 地点 × 40 行程。千葉駅の地図は `just record-mac-chiba .qa/mac/tiles` でこのワークツリーの保存に録った）で 400 行程・到着 318（晴れ・雨とも）、転回禁止 0・進路変更禁止 0・合図不履行 0・街路の 5 規則 0、見逃しは晴れ 8・雨 8。残る記録は信号 5・一時停止 4（晴れ）、信号 6・一時停止 4（雨）。前の 9 地点に限ると一時停止が 3 → 4（出発地 1 の銀座四丁目で 1 件増えた）。b2 の 2 規則でない停止線の記録で、取り込んだ main の変更か b2 かは切り分けていない（b4 で扱う停止線の規則）。`just check-mac-departures .qa/mac/tiles` は違反 0 件で通る。
