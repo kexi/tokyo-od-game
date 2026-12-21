@@ -1,7 +1,8 @@
 # The marks at a 都市高速 entrance (Entrance.cpp): the 立入防止カラー舗装, the two boards at the mouth, the
-# ETC gate and where a gate stands. The values belong to the Web's plan (world/entranceMarks.ts), its
-# assumptions (world/entranceAssumptions.ts), the 料金所 file (expressway/tollBooths.ts) and the credit in
-# i18n/ja.ts. Read them once at configure time so the two editions cannot mark an entrance differently.
+# ETC gate, where a gate stands, and the bar a car lifts. The values belong to the Web's plan
+# (world/entranceMarks.ts), its assumptions (world/entranceAssumptions.ts), the 料金所 file
+# (expressway/tollBooths.ts) and the credit in i18n/ja.ts. Read them once at configure time so the two
+# editions cannot mark an entrance differently.
 read_rules(xwMarks world/entranceMarks)
 read_rules(xwMarkValues world/entranceAssumptions)
 read_rules(xwBooths expressway/tollBooths)
@@ -34,7 +35,8 @@ macro(numbers prefix block)
     endforeach()
 endmacro()
 # From each entry's `value:` to its `verified:`, so neither its type nor its reason is read for a number.
-foreach(entry pavingRules:ENTRANCE_PAVING boardRules:ENTRANCE_BOARDS gateRules:ETC_GATE textRules:ETC_ROAD_TEXT)
+foreach(entry pavingRules:ENTRANCE_PAVING boardRules:ENTRANCE_BOARDS gateRules:ETC_GATE textRules:ETC_ROAD_TEXT
+        triggerRules:BAR_TRIGGER)
     string(REPLACE ":" ";" entry "${entry}")
     list(GET entry 0 out)
     list(GET entry 1 name)
@@ -58,14 +60,16 @@ string(APPEND etcBoard "}")
 numbers(etcBoard_ etcBoard width height)
 cut_block(barRules gateRules "bar: {" "},")
 string(APPEND barRules "}")
-numbers(bar_ barRules pivotM maxLengthM)
+numbers(bar_ barRules pivotM maxLengthM openDeg degPerS)
+numbers(trigger_ triggerRules beforeM afterM heightM)
 numbers(text_ textRules beforeM along across)
 cut_block(shape xwMarks "export const MARKS_SHAPE = {" "} as const;")
 numbers(shape_ shape travelReach pavingEdge rowMargin rowLeast endBlock textOverPaving boardWallGap
     boardShoulderGap boardThick boardFace postSide postEnd postBehind postOnWall gateRoom beamAlong
     etcBoardBefore etcBoardThick etcBoardFace cabinetWallGap cabinetBefore cabinetAcross cabinetUp
-    cabinetAlong hingeFromCabinet barTipGap)
-foreach(key TEXT_STRIP_M POST_CLEAR_M MIN_POST_GAP_M RAMP_LEAST_M RAMP_PAST_M BOOTH_REACH_M BOOTH_SHIFT_M)
+    cabinetAlong hingeFromCabinet barTipGap barUp barAlong barBeside)
+foreach(key TEXT_STRIP_M POST_CLEAR_M MIN_POST_GAP_M RAMP_LEAST_M RAMP_PAST_M BOOTH_REACH_M BOOTH_SHIFT_M
+        BAR_OPEN_RAD)
     string(REGEX MATCH "\nconst ${key} = ([0-9]+([.][0-9]+)?);" found "${xwMarks}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read ${key} from world/entranceMarks.ts")

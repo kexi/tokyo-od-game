@@ -1,3 +1,4 @@
+#include "Entrance.hpp"
 #include "EntranceRules.hpp"
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
@@ -212,6 +213,47 @@ int Assets::addImage(const string& name, Picture picture) {
     textures.ids[name] = index;
     return index;
 }
+namespace {
+// The stripes of an ETC gate's bar as a layer: the region over and over down a square. Why not stretched
+// over the whole layer as the other pictures: a bar is 7 cm of 512 rows, and from 20 m the mipmap those
+// ask for takes the stripes along it for one grey.
+Picture stackedStripes(const Picture& sheet, const std::array<int, 4>& px) {
+    const auto [x, y, w, h] = px;
+    Picture stack{w, w, Bytes(size_t(w) * size_t(w) * 4)};
+    const size_t row = size_t(w) * 4;
+    for (int line = 0; line < w; ++line) {
+        const auto from = size_t((y + line % h) * sheet.width + x) * 4;
+        std::copy_n(sheet.rgba.begin() + ptrdiff_t(from), row,
+                    stack.rgba.begin() + ptrdiff_t(size_t(line) * row));
+    }
+    return cropImage(stack, {0, 0, w, w}, 512);
+}
+// The bar 1 m long out along +x from its hinge, one row of the stripes on every side: entrance::barPose
+// gives it its length. A sign's surface, so the stripes show at night (the Web lets them glow a little).
+Mesh gateBar(uint32_t layer) {
+    using namespace rules::entrance;
+    constexpr float y = shape_barUp * .5f, z = shape_barAlong * .5f;
+    constexpr auto region = sheetRegions[size_t(entrance::Art::BarStripes)].px;
+    // The part of the stripes' length an end shows, as wide as the bar is there.
+    constexpr float end = shape_barAlong / bar_maxLengthM;
+    constexpr float inset = 1.f / 512, rows = float(region[3]) / float(region[2]);
+    Mesh mesh;
+    const auto face = [&](F3 topLeft, F3 topRight, F3 bottomRight, F3 bottomLeft, F3 normal, float span) {
+        mesh.quad(topLeft, topRight, bottomRight, bottomLeft, rgb(0xffffff), Sign, normal, layer);
+        const float left = inset, right = span - inset, top = inset, bottom = rows - inset;
+        const std::array<F2, 4> uv{{{left, top}, {right, top}, {right, bottom}, {left, bottom}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
+    };
+    face(F3{0, y, z}, F3{1, y, z}, F3{1, -y, z}, F3{0, -y, z}, F3{0, 0, 1}, 1);
+    face(F3{1, y, -z}, F3{0, y, -z}, F3{0, -y, -z}, F3{1, -y, -z}, F3{0, 0, -1}, 1);
+    face(F3{0, y, -z}, F3{1, y, -z}, F3{1, y, z}, F3{0, y, z}, F3{0, 1, 0}, 1);
+    face(F3{0, -y, z}, F3{1, -y, z}, F3{1, -y, -z}, F3{0, -y, -z}, F3{0, -1, 0}, 1);
+    face(F3{1, y, z}, F3{1, y, -z}, F3{1, -y, -z}, F3{1, -y, z}, F3{1, 0, 0}, end);
+    face(F3{0, y, -z}, F3{0, y, z}, F3{0, -y, z}, F3{0, -y, -z}, F3{-1, 0, 0}, end);
+    return mesh;
+}
+} // namespace
 Assets::Assets(const Catalog& catalog) {
     const auto& root = catalog.root;
     images.push_back({512, 512, Bytes(512 * 512 * 4, 255)});
@@ -244,8 +286,10 @@ Assets::Assets(const Catalog& catalog) {
         const auto sheet = decodeImage(readBytes(root / "assets/expressway/entrance/entrance.png"));
         if (sheet.width != sheet_width || sheet.height != sheet_height)
             throw std::runtime_error("The entrance sheet's size changed");
+        const auto& stripes = sheetRegions[size_t(entrance::Art::BarStripes)];
         for (const auto& region : sheetRegions)
-            addImage(region.name, cropImage(sheet, region.px, 512));
+            addImage(region.name, &region == &stripes ? stackedStripes(sheet, region.px)
+                                                      : cropImage(sheet, region.px, 512));
     }
     textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");
@@ -346,6 +390,7 @@ Assets::Assets(const Catalog& catalog) {
         const float x = .76f * side;
         arrow.quad(F3{0, 0, 0}, F3{x, 0, -.55f}, F3{x, 0, -.20f}, F3{0, 0, .35f}, color, Guide);
     }
+    models["gateBar"] = gateBar(uint32_t(textures.find(entrance::layerName(entrance::Art::BarStripes))));
     log("models_ready", {{"textures", images.size()}, {"models", models.size()}});
 }
 
@@ -554,5 +599,12 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});
+    for (const auto& transform : frame.gateBars) {
+        const Point hinge{transform.columns[3].x, transform.columns[3].z};
+        // As far as a signal's lamp.
+        const bool near = squared(eye - hinge) <= 420 * 420;
+        if (near)
+            objects["gateBar"].push_back({transform});
+    }
 }
 } // namespace tokyo
