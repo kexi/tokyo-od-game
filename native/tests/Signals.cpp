@@ -1283,13 +1283,19 @@ void wait(Game& g, float seconds) {
     for (int i = 0; i < int(seconds * Game::frequency) && g.playing(); ++i)
         g.update(dt);
 }
+// The 監視員's times as src/game/parkingPatrol.ts has them, written out rather than read from law::, so
+// that a misread of the TS by LawRules.cmake fails here: they set out 30–90 s after the car is left
+// (PATROL_SOONEST_MS 30_000, PATROL_SPREAD_MS 60_000), walk 70 m (SPAWN_DISTANCE) to 0.6 m off it
+// (ARRIVED_M) at 1.25 m/s (WALK), check it for 17 s (STICKER_AT), and called off, walk from 45 m
+// (LEAVE_M) to 1 m (GONE_M) of where they vanish.
+constexpr float soonestS = 30, latestS = 90, checkS = 17;
+constexpr float walkUpS = (70 - .6f) / 1.25f, goneS = (45 - 1) / 1.25f;
 // From the driver's leaving to the 監視員's arrival at the car, and to the sticker.
-constexpr float walkUpS = (law::patrolFromM - law::patrolArrivedM) / law::patrolWalkMps;
 float arrivalS(Point car) {
     return ParkingPatrol::delay(car) + walkUpS;
 }
 float stickerS(Point car) {
-    return arrivalS(car) + law::patrolStickerS;
+    return arrivalS(car) + checkS;
 }
 std::optional<law::Kind> banAt(const City& city, Point p, int layer = 0) {
     Pose car;
@@ -1448,8 +1454,7 @@ void checkParkingPatrolTimes() {
     for (int k = 0; k < 40; ++k) {
         const Point p{float(k) * 3, 0};
         const float s = ParkingPatrol::delay(p);
-        require(s >= law::patrolSoonestMs / 1000 && s <= (law::patrolSoonestMs + law::patrolSpreadMs) / 1000,
-                "the pair sets out between 30 and 90 s after the car is left");
+        require(s >= soonestS && s <= latestS, "the pair sets out between 30 and 90 s after the car is left");
         delays.insert(int(s / 10));
     }
     require(delays.size() >= 5, "how soon they set out depends on where the car is left");
@@ -1497,7 +1502,6 @@ void checkParkingPatrolTimes() {
         if (seen == Event::Ticketed)
             ticketedAt = now;
     }
-    constexpr float goneS = (law::patrolLeaveM - law::patrolGoneM) / law::patrolWalkMps;
     require(abortedAt > 0 && std::abs(ticketedAt - (abortedAt + goneS + stickerS(here))) < .1f,
             "called off, the pair walk out of sight before they can set out for the car again");
 }
@@ -1591,7 +1595,7 @@ void checkParkedCar(const Catalog& catalog) {
         day->action(Action::NextDay);
         day->setScreen(Screen::Road);
         day->changeCity(city, true);
-        wait(*day, law::patrolStickerS);
+        wait(*day, checkS);
         require(day->playing() && !day->penalty && day->notice != law::parkingAbortedToast,
                 "the pair on their check the day before neither stick their sticker on nor call it off");
     }
