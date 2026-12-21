@@ -409,7 +409,6 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
-    stops.clear();
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
@@ -572,7 +571,7 @@ void Game::resetOnRoad(const Match& spawn) {
     parked.reset();
     if (prefs.traffic)
         traffic.reset(*city, trafficPlayer(), environment.buses);
-    stops.clear();
+    lastStood.reset();
     guide = Guidance{};
     forgetSignals();
     streetLaw.reset();

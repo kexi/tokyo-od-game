@@ -224,6 +224,14 @@ law_number(uturnAlign uturnRule UTURN_ALIGN)
 law_number(uturnMinKmh uturnRule UTURN_MIN_KMH)
 law_number(uturnWithinMs uturnRule UTURN_WITHIN_MS)
 law_number(uturnCooldownMs uturnRule UTURN_COOLDOWN_MS)
+# 停止線 (src/rules/street/stopLine.ts): 信号無視 and 指定場所一時不停止等. Not signalCooldownMs, which is the
+# 合図 check's (signalOmission.ts).
+read_rules(stopLineRule rules/street/stopLine)
+law_number(stoodKmh stopLineRule STOOD_KMH)
+law_number(stoodMs stopLineRule STOOD_MS)
+law_number(stoodM stopLineRule STOOD_M)
+law_number(redLightCooldownMs stopLineRule RED_LIGHT_COOLDOWN_MS)
+law_number(stopSignCooldownMs stopLineRule STOP_SIGN_COOLDOWN_MS)
 # The checks in the driver's seat (src/main.ts books them): 無灯火, 座席ベルト, 警音器 and 携帯電話.
 read_rules(cabinLaw game/cabinLaw)
 law_number(noLightsNight cabinLaw NO_LIGHTS_NIGHT)
