@@ -866,7 +866,7 @@ void Game::update(float elapsed) {
             replayTime = 0;
         return;
     }
-    if (!playing() || relocation)
+    if (!playing() || relocation || covered())
         return;
     constexpr float dt = 1.f / frequency;
     // Frame times arrive as floats. Snap within float roundoff at a tick boundary,

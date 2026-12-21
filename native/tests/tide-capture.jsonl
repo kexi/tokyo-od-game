@@ -1,0 +1,9 @@
+{"op":"start","requestId":"start"}
+{"op":"configure","traffic":false,"time":"day","weather":"clear","hud":false}
+{"op":"warp","lat":35.65296,"lon":139.7492,"requestId":"furukawa"}
+{"op":"inspect","water":true,"radius":300,"requestId":"furukawa-water"}
+{"op":"configure","tideM":0.9,"requestId":"high-water"}
+{"op":"capture","name":"furukawa-high","requestId":"high","view":{"eye":{"lat":35.65296,"lon":139.7492,"h":7},"lookAt":{"lat":35.65296,"lon":139.7475,"h":0},"fov":45},"measure":[{"id":"right-near","rect":[0.9167,0.9,1,1]},{"id":"right-mid","rect":[0.8333,0.8,0.9167,0.9]},{"id":"right-far","rect":[0.75,0.7,0.8333,0.8]},{"id":"left","rect":[0.3333,0.8,0.4167,0.9]}]}
+{"op":"configure","tideM":-1.2,"requestId":"low-water"}
+{"op":"capture","name":"furukawa-low","requestId":"low","view":{"eye":{"lat":35.65296,"lon":139.7492,"h":7},"lookAt":{"lat":35.65296,"lon":139.7475,"h":0},"fov":45},"measure":[{"id":"right-near","rect":[0.9167,0.9,1,1]},{"id":"right-mid","rect":[0.8333,0.8,0.9167,0.9]},{"id":"right-far","rect":[0.75,0.7,0.8333,0.8]},{"id":"left","rect":[0.3333,0.8,0.4167,0.9]}]}
+{"op":"shutdown"}

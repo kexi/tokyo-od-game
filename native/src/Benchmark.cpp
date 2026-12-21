@@ -281,7 +281,7 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                           {"far", 4, 0, 1, true},         {"back", 0, 3, 2, true},
                           {"restore", 0, 1, 0, true},     {"sidewalk", 0, 2, 2, false, "off"},
                           {"bare-trees", 4, 1, 0, false}, {"speed", 1, 3, 0, false},
-                          {"flare", 0, 0, 0, false}};
+                          {"flare", 0, 0, 0, false},      {"high-tide", 3, 2, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -299,6 +299,23 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         // Late January: the street trees' fallen leaf cards and their shadows fold in both renderers.
         if (shot.name == "bare-trees")
             frame.day = season::dayOfYear(1, 25);
+        // A spring high tide at dusk: both renderers lift the tidal water and its shadow depth by the
+        // same uniform (offline the start has no water, so this needs --tiles to see a surface move).
+        const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
+        if (shot.name == "high-tide") {
+            frame.tide = .9f;
+            // Look down on the nearest water when the tiles have some: the overhead view of the
+            // start alone would leave the surface out of frame.
+            if (const auto water = city.water.nearby(center, 400)) {
+                const float y = city.water.levels[size_t(water->basin)];
+                const auto toward = water->distance > 1 ? unit(water->at - center) : Point{0, 1};
+                frameView(frame, city, width, height,
+                          {{"view",
+                            {{"eye", geodetic(xyz(water->at - toward * 14.f, y + 9))},
+                             {"lookAt", geodetic(xyz(water->at + toward * 6.f, y))},
+                             {"fov", 60}}}});
+            }
+        }
         const bool fast = shot.name == "speed";
         if (fast) {
             frame.speed = 30;
@@ -306,7 +323,6 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             frame.blurOn = true;
             frame.effects.motionBlur = optics::blurIndex("strong");
         }
-        const int width = index % 3 == 1 ? 1001 : opt.width, height = index % 3 == 1 ? 607 : opt.height;
         const bool sunward = shot.name == "flare";
         if (sunward) {
             const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
