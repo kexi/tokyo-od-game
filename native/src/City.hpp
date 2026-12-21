@@ -1,6 +1,7 @@
 #pragma once
 #include "Atlas.hpp"
 #include "Core.hpp"
+#include "Entrance.hpp"
 #include "ExpresswaySpots.hpp"
 #include "Facade.hpp"
 #include "Kerbs.hpp"
@@ -62,6 +63,9 @@ struct Catalog {
     // The named places of the expressway to move to (入口・出口・路線), from every tile of
     // data/expressway as the Web's list reads them (expresswayWarp.ts fetchExpresswayTiles).
     vector<DeckSpot> expressway;
+    // The OSM 料金所 of the 23 wards (src/expressway/tollBooths.ts), where the entrances' ETC gates stand.
+    // Only the booths: a toll_gantry is a free-flow gantry with no bar.
+    vector<Point> tollBooths;
     // roadNames.ts routeName over operatorWords.
     std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
@@ -253,6 +257,9 @@ struct Road {
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
     static constexpr float streetLift = .025f, deckLift = .055f;
+    // Painted lines over the pavement; and a deck's 外側線: its middle's distance in from the edge of the
+    // carriageway, and its width.
+    static constexpr float lineLift = .021f, edgeLineInset = .62f, edgeLineWidth = .14f;
     float pavementLift() const { return deck && !underpass && !connector ? deckLift : streetLift; }
     // The layer of the graph's node at an end, which only roads of that layer share.
     int endLayer(bool lands) const {
@@ -450,6 +457,8 @@ SidewalkPlanSummary planSidewalks(City& city, const Box& area);
 struct City {
     bool dayOff = false;
     static constexpr float radius = 1450;
+    // The roads' ribbons are drawn this far round the centre (Geometry.cpp roadway).
+    static constexpr float drawnRoads = 1320;
     Point center;
     Survey survey;
     Graph graph;
@@ -486,6 +495,8 @@ struct City {
     vector<DeckPier> deckPiers;
     // The chunks, runs and entrances of the expressway tiles read for this city (Road::chunk).
     DeckIndex decks;
+    // What stands at each entrance of `decks` whose ramp is drawn.
+    vector<entrance::Plan> entrances;
     void buildDeckPiers(std::span<const DeckPier> candidates);
     Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
     bool inBuilding(Point p, float y) const;

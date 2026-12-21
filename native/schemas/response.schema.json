@@ -56,6 +56,13 @@
         "trees": {
           "$ref": "#/definitions/treeAudit"
         },
+        "entranceAudit": {
+          "description": "inspect entranceAudit: the marks at each 都市高速 entrance whose ramp is drawn, nearest first",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/entranceMarks"
+          }
+        },
         "water": {
           "description": "inspect water: the nearest water within radius, or null without any",
           "type": ["object", "null"],
@@ -1098,6 +1105,97 @@
         "laneGapM",
         "crossingGapM"
       ],
+      "additionalProperties": false
+    },
+    "entranceMarks": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "The entrance ramp's expressway run (its OSM way id)"
+        },
+        "name": {
+          "type": ["string", "null"],
+          "description": "The entrance's name, or null where the data has none"
+        },
+        "mouth": {
+          "$ref": "#/definitions/tpPoint",
+          "description": "The road at the ramp's ground end, on its centre line"
+        },
+        "bearing": {
+          "type": "number",
+          "description": "The travel up the ramp there, degrees from north, clockwise"
+        },
+        "paving": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Blocks of the 立入防止カラー舗装; 0 where the ramp shares its slab"
+        },
+        "roadText": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Strips of the 「ETC」 on the lane before the gate: all of them or 0"
+        },
+        "boards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "picture": {
+                "enum": ["entrance.banner", "entrance.keepOut", "entrance.etcBoard"]
+              },
+              "point": {
+                "$ref": "#/definitions/tpPoint",
+                "description": "The middle of its face"
+              },
+              "facingDeg": {
+                "type": "number",
+                "description": "The way it looks, degrees from north, clockwise"
+              }
+            },
+            "required": ["picture", "point", "facingDeg"],
+            "additionalProperties": false
+          }
+        },
+        "gate": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "d": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Metres up the ramp from its mouth"
+                },
+                "from": {
+                  "enum": ["osm", "assumed"],
+                  "description": "Placed at the OSM 料金所 on the ramp, or in the assumed range"
+                },
+                "point": {
+                  "$ref": "#/definitions/tpPoint",
+                  "description": "The road under the gantry, on the ramp's centre line"
+                },
+                "bearing": {
+                  "type": "number",
+                  "description": "The travel up the ramp there, degrees from north, clockwise"
+                },
+                "lengthM": {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "description": "The 開閉バー's length from its hinge"
+                }
+              },
+              "required": ["d", "from", "point", "bearing", "lengthM"],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["run", "name", "mouth", "bearing", "paving", "roadText", "boards", "gate"],
       "additionalProperties": false
     },
     "treeAudit": {

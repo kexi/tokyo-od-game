@@ -1,6 +1,7 @@
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Data.hpp"
+#include "EntranceRules.hpp"
 #include "Expressway.hpp"
 #include "ExpresswayRules.hpp"
 #include "LaneClearance.hpp"
@@ -652,6 +653,12 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
              {"spots", expressway.size()},
              {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
     }
+    const auto booths = readJson(root / rules::entrance::TOLL_BOOTHS_PATH);
+    for (const auto& booth : booths.at("booths")) {
+        const bool barred = booth.at("kind") == "booth";
+        if (barred)
+            tollBooths.push_back(project(booth.at("lon"), booth.at("lat")));
+    }
     const auto areas = readJson(data / "areas.json");
     for (const auto& a : areas.at("towns")) {
         Town t;
@@ -695,6 +702,11 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         attribution.push_back(source.at("publisher").get<string>() + "「" + source.at("title").get<string>() +
                               "」 " + source.at("license").get<string>() + "  " +
                               source.at("url").get<string>());
+    // The booths' source and what they are used for, a sentence a row (the Web's credits.ts).
+    attribution.push_back(booths.at("source").get<string>() + "  " + booths.at("osmTimestamp").get<string>() +
+                          "  https://www.openstreetmap.org/copyright");
+    attribution.insert(attribution.end(), std::begin(rules::entrance::boothCredit),
+                       std::end(rules::entrance::boothCredit));
     const auto labelOf = [&](const string& id) {
         const auto c =
             std::find_if(categories.begin(), categories.end(), [&](const auto& k) { return k.id == id; });
@@ -966,6 +978,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     // Stood after the posts took their sites round them, before the kerbside fills in round both.
     poles::install(*this);
     kerbside::furnish(*this, catalog);
+    // Last: a ramp's walls are cut back by the surfaces round its foot, the signals' islands among them,
+    // and the boards hang on the walls as they are drawn.
+    entrances = entrance::planEntrances(*this, catalog.tollBooths);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
         if (road.deck)

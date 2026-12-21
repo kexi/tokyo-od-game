@@ -70,6 +70,9 @@ struct Assets {
     vector<Picture> images;
     Materials textures;
     int addImage(const string& name, std::span<const uint8_t> data);
+
+  private:
+    int addImage(const string& name, Picture picture);
 };
 struct Placement {
     string model;

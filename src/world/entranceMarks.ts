@@ -118,6 +118,48 @@ export type EntrancePlan = {
 
 const PAVING_LIFT = 0.025;
 /**
+ * The sizes of what stands there that decide where it stands (m), one flat table of plain numbers.
+ * Named so the Mac edition reads the same values (native/ExpresswayRules.cmake).
+ */
+export const MARKS_SHAPE = {
+  // The travel at a point is taken from this far before it to this far after it.
+  travelReach: 1.5,
+  // The checks keep this far off the wall, and each edge row this much narrower than its shoulder
+  // (never narrower than the least); the blocks across the ends are about this wide.
+  pavingEdge: 0.1,
+  rowMargin: 0.25,
+  rowLeast: 0.15,
+  endBlock: 0.8,
+  textOverPaving: 0.002,
+  // A mouth board: its near end off the wall's face, its far end off the shoulder's inner edge, its
+  // thickness, its face before its middle, its posts' side, their distance from its ends and behind
+  // it, and how far inside the wall's face a post still stands on the wall.
+  boardWallGap: 0.04,
+  boardShoulderGap: 0.1,
+  boardThick: 0.03,
+  boardFace: 0.016,
+  postSide: 0.06,
+  postEnd: 0.25,
+  postBehind: 0.05,
+  postOnWall: 0.02,
+  // The gate: the room it needs clear of a shared slab, its beam along the ramp, the board before the
+  // beam's middle, its thickness and its face before that.
+  gateRoom: 8,
+  beamAlong: 0.4,
+  etcBoardBefore: 0.22,
+  etcBoardThick: 0.04,
+  etcBoardFace: 0.021,
+  // The cabinet: off the wall, before the beam, its size (across, up, along), and the bar's hinge on
+  // the lane's side of it. The bar's tip stays this far off the far wall.
+  cabinetWallGap: 0.3,
+  cabinetBefore: 0.3,
+  cabinetAcross: 0.36,
+  cabinetUp: 1.1,
+  cabinetAlong: 0.45,
+  hingeFromCabinet: 0.2,
+  barTipGap: 0.3,
+} as const;
+/**
  * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
  * entrance are); the boards at the mouth are lit by the lamps there, which the game does not place,
  * so they glow a little. Without it all three were dark and unreadable at 20:00 (round 1 on the Mac).
@@ -152,8 +194,8 @@ export function rampPointAt(chain: readonly RampLink[], d: number, toLocal: ToLo
     return toLocal(f.lat, f.lon, f.z);
   };
   const pos = at(s);
-  const a = at(s - 1.5);
-  const b = at(s + 1.5);
+  const a = at(s - MARKS_SHAPE.travelReach);
+  const b = at(s + MARKS_SHAPE.travelReach);
   const travel = new Vector3(b.x - a.x, 0, b.z - a.z).normalize();
   const hw = carriagewayWidth({ ...chunk, median: 0 }) / 2;
   return { pos, travel, chunk, s, hw };
@@ -197,11 +239,12 @@ function pavingOf(chain: readonly RampLink[], toLocal: ToLocal): Quad[] {
   const first = pt(fromM);
   if (!first) return out;
   const hw = first.hw;
-  const edge = hw - 0.1;
+  const { pavingEdge, rowMargin, rowLeast, endBlock } = MARKS_SHAPE;
+  const edge = hw - pavingEdge;
   // Each edge row stays on its shoulder, clear of the 車道外側線 (0.20 m wide at the shoulder's inner
   // edge): on a ramp's 0.5 m right shoulder the row is narrower (it covered the line, 汐留 round 1).
-  const rowL = Math.max(0.15, Math.min(across, first.chunk.shoulderL - 0.25));
-  const rowR = Math.max(0.15, Math.min(across, first.chunk.shoulderR - 0.25));
+  const rowL = Math.max(rowLeast, Math.min(across, first.chunk.shoulderL - rowMargin));
+  const rowR = Math.max(rowLeast, Math.min(across, first.chunk.shoulderR - rowMargin));
   // Along both edges.
   for (let d = fromM, i = 0; d < toM - 1e-6; d += along, i++) {
     const d1 = Math.min(toM, d + along);
@@ -211,7 +254,7 @@ function pavingOf(chain: readonly RampLink[], toLocal: ToLocal): Quad[] {
   // Across both ends, between the edge rows.
   const innerL = edge - rowL;
   const innerR = -edge + rowR;
-  const n = Math.max(2, Math.round((innerL - innerR) / 0.8));
+  const n = Math.max(2, Math.round((innerL - innerR) / endBlock));
   const w = (innerL - innerR) / n;
   for (const [d0, k] of [
     [fromM, 1],
@@ -263,16 +306,17 @@ function parapetBoard(
   boxes: Box[],
 ): void {
   const ph = PARAPET_HEIGHT.value;
+  const m = MARKS_SHAPE;
   const { liftM, turnDeg } = ENTRANCE_BOARDS.value;
   const shoulder = side === 1 ? p.chunk.shoulderL : p.chunk.shoulderR;
-  const maxTurn = Math.asin(Math.min(1, Math.max(0, shoulder - 0.1) / size.width));
+  const maxTurn = Math.asin(Math.min(1, Math.max(0, shoulder - m.boardShoulderGap) / size.width));
   const turn = Math.min((turnDeg * Math.PI) / 180, maxTurn);
   const wallward = leftOf(p.travel).multiplyScalar(side);
   // From the near end to the far one, and the face's normal (into the lane and back toward the street).
   const dir = p.travel.clone().multiplyScalar(Math.cos(turn)).addScaledVector(wallward, -Math.sin(turn));
   const normal = wallward.clone().multiplyScalar(-Math.cos(turn)).addScaledVector(p.travel, -Math.sin(turn));
   const y = ph + liftM + size.height / 2;
-  const near = offset(p, side * (p.hw - 0.04), y).addScaledVector(
+  const near = offset(p, side * (p.hw - m.boardWallGap), y).addScaledVector(
     p.travel,
     (-size.width / 2) * Math.cos(turn),
   );
@@ -281,7 +325,7 @@ function parapetBoard(
   const along = dir.clone().multiplyScalar(side);
   const hx = size.width / 2;
   const hy = size.height / 2;
-  const front = centre.clone().addScaledVector(normal, 0.016);
+  const front = centre.clone().addScaledVector(normal, m.boardFace);
   const corner = (x: number, yy: number) =>
     front
       .clone()
@@ -293,20 +337,20 @@ function parapetBoard(
     region,
     glow: GLOW.boards,
   });
-  boxes.push(box(centre, along, normal, [size.width, size.height, 0.03], BOARD_BACK));
+  boxes.push(box(centre, along, normal, [size.width, size.height, m.boardThick], BOARD_BACK));
   const postTo = ph + liftM + size.height;
   // The posts, by distance from the near end. The far one keeps POST_CLEAR_M off the shoulder's
   // inner edge (the 外側線): at the full swing it stood right beside the line (round 2, 汐留).
   const sin = Math.sin(turn);
-  const farMax = sin > 1e-6 ? (shoulder - 0.04 - POST_CLEAR_M) / sin : size.width;
-  const far = Math.min(size.width - 0.25, Math.max(0.25 + MIN_POST_GAP_M, farMax));
-  for (const t of [0.25, far]) {
-    const foot = near.clone().addScaledVector(dir, t).addScaledVector(normal, -0.05);
+  const farMax = sin > 1e-6 ? (shoulder - m.boardWallGap - POST_CLEAR_M) / sin : size.width;
+  const far = Math.min(size.width - m.postEnd, Math.max(m.postEnd + MIN_POST_GAP_M, farMax));
+  for (const t of [m.postEnd, far]) {
+    const foot = near.clone().addScaledVector(dir, t).addScaledVector(normal, -m.postBehind);
     // On the parapet's top while within its width, else down to the shoulder.
     const inward = foot.clone().sub(p.pos).dot(wallward);
-    const postFrom = inward >= p.hw - 0.02 ? ph : 0;
+    const postFrom = inward >= p.hw - m.postOnWall ? ph : 0;
     const c = foot.setY(p.pos.y + (postFrom + postTo) / 2);
-    boxes.push(box(c, along, normal, [0.06, postTo - postFrom, 0.06], POST));
+    boxes.push(box(c, along, normal, [m.postSide, postTo - postFrom, m.postSide], POST));
   }
 }
 
@@ -320,6 +364,7 @@ function gateAt(
   paving: Quad[],
 ): Omit<GatePlan, "from"> {
   const g = ETC_GATE.value;
+  const m = MARKS_SHAPE;
   const ph = PARAPET_HEIGHT.value;
   const pw = PARAPET_WIDTH.value;
   const left = leftOf(p.travel);
@@ -332,14 +377,14 @@ function gateAt(
     boxes.push(box(c, right, p.travel, [g.legM, top - ph, g.legM], STEEL));
   }
   const beamCentre = offset(p, 0, g.clearM + g.beamDepthM / 2);
-  boxes.push(box(beamCentre, right, p.travel, [2 * legU + g.legM, g.beamDepthM, 0.4], STEEL));
+  boxes.push(box(beamCentre, right, p.travel, [2 * legU + g.legM, g.beamDepthM, m.beamAlong], STEEL));
   // The board on the beam's face toward the cars coming up, over the lane's centre.
   const { width, height } = g.board;
   const c = p.chunk;
   const laneU = p.hw - c.shoulderL - (c.lanes * c.laneWidth) / 2;
-  const boardCentre = offset(p, laneU, g.clearM + g.beamDepthM / 2).addScaledVector(back, 0.22);
-  boxes.push(box(boardCentre, right, p.travel, [width, height, 0.04], BOARD_BACK));
-  const front = boardCentre.clone().addScaledVector(back, 0.021);
+  const boardCentre = offset(p, laneU, g.clearM + g.beamDepthM / 2).addScaledVector(back, m.etcBoardBefore);
+  boxes.push(box(boardCentre, right, p.travel, [width, height, m.etcBoardThick], BOARD_BACK));
+  const front = boardCentre.clone().addScaledVector(back, m.etcBoardFace);
   // Seen from the front (looking up the ramp), "right" is the right of travel.
   const corner = (x: number, y: number) =>
     front
@@ -355,12 +400,12 @@ function gateAt(
     glow: GLOW.etc,
   });
   // The cabinet on the left shoulder, the bar hinged on its side toward the lane.
-  const cabU = p.hw - 0.3;
-  const cab = offset(p, cabU, 0.55).addScaledVector(back, 0.3);
-  boxes.push(box(cab, right, p.travel, [0.36, 1.1, 0.45], CABINET));
-  const pivotU = cabU - 0.2;
-  const pivot = offset(p, pivotU, g.bar.pivotM).addScaledVector(back, 0.3);
-  const length = Math.min(g.bar.maxLengthM, pivotU - (-p.hw + 0.3));
+  const cabU = p.hw - m.cabinetWallGap;
+  const cab = offset(p, cabU, m.cabinetUp / 2).addScaledVector(back, m.cabinetBefore);
+  boxes.push(box(cab, right, p.travel, [m.cabinetAcross, m.cabinetUp, m.cabinetAlong], CABINET));
+  const pivotU = cabU - m.hingeFromCabinet;
+  const pivot = offset(p, pivotU, g.bar.pivotM).addScaledVector(back, m.cabinetBefore);
+  const length = Math.min(g.bar.maxLengthM, pivotU - (-p.hw + m.barTipGap));
   // 「ETC」 on the lane before the gate: its foot toward the cars coming up.
   const t = ETC_ROAD_TEXT.value;
   const d = chain.length > 0 ? dOf(chain, p) : 0;
@@ -368,16 +413,17 @@ function gateAt(
   const d0 = d - t.beforeM - t.along;
   const n = Math.max(1, Math.round(t.along / TEXT_STRIP_M));
   const strips: Quad[] = [];
+  const lift = PAVING_LIFT + m.textOverPaving;
   for (let i = 0; i < n; i++) {
     const a = rampPointAt(chain, d0 + (t.along * i) / n, toLocal);
     const b = rampPointAt(chain, d0 + (t.along * (i + 1)) / n, toLocal);
     if (!a || !b || isCrowded(a, 0) || isCrowded(b, 0)) break;
     strips.push({
       corners: [
-        offset(a, laneU + h, PAVING_LIFT + 0.002),
-        offset(a, laneU - h, PAVING_LIFT + 0.002),
-        offset(b, laneU - h, PAVING_LIFT + 0.002),
-        offset(b, laneU + h, PAVING_LIFT + 0.002),
+        offset(a, laneU + h, lift),
+        offset(a, laneU - h, lift),
+        offset(b, laneU - h, lift),
+        offset(b, laneU + h, lift),
       ],
       facing: UP,
       region: "roadText",
@@ -399,7 +445,9 @@ function dOf(chain: readonly RampLink[], p: Pick<RampPoint, "chunk" | "s">): num
  * The ramp is followed this far from its mouth: past the farthest booth of the shipped entrances
  * (汐留, 202 m up its ramp in OSM) and the assumed range.
  */
-const RAMP_M = Math.max(ETC_GATE.value.toM + 20, 260);
+const RAMP_LEAST_M = 260;
+const RAMP_PAST_M = 20;
+const RAMP_M = Math.max(ETC_GATE.value.toM + RAMP_PAST_M, RAMP_LEAST_M);
 /** An OSM 料金所 counts as on the ramp within this far off its carriageway's edge (m): booths are points
  * on the centre line, or on a booth island beside it. */
 const BOOTH_REACH_M = 3;
@@ -440,7 +488,7 @@ export function planEntranceMarks(
   for (const { d, from } of tries) {
     const p = rampPointAt(chain, d, toLocal);
     if (!p) continue;
-    if (p.chunk.structure === "tunnel" || isCrowded(p, 8)) continue;
+    if (p.chunk.structure === "tunnel" || isCrowded(p, MARKS_SHAPE.gateRoom)) continue;
     const gate = gateAt(chain, p, toLocal, plan.faces, plan.boxes, plan.paving);
     plan.gate = { ...gate, from };
     break;
