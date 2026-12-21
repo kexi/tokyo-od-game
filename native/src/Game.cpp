@@ -41,6 +41,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"help", Action::Help},
                                           {"settings", Action::Settings},
                                           {"credits", Action::Credits},
+                                          {"notes", Action::Notes},
                                           {"minimap", Action::MiniMap},
                                           {"replay", Action::Replay},
                                           {"stats", Action::Stats},
@@ -202,6 +203,8 @@ int Game::rows() const {
         return int(choices.size());
     if (screen == Screen::Credits)
         return int(creditLines(catalog).size());
+    if (screen == Screen::Notes)
+        return int(catalog.notes.size());
     if (screen == Screen::Record)
         return int(tickets.size());
     return int(catalog.starts.size());
@@ -415,7 +418,8 @@ void Game::resetOnRoad(const Match& spawn) {
     stops.clear();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
+    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -489,6 +493,7 @@ void Game::action(Action a, int n) {
         case Screen::Help:
         case Screen::Settings:
         case Screen::Credits:
+        case Screen::Notes:
         case Screen::Record:
         case Screen::Replay:
             action(Back);
@@ -537,7 +542,7 @@ void Game::action(Action a, int n) {
             relocation = home;
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
-        else if (typing() || screen == Screen::Credits || screen == Screen::Record)
+        else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
             selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
         return;
     }
@@ -567,6 +572,9 @@ void Game::action(Action a, int n) {
         break;
     case Credits:
         pauseAt(Screen::Credits);
+        break;
+    case Notes:
+        pauseAt(Screen::Notes);
         break;
     case Settings:
         pauseAt(Screen::Settings);
@@ -903,6 +911,8 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;

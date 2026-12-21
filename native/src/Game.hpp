@@ -6,6 +6,7 @@
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
+#include "StreetLaw.hpp"
 #include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
@@ -86,7 +87,8 @@ enum class Action {
     WideMap,
     MapHere,
     SetDestination,
-    WarpHere
+    WarpHere,
+    Notes
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -107,7 +109,8 @@ enum class Screen {
     Record,
     Replay,
     StartMap,
-    WideMap
+    WideMap,
+    Notes
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -314,6 +317,8 @@ struct Game {
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // How long each street rule's condition has held at this look (checkRules).
+    StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     RoadForm form = RoadForm::Street;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
@@ -421,7 +426,9 @@ struct Game {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
-    float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    float reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
+    StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
     // junction being gone through and the lane held, and where the law last looked.
     static constexpr float neverSeen = -1e9f;
