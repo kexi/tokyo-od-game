@@ -177,7 +177,12 @@ struct Road {
     int elevation = 0, guideClass = 3;
     // The expressway run of a deck chunk (public/data/expressway, `run`); 0 off the expressway.
     std::int64_t run = 0;
+    // This end meets the streets: a bridge street's bank, a ramp's connector or deck at the street.
     bool landA = false, landB = false, waterDeck = false;
+    // The way at grade from a street to a ramp's foot (RampJoin.cpp): a part of the expressway, as the
+    // Web's (roadClass ramp on the ground), so it is a deck too, but it stands on the ground with no slab
+    // or parapets.
+    bool connector = false;
     bool raisedStreet() const { return waterDeck || elevation > 0; }
     float deckSpan() const {
         return std::max(envelope(), width + (waterDeck ? 2 * rules::DECK_SIDEWALK : 0.f));
@@ -206,7 +211,7 @@ struct Road {
     bool stopForward = false, stopBack = false, posted = false;
     bool parking = false, stopping = false, noUturn = false, slow = false;
     int closure = 0;
-    // The chunk of City::decks a deck piece was cut from; -1 off the expressway.
+    // The chunk of City::decks a deck piece was cut from; -1 off the expressway and on a connector.
     int chunk = -1;
     bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
@@ -244,8 +249,14 @@ struct Road {
         return start(sign) + direction(sign) * along + left(direction(sign)) * laneOffset(sign, lane);
     }
     float height(Point p) const { return mix(y0, y1, fraction(p, a, b)); }
-    static constexpr float streetLift = .025f;
-    float pavementLift() const { return deck && !underpass ? .055f : streetLift; }
+    static constexpr float streetLift = .025f, deckLift = .055f;
+    float pavementLift() const { return deck && !underpass && !connector ? deckLift : streetLift; }
+    // The layer of the graph's node at an end, which only roads of that layer share.
+    int endLayer(bool lands) const {
+        if (elevation)
+            return lands ? layer() : elevation + 1;
+        return lands ? 0 : layer();
+    }
 };
 vector<Road> streetBridges(std::span<const Road> raised, std::span<const Road> atGrade,
                            const std::function<float(Point)>& height);
@@ -253,6 +264,10 @@ struct RoadEdge {
     Point a, b;
 };
 constexpr float underpassGrade = .065f;
+// The most a ramp's foot may stand over or under the street it is joined to (m). Why a limit here and
+// none in the Web: with no terrain loaded the streets lie at 0 m and the feet some 4 m up, and a car
+// would be sent up a wall.
+constexpr float footRise = 1.7f;
 void fitUnderpasses(vector<Road>& roads, std::span<const RoadEdge> edges,
                     const std::function<float(Point)>& height);
 struct LaneEvidence {
@@ -320,6 +335,13 @@ struct Stop {
         return std::abs(dot(p - line, left(dir))) <= width * .5f - inset;
     }
 };
+// Where a route ends. On a deck: a place of the expressway, which the street passing under it is not.
+struct RouteGoal {
+    Point p;
+    bool onDeck = false;
+    RouteGoal(Point point, bool deck = false) : p(point), onDeck(deck) {}
+    RouteGoal(float x, float z) : p{x, z} {}
+};
 struct Route {
     static constexpr float arrivalRadius = 22;
     static constexpr float approachRadius = 180;
@@ -371,7 +393,7 @@ struct Graph {
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
-    Route plan(Point p, Point dir, Point goal, float y = 0, std::optional<int> layer = {},
+    Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
                std::span<const Step> blocked = {}) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
@@ -502,6 +524,9 @@ struct City {
     bool collision(Point p, Point dir, float height, float halfWidth = body::OWN_WIDTH_HALF,
                    float halfLength = body::OWN_HALF) const;
     void addWall(Point a, Point b, float bottom, float top);
+    // Whether the player's car may stand at `p` facing `dir`: clear of walls, and on a street off the 歩道
+    // and islands and off the edge of a cut.
+    bool carFits(Point p, Point dir, float height, bool onStreet) const;
     Match spawn(Point p, Point dir = {1, 0}, int layer = 0, bool align = false) const;
 };
 } // namespace tokyo

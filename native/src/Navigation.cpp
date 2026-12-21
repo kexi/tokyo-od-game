@@ -243,9 +243,9 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     for (auto& r : split(segments)) {
         // An elevated street belongs to the local network only at its two banks.
         // A line below the span is never a turn, even where DEM heights agree.
-        const int spanLayer = r.elevation + 1;
-        r.from = insertNode(r.a, r.y0, r.elevation && !r.landA ? spanLayer : r.layer());
-        r.to = insertNode(r.b, r.y1, r.elevation && !r.landB ? spanLayer : r.layer());
+        // A ramp belongs to it only where its connector or its foot meets the street (RampJoin.cpp).
+        r.from = insertNode(r.a, r.y0, r.endLayer(r.landA));
+        r.to = insertNode(r.b, r.y1, r.endLayer(r.landB));
         if (r.from == r.to ||
             !paired.insert(packedKey(std::min(r.from, r.to), std::max(r.from, r.to))).second)
             continue;
@@ -261,15 +261,19 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
         edges.add(id, r.a, r.b);
         roads.push_back(std::move(r));
     }
-    // Foot of a ramp may share a street in plan view. Only an actual foot at grade can join it.
+    // The mouth of an underpass may share a street in plan view. Only an actual one at grade can join it.
+    // Why not the expressway's feet here too, as before: the nearest node within 12 m missed 芝公園入口's
+    // (the street passes 12.6 m ahead with its nearest node 12.9 m off) and stretched 汐留入口's deck
+    // sideways to its. RampJoin.cpp joins them to a point on a street ahead, as the Web does.
     for (size_t i = 0; i < nodes.size(); ++i) {
         auto& node = nodes[i];
-        if (layers[i] == 0 || layers[i] > 1 || node.out.size() != 1)
+        const bool isOpenMouth = layers[i] < 0 && node.out.size() == 1;
+        if (!isOpenMouth)
             continue;
         int best = -1;
-        float range = layers[i] < 0 ? 2.5f : 12;
+        float range = 2.5f;
         corners.visit(node.p, range, [&](int j) {
-            if (layers[j] != 0 || nodes[j].out.empty() || std::abs(levels[i] - levels[j]) > 1.7f)
+            if (layers[j] != 0 || nodes[j].out.empty() || std::abs(levels[i] - levels[j]) > footRise)
                 return;
             const float d = distance(node.p, nodes[j].p);
             if (d < range) {
@@ -515,7 +519,7 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     return route;
 }
 
-Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> layer,
+Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> layer,
                   std::span<const Step> blocked) const {
     const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
@@ -536,6 +540,7 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
     // A few metres' gain at a shop entrance must not send a car around the
     // district again. Keep a margin for braking inside the 22 m arrival radius.
     constexpr float arrivalRadius = Route::arrivalRadius - 4;
+    const Point goal = to.p;
     const float initialGap = distance(p, goal);
     float best = std::numeric_limits<float>::max(), end = 0;
     bool reached = false;
@@ -547,7 +552,9 @@ Route Graph::plan(Point p, Point dir, Point goal, float y, std::optional<int> la
         const float rate = 50.f / std::max(1, road.limit);
         const auto a = road.lanePoint(step.sign, begin), b = road.lanePoint(step.sign, length);
         const float t = fraction(goal, a, b);
-        const float gap = distance(mix(a, b, t), goal) + (road.layer() != 0 ? 30.f : 0.f);
+        // The other level in plan view is not the place: the viaduct over a street, the street under a deck.
+        const bool offLevel = to.onDeck ? !road.deck : road.layer() != 0;
+        const float gap = distance(mix(a, b, t), goal) + (offLevel ? 30.f : 0.f);
         const float travel = (length - begin) * rate;
         const bool near = gap <= arrivalRadius;
         // Beyond the loaded road network the closest endpoint changes

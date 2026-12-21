@@ -27,6 +27,14 @@ void tunnelLighting(Mesh& mesh, size_t first, const Road& r) {
 }
 namespace {
 using namespace rules;
+// Whether a deck's end at `node` is a mouth: a street or a ramp's connector goes on from it.
+bool meetsStreet(const City& city, int node) {
+    const auto& legs = city.graph.nodes[size_t(node)].out;
+    return std::any_of(legs.begin(), legs.end(), [&](Step s) {
+        const auto& leg = city.graph.roads[size_t(s.edge)];
+        return leg.layer() == 0 || leg.connector;
+    });
+}
 void drawBore(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1, float ya, float yb) {
     constexpr F3 up{0, 1, 0};
     const auto d = road.direction();
@@ -68,6 +76,14 @@ void drawBore(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
             mesh.quad(at(0, out, -DECK_SLAB_M), at(1, out, -DECK_SLAB_M), at(1, out, b), at(0, out, a),
                       outside, Concrete, n);
             section(edge - .01f * side, .08f, edge - .01f * side, .23f, -n, rgb(0x686b68), false);
+            // Nothing goes on from the wall at a ramp's mouth: its end is seen.
+            for (const bool last : {false, true}) {
+                if (!meetsStreet(city, last ? road.to : road.from))
+                    continue;
+                const float t = last ? 1.f : 0.f, height = last ? b : a;
+                mesh.quad(at(t, edge, -DECK_SLAB_M), at(t, out, -DECK_SLAB_M), at(t, out, height),
+                          at(t, edge, height), rgb(0xcecdc1), Concrete, xyz(last ? d : -d));
+            }
             continue;
         }
         const float inner = walk * side, out = outer * side;
@@ -148,13 +164,10 @@ void drawDeck(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
     };
     // At a ramp foot, the last station lies on the crossing street's axis.
     // The slab continues to it, but a parapet there would span a live lane.
-    const auto trim = [&](int node, int sign) {
-        if (!road.deck || road.underground)
-            return 0.f;
-        const auto& legs = city.graph.nodes[node].out;
-        const bool surface = std::any_of(legs.begin(), legs.end(),
-                                         [&](Step s) { return city.graph.roads[s.edge].layer() == 0; });
-        if (!surface)
+    const bool opensA = road.deck && meetsStreet(city, road.from),
+               opensB = road.deck && meetsStreet(city, road.to);
+    const auto trim = [&](bool opens, int sign) {
+        if (!opens)
             return 0.f;
         const int pieces = std::max(1, int(std::ceil(road.length() / .25f)));
         for (int i = 0; i < pieces; ++i) {
@@ -171,7 +184,7 @@ void drawDeck(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
         }
         return 1.f;
     };
-    const float start = trim(road.from, 1), end = 1 - trim(road.to, -1);
+    const float start = trim(opensA, 1), end = 1 - trim(opensB, -1);
     for (float side : {-1.f, 1.f}) {
         const auto n = xyz(l * side);
         const float edge = half * side, out = outer * side, foot = bottom * side;
@@ -185,9 +198,10 @@ void drawDeck(Mesh& mesh, const City& city, const Road& road, Point l0, Point l1
             mesh.quad(a, b, b + crown, a + crown, concrete, Concrete, -n);
             mesh.quad(a + crown, b + crown, e + crown, c + crown, lip, Concrete, up);
             mesh.quad(c, e, e + crown, c + crown, concrete, Concrete, n);
-            if (start > 0)
+            // Nothing goes on from a parapet at the mouth: its end is seen.
+            if (opensA)
                 mesh.quad(a, c, c + crown, a + crown, concrete, Concrete, -xyz(d));
-            if (end < 1)
+            if (opensB)
                 mesh.quad(b, e, e + crown, b + crown, concrete, Concrete, xyz(d));
         }
         if (road.embankment) {

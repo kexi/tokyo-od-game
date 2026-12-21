@@ -103,6 +103,20 @@ check-mac-expressway tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/expressway.jsonl
     @out/drive --check-schema log .qa/mac/expressway/latest.jsonl
 
+# 芝公園入口と汐留入口の手前の街路から本線まで自動運転で上がり、必要な地図を取得して保存する
+record-mac-entrances tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/entrances.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/entrances-live >.qa/mac/entrances-live.jsonl
+    @out/drive --check-schema response .qa/mac/entrances-live.jsonl
+    @out/drive --check-schema log .qa/mac/entrances-live/latest.jsonl
+
+# 保存した地図の2つの入口で、手前の街路の車線への着地と、街路からランプを上がって本線に出るまでの違反・接触を検査する
+check-mac-entrances tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/entrances.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/entrances >.qa/mac/entrances.jsonl
+    @out/drive --check-schema response .qa/mac/entrances.jsonl
+    @out/drive --check-schema log .qa/mac/entrances/latest.jsonl
+
 # 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
 record-mac-streets tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

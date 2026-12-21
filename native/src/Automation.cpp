@@ -1267,7 +1267,9 @@ Place Automation::place(const Json& request) const {
         const int spot = catalog.spotNamed(request.at("spot").get<string>());
         if (spot < 0)
             throw Failure("no_match", "No expressway spot of that name");
-        return catalog.spotPlace(spot, request.value("direct", false));
+        // A route to a spot ends on its deck: the way to an entrance is what is driven, not its goal.
+        const bool isRoute = request.at("op") == "route";
+        return catalog.spotPlace(spot, isRoute || request.value("direct", false));
     }
     if (request.contains("query")) {
         const auto hits = catalog.search(game->position(), request.at("query").get<string>());

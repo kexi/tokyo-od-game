@@ -8,12 +8,14 @@ read_rules(xwWarp game/expresswayWarp)
 read_rules(xwRamp world/entranceRamp)
 read_rules(xwGeo expressway/geo)
 read_rules(xwHold game/deckHold)
+read_rules(xwRoads world/expresswayRoads)
 set(header "#pragma once\nnamespace tokyo::rules {\n")
 # Every name must be found as `const NAME = <whole number>;` (exported or not). Why not a looser pattern
 # that takes the first number after the name: a value written as an expression (`2 * 50`) would give
 # its first factor without a word, and the Mac edition alone would put the car elsewhere.
 foreach(key MAX_CHAIN_HOPS MERGE_TRAIL_M EXIT_LEAD_M OPEN_END_REACH_M APPROACH_M APPROACH_REACH_M
-        MIN_APPROACH_M GROUND_END_REACH_M FOOT_REACH_M MAX_BACK_HOPS STRAIGHT_ON_DEG END_CLEARANCE_M TURN_DEG)
+        MIN_APPROACH_M GROUND_END_REACH_M CONNECTOR_REACH_M FOOT_REACH_M MAX_BACK_HOPS STRAIGHT_ON_DEG END_CLEARANCE_M TURN_DEG
+        LANE_WIDE_M)
     string(REGEX MATCH "\nexport const ${key} = ([0-9]+);|\nconst ${key} = ([0-9]+);" found "${xwWarp}")
     set(value "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
     if(NOT found OR value STREQUAL "")
@@ -21,6 +23,20 @@ foreach(key MAX_CHAIN_HOPS MERGE_TRAIL_M EXIT_LEAD_M OPEN_END_REACH_M APPROACH_M
     endif()
     string(APPEND header "inline constexpr int XW_${key} = ${value};\n")
 endforeach()
+# How a ramp's ground end is joined to a street (expresswayRoads.ts joinExpressway, RampJoin.cpp).
+foreach(key RAMP_REACH_M LEAD_M LEG_MAX_DEG VERTEX_CLEARANCE_M EXTENT_MARGIN_M HEADING_BASE_M)
+    string(REGEX MATCH "\nexport const ${key} = ([0-9]+);|\nconst ${key} = ([0-9]+);" found "${xwRoads}")
+    set(value "${CMAKE_MATCH_1}${CMAKE_MATCH_2}")
+    if(NOT found OR value STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${key} from world/expresswayRoads.ts")
+    endif()
+    string(APPEND header "inline constexpr int XW_${key} = ${value};\n")
+endforeach()
+string(REGEX MATCH "\nconst SAMPLE_M = ([0-9]+[.][0-9]+);" found "${xwRoads}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SAMPLE_M from world/expresswayRoads.ts")
+endif()
+string(APPEND header "inline constexpr float XW_SAMPLE_M = ${CMAKE_MATCH_1}f;\n")
 string(REGEX MATCH "\nexport const SEAM_REACH_M = ([0-9]+);" found "${xwRamp}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read SEAM_REACH_M from world/entranceRamp.ts")

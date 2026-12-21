@@ -396,7 +396,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 120,
-          "description": "A named place of the expressway (help expresswaySpots): an exit or a route lands on its deck, an entrance on its ramp near the street. layer and bearing are not used."
+          "description": "A named place of the expressway (help expresswaySpots): an exit or a route lands on its deck, an entrance on the street before its ramp (else on the ramp). layer and bearing are not used."
         },
         "direct": {
           "type": "boolean",
@@ -462,6 +462,12 @@
           "type": "number",
           "minimum": 139.45,
           "maximum": 140.25
+        },
+        "spot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A named place of the expressway (help expresswaySpots): the route ends on its deck, not on a street passing under it."
         }
       },
       "required": ["op"],
@@ -469,6 +475,9 @@
       "oneOf": [
         {
           "required": ["placeId"]
+        },
+        {
+          "required": ["spot"]
         },
         {
           "required": ["start"]
