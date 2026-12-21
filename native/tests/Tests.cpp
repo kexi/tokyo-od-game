@@ -2771,9 +2771,10 @@ vector<float> skylineContents(const Json& t) {
 }
 // The far skyline keeps each municipality to its coarse levels (buildings.ts pruneTree, the Web's own cases
 // from farCity.test.ts): 港区's root and its coarser children, nothing finer than the minimum error, and
-// none of 台東区, whose first content is already the full detail. The walk refines past the screen error,
-// always where a child is no finer (港区's root and a child share 453.677 m), and reads nothing beyond the
-// radius.
+// none of 台東区, whose first content is already the full detail. The walk follows the Web's TilesRenderer
+// (traverseFunctions.js): it refines past the screen error, passes through a tile as coarse as the nearest
+// ancestor it may stop at (港区's root and a child share 453.677 m) without drawing it, and reads nothing
+// beyond the radius.
 void checkSkylinePrune() {
     const auto minato = [] {
         return skylineNode(
@@ -2804,10 +2805,10 @@ void checkSkylinePrune() {
         const auto lo = unproject({east - 100, 100}), hi = unproject({east + 100, -100});
         return Json{{"region", {lo.lon * rad, lo.lat * rad, hi.lon * rad, hi.lat * rad, 0, 100}}};
     };
-    const auto placed = [&](Json tile, float east) {
+    const std::function<Json(Json, float)> placed = [&](Json tile, float east) {
         tile["boundingVolume"] = region(east);
         for (auto& c : tile["children"])
-            c["boundingVolume"] = region(east);
+            c = placed(c, east);
         return tile;
     };
     const auto walked = [](const Json& root) {
@@ -2817,15 +2818,34 @@ void checkSkylinePrune() {
         std::transform(files.begin(), files.end(), out.begin(), [](const auto& f) { return f.error; });
         return out;
     };
-    // 15 km off a 454 m tile is 31 px, under the 40 px target: it stops there, but for a child as coarse.
+    // 15 km off a 454 m tile is 31 px, under the 40 px target: it stops there, a child as coarse or not, as
+    // the Web's TilesRenderer stops (traverseFunctions.js canTraverse looks at the tile's own error only).
     const auto far15 = 15000.f;
     require(walked(placed(skylineNode(454, {skylineNode(300)}), far15)) == vector<float>{454},
             "far skyline: a tile under the screen error stops the walk");
     require(walked(placed(skylineNode(454, {skylineNode(454), skylineNode(300)}), far15)) ==
-                vector<float>{454, 300},
-            "far skyline: a child as coarse as its parent refines it whatever the distance");
+                vector<float>{454},
+            "far skyline: a child as coarse as its parent does not refine a parent under the screen error");
     require(walked(placed(skylineNode(454, {skylineNode(300)}), 0)) == vector<float>{300},
             "far skyline: round the place the finer level replaces the coarser");
+    // Round the place a child as coarse as its parent is passed through (unconditionallyRefine): as a leaf it
+    // is not drawn, and its own children are refined past it whatever their distance.
+    require(walked(placed(skylineNode(454, {skylineNode(454), skylineNode(300)}), 0)) == vector<float>{300},
+            "far skyline: an as-coarse leaf is passed through and not drawn");
+    require(walked(placed(skylineNode(454, {skylineNode(454, {skylineNode(222)}), skylineNode(300)}), 0)) ==
+                vector<float>{222, 300},
+            "far skyline: under an as-coarse tile the finer level is drawn");
+    // A group without content stops under the target as a model does, so 15 km off it draws nothing.
+    require(walked(placed(skylineNode(454, {skylineNode(300)}, nullptr), far15)).empty(),
+            "far skyline: a group under the screen error draws nothing");
+    // A ward's root answers to the joined root (planSkyline's `conditional`): as coarse as it, it is passed.
+    {
+        vector<far::SkylineFile> files;
+        far::coarseFiles(placed(skylineNode(454, {skylineNode(300)}), far15), "https://example.invalid/", {},
+                         files, 454);
+        require(files.size() == 1 && files[0].error == 300,
+                "far skyline: a root as coarse as the joined root is passed through");
+    }
     require(walked(placed(skylineNode(454, {skylineNode(300)}), rules::far::SKYLINE_RADIUS + 1000)).empty(),
             "far skyline: nothing beyond the radius");
 }

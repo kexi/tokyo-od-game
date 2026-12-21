@@ -337,6 +337,8 @@ far_define(FLOOR_FROM environmentTs "export const FLOOR_FROM = ([0-9.]+);")
 far_define(CARPET farGroundTs "export const CARPET = ([0-9.]+);")
 far_define(CITY_GLOW farGroundTs "const CITY_GLOW = ([0-9.]+);")
 far_define(FAR_DEPTH_PUSH farFacadeTs "export const FAR_DEPTH_PUSH = ([0-9.]+);")
+# The façade image's width (m): the far windows' panes are a quarter of it, as the near façade's.
+far_define(FACADE_TILE_W farFacadeTs "const TILE_W = ([0-9.]+);")
 far_object(windowsLook FAR_WINDOWS farFacadeTs)
 foreach(key IN LISTS windowsLook_KEYS)
     string(APPEND farShader "#define WINDOWS_${key} float(${windowsLook_${key}})\\n")

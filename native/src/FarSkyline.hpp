@@ -4,6 +4,7 @@
 #include "FarLightRules.hpp"
 #include "Tileset.hpp"
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -22,7 +23,7 @@ void pruneTree(Json& tile, float minError = rules::far::SKYLINE_MIN_ERROR,
 // The frame the Mac refines the coarse levels for: 1080 rows at the camera's default 56° (Camera::fov).
 // Why not the frame's own as the Web's (TilesRenderer, every frame): the Mac picks the tiles once a fetch,
 // off the render thread, and draws them from every view till the next.
-inline constexpr float screenRows = 1080, screenFov = 56;
+inline constexpr float screenRows = 1080, screenFov = cameraFov;
 // A tile's error in pixels of that frame at a distance (m): TilesRenderer's geometricError / (distance ·
 // 2 tan(fov / 2) / rows).
 float screenError(float geometricError, float distance);
@@ -34,9 +35,12 @@ struct SkylineFile {
 };
 // Walks a (pruned) municipality's tileset from its root as TilesRenderer would round `centre`: a tile whose
 // region lies beyond SKYLINE_RADIUS is left; one is refined while its screen error passes
-// SKYLINE_ERROR_TARGET, or always when a child is no finer than it (unconditionallyRefine: 港区's root and
-// one child share 453.677 m); the content where the walk stops is kept, and an ADD tile's on the way down.
-void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out);
+// SKYLINE_ERROR_TARGET, and passed through whatever its error where it is at least as coarse as the nearest
+// ancestor that is not (`conditional`; unconditionallyRefine: 港区's root and one child share 453.677 m);
+// the content where the walk stops is kept, but for a passed-through tile's, and an ADD tile's on the way
+// down.
+void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out,
+                 float conditional = std::numeric_limits<float>::infinity());
 
 // FarFacadeVertex in Drive.metal, field for field. `layer` is the façade style's (district::textures) until
 // the renderer puts its atlas layer there; `storey` counts the façade's storeys from the building's foot;
@@ -104,8 +108,9 @@ struct SkylinePlan {
     int wards = 0, wardsMissing = 0, rootsMissing = 0;
 };
 // The coarse tiles round `centre`: each root's (prefecture's) municipalities within SKYLINE_RADIUS, nearest
-// first, walked by coarseFiles; their files nearest first.
-SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree);
+// first, walked by coarseFiles; their files nearest first. `joinedError` is the geometric error of the root
+// joining the prefectures (data/plateau/tileset.json), the walk's first ancestor it may stop at.
+SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError);
 
 // The indices a scene draws: of every building but those the city stands one of its own on (that near copy
 // wins, with its windows and its cuts under the decks), into the skyline's vertices laid tile after tile.

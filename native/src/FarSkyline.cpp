@@ -46,33 +46,41 @@ float screenError(float geometricError, float distance) {
 }
 
 namespace {
+// `conditional` is the error of the nearest ancestor the walk may stop at (traverseFunctions.js
+// resetFrameState's nearestConditionalParent): a tile at least as coarse as it, or one pointing at
+// another tileset, may not be stopped at, is passed through whatever its screen error, and is not drawn
+// where the walk ends on it. Why not refine the parent instead, as the Mac once did: that read a ward
+// 13 km off one level finer than the Web and drew the as-coarse leaves the Web never draws.
 void walk(const Json& node, const string& base, Point centre, const tileset::Transform& parent,
-          vector<SkylineFile>& out, int depth) {
+          float conditional, vector<SkylineFile>& out, int depth) {
     const float gap = tileset::gapToTile(node, centre);
     const bool beyond = gap > rule::SKYLINE_RADIUS || depth > 32;
     if (beyond)
         return;
     const auto transform = tileset::combined(parent, node);
     const auto& children = arrayOf(node, "children");
+    const auto uri = tileset::link(node);
     const bool model = renderable(node);
+    const bool pointer = !uri.empty() && !model;
     const float error = errorOf(node);
-    const bool noFiner =
-        std::any_of(children.begin(), children.end(), [&](const Json& c) { return errorOf(c) >= error; });
-    const bool refines =
-        !children.empty() && (!model || noFiner || screenError(error, gap) > rule::SKYLINE_ERROR_TARGET);
+    const bool unconditional = pointer || conditional <= error;
+    // canTraverse: an empty group stops under the target as a model does, and so draws nothing.
+    const bool traverses = unconditional || screenError(error, gap) > rule::SKYLINE_ERROR_TARGET;
+    const bool leaf = !traverses || children.empty();
     const bool additive = node.value("refine", "") == "ADD";
-    if (model && (!refines || additive)) {
-        const auto uri = tileset::link(node);
+    const bool drawn = model && (additive || (leaf && !unconditional));
+    if (drawn)
         out.push_back({uri.starts_with("https://") ? uri : base + uri, transform, error, gap});
-    }
-    if (!refines)
+    if (leaf)
         return;
+    const float below = unconditional ? conditional : error;
     for (const auto& child : children)
-        walk(child, base, centre, transform, out, depth + 1);
+        walk(child, base, centre, transform, below, out, depth + 1);
 }
 } // namespace
-void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out) {
-    walk(root, base, centre, tileset::identity, out, 0);
+void coarseFiles(const Json& root, const string& base, Point centre, vector<SkylineFile>& out,
+                 float conditional) {
+    walk(root, base, centre, tileset::identity, conditional, out, 0);
 }
 
 size_t SkylineTile::bytes() const {
@@ -115,8 +123,9 @@ SkylineTile skylineTile(string url, const vector<Building>& buildings,
                         const std::function<bool(Point)>& cut) {
     SkylineTile tile;
     tile.url = std::move(url);
-    // Geometry.cpp's roof colour, sRGB as the city's vertex colours.
-    constexpr std::array<float, 3> roof{150.f / 255, 150.f / 255, 144.f / 255};
+    // The town's roof colour, sRGB as the city's vertex colours.
+    constexpr auto channel = [](int shift) { return float((district::roofColour >> shift) & 255) / 255; };
+    constexpr std::array<float, 3> roof{channel(16), channel(8), channel(0)};
     for (const auto& b : buildings) {
         const Point p = b.box.center();
         const bool lost = b.faces.empty() || b.top <= b.bottom || b.open || (cut && cut(p));
@@ -124,10 +133,7 @@ SkylineTile skylineTile(string url, const vector<Building>& buildings,
             continue;
         const auto face = district::facade(b);
         const uint32_t seed = seedAt(p);
-        // The city's tone for the building (Geometry.cpp building), so a tower reads alike near and far.
-        const float k = .80f + random01(seed) * .27f;
-        const std::array<float, 3> tone{k, k * (.94f + random01(seed + 1) * .10f),
-                                        k * (.9f + random01(seed + 2) * .17f)};
+        const auto tone = district::wallTone(seed);
         const float code = float(face.use) + (face.shopFront ? .5f : 0.f);
         SkylineBuilding out{b.box, uint32_t(tile.indices.size()), 0};
         const auto emit = [&](const std::array<Corner, 3>& v, Corner n, bool isRoof) {
@@ -149,7 +155,7 @@ SkylineTile skylineTile(string url, const vector<Building>& buildings,
             if (!n)
                 continue;
             // As the city's walls: a roof faces up, a wall out of the building's middle.
-            const bool isRoof = std::abs((*n)[1]) > .55f;
+            const bool isRoof = std::abs((*n)[1]) > district::roofSlope;
             const Point outward{v[0][0] - p.x, v[0][2] - p.z};
             const bool flips = isRoof ? (*n)[1] < 0 : (*n)[0] * outward.x + (*n)[2] * outward.z < 0;
             if (flips)
@@ -260,11 +266,12 @@ size_t SkylineCache::size() const {
     return items.size();
 }
 
-SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree) {
+SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf& tree, float joinedError) {
     SkylinePlan plan;
     struct Ward {
         float gap;
         string url;
+        float conditional;
     };
     vector<Ward> wards;
     for (const auto& url : roots) {
@@ -273,12 +280,16 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
             ++plan.rootsMissing;
             continue;
         }
+        // The pointers to the municipalities' tilesets are passed through, so a ward's root answers to the
+        // prefecture's root, or past it to the joined root where the prefecture's is as coarse (both 50 km).
+        const float own = errorOf(root->at("root"));
+        const float conditional = joinedError <= own ? joinedError : own;
         for (const auto& ward : arrayOf(root->at("root"), "children")) {
             const auto path = tileset::link(ward);
             const float gap = tileset::gapToTile(ward, centre);
             const bool within = path.ends_with(".json") && gap <= rule::SKYLINE_RADIUS;
             if (within)
-                wards.push_back({gap, path});
+                wards.push_back({gap, path, conditional});
         }
     }
     std::sort(wards.begin(), wards.end(),
@@ -291,7 +302,7 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
             continue;
         }
         const auto base = ward.url.substr(0, ward.url.rfind('/') + 1);
-        coarseFiles(root->at("root"), base, centre, plan.files);
+        coarseFiles(root->at("root"), base, centre, plan.files, ward.conditional);
     }
     std::stable_sort(plan.files.begin(), plan.files.end(), [](const SkylineFile& a, const SkylineFile& b) {
         return std::tie(a.distance, a.url) < std::tie(b.distance, b.url);

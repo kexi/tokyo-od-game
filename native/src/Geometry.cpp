@@ -638,11 +638,10 @@ class Builder {
         const auto wall = face.shopFront ? ShopWall : (plain ? ResidentialWall : Wall);
         const auto firstVertex = mesh.vertices.size();
         const auto texture = tex.find(district::textures[face.style]);
-        const float k = .80f + random01(seed) * .27f;
+        const auto shade = district::wallTone(seed);
         // The shader normalizes ground-floor parallax by the fractional storey height.
-        F4 tone = {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f),
-                   float(face.use) + .1f * face.storeyM};
-        const auto roofColor = rgb(0x969690);
+        F4 tone = {shade[0], shade[1], shade[2], float(face.use) + .1f * face.storeyM};
+        const auto roofColor = rgb(district::roofColour);
         if (!b.faces.empty()) {
             for (const auto& tri : b.faces) {
                 const auto a = xyz(tri.p[0], tri.y[0]), c = xyz(tri.p[2], tri.y[2]),
@@ -654,7 +653,7 @@ class Builder {
                     mesh.tri(a, v, c, rgb(bottom ? 0x817e72 : 0xadb0ad), Concrete, outward);
                     continue;
                 }
-                const bool roof = std::abs(normal.y) > .55f;
+                const bool roof = std::abs(normal.y) > district::roofSlope;
                 if (!roof && simd_dot(normal, a - xyz(p, a.y)) < 0)
                     normal = -normal;
                 if (roof && normal.y < 0)

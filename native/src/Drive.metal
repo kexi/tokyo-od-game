@@ -988,9 +988,9 @@ vertex FarFacade farSkyline(uint id [[vertex_id]],const device FarFacadeVertex* 
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
 }
-// No window by window, no rooms, no rain: a wall is its style's average colour and window share (the
-// façade image's last level), lit at night storey by storey by the hour's share for its use, the share
-// itself once a storey is under a pixel; then the same haze as everything else.
+// No window images, no rooms, no rain: a wall is its style's average colour and window share (the façade
+// image's last level), lit at night pane by pane and storey by storey by the hour's share for its use, the
+// share itself once a storey is under a pixel; then the same haze as everything else.
 fragment float4 farFacade(FarFacade v [[stage_in]],constant Globals& g [[buffer(1)]],
                           texture2d_array<float> images [[texture(0)]]) {
     const float day=g.sun.w,dusk=g.sky.x,rain=g.up.w;
@@ -1009,12 +1009,27 @@ fragment float4 farFacade(FarFacade v [[stage_in]],constant Globals& g [[buffer(
     col+=airlight(reflect(-view,n),g)*share*(.07+.75*f2*f2+.095);
     if(wall){
         const uint use=min(uint(v.code),3u);
-        const float rate=float(g.windows[use].x)*(1./255.);
+        // The hour's share and whole-floor correlation for the use (windowRate).
+        const float2 rate=float2(g.windows[use])*(1./255.);
         const float seed=hash(v.tone.rg*float2(241.,521.));
-        const float most=clamp(rate*(seed+WINDOWS_spread),0.,WINDOWS_most);
+        const float most=clamp(rate.x*(seed+WINDOWS_spread),0.,WINDOWS_most);
         const float pick=hash(float2(floor(v.storey)+.5,seed*313.));
+        // Pane by pane while a pane is over a pixel, as the city's windows choose theirs (windowLight): the
+        // correlated share of them follows the storey's draw, the rest their own. The near façade's panes
+        // are a quarter of its image's width (TILE_W), along the wall as its uv runs (Geometry.cpp coords).
+        // Why not the Web's storey for all of it: lit storeys ran edge to edge as white bands, brighter
+        // than any street the near town lights pane by pane, and the seam between the two showed.
+        float2 side=float2(n.z,-n.x);
+        side*=rsqrt(max(dot(side,side),1e-6));
+        const float across=dot(v.point.xz,side)/(FACADE_TILE_W*.25);
+        const float2 pane=float2(floor(across),floor(v.storey))+seed*float2(173.,311.);
+        const float choice=hash(pane.yx+6.27)<rate.y?pick:hash(pane);
+        // Under a pixel a pane is its storey's share: the correlated part lit with the storey, the rest at
+        // the building's share. Both average to `most`, so the far towers' level is the Web's.
+        const float row=mix(most,step(pick,most),rate.y);
+        const float paneUnder=smoothstep(WINDOWS_fadeFrom,WINDOWS_fadeTo,fwidth(across));
         const float under=smoothstep(WINDOWS_fadeFrom,WINDOWS_fadeTo,fwidth(v.storey));
-        float on=mix(step(pick,most),most,under);
+        float on=mix(mix(step(choice,most),row,paneUnder),most,under);
         // A shop front's first storey takes the shops' share of the hour (Globals.controls.x), as near.
         const bool shopStorey=fract(v.code)>.25&&v.storey>=0.&&v.storey<1.&&under<.5;
         if(shopStorey)on=g.controls.x;

@@ -170,7 +170,7 @@ struct WalkerPose {
 };
 struct Camera {
     F3 eye{}, target{};
-    float fov = 56;
+    float fov = cameraFov;
     // Not always the world's +Y: the driver's seat passes the body's +Y so the horizon leans
     // with the car. Projection squares it to the line of sight, so it need not be exact.
     F3 up{0, 1, 0};
