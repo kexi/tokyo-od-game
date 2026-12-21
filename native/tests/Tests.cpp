@@ -20,10 +20,13 @@
 #include "Overlay.hpp"
 #include "Platform.hpp"
 #include "Projection.hpp"
+#include "ReleaseNotes.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
+#include "StreetRules.hpp"
 #include "Tiles.hpp"
+#include <fstream>
 #include <unistd.h>
 
 using namespace tokyo;
@@ -73,6 +76,12 @@ void checkDesktopFrames() {
             "an unfocused launch paints the title without advancing the game");
     require(desktopFrame(true, false, false) == DesktopFrame::Idle,
             "a background window sleeps after its pending frame was submitted");
+    for (const bool pending : {false, true})
+        require(desktopFrame(true, false, pending, true) == DesktopFrame::Load,
+                "a window behind another one goes on loading and shows it, without advancing the game");
+    require(desktopFrame(true, true, false, true) == DesktopFrame::Animate &&
+                desktopFrame(false, false, true, true) == DesktopFrame::Idle,
+            "loading changes nothing for a focused window or a hidden one");
     for (const bool pending : {false, true}) {
         require(desktopFrame(true, true, pending) == DesktopFrame::Animate,
                 "a focused window advances and draws even if the title was already shown");
@@ -108,7 +117,9 @@ void checkOptics(const fs::path& root) {
         return string(bytes.begin(), bytes.end());
     }();
     for (const char* anchor :
-         {"float3(1.13,1.13,1.09),g.sun.w)*(1.25", "1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu)",
+         {"float3(1.13,1.13,1.09),g.sun.w)*(1.25",
+          "sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))",
+          "constant float3 sunTint=float3(1,.76,.52);", "constant float sunDisc=16.;",
           "horizon=mix(float3(.036,.048,.083)", "float3(1.,.96,.79)*(.07+v.lights.x*5.)",
           "float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8)", "g.sky.y*(.91+.68*(1.-g.sun.w)",
           "c*(curve/max(bright,1e-4))*o.scale*street(s.a)"})
@@ -135,21 +146,33 @@ void checkOptics(const fs::path& root) {
         const auto& mode = bloomMode(i);
         const bool off = mode.levels == 0;
         if (off) {
-            require(postPasses(mode) == 1, "with the bloom off only the compose runs");
+            require(postPasses(mode, false) == 2 && postPasses(mode, true) == 2 && ghostLevel(mode) < 0,
+                    "with the bloom off only the sun's probe and the compose run, and no lamps' ghosts");
             continue;
         }
         ++chained;
         const int first = firstLevel(mode);
         require((chainFirst << first) == mode.first && first + mode.levels <= chainLevels,
                 "each mode's levels are a run of the one allocated chain");
-        require(postPasses(mode) == 2 * mode.levels,
-                "a prefilter, a down and an up per level pair, the compose");
+        require(postPasses(mode, false) == 2 * mode.levels + 1 &&
+                    postPasses(mode, true) == 2 * mode.levels + 2,
+                "the sun's probe, a prefilter, a down and an up per level pair, the isolation when there are "
+                "lamps' ghosts, the compose");
     }
     require(chained == 2 && bloomIndex("low") >= 0 && firstLevel(bloomMode(bloomIndex("low"))) == 1 &&
                 bloomMode(bloomIndex("low")).levels == 4,
             "low starts at a quarter with four levels");
     require(bloomMode(rules::optics::defaultBloom).name == string("high") && bloomIndex("ultra") < 0,
             "the Web's high preset is the default");
+    // bloom.ts levels[min(GHOST_LEVEL, levels − 1)] of each mode's own run: 1/8 for 高, 1/16 for 低.
+    const auto& highMode = bloomMode(bloomIndex("high"));
+    const auto& lowMode = bloomMode(bloomIndex("low"));
+    require(ghostLevel(highMode) == 2 && ghostLevel(lowMode) == 3 &&
+                chainFirst << ghostLevel(highMode) == 8 && chainFirst << ghostLevel(lowMode) == 16,
+            "the lamps' ghosts mirror the 1/8 level at 高 and the 1/16 level at 低");
+    require(ghostLevelFrom(firstLevel(highMode)) == 2 && ghostLevelFrom(firstLevel(lowMode)) == 3 &&
+                ghostLevelFrom(chainLevels) < 0,
+            "the compose finds the ghost level of the mode that starts at its first level");
 
     Frame frame;
     frame.hour = 21.25f;
@@ -258,6 +281,144 @@ void checkBlur() {
     const auto report = describe(full);
     require(report["active"] == true && report["focus"].size() == 2 && describe(aside)["focus"].is_null(),
             "the API reports the focus, or null when it is out of view");
+}
+// The lens flare (lensFlare.ts) and the lamps' ghosts (bloom.ts), as tests/lensFlare.test.ts and
+// tests/bloomGhosts.test.ts check them on the Web.
+void checkFlare() {
+    using namespace optics;
+    namespace fl = rules::optics::flare;
+    namespace gh = rules::optics::ghosts;
+    const auto close = [](float a, float b, float tolerance = 1e-5f) { return std::abs(a - b) <= tolerance; };
+    require(flareModeCount == 2 && flareIndex("on") >= 0 && flareIndex("off") >= 0 &&
+                flareIndex("high") < 0 && flareMode(rules::optics::defaultFlare).name == string("on") &&
+                flareOn(flareIndex("on")) && !flareOn(flareIndex("off")),
+            "the レンズフレア row is the Web's: あり and なし, あり by default (PRESETS.high)");
+
+    // Looking north (−z) from 2 m, as the Web's test camera, at 60° and 16:9.
+    const Camera north{{10, 2, -5}, {10, 2, -100}, 60};
+    const auto ahead = sunOnScreen(F3{0, 0, -1}, north, 1600, 900);
+    require(ahead.inView && close(ahead.uv.x, .5f) && close(ahead.uv.y, .5f),
+            "the sun straight ahead is at the centre of the picture");
+    const auto high = sunOnScreen(simd_normalize(F3{0, .3f, -1}), north, 1600, 900);
+    const auto right = sunOnScreen(simd_normalize(F3{.3f, 0, -1}), north, 1600, 900);
+    require(high.inView && high.uv.y < .5f && right.uv.x > .5f,
+            "a higher sun is above the centre (uv from the top left), one to the east right of it");
+    for (const F3 direction : {F3{0, 0, 1}, simd_normalize(F3{0, .2f, 1}), simd_normalize(F3{0, 1, -.2f}),
+                               simd_normalize(F3{1, 0, -.1f})})
+        require(!sunOnScreen(direction, north, 1600, 900).inView,
+                "a sun behind the eye or outside the picture is not in view");
+
+    require(flareStrength(0, 40, 0) == 0 && flareStrength(1, 40, 0) == 1 &&
+                close(flareStrength(.5f, 40, 0), .5f),
+            "the flare follows what the probe saw: none for a hidden sun, full for a clear one");
+    require(flareStrength(1, 2, 0) == 1 && flareStrength(1, -.5f, 0) == 0 && flareStrength(1, .5f, 0) > 0 &&
+                flareStrength(1, .5f, 0) < 1,
+            "the flare is whole from 2° up and gone as the disc sinks to −0.5°");
+    require(flareStrength(1, 40, .15f) == 1 && flareStrength(1, 40, .6f) == 0 && flareStrength(1, 40, 1) == 0,
+            "cloud takes the flare away from 0.15 and fully by 0.6, before the deck closes");
+
+    require(
+        std::any_of(std::begin(fl::GHOSTS), std::end(fl::GHOSTS), [](const auto& g) { return g.at > 0; }) &&
+            std::any_of(std::begin(fl::GHOSTS), std::end(fl::GHOSTS), [](const auto& g) { return g.at < 0; }),
+        "the ghosts lie on the line through the centre on both sides of it");
+    int hexes = 0;
+    for (const auto& ghost : fl::GHOSTS) {
+        require(std::abs(ghost.at - 1) > .2f && ghost.radius > 0 && ghost.radius < .3f && ghost.gain > 0,
+                "no ghost sits on the sun, each is smaller than a third of the picture and lit");
+        hexes += ghost.hex ? 1 : 0;
+    }
+    require(hexes == 3, "three of the seven ghosts are the aperture's hexagon (every row read whole)");
+
+    // The probe's ring is inside the Mac's disc where it is whole (Drive.metal sunDiscEdge): changing
+    // the disc in the sky shader without the probe fails here.
+    const float core = std::acos(rules::optics::sky::SUN_DISC_FULL_COS);
+    require(fl::PROBE_RADIUS * fl::TAP_RING < core && close(fl::PROBE_RADIUS * fl::TAP_RING, .0039f) &&
+                close(core, .00447f, 1e-4f),
+            "the probe's taps (0.0039 rad) fall inside the sky's whole disc (0.0045 rad)");
+    // 10.07: a high-beam headlamp, .07 + 2 × 5 in Drive.metal (the anchor in checkOptics holds it).
+    require(rules::optics::sky::SUN_DISC * rules::optics::sky::DISC_DIM_SHARE > 10.07f &&
+                rules::optics::sky::DISC_DIM_SHARE < rules::optics::sky::DISC_BRIGHT_SHARE &&
+                rules::optics::sky::DISC_BRIGHT_SHARE < 1,
+            "the probe's dim threshold (a share of Drive.metal's disc) is above a high-beam headlamp, "
+            "and its bright one within the disc");
+
+    // The reading settles as lensFlare.ts's visibility does (min(1, dt / SETTLE_S)).
+    require(flareSettle(0) == 0 && flareSettle(fl::SETTLE_S) == 1 && flareSettle(1) == 1 &&
+                close(flareSettle(1.f / 60), 1.f / 60 / fl::SETTLE_S),
+            "no time keeps the reading, SETTLE_S or more takes the raw one, a frame moves dt / SETTLE_S");
+    const auto settled = [](float hz, float seconds, float from, float to) {
+        float value = from;
+        for (int i = 0; i < int(std::lround(seconds * hz)); ++i)
+            value += (to - value) * flareSettle(1 / hz);
+        return value;
+    };
+    require(settled(60, 1.f / 60, 1, 0) >= .75f && settled(60, 1.f / 60, 1, 0) < .85f,
+            "a pole hiding the sun for one frame at 60 Hz dims the flare by about a fifth, not away");
+    require(std::abs(settled(60, .25f, 0, 1) - settled(120, .25f, 0, 1)) < .01f &&
+                settled(60, .25f, 0, 1) > .95f && settled(144, .25f, 0, 1) > .95f,
+            "the sun coming out settles alike at 60, 120 and 144 Hz, nearly whole in a quarter second");
+
+    for (const auto& tap : gh::LAMP_GHOST_TAPS)
+        require(tap.scale < 0 && std::abs(tap.scale) <= 1.4f,
+                "a lamp's ghost is turned through the centre and at most 1.4 times as large");
+
+    // The morning sun (7:00) from a level camera facing it: in view, cap 1, no lamps' ghosts by day.
+    const auto morning = daylightAt(7);
+    const Camera facing{{0, 2, 0}, F3{0, 2, 0} + morning.sun, 50};
+    const auto clear =
+        flare(morning.sun, morning.elevation, 0, 1 - morning.day, facing, 1920, 1080, true, true);
+    require(clear.inView && clear.sun && close(clear.sun->x, .5f) && close(clear.sun->y, .5f) &&
+                clear.cap == 1 && clear.ghosts == 0,
+            "the morning sun ahead is in view at the centre, whole, with no lamps' ghosts");
+    const float ry = std::tan(fl::PROBE_RADIUS) / std::tan(25 * float(rad)) * .5f;
+    require(close(clear.ring.y, ry * fl::TAP_RING) && close(clear.ring.x, ry * fl::TAP_RING * 1080 / 1920),
+            "the probe's ring is TAP_RING of its radius, in the picture's height and width");
+    require(!flare(morning.sun, morning.elevation, 0, 0, facing, 1920, 1080, false, true).inView,
+            "with レンズフレア なし the sun is not measured");
+    require(!flare(morning.sun, fl::MEASURE_FROM - .5f, 0, 0, facing, 1920, 1080, true, true).inView &&
+                flare(morning.sun, fl::MEASURE_FROM + .5f, 0, 0, facing, 1920, 1080, true, true).inView,
+            "the sun is measured only above MEASURE_FROM (lensFlare.ts)");
+    require(flare(morning.sun, morning.elevation, 1, 0, facing, 1920, 1080, true, true).cap == 0,
+            "rain takes the flare away");
+    const auto night = flare(morning.sun, -40, 0, 1, facing, 1920, 1080, true, true);
+    require(close(night.ghosts, fl::LAMP_GHOSTS) && night.cap == 0 && !night.inView,
+            "at night the lamps' ghosts are LAMP_GHOSTS and the sun gives no flare");
+    require(flare(morning.sun, -40, 0, 1, facing, 1920, 1080, true, false).ghosts == 0 &&
+                flare(morning.sun, -40, 0, 1, facing, 1920, 1080, false, true).ghosts == 0,
+            "no lamps' ghosts without the bloom's chain or with the flare off");
+    require(
+        close(flare(morning.sun, -40, 0, .6f, facing, 1920, 1080, true, true).ghosts, fl::LAMP_GHOSTS * .5f),
+        "the ghosts come in between the night factors 0.3 and 0.9 (half at 0.6)");
+
+    const auto look = facingSunAt(morning.sun, F2{.3f, .3f}, 50, 16 / 9.f);
+    const Camera past{{0, 150, 0}, F3{0, 150, 0} + look, 50};
+    const auto placed = flare(morning.sun, morning.elevation, 0, 0, past, 1920, 1080, true, true);
+    require(placed.inView && placed.sun && std::abs(placed.sun->x - .3f) < .02f &&
+                std::abs(placed.sun->y - .3f) < .02f,
+            "a view turned past the sun puts it near the uv it was aimed at");
+
+    Frame frame;
+    frame.hour = 7;
+    frame.camera = facing;
+    const auto lens = opticsFor(frame, 1920, 1080);
+    require(lens.flare.x == 1 && lens.flare.y == 1 && lens.flare.w == fl::TAP_COUNT &&
+                close(lens.sun.x, .5f) && lens.halo.x == fl::HALO_RADIUS && lens.burst.w == fl::BURST_GAIN &&
+                lens.shape.w == fl::GHOST_GAIN && lens.ghostPlace[3].x == fl::GHOSTS[3].at &&
+                lens.ghostPlace[3].z == fl::GHOSTS[3].gain && lens.ghostPlace[3].w == 1 &&
+                lens.ghostTint[6].y == fl::GHOSTS[6].tint[1] &&
+                lens.lampTaps[1].x == gh::LAMP_GHOST_TAPS[1].scale && lens.isolation.w == gh::GHOST_FADE,
+            "the flare's place, strength and tables reach the shader as lensFlare.ts and bloom.ts have them");
+    require(lens.settle.x == 1 && lens.settle.y == fl::DRAW_FROM && lens.settle.z == fl::EXPOSURE_FLOOR,
+            "a frame of its own takes the raw reading, drawn from DRAW_FROM over EXPOSURE_FLOOR");
+    frame.flareSettle = .25f;
+    require(opticsFor(frame, 1920, 1080).settle.x == .25f, "the frame's settling reaches the shader");
+    frame.effects.lensFlare = flareIndex("off");
+    const auto off = opticsFor(frame, 1920, 1080);
+    require(off.flare.x == 0 && off.flare.z == 0, "なし measures no sun and draws no lamps' ghosts");
+    const auto report = describe(clear);
+    require(report["inView"] == true && report["sunUv"].size() == 2 && report["cap"] == 1 &&
+                describe(night)["sunUv"].is_null(),
+            "the API reports the sun's place, or null when it is out of view");
 }
 void checkProjection() {
     const Projection view(Camera{{0, 3, 0}, {0, 3, -1}, 90}, 1920, 1080);
@@ -776,6 +937,30 @@ void checkJunctions() {
                 "crossing vehicles cannot have green together");
     }
 }
+// リリースノート from the bundle's release-notes/ (ReleaseNotes.hpp): newest first, the running version
+// marked, Markdown marks gone, every line within the screen's width.
+void checkReleaseNotes(const Catalog& catalog, const fs::path& root) {
+    using notes::Kind;
+    require(notes::plain("a **b** `c` [d](https://x.example) e") == "a b c d e", "notes lose their marks");
+    const auto lines =
+        notes::noteLines("9.0.0", "---\ndate: 2030-01-02\n---\n\nIntro\nmore\n\n### New\n\n- one\n", 62);
+    require(lines.size() == 4 && lines[0].kind == Kind::Version &&
+                lines[0].text == "バージョン 9.0.0・2030-01-02",
+            "a note's title is its version and date");
+    require(lines[1].kind == Kind::Text && lines[1].text == "Intro more", "a paragraph joins its lines");
+    require(lines[2].kind == Kind::Heading && lines[3].kind == Kind::Item, "headings and items");
+    require(notes::noteLines("9.0.0", "no front matter", 62).empty(), "a note without a date is skipped");
+    const auto wrapped = notes::noteLines(
+        "9.0.0", "---\ndate: 2030-01-02\n---\n- " + string(40, 'x') + " " + string(40, 'y') + "\n", 30);
+    require(wrapped.size() == 3 && !wrapped[1].continued && wrapped[2].continued, "a long item wraps");
+    std::ifstream release(root / "release.txt");
+    string version;
+    std::getline(release, version);
+    require(!catalog.notes.empty() && catalog.notes[0].kind == Kind::Version, "release notes in the bundle");
+    require(catalog.notes[0].text.find(version + "・") != string::npos &&
+                catalog.notes[0].text.find("今のバージョン") != string::npos,
+            "the running version's notes come first, marked");
+}
 void checkBlankTerrain() {
     constexpr float blank = std::numeric_limits<float>::quiet_NaN();
     DEM dem{Tile::at({}, 15), vector<float>(256 * 256, blank)};
@@ -1061,7 +1246,7 @@ void checkExpressway(const fs::path& root) {
     using namespace rules;
     const auto dir = root / "data" / "expressway";
     const auto meta = readJson(dir / "meta.json");
-    size_t profiles = 0, pieces = 0, supported = 0;
+    size_t profiles = 0, pieces = 0, supported = 0, postedOnly = 0;
     float worst = 0;
     for (const auto& entry : fs::directory_iterator(dir)) {
         const auto& file = entry.path();
@@ -1090,6 +1275,16 @@ void checkExpressway(const fs::path& root) {
             require(
                 std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.run == run && run; }),
                 "every piece of a chunk keeps its expressway run, which tells a merge from a lane change");
+            // expresswayRoads.ts limitOf: posted, else maxspeed, else the statutory limit.
+            const auto tag = [&](const char* key) {
+                const auto value = chunk.find(key);
+                return value != chunk.end() && value->is_number() ? value->get<int>() : 0;
+            };
+            const int posted = tag("posted"), maxspeed = tag("maxspeed");
+            const int limit = posted ? posted : maxspeed ? maxspeed : int(law::statutoryLimitKmh);
+            postedOnly += posted && !maxspeed;
+            require(std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.limit == limit; }),
+                    "a deck takes the posted speed of its chunk before the OSM maxspeed, as the plates show");
             supported += piers.size();
             for (const auto& pier : piers)
                 require(pier.top > pier.bottom && pier.across > 0,
@@ -1125,6 +1320,8 @@ void checkExpressway(const fs::path& root) {
     }
     require(profiles > 0 && supported == meta.at("counts").at("piers"),
             "all shipped expressway tiles were read");
+    require(postedOnly > 0,
+            "the shipped decks include chunks posted with no maxspeed, so the order is tested");
     log("deck_profiles_tested",
         {{"profiles", profiles}, {"pieces", pieces}, {"piers", supported}, {"maxErrorM", worst}});
     require(worst <= SURFACE_TOLERANCE_M,
@@ -1612,6 +1809,29 @@ void checkTreeKinds(const Catalog& catalog) {
                 season::addedKind(float(rules::trees::addedSpecies[0].weight / total) + 1e-4f) ==
                     of(rules::trees::addedSpecies[1].species),
             "an added row's species is drawn by the survey's weights, in the table's order");
+    const auto scale = [](Form form, float height, float spread) {
+        const auto [across, up] = season::treeScale(form, height, spread);
+        return std::pair{across, up};
+    };
+    require(scale(Form::cone, 10, 3.6f) == std::pair{1.f, 1.f} &&
+                scale(Form::vase, 6, 3.5f) == std::pair{.5f, .5f} &&
+                scale(Form::cone, 10, 50) == std::pair{float(rules::trees::stretchMost), 1.f} &&
+                scale(Form::cone, 10, .1f) == std::pair{float(rules::trees::stretchLeast), 1.f},
+            "a crown is scaled up by the tree's height and across by its spread, within STRETCH of up");
+    require(season::treeNode(Form::cone, 0) == "Cone0" && season::treeNode(Form::weeping, 2) == "Weeping2",
+            "a crown's model is named as the Web's treeNode names the glb's nodes");
+    // The Web's textSeed of the same texts (node, streetTreePlan.ts's formula), a surrogate pair too.
+    const auto near = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+    require(near(season::textSeed("local:17461,5466:species"), 0.66158804600127041) &&
+                near(season::textSeed("national:17457,5467:species"), 0.35444066138006747) &&
+                near(season::textSeed("晴海通り:species"), 0.70920340390875936) &&
+                near(season::textSeed("𠮷野:species"), 0.63941815099678934),
+            "a street's key hashes to the Web's number, Japanese and past the basic plane included");
+    const auto station = project(139.7671, 35.6812);
+    require(season::addedStreet(station, 3) == "local:17471,5489" &&
+                season::addedStreet(station, 0) == "national:17471,5489" &&
+                season::addedStreet(station, 1) == "prefectural:17471,5489",
+            "an unnamed street is keyed by its GSI kind and the Web's neighbourhood cell");
 }
 void checkGameClock(const Catalog& catalog, City& city) {
     Game game(catalog, city);
@@ -1682,6 +1902,130 @@ void checkClockApi(const Catalog& catalog) {
                 now(next).at("hour") == 9.5,
             "ending the day through the API moves to the next date across the year");
 }
+// One day of a JMA tide table as the Web's tests/water.test.ts writes it: 24 heights of 3 columns,
+// the year, month and day of 2 columns, the station, then 14 high and low waters of 4.
+string tideLine(int yy, int mm, int dd, const std::array<int, 24>& cm) {
+    string line;
+    char cell[8];
+    for (const int v : cm) {
+        std::snprintf(cell, sizeof cell, "%3d", v);
+        line += cell;
+    }
+    std::snprintf(cell, sizeof cell, "%2d%2d%2d", yy, mm, dd);
+    line += cell;
+    line += "TK";
+    for (int i = 0; i < 14; ++i)
+        line += "9999";
+    return line;
+}
+string tideText(int days, int yy = 26, std::function<int(int, int)> height = {}) {
+    string text;
+    for (int d = 0; d < days; ++d) {
+        std::array<int, 24> cm{};
+        for (int h = 0; h < 24; ++h)
+            cm[h] = height ? height(d, h) : 100 + h;
+        text += tideLine(yy, 1, 1 + d % 28, cm) + "\n";
+    }
+    return text;
+}
+void checkTide() {
+    using namespace tide;
+    require(std::abs(DATUM - -1.141f) < 1e-6f && std::abs(AMPLITUDE - .911f) < 1e-5f,
+            "the datum and the spring high water above the mean come from tide.ts");
+    require(tableUrl(2026) == "https://www.data.jma.go.jp/kaiyou/data/db/tide/suisan/txt/2026/TK.txt",
+            "a year's table is fetched from tide.ts's URL with that year in it");
+    const auto table = parseTable(tideText(365));
+    require(table && table->year == 2026 && table->hourly.size() == 365 * 24 &&
+                std::abs(table->hourly[5] - (1.05f + DATUM)) < 1e-5f,
+            "a year of lines reads as T.P. metres per hour, cm above the datum, and the year");
+    require(parseTable(tideText(366, 28)) && parseTable(tideText(366, 28))->hourly.size() == 366 * 24,
+            "a leap year's 366 days are all read");
+    require(!parseTable(tideText(364)), "fewer than 365 days is not a year's table");
+    string shortLines;
+    for (int d = 0; d < 365; ++d)
+        shortLines += tideText(1).substr(0, 79) + "\n";
+    require(!parseTable(shortLines), "lines shorter than a day's 80 columns are not days");
+    auto letters = tideText(365);
+    const size_t lineBytes = tideText(1).size();
+    letters[lineBytes * 2 + 10] = 'x';
+    require(!parseTable(letters), "a column that is not a number refuses the table");
+    auto blank = tideText(365);
+    blank.replace(3, 3, "   ");
+    require(!parseTable(blank), "a blank column is a hole in the table, not a height at the datum");
+    const auto signs = parseTable(tideText(365, 26, [](int, int h) { return h == 0 ? -5 : 100; }));
+    require(signs && std::abs(signs->hourly[0] - (-.05f + DATUM)) < 1e-5f,
+            "a height below the datum reads with its sign, as Number() reads it");
+    const auto empty = readTable("", 2026);
+    const auto other = readTable(tideText(365, 27), 2026);
+    const auto broken = readTable("not a table", 2026);
+    const auto good = readTable(tideText(365), 2026);
+    require(std::get_if<string>(&empty) && std::get<string>(empty) == "not published" &&
+                std::get_if<string>(&other) && std::get<string>(other) == "table of 2027" &&
+                std::get_if<string>(&broken) && std::get<string>(broken) == "unreadable table" &&
+                std::get_if<Table>(&good),
+            "a 404's empty body, another year's table and unreadable text are failures with a reason");
+    // 2026-01-01 00:30 JST is 2025-12-31 15:30 UTC.
+    require(hourOfYear(std::time_t(1767195000)) == HourOfYear{2026, .5},
+            "the hours of the year are counted from 1 January 00:00 in Japan");
+    require(hourOfYear(momentOf({2026, 3, 1}, 6.5f)) == HourOfYear{2026, (31 + 28) * 24 + 6.5},
+            "the game's moment is already the day and hour in Japan");
+    Tides tides;
+    require(tides.at({2026, 100}) == 0 && tides.wanted(2026) == 2026 && !tides.has(2026),
+            "without the year's table the tide is the mean, and that year is wanted");
+    tides.set(2025, std::nullopt);
+    require(tides.at({2025, 100}) == 0 && !tides.wanted(2025) && !tides.has(2025),
+            "a year that failed stays at the mean and is not asked for again");
+    const int hoursInYear = 365 * 24;
+    Table ramp{2026, {}};
+    for (int i = 0; i < hoursInYear; ++i)
+        ramp.hourly.push_back(float(i % 2));
+    tides.set(2026, std::move(ramp));
+    require(!tides.wanted(2026) && tides.has(2026), "a loaded year is not asked for again");
+    require(std::abs(tides.at({2026, 2.25}) - (.25f - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, 3.25}) - (.75f - rules::TK_MEAN)) < 1e-5f,
+            "between two hours the tide is their linear blend, above the mean level");
+    require(std::abs(tides.at({2026, hoursInYear - .5}) - (1 - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, hoursInYear + 30.}) - (1 - rules::TK_MEAN)) < 1e-5f &&
+                std::abs(tides.at({2026, -3.}) - (0 - rules::TK_MEAN)) < 1e-5f,
+            "past the last hour the tide holds the final sample and never reads outside the table");
+}
+void checkGameTide(const Catalog& catalog, City& city) {
+    Game game(catalog, city);
+    require(game.tideNow() == 0 && game.frame().tide == 0,
+            "without a table or a set tide the water is at the mean level");
+    const auto year = game.moment().date.year;
+    tide::Table flood{year, vector<float>(366 * 24, rules::TK_MEAN + .5f)};
+    Live live;
+    live.tideYear = year;
+    live.tide = std::move(flood);
+    game.setLive(std::move(live));
+    require(std::abs(game.tideNow() - .5f) < 1e-5f && !game.tides.wanted(year),
+            "the desktop's fetched table gives the tide at the game's moment and is kept");
+    game.tideOverride = .9f;
+    require(game.tideNow() == .9f && game.frame().tide == .9f, "a set tide is the frame's tide");
+}
+void checkTideApi(const Catalog& catalog) {
+    Automation app(catalog, {});
+    const auto send = [&](const char* line) { return app.process(line); };
+    const auto water = [](const Json& r) { return r.at("state").at("water"); };
+    const auto first = send(R"({"op":"state"})");
+    require(water(first).at("tideM") == 0 && water(first).at("source") == "mean",
+            "the API never downloads the tide table, so its water is at the mean level");
+    const auto high = send(R"({"op":"configure","tideM":0.9})");
+    require(high.at("ok") == true && water(high).at("tideM") == .9 && water(high).at("source") == "fixed",
+            "configure tideM holds the tide");
+    const auto beyond = send(R"({"op":"configure","tideM":2})");
+    require(beyond.at("ok") == false && beyond.at("error").at("code") == "invalid_request" &&
+                water(beyond).at("tideM") == .9,
+            "a tide beyond 1.5 m is refused by the schema and changes nothing");
+    const auto mean = send(R"({"op":"configure","tideM":null})");
+    require(water(mean).at("tideM") == 0 && water(mean).at("source") == "mean", "null hands the tide back");
+    send(R"({"op":"configure","tideM":-0.6})");
+    const auto again = send(R"({"op":"reset"})");
+    const auto fresh = send(R"({"op":"state"})");
+    require(again.at("ok") == true && water(fresh).at("tideM") == 0 && water(fresh).at("source") == "mean",
+            "reset drops a set tide");
+}
 void checkLinks(const Catalog& catalog, City& city) {
     checkLinkParsing();
     const auto link = [](std::string_view url) { return *parseLink(url).link; };
@@ -1729,6 +2073,22 @@ void checkSettings(const Catalog& catalog, City& city) {
     older.restore(file);
     require(older.prefs.bloom == rules::optics::defaultBloom,
             "a save from before the setting gets the default");
+    // フロントガラスの雨粒 (rainGlass): both settings come back, and an older save gets it on.
+    for (const bool on : {false, true}) {
+        game.prefs.rainGlass = on;
+        game.save(file);
+        Game restored(catalog, city);
+        restored.prefs.rainGlass = !on;
+        restored.restore(file);
+        require(restored.prefs.rainGlass == on, "the windshield drops setting survives drive.json");
+    }
+    saved = readJson(file);
+    saved.erase("rainGlass");
+    std::ofstream(file) << saved.dump();
+    Game beforeDrops(catalog, city);
+    beforeDrops.prefs.rainGlass = false;
+    beforeDrops.restore(file);
+    require(beforeDrops.prefs.rainGlass, "a save from before the drops setting gets them on");
     fs::remove(file);
     game.prefs.bloom = rules::optics::defaultBloom;
     for (int i = 0; i < optics::bloomModeCount; ++i)
@@ -1758,6 +2118,30 @@ void checkSettings(const Catalog& catalog, City& city) {
         game.action(Action::Blur);
     require(game.prefs.motionBlur == rules::optics::defaultBlur,
             "the ブラー setting cycles through every option and back");
+    const auto flareFile =
+        fs::temp_directory_path() / ("tokyo-flare-" + std::to_string(::getpid()) + ".json");
+    for (int i = 0; i < optics::flareModeCount; ++i) {
+        game.prefs.lensFlare = i;
+        game.save(flareFile);
+        Game restored(catalog, city);
+        restored.prefs.lensFlare = (i + 1) % optics::flareModeCount;
+        restored.restore(flareFile);
+        require(restored.prefs.lensFlare == i, "each レンズフレア setting survives drive.json");
+    }
+    auto flareSaved = readJson(flareFile);
+    flareSaved.erase("lensFlare");
+    std::ofstream(flareFile) << flareSaved.dump();
+    Game olderFlare(catalog, city);
+    olderFlare.prefs.lensFlare = optics::flareIndex("off");
+    olderFlare.restore(flareFile);
+    require(olderFlare.prefs.lensFlare == rules::optics::defaultFlare,
+            "a save from before the レンズフレア setting gets the default");
+    fs::remove(flareFile);
+    game.prefs.lensFlare = rules::optics::defaultFlare;
+    for (int i = 0; i < optics::flareModeCount; ++i)
+        game.action(Action::Flare);
+    require(game.prefs.lensFlare == rules::optics::defaultFlare,
+            "the レンズフレア setting cycles through every option and back");
 
     game.setScreen(Screen::Settings);
     Overlay ui;
@@ -1768,9 +2152,15 @@ void checkSettings(const Catalog& catalog, City& city) {
         const bool listed = std::any_of(buttons.begin(), buttons.end(),
                                         [](const Button& b) { return b.action == Action::Bloom; });
         require(listed, "the settings screen offers 光のにじみ");
+        const bool drops = std::any_of(buttons.begin(), buttons.end(),
+                                       [](const Button& b) { return b.action == Action::RainGlass; });
+        require(drops, "the settings screen offers フロントガラスの雨粒");
         const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
                                             [](const Button& b) { return b.action == Action::Blur; });
         require(blurListed, "the settings screen offers ブラー");
+        const bool flareListed = std::any_of(buttons.begin(), buttons.end(),
+                                             [](const Button& b) { return b.action == Action::Flare; });
+        require(flareListed, "the settings screen offers レンズフレア");
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& a = buttons[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h,
@@ -2383,6 +2773,16 @@ void checkSignalBases(City& city, const Catalog& catalog) {
     const auto curb = planStreet(city, catalog);
     require(curb.signalIslands.empty() && curb.heads.size() == 1 && city.onSidewalk(curb.heads[0].base),
             "an available pavement on either side takes priority over building a signal island");
+    // The 電柱 are planned first, from what the hour leaves alone; a post keeps off them (City.cpp).
+    poles::Plan utility;
+    poles::Site pole;
+    pole.p = curb.heads[0].base;
+    utility.poles.push_back(pole);
+    const auto aside = planStreet(city, catalog, utility);
+    require(aside.heads.size() == 1 &&
+                distance(aside.heads[0].base, pole.p) >= poles::FURNITURE_CLEARANCE - 1e-3f &&
+                aside.utility.poles.size() == 1 && aside.utility.poles[0].p == pole.p,
+            "a signal pole keeps FURNITURE_CLEARANCE off a 電柱 on its spot, which the plan carries on");
 }
 void checkKerbside(City& city, const Catalog& catalog) {
     const Point origin{22000, 4000};
@@ -2805,7 +3205,113 @@ void checkTerraces(City& city) {
                 "the upper walkway follows the same triangle as its visible cap");
     }
 }
-void checkWater(City& city) {
+// The tidal water and its shore walls (12d): which basins take the tide, the spring high water the
+// walls clear, the wet band up to the tide line, and the share each water vertex carries to the shader.
+void checkTidalWater(City& city, const Catalog& catalog, const Materials& materials, Point center) {
+    auto& water = city.water;
+    const auto at = [&](float x, float z) { return center + Point{x, z}; };
+    for (size_t i = 0; i < water.levels.size(); ++i)
+        require(water.tide(int(i)) == 1 && water.high(int(i)) == rules::TK_MEAN + tide::AMPLITUDE,
+                "a basin between lowland banks takes the whole tide and its high water is the spring tide's");
+    require(water.tide(water.basin(at(-8, 0))) == water.tide(water.basin(at(22, 0))),
+            "two halves of a canal split at a tile seam take the same share of the tide");
+    const auto low = water.face(0, .3f);
+    require(low.top == water.high(0) + rules::WALL_CLEAR && low.wet == low.top &&
+                low.bottom == rules::TK_MEAN - rules::WALL_DEPTH,
+            "on a low bank the wall stands to the high water's clearance and is wet to its top");
+    const auto tall = water.face(0, 5);
+    require(std::abs(tall.top - 4.86f) < 1e-4f && tall.wet == water.high(0) + rules::WET_LINE,
+            "under a high bank the wall meets the ground and is wet only up to the tide line");
+    const auto onWater = water.nearby(at(-8, 0), 5), onIsland = water.nearby(at(-5, 0), 5);
+    require(onWater && onWater->distance == 0 && onIsland && std::abs(onIsland->distance - 2) < 1e-3f &&
+                !water.nearby(at(-30, 0), 10) &&
+                std::abs(water.nearby(at(-30, 0), 25)->distance - 20) < 1e-3f,
+            "the nearest water is 0 m away on it, and the distance to its edge from the land");
+
+    // A survey of banks 10 m high: the water is held 1.5 m under them and does not take the tide.
+    const auto saved = city.survey;
+    city.survey.terrain = {
+        std::make_shared<const DEM>(DEM{Tile::at(center, 15), vector<float>(256 * 256, 10)})};
+    water.build(city);
+    for (size_t i = 0; i < water.levels.size(); ++i)
+        require(water.tide(int(i)) == 0 && water.levels[i] == 8.5f && water.high(int(i)) == water.levels[i],
+                "a basin held by high banks takes none of the tide and its high water is its level");
+    city.survey = saved;
+    water.build(city);
+
+    // Pretend the second box is held, to see each water vertex carry its own basin's share.
+    const int held = water.basin(at(22, 0));
+    require(held != water.basin(at(-8, 0)), "the two boxes are separate basins");
+    water.tides[size_t(held)] = 0;
+    const Scene scene(city, catalog, materials, Scene::Usage::Inspect);
+    int tidalVertices = 0, heldVertices = 0;
+    struct Seen {
+        float y;
+        bool wet;
+    };
+    std::map<std::pair<int, int>, vector<Seen>> walls;
+    const auto key = [](F3 p) { return std::pair{int(std::round(p.x * 100)), int(std::round(p.z * 100))}; };
+    const auto wet = rgb(rules::WALL_WET, -.5f);
+    for (const auto& chunk : scene.chunks) {
+        const auto& mesh = chunk.mesh;
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const auto& first = mesh.vertices[mesh.indices[i]];
+            if (first.kind != Water)
+                continue;
+            F3 middle{};
+            for (size_t k = 0; k < 3; ++k)
+                middle += mesh.vertices[mesh.indices[i + k]].p / 3.f;
+            const int basin = water.basin({middle.x, middle.z});
+            if (basin < 0)
+                continue;
+            const bool isHeld = basin == held;
+            for (size_t k = 0; k < 3; ++k)
+                require(mesh.vertices[mesh.indices[i + k]].color.w == (isHeld ? 0.f : 1.f),
+                        "a water vertex carries its basin's share of the tide, 0 for held water");
+            ++(isHeld ? heldVertices : tidalVertices);
+        }
+        for (const auto& v : mesh.vertices) {
+            const bool face =
+                v.kind == Concrete && v.color.w == -.5f && distance({v.p.x, v.p.z}, at(10, 0)) < 40;
+            if (face)
+                walls[key(v.p)].push_back({v.p.y, simd_equal(v.color, wet)});
+        }
+    }
+    require(tidalVertices > 0 && heldVertices > 0, "both boxes are drawn as water");
+    // Why skip the corners the two boxes share: both basins' walls end on that point.
+    std::map<std::pair<int, int>, std::set<int>> owners;
+    for (const auto& bank : water.banks)
+        for (const auto end : {bank.a, bank.b})
+            owners[key(xyz(end, 0))].insert(bank.basin);
+    int checked = 0;
+    bool concreteShows = false;
+    for (const auto& bank : water.banks) {
+        if (owners[key(xyz(bank.a, 0))].size() > 1)
+            continue;
+        const auto f = water.face(bank.basin, city.terrainHeight(bank.a));
+        const auto it = walls.find(key(xyz(bank.a, 0)));
+        require(it != walls.end(), "every shore point has its wall face");
+        bool bottom = false, line = false, top = false;
+        for (const auto& seen : it->second) {
+            bottom |= seen.wet && std::abs(seen.y - f.bottom) < 1e-4f;
+            line |= seen.wet && std::abs(seen.y - f.wet) < 1e-4f;
+            top |= std::abs(seen.y - f.top) < 1e-4f && !seen.wet;
+            concreteShows |= !seen.wet && seen.y > f.wet + 1e-4f;
+            require(seen.y >= f.bottom - 1e-4f && seen.y <= f.top + 1e-4f, "the face spans bottom to top");
+        }
+        require(bottom && line && top,
+                "a wall face is wet from below the low water to the tide line, then concrete to its top");
+        const bool isHeld = bank.basin == held;
+        require(f.top >= water.high(bank.basin) + rules::WALL_CLEAR - 1e-4f &&
+                    f.wet == std::min(f.top, water.high(bank.basin) + rules::WET_LINE) &&
+                    (isHeld ? f.wet < f.top : f.wet == f.top),
+                "the wall clears its basin's high water, held or tidal");
+        ++checked;
+    }
+    require(checked > 10 && concreteShows, "the held box's walls show concrete above the wet band");
+    water.tides[size_t(held)] = 1;
+}
+void checkWater(City& city, const Catalog& catalog, const Materials& materials) {
     const Point center{23600, 3000};
     city.center = center;
     city.survey = {};
@@ -2825,14 +3331,20 @@ void checkWater(City& city) {
     require(!water.level(at(-5, 0)) && !water.level(at(32, 0)) && water.level(at(-8, 0)) == rules::TK_MEAN &&
                 water.level(at(-8, 0)) == water.level(at(22, 0)),
             "water polygon holes and shared levels survive a tile seam");
+    checkTidalWater(city, catalog, materials, center);
     float perimeter = 0;
     for (const auto& edge : water.banks)
         perimeter += distance(edge.a, edge.b);
     require(std::abs(perimeter - 136) < .01f, "the island has banks and the shared tile boundary has none");
     const auto lowBank = water.bankHeight(at(-11, 0), -1);
-    require(lowBank > rules::TK_MEAN && water.bankHeight(at(-11, 0), 8) == 8 &&
+    const float tidalCrest = water.high(water.basin(at(-8, 0))) + rules::WALL_CLEAR;
+    require(lowBank >= tidalCrest - 1e-4f && water.bankHeight(at(-11, 0), 8) == 8 &&
                 water.bankHeight(at(-30, 0), -1) == -1,
-            "a channel-bed pixel on land is raised without lowering a high bank or modifying inland terrain");
+            "a channel-bed pixel on land is raised clear of the spring high water without lowering a high "
+            "bank or modifying inland terrain");
+    for (const auto& bank : water.banks)
+        require(std::min(bank.topA, bank.topB) >= water.high(bank.basin) + rules::WALL_CLEAR - 1e-4f,
+                "a tidal bank's crest stands clear of the spring high water, as its wall's top does");
     for (const auto& a : water.banks) {
         const auto width = Waterways::Shore::capWidth;
         require(std::abs(dot(a.backA - a.a, a.out) - width) < .002f &&
@@ -2880,23 +3392,43 @@ void checkWater(City& city) {
     parallel.y0 = parallel.y1 = 3;
     removeViaductPavement(city, std::array{highway, parallel});
     require(city.polygons.size() == 5, "a parallel street bridge retains its own median");
-    vector<Road> pieces;
-    for (int x = -50; x < 70; x += 10) {
-        auto& road = pieces.emplace_back();
-        road.a = at(x, 5);
-        road.b = at(x + 10, 5);
-        if (x == 40) {
-            road.elevation = 1;
-            road.bridge = road.landA = road.landB = true;
+    const auto crossingPieces = [&] {
+        vector<Road> pieces;
+        for (int x = -50; x < 70; x += 10) {
+            auto& road = pieces.emplace_back();
+            road.a = at(x, 5);
+            road.b = at(x + 10, 5);
+            if (x == 40) {
+                road.elevation = 1;
+                road.bridge = road.landA = road.landB = true;
+            }
+            road.width = 7;
+            road.limit = 40;
         }
-        road.width = 7;
-        road.limit = 40;
+        return pieces;
+    };
+    // The same crossing over held water (no tide): the deck keeps to the level's clearance, not the tide's.
+    const auto shares = water.tides;
+    std::fill(water.tides.begin(), water.tides.end(), 0.f);
+    city.graph.build(crossingPieces());
+    fitRiverCrossings(city);
+    int heldDecks = 0;
+    for (const auto& r : city.graph.roads) {
+        const auto mid = (r.a + r.b) * .5f;
+        const int basin = water.basin(mid);
+        if (!r.waterDeck || basin < 0)
+            continue;
+        ++heldDecks;
+        require(std::abs(r.height(mid) - (water.levels[size_t(basin)] + rules::DECK_CLEARANCE)) < 1e-3f,
+                "a deck over held water clears its level by DECK_CLEARANCE and is not raised by the tide");
     }
-    city.graph.build(std::move(pieces));
+    require(heldDecks >= 2, "the held crossing has deck pieces over the water");
+    water.tides = shares;
+    city.graph.build(crossingPieces());
     fitRiverCrossings(city);
     city.indexRoadSurfaces();
     const auto& roads = city.graph.roads;
-    int decks = 0;
+    int decks = 0, tidalDecks = 0;
     for (size_t i = 0; i < roads.size(); ++i) {
         const auto& r = roads[i];
         if (i > 0)
@@ -2911,13 +3443,104 @@ void checkWater(City& city) {
         const float level = r.height(mid);
         require(level >= rules::TK_MEAN + rules::DECK_CLEARANCE - .001f && r.form() == RoadForm::Bridge,
                 "the street clears water even with no elevation tag");
+        const int basin = water.basin(mid);
+        tidalDecks += basin >= 0;
+        require(basin < 0 || (water.tide(basin) == 1 &&
+                              level >= rules::TK_MEAN + tide::AMPLITUDE + rules::DECK_CLEARANCE - .001f),
+                "a deck over tidal water clears the spring high water by DECK_CLEARANCE");
         require(std::abs(city.surfaceHeight(mid + Point{0, 4}) - level) < .001f,
                 "a bridge sidewalk shares the deck height");
     }
-    require(decks >= 4 && !roads.front().waterDeck && !roads.back().waterDeck,
+    require(decks >= 4 && tidalDecks >= 2 && !roads.front().waterDeck && !roads.back().waterDeck,
             "the river crossing ends at the banks");
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
+}
+// The street trees' vertices carry what Drive.metal folds by (Assets.cpp treeMark): a leaf card's turn
+// to fall, wood and the fine twigs apart, and a grey the season colours, near and far alike.
+void checkTreeModels(const Assets& assets) {
+    for (size_t form = 0; form < std::size(rules::trees::formNames); ++form)
+        for (const int level : {0, 2}) {
+            int leaves = 0, wood = 0, twigs = 0;
+            bool grey = true;
+            for (const auto& vertex :
+                 assets.models.at(season::treeNode(season::Form(form), level)).vertices) {
+                if (vertex.kind != Foliage)
+                    continue;
+                const float w = vertex.color.w;
+                const bool leaf = w >= .02f && w <= 1;
+                leaves += leaf;
+                wood += w == -1;
+                twigs += w == -2;
+                if (leaf)
+                    grey &= vertex.color.x == vertex.color.y && vertex.color.y == vertex.color.z;
+            }
+            require(leaves > 0 && wood > 0 && twigs > 0,
+                    "every crown, near and far, has leaf cards, wood and fine twigs told apart");
+            require(grey, "a leaf card's ground is a grey, so the season's colour is not muddied");
+        }
+}
+// A tree's instance carries its leaves of the day (objectsFor): bare いちょう with its fine twigs in late
+// January, full and green in June, yellow on its 黄葉日; other things are drawn as they were placed.
+void checkTreeDress(const Scene& scene, const City& city, const Materials& materials) {
+    const auto ginkgo = season::treeKindOf("イチョウ").kind;
+    const Placement* tree = nullptr;
+    for (const auto& prop : scene.props)
+        if (!tree && prop.tree == ginkgo)
+            tree = &prop;
+    require(tree, "the start has a planted いちょう");
+    const Placement* other = nullptr;
+    for (const auto& prop : scene.props) {
+        const bool near = !prop.tree && distance(prop.p, tree->p) < 60 && prop.range > 80;
+        if (!other && near)
+            other = &prop;
+    }
+    require(other, "the start has something other than a tree by the いちょう");
+    Frame frame;
+    frame.showCar = false;
+    frame.camera.eye = xyz(tree->p, 1.6f);
+    const auto find = [](const Instances& objects, const string& model,
+                         const Placement& prop) -> const Object* {
+        for (const auto& [key, group] : objects) {
+            if (key != model)
+                continue;
+            for (const auto& object : group)
+                if (simd_equal(object.transform, prop.object.transform))
+                    return &object;
+        }
+        return nullptr;
+    };
+    // One renderer slot's dresses, kept from day to day as a slot keeps them.
+    TreeDresses kept;
+    const auto on = [&](int month, int day) {
+        frame.day = season::dayOfYear(month, day);
+        Instances objects, cached;
+        objectsFor(objects, scene, city, frame, materials);
+        objectsFor(cached, scene, city, frame, materials, &kept);
+        const auto* dressedTree = find(objects, tree->model, *tree);
+        const auto* plain = find(objects, other->modelAt(frame.hour), *other);
+        require(dressedTree && plain, "the いちょう and its neighbour are drawn");
+        const auto* keptTree = find(cached, tree->model, *tree);
+        require(keptTree && simd_equal(keptTree->tint, dressedTree->tint) &&
+                    simd_equal(keptTree->lights, dressedTree->lights),
+                "a renderer's kept dresses follow the day as a tree dressed afresh does");
+        require(simd_equal(plain->tint, other->object.tint) &&
+                    simd_equal(plain->lights, other->object.lights),
+                "what is not a tree keeps the tint and the lights it was placed with");
+        return *dressedTree;
+    };
+    const auto january = on(1, 25);
+    require(january.tint.w == 0 && january.lights.x == 0,
+            "いちょう is bare in late January and shows its fine twigs");
+    const auto june = on(6, 15);
+    require(june.tint.w >= .95f && june.lights.x == 1,
+            "いちょう is in full leaf in June, its fine twigs hidden");
+    const auto yellow = on(11, 23);
+    require(yellow.tint.x > yellow.tint.y && yellow.tint.y > yellow.tint.z,
+            "いちょう is yellow on its 黄葉日");
+    const auto again = on(11, 23);
+    require(simd_equal(again.tint, yellow.tint) && simd_equal(again.lights, yellow.lights),
+            "the same scene and day dress a tree the same each time");
 }
 // The survey's species reach the planted trees through City::trees, and a species with no model is
 // left out where the same tree would otherwise stand (Builder::trees).
@@ -2959,6 +3582,9 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
         ++planted;
         require(placed->tree == city.trees[i].kind,
                 "a planted surveyed tree carries its own species' kind into the scene");
+        require(placed->model == season::treeNode(placed->tree->form, 0) ||
+                    placed->model == season::treeNode(placed->tree->form, 2),
+                "a planted tree stands in its species' crown, near or far");
         require(placed->look == random01(seedAt(city.trees[i].p)),
                 "a planted tree's own number (look) is the one its place gives, as its yaw is");
         lowestLook = std::min(lowestLook, placed->look);
@@ -2969,6 +3595,35 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
             turned = i;
     }
     require(palm && turned && planted > 20, "the start has planted surveyed trees of more than one kind");
+    checkTreeDress(before, city, materials);
+    // An added row takes one species a street: every piece of a street of one name, or with none of
+    // one GSI kind in one neighbourhood (the Web's addedRow key), plants the same kind.
+    struct Street {
+        std::set<std::pair<int, int>> kinds;
+        std::set<int> pieces;
+    };
+    std::map<string, Street> streets;
+    for (const auto& prop : before.props) {
+        if (prop.row < 0)
+            continue;
+        const auto& road = city.graph.roads[size_t(prop.row)];
+        const string key = road.name.empty()
+                               ? "unnamed " + season::addedStreet((road.a + road.b) * .5f, road.guideClass)
+                               : road.name;
+        streets[key].kinds.insert({int(prop.tree->form), int(prop.tree->leaf)});
+        streets[key].pieces.insert(prop.row);
+    }
+    int namedStreets = 0, unnamedStreets = 0;
+    for (const auto& [key, street] : streets) {
+        if (street.kinds.size() != 1)
+            std::fprintf(stderr, "added row of several species: %s\n", key.c_str());
+        require(street.kinds.size() == 1, "every piece of one street's added row is of one species");
+        const bool several = street.pieces.size() >= 2;
+        if (several)
+            ++(key.starts_with("unnamed ") ? unnamedStreets : namedStreets);
+    }
+    require(namedStreets >= 3 && unnamedStreets >= 1,
+            "the start has added rows on several pieces of named and of unnamed streets to compare");
     require(highestLook - lowestLook > .5f, "the planted trees' own numbers differ from tree to tree");
     const auto saved = city.trees;
     city.trees[*palm].kind = std::nullopt;
@@ -2980,6 +3635,21 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
     const auto* changed = propAt(after, saved[*turned].p);
     require(changed && changed->tree == ginkgo,
             "a tree's kind in City::trees is the kind its Placement carries");
+}
+// PLATEAU's ellipsoidal heights come down by the geoid of data/geoid.json, as the Web's geoid.ts:
+// 東京駅 36.6 m, 千葉駅 34.8 m (EGM2008, the grid's bilinear mean), not one Tokyo constant (36.9 m)
+// that sank 千葉市中央区's buildings 2 m into the DEM.
+void checkGeoid(const fs::path& root) {
+    const auto geoid = Geoid::read(root / "data" / "geoid.json");
+    const double tokyo = geoid.undulation(35.681236, 139.767125);
+    const double chiba = geoid.undulation(35.613734, 140.112533);
+    require(std::abs(tokyo - 36.61) < .05 && std::abs(chiba - 34.83) < .05,
+            "the geoid grid gives 東京駅 36.6 m and 千葉駅 34.8 m");
+    require(std::abs(Geoid{}.undulation(35.6, 140.1) - rules::GEOID_FALLBACK) < 1e-6,
+            "without the grid the undulation is the Web's GEOID_FALLBACK");
+    const double edge = geoid.undulation(geoid.lat0 + geoid.dLat * (geoid.nLat - 1) + 1, geoid.lon0 - 1);
+    require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
+            "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
 }
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
@@ -3007,7 +3677,9 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkPlay(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
+    checkGameTide(catalog, city);
     checkStartMap(catalog, city);
+    checkArrival(catalog, city);
     checkWideMap(catalog, city);
     for (const auto& step : route.steps)
         require(city.graph.roads[step.edge].lanes(step.sign) > 0, "route respects one-way lanes");
@@ -3026,7 +3698,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkBore(city);
     checkKerbside(city, catalog);
     checkTerraces(city);
-    checkWater(city);
+    checkWater(city, catalog, materials);
     checkLaneClearance(city);
     checkKerbAhead(city);
     checkRightTurn(city);
@@ -3038,19 +3710,24 @@ int main(int argc, char** argv) try {
     if (argc < 2)
         return 1;
     const fs::path root = argv[1];
-    const Catalog catalog(root);
     const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    const string option = argc == 3 ? argv[2] : "";
+    const bool sweep = option == "--measure-physics";
+    const bool offline = option == "--measure-offline-routes";
+    // The session opens before the catalog, as in Main.cpp: loading it already logs (tree_species_read,
+    // expressway_spots_read), and a log that a later step checks must start with session_start under the
+    // bundle's build. Why not keep the plain test run out of the session: Trace::begin refuses earlier
+    // events, and only this run reaches CI, so it is what holds the order in place.
+    const bool measuring = sweep || offline;
+    const string mode = trips ? "check-pilot-trips" : measuring ? option.substr(2) : "native-tests";
+    Trace::begin({}, root, mode);
+    const Catalog catalog(root);
     if (trips) {
-        Trace::begin({}, root, "check-pilot-trips");
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
         Trace::end(0);
         return 0;
     }
-    const string option = argc == 3 ? argv[2] : "";
-    const bool sweep = option == "--measure-physics";
-    const bool offline = option == "--measure-offline-routes";
-    if (sweep || offline) {
-        Trace::begin({}, root, option.substr(2));
+    if (measuring) {
         if (offline)
             measureOfflineRoutes(catalog);
         else
@@ -3067,10 +3744,14 @@ int main(int argc, char** argv) try {
     checkDesktopFrames();
     checkClock();
     checkSeasons();
+    checkTide();
+    checkReleaseNotes(catalog, root);
     checkTreeKinds(catalog);
+    checkGeoid(root);
     checkSizes();
     checkOptics(root);
     checkBlur();
+    checkFlare();
     checkProjection();
     checkClosures();
     checkRoadFragments();
@@ -3080,8 +3761,11 @@ int main(int argc, char** argv) try {
     checkGlassRules(root);
     checkWipers();
     checkRainRate();
+    checkRainGlass();
+    checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
+    checkTreeModels(assets);
     {
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
@@ -3137,10 +3821,12 @@ int main(int argc, char** argv) try {
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
+    checkPoleCity(catalog);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkCity(catalog, {}, assets.textures);
     checkClockApi(catalog);
+    checkTideApi(catalog);
     if (argc >= 3) {
         const fs::path path = argv[2];
         auto block = decodeVectorTile(Tile::at({}), readBytes(path / "station.pbf"));
@@ -3178,8 +3864,10 @@ int main(int argc, char** argv) try {
         }
     }
     log("native_tests_passed");
+    Trace::end(0);
     return 0;
 } catch (const std::exception& e) {
     log("native_test_failed", {{"message", e.what()}});
+    Trace::end(1);
     return 1;
 }

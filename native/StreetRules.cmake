@@ -261,6 +261,18 @@ endforeach()
 foreach(key DECK_SIDEWALK DECK_DEPTH BANK_TOL)
     decimal(${key} shores "const ${key} = ([0-9]+[.][0-9]+);")
 endforeach()
+# The shore wall against the tide (wallSteps): its top clears the spring high water by WALL_CLEAR and
+# the face is wet up to WET_LINE above it, in the wet colour WALL_WET.
+foreach(key WALL_CLEAR WET_LINE)
+    decimal(${key} shores "const ${key} = ([0-9]+[.][0-9]+);")
+endforeach()
+string(REGEX MATCH "const WALL_WET = 0x([0-9a-f]+);" found "${shores}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the wet shore wall colour WALL_WET from world/water")
+endif()
+string(APPEND header "inline constexpr unsigned WALL_WET = 0x${CMAKE_MATCH_1};\n")
+# The geoid undulation without data/geoid.json (Tiles.cpp Geoid), the Tokyo-area mean.
+decimal(GEOID_FALLBACK config "export const GEOID_FALLBACK = ([0-9]+[.][0-9]+);")
 # Use the same public endpoints and station ID. No alternate credentials or proxy.
 foreach(item latestTime toeiBus tokyoStation)
     string(REGEX MATCH "${item}: \"([a-zA-Z0-9_.:/?-]+[a-zA-Z0-9_.:/?=-]*)\"" found "${config}")

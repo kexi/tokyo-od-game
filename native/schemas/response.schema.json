@@ -56,6 +56,41 @@
         "trees": {
           "$ref": "#/definitions/treeAudit"
         },
+        "water": {
+          "description": "inspect water: the nearest water within radius, or null without any",
+          "type": ["object", "null"],
+          "properties": {
+            "point": {
+              "$ref": "#/definitions/tpPoint",
+              "description": "The water's closest point to the car (the car's own on the water), at levelM"
+            },
+            "distanceM": {
+              "type": "number",
+              "minimum": 0,
+              "description": "From the car to the water's edge (0 on the water)"
+            },
+            "levelM": {
+              "type": "number",
+              "description": "Mean water level (T.P. m) the surface is built at"
+            },
+            "tidal": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Share of the tide the water takes: 1 tidal lowlands and the sea, 0 held by its banks"
+            },
+            "highM": {
+              "type": "number",
+              "description": "Spring high water (T.P. m): levelM + tidal x the tide table's amplitude; the shore walls clear it"
+            },
+            "surfaceM": {
+              "type": "number",
+              "description": "Surface at the game's tide (T.P. m): levelM + tidal x state.water.tideM"
+            }
+          },
+          "required": ["point", "distanceM", "levelM", "tidal", "highM", "surfaceM"],
+          "additionalProperties": false
+        },
         "view": {
           "$ref": "#/definitions/view"
         },
@@ -181,6 +216,45 @@
       "required": ["active", "radial", "swing", "focus"],
       "additionalProperties": false
     },
+    "flare": {
+      "type": "object",
+      "description": "画質 › レンズフレア on this view (lensFlare.ts update), from the CPU's values: how much of the sun is seen is measured on the GPU",
+      "properties": {
+        "inView": {
+          "type": "boolean",
+          "description": "レンズフレア あり, the sun above −1° and on the picture, so the probe measures it"
+        },
+        "sunUv": {
+          "oneOf": [
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              },
+              "description": "The sun in screen uv from the top left"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The flare's strength for a sun seen whole (flareStrength of the elevation and the rain)"
+        },
+        "ghosts": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The lamps' ghosts at night, a share of the bloom chain's level they mirror; 0 with the flare or the bloom off"
+        }
+      },
+      "required": ["inView", "sunUv", "cap", "ghosts"],
+      "additionalProperties": false
+    },
     "state": {
       "type": "object",
       "properties": {
@@ -207,7 +281,8 @@
             "record",
             "replay",
             "startMap",
-            "wideMap"
+            "wideMap",
+            "notes"
           ]
         },
         "speedKmh": {
@@ -475,6 +550,40 @@
           "minimum": 0,
           "description": "Rainfall on the windshield in mm/h: 8 for rain, 2.88 for drizzle, AMeDAS's 10-minute total × 6 for amedas, 0 when dry."
         },
+        "glass": {
+          "type": "object",
+          "description": "Water on the windshield (rainGlass.ts's RainSim), stepped each tick from the driver's seat while options.rainGlass is on, as the Web steps it in its cockpit only; other views leave it as it was",
+          "properties": {
+            "drops": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Simulated drops (1.6 mm and up when they land), at most rainGlass.ts's MAX_DROPS"
+            },
+            "dropVolumeMm3": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Water in the simulated drops, mm³, rounded to 0.001"
+            },
+            "wetShare": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Mean share of the glass the fine droplets cover, rounded to 0.001"
+            },
+            "film": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "The strongest wiper film on the glass, 1 just behind a blade on wet glass"
+            },
+            "dry": {
+              "type": "boolean",
+              "description": "No drops, fine droplets or film"
+            }
+          },
+          "required": ["drops", "dropVolumeMm3", "wetShare", "film", "dry"],
+          "additionalProperties": false
+        },
         "hour": {
           "type": "number",
           "minimum": 0,
@@ -628,14 +737,20 @@
             "paint": {
               "type": "integer"
             },
+            "rainGlass": {
+              "type": "boolean"
+            },
             "bloom": {
               "enum": ["high", "low", "off"]
             },
             "motionBlur": {
               "enum": ["strong", "light", "off"]
+            },
+            "lensFlare": {
+              "enum": ["on", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "bloom", "motionBlur"],
+          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom", "motionBlur", "lensFlare"],
           "additionalProperties": false
         },
         "optics": {
@@ -670,9 +785,12 @@
             },
             "blur": {
               "$ref": "#/definitions/blur"
+            },
+            "flare": {
+              "$ref": "#/definitions/flare"
             }
           },
-          "required": ["bloom", "blur"],
+          "required": ["bloom", "blur", "flare"],
           "additionalProperties": false
         },
         "accident": {
@@ -713,6 +831,21 @@
               "additionalProperties": false
             }
           ]
+        },
+        "water": {
+          "type": "object",
+          "properties": {
+            "tideM": {
+              "type": "number",
+              "description": "Tide at the game's moment in metres above the mean water level, rounded to 0.001"
+            },
+            "source": {
+              "enum": ["mean", "table", "fixed"],
+              "description": "mean: no tide table for the year (always through the API unless fixed); table: the JMA prediction the desktop fetched; fixed: configure tideM"
+            }
+          },
+          "required": ["tideM", "source"],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -730,6 +863,7 @@
         "online",
         "weather",
         "rainMmH",
+        "glass",
         "hour",
         "score",
         "points",
@@ -746,7 +880,8 @@
         "tripCount",
         "weekday",
         "date",
-        "dayOfYear"
+        "dayOfYear",
+        "water"
       ],
       "additionalProperties": false
     },
@@ -827,15 +962,47 @@
           "minimum": 1,
           "description": "Full-screen passes between the city and the resolve (bloom chain and compose)"
         },
+        "glassPasses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The windshield's drop pass (with the frame's mipmaps): 1 on a frame from the driver's seat with options.rainGlass on and something on the glass, else 0"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
           "properties": {
             "blur": {
               "$ref": "#/definitions/blur"
+            },
+            "flare": {
+              "type": "object",
+              "description": "The flare on this captured frame (the same fields as state.optics.flare) and what the GPU measured",
+              "properties": {
+                "inView": {
+                  "$ref": "#/definitions/flare/properties/inView"
+                },
+                "sunUv": {
+                  "$ref": "#/definitions/flare/properties/sunUv"
+                },
+                "cap": {
+                  "$ref": "#/definitions/flare/properties/cap"
+                },
+                "ghosts": {
+                  "$ref": "#/definitions/flare/properties/ghosts"
+                },
+                "sunSeen": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "The share of the sun's disc the GPU measured as seen in this frame (the sunProbe pass, read back with the capture); 0 when it is out of view"
+                }
+              },
+              "required": ["inView", "sunUv", "cap", "ghosts", "sunSeen"],
+              "additionalProperties": false
             }
           },
-          "required": ["blur"],
+          "required": ["blur", "flare"],
           "additionalProperties": false
         }
       },
@@ -859,6 +1026,7 @@
         "tableWrites",
         "instanceBytes",
         "postPasses",
+        "glassPasses",
         "optics"
       ],
       "additionalProperties": false
@@ -1069,6 +1237,9 @@
         },
         "furniture": {
           "$ref": "#/definitions/furnitureAudit"
+        },
+        "poles": {
+          "$ref": "#/definitions/poleAudit"
         }
       },
       "required": [
@@ -1450,6 +1621,263 @@
         "heightM",
         "solid",
         "bearing"
+      ],
+      "additionalProperties": false
+    },
+    "poleAudit": {
+      "type": "object",
+      "description": "電柱 within the radius (counts and nearest items), the reasons the whole plan left stations bare, and with poleSites every planned pole and every bare station on the fixed frame.",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "banded": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bandReasons": {
+          "type": "object",
+          "properties": {
+            "corner": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "narrow": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bend": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "other": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["corner", "narrow", "bend", "other"],
+          "additionalProperties": false
+        },
+        "transformers": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "closures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "planned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "object",
+          "properties": {
+            "arterial": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "district": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "bridge": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "carriageway": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "corner": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "clearance": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "crosswalk": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "building": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deck": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "arterial",
+            "district",
+            "bridge",
+            "carriageway",
+            "corner",
+            "clearance",
+            "crosswalk",
+            "building",
+            "deck"
+          ],
+          "additionalProperties": false
+        },
+        "inDistrict": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onArterial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onWalkLeg": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 150,
+          "items": {
+            "$ref": "#/definitions/poleItem"
+          }
+        },
+        "center": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "sites": {
+          "type": "array",
+          "description": "Every planned pole as [x cm, z cm, seed, cm PLATEAU's 車道部 moved the foot out, index of the shift along the street].",
+          "items": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": {
+              "type": "integer"
+            }
+          }
+        },
+        "bare": {
+          "type": "array",
+          "description": "Every station of the streets walked one by one that took no pole, as [x cm, z cm, seed, reason, cm PLATEAU's 車道部 moved the foot that met the reason], the reason one of the keys of skipped.",
+          "items": {
+            "type": "array",
+            "minItems": 5,
+            "maxItems": 5,
+            "items": [
+              { "type": "integer" },
+              { "type": "integer" },
+              { "type": "integer", "minimum": 0 },
+              {
+                "enum": [
+                  "arterial",
+                  "district",
+                  "bridge",
+                  "carriageway",
+                  "corner",
+                  "clearance",
+                  "crosswalk",
+                  "building",
+                  "deck"
+                ]
+              },
+              { "type": "integer" }
+            ]
+          }
+        }
+      },
+      "required": [
+        "total",
+        "banded",
+        "bandReasons",
+        "transformers",
+        "closures",
+        "planned",
+        "skipped",
+        "inDistrict",
+        "onArterial",
+        "onWalkLeg",
+        "items",
+        "center"
+      ],
+      "additionalProperties": false
+    },
+    "poleItem": {
+      "type": "object",
+      "properties": {
+        "poleId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "x": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "baseM": {
+          "type": "number"
+        },
+        "side": {
+          "enum": [-1, 1]
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "exclusiveMaximum": 360,
+          "description": "Where the arm points over the carriageway, as the posts' bearing."
+        },
+        "band": {
+          "enum": ["none", "corner", "narrow", "bend", "other"]
+        },
+        "transformer": {
+          "type": "boolean"
+        },
+        "closure": {
+          "type": "boolean"
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": [
+        "poleId",
+        "postId",
+        "distanceM",
+        "lat",
+        "lon",
+        "x",
+        "z",
+        "baseM",
+        "side",
+        "bearing",
+        "band",
+        "transformer",
+        "closure"
       ],
       "additionalProperties": false
     },

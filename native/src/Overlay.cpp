@@ -1,5 +1,6 @@
 #include "AtlasTiles.hpp"
-#include "Canvas.hpp"
+#include "CabinRules.hpp"
+#include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include <unordered_set>
 
@@ -120,6 +121,12 @@ struct Overlay::Painter {
             }
         }
     }
+    string percent() const { return num(int(game.environment.loaded * 100)) + "%"; }
+    // How much of the streets around is in.
+    void loaded(Rect track) {
+        paint.rect(track, accent, .18f, 1);
+        paint.rect({track.x, track.y, track.w * game.environment.loaded, track.h}, accent, 1, 1);
+    }
     void title() {
         const float x = w * .07f;
         paint.shade({0, 0}, {w * .69f, 0}, 0x031222, .96f, 0);
@@ -144,14 +151,21 @@ struct Overlay::Painter {
         button({x, by + 68, span, 60}, "ドライブを始める", Action::Start, "ENTER", true);
         button({x, by + 141, span * .5f - 6, 43}, "操作方法", Action::Help, "1");
         button({x + span * .5f + 6, by + 141, span * .5f - 6, 43}, "設定", Action::Settings);
-        const string status = game.environment.loading     ? "周辺データを読み込み中"
+        const string status = game.environment.loading     ? "周辺データを読み込み中  " + percent()
                               : game.city->survey.online() ? "地理院タイル  /  PLATEAU"
                                                            : "オフライン道路";
         paint.circle(x + 4, h - 47, 4, game.environment.loading ? yellow : accent);
         paint.text(status, x + 19, h - 42, 13, dim, Font::Normal);
+        if (game.environment.loading)
+            loaded({x, h - 30, span, 2.5f});
         paint.text("TOKYO  /  23 WARDS", w - 42, h - 42, 13, white, Font::Mono, End);
         if (!game.catalog.release.empty())
             paint.text(game.catalog.release, w - 42, h - 66, 12, dim, Font::Normal, End);
+        // 更新内容 above the version line, as the Web's beside it (releaseNotesButton.ts).
+        if (!game.catalog.notes.empty()) {
+            const bool notesHot = region({w - 150, h - 104, 108, 26}, Action::Notes);
+            paint.text("更新内容  ›", w - 42, h - 86, 13, notesHot ? white : accent, Font::Strong, End);
+        }
         if (region({w - 153, 30, 115, 42}, Action::Credits))
             paint.rect({w - 153, 30, 115, 42}, ink, .9f, 10);
         else
@@ -408,11 +422,8 @@ struct Overlay::Painter {
             paint.text(game.record.points >= 15 ? "免許取消の対象" : "免許停止の対象", w - 136, 155, 14, red,
                        Font::Strong, Middle);
         }
-        if (game.environment.loading) {
-            const float t = std::fmod(game.menuTime, 1.35f) / 1.35f;
-            paint.rect({left + 12, 96, 275, 2.5f}, accent, .18f, 1);
-            paint.rect({left + 12 + 215 * t, 96, 60, 2.5f}, accent, 1, 1);
-        }
+        if (game.environment.loading)
+            loaded({left + 12, 96, 275, 2.5f});
     }
     void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
@@ -513,6 +524,8 @@ struct Overlay::Painter {
             {"画質", quality[prefs.quality], Action::Quality},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
+            {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
+            {cabin::rainGlassLabel, on(prefs.rainGlass), Action::RainGlass},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},
@@ -653,6 +666,41 @@ struct Overlay::Painter {
         paint.text(num(first + 1) + " — " + num(std::min(first + 12, total)) + "  /  " + num(total), b.x + 34,
                    b.y + 693, 13, dim, Font::Mono);
     }
+    // リリースノート: every version newest first, 13 lines a page, as the credits scroll (ReleaseNotes.hpp).
+    void releaseNotes() {
+        auto b = box(std::min(w - 75, 1012.f), 725);
+        panel(b, "リリースノート",
+              "↑ ↓ またはスクロールで移動できます。新しいバージョンから順に並んでいます。");
+        const auto& lines = game.catalog.notes;
+        const int total = int(lines.size());
+        const int page = 13;
+        const int first = std::min(game.selected, std::max(0, total - page));
+        for (int i = first; i < std::min(first + page, total); i++) {
+            const auto& line = lines[size_t(i)];
+            const float y = b.y + 137 + float(i - first) * 41;
+            const float x = b.x + 34;
+            const float width = b.w - 68;
+            switch (line.kind) {
+            case notes::Kind::Version:
+                paint.rect({x, y - 17, 4, 21}, accent, 1, 2);
+                paint.text(line.text, x + 14, y, 17, white, Font::Strong, Start, width - 14);
+                break;
+            case notes::Kind::Heading:
+                paint.text(line.text, x, y, 15, accent, Font::Strong, Start, width);
+                break;
+            case notes::Kind::Item:
+                if (!line.continued)
+                    paint.circle(x + 6, y - 5, 2.5f, dim);
+                paint.text(line.text, x + 21, y, 14, white, Font::Normal, Start, width - 21);
+                break;
+            case notes::Kind::Text:
+                paint.text(line.text, x, y, 14, white, Font::Normal, Start, width);
+                break;
+            }
+        }
+        paint.text(num(first + 1) + " — " + num(std::min(first + page, total)) + "  /  " + num(total),
+                   b.x + 34, b.y + 693, 13, dim, Font::Mono);
+    }
     void ticket() {
         const bool report = game.screen == Screen::Report;
         const auto r = box(588, 340);
@@ -782,7 +830,36 @@ struct Overlay::Painter {
                        rowW * (wide ? .45f : .38f));
         }
     }
+    void cover(const arrival::Cover& screen) {
+        string stage = arrival::describe(screen.load.stage);
+        // Of the tiles alone, as the Web gives the town a figure: the install is three long steps. None
+        // either while there is nothing to count yet (the wards' indexes, a load that has not begun).
+        const bool counted = screen.load.stage != arrival::Stage::Install && screen.load.share > 0;
+        if (counted)
+            stage += " " + num(int(screen.load.share * 100)) + "%";
+        const string leave =
+            screen.kind == arrival::Kind::Start ? "ESC  タイトルへ戻る" : "ESC  移動をやめる";
+        const string hint = screen.offersWayOut() ? leave : "";
+        paintLoading(paint, w, h,
+                     {screen.title(), stage, hint, screen.progress, screen.clock, screen.still, false});
+    }
     void render() {
+        const auto& arrival = game.environment.arrival;
+        if (!arrival) {
+            page();
+            return;
+        }
+        // Not the page under it: its buttons would still take clicks.
+        if (arrival->opaque()) {
+            cover(*arrival);
+            return;
+        }
+        page();
+        paint.beginLayer(arrival->opacity());
+        cover(*arrival);
+        paint.endLayer();
+    }
+    void page() {
         switch (game.screen) {
         case Screen::Title:
             title();
@@ -812,6 +889,9 @@ struct Overlay::Painter {
             break;
         case Screen::Credits:
             credits();
+            break;
+        case Screen::Notes:
+            releaseNotes();
             break;
         case Screen::Report:
         case Screen::Parking:

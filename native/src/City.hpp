@@ -5,6 +5,7 @@
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "ReleaseNotes.hpp"
 #include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
@@ -68,6 +69,8 @@ struct Catalog {
     vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
+    // リリースノート's lines, newest version first (ReleaseNotes.hpp); empty without release-notes/.
+    vector<notes::Line> notes;
     // pois.json's categories: their names, dot colours (0xRRGGBB) and points.
     struct Category {
         string id, label;
@@ -135,6 +138,10 @@ struct DEM {
 };
 struct Survey {
     vector<std::shared_ptr<const Block>> blocks;
+    // PLATEAU's road tiles over the inner 5×5 (Stream::load), the inner nine of them also in `blocks`:
+    // what the 電柱 read the 車道部 from, so a City rebuilt round a centre up to recentreDistance off
+    // reads the same 車道部 under every pole it draws (UtilityPoles.cpp offRoadway).
+    vector<std::shared_ptr<const Block>> poleRoads;
     vector<std::shared_ptr<const DEM>> terrain;
     vector<std::shared_ptr<const vector<Building>>> models;
     float height(Point p) const;
@@ -340,6 +347,21 @@ struct Graph {
     vector<Signal> signals;
     vector<Stop> stops;
     vector<std::array<Step, 2>> through;
+    // The street from junction to junction each road is a piece of (the Web build's Segment): the
+    // pieces joined at a node of two roads, numbered from 0, and whether the road runs the way the
+    // chain is numbered (+1) or against it (-1). A new survey numbers them afresh, so whatever holds
+    // a chain number lets go of it when the survey changes (Game::changeCity).
+    struct ChainLink {
+        int chain = -1, sign = 1;
+    };
+    vector<ChainLink> chainLinks;
+    // The chain of `edge`; a road of a graph never built has a chain of its own.
+    ChainLink chainOf(int edge) const {
+        const bool linked = edge >= 0 && size_t(edge) < chainLinks.size();
+        return linked ? chainLinks[size_t(edge)] : ChainLink{edge, 1};
+    }
+    // The way `sign` along `edge` goes along its chain (+1 the chain's way, -1 against it).
+    int chainWay(int edge, int sign) const { return sign * chainOf(edge).sign; }
     Grid edges{48}, stopGrid{60};
     void build(vector<Road> segments, std::span<const Polygon> pavement = {});
     void fitStreets(std::span<const Polygon> pavement);
@@ -454,6 +476,9 @@ struct City {
     float terrainHeight(Point p) const;
     float surfaceHeight(Point p) const;
     Grid obstacles{30}, surfaces{24}, junctions{40};
+    // survey.poleRoads' road areas, for surveyedRoadway().
+    vector<Polygon> surveyedRoads;
+    Grid surveyedRoadGrid{24};
     vector<Building> buildings;
     string district;
     // A synthetic road needs an empty scene. Replacing just the graph
@@ -467,6 +492,10 @@ struct City {
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;
     bool onSidewalk(Point p) const;
     std::optional<Feature::Kind> surfaceAt(Point p) const;
+    // Within PLATEAU's 車道部 or 車道交差部 and outside its 歩道部 and 島, as survey.poleRoads draw them
+    // (not the City's polygons, which hold the inner nine tiles alone, the planned sidewalks and the
+    // signal islands).
+    bool surveyedRoadway(Point p) const;
     float junctionGap(Point p) const;
     float roadGap(Point p) const;
     bool blocked(Point p, float height, float r) const;

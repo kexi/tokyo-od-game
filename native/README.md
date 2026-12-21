@@ -13,7 +13,7 @@ just run-mac
 
 - 初回は [Dependencies.cmake](Dependencies.cmake) が Apple 公式の [metal-cpp](https://developer.apple.com/metal/cpp/) などを取得し、SHA-256 を照合します。既存のゲームのデータ、モデル、テクスチャと出典をアプリに同梱します。
 - `out/Tokyo Open Drive.app` はローカル用のアドホック署名です。`out/drive` は同じ実行ファイルへのリンクです。Mac 版の実行に Node.js やブラウザは不要です。
-- 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。タイトル左下の表示で読み込み状態を確認できます。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
+- 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。起動中、スタート後、出発地の変更やワープの後は読み込み画面が出て、進み具合をバーで示します（周辺データが先に揃っていればスタートの画面は出ません）。タイトルでは左下に割合が出ます。スタートの画面は長くても約 20 秒で閉じ、同梱した道路で走り始めます。時間がかかるときは Esc で、スタートならタイトルへ戻り、ワープなら元の場所に残ります。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
 - セーブ先は `~/Library/Application Support/dev.kexi.tokyo-open-drive/drive.json` です。テストセッションは独立しており、操作を送ったときだけシミュレーションを進めます。
 
 | やりたいこと                 | 通常のキー配置                                       |
@@ -38,13 +38,13 @@ open 'tokyo-open-drive://route?q=東京駅&time=night&weather=rain'
 open 'tokyo-open-drive://?start=35.6717,139.7650'
 ```
 
-| リンク                                    | 動き                                                                                                   |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `start?q=名前`                            | 検索の最初の候補（今いる所から近い順）から出発します。タイトル画面ではタイトルのまま出発地だけ変えます |
-| `start?lat=…&lon=…`、`start?at=緯度,経度` | その地点から出発します。`name=` で表示名を付けられます。23 区の外は開きません                          |
-| `route?q=名前`、`route?lat=…&lon=…`       | 目的地にして案内します。タイトル画面なら走り始めます                                                   |
-| `?start=緯度,経度`                        | Web 版の共有リンク（`?start=`）の `https://…/tokyo-od-game/` を `tokyo-open-drive://` に替えた形       |
-| `open`                                    | アプリを前に出すだけです                                                                               |
+| リンク                                    | 動き                                                                                                      |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `start?q=名前`                            | 検索の最初の候補（今いる所から近い順）から出発します。タイトル画面ではタイトルのまま出発地だけ変えます    |
+| `start?lat=…&lon=…`、`start?at=緯度,経度` | その地点から出発します。`name=` で表示名を付けられます。遊べる範囲（23 区・千葉市中央区）の外は開きません |
+| `route?q=名前`、`route?lat=…&lon=…`       | 目的地にして案内します。タイトル画面なら走り始めます                                                      |
+| `?start=緯度,経度`                        | Web 版の共有リンク（`?start=`）の `https://…/tokyo-od-game/` を `tokyo-open-drive://` に替えた形          |
+| `open`                                    | アプリを前に出すだけです                                                                                  |
 
 - どのリンクにも `time=morning|day|dusk|night|now`（朝・昼・夕方・夜・東京の現在時刻）と `weather=clear|drizzle|rain|amedas` を付けられます。
 - どの Web ページからでも開けるため、リンクでできるのは出発地・目的地・時刻・天気の変更だけです。ファイルの書き出しや AI 操作のソケットは開きません。事故の通報中と駐車違反の対応中は開かずにその旨を表示します。
@@ -95,15 +95,19 @@ out/drive --cli --session demo shutdown
 
 - 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
 - 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday`・`dayOfYear`（1 月 1 日を 0 とする日数。2 月 29 日は 3 月 1 日と同じ）で確かめられ、`action` の `newDay`（今日の運転を終える）で日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
-- 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。描画はまだ葉の色と量を使いません。
+- 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。木は樹種の樹形（いちょうの円錐形、桜の傘形、枝垂れなど 6 形）で立ち、その日の葉の色と量で描かれます（落ちた葉と、葉の多い季節の細枝は影ごと畳む）。[seasons-capture.jsonl](tests/seasons-capture.jsonl) は同梱の地図で 1 月 25 日・3 月 31 日・6 月 15 日・11 月 23 日・11 月 28 日・12 月 10 日を 3 視点で、1 月 25 日の夕方を 2 視点で撮影します。`just check-mac-seasons` はこれに加えて丸の内の中央分離帯のいちょうの並木を 3 日付で撮り、`measure` の矩形で 1 月に葉が畳まれて緑も黄も無く、木の脇の車道に日が当たること（影のパスの畳み）、6 月の緑、11 月の黄を画素で検査します（Metal で撮影するので ctest には入れず、`just check-mac` に含めています）。
+- 潮位は気象庁の潮位表（東京）の毎時の推算潮位で、Web 版の tide.ts と同じ URL・書式・基準面を読みます。デスクトップはストリーミングが有効なとき、ゲームの日付の年の表を live の周回で 1 回だけ取り（ログ `tide_table_loaded`、取れなければ `tide_table_failed` でその年は平均水位のまま）、`Game::moment()` の時刻の潮位を使います。API は潮位表をダウンロードしません（録画の再現性と `--tiles` の再生のため）。`configure` の `tideM`（平均水位からの m、-1.5〜1.5、`null` で解除）で与え、`state.water` の `tideM` と `source`（`mean`・`table`・`fixed`）で確かめます。感潮の水（岸の低い川・運河・海）の水面はその潮位だけ上下し、岸の高い水（閘門や堰で保たれた水）は動きません。護岸はその水の満潮（平均水位 + 潮位表の最高の上がり幅）より 0.2 m 高く立ち、満潮の 0.3 m 上までが濡れた色です。`inspect` に `"water":true` を付けると、半径 `radius` の中の最寄りの水の `point`・`distanceM`・平均水位 `levelM`・潮の受け方 `tidal`（1 か 0）・満潮 `highM`・今の水面 `surfaceM`（`levelM + tidal × tideM`）を返します（無ければ `null`）。ctest の `tide-api` は同梱の地図で（出発地の近くに水が無いので値の検査は飛ばす）、`just check-mac-tide` は保存済みの地図で水面の高さを検査し、続けて芝の古川の水際を +0.9 m と −1.2 m で撮って、水面が画面上で護岸を上下すること（水際の矩形の青 − 赤）を画素で検査します。[tide.jsonl](tests/tide.jsonl)、[tide-capture.jsonl](tests/tide-capture.jsonl)、[knowledge](../knowledge/mac-tide.md)。
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
-- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数、ブラーを描いたかを、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと、ブラーの横の流れと消失点の鮮明さ）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
+- `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数、ブラーを描いたか、レンズフレアの CPU の値（太陽の画面上の位置、`inView`、夜の灯りのゴースト 0.5）、雨の運転席でガラスの水を描いたか（`glassPasses`）と、雨粒の設定を OFF→ON にした後に同じ状態を 4 枚撮って一致するかを、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと、ブラーの横の流れと消失点の鮮明さ、GPU が測った `sunSeen` とゴーストの明るさ、太陽が背後なら変えないこと、雨粒がガラスの細部を増やし計器盤を変えないこと、ブラーがワイパーの膜を鮮明にしないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
 - `configure` の `motionBlur`（`strong`・`light`・`off`、既定は `light`）は設定画面の「ブラー（速度と旋回）」と同じです。40 km/h を超えると消失点（車の 300 m 先・1 m 上）へ向かって流れ、視点が回ると横に流れます。`state.optics.blur` は運転者の視点を 1920 × 1080 で描いたときの `{active, radial, swing, focus}`（`focus` は左上からの u, v、視界の外なら `null`）で、`capture` の `result.render.optics.blur` は撮った視点・大きさでの同じ値です。歩行中・タクシー・リプレイ・`view` を付けた撮影では掛かりません。運転席の計器とピラーはぼけません。
+- `configure` の `lensFlare`（`on`・`off`、既定は `on`）は設定画面の「レンズフレア」と同じです。太陽が画面にあると、中心を通る線上のゴースト・太陽のまわりの輪・光条を足し、夜は街灯や前照灯のゴーストを足します（光のにじみ が なし のときは出ません）。`state.optics.flare` は運転者の視点を 1920 × 1080 で描いたときの `{inView, sunUv, cap, ghosts}`（CPU の値。`sunUv` は左上からの u, v、測らないときは `null`）で、`capture` の `result.render.optics.flare` は撮った視点での同じ値に、GPU が太陽の円盤のうち見えていると測った割合 `sunSeen` を足したものです。建物・車内の屋根やピラー・雲が太陽を隠すと `sunSeen` が 0 になり、フレアは描かれません。デスクトップの画面では Web と同じく測った値を 0.08 s かけてならします（電柱が一瞬横切ってもフレアは消えません）。`capture` は 1 フレームで撮るので、ならさない値です。
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 - `help` の `expresswaySpots` は都市高速の名前付きの地点（入口・出口・路線、Web 版の `src/game/expresswayWarp.ts` expresswaySpots と同じ規則）です。`name`・`role`（`entrance`・`exit`・`route`）、車を置く床版の chunk `xid`（`<run>:<k>`）とその測点の `lat`・`lon`・`runS`（路線の距離 m）、入口のランプが街路を離れる点を持つか `hasApproach` を返します。同梱のデータでは 7 件で、`printf '%s\n' '{"op":"help"}' '{"op":"shutdown"}' > .qa/mac/spots.jsonl` を `out/drive --script .qa/mac/spots.jsonl --logs .qa/mac/spots` で流して確かめます。
 - 都市高速の地点へは `warp` の `spot`（地点の名前）で移ります。出口・路線はその床版の左車線に進行向きで、入口は街路を離れるランプの床版（地上端から 2 m 上、上り向き）に置き、ランプが見つからなければ本線の床版に置きます（ログ `warp_approach_missed`）。`direct: true` なら入口でも床版へ直接置きます（デスクトップの「都市高速へ（いちばん近い所）」と同じ）。床版へ置いた車はアクセルを踏むまでその場に保たれ、停止中のブレーキでも後退しません。`state.driver.deckHold` が `warp`（移動）・`replace`（R で床版へ戻した）・`null`、`state.road.xid` が足元の床版の chunk、`state.arrival` が最後の移動の `{place, landing, lane}`（`landing` は `street`・`deck`・`ramp`・`main`）です。ログは同じ span の `warp_start` と `warp_landed`。デスクトップでは X の一覧の出発地の後ろに地点が並び（検索では「入口」「高速」などでも見つかる）、広域地図では入口が緑の点になります。[expressway-warp.jsonl](tests/expressway-warp.jsonl) が `just test-mac` でこれらを確かめます。
 - 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 - ワイパー（Tab、`action` の `wiper`）は OFF → 間欠 → LO → HI の 4 段で、`state.driver.wipers` が 0〜3 を返します。周期は Web 版の `src/game/cockpit.ts` から読みます（LO は 1 分に 40 往復、HI は 60 往復、間欠は LO の 1 往復のあと 4 秒休む）。OFF にすると拭いている途中の 1 往復を 1 秒以内に終えて止まります。天気を切り替えると、雨が降っていれば LO、降っていなければ OFF になります（API の `configure` は晴れ以外なら LO）。`state.rainMmH` はフロントガラスに当たる雨量（mm/h）で、雨は 8、小雨は 2.88、アメダスは 10 分間降水量 × 6、晴れは 0 です。トンネルの中でも減らしません（Web 版と同じ）。ガラスの位置は `cockpit.glb`、寸法とワイパーの表は `src/game/rainGlass.ts` から読み、車体と一緒に傾きます。
+- フロントガラスの雨粒は Web 版の `RainSim` を移したシミュレーションで、Web 版と同じく運転席視点（`camera: "cockpit"`、徒歩・タクシー中を除く）の間だけ毎 tick 進みます。ほかの視点の間は粒がそのまま残ります。`state.glass` が粒の数（最大 1000）・体積（mm³）・微小水滴の被覆の平均・ワイパーの膜の最大・乾いているかを返します。`configure` の `rainGlass`（既定 true、Web の「フロントガラスの雨粒」）を false にすると次の tick でガラスが乾き、以後は進めません。[cabin-rain.jsonl](tests/cabin-rain.jsonl) が停車の雨・ワイパー・OFF・追従視点では進まないことを確かめます（GPU を使わないので `just test-mac` の `cabin-rain` で毎回流します）。
+- ガラスの粒は Web 版の `RainGlass` と同じ光学で描きます。粒ごとに球冠を通した視線で街を上下逆に映し、微小水滴、ワイパーの膜の筋、夜の灯りの点も描きます。描くのは運転席で前を向き、設定がオンで、ガラスに何かあるフレームだけです（`--api` の `capture` の `render.glassPasses` が 1）。設定画面の「フロントガラスの雨粒」の行と `action` の `rainGlass` で切り替えます。計器盤・ピラー・ミラーには屈折がにじみません。屈折率・接触角などは `src/game/rainGlass.ts` から読みます。`out/drive --benchmark --preset cabin --rain-glass off` で、同じビルドの雨粒なしと比べられます。
 
 ## 車両の物理
 
@@ -137,19 +141,19 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 ## 検査
 
-| コマンド                      | 調べること                                                               |
-| ----------------------------- | ------------------------------------------------------------------------ |
-| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車 |
-| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                |
-| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                       |
-| `just measure-offline-routes` | 同梱道路での全 72 経路の到着・操作返却、未完了と違反の検査               |
-| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                             |
-| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                            |
-| `just check-mac-optics`       | 夜・運転席・昼のブルームの画素（Metal で撮るので ctest の外）            |
-| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査     |
-| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化        |
-| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                       |
-| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる         |
+| コマンド                      | 調べること                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------- |
+| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車          |
+| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                         |
+| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                |
+| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査 |
+| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                      |
+| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                     |
+| `just check-mac-optics`       | ブルーム・ブラー・フレア・雨粒の画素（Metal で撮るので ctest の外）               |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査              |
+| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                 |
+| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                |
+| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                  |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
@@ -196,7 +200,11 @@ just check-mac-routes
 just check-mac-weather
 just record-mac-views
 just shoot-mac-views
+just record-mac-chiba
+just check-mac-chiba
 ```
+
+`record-mac-chiba` / `check-mac-chiba` は千葉駅（出発地の 10 番目、`warp` の `start: 9`）から千葉県庁まで自動運転し、千葉駅前大通りの規制速度 40 km/h と道路名を確かめます（[chiba.jsonl](tests/chiba.jsonl)）。`check-mac-departures` の千葉駅もこの地図で走ります。
 
 `check-mac-weather` は銀座往復と市内 8 経路の出発時に天候を設定し、一般車と歩行者を有効にします。合格条件は各経路を 900 秒以内に完走し、接触・違反がなく、到着時に速さが 0.01 m/s 以下、横断歩道から 2.25 m 以上離れていることです。各回の入力と応答は `.qa/mac/weather/` に残ります。地図の保存先を変えた場合は `just check-mac-weather 保存先` で指定できます。
 
@@ -209,6 +217,8 @@ just shoot-mac-views
 `record-mac-views` と `shoot-mac-views` は [視点表](../scripts/qa/views/metal.json) と Web 版のレビュー手順を共有します。撮影にはアプリ、一覧作成には pnpm の開発依存と Chrome を使います。撮影後は `.qa/views/metal/round-NN/` の画像と JSON を照合し、[レビュー手順](../knowledge/review-loop.md) に沿って `just check-convergence metal` を実行します。視点を増やすと直前の周は新しい表の枚数に足りず、同じ番号で撮り直されます。
 
 個別に走行を調べるには `record-mac-route`、`record-mac-streets`、`record-mac-underpass`、`record-mac-bridges` と、対応する `check-mac-…` を使います。麻布台は `out/drive --script native/tests/expressway.jsonl --live --tiles .qa/mac/tiles` で収録し、`just check-mac-expressway` で走り直せます。
+
+電柱は `just record-mac-poles`（初回、ネットワークが要る）と `just check-mac-poles` で調べます。[poles.jsonl](tests/poles.jsonl) で高円寺・銀座・浅草・丸の内へ移り、`inspect` の `streetAudit.poles` で本数・巻き・装備・外した理由と、無電柱化の地区・幹線・信号のある横断歩道を渡る人の線に立つ柱が 0 本であることを確かめ、昼と夜を撮影します。`inspect` に `"poleSites": true` を付けると `streetAudit.poles` に全柱の `sites` と柱の立たなかった測点の `bare`（理由は `skipped` のキー名）が付き、柱を種で突き合わせられます。同じ中心で時刻と曜日だけ変えて作り直した街（高円寺の 8:00・日曜 22:30・13:00、銀座の火曜 8:00）では全柱が同じ位置にあることを調べます。柱は標識・信号・街灯より先に、時刻で変わらないものだけから計画し、標識の側が柱を避けます（Web と逆。標識は時刻の規制で出入りし、街は 5 分ごとに作り直されるため）。高円寺（PLATEAU の道路が少ない）と銀座（PLATEAU の道路に囲まれた）からそれぞれ東へ 240 m ずらして作り直した街とも比べ、両方の中心から 470 m 内では 1 本も変わらないこと、700 m 内（どちらも計画する）と、作り直した後に車の前に来る帯（古い中心から 700 m 内・新しい中心から 470 m 内）では、1 m を超えてずれた柱が 4 %、消えた・現れた柱が 2 %・1 %（700 m 内・前方の帯）、5 cm を超えるずれ全体が 25 % を超えないことを調べます。柱は PLATEAU の車道部を、街が描く中心の 3×3 ではなく柱のためだけに読む 5×5 の道路タイル（`survey_loaded.poleRoads`）から引くので、残るずれはほとんどが 1 m 未満の、道を PLATEAU に合わせた分です。保存済みタイルに外周の 16 枚が無いときは止まらずに内側の 9 枚だけで判定するので、外周を足すには `just record-mac-poles` をネットワークありで流します。柱は地理院の幅員のある道にしか立たないので、オフライン起動とタイル外の道には出ません。規則と Web 版との違いは [電柱と電線](../knowledge/utility-poles.md) にあります。
 
 出発地点の検査では、9 地点で目的地を指定せず、夕方の交通がある状態で自動運転を 12 秒ずつ試します。初回は `out/drive --script native/tests/departures.jsonl --live --tiles .qa/mac/tiles` で記録し、次回から `just check-mac-departures` を実行します。接触と違反に加え、発進後に自動運転が解除されていないことも調べます。
 

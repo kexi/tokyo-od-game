@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TERRAIN_ZOOM } from "../src/config";
-import { tileXToLon, tileYToLat } from "../src/geo/tiles";
+import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../src/geo/tiles";
 import { GROUND_OVERRIDES, overrideGround, type GroundOverride } from "../src/world/groundOverrides";
 
 const X = 29105;
@@ -50,6 +50,22 @@ describe("ground overrides (groundOverrides.ts)", () => {
     expect(readFileSync(join(root, "scripts/demTiles.ts"), "utf8")).toContain(
       "smoothGround(overrideGround(data, x, y))",
     );
+  });
+
+  it("levels 千葉駅東口's plaza under the box held over the rotary at its north-west corner, not the 台地", () => {
+    const row = GROUND_OVERRIDES.find((r) => r.id === "chiba-station-east-plaza")!;
+    /** The DEM after the row at the pixel point nearest lon, lat, on a tile of 10 m. */
+    const after = (lon: number, lat: number) => {
+      const gx = Math.round(lonToTileX(lon, TERRAIN_ZOOM) * 256);
+      const gy = Math.round(latToTileY(lat, TERRAIN_ZOOM) * 256);
+      const [tx, ty] = [Math.floor(gx / 256), Math.floor(gy / 256)];
+      const out = overrideGround(new Float32Array(256 * 256).fill(10), tx, ty, [row]);
+      return out[(gy - ty * 256) * 256 + (gx - tx * 256)];
+    };
+    // The box the feet rule holds over the rotary's lane (base 9.00 m): the ground under it is the plaza.
+    expect(after(140.11465, 35.61266)).toBeCloseTo(row.level, 5);
+    // The 台地 north-west of the station stays as surveyed.
+    expect(after(140.115, 35.6141)).toBe(10);
   });
 
   it("every row says why, who decided and when", () => {

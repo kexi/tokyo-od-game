@@ -30,10 +30,27 @@ class Planner {
     const Catalog& catalog;
     StreetPlan plan;
     std::set<uint64_t> signs;
+    Grid poleFeet{8};
+    // Whether a post keeps the poles' FURNITURE_CLEARANCE off them, or only its own spacing (beside()).
+    bool spaced = true;
 
     void reservePost(Point p, Point dir, float top, const string& kind) {
         plan.feet.add(int(plan.posts.size()), p, p);
         plan.posts.push_back({p, dir, city.surfaceHeight(p), top, kind});
+    }
+    // Plans a post with `place`, and if it found no site clear of the poles' FURNITURE_CLEARANCE, once
+    // more keeping only its own spacing off them. Why not give up as the Web edition never has to: there
+    // the poles yield, so a 進入禁止 or a signal head never loses its site to one; here 5 % of the
+    // 進入禁止 at 浅草 and a signal head at 銀座 would (knowledge/utility-poles.md).
+    template <class Place> void beside(Place&& place) {
+        const auto before = plan.posts.size();
+        place();
+        const bool placed = plan.posts.size() != before;
+        if (placed)
+            return;
+        spaced = false;
+        place();
+        spaced = true;
     }
     bool freePost(Point p, float radius = .92f) const {
         if (city.nearCut(p, .55f))
@@ -41,6 +58,15 @@ class Planner {
         bool clear = true;
         plan.feet.visit(p, radius, [&](int i) {
             if (squared(p - plan.posts[i].p) < radius * radius)
+                clear = false;
+        });
+        // A post keeps FURNITURE_CLEARANCE off the 電柱, or its own spacing where that is wider. Why not
+        // let the poles keep off the posts as the Web edition's do (utilityPoles.ts furniture): the posts
+        // follow the hour's closures, one-way and stops, and the City is rebuilt round the same centre
+        // every 5 minutes (Platform.cpp), so the poles in front of the car would slide 3 m or go.
+        const float apart = spaced ? std::max(poles::FURNITURE_CLEARANCE, radius) : radius;
+        poleFeet.visit(p, apart, [&](int i) {
+            if (squared(p - plan.utility.poles[size_t(i)].p) < apart * apart)
                 clear = false;
         });
         return clear;
@@ -185,39 +211,47 @@ class Planner {
     void walkingHeads(const Crossing& c, int index) {
         if (c.signal < 0)
             return;
-        for (int side : {1, -1}) {
-            const auto d = c.direction() * side;
-            Point base{};
-            float best = 1e5f;
-            const float half = distance(c.a, c.b) * .5f;
-            const auto at =
-                city.kerbAcross(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
-            for (float extra : {0.f, .7f, 1.5f, 2.3f, 3.2f, 4.5f, 5.4f}) {
-                for (float shift :
-                     {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f, 3.8f, -3.8f, 5.2f, -5.2f}) {
-                    const auto candidate = c.center() + d * (at + extra) + left(d) * shift;
-                    const float cost = extra + std::abs(std::abs(shift) - 3.2f) * .5f;
-                    if (cost >= best)
-                        continue;
-                    const float rank = cost + sitingPenalty(candidate);
-                    if (rank >= best ||
-                        !clearCurb(candidate, rules::FOOT, catalog.street.walking.height + .6f))
-                        continue;
-                    base = candidate;
-                    best = rank;
-                }
+        for (int side : {1, -1})
+            beside([&] { walkingHead(c, index, side); });
+    }
+    void walkingHead(const Crossing& c, int index, int side) {
+        const auto d = c.direction() * side;
+        Point base{};
+        float best = 1e5f;
+        const float half = distance(c.a, c.b) * .5f;
+        const auto at =
+            city.kerbAcross(c.center(), d, half, half, rules::PED_POLE_KERB, rules::POLE_KERB_LEAST);
+        for (float extra : {0.f, .7f, 1.5f, 2.3f, 3.2f, 4.5f, 5.4f}) {
+            for (float shift : {3.2f, -3.2f, 4.5f, -4.5f, 6.f, -6.f, 2.6f, -2.6f, 3.8f, -3.8f, 5.2f, -5.2f}) {
+                const auto candidate = c.center() + d * (at + extra) + left(d) * shift;
+                const float cost = extra + std::abs(std::abs(shift) - 3.2f) * .5f;
+                if (cost >= best)
+                    continue;
+                const float rank = cost + sitingPenalty(candidate);
+                if (rank >= best || !clearCurb(candidate, rules::FOOT, catalog.street.walking.height + .6f))
+                    continue;
+                base = candidate;
+                best = rank;
             }
-            if (best > 1e4f)
-                continue;
-            const float y = city.surfaceHeight(base) + catalog.street.walking.height;
-            const Point center = base - d * catalog.street.walking.offset;
-            reservePost(base, -d, y + .55f, "walkSignal");
-            plan.heads.push_back({base, center, d, y, c.signal, index, true});
         }
+        if (best > 1e4f)
+            return;
+        const float y = city.surfaceHeight(base) + catalog.street.walking.height;
+        const Point center = base - d * catalog.street.walking.offset;
+        reservePost(base, -d, y + .55f, "walkSignal");
+        plan.heads.push_back({base, center, d, y, c.signal, index, true});
     }
 
     void sign(Point origin, Point dir, float half, float laneEdge, const string& face, float size = .68f) {
-        const auto foot = mount(origin, dir, half, laneEdge, false);
+        // Relaxed only when no foot was found at all. Why not beside(): a foot whose 5 m cell already
+        // holds a sign is dropped on purpose (postFace), and a second try could find one in the next
+        // cell, nearer a pole, and stand a sign the rule had left out.
+        auto foot = mount(origin, dir, half, laneEdge, false);
+        if (!foot) {
+            spaced = false;
+            foot = mount(origin, dir, half, laneEdge, false);
+            spaced = true;
+        }
         if (foot)
             postFace(*foot, dir, city.surfaceHeight(*foot), face, size, false);
     }
@@ -291,7 +325,7 @@ class Planner {
             if (distance(stop.line, city.center) > 490)
                 continue;
             if (stop.signal >= 0)
-                vehicleHead(stop, int(i));
+                beside([&] { vehicleHead(stop, int(i)); });
             if (stop.mandatory)
                 sign(stop.line, stop.dir, stop.width * .5f, stop.width * .5f, "stop", .86f);
         }
@@ -313,7 +347,11 @@ class Planner {
     }
 
   public:
-    Planner(const City& c, const Catalog& a) : city(c), catalog(a) {}
+    Planner(const City& c, const Catalog& a, poles::Plan utility) : city(c), catalog(a) {
+        plan.utility = std::move(utility);
+        for (size_t i = 0; i < plan.utility.poles.size(); ++i)
+            poleFeet.add(int(i), plan.utility.poles[i].p, plan.utility.poles[i].p);
+    }
     StreetPlan build() {
         trafficPosts();
         for (const auto& r : city.graph.roads)
@@ -349,7 +387,7 @@ bool StreetPlan::free(Point p, float radius) const {
     feet.visit(p, radius, [&](int i) { clear &= squared(p - posts[i].p) >= radius * radius; });
     return clear;
 }
-StreetPlan planStreet(const City& city, const Catalog& catalog) {
-    return Planner(city, catalog).build();
+StreetPlan planStreet(const City& city, const Catalog& catalog, poles::Plan utility) {
+    return Planner(city, catalog, std::move(utility)).build();
 }
 } // namespace tokyo

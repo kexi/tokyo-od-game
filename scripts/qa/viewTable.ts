@@ -150,6 +150,11 @@ export const StateSchema = z.strictObject({
    * moment of a change: into the night flash, or its way out), then hold the step there.
    */
   signalClockToChange: z.boolean().optional(),
+  /**
+   * Every 踏切 held in this phase of its cycle (levelCrossingCycle.ts forceCrossingPhase): the arms
+   * down and the lamps flashing for `closed`. Without it, the crossings run on the game's clock.
+   */
+  crossingPhase: z.enum(["open", "alarm", "closing", "closed", "opening"]).optional(),
 });
 export type ViewState = z.infer<typeof StateSchema>;
 

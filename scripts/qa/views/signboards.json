@@ -224,6 +224,47 @@
           }
         }
       ]
+    },
+    {
+      "id": "togoshi",
+      "start": [35.6153, 139.7166],
+      "views": [
+        {
+          "id": "togoshi-ginza",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.61533,
+            "lon": 139.71657,
+            "headingDeg": 283,
+            "lookAheadM": 50
+          },
+          "note": "OSM の戸越銀座通り（2 車線・両側歩道・30 km/h）の中ほどを西へ",
+          "expect": {
+            "signs": "低層の商店の袖看板が両側に続く。電柱・電線と重ならない",
+            "shops": "1 階の店が途切れずに並ぶ"
+          }
+        }
+      ]
+    },
+    {
+      "id": "omotesando",
+      "start": [35.667, 139.7085],
+      "views": [
+        {
+          "id": "omotesando-avenue",
+          "camera": "pedestrian",
+          "at": {
+            "lat": 35.667,
+            "lon": 139.70851,
+            "headingDeg": 120,
+            "lookAheadM": 60
+          },
+          "note": "OSM の表参道（都道、片側 3 車線・広い歩道・けやき並木）を南東へ。歩道の奥の大きな店舗",
+          "expect": {
+            "signs": "広い歩道の奥の高い店舗・オフィスに袖看板が出ない（出てよいのは低層の雑居ビルだけ）"
+          }
+        }
+      ]
     }
   ]
 }

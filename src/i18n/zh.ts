@@ -23,6 +23,11 @@ export const zh: Messages = {
   "title.keys": "W/↑ 油门 · S/↓ 刹车/倒车 · A D/← → 转向 · Space 手刹 · R 复位",
   "title.release": "版本 {version}（{commit}）· {date} 发布",
   "title.releaseNoDate": "版本 {version}（{commit}）",
+  "title.releaseNotes": "更新内容",
+  "releaseNotes.title": "更新说明",
+  "releaseNotes.version": "版本 {version} · {date}",
+  "releaseNotes.current": "当前版本",
+  "releaseNotes.other": "更新说明只有日语和英语，这里显示英语版。",
   "title.rotate": "📱↻ 请将设备横过来",
 
   "ai.reason.ios": "iOS 设备内存不足",
@@ -84,6 +89,7 @@ export const zh: Messages = {
   "start.failed": "无法获取位置",
   "start.towerTokyo": "东京塔",
   "start.towerSkytree": "东京晴空塔",
+  "start.chibaStation": "千叶站",
   "place.pref.tokyo": "东京都",
   "place.pref.chiba": "千叶县",
   "start.expresswayEntrances": "{operator}入口",
@@ -438,6 +444,9 @@ export const zh: Messages = {
   "violation.label.signal": "闯红灯",
   "violation.label.signalFlashing": "红灯闪烁时未停车",
   "violation.label.stopSign": "未在停车让行处停车",
+  "violation.label.railNoRoom": "前方无空位仍驶入道口",
+  "violation.label.railBarred": "道口栏杆放下时闯入",
+  "violation.label.railStop": "道口前未停车",
   "violation.label.noEntry": "单行道逆行",
   "violation.label.turnBan": "违反指定行驶方向（禁止转向）",
   "violation.label.closedRoad": "驶入禁止通行道路",
@@ -580,6 +589,10 @@ export const zh: Messages = {
   "tips.safeDriving": "与前车保持足够的车距；接近路口和人行横道时，要保持随时能停下的车速。",
   "tips.injury": "你造成了人身伤害事故。在人行横道和视线不好的地方，要假设有行人并减速。",
   "tips.parking": "在禁止停车的道路上不要离开车辆。请使用投币停车场或限时停车区（咪表车位）。",
+  "tips.railStop":
+    "过铁路道口前（有停止线时在停止线前）一定要先停车，打开车窗，左右确认有没有火车和声音后再通过。",
+  "tips.railBarred": "道口警报一响，在栏杆完全升起之前都不能进入道口。再急也要等火车过去。",
+  "tips.railNoRoom": "确认道口对面有容纳自己车辆的空位后再通过。前方堵车时，在道口前等待。",
   "tips.default": "提前确认标志和路面标线，以留有余地的速度驾驶。",
   // 免許停止の画面（#suspended）
   "sanction.suspendedTitle": "驾照暂扣",
@@ -935,6 +948,7 @@ export const zh: Messages = {
   "hud.signal.off": "熄灭",
   "hud.signalAhead": "🚦 {light}·{m}米",
   "hud.stopAhead": "🛑 停车·{m}米",
+  "hud.railAhead": "🚃 铁路道口·{m}米",
   "hud.oneWay": "⬆ 单行道",
   "hud.licensePoints": "违章记分 {points} / 6",
   "hud.licenseFines": "罚款 {fines} 日元",
@@ -1278,6 +1292,8 @@ export const zh: Messages = {
     "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛），经加工制作",
   "credits.plateau.drawn":
     "（外墙的窗户与颜色、人行道铺装与路缘石高度由游戏绘制。路面与高架的纹理由游戏程序生成，仅参考了桥梁模型的颜色与尺寸。）",
+  "credits.plateau.zones":
+    "来源：国土交通省 PLATEAU 网站“3D 城市模型（Project PLATEAU）千叶市”（城市规划决定信息 用途地域），经加工制作（为记录中没有用途地域的千叶市建筑物补上，供街区规则表使用）",
   "credits.link.plateauPolicy": "PLATEAU 网站政策",
   "credits.plateau.terms":
     "著作权人：制作各数据的地方公共团体。使用条件：{policy}（《公共数据利用规约》第1.0版，与 CC BY 4.0 兼容）。",
@@ -1333,6 +1349,8 @@ export const zh: Messages = {
     "树林（natural=wood、landuse=forest）及其中的园路也取自同一提取数据（data/woods），在镜头周围的树林里种上行道树模型的树。树的位置、树种和高度由游戏决定，与实际树林不同。",
   "credits.destinations.plazas":
     "站前广场的范围（公交总站、出租车乘车处、广场、步行区域和车站轮廓）以及车站公交站的聚集也取自同一提取数据（data/station-plazas.json），用于夜间站前广场的照明范围。",
+  "credits.destinations.levelCrossings":
+    "铁路道口（railway=level_crossing）及经过的轨道和道路线、栏杆・警示灯・警铃标签也取自同一提取数据（data/level-crossings.json），用于绘制道口和判定《道路交通法》第33条。",
   "credits.destinations.extract":
     "从 Geofabrik 的关东提取数据（{geofabrik}）中取出可游玩范围（23 区、千叶市中央区）内的铁路车站和带有 wikidata 的名胜，作为目的地列表（data/destinations.json）。",
   "credits.chainSpots.extract":
@@ -1407,9 +1425,9 @@ export const zh: Messages = {
   "credits.h.rules": "交通规则",
   "credits.rules":
     "违章记分与罚款是依据《道路交通法》及其施行令和警视厅公开资料（普通车，2026-10-04 确认）的游戏内参考值。限速方面，已对应 JARTIC 管制限速（路段、区域）的道路使用该值，其他道路则根据道路宽度按施行令第11条（2026-09-01 修订：有中心线等的道路 60km/h，其他 30km/h）推定。呼叫急救与警察是游戏内的模拟，不会接通真实的 119、110。",
-  "credits.h.tts": "语音合成（sanoTTS-jp / sanoTTS）",
+  "credits.h.tts": "语音合成（chibi-tts / sanoTTS-jp / sanoTTS）",
   "credits.tts.intro":
-    "日语使用 {sano}（代码：MIT；模型：LicenseRef-sanoTTS-jp-Model-1.0），英语和中文使用 {sanoOther}（网页发行版：GPL-3.0-or-later）。所有语音都在浏览器的Worker内合成。",
+    "日语使用 {chibi}，读音由 {yomi} 生成（代码和模型：Apache License 2.0；声音为 mio 和 yamato），无法加载时使用 {sano}（代码：MIT；模型：LicenseRef-sanoTTS-jp-Model-1.0）。英语和中文使用 {sanoOther}（网页发行版：GPL-3.0-or-later）。所有语音都在浏览器的Worker内合成；chibi-tts 和 chibi-yomi 的模型在首次使用时从 Hugging Face 获取。",
   "credits.link.modelLicense": "模型许可",
   "credits.link.dictNotice": "词典 NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 全文",
@@ -1444,7 +1462,7 @@ export const zh: Messages = {
   "talk.aiEnable": "使用对话 AI（Gemma 4）",
   "talk.aiCancel": "停止下载",
   "talk.voiceToggle": "语音",
-  "talk.voiceToggleTitle": "用所选语言说话（日语：sanoTTS-jp；英语和中文：sanoTTS）",
+  "talk.voiceToggleTitle": "用所选语言说话（日语：chibi-tts；英语和中文：sanoTTS）",
   "talk.partnerSub": "{age}·{role}（{place}）",
   "talk.age": "{n}多岁",
   "talk.role.office": "公司职员",

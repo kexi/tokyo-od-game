@@ -30,7 +30,7 @@ export type ApproachLike = {
   seg: Segment;
   dir: 1 | -1;
   at: number;
-  kind: "signal" | "stop";
+  kind: "signal" | "stop" | "rail";
   controller: { nodes: number[] } | null;
 };
 

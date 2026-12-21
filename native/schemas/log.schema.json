@@ -100,6 +100,14 @@
     "steps": {
       "type": "integer"
     },
+    "drops": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rainMmH": {
+      "type": "number",
+      "minimum": 0
+    },
     "pilot": {
       "type": "boolean"
     },
@@ -221,9 +229,135 @@
       "required": ["active", "radial", "swing", "focus"],
       "additionalProperties": false
     },
+    "flare": {
+      "type": "object",
+      "description": "画質 › レンズフレア on the compared frame (optics::describe, from the CPU's values)",
+      "properties": {
+        "inView": {
+          "type": "boolean"
+        },
+        "sunUv": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "number"
+          }
+        },
+        "cap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ghosts": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["inView", "sunUv", "cap", "ghosts"],
+      "additionalProperties": false
+    },
+    "sunSeen": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "description": "The share of the sun's disc the sunProbe pass measured, direct and Metal 4"
+    },
     "nightGain": {
       "type": "number",
-      "description": "Mean display luma added by the bloom at night (high minus off)"
+      "description": "Mean display luma added by the bloom at night (high minus off, the lens flare off)"
+    },
+    "flareSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the morning sun's disc measured from 150 m above the car with the sun at the upper left"
+    },
+    "flareHidden": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The same from the foot of the tallest building near the car, looking at the sun through it"
+    },
+    "flareGain": {
+      "type": "number",
+      "description": "Mean display luma the lens flare adds where its large hexagonal ghost lies, across the centre from the sun"
+    },
+    "flareHiddenChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the lens flare makes with the sun behind the building"
+    },
+    "flareBehindChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same with the sun behind the eye"
+    },
+    "flareBlinkSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the sun behind the building, after the open sun was read whole"
+    },
+    "flareBlinkExpected": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "That reading as lensFlare.ts settles it: the open reading moved flareSettle(1/60) of the way to the hidden one"
+    },
+    "flareBlinkChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the settled flare makes on that frame: it is still drawn"
+    },
+    "flareSwapSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the open sun right after the same scene was set again: setScene keeps the reading"
+    },
+    "flareSeatSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the sun's disc measured from the driver's seat facing the morning sun, the car lifted 150 m clear of the buildings"
+    },
+    "flareSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes on the instruments from the driver's seat facing the sun"
+    },
+    "flareSeatStreetChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes anywhere in that view (the street through the glass)"
+    },
+    "ghostNightGain": {
+      "type": "number",
+      "description": "Mean display luma the lamps' ghosts add at night (the lens flare on minus off)"
+    },
+    "ghostNightChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make at night from the chase view"
+    },
+    "ghostSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make on the instruments from the driver's seat at night"
+    },
+    "ghostWallChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make facing the lit wall of the tallest building near the car at night"
+    },
+    "ghostDayChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes by day with the sun out of view"
     },
     "dayGain": {
       "type": "number",
@@ -358,6 +492,17 @@
       "minimum": 0,
       "description": "Species named in data/trees/meta.json."
     },
+    "treesDressed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Street trees whose leaves of the day were worked out for a renderer's frame slot (tree_dresses)."
+    },
+    "dayOfYear": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 364,
+      "description": "Days since 1 January, 29 February counting as 1 March (season::dayOfYear)."
+    },
     "unknown": {
       "type": "integer",
       "minimum": 0,
@@ -373,6 +518,10 @@
     },
     "vectors": {
       "type": "integer"
+    },
+    "poleRoads": {
+      "type": "integer",
+      "description": "PLATEAU road tiles over the inner 5x5 the utility poles read the carriageway from (survey_loaded)."
     },
     "dem": {
       "type": "integer"
@@ -500,6 +649,15 @@
     "reason": {
       "type": "string"
     },
+    "year": {
+      "type": "integer",
+      "description": "Calendar year (the JMA tide table's, for tide_table_loaded and tide_table_failed)"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hourly predictions read from a tide table"
+    },
     "message": {
       "type": "string"
     },
@@ -533,6 +691,10 @@
         "bloom": {
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
+        },
+        "rainGlass": {
+          "type": "boolean",
+          "description": "フロントガラスの雨粒 during the run (--rain-glass; on when omitted)"
         },
         "blur": {
           "enum": ["strong", "light", "off"],
@@ -641,6 +803,9 @@
             },
             "instanceBytes": {
               "$ref": "#/definitions/distribution"
+            },
+            "glassPasses": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -657,7 +822,8 @@
             "encoderThreads",
             "indexedDraws",
             "tableWrites",
-            "instanceBytes"
+            "instanceBytes",
+            "glassPasses"
           ],
           "additionalProperties": false
         },
@@ -915,6 +1081,101 @@
       "minimum": 0
     },
     "furniture": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "poles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 planned round the City's centre (UtilityPoles.cpp)."
+    },
+    "transformers": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "closures": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "bands": {
+      "type": "object",
+      "properties": {
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bend": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["corner", "narrow", "bend", "other"],
+      "additionalProperties": false,
+      "description": "Poles with the yellow-and-black 電柱標識板, by the rule that gave it."
+    },
+    "skipped": {
+      "type": "object",
+      "properties": {
+        "arterial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "district": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bridge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clearance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crosswalk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "building": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "arterial",
+        "district",
+        "bridge",
+        "carriageway",
+        "corner",
+        "clearance",
+        "crosswalk",
+        "building",
+        "deck"
+      ],
+      "additionalProperties": false,
+      "description": "Pole stations left without a pole, by the first reason found."
+    },
+    "utilityPoles": {
       "type": "integer",
       "minimum": 0
     }
@@ -1187,6 +1448,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["tree_dresses"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["treesDressed", "dayOfYear", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["tree_species_read"]
         },
         "level": {
@@ -1264,6 +1536,29 @@
     {
       "properties": {
         "event": {
+          "enum": ["tide_table_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["year", "hours"]
+    },
+    {
+      "description": "A year's JMA tide table that could not be used (not published, unreadable, another year's, or a network error); that year stays at the mean water level. The field is reason, as the other warnings, not the Web's error.",
+      "properties": {
+        "event": {
+          "enum": ["tide_table_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["year", "reason"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["traffic_tested"]
         },
         "level": {
@@ -1337,6 +1632,18 @@
         }
       },
       "required": ["features", "buildings", "min", "max", "nearest"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["rain_glass_measured"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "durationUs": { "minimum": 0 }
+      },
+      "required": ["steps", "rainMmH", "speed", "drops", "durationUs"]
     },
     {
       "properties": {
@@ -1597,6 +1904,31 @@
     {
       "properties": {
         "event": {
+          "enum": ["loading_shown"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] }
+      },
+      "required": ["kind"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["loading_lifted"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] },
+        "reason": { "enum": ["ready", "bundled", "failed", "timeout", "cancelled"] }
+      },
+      "required": ["kind", "reason", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["desktop_first_frame"]
         },
         "level": {
@@ -1645,6 +1977,23 @@
         "blurDashKept",
         "blurTurnFocusRatio",
         "blurTurnDashKept",
+        "flareSeen",
+        "flareHidden",
+        "flareGain",
+        "flareHiddenChange",
+        "flareBehindChange",
+        "flareBlinkSeen",
+        "flareBlinkExpected",
+        "flareBlinkChange",
+        "flareSwapSeen",
+        "flareSeatSeen",
+        "flareSeatChange",
+        "flareSeatStreetChange",
+        "ghostNightGain",
+        "ghostDayChange",
+        "ghostNightChange",
+        "ghostSeatChange",
+        "ghostWallChange",
         "backend"
       ]
     },
@@ -1680,6 +2029,17 @@
         }
       },
       "required": ["profiles", "pieces", "piers", "maxErrorM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["utility_poles_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["poles", "transformers", "closures", "bands", "skipped", "durationUs"]
     }
   ],
   "definitions": {

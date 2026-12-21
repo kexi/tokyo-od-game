@@ -1,4 +1,5 @@
 #pragma once
+#include "Arrival.hpp"
 #include "Cabin.hpp"
 #include "Clock.hpp"
 #include "DeckHold.hpp"
@@ -6,6 +7,9 @@
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
+#include "RainGlass.hpp"
+#include "StreetLaw.hpp"
+#include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -76,6 +80,7 @@ enum class Action {
     Layout,
     Bloom,
     Blur,
+    Flare,
     StartMap,
     MapZoomIn,
     MapZoomOut,
@@ -85,7 +90,9 @@ enum class Action {
     MapHere,
     SetDestination,
     WarpHere,
-    Expressway
+    Expressway,
+    RainGlass,
+    Notes
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -106,7 +113,8 @@ enum class Screen {
     Record,
     Replay,
     StartMap,
-    WideMap
+    WideMap,
+    Notes
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -116,9 +124,14 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
+    // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
+    // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
+    bool rainGlass = true;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
+    int lensFlare =
+        rules::optics::defaultFlare; // 画質 › レンズフレア, an index into rules::optics::flareModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
     std::optional<float> clock;
@@ -206,6 +219,11 @@ struct Environment {
     Weather weather;
     vector<BusLocation> buses;
     bool loading = false;
+    // Of the region loading, how much is in (0..1).
+    float loaded = 0;
+    // The loading screen over a start or a warp, the desktop's alone (Platform.cpp Journey::cover): the
+    // API builds its regions between two answers and never shows one.
+    std::optional<arrival::Cover> arrival;
     string hardware;
     float fps = 0;
 };
@@ -248,14 +266,21 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
-    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
-    // starts each visit on today's date.
+    // day through the API. `days` (below, among the ints) counts the days ended since; neither is
+    // saved, as the Web also starts each visit on today's date. firstDay alone before record: its 12 bytes
+    // bring Preferences' 52 (rainGlass and lensFlare) to the 8 that record aligns to, and days here
+    // too would leave 4 bytes before record and 8 before the 16-byte aligned driver.
     Date firstDay = fixedDate;
-    int days = 0;
+    Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
+    // The tide tables the desktop fetched (none through the API), and a tide set through the API
+    // (configure tideM) over them.
+    tide::Tides tides;
+    std::optional<float> tideOverride;
+    // The tide at moment(), in metres above the mean level the water is built at.
+    float tideNow() const;
     Driver driver;
     Traffic traffic;
     Guidance guide;
@@ -311,11 +336,15 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The days ended since firstDay (above, by record), among the 4-byte members.
+    int days = 0;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // How long each street rule's condition has held at this look (checkRules).
+    StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     RoadForm form = RoadForm::Street;
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
@@ -326,8 +355,22 @@ struct Game {
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
+    // The drops on the windshield, stepped each tick from the driver's seat only, as the Web steps
+    // them in its cockpit's update (cockpit.ts returns early elsewhere); the frame lends it to the
+    // renderers. Here after the 16-byte aligned members, not beside the driver: its 392 bytes there
+    // put each of them 8 bytes off their alignment.
+    RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
+    // On the title or a page opened over it.
+    bool onTitle() const {
+        return screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    }
+    // Under the loading screen: the world is held, and no key or click reaches it.
+    bool covered() const { return environment.arrival && environment.arrival->opaque(); }
     bool inTaxi() const { return parked.has_value(); }
+    // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
+    // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
+    bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
@@ -351,6 +394,10 @@ struct Game {
     // Applies a tokyo-open-drive:// link and says what it did; returns the outcome for the log.
     string openLink(const Link& link);
     void stopGuide();
+    // Esc under the loading screen. Why the Web has no such way out and the Mac does: there the screen
+    // lifts at 20 s whatever is missing, here a warp has no streets to lift onto, and a connection that
+    // stalls could hold it for minutes.
+    void giveUpArrival();
     void say(string text, bool alert = false, float duration = 3.3f);
     void setLive(Live live);
     void orbitBy(float dx, float dy);
@@ -412,17 +459,23 @@ struct Game {
     void followView(float dt);
     // signalledOff: the 発進 合図 (moveOff below) was given at this standstill.
     bool repeatedApproach = false, signalledOff = false;
+    // The glass has been stepped since it was last fresh, so switching the drops off dries it.
+    bool glassStepped = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
-    float overspeed = 0, wrongWay = 0, illegalLane = 0, reverseTurn = 0, phoneTime = 0, replayTime = 0;
+    float phoneTime = 0, replayTime = 0;
+    // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
+    StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
     // junction being gone through and the lane held, and where the law last looked.
     static constexpr float neverSeen = -1e9f;
     std::array<float, 2> indicatorSeen{neverSeen, neverSeen};
     SignalLaw signalLaw;
+    // 進路変更禁止・転回禁止: the lane and the heading last read on the street (SignalLaw.hpp).
+    SegmentLaw segmentLaw;
     std::optional<Point> lawPrevious;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
     // in Guidance, so a new route does not restart it.
@@ -430,7 +483,10 @@ struct Game {
     float hornHeld = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
     Match lawRoad(Point p, Point d) const;
-    void checkSignals(const Match& m, float kmh, bool jumped);
+    // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
+    bool checkSignals(const Match& m, float kmh, bool jumped);
+    // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
+    void checkSegments(const Match& m, bool turning, bool jumped);
     SignalRecord signalRecord(const SignalSample& sample) const;
     void forgetSignals();
     int pilotIndicator(float dt, float request, bool& hold);
@@ -443,6 +499,7 @@ struct Game {
     std::map<string, float> violations;
     std::deque<Frame> replay;
     void tick(float dt);
+    void rainOnGlass();
     void navigate();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);

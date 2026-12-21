@@ -61,6 +61,12 @@ float noise(float2 p) {
 float clouds(float2 uv) {
     return .52*noise(uv)+.28*noise(uv*2.05)+.13*noise(uv*4.17)+.07*noise(uv*8.3);
 }
+// The sun's disc in the sky: its colour (also the lens flare's), its radiance over the sky, and the
+// cosines of the angle where it starts and where it is whole. OpticsRules.cmake reads sunDisc and
+// sunDiscEdge for the flare's probe (the thresholds and the taps' reach follow this disc).
+constant float3 sunTint=float3(1,.76,.52);
+constant float sunDisc=16.;
+constant float2 sunDiscEdge=float2(.99991,.99999);
 float3 skyColor(float3 ray,constant Globals& g) {
     float day=g.sun.w, dusk=g.sky.x, rain=g.up.w;
     float h=pow(saturate(ray.y),.6);
@@ -69,7 +75,7 @@ float3 skyColor(float3 ray,constant Globals& g) {
     horizon=mix(horizon,float3(1.7,.66,.24),dusk*(.4+.6*mu));
     const float3 zenith=mix(float3(.002,.006,.024),float3(.075,.275,.63),day);
     float3 col=mix(horizon,zenith,saturate(h*1.27));
-    col+=float3(1,.76,.52)*(.15*pow(mu,6.)+1.6*pow(mu,165.)+16.*smoothstep(.99991,.99999,mu))*day;
+    col+=sunTint*(.15*pow(mu,6.)+1.6*pow(mu,165.)+sunDisc*smoothstep(sunDiscEdge.x,sunDiscEdge.y,mu))*day;
     return mix(col,mix(float3(.019,.027,.05),float3(.50,.58,.69),day)*(.95-.45*h),rain*.83);
 }
 vertex Screen fullscreen(uint id [[vertex_id]]) {
@@ -93,9 +99,22 @@ float4 lightPosition(float3 p,constant Globals& g) {
     return float4(dot(q,g.lightRight.xyz)/g.lightRight.w,dot(q,g.lightUp.xyz)/g.lightRight.w,
                   .56-dot(q,g.sun.xyz)/620.,1);
 }
+// A street tree's vertex colour w (Assets.cpp treeMark): a leaf card's turn to fall (> 0), -1 wood,
+// -2 the fine twigs. A card whose turn has come (tint.a is the tree's share of leaves, objectsFor)
+// and the twigs among full leaves (lights.x) fold into the tree's foot: three corners on one point
+// fill nothing, in the colour and the shadow passes alike, as the Web's isFallen and isCovered.
+bool folded(Vertex a,Instance model) {
+    if(a.kind!=Foliage)return false;
+    const bool fallen=a.color.w>0&&a.color.w>=model.tint.a;
+    const bool covered=a.color.w<-1.5&&model.lights.x>.5;
+    return fallen||covered;
+}
+float3 placed(Vertex a,Instance model) {
+    return folded(a,model)?model.transform[3].xyz:(model.transform*float4(a.point,1)).xyz;
+}
 Varying prepare(Vertex a,Instance model) {
     Varying v;
-    v.point=(model.transform*float4(a.point,1)).xyz;
+    v.point=placed(a,model);
     v.normal=normalize((model.transform*float4(a.normal,0)).xyz);
     v.color=a.color;
     if(a.kind==BodyPaint||a.kind==Light||a.kind==Clothing)v.color=model.tint;
@@ -103,6 +122,16 @@ Varying prepare(Vertex a,Instance model) {
     if(a.kind==Foliage&&a.color.w>0)v.color.rgb*=model.tint.rgb;
     v.uv=a.uv;v.kind=a.kind;v.tex=a.tex;v.lights=model.lights;
     return v;
+}
+// The tidal water rides the tide (g.sky.z, metres over the mean it was built at) by its basin's share
+// in the colour's w (Geometry.cpp waterways), as the Web's waterMaterial adds uTide * aTidal to y. In
+// the vertex stages of the colour and the shadow passes alike, so the surface and its depth agree.
+float tideLift(uint kind,float4 color,constant Globals& g) {
+    return kind==Water ? color.w*g.sky.z : 0;
+}
+float3 tidal(uint kind,float4 color,float3 p,constant Globals& g) {
+    p.y+=tideLift(kind,color,g);
+    return p;
 }
 #if GPU_DRIVEN
 // Static city vertices are already in world space. A zero instance ID is the
@@ -115,6 +144,15 @@ Varying cityVertex(Vertex a) {
     return v;
 }
 #endif
+// A model's vertex from the eye: the model's place less the eye first, then the turned vertex.
+// Why not v.point-eye: v.point is rounded at the world's float step (2 mm past 16 km from the origin
+// at 東京駅, 4 mm past 32 km, as in 千葉市中央区), and so is the eye, apart, every frame: the cabin
+// round the driver's eye then shook by up to two steps (several pixels at 4 mm). Both places are
+// near each other, so their difference is exact and only the eye's own rounding is left.
+float3 fromEye(Vertex a,Instance model,constant Globals& g) {
+    const float3 offset=model.transform[3].xyz-g.eye.xyz;
+    return folded(a,model)?offset:offset+(model.transform*float4(a.point,0)).xyz;
+}
 vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                         const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
                         const device Instance* objects [[buffer(2)]]
@@ -124,10 +162,15 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                     ) {
 #if GPU_DRIVEN
     Varying v=instance==0 ? cityVertex(mesh[id]) : prepare(models[id],objects[instance]);
+    float3 q=instance==0 ? v.point-g.eye.xyz : fromEye(models[id],objects[instance],g);
 #else
     Varying v=prepare(mesh[id],objects[instance]);
+    float3 q=fromEye(mesh[id],objects[instance],g);
 #endif
-    float3 q=v.point-g.eye.xyz;
+    // The lift goes on q as well as v.point: q comes from the vertex as built (fromEye), not from v.point.
+    const float lift=tideLift(v.kind,v.color,g);
+    v.point.y+=lift;
+    q.y+=lift;
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
 }
@@ -145,12 +188,12 @@ vertex ShadowVertex cast(uint id [[vertex_id]],uint instance [[instance_id]],
                     ) {
 #if GPU_DRIVEN
     const Vertex a=instance==0 ? mesh[id] : models[id];
-    const float3 p=instance==0 ? a.point : (objects[instance].transform*float4(a.point,1)).xyz;
+    const float3 p=instance==0 ? a.point : placed(a,objects[instance]);
 #else
     const Vertex a=mesh[id];
-    const float3 p=(objects[instance].transform*float4(a.point,1)).xyz;
+    const float3 p=placed(a,objects[instance]);
 #endif
-    return {lightPosition(p,g),a.uv,a.kind,a.tex};
+    return {lightPosition(tidal(a.kind,a.color,p,g),g),a.uv,a.kind,a.tex};
 }
 #if GPU_DRIVEN
 // The ICB inherits buffer arguments. All texture handles travel together in a
@@ -518,7 +561,9 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         gloss=.08+rain*.25;
     }
     if(k==Foliage) {
-        albedo*=v.color.a<0?1.04:1.37;
+        // The leaves' gain is in their grey (treeMark), as the Web's LEAF_LIGHT; 1.25 is the Mac's
+        // own exposure of the crowns, as bright on 15 June as the former green ground was.
+        albedo*=v.color.a<0?1.04:1.25;
         ao=.62+.37*saturate(n.y+.45);
     }
     if(k==Water){
@@ -684,6 +729,20 @@ struct Optics {
     float strength, cap, halfMax, scale;
     float4 blur;   // focus u, v (screen uv, top left), radial, swing (screen uv)
     float4 motion; // aspect, taps (0: no blur), sharp within, full from
+    // The lens flare (lensFlare.ts) and the lamps' ghosts (bloom.ts).
+    float4 sun;       // the sun's u, v (screen uv, top left), the probe's ring of taps in uv x, y
+    float4 flare;     // in view (0 / 1), cap, the lamps' ghosts, the ring's taps
+    float4 halo;      // radius, width, split, gain
+    float4 burst;     // spikes, phase, sharpness, gain
+    float4 fine;      // the fine spikes, phase, sharpness, share
+    float4 reach;     // the starburst's core and reach, the hexagon's cos 30° and sin 30°
+    float4 burstTint;
+    float4 shape;     // a ghost soft from, rim from, centre, gain of a ghost of gain 1
+    float4 isolation; // texels to the neighbours, ratio from, ratio full, fade towards the edges
+    float4 ghostPlace[7]; // at, radius, gain, hexagon
+    float4 ghostTint[7];
+    float4 lampTaps[4];   // scale, tint
+    float4 settle;        // the share of the way to this frame's reading, the strength drawn from, the exposure's floor
 };
 // The resolved alpha is 0 in the cabin, 0.5 on a tunnel's bore and 1 outside.
 float interior(float alpha,constant Globals& g) {
@@ -746,61 +805,139 @@ fragment float4 bloomUp(Screen v [[stage_in]],texture2d<float> source [[texture(
     corners+=source.sample(screenSampler,v.uv+t*float2(1,-1)).rgb+source.sample(screenSampler,v.uv+t*float2(-1,1)).rgb;
     return float4((edges+corners*2.)/12.,1);
 }
-// bloom.ts build: the street with the blurred light added (it brightens, never darkens), held within
-// half float. Always drawn, so the resolve reads one texture whatever the setting. The chain is only
-// read when it was drawn this frame: a stale or never-written level may hold NaN, and NaN * 0 is NaN.
-fragment float4 compose(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
-                        texture2d<float> hdr [[texture(0)]],texture2d<float> bloom [[texture(1)]]) {
+// bloom.ts buildIsolate: the ghost level kept only where a light is a point, brighter than each of its
+// four neighbours a few texels away by the ratio (ghostIsolation). After the chain's up passes, as the
+// Web reads it: the level then holds its own blur and the levels below.
+fragment float4 bloomIsolate(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
+                             texture2d<float> source [[texture(0)]]) {
+    const float2 t=o.isolation.x/float2(source.get_width(),source.get_height());
+    const float3 light=source.sample(screenSampler,v.uv).rgb;
+    const float neighbour=max(max(brightest(source.sample(screenSampler,v.uv+t*float2(1,0)).rgb),
+                                  brightest(source.sample(screenSampler,v.uv+t*float2(-1,0)).rgb)),
+                              max(brightest(source.sample(screenSampler,v.uv+t*float2(0,1)).rgb),
+                                  brightest(source.sample(screenSampler,v.uv+t*float2(0,-1)).rgb)));
+    const float ratio=brightest(light)/(neighbour+1e-4);
+    return float4(light*smoothstep(o.isolation.y,o.isolation.z,ratio),1);
+}
+// The frame radiance (brightest channel) from which the sun's disc counts as seen, and fully. The
+// Mac's own: its disc is sunDisc over the sky (about 18 at its core), where the Web's 30 / 300 are
+// for a disc of ~6·10⁴. Above a high-beam headlamp (10.07), so no lamp on the street reads as the sun.
+constant float discDim=.7*sunDisc,discBright=.94*sunDisc;
+// lensFlare.ts buildReader, in the same frame: the share of the sun's disc seen, at its centre and a
+// ring of taps over it, on the frame before the bloom. Why the disc's own brightness and not the Web's
+// probe in the alpha: the alpha is the cabin's mask here. Clouds and rain darken the disc in the sky
+// shader, and anything in front of the sun covers it, so both show in the reading. Why not an
+// occlusion query or a read-back: either is a frame late, and a capture draws one frame.
+// Settled as the Web settles its read-back (SETTLE_S): the alpha is the share of the way from the
+// last frames' reading, which the pipeline's blend keeps (src·α + dst·(1 − α)), so a pole crossing
+// the sun for a frame dims the flare instead of taking it away. Out of view it settles towards 0, as
+// the Web's measured = 0. Why not the blend's constant colour: both encoders would have to set it, and
+// the alpha carries the share with the frame's other parameters (OpticsUniforms) to both paths alike.
+fragment float4 sunProbe(Screen v [[stage_in]],constant Optics& o [[buffer(2)]],
+                         texture2d<float> hdr [[texture(0)]]) {
+    if(o.flare.x<.5)return float4(0,0,0,o.settle.x);
+    const int count=int(o.flare.w);
+    float seen=0;
+    for(int i=0;i<=count;++i){
+        const float a=float(i-1)/float(count)*2.*M_PI_F;
+        const float2 offset=i==0?float2(0):float2(cos(a),sin(a));
+        const float2 at=o.sun.xy+o.sun.zw*offset;
+        const bool inside=all(at>=0.)&&all(at<=1.);
+        if(!inside)continue;
+        const float4 c=hdr.sample(screenSampler,at);
+        seen+=street(c.a)*smoothstep(discDim,discBright,brightest(max(c.rgb,float3(0))));
+    }
+    return float4(seen/float(count+1),0,0,o.settle.x);
+}
+// Distance to a regular hexagon's edge, 1 on it (p in its radii; flat sides top and bottom).
+float hexDistance(float2 p,constant Optics& o) {
+    const float2 q=abs(p);
+    return max(q.x*o.reach.z+q.y*o.reach.w,q.y)/o.reach.z;
+}
+float haloRing(float r,float radius,float width) {
+    const float d=(r-radius)/width;
+    return exp(-d*d);
+}
+// lensFlare.ts build: the ghosts along the line from the sun through the centre, the halo round the
+// sun and the starburst, in exposed radiance for a flare of strength 1. Picture coordinates in heights.
+float3 sunFlare(float2 uv,constant Optics& o) {
+    const float2 aspect=float2(o.motion.x,1.);
+    const float2 p=(uv-.5)*aspect,s=(o.sun.xy-.5)*aspect;
+    float3 flare=0;
+    for(int i=0;i<7;++i){
+        const float4 ghost=o.ghostPlace[i];
+        const float2 q=(p-s*ghost.x)/ghost.y;
+        const float d=ghost.w>.5?hexDistance(q,o):length(q);
+        // A soft disc with a brighter rim, as a defocused aperture image. Why not smoothstep(1, soft, d)
+        // as the Web writes it: MSL leaves smoothstep undefined for falling edges.
+        const float disc=(1.-smoothstep(o.shape.x,1.,d))*(smoothstep(o.shape.y,1.,d)*(1.-o.shape.z)+o.shape.z);
+        flare+=o.ghostTint[i].rgb*disc*ghost.z*o.shape.w;
+    }
+    const float2 toSun=p-s;
+    const float r=length(toSun);
+    // The halo: a thin ring round the sun, its colours split (red outside, blue inside).
+    const float radius=o.halo.x,width=o.halo.y,split=o.halo.z;
+    flare+=float3(haloRing(r,radius*(1.+split),width),haloRing(r,radius,width),
+                  haloRing(r,radius*(1.-split),width))*o.halo.w;
+    // The starburst: six long spikes and fainter ones between, falling off with distance.
+    const float angle=atan2(toSun.y,toSun.x);
+    const float spikes=pow(abs(cos(angle*o.burst.x+o.burst.y)),o.burst.z)+
+                       pow(abs(cos(angle*o.fine.x+o.fine.y)),o.fine.z)*o.fine.w;
+    const float falloff=o.reach.x/(r+o.reach.x)*exp(-r/o.reach.y);
+    return flare+o.burstTint.rgb*spikes*falloff*o.burst.w;
+}
+// bloom.ts lampGhosts: the point-like lights of the ghost level mirrored and scaled through the centre,
+// fainter towards the picture's edges and tinted as a lens coating tints its reflections.
+float3 lampGhosts(float2 uv,constant Optics& o,texture2d<float> points) {
+    float3 sum=0;
+    for(int i=0;i<4;++i){
+        const float4 tap=o.lampTaps[i];
+        const float2 at=(uv-.5)/tap.x+.5;
+        const float fade=pow(max(1.-distance(at,float2(.5))/M_SQRT1_2_F,0.),o.isolation.w);
+        sum+=points.sample(screenSampler,at).rgb*tap.yzw*fade;
+    }
+    return sum;
+}
+// bloom.ts build and lensFlare.ts build in one pass: the street with the blurred light, the lamps'
+// ghosts and the sun's flare added (it brightens, never darkens), held within half float, and none of
+// it on the cabin (the Web draws the interior after these passes). Always drawn, so the resolve reads
+// one texture whatever the setting. A texture is only read when it was drawn this frame: a stale or
+// never-written one may hold NaN, and NaN * 0 is NaN. The flare is divided by the exposure the resolve
+// will multiply it by, so it looks the same however the eye is adapted (lensFlare.ts tint).
+fragment float4 compose(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> bloom [[texture(1)]],
+                        texture2d<float> points [[texture(2)]],texture2d<float> probe [[texture(3)]]) {
     const float4 base=hdr.read(uint2(v.position.xy));
+    const float outside=street(base.a);
     float3 lit=base.rgb;
-    if(o.strength>0.)lit+=bloom.sample(screenSampler,v.uv).rgb*o.strength*street(base.a);
+    if(o.strength>0.)lit+=bloom.sample(screenSampler,v.uv).rgb*o.strength*outside;
+    if(o.flare.z>0.)lit+=lampGhosts(v.uv,o,points)*o.flare.z*outside;
+    if(o.flare.x>.5){
+        const float strength=saturate(probe.read(uint2(0)).r)*o.flare.y;
+        if(strength>o.settle.y)lit+=sunFlare(v.uv,o)*sunTint*(strength/max(exposureAt(base.a,g),o.settle.z))*outside;
+    }
     return float4(min(lit,float3(o.halfMax)),base.a);
 }
 
 float3 film(float3 x) {
     return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
 }
-float bladeSweep(float2 glass,float2 pivot,float2 radii,float park,float sweep) {
-    float2 d=glass-pivot;
-    float a=atan2(d.y,-d.x);
-    float r=length(d);
-    float arc=smoothstep(park-.02,park+.01,a)*(1.-smoothstep(park+sweep-.02,park+sweep+.03,a));
-    return smoothstep(radii.x-.012,radii.x,r)*(1.-smoothstep(radii.y,radii.y+.012,r))*arc;
-}
 // The windshield and wipers in world directions (GlassUniforms in Cabin.hpp): the corner relative
-// to the eye, the glass's u and v axes and outward normal, its size and the blades.
+// to the eye, the glass's u and v axes and outward normal, its size and the blades. size.z is 1 on
+// the frames that draw the water (driver's seat, rainGlass on, glass wet), the same on every pixel.
 struct Windshield {
     float4 origin, axisU, axisV, normal, size, pivots, spans, angles;
 };
-float2 glassDrops(float2 uv,constant Globals& g,constant Windshield& pane) {
-    // Intersect the view ray with the windshield's plane, which leans with the car's body.
-    float2 xy=uv*float2(2.,-2.)+float2(-1.,1.);
-    float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
-    float denominator=dot(pane.normal.xyz,ray);
-    if(denominator<=.04)return float2(0.);
-    float3 offset=ray*(dot(pane.normal.xyz,pane.origin.xyz)/denominator)-pane.origin.xyz;
-    float2 glass=float2(dot(offset,pane.axisU.xyz),dot(offset,pane.axisV.xyz));
-    if(any(glass<0.)||any(glass>pane.size.xy))return float2(0.);
-    float2 smear=0.;
-    for(int i=0;i<2;i++){
-        float2 q=glass*(i==0?42.:87.);
-        q.y+=.23*g.eye.w;
-        float2 cell=floor(q);
-        float2 relative=fract(q)-float2(.32+.36*hash(cell+4.),.35+.3*hash(cell.yx));
-        float seed=hash(cell);
-        float lens=(1.-smoothstep(.055,.22,length(relative*float2(1.2,1.))))*smoothstep(.68,.86,seed);
-        smear+=lens*relative*float2(.018,-.024);
-    }
-    float clean=bladeSweep(glass,pane.pivots.xy,pane.spans.xy,pane.angles.x,pane.angles.y-pane.angles.x);
-    clean=max(clean,bladeSweep(glass,pane.pivots.zw,pane.spans.zw,pane.angles.z,pane.angles.w-pane.angles.z));
-    return smear*(1.-.97*clean);
-}
+
 // motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
 // from it) and sideways with the view's turn, nearer taps weighted more. The frame is linear HDR, so a
 // street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
 // renormalised: the Web smears the street before it draws the interior, which the Mac has in the
 // same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
-float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
+// The taps read mip level `lod` (an explicit level, so the windshield's film may call it on some
+// pixels only): 0 for the street, the film's own level where the film shows it. `centre` is the
+// sample at coord from that level.
+float3 smeared(float2 coord,float4 centre,float lod,constant Optics& o,texture2d<float> hdr) {
     const float taps=o.motion.y;
     if(taps<1.||street(centre.a)<=0.)return centre.rgb;
     const float2 toFocus=o.blur.xy-coord;
@@ -809,30 +946,247 @@ float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hd
     float3 sum=centre.rgb*street(centre.a);
     float weights=street(centre.a);
     for(int i=1;i<int(taps);++i){
-        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
+        const float4 s=hdr.sample(glossSampler,coord+step*float(i),level(lod));
         const float w=(1.-float(i)/taps)*street(s.a);
         sum+=s.rgb*w;
         weights+=w;
     }
     return sum/weights;
 }
+// ---- The windshield's water: src/game/rainGlass.ts's optics (makePaneMaterial, dropMaterial) ----
+// N_WATER, CONTACT_DEG, MICRO_CELL, GLASS_W and GLASS_H are #defined before this source from the
+// TypeScript (CabinRules.cmake's glassShaderPrefix).
+
+// One drop as RainSim's packDrops leaves it: centre (m), drawn radius (m), tail stretch (>= 1) and
+// the direction it runs (zero at rest).
+struct DropInstance {
+    float x,y,radius,stretch,dx,dy;
+};
+struct DropVarying {
+    float4 position [[position]];
+    float2 local;
+    float2 dir [[flat]];
+    float stretch [[flat]];
+};
+// One quad per drop into the glass-space texture, from its tail (stretch radii behind the centre)
+// to its round front. Glass v up is the target's row 0 down, so the resolve samples it with the
+// glass coordinates as they are.
+vertex DropVarying glassDrop(uint id [[vertex_id]],uint instance [[instance_id]],
+                             const device DropInstance* drops [[buffer(0)]]) {
+    const DropInstance d=drops[instance];
+    const float2 corner=float2((id&1)?1.:-1.,(id&2)?1.:-1.);
+    const float2 heading=float2(d.dx,d.dy);
+    const bool running=dot(heading,heading)>.25;
+    const float2 dir=running?heading:float2(0,-1);
+    const float2 side=float2(-dir.y,dir.x);
+    const float2 local=float2(corner.x<0.?-d.stretch:1.,corner.y)*1.04;
+    const float2 p=float2(d.x,d.y)+(dir*local.x+side*local.y)*d.radius;
+    const float2 ndc=p/float2(GLASS_W,GLASS_H)*2.-1.;
+    return {float4(ndc.x,-ndc.y,0,1),local,dir,d.stretch};
+}
+// RG: where in its (round) cap the point lies, in contact radii along the glass axes; A: coverage.
+// Premultiplied, so overlapping edges blend instead of cutting each other.
+fragment float4 glassDropCap(DropVarying v [[stage_in]]) {
+    const bool tail=v.local.x<0.;
+    const float2 q=float2(tail?v.local.x/v.stretch:v.local.x,v.local.y);
+    const float rho2=dot(q,q);
+    if(rho2>=1.)discard_fragment();
+    const float2 g=v.dir*q.x+float2(-v.dir.y,v.dir.x)*q.y;
+    const float alpha=1.-smoothstep(.8,1.,sqrt(rho2));
+    return float4(g*alpha,0,alpha);
+}
+// Dave Hoskins' hash (three outputs in [0, 1) from a 2D point).
+float3 hash32(float2 p) {
+    float3 p3=fract(float3(p.x,p.y,p.x)*float3(.1031,.103,.0973));
+    p3+=dot(p3,p3.yxz+33.33);
+    return fract((p3.xxy+p3.yzz)*p3.zyx);
+}
+float noise1(float x) {
+    const float i=floor(x),f=fract(x);
+    return mix(hash32(float2(i,7)).x,hash32(float2(i+1.,7)).x,f*f*(3.-2.*f));
+}
+// A fine droplet at cell coordinate cp where the field says the glass is this wet: its position in
+// the cap (contact radii) and coverage, premultiplied, its edge blurred over `blur` cells.
+float3 microDrop(float2 cp,float wetness,float blur) {
+    const float2 cell=floor(cp);
+    const float3 h=hash32(cell);
+    const float r=mix(.12,.32,h.y*h.y);
+    const float2 centre=r+(1.-2.*r)*hash32(cell+17.).xy;
+    const float2 q=(cp-cell-centre)/r;
+    const float soft=clamp(blur/r,.15,.9);
+    const float edge=(1.-smoothstep(1.-soft,1.+soft*.5,length(q)))/(1.+soft);
+    return float3(q,1.)*(h.x<wetness?edge:0.);
+}
+// The blade's rubber wipes unevenly along its length, so its film lies in arcs round the pivot.
+float streaks(float r,float seed) {
+    return noise1(r*700.+seed)*.55+noise1(r*2300.+seed*3.1)*.3+noise1(r*160.+seed)*.15;
+}
+float2 filmTilt(float2 pm,float2 pivot,float2 span,float seed) {
+    const float2 rel=pm-pivot;
+    const float r=length(rel);
+    const float inSpan=step(span.x,r)*step(r,span.y);
+    const float slope=(streaks(r+1e-4,seed)-streaks(r-1e-4,seed))/2e-4;
+    return rel/max(r,1e-3)*slope*inSpan;
+}
+// The view ray through a sessile drop (a spherical cap of contact radius 1 at the contact angle):
+// in through the flat base at q going `entering`, out through the curved surface or, past the
+// critical angle, reflected inside to try again. Returns the direction in the air (glass axes) and
+// the transmitted share; zero when the ray ends up back in the glass and so in the cabin. Three
+// bounces as straight-line code (select, no break), as the Web unrolls them.
+float4 throughCap(float2 q,float3 entering) {
+    const float contact=CONTACT_DEG*M_PI_F/180.;
+    const float sinC=sin(contact),cotC=cos(contact)/sinC,invSin2=1./(sinC*sinC);
+    const float n=N_WATER;
+    const float3 o=float3(q,cotC);
+    const float b=dot(o,entering);
+    float3 d=entering;
+    float3 p=o+d*(-b+sqrt(max(b*b-dot(o,o)+invSin2,0.)));
+    float4 out=0;
+    bool done=false;
+    for(int k=0;k<3;++k){
+        const float3 normal=p*sinC;
+        const float cosI=dot(d,normal);
+        const float sin2T=n*n*(1.-cosI*cosI);
+        const bool leaves=!done&&sin2T<1.;
+        const float cosT=sqrt(max(1.-sin2T,0.));
+        const float fresnel=.98*pow(1.-cosT,5.)+.02;
+        out=leaves?float4(d*n+normal*(cosT-n*cosI),1.-fresnel):out;
+        done=done||leaves;
+        const float3 reflected=d-normal*(2.*cosI);
+        const float3 next=p+reflected*(-2.*dot(p,reflected));
+        done=done||next.z<cotC;
+        d=done?d:reflected;
+        p=done?p:next;
+    }
+    return out;
+}
+// The share of a frame sample that shows the street: the resolved alpha is 0 in the cabin, 0.5 on a
+// tunnel's bore and 1 elsewhere outside, averaged by the mip levels. Why not alpha >= .99 as the rest
+// of the resolve tests: in a tunnel the drops would vanish over the road.
+float streetShare(float alpha) {
+    return saturate(alpha*2.);
+}
+// Where on screen (uv, origin top left) the point p, relative to the eye, lands.
+float2 toScreen(float3 p,constant Globals& g) {
+    const float depth=max(dot(p,g.forward.xyz),1e-4);
+    const float2 ndc=float2(dot(p,g.right.xyz)*g.right.w,dot(p,g.up.xyz)*g.forward.w)/depth;
+    return float2(ndc.x*.5+.5,-ndc.y*.5+.5);
+}
+// The water on the windshield over this pixel of `frame` (the street, cabin and bloom, linear HDR,
+// with mipmaps): makePaneMaterial's shade(), with the glass found by the view ray instead of drawn
+// as a mesh. Everything with a derivative or an implicit level is evaluated for every pixel before
+// the result is chosen (the Web's rule for WGSL holds for MSL's dfdx in divergent flow too).
+float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshield& pane,constant Optics& o,
+                 texture2d<float> frame,texture2d<float> caps,texture2d<float> field) {
+    const float3 origin=pane.origin.xyz,axisU=pane.axisU.xyz,axisV=pane.axisV.xyz,normal=pane.normal.xyz;
+    const float2 glass=pane.size.xy;
+    const float2 xy=uv*float2(2,-2)+float2(-1,1);
+    const float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
+    const float facing=dot(normal,ray);
+    const float3 offset=ray*(dot(normal,origin)/max(facing,.04))-origin;
+    const float2 pm=float2(dot(offset,axisU),dot(offset,axisV));
+    const float2 vUv=pm/glass;
+    const bool onGlass=facing>.04&&all(vUv>=0.)&&all(vUv<=1.)&&streetShare(primary.a)>.99;
+    // A 2x2 quad with no pixel on the glass (the cabin, the pillars) leaves as a whole, so the
+    // derivatives below are still taken across whole quads. Why not leave per pixel: a lone pixel
+    // leaving its quad would leave dfdx undefined for its neighbours on the glass.
+    if(!quad_any(onGlass))return primary.rgb;
+    // Glass texels around this pixel can be far apart near the plane's horizon; the ring stays on
+    // the glass's scale there, as it does on the Web's mesh.
+    const float2 du=dfdx(vUv)*1.6,dv=dfdy(vUv)*1.6;
+    // Defocus: the eye is focused on the road, so the water blurs by a few pixels. Six taps on a ring
+    // 1.6 px across plus the centre.
+    float4 drop=caps.sample(screenSampler,vUv)*.25;
+    for(int k=0;k<6;++k){
+        const float a=float(k)*1.0472+.3;
+        drop+=caps.sample(screenSampler,vUv+du*cos(a)+dv*sin(a))*.125;
+    }
+    const float2 wetField=field.sample(screenSampler,vUv).rg;
+    const float2 cp=pm/MICRO_CELL;
+    const float2 fw=fwidth(cp);
+    const float3 micro=microDrop(cp,wetField.x,max(fw.x,fw.y)*1.2);
+    // Simulated drops over the fine ones (premultiplied "over").
+    const float3 water3=float3(drop.xy,drop.w)+micro*(1.-drop.w);
+    const float wet=saturate(water3.z);
+    const float2 q=wet>1e-3?water3.xy/water3.z:float2(0);
+    // The view ray in glass axes, then into the water through the flat glass (the tangential part
+    // shrinks by 1/n).
+    const float3 view=normalize(ray);
+    const float3 vt=float3(dot(view,axisU),dot(view,axisV),dot(view,normal));
+    const float2 tw=vt.xy/N_WATER;
+    const float3 inWater=float3(tw,sqrt(max(1.-dot(tw,tw),0.)));
+    const float4 cap=throughCap(q,inWater);
+    const bool isCabin=cap.w<=0.;
+    // The blade's film: streaky arcs that tilt the view a little while it thins out.
+    const float film=wetField.y;
+    const float2 tilt=(filmTilt(pm,pane.pivots.xy,pane.spans.xy,0.)+filmTilt(pm,pane.pivots.zw,pane.spans.zw,41.))*
+                      film*2.5e-5*step(.003,film);
+    const float3 bent=mix(vt,cap.xyz,step(1e-3,wet));
+    const float3 outT=float3(bent.xy+tilt*(N_WATER-1.),bent.z);
+    const float3 dir=normalize(axisU*outT.x+axisV*outT.y+normal*outT.z);
+    // Where the frame shows what lies along dir: the street is far compared with the drop's distance
+    // from the eye, so the direction alone picks the pixel. Directions the frame shows as cabin are
+    // pulled back to the edge of the glass, the nearest place it shows the outside.
+    const float reach=dot(origin,normal)/max(dot(dir,normal),1e-3);
+    const float3 through=dir*reach-origin;
+    const float2 edge=clamp(float2(dot(through,axisU),dot(through,axisV))/glass,.015,.985);
+    const float2 window=toScreen(origin+axisU*(edge.x*glass.x)+axisV*(edge.y*glass.y),g);
+    const float2 uvR=isCabin&&wet>1e-3?uv:window;
+    // A drop shows a wide view squeezed into a few pixels: the mip level averages it, two levels
+    // short of the full footprint (three at night) so that lights stay points in it.
+    const float glow=1.-g.sun.w;
+    const float2 size=float2(frame.get_width(),frame.get_height());
+    const float2 px=uvR*size;
+    const float footprint=max(length(dfdx(px)),length(dfdy(px)));
+    const float lod=clamp(log2(max(footprint,1.))-(glow+2.)*wet+film*1.5,0.,6.);
+    const float3 base=primary.rgb;
+    // The Web's copy of the frame has no cabin in it; this one does (one pass draws both), so a
+    // sample is pulled toward the dark cabin by the share of it that is not street.
+    const float3 cabin=frame.sample(glossSampler,float2(.5,.9),level(7.)).rgb*.6;
+    const float4 behind=frame.sample(glossSampler,uvR,level(lod));
+    const float3 seen=mix(cabin,behind.rgb,streetShare(behind.a));
+    const float3 sky=frame.sample(glossSampler,toScreen(origin+axisU*(.5*glass.x)+axisV*(.92*glass.y),g),level(5.)).rgb;
+    float3 water=isCabin?cabin:mix(cabin,seen,cap.w);
+    // At night the lights around also light the whole drop a little, squeezed back into the range
+    // the tuning was made in (the frame holds the lights' full radiance).
+    const float4 around=frame.sample(glossSampler,uv,level(6.));
+    const float3 hdrHalo=max(around.rgb,0.)*streetShare(around.a);
+    const float3 halo=hdrHalo/(hdrHalo+1.);
+    water+=max(halo-.1,0.)*1.2*glow*wet;
+    // The film also scatters a little light: a faint haze over the smear.
+    const float3 hdrSky=max(sky,0.);
+    const float smear=film*.9;
+    const float total=max(wet,smear);
+    if(!onGlass||total<.002)return base;
+    // The film shows the street almost 1:1 (a level and a half down), so it shows the motion blur
+    // too, which the drops' minified images do not: blurred around where the film bends the view,
+    // as the Web blurs the street before the glass refracts it. The taps keep the film's level: the
+    // Web reads its blurred frame through the film's lod, so both soften it. Why not level 0 as the
+    // street's own smear: the film then lost its softening whenever the blur was on, and its bent
+    // streaks stood out as steps (sharper than at a standstill). Past every derivative, with explicit
+    // levels only, so the branch may differ per pixel. Pulled toward the cabin as `seen` is, so a blur
+    // of no length gives `seen` back.
+    float3 filmView=seen;
+    const bool blurred=o.motion.y>=1.&&smear*(1.-wet)>.002;
+    if(blurred)filmView=mix(cabin,smeared(uvR,behind,lod,o,frame),streetShare(behind.a));
+    const float3 hazed=mix(filmView,hdrSky/(hdrSky+1.),.08);
+    return mix(mix(base,hazed,smear*(1.-wet)),water,wet);
+}
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
                         constant Windshield& pane [[buffer(3)]],
-                        texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]],
+                        texture2d<float> caps [[texture(2)]],texture2d<float> field [[texture(3)]]) {
     const float2 uv=v.uv;
     float t=g.eye.w,rain=g.up.w;
-    float2 coord=uv;
-    float4 primary=hdr.sample(screenSampler,coord);
+    const float4 primary=hdr.sample(screenSampler,uv);
     float outside=smoothstep(.55,.995,primary.a);
-    if(rain>0.&&g.sky.w>.5&&outside>.99){
-        const float2 distorted=uv+glassDrops(uv,g,pane)*rain;
-        float4 throughGlass=hdr.sample(screenSampler,distorted);
-        if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
-    }
-    // After the glass has chosen where this pixel looks: the Web blurs the street, then the glass
-    // refracts it, so tapping around the refracted point keeps that order. The alpha stays the
-    // centre's, which the exposure and the rain below read.
-    float3 col=smeared(coord,primary,o,hdr);
+    // The street smeared by the motion blur, then the windshield's water over it, the Web's order
+    // (it blurs the street, then the glass refracts it). The drops sample lit's mipmaps unblurred:
+    // minified into a drop, the smear would not show. The alpha stays the centre's, which the
+    // exposure and the rain below read. A uniform branch: the water is drawn on the whole frame
+    // or not at all.
+    float3 col=smeared(uv,primary,0.,o,hdr);
+    if(pane.size.z>.5)col=rainGlass(uv,float4(col,primary.a),g,pane,o,hdr,caps,field);
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){
         float drops=0;

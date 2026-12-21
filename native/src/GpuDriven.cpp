@@ -1,3 +1,4 @@
+#include "Cabin.hpp"
 #include "MetalRenderer.hpp"
 #include <bit>
 #include <future>
@@ -94,8 +95,12 @@ struct MeshStream {
         indexCount += mesh.indices.size();
         auto low = mesh.vertices.front().p, high = low;
         for (const auto& v : mesh.vertices) {
-            low = simd_min(low, v.p);
-            high = simd_max(high, v.p);
+            // The tide moves the tidal water in the vertex stage (Drive.metal tidal()), and a chunk of
+            // bay alone is flat: let it reach as far as the shore walls go down, which the water
+            // never leaves (the Web pads the surface's culling sphere the same way).
+            const F3 reach{0, v.kind == Water ? v.color.w * rules::WALL_DEPTH : 0.f, 0};
+            low = simd_min(low, v.p - reach);
+            high = simd_max(high, v.p + reach);
         }
         return {extend((high + low) * .5f, 0), extend((high - low) * .5f + .04f, 0), cell, draw};
     }
@@ -201,16 +206,22 @@ struct FrameSlot {
     Ref<ResidencySet> resident;
     std::array<Recording, 3> recording;
     std::array<View, viewCount> views;
-    Ref<MTL4::ArgumentTable> culling, resolve, prefilter;
+    // resolve reads lit, the HUD, the drops' caps and this slot's field; drops gives the drop pass
+    // this slot's packed drops.
+    Ref<MTL4::ArgumentTable> culling, resolve, prefilter, probe, drops;
+    GlassSlot water;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
-    // and up passes read level i, the compose reads the mode's first level beside the frame.
-    // Why not rebind one table per pass each frame: that is ten table writes a frame for bindings
-    // that change only on a resize.
-    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, compose;
+    // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
+    // the compose reads the mode's first level and its ghost points beside the frame and the sun's
+    // reading. Why not rebind one table per pass each frame: that is ten table writes a frame for
+    // bindings that change only on a resize.
+    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, isolate, compose;
     Ref<Buffer> globals, glass, lights, grid, stats, streams, batches, instances, visible, textures, counts,
         optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
+    // This slot's street trees of the day (objectsFor).
+    TreeDresses dresses;
     size_t instanceCapacity = 0, commandCapacity = 0;
     std::future<Completion> completion;
     Ref<MTL4::CounterHeap> timers;
@@ -268,12 +279,18 @@ struct FrameSlot {
         for (auto& rec : recording)
             rec.create(device);
         culling = table(device, 12, 0);
-        resolve = table(device, 4, 2); // globals 1, optics 2 (motion blur), windshield 3
+        // globals 1, optics 2 (motion blur), windshield 3; lit, HUD, drop caps, field.
+        resolve = table(device, 4, 4);
+        drops = table(device, 1, 0);
+        water.create(device);
         prefilter = table(device, 3, 1);
+        probe = table(device, 3, 1); // optics 2, the frame
         for (auto& level : levels)
             level = table(device, 1, 1);
+        for (auto& level : isolate)
+            level = table(device, 3, 1); // optics 2, the level
         for (auto& sum : compose)
-            sum = table(device, 3, 2);
+            sum = table(device, 3, 4); // globals 1, optics 2; the frame, the level, the points, the sun
         optics = shared(device, sizeof(OpticsUniforms), "Optics parameters");
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
@@ -300,7 +317,7 @@ struct FrameSlot {
                 dirty = true;
             }
             try {
-                objectsFor(*groups, scene, city, frame, r.materials);
+                objectsFor(*groups, scene, city, frame, r.materials, &dresses);
                 return *groups;
             } catch (const std::bad_alloc&) {
                 // Do not fall back to system memory. The compute shader addresses
@@ -404,7 +421,8 @@ struct GpuDriven::Impl {
                                                 [&](const Joint& part) { return key == part.name; });
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
-            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (faceCamera || lens ? 0 : sunPass);
+            const bool shadowless = faceCamera || lens || key == poles::farModel;
+            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (shadowless ? 0 : sunPass);
             meshTable.emplace(key, models.append(mesh, mask));
         }
         for (auto& slot : slots)
@@ -457,15 +475,20 @@ struct GpuDriven::Impl {
              {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
               city.bounds.get(), slot.globals.get(), slot.glass.get(), slot.lights.get(), slot.grid.get(),
               slot.stats.get(), slot.streams.get(), slot.batches.get(), slot.instances.get(),
-              slot.visible.get(), slot.textures.get(), slot.counts.get(), slot.optics.get()})
+              slot.visible.get(), slot.textures.get(), slot.counts.get(), slot.optics.get(),
+              slot.water.drops.get()})
             set->addAllocation(buffer);
-        for (auto* texture :
-             {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get(),
-              r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(), r.rearDepth.get(), r.lit.get()})
+        for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
+                              r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),
+                              r.rearDepth.get(), r.lit.get(), r.glassCaps.get(), slot.water.field.get()})
             if (texture && texture->storageMode() != StorageModeMemoryless)
                 set->addAllocation(texture);
         for (const auto& level : r.bloom)
             set->addAllocation(level.get());
+        for (const auto& level : r.points)
+            if (level)
+                set->addAllocation(level.get());
+        set->addAllocation(r.sunSeen.get());
         set->addAllocation(r.output.get());
 
         auto* textures = mapped<ResourceID>(slot.textures.get());
@@ -506,17 +529,27 @@ struct GpuDriven::Impl {
         slot.resolve->setAddress(slot.optics->gpuAddress(), 2);
         slot.resolve->setAddress(slot.glass->gpuAddress(), 3);
         slot.resolve->setTexture(r.lit->gpuResourceID(), 0);
+        slot.resolve->setTexture(r.glassCaps->gpuResourceID(), 2);
+        slot.resolve->setTexture(slot.water.field->gpuResourceID(), 3);
+        slot.drops->setAddress(slot.water.drops->gpuAddress(), 0);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
         slot.prefilter->setTexture(r.color->gpuResourceID(), 0);
+        slot.probe->setAddress(slot.optics->gpuAddress(), 2);
+        slot.probe->setTexture(r.color->gpuResourceID(), 0);
         for (size_t i = 0; i < r.bloom.size(); ++i) {
             slot.levels[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.isolate[i]->setAddress(slot.optics->gpuAddress(), 2);
+            slot.isolate[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.compose[i]->setAddress(slot.globals->gpuAddress(), 1);
             slot.compose[i]->setAddress(slot.optics->gpuAddress(), 2);
             slot.compose[i]->setTexture(r.color->gpuResourceID(), 0);
             slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
+            slot.compose[i]->setTexture(r.pointsFrom(int(i))->gpuResourceID(), 2);
+            slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 4 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 2 + 9 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -638,22 +671,47 @@ struct GpuDriven::Impl {
     }
     // A full-screen pass reading the previous one's output. Metal 4 does not track the render
     // targets sampled through argument tables, so each pass waits for the fragments before it.
+    // The resolve also waits for the blit stage after lit's mipmaps (after = StageFragment | StageBlit).
     static void fullscreen(MTL4::CommandBuffer* buffer, Texture* destination, RenderPipelineState* state,
-                           MTL4::ArgumentTable* arguments, const char* label, bool accumulate = false) {
+                           MTL4::ArgumentTable* arguments, const char* label, bool accumulate = false,
+                           Stages after = StageFragment) {
         auto desc = pass(destination);
         if (accumulate)
             desc->colorAttachments()->object(0)->setLoadAction(LoadActionLoad);
         auto* enc = buffer->renderCommandEncoder(desc.get());
         enc->setLabel(str(label));
-        enc->barrierAfterQueueStages(StageFragment, StageFragment, MTL4::VisibilityOptionDevice);
+        enc->barrierAfterQueueStages(after, StageFragment, MTL4::VisibilityOptionDevice);
         enc->setRenderPipelineState(state);
         enc->setArgumentTable(arguments, RenderStageFragment);
         enc->drawPrimitives(PrimitiveTypeTriangle, 0, 3);
         enc->endEncoding();
     }
     // Returns the full-screen passes drawn between the city and the resolve (FrameStats.postPasses).
+    // The windshield's water (the direct path's "Glass drops" and mipmaps): drops is how many caps
+    // to draw. The pass also clears the caps when only fine droplets or film are on the glass.
+    void glass(MTL4::CommandBuffer* buffer, const FrameSlot& slot, size_t drops) const {
+        auto desc = pass(r.glassCaps.get());
+        auto* c = desc->colorAttachments()->object(0);
+        c->setLoadAction(LoadActionClear);
+        c->setClearColor(ClearColor(0, 0, 0, 0));
+        auto* enc = buffer->renderCommandEncoder(desc.get());
+        enc->setLabel(str("Glass drops"));
+        // The previous frame's resolve may still be sampling the caps.
+        enc->barrierAfterQueueStages(StageFragment, StageVertex | StageFragment,
+                                     MTL4::VisibilityOptionDevice);
+        enc->setRenderPipelineState(r.glassDrop.get());
+        enc->setArgumentTable(slot.drops.get(), RenderStageVertex);
+        if (drops)
+            enc->drawPrimitives(PrimitiveTypeTriangleStrip, 0, 4, drops);
+        enc->endEncoding();
+        auto* mip = buffer->computeCommandEncoder();
+        mip->setLabel(str("Glass frame mipmaps"));
+        mip->barrierAfterQueueStages(StageFragment, StageBlit, MTL4::VisibilityOptionDevice);
+        mip->generateMipmaps(r.lit.get());
+        mip->endEncoding();
+    }
     uint64_t primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
-                     const optics::BloomMode& mode) const {
+                     const optics::BloomMode& mode, bool ghosts, std::optional<size_t> water) const {
         auto* buffer = slot.recording[encodeColor].begin(slot.resident.get());
         if (output.drawable)
             buffer->useResidencySet(output.drawable->layer()->residencySet());
@@ -671,6 +729,7 @@ struct GpuDriven::Impl {
         };
         const auto first = size_t(optics::firstLevel(mode));
         const auto last = first + size_t(mode.levels) - 1;
+        post(r.sunSeen.get(), r.sunProbe.get(), slot.probe.get(), "Sun probe", true);
         if (mode.levels > 0) {
             post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
             for (size_t i = first; i < last; ++i)
@@ -678,8 +737,15 @@ struct GpuDriven::Impl {
             for (size_t i = last; i > first; --i)
                 post(r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up", true);
         }
+        if (mode.levels > 0 && ghosts) {
+            const auto level = size_t(optics::ghostLevel(mode));
+            post(r.points[level].get(), r.bloomIsolate.get(), slot.isolate[level].get(), "Bloom isolate");
+        }
         post(r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
-        fullscreen(buffer, output.color, r.post.get(), slot.resolve.get(), "Optics and instruments");
+        if (water)
+            glass(buffer, slot, *water);
+        fullscreen(buffer, output.color, r.post.get(), slot.resolve.get(), "Optics and instruments", false,
+                   water ? StageFragment | StageBlit : StageFragment);
         slot.stamp(buffer, 6);
         buffer->endCommandBuffer();
         return passes;
@@ -734,6 +800,10 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
         views[i] = {g, config, F4{globals.eye.x, globals.eye.z, probeCenter.x, probeCenter.z}};
     };
     *mapped<GlassUniforms>(slot.glass.get()) = glassUniforms(frame, p.r.materials.cabin);
+    // Packed here on the calling thread: the auxiliary recorder never touches the simulation.
+    std::optional<size_t> water;
+    if (glassWet(frame))
+        water = slot.water.update(*frame.glass).drops;
     writeView(mainView, globals, cityPass);
     writeView(shadowView, globals, active.shadow ? sunPass : 0);
     writeView(rearView, mirror(globals), active.rear ? rearPass : 0);
@@ -744,6 +814,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     // Written in place in this slot's shared buffer, which no frame in flight reads.
     *mapped<OpticsUniforms>(slot.optics.get()) = lens;
     const auto& mode = optics::bloomMode(frame.effects.bloom);
+    const bool ghosts = lens.flare.z > 0;
 
     slot.startTimers(p.r.device.get(), stats.timestamps);
     stats.tableWrites = p.bind(slot, output);
@@ -751,7 +822,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     p.auxiliary.record([&] { p.secondary(slot, active); },
                        [&] {
                            p.cull(slot, active);
-                           postPasses = p.primary(slot, active, output, mode);
+                           postPasses = p.primary(slot, active, output, mode, ghosts, water);
                        });
     std::array<MTL4::CommandBuffer*, 3> commands{};
     for (size_t i = 0; i < commands.size(); ++i)
@@ -762,7 +833,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.candidates = active.chunks + active.batches;
     stats.executions = active.count();
     stats.postPasses = postPasses;
-    stats.bindings = active.count() + 2 + postPasses;
+    stats.glassPasses = water ? 1 : 0;
+    stats.bindings = active.count() + 2 + postPasses + stats.glassPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }
 void GpuDriven::finish(size_t index, FrameStats& stats) {

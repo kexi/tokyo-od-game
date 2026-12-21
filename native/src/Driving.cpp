@@ -145,9 +145,10 @@ Match Game::lawRoad(Point p, Point d) const {
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
-void Game::checkSignals(const Match& m, float kmh, bool jumped) {
+bool Game::checkSignals(const Match& m, float kmh, bool jumped) {
     const SignalSample sample{driver.car.p, direction(), m, kmh, seconds, jumped};
     const auto events = signalLaw.step(city->graph, sample);
+    const bool turning = signalLaw.turning(city->graph, sample);
     // isTurnSignalOmitted: none of that side in the last SIGNAL_RECENT_MS, nor since the watch began
     // (for a lane change: now, which leaves isSignalOmitted).
     const auto omitted = [&](int side, float since) {
@@ -168,7 +169,7 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         book(ticket, law::signalCooldownS);
     }
     if (!events.lane)
-        return;
+        return turning;
     const auto& lane = *events.lane;
     const bool laneOmitted = omitted(lane.side, seconds);
     if (laneOmitted) {
@@ -179,23 +180,31 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         ticket.signal = record;
         book(ticket, law::signalCooldownS);
     }
-    // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
-    const bool yellow = city->graph.roads[lane.edge].noChange;
-    if (!yellow)
+    return turning;
+}
+void Game::checkSegments(const Match& m, bool turning, bool jumped) {
+    const auto& graph = city->graph;
+    const SegmentSample sample{m, direction(), driver.speed * 3.6f, seconds, turning, jumped};
+    const auto events = segmentLaw.step(graph, sample);
+    if (events.uturn)
+        book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
+    if (!events.laneChange)
         return;
-    // Why not against the autopilot: its path keeps the leftmost lane into a right turn (this build
-    // plans no lanes yet), and on a one-way street of several lanes marked yellow the turn's curve
-    // starts across them 10 m or more before the junction (check-mac-trips: 5 of 360 trips). The
-    // Web build's lane plan has the car in the right lane before the yellow lines begin. The
-    // crossing is the path's, not a driver's, so it is counted and not booked.
+    // 進路変更禁止 (第26条の2第3項). Why not against the autopilot: its path keeps the leftmost lane
+    // into a right turn (this build plans no lanes yet), and on a one-way street of several lanes
+    // marked yellow the turn's curve starts across them 10 m or more before the junction
+    // (check-mac-trips: 5 of 360 trips). The Web build's lane plan has the car in the right lane
+    // before the yellow lines begin. The crossing is the path's, not a driver's, so it is counted
+    // and not booked (until b9 plans the lanes).
     if (automatic) {
         ++laneChangesWaived;
         return;
     }
-    book(charge(law::Kind::laneChange), 15);
+    book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {
     signalLaw.reset();
+    segmentLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -217,8 +226,12 @@ void Game::checkHorn(float dt) {
         book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
 }
 void Game::checkRules(const Pose& before, float dt) {
-    if (!prefs.rules || walking || inTaxi())
+    if (!prefs.rules || walking || inTaxi()) {
+        streetLaw.reset();
+        // A lane or heading read before the checks stopped would be compared with one read after.
+        segmentLaw.reset();
         return;
+    }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
     // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
     const int shown = automatic ? pilotSignal : driver.indicator;
@@ -245,7 +258,29 @@ void Game::checkRules(const Pose& before, float dt) {
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
-    checkSignals(lawRoad(car.p, d), kmh, jumped);
+    const auto lawMatch = lawRoad(car.p, d);
+    const bool turning = checkSignals(lawMatch, kmh, jumped);
+    checkSegments(lawMatch, turning, jumped);
+    // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
+    // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
+    // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
+    // and starts afresh on the road again, as the Web rules do with road null.
+    const auto street =
+        streetLaw.step(streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds));
+    if (street.speed) {
+        const int limitKmh = graph.roads[m.step.edge].limit;
+        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
+                         graph.roads[m.step.edge].deck),
+             law::speedCooldownMs / 1000);
+    }
+    if (street.noEntry)
+        book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);
+    if (street.closedRoad)
+        book(charge(law::Kind::closedRoad), law::closedRoadCooldownMs / 1000);
+    if (street.keepLeft)
+        book(charge(law::Kind::keepLeft), law::keepLeftCooldownMs / 1000);
+    if (street.slow)
+        book(charge(law::Kind::slow), law::slowCooldownMs / 1000);
     if (!m)
         return;
     const auto& road = graph.roads[m.step.edge];
@@ -254,38 +289,8 @@ void Game::checkRules(const Pose& before, float dt) {
         checkStopLines(before, m.step, onRoad);
     if (!onRoad)
         return;
-    auto persistent = [&](bool bad, float& timer, float threshold) {
-        timer = bad ? timer + dt : 0.f;
-        return timer >= threshold;
-    };
-    if (persistent(kmh >= road.limit + 1, overspeed, 3)) {
-        book(speedTicket(int(kmh) - road.limit, road.deck), 20);
-        overspeed = 0;
-    }
-    const auto alignment = dot(d, road.direction(m.step.sign));
-    const bool moving = driver.speed > 1.5f;
-    const auto& next = graph.nodes[road.endNode(m.step.sign)];
-    const bool junction =
-        (next.junction() && road.length() - m.along < next.radius + 3) ||
-        (graph.nodes[road.endNode(-m.step.sign)].junction() && m.along < road.width * .5f + 3);
-    if (persistent(!junction && moving && (alignment < -.8f || road.closed()), wrongWay, 1.55f))
-        book(charge(road.closed() ? law::Kind::closedRoad : law::Kind::noEntry));
-    if (persistent(!junction && moving && road.forward && road.backward && m.side < -1.15f &&
-                       road.width >= 6 && alignment > .94f,
-                   illegalLane, 2.2f))
-        book(charge(law::Kind::keepLeft));
-    if (road.slow && kmh > 15 && moving)
-        book(charge(law::Kind::slow));
     if (!driver.belt && kmh > 7)
         book(charge(law::Kind::seatBelt), 60);
-    if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
-        reverseTurn += driver.yawRate * dt;
-        if (std::abs(reverseTurn) > 2.7f) {
-            book(charge(law::Kind::uturn));
-            reverseTurn = 0;
-        }
-    } else
-        reverseTurn = 0;
 }
 void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
     const auto& graph = city->graph;
@@ -550,7 +555,8 @@ void Game::pilot(float dt) {
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
     const float turn = driver.steerTowards(guide);
     const float braking = std::max(0.f, driver.speed - .8f);
-    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt) : braking;
+    const float desired =
+        mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
     const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
@@ -735,6 +741,30 @@ void Game::movement(float dt) {
         taxiDistance += dt * 232 / 85;
     checkRules(before, dt);
 }
+void Game::rainOnGlass() {
+    if (!prefs.rainGlass) {
+        // Switched off: a fresh glass, so the drops are gone when switched on again. The Web only
+        // stops stepping its one RainGlass (and keeps the old drops); the plan asked for a dry glass
+        // (knowledge/metal-desktop.md). Here in the tick rather than in each place that sets the
+        // preference (configure, the settings row, a restored save).
+        if (glassStepped)
+            glassRain = windshieldRain();
+        glassStepped = false;
+        return;
+    }
+    // Only from the driver's seat, as the Web: elsewhere the drops stay as they were. Why not every
+    // view: the glass is drawn from the seat alone, and the Web pays nothing for it elsewhere. The
+    // wipers here keep sweeping in every view, so the first step back in the seat wipes the band they
+    // moved through meanwhile (the Web's blades stop with the glass).
+    if (!driverSeat())
+        return;
+    // Stepped dry as well, so the blades' last angles stay current for the first wipe in rain.
+    // The tick's 1/120 in double: the float dt would gain a step every 44 hours of play.
+    const auto angles = bladeAngles(driver.wiperSwing());
+    glassRain.step(1. / frequency,
+                   {prefs.rainMmH(environment.weather), driver.speed, {angles[0], angles[1]}});
+    glassStepped = true;
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
@@ -750,6 +780,7 @@ void Game::tick(float dt) {
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
+    rainOnGlass();
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
         traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
@@ -845,7 +876,7 @@ void Game::update(float elapsed) {
             replayTime = 0;
         return;
     }
-    if (!playing() || relocation)
+    if (!playing() || relocation || covered())
         return;
     constexpr float dt = 1.f / frequency;
     // Frame times arrive as floats. Snap within float roundoff at a tick boundary,
@@ -941,13 +972,16 @@ Frame Game::view() const {
     const auto now = moment();
     result.hour = now.hour;
     result.day = season::dayOfYear(now.date);
+    result.tide = tideNow();
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom;
     result.effects.motionBlur = prefs.motionBlur;
+    result.effects.lensFlare = prefs.lensFlare;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
+    result.glass = prefs.rainGlass ? &glassRain : nullptr;
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;
@@ -972,7 +1006,7 @@ Frame Game::view() const {
         const float stride = std::sin(walkPhase) * .52f;
         result.walkers.push_back({foot, y, walkYaw, stride, 1, rgb(0x295a83)});
         result.camera = {xyz(p - d * (zoom * 4.3f), y + 2.15f + tilt * 3), xyz(p + d * 3, y + 1.35f), 55};
-    } else if (mode == 1 && !inTaxi()) {
+    } else if (driverSeat()) {
         result.cockpit = !rear;
         result.showCar = !rear;
         // The eye rides the cockpit model's own matrix (addCar), as the Web camera rides DriverEye.

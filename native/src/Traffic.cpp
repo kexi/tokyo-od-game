@@ -1,6 +1,7 @@
 #include "Traffic.hpp"
 #include "Clock.hpp"
 #include "LaneClearance.hpp"
+#include "LawRules.hpp"
 #include "Powertrain.hpp"
 #include <unordered_set>
 
@@ -11,6 +12,11 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
+// Guidance::speedFor's look along the route for a slower road: how far, and how far before the road
+// it is down to the road's speed (the law locates the car's centre, and near a node the next road
+// can be the nearer one first). This build's own values; how firmly it slows is the Web autopilot's
+// (law::slowingMps2, autoDriver.ts SLOWING_MPS2).
+constexpr float lookAheadM = 70, enterMarginM = 3;
 const physics::Spec& engine(const Traffic::Driver& car) {
     const auto& model = car.pose.model;
     if (model == "bus")
@@ -112,7 +118,7 @@ Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);
 }
 float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
-                         float minimumStop) {
+                         float minimumStop, bool roadsAhead) {
     stoppingFor = -1;
     if (route.empty())
         return 0;
@@ -121,12 +127,37 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
     const auto at = route.stepAt(along);
     const bool separated = at && g.roads[at.edge].layer() != 0;
     const auto m = separated ? Match{at, p} : g.locate(p, 10, d);
-    float target = 8;
-    if (m) {
-        const auto& road = g.roads[m.step.edge];
-        target = road.slow ? 2.55f : road.limit / 3.6f - .45f;
+    // The speed to hold on a road: just under its limit, and on a 徐行 road just under the speed the
+    // law counts as 徐行 (slow.ts SLOW_OVER_KMH).
+    const auto roadTarget = [](const Road& road) {
+        float v = road.slow ? law::slowOverKmh / 3.6f - .23f : road.limit / 3.6f - .45f;
         if (road.width < 5)
-            target = std::min(target, 5.f);
+            v = std::min(v, 5.f);
+        return v;
+    };
+    float target = 8;
+    if (m)
+        target = roadTarget(g.roads[m.step.edge]);
+    // The roads ahead on the route: down to each one's speed by the time the car's centre (where the
+    // law locates it) gets there. Why not only the road the car is on (as before): entering a 徐行
+    // road or a lower limit at speed, the car took longer to slow than the 1.5 s and 3 s the law
+    // allows (speed.ts, slow.ts). Why the autopilot only, not the other cars: nobody books them, the
+    // Web build's traffic does not look ahead either, and slowing them changed the queues the
+    // recorded runs meet (partial-routes.jsonl tokyo-queue-handover then ran into a stopped car).
+    const auto first = std::lower_bound(route.at.begin(), route.at.end(), along) - route.at.begin();
+    int lastEdge = m ? m.step.edge : -1;
+    for (size_t i = size_t(std::max<std::ptrdiff_t>(first, 1)); roadsAhead && i < route.at.size(); ++i) {
+        const float ahead = route.at[i - 1] - along;
+        if (ahead > lookAheadM)
+            break;
+        const Step step = route.source[i];
+        const bool known = step.edge >= 0 && size_t(step.edge) < g.roads.size();
+        if (!known || step.edge == lastEdge)
+            continue;
+        lastEdge = step.edge;
+        const float v = roadTarget(g.roads[step.edge]);
+        const float room = std::max(0.f, ahead - enterMarginM);
+        target = std::min(target, std::sqrt(v * v + 2 * law::slowingMps2 * room));
     }
     target = std::min(target, stoppingSpeed(remaining() - .25f));
     if (blockedAt)

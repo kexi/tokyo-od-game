@@ -1,6 +1,7 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "Optics.hpp"
+#include "TreeRules.hpp"
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -42,6 +43,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"help", Action::Help},
                                           {"settings", Action::Settings},
                                           {"credits", Action::Credits},
+                                          {"notes", Action::Notes},
                                           {"minimap", Action::MiniMap},
                                           {"replay", Action::Replay},
                                           {"stats", Action::Stats},
@@ -63,6 +65,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
+                                          {"flare", Action::Flare},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
@@ -72,7 +75,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"mapHere", Action::MapHere},
                                           {"setDestination", Action::SetDestination},
                                           {"warpHere", Action::WarpHere},
-                                          {"expressway", Action::Expressway}};
+                                          {"expressway", Action::Expressway},
+                                          {"rainGlass", Action::RainGlass}};
 
 namespace {
 string describeAction(Action action) {
@@ -153,8 +157,12 @@ vector<string> creditLines(const Catalog& catalog) {
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        tide::credit,
+        tide::use,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+        rules::trees::surveyCredit,
+        rules::trees::surveyChanges,
         "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
         "に各ライセンスを収録",
         "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
@@ -209,6 +217,11 @@ Moment Game::moment() const {
     const auto now = std::time(nullptr);
     return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
 }
+float Game::tideNow() const {
+    if (tideOverride)
+        return *tideOverride;
+    return tides.at(tide::hourOfYear(moment()));
+}
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
         return 0;
@@ -222,6 +235,8 @@ int Game::rows() const {
         return int(choices.size());
     if (screen == Screen::Credits)
         return int(creditLines(catalog).size());
+    if (screen == Screen::Notes)
+        return int(catalog.notes.size());
     if (screen == Screen::Record)
         return int(tickets.size());
     return int(catalog.starts.size());
@@ -278,6 +293,19 @@ void Game::setScreen(Screen next) {
         setQuery("");
     }
 }
+void Game::giveUpArrival() {
+    auto& cover = *environment.arrival;
+    if (cover.finished())
+        return;
+    cover.cancelled = true;
+    // A start goes back to the title, which goes on loading it; a warp leaves the car where it was.
+    if (cover.kind == arrival::Kind::Start) {
+        setScreen(Screen::Title);
+        return;
+    }
+    relocation.reset();
+    say("移動を取りやめました");
+}
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
     start = startIndex;
@@ -312,7 +340,7 @@ string Game::openLink(const Link& link) {
         place.p = project(link.at->lon, link.at->lat);
         const auto* town = catalog.town(place.p);
         if (!town) {
-            say("23区の外の地点は開けません", true);
+            say("遊べる範囲の外の地点は開けません", true);
             return "outside";
         }
         place.name = !link.name.empty() ? link.name : town->name;
@@ -326,13 +354,13 @@ string Game::openLink(const Link& link) {
         place = catalog.places.at(hits.front());
     }
     // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
-    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    const bool fromTitle = onTitle();
     if (link.kind == Link::Kind::Start) {
         departFrom(place);
-        setScreen(onTitle ? Screen::Title : Screen::Road);
+        setScreen(fromTitle ? Screen::Title : Screen::Road);
         return "start";
     }
-    if (onTitle)
+    if (fromTitle)
         action(Action::Start);
     guideTo(place);
     setScreen(Screen::Road);
@@ -358,6 +386,8 @@ Traffic::Player Game::trafficPlayer() const {
     return user;
 }
 void Game::setLive(Live live) {
+    if (live.tideYear)
+        tides.set(live.tideYear, std::move(live.tide));
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)
@@ -369,6 +399,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
+    // And its chains afresh: the lane and the heading were read on a chain of the old one.
+    segmentLaw.reset();
     if (relocate) {
         const Place place = relocation ? *relocation : Place{next.center, "", "", ""};
         relocation.reset();
@@ -526,7 +558,7 @@ void Game::resetOnRoad(const Match& spawn) {
     stops.clear();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -578,6 +610,14 @@ void Game::action(Action a, int n) {
         prefs.hud = !prefs.hud;
         return;
     }
+    // Pause alone gets through, and once: the window losing its focus must still leave the car
+    // stopped when the screen lifts.
+    const bool swallowed = covered() && !(a == Pause && playing());
+    if (swallowed) {
+        if (a == Back)
+            giveUpArrival();
+        return;
+    }
     if (onAtlas() && mapAction(a, n))
         return;
     if (a == Accept) {
@@ -593,6 +633,7 @@ void Game::action(Action a, int n) {
         case Screen::Help:
         case Screen::Settings:
         case Screen::Credits:
+        case Screen::Notes:
         case Screen::Record:
         case Screen::Replay:
             action(Back);
@@ -642,7 +683,7 @@ void Game::action(Action a, int n) {
             warpSpan.reset();
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
-        else if (typing() || screen == Screen::Credits || screen == Screen::Record)
+        else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
             selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
         return;
     }
@@ -672,6 +713,9 @@ void Game::action(Action a, int n) {
         break;
     case Credits:
         pauseAt(Screen::Credits);
+        break;
+    case Notes:
+        pauseAt(Screen::Notes);
         break;
     case Settings:
         pauseAt(Screen::Settings);
@@ -885,9 +929,17 @@ void Game::action(Action a, int n) {
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
         break;
+    case RainGlass:
+        // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
+        prefs.rainGlass = !prefs.rainGlass;
+        break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
+        break;
+    case Flare:
+        // The row's own order: あり → なし → あり.
+        prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -1023,6 +1075,9 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
+    segmentLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;
@@ -1221,6 +1276,7 @@ void Game::save(const fs::path& path) const {
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
+                 {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1228,6 +1284,7 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
+                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1271,12 +1328,16 @@ void Game::restore(const fs::path& path) {
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
+        const auto flare = dict.value("lensFlare", string());
+        const bool knownFlare = optics::flareIndex(flare) >= 0;
+        p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
+        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);
