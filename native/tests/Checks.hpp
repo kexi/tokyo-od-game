@@ -33,6 +33,10 @@ void checkExpresswaySpots(const tokyo::Catalog& catalog);
 // 移動 to the expressway: the deck hold, the landing on a chunk, R back onto a deck, the list
 // (ExpresswayWarp.cpp).
 void checkExpresswayWarp(const tokyo::Catalog& catalog);
+// A ramp's foot joined to the street, and an entrance's car on that street (RampJoin.cpp).
+void checkRampJoin(const tokyo::Catalog& catalog);
+// Buildings cut down below the raised decks (DeckCuts.cpp).
+void checkDeckCuts(const tokyo::Catalog& catalog);
 
 struct BendTrial {
     bool complete = false;

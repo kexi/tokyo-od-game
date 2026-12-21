@@ -221,7 +221,7 @@ Step Guidance::checkBarriers(const City& city, VehicleBody body, const Pose* par
     return barrier->step;
 }
 
-void Guidance::planDrive(const City& city, const Pose& car, int layer, std::optional<Point> goal,
+void Guidance::planDrive(const City& city, const Pose& car, int layer, std::optional<RouteGoal> goal,
                          const Pose* parked) {
     const Point d = heading(car.yaw);
     const auto& graph = city.graph;
@@ -233,9 +233,10 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
     for (int attempt = 0; attempt <= retries; ++attempt) {
         auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked)
                          : graph.follow(car.p, d, 720, car.height, false, layer);
-        if (goal)
-            city.prepareArrival(path, *goal);
-        const float gap = goal && !path.empty() ? distance(path.path.back(), *goal) : 0;
+        const bool endsOnStreet = goal && !goal->onDeck;
+        if (endsOnStreet)
+            city.prepareArrival(path, goal->p);
+        const float gap = goal && !path.empty() ? distance(path.path.back(), goal->p) : 0;
         // A partial route ending before a wall is not a successful detour.
         const bool first = attempt == 0;
         if (first)

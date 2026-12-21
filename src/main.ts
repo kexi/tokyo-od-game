@@ -309,6 +309,7 @@ import {
   EXPRESSWAY_AKA,
   expresswaySpots,
   fetchExpresswayTiles,
+  LANE_WIDE_M,
   type XwWarpSpot,
 } from "./game/expresswayWarp";
 import {
@@ -512,7 +513,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 const isGroundRoad = (seg: Segment) =>
   isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
 /** A ground street wide enough for a car's lane (an entrance's approach takes any length). */
-const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
+const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= LANE_WIDE_M;
 /** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
 const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
 const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;

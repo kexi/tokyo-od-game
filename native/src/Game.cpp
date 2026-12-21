@@ -487,8 +487,7 @@ void Game::land(const Place& place, const Arrival& arrival, bool hold) {
     const auto spentUs = arrival.durationUs + std::chrono::duration_cast<std::chrono::microseconds>(
                                                   std::chrono::steady_clock::now() - began)
                                                   .count();
-    const bool onDeck = arrival.landing != Landing::Street;
-    deckHold = hold && onDeck ? DeckHold::Warp : DeckHold::None;
+    deckHold = hold && isHeldAt(arrival.landing) ? DeckHold::Warp : DeckHold::None;
     arrived = Arrived{place.name, arrival.landing, arrival.rightLane};
     const auto warp = std::exchange(warpSpan, std::nullopt);
     const bool isThisWarp = warp && warp->p == place.p && warp->place == place.name;
@@ -506,7 +505,7 @@ void Game::land(const Place& place, const Arrival& arrival, bool hold) {
     const auto& road = city->graph.roads[size_t(arrival.match.step.edge)];
     const auto geo = unproject(driver.car.p);
     Json values = {{"place", place.name},
-                   {"kind", road.deck ? "expressway" : "street"},
+                   {"kind", road.deck && !road.connector ? "expressway" : "street"},
                    {"landing", landingName(arrival.landing)},
                    {"lane", arrival.rightLane ? "right" : "left"},
                    {"lat", geo.lat},

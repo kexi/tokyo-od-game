@@ -24,22 +24,26 @@ bool openOverStreet(Building& building, const Graph& graph) {
     float street = -1e6f;
     // A station roof may cross a street far away from its bounding-box centre.
     // Test the real outline and the heights along the covered part of the street.
-    graph.edges.visit(box.center(), length(box.hi - box.lo) * .5f + .1f, [&](int id) {
+    const float reach = length(box.hi - box.lo) * .5f + graph.fit.maxShift + .1f;
+    graph.edges.visit(box.center(), reach, [&](int id) {
         const auto& r = graph.roads[id];
         const bool onGround = r.surveyWidth > 0 && !r.bridge && !r.deck && !r.underground;
         if (!onGround)
             return;
-        const Point u = r.b - r.a;
-        for (auto p : {r.a, r.b})
-            if (building.covers(p))
-                street = std::max(street, r.height(p));
+        // By the GSI line, as the Web's openOverStreets. Why not the fitted one the street is drawn on: moved
+        // 2.9 m into the outline of 汐留入口's 料金所, it raised the roof as a slab in the air over the ramp.
+        const Point start = graph.surveyed(r.from), end = graph.surveyed(r.to), u = end - start;
+        if (building.covers(start))
+            street = std::max(street, r.y0);
+        if (building.covers(end))
+            street = std::max(street, r.y1);
         for (const auto& [a, b] : building.walls) {
             const Point v = b - a;
             const float denominator = cross(u, v);
             const bool parallel = std::abs(denominator) < 1e-5f;
             if (parallel)
                 continue;
-            const float t = cross(a - r.a, v) / denominator, s = cross(a - r.a, u) / denominator;
+            const float t = cross(a - start, v) / denominator, s = cross(a - start, u) / denominator;
             const bool meets = t >= 0 && t <= 1 && s >= 0 && s <= 1;
             if (meets)
                 street = std::max(street, mix(r.y0, r.y1, t));
