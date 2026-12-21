@@ -4,8 +4,10 @@
 #include <optional>
 
 namespace tokyo {
-// The street a car left at `car` stands on, seen from `layer` (Driver::layer): the nearest within
-// PARKED_ROAD_M, whichever way the car faces, as main.ts asks roadGraph.nearest for it.
+// The street a car left at `car` stands on, seen from `layer` (Driver::layer): within PARKED_ROAD_M,
+// whichever way the car faces, the road on the car's layer and nearest its height first (Graph::locate),
+// decks included (parkingBan lets them off). Not as main.ts asks roadGraph.nearest: that takes the
+// horizontally nearest of the ground-level streets alone, whatever their height.
 Match parkedRoad(const Graph& graph, const Pose& car, int layer);
 // parkingPlace (src/main.ts): 駐停車禁止 (第44条: within NO_STOPPING_M of a junction's side edge or of a
 // crosswalk, or a 規制 of 符号 65), 駐車禁止 (符号 115), or none where a car may be left or `m` is no

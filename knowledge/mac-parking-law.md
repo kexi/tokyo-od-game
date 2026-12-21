@@ -7,6 +7,7 @@ status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-21T00:00:00Z }
 verified:
+  - { by: "process:section-rule-mutation-b6", at: 2026-12-21T22:02:00Z }
   - { by: "process:drive-tests-b6-review", at: 2026-12-21T20:40:00Z }
   - { by: "process:drive-tests-b6", at: 2026-12-21T19:20:00Z }
   - { by: "process:parking-rule-mutation-b6", at: 2026-12-21T19:15:00Z }
@@ -16,6 +17,10 @@ sources:
   - { resource: src/game/parkingLaw.ts }
   - { resource: src/game/parkingPatrol.ts }
   - { resource: src/world/regulations.ts }
+  - { resource: src/rules/sections.ts }
+  - { resource: native/StreetRules.cmake }
+  - { resource: native/src/Navigation.cpp }
+  - { resource: native/src/Game.cpp }
   - { resource: native/LawRules.cmake }
   - { resource: native/src/ParkingLaw.hpp }
   - { resource: native/src/ParkingLaw.cpp }
@@ -66,11 +71,16 @@ regulations.ts と形は同じだが、次の所はまだ違う（別の項目�
 
 - **票を取る単位**: native は道の線の頂点から頂点までの直線 1 本ごとに 20・50・80% を見る。Web は節点から節点までの Segment ごと。規制の行が区間の途中で終わる所では、付く範囲が変わる。
 - **時間帯**: Web は一番近い行の時間帯で判断する（regulations.ts の nearest）。native は、その時刻に有効な行が 1 本でも過半数を取れば付く。時間帯の違う行が重なる所で差が出る。
-- **値の写し**: 20 m・20/50/80%・「幅の半分 + 2 m」は City.cpp に写したままで、cmake で読んでいない（同じ City.cpp の laneEvidence と同じ前例）。平行の角度は plateauRoads の PARALLEL_COS を読んでおり、regulations.ts の PARALLEL ではない（今はどちらも 25°）。値に regulations.ts で名前を付け、laneEvidence と一緒に cmake で読むようにする。
+
+値の出どころ（2026-12-22 に直した。値は変えていない）: 20 m・20/50/80%・中央 1 点・「幅の半分 + 2 m」に regulations.ts で名前を付け（`SHORT_SEGMENT_M`・`SEGMENT_FRACTIONS`・`SHORT_SEGMENT_FRACTIONS`・`HALF_WIDTH_REACH_M`）、符号 65・115 を `src/rules/sections.ts` の `JARTIC`（`noStopping`・`noParking`。51・61 は前からある `noUturn`・`slow`）に足して main.ts もそれを読むようにした。`native/StreetRules.cmake` がこれらを `rules::` に読み、`matchSections` と、同じ点で票を取る `laneEvidence` の両方が使う。それまでは City.cpp に写していた。平行の角度も、`matchSections` は regulations.ts の PARALLEL（`REGULATION_DEGREES`）を読むようにした（前は plateauRoads の PARALLEL_COS。どちらも 25°）。`laneEvidence` の角度は plateauRoads のまま。
+
+ビルドを止める検査（StreetRules.cmake）: 名前が読めない時、割合が 0〜1 の小数でない時、applyRegulations がこれらの名前で `fractions`・`wide`・過半数（`Math.ceil(fractions.length / 2)`）を作っていない時（数字を式に書き戻すと、名前の値だけが native に残るため）、`NO_PARKING_CODES` が `JARTIC` の 65 と 115 の組でない時。
 
 ## 地下道
 
 掘割の坂と地下部（`Road::underpass`、層 −1）に置いた車も判定する。Web は高速道路の線（`line.xid` がある線、`carOnDeck`）だけを外し、地理院の線はトンネルも含めて地上の街路として判定するため。b6 の最初の版は「地上の層（0）だけ」を見ていたので、規制のある幹線の地下道に置いても何も起きなかった（レビューで指摘）。今は `Road::deck`（高速の高架・トンネル・接続路）だけを外す。
+
+ただし、**同梱の街の地下道では今は車から降りられない**ので、この分岐は遊び手からは届かない（レビューで指摘）。降りる場所を探す `Game::exitPoint` は、ドアの外の足元の高さ（`footHeight`）と車の高さの差が 0.65 m を超えると塞がっているとみなす。掘割の中では足元が地下道の底の高さにならず、「ドアを開けられる場所へ移動してください」になると見ている（原因までは確かめていない。単体テストの素の掘割でも降りられない）。単体テスト（`checkNoParkingPlaces`・`checkParkedCar` の地下道）は、降りる操作を飛ばして運転者を歩きの状態に置いて確かめている。地下道で降りられるようにするのは別の項目。
 
 地下道の途中で上を跨ぐ道と節点を共有するかは、Web（レベル 0 の同じ座標で節点がつながる）と native（層ごとに節点が別）で違い得る。交差点から 5 m の判定に差が出る所があるかは確かめていない。
 
@@ -83,11 +93,13 @@ regulations.ts と形は同じだが、次の所はまだ違う（別の項目�
 - **規制の時間帯は街を読み込んだ時刻で決まる**（b2 と同じ）。
 - **道なりの距離は Web の Segment の端を越える**ことがある（出入り 2 本の節点でつながる辺を同じ道とみなす。[同じ道の上で比べる規則](mac-segment-law.md)）。Web では Segment の端が交差点でないと、その先の交差点を見ない。
 - **車から離れた距離は平面で測る**。Web は高さも含む。
+- **車の立つ道の選び方**。native は `Graph::locate`（`parkedRoad`）で、15 m 以内のうち、運転者の層にあって車を支える道（高さの差 1.6 m 未満で車道の幅の中）を先に、その中で「横の距離 + 高さの差 × 2.6」が一番小さい道を取る。高架や接続路も候補に入り、取れたら `parkingBan` が対象外にする。Web（main.ts）は、車が高架の上なら探さず、そうでなければ `roadGraph.nearest` で地上（レベル 0・構造 ground）の街路だけから水平の距離で一番近い Segment を取り、高さは見ない。地下道と地上の道が並ぶ所や、高架の取り付けの坂の脇では、取る道が違い得る（違う所を数えてはいない）。
 - 点数と反則金は、出頭を選んだ時に足す（前と同じ）。使用者への命令の回数（車両の使用制限）は数えない。
+- **前からの穴: 出頭と放置違反金は選択の画面の外でも通る**。`Game::action` の `Pay`・`Appear` は、標章が付いていれば（`penalty`）画面を問わず記録し、運転者を車に乗せる。選択の画面（`Screen::Parking`）は車のそばで乗ろうとした時に開くが、自動操作や API からは車から離れたまま出頭できる。b6 より前からある動きで、直すのは別の項目。
 
 ## 確かめたこと
 
-- `native/tests/Signals.cpp` の単体テスト: `checkNoStoppingPlaces`（三叉路の側端から 4 m は駐停車禁止、6 m は対象外。車と節点の間に辺の継ぎ目を置く）、`checkCrosswalkPlaces`（横断歩道の中心から 6 m と 8 m、継ぎ目の先、別の道の横断歩道は数えない）、`checkNoParkingPlaces`（115・65・規制なし、車道の外、高架の上、地下道の 115 と 65）、`checkSectionRules`（同梱の東京タワーの周りのデータで、同じ線の 51 と 65 が両方付く、地下道を含むすべての横断歩道の上と、すべての交差点から 3 m の所が駐停車禁止になる。重なる別の道に当たって判定できなかった所を除き、判定できた数が 9 割を超えることも見る。2026-12-21 は 4,352 か所のうち 4,344）、`checkParkingPatrolTimes`（同じ場所なら毎回同じ時刻、確認の間に戻ると取りやめ、着く前に戻ると知らせなし、離れ直すと最初から待つ、取りやめの直後に離れ直すと監視員が去る 35.2 秒の後から待つ）、`checkParkedCar`（4.8 m と 5.2 m、標章の前に戻ると記録なし、出頭と放置違反金、規則オフ・事故の対応中、タクシーで街が入れ替わっても残る、規制の無い道に置いた後に同じ場所で 115 の付いた街に読み直すと標章が付く、翌日は標章が無く、前の日の確認の続きで標章も取りやめの知らせも出ない、地下道に置くと標章が付く）。
+- `native/tests/Signals.cpp` の単体テスト: `checkNoStoppingPlaces`（三叉路の側端から 4 m は駐停車禁止、6 m は対象外。車と節点の間に辺の継ぎ目を置く）、`checkCrosswalkPlaces`（横断歩道の中心から 6 m と 8 m、継ぎ目の先、別の道の横断歩道は数えない）、`checkNoParkingPlaces`（115・65・規制なし、車道の外、高架の上、地下道の 115 と 65）、`checkSectionRules`（同梱の東京タワーの周りのデータで、同じ線の 51 と 65 が両方付く、地下道を含むすべての横断歩道の上と、すべての交差点から 3 m の所が駐停車禁止になる。重なる別の道に当たって判定できなかった所を除き、判定できた数が 9 割を超えることも見る。2026-12-21 は 4,352 か所のうち 4,344）、`checkParkingPatrolTimes`（来るまで 30〜90 秒・歩く (70 − 0.6) / 1.25 秒・確認 17 秒・去る (45 − 1) / 1.25 秒をテストに数で書き、`law::` から作らない。cmake が parkingPatrol.ts を読み違えると落ちる。同じ場所なら毎回同じ時刻、確認の間に戻ると取りやめ、着く前に戻ると知らせなし、離れ直すと最初から待つ、取りやめの直後に離れ直すと監視員が去る 35.2 秒の後から待つ）、`checkParkedCar`（4.8 m と 5.2 m、標章の前に戻ると記録なし、出頭と放置違反金、規則オフ・事故の対応中、タクシーで街が入れ替わっても残る、規制の無い道に置いた後に同じ場所で 115 の付いた街に読み直すと標章が付く、翌日は標章が無く、前の日の確認の続きで標章も取りやめの知らせも出ない、地下道に置くと標章が付く）。
 - 変異 16 種のうち 15 種でそれぞれ検査が落ちた。レビューの後に足した変異 5 種（地下道を外す、読み直しで見直さない、翌日に標章を消さない、翌日に監視員を消さない、取りやめの後に去る時間を待たない）も、それぞれ足したテストで落ちた。残る 1 つは、道を探す時に車の向きも見る変異で、車を乗せている道どうしの選び方が変わるのは重なって並ぶ道だけなので、検査は足していない。
 - API の台本で東京駅・東京タワー・秋葉原の出発地に車を置き、7 秒歩いて離れた。東京駅は駐車禁止（2 点・15,000 円）、東京タワーは駐停車禁止（3 点）で、戻ると選択の画面になる。秋葉原の出発地は対象外だった（近くの 115 の行は長さ 23 m で、道の線の過半に掛からないためと見ている。測ってはいない）。
 - main（07-4 まで）を取り込んだ後、`just check-mac-routes`（到着 8 件）・`check-mac-route`（2 件）・`check-mac-departures`・`check-mac-expressway`・`check-mac-weather`（4 本、到着 20 件）はどれも違反 0・接触 0。
