@@ -495,11 +495,11 @@ struct GpuDriven::Impl {
             const auto& ground = *r.farGround;
             set->addAllocation(ground.vertices.get());
             set->addAllocation(ground.indices.get());
-            set->addAllocation(ground.photos.get());
+            set->addAllocation(ground.photo.get());
             slot.farGround->setAddress(ground.vertices->gpuAddress(), 0);
             slot.farGround->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
             slot.farGround->setAddress(slot.farPlace->gpuAddress(), 2);
-            slot.farGround->setTexture(ground.photos->gpuResourceID(), 0);
+            slot.farGround->setTexture(ground.photo->gpuResourceID(), 0);
         }
         for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
                               r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),

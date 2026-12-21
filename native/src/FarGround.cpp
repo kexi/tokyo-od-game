@@ -25,6 +25,11 @@ Point vertexPlace(Tile middle, int i, int j) {
     const Tile corner = middle.offset(-FarGround::ring, -FarGround::ring);
     return corner.point(double(i) / FarGround::segments, double(j) / FarGround::segments);
 }
+// A linear colour as the photos hold it.
+uint8_t encoded(float c) {
+    const float v = c <= .0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - .055f;
+    return uint8_t(std::lround(saturate(v) * 255));
+}
 size_t at(int i, int j) {
     return size_t(j) * FarGround::line + size_t(i);
 }
@@ -39,10 +44,6 @@ Picture halved(const Picture& photo) {
         }
         return table;
     }();
-    const auto encoded = [](float c) {
-        const float v = c <= .0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - .055f;
-        return uint8_t(std::lround(saturate(v) * 255));
-    };
     Picture half{std::max(1, photo.width / 2), std::max(1, photo.height / 2), {}};
     half.rgba.resize(size_t(half.width) * half.height * 4);
     for (int y = 0; y < half.height; ++y)
@@ -89,9 +90,7 @@ FarSample sampleDem(const vector<float>& tile, double px, double py, const vecto
 
 size_t FarGround::bytes() const {
     size_t total = vertices.size() * sizeof(GroundVertex) + indices.size() * sizeof(uint32_t);
-    for (const auto& photo : photos)
-        total += photo.rgba.size();
-    return total;
+    return total + photo.rgba.size();
 }
 template <class At> std::optional<float> FarGround::interpolate(Point p, At value) const {
     const auto place = gridPlace(middle, p);
@@ -110,6 +109,12 @@ template <class At> std::optional<float> FarGround::interpolate(Point p, At valu
     }
     const float origin = corner(1, 1);
     return origin + (1 - u) * (corner(0, 1) - origin) + (1 - v) * (corner(1, 0) - origin);
+}
+bool FarGround::serves(Point p) const {
+    const auto place = gridPlace(middle, p);
+    const double stay = STAY_M / double(tileWidth(middle.zoom));
+    const auto within = [&](double at) { return at >= ring - stay && at <= ring + 1 + stay; };
+    return within(place.x) && within(place.y);
 }
 std::optional<float> FarGround::heightAt(Point p) const {
     return interpolate(p, [&](int i, int j) { return heights[at(i, j)]; });
@@ -179,16 +184,27 @@ std::shared_ptr<const FarGround> buildFarGround(Tile middle, const HeightsOf& he
         const float size = std::sqrt(alongX * alongX + alongZ * alongZ + 1);
         return std::array{-alongX / size, 1 / size, -alongZ / size};
     };
-    constexpr int edge = segments + 1;
+    constexpr int across = side * pixels, edge = segments + 1;
+    std::array<uint8_t, 4> grey{0, 0, 0, 255};
+    for (size_t c = 0; c < 3; ++c)
+        grey[c] = encoded(rule::GROUND_GREY[c]);
+    ground->photo = {across, across, Bytes(size_t(across) * across * 4)};
     ground->vertices.reserve(size_t(side) * side * edge * edge);
     ground->indices.reserve(size_t(side) * side * segments * segments * 6);
     for (int ty = 0; ty < side; ++ty)
         for (int tx = 0; tx < side; ++tx) {
-            auto photo = photoOf(middle.offset(tx - ring, ty - ring));
+            const auto photo = photoOf(middle.offset(tx - ring, ty - ring));
             const bool usable = photo.width == pixels && photo.height == pixels;
-            const float layer = usable ? float(ground->photos.size()) : -1.f;
-            if (usable)
-                ground->photos.push_back(std::move(photo));
+            ground->photos += usable ? 1 : 0;
+            for (int y = 0; y < pixels; ++y) {
+                auto row = ground->photo.rgba.begin() +
+                           ((ptrdiff_t(ty) * pixels + y) * across + ptrdiff_t(tx) * pixels) * 4;
+                if (usable)
+                    std::copy_n(photo.rgba.begin() + ptrdiff_t(y) * pixels * 4, pixels * 4, row);
+                else
+                    for (int x = 0; x < pixels; ++x)
+                        row = std::copy(grey.begin(), grey.end(), row);
+            }
             const auto first = uint32_t(ground->vertices.size());
             for (int j = 0; j < edge; ++j)
                 for (int i = 0; i < edge; ++i) {
@@ -196,8 +212,8 @@ std::shared_ptr<const FarGround> buildFarGround(Tile middle, const HeightsOf& he
                     const auto n = normalAt(gi, gj);
                     const auto p = places[at(gi, gj)];
                     ground->vertices.push_back({p.x, ground->heights[at(gi, gj)], p.z,
-                                                ground->seas[at(gi, gj)], n[0], n[1], n[2], layer,
-                                                float(i) / segments, float(j) / segments});
+                                                ground->seas[at(gi, gj)], n[0], n[1], n[2],
+                                                float(gi) / (line - 1), float(gj) / (line - 1)});
                 }
             for (int j = 0; j < segments; ++j)
                 for (int i = 0; i < segments; ++i) {

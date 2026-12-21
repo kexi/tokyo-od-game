@@ -26,9 +26,9 @@ struct NearGround {
 };
 // FarVertex in Drive.metal, field for field.
 struct GroundVertex {
-    float x, y, z, sea, nx, ny, nz, layer, u, v;
+    float x, y, z, sea, nx, ny, nz, u, v;
 };
-static_assert(sizeof(GroundVertex) == 40);
+static_assert(sizeof(GroundVertex) == 36);
 
 // Heights and photos alike come 256 by 256.
 inline constexpr int photoSize = 256;
@@ -57,12 +57,20 @@ struct FarGround {
     vector<float> heights, seas;
     vector<GroundVertex> vertices;
     vector<uint32_t> indices;
-    // 256² sRGB photos, by the vertices' layer.
-    vector<Picture> photos;
+    // The ring's sRGB photos in one picture, a tile without one the Web's grey. Why not one each as the
+    // Web's: a photo's pixel is some 60 m there, and at a tile's edge, where nothing past it is read, the
+    // blend between two pixels broke off in a straight line across the town.
+    Picture photo;
+    // How many of the tiles have one.
+    int photos = 0;
     int tiles() const { return side * side; }
     size_t triangles() const { return indices.size() / 3; }
     size_t bytes() const;
-    bool holds(Point p) const { return bool(heightAt(p)); }
+    // Whether the ring still serves a place: its middle tile and STAY_M round it. Why not the tile alone as
+    // the Web's: the Web keeps the tiles two rings share, while the Mac fetches a ring whole, and a street
+    // that crosses a tile's edge back and forth (one runs by Tokyo Tower) would fetch it at every crossing.
+    static constexpr float STAY_M = 1000;
+    bool serves(Point p) const;
     // The drawn triangles' height (T.P. m, without the carpet), or none outside the ring.
     std::optional<float> heightAt(Point p) const;
     // The share (0–1) of CARPET the drawn ground is raised by there, round a city's centre: the triangles'

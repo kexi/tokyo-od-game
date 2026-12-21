@@ -277,6 +277,7 @@ far_object(groundLook FAR_LOOK farGroundTs)
 foreach(key seaFrom seaFull)
     far_number(GROUND_${key} groundLook_${key} "^([0-9.]+)$")
 endforeach()
+string(APPEND header "inline constexpr float GROUND_GREY[3] = {${groundLook_grey}};\n")
 far_number(SEA_LEVEL farGroundTs "export const SEA_LEVEL = (-?[0-9.]+);")
 far_double(EARTH_M ellipsoidTs "export const MEAN_EARTH_M = ([0-9.]+);")
 # The reach the haze's floor counts on: farGroundReach's tile width at its default latitude.

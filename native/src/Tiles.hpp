@@ -65,7 +65,7 @@ class Stream {
     std::shared_ptr<const far::FarGround> far(Point center);
     // The one held, if `center` is still on its middle three by three tiles; never waits for a fetch.
     std::shared_ptr<const far::FarGround> farHeld(Point center) const;
-    // Whether the ring held is the one round `center`.
+    // Whether the ring held still serves `center` (FarGround::serves), so none need be fetched.
     bool farCurrent(Point center) const;
     void cancel();
 

@@ -38,7 +38,7 @@ Uniforms mirror(Uniforms globals);
 struct FarGroundBuffers {
     std::shared_ptr<const far::FarGround> source;
     Ref<MTL::Buffer> vertices, indices;
-    Ref<MTL::Texture> photos;
+    Ref<MTL::Texture> photo;
     size_t count = 0, bytes = 0;
 };
 struct Resources {
@@ -53,8 +53,9 @@ struct Resources {
     // kept, so a later pass could not hide them behind the buildings and the cabin.
     Ref<MTL::RenderPipelineState> farGlow;
     // The ground to the horizon (farGround.ts), in the main pass after the city, whose depth hides most
-    // of it. Why not chunks of the city's own mesh: a Vertex has no room for the photo's layer beside the
-    // city's one array of 512² images, and the far ground is in no mirror, reflection or shadow.
+    // of it. Why not chunks of the city's own mesh: the city's materials are one array of 512² images,
+    // which the photo of the whole ring does not fit, and the far ground is in no mirror, reflection or
+    // shadow.
     Ref<MTL::RenderPipelineState> farLand;
     std::shared_ptr<const FarGroundBuffers> farGround; // null without one
     // The scene's slots for them (far::Layout), one element at least; swapped with the scene.

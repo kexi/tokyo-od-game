@@ -2596,9 +2596,28 @@ void checkFarGround(const Catalog& catalog, const City& city) {
     };
     const auto noPhoto = [](Tile) { return Picture{}; };
     const auto ground = far::buildFarGround(middle, heights, noPhoto);
-    require(ground && ground->triangles() == 25u * 32 * 32 * 2 && ground->photos.empty() &&
-                ground->vertices.front().layer == -1,
-            "far ground: 25 tiles of 32 by 32 cells, grey land where a photo is missing");
+    require(ground && ground->triangles() == 25u * 32 * 32 * 2 && ground->photos == 0 &&
+                ground->photo.rgba.front() == ground->photo.rgba[1] && ground->photo.rgba.front() == 118,
+            "far ground: 25 tiles of 32 by 32 cells, the Web's grey land where a photo is missing");
+    {
+        // Each photo its own shade, the last tile's missing.
+        const auto own = far::photoTiles(middle);
+        const auto shaded = far::buildFarGround(middle, heights, [&](Tile tile) {
+            const auto index = std::find(own.begin(), own.end(), tile) - own.begin();
+            return index == 24 ? Picture{}
+                               : Picture{size, size, Bytes(size_t(size) * size * 4, uint8_t(index * 5))};
+        });
+        bool placed = shaded && shaded->photos == 24 && shaded->photo.width == 5 * size;
+        for (int i = 0; placed && i < 25; ++i) {
+            const size_t x = size_t(i % 5) * size, y = size_t(i / 5) * size;
+            const auto shade = [&](size_t px, size_t py) {
+                return shaded->photo.rgba[((y + py) * shaded->photo.width + x + px) * 4];
+            };
+            const int expected = i == 24 ? 118 : i * 5;
+            placed &= shade(0, 0) == expected && shade(size - 1, size - 1) == expected;
+        }
+        require(placed, "far ground: the photos lie side by side in one picture as their tiles do");
+    }
     {
         std::map<std::pair<long, long>, float> seen;
         bool whole = true;
@@ -2633,6 +2652,14 @@ void checkFarGround(const Catalog& catalog, const City& city) {
     require(near(far::curveDrop(18000), 18000. * 18000 / (2 * rule::EARTH_M), .01) &&
                 near(far::curveDrop(18000), 25.4, .1),
             "far ground: 18 km off it lies some 25 m under the eye's level, d²/2R");
+    {
+        // The middle tile's west edge at its middle height; a place `out` metres past it.
+        const auto past = [&](float out) { return middle.point(0, .5) - Point{out, 0}; };
+        require(ground->serves(past(-10)) && ground->serves(past(900)) && !ground->serves(past(1200)) &&
+                    !ground->serves(past(14000)),
+                "far ground: a car that crosses a tile's edge and back keeps its ring, one that goes on gets "
+                "the next");
+    }
     tiles.erase(middle.offset(2, -1).key());
     require(!far::buildFarGround(middle, heights, noPhoto),
             "far ground: without one of its own tiles there is none, not one with a hole");
@@ -2642,13 +2669,13 @@ void checkFarGround(const Catalog& catalog, const City& city) {
     // surroundings to 1,336 m.
     {
         bool exact = true;
-        for (float x = -1900; x <= 1900; x += 61)
-            for (float z = -1900; z <= 1900; z += 61) {
-                const Point p = centre + Point{x, z};
+        for (int x = -1900; x <= 1900; x += 61)
+            for (int z = -1900; z <= 1900; z += 61) {
+                const Point p = centre + Point{float(x), float(z)};
                 const auto cell = far::NearGround::cellOf(centre, p);
                 const float gap = std::hypot(float(cell.x) * 144, float(cell.z) * 144);
                 exact &= far::NearGround::covers(centre, p) == (gap <= 1540);
-                exact &= length({x, z}) > 1336 || far::NearGround::covers(centre, p);
+                exact &= length(p - centre) > 1336 || far::NearGround::covers(centre, p);
             }
         require(exact, "far ground: it starts where the city's own cells end");
     }

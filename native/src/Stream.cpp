@@ -282,7 +282,7 @@ std::shared_ptr<const far::FarGround> Stream::farHeld(Point center) const {
 }
 bool Stream::farCurrent(Point center) const {
     const std::lock_guard guard(cache->farMutex);
-    return cache->farHeld && cache->farHeld->middle == Tile::at(center, rules::far::GROUND_ZOOM);
+    return cache->farHeld && cache->farHeld->serves(center);
 }
 std::shared_ptr<const far::FarGround> Stream::far(Point center) {
     namespace rule = rules::far;
@@ -322,6 +322,7 @@ std::shared_ptr<const far::FarGround> Stream::far(Point center) {
     // offline every one of them would wait for its time-out.
     std::atomic<int> failed = 0, photosFailed = 0;
     vector<Job> jobs;
+    jobs.reserve(dem.tiles.size() + photoTiles.size());
     for (size_t i = 0; i < dem.tiles.size(); ++i)
         jobs.push_back([&, i] {
             if (failed)

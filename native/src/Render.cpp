@@ -557,31 +557,28 @@ struct Renderer::Impl : gpu::Resources {
                              "far ground's triangles");
         next->vertices->setLabel(str("Far ground"));
         next->indices->setLabel(str("Far ground's triangles"));
-        // One layer at least: an array of none is an error, and no vertex reads it then.
-        constexpr int levels = std::bit_width(unsigned(far::photoSize));
-        auto d = take(TextureDescriptor::alloc()->init(), "far ground's photos descriptor");
-        d->setTextureType(TextureType2DArray);
-        d->setArrayLength(std::max<size_t>(1, source->photos.size()));
+        const Picture& photo = source->photo;
+        const int levels = std::bit_width(unsigned(photo.width));
+        auto d = take(TextureDescriptor::alloc()->init(), "far ground's photo descriptor");
+        d->setTextureType(TextureType2D);
         d->setPixelFormat(PixelFormatRGBA8Unorm_sRGB);
         d->setStorageMode(StorageModeShared);
-        d->setWidth(far::photoSize);
-        d->setHeight(far::photoSize);
-        d->setMipmapLevelCount(levels);
+        d->setWidth(NS::UInteger(photo.width));
+        d->setHeight(NS::UInteger(photo.height));
+        d->setMipmapLevelCount(NS::UInteger(levels));
         d->setUsage(TextureUsageShaderRead);
-        next->photos = take(device->newTexture(d.get()), "far ground's photos");
-        next->photos->setLabel(str("Far ground's photos"));
+        next->photo = take(device->newTexture(d.get()), "far ground's photo");
+        next->photo->setLabel(str("Far ground's photo"));
         next->bytes = vertexBytes + indexBytes;
-        for (size_t layer = 0; layer < source->photos.size(); ++layer) {
-            // Halved here rather than by a blit: this runs off the render thread, which has the queue.
-            Picture level = source->photos[layer];
-            for (int i = 0; i < levels; ++i) {
-                if (i)
-                    level = far::halved(level);
-                next->photos->replaceRegion(MTL::Region(0, 0, level.width, level.height), NS::UInteger(i),
-                                            layer, level.rgba.data(), NS::UInteger(level.width) * 4,
-                                            level.rgba.size());
-                next->bytes += level.rgba.size();
-            }
+        // Halved here rather than by a blit: this runs off the render thread, which has the queue.
+        Picture half;
+        for (int i = 0; i < levels; ++i) {
+            if (i)
+                half = far::halved(i == 1 ? photo : half);
+            const Picture& level = i ? half : photo;
+            next->photo->replaceRegion(MTL::Region(0, 0, level.width, level.height), NS::UInteger(i),
+                                       level.rgba.data(), NS::UInteger(level.width) * 4);
+            next->bytes += level.rgba.size();
         }
         return next;
     }
@@ -916,7 +913,7 @@ struct Renderer::Impl : gpu::Resources {
                     enc->setVertexBuffer(farGround->vertices.get(), 0, 0);
                     enc->setVertexBytes(&place, sizeof(place), 2);
                     enc->setFragmentBytes(&place, sizeof(place), 2);
-                    enc->setFragmentTexture(farGround->photos.get(), 0);
+                    enc->setFragmentTexture(farGround->photo.get(), 0);
                     enc->drawIndexedPrimitives(PrimitiveTypeTriangle, farGround->count, IndexTypeUInt32,
                                                farGround->indices.get(), 0);
                     counters.bindings += 4;

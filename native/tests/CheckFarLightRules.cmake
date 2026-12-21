@@ -98,8 +98,8 @@ endif()
 # The far ground's two: its vertex, packed as ten floats, and its place.
 file(READ "${native}/src/FarGround.hpp" ground)
 file(READ "${native}/src/Drive.metal" shader)
-if(NOT ground MATCHES "struct GroundVertex {\n    float x, y, z, sea, nx, ny, nz, layer, u, v;\n};" OR
-   NOT shader MATCHES "struct FarVertex {\n    packed_float3 point;\n    float sea;\n    packed_float3 normal;\n    float layer;[^\n]*\n    packed_float2 uv;\n};")
+if(NOT ground MATCHES "struct GroundVertex {\n    float x, y, z, sea, nx, ny, nz, u, v;\n};" OR
+   NOT shader MATCHES "struct FarVertex {\n    packed_float3 point;\n    float sea;\n    packed_float3 normal;\n    packed_float2 uv;\n};")
     message(FATAL_ERROR "far::GroundVertex and the MSL FarVertex differ")
 endif()
 fields(cpp Optics.hpp GroundUniforms "(F4|simd_uint4)")

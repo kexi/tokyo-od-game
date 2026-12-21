@@ -882,7 +882,6 @@ struct FarVertex {
     packed_float3 point;
     float sea;
     packed_float3 normal;
-    float layer; // the photo's, -1 without one
     packed_float2 uv;
 };
 // far::GroundUniforms in Optics.hpp, field for field.
@@ -895,7 +894,6 @@ struct FarSurface {
     float3 point, normal; // on the raised ground, without the curve
     float2 uv;
     float sea;
-    float layer [[flat]];
 };
 // The Mac's own scales on the far ground's photo by day and its glow at night: under the Web's values it
 // came out white beside the near ground, and at night as bright as a desert at noon, where the Web's AgX
@@ -912,7 +910,7 @@ vertex FarSurface farGround(uint id [[vertex_id]],const device FarVertex* mesh [
     v.point=a.point;
     const float share=smoothstep(f.centre.z,f.centre.w,distance(v.point.xz,f.centre.xy));
     v.point.y+=CARPET*share*(1.-smoothstep(FAR_seaFrom,FAR_seaFull,a.sea));
-    v.normal=a.normal;v.uv=a.uv;v.sea=a.sea;v.layer=a.layer;
+    v.normal=a.normal;v.uv=a.uv;v.sea=a.sea;
     float3 q=v.point-g.eye.xyz;
     q.y-=dot(q.xz,q.xz)*f.own.z;
     q*=FAR_DEPTH_PUSH;
@@ -925,12 +923,11 @@ bool ownGround(float2 p,constant FarPlace& f) {
     return length(corner)<=f.own.y;
 }
 fragment float4 farLand(FarSurface v [[stage_in]],constant Globals& g [[buffer(1)]],
-                        constant FarPlace& f [[buffer(2)]],texture2d_array<float> photos [[texture(0)]]) {
-    const float4 texel=photos.sample(photoSampler,v.uv,uint(max(v.layer,0.)));
+                        constant FarPlace& f [[buffer(2)]],texture2d<float> photo [[texture(0)]]) {
+    const float3 land=photo.sample(photoSampler,v.uv).rgb;
     if(ownGround(v.point.xz,f))discard_fragment();
     const float day=g.sun.w,dusk=g.sky.x,rain=g.up.w;
     const float sea=smoothstep(FAR_seaFrom,FAR_seaFull,v.sea);
-    const float3 land=v.layer<0.?FAR_grey:texel.rgb;
     const float3 base=mix(land*photoGain,FAR_water,sea);
     const float3 ray=v.point-g.eye.xyz;
     const float3 view=-normalize(ray);
