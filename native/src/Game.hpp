@@ -4,7 +4,9 @@
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
+#include "RainGlass.hpp"
 #include "StreetLaw.hpp"
+#include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -75,13 +77,21 @@ enum class Action {
     Layout,
     Bloom,
     Blur,
+    Flare,
     StartMap,
     MapZoomIn,
     MapZoomOut,
     MapSearch,
-    StartHere
+    StartHere,
+    WideMap,
+    MapHere,
+    SetDestination,
+    WarpHere
 };
 extern const std::map<string, Action> actions;
+// The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
+// alone is the small map (input.ts: Shift+O). Platform.cpp.
+Action keyAction(int key, bool ccd, bool shifted = false);
 enum class Screen {
     Title,
     Road,
@@ -107,9 +117,14 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
+    // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
+    // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
+    bool rainGlass = true;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
+    int lensFlare =
+        rules::optics::defaultFlare; // 画質 › レンズフレア, an index into rules::optics::flareModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
     // chosen again. Not saved: the desktop only offers the presets.
     std::optional<float> clock;
@@ -219,6 +234,11 @@ struct MapScreen {
     // The dots first (one Mark each), then the places only the search finds.
     vector<atlas::Spot> places;
     vector<Mark> marks;
+    // 広域地図 (wideMap.ts): each dot's colour, radius and the zoom it is drawn (and tapped) from, and
+    // where the search's places begin (it looks through 移動's list, not the dots).
+    bool wide = false;
+    vector<atlas::SpotStyle> styles;
+    size_t searchFrom = 0;
     vector<int> results;
     std::optional<Chosen> chosen;
     string message;
@@ -234,14 +254,21 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
-    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
-    // starts each visit on today's date.
+    // day through the API. `days` (below, among the ints) counts the days ended since; neither is
+    // saved, as the Web also starts each visit on today's date. firstDay alone before record: its 12 bytes
+    // bring Preferences' 52 (rainGlass and lensFlare) to the 8 that record aligns to, and days here
+    // too would leave 4 bytes before record and 8 before the 16-byte aligned driver.
     Date firstDay = fixedDate;
-    int days = 0;
+    Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
+    // The tide tables the desktop fetched (none through the API), and a tide set through the API
+    // (configure tideM) over them.
+    tide::Tides tides;
+    std::optional<float> tideOverride;
+    // The tide at moment(), in metres above the mean level the water is built at.
+    float tideNow() const;
     Driver driver;
     Traffic traffic;
     Guidance guide;
@@ -264,6 +291,9 @@ struct Game {
     uint64_t ticks = 0;
     static constexpr int frequency = 120;
     double dayDistance = 0;
+    // 広域地図's zoom as last left, apart from the start map's; not saved, as the Web keeps it in memory.
+    // Beside the other double: after startPoint it padded the Driver that follows by 8 bytes.
+    double wideZoom = atlas::OPEN_ZOOM;
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
     // How fast the view turns (rad/s), smoothed every tick as motionBlur.ts does (Frame::yawRate).
@@ -272,6 +302,8 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The days ended since firstDay (above, by record), among the 4-byte members.
+    int days = 0;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
@@ -287,8 +319,16 @@ struct Game {
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
+    // The drops on the windshield, stepped each tick from the driver's seat only, as the Web steps
+    // them in its cockpit's update (cockpit.ts returns early elsewhere); the frame lends it to the
+    // renderers. Here after the 16-byte aligned members, not beside the driver: its 392 bytes there
+    // put each of them 8 bytes off their alignment.
+    RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
+    // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
+    // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
+    bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
@@ -317,11 +357,15 @@ struct Game {
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
     void departFrom(const Place& place, int startIndex = 0, std::optional<atlas::LatLon> point = {});
-    // A start from the map where no road could be found: back to the listed start, so the title, the
-    // save and the car agree (and the next launch does not try the same place again).
-    void dropStart();
-    // スタート地点を地図で選ぶ (AtlasGame.cpp).
+    // A start from the map where no road could be found (a relocation to `failed`): back to the listed
+    // start, so the title, the save and the car agree (and the next launch does not try the same place
+    // again). A relocation elsewhere (広域地図's ここへ移動) leaves the start as it is.
+    void dropStart(Point failed);
+    // 広域地図's ここへ移動 (main.ts warpTo): the car to a place, the start, 自宅 and the guidance kept.
+    void warpTo(const Place& place);
+    // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp).
     void openStartMap();
+    void openWideMap();
     void layMap(float width, float height);
     // A tap at (x, y) px from the map's top left: a dot within reach, else the place under it.
     void mapTap(double x, double y);
@@ -357,6 +401,8 @@ struct Game {
     void followView(float dt);
     // signalledOff: the 発進 合図 (moveOff below) was given at this standstill.
     bool repeatedApproach = false, signalledOff = false;
+    // The glass has been stepped since it was last fresh, so switching the drops off dries it.
+    bool glassStepped = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
@@ -390,6 +436,7 @@ struct Game {
     std::map<string, float> violations;
     std::deque<Frame> replay;
     void tick(float dt);
+    void rainOnGlass();
     void navigate();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);
@@ -415,8 +462,13 @@ struct Game {
     void talk();
     void pauseAt(Screen next);
     bool mapAction(Action action, int parameter);
+    void wideTap(double x, double y);
     void searchMap();
 };
+// Whether the desktop passes a key's action (keyAction) on to the game now: on a map only its own keys
+// and the ones that leave it, out of play the ones the pages answer (Shift+O among them, from the
+// pause). Platform.cpp.
+bool keyPassed(const Game& game, Action act);
 // The Web build's VIOLATIONS table (src/game/traffic.ts), read into LawRules.hpp at build time.
 const law::Spec& lawSpec(law::Kind kind);
 Ticket charge(law::Kind kind, string detail = {});

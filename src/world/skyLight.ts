@@ -118,15 +118,46 @@ export function sunLuminance(elevation: number): number {
 }
 
 /**
- * Direct sun as a DirectionalLight intensity: 2.8 at Tokyo's October noon (~50°), as before. The
- * square root of the luminance keeps a warm key light at sunset (photos expose for it), and the disc
- * sinks between +1.5° and −0.8° (refraction lifts it about half a degree).
+ * Direct sun against skylight on a clear day: the sun times `sun`, the sky's light (the hemisphere
+ * and the environment map) times `sky`, both faded out with the cloud (a raining deck keeps the
+ * old balance, where the light is the sky's anyway).
+ *
+ * Measured (2026-12-20, scripts/qa/views/chiba.json reference.day, 12-19 11:00, sun ~30°, the same
+ * asphalt either side of a cast shadow's edge, linear luminance of the frame): sunlit / shadow 1.9–2.0
+ * (display 1.3–1.4) against open shade in the reference photos of 2–5, 4.9 (display 2.0) at a kerb's
+ * shadow in the February photo of 千葉駅東口 (one strip); the shade was also too bright and too blue.
+ * The sky had been counted twice over (a hemisphere light and the sky's own environment map, each
+ * about the sky's light). With sun ×1.7 and sky ×0.5 the same patches read 4.9–5.1 (display
+ * 1.9–2.2; ref-fujimi 3.9–4.5), but the frames fell 10–33 % (the shade halved, the sunlit road
+ * −3–5 %), so the clear day's exposure is ×1.15: sunlit / shadow asphalt at 千葉駅東口 then show
+ * 115 / 52 against the photo's 111 / 55 (knowledge/chiba-lookdev.md, knowledge/sky-light-and-bloom.md).
+ * The exposure is not on the decision card: it is the re-balance the brief asked for when the whole
+ * frame shifts. Why not sun ×1.8: 1.7 already reaches the top of the photos' range. Why not a larger
+ * exposure: December's sky,
+ * which the light gains leave as it was, clips more (千葉駅東口 2.8 → 6.6 % of the frame at 1.15).
+ */
+export const DAYLIGHT_BALANCE = {
+  sun: 1.7,
+  sky: 0.5,
+  /** The clear day's exposure: with the shade halved the frames fell 10–33 %; this lifts them back. */
+  exposure: 1.15,
+  decidedBy:
+    "けいさん (decision card 「日なたと影の明るさの差を、写真に近づけますか?」 → 「写真に近づける」, sun ×1.6–1.8, sky ×0.5)",
+  decidedAt: "2026-12-20",
+} as const;
+
+/**
+ * Direct sun as a DirectionalLight intensity: 2.85 × DAYLIGHT_BALANCE.sun (4.8) at Tokyo's October
+ * noon (~50°) on a clear day. The square root of the luminance keeps a warm key light at sunset
+ * (photos expose for it), and the disc sinks between +1.5° and −0.8° (refraction lifts it about
+ * half a degree).
  */
 export function sunIntensity(elevation: number, overcast: number): number {
   const disc = smoothstep(elevation, -0.8, 1.5);
   const clear = 2.85 * Math.sqrt(sunLuminance(elevation)) * disc;
-  // Cloud takes the direct beam; what is left is the bright patch of the deck around the sun.
-  return clear * mix(1, 0.32, overcast);
+  // Cloud takes the direct beam; what is left is the bright patch of the deck around the sun (as
+  // before the rebalance: the gain fades out with the cloud).
+  return clear * mix(DAYLIGHT_BALANCE.sun, 1, overcast) * mix(1, 0.32, overcast);
 }
 
 /**
@@ -174,8 +205,8 @@ export const GLOW_CLOUD: Rgb = { r: 0.095, g: 0.076, b: 0.062 };
 
 /**
  * The whole balance for a sun elevation (degrees) and a cloud cover, 0 (clear) – 1 (raining deck).
- * At noon on a clear day it gives the values the game had before (sun 2.8, hemisphere 1.5 of
- * 0xbfd9ff over 0x4a4036, exposure 1).
+ * At noon on a clear day: sun 4.8, hemisphere 0.75 of 0xbfd9ff over 0x4a4036, environment map
+ * 0.21, exposure 1.15 (the old 2.8 / 1.5 / 0.42 / 1 rebalanced by DAYLIGHT_BALANCE).
  */
 export function lightBalance(elevation: number, overcast: number): LightBalance {
   const night = nightFactorAt(elevation);
@@ -196,7 +227,7 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
   const hemiGround = mixRgb(mixRgb(groundDay, GROUND_RAIN, cloud), GROUND_NIGHT, night);
   // Daylight down to the night floor (0.45: street level at night is lit by the city, not the sky).
   // Overcast diffuses the sun's share into the sky: brighter, flatter ambient by day.
-  const dayAmbient = 1.5 * sky * mix(1, 1.12, cloud);
+  const dayAmbient = 1.5 * sky * mix(1, 1.12, cloud) * mix(DAYLIGHT_BALANCE.sky, 1, cloud);
   const hemiIntensity = mix(dayAmbient, 0.45, night);
 
   const fogClear = mixRgb(
@@ -207,7 +238,7 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
   // The eye opens up as the light goes: +0.25 for a low sun, more through twilight; 0.8 at night,
   // where the lamps and the bloom carry the scene.
   const dayExposure = mix(1, 0.95, cloud) + 0.25 * low * (1 - 0.6 * cloud) + 0.15 * twilight;
-  const exposure = mix(dayExposure, 0.8, night);
+  const exposure = mix(dayExposure * mix(DAYLIGHT_BALANCE.exposure, 1, cloud), 0.8, night);
   const glow = mixRgb(GLOW_CLEAR, GLOW_CLOUD, cloud);
   // At night the haze is the glow itself (the sky at the horizon: the glow and a little haze).
   const glowFog = scale(glow, 1.15);
@@ -231,8 +262,9 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
     hemiIntensity,
     // Against the studio map's 0.5 (knowledge/sky-light-and-bloom.md): the sky map is as bright
     // at noon with its ground; the low sun's, the deck's and the night's are far dimmer, and their
-    // reflections are the sky's own brightness at ~1.
-    envIntensity: mix(mix(mix(0.42, 0.7, low), 0.9, cloud), 1, night),
+    // reflections are the sky's own brightness at ~1. The clear day's share times
+    // DAYLIGHT_BALANCE.sky; the deck's and the night's are left.
+    envIntensity: mix(mix(mix(0.42, 0.7, low) * DAYLIGHT_BALANCE.sky, 0.9, cloud), 1, night),
     exposure,
     fog,
     glow: scale(glow, night),

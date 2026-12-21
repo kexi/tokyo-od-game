@@ -98,7 +98,11 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
-import { StationPlazas, stationTier } from "./world/stationLight";
+import { loadStationPlazas, StationPlazas } from "./world/stationLight";
+import { loadLevelCrossings } from "./world/levelCrossingData";
+import { placeLevelCrossings } from "./world/levelCrossingPlace";
+import { LevelCrossings } from "./world/levelCrossings";
+import { forceCrossingPhase, type CrossingPhase } from "./world/levelCrossingCycle";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { RailViaducts } from "./world/railViaducts";
@@ -610,6 +614,8 @@ async function main(): Promise<void> {
    */
   let gameMs = performance.now();
   const gameNow = () => gameMs;
+  /** Frames presented to the canvas (counted for the review: window.__game.presentedFrames). */
+  let presentedFrames = 0;
   startPhoneTownWatch();
   setLoading(() => i18n.t("loading.physics"), 0.04);
   await RAPIER.init();
@@ -1622,6 +1628,15 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The street an embankment is measured from (railEmbankmentPlan.ts E1): one running along the
+    // track (within 45°), on the ground. Why not every carriageway: a street crossing under the
+    // embankment is drawn over its hump (2704 トンネル, roads.ts), so its level there is the hump's.
+    streetAlongAt: (x, z, ux, uz) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), 0) ?? []).some(
+        ({ seg, dir }) => !seg.line.tunnel && Math.abs(dir.x * ux + dir.z * uz) >= Math.SQRT1_2,
+      ),
+    // ?embankments=off: ground tracks are not drawn on embankments (the before/after of the rule).
+    embankments: new URLSearchParams(location.search).get("embankments") !== "off",
     // The monorail's timetable (railViaducts.trains) runs on the game clock.
     clock: () => env.nowMs(),
   });
@@ -1858,18 +1873,25 @@ async function main(): Promise<void> {
     };
   /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
   const destinationsLoaded = loadDestinations();
-  /** The 駅前広場's light round the stations with one (stationLight.ts), from the same file. */
+  /**
+   * The 踏切 (public/data/level-crossings.json): placed on each network (installRoadNetwork).
+   * ?crossings=off leaves them out (no gear, no stops): the A/B of the pictures and the drives.
+   */
+  const isCrossingsOff = new URLSearchParams(location.search).get("crossings") === "off";
+  const levelCrossingRows = isCrossingsOff ? Promise.resolve([]) : loadLevelCrossings();
+  const levelCrossings = new LevelCrossings(scene, (x, z) => groundY(x, z), world);
+  /** The 駅前広場's light over their areas (stationLight.ts, public/data/station-plazas.json). */
   const stationPlazas = new StationPlazas();
-  void destinationsLoaded.then((file) => {
-    const points = (file?.items ?? []).flatMap((d) => {
-      const tier = d.kind === "station" ? stationTier(d.note) : null;
-      return tier ? [{ lat: d.lat, lon: d.lon, tier }] : [];
-    });
-    stationPlazas.setStations(points);
+  void loadStationPlazas().then((rows) => {
+    stationPlazas.setAreas(rows);
+    const tierOf = new Map(rows.map((r) => [r.station, r.tier]));
+    const stationsOf = (tier: string) => [...tierOf.values()].filter((t) => t === tier).length;
     log("station_plazas_set", {
-      terminal: points.filter((p) => p.tier === "terminal").length,
-      major: points.filter((p) => p.tier === "major").length,
-      general: points.filter((p) => p.tier === "general").length,
+      areas: rows.length,
+      stations: tierOf.size,
+      terminal: stationsOf("terminal"),
+      major: stationsOf("major"),
+      general: stationsOf("general"),
     });
   });
   /** PLATEAU's road areas of the network installed, in its frame. */
@@ -1981,6 +2003,10 @@ async function main(): Promise<void> {
     roadGraph = graph;
     roadGraphLoad = load;
     if (expressway) logExpresswayGraph(graph);
+    // The 踏切 on these streets: their stops go in with the signals', their panels with the surface.
+    const placedCrossings = placeLevelCrossings(graph, frame, await levelCrossingRows);
+    control.levelCrossings = placedCrossings.crossings;
+    roadSurface.levelCrossings = placedCrossings.crossings;
     const models = work.measure(() => {
       const steps = control.setNetwork(graph, applied, signalRecords);
       traffic.setGraph(graph, false);
@@ -1994,6 +2020,9 @@ async function main(): Promise<void> {
     const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
     control.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
+    await measure("levelCrossings", () =>
+      levelCrossings.rebuild(graph, placedCrossings.crossings, placedCrossings.counts),
+    );
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
     // The railway viaducts next: the lamps, 電柱 and trees placed after this keep out from under them.
@@ -2086,6 +2115,8 @@ async function main(): Promise<void> {
           ),
         ],
         [...utilityPoles.wireLines(), ...guides.spans],
+        // A wall at the back of a 歩道 drawn faces the street though the 幅員 stops short of it.
+        kerbLine.isPaving,
       );
     });
     log("road_network_built", {
@@ -2142,6 +2173,11 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        levelCrossings: control.levelCrossings.map((c) => ({
+          seg: c.seg,
+          s: c.s,
+          half: (c.barrierHi - c.barrierLo) / 2,
+        })),
         // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
         junctions: control.approaches.filter((a) => a.site === "junction"),
         stations,
@@ -2757,6 +2793,7 @@ async function main(): Promise<void> {
           streetTrees.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
+          levelCrossings.reanchor(m, q);
           kerbside.reanchor(m, q);
           chainSpots.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
@@ -5236,6 +5273,14 @@ async function main(): Promise<void> {
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
     control.update(now / 1000);
+    // The 踏切's arms and lamps, and the alarms heard (the two nearest within earshot).
+    const alarms = levelCrossings.update(now / 1000, (c) => control.crossingStateOf(c));
+    alarms
+      .map((a) => ({ ...a, d: a.anchor.position.distanceTo(camera.position) }))
+      .filter((a) => a.d < 250)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 2)
+      .forEach((a) => audio.spatial.siren(a.key, true, a.anchor, "crossing"));
     // The shared face pools, once a frame for all their users (the streets' and the decks').
     pumpSignFaces();
     pumpBoardFaces();
@@ -5961,6 +6006,9 @@ async function main(): Promise<void> {
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
+      // The review counts presented frames (scripts/qa/views.ts waitDrawn): WebGPU's renderer.info
+      // keeps no frame number, so the review could not tell a fresh frame from the title screen's.
+      presentedFrames++;
       // Same task as the present: the canvas still holds the frame for the grabs below.
       takeShots();
     }
@@ -6407,7 +6455,7 @@ async function main(): Promise<void> {
   ) => {
     const hasSpatialVoice = voice.enabled && from !== null;
     if (hasSpatialVoice) {
-      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style));
+      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style), i18n.getLocale(), "yamato");
       const isJapanese = i18n.getLocale() === "ja";
       const isShownElsewhere = style === "voice";
       if (!isJapanese && !isShownElsewhere)
@@ -6700,7 +6748,12 @@ async function main(): Promise<void> {
     radioVoice: (key, params) => {
       if (audio.muted) return;
       if (voice.enabled) {
-        voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(vehicle.object, "loudspeaker"));
+        voice.speak(
+          i18n.t(key, params),
+          audio.spatial.voiceFrom(vehicle.object, "loudspeaker"),
+          i18n.getLocale(),
+          "yamato",
+        );
         return;
       }
       const u = localUtterance(i18n.t(key, params));
@@ -8301,7 +8354,9 @@ async function main(): Promise<void> {
     const aheadText = ahead
       ? ahead.approach.kind === "signal"
         ? i18n.t("hud.signalAhead", { light: i18n.t(lightKey), m: aheadM })
-        : i18n.t("hud.stopAhead", { m: aheadM })
+        : ahead.approach.kind === "rail"
+          ? i18n.t("hud.railAhead", { m: aheadM })
+          : i18n.t("hud.stopAhead", { m: aheadM })
       : currentOneway
         ? i18n.t("hud.oneWay")
         : "";
@@ -8637,6 +8692,9 @@ async function main(): Promise<void> {
       : null;
     Object.assign(window, {
       __game: {
+        get presentedFrames() {
+          return presentedFrames;
+        },
         scene,
         camera,
         renderer,
@@ -8693,6 +8751,8 @@ async function main(): Promise<void> {
         rooftops,
         streetLights,
         utilityPoles,
+        // The railway viaducts and embankments (lastPlan / lastEmbankments: the QA's counts and probes).
+        railViaducts,
         signboards,
         streetTrees,
         orbis,
@@ -8729,6 +8789,21 @@ async function main(): Promise<void> {
             },
           // Every building the feet rule read since the start (scripts/qa/building-feet.ts).
           buildingFeet: () => buildings.feetSurvey(),
+          // 踏切 (levelCrossings.ts): hold every crossing in one phase of its cycle for a shot, or
+          // null to let them run (levelCrossingCycle.ts forceCrossingPhase), and the placed ones.
+          crossings: {
+            force: (phase: CrossingPhase | null) => forceCrossingPhase(phase),
+            placed: () =>
+              control.levelCrossings.map((c) => ({
+                id: c.id,
+                kind: c.kind,
+                signalled: c.signalled,
+                tracks: c.tracks.length,
+                stops: c.stops.length,
+                state: control.crossingStateOf(c),
+                at: frame.toGeodetic(c.centre),
+              })),
+          },
           openTicket,
           endDay,
           flashScreen,

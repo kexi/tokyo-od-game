@@ -3,6 +3,12 @@ import { STATION_STRIDE, ST, type XwChunk, type XwTileRun } from "../expressway/
 /** A chunk of an entrance ramp and the distance from the mouth at its first station (m). */
 export type RampLink = { chunk: XwChunk; d0: number };
 
+/**
+ * How close a seamed run's start (its `parentS`) must be to a chunk's last station for the chain to go
+ * on in that run (m). Named so the Mac edition reads the same value (native/ExpresswayRules.cmake).
+ */
+export const SEAM_REACH_M = 1;
+
 /** The run distance of a chunk's last station. */
 export const lastS = (c: XwChunk): number => c.st[c.st.length - STATION_STRIDE + ST.s];
 
@@ -34,7 +40,7 @@ export function rampChain(
       continue;
     }
     const child = seams.find(
-      (r) => r.start.parent === chunk.run && Math.abs((r.start.parentS ?? -1) - s1) < 1,
+      (r) => r.start.parent === chunk.run && Math.abs((r.start.parentS ?? -1) - s1) < SEAM_REACH_M,
     );
     id = child ? `${child.id}:0` : null;
   }

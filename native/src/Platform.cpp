@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
@@ -115,9 +116,12 @@ struct Journey {
         }
         waitLive -= dt;
         if (game.streaming() && !live.valid() && waitLive <= 0) {
-            live = std::async(std::launch::async, [this, origin = Trace::current()] {
+            // The tide table of the game's year rides the live cycle: asked for once a year, so the
+            // 90 s refresh fetches it at most once whether it loads or fails.
+            const int tideYear = game.tides.wanted(game.moment().date.year).value_or(0);
+            live = std::async(std::launch::async, [this, tideYear, origin = Trace::current()] {
                 const TraceSpan span("live", {}, origin);
-                return stream.live();
+                return stream.live(tideYear);
             });
             waitLive = 90;
         }
@@ -137,7 +141,7 @@ struct Journey {
                         game.say("この地点の周辺には走行できる道路がありません", true);
                         game.relocation.reset();
                         if (warping)
-                            game.dropStart();
+                            game.dropStart(request);
                         retry = 30;
                         return;
                     }
@@ -158,7 +162,7 @@ struct Journey {
             }
         }
         const auto loc = game.position();
-        const bool moving = distance(loc, game.city->center) > 238;
+        const bool moving = distance(loc, game.city->center) > recentreDistance;
         // Tokyo's current time rebuilds every 5 minutes; a preset or the start-up region at once.
         // A new day rebuilds too: the weekday's regulations are baked into the city.
         const auto now = game.moment();
@@ -372,7 +376,9 @@ struct Desktop {
     }
 };
 
-Action keyAction(int key, bool ccd) {
+} // namespace
+
+Action keyAction(int key, bool ccd, bool shifted) {
     using enum Action;
     switch (key) {
     case 36:
@@ -431,7 +437,7 @@ Action keyAction(int key, bool ccd) {
     case 46:
         return Nav;
     case 31:
-        return MiniMap;
+        return shifted ? WideMap : MiniMap;
     case 7:
         return Warp;
     case 32:
@@ -462,6 +468,22 @@ Action keyAction(int key, bool ccd) {
         return None;
     }
 }
+bool keyPassed(const Game& game, Action act) {
+    // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
+    const bool onMap = game.onAtlas() && !game.editing();
+    if (onMap)
+        return act == Action::Down || act == Action::Up || act == Action::Left || act == Action::Right ||
+               act == Action::Accept || act == Action::Back || act == Action::Pause || act == Action::Sound ||
+               act == Action::Capture;
+    const bool scroll = act == Action::Down || act == Action::Up;
+    return game.playing() || game.editing() || act == Action::Accept || act == Action::Back || scroll ||
+           act == Action::Left || act == Action::Right || act == Action::Help || act == Action::Sound ||
+           act == Action::Capture || act == Action::Credits || act == Action::Pause || act == Action::Warp ||
+           act == Action::Phone || act == Action::Nav || act == Action::Replay || act == Action::Weather ||
+           act == Action::Time || act == Action::WideMap;
+}
+
+namespace {
 struct Input {
     std::array<bool, 256> keys{};
     unsigned long modifiers = 0;
@@ -571,7 +593,7 @@ struct Input {
                 return true;
             }
         }
-        const auto act = keyAction(code, game.prefs.ccd);
+        const auto act = keyAction(code, game.prefs.ccd, (modifiers & shift) != 0);
         if (game.editing()) {
             if (desk.composing())
                 return false;
@@ -599,21 +621,7 @@ struct Input {
             return true;
         if (!game.playing() && act == Action::None)
             return !game.editing();
-        // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
-        if (onMap) {
-            const bool mapKey = arrow || act == Action::Accept || act == Action::Back ||
-                                act == Action::Pause || act == Action::Sound || act == Action::Capture;
-            if (mapKey)
-                game.action(act);
-            return true;
-        }
-        const bool allowed = game.playing() || game.editing() || act == Action::Accept ||
-                             act == Action::Back || scroll || act == Action::Left || act == Action::Right ||
-                             act == Action::Help || act == Action::Sound || act == Action::Capture ||
-                             act == Action::Credits || act == Action::Pause || act == Action::Warp ||
-                             act == Action::Phone || act == Action::Nav || act == Action::Replay ||
-                             act == Action::Weather || act == Action::Time;
-        if (allowed)
+        if (keyPassed(game, act))
             game.action(act);
         return true;
     }
@@ -993,7 +1001,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             window.edit(game, ui);
             redraw = 1.f / 30;
         }
-        const auto view = game.frame();
+        auto view = game.frame();
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;
@@ -1005,6 +1013,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
                 log("photo_failed", {{"reason", e.what()}});
             }
         }
+        // The sun's reading settles over the time since the last frame shown (lensFlare.ts update), the
+        // photo above having taken its own raw reading. Why the window's time and not the game's: the
+        // Web settles over performance.now(), so a paused game still catches up with what the view sees.
+        view.flareSettle = optics::flareSettle(smoke ? 1.f / 60 : dt);
         const bool submitted = renderer.present(drive.region->scene, *game.city, view, width, height, hud);
         if (!submitted) {
             std::this_thread::sleep_for(40ms);

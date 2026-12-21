@@ -82,7 +82,7 @@ const B0 = 0.238081;
 export const NEAR_BLACK = 0.5 / 255 / 12.92;
 /** The most radiance returned: inside half float (65504), as the sky's sun disc (skyShader.ts). */
 export const RADIANCE_MAX = 60000;
-/** The smallest exposure divided by (the exposure is 0.8–1.4 in the game; this keeps it finite). */
+/** The smallest exposure divided by (the exposure is 0.8–1.55 in the game; this keeps it finite). */
 const MIN_EXPOSURE = 1e-4;
 
 type Rgb = readonly [number, number, number];

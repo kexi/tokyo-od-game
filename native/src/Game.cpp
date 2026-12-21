@@ -1,6 +1,7 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "Optics.hpp"
+#include "TreeRules.hpp"
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -61,11 +62,16 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"layout", Action::Layout},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
+                                          {"flare", Action::Flare},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
                                           {"mapSearch", Action::MapSearch},
-                                          {"startHere", Action::StartHere}};
+                                          {"startHere", Action::StartHere},
+                                          {"wideMap", Action::WideMap},
+                                          {"mapHere", Action::MapHere},
+                                          {"setDestination", Action::SetDestination},
+                                          {"warpHere", Action::WarpHere}};
 
 namespace {
 string describeAction(Action action) {
@@ -119,8 +125,11 @@ vector<string> creditLines(const Catalog& catalog) {
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        tide::credit,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+        rules::trees::surveyCredit,
+        rules::trees::surveyChanges,
         "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
         "に各ライセンスを収録",
         "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
@@ -175,6 +184,11 @@ Moment Game::moment() const {
     const auto now = std::time(nullptr);
     return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
 }
+float Game::tideNow() const {
+    if (tideOverride)
+        return *tideOverride;
+    return tides.at(tide::hourOfYear(moment()));
+}
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
         return 0;
@@ -219,6 +233,10 @@ void Game::say(string text, bool alert, float duration) {
     warn = alert;
 }
 void Game::setScreen(Screen next) {
+    // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
+    const bool leavesWideMap = screen == Screen::WideMap && next != Screen::WideMap;
+    if (leavesWideMap)
+        wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
@@ -265,7 +283,7 @@ string Game::openLink(const Link& link) {
         place.p = project(link.at->lon, link.at->lat);
         const auto* town = catalog.town(place.p);
         if (!town) {
-            say("23区の外の地点は開けません", true);
+            say("遊べる範囲の外の地点は開けません", true);
             return "outside";
         }
         place.name = !link.name.empty() ? link.name : town->name;
@@ -311,6 +329,8 @@ Traffic::Player Game::trafficPlayer() const {
     return user;
 }
 void Game::setLive(Live live) {
+    if (live.tideYear)
+        tides.set(live.tideYear, std::move(live.tide));
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)
@@ -543,6 +563,9 @@ void Game::action(Action a, int n) {
     case StartMap:
         openStartMap();
         break;
+    case WideMap:
+        openWideMap();
+        break;
     case Stations:
         stations = !stations;
         setQuery(query);
@@ -721,6 +744,10 @@ void Game::action(Action a, int n) {
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
+        break;
+    case Flare:
+        // The row's own order: あり → なし → あり.
+        prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -1056,6 +1083,7 @@ void Game::save(const fs::path& path) const {
                  {"quality", prefs.quality},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
+                 {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"rules", prefs.rules},
@@ -1063,6 +1091,7 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
+                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1106,12 +1135,16 @@ void Game::restore(const fs::path& path) {
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
+        const auto flare = dict.value("lensFlare", string());
+        const bool knownFlare = optics::flareIndex(flare) >= 0;
+        p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.rules = dict.value("rules", true);
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
+        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);
