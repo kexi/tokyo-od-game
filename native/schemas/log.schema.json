@@ -684,6 +684,14 @@
       "type": "number",
       "description": "The same of the right half (headlamps: high)"
     },
+    "farLeftFlow": {
+      "type": "integer",
+      "description": "Rows the left half's lights go down the picture in half a slot (negative: away)"
+    },
+    "farRightFlow": {
+      "type": "integer",
+      "description": "The same of the right half (positive: nearer)"
+    },
     "farDayChanged": {
       "type": "integer",
       "description": "Pixels the far lights change by day (none may)"
@@ -2131,6 +2139,8 @@
         "farRainShare",
         "farLeftWhiteness",
         "farRightWhiteness",
+        "farLeftFlow",
+        "farRightFlow",
         "farDayChanged",
         "farGroundChanged",
         "farWallChanged",

@@ -28,7 +28,8 @@ fs::path resourceFolder() {
 // through the wall of a building in front of the eye, or on the pillar and the instruments of a car lifted
 // clear of the buildings, though the windscreen shows them.
 // Along a two-way road the left half goes away and is red, the right half comes and is white (keeping
-// left, 道路交通法 第17条), and rain's haze takes most of what a clear night lets through.
+// left, 道路交通法 第17条), and rain's haze takes most of what a clear night lets through. Half a slot
+// later the left half's lights have gone up the picture, away, and the right half's down, nearer.
 // Without the bloom and the lens flare, which would carry a light seen elsewhere onto those.
 void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, Game& game) {
     const auto began = std::chrono::steady_clock::now();
@@ -45,12 +46,14 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
     };
     constexpr int clear = 0, rain = 2; // Preferences::weather
     uint64_t slots = 0;
-    // Without a view: from the driver's seat, the car and its camera 150 m up.
-    auto shot = [&](float hour, int mode, const std::optional<View>& view, int weather = clear) {
+    // Without a view: from the driver's seat, the car and its camera 150 m up. gone: the slots gone by.
+    auto shot = [&](float hour, int mode, const std::optional<View>& view, int weather = clear,
+                    double gone = 0) {
         game.prefs.clock = hour;
         game.prefs.weather = weather;
         game.prefs.farLights = mode;
         auto frame = game.frame();
+        frame.far.phase = far::phaseOf({gone, gone});
         if (view) {
             frameView(frame, city, 960, 600,
                       {{"view",
@@ -111,9 +114,40 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
             rgb[c] -= unlit[c];
         return rgb;
     };
-    const auto leaving = added({.47, .42, .5, .78}), coming = added({.5, .42, .53, .78});
+    const std::array<double, 4> away{.47, .42, .5, .78}, towards{.5, .42, .53, .78};
+    const auto leaving = added(away), coming = added(towards);
     const auto whiteness = [](const std::array<double, 3>& rgb) { return rgb[2] / std::max(rgb[0], 1e-6); };
     const double leftWhite = whiteness(leaving), rightWhite = whiteness(coming);
+    // The rows the lights of a rectangle go down the picture in half a slot (negative: up): the shift
+    // under which the light added to each row fits best. Why not the change of the mean: the ends' fade
+    // and the cars' numbers change it too, by as much with the cars standing still.
+    const auto streetLater = shot(night, full, along, clear, .5);
+    const auto flowed = [&](std::array<double, 4> rect) {
+        const auto rows = [&](const Picture& lit) {
+            vector<double> light;
+            for (int y = int(rect[1] * lit.height); y < int(rect[3] * lit.height); ++y) {
+                const std::array<double, 4> row{rect[0], double(y) / lit.height, rect[2],
+                                                double(y + 1) / lit.height};
+                light.push_back(measure(lit, row, 0).meanLuma - measure(streetDark, row, 0).meanLuma);
+            }
+            return light;
+        };
+        const auto before = rows(streetLit), after = rows(streetLater);
+        constexpr int reach = 12;
+        int best = 0;
+        double least = std::numeric_limits<double>::max();
+        for (int shift = -reach; shift <= reach; ++shift) {
+            double apart = 0;
+            for (int y = reach; y < int(before.size()) - reach; ++y)
+                apart += std::pow(after[size_t(y + shift)] - before[size_t(y)], 2);
+            if (apart < least) {
+                least = apart;
+                best = shift;
+            }
+        }
+        return best;
+    };
+    const int leftFlow = flowed(away), rightFlow = flowed(towards);
     const int dayChange = changed(shot(day, full, over), shot(day, off, over), whole);
     // Straight down from 400 m: the picture's corners are some 350 m from the car.
     const View down{xyz(car, ground + 400), xyz(car, ground)};
@@ -150,6 +184,8 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
          {"farRainShare", rainShare},
          {"farLeftWhiteness", leftWhite},
          {"farRightWhiteness", rightWhite},
+         {"farLeftFlow", leftFlow},
+         {"farRightFlow", rightFlow},
          {"farDayChanged", dayChange},
          {"farGroundChanged", nearChange},
          {"farWallChanged", wallChange},
@@ -158,15 +194,23 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
          {"backend", renderer.backend()},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     const bool drawn = fullSlots > 0 && offSlots == 0;
-    const bool shines = gain >= .001 && brightGain > 0 && nearGain > 0 && nearGain < gain;
-    if (!drawn || !shines)
-        throw std::runtime_error("The far lights do not show under the horizon at night");
+    if (!drawn)
+        throw std::runtime_error("The far lights must be drawn at night at 遠 and not at なし");
+    // Round what was measured (0.035, 0.10 and 0.43 of 遠 at 近), on both sides: a lamp drawn under its
+    // least size left 0.001 of the band, a car in every slot 0.088 (knowledge/far-lights.md).
+    const bool level = gain >= .02 && gain <= .05 && brightGain >= .03;
+    const bool shorter = nearGain >= .2 * gain && nearGain <= .8 * gain;
+    if (!level || !shorter)
+        throw std::runtime_error("The far lights are too faint or too bright under the horizon at night");
     const bool sides = leaving[0] >= .005 && coming[0] >= .005;
     if (!sides || leftWhite >= .7 * rightWhite)
         throw std::runtime_error("The far lights must be red on the left of the road and white on the right");
-    // Without the haze the rain's darker picture gains more from them than the clear one, not less.
-    if (rainShare <= 0 || rainShare >= .8)
-        throw std::runtime_error("The rain's haze does not dim the far lights");
+    if (leftFlow >= 0 || rightFlow <= 0)
+        throw std::runtime_error("The far lights must go away on the left of the road and come on the right");
+    // Round the 0.44 measured. Without the haze the rain's darker picture gains more from them than the
+    // clear one (1.15), and with too thick a haze next to nothing.
+    if (rainShare < .2 || rainShare > .7)
+        throw std::runtime_error("The rain's haze must dim the far lights and not put them out");
     const bool hidden = nearChange == 0 && wallChange == 0 && seatChange == 0 && screenChange > 0;
     if (dayChange != 0 || !hidden)
         throw std::runtime_error("The far lights show by day, near the player, through a wall or on the "

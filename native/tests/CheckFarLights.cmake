@@ -5,8 +5,8 @@ cmake_minimum_required(VERSION 3.24)
 # scene the capture lights lays at least 5,000 slots round Tokyo Station and drops none (MAX_SLOTS.full
 # holds the busiest place in the wards). Both the requests' answers and the log follow their schemas.
 # The drawing: a night capture draws the slots at 遠 and 近 and none at なし or by day, whichever the
-# renderer; and on an existing run the band under the horizon is brighter at 遠 than at なし, with 近 between,
-# less so in the rain, and a two-way road is red on its left half and white on its right (keeping left).
+# renderer; and on an existing run the band under the horizon is brighter at 遠 than at なし by about what
+# was measured, no fainter and no brighter, with 近 between, less so in the rain, and a two-way road is red on its left half and white on its right (keeping left).
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 # Why not the band's brightness in ctest: CI's runner is a virtual GPU whose picture is not the Mac's
 # (knowledge/metal-desktop.md), so just check-mac-farlights and the hand run measure it.
@@ -96,27 +96,32 @@ endforeach()
 if(NOT image)
     return()
 endif()
-# In millionths of the display's range: 遠 adds 0.001 or more to the band's mean luma, and lights pixels
-# to half of the range that なし leaves dark; 近 adds some of it.
+# In millionths of the display's range: 遠 adds 0.02 to 0.06 to the band's mean luma (0.035 measured), and
+# lights 0.03 or more of its pixels to half of the range (0.09); 近 adds 0.2 to 0.8 of it (0.48). Both sides:
+# a lamp drawn under its least size left 0.002, a car in every slot 0.114 (knowledge/far-lights.md).
 math(EXPR gain "${luma_far-full} - ${luma_far-off}")
 math(EXPR near "${luma_far-simple} - ${luma_far-off}")
+math(EXPR bright "${share_far-full} - ${share_far-off}")
+math(EXPR nearLeast "${gain} * 2 / 10")
+math(EXPR nearMost "${gain} * 8 / 10")
 message(STATUS "far lights: 遠 +${gain}, 近 +${near} (1e-6 of mean luma); share above 0.5: ${share_far-off} to ${share_far-full}")
-if(gain LESS 1000)
-    message(FATAL_ERROR "The far lights must brighten the band under the horizon by 0.001: ${gain}e-6")
+if(gain LESS 20000 OR gain GREATER 60000)
+    message(FATAL_ERROR "The far lights must brighten the band under the horizon by 0.02 to 0.06: ${gain}e-6")
 endif()
-if(near LESS_EQUAL 0 OR near GREATER_EQUAL gain)
-    message(FATAL_ERROR "近 must light the band, and less than 遠: ${near}e-6 of ${gain}e-6")
+if(near LESS nearLeast OR near GREATER nearMost)
+    message(FATAL_ERROR "近 must light the band by 0.2 to 0.8 of 遠: ${near}e-6 of ${gain}e-6")
 endif()
-if(NOT share_far-full GREATER share_far-off)
-    message(FATAL_ERROR "The far lights must light pixels to 0.5: ${share_far-off}e-6 to ${share_far-full}e-6")
+if(bright LESS 30000)
+    message(FATAL_ERROR "The far lights must light 0.03 of the band's pixels to 0.5: ${bright}e-6")
 endif()
-# The haze: the rain leaves less than 0.8 of a clear night's gain. Without it the rain's darker picture
-# gains more, not less.
+# The haze: the rain leaves 0.15 to 0.7 of a clear night's gain (0.34 measured). Without it the rain's
+# darker picture gains more, not less; with too thick a haze, next to nothing.
 math(EXPR wet "${luma_far-rain} - ${luma_far-rain-off}")
-math(EXPR most "${gain} * 8 / 10")
+math(EXPR least "${gain} * 15 / 100")
+math(EXPR most "${gain} * 7 / 10")
 message(STATUS "far lights in the rain: +${wet} of +${gain}")
-if(wet LESS_EQUAL 0 OR wet GREATER_EQUAL most)
-    message(FATAL_ERROR "The rain's haze must dim the far lights: +${wet}e-6 against +${gain}e-6")
+if(wet LESS least OR wet GREATER most)
+    message(FATAL_ERROR "The rain's haze must dim the far lights and not put them out: +${wet}e-6 against +${gain}e-6")
 endif()
 # The ends the cars show: blue over red of what the lights add, under 0.7 of the right half's on the left.
 foreach(side left right)

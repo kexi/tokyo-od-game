@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 # What reading the far lights' values from the Web guarantees (FarLightRules.cmake): the sources as they
 # stand read, and a value rewritten as anything but plain numbers (a sum, a name, a nested object, a
 # missing key) stops the configure instead of handing C++ the part that looked like a number.
+# And that the shader takes them in the places C++ puts them.
 # Run with FILE, FROM and TO it is one such configure, that file's FROM replaced by TO.
 set(native "${CMAKE_CURRENT_LIST_DIR}/..")
 if(FILE)
@@ -68,3 +69,27 @@ refuse(world/atmosphere "LEVEL_RISE = 0.001" "LEVEL_RISE = 1 / 1000")
 refuse(world/atmosphere "1200, 0, 1)" "1200, 0 + 0, 1)")
 refuse(world/environment "clear: 25000" "clear: 25 * 1000")
 refuse(world/environment "overcast: 2500" "overcast: 2500 - 100")
+
+# The structs C++ fills and the shader reads are written twice: the same names in the same order. Why not
+# leave it to the pictures: with the halogen's and the LED's white swapped they came out within 2 %.
+function(fields out file from type)
+    file(READ "${native}/src/${file}" source)
+    if(NOT source MATCHES "\nstruct ${from} {\n([^}]*({}[^}]*)*)\n};")
+        message(FATAL_ERROR "No struct ${from} in ${file}")
+    endif()
+    string(REGEX MATCHALL "${type} [A-Za-z]+" found "${CMAKE_MATCH_1}")
+    list(TRANSFORM found REPLACE "^(simd_uint|uint)4" "uint")
+    list(TRANSFORM found REPLACE "^(F|float)4" "float")
+    set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+fields(cpp Optics.hpp LightUniforms "(F4|simd_uint4)")
+fields(msl Drive.metal FarLights "(float4|uint4)")
+list(LENGTH cpp count)
+if(NOT count EQUAL 14 OR NOT cpp STREQUAL msl)
+    message(FATAL_ERROR "far::LightUniforms and the MSL FarLights differ:\n  ${cpp}\n  ${msl}")
+endif()
+# Optics.hpp asserts SLOT_INFO's order; this is the shader's side of it.
+file(READ "${native}/src/Drive.metal" shader)
+if(NOT shader MATCHES "struct FarSlot {\n    packed_float3 p0,p1,p2;\n    float seed,slot,ends,kind;\n};")
+    message(FATAL_ERROR "The MSL FarSlot does not hold the slot's floats in SLOT_INFO's order")
+endif()
