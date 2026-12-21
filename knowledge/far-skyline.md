@@ -6,8 +6,21 @@ tags: [rendering, plateau, terrain, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T05:40:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T05:46:00+09:00 }
+updated: { by: claude-opus-5-5, at: 2026-12-22T07:30:00+09:00 }
 verified:
+  - {
+      by: "process:drive-tests checkSkylinePrune・checkSkylineReplay・checkSkylineMemory（Mac 版 10g）",
+      at: 2026-12-22T07:20:00+09:00,
+    }
+  - {
+      by: "process:out/drive --check far_skyline_verified（Mac 版 10g の画素）",
+      at: 2026-12-22T07:20:00+09:00,
+    }
+  - { by: "process:just check-renderers（skyline-day・night）", at: 2026-12-22T07:20:00+09:00 }
+  - {
+      by: "process:中野駅の撮影（--live --tiles の記録と再生）とデスクトップのタイトル画面 75 秒",
+      at: 2026-12-22T07:10:00+09:00,
+    }
   - {
       by: "process:drive-tests checkFarGround・checkFarStreamReplay・checkFarStreamRing（Mac 版）",
       at: 2026-12-22T05:31:00+09:00,
@@ -57,6 +70,10 @@ sources:
   - id: mac-far
     resource: native/src/FarGround.cpp・Drive.metal（farGround・farLand・hazed）・Stream.cpp（Stream::far）と、その検査（drive-tests・out/drive --check・scripts/qa/views/metal.json の far-*）
     title: Mac 版の地平までの地面と霞
+    author: claude-opus-5-5
+  - id: mac-skyline
+    resource: native/src/FarSkyline.cpp・Stream.cpp（Stream::skyline）・Drive.metal（farSkyline・farFacade）と、その検査（drive-tests・out/drive --check・check-renderers・scripts/qa/views/metal.json の far-skyline）
+    title: Mac 版の遠くの街並み
     author: claude-opus-5-5
 ---
 
@@ -184,7 +201,7 @@ PLATEAU LOD1 の上位の階層は、区ごとの大きい建物だけを持つ�
 
 # Mac 版（⑩ 10f）
 
-Mac 版は地平までの地面と霞を移した。遠くの街並み（PLATEAU の粗い階層）はまだ無い（10g）。[^mac-far] 値は Web の TS から configure 時に読む（`native/FarLightRules.cmake`。シェーダーへは `Drive.metal` の前に置く `#define` で渡す）。そのために、直書きだった見た目の値に `FAR_LOOK`・`GLOW_LOOK`・`FLOOR_FROM` と名前を付けた（値は同じ）。
+Mac 版は地平までの地面と霞を移した。遠くの街並み（PLATEAU の粗い階層）は 10g で入れた（下の「Mac 版の遠くの街並み」）。[^mac-far] 値は Web の TS から configure 時に読む（`native/FarLightRules.cmake`。シェーダーへは `Drive.metal` の前に置く `#define` で渡す）。そのために、直書きだった見た目の値に `FAR_LOOK`・`GLOW_LOOK`・`FLOOR_FROM` と名前を付けた（値は同じ）。
 
 霞と地面は 1 つにして入れた。前の Mac の霧（昼でも 1 km で 45 %）は、街の地面が中心から 1.5 km で終わるのを隠すためのもので、霞だけ薄くすると世界の端が見え、地面だけ足すと霧の色に沈む。
 
@@ -214,13 +231,38 @@ Mac 版は地平までの地面と霞を移した。遠くの街並み（PLATEAU
 - 実際のタイルから環を作る道の検査は drive-tests の `checkFarStreamRing`: 一時フォルダに `Fetch::snapshot` の名前で標高 36 枚と写真 25 枚の PNG（1 枚は 0 バイト = 海）を置き、`config.ts` から読んだ URL で `Stream::far` が 25 枚・写真 24 枚・12.34 m の環を返し、2 回目は取り直さず、真ん中のタイルから `STAY_M` − 100 m では持ち続け、+ 100 m では持たないことを見る。
 - 画素の検査は `out/drive --check` の `far_ground_verified`（作り物の丘・湾・写真を、地面なしの同じ絵と比べる）: 昼の 2〜8 km 先が前の霧より 0.11 暗い、夜は赤/青が 0.73（空は 0.57）、地平の上下の差は 0.002 以下、真下と計器は変わらない。描いた枚数は `render.farGroundTiles`。
 
+# Mac 版の遠くの街並み（⑩ 10g）
+
+Mac 版にも PLATEAU の粗い階層の街並みを入れた。[^mac-skyline] 刈り込み（`pruneTree`）、半径 20 km・最小誤差 150 m・画面の誤差 40 px（`device.ts` の medium）、最初の中身の下限 100 m（`FIRST_MIN_ERROR`）、キャッシュの上限 64 MB（`FAR_CACHE` のデスクトップの値）、窓の値（`facade.ts` の `FAR_WINDOWS`・`LAMP_RAMP`・`USE_K_MEAN`・`USE_POWER`）は Web の TS から configure 時に読む（`native/FarLightRules.cmake`）。そのために `facade.ts` の直書きに `FAR_WINDOWS`・`LAMP_RAMP` と名前を付け、`USE_K_MEAN`・`USE_POWER` を export した（値は同じ）。
+
+| 項目           | Web                                                                         | Mac                                                                                                           | 違う理由                                                                                                                                           |
+| -------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 選び方         | TilesRenderer がカメラから毎フレーム画面の誤差で選ぶ                        | 取得のたびに街の中心から 1 回、1,080 行・56°（`Camera::fov`）の画面として選ぶ（`far::coarseFiles`）           | Mac は描画スレッドの外で 1 回選び、次の取得まで全視点で同じ物を描く。子が親以上の誤差なら距離に関係なく細かくする（`unconditionallyRefine`）は同じ |
+| 始まり         | 町の読み込み（0.999）か 15 秒後                                             | デスクトップは遠い地面の環が届いた後（`Journey::updateSkyline`）。API は撮影のとき、遠い地面がある時だけ      | 霞の薄い地面が無いと、濃い霧の端に塔の壁が立つ。同じ配信元なので地面の後に回す                                                                     |
+| 壁             | タイルのメッシュのまま                                                      | 屋根の三角形の外周（2 つの三角形が共有しない辺）から下端まで壁を立て直す（`far::skylineTile`）                | 粗い階層のメッシュは壁が欠けている。東京都庁舎の粗い写しは屋根と 4 面のうち 2 面だけで、欠けた側からは屋根と奥の壁の裏が三角の破片に見えた         |
+| 近景との重なり | 両方描き、遠景を目から 0.1 % 遠ざける（`FAR_DEPTH_PUSH`）。遠景も床版で切る | 近景の建物が中心を覆う遠景の建物は描かない（Scene ごとの索引 `farSkylineShown`）。押し込みは同じ              | Mac には遠景を床版の下で切る処理が無い。押し込みだけだと、近景で切り下げた建物の遠景の写しが高架を突き抜ける                                       |
+| 窓の灯り       | `lampColour(USE_K_MEAN) × USE_POWER × 窓の割合 × 点灯 × 0.4 × uNight`       | 同じ式に Mac の倍率 0.5（`Drive.metal` の `windowGain`）。夜の掛け方は近景の窓と同じ `1 − day + dusk × 0.32`  | 決定「比は TS から、Mac の絶対値は 1 つ」。0.5 は夜の露出の比 0.8 / 1.59。近景の Mac の窓の平均（灯りの約 0.34）に合わせると、5 km 先で霞に消えた  |
+| 階の高さ       | `TILE_H / 4`（3.5 m）                                                       | 建物ごとの `district::facade(b).storeyM`                                                                      | 近景の Mac の外壁と同じ階で光らせ、境目で縞がずれないように                                                                                        |
+| 照らし方       | 標準マテリアル（場の光）                                                    | 遠い地面と同じ空の光と日光、窓に空の映り込み。影なし                                                          | 遠い地面と同じ明るさの基準で、街の外の地面と段なくつなぐ                                                                                           |
+| 保持           | LRU 40〜64 MB、200〜320 件                                                  | タイルはバイト上限 64 MB の LRU（`far::SkylineCache`）、区の刈った木は 96 件。近景の `indexes`（24 件）とは別 | 近景の索引を刈ると近くの建物が消え、遠景の数十の区が近景の索引を押し出す                                                                           |
+| 取り直し       | タイルごとに逐次                                                            | 集めた所から 1 km（`FarSkyline::STAY_M`）出るまで持ち続ける。読み込み中の街は 4 km 以内なら持っている物を使う | 遠い地面の環と同じ考え。1 km ずれても 20 km の範囲の端が少し変わるだけ                                                                             |
+| ミラー・反射   | 描く                                                                        | 描かない                                                                                                      | 遠い地面と同じ（10f）                                                                                                                              |
+
+- **記録に無い時。** `--tiles` の記録に区市町村の tileset.json が 1 つでも無ければ、丸ごと描かない（`far_skyline_skipped` の `not_recorded`、同じ場所では二度聞かない）。10g より前の記録は近くの区しか持たず、一部の区の高層だけ立つのを避けた。区はあってタイルが無い所は読み飛ばして数える（`tilesSkipped`）。どれも街の読み込みを「不完全」にしないので、前の記録で経路の検査がそのまま通る。
+- **大きさと時間（M2 Max）。** 中野駅（記録から）: 41 区、113 タイル、1,050 棟、69,991 三角形、11.0 MB、組み立て 71 ms（初回のネットワーク取得は 5.1 s）。Scene ごとの索引は 0.2〜0.3 ms（`far_skyline_shown`）。デスクトップをタイトル画面で 75 秒（HOME を作業用のフォルダに向けた）: 街 5.10 s → 遠い地面 6.46 s → 作り直し 7.03 s → 遠くの街並み 11.22 s（28 区、100 タイル、68,884 三角形、10.8 MB、4.76 s）→ 作り直し 11.77 s、その後は取り直しも作り直しも無かった。
+- **ICB は使わない。** 遠い地面と同じく Metal 4 は専用の表で 1 回描くので、executions の上限 9 は変わらない。`just check-renderers` に `skyline-day`・`skyline-night`（作り物の塔を北西に）を足し、比較の述語に「farSkylineTiles が両経路で等しく、塔の場面では 0 でない」を足した。
+- **画素の検査**（`out/drive --check` の `far_skyline_verified`、作り物の塔 3〜7 km、150 m の上空から）: 昼は 2,703 画素が変わり平均の差 0.084、上の 4 分の 1 は 0.112・足元は 0.035（足元ほど霞に沈む）。夜は塔の画素が 0.40 で、後ろの空（0.32）より明るい。霞の中の暗い壁は後ろの空気より明るくならないので、窓の灯りだけがそうする。作り物の事務所の灯りは白に近く、赤/青は 0.75（見るだけで判定しない）。遠い地面が無ければ描かない。
+- 撮影の視点表（`scripts/qa/views/metal.json`）の `far-skyline`（中野駅の上空 300 m と 400 m 南の低い視点から、東京タワー・スカイツリー・東京駅の方角、昼・夜・夜の雨）は `farSkyline: true` で、`render.farSkylineTiles` が 0 なら失敗にする。capture の `lookAt` は街の中心から 2.5 km 以内しか受けないので、目と目標を結ぶ線上の 2 km 先に向けている。
+
 # 確かめていないこと
 
 - ブラウザでの見た目（嵩上げの高さ、夜の市街地の光の強さ、遠景と近景の境目、霞の具合）と GPU 時間。
 - 中（描画距離）のプリセットで建物が 2.8 km 先から粗い階層だけになる境目の見え方。
 - 低（描画距離 近）では、水面（〜1.24 km）が地形の正方形（≥ 1 km）より外に出る所があり、遠い地面の陸と重なってちらつくかもしれない。
 - 嵩上げ 12 m と `CITY_GLOW` 0.14 は仮の値。
-- Mac 版: 街を作り直す（約 240〜300 m おき）と、中心から 1.45 km の高い建物が現れたり消えたりする。前は濃い霧で薄れていたのが、はっきり見える。10g の粗い街並みで埋まる見込み。
+- Mac 版: 街を作り直す（約 240〜300 m おき）と、中心から 1.45 km の高い建物が現れたり消えたりする。前は濃い霧で薄れていたのが、はっきり見える。10g の粗い街並みは近景の建物が無い所に立つので、粗い階層にある大きい建物は消えなくなった。粗い階層に無い中くらいの建物（各区の上位 20〜80 棟の外）は今も出入りする。
+- Mac 版の遠くの街並み: 新宿・渋谷の高層の間の中低層は粗い階層に無いので、遠い地面の嵩上げの上に高層だけが立つ。Web も同じ（ブラウザで見比べていない）。
+- Mac 版の遠くの街並み: デスクトップで走りながら 1 km ごとに集め直す所と、取得の例外の道は動かしていない（タイトル画面の最初の取得だけ）。
 - Mac 版: 後方ミラーに街の地面の端（1.5 km）が空の色で見えるかは、撮影では確かめきれていない（ミラーに建物しか写らなかった）。
 - Mac 版: デスクトップで走りながら環が変わる所（真ん中のタイルから 1 km 出る、遠くへワープ）は動かしていない。タイトル画面での最初の取得だけ（上の実測）。取得の例外を拾う道と、読み込み中に環を拾った街を作り直さない道は、起こし方が無く通していない。
 
@@ -237,5 +279,7 @@ Mac 版は地平までの地面と霞を移した。遠くの街並み（PLATEAU
 [^base-check]: ランドマークの基部の高さと DEM の照合
 
 [^shader-gen]: 新しいシェーダーの WGSL / GLSL の検証
+
+[^mac-skyline]: Mac 版の遠くの街並み
 
 [^mac-far]: Mac 版の地平までの地面と霞
