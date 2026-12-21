@@ -1448,12 +1448,14 @@ void checkRedLight(const Catalog& catalog) {
                                        : "赤信号: crossing on green is not booked");
     }
     {
-        // Stopped with the nose over the line on red: the car has not gone by the light.
-        auto g = start(-1, 0);
-        street.show(Lamp::Red, 0);
-        for (int i = 0; i < Game::frequency; ++i)
+        // Its nose goes over the line on red and the car stops there: it has not gone by the light.
+        auto g = start(-6, 10);
+        for (int i = 0; i < 3 * Game::frequency; ++i) {
+            street.show(Lamp::Red, g.seconds + dt);
+            g.driver.speed = g.driver.car.p.z < -1 ? 10 / 3.6f : 0.f;
             g.update(dt);
-        require(g.driver.car.p.z + playerBody.halfLength > 1 && !reds(g),
+        }
+        require(g.driver.car.p.z < 0 && g.driver.car.p.z + playerBody.halfLength > 1 && !reds(g),
                 "赤信号: a car stopped with only its nose over the line is not booked");
     }
     {
