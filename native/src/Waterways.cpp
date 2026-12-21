@@ -1,6 +1,7 @@
 #include "Waterways.hpp"
 #include "City.hpp"
 #include "Clip.hpp"
+#include "Tide.hpp"
 #include <earcut.hpp>
 #include <numeric>
 
@@ -104,7 +105,9 @@ void Waterways::build(const City& city) {
             }
         }
     }
+    // Water with no land in sight is the sea, tidal (waterGeometry.ts: isSea).
     levels.resize(bodies.size(), TK_MEAN);
+    tides.resize(bodies.size(), 1);
     vector<vector<float>> samples(bodies.size());
     for (auto& edge : banks) {
         const auto mid = (edge.a + edge.b) * .5f;
@@ -125,9 +128,12 @@ void Waterways::build(const City& city) {
         // as the Web fallback. A high or below-sea-level bank can be locked.
         const bool tidal = *low >= 0 && *low < LOWLAND;
         levels[i] = tidal ? TK_MEAN : *low - 1.5f;
+        tides[i] = tidal ? 1.f : 0.f;
     }
-    for (size_t i = 0; i < levels.size(); ++i)
+    for (size_t i = 0; i < levels.size(); ++i) {
         levels[i] = levels[root(int(i))];
+        tides[i] = tides[root(int(i))];
+    }
     // The nearest DEM pixel can be the channel bed. Sample the landward
     // strip instead, without carrying an opposite bank across a narrow canal.
     vector<float> crest;
@@ -203,6 +209,39 @@ void Waterways::build(const City& city) {
         bank.backA = a.back;
         bank.backB = b.back;
     }
+}
+
+float Waterways::high(int id) const {
+    return levels[size_t(id)] + tides[size_t(id)] * tide::AMPLITUDE;
+}
+Waterways::Face Waterways::face(int id, float ground) const {
+    // Why no longer the former floor of 8 cm over the mean water: the high-water clearance is above
+    // it for every basin (a held basin's high water is its level), as the Web's max(crest, high).
+    const float high = this->high(id), top = std::max(high + rules::WALL_CLEAR, ground - .14f);
+    return {levels[size_t(id)] - rules::WALL_DEPTH, std::min(top, high + rules::WET_LINE), top};
+}
+std::optional<Waterways::Nearest> Waterways::nearby(Point p, float radius) const {
+    std::optional<Nearest> best;
+    index.visit(p, radius, [&](int i) {
+        const auto& f = patches[size_t(i)];
+        Point at = p;
+        float d = 0;
+        if (!covers(f.points, p)) {
+            d = 1e9f;
+            for (size_t k = 0; k < 3; ++k) {
+                const auto q = nearest(p, f.points[k], f.points[(k + 1) % 3]);
+                const bool nearer = distance(p, q) < d;
+                if (nearer) {
+                    d = distance(p, q);
+                    at = q;
+                }
+            }
+        }
+        const bool closer = d <= radius && (!best || d < best->distance);
+        if (closer)
+            best = Nearest{f.basin, at, d};
+    });
+    return best;
 }
 
 float Waterways::bankHeight(Point p, float source) const {

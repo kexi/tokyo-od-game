@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Render.hpp"
@@ -42,9 +43,13 @@ struct Region {
     City city;
     Scene scene;
     Renderer::Upload upload;
-    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, Moment when)
-        : city(catalog, center, std::move(survey), when.minutes(), when.weekday),
-          scene(city, catalog, renderer.materials()), upload(renderer.prepareScene(scene)) {
+    Region(const Catalog& catalog, const Renderer& renderer, Point center, Survey survey, Moment when,
+           arrival::Progress& progress)
+        : city((progress.begin(arrival::Stage::Install, 3), catalog), center, std::move(survey),
+               when.minutes(), when.weekday),
+          scene((progress.finish(), city), catalog, renderer.materials()),
+          upload((progress.finish(), renderer).prepareScene(scene)) {
+        progress.finish();
         // This desktop region will only be installed once. Retain the bounds,
         // not a second CPU copy of all vertices, while the GPU uses the city.
         for (auto& chunk : scene.chunks)
@@ -63,13 +68,15 @@ struct Journey {
     std::future<std::unique_ptr<Region>> pending;
     std::future<Live> live;
     Point request{};
+    // The pending region's, shared with the thread that loads it.
+    std::shared_ptr<arrival::Progress> progress;
     float waitLive = 0, retry = 0;
-    bool online = false, warping = false;
+    // driven: the first screen after the title has gone, so only a warp brings one up again.
+    bool online = false, warping = false, driven = false;
     // The moment the installed or pending region was built for: its timed regulations and weekday.
     Moment built{};
-    Journey(const Catalog& catalog, Renderer& renderer)
-        : catalog(catalog), renderer(renderer), stream(catalog),
-          region(std::make_unique<Region>(catalog, renderer, Point{}, Survey{}, Moment{})),
+    Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first)
+        : catalog(catalog), renderer(renderer), stream(catalog), region(std::move(first)),
           game(catalog, region->city) {
         renderer.setScene(region->scene, std::move(region->upload));
     }
@@ -87,20 +94,23 @@ struct Journey {
         warping = bool(game.relocation);
         game.refresh = false;
         game.environment.loading = true;
+        game.environment.loaded = 0;
+        progress = std::make_shared<arrival::Progress>();
         const TraceSpan loading("load");
         log("region_requested", {{"streaming", load},
                                  {"warp", warping},
                                  {"minutes", built.minutes()},
                                  {"date", formatDate(built.date)},
                                  {"weekday", built.weekday}});
-        pending = std::async(std::launch::async, [this, p, load, time = built, origin = Trace::current()] {
-            const auto pool = autoreleasePool();
-            const TraceSpan span("region", {}, origin);
-            Survey next;
-            if (load)
-                next = stream.load(p);
-            return std::make_unique<Region>(catalog, renderer, p, std::move(next), time);
-        });
+        pending = std::async(
+            std::launch::async, [this, p, load, time = built, told = progress, origin = Trace::current()] {
+                const auto pool = autoreleasePool();
+                const TraceSpan span("region", {}, origin);
+                Survey next;
+                if (load)
+                    next = stream.load(p, true, told.get());
+                return std::make_unique<Region>(catalog, renderer, p, std::move(next), time, *told);
+            });
     }
     void update(float dt) {
         if (live.valid() && live.wait_for(0s) == std::future_status::ready) {
@@ -127,12 +137,17 @@ struct Journey {
         }
         retry -= dt;
         if (pending.valid()) {
-            if (pending.wait_for(0s) != std::future_status::ready)
+            if (pending.wait_for(0s) != std::future_status::ready) {
+                auto& loaded = game.environment.loaded;
+                loaded = std::max(loaded, arrival::overall(progress->load()));
                 return;
+            }
             game.environment.loading = false;
             try {
                 auto ready = pending.get();
-                const bool cancelled = game.relocation && (!warping || game.relocation->p != request);
+                // Another place chosen since, or the warp given up under its loading screen.
+                const bool wanted = game.relocation && game.relocation->p == request;
+                const bool cancelled = warping ? !wanted : bool(game.relocation);
                 const bool outdated = online != game.streaming() || cancelled;
                 if (!outdated) {
                     const bool missing =
@@ -170,12 +185,72 @@ struct Journey {
         const bool changeMinute =
             live ? now.minutes() / 5 != built.minutes() / 5 : now.minutes() != built.minutes();
         const bool changeTime = changeMinute || now.date != built.date;
-        const bool needStream = game.streaming() && !game.city->survey.online() && retry <= 0;
+        const bool needStream = wantsStreets();
         if (game.relocation || game.refresh || moving || needStream || changeTime) {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
             const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
             start(p, game.streaming());
         }
+    }
+    // Only the bundled roads are here, and the surveyed streets and buildings are still to come.
+    bool wantsStreets() const { return game.streaming() && !game.city->survey.online() && retry <= 0; }
+    // Something is loading or has to: the window keeps going for it even behind another one.
+    bool busy() const {
+        return pending.valid() || game.relocation || wantsStreets() || game.environment.arrival;
+    }
+    // The loading screen (Arrival.hpp) over a start whose town is not in, and over every warp. Why a
+    // start too, when its bundled roads can be driven: the town came up around a car already moving,
+    // 14 s in on a cold start.
+    void cover(float dt, bool still) {
+        auto& shown = game.environment.arrival;
+        if (game.onTitle()) {
+            if (shown)
+                logLift(*shown, "cancelled");
+            shown.reset();
+            driven = driven && game.screen != Screen::Title;
+            return;
+        }
+        const auto& target = game.relocation;
+        const bool waiting = target || (!driven && wantsStreets());
+        const string place = target ? target->name : "";
+        const bool elsewhere = shown && target && (shown->finished() || shown->place != place);
+        const bool opens = waiting && (!shown || elsewhere);
+        if (opens) {
+            shown = arrival::Cover{};
+            shown->kind = driven ? arrival::Kind::Warp : arrival::Kind::Start;
+            shown->place = place;
+            shown->still = still;
+            log("loading_shown", {{"kind", kindName(shown->kind)}});
+        }
+        if (!shown) {
+            driven = true;
+            return;
+        }
+        // A region still pending for somewhere else says nothing about this one.
+        const bool own = pending.valid() && (!target || (warping && target->p == request));
+        // Nothing is under a warp to lift onto until its streets are in; a start has the bundled roads.
+        const bool late = !target && shown->clock >= arrival::Cover::timeout;
+        const bool wasFinished = shown->finished();
+        const bool stays = shown->step(dt, waiting && !late, own ? progress->load() : arrival::Load{});
+        const bool lifts = !wasFinished && shown->finished();
+        if (lifts)
+            logLift(*shown, shown->cancelled             ? "cancelled"
+                            : waiting                    ? "timeout"
+                            : retry > 0                  ? "failed"
+                            : game.city->survey.online() ? "ready"
+                                                         : "bundled");
+        if (stays)
+            return;
+        shown.reset();
+        driven = true;
+    }
+    static void logLift(const arrival::Cover& cover, const char* reason) {
+        log("loading_lifted", {{"kind", kindName(cover.kind)},
+                               {"reason", reason},
+                               {"durationUs", int64_t(double(cover.clock) * 1e6)}});
+    }
+    static const char* kindName(arrival::Kind kind) {
+        return kind == arrival::Kind::Start ? "start" : "warp";
     }
 };
 // tokyo-open-drive:// links (Info.plist CFBundleURLTypes) arrive as a kAEGetURL Apple event,
@@ -276,8 +351,11 @@ struct Desktop {
     Obj app = send(type("NSApplication"), "sharedApplication");
     Owned window, field;
     Obj view = nullptr;
+    CA::MetalLayer* metal = nullptr;
+    // Over the Metal layer until the first frame is on it.
+    Obj splash = nullptr;
     bool editing = false;
-    Desktop(Renderer& renderer, bool smoke) {
+    explicit Desktop(bool smoke) {
         if (!app)
             throw std::runtime_error("NSApplication");
         send<BOOL>(app, "setActivationPolicy:", long(0));
@@ -296,11 +374,10 @@ struct Desktop {
         send<void>(window, "setAcceptsMouseMovedEvents:", yes);
         send<void>(window, "setCollectionBehavior:", 1ul << 7);
         view = send(window, "contentView");
-        auto layer = CA::MetalLayer::layer();
-        if (!layer)
+        metal = CA::MetalLayer::layer();
+        if (!metal)
             throw std::runtime_error("CAMetalLayer");
-        renderer.attach(layer);
-        send<void>(view, "setLayer:", layer);
+        send<void>(view, "setLayer:", metal);
         send<void>(view, "setWantsLayer:", yes);
         field.replace(send(send(type("NSTextField"), "alloc"), "initWithFrame:", CGRectMake(0, 0, 330, 32)));
         send<void>(field, "setBezeled:", no);
@@ -328,6 +405,48 @@ struct Desktop {
         send<void>(window, "makeFirstResponder:", Obj(window));
     }
     CGRect bounds() const { return send<CGRect>(view, "bounds"); }
+    // The launch screen: Core Animation shows it, as there is no renderer yet to draw a HUD with.
+    void showSplash(const LoadingLook& look) {
+        const auto area = bounds();
+        const bool tooSmall = area.size.width < 5 || area.size.height < 5;
+        if (tooSmall)
+            return;
+        if (!splash) {
+            splash = send(type("CALayer"), "layer");
+            send<void>(metal, "addSublayer:", splash);
+        }
+        const auto [width, height] = fitWindow(area.size.width, area.size.height);
+        const auto image = createLoadingImage(width, height, look);
+        // Without a transaction of its own each picture would cross-fade into the next.
+        const auto transaction = type("CATransaction");
+        send<void>(transaction, "begin");
+        send<void>(transaction, "setDisableActions:", yes);
+        send<void>(splash, "setFrame:", area);
+        send<void>(splash, "setContents:", image);
+        send<void>(transaction, "commit");
+        CGImageRelease(image);
+    }
+    void hideSplash() {
+        if (!splash)
+            return;
+        send<void>(splash, "removeFromSuperlayer");
+        splash = nullptr;
+    }
+    // Lets AppKit work for up to `seconds` while nothing can be played yet: moving, closing, the menus.
+    void idle(double seconds) {
+        const auto mode = cocoa::string("kCFRunLoopDefaultMode");
+        const auto until = send(type("NSDate"), "dateWithTimeIntervalSinceNow:", seconds);
+        while (const auto event =
+                   send(app, "nextEventMatchingMask:untilDate:inMode:dequeue:", ~0ul, until, mode, yes)) {
+            // A key with nothing to take it beeps; the menus' keys come with command.
+            const auto kind = send<unsigned long>(event, "type");
+            const bool key = kind == 10 || kind == 11;
+            const bool shortcut = key && (send<unsigned long>(event, "modifierFlags") & command);
+            if (!key || shortcut)
+                send<void>(app, "sendEvent:", event);
+        }
+        send<void>(app, "updateWindows");
+    }
     bool open() const {
         return send<BOOL>(window, "isVisible") || send<BOOL>(window, "isMiniaturized") ||
                send<BOOL>(app, "isHidden");
@@ -677,7 +796,9 @@ struct Input {
         }
         padFlags = buttons;
     }
-    void poll(Desktop& desk, Game& game, Overlay& ui, bool controllers) {
+    // Returns whether a key or the mouse did something, so that a window without the focus is redrawn.
+    bool poll(Desktop& desk, Game& game, Overlay& ui, bool controllers) {
+        bool acted = false;
         const auto mode = cocoa::string("kCFRunLoopDefaultMode");
         auto past = send(type("NSDate"), "distantPast");
         for (int i = 0; i < 512 && !game.quit; ++i) {
@@ -697,7 +818,7 @@ struct Input {
                 const auto size = desk.bounds().size;
                 const float u = location.x / std::max(1., size.width),
                             v = 1 - location.y / std::max(1., size.height);
-                const bool inside = u >= 0 && v >= 0 && u < 1 && v < 1;
+                const bool inside = !game.covered() && u >= 0 && v >= 0 && u < 1 && v < 1;
                 if (inside)
                     ui.hover(u, v);
                 if (kind == 2 || kind == 4)
@@ -725,6 +846,7 @@ struct Input {
                     used = true;
                 }
             }
+            acted = acted || used;
             if (!used)
                 send<void>(desk.app, "sendEvent:", event);
             if (game.screen != last) {
@@ -752,6 +874,7 @@ struct Input {
         if (pollController)
             gamepad(game);
         send<void>(desk.app, "updateWindows");
+        return acted;
     }
 };
 
@@ -858,7 +981,8 @@ string mapLook(const Game& game, const AtlasTiles& tiles, const Overlay& ui) {
 } // namespace
 
 struct TestWindow::Impl : Desktop {
-    explicit Impl(Renderer& renderer) : Desktop(renderer, true) {
+    explicit Impl(Renderer& renderer) : Desktop(true) {
+        renderer.attach(metal);
         send<void>(window, "setTitle:", cocoa::string("Tokyo Open Drive  ·  API"));
     }
 };
@@ -885,10 +1009,60 @@ std::pair<int, int> TestWindow::size() const {
     return {w, h};
 }
 
+namespace {
+struct Launch {
+    std::unique_ptr<Renderer> renderer;
+    std::unique_ptr<Region> region;
+};
+// Builds the renderer and the bundled streets off the main thread, the window showing how far they
+// are. Before, there was no window for 1.2-1.8 s and then a black one for 0.6-2.5 s.
+Launch launch(const Catalog& catalog, Desktop& window, bool still) {
+    arrival::Progress progress;
+    progress.begin(arrival::Stage::Renderer);
+    auto pending = std::async(std::launch::async, [&, origin = Trace::current()] {
+        const auto pool = autoreleasePool();
+        const TraceSpan span("launch", {}, origin);
+        Launch next;
+        next.renderer = std::make_unique<Renderer>(catalog);
+        next.region =
+            std::make_unique<Region>(catalog, *next.renderer, Point{}, Survey{}, Moment{}, progress);
+        return next;
+    });
+    const auto began = Clock::now();
+    LoadingLook look;
+    look.brand = true;
+    look.still = still;
+    log("loading_shown", {{"kind", "launch"}});
+    do {
+        const auto pool = autoreleasePool();
+        const auto load = progress.load();
+        look.stage = arrival::describe(load.stage);
+        look.progress = std::max(look.progress, arrival::launchShare(load));
+        look.clock = std::chrono::duration<float>(Clock::now() - began).count();
+        window.showSplash(look);
+        window.idle(1. / 30);
+    } while (window.open() && pending.wait_for(0s) != std::future_status::ready);
+    auto done = pending.get();
+    log("loading_lifted",
+        {{"kind", "launch"},
+         {"reason", "ready"},
+         {"durationUs",
+          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
+    return done;
+}
+bool reduceMotion() {
+    const auto workspace = send(type("NSWorkspace"), "sharedWorkspace");
+    return send<BOOL>(workspace, "accessibilityDisplayShouldReduceMotion");
+}
+} // namespace
+
 int desktop(const Catalog& catalog, bool smoke, bool offline) {
-    Renderer renderer(catalog);
-    Desktop window(renderer, smoke);
-    Journey drive(catalog, renderer);
+    Desktop window(smoke);
+    const bool still = reduceMotion();
+    auto [prepared, region] = launch(catalog, window, still);
+    Renderer& renderer = *prepared;
+    renderer.attach(window.metal);
+    Journey drive(catalog, renderer, std::move(region));
     auto& game = drive.game;
     const fs::path savePath =
         smoke ? fs::path{} : homePath() / "Library/Application Support/dev.kexi.tokyo-open-drive/drive.json";
@@ -926,14 +1100,17 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         last = now;
         if (smoke)
             exercise(window, game, frame);
-        input.poll(window, game, ui, !smoke);
+        const bool acted = input.poll(window, game, ui, !smoke);
         if (game.quit || !window.open())
             break;
         // macOS may refuse the activation a link asks for, and an unfocused window only paints
         // a pending frame: without this the new start or route stays invisible until a click.
         const bool linked = !smoke && openLinks(game, window.app, window.window);
-        if (linked)
+        const bool touched = linked || (acted && !smoke);
+        if (touched) {
             pendingFrame = true;
+            redraw = 0;
+        }
         // Forcing focus on every smoke-test frame hides an empty window on background launch.
         const bool missingTitle = smoke && frame == 0 && now >= firstFrameDeadline;
         if (missingTitle)
@@ -951,7 +1128,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         active = focused;
         // AppKit can show the window before it becomes key. Waiting for focus here
         // would leave a visible Metal layer empty until the first click.
-        const auto mode = desktopFrame(window.visible(), active, pendingFrame);
+        const bool loading = !smoke && drive.busy();
+        const auto mode = desktopFrame(window.visible(), active, pendingFrame, loading);
         const bool idle = mode == DesktopFrame::Idle;
         if (idle) {
             if (sound)
@@ -960,16 +1138,20 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             continue;
         }
         const bool animate = mode == DesktopFrame::Animate;
+        const bool loads = !smoke && mode != DesktopFrame::PaintOnly;
+        if (loads)
+            drive.update(dt);
+        // A frame painted without the focus too: a drive begun there has left the title.
+        if (!smoke)
+            drive.cover(dt, still);
         if (animate) {
-            if (!smoke)
-                drive.update(dt);
             game.update(smoke ? 1.f / 60 : dt);
             const bool startSound = !smoke && !sound && game.playing() && !game.prefs.muted;
             if (startSound)
                 sound = std::make_unique<Sound>();
         }
         if (sound)
-            sound->update(game, animate);
+            sound->update(game, animate && !game.covered());
         const auto size = window.bounds().size;
         const bool tooSmall = size.width < 5 || size.height < 5;
         if (tooSmall) {
@@ -1022,13 +1204,18 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             std::this_thread::sleep_for(40ms);
             continue;
         }
-        pendingFrame = false;
+        // Once more after the last loading frame, which was drawn before the load ended.
+        pendingFrame = mode == DesktopFrame::Load;
         const bool first = frame == 0;
+        if (first)
+            window.hideSplash();
         if (first)
             log("desktop_first_frame", {{"width", width}, {"height", height}, {"focused", focused}});
         ++frame;
-        if (!animate)
+        if (!animate) {
+            std::this_thread::sleep_until(now + 33333us);
             continue;
+        }
         ++frames;
         time += dt;
         save += dt;
