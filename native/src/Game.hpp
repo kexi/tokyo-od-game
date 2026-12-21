@@ -4,6 +4,7 @@
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "PhysicsRules.hpp"
+#include "RainGlass.hpp"
 #include "Tide.hpp"
 #include "Traffic.hpp"
 #include <deque>
@@ -115,6 +116,9 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
+    // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
+    // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
+    bool rainGlass = true;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
@@ -249,12 +253,13 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    Record record;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
-    // day through the API. `days` counts the days ended since; neither is saved, as the Web also
-    // starts each visit on today's date.
+    // day through the API. `days` (below, among the ints) counts the days ended since; neither is
+    // saved, as the Web also starts each visit on today's date. firstDay alone before record: its 12 bytes
+    // bring Preferences' 52 (rainGlass and lensFlare) to the 8 that record aligns to, and days here
+    // too would leave 4 bytes before record and 8 before the 16-byte aligned driver.
     Date firstDay = fixedDate;
-    int days = 0;
+    Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
@@ -296,6 +301,8 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, parkingTime = 0, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0, penalty = 0;
+    // The days ended since firstDay (above, by record), among the 4-byte members.
+    int days = 0;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
@@ -309,8 +316,16 @@ struct Game {
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
     Point foot{};
+    // The drops on the windshield, stepped each tick from the driver's seat only, as the Web steps
+    // them in its cockpit's update (cockpit.ts returns early elsewhere); the frame lends it to the
+    // renderers. Here after the 16-byte aligned members, not beside the driver: its 392 bytes there
+    // put each of them 8 bytes off their alignment.
+    RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
     bool inTaxi() const { return parked.has_value(); }
+    // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
+    // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
+    bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
@@ -383,6 +398,8 @@ struct Game {
     void followView(float dt);
     // signalledOff: the 発進 合図 (moveOff below) was given at this standstill.
     bool repeatedApproach = false, signalledOff = false;
+    // The glass has been stepped since it was last fresh, so switching the drops off dries it.
+    bool glassStepped = false;
     int trafficWaitTicks = 0;
     struct {
         float wall = -10, vehicle = -10, pedestrian = -10;
@@ -414,6 +431,7 @@ struct Game {
     std::map<string, float> violations;
     std::deque<Frame> replay;
     void tick(float dt);
+    void rainOnGlass();
     void navigate();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);

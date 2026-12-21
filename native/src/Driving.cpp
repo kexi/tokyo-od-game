@@ -725,6 +725,30 @@ void Game::movement(float dt) {
         taxiDistance += dt * 232 / 85;
     checkRules(before, dt);
 }
+void Game::rainOnGlass() {
+    if (!prefs.rainGlass) {
+        // Switched off: a fresh glass, so the drops are gone when switched on again. The Web only
+        // stops stepping its one RainGlass (and keeps the old drops); the plan asked for a dry glass
+        // (knowledge/metal-desktop.md). Here in the tick rather than in each place that sets the
+        // preference (configure, the settings row, a restored save).
+        if (glassStepped)
+            glassRain = windshieldRain();
+        glassStepped = false;
+        return;
+    }
+    // Only from the driver's seat, as the Web: elsewhere the drops stay as they were. Why not every
+    // view: the glass is drawn from the seat alone, and the Web pays nothing for it elsewhere. The
+    // wipers here keep sweeping in every view, so the first step back in the seat wipes the band they
+    // moved through meanwhile (the Web's blades stop with the glass).
+    if (!driverSeat())
+        return;
+    // Stepped dry as well, so the blades' last angles stay current for the first wipe in rain.
+    // The tick's 1/120 in double: the float dt would gain a step every 44 hours of play.
+    const auto angles = bladeAngles(driver.wiperSwing());
+    glassRain.step(1. / frequency,
+                   {prefs.rainMmH(environment.weather), driver.speed, {angles[0], angles[1]}});
+    glassStepped = true;
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
@@ -740,6 +764,7 @@ void Game::tick(float dt) {
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
+    rainOnGlass();
     flowTime += dt;
     if (prefs.traffic && flowTime >= 1 / 30.f) {
         traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
@@ -940,6 +965,7 @@ Frame Game::view() const {
     result.effects.lensFlare = prefs.lensFlare;
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
+    result.glass = prefs.rainGlass ? &glassRain : nullptr;
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;
@@ -964,7 +990,7 @@ Frame Game::view() const {
         const float stride = std::sin(walkPhase) * .52f;
         result.walkers.push_back({foot, y, walkYaw, stride, 1, rgb(0x295a83)});
         result.camera = {xyz(p - d * (zoom * 4.3f), y + 2.15f + tilt * 3), xyz(p + d * 3, y + 1.35f), 55};
-    } else if (mode == 1 && !inTaxi()) {
+    } else if (driverSeat()) {
         result.cockpit = !rear;
         result.showCar = !rear;
         // The eye rides the cockpit model's own matrix (addCar), as the Web camera rides DriverEye.
