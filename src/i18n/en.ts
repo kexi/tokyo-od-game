@@ -29,6 +29,11 @@ export const en: Messages = {
   "title.keys": "W/↑ accelerate · S/↓ brake/reverse · A D/← → steer · Space parking brake · R reset",
   "title.release": "Version {version} ({commit}) · released {date}",
   "title.releaseNoDate": "Version {version} ({commit})",
+  "title.releaseNotes": "What's new",
+  "releaseNotes.title": "Release notes",
+  "releaseNotes.version": "Version {version} · {date}",
+  "releaseNotes.current": "This version",
+  "releaseNotes.other": "Versions with notes only in Japanese are shown in Japanese.",
   "title.rotate": "📱↻ Turn your device sideways",
 
   "ai.reason.ios": "not enough memory on iOS",
@@ -1535,7 +1540,7 @@ export const en: Messages = {
   "talk.aiCancel": "Stop the download",
   "talk.voiceToggle": "Voice",
   "talk.voiceToggleTitle":
-    "Speak in the selected language (Japanese: sanoTTS-jp; English and Chinese: sanoTTS)",
+    "Speak in the selected language (Japanese: chibi-tts; English and Chinese: sanoTTS)",
   "talk.partnerSub": "{role}, {age} ({place})",
   "talk.age": "in their {n}s",
   "talk.role.office": "office worker",

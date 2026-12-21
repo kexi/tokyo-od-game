@@ -13,7 +13,7 @@ just run-mac
 
 - 初回は [Dependencies.cmake](Dependencies.cmake) が Apple 公式の [metal-cpp](https://developer.apple.com/metal/cpp/) などを取得し、SHA-256 を照合します。既存のゲームのデータ、モデル、テクスチャと出典をアプリに同梱します。
 - `out/Tokyo Open Drive.app` はローカル用のアドホック署名です。`out/drive` は同じ実行ファイルへのリンクです。Mac 版の実行に Node.js やブラウザは不要です。
-- 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。タイトル左下の表示で読み込み状態を確認できます。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
+- 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。起動中、スタート後、出発地の変更やワープの後は読み込み画面が出て、進み具合をバーで示します（周辺データが先に揃っていればスタートの画面は出ません）。タイトルでは左下に割合が出ます。スタートの画面は長くても約 20 秒で閉じ、同梱した道路で走り始めます。時間がかかるときは Esc で、スタートならタイトルへ戻り、ワープなら元の場所に残ります。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
 - セーブ先は `~/Library/Application Support/dev.kexi.tokyo-open-drive/drive.json` です。テストセッションは独立しており、操作を送ったときだけシミュレーションを進めます。
 
 | やりたいこと                 | 通常のキー配置                                       |
@@ -105,6 +105,7 @@ out/drive --cli --session demo shutdown
 - `help` の `expresswaySpots` は都市高速の名前付きの地点（入口・出口・路線、Web 版の `src/game/expresswayWarp.ts` expresswaySpots と同じ規則）です。`name`・`role`（`entrance`・`exit`・`route`）、車を置く床版の chunk `xid`（`<run>:<k>`）とその測点の `lat`・`lon`・`runS`（路線の距離 m）、入口のランプが街路を離れる点を持つか `hasApproach` を返します。同梱のデータでは 7 件で、`printf '%s\n' '{"op":"help"}' '{"op":"shutdown"}' > .qa/mac/spots.jsonl` を `out/drive --script .qa/mac/spots.jsonl --logs .qa/mac/spots` で流して確かめます。地点への移動はまだありません。
 - 運転席視点（`camera: "cockpit"`）は車体のロール・ピッチに従って傾きます。撮影結果の `view.rollDeg` が視線まわりの傾き（度、水平なら 0、`state.driver.physics.rollRad` と同じ向き）です。目の位置は `cockpit.glb` の `DriverEye` から読みます。[cabin.jsonl](tests/cabin.jsonl) が加速・制動・旋回の運転席を撮影します。`just check-mac-cabin` はこれを同梱の地図で流し、応答とログのスキーマ、旋回中の `rollDeg` が 1° を超えること、直進中は ±0.5° 以内であることを検査します（Metal で撮影するので ctest には入れていません）。
 - ワイパー（Tab、`action` の `wiper`）は OFF → 間欠 → LO → HI の 4 段で、`state.driver.wipers` が 0〜3 を返します。周期は Web 版の `src/game/cockpit.ts` から読みます（LO は 1 分に 40 往復、HI は 60 往復、間欠は LO の 1 往復のあと 4 秒休む）。OFF にすると拭いている途中の 1 往復を 1 秒以内に終えて止まります。天気を切り替えると、雨が降っていれば LO、降っていなければ OFF になります（API の `configure` は晴れ以外なら LO）。`state.rainMmH` はフロントガラスに当たる雨量（mm/h）で、雨は 8、小雨は 2.88、アメダスは 10 分間降水量 × 6、晴れは 0 です。トンネルの中でも減らしません（Web 版と同じ）。ガラスの位置は `cockpit.glb`、寸法とワイパーの表は `src/game/rainGlass.ts` から読み、車体と一緒に傾きます。
+- フロントガラスの雨粒は Web 版の `RainSim` を移したシミュレーションで、Web 版と同じく運転席視点（`camera: "cockpit"`、徒歩・タクシー中を除く）の間だけ毎 tick 進みます。ほかの視点の間は粒がそのまま残ります。`state.glass` が粒の数（最大 1000）・体積（mm³）・微小水滴の被覆の平均・ワイパーの膜の最大・乾いているかを返します。`configure` の `rainGlass`（既定 true、Web の「フロントガラスの雨粒」）を false にすると次の tick でガラスが乾き、以後は進めません。[cabin-rain.jsonl](tests/cabin-rain.jsonl) が停車の雨・ワイパー・OFF・追従視点では進まないことを確かめます（GPU を使わないので `just test-mac` の `cabin-rain` で毎回流します）。
 
 ## 車両の物理
 

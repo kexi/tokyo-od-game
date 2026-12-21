@@ -131,7 +131,7 @@ void leaves(const Json& node, const string& base, Point p, Transform parent, vec
 }
 
 using Job = std::function<void()>;
-void process(const vector<Job>& jobs, const std::atomic_bool& stop) {
+void process(const vector<Job>& jobs, const std::atomic_bool& stop, arrival::Progress* progress) {
     std::atomic<size_t> next = 0;
     auto worker = [&, origin = Trace::current()]() {
         const TraceSpan span("tiles", {}, origin);
@@ -145,6 +145,9 @@ void process(const vector<Job>& jobs, const std::atomic_bool& stop) {
                 if (!stop)
                     log("tile_skipped", {{"reason", e.what()}});
             }
+            // A tile that failed is done too: nothing more will come of it.
+            if (progress)
+                progress->finish();
         }
     };
     vector<std::thread> threads;
@@ -261,7 +264,7 @@ vector<Tile> outerRoadTiles(Point center) {
     return tiles;
 }
 
-Survey Stream::load(Point center, bool buildings) {
+Survey Stream::load(Point center, bool buildings, arrival::Progress* progress) {
     Survey out;
     vector<Job> jobs;
     auto& c = *cache;
@@ -293,12 +296,17 @@ Survey Stream::load(Point center, bool buildings) {
     const auto middle = Tile::at(center);
     for (const auto& tile : outerRoadTiles(center))
         addBlock(tile, string(gsi) + "experimental_bvmap/" + tile.url() + ".pbf");
-    process(jobs, c.stop);
+    if (progress)
+        progress->begin(arrival::Stage::Roads, int(jobs.size()));
+    process(jobs, c.stop, progress);
     std::erase(out.terrain, nullptr);
     std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
     jobs.clear();
     if (buildings && !c.stop && !out.blocks.empty()) {
         vector<File> files;
+        // The wards' indexes come first, uncounted: how many buildings there are is not known yet.
+        if (progress)
+            progress->begin(arrival::Stage::Town);
         try {
             files = c.nearby(center);
         } catch (const std::exception& e) {
@@ -348,7 +356,9 @@ Survey Stream::load(Point center, bool buildings) {
         }
         for (auto& job : ringJobs)
             jobs.push_back(std::move(job));
-        process(jobs, c.stop);
+        if (progress)
+            progress->begin(arrival::Stage::Town, int(jobs.size()));
+        process(jobs, c.stop, progress);
         for (size_t i = firstRoad; i < out.blocks.size(); ++i)
             if (out.blocks[i] && !out.blocks[i]->features.empty())
                 out.poleRoads.push_back(out.blocks[i]);

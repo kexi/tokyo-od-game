@@ -41,6 +41,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"help", Action::Help},
                                           {"settings", Action::Settings},
                                           {"credits", Action::Credits},
+                                          {"notes", Action::Notes},
                                           {"minimap", Action::MiniMap},
                                           {"replay", Action::Replay},
                                           {"stats", Action::Stats},
@@ -203,6 +204,8 @@ int Game::rows() const {
         return int(choices.size());
     if (screen == Screen::Credits)
         return int(creditLines(catalog).size());
+    if (screen == Screen::Notes)
+        return int(catalog.notes.size());
     if (screen == Screen::Record)
         return int(tickets.size());
     return int(catalog.starts.size());
@@ -249,6 +252,19 @@ void Game::setScreen(Screen next) {
         stations = false;
         setQuery("");
     }
+}
+void Game::giveUpArrival() {
+    auto& cover = *environment.arrival;
+    if (cover.finished())
+        return;
+    cover.cancelled = true;
+    // A start goes back to the title, which goes on loading it; a warp leaves the car where it was.
+    if (cover.kind == arrival::Kind::Start) {
+        setScreen(Screen::Title);
+        return;
+    }
+    relocation.reset();
+    say("移動を取りやめました");
 }
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
@@ -298,13 +314,13 @@ string Game::openLink(const Link& link) {
         place = catalog.places.at(hits.front());
     }
     // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
-    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    const bool fromTitle = onTitle();
     if (link.kind == Link::Kind::Start) {
         departFrom(place);
-        setScreen(onTitle ? Screen::Title : Screen::Road);
+        setScreen(fromTitle ? Screen::Title : Screen::Road);
         return "start";
     }
-    if (onTitle)
+    if (fromTitle)
         action(Action::Start);
     guideTo(place);
     setScreen(Screen::Road);
@@ -403,7 +419,8 @@ void Game::resetOnRoad(const Match& spawn) {
     stops.clear();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
+    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -454,6 +471,14 @@ void Game::action(Action a, int n) {
         prefs.hud = !prefs.hud;
         return;
     }
+    // Pause alone gets through, and once: the window losing its focus must still leave the car
+    // stopped when the screen lifts.
+    const bool swallowed = covered() && !(a == Pause && playing());
+    if (swallowed) {
+        if (a == Back)
+            giveUpArrival();
+        return;
+    }
     if (onAtlas() && mapAction(a, n))
         return;
     if (a == Accept) {
@@ -469,6 +494,7 @@ void Game::action(Action a, int n) {
         case Screen::Help:
         case Screen::Settings:
         case Screen::Credits:
+        case Screen::Notes:
         case Screen::Record:
         case Screen::Replay:
             action(Back);
@@ -517,7 +543,7 @@ void Game::action(Action a, int n) {
             relocation = home;
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
-        else if (typing() || screen == Screen::Credits || screen == Screen::Record)
+        else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
             selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
         return;
     }
@@ -547,6 +573,9 @@ void Game::action(Action a, int n) {
         break;
     case Credits:
         pauseAt(Screen::Credits);
+        break;
+    case Notes:
+        pauseAt(Screen::Notes);
         break;
     case Settings:
         pauseAt(Screen::Settings);
@@ -883,6 +912,8 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;
@@ -1089,6 +1120,7 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
+                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1141,6 +1173,7 @@ void Game::restore(const fs::path& path) {
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
+        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);

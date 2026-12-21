@@ -100,6 +100,14 @@
     "steps": {
       "type": "integer"
     },
+    "drops": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "rainMmH": {
+      "type": "number",
+      "minimum": 0
+    },
     "pilot": {
       "type": "boolean"
     },
@@ -1574,6 +1582,18 @@
     {
       "properties": {
         "event": {
+          "enum": ["rain_glass_measured"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "durationUs": { "minimum": 0 }
+      },
+      "required": ["steps", "rainMmH", "speed", "drops", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["native_tests_passed"]
         },
         "level": {
@@ -1826,6 +1846,31 @@
         "indexedDraws",
         "directIndexedDraws"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["loading_shown"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] }
+      },
+      "required": ["kind"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["loading_lifted"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] },
+        "reason": { "enum": ["ready", "bundled", "failed", "timeout", "cancelled"] }
+      },
+      "required": ["kind", "reason", "durationUs"]
     },
     {
       "properties": {
