@@ -820,6 +820,8 @@ const INV_SIN2 = float(1 / SIN_C ** 2);
 const N = float(N_WATER);
 /** Fine droplets: one candidate per cell of this size (m), drawn radius 0.12–0.32 cells. */
 const MICRO_CELL = 3.2e-3;
+/** The drops' glass-space texture (texels): about 1 mm on mobile, 0.7 mm on desktop. */
+const DROP_TEXELS = { desktop: [2048, 1152], mobile: [1024, 576] } as const;
 
 type F = Node<"float">;
 type V2 = Node<"vec2">;
@@ -967,7 +969,7 @@ export class RainGlass {
   constructor({ isMobile = false, maxDrops = MAX_DROPS }: { isMobile?: boolean; maxDrops?: number } = {}) {
     this.sim = new RainSim({ maxDrops, seed: GLASS_SEED });
     // Glass texels about 1 mm (0.7 mm on desktop): finer than the drops, near the screen's density.
-    const [w, h] = isMobile ? [1024, 576] : [2048, 1152];
+    const [w, h] = isMobile ? DROP_TEXELS.mobile : DROP_TEXELS.desktop;
     this.dropsTarget = new RenderTarget(w, h, {
       type: HalfFloatType,
       depthBuffer: false,

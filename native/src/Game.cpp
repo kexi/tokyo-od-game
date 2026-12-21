@@ -72,7 +72,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"wideMap", Action::WideMap},
                                           {"mapHere", Action::MapHere},
                                           {"setDestination", Action::SetDestination},
-                                          {"warpHere", Action::WarpHere}};
+                                          {"warpHere", Action::WarpHere},
+                                          {"rainGlass", Action::RainGlass}};
 
 namespace {
 string describeAction(Action action) {
@@ -786,6 +787,10 @@ void Game::action(Action a, int n) {
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        break;
+    case RainGlass:
+        // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
+        prefs.rainGlass = !prefs.rainGlass;
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.

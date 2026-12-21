@@ -8,6 +8,11 @@ cmake_minimum_required(VERSION 3.24)
 # side and leaves the vanishing point as sharp as it was (its detail, not its mean luma: a smear keeps
 # the mean), and the capture reports what it drew. Turning under 40 km/h with the strong blur, where
 # only the sideways smear is drawn, the vanishing point loses detail (that smear has no falloff).
+# The windshield's water in the rain from the driver's seat: drawn on the wet frames only (glassPasses),
+# a glass made again (the setting off and on) never draws the old glass's field, so the same state
+# captured four times measures the same; with IMAGE it adds detail to the glass and leaves the
+# instruments as they were, and the motion blur over the wiper's film never sharpens it (the film's
+# own softening stays).
 # The lens flare (あり, the default) in the morning from 150 m above the start with the sun at the
 # upper left: the capture places the sun where it was aimed, the probe sees the disc whole and the
 # large hexagonal ghost across the centre brightens the sky; with the sun behind the eye あり and なし
@@ -15,7 +20,8 @@ cmake_minimum_required(VERSION 3.24)
 # the flare off so they measure the bloom alone.
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 # ctest checks only what does not hang on the GPU's picture: the schemas, the passes drawn and the
-# chain's allocation, whether the blur was drawn and where the sun is (the CPU's). IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
+# chain's allocation, whether the blur and the glass were drawn, whether four captures of one state
+# agree with each other and where the sun is (the CPU's). IMAGE=ON (just check-mac-optics) adds the pixel checks. Why not the pixels in
 # ctest: CI's runner (Apple Paravirtual device, direct renderer) draws no tail lamps, no plates and
 # flat far buildings (knowledge/metal-desktop.md), so a picture measure there tests that GPU instead.
 if(NOT RESULTS)
@@ -61,6 +67,7 @@ foreach(row IN LISTS rows)
     string(JSON passes_${id} GET "${row}" result render postPasses)
     string(JSON levels_${id} GET "${row}" state optics bloom levels)
     string(JSON blurred_${id} GET "${row}" result render optics blur active)
+    string(JSON glass_${id} GET "${row}" result render glassPasses)
     string(JSON ghosts GET "${row}" state optics flare ghosts)
     micro(ghosts_${id} "${ghosts}")
     string(JSON inView_${id} GET "${row}" result render optics flare inView)
@@ -122,6 +129,32 @@ endif()
 if(NOT "${blurred_turn-on}" STREQUAL "ON" OR NOT "${blurred_turn-off}" STREQUAL "OFF")
     message(FATAL_ERROR "The capture must report the blur drawn in the turn (${blurred_turn-on}) and not with it off (${blurred_turn-off})")
 endif()
+foreach(id glass-wet glass-dry glass-again-1 glass-again-2 glass-again-3 glass-again-4 film-blur film-sharp)
+    if(NOT DEFINED glass_${id})
+        message(FATAL_ERROR "Missing capture ${id}")
+    endif()
+endforeach()
+foreach(id glass-wet glass-again-1 glass-again-2 glass-again-3 glass-again-4 film-blur film-sharp)
+    if(NOT glass_${id} EQUAL 1)
+        message(FATAL_ERROR "${id}: the wet glass from the driver's seat must be drawn, drew ${glass_${id}} passes")
+    endif()
+endforeach()
+if(NOT glass_glass-dry EQUAL 0)
+    message(FATAL_ERROR "glass-dry: with フロントガラスの雨粒 off the glass must not be drawn, drew ${glass_glass-dry} passes")
+endif()
+# Nothing steps between the four: whichever frame-in-flight slot draws it, the same glass looks the
+# same. Checked in ctest too, unlike the other pixel measures: it compares four pictures of one state
+# from the same GPU with each other, so what that GPU draws (CI's draws less) does not matter. Before the field versions were unique, the slot that had drawn glass-wet at the same version
+# drew its field again (no film) in one of them.
+foreach(n 2 3 4)
+    foreach(mid fan frame)
+        if(NOT detail_glass-again-${n}_${mid} EQUAL detail_glass-again-1_${mid} OR
+           NOT luma_glass-again-${n}_${mid} EQUAL luma_glass-again-1_${mid})
+            message(FATAL_ERROR "glass-again-${n}: the same state drew a different ${mid} (detail ${detail_glass-again-${n}_${mid}} "
+                                "against ${detail_glass-again-1_${mid}} millionths): a slot kept another glass's field")
+        endif()
+    endforeach()
+endforeach()
 file(STRINGS "${LOG}" ready REGEX "\"event\":\"optics_ready\"")
 if(NOT ready)
     message(FATAL_ERROR "The bloom chain was never allocated (optics_ready)")
@@ -199,3 +232,29 @@ message(STATUS "turn: centre detail ${detail_turn-on_centre} with, ${detail_turn
 if(turnSharp LESS turnBlurred)
     message(FATAL_ERROR "Turning, the sideways smear must take the vanishing point's detail to 1/1.15 or less, kept ${detail_turn-on_centre} of ${detail_turn-off_centre} millionths")
 endif()
+# The same tick with the glass's water and without: the drops and fine droplets add detail to the
+# glass (measured 0.030 against 0.025) and the cabin's instruments are untouched (no refraction leaks
+# past the glass).
+math(EXPR glassWet "${detail_glass-wet_glass} * 100")
+math(EXPR glassDry "${detail_glass-dry_glass} * 110")
+math(EXPR dashLuma "${luma_glass-wet_dash} - ${luma_glass-dry_dash}")
+math(EXPR dashDetail "${detail_glass-wet_dash} - ${detail_glass-dry_dash}")
+message(STATUS "glass: detail ${detail_glass-wet_glass} wet, ${detail_glass-dry_glass} without the water; instruments "
+               "luma ${dashLuma}, detail ${dashDetail} apart (millionths)")
+if(glassWet LESS glassDry)
+    message(FATAL_ERROR "The water must add a tenth to the glass's detail, gave ${detail_glass-wet_glass} against ${detail_glass-dry_glass} millionths")
+endif()
+if(dashLuma LESS -50 OR dashLuma GREATER 50 OR dashDetail LESS -50 OR dashDetail GREATER 50)
+    message(FATAL_ERROR "The windshield's water must leave the instruments as they are, moved luma ${dashLuma}, detail ${dashDetail} millionths")
+endif()
+# At 60 km/h in the rain with the wipers on LO, the same tick with the blur and without: the film over
+# the swept fans keeps its own softening under the blur. Before, the blur's taps read level 0 and the
+# left fan's detail rose from 0.019 to 0.031.
+foreach(mid fan leftFan)
+    math(EXPR filmBlurred "${detail_film-blur_${mid}} * 100")
+    math(EXPR filmSharp "${detail_film-sharp_${mid}} * 103")
+    message(STATUS "film ${mid}: detail ${detail_film-blur_${mid}} with the blur, ${detail_film-sharp_${mid}} without (millionths)")
+    if(filmBlurred GREATER filmSharp)
+        message(FATAL_ERROR "The blur must not sharpen the wiper's film (${mid}): ${detail_film-blur_${mid}} against ${detail_film-sharp_${mid}} millionths")
+    endif()
+endforeach()

@@ -1,4 +1,5 @@
 #include "AtlasTiles.hpp"
+#include "CabinRules.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include <unordered_set>
@@ -507,6 +508,7 @@ struct Overlay::Painter {
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
+            {cabin::rainGlassLabel, on(prefs.rainGlass), Action::RainGlass},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},

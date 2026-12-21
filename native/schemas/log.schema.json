@@ -671,6 +671,10 @@
           "enum": ["high", "low", "off"],
           "description": "画質 › 光のにじみ during the run (--bloom; high when omitted)"
         },
+        "rainGlass": {
+          "type": "boolean",
+          "description": "フロントガラスの雨粒 during the run (--rain-glass; on when omitted)"
+        },
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"
@@ -778,6 +782,9 @@
             },
             "instanceBytes": {
               "$ref": "#/definitions/distribution"
+            },
+            "glassPasses": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -794,7 +801,8 @@
             "encoderThreads",
             "indexedDraws",
             "tableWrites",
-            "instanceBytes"
+            "instanceBytes",
+            "glassPasses"
           ],
           "additionalProperties": false
         },
