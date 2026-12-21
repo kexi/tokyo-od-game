@@ -211,8 +211,14 @@ void Game::forgetSignals() {
     signalledOff = false;
     pilotSignal = 0;
 }
-void Game::checkHorn(float dt) {
-    hornHeld = keys.horn ? hornHeld + dt : 0;
+void Game::timeHorn(float dt) {
+    // Why not in checkRules: on foot and while an accident is dealt with the tick never gets there, and
+    // a horn let go meanwhile would leave its time to be added to the next tap.
+    const bool judged = prefs.rules && !walking && !inTaxi();
+    const bool sounding = judged && keys.horn;
+    hornHeld = sounding ? hornHeld + dt : 0;
+}
+void Game::checkHorn() {
     const bool sounded = hornHeld > law::hornHeldS;
     if (!sounded)
         return;
@@ -226,18 +232,19 @@ void Game::checkHorn(float dt) {
     if (!danger)
         book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
 }
-void Game::checkCabin(float dt) {
-    checkHorn(dt);
+void Game::checkCabin() {
+    checkHorn();
     // The speed along the car's forward axis, as main.ts reads vehicle.speedKmh(): negative in reverse,
     // so backing up books neither.
     const float kmh = driver.speed * 3.6f;
     // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor).
     // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
     // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
+    // Nor whether the lamps are lit now (Driver::illuminated): main.ts asks the switch alone
+    // (carControls.ts headlightsOn(true)), so on auto nobody is booked wherever LAMPS_NIGHT is put.
     const bool dark = daylightAt(prefs.hour()).night > law::noLightsNight;
-    const bool lit =
-        driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel);
-    const bool unlit = dark && kmh > law::noLightsKmh && !automatic && !lit;
+    const bool switchedOff = driver.lights == Driver::lampsOff;
+    const bool unlit = dark && kmh > law::noLightsKmh && !automatic && switchedOff;
     if (unlit)
         book(charge(law::Kind::noLights, law::noLightsDetail), law::noLightsCooldownMs / 1000);
     // 座席ベルト (第71条の3). Why here and not with the street rules below: off the carriageway (a car
@@ -265,8 +272,6 @@ void Game::checkRules(const Pose& before, float dt) {
         streetLaw.reset();
         // A lane or heading read before the checks stopped would be compared with one read after.
         segmentLaw.reset();
-        // A horn held from before would count the time not driving.
-        hornHeld = 0;
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -282,7 +287,7 @@ void Game::checkRules(const Pose& before, float dt) {
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
-    checkCabin(dt);
+    checkCabin();
     const auto& graph = city->graph;
     const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
@@ -787,6 +792,7 @@ void Game::rainOnGlass() {
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
+    timeHorn(dt);
     if (accident && accident->wait > 0) {
         accident->wait -= dt;
         if (accident->wait <= 0) {

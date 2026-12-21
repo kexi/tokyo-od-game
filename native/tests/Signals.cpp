@@ -1128,6 +1128,25 @@ void checkBeltKept(const Catalog& catalog) {
     g.action(Action::Belt);
     g.reset({1.75f, -300}, {0, 1});
     require(g.driver.belt, "a fastened belt stays fastened when the car is put back on the road");
+    // Off to another start from a taxi, where the pilot wears the belt: the player's own car is as left.
+    Game rider(catalog, city);
+    prepare(rider);
+    rider.driver.car.p = {1.75f, -300};
+    rider.driver.belt = false;
+    rider.driver.wipers = Driver::wiperLow;
+    rider.action(Action::Door);
+    auto destination = catalog.starts.front();
+    destination.p = {1.75f, 200};
+    rider.guideTo(destination);
+    rider.action(Action::Taxi);
+    require(rider.inTaxi(), "a taxi is taken");
+    for (int i = 0; i < Game::frequency; ++i)
+        rider.update(dt);
+    require(rider.driver.belt, "the taxi's belt is worn");
+    rider.departFrom(destination);
+    rider.reset({1.75f, -300}, {0, 1});
+    require(!rider.inTaxi() && !rider.driver.belt && rider.driver.wipers == Driver::wiperLow,
+            "a start chosen in a taxi puts the player's own belt and wipers back as they were left");
     Game pilot(catalog, city);
     pilot.prefs.rules = true;
     pilotTo(pilot, {1.75f, -300}, {0, 1}, {1.75f, 300}, 2);
@@ -1141,7 +1160,7 @@ void checkBeltKept(const Catalog& catalog) {
 
 void checkNoLights(const Catalog& catalog) {
     const SeatDrive seat{catalog};
-    constexpr int automaticLamps = 0, lampsOff = 2;
+    constexpr int automaticLamps = 0, lampsOff = Driver::lampsOff;
     const auto drive = [&](float hour, int lights, float kmh) {
         const auto g = seat.game();
         g->prefs.clock = hour;
@@ -1196,7 +1215,7 @@ void checkHornMisuse(const Catalog& catalog) {
             "another vehicle within 12 m, even behind, is; one at 14 m is not");
     // Held past the 30 s before the same kind is booked again.
     require(sound(29, nobody) == 1 && sound(31.5f, nobody) == 2, "held on, it is booked again after 30 s");
-    // 0.3 s, a second on foot with the key still down, 0.3 s more: neither time is over 0.4 s.
+    // 0.3 s, a second with the rules off and the key still down, 0.3 s more: neither time is over 0.4 s.
     const auto g = seat.game();
     g->keys.horn = true;
     SeatDrive::hold(*g, 0, .3f);
@@ -1205,6 +1224,45 @@ void checkHornMisuse(const Catalog& catalog) {
     g->prefs.rules = true;
     SeatDrive::hold(*g, 0, .3f);
     require(g->tickets.empty(), "a horn held while nothing was judged starts its count afresh");
+    // Two taps of 0.3 s and 0.2 s with a second out of the car between them, the key let go or not.
+    const auto tapsAroundWalk = [&](bool heldOnFoot) {
+        const auto walker = seat.game();
+        walker->keys.horn = true;
+        SeatDrive::hold(*walker, 0, .3f);
+        walker->keys.horn = heldOnFoot;
+        walker->action(Action::Door);
+        require(walker->walking, "the driver gets out between the taps");
+        SeatDrive::hold(*walker, 0, 1);
+        walker->keys.horn = true;
+        walker->action(Action::Door);
+        require(!walker->walking, "and gets back in");
+        SeatDrive::hold(*walker, 0, .2f);
+        const bool judged = walker->tickets.empty();
+        SeatDrive::hold(*walker, 0, .3f);
+        return judged && countKind(*walker, law::Kind::hornMisuse) == 1;
+    };
+    require(tapsAroundWalk(false) && tapsAroundWalk(true),
+            "a tap before getting out is not added to one after getting back in, which is judged alone");
+    const auto paged = seat.game();
+    paged->keys.horn = true;
+    SeatDrive::hold(*paged, 0, .3f);
+    paged->setScreen(Screen::Help);
+    paged->setScreen(Screen::Road);
+    paged->keys.horn = true;
+    SeatDrive::hold(*paged, 0, .2f);
+    require(paged->tickets.empty(), "nor is a tap before a page was opened added to one after it");
+    // Nor while an accident is dealt with, when the car is held and no rule is looked at.
+    const auto held = seat.game();
+    held->keys.horn = true;
+    SeatDrive::hold(*held, 0, .3f);
+    held->accident = Call{};
+    held->accident->wait = 10;
+    held->keys.horn = false;
+    SeatDrive::hold(*held, 0, 1);
+    held->accident.reset();
+    held->keys.horn = true;
+    SeatDrive::hold(*held, 0, .2f);
+    require(held->tickets.empty(), "nor is one before the wait for the ambulance added to one after it");
 }
 
 void checkPhoneUse(const Catalog& catalog) {

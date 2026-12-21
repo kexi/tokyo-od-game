@@ -167,6 +167,8 @@ struct Driver {
     bool engine = true, belt = false, high = false, hazards = false, blinking = false;
     // The wiper switch: OFF, 間欠, LO and HI, the Web cockpit's steps (and the stalk's INT/LO/HI).
     static constexpr int wiperIntermittent = 1, wiperLow = 2, wiperModes = 4;
+    // The headlight switch: 0 auto, 1 on, 2 off.
+    static constexpr int lampsOff = 2;
     int lights = 0, wipers = 0, indicator = 0;
     float indicatorTurn = 0, wiperPhase = 0;
     float rpm() const;
@@ -453,9 +455,11 @@ struct Game {
     int pilotIndicator(float dt, float request, bool& hold);
     float frontGap() const;
     float stopAhead() const;
-    void checkHorn(float dt);
+    // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
+    void timeHorn(float dt);
+    void checkHorn();
     // 無灯火, 座席ベルト and 警音器: what the driver does in the seat, on whatever road.
-    void checkCabin(float dt);
+    void checkCabin();
     // 携帯電話, as the phone's page is opened.
     void checkPhone();
     uint32_t serial = 0;

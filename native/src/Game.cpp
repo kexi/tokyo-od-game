@@ -243,6 +243,9 @@ void Game::setScreen(Screen next) {
         wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
+        // Every key is let go here, the horn with them. Why not keep its time as the Web does under its
+        // pause: here every page stops the world, also those the Web plays on under (the phone).
+        hornHeld = 0;
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
     }
     screen = next;
@@ -272,6 +275,11 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
     startPoint = point;
     stopGuide();
     didMove = false;
+    // The taxi is gone before resetOnRoad reads the player's own belt and wipers, so hand them over.
+    if (parked) {
+        driver.belt = parked->belt;
+        driver.wipers = parked->wipers;
+    }
     parked.reset();
     walking = false;
     driver.halt();
@@ -292,6 +300,9 @@ string Game::openLink(const Link& link) {
     if (link.weather) {
         prefs.weather = *link.weather;
         driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
+        // From a taxi a start goes back to the player's own car (departFrom).
+        if (parked)
+            parked->wipers = driver.wipers;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -695,9 +706,9 @@ void Game::action(Action a, int n) {
     case Lights:
         driver.lights = (driver.lights + 1) % 3;
         driver.high = false;
-        say(driver.lights == 1   ? "ヘッドライト ON"
-            : driver.lights == 2 ? "ヘッドライト OFF"
-                                 : "オートライト");
+        say(driver.lights == 1                  ? "ヘッドライト ON"
+            : driver.lights == Driver::lampsOff ? "ヘッドライト OFF"
+                                                : "オートライト");
         break;
     case Beam:
         driver.high = !driver.high;
