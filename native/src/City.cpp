@@ -5,6 +5,7 @@
 #include "ExpresswayRules.hpp"
 #include "LaneClearance.hpp"
 #include "LawRules.hpp"
+#include "RampJoin.hpp"
 #include "Traffic.hpp"
 #include <chrono>
 #include <ctime>
@@ -37,6 +38,7 @@ struct Sources {
     Ring stops, painted;
     vector<Road> segments;
     vector<DeckPier> supports;
+    DeckCuts cuts;
     Grid grid{42};
     std::unordered_set<uint64_t> unique;
     Point center;
@@ -338,7 +340,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports, city.decks);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks, source.cuts);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -480,19 +482,27 @@ bool special(const Catalog& catalog, Point p, float pad) {
     }
     return false;
 }
-void architecture(const Catalog& catalog, City& city) {
+void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     auto& land = city.buildingGrid;
+    int cut = 0;
+    auto cutting = cuts.spent;
     auto add = [&](Building b) {
         const auto p = b.box.center();
         if (special(catalog, p, 12))
             return;
         const bool open = openOverStreet(b, city.graph);
+        const auto began = std::chrono::steady_clock::now();
+        cut += cuts.lower(b);
+        cutting += std::chrono::steady_clock::now() - began;
+        // Why it is kept with no walls and not dropped: its site would read as empty ground, and the
+        // footprint below would stand a new block there, across the deck.
+        const bool isFlat = b.top <= b.bottom;
         const int id = int(city.buildings.size());
         land.add(id, b.box.lo, b.box.hi);
-        if (open) {
-            ++city.openStructures;
+        city.openStructures += open;
+        if (open && !isFlat)
             city.roofs.add(id, b.box.lo, b.box.hi);
-        } else {
+        if (!open && !isFlat) {
             for (const auto& [a, c] : b.walls)
                 city.addWall(a, c, b.bottom - 1, b.top);
         }
@@ -504,6 +514,12 @@ void architecture(const Catalog& catalog, City& city) {
                 continue;
             add(b);
         }
+    const bool hasDecks = cuts.size() > 0;
+    if (hasDecks)
+        log("buildings_cut_above_deck",
+            {{"features", cut},
+             {"points", cuts.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(cutting).count()}});
     for (const auto& l : catalog.landmarks) {
         if (distance(l.location.p, city.center) > 2100 || l.model.find("rainbow") != string::npos)
             continue;
@@ -823,6 +839,56 @@ const vector<atlas::IntRing>& Catalog::wardOutline() const {
     });
     return outline;
 }
+const vector<far::LightPath>& Catalog::farPaths() const {
+    std::call_once(farRead, [this] {
+        const auto began = std::chrono::steady_clock::now();
+        // One try round all of it, as the Web's load(): a file that does not read leaves every road dark,
+        // the decks too, and the city draws without the lights.
+        try {
+            const auto data = root / "data";
+            const auto file = readJson(data / "farlights/roads.json");
+            vector<far::RoadRow> rows;
+            for (const auto& r : file.at("roads"))
+                rows.push_back({r.at(0).get<int>(), r.at(1).get<int>() == 1, r.at(2).get<vector<long long>>(),
+                                r.at(3).get<vector<int>>()});
+            const auto roads = far::readRoads(file.at("version").get<int>(), rows);
+            if (!roads)
+                throw std::runtime_error("another version of data/farlights/roads.json");
+            auto streets = far::streetPaths(*roads);
+            // The tiles the constructor reads for the spots. Why read again and not kept from there: the
+            // spots' index drops the structure and the stations' heights, and most starts lay no lights.
+            // Why named copies: a range over a member of a temporary would outlive it (before C++23).
+            const auto meta = readJson(data / "expressway/meta.json");
+            vector<far::DeckChunk> chunks;
+            for (const auto& key : meta.at("tiles")) {
+                const auto path = data / "expressway" / (key.get<string>() + ".json");
+                if (!fs::exists(path))
+                    continue;
+                const auto tile = readJson(path);
+                for (const auto& c : tile.at("chunks"))
+                    chunks.push_back({c.at("run").get<string>(), c.at("cls").get<string>(),
+                                      c.at("structure").get<string>(), c.at("k").get<int>(),
+                                      c.at("lanes").get<int>(), c.at("st").get<vector<double>>()});
+            }
+            // Why the decks always, where the Web lights them only with ?expressway: the Mac always
+            // draws them.
+            auto paths = far::deckPaths(chunks, int(streets.size()));
+            const auto decks = paths.size();
+            paths.insert(paths.end(), std::make_move_iterator(streets.begin()),
+                         std::make_move_iterator(streets.end()));
+            farLightPaths = std::move(paths);
+            const auto spent = std::chrono::steady_clock::now() - began;
+            log("far_paths_read",
+                {{"roads", roads->size()},
+                 {"decks", decks},
+                 {"paths", farLightPaths.size()},
+                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+        } catch (const std::exception& e) {
+            log("far_lights_failed", {{"reason", e.what()}});
+        }
+    });
+    return farLightPaths;
+}
 const Town* Catalog::town(Point p) const {
     for (const auto& t : towns)
         if (t.box.contains(p)) {
@@ -850,6 +916,28 @@ vector<int> Catalog::search(Point p, const string& query, bool stations) const {
     return result;
 }
 
+namespace {
+// The ramps' feet joined to the streets, with one line of what was joined and one for each that was not.
+void joinFeet(const City& city, vector<Road>& segments) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto joined = joinRamps(segments, city.decks);
+    const auto spent = std::chrono::steady_clock::now() - began;
+    const int feet = joined.ahead + joined.inside + joined.steep + int(joined.unattached.size());
+    const bool hasFeet = feet > 0;
+    if (!hasFeet)
+        return;
+    for (const auto& end : joined.unattached)
+        log("ramp_unattached", {{"run", end.run}, {"end", end.start ? "start" : "end"}});
+    log("ramps_joined",
+        {{"feet", feet},
+         {"ahead", joined.ahead},
+         {"inside", joined.inside},
+         {"steep", joined.steep},
+         {"unattached", joined.unattached.size()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+}
+} // namespace
+
 City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday)
     : center(c), survey(std::move(data)) {
     if (const auto t = catalog.town(c))
@@ -873,6 +961,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     streets(*this, source);
     water.build(*this);
     removeViaductPavement(*this, source.segments);
+    joinFeet(*this, source.segments);
     graph.build(std::move(source.segments), polygons);
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
@@ -890,7 +979,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     fitRiverCrossings(*this);
     indexRoadSurfaces();
-    architecture(catalog, *this);
+    architecture(catalog, *this, source.cuts);
     // PLATEAU's 歩道部 come with the inner nine road tiles (Stream::load). Beyond them, and offline,
     // nothing tells a surveyed street from an unsurveyed one, so no 歩道 is planned there.
     if (survey.online()) {
@@ -1059,18 +1148,20 @@ float City::roadHeight(Point p, float last, std::optional<int> layer) const {
     const auto* road = supportingRoad(p, last, layer);
     return road ? road->height(p) : surfaceHeight(p);
 }
+bool City::carFits(Point p, Point dir, float height, bool onStreet) const {
+    if (collision(p, dir, height))
+        return false;
+    if (!onStreet)
+        return true;
+    for (float along : {-2.12f, 0.f, 2.12f})
+        for (float offset : {-.92f, 0.f, .92f})
+            if (onSidewalk(p + dir * along + left(dir) * offset))
+                return false;
+    return !nearCut(p, .92f);
+}
 Match City::spawn(Point p, Point dir, int layer, bool align) const {
     Match result;
     float score = 1e7f;
-    const auto fits = [&](Point q, Point d) {
-        for (float along : {-2.12f, 0.f, 2.12f})
-            for (float offset : {-.92f, 0.f, .92f}) {
-                const auto point = q + d * along + left(d) * offset;
-                if (onSidewalk(point))
-                    return false;
-            }
-        return true;
-    };
     auto search = [&](float range) {
         graph.edges.visit(p, range, [&](int id) {
             const auto& road = graph.roads[id];
@@ -1094,9 +1185,7 @@ Match City::spawn(Point p, Point dir, int layer, bool align) const {
                 const bool intersection = layer == 0 && (junctionGap(q) < 2.5f || blockedByJunction);
                 const float cost = distance(q, p) + (align ? 30.f : 6.f) * (1 - dot(dir, d)) +
                                    (road.width < 5 ? 6.f : 0.f) + (intersection ? 48.f : 0.f);
-                if (cost >= score || cost > range || collision(q, d, road.height(q)))
-                    continue;
-                if (layer == 0 && (!fits(q, d) || nearCut(q, .92f)))
+                if (cost >= score || cost > range || !carFits(q, d, road.height(q), layer == 0))
                     continue;
                 const auto closest = graph.locate(q, 14, d, road.height(q), false, layer);
                 if (!closest || graph.roads[closest.step.edge].layer() != layer ||

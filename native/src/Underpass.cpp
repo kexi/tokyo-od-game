@@ -460,8 +460,9 @@ void City::indexRoadSurfaces() {
             streetDecks.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                             {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
         }
-        const bool street = r.layer() == 0 && !r.bridge && !r.tunnel;
-        if (street) {
+        // A ramp's connector lies on the ground as a street does: the terrain is levelled under it.
+        const bool onGround = (r.layer() == 0 && !r.bridge && !r.tunnel) || r.connector;
+        if (onGround) {
             const float pad = r.width * .5f + shoulderBlend;
             roadBeds.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                          {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});

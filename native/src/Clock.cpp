@@ -84,10 +84,12 @@ Daylight daylightAt(float hour) {
             saturate(1 - std::abs(rise) * 2.55f) * day,
             smoothstep(-elevation, skylight::nightFrom, skylight::nightTo)};
 }
-bool lampsLit(float hour, float rain) {
+bool isRaining(float rain) {
     // The Web's rain is a yes or no. Here drizzle is 0.36 and AMeDAS readings are scaled,
     // so a trace of measured rain below 0.15 leaves the lamps to the sky, as before.
-    const bool raining = rain > .15f;
-    return raining || daylightAt(hour).night > skylight::lampsNight;
+    return rain > .15f;
+}
+bool lampsLit(float hour, float rain) {
+    return isRaining(rain) || daylightAt(hour).night > skylight::lampsNight;
 }
 } // namespace tokyo
