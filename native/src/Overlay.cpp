@@ -527,6 +527,7 @@ struct Overlay::Painter {
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
+            {far::rule::modeLabel, far::mode(prefs.farLights).label, Action::FarLights},
             {cabin::rainGlassLabel, on(prefs.rainGlass), Action::RainGlass},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
@@ -540,15 +541,18 @@ struct Overlay::Painter {
             {"ナビ音声", on(prefs.speech), Action::Speech},
             {"ミニマップ", on(prefs.map), Action::MiniMap},
         };
-        // Two cells a row; the box grows with the rows. Why not a fixed height: each 画質 row added
-        // pushed the note and 完了 off the box. The virtual canvas is 860 high, so 8 rows still fit.
+        // Two cells a row; the box grows with the rows until it would touch the edges of the virtual
+        // canvas (860 high), and from there the rows move closer. Why not a fixed pitch: the ninth row
+        // left 1 above and below the box, and a tenth would push 完了 off the screen.
+        constexpr float above = 110, below = 145, tallest = 860 - 2 * 24;
         const float rows = float((cells.size() + 1) / 2);
-        const float cellsEnd = 110 + rows * 67;
-        auto r = box(723, cellsEnd + 145);
+        const float pitch = std::min(67.f, (tallest - above - below) / rows);
+        const float cellsEnd = above + rows * pitch;
+        auto r = box(723, cellsEnd + below);
         panel(r, "ドライブ設定", "設定と発見したスポットは、この Mac に保存されます。");
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& cell = cells[i];
-            const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + 122 + float(i / 2) * 67, 321, 55};
+            const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + 122 + float(i / 2) * pitch, 321, pitch - 12};
             const bool hot = region(b, cell.action);
             paint.rect(b, hot ? 0x194250 : muted, 1, 10);
             paint.text(cell.name, b.x + 17, b.midY() + 6, 15, white, Font::Strong);

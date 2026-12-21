@@ -209,6 +209,10 @@ struct FrameSlot {
     // resolve reads lit, the HUD, the drops' caps and this slot's field; drops gives the drop pass
     // this slot's packed drops.
     Ref<MTL4::ArgumentTable> culling, resolve, prefilter, probe, drops;
+    // The far lights read the scene's slots, the main view's globals and this slot's parameters. Why
+    // not the main view's own table: its eight buffers are all taken by the indirect draws.
+    Ref<MTL4::ArgumentTable> farLights;
+    Ref<Buffer> farUniforms;
     GlassSlot water;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
     // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
@@ -282,6 +286,8 @@ struct FrameSlot {
         // globals 1, optics 2 (motion blur), windshield 3; lit, HUD, drop caps, field.
         resolve = table(device, 4, 4);
         drops = table(device, 1, 0);
+        farLights = table(device, 3, 0);
+        farUniforms = shared(device, sizeof(far::LightUniforms), "Far lights' parameters");
         water.create(device);
         prefilter = table(device, 3, 1);
         probe = table(device, 3, 1); // optics 2, the frame
@@ -360,6 +366,7 @@ struct FrameSlot {
 struct ActiveViews {
     size_t chunks, batches;
     bool rear, cube, shadow, guides;
+    size_t farLights;
     size_t draws(size_t view) const { return chunks + (view < firstFace ? batches : 0); }
     size_t count() const { return 1 + size_t(shadow) + size_t(rear) + (cube ? 6 : 0); }
     size_t cameras() const { return rear ? 3 : shadow ? 2 : 1; }
@@ -472,11 +479,11 @@ struct GpuDriven::Impl {
         slot.colorKey = colorKey;
         slot.dirty = false;
         for (auto* buffer :
-             {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
-              city.bounds.get(), slot.globals.get(), slot.glass.get(), slot.lights.get(), slot.grid.get(),
-              slot.stats.get(), slot.streams.get(), slot.batches.get(), slot.instances.get(),
-              slot.visible.get(), slot.textures.get(), slot.counts.get(), slot.optics.get(),
-              slot.water.drops.get()})
+             {models.vertices.get(), models.indices.get(),   city.vertices.get(),    city.indices.get(),
+              city.bounds.get(),     slot.globals.get(),     slot.glass.get(),       slot.lights.get(),
+              slot.grid.get(),       slot.stats.get(),       slot.streams.get(),     slot.batches.get(),
+              slot.instances.get(),  slot.visible.get(),     slot.textures.get(),    slot.counts.get(),
+              slot.optics.get(),     slot.water.drops.get(), slot.farUniforms.get(), r.farSlots.get()})
             set->addAllocation(buffer);
         for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
                               r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),
@@ -532,6 +539,9 @@ struct GpuDriven::Impl {
         slot.resolve->setTexture(r.glassCaps->gpuResourceID(), 2);
         slot.resolve->setTexture(slot.water.field->gpuResourceID(), 3);
         slot.drops->setAddress(slot.water.drops->gpuAddress(), 0);
+        slot.farLights->setAddress(r.farSlots->gpuAddress(), 0);
+        slot.farLights->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+        slot.farLights->setAddress(slot.farUniforms->gpuAddress(), 2);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
         slot.prefilter->setTexture(r.color->gpuResourceID(), 0);
@@ -549,7 +559,7 @@ struct GpuDriven::Impl {
             slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 2 + 9 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size();
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -638,6 +648,14 @@ struct GpuDriven::Impl {
         else if (count)
             enc->executeCommandsInBuffer(view.commands.get(),
                                          slot.stats->gpuAddress() + index * sizeof(DrawStats));
+        // The far lights over the drawn city, hidden by its depth, with a table of their own.
+        const bool lit = index == mainView && active.farLights > 0;
+        if (lit) {
+            enc->setRenderPipelineState(r.farGlow.get());
+            enc->setDepthStencilState(r.behindDepth.get());
+            enc->setArgumentTable(slot.farLights.get(), RenderStageVertex);
+            enc->drawPrimitives(PrimitiveTypeTriangleStrip, 0, 4, active.farLights);
+        }
         // After the main pass has sampled the shadow, mirrors and cubemap the
         // next frame can overwrite them. Other auxiliary passes are independent.
         if (index == mainView)
@@ -768,8 +786,13 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     auto& p = *impl;
     auto& slot = p.slots.at(index);
     const auto& objects = slot.prepare(p.r, scene, city, frame);
-    const ActiveViews active{scene.chunks.size(),  objects.size(), frame.cockpit, refresh,
-                             globals.sun.w > .01f, p.pendingGuides};
+    const ActiveViews active{scene.chunks.size(),
+                             objects.size(),
+                             frame.cockpit,
+                             refresh,
+                             globals.sun.w > .01f,
+                             p.pendingGuides,
+                             size_t(far::drawnSlots(scene.farLights, frame.far))};
     size_t total = 1;
     for (const auto& [key, group] : objects)
         total += group.size();
@@ -813,6 +836,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
 
     // Written in place in this slot's shared buffer, which no frame in flight reads.
     *mapped<OpticsUniforms>(slot.optics.get()) = lens;
+    *mapped<far::LightUniforms>(slot.farUniforms.get()) =
+        far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain));
     const auto& mode = optics::bloomMode(frame.effects.bloom);
     const bool ghosts = lens.flare.z > 0;
 
@@ -834,6 +859,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.executions = active.count();
     stats.postPasses = postPasses;
     stats.glassPasses = water ? 1 : 0;
+    stats.farLightSlots = active.farLights;
     stats.bindings = active.count() + 2 + postPasses + stats.glassPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }

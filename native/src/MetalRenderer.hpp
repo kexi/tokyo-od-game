@@ -41,7 +41,13 @@ struct Resources {
     Ref<MTL::RenderPipelineState> bloomPrefilter, bloomDown, bloomUp, bloomIsolate, sunProbe, compose;
     // The windshield's drops as caps into glassCaps (rainGlass.ts's dropMaterial).
     Ref<MTL::RenderPipelineState> glassDrop;
-    Ref<MTL::DepthStencilState> nearDepth, sunDepth;
+    // The far traffic's lights (farLights.ts), added onto the city in its own pass: its depth is not
+    // kept, so a later pass could not hide them behind the buildings and the cabin.
+    Ref<MTL::RenderPipelineState> farGlow;
+    // The scene's slots for them (far::Layout), one element at least; swapped with the scene.
+    Ref<MTL::Buffer> farSlots;
+    // behindDepth tests as nearDepth does and writes nothing: the lights do not hide one another.
+    Ref<MTL::DepthStencilState> nearDepth, sunDepth, behindDepth;
     Ref<MTL::Texture> atlas, guideLayers, shadow, color, msaa, z, output;
     Ref<MTL::Texture> environment, probeDepth, rear, rearDepth, coverage;
     // The bloom chain from 1/2 to 1/32 of the frame, and the frame with the bloom added (the

@@ -263,6 +263,30 @@ OpticsUniforms opticsFor(const Frame& frame, int width, int height) {
     return result;
 }
 
+far::LightUniforms far::uniformsFor(const Layout& layout, const FarFrame& frame, bool raining) {
+    namespace r = rules::far;
+    namespace look = r::LAMP_LOOK;
+    const auto haze = hazeFor(raining);
+    LightUniforms u;
+    u.phase = F4{frame.phase[0], frame.phase[1], frame.phase[2], frame.phase[3]};
+    u.flow = F4{frame.fill[Street], frame.fill[Expressway], frame.lit, drawnReach(layout, frame)};
+    u.near = F4{frame.player.x, frame.player.z, r::NEAR_FADE::from, r::NEAR_FADE::to};
+    u.motion = F4{r::JITTER, 1 / r::FILL_BAND, r::FACING_EDGE, r::FAR_FADE};
+    u.glare =
+        F4{r::GLARE_RADIUS::head, r::GLARE_RADIUS::tail, r::LAMP_RADIANCE::head, r::LAMP_RADIANCE::tail};
+    u.warm = F4{look::warm[0], look::warm[1], look::warm[2], look::dimmest};
+    u.cool = F4{look::cool[0], look::cool[1], look::cool[2], look::brightest};
+    u.red = F4{look::red[0], look::red[1], look::red[2], r::LEAST_SHOWN};
+    u.point = F4{r::POINT::minPx, r::POINT::leastDim, r::PULL::share, r::PULL::leastM};
+    u.haze = F4{haze.extinction, haze.height, haze.ground, r::LIGHT_FLOOR};
+    u.level = F4{r::LEVEL_RISE, 0, 0, 0};
+    u.cars = simd_uint4{unsigned(r::CAR_CYCLE), unsigned(r::EXPRESSWAY_KIND), unsigned(r::ENDS_first),
+                        unsigned(r::ENDS_last)};
+    u.pcg = simd_uint4{r::PCG_MULTIPLIER, r::PCG_INCREMENT, r::PCG_WORD, r::PCG_OUT_SHIFT};
+    u.shift = simd_uint4{r::PCG_SHIFT, r::PCG_SHIFT_BASE, 0, 0};
+    return u;
+}
+
 Measure measure(const Picture& image, std::array<double, 4> rect, double above) {
     Measure result;
     if (!image)

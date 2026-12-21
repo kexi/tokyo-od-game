@@ -29,6 +29,9 @@ struct FrameStats {
     // The windshield's drop pass with the frame's mipmaps, drawn on the frames glassWet allows.
     // Counted apart from postPasses, which the 画質 mode alone decides.
     uint64_t glassPasses = 0;
+    // The far traffic's lights: slots drawn as quads in one instanced draw of the main pass, 0 where
+    // none is lit. Like the sky, that draw is not in draws, executions or triangles.
+    uint64_t farLightSlots = 0;
 };
 class Renderer {
   public:
