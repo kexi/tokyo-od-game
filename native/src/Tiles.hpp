@@ -1,4 +1,5 @@
 #pragma once
+#include "Arrival.hpp"
 #include "City.hpp"
 #include "Tide.hpp"
 #include <functional>
@@ -49,7 +50,8 @@ class Stream {
     ~Stream();
     Stream(const Stream&) = delete;
     Stream& operator=(const Stream&) = delete;
-    Survey load(Point center, bool buildings = true);
+    // `progress`, if any, is told each stage and each job done, for the loading screens.
+    Survey load(Point center, bool buildings = true, arrival::Progress* progress = nullptr);
     // The live feeds: AMeDAS and the Toei buses, and the tide table of tideYear unless 0. The
     // desktop alone calls it; the API never downloads the tide (see knowledge/mac-tide.md).
     Live live(int tideYear = 0);

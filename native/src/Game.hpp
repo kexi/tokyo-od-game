@@ -1,4 +1,5 @@
 #pragma once
+#include "Arrival.hpp"
 #include "Cabin.hpp"
 #include "Clock.hpp"
 #include "LawRules.hpp"
@@ -211,6 +212,11 @@ struct Environment {
     Weather weather;
     vector<BusLocation> buses;
     bool loading = false;
+    // Of the region loading, how much is in (0..1).
+    float loaded = 0;
+    // The loading screen over a start or a warp, the desktop's alone (Platform.cpp Journey::cover): the
+    // API builds its regions between two answers and never shows one.
+    std::optional<arrival::Cover> arrival;
     string hardware;
     float fps = 0;
 };
@@ -322,6 +328,12 @@ struct Game {
     // put each of them 8 bytes off their alignment.
     RainSim glassRain = windshieldRain();
     bool playing() const { return screen == Screen::Road; }
+    // On the title or a page opened over it.
+    bool onTitle() const {
+        return screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    }
+    // Under the loading screen: the world is held, and no key or click reaches it.
+    bool covered() const { return environment.arrival && environment.arrival->opaque(); }
     bool inTaxi() const { return parked.has_value(); }
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.

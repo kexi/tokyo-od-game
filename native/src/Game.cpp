@@ -297,13 +297,13 @@ string Game::openLink(const Link& link) {
         place = catalog.places.at(hits.front());
     }
     // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
-    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    const bool fromTitle = onTitle();
     if (link.kind == Link::Kind::Start) {
         departFrom(place);
-        setScreen(onTitle ? Screen::Title : Screen::Road);
+        setScreen(fromTitle ? Screen::Title : Screen::Road);
         return "start";
     }
-    if (onTitle)
+    if (fromTitle)
         action(Action::Start);
     guideTo(place);
     setScreen(Screen::Road);
@@ -453,6 +453,11 @@ void Game::action(Action a, int n) {
         prefs.hud = !prefs.hud;
         return;
     }
+    // Pause alone gets through, and once: the window losing its focus must still leave the car
+    // stopped when the screen lifts.
+    const bool swallowed = covered() && !(a == Pause && playing());
+    if (swallowed)
+        return;
     if (onAtlas() && mapAction(a, n))
         return;
     if (a == Accept) {
