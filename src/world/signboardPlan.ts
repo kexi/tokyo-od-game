@@ -235,8 +235,8 @@ export function wholeWalls(walls: readonly Wall[]): Wall[] {
 }
 
 /**
- * The walls that face a street within SIGNBOARD_WALL.maxSetback of its edge, the widest road first,
- * then the longest wall.
+ * The walls that face a street within SIGNBOARD_WALL.maxSetback of its edge, by wallRank, then the
+ * widest road first, then the longest wall.
  */
 export function streetWalls(
   walls: readonly Wall[],
@@ -283,10 +283,19 @@ export function streetWalls(
     const chosen = best ?? paved;
     if (chosen) found.push(chosen);
   }
-  // The walls found across a 歩道 drawn come after the rest: a building's columns go where they went before.
-  return found.toSorted(
-    (a, b) => Number(a.paved) - Number(b.paved) || b.road - a.road || b.length - a.length,
-  );
+  return found.toSorted((a, b) => wallRank(a) - wallRank(b) || b.road - a.road || b.length - a.length);
+}
+
+/**
+ * Which walls get the signs first: the walls found across a 歩道 drawn come after the rest, so that a
+ * building's columns go where they went before that was read; but an alley's walls (SIGNBOARD_WALL.alley)
+ * come after both, for a building that runs through from a shopping street to the alley behind it has its
+ * front on the street. Why not the widest road first, paved or not: at 高円寺 the signs then left the
+ * walls they hung on for ones behind the wires.
+ */
+function wallRank({ road, paved }: StreetWall): number {
+  const isAlley = road < SIGNBOARD_WALL.value.alley;
+  return (isAlley ? 2 : 0) + (paved ? 1 : 0);
 }
 
 /** The step (m) of the walk from a wall across the 歩道 drawn, and the longest unpaved gap it steps over. */
@@ -311,6 +320,21 @@ export function pavedSetback(
   byWidth: number,
   isPaving: (x: number, z: number) => boolean,
 ): number {
+  return pavedRun(wallAt, roadAt, toRoad, byWidth, isPaving).setback;
+}
+
+/**
+ * The walk of pavedSetback, with what it met (for the debug readout, Signboards.explain): where the
+ * paving begins (`start`, m from the wall; null: not within maxSetback), the last paved step before a
+ * hole longer than PAVED_HOLE or the 幅員's edge (`lastPaved`), and the setback it makes.
+ */
+export function pavedRun(
+  wallAt: { x: number; z: number },
+  roadAt: { x: number; z: number },
+  toRoad: number,
+  byWidth: number,
+  isPaving: (x: number, z: number) => boolean,
+): { start: number | null; lastPaved: number | null; setback: number } {
   const { maxSetback } = SIGNBOARD_WALL.value;
   const ux = (roadAt.x - wallAt.x) / toRoad;
   const uz = (roadAt.z - wallAt.z) / toRoad;
@@ -318,7 +342,8 @@ export function pavedSetback(
   let l = OFF_WALL;
   while (l <= maxSetback && !isPavedAt(l)) l += PAVED_STEP;
   const isPavingNear = l <= maxSetback;
-  if (!isPavingNear) return Infinity;
+  if (!isPavingNear) return { start: null, lastPaved: null, setback: Infinity };
+  const start = l;
   const gap = l - OFF_WALL;
   let lastPaved = l;
   while (l < byWidth && l - lastPaved <= PAVED_HOLE) {
@@ -326,8 +351,76 @@ export function pavedSetback(
     if (isPavedAt(l)) lastPaved = l;
   }
   const isShortOfStreet = byWidth - lastPaved > maxSetback;
-  if (isShortOfStreet) return Infinity;
-  return gap;
+  return { start, lastPaved, setback: isShortOfStreet ? Infinity : gap };
+}
+
+/** One street a wall was weighed against (explainWalls). */
+export type WallStreet = {
+  segId: number;
+  width: number;
+  /** Wall's middle to the centreline, and past the 幅員's edge (m). */
+  dist: number;
+  setback: number;
+  /** Cosine between the wall's outward normal and the way to the street. */
+  facing: number;
+  /** Whether carriagewaysAt(maxSetback + pavedReach) returns it (streetWalls only sees those). */
+  listed: boolean;
+  isSignStreet: boolean;
+  paved: ReturnType<typeof pavedRun> | null;
+};
+
+/**
+ * Why a building's walls face a street or not: every whole wall, with every street within
+ * maxSetback + pavedReach of its middle (all the segments, not only those carriagewaysAt lists), and
+ * what streetWalls made of it. Debug only (Signboards.explain): it walks every segment.
+ */
+export function explainWalls(
+  walls: readonly Wall[],
+  graph: SignStreet,
+  isPaving: (x: number, z: number) => boolean,
+): Array<{
+  wall: Wall;
+  length: number;
+  ox: number;
+  oz: number;
+  streets: WallStreet[];
+  chosen: StreetWall | null;
+}> {
+  const { maxSetback, pavedReach } = SIGNBOARD_WALL.value;
+  const whole = wholeWalls(walls);
+  return whole.map((wall) => {
+    const dx = wall.bx - wall.ax;
+    const dz = wall.bz - wall.az;
+    const length = Math.hypot(dx, dz);
+    const ox = -dz / (length || 1);
+    const oz = dx / (length || 1);
+    const at = new Vector3((wall.ax + wall.bx) / 2, 0, (wall.az + wall.bz) / 2);
+    const listed = new Set(graph.carriagewaysAt(at, maxSetback + pavedReach).map(({ seg }) => seg.id));
+    const streets: WallStreet[] = [];
+    for (const seg of graph.segments) {
+      const on = graph.nearestOn(seg, at);
+      const setback = on.dist - seg.line.width / 2;
+      const isFar = setback >= maxSetback + pavedReach;
+      if (isFar) continue;
+      const road = new Vector3();
+      graph.sample(seg, on.s, road);
+      const toRoad = Math.max(on.dist, 1e-6);
+      const facing = ((road.x - at.x) * ox + (road.z - at.z) * oz) / toRoad;
+      const isPast = setback >= maxSetback;
+      streets.push({
+        segId: seg.id,
+        width: seg.line.width,
+        dist: on.dist,
+        setback,
+        facing,
+        listed: listed.has(seg.id),
+        isSignStreet: isSignStreet(seg),
+        paved: isPast ? pavedRun(at, road, toRoad, setback, isPaving) : null,
+      });
+    }
+    const chosen = streetWalls([wall], graph, isPaving)[0] ?? null;
+    return { wall, length, ox, oz, streets: streets.toSorted((a, b) => a.setback - b.setback), chosen };
+  });
 }
 
 /** Columns on one building keep this far apart (m). */
