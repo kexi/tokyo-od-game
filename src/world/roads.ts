@@ -164,6 +164,15 @@ export function speedLimit(seg: Segment): number {
   return seg.limit ?? estimatedLimit(seg.line);
 }
 
+/** The statutory limit of a road with a centre line, and of the 都市高速 (km/h, 施行令 第11条). */
+export const STATUTORY_LIMIT_KMH = 60;
+
+/** The statutory limit of other ordinary roads (km/h, 施行令 第11条). */
+export const NARROW_LIMIT_KMH = 30;
+
+/** A carriageway at least this wide (m, its line's width) stands in for a centre line. */
+export const CENTRE_LINE_WIDTH_M = 5.5;
+
 /**
  * Speed limit without 規制速度 data: the statutory limit (施行令 第11条, amended 2026-09-01) is
  * 60 km/h only on roads with a centre line / lanes / divided carriageway and 30 km/h on other
@@ -172,8 +181,8 @@ export function speedLimit(seg: Segment): number {
 export function estimatedLimit(line: RoadLine): number {
   // The 都市高速 is a 自動車専用道路, not a 高速自動車国道 (100 km/h, 施行令 第27条), so the ordinary 60 km/h
   // applies wherever no limit is posted.
-  if (isExpressway(line)) return 60;
-  return line.width >= 5.5 ? 60 : 30;
+  if (isExpressway(line)) return STATUTORY_LIMIT_KMH;
+  return line.width >= CENTRE_LINE_WIDTH_M ? STATUTORY_LIMIT_KMH : NARROW_LIMIT_KMH;
 }
 
 /**

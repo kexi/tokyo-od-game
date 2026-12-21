@@ -3,6 +3,7 @@
 #include "Data.hpp"
 #include "Expressway.hpp"
 #include "LaneClearance.hpp"
+#include "LawRules.hpp"
 #include "Traffic.hpp"
 #include <chrono>
 #include <ctime>
@@ -226,6 +227,8 @@ struct Sources {
                 divided ? separation[separation.size() / 2] : 0.f};
     }
     void match(Road& road) const {
+        // The width surveyed (GSI, the Web build's line.width) before lane data and the lanes widen it.
+        const float surveyed = road.width;
         const auto p = (road.a + road.b) * .5f, dir = road.direction();
         std::array<float, Rule::Count> best;
         best.fill(1e4f);
@@ -268,7 +271,10 @@ struct Sources {
             road.backward = road.forward ? 0 : n;
         }
         road.width = std::max(road.width, std::min(3.f * (road.forward + road.backward), road.width + 1.25f));
-        road.limit = road.width >= 6 ? 60 : 30;
+        // roads.ts estimatedLimit. Why not the width just above: widened to fit two lanes, a 4.3 m
+        // street (GSI's class 3–5.5 m) became 5.55 m and would take the 60 km/h of a centre line.
+        const bool hasCentreLine = surveyed >= law::centreLineWidthM;
+        road.limit = int(hasCentreLine ? law::statutoryLimitKmh : law::narrowLimitKmh);
         if (auto hint = evidence[Rule::Speed]) {
             road.limit = hint->value;
             road.posted = true;
