@@ -1535,7 +1535,7 @@ export const en: Messages = {
   "talk.aiCancel": "Stop the download",
   "talk.voiceToggle": "Voice",
   "talk.voiceToggleTitle":
-    "Speak in the selected language (Japanese: sanoTTS-jp; English and Chinese: sanoTTS)",
+    "Speak in the selected language (Japanese: chibi-tts; English and Chinese: sanoTTS)",
   "talk.partnerSub": "{role}, {age} ({place})",
   "talk.age": "in their {n}s",
   "talk.role.office": "office worker",

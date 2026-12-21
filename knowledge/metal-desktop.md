@@ -1,13 +1,15 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、ログ破損時の検出を同じ入力で確かめる手順と限界。
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、フロントガラスの雨粒のシミュレーション、ログ破損時の検出を同じ入力で確かめる手順と限界。
 tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
 updated: { by: claude, at: 2026-12-20T11:40:00Z }
 verified:
+  - { by: "process:drive-tests-rain-glass", at: 2026-12-20T04:52:16Z }
+  - { by: "process:cabin-rain-jsonl-replay", at: 2026-12-20T04:57:00Z }
   - { by: "process:measure-offline-routes-log-session", at: 2026-12-20T11:40:00Z }
   - { by: "process:drive-tests-begin-guard-mutation", at: 2026-12-20T11:10:00Z }
   - { by: "process:pilot-trips-b0-review2", at: 2026-12-20T04:08:00Z }
@@ -53,6 +55,9 @@ sources:
   - { resource: native/src/Cabin.hpp }
   - { resource: native/CabinRules.cmake }
   - { resource: src/game/rainGlass.ts }
+  - { resource: native/src/RainGlass.cpp }
+  - { resource: native/tests/RainGlass.cpp }
+  - { resource: native/tests/cabin-rain.jsonl }
   - { resource: src/world/weatherSpells.ts }
   - { resource: native/tests/CheckCabin.cmake }
   - { resource: native/src/Driving.cpp }
@@ -279,6 +284,30 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 - ガラスの矩形を青、右と左の拭き跡の扇形を緑と赤で塗る一時的なシェーダー（コミットしない）で、0.4 秒おきの 4 枚と加速・制動・旋回を両レンダラーで撮った。右（運転席側）の扇形の縁は腕のメッシュに沿う。左（助手席側）は、腕のメッシュがガラス面から 2〜3 cm 外にあり視線がガラスに浅く当たるため、縁が見えている腕より約 5°（1920×1080 で約 48 px）手前（下）に見える。CPU で求めた「ガラス面上のブレード先端」の画面位置は扇形の角と一致するので、シェーダーの誤りではなく視差。表も glb も Web と共有なので Web でも同じ。ブレードの接地線で拭くか腕の見かけに合わせるかは 15-D で Web と一緒に決める。ガラスの下端はどの傾きでもカウルと同じ画面位置に留まった。
 - 直接描画と Metal 4 は、ワイパー 4 枚と傾き 3 枚で fuzz 4% の差 0 px。`just check-renderers`（Metal の API 検証とシェーダー検証あり）は 10 視点 × 2 回とも `changedFraction` 0。
 - 性能: 足したのはフレームごとの 128 バイトの uniform と、もともとあった交点計算の定数を uniform の読み出しに替えたことだけ。`out/drive --benchmark --tiles .qa/mac/tiles --preset cabin --mode throughput --frames 2400` を変更前（`1aa71d28`）と変更後で 2 回ずつ測った（同じ作業ツリーで入れ替えてビルド。別の作業ツリーのビルドが同時に走っていたので揺れが大きい）。フレームの中央値は、直接描画の CPU が 3.48 / 3.10 ms → 2.22 / 2.90 ms、GPU が 3.37 / 3.37 ms → 3.71 / 3.22 ms、Metal 4 の CPU が 0.78 / 0.50 ms → 0.70 / 0.41 ms、GPU が 4.24 / 5.71 ms → 4.53 / 5.81 ms。同じ版の 2 回の間の揺れ（Metal 4 の GPU で 4.24 と 5.71 ms）の中に収まり、変更による差は読み取れない。
+
+## フロントガラスの雨粒のシミュレーション（RainSim）
+
+- `src/game/rainGlass.ts` の `RainSim`（着水・保持と滑り・風での吹き上げ・合体・尾の水滴・分裂・ワイパーの拭き取りと押し上げ・微小水滴の場・膜）を [RainGlass.cpp](../native/src/RainGlass.cpp) に行ごとに移した。粒は double の並列配列、場（水深・膜・しきい値）は float、`fieldBytes` は 1 セル 2 バイト、乱数は Web と同じ mulberry32（`Math.imul`・`>>>` を uint32 の演算に置き換え、seed 1 と 20261005 の先頭の値が node と一致）。`Game::tick` のワイパー更新の直後に、運転席視点（`Game::driverSeat()`: `camera == 1` で、徒歩・タクシー・タイトルでない。後ろを見ている間も含む）の間だけ毎 tick 1/120 s ずつ進める。Web も `cockpit.update()` の先頭で `!this.active` なら戻り（`src/game/cockpit.ts`）、`sim.step` を呼ぶのはその中の `updateWipers` だけで、`cockpit.setActive(isInCar && chase.mode === "cockpit" && !isFilmed)`（`src/main.ts`）なので、追従視点・徒歩・タクシーではガラスが止まる。乾いていても進め、腕の前回の角を追わせる。
+  - 訂正: 最初の版（`ae3e23fa`）は計画の「Web も視点に依らない（cockpit.ts:345-346）」に従って全視点で進め、ここにもそう書いていた。これは `updateWipers` の中だけを読んだ誤りで、レビューで `update()` の先頭の早期リターンが見つかった。Mac が違える理由（描くのは運転席だけ）も無く、運転席以外でも雨の間 1 tick 約 144〜280 µs を払うだけだったので、Web に合わせた。
+- 定数は [CabinRules.cmake](../native/CabinRules.cmake) が `rainGlass.ts` から `tokyo::rain` に double で読む（ワイパーの表と寸法も double で別に出す。float の `cabin_number` は `1.0e-3` の指数表記を読めず、体積の 1e-12 の釣り合いも保てないため）。式の中のリテラルを正規表現で読む代わりに、Web 側で値と計算順を変えずに名前を付けた: `CONTACT_DEG`（60）、`FILM_FULL_SHARE`（0.04）、Marshall–Palmer の `MP_SLOPE`（4.1）・`MP_EXPONENT`（−0.21）・`MM_H_PER_M_S`（3.6e6）、`MAX_DROPS`（1000）、`GLASS_SEED`（20261005）、描画の `RUNNING_SPEED`（2e-3）・`TAIL_SPEED`（0.15）・`TAIL_MAX`（1.6）。
+  - レビューで、式の中の調整値がまだ約 20 個 C++ に写されていると指摘された（Web が調整し直すと Mac が黙ってずれ、性質のテストは境界が広くて落ちない）。同じやり方で名前を付けて読むようにした: しきい値の散らばり `THRESHOLD_MIN`・`THRESHOLD_SPAN`、上限での入れ替えの試行 `EVICT_TRIES`、飛沫の `SPLASH_STEP`・`SPLASH_PIECES_MAX`・`SPLASH_SPREAD`・`SPLASH_SHARE_MIN`、気流の分布 `AIR_BASE`・`AIR_GAIN`、保持力 `HOLD_BASE`・`HOLD_GAIN`、蛇行 `WANDER_SCALE`・`WANDER_OFFSET`、尾の粒 `TRAIL_SHARE_MIN`・`TRAIL_SHARE_SPAN`・`TRAIL_BACK`、分裂 `SPLIT_GAP`、押し上げ `DEPOSIT_LEAD_DEG`・`DEPOSIT_SIZE_MIN`・`DEPOSIT_SIZE_SPAN`・`DEPOSIT_MIST`、合体で残す量 `COARSEN_KEEP`、膜の打ち切り `FILM_CUTOFF`、乾いたとみなす量 `TRACE_DIVISOR`、蒸発で消える大きさ `DRIED_A2`、被覆の表 `COVER_STEPS`・`COVER_RANGE`。
+  - 計算の形は変えていない（割り算は割り算のまま、`2 * DEG` は `DEPOSIT_LEAD_DEG * DEG`）。名前付けの前後で Web の `RainSim` を同じ入力（seed 20261005、30 mm/h の 30 秒で停車→30 m/s→8 m/s・ワイパーあり、その後 10 秒止む）で 4,800 step 回し、600 step ごとの粒数・体積と、x・a・`fieldBytes` の SHA-256 が一致した。native も `cabin-rain.jsonl` の `state.glass`（697 粒・2908.256 mm³・膜 0.953）が前と同じ。`tests/rainGlass.test.ts` の 13 件と `tsc --noEmit` も通した。
+  - C++ に残る数は、式の一部で調整値でないものだけ: ½ρu² の 0.5、球の体積の π/6、分裂の ∛2、smoothstep の 3 と 2、ノイズの中心の 0.5、乱数の中心の 0.5、セルの中心の 0.5、掃いた幅の 2a、Λ を 1/mm から 1/m にする 1000、被覆のバイトの 255、蒸発の a² の 2、mulberry32 と hash2 の定数（node の値との一致を検査）、丸め誤差よけの 1e-9・1e-7・1e-6・1e-4・1e-3。C++ で計算するのは Web も式で作る値（球冠の体積係数 KAPPA、FRONTAL、格子の数とセルの寸法、被覆の表）。
+- 設定は `Preferences::rainGlass`（既定 ON、保存キー `rainGlass`）。Web の画質設定「フロントガラスの雨粒」に当たるが、Mac の画質は解像度だけなので独立の項目にした（設定画面の行は 15-D）。API は `configure` の `rainGlass`、状態は `state.options.rainGlass` と `state.glass`（`drops`・`dropVolumeMm3`・`wetShare`＝微小水滴の被覆の平均・`film`＝膜の最大・`dry`）。描画へは `Frame::glass`（非所有のポインタ、OFF なら null）で貸す。`Frame` はリプレイの 240 枚に複製されるので、1000 粒と 320 × 180 の場は持たせない。そのためリプレイの画面は今のガラスを見せる（リプレイ中はガラスを進めない）。粒の描画用の詰め替え `packDrops`（`DropInstance`）も置いた。使うのは 15-D。
+- Web と違うところ（理由）:
+  - ワイパーが通るセルの角度順の表は、全シミュレーションで 1 つを共有して初回に作る（Web は RainSim ごとに作る）。テストが Game を何百も作り、そのたびに 115,200 回の atan2 と 2 回の並べ替えを払うため。値は同じ（安定ソートで同じ角度のセルの順も保つ）。
+  - OFF にするとガラスを乾かす（計画の指示）。Web は唯一の `RainGlass` を進めないだけで作り直さない（`cockpit.ts` の `rain` は 1 個で、`graphics.ts` の rainGlass 項目に再読み込みも無い）ので、ON に戻すと前の粒がそのまま見える。Mac は OFF の間の古い粒を戻さない。作り直しは、設定を変える各所（configure、設定画面、保存の読み込み）ではなく `Game::tick` で行う（一度でも進めたガラスなら新しい `windshieldRain()` にする）。どの経路で OFF にしても同じ次の tick で乾く。
+  - Web では運転席以外の視点でワイパーの位相もガラスと一緒に止まる（`updateWipers` が `cockpit.update()` の中にあるため）。Mac のワイパーは 15-B から全視点で動く。そのため運転席に戻った最初の step では腕の前回の角が古く、その間に腕が動いた帯を一度に拭く（上端での折り返しにあたれば押し上げも起こる）。腕が実際に動いた範囲なので見た目の破綻にはならないと判断し、ワイパーを Web のように止めることはしなかった。
+  - tick の dt は float の 1/120 ではなく double の 1/120 を渡す。float では余りが積もり、約 44 時間ごとに 1 tick で 2 歩進むため。場の更新は 1/120 を 4 回足すと 1/30 にちょうど届き、30 Hz（node でも同じ）。
+  - 被覆のバイトの添字は、範囲外を Web の `| 0` のように折り返さず 256 で頭打ちにしてから整数にする（C++ で範囲外の double を整数にするのは未定義のため）。水深が MICRO_SCALE の 8 倍を超えた時点で表は 255 なので、通常の範囲では同じ値になる。
+  - pow・exp・atan2 の末尾のビットは V8 と一致しないので、Web との数値の一致は求めず、性質（下のテスト）を Web のテストと同じ境界値で合わせた。
+- トンネルの中でも雨量を減らさない（Web と同じ、オーケストレーターの決定）。
+
+検証（M2 Max、`claude/mac-15c-cabin`）:
+
+- `drive-tests` の `checkRainGlass`（`tests/rainGlass.test.ts` と同じ保証と境界値）: 触れた 1.0 mm と 0.8 mm の粒が 1 つになり体積の相対誤差 1e-12 未満・半径 1e-9 以内。SLIDE_RADIUS が 2〜3 mm、1 mm の粒は 1 秒後も y 0.6（5e-10 以内）、4.5 mm の粒は 2 cm 以上下がる。40 km/h で 2 mm の粒は動かず 100 km/h で 5 cm 以上上がる。1/30 と 1/144 の刻みで 1 秒後の y の差 5e-7 未満。5 mm の粒が滑ると 1.5 mm 未満の粒が 3 個以上。ブレードの帯の粒は消え、rOut + 4 cm の粒は残る。50 mm/h で上限 300 にちょうど届き超えない。rainFlux(8, 80 km/h) は停車の 2.5 倍超、雨 0 の粒は 0。雨が無ければ 2 秒後も乾いている。8 mm/h の 3 秒でガラスの両端 10% に粒が届く。膜は乾いたガラスで 0、4 mm/h で 9.75 秒拭くと 0.9 超、雨が止んで 30 秒拭くと 0。mulberry32 と hash2（負のセルを含む）が node の値と一致。`packDrops` の半径・尾・向き。`checkGlassWiring`: 運転席で雨の 10 秒の走行で粒が付き `Frame::glass` に渡る（ワイパー OFF なら膜 0）、同じ 10 秒を 2 回流すと粒数・体積・場のバイトが一致、ワイパー LO で膜の最大が 0.5 を超える（ワイパーの角が Game 経由でシミュレーションに届く）、追従視点の 10 秒では乾いたまま、OFF の次の tick で乾き `Frame::glass` が null。`checkSettings`: 保存キー `rainGlass` の往復と、キーの無い古い保存で ON。
+- [cabin-rain.jsonl](../native/tests/cabin-rain.jsonl): 雨・ワイパー OFF の停車 3 秒で 697 粒（2,908 mm³、被覆 0.027）、LO で 3 秒拭くと膜の最大 0.953、`rainGlass=false` の 1 tick 後に乾く。ON に戻して追従視点で 3 秒降らせても乾いたまま、運転席に戻して 1 秒で粒が付く。`just test-mac` の `cabin-rain`（ctest）で毎回流す（GPU を使わない）。`out/drive --replay` の応答の `state.glass` は 20 行とも元と一致。
+- 負荷: `drive-tests` の `rain_glass_measured`（8 mm/h・40 km/h・ワイパー LO、7200 step = 60 秒）が 1.04 秒（1 tick 約 144 µs、粒は上限近くの 971 個）。別の作業ツリーのビルドが並行して走り load average が 20〜36 の中での値で、main を取り込んだ後に load average 270〜350 の中で測り直すと 1.28〜2.00 秒だった。静かな機械ではもっと短い。60 fps の 1 フレーム（2 tick）では約 0.3 ms で、運転席視点で雨の間だけ main スレッドに乗る。乾いていれば 1 tick は格子の初期化（34 KB）と空の走査だけ。標本を取ると、時間の多くは場の更新（30 Hz で 57,600 セル）と合体の近傍探索で、どちらも Web と同じ計算。`just check-mac-weather` は視点を指定しない（追従視点）ので、運転席だけで進めるようにした後はガラスを進めず、この負荷は乗らない（全視点で進めていた最初の版では、最長 108,000 tick の雨の経路 1 本あたり最大でおよそ 15 秒延びる見込みだった）。
 
 ## リンク（URL スキーム）で開く
 

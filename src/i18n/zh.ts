@@ -1457,7 +1457,7 @@ export const zh: Messages = {
   "talk.aiEnable": "使用对话 AI（Gemma 4）",
   "talk.aiCancel": "停止下载",
   "talk.voiceToggle": "语音",
-  "talk.voiceToggleTitle": "用所选语言说话（日语：sanoTTS-jp；英语和中文：sanoTTS）",
+  "talk.voiceToggleTitle": "用所选语言说话（日语：chibi-tts；英语和中文：sanoTTS）",
   "talk.partnerSub": "{age}·{role}（{place}）",
   "talk.age": "{n}多岁",
   "talk.role.office": "公司职员",

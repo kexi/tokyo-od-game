@@ -10,6 +10,7 @@
 #include <memory_resource>
 
 namespace tokyo {
+class RainSim;
 struct Vertex {
     F3 p, normal;
     F4 color;
@@ -177,6 +178,10 @@ struct Frame {
     // Rain on the windshield in mm/h (Preferences::rainMmH): the drops on the glass take the Web's
     // rate, not the 0-1 factor above that the spray and the road sheen use.
     float rainMmH = 0;
+    // The windshield's drops while フロントガラスの雨粒 is on, borrowed from the Game: a Frame is
+    // copied into the replay's 240 frames, and 1000 drops and a 320 × 180 field each would not fit.
+    // A replayed frame therefore shows the glass as it is now, which the replay does not step.
+    const RainSim* glass = nullptr;
     // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
     float tide = 0;
     bool showCar = true, cockpit = false, headlights = false, sheltered = false, dayOff = false;
