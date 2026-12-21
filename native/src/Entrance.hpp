@@ -1,13 +1,14 @@
 #pragma once
 #include "Core.hpp"
+#include "Models.hpp"
 
 namespace tokyo {
 struct City;
 }
 // What stands at a 都市高速 entrance on its ramp (src/world/entranceMarks.ts): the 立入防止カラー舗装 at the
 // mouth, the two boards on the walls there, and the ETC gate up the ramp with 「ETC」 on the lane before
-// it. Planned from the deck pieces of the built city, not from the data's stations, so it lies on the deck
-// as drawn.
+// it, its bar up while a car is there. Planned from the deck pieces of the built city, not from the data's
+// stations, so it lies on the deck as drawn.
 namespace tokyo::entrance {
 // A point in plan and its height (T.P. m).
 struct Spot {
@@ -15,7 +16,7 @@ struct Spot {
     float y = 0;
 };
 // The pictures, in the order of rules::entrance::sheetRegions.
-enum class Art { Banner, KeepOut, EtcBoard, RoadText };
+enum class Art { Banner, KeepOut, EtcBoard, RoadText, BarStripes };
 // The name a picture's layer is loaded under (Assets).
 const char* layerName(Art picture);
 // A painted quad: bottom-left, bottom-right, top-right, top-left as its picture lies, seen from the side
@@ -52,6 +53,13 @@ struct Gate {
     // Placed at the OSM 料金所 on the ramp, or in the assumed range.
     bool atBooth = false;
 };
+// The bar of the gate on `run`'s ramp: how far it is turned up from across the lane (rad).
+struct Bar {
+    string run;
+    float angle = 0;
+    // Up by enough to count as open (EntranceMarks.counts).
+    bool open() const;
+};
 struct Plan {
     string run, name;
     Spot mouth;
@@ -69,4 +77,11 @@ Plan planMarks(const City& city, const string& run, std::span<const Point> booth
 std::optional<double> boothAlong(const City& city, const string& run, std::span<const Point> booths);
 // The city's entrances whose whole ramp is drawn, each with a log line.
 vector<Plan> planEntrances(const City& city, std::span<const Point> booths);
+// Whether a vehicle at `p`, standing at the height `y`, is at the gate: on its carriageway from the
+// trigger's reach before it to a little past it. The height keeps the street under a viaduct out.
+bool isAtGate(const Gate& gate, Point p, float y);
+// The angle after `dt` seconds of turning up (a car is at the gate) or down.
+float turnBar(float angle, bool up, float dt);
+// Where the bar's model (Assets "gateBar", 1 m along +x from its hinge) lies turned up by `angle`.
+Mat barPose(const Gate& gate, float angle);
 } // namespace tokyo::entrance

@@ -895,6 +895,31 @@ void Game::rainOnGlass() {
                    {prefs.rainMmH(environment.weather), driver.speed, {angles[0], angles[1]}});
     glassStepped = true;
 }
+void Game::turnGateBars(float dt) {
+    for (const auto& plan : city->entrances) {
+        if (!plan.gate)
+            continue;
+        const auto here = [&](const Pose& car) { return entrance::isAtGate(*plan.gate, car.p, car.height); };
+        // The player's car on foot and in a taxi too, unlike the Web (main.ts passes it only while it is
+        // driven): it still stands there, and the bar would come down through it.
+        const bool wanted =
+            here(driver.car) || (parked && here(parked->car)) ||
+            std::ranges::any_of(traffic.cars, [&](const Traffic::Driver& other) { return here(other.pose); });
+        auto bar = std::ranges::find(gateBars, plan.run, &entrance::Bar::run);
+        const bool resting = bar == gateBars.end();
+        if (resting && !wanted)
+            continue;
+        if (resting) {
+            bar = gateBars.insert(bar, {plan.run, 0});
+            log("gate_bar", {{"run", plan.run}, {"open", true}});
+        }
+        bar->angle = entrance::turnBar(bar->angle, wanted, dt);
+        if (bar->angle > 0)
+            continue;
+        gateBars.erase(bar);
+        log("gate_bar", {{"run", plan.run}, {"open", false}});
+    }
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
@@ -918,6 +943,8 @@ void Game::tick(float dt) {
                      prefs.rain(environment.weather));
         flowTime = 0;
     }
+    // By the tick, not the frame: a recorded run turns them the same whatever its frames.
+    turnGateBars(dt);
     if (parked || walking) {
         const Pose& leftCar = parked ? parked->car : driver.car;
         if (distance(position(), leftCar.p) > 4 && prefs.rules && !penalty) {
@@ -1095,6 +1122,12 @@ Frame Game::frame() const {
             emergency.lights.x = 1;
             result.traffic.push_back(emergency);
         }
+    }
+    for (const auto& plan : city->entrances) {
+        if (!plan.gate)
+            continue;
+        const auto bar = std::ranges::find(gateBars, plan.run, &entrance::Bar::run);
+        result.gateBars.push_back(entrance::barPose(*plan.gate, bar == gateBars.end() ? 0.f : bar->angle));
     }
     if (mission) {
         result.destination = mission->destination.p;

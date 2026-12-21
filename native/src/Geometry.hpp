@@ -204,6 +204,8 @@ struct Frame {
     // The far traffic's lights: phases, fill, how lit (Game::farLights). Zero lit draws none.
     far::FarFrame far;
     vector<Mat> arrows;
+    // The bars of the 都市高速 entrances' ETC gates (entrance::barPose).
+    vector<Mat> gateBars;
     std::optional<Point> destination;
     Effects effects;
 };

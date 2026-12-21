@@ -557,6 +557,23 @@
           "minimum": 0,
           "description": "Rainfall on the windshield in mm/h: 8 for rain, 2.88 for drizzle, AMeDAS's 10-minute total × 6 for amedas, 0 when dry."
         },
+        "expressway": {
+          "type": "object",
+          "description": "The ETC gates of the 都市高速 entrances whose ramp is drawn (inspect entranceAudit lists them)",
+          "properties": {
+            "gates": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "open": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Gates whose bar is up by more than 0.1 rad: a car is at the gate, or has just gone through"
+            }
+          },
+          "required": ["gates", "open"],
+          "additionalProperties": false
+        },
         "glass": {
           "type": "object",
           "description": "Water on the windshield (rainGlass.ts's RainSim), stepped each tick from the driver's seat while options.rainGlass is on, as the Web steps it in its cockpit only; other views leave it as it was",
@@ -913,6 +930,7 @@
         "online",
         "weather",
         "rainMmH",
+        "expressway",
         "glass",
         "hour",
         "score",

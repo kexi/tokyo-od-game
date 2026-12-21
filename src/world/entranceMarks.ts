@@ -158,6 +158,11 @@ export const MARKS_SHAPE = {
   cabinetAlong: 0.45,
   hingeFromCabinet: 0.2,
   barTipGap: 0.3,
+  // The bar's section (up, along the ramp), and how far past the carriageway's edge a vehicle is still
+  // on the ramp for it.
+  barUp: 0.07,
+  barAlong: 0.05,
+  barBeside: 0.5,
 } as const;
 /**
  * The faces' glow at night, over their albedo. The ETC board is lit from inside (as the 案内標識 of an
@@ -168,6 +173,8 @@ export const MARKS_SHAPE = {
  */
 const GLOW = { etc: 0.9, boards: 0.35, bar: 0.4, structure: 0.05 } as const;
 const GLOW_ATTRIBUTE = "entranceGlow";
+/** A bar turned up by more than this (rad) counts as open (EntranceMarks.counts). */
+const BAR_OPEN_RAD = 0.1;
 /** The painted 「ETC」 is cut into strips this long along the lane, so it bends with the ramp. */
 const TEXT_STRIP_M = 0.5;
 const PAVING_YELLOW = 0xe0b83c;
@@ -535,7 +542,7 @@ export function isAtGate(gate: Pick<GatePlan, "at" | "travel" | "hw">, v: Vector
   return (
     along >= -t.beforeM &&
     along <= t.afterM &&
-    across <= gate.hw + 0.5 &&
+    across <= gate.hw + MARKS_SHAPE.barBeside &&
     Math.abs(v.y - gate.at.y) <= t.heightM
   );
 }
@@ -652,7 +659,8 @@ function geometryOf(a: Arrays, withColour: boolean, withUv: boolean, withGlow = 
 
 /** The bar: a thin box from the hinge (origin) out along +x, its sides striped from the sheet. */
 function barGeometry(length: number): BufferGeometry {
-  const g = new BoxGeometry(length, 0.07, 0.05).translate(length / 2, 0, 0);
+  const { barUp, barAlong } = MARKS_SHAPE;
+  const g = new BoxGeometry(length, barUp, barAlong).translate(length / 2, 0, 0);
   const [u0, v0, u1, , , v1] = regionUv("barStripes");
   const uv = g.getAttribute("uv");
   for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i) * (u1 - u0), v0 + uv.getY(i) * (v1 - v0));
@@ -788,7 +796,7 @@ export class EntranceMarks {
     return {
       entrances: this.built.meshes.length > 0 ? this.lastEntrances : 0,
       gates: this.built.bars.length,
-      open: this.built.bars.filter((b) => b.angle > 0.1).length,
+      open: this.built.bars.filter((b) => b.angle > BAR_OPEN_RAD).length,
     };
   }
 

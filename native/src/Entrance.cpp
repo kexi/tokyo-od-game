@@ -405,4 +405,30 @@ vector<Plan> planEntrances(const City& city, std::span<const Point> booths) {
     }
     return plans;
 }
+
+bool Bar::open() const {
+    return angle > BAR_OPEN_RAD;
+}
+bool isAtGate(const Gate& gate, Point p, float y) {
+    const auto offset = p - gate.at.p;
+    const float along = dot(offset, gate.travel), across = std::abs(cross(offset, gate.travel));
+    return along >= -trigger_beforeM && along <= trigger_afterM &&
+           across <= gate.halfWidth + shape_barBeside && std::abs(y - gate.at.y) <= trigger_heightM;
+}
+float turnBar(float angle, bool up, float dt) {
+    const float target = up ? bar_openDeg * float(rad) : 0.f, step = bar_degPerS * float(rad) * dt;
+    const float gap = target - angle;
+    // Onto the target itself rather than angle + gap: the bar is told closed by an angle of exactly 0.
+    if (std::abs(gap) <= step)
+        return target;
+    return angle + std::copysign(step, gap);
+}
+Mat barPose(const Gate& gate, float angle) {
+    // Across the lane, up, and back to the cars coming up the ramp.
+    const F3 across = xyz(gate.across), up{0, 1, 0};
+    const auto hinge = simd_matrix(extend(across, 0), extend(up, 0), extend(simd_cross(across, up), 0),
+                                   extend(xyz(gate.pivot.p, gate.pivot.y), 1));
+    // The length last, along the bar's own axis: before the turn it would shear it.
+    return simd_mul(simd_mul(hinge, rotate(angle, F3{0, 0, 1})), scale(F3{gate.length, 1, 1}));
+}
 } // namespace tokyo::entrance
