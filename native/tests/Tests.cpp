@@ -20,11 +20,13 @@
 #include "Overlay.hpp"
 #include "Platform.hpp"
 #include "Projection.hpp"
+#include "ReleaseNotes.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
+#include <fstream>
 #include <unistd.h>
 
 using namespace tokyo;
@@ -928,6 +930,30 @@ void checkJunctions() {
         require(light.lamp({0, 1}, i) != Lamp::Green || light.lamp({1, 0}, i) == Lamp::Red,
                 "crossing vehicles cannot have green together");
     }
+}
+// リリースノート from the bundle's release-notes/ (ReleaseNotes.hpp): newest first, the running version
+// marked, Markdown marks gone, every line within the screen's width.
+void checkReleaseNotes(const Catalog& catalog, const fs::path& root) {
+    using notes::Kind;
+    require(notes::plain("a **b** `c` [d](https://x.example) e") == "a b c d e", "notes lose their marks");
+    const auto lines =
+        notes::noteLines("9.0.0", "---\ndate: 2030-01-02\n---\n\nIntro\nmore\n\n### New\n\n- one\n", 62);
+    require(lines.size() == 4 && lines[0].kind == Kind::Version &&
+                lines[0].text == "バージョン 9.0.0・2030-01-02",
+            "a note's title is its version and date");
+    require(lines[1].kind == Kind::Text && lines[1].text == "Intro more", "a paragraph joins its lines");
+    require(lines[2].kind == Kind::Heading && lines[3].kind == Kind::Item, "headings and items");
+    require(notes::noteLines("9.0.0", "no front matter", 62).empty(), "a note without a date is skipped");
+    const auto wrapped = notes::noteLines(
+        "9.0.0", "---\ndate: 2030-01-02\n---\n- " + string(40, 'x') + " " + string(40, 'y') + "\n", 30);
+    require(wrapped.size() == 3 && !wrapped[1].continued && wrapped[2].continued, "a long item wraps");
+    std::ifstream release(root / "release.txt");
+    string version;
+    std::getline(release, version);
+    require(!catalog.notes.empty() && catalog.notes[0].kind == Kind::Version, "release notes in the bundle");
+    require(catalog.notes[0].text.find(version + "・") != string::npos &&
+                catalog.notes[0].text.find("今のバージョン") != string::npos,
+            "the running version's notes come first, marked");
 }
 void checkBlankTerrain() {
     constexpr float blank = std::numeric_limits<float>::quiet_NaN();
@@ -3560,6 +3586,7 @@ int main(int argc, char** argv) try {
     checkClock();
     checkSeasons();
     checkTide();
+    checkReleaseNotes(catalog, root);
     checkTreeKinds(catalog);
     checkGeoid(root);
     checkSizes();

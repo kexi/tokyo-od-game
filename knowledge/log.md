@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースノート（更新内容）」を足した。ノートを release-notes/<版>.ja.md・.en.md に 1 回だけ書き、Web 版のタイトル画面の「更新内容」、Mac アプリの画面 notes、GitHub Release の本文（just release-notes）が同じファイルを読む。リリースの手順にノートを書く段を足した。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.1 を足し、package.json のバージョンを 1.3.1 に上げた。
 - **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.0 を足し、package.json のバージョンを 1.3.0 に上げた。
 - **Update**: [端末内 AI](on-device-ai.md) に「日本語を chibi-tts に」を足した。日本語の声を chibi-tts + chibi-yomi（chibi-runtime 0.1.0、Apache-2.0）に替え、ナビ・TV・通信指令・女性の通行人は mio、警察・男性の通行人は yamato にした。モデルは Hugging Face から固定 revision で取り、読み込めないときは同梱の sanoTTS-jp が話す。
