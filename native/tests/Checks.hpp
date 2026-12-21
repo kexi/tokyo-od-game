@@ -41,6 +41,8 @@ void checkExpresswayWarp(const tokyo::Catalog& catalog);
 void checkRampJoin(const tokyo::Catalog& catalog);
 // The checks, boards and ETC gate at the entrances (Entrance.cpp).
 void checkEntrance(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
+// The 103-A and 104 on the streets before the entrances (EntranceBoards.cpp).
+void checkEntranceBoards(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // Buildings cut down below the raised decks (DeckCuts.cpp).
 void checkDeckCuts(const tokyo::Catalog& catalog);
 

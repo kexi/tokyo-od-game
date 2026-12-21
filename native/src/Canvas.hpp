@@ -10,7 +10,7 @@ enum class Font { Normal, Strong, Number, Display, Mono };
 enum Align { Start, Middle, End };
 class Canvas {
     CGContextRef ctx = nullptr;
-    CTFontRef face(Font style, float size) {
+    static CTFontRef face(Font style, float size) {
         struct Fonts {
             std::map<std::pair<Font, float>, CTFontRef> cache;
             ~Fonts() {
@@ -42,6 +42,25 @@ class Canvas {
         auto font = CTFontCreateWithName(family, size, nullptr);
         fonts.cache.emplace(key, font);
         return font;
+    }
+    // `value` set in one line, for the caller to release; null when there is nothing to set.
+    static CTLineRef typeset(const string& value, float size, Font font) {
+        if (value.empty())
+            return nullptr;
+        const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
+                                                    value.size(), kCFStringEncodingUTF8, false);
+        if (!string)
+            return nullptr;
+        const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
+        const void* values[] = {face(font, size), kCFBooleanTrue};
+        auto style = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+                                        &kCFTypeDictionaryValueCallBacks);
+        auto content = CFAttributedStringCreate(nullptr, string, style);
+        auto line = CTLineCreateWithAttributedString(content);
+        CFRelease(content);
+        CFRelease(style);
+        CFRelease(string);
+        return line;
     }
     static CGRect bounds(Rect r) { return CGRectMake(r.x, r.y, r.w, r.h); }
     static CGPathRef path(Rect r, float radius) {
@@ -227,20 +246,20 @@ class Canvas {
         CGContextEndTransparencyLayer(ctx);
         restore();
     }
+    // How wide `value` is drawn at `size`.
+    static float textWidth(const string& value, float size, Font font) {
+        const auto line = typeset(value, size, font);
+        if (!line)
+            return 0;
+        const auto width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+        CFRelease(line);
+        return float(width);
+    }
     void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
               Align align = Start, float maxWidth = 0, float opacity = 1) {
-        if (value.empty())
+        const auto line = typeset(value, size, font);
+        if (!line)
             return;
-        const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
-                                                    value.size(), kCFStringEncodingUTF8, false);
-        if (!string)
-            return;
-        const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
-        const void* values[] = {face(font, size), kCFBooleanTrue};
-        auto style = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
-                                        &kCFTypeDictionaryValueCallBacks);
-        auto content = CFAttributedStringCreate(nullptr, string, style);
-        auto line = CTLineCreateWithAttributedString(content);
         const auto width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
         const float scale = (maxWidth > 0 && width > maxWidth) ? float(maxWidth / width) : 1.f;
         const float dx = float(width * scale) * (align == Middle ? .5f : align == End ? 1.f : 0.f);
@@ -252,9 +271,6 @@ class Canvas {
         CTLineDraw(line, ctx);
         restore();
         CFRelease(line);
-        CFRelease(content);
-        CFRelease(style);
-        CFRelease(string);
     }
 };
 } // namespace tokyo

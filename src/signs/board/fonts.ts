@@ -34,8 +34,9 @@ export const latinFont = (cm: number, k: number) => `700 ${Math.round((cm / LATI
 export const spacedName = (n: SignName) =>
   n.ja.length === 2 && !n.expressway ? `${n.ja[0]} ${n.ja[1]}` : n.ja;
 
-/** 漢字, a gap, the English line. */
-export const NAME_H = (h: number) => 1.75 * h;
+/** 漢字, a gap, the English line: the height of a name block in letter heights. */
+const NAME_BLOCK = 1.75;
+export const NAME_H = (h: number) => NAME_BLOCK * h;
 
 /** Width (cm) of a name block: the wider of its Japanese and its English (half height). */
 export function nameWidth(measure: Measure, n: SignName, h: number, face: JpFace = "jp"): number {

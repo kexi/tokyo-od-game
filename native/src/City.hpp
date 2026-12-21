@@ -542,6 +542,9 @@ struct City {
     // (not the City's polygons, which hold the inner nine tiles alone, the planned sidewalks and the
     // signal islands).
     bool surveyedRoadway(Point p) const;
+    // How far along `out` of `centre` that 車道部 ends, from `from` on: `from` itself where it is off it
+    // already, none where it reaches REACH_OUT farther still.
+    std::optional<float> roadwayEdge(Point centre, Point out, float from) const;
     float junctionGap(Point p) const;
     float roadGap(Point p) const;
     bool blocked(Point p, float height, float r) const;
