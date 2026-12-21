@@ -723,6 +723,112 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     return float4(max(col,float3(0)),bore?.5:1.);
 }
 
+// ---- The far traffic's lights at night: src/world/farLights.ts's vertex and fragment stages ----
+// One place for a car on one lane (far::Layout.slots): the lane at its start, one and two slots on.
+struct FarSlot {
+    packed_float3 p0,p1,p2;
+    float seed,slot,ends,kind;
+};
+// far::LightUniforms in FarLights.hpp, field for field: every value the Web's sources give.
+struct FarLights {
+    float4 phase;  // street phase, wraps; expressway phase, wraps
+    float4 flow;   // fill of the streets and the expressways, lit, reach
+    float4 near;   // the player's x and z, NEAR_FADE from and to
+    float4 motion; // jitter, the fill's steepness, the facing's edge, where the far fade starts
+    float4 glare;  // radius of the head and the tail lamps, their radiance
+    float4 warm;   // the halogen's white, the dimmest car
+    float4 cool;   // the LED's white, the brightest car
+    float4 red;    // the tail lamps' red, the least share drawn
+    float4 point;  // least radius in pixels, least dimming, pull towards the eye: share and least metres
+    float4 haze;   // extinction, scale height, ground height, the lights' floor
+    float4 level;  // the rise over the scale height below which a ray is level
+    uint4 cars;    // CAR_CYCLE, EXPRESSWAY_KIND, ENDS.first, ENDS.last
+    uint4 pcg;     // multiplier, increment, word, output shift
+    uint4 shift;   // the state's shift and its base
+};
+struct FarVarying {
+    float4 position [[position]];
+    float2 corner;
+    float3 radiance [[flat]];
+};
+// farLightsPlan.ts hash01 (three's TSL hash(): PCG).
+float carHash(uint seed,constant FarLights& f) {
+    const uint state=seed*f.pcg.x+f.pcg.y;
+    const uint word=((state>>((state>>f.shift.x)+f.shift.y))^state)*f.pcg.z;
+    return float((word>>f.pcg.w)^word)*0x1p-32f;
+}
+// atmosphere.ts lightThrough: the share of a light's radiance the haze lets through along the ray.
+// Why not lit()'s fog: at night it is about six times the Web's and mixes the haze's own colour in,
+// which an additive quad would lay over the picture again (knowledge/far-lights.md).
+float lightThrough(float3 ray,float eyeHeight,constant FarLights& f) {
+    const float k=ray.y/f.haze.y;
+    const float rise=abs(k)>f.level.x?(1.-exp(-k))/k:1.-k*.5;
+    const float base=exp(-max(eyeHeight-f.haze.z,0.)/f.haze.y);
+    const float veil=1.-exp(-f.haze.x*length(ray)*base*rise);
+    return 1.-veil*(1.-f.haze.w);
+}
+// farLights.ts lights(): which car is in the slot now, where along the lane, whether the hour has it on
+// the road, which end of it faces the eye, and the quad round its lamps. The Web's `raise` (the far
+// ground lifted over the low city) is not here: the Mac has no far ground yet.
+vertex FarVarying farLight(uint id [[vertex_id]],uint instance [[instance_id]],
+                           const device FarSlot* slots [[buffer(0)]],constant Globals& g [[buffer(1)]],
+                           constant FarLights& f [[buffer(2)]]) {
+    const FarSlot a=slots[instance];
+    const bool expressway=a.kind>float(f.cars.y)-.5;
+    const uint ends=uint(a.ends+.5);
+    const float2 flow=expressway?f.phase.zw:f.phase.xy;
+    const float phase=flow.x,wraps=flow.y,fill=expressway?f.flow.y:f.flow.x;
+    // Whole numbers kept apart from the hash's multiplications, which are in uint.
+    const float cycle=float(f.cars.x);
+    const float car=fmod(a.slot-wraps+cycle,cycle);
+    const uint number=(uint(a.seed)*f.cars.x+uint(car+.5))*3u;
+    const float jitter=carHash(number,f)*f.motion.x;
+    const float here=saturate((fill-carHash(number+1u,f))*f.motion.y);
+    const float look=carHash(number+2u,f);
+    // Along the lane's two pieces from the slot's start.
+    const float s=phase+jitter;
+    const float3 from=s<1.?float3(a.p0):float3(a.p1),to=s<1.?float3(a.p1):float3(a.p2);
+    const float3 at=mix(from,to,fract(s)),way=normalize(to-from);
+    const float3 ray=at-g.eye.xyz;
+    const float away=length(ray),fromPlayer=distance(at.xz,f.near.xy);
+    // What it shows: the end towards the eye.
+    const float facing=-dot(way,ray/max(away,1e-3));
+    const float head=smoothstep(0.,f.motion.z,facing),tail=smoothstep(0.,f.motion.z,-facing);
+    const float radius=facing>0.?f.glare.x:f.glare.y;
+    const float3 shine=mix(f.warm.rgb,f.cool.rgb,look)*(head*f.glare.z)+f.red.rgb*(tail*f.glare.w);
+    // How much: in at the near end (from the player, whose cars it takes over from, and from the eye of
+    // a camera sent off), out at the reach and at the lanes' ends.
+    const float nearFade=smoothstep(f.near.z,f.near.w,min(fromPlayer,away));
+    const float farFade=1.-smoothstep(f.flow.w*f.motion.w,f.flow.w,fromPlayer);
+    const float endFade=((ends&f.cars.z)?phase:1.)*((ends&f.cars.w)?1.-phase:1.);
+    const float shown=here*nearFade*farFade*endFade*f.flow.z;
+    // How big: never under a pixel or so, dimmed by what it was widened. Pulled towards the eye, clear
+    // of the road under it.
+    const float pulled=1.-max(f.point.w,away*f.point.z)/max(away,f.point.w*2.);
+    const float3 q=ray*pulled;
+    const float3 view=float3(dot(q,g.right.xyz),dot(q,g.up.xyz),dot(q,g.forward.xyz));
+    const float perMetre=g.forward.w*g.display.y*.5/max(view.z,1e-3);
+    const float px=radius*pulled*perMetre;
+    const float drawnPx=max(px,f.point.x);
+    const float dim=max(px/drawnPx,f.point.y);
+    // Nothing to show: no size, so no pixel is shaded.
+    const float size=shown*(head+tail)>f.red.w?drawnPx/perMetre:0.;
+    const float2 corner=float2((id&1)?1.:-1.,(id&2)?1.:-1.);
+    const float2 place=view.xy+corner*size;
+    const float variety=mix(f.warm.w,f.cool.w,look);
+    FarVarying v;
+    v.position=float4(place.x*g.right.w,place.y*g.forward.w,.082,view.z);
+    v.corner=corner;
+    v.radiance=shine*(shown*dim*variety*lightThrough(ray,g.eye.y,f));
+    return v;
+}
+// A soft disc, 1 at the middle and 0 at the rim, added onto the colour. The pipeline keeps the alpha:
+// it is the frame's coverage mask, and a light seen past the cabin must not change it.
+fragment float4 farGlow(FarVarying v [[stage_in]]) {
+    const float disc=saturate(1.-dot(v.corner,v.corner));
+    return float4(v.radiance*(disc*disc),0);
+}
+
 // The post-processing passes' parameters (OpticsUniforms in Optics.hpp, field for field).
 struct Optics {
     float4 knee; // threshold, threshold - knee, 2*knee, 1/(4*knee)

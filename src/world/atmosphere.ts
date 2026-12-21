@@ -100,6 +100,9 @@ export const VISIBILITY_DEPTH = 3.912;
 /** The least visibility (m) the haze is drawn for. */
 export const LEAST_VISIBILITY = 50;
 
+/** Below this rise over the scale height a ray counts as level: opticalDepth takes the series there. */
+export const LEVEL_RISE = 0.001;
+
 /** Koschmieder: extinction coefficient (1/m) for a meteorological visibility (m). */
 export const extinctionFor = (visibility: number) =>
   VISIBILITY_DEPTH / Math.max(LEAST_VISIBILITY, visibility);
@@ -130,7 +133,7 @@ function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
   const u = FOG_UNIFORMS;
   const k = ray.y.div(u.atmo.y);
   const rise = select(
-    abs(k).greaterThan(1e-3),
+    abs(k).greaterThan(LEVEL_RISE),
     float(1).sub(exp(k.negate())).div(k),
     float(1).sub(k.mul(0.5)),
   );

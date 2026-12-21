@@ -192,7 +192,7 @@ string(APPEND header "};\n} // namespace ghosts\n")
 # The Mac's own sun disc (Drive.metal skyColor): its radiance over the sky and the cosine of the angle
 # from which it is whole. Not the Web's (its disc is ~6·10⁴): the probe's thresholds and the check that
 # its taps fall inside the disc's core follow the Mac's sky. Read here so a test fails when the disc changes.
-set(shader "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal")
+set(shader "${CMAKE_CURRENT_LIST_DIR}/src/Drive.metal")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shader}")
 file(READ "${shader}" driveMsl)
 string(REGEX MATCH "constant float sunDisc=([0-9]+([.][0-9]*)?);" disc "${driveMsl}")

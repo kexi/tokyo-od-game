@@ -24,6 +24,7 @@ struct Options {
     // windshield's water on one build.
     bool rainGlass = true;
     int blur = rules::optics::defaultBlur;
+    int farLights = far::rule::defaultMode;
 };
 int number(std::string_view text, int lower, int upper) {
     int result = 0;
@@ -65,6 +66,8 @@ Options options(std::span<char*> args, int locations) {
             opt.rainGlass = value == "on";
         else if (key == "--blur" && optics::blurIndex(value) >= 0)
             opt.blur = optics::blurIndex(value);
+        else if (key == "--far-lights" && far::modeIndex(value) >= 0)
+            opt.farLights = far::modeIndex(value);
         else
             throw std::invalid_argument("Unknown benchmark option " + key + " " + value);
     }
@@ -115,6 +118,7 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     game.prefs.bloom = opt.bloom;
     game.prefs.rainGlass = opt.rainGlass;
     game.prefs.motionBlur = opt.blur;
+    game.prefs.farLights = opt.farLights;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
     // from rendering time without driving the camera through stationary vehicles.
     if (moving) {
@@ -172,13 +176,15 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                             {"indexedDraws", histogram(results, &FrameStats::indexedDraws)},
                             {"tableWrites", histogram(results, &FrameStats::tableWrites)},
                             {"instanceBytes", histogram(results, &FrameStats::instanceBytes)},
-                            {"glassPasses", histogram(results, &FrameStats::glassPasses)}};
+                            {"glassPasses", histogram(results, &FrameStats::glassPasses)},
+                            {"farLightSlots", histogram(results, &FrameStats::farLightSlots)}};
     Json result = {{"traceId", Trace::id()},
                    {"build", Trace::build()},
                    {"preset", opt.preset},
                    {"bloom", optics::bloomMode(opt.bloom).name},
                    {"rainGlass", opt.rainGlass},
                    {"blur", optics::blurMode(opt.blur).name},
+                   {"farLights", far::mode(opt.farLights).name},
                    {"backend", renderer.backend()},
                    {"device", renderer.deviceName()},
                    {"unifiedMemory", renderer.unifiedMemory()},
@@ -283,14 +289,16 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // car, looking past the sun: both paths measure the same share of the disc (sunSeen) and draw the
     // same ghosts, its five frames settling at 60 Hz from none (the flare off) as lensFlare.ts settles
     // them, so both paths blend the reading across frames alike. The added views go last, so the
-    // sizes and the scene swap (by index) stay where they were; "high-tide" follows "flare".
+    // sizes and the scene swap (by index) stay where they were; "high-tide" follows "flare". "farlights"
+    // looks north from 150 m above the car at night, over the city to the far traffic's lights.
     const Shot cases[] = {{"day", 0, 1, 0, true},         {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},       {"cabin-day", 1, 1, 0, false},
                           {"overhead", 3, 1, 0, true},    {"bonnet", 2, 2, 1, false},
                           {"far", 4, 0, 1, true},         {"back", 0, 3, 2, true},
                           {"restore", 0, 1, 0, true},     {"sidewalk", 0, 2, 2, false, "off"},
                           {"bare-trees", 4, 1, 0, false}, {"speed", 1, 3, 0, false},
-                          {"flare", 0, 0, 0, false},      {"high-tide", 3, 2, 0, false}};
+                          {"flare", 0, 0, 0, false},      {"high-tide", 3, 2, 0, false},
+                          {"farlights", 0, 3, 0, false}};
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -341,6 +349,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             frameView(frame, city, width, height,
                       {{"view",
                         {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", fov}}}});
+        }
+        const bool overFar = shot.name == "farlights";
+        if (overFar) {
+            const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
+            // North, away from the bay: the most of the lit roads.
+            const Point north = frame.car.p + Point{0, -2000};
+            frameView(frame, city, width, height,
+                      {{"view",
+                        {{"eye", geodetic(eye)},
+                         {"lookAt", geodetic(xyz(north, city.surfaceHeight(north)))},
+                         {"fov", 50}}}});
         }
         if (shot.name == "sidewalk") {
             // Keep the vehicle where it was. The probe must follow the camera
@@ -400,8 +419,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         const auto flare = optics::flareFor(frame, width, height);
         const auto expectedPasses =
             uint64_t(optics::postPasses(optics::bloomMode(frame.effects.bloom), flare.ghosts > 0));
+        const auto farSlots = uint64_t(far::drawnSlots(scene.farLights, frame.far));
+        const bool farLights =
+            gpu.farLightSlots == farSlots && cpu.farLightSlots == farSlots && (!overFar || farSlots > 0);
         const bool pipeline =
-            cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
+            farLights && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 && gpu.copiedBytes == 0 &&
             gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 && gpu.visible <= gpu.candidates &&
             gpu.indexedDraws >= gpu.visible && gpu.bindings < cpu.bindings && gpu.triangles > 0 &&
             gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses &&
@@ -434,7 +456,8 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"changedFraction", error.significant},
                       {"icbExecutions", gpu.executions},
                       {"indexedDraws", gpu.indexedDraws},
-                      {"directIndexedDraws", cpu.draws}};
+                      {"directIndexedDraws", cpu.draws},
+                      {"farLightSlots", {cpu.farLightSlots, gpu.farLightSlots}}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
         entry["ok"] = pipeline && !visibleChange && blurred && sunAgrees;

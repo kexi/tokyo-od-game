@@ -102,7 +102,8 @@ out/drive --cli --session demo shutdown
 - `configure` の `bloom`（`high`・`low`・`off`）は設定画面の「光のにじみ（ブルーム）」と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数、ブラーを描いたか、レンズフレアの CPU の値（太陽の画面上の位置、`inView`、夜の灯りのゴースト 0.5）、雨の運転席でガラスの水を描いたか（`glassPasses`）と、雨粒の設定を OFF→ON にした後に同じ状態を 4 枚撮って一致するかを、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと、ブラーの横の流れと消失点の鮮明さ、GPU が測った `sunSeen` とゴーストの明るさ、太陽が背後なら変えないこと、雨粒がガラスの細部を増やし計器盤を変えないこと、ブラーがワイパーの膜を鮮明にしないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
 - `configure` の `motionBlur`（`strong`・`light`・`off`、既定は `light`）は設定画面の「ブラー（速度と旋回）」と同じです。40 km/h を超えると消失点（車の 300 m 先・1 m 上）へ向かって流れ、視点が回ると横に流れます。`state.optics.blur` は運転者の視点を 1920 × 1080 で描いたときの `{active, radial, swing, focus}`（`focus` は左上からの u, v、視界の外なら `null`）で、`capture` の `result.render.optics.blur` は撮った視点・大きさでの同じ値です。歩行中・タクシー・リプレイ・`view` を付けた撮影では掛かりません。運転席の計器とピラーはぼけません。
 - `configure` の `lensFlare`（`on`・`off`、既定は `on`）は設定画面の「レンズフレア」と同じです。太陽が画面にあると、中心を通る線上のゴースト・太陽のまわりの輪・光条を足し、夜は街灯や前照灯のゴーストを足します（光のにじみ が なし のときは出ません）。`state.optics.flare` は運転者の視点を 1920 × 1080 で描いたときの `{inView, sunUv, cap, ghosts}`（CPU の値。`sunUv` は左上からの u, v、測らないときは `null`）で、`capture` の `result.render.optics.flare` は撮った視点での同じ値に、GPU が太陽の円盤のうち見えていると測った割合 `sunSeen` を足したものです。建物・車内の屋根やピラー・雲が太陽を隠すと `sunSeen` が 0 になり、フレアは描かれません。デスクトップの画面では Web と同じく測った値を 0.08 s かけてならします（電柱が一瞬横切ってもフレアは消えません）。`capture` は 1 フレームで撮るので、ならさない値です。
-- `state.farLights` は遠くの車の光（夜、幹線と都市高速を 8 km まで流れる前照灯と尾灯）の CPU の値で、`lit`（夜の度合いと雨から 0〜1、昼は 0）・`reachM`・`fill`（時刻の交通量から、一般道と都市高速の車線の枠に車がいる割合）です。光を置く枠は街を作るたびに中心のまわりへ 1 回置き、ログ `far_lights_laid` に枠の数を出します（道路と都市高速は最初に置く時に 1 回だけ読み、`far_paths_read` に本数と時間を出します）。`just test-mac` の `farlights-api`（[farlights.jsonl](tests/farlights.jsonl)）が夜・昼・雨の昼と、18 時の晴れと雨の `lit` と、東京駅で 5,000 枠以上を置いて落とさないことを検査します。描画は次の段で入ります（[knowledge](../knowledge/far-lights.md)）。
+- `configure` の `farLights`（`full`・`simple`・`off`、既定は `full`）は設定画面の「遠くの車の光（夜）」の 遠（8 km）・近（3.5 km）・なし と同じで、`action` の `farLights` は順に切り替えます。`capture` の `result.render.farLightSlots` が描いた枠の数で、昼と なし では 0 です。後方ミラーには描きません。
+- `state.farLights` は遠くの車の光（夜、幹線と都市高速を流れる前照灯と尾灯）の CPU の値で、`lit`（夜の度合いと雨から 0〜1、昼は 0）・`reachM`（設定の距離、なし は 0）・`fill`（時刻の交通量から、一般道と都市高速の車線の枠に車がいる割合）です。光を置く枠は街を作るたびに中心のまわりへ 1 回置き、ログ `far_lights_laid` に枠の数を出します（道路と都市高速は最初に置く時に 1 回だけ読み、`far_paths_read` に本数と時間を出します）。`just test-mac` の `farlights-api`（[farlights.jsonl](tests/farlights.jsonl)）が夜・昼・雨の昼と、18 時の晴れと雨の `lit` と、東京駅で 5,000 枠以上を置いて落とさないこと、描いた枠の数が設定と昼夜に従うことを検査し、`just check-mac-farlights` は地平の下の帯の明るさ（遠 > 近 > なし）も検査します（Metal で撮影するので ctest には入れず、`just check-mac` に含めています）。[knowledge](../knowledge/far-lights.md)
 - `help` が操作一覧と出発地を返します。使える引数は [要求](schemas/request.schema.json)、返り値は [応答](schemas/response.schema.json) を参照してください。カメラの `view.eye` と `view.lookAt` の高さは既定が地表からの m、`ref: "tp"` が標高です。
 - `help` の `expresswaySpots` は都市高速の名前付きの地点（入口・出口・路線、Web 版の `src/game/expresswayWarp.ts` expresswaySpots と同じ規則）です。`name`・`role`（`entrance`・`exit`・`route`）、車を置く床版の chunk `xid`（`<run>:<k>`）とその測点の `lat`・`lon`・`runS`（路線の距離 m）、入口のランプが街路を離れる点を持つか `hasApproach` を返します。同梱のデータでは 7 件で、`printf '%s\n' '{"op":"help"}' '{"op":"shutdown"}' > .qa/mac/spots.jsonl` を `out/drive --script .qa/mac/spots.jsonl --logs .qa/mac/spots` で流して確かめます。
 - 都市高速の地点へは `warp` の `spot`（地点の名前）で移ります。出口・路線はその床版の左車線に進行向きで、入口は街路を離れるランプの床版（地上端から 2 m 上、上り向き）に置き、ランプが見つからなければ本線の床版に置きます（ログ `warp_approach_missed`）。`direct: true` なら入口でも床版へ直接置きます（デスクトップの「都市高速へ（いちばん近い所）」と同じ）。床版へ置いた車はアクセルを踏むまでその場に保たれ、停止中のブレーキでも後退しません。`state.driver.deckHold` が `warp`（移動）・`replace`（R で床版へ戻した）・`null`、`state.road.xid` が足元の床版の chunk、`state.arrival` が最後の移動の `{place, landing, lane}`（`landing` は `street`・`deck`・`ramp`・`main`）です。ログは同じ span の `warp_start` と `warp_landed`。デスクトップでは X の一覧の出発地の後ろに地点が並び（検索では「入口」「高速」などでも見つかる）、広域地図では入口が緑の点になります。[expressway-warp.jsonl](tests/expressway-warp.jsonl) が `just test-mac` でこれらを確かめます。
@@ -143,19 +144,20 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 ## 検査
 
-| コマンド                      | 調べること                                                                        |
-| ----------------------------- | --------------------------------------------------------------------------------- |
-| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車          |
-| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                         |
-| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                |
-| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査 |
-| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                      |
-| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                     |
-| `just check-mac-optics`       | ブルーム・ブラー・フレア・雨粒の画素（Metal で撮るので ctest の外）               |
-| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、Metal 読み戻しとログ検査              |
-| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                 |
-| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                |
-| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                  |
+| コマンド                      | 調べること                                                                                                       |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車                                         |
+| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                                                        |
+| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                                               |
+| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査                                |
+| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                                                     |
+| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                                                    |
+| `just check-mac-optics`       | ブルーム・ブラー・フレア・雨粒の画素（Metal で撮るので ctest の外）                                              |
+| `just check-mac-farlights`    | 遠くの車の光の描いた枠の数と、地平の下の帯の明るさ                                                               |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、`check-mac-seasons`、`check-mac-farlights`、Metal 読み戻しとログ検査 |
+| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                                                |
+| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                                               |
+| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                                                 |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
@@ -231,7 +233,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラーを変えて比べられます（既定は `high` と `light`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--blur strong|light|off` でブラー、`--far-lights full|simple|off` で遠くの車の光（夜の `cabin` だけ）を変えて比べられます（既定は `high`・`light`・`full`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

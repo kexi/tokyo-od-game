@@ -650,6 +650,48 @@
       "minimum": 0,
       "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
     },
+    "farLightSlots": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Far lights' slots drawn in the compared frame: [direct, metal4]"
+    },
+    "farGain": {
+      "type": "number",
+      "description": "Mean display luma the far lights at 遠 add under the horizon at night (far_lights_verified)"
+    },
+    "farNearGain": {
+      "type": "number",
+      "description": "The same at 近 (3.5 km)"
+    },
+    "farBrightGain": {
+      "type": "number",
+      "description": "Share of that band's pixels the far lights at 遠 lift to a display value of 0.5 or more"
+    },
+    "farDayChanged": {
+      "type": "integer",
+      "description": "Pixels the far lights change by day (none may)"
+    },
+    "farGroundChanged": {
+      "type": "integer",
+      "description": "Pixels they change on the ground within some 350 m of the player at night (none may: NEAR_FADE)"
+    },
+    "farWallChanged": {
+      "type": "integer",
+      "description": "Pixels they change on a building's wall in front of the eye (none may)"
+    },
+    "farSeatChanged": {
+      "type": "integer",
+      "description": "Pixels they change on the pillar and the instruments from the driver's seat 150 m up (none may)"
+    },
+    "farWindscreenChanged": {
+      "type": "integer",
+      "description": "Pixels they change in that whole view (some must: they show through the windscreen)"
+    },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
     "layers": {
@@ -729,6 +771,10 @@
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"
+        },
+        "farLights": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 遠くの車の光 during the run (--far-lights; full when omitted). Only the cabin preset runs at night"
         },
         "backend": {
           "enum": ["direct", "metal4"]
@@ -836,6 +882,9 @@
             },
             "glassPasses": {
               "$ref": "#/definitions/distribution"
+            },
+            "farLightSlots": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -853,7 +902,8 @@
             "indexedDraws",
             "tableWrites",
             "instanceBytes",
-            "glassPasses"
+            "glassPasses",
+            "farLightSlots"
           ],
           "additionalProperties": false
         },
@@ -1951,7 +2001,8 @@
         "changedFraction",
         "icbExecutions",
         "indexedDraws",
-        "directIndexedDraws"
+        "directIndexedDraws",
+        "farLightSlots"
       ]
     },
     {
@@ -2048,6 +2099,29 @@
         "ghostSeatChange",
         "ghostWallChange",
         "backend"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_lights_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "slots",
+        "farGain",
+        "farNearGain",
+        "farBrightGain",
+        "farDayChanged",
+        "farGroundChanged",
+        "farWallChanged",
+        "farSeatChanged",
+        "farWindscreenChanged",
+        "backend",
+        "durationUs"
       ]
     },
     {

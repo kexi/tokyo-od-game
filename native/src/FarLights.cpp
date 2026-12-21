@@ -294,6 +294,7 @@ float laneLeft(bool oneway, int lanes, int i) {
 Layout layAround(std::span<const LightPath> paths, Point centre, const GroundAt& ground) {
     const auto began = std::chrono::steady_clock::now();
     Layout layout;
+    layout.centre = centre;
     layout.reach = rule::REACH_M::full;
     layout.slots.resize(size_t(rule::MAX_SLOTS_full) * rule::SLOT_FLOATS);
     // Past the reach by the Web's REBUILD_M: the Mac builds the scene again well before the player is
@@ -313,6 +314,16 @@ Layout layAround(std::span<const LightPath> paths, Point centre, const GroundAt&
     return layout;
 }
 
+const rule::Mode& mode(int index) {
+    const bool known = index >= 0 && index < modeCount;
+    return rule::modes[known ? index : rule::defaultMode];
+}
+int modeIndex(std::string_view name) {
+    for (int i = 0; i < modeCount; ++i)
+        if (name == rule::modes[i].name)
+            return i;
+    return -1;
+}
 float litAt(float night, bool raining) {
     const float dark = night + (raining ? rule::RAIN_DARKNESS : 0.f);
     return saturate((dark - rule::DARK_BAND::from) / (rule::DARK_BAND::full - rule::DARK_BAND::from));
@@ -353,5 +364,28 @@ Facing facing(float cos) {
 PointSize pointSize(float px) {
     const float drawn = std::max(px, rule::POINT::minPx);
     return {drawn, std::max(px / drawn, rule::POINT::leastDim)};
+}
+
+Haze hazeFor(bool raining) {
+    const float visibility = raining ? rule::VISIBILITY_rain : rule::VISIBILITY_clear;
+    return {rule::VISIBILITY_DEPTH / std::max(rule::LEAST_VISIBILITY, visibility),
+            raining ? rule::HAZE_HEIGHT_overcast : rule::HAZE_HEIGHT_dry, rule::HAZE_GROUND};
+}
+float lightThrough(const Haze& haze, float eyeHeight, float rise, float away) {
+    const float k = rise / haze.height;
+    const bool level = std::abs(k) <= rule::LEVEL_RISE;
+    const float thinning = level ? 1 - k * .5f : (1 - std::exp(-k)) / k;
+    const float base = std::exp(-std::max(eyeHeight - haze.ground, 0.f) / haze.height);
+    const float veil = 1 - std::exp(-haze.extinction * away * base * thinning);
+    return 1 - veil * (1 - rule::LIGHT_FLOOR);
+}
+
+float drawnReach(const Layout& layout, const FarFrame& frame) {
+    const float laid = layout.reach + rule::REBUILD_M - distance(frame.player, layout.centre);
+    return std::max(0.f, std::min(frame.reach, laid));
+}
+int drawnSlots(const Layout& layout, const FarFrame& frame) {
+    const bool shown = frame.lit > 0 && drawnReach(layout, frame) > 0;
+    return shown ? layout.slotCount() : 0;
 }
 } // namespace tokyo::far

@@ -748,9 +748,22 @@
             },
             "lensFlare": {
               "enum": ["on", "off"]
+            },
+            "farLights": {
+              "enum": ["full", "simple", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom", "motionBlur", "lensFlare"],
+          "required": [
+            "rules",
+            "traffic",
+            "hud",
+            "paint",
+            "rainGlass",
+            "bloom",
+            "motionBlur",
+            "lensFlare",
+            "farLights"
+          ],
           "additionalProperties": false
         },
         "optics": {
@@ -801,12 +814,12 @@
               "type": "number",
               "minimum": 0,
               "maximum": 1,
-              "description": "How far on the lights are: the night factor (rain adds RAIN_DARKNESS) over DARK_BAND"
+              "description": "How far on the lights are: the night factor (rain adds RAIN_DARKNESS) over DARK_BAND; 0 with options.farLights off"
             },
             "reachM": {
               "type": "number",
               "minimum": 0,
-              "description": "Metres from the player the lights are drawn to (REACH_M)"
+              "description": "Metres from the player the lights are drawn to (REACH_M by options.farLights, 0 when off)"
             },
             "fill": {
               "type": "array",
@@ -999,6 +1012,11 @@
           "maximum": 1,
           "description": "The windshield's drop pass (with the frame's mipmaps): 1 on a frame from the driver's seat with options.rainGlass on and something on the glass, else 0"
         },
+        "farLightSlots": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The far traffic's lights: slots drawn as quads in the main pass (all the scene laid), 0 by day or with options.farLights off. Each quad's car may be missing at the hour or out of reach, which the shader decides"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
@@ -1058,6 +1076,7 @@
         "instanceBytes",
         "postPasses",
         "glassPasses",
+        "farLightSlots",
         "optics"
       ],
       "additionalProperties": false

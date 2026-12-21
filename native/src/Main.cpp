@@ -8,6 +8,7 @@
 #include "Render.hpp"
 #include "Sky.hpp"
 #include "Tiles.hpp"
+#include <chrono>
 #include <cstdlib>
 #include <mach-o/dyld.h>
 
@@ -20,6 +21,120 @@ fs::path resourceFolder() {
     if (_NSGetExecutablePath(path.data(), &size))
         throw std::runtime_error("App path");
     return fs::canonical(path.data()).parent_path().parent_path() / "Resources";
+}
+// The far traffic's lights (farLights.ts), 遠 and 近 against なし on the same frame, without the HUD.
+// At night (21:15) from 150 m above the car looking north, the band under the horizon is brighter with
+// them, more at 遠 than at 近. They are not there by day, on the ground within NEAR_FADE of the player,
+// through the wall of a building in front of the eye, or on the pillar and the instruments of a car lifted
+// clear of the buildings, though the windscreen shows them.
+// Without the bloom and the lens flare, which would carry a light seen elsewhere onto those.
+void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, Game& game) {
+    const auto began = std::chrono::steady_clock::now();
+    const int full = far::modeIndex("full"), simple = far::modeIndex("simple"), off = far::modeIndex("off");
+    if (full < 0 || simple < 0 || off < 0)
+        throw std::runtime_error("The far lights' row lost an option");
+    const auto prefs = game.prefs;
+    const int camera = game.camera;
+    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.lensFlare = optics::flareIndex("off");
+    struct View {
+        F3 eye, at;
+    };
+    uint64_t slots = 0;
+    // Without a view: from the driver's seat, the car and its camera 150 m up.
+    auto shot = [&](float hour, int mode, const std::optional<View>& view) {
+        game.prefs.clock = hour;
+        game.prefs.farLights = mode;
+        auto frame = game.frame();
+        if (view) {
+            frameView(
+                frame, city, 960, 600,
+                {{"view", {{"eye", geodetic(view->eye)}, {"lookAt", geodetic(view->at)}, {"fov", 50}}}});
+        } else {
+            constexpr float lift = 150;
+            frame.car.height += lift;
+            frame.camera.eye.y += lift;
+            frame.camera.target.y += lift;
+        }
+        auto image = renderer.draw(scene, city, frame, 960, 600, nullptr, true);
+        slots = renderer.captureStats().farLightSlots;
+        return image;
+    };
+    constexpr float night = 21.25f, day = 13;
+    // Pixels that differ at all, in a rectangle.
+    const auto changed = [](const Picture& a, const Picture& b, std::array<double, 4> rect) {
+        int count = 0;
+        for (int y = int(rect[1] * a.height); y < int(rect[3] * a.height); ++y)
+            for (int x = int(rect[0] * a.width); x < int(rect[2] * a.width); ++x) {
+                const size_t i = (size_t(y) * a.width + x) * 4;
+                count += std::equal(a.rgba.begin() + i, a.rgba.begin() + i + 3, b.rgba.begin() + i) ? 0 : 1;
+            }
+        return count;
+    };
+    // The right pillar where the horizon passes behind it, and the instruments.
+    const std::array<double, 4> whole{0, 0, 1, 1}, pillar{.78, .44, .82, .5}, dash{.38, .62, .62, .82};
+    const tokyo::Point car = game.driver.car.p;
+    const float ground = city.surfaceHeight(car);
+    const tokyo::Point north = car + tokyo::Point{0, -2000};
+    const View over{xyz(car, ground + 150), xyz(north, city.surfaceHeight(north))};
+    const auto lit = shot(night, full, over);
+    const auto fullSlots = slots;
+    const auto near = shot(night, simple, over), dark = shot(night, off, over);
+    const auto offSlots = slots;
+    // Under the horizon, over the drawn city's edge.
+    const std::array<double, 4> band{0, .44, 1, .54};
+    const auto bright = measure(lit, band, .5), dimmer = measure(near, band, .5),
+               plain = measure(dark, band, .5);
+    const double gain = bright.meanLuma - plain.meanLuma, nearGain = dimmer.meanLuma - plain.meanLuma;
+    const double brightGain = bright.shareAbove - plain.shareAbove;
+    const int dayChange = changed(shot(day, full, over), shot(day, off, over), whole);
+    // Straight down from 400 m: the picture's corners are some 350 m from the car.
+    const View down{xyz(car, ground + 400), xyz(car, ground)};
+    const int nearChange = changed(shot(night, full, down), shot(night, off, down), whole);
+    // A tall building's wall filling the middle of the picture, from 25 m before it, 1.6 m up.
+    const Building* tower = nullptr;
+    for (const auto& building : city.buildings) {
+        const tokyo::Point middle = (building.box.lo + building.box.hi) * .5f;
+        const bool taller = !tower || building.top - building.bottom > tower->top - tower->bottom;
+        if (distance(middle, car) < 300 && taller && !building.canopy && !building.open)
+            tower = &building;
+    }
+    if (!tower)
+        throw std::runtime_error("No building near the car to hide the far lights behind");
+    const tokyo::Point middle = (tower->box.lo + tower->box.hi) * .5f;
+    const tokyo::Point foot = middle + tokyo::Point{0, distance(tower->box.lo, tower->box.hi) * .5f + 25};
+    // Level, so the horizon where the lights lie crosses the rectangle behind the wall.
+    const F3 stand = xyz(foot, city.surfaceHeight(foot) + 1.6f);
+    const View wall{stand, xyz(middle, stand.y)};
+    const std::array<double, 4> facade{.4, .4, .6, .6};
+    const int wallChange = changed(shot(night, full, wall), shot(night, off, wall), facade);
+    game.camera = 1;
+    const auto seatLit = shot(night, full, {}), seatDark = shot(night, off, {});
+    const int seatChange = changed(seatLit, seatDark, pillar) + changed(seatLit, seatDark, dash);
+    const int screenChange = changed(seatLit, seatDark, whole);
+    game.camera = camera;
+    game.prefs = prefs;
+    const auto elapsed = std::chrono::steady_clock::now() - began;
+    log("far_lights_verified",
+        {{"slots", fullSlots},
+         {"farGain", gain},
+         {"farNearGain", nearGain},
+         {"farBrightGain", brightGain},
+         {"farDayChanged", dayChange},
+         {"farGroundChanged", nearChange},
+         {"farWallChanged", wallChange},
+         {"farSeatChanged", seatChange},
+         {"farWindscreenChanged", screenChange},
+         {"backend", renderer.backend()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    const bool drawn = fullSlots > 0 && offSlots == 0;
+    const bool shines = gain >= .001 && brightGain > 0 && nearGain > 0 && nearGain < gain;
+    if (!drawn || !shines)
+        throw std::runtime_error("The far lights do not show under the horizon at night");
+    const bool hidden = nearChange == 0 && wallChange == 0 && seatChange == 0 && screenChange > 0;
+    if (dayChange != 0 || !hidden)
+        throw std::runtime_error("The far lights show by day, near the player, through a wall or on the "
+                                 "cabin, or not through the windscreen");
 }
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);
@@ -349,6 +464,7 @@ int verify(const Catalog& catalog) {
         throw std::runtime_error(
             "Lens flare drawn on the instruments, or the lamps' ghosts missing, drawn for "
             "a lit wall or on the instruments");
+    verifyFarLights(renderer, city, scene, game);
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},

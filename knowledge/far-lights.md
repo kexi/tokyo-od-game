@@ -29,6 +29,14 @@ verified:
       by: "process:ctest farlight-rules（値を式に書き換えると configure が止まる）・farlights-api（18:00 の晴れと雨）・drive-tests",
       at: 2026-12-21T18:42:00+09:00,
     }
+  - {
+      by: "process:out/drive --check（遠・近・なしの画素。深度なし・NEAR_FADE なしに書き換えると落ちる）・just check-renderers（2 経路の画素一致、シェーダー検証つき）・just check-mac-farlights",
+      at: 2026-12-21T21:05:00+09:00,
+    }
+  - {
+      by: "process:out/drive --script（metal.json の far- の 6 枚。レインボーブリッジ・東京タワー・京葉道路、夜の晴れと雨。画像は AI が目で確認）",
+      at: 2026-12-21T21:04:00+09:00,
+    }
 sources:
   - id: code
     resource: "src/world/farLights.ts・farLightsPlan.ts・farLightsRoads.ts・farLightsData.ts・farLightsAssumptions.ts、scripts/far-roads.ts、tests/farLights.test.ts（2026-12-13）"
@@ -53,6 +61,10 @@ sources:
   - id: mac
     resource: "native/FarLightRules.cmake・native/src/FarLights.hpp・FarLights.cpp、Catalog::farPaths（City.cpp）、Scene::prepareLighting（Geometry.cpp）、Game::farLights と tick（Driving.cpp）、native/tests/Tests.cpp の checkFarLights・checkFarStream、native/tests/farlights.jsonl・CheckFarLightRules.cmake（2026-12-21）"
     title: Mac 版の計画（GPU なし）
+    author: claude-opus-5-5
+  - id: mac-draw
+    resource: "native/src/Drive.metal の farLight・farGlow、Optics.cpp の far::uniformsFor、Render.cpp・GpuDriven.cpp の「Atmosphere and city」パス、Main.cpp の verifyFarLights、Benchmark.cpp の farlights（2026-12-21）"
+    title: Mac 版の描画
     author: claude-opus-5-5
   - id: views
     resource: "just shoot-views farlights（scripts/qa/views/farlights.json）"
@@ -147,9 +159,9 @@ Why not:
 - 一般道の橋の高さは OSM の layer × 6 m。
 - 灯火の大きさ（半径 1.1 m・0.8 m）と明るさ（9・4）、1.3 px と 0.1 の下限、道路から目の方へ寄せる量は、画面で見て選んだ。出始めの 600 m は AI の車の `FAR` から、850 m は仮定。
 
-# Mac 版（計画まで）
+# Mac 版
 
-Mac 版は枠の計画と流れの位相までを C++ に移した（描画は次の段）。値はすべて Web の TS から configure 時に読む（`native/FarLightRules.cmake` → `FarLightRules.hpp`）。[^mac]
+Mac 版は枠の計画と流れの位相を C++ に、頂点シェーダーの式を MSL に移した。値はすべて Web の TS から configure 時に読む（`native/FarLightRules.cmake` → `FarLightRules.hpp`）。[^mac]
 
 | 項目     | Web                                                    | Mac                                                                               | 違う理由                                                                                                                                                                                                   |
 | -------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -162,12 +174,34 @@ Mac 版は枠の計画と流れの位相までを C++ に移した（描画は�
 | 位相     | `FarLights` が毎フレーム足す                           | `Game::farGone`（double）を tick で足す                                           | 撮影 1 枚・2 経路の比較で同じ車にするため。float だと 4096 の手前で 1 ulp（2^-12 枠）が 1 tick の進み（21:15 の一般道で 0.0032 枠）の約 13 分の 1 になり、進みが丸まる                                     |
 
 - 光っていない時（昼、雨の昼）は Web と同じく流れを止める。
-- 描画の段で使う霞の値（`LIGHT_FLOOR`、Koschmieder の 3.912、視程 25 km・4 km、霞の高さ 1100・2500 m）も Web の `atmosphere.ts`・`environment.ts` から読んである。Mac の霧の係数は夜 0.00091/m で Web の約 6 倍あり、灯りに当てると 5 km 先の光が夜空に埋もれるため使わない。
+- 描画で使う霞の値（`LIGHT_FLOOR`、Koschmieder の 3.912、視程 25 km・4 km、霞の高さ 1100・2500 m）も Web の `atmosphere.ts`・`environment.ts` から読んである。Mac の霧の係数は夜 0.00091/m で Web の約 6 倍あり、灯りに当てると 5 km 先の光が夜空に埋もれるため使わない。
 - 値の読み取りは、オブジェクトの中身を 1 項目ずつ端まで読む（`far_fields`）。数だけの項目でなければ configure を止める。前は「数に見える所」を拾っていて、Web が `from: 6 * 100` と書くと黙って 6 を読んだ。`native/tests/CheckFarLightRules.cmake` が、値を式・名前・入れ子などに書き換えた 14 通りで止まることを検査する。
 - `roads.json` か都市高速のタイルが読めない時は、Web と同じく床版も含めて何も光らせず、`far_lights_failed` を出す。
-- **描画の段で守ること**: 街の作り直しが失敗すると、次の試みまで 30〜60 秒空き（`Platform.cpp` の `retry`）、その間 `Scene` は古い中心のまま残る。60 km/h で走ると中心から 900 m ほど離れ、置いた 8,600 m の端が進む側で 8 km より手前に来る。Web が `min(reach, laid.reach)` で抑えるのに当たる処理として、描く距離を `min(REACH_M, 8,600 m − 中心からの距離)` に抑える（計画の段では画面に出ないので、まだ入れていない）。
+- 街の作り直しが失敗すると、次の試みまで 30〜60 秒空き（`Platform.cpp` の `retry`）、その間 `Scene` は古い中心のまま残る。60 km/h で走ると中心から 900 m ほど離れ、置いた 8,600 m の端が進む側で 8 km より手前に来る。Web が `min(reach, laid.reach)` で抑えるのに当たる処理として、描く距離を `min(設定の距離, 8,600 m − 中心からの距離)` に抑える（`far::drawnReach`）。端はいつも FAR_FADE で消え、途中で切れない。
 - 枠: 東京駅の街で 65,211（ログ `far_lights_laid`。オフラインの地面 0 で 1.4〜3.8 ms、保存済みの地図 `.qa/mac/tiles` の DEM で 10.8 ms。どちらも落とした枠・地面の無い枠は 0）。23 区を 0.04° おき（7 × 8 か所）に数えた最大は 66,967（上限 72,000）、簡易の到達で 25,798（上限 30,000）。`roads.json` は千葉市中央区を足して 971 本、都市高速のタイルは 11 枚。
-- API の `state.farLights` は `lit`・`reachM`・`fill`（CPU の値）。
+- API の `state.farLights` は `lit`・`reachM`・`fill`（CPU の値）。`reachM` は設定に従い、なし では `lit` も `reachM` も 0。
+
+## 描画
+
+街と同じ「Atmosphere and city」パスの中、不透明な物の後に、四角のインスタンスを 1 回描く。直接描画と Metal 4 の画素は一致する。[^mac-draw]
+
+| 項目     | Web                              | Mac                                                                                        | 違う理由                                                                                                                                                              |
+| -------- | -------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 描く場所 | 透明の物の 1 つ                  | 街と同じ MSAA のパスの最後                                                                 | 深度を保存しない（`StoreActionDontCare`、Metal 4 は memoryless）ので、後のパスでは建物にも車内にも隠せない                                                            |
+| α        | 加算                             | 色は One/One、α は Zero/One（元のまま）                                                    | Mac の α は「車内 0・トンネル 0.5・外 1」の被覆の印で、露出・ブルーム・フロントガラスの水が読む                                                                       |
+| 霞       | `lightThrough`（目が慣れる補間） | 同じ式と値を灯りにだけ使う。天気が変わった時の補間（`WEATHER_TURN_S`、視程の 10 秒）は無い | 面の霧は Mac の式のまま（夜は約 6 倍濃い）。撮影は 1 フレームなので、補間すると前の天気が写る。晴れか雨かの 2 通り（視程 25 km・4 km）で、実測の視程は Mac が持たない |
+| 近       | 枠も 3.5 km まで（上限 30,000）  | 枠は 遠 のまま、頂点シェーダーが距離の外を大きさ 0 にする                                  | 設定のたびに `Scene` を作り直さずに済む。頂点 26 万の費用は 遠 と変わらない（下の時間）                                                                               |
+| 鏡       | ミラーにも描く                   | 後方ミラーと反射のキューブには描かない                                                     | 640 × 260 と 192 px では小さくて効果が薄く、Metal 4 の表と描画が増える                                                                                                |
+| 持ち上げ | 遠い地面と一緒に上げる           | 無し                                                                                       | 遠い地面がまだ無い（10f）                                                                                                                                             |
+
+- **定数は MSL に書かない。** 全部 `far::LightUniforms`（224 バイト）で渡す。PCG の掛け算の数は float では表せないので `uint4` で渡す。Web 側は、直書きだった 0.002（これ未満は描かない）と 1e-3（視線を水平とみなす傾き）に `LEAST_SHOWN`・`LEVEL_RISE` と名前を付け、cmake が読む。
+- 枠のバッファ（52 バイト × 6.5 万 = 3.4 MB）は `Scene` と一緒に作って差し替え、フレームごとには送らない（Metal 4 の `copiedBytes` は 0 のまま）。Metal 4 は主画面の表の 8 枠が埋まっているので、灯り専用の 3 枠の表に持ち替えて描く。
+- 灯火の放射輝度は Web の値（9・4）のまま。Mac の夜の露出は Web の約 2 倍なので 1 灯は Web より明るく写る（ブルームは 10a の倍率で揃えてある）。
+- 描いた枠の数は `render.farLightSlots`（光っていない・設定がなし なら 0）。draws・executions・triangles には数えない（空と同じ）。
+- 確かめたこと（`out/drive --check` の `far_lights_verified`、オフラインの東京駅、21:15、960 × 600）: 高さ 150 m から北の地平の下の帯の平均輝度が 遠 で +0.035、近 で +0.015。昼、自車から約 350 m までの地面、建物の壁、運転席のピラーと計器では 1 画素も変わらない（高さ 150 m に持ち上げた運転席でガラス越しには見える）。シェーダーの深度を無効にすると壁で 436 画素、NEAR_FADE を外すと地面で 327 画素変わって落ちる。はじめは壁を見上げる構図で、深度を無効にしても 0 のままだった（光は地平にしか無い）。光が後ろに来る構図にして直した。
+- 撮影: 京葉道路の地上からは左に赤・右に白（左側通行）。東京タワーの展望台の高さからは、南へ伸びる幹線の帯が街区の間から続く。雨では遠いほど弱まるが、`LIGHT_FLOOR` で消えない。
+- 時間（M2 Max、1080p、`--benchmark --preset cabin`、雨の夜、保存済みの地図）: `stages` の world の区間の平均が なし 3.20 → 遠 3.42 ms。ほかの作業が動いている Mac での測定（負荷 18）で、フレーム全体では なし の 2 回の差（4.8〜5.1 ms）と、なし と 遠 の差（+0.9〜1.1 ms）が同じ桁。静かな時の測り直しは残っている。
+- **見え方の差**: 街を読み込んだ範囲（約 780 m）の外は地面が無く、光の帯は空と同じ色の面の上に浮く。10f の遠い地面で埋まる。交通の車は 455 m で消えるので、600 m までの帯には光も車も無い。
 
 # 残る課題
 
@@ -177,7 +211,7 @@ Mac 版は枠の計画と流れの位相までを C++ に移した（描画は�
 - 4 km より先の幹線の光は、街並みの代わりに持ち上げた地面の上に乗る。本物なら建物に隠れる道も見える。
 - 信号で止まる車の固まりは無い。同じ種類の道路は、どこでも同じ速さで流れる。
 - 近景（34 台まで）と遠景の密度は合っていない。600〜850 m で強めて目立たなくしているだけで、見えない AI の車が消える 450 m から 600 m までは、光も車も少ない。
-- シェーダーの式そのものはテストしていない。`farLightsPlan.ts` の写しを検査し、TSL と同じ式であることは目で突き合わせた。TSL だけを変えてもテストは落ちない。
+- シェーダーの式そのものは Web ではテストしていない（Mac は画素で検査する）。`farLightsPlan.ts` の写しを検査し、TSL と同じ式であることは目で突き合わせた。TSL だけを変えてもテストは落ちない。
 - 車の位置は、夜になってからの経過（dt の積算）で決まる。視点表の画像は、同じ時刻でも周ごとに車の並びが少し違う。
 - 描かれる地面の範囲が動いた直後の約 1.5 秒は、境目の光の高さが古い。
 
@@ -194,3 +228,5 @@ Mac 版は枠の計画と流れの位相までを C++ に移した（描画は�
 [^perf]: フレーム時間
 
 [^mac]: Mac 版の計画（GPU なし）
+
+[^mac-draw]: Mac 版の描画

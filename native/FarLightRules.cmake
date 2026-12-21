@@ -1,6 +1,6 @@
 # The far traffic's lights (src/world/farLights*.ts): the assumptions, the slots' layout, the hour's
 # traffic, the darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts),
-# read from the Web game at configure time.
+# read from the Web game at configure time. After OpticsRules.cmake, whose optics_row reads the 画質 row.
 # Why not a build-time step: lint-mac only configures, and clang-tidy needs the header to exist.
 # Why a file of its own rather than StreetRules.cmake: the far-lights batches touch it, the streets do not.
 read_rules(farAssumptionsTs world/farLightsAssumptions)
@@ -192,6 +192,22 @@ foreach(key full simple)
     far_integer(MAX_SLOTS_${key} slots_${key} "^([0-9]+)$")
 endforeach()
 far_number(FAR_FADE farLightsTs "const FAR_FADE = ([0-9.]+);")
+far_number(LEAST_SHOWN farLightsTs "const LEAST_SHOWN = ([0-9.]+);")
+
+# 画質 › 遠くの車の光（夜）: the row (遠・近・なし) and how far each option draws. An option without a
+# distance in REACH_M (other than なし) stops the build at the generated line.
+optics_row(farLights 3)
+string(APPEND header "struct Mode {\n    const char* name;\n    const char* label;\n    float reach;\n};\n")
+string(APPEND header "inline constexpr Mode modes[] = {\n")
+foreach(value label IN ZIP_LISTS farLightsNames farLightsLabels)
+    set(reach "REACH_M::${value}")
+    if(value STREQUAL "off")
+        set(reach "0")
+    endif()
+    string(APPEND header "    {\"${value}\", \"${label}\", ${reach}},\n")
+endforeach()
+string(APPEND header "};\ninline constexpr int defaultMode = ${farLightsDefault};\n")
+string(APPEND header "inline constexpr char modeLabel[] = \"${farLightsLabel}\";\n")
 
 # farLightsData.ts: the roads file's version, its coordinates' unit and the sections' stride.
 far_double(FAR_ROAD_UNIT farDataTs "export const FAR_ROAD_UNIT = ([0-9.eE-]+);")
@@ -221,6 +237,9 @@ far_number(RAIN_DARKNESS streetLightsTs "export const RAIN_DARKNESS = ([0-9.]+);
 far_number(LIGHT_FLOOR atmosphereTs "export const LIGHT_FLOOR = ([0-9.]+);")
 far_number(VISIBILITY_DEPTH atmosphereTs "export const VISIBILITY_DEPTH = ([0-9.]+);")
 far_number(LEAST_VISIBILITY atmosphereTs "export const LEAST_VISIBILITY = ([0-9_.]+);")
+far_number(LEVEL_RISE atmosphereTs "export const LEVEL_RISE = ([0-9.]+);")
+# The ground height the haze's density falls off from: fogAtmo's z, which nothing writes after.
+far_number(HAZE_GROUND atmosphereTs "fogAtmo: new Vector4[(][0-9. /]+, [0-9.]+, ([0-9.]+), 1[)]")
 far_object(visibility VISIBILITY environmentTs)
 foreach(key clear rain)
     far_number(VISIBILITY_${key} visibility_${key} "^([0-9.]+)$")
