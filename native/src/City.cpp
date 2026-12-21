@@ -823,6 +823,56 @@ const vector<atlas::IntRing>& Catalog::wardOutline() const {
     });
     return outline;
 }
+const vector<far::LightPath>& Catalog::farPaths() const {
+    std::call_once(farRead, [this] {
+        const auto began = std::chrono::steady_clock::now();
+        // One try round all of it, as the Web's load(): a file that does not read leaves every road dark,
+        // the decks too, and the city draws without the lights.
+        try {
+            const auto data = root / "data";
+            const auto file = readJson(data / "farlights/roads.json");
+            vector<far::RoadRow> rows;
+            for (const auto& r : file.at("roads"))
+                rows.push_back({r.at(0).get<int>(), r.at(1).get<int>() == 1, r.at(2).get<vector<long long>>(),
+                                r.at(3).get<vector<int>>()});
+            const auto roads = far::readRoads(file.at("version").get<int>(), rows);
+            if (!roads)
+                throw std::runtime_error("another version of data/farlights/roads.json");
+            auto streets = far::streetPaths(*roads);
+            // The tiles the constructor reads for the spots. Why read again and not kept from there: the
+            // spots' index drops the structure and the stations' heights, and most starts lay no lights.
+            // Why named copies: a range over a member of a temporary would outlive it (before C++23).
+            const auto meta = readJson(data / "expressway/meta.json");
+            vector<far::DeckChunk> chunks;
+            for (const auto& key : meta.at("tiles")) {
+                const auto path = data / "expressway" / (key.get<string>() + ".json");
+                if (!fs::exists(path))
+                    continue;
+                const auto tile = readJson(path);
+                for (const auto& c : tile.at("chunks"))
+                    chunks.push_back({c.at("run").get<string>(), c.at("cls").get<string>(),
+                                      c.at("structure").get<string>(), c.at("k").get<int>(),
+                                      c.at("lanes").get<int>(), c.at("st").get<vector<double>>()});
+            }
+            // Why the decks always, where the Web lights them only with ?expressway: the Mac always
+            // draws them.
+            auto paths = far::deckPaths(chunks, int(streets.size()));
+            const auto decks = paths.size();
+            paths.insert(paths.end(), std::make_move_iterator(streets.begin()),
+                         std::make_move_iterator(streets.end()));
+            farLightPaths = std::move(paths);
+            const auto spent = std::chrono::steady_clock::now() - began;
+            log("far_paths_read",
+                {{"roads", roads->size()},
+                 {"decks", decks},
+                 {"paths", farLightPaths.size()},
+                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+        } catch (const std::exception& e) {
+            log("far_lights_failed", {{"reason", e.what()}});
+        }
+    });
+    return farLightPaths;
+}
 const Town* Catalog::town(Point p) const {
     for (const auto& t : towns)
         if (t.box.contains(p)) {

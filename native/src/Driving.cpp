@@ -851,6 +851,11 @@ void Game::tick(float dt) {
         tilt = approach(tilt, 0, dt, 2);
     }
     followView(dt);
+    // As farLights.ts update: the streams stand still while the lights are out.
+    const float farHour = moment().hour;
+    const bool farLit = farLights().lit > 0;
+    if (farLit)
+        far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
     historyTime -= dt;
@@ -960,6 +965,15 @@ void Game::followView(float dt) {
     viewSwing = optics::followSwing(viewSwing, rate, dt);
     lastViewAngle = angle;
 }
+far::FarFrame Game::farLights() const {
+    const float hour = moment().hour;
+    const float rain = prefs.rain(environment.weather);
+    return {far::phaseOf(farGone),
+            {far::streamAt(far::Street, hour).fill, far::streamAt(far::Expressway, hour).fill},
+            far::litAt(daylightAt(hour).night, isRaining(rain)),
+            far::rule::REACH_M::full,
+            position()};
+}
 Frame Game::frame() const {
     if (screen == Screen::Replay && !replay.empty()) {
         // As recorded, but still: the Web stops the blur in a replay.
@@ -1014,6 +1028,7 @@ Frame Game::view() const {
     result.effects.bloom = prefs.bloom;
     result.effects.motionBlur = prefs.motionBlur;
     result.effects.lensFlare = prefs.lensFlare;
+    result.far = farLights();
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.glass = prefs.rainGlass ? &glassRain : nullptr;

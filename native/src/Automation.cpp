@@ -49,6 +49,13 @@ Json opticsState(const Game& game) {
             {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))},
             {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
 }
+// The far lights the hour and the weather give, from the CPU (the slots are the scene's: render).
+Json farLightsState(const Game& game) {
+    const auto far = game.farLights();
+    return {{"lit", rounded(far.lit, 10000)},
+            {"reachM", rounded(far.reach)},
+            {"fill", {rounded(far.fill[0], 10000), rounded(far.fill[1], 10000)}}};
+}
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
     for (const auto& item : request.value("measure", Json::array())) {
@@ -1071,6 +1078,7 @@ Json Automation::state() const {
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
+            {"farLights", farLightsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},

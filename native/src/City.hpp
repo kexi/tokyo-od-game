@@ -3,6 +3,7 @@
 #include "Core.hpp"
 #include "ExpresswaySpots.hpp"
 #include "Facade.hpp"
+#include "FarLights.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
 #include "ReleaseNotes.hpp"
@@ -99,10 +100,15 @@ struct Catalog {
     // The outline of the play area (every town of areas.json: the 23 wards, 千葉市中央区), chained on
     // first use: every CLI start builds a catalog, few draw a map.
     const vector<atlas::IntRing>& wardOutline() const;
+    // The far traffic's lights' roads (data/farlights/roads.json) and the expressway decks, the decks
+    // first (farLights.ts load), read on the first scene that lays them: the CLI's checks build a
+    // catalog and never a scene.
+    const vector<far::LightPath>& farPaths() const;
 
   private:
-    mutable std::once_flag outlined;
+    mutable std::once_flag outlined, farRead;
     mutable vector<atlas::IntRing> outline;
+    mutable vector<far::LightPath> farLightPaths;
 };
 
 struct Triangle {

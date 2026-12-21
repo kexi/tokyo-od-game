@@ -620,6 +620,36 @@
     "durationUs": {
       "type": "integer"
     },
+    "slots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots laid out (one quad each)."
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots that did not fit the buffer (MAX_SLOTS)."
+    },
+    "unplaced": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' places within reach without known ground."
+    },
+    "decks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' paths along the expressway's decks (the streets' are paths − decks)."
+    },
+    "reachM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres from the player the far lights are drawn to (the slots reach REBUILD_M beyond)."
+    },
+    "paths": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
+    },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
     "layers": {
@@ -1448,6 +1478,28 @@
     {
       "properties": {
         "event": {
+          "enum": ["far_paths_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["roads", "decks", "paths", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_lights_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["slots", "dropped", "unplaced", "paths", "reachM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["tree_dresses"]
         },
         "level": {
@@ -1792,6 +1844,7 @@
         "event": {
           "enum": [
             "tile_skipped",
+            "far_lights_failed",
             "ward_failed",
             "plateau_failed",
             "amedas_failed",
