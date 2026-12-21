@@ -335,8 +335,8 @@ vector<Try> gateTries(std::optional<double> booth) {
                 if (d >= gate_fromM && !twice)
                     tries.push_back({d, true});
             }
-    for (float d = gate_fromM; d <= gate_toM; d += gate_stepM)
-        tries.push_back({d, false});
+    for (int k = 0; gate_fromM + float(k) * gate_stepM <= gate_toM; ++k)
+        tries.push_back({gate_fromM + float(k) * gate_stepM, false});
     return tries;
 }
 } // namespace

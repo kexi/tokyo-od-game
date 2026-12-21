@@ -749,6 +749,7 @@ Json inspectWater(const Game& game, const City& city, float radius) {
 // What stands at each entrance of the region (City::entrances), nearest first.
 Json auditEntrances(const City& city, Point here) {
     vector<const entrance::Plan*> plans;
+    plans.reserve(city.entrances.size());
     for (const auto& plan : city.entrances)
         plans.push_back(&plan);
     std::ranges::stable_sort(plans, {}, [&](const auto* plan) { return squared(plan->mouth.p - here); });
