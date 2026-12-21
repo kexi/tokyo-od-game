@@ -26,9 +26,10 @@ tide_capture(tideColumn "line[.]slice[(]h [*] ([0-9]+), h [*] [0-9]+ [+] [0-9]+[
 set(tideCm "${tideColumn_2}")
 
 # The credit as the Web's credits page writes it (credits.ts): credits.tide.source with the link's words
-# for {tide}, and the page that link opens. credits.tide.use is left for 12d: it says the water rises and
-# falls, which the Mac's water does not do yet.
+# for {tide}, and the page that link opens, then credits.tide.use (the tidal water rises and falls with
+# the tide, 12d) on a line of its own, as the street trees' use follows their credit.
 atlas_text(tideSource credits.tide.source)
+atlas_text(tideUse credits.tide.use)
 atlas_text(tideLink credits.link.jmaTide)
 atlas_text(jmaResponsibility credits.jma.responsibility)
 read_rules(tideCredits game/credits)
@@ -54,5 +55,6 @@ inline constexpr int minLength = ${tideMinLength}, minDays = ${tideMinDays}, cen
 inline constexpr int yearFrom = ${tideYearFrom}, yearTo = ${tideYearTo}, hours = ${tideHours}, column = ${tideColumn};
 inline constexpr float cmPerMetre = ${tideCm}.f;
 inline constexpr char credit[] = \"${tideSource}${jmaResponsibility}　${tidePage}\";
+inline constexpr char use[] = \"${tideUse}\";
 }
 " @ONLY)
