@@ -23,6 +23,7 @@
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
+#include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include <unistd.h>
 
@@ -3785,6 +3786,21 @@ void checkTreePlanting(City& city, const Catalog& catalog, const Materials& mate
     require(changed && changed->tree == ginkgo,
             "a tree's kind in City::trees is the kind its Placement carries");
 }
+// PLATEAU's ellipsoidal heights come down by the geoid of data/geoid.json, as the Web's geoid.ts:
+// 東京駅 36.6 m, 千葉駅 34.8 m (EGM2008, the grid's bilinear mean), not one Tokyo constant (36.9 m)
+// that sank 千葉市中央区's buildings 2 m into the DEM.
+void checkGeoid(const fs::path& root) {
+    const auto geoid = Geoid::read(root / "data" / "geoid.json");
+    const double tokyo = geoid.undulation(35.681236, 139.767125);
+    const double chiba = geoid.undulation(35.613734, 140.112533);
+    require(std::abs(tokyo - 36.61) < .05 && std::abs(chiba - 34.83) < .05,
+            "the geoid grid gives 東京駅 36.6 m and 千葉駅 34.8 m");
+    require(std::abs(Geoid{}.undulation(35.6, 140.1) - rules::GEOID_FALLBACK) < 1e-6,
+            "without the grid the undulation is the Web's GEOID_FALLBACK");
+    const double edge = geoid.undulation(geoid.lat0 + geoid.dLat * (geoid.nLat - 1) + 1, geoid.lon0 - 1);
+    require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
+            "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -3844,19 +3860,24 @@ int main(int argc, char** argv) try {
     if (argc < 2)
         return 1;
     const fs::path root = argv[1];
-    const Catalog catalog(root);
     const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    const string option = argc == 3 ? argv[2] : "";
+    const bool sweep = option == "--measure-physics";
+    const bool offline = option == "--measure-offline-routes";
+    // The session opens before the catalog, as in Main.cpp: loading it already logs (tree_species_read,
+    // expressway_spots_read), and a log that a later step checks must start with session_start under the
+    // bundle's build. Why not keep the plain test run out of the session: Trace::begin refuses earlier
+    // events, and only this run reaches CI, so it is what holds the order in place.
+    const bool measuring = sweep || offline;
+    const string mode = trips ? "check-pilot-trips" : measuring ? option.substr(2) : "native-tests";
+    Trace::begin({}, root, mode);
+    const Catalog catalog(root);
     if (trips) {
-        Trace::begin({}, root, "check-pilot-trips");
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
         Trace::end(0);
         return 0;
     }
-    const string option = argc == 3 ? argv[2] : "";
-    const bool sweep = option == "--measure-physics";
-    const bool offline = option == "--measure-offline-routes";
-    if (sweep || offline) {
-        Trace::begin({}, root, option.substr(2));
+    if (measuring) {
         if (offline)
             measureOfflineRoutes(catalog);
         else
@@ -3875,6 +3896,7 @@ int main(int argc, char** argv) try {
     checkSeasons();
     checkTide();
     checkTreeKinds(catalog);
+    checkGeoid(root);
     checkSizes();
     checkOptics(root);
     checkBlur();
@@ -3989,8 +4011,10 @@ int main(int argc, char** argv) try {
         }
     }
     log("native_tests_passed");
+    Trace::end(0);
     return 0;
 } catch (const std::exception& e) {
     log("native_test_failed", {{"message", e.what()}});
+    Trace::end(1);
     return 1;
 }

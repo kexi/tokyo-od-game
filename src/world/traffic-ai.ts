@@ -16,6 +16,7 @@ import { laden, VEHICLE_SPECS, yawInertia, type MassClass } from "../physics/mas
 import { log } from "../log";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import type { Approach, TrafficControl } from "./trafficControl";
+import { isRoomBeyondBlocked } from "./levelCrossingPlace";
 import type { Assumption } from "../expressway/assumptions";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
@@ -558,6 +559,8 @@ const ENTRY_LOOK_M = 40;
  * no length still ends.
  */
 const ROUTE_AHEAD_ROADS = 64;
+/** A car does not start over a 踏切 this few seconds (or less) before its alarm starts. */
+const RAIL_START_MARGIN_S = 4;
 const COMFORT_DECEL = 5; // m/s², for deciding whether a yellow/red can still be stopped for
 
 /**
@@ -1958,6 +1961,7 @@ export class TrafficAI {
     const next = here ?? this.signalOnward(graph, c);
     if (!next) return Infinity;
     const { approach, dist } = next;
+    if (approach.kind === "rail") return this.railGap(c, approach, dist, dt);
     if (approach.kind === "signal") {
       // On the next road the turn that matters is one road later: read it as through (the safe
       // side, an arrow for a turn does not let it go).
@@ -1983,6 +1987,33 @@ export class TrafficAI {
     // on whatever came along the crossing road, the player's car included.
     const isYielding = this.isCrossingTrafficComing(graph, c, approach.node, approach.travel);
     if (c.waited > 1.2 && !isYielding) {
+      c.served = approach.id;
+      c.waited = 0;
+      return Infinity;
+    }
+    return dist + STOP_LINE_GAP;
+  }
+
+  /**
+   * The stop before a 踏切 (第33条): held at the line while the crossing is barred (警報・遮断, and
+   * until the arms are up again, 第2項); else the stop and look of 第1項, then on once the room beyond
+   * is clear (第50条第2項) and the alarm is not about to start (RAIL_START_MARGIN_S). Once on its way it
+   * carries on: a car between the line and the rails when the alarm starts clears the crossing.
+   */
+  private railGap(c: AiCar, approach: Approach, dist: number, dt: number): number {
+    if (c.served === approach.id) return Infinity;
+    const control = this.control as TrafficControl;
+    const state = control.railState(approach);
+    const isStanding = dist < c.half + 0.75 && c.speed < 0.2;
+    c.waited = isStanding && !state.isBarred ? c.waited + dt : 0;
+    const crossing = approach.rail;
+    const others = [
+      ...this.cars.filter((o) => o !== c).map((o) => ({ position: o.object.position, speed: o.speed })),
+      ...(this.lastPlayer ? [{ position: this.lastPlayer, speed: this.lastPlayerSpeed }] : []),
+    ];
+    const hasRoom = crossing === null || !isRoomBeyondBlocked(crossing, approach.travel, c.half * 2, others);
+    const isClear = c.waited > 1.2 && hasRoom && state.untilAlarm > RAIL_START_MARGIN_S;
+    if (isClear) {
       c.served = approach.id;
       c.waited = 0;
       return Infinity;

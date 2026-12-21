@@ -287,6 +287,10 @@ export const LOG_EVENTS = {
   llm_enable_failed: failedWith(),
   llm_reply_failed: failedWith(),
   tts_init_failed: failedWith(),
+  /** chibi-tts did not load (no WebAssembly SIMD, Hugging Face unreachable): sanoTTS-jp speaks Japanese. */
+  tts_chibi_unavailable: failedWith(),
+  /** An on-device voice is ready: which language, and which engine speaks it (chibi-tts, sanotts). */
+  tts_ready: info({ locale: z.enum(["ja", "en", "zh"]), engine: z.string() }),
   tts_synth_failed: failedWith({ locale: z.enum(["ja", "en", "zh"]), id: count }),
   amedas_fetch_failed: failedWith(),
   odpt_poll_failed: failedWith(),
@@ -296,6 +300,8 @@ export const LOG_EVENTS = {
   pavement_tile_failed: failedWith({ key: z.string() }),
   regulation_tile_failed: failedWith({ path: z.string() }),
   landuse_tile_failed: failedWith({ path: z.string() }),
+  /** A 用途地域 tile (public/data/zones, src/world/useDistricts.ts) could not be read: its buildings keep no zone. */
+  use_districts_tile_failed: failedWith({ path: z.string() }),
   road_tile_failed: failedWith({ key: z.string() }),
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
@@ -653,6 +659,16 @@ export const LOG_EVENTS = {
    * operators or more and JR hubs, `terminal`, `major`, JIS 交通量大; the other surface stations,
    * `general`).
    */
+  level_crossings_built: info({
+    crossings: count,
+    signalled: count,
+    posts: count,
+    arms: count,
+    tracks: count,
+    noStreet: count,
+    noTrack: count,
+    noStop: count,
+  }),
   station_plazas_set: info({ areas: count, stations: count, terminal: count, major: count, general: count }),
   street_lights_placed: info({
     lamps: count,
@@ -2074,6 +2090,8 @@ export const LOG_EVENTS = {
     broken: count,
     paths: count,
   }),
+  /** scripts/useDistricts.ts: the 用途地域 tiles written, polygons by zone, names not in ZONES. */
+  use_districts_written: info({ tiles: count, polygons: counts, unknown: counts }),
   landuse_written: info({
     tiles: count,
     areas: count,
@@ -2295,6 +2313,22 @@ export const LOG_EVENTS = {
     busBays: count,
     merged: count,
     hubsDark: z.array(z.string()),
+    durationS: z.number(),
+  }),
+  level_crossings_written: info({
+    file: z.string(),
+    regions: z.array(z.string()),
+    rows: count,
+    inFile: count,
+    nodes: count,
+    noRailway: count,
+    noRoad: count,
+    tram: count,
+    crossings: count,
+    tracks: count,
+    footCrossings: count,
+    classes: z.record(z.string(), count),
+    barriers: z.record(z.string(), count),
     durationS: z.number(),
   }),
   chain_spots_written: info({

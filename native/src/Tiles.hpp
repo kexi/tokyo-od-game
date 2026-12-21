@@ -13,8 +13,19 @@ vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized);
 Block decodeVectorTile(Tile tile, std::span<const uint8_t> bytes);
 DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
 void addPlateauFace(Building& building, const Triangle& triangle);
+// The geoid undulation (ellipsoid height − orthometric height, m) on data/geoid.json's grid, read as
+// the Web's src/geo/geoid.ts: PLATEAU stands on WGS84 ellipsoidal heights, the GSI DEM on
+// orthometric ones. Without the grid, the Web's GEOID_FALLBACK (config.ts), the Tokyo-area mean.
+struct Geoid {
+    double lat0 = 0, lon0 = 0, dLat = 1, dLon = 1;
+    int nLat = 0, nLon = 0;
+    vector<double> values;
+    static Geoid read(const fs::path& file);
+    double undulation(double lat, double lon) const;
+};
 vector<Building> decodePlateau(std::span<const uint8_t> bytes);
-vector<Building> decodePlateau(std::span<const uint8_t> bytes, const std::array<double, 16>& matrix);
+vector<Building> decodePlateau(std::span<const uint8_t> bytes, const std::array<double, 16>& matrix,
+                               const Geoid& geoid);
 struct Weather {
     float rain = 0, temperature = 20, wind = 0;
     bool valid = false;

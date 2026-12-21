@@ -37,6 +37,7 @@ import {
   kindsOf,
   panelsOf,
   planColumns,
+  streetWalls,
   segmentsApart,
   wholeWalls,
   SignSurroundings,
@@ -104,8 +105,12 @@ const shopSouth = (width: number, gap: number, over: Partial<SignBuilding> = {})
   walls: box(0, 10, width / 2 + gap, width / 2 + gap + 12),
   ...over,
 });
-const around = (graph: RoadGraph, obstacles: SignObstacle[] = [], wires: WireLine[] = []) =>
-  new SignSurroundings(graph, obstacles, wires);
+const around = (
+  graph: RoadGraph,
+  obstacles: SignObstacle[] = [],
+  wires: WireLine[] = [],
+  isPaving?: (x: number, z: number) => boolean,
+) => new SignSurroundings(graph, obstacles, wires, isPaving);
 const tipOf = (c: { x: number; z: number; ox: number; oz: number; width: number }) => {
   const out = SIGNBOARD_SIZE.value.wallGap + c.width;
   return { x: c.x + c.ox * out, z: c.z + c.oz * out, out };
@@ -308,6 +313,15 @@ describe("the walls taken from a tile (signWalls.ts, in the façade worker)", ()
   });
 });
 
+/** Paving drawn north of the building of shopSouth(6, 4.5) / (4, 2): the cases of the 歩道 rule. */
+const PAVING = {
+  sidewalk: (_x: number, z: number) => z >= 3.2 && z <= 7.4,
+  everywhere: () => true,
+  plaza: (_x: number, z: number) => z >= 6.5 && z <= 7.4,
+  kerb: (_x: number, z: number) => z >= 3.2 && z <= 4,
+  wide: (_x: number, z: number) => z >= 3.2 && z <= 16,
+};
+
 describe("which wall they hang on", () => {
   it("hangs at a corner of the wall that faces the street, square to it, over the street", () => {
     const { columns, skip } = planColumns(shopSouth(6, 0.5), around(graphOf(ew(6))));
@@ -322,6 +336,43 @@ describe("which wall they hang on", () => {
   it("puts none on a building away from every street", () => {
     const graph = around(graphOf(ew(6)));
     expect(planColumns(shopSouth(6, 8), graph)).toEqual({ columns: [], skip: "no-street" });
+  });
+
+  // 富士見本通り: a 4.3 m 幅員 between walls 14 m apart, the rest 歩道 drawn.
+  it("hangs on a wall at the back of a 歩道 drawn, though the wall stands past the 幅員's edge", () => {
+    const graph = graphOf(ew(6));
+    expect(planColumns(shopSouth(6, 4.5), around(graph)).skip).toBe("no-street");
+    const { columns, skip } = planColumns(shopSouth(6, 4.5), around(graph, [], [], PAVING.sidewalk));
+    expect(skip).toBeNull();
+    expect(columns).toHaveLength(1);
+    expect(columns[0].oz).toBeCloseTo(-1, 3);
+  });
+
+  it("keeps a wall's signs on the street within 3 m of it, though a wider one lies past a 歩道 drawn", () => {
+    const lane = ew(4);
+    const avenue = street(
+      [
+        [-100, -12],
+        [100, -12],
+      ],
+      20,
+    );
+    const before = planColumns(shopSouth(4, 2), around(graphOf(lane)));
+    const after = planColumns(shopSouth(4, 2), around(graphOf(lane, avenue), [], [], PAVING.everywhere));
+    expect(before.columns).toHaveLength(1);
+    expect(after).toEqual(before);
+    const [facing] = streetWalls(shopSouth(4, 2).walls, graphOf(lane, avenue), PAVING.everywhere);
+    expect(facing).toMatchObject({ road: 4, paved: false });
+  });
+
+  it("counts no paving that is not the street's: a plaza by the wall, or a 歩道 well off the wall", () => {
+    const graph = graphOf(ew(6));
+    // Paved only by the wall, stopping 3.5 m short of the 幅員's edge (a forecourt).
+    expect(planColumns(shopSouth(6, 4.5), around(graph, [], [], PAVING.plaza)).skip).toBe("no-street");
+    // Paved only along the kerb, the wall 3.5 m behind it.
+    expect(planColumns(shopSouth(6, 4.5), around(graph, [], [], PAVING.kerb)).skip).toBe("no-street");
+    // Past the paved reach (3 + 8 m) nothing is looked at.
+    expect(planColumns(shopSouth(6, 12.5), around(graph, [], [], PAVING.wide)).skip).toBe("no-street");
   });
 
   it("puts none on the side and back walls beside a street, only on the wall that faces it", () => {

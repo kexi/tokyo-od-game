@@ -95,6 +95,7 @@ export const ja = {
   "start.failed": "位置情報を取得できませんでした",
   "start.towerTokyo": "東京タワー",
   "start.towerSkytree": "東京スカイツリー",
+  "start.chibaStation": "千葉駅",
   "place.pref.tokyo": "東京都",
   "place.pref.chiba": "千葉県",
   "start.expresswayEntrances": "{operator}の入口",
@@ -460,6 +461,9 @@ export const ja = {
   "violation.label.signal": "信号無視（赤色等）",
   "violation.label.signalFlashing": "信号無視（点滅）",
   "violation.label.stopSign": "指定場所一時不停止等",
+  "violation.label.railNoRoom": "交差点等進入禁止違反（踏切）",
+  "violation.label.railBarred": "遮断踏切立入り",
+  "violation.label.railStop": "踏切不停止等",
   "violation.label.noEntry": "通行禁止違反（一方通行）",
   "violation.label.turnBan": "通行禁止違反（指定方向外進行禁止）",
   "violation.label.closedRoad": "通行禁止違反",
@@ -616,6 +620,12 @@ export const ja = {
     "人身事故を起こしてしまいました。横断歩道や見通しの悪い場所では、歩行者がいる前提で速度を落としましょう。",
   "tips.parking":
     "駐車禁止の道では車を離れないこと。コインパーキングや時間制限駐車区間（パーキングメーター）を使いましょう。",
+  "tips.railStop":
+    "踏切の手前（停止線があればその手前）では必ず一度止まり、窓を開けて左右の列車と音を確かめてから渡りましょう。",
+  "tips.railBarred":
+    "警報機が鳴り始めたら、遮断機が上がりきるまで踏切に入ってはいけません。急いでいても次の列車を待ちましょう。",
+  "tips.railNoRoom":
+    "踏切の先に自分の車が入る空きがあるのを確かめてから渡りましょう。詰まっていたら踏切の手前で待ちます。",
   "tips.default": "標識と路面の表示を手前から確かめ、余裕を持った速度で運転しましょう。",
   // 免許停止の画面（#suspended）
   "sanction.suspendedTitle": "免許停止",
@@ -982,6 +992,7 @@ export const ja = {
   "hud.signal.off": "消灯",
   "hud.signalAhead": "🚦 {light}・{m}m",
   "hud.stopAhead": "🛑 止まれ・{m}m",
+  "hud.railAhead": "🚃 踏切・{m}m",
   "hud.oneWay": "⬆ 一方通行",
   "hud.licensePoints": "違反点数 {points} / 6",
   "hud.licenseFines": "反則金 {fines}円",
@@ -1330,6 +1341,8 @@ export const ja = {
     "出典：国土交通省 {site}「3D都市モデル（Project PLATEAU）東京都・神奈川県・埼玉県・千葉県」（建築物 LOD1）、「3D都市モデル（Project PLATEAU）東京都」（道路 LOD2 の歩道部・島）を加工して作成",
   "credits.plateau.drawn":
     "（外観の窓・色、歩道の舗装と縁石の高さはゲーム側で描画。路面と高架のテクスチャはゲームが手続き生成し、色と寸法の目安だけを橋梁モデルから読んだ）。",
+  "credits.plateau.zones":
+    "出典：国土交通省 PLATEAUウェブサイト「3D都市モデル（Project PLATEAU）千葉市」（都市計画決定情報 用途地域）を加工して作成（建物の記録に用途地域の無い千葉市の建物に、地区ルール表が読む用途地域として付けた）",
   "credits.link.plateauPolicy": "PLATEAU サイトポリシー",
   "credits.plateau.terms":
     "著作権者：それぞれのデータを整備した地方公共団体。利用条件：{policy}（公共データ利用規約 第1.0版／CC BY 4.0 互換）。",
@@ -1390,6 +1403,8 @@ export const ja = {
     "林（natural=wood・landuse=forest）とその中の園路も同じ抽出から取り出し（data/woods）、カメラの周りの林に街路樹のモデルの木を植えています。木の位置・樹種・高さはゲームが決めたもので、実際の林とは異なります。",
   "credits.destinations.plazas":
     "駅前広場の面（バスターミナル・タクシー乗り場・広場・歩行者の面・駅の輪郭）と駅のバス停のまとまりも同じ抽出から取り出し（data/station-plazas.json）、夜の駅前広場を明るくする範囲に使っています。",
+  "credits.destinations.levelCrossings":
+    "踏切（railway=level_crossing）と、そこを通る線路・道路の線、遮断機・警報灯・警報音のタグも同じ抽出から取り出し（data/level-crossings.json）、踏切の描画と道路交通法第33条の判定に使っています。",
   "credits.destinations.extract":
     "Geofabrik の関東抽出（{geofabrik}）から、遊べる範囲（23 区・千葉市中央区）の鉄道駅と wikidata の付いた名所を取り出し、目的地の一覧（data/destinations.json）にしています。",
   "credits.chainSpots.extract":
@@ -1465,9 +1480,9 @@ export const ja = {
   "credits.h.rules": "交通ルール",
   "credits.rules":
     "違反点数・反則金は道路交通法・同施行令と警視庁の公表資料（普通車、2026-10-04 確認）に基づくゲーム内の参考値です。制限速度は JARTIC の規制速度（区間・区域）が対応付いた道路ではその値を、それ以外の道路では施行令第11条（2026-09-01 改正：中央線等のある道路 60km/h、それ以外 30km/h）を道路幅員から推定した値を使います。救急・警察への通報はゲーム内のシミュレーションで、実際の 119・110 にはつながりません。",
-  "credits.h.tts": "音声合成（sanoTTS-jp / sanoTTS）",
+  "credits.h.tts": "音声合成（chibi-tts / sanoTTS-jp / sanoTTS）",
   "credits.tts.intro":
-    "日本語は {sano}（コード: MIT、モデル: LicenseRef-sanoTTS-jp-Model-1.0）、英語・中国語は {sanoOther}（Web配布物: GPL-3.0-or-later）をブラウザ内のWorkerで動かして合成しています。",
+    "日本語は {chibi}（読みは {yomi}、コード・モデルとも Apache License 2.0、声は mio と yamato）を、読み込めない環境では {sano}（コード: MIT、モデル: LicenseRef-sanoTTS-jp-Model-1.0）を、英語・中国語は {sanoOther}（Web配布物: GPL-3.0-or-later）をブラウザ内のWorkerで動かして合成しています。chibi-tts と chibi-yomi のモデルは初回に Hugging Face から取得します。",
   "credits.link.modelLicense": "モデルライセンス",
   "credits.link.dictNotice": "辞書 NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 全文",

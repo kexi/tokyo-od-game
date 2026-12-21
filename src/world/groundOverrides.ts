@@ -45,18 +45,23 @@ export const GROUND_OVERRIDES: readonly GroundOverride[] = [
     // 千葉駅東口の駅前広場 (centre ≈ 35.6125, 140.1152): the bus and taxi rotary between the elevated
     // station building OSM way 204659198 (building=train_station, layer 3, unnamed: taken to be the monorail's 千葉駅), the long building north of it (way 1548525461), 千葉駅前大通り and
     // マインズ千葉, with the ground under the 外房線 viaduct at its south-west corner.
+    // Outline r6a (2026-12-20, decided by けいさん; the level is unchanged): the north-west corner moved
+    // west round the box at 35.6125, 140.1146 (see the reason). The first outline started 140.11455
+    // 35.61295 and ended … 140.11445 35.61205.
     ring: [
-      [140.11455, 35.61295],
+      [140.11463, 35.61295],
       [140.1158, 35.61295],
       [140.11582, 35.6125],
       [140.11565, 35.61224],
       [140.1153, 35.61182],
       [140.11505, 35.6116],
       [140.11445, 35.61205],
+      [140.1144, 35.61265],
+      [140.11451, 35.61278],
     ],
     level: 5.87,
     reason:
-      "DEM5A reads the plaza's west and north edges and the ground under the 外房線 viaduct at 9–10.8 m (the deck, the viaduct and the station fronts taken as ground), so the drawn ground rose 4–5 m in a ramp 20–40 m wide across the rotary (scripts/qa/views/building-feet.json station-front-low, 2026-12-19), where the reference photos show the plaza and the bus terminal flat at street level with the stations' ground floors opening onto it. The level is the median of the drawn ground along the streets at its east and south edge (千葉駅前大通り ways 387956242 / 336139763 / 400100601, the rotary's east side, ways 1239096557 / 143031569: 5.82–5.95 m) = 5.87 m. The west edge runs 2–4 m west of the service road along the monorail station's east side (way 265042172, which first ended on the blend at 6.6–6.9 m, a 9.8 % bump) and inside that station, the north edge inside the building north of the plaza (the step to the 10.5 m 台地 and the rail embankment hides in them, and their walls reach down to the plaza: buildingFeet.ts); the 台地 west and north of the stations is left. Why a row, not a rule (AGENTS.md): OSM has no surface area for this plaza (its pedestrian area 289213910 is the underground mall, layer −1; the taxi area 336139762 is a strip), and a rule levelling every station front to its streets would move the DEM round every station in the region and in the build (scripts/demTiles.ts) on one place's evidence.",
+      "DEM5A reads the plaza's west and north edges and the ground under the 外房線 viaduct at 9–10.8 m (the deck, the viaduct and the station fronts taken as ground), so the drawn ground rose 4–5 m in a ramp 20–40 m wide across the rotary (scripts/qa/views/building-feet.json station-front-low, 2026-12-19), where the reference photos show the plaza and the bus terminal flat at street level with the stations' ground floors opening onto it. The level is the median of the drawn ground along the streets at its east and south edge (千葉駅前大通り ways 387956242 / 336139763 / 400100601, the rotary's east side, ways 1239096557 / 143031569: 5.82–5.95 m) = 5.87 m. The west edge runs 2–4 m west of the service road along the monorail station's east side (way 265042172, which first ended on the blend at 6.6–6.9 m, a 9.8 % bump) and inside that station, the north edge inside the building north of the plaza (the step to the 10.5 m 台地 and the rail embankment hides in them, and their walls reach down to the plaza: buildingFeet.ts); the 台地 west and north of the stations is left. Why a row, not a rule (AGENTS.md): OSM has no surface area for this plaza (its pedestrian area 289213910 is the underground mall, layer −1; the taxi area 336139762 is a strip), and a rule levelling every station front to its streets would move the DEM round every station in the region and in the build (scripts/demTiles.ts) on one place's evidence. Outline r6a (decided 2026-12-20, see decidedBy): the box at 35.6125, 140.1146 (PLATEAU base 9.00 m, gap 3.13 m) is held by the feet rule, rightly (two GSI centrelines of the rotary run about 40 m through it, as the bus passage under the station box in the 2024 photo), and the first west edge ran through it, so the ground under its open bottom rose to 10.76 m at the back. The edge now runs along its west and north-west faces: the ground under it is 6.0 m on average, at most 8.9 m at the back wall (under its base; estimated on the build's DEM). The strip sharing its north-west face (base 10.75 m) keeps a gap of 2.80 m in the page (3.32 m before) and is still lowered; an edge 3 m further west put it at 4.83 m, over FEET_HOLD, and it floated.",
     decidedBy:
       "けいさん (project thread 千葉駅や千葉市中央区を実装, decision card 「千葉駅東口の広場を、まわりの道路の高さにそろえたままにしますか?」: そろえたままにする — the reference photos show the plaza and bus terminal flat at street level)",
     decidedAt: "2026-12-20",

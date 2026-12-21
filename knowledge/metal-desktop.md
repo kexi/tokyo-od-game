@@ -6,8 +6,10 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-20T04:12:00Z }
+updated: { by: claude, at: 2026-12-20T11:40:00Z }
 verified:
+  - { by: "process:measure-offline-routes-log-session", at: 2026-12-20T11:40:00Z }
+  - { by: "process:drive-tests-begin-guard-mutation", at: 2026-12-20T11:10:00Z }
   - { by: "process:pilot-trips-b0-review2", at: 2026-12-20T04:08:00Z }
   - { by: "process:review-scripts-b0-review2", at: 2026-12-20T03:58:00Z }
   - { by: "process:city-routes-replay-b0-review2", at: 2026-12-20T04:00:00Z }
@@ -289,3 +291,5 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 [macOS CI の初回実行](https://github.com/kexi/tokyo-od-game/actions/runs/49172348247) では標準エラーの 79 行目が `I` で始まり、JSON として読めなかった。出力元は未特定。`schema-api` は `--logs` の全行を検証してから、標準エラーに出た JSON オブジェクトの並びと照合する。標準エラーに診断文を 1 行足した試験は通り、保存記録にない JSON オブジェクトを 1 行足すと不一致を検出した。
 
 `--check-schema log` と `--replay` は各行とセッション全体を検査する。途中で欠けたログの再生で、以前は終了を確認する前に 35 命令を実行した。現在は実行前に全行の順番・トレース・要求と応答の対応・終了を調べる。末尾の欠落、応答の取り違え、連番の変更を [API テスト](../native/tests/CheckApi.cmake) で検査する。再生時は `replay_validated` の `sourceTraceId`、`sourceBuild` を元ログと突き合わせる。8 行程の 65 命令を再生して、各応答から `jq -cS '[.op,.requestId,.state]'` を取り出し、記録時と一致することを `cmp` で確認した。同梱データと生成したルールはビルド識別子に含む。外部の地図のタイルや日時に依存する操作は入力も合わせる。
+
+`Trace::begin` はそれより前にログが 1 行でも出ていると例外で止まる。セッションは必ず `session_start` から始まり、全行が同じ `traceId` と `build` を持つ（log.schema.json）。2026-12-20 には `just measure-offline-routes` が "Changed traceId or build"（その前の 2 行は "Expected session_start"）で落ちた。drive-tests が `Trace::begin` の前に `Catalog` を読み込み、その中の `tree_species_read`（街路樹の暦の PR）と `expressway_spots_read`（都市高速の PR）が仮の build `native-tests` のまま先頭に出ていた。アプリ本体（Main.cpp・Commands.cpp）は先にセッションを開いているので起きない。drive-tests も同じ順にし、通常のテスト実行もセッション `native-tests` の中で行う。これで CI の ctest が順番の崩れを例外で検出する。`Catalog` を読み込む前に `Trace::begin` を戻すと、ctest の drive-tests が "Events were logged before session_start" で落ちることを確かめた。直した後の `measure-offline-routes` は schema の検査と到着数の検査を通った。

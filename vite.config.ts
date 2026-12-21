@@ -293,6 +293,9 @@ export default defineConfig({
   test: { include: ["tests/**/*.test.ts"] },
   // Module workers so the TTS worker can dynamic-import the Emscripten ES module from public/tts.
   worker: { format: "es" },
+  // chibi-runtime finds its .wasm files by `new URL(…, import.meta.url)` next to its own modules;
+  // esbuild's dependency pre-bundling would move the modules and break those URLs in dev.
+  optimizeDeps: { exclude: ["chibi-runtime"] },
   build: {
     target: "es2022",
     rollupOptions: {

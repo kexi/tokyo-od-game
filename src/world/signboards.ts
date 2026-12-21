@@ -205,8 +205,9 @@ export class Signboards {
     graph: SignStreet | null,
     obstacles: readonly SignObstacle[] = [],
     wires: readonly WireLine[] = [],
+    isPaving?: (x: number, z: number) => boolean,
   ): void {
-    this.around = graph ? new SignSurroundings(graph, obstacles, wires) : null;
+    this.around = graph ? new SignSurroundings(graph, obstacles, wires, isPaving) : null;
     this.placedAt.setX(Infinity);
     this.generation++;
     this.hasLoggedPlan = graph === null;
