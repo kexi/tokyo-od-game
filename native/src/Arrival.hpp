@@ -79,9 +79,10 @@ struct Cover {
     // When the screen says that Esc gives up: most loads are over by about then.
     static constexpr float hintSeconds = 5;
     static constexpr float fadeSeconds = FADE_MS / 1000.f, timeout = ARRIVAL_TIMEOUT_MS / 1000.f;
-    Kind kind = Kind::Start;
-    // Where to, as the title says it; empty for a start whose place is already the city's.
+    // Where to, as the title says it; empty for a start whose place is already the city's. First: after
+    // the 4-byte kind it pads the Cover by 8 bytes, and they push Game's 16-byte members out of line.
     std::string place;
+    Kind kind = Kind::Start;
     // Reduce Motion: no fade and a still ring, as the Web with prefers-reduced-motion.
     bool still = false;
     // The player gave the trip up (Game::giveUpArrival).
