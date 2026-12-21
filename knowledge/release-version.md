@@ -51,7 +51,7 @@ sources:
   1. `package.json` の `version` を上げ、同じ PR で `release-notes/X.Y.Z.ja.md` と `X.Y.Z.en.md` を書く。main へマージする（Web 版は deploy.yml で Pages に出る。Mac アプリも同じ値を読む）。
      - ノートの無い版は `tests/releaseNotes.test.ts` が落とすので、ノートを書かずに版だけ上げることはできない。
   2. `just release-notes X.Y.Z > <リポジトリの外のファイル>` で GitHub Release の本文（日本語のノート・遊ぶリンク・前の版からの比較リンク・英語のノート）を作り、そのマージコミットに `vX.Y.Z` のタグを打って `gh release create vX.Y.Z --target <sha> --notes-file <そのファイル> --latest` で Release を作る（v1.0.0 はハッカソン提出版で、動画と写真を添付）。
-- タグ: v1.0.0（2026-10-05、ハッカソン提出）、v1.2.0（2026-12-19）、v1.3.0・v1.3.1（2026-12-21）。
+- タグ: v1.0.0（2026-10-05、ハッカソン提出）、v1.2.0（2026-12-19）、v1.3.0・v1.3.1・v1.4.0（2026-12-21）。
 
 # リリースノート（更新内容）
 
