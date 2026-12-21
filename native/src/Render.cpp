@@ -1,10 +1,13 @@
 #define NS_PRIVATE_IMPLEMENTATION
 #define MTL_PRIVATE_IMPLEMENTATION
 #define CA_PRIVATE_IMPLEMENTATION
+#include "Cabin.hpp"
+#include "CabinRules.hpp"
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
 #include "Projection.hpp"
 #include "SkyFilter.hpp"
+#include <bit>
 #include <chrono>
 #include <cstdlib>
 
@@ -139,6 +142,7 @@ struct Slot {
     Ref<CommandBuffer> work;
     Ref<Buffer> instances;
     Ref<Texture> overlay;
+    GlassSlot glass;
 };
 Uniforms parameters(const Frame& frame, const City& city, int width, int height) {
     const auto& camera = frame.camera;
@@ -232,6 +236,9 @@ struct Renderer::Impl : gpu::Resources {
         metal4 = requested != RenderMode::Direct && supported;
         auto code = readBytes(catalog.root / "Drive.metal");
         auto options = take(CompileOptions::alloc()->init(), "shader options");
+        // The windshield's constants from rainGlass.ts on both paths (CabinRules.cmake).
+        const string constants = rain::glassShaderPrefix;
+        code.insert(code.begin(), constants.begin(), constants.end());
         if (metal4) {
             const string prefix = "#define GPU_DRIVEN 1\n";
             code.insert(code.begin(), prefix.begin(), prefix.end());
@@ -265,6 +272,8 @@ struct Renderer::Impl : gpu::Resources {
         const _Float16 none = 0;
         sunSeen->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &none, sizeof(none));
         compose = pipeline("fullscreen", "compose", colorFormat, false, 1);
+        glassDrop = pipeline("glassDrop", "glassDropCap", colorFormat, false, 1, Blend::over);
+        glassCaps = texture(colorFormat, rain::DROP_TEXELS_W, rain::DROP_TEXELS_H, 1, false, true);
         auto desc = take(DepthStencilDescriptor::alloc()->init(), "depth state");
         desc->setDepthWriteEnabled(true);
         desc->setDepthCompareFunction(CompareFunctionGreaterEqual);
@@ -309,6 +318,8 @@ struct Renderer::Impl : gpu::Resources {
             driven = std::make_unique<GpuDriven>(*this, data);
         else {
             queue = take(device->newCommandQueue(), "command queue");
+            for (auto& slot : slots)
+                slot.glass.create(device.get());
             auto* command = queue->commandBuffer();
             auto* blit = command->blitCommandEncoder();
             blit->generateMipmaps(atlas.get());
@@ -326,29 +337,33 @@ struct Renderer::Impl : gpu::Resources {
                             {"unifiedMemory", device->hasUnifiedMemory()},
                             {"backend", metal4 ? "metal4" : "direct"}});
     }
-    enum class Blend { none, add, settle };
+    enum class Blend { none, add, over, settle };
     Ref<RenderPipelineState> pipeline(const char* vertex, const char* fragment, PixelFormat format,
                                       bool withDepth, int count, Blend mode = Blend::none) {
         auto d = take(RenderPipelineDescriptor::alloc()->init(), "pipeline descriptor");
         auto vs = take(library->newFunction(str(vertex)), vertex),
              fs = take(library->newFunction(str(fragment)), fragment);
         d->setLabel(str(fragment));
-        d->setSupportIndirectCommandBuffers(metal4 && std::string_view(vertex) != "fullscreen");
+        const std::string_view stage = vertex;
+        d->setSupportIndirectCommandBuffers(metal4 && (stage == "geometry" || stage == "cast"));
         d->setVertexFunction(vs.get());
         d->setFragmentFunction(fs.get());
         if (format != PixelFormatInvalid)
             d->colorAttachments()->object(0)->setPixelFormat(format);
-        const bool additive = mode == Blend::add;
-        if (additive) {
-            // The bloom's upsample adds onto the level the downsample left there.
+        const bool additive = mode == Blend::add, over = mode == Blend::over;
+        if (additive || over) {
+            // add: the bloom's upsample adds onto the level the downsample left there. over: the
+            // drops' premultiplied "over", so overlapping caps blend (dropMaterial's NormalBlending
+            // with premultipliedAlpha).
+            const auto behind = additive ? BlendFactorOne : BlendFactorOneMinusSourceAlpha;
             auto* blend = d->colorAttachments()->object(0);
             blend->setBlendingEnabled(true);
             blend->setRgbBlendOperation(BlendOperationAdd);
             blend->setAlphaBlendOperation(BlendOperationAdd);
             blend->setSourceRGBBlendFactor(BlendFactorOne);
-            blend->setDestinationRGBBlendFactor(BlendFactorOne);
+            blend->setDestinationRGBBlendFactor(behind);
             blend->setSourceAlphaBlendFactor(BlendFactorOne);
-            blend->setDestinationAlphaBlendFactor(BlendFactorOne);
+            blend->setDestinationAlphaBlendFactor(behind);
         }
         const bool settles = mode == Blend::settle;
         if (settles) {
@@ -372,11 +387,13 @@ struct Renderer::Impl : gpu::Resources {
         return state;
     }
     Ref<Texture> texture(PixelFormat fmt, int width, int height, int count, bool shared, bool sampled,
-                         bool target = true) {
+                         bool target = true, bool mipmapped = false) {
         auto d = take(TextureDescriptor::alloc()->init(), "texture descriptor");
         d->setPixelFormat(fmt);
         d->setWidth(width);
         d->setHeight(height);
+        if (mipmapped)
+            d->setMipmapLevelCount(NS::UInteger(std::bit_width(unsigned(std::max(width, height)))));
         d->setTextureType(count > 1 ? TextureType2DMultisample : TextureType2D);
         d->setSampleCount(count);
         const bool transient =
@@ -474,7 +491,7 @@ struct Renderer::Impl : gpu::Resources {
             const auto size = optics::chainLevel(w, h, level);
             bloom[size_t(level)] = texture(colorFormat, size.width, size.height, 1, false, true);
         }
-        lit = texture(colorFormat, w, h, 1, false, true);
+        lit = texture(colorFormat, w, h, 1, false, true, true, true);
         // Each mode's ghost level at that level's size, for its lamps' ghosts (bloom.ts setSize).
         for (auto& level : points)
             level.reset();
@@ -752,7 +769,7 @@ struct Renderer::Impl : gpu::Resources {
                 reflectCity(command, scene, args, slot.instances.get());
             if (frame.cockpit)
                 rearView(command, args, slot.instances.get(), draws);
-            counters.bindings += 8 + 7 + 4;
+            counters.bindings += 8 + 7 + 4 + 2;
             counters.copiedBytes += 6 * sizeof(Uniforms) + sizeof(GlassUniforms) +
                                     (std::max<size_t>(1, count) + std::max<size_t>(1, used)) * sizeof(F4);
             auto drawList = [&](RenderCommandEncoder* enc, bool casting) {
@@ -867,6 +884,33 @@ struct Renderer::Impl : gpu::Resources {
             }
             fullscreen(lit.get(), compose.get(), "Bloom compose", false,
                        {color.get(), start, pointsFrom(first), sunSeen.get()}, true, true);
+            // The windshield's water (RainGlass.drawDrops): the drops as caps into glassCaps, then
+            // lit's mipmaps for the drops to sample it minified. Only on the frames that show it.
+            const bool wet = glassWet(frame);
+            if (wet) {
+                const auto upload = slot.glass.update(*frame.glass);
+                counters.copiedBytes += upload.bytes;
+                auto* pass = RenderPassDescriptor::renderPassDescriptor();
+                auto* c = pass->colorAttachments()->object(0);
+                c->setTexture(glassCaps.get());
+                c->setLoadAction(LoadActionClear);
+                c->setClearColor(ClearColor(0, 0, 0, 0));
+                c->setStoreAction(StoreActionStore);
+                auto* enc = command->renderCommandEncoder(pass);
+                enc->setLabel(str("Glass drops"));
+                enc->setRenderPipelineState(glassDrop.get());
+                enc->setVertexBuffer(slot.glass.drops.get(), 0, 0);
+                if (upload.drops)
+                    enc->drawPrimitives(PrimitiveTypeTriangleStrip, NS::UInteger(0), NS::UInteger(4),
+                                        NS::UInteger(upload.drops));
+                enc->endEncoding();
+                auto* blit = command->blitCommandEncoder();
+                blit->setLabel(str("Glass frame mipmaps"));
+                blit->generateMipmaps(lit.get());
+                blit->endEncoding();
+                counters.bindings += 1;
+                ++counters.glassPasses;
+            }
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
                 auto* c = pass->colorAttachments()->object(0);
@@ -892,6 +936,8 @@ struct Renderer::Impl : gpu::Resources {
                 counters.copiedBytes += sizeof(lensArgs);
                 const auto glass = glassUniforms(frame, materials.cabin);
                 enc->setFragmentBytes(&glass, sizeof(glass), 3);
+                enc->setFragmentTexture(glassCaps.get(), 2);
+                enc->setFragmentTexture(slot.glass.field.get(), 3);
                 enc->drawPrimitives(PrimitiveTypeTriangle, NS::UInteger(0), NS::UInteger(3));
                 enc->endEncoding();
             }
@@ -926,6 +972,36 @@ struct Renderer::Impl : gpu::Resources {
         return true;
     }
 };
+
+void gpu::GlassSlot::create(MTL::Device* device) {
+    drops = take(device->newBuffer(size_t(rain::MAX_DROPS) * sizeof(DropInstance), ResourceStorageModeShared),
+                 "drop instances");
+    drops->setLabel(str("Windshield drops"));
+    auto* d =
+        TextureDescriptor::texture2DDescriptor(PixelFormatRG8Unorm, rain::FIELD_W, rain::FIELD_H, false);
+    d->setStorageMode(StorageModeShared);
+    d->setUsage(TextureUsageShaderRead);
+    field = take(device->newTexture(d), "glass field");
+    field->setLabel(str("Windshield field"));
+}
+gpu::GlassSlot::Update gpu::GlassSlot::update(const RainSim& sim) {
+    Update result;
+    const std::span out(static_cast<DropInstance*>(drops->contents()),
+                        drops->length() / sizeof(DropInstance));
+    result.drops = packDrops(sim, out);
+    result.bytes = result.drops * sizeof(DropInstance);
+    const bool changed = fieldVersion != sim.fieldVersion;
+    if (!changed)
+        return result;
+    const bool sized = sim.fieldBytes.size() == size_t(rain::FIELD_W) * rain::FIELD_H * 2;
+    if (!sized)
+        throw std::runtime_error("RainSim field is not FIELD_W x FIELD_H");
+    field->replaceRegion(MTL::Region(0, 0, rain::FIELD_W, rain::FIELD_H), 0, sim.fieldBytes.data(),
+                         NS::UInteger(rain::FIELD_W) * 2);
+    fieldVersion = sim.fieldVersion;
+    result.bytes += sim.fieldBytes.size();
+    return result;
+}
 
 Renderer::Renderer(const Catalog& catalog, RenderMode mode) : impl(std::make_unique<Impl>(catalog, mode)) {
 }
@@ -1040,6 +1116,7 @@ Json Renderer::captureReport() const {
             {"copiedBytes", stats.copiedBytes},
             {"instanceBytes", stats.instanceBytes},
             {"postPasses", stats.postPasses},
+            {"glassPasses", stats.glassPasses},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},

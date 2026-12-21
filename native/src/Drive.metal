@@ -918,47 +918,22 @@ fragment float4 compose(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],
 float3 film(float3 x) {
     return saturate((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14));
 }
-float bladeSweep(float2 glass,float2 pivot,float2 radii,float park,float sweep) {
-    float2 d=glass-pivot;
-    float a=atan2(d.y,-d.x);
-    float r=length(d);
-    float arc=smoothstep(park-.02,park+.01,a)*(1.-smoothstep(park+sweep-.02,park+sweep+.03,a));
-    return smoothstep(radii.x-.012,radii.x,r)*(1.-smoothstep(radii.y,radii.y+.012,r))*arc;
-}
 // The windshield and wipers in world directions (GlassUniforms in Cabin.hpp): the corner relative
-// to the eye, the glass's u and v axes and outward normal, its size and the blades.
+// to the eye, the glass's u and v axes and outward normal, its size and the blades. size.z is 1 on
+// the frames that draw the water (driver's seat, rainGlass on, glass wet), the same on every pixel.
 struct Windshield {
     float4 origin, axisU, axisV, normal, size, pivots, spans, angles;
 };
-float2 glassDrops(float2 uv,constant Globals& g,constant Windshield& pane) {
-    // Intersect the view ray with the windshield's plane, which leans with the car's body.
-    float2 xy=uv*float2(2.,-2.)+float2(-1.,1.);
-    float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
-    float denominator=dot(pane.normal.xyz,ray);
-    if(denominator<=.04)return float2(0.);
-    float3 offset=ray*(dot(pane.normal.xyz,pane.origin.xyz)/denominator)-pane.origin.xyz;
-    float2 glass=float2(dot(offset,pane.axisU.xyz),dot(offset,pane.axisV.xyz));
-    if(any(glass<0.)||any(glass>pane.size.xy))return float2(0.);
-    float2 smear=0.;
-    for(int i=0;i<2;i++){
-        float2 q=glass*(i==0?42.:87.);
-        q.y+=.23*g.eye.w;
-        float2 cell=floor(q);
-        float2 relative=fract(q)-float2(.32+.36*hash(cell+4.),.35+.3*hash(cell.yx));
-        float seed=hash(cell);
-        float lens=(1.-smoothstep(.055,.22,length(relative*float2(1.2,1.))))*smoothstep(.68,.86,seed);
-        smear+=lens*relative*float2(.018,-.024);
-    }
-    float clean=bladeSweep(glass,pane.pivots.xy,pane.spans.xy,pane.angles.x,pane.angles.y-pane.angles.x);
-    clean=max(clean,bladeSweep(glass,pane.pivots.zw,pane.spans.zw,pane.angles.z,pane.angles.w-pane.angles.z));
-    return smear*(1.-.97*clean);
-}
+
 // motionBlur.ts build: the street averaged along the line to the vanishing point (more the farther
 // from it) and sideways with the view's turn, nearer taps weighted more. The frame is linear HDR, so a
 // street lamp smears into a bright streak. Taps that land in the cabin are dropped and the rest
 // renormalised: the Web smears the street before it draws the interior, which the Mac has in the
 // same frame (alpha 0). A pixel of the cabin itself stays sharp, so the instruments and pillars do.
-float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hdr) {
+// The taps read mip level `lod` (an explicit level, so the windshield's film may call it on some
+// pixels only): 0 for the street, the film's own level where the film shows it. `centre` is the
+// sample at coord from that level.
+float3 smeared(float2 coord,float4 centre,float lod,constant Optics& o,texture2d<float> hdr) {
     const float taps=o.motion.y;
     if(taps<1.||street(centre.a)<=0.)return centre.rgb;
     const float2 toFocus=o.blur.xy-coord;
@@ -967,30 +942,247 @@ float3 smeared(float2 coord,float4 centre,constant Optics& o,texture2d<float> hd
     float3 sum=centre.rgb*street(centre.a);
     float weights=street(centre.a);
     for(int i=1;i<int(taps);++i){
-        const float4 s=hdr.sample(screenSampler,coord+step*float(i));
+        const float4 s=hdr.sample(glossSampler,coord+step*float(i),level(lod));
         const float w=(1.-float(i)/taps)*street(s.a);
         sum+=s.rgb*w;
         weights+=w;
     }
     return sum/weights;
 }
+// ---- The windshield's water: src/game/rainGlass.ts's optics (makePaneMaterial, dropMaterial) ----
+// N_WATER, CONTACT_DEG, MICRO_CELL, GLASS_W and GLASS_H are #defined before this source from the
+// TypeScript (CabinRules.cmake's glassShaderPrefix).
+
+// One drop as RainSim's packDrops leaves it: centre (m), drawn radius (m), tail stretch (>= 1) and
+// the direction it runs (zero at rest).
+struct DropInstance {
+    float x,y,radius,stretch,dx,dy;
+};
+struct DropVarying {
+    float4 position [[position]];
+    float2 local;
+    float2 dir [[flat]];
+    float stretch [[flat]];
+};
+// One quad per drop into the glass-space texture, from its tail (stretch radii behind the centre)
+// to its round front. Glass v up is the target's row 0 down, so the resolve samples it with the
+// glass coordinates as they are.
+vertex DropVarying glassDrop(uint id [[vertex_id]],uint instance [[instance_id]],
+                             const device DropInstance* drops [[buffer(0)]]) {
+    const DropInstance d=drops[instance];
+    const float2 corner=float2((id&1)?1.:-1.,(id&2)?1.:-1.);
+    const float2 heading=float2(d.dx,d.dy);
+    const bool running=dot(heading,heading)>.25;
+    const float2 dir=running?heading:float2(0,-1);
+    const float2 side=float2(-dir.y,dir.x);
+    const float2 local=float2(corner.x<0.?-d.stretch:1.,corner.y)*1.04;
+    const float2 p=float2(d.x,d.y)+(dir*local.x+side*local.y)*d.radius;
+    const float2 ndc=p/float2(GLASS_W,GLASS_H)*2.-1.;
+    return {float4(ndc.x,-ndc.y,0,1),local,dir,d.stretch};
+}
+// RG: where in its (round) cap the point lies, in contact radii along the glass axes; A: coverage.
+// Premultiplied, so overlapping edges blend instead of cutting each other.
+fragment float4 glassDropCap(DropVarying v [[stage_in]]) {
+    const bool tail=v.local.x<0.;
+    const float2 q=float2(tail?v.local.x/v.stretch:v.local.x,v.local.y);
+    const float rho2=dot(q,q);
+    if(rho2>=1.)discard_fragment();
+    const float2 g=v.dir*q.x+float2(-v.dir.y,v.dir.x)*q.y;
+    const float alpha=1.-smoothstep(.8,1.,sqrt(rho2));
+    return float4(g*alpha,0,alpha);
+}
+// Dave Hoskins' hash (three outputs in [0, 1) from a 2D point).
+float3 hash32(float2 p) {
+    float3 p3=fract(float3(p.x,p.y,p.x)*float3(.1031,.103,.0973));
+    p3+=dot(p3,p3.yxz+33.33);
+    return fract((p3.xxy+p3.yzz)*p3.zyx);
+}
+float noise1(float x) {
+    const float i=floor(x),f=fract(x);
+    return mix(hash32(float2(i,7)).x,hash32(float2(i+1.,7)).x,f*f*(3.-2.*f));
+}
+// A fine droplet at cell coordinate cp where the field says the glass is this wet: its position in
+// the cap (contact radii) and coverage, premultiplied, its edge blurred over `blur` cells.
+float3 microDrop(float2 cp,float wetness,float blur) {
+    const float2 cell=floor(cp);
+    const float3 h=hash32(cell);
+    const float r=mix(.12,.32,h.y*h.y);
+    const float2 centre=r+(1.-2.*r)*hash32(cell+17.).xy;
+    const float2 q=(cp-cell-centre)/r;
+    const float soft=clamp(blur/r,.15,.9);
+    const float edge=(1.-smoothstep(1.-soft,1.+soft*.5,length(q)))/(1.+soft);
+    return float3(q,1.)*(h.x<wetness?edge:0.);
+}
+// The blade's rubber wipes unevenly along its length, so its film lies in arcs round the pivot.
+float streaks(float r,float seed) {
+    return noise1(r*700.+seed)*.55+noise1(r*2300.+seed*3.1)*.3+noise1(r*160.+seed)*.15;
+}
+float2 filmTilt(float2 pm,float2 pivot,float2 span,float seed) {
+    const float2 rel=pm-pivot;
+    const float r=length(rel);
+    const float inSpan=step(span.x,r)*step(r,span.y);
+    const float slope=(streaks(r+1e-4,seed)-streaks(r-1e-4,seed))/2e-4;
+    return rel/max(r,1e-3)*slope*inSpan;
+}
+// The view ray through a sessile drop (a spherical cap of contact radius 1 at the contact angle):
+// in through the flat base at q going `entering`, out through the curved surface or, past the
+// critical angle, reflected inside to try again. Returns the direction in the air (glass axes) and
+// the transmitted share; zero when the ray ends up back in the glass and so in the cabin. Three
+// bounces as straight-line code (select, no break), as the Web unrolls them.
+float4 throughCap(float2 q,float3 entering) {
+    const float contact=CONTACT_DEG*M_PI_F/180.;
+    const float sinC=sin(contact),cotC=cos(contact)/sinC,invSin2=1./(sinC*sinC);
+    const float n=N_WATER;
+    const float3 o=float3(q,cotC);
+    const float b=dot(o,entering);
+    float3 d=entering;
+    float3 p=o+d*(-b+sqrt(max(b*b-dot(o,o)+invSin2,0.)));
+    float4 out=0;
+    bool done=false;
+    for(int k=0;k<3;++k){
+        const float3 normal=p*sinC;
+        const float cosI=dot(d,normal);
+        const float sin2T=n*n*(1.-cosI*cosI);
+        const bool leaves=!done&&sin2T<1.;
+        const float cosT=sqrt(max(1.-sin2T,0.));
+        const float fresnel=.98*pow(1.-cosT,5.)+.02;
+        out=leaves?float4(d*n+normal*(cosT-n*cosI),1.-fresnel):out;
+        done=done||leaves;
+        const float3 reflected=d-normal*(2.*cosI);
+        const float3 next=p+reflected*(-2.*dot(p,reflected));
+        done=done||next.z<cotC;
+        d=done?d:reflected;
+        p=done?p:next;
+    }
+    return out;
+}
+// The share of a frame sample that shows the street: the resolved alpha is 0 in the cabin, 0.5 on a
+// tunnel's bore and 1 elsewhere outside, averaged by the mip levels. Why not alpha >= .99 as the rest
+// of the resolve tests: in a tunnel the drops would vanish over the road.
+float streetShare(float alpha) {
+    return saturate(alpha*2.);
+}
+// Where on screen (uv, origin top left) the point p, relative to the eye, lands.
+float2 toScreen(float3 p,constant Globals& g) {
+    const float depth=max(dot(p,g.forward.xyz),1e-4);
+    const float2 ndc=float2(dot(p,g.right.xyz)*g.right.w,dot(p,g.up.xyz)*g.forward.w)/depth;
+    return float2(ndc.x*.5+.5,-ndc.y*.5+.5);
+}
+// The water on the windshield over this pixel of `frame` (the street, cabin and bloom, linear HDR,
+// with mipmaps): makePaneMaterial's shade(), with the glass found by the view ray instead of drawn
+// as a mesh. Everything with a derivative or an implicit level is evaluated for every pixel before
+// the result is chosen (the Web's rule for WGSL holds for MSL's dfdx in divergent flow too).
+float3 rainGlass(float2 uv,float4 primary,constant Globals& g,constant Windshield& pane,constant Optics& o,
+                 texture2d<float> frame,texture2d<float> caps,texture2d<float> field) {
+    const float3 origin=pane.origin.xyz,axisU=pane.axisU.xyz,axisV=pane.axisV.xyz,normal=pane.normal.xyz;
+    const float2 glass=pane.size.xy;
+    const float2 xy=uv*float2(2,-2)+float2(-1,1);
+    const float3 ray=g.forward.xyz+g.right.xyz*xy.x/g.right.w+g.up.xyz*xy.y/g.forward.w;
+    const float facing=dot(normal,ray);
+    const float3 offset=ray*(dot(normal,origin)/max(facing,.04))-origin;
+    const float2 pm=float2(dot(offset,axisU),dot(offset,axisV));
+    const float2 vUv=pm/glass;
+    const bool onGlass=facing>.04&&all(vUv>=0.)&&all(vUv<=1.)&&streetShare(primary.a)>.99;
+    // A 2x2 quad with no pixel on the glass (the cabin, the pillars) leaves as a whole, so the
+    // derivatives below are still taken across whole quads. Why not leave per pixel: a lone pixel
+    // leaving its quad would leave dfdx undefined for its neighbours on the glass.
+    if(!quad_any(onGlass))return primary.rgb;
+    // Glass texels around this pixel can be far apart near the plane's horizon; the ring stays on
+    // the glass's scale there, as it does on the Web's mesh.
+    const float2 du=dfdx(vUv)*1.6,dv=dfdy(vUv)*1.6;
+    // Defocus: the eye is focused on the road, so the water blurs by a few pixels. Six taps on a ring
+    // 1.6 px across plus the centre.
+    float4 drop=caps.sample(screenSampler,vUv)*.25;
+    for(int k=0;k<6;++k){
+        const float a=float(k)*1.0472+.3;
+        drop+=caps.sample(screenSampler,vUv+du*cos(a)+dv*sin(a))*.125;
+    }
+    const float2 wetField=field.sample(screenSampler,vUv).rg;
+    const float2 cp=pm/MICRO_CELL;
+    const float2 fw=fwidth(cp);
+    const float3 micro=microDrop(cp,wetField.x,max(fw.x,fw.y)*1.2);
+    // Simulated drops over the fine ones (premultiplied "over").
+    const float3 water3=float3(drop.xy,drop.w)+micro*(1.-drop.w);
+    const float wet=saturate(water3.z);
+    const float2 q=wet>1e-3?water3.xy/water3.z:float2(0);
+    // The view ray in glass axes, then into the water through the flat glass (the tangential part
+    // shrinks by 1/n).
+    const float3 view=normalize(ray);
+    const float3 vt=float3(dot(view,axisU),dot(view,axisV),dot(view,normal));
+    const float2 tw=vt.xy/N_WATER;
+    const float3 inWater=float3(tw,sqrt(max(1.-dot(tw,tw),0.)));
+    const float4 cap=throughCap(q,inWater);
+    const bool isCabin=cap.w<=0.;
+    // The blade's film: streaky arcs that tilt the view a little while it thins out.
+    const float film=wetField.y;
+    const float2 tilt=(filmTilt(pm,pane.pivots.xy,pane.spans.xy,0.)+filmTilt(pm,pane.pivots.zw,pane.spans.zw,41.))*
+                      film*2.5e-5*step(.003,film);
+    const float3 bent=mix(vt,cap.xyz,step(1e-3,wet));
+    const float3 outT=float3(bent.xy+tilt*(N_WATER-1.),bent.z);
+    const float3 dir=normalize(axisU*outT.x+axisV*outT.y+normal*outT.z);
+    // Where the frame shows what lies along dir: the street is far compared with the drop's distance
+    // from the eye, so the direction alone picks the pixel. Directions the frame shows as cabin are
+    // pulled back to the edge of the glass, the nearest place it shows the outside.
+    const float reach=dot(origin,normal)/max(dot(dir,normal),1e-3);
+    const float3 through=dir*reach-origin;
+    const float2 edge=clamp(float2(dot(through,axisU),dot(through,axisV))/glass,.015,.985);
+    const float2 window=toScreen(origin+axisU*(edge.x*glass.x)+axisV*(edge.y*glass.y),g);
+    const float2 uvR=isCabin&&wet>1e-3?uv:window;
+    // A drop shows a wide view squeezed into a few pixels: the mip level averages it, two levels
+    // short of the full footprint (three at night) so that lights stay points in it.
+    const float glow=1.-g.sun.w;
+    const float2 size=float2(frame.get_width(),frame.get_height());
+    const float2 px=uvR*size;
+    const float footprint=max(length(dfdx(px)),length(dfdy(px)));
+    const float lod=clamp(log2(max(footprint,1.))-(glow+2.)*wet+film*1.5,0.,6.);
+    const float3 base=primary.rgb;
+    // The Web's copy of the frame has no cabin in it; this one does (one pass draws both), so a
+    // sample is pulled toward the dark cabin by the share of it that is not street.
+    const float3 cabin=frame.sample(glossSampler,float2(.5,.9),level(7.)).rgb*.6;
+    const float4 behind=frame.sample(glossSampler,uvR,level(lod));
+    const float3 seen=mix(cabin,behind.rgb,streetShare(behind.a));
+    const float3 sky=frame.sample(glossSampler,toScreen(origin+axisU*(.5*glass.x)+axisV*(.92*glass.y),g),level(5.)).rgb;
+    float3 water=isCabin?cabin:mix(cabin,seen,cap.w);
+    // At night the lights around also light the whole drop a little, squeezed back into the range
+    // the tuning was made in (the frame holds the lights' full radiance).
+    const float4 around=frame.sample(glossSampler,uv,level(6.));
+    const float3 hdrHalo=max(around.rgb,0.)*streetShare(around.a);
+    const float3 halo=hdrHalo/(hdrHalo+1.);
+    water+=max(halo-.1,0.)*1.2*glow*wet;
+    // The film also scatters a little light: a faint haze over the smear.
+    const float3 hdrSky=max(sky,0.);
+    const float smear=film*.9;
+    const float total=max(wet,smear);
+    if(!onGlass||total<.002)return base;
+    // The film shows the street almost 1:1 (a level and a half down), so it shows the motion blur
+    // too, which the drops' minified images do not: blurred around where the film bends the view,
+    // as the Web blurs the street before the glass refracts it. The taps keep the film's level: the
+    // Web reads its blurred frame through the film's lod, so both soften it. Why not level 0 as the
+    // street's own smear: the film then lost its softening whenever the blur was on, and its bent
+    // streaks stood out as steps (sharper than at a standstill). Past every derivative, with explicit
+    // levels only, so the branch may differ per pixel. Pulled toward the cabin as `seen` is, so a blur
+    // of no length gives `seen` back.
+    float3 filmView=seen;
+    const bool blurred=o.motion.y>=1.&&smear*(1.-wet)>.002;
+    if(blurred)filmView=mix(cabin,smeared(uvR,behind,lod,o,frame),streetShare(behind.a));
+    const float3 hazed=mix(filmView,hdrSky/(hdrSky+1.),.08);
+    return mix(mix(base,hazed,smear*(1.-wet)),water,wet);
+}
 fragment float4 resolve(Screen v [[stage_in]],constant Globals& g [[buffer(1)]],constant Optics& o [[buffer(2)]],
                         constant Windshield& pane [[buffer(3)]],
-                        texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]]) {
+                        texture2d<float> hdr [[texture(0)]],texture2d<float> hud [[texture(1)]],
+                        texture2d<float> caps [[texture(2)]],texture2d<float> field [[texture(3)]]) {
     const float2 uv=v.uv;
     float t=g.eye.w,rain=g.up.w;
-    float2 coord=uv;
-    float4 primary=hdr.sample(screenSampler,coord);
+    const float4 primary=hdr.sample(screenSampler,uv);
     float outside=smoothstep(.55,.995,primary.a);
-    if(rain>0.&&g.sky.w>.5&&outside>.99){
-        const float2 distorted=uv+glassDrops(uv,g,pane)*rain;
-        float4 throughGlass=hdr.sample(screenSampler,distorted);
-        if(throughGlass.a>=.99){coord=distorted;primary=throughGlass;}
-    }
-    // After the glass has chosen where this pixel looks: the Web blurs the street, then the glass
-    // refracts it, so tapping around the refracted point keeps that order. The alpha stays the
-    // centre's, which the exposure and the rain below read.
-    float3 col=smeared(coord,primary,o,hdr);
+    // The street smeared by the motion blur, then the windshield's water over it, the Web's order
+    // (it blurs the street, then the glass refracts it). The drops sample lit's mipmaps unblurred:
+    // minified into a drop, the smear would not show. The alpha stays the centre's, which the
+    // exposure and the rain below read. A uniform branch: the water is drawn on the whole frame
+    // or not at all.
+    float3 col=smeared(uv,primary,0.,o,hdr);
+    if(pane.size.z>.5)col=rainGlass(uv,float4(col,primary.a),g,pane,o,hdr,caps,field);
     const float nearbyRain=rain*(1.-abs(g.shadowCenter.w));
     if(nearbyRain>0.){
         float drops=0;
