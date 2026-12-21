@@ -1,6 +1,8 @@
 #include "AccidentLaw.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LogCapture.hpp"
+#include "Schemas.hpp"
 
 using namespace tokyo;
 namespace {
@@ -419,6 +421,34 @@ PersonBlow strike(const Catalog& catalog, const City& city, float kmh, float wal
     return result;
 }
 
+// The routes the checks drive have no contact, so only here do its rows meet schemas/log.schema.json.
+void checkContactRows(const Catalog& catalog) {
+    const Schemas schemas(catalog.root / "schemas");
+    const auto told = [&](auto&& strikes) {
+        const LogCapture log;
+        strikes();
+        return log.rows("contact");
+    };
+    const auto person = told([&] { strike(catalog, straightRoad(), 30); });
+    const auto post = told([&] {
+        auto city = straightRoad();
+        const float front = playerBody.halfLength + .001f;
+        city.addWall({-.1f, front}, {.1f, front}, -1, 3, Struck::Post);
+        Game game(catalog, city);
+        settle(game);
+        game.driver.speed = 30 / 3.6f;
+        game.update(dt);
+    });
+    require(person.size() == 1 && person.front().contains("victimMps") && post.size() == 1 &&
+                post.front().value("struck", "") == "post",
+            "a person and a post struck are each told once, with what they were given and what it was");
+    for (Json row : {person.front(), post.front()}) {
+        require(schemas.error("log", row).empty(), "a contact row passes the log schema");
+        row.erase("accident");
+        require(!schemas.error("log", row).empty(), "a contact row must say whether it was an accident");
+    }
+}
+
 // The share of the car's speed a person takes (massContacts.ts centralImpact with e = 0).
 void checkStruckSpeed() {
     const ImpactBody car({0, 10}, 0, 1450.5f, 1.35f * 1.35f);
@@ -477,18 +507,23 @@ void checkPersonGrazed(const Catalog& catalog) {
 // A corner between two streets hardly wider than the car, with a pole beside the way round it. The
 // route clears the pole and the car, running wide of its route at full speed, does not.
 void checkPilotPastPosts(const Catalog& catalog) {
-    const auto corner = [](std::optional<Point> post) {
+    constexpr float r = .15f;
+    // The way out of the corner, as the next street runs, and how wide that street is.
+    struct Turn {
+        float degrees, width;
+    };
+    const auto corner = [](Turn turn, std::optional<Point> post) {
         City city;
         Road in, out;
         in.a = {0, -80};
         in.b = out.a = {0, 0};
-        out.b = {80, 0};
-        in.width = out.width = 4.3f;
+        out.b = heading(turn.degrees * rad) * 80;
+        in.width = 4.3f;
+        out.width = turn.width;
         in.limit = out.limit = 30;
         city.graph.build({in, out});
         city.indexRoadSurfaces();
         if (post) {
-            constexpr float r = .15f;
             const std::array<Point, 4> c{*post + Point{r, 0}, *post + Point{0, r}, *post - Point{r, 0},
                                          *post - Point{0, r}};
             for (size_t i = 0; i < c.size(); ++i)
@@ -496,14 +531,14 @@ void checkPilotPastPosts(const Catalog& catalog) {
         }
         return city;
     };
-    const auto drive = [&](const City& city, auto&& each) {
+    const auto drive = [&](Turn turn, const City& city, auto&& each) {
         Game game(catalog, city);
         game.prefs.traffic = false;
         game.prefs.rules = true;
         game.traffic = {};
         game.reset({-1, -60}, {0, 1});
         game.setScreen(Screen::Road);
-        game.guideTo({{70, 0}, "終点", "point", ""});
+        game.guideTo({heading(turn.degrees * rad) * 70, "終点", "point", ""});
         game.action(Action::Pilot);
         const bool planned = !game.guide.route.empty() && !game.guide.blockedAt;
         for (int i = 0; i < 90 * Game::frequency && game.automatic; ++i) {
@@ -514,22 +549,27 @@ void checkPilotPastPosts(const Catalog& catalog) {
         const bool arrived = game.record.trips == 1;
         return std::tuple{planned, arrived, booked(game, law::Kind::safeDriving)};
     };
-    vector<std::pair<Pose, Pose>> free;
-    const auto open = corner({});
-    const auto [mapped, reached, none] =
-        drive(open, [&](const Pose& from, const Pose& to) { free.emplace_back(from, to); });
-    require(mapped && reached && none == 0, "the pilot rounds the open corner");
-    int brushed = 0;
-    for (int column = -8; column <= 12; ++column)
-        for (int row = -12; row <= 8; ++row) {
-            const auto city = corner(Point{float(column) * .5f, float(row) * .5f});
+    using Moves = vector<std::pair<Pose, Pose>>;
+    const auto unhindered = [&](Turn turn) {
+        Moves moves;
+        const auto open = corner(turn, {});
+        const auto [mapped, reached, none] =
+            drive(turn, open, [&](const Pose& from, const Pose& to) { moves.emplace_back(from, to); });
+        require(mapped && reached && none == 0, "the pilot rounds the open corner");
+        return moves;
+    };
+    // How many of `posts` the car would brush at full speed though its route clears them.
+    const auto passes = [&](Turn turn, const Moves& free, const vector<Point>& posts) {
+        int brushed = 0;
+        for (const auto post : posts) {
+            const auto city = corner(turn, post);
             const bool wide = std::any_of(free.begin(), free.end(), [&](const auto& move) {
                 return BodySweep(move.first, move.second).walls(city).has_value();
             });
             if (!wide)
                 continue;
             bool touched = false;
-            const auto [clear, arrived, accidents] = drive(city, [&](const Pose& from, const Pose& to) {
+            const auto [clear, arrived, accidents] = drive(turn, city, [&](const Pose& from, const Pose& to) {
                 touched |= BodySweep(from, to).walls(city).has_value();
             });
             if (!clear)
@@ -538,7 +578,56 @@ void checkPilotPastPosts(const Catalog& catalog) {
             require(accidents == 0 && !touched,
                     "the pilot slows or stops short of a pole its route clears and its car would not");
         }
-    require(brushed > 0, "some poles stand where the pilot's car would run at full speed");
+        return brushed;
+    };
+    constexpr Turn square{90, 4.3f};
+    vector<Point> around;
+    for (int column = -8; column <= 12; ++column)
+        for (int row = -12; row <= 8; ++row)
+            around.push_back({float(column) * .5f, float(row) * .5f});
+    require(passes(square, unhindered(square), around) > 0,
+            "some poles stand where the pilot's car would run at full speed");
+    // Poles a few mm into the side of the car as it swept past them, all the way round a bend: the pilot
+    // must see one it would only just graze, and in time.
+    for (const Turn bend : {Turn{-30, 2.5f}, Turn{45, 4.3f}}) {
+        const auto free = unhindered(bend);
+        vector<Point> grazed;
+        for (size_t i = 0; i < free.size(); i += Game::frequency / 15) {
+            const auto& car = free[i].second;
+            const bool turning =
+                std::abs(car.yaw) > .02f && std::abs(angleDelta(car.yaw, bend.degrees * rad)) > .02f;
+            if (!turning)
+                continue;
+            const Point d = heading(car.yaw);
+            for (const float side : {-1.f, 1.f})
+                for (const float along : {-2.f, -1.f, 0.f, 1.f, 2.1f})
+                    for (const float depth : {.001f, .003f, .008f}) {
+                        const Point aside = left(d) * side;
+                        const float pole = r * std::max(std::abs(aside.x), std::abs(aside.z));
+                        grazed.push_back(car.p + d * along + aside * (playerBody.halfWidth + pole - depth));
+                    }
+        }
+        require(passes(bend, free, grazed) > 100, "poles stand where the pilot's car would just graze them");
+    }
+}
+
+// Two poles that leave the car a centimetre on either side, on a straight street.
+void checkPilotThroughGap(const Catalog& catalog) {
+    auto city = straightRoad();
+    Game game(catalog, city);
+    settle(game);
+    game.prefs.traffic = false;
+    game.guideTo({{-2, 60}, "終点", "point", ""});
+    game.action(Action::Pilot);
+    const float x = game.guide.route.sample(30).x;
+    for (const float side : {-1.f, 1.f}) {
+        const float inner = x + side * (playerBody.halfWidth + .01f);
+        city.addWall({inner, 29.9f}, {inner, 30.1f}, -1, 8, Struck::Post);
+    }
+    for (int i = 0; i < 90 * Game::frequency && game.automatic; ++i)
+        game.update(dt);
+    require(game.record.trips == 1 && game.tickets.empty(),
+            "the pilot creeps through a gap the car just fits, and strikes nothing");
 }
 
 void checkHeightTransition() {
@@ -1100,7 +1189,9 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkStruckSpeed();
     checkPeopleStruck(catalog);
     checkPersonGrazed(catalog);
+    checkContactRows(catalog);
     checkPilotPastPosts(catalog);
+    checkPilotThroughGap(catalog);
     checkHeightIntervals();
     checkPlayerHeight(catalog);
     checkStoppedPlayer(city);

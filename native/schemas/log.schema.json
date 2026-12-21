@@ -1612,7 +1612,7 @@
           "const": "info"
         }
       },
-      "required": ["speed", "person", "vehicle", "gameTime"]
+      "required": ["speed", "person", "vehicle", "gameTime", "accident"]
     },
     {
       "properties": {

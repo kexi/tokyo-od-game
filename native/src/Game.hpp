@@ -511,8 +511,9 @@ struct Game {
     int pilotIndicator(float dt, float request, bool& hold);
     float frontGap() const;
     float stopAhead() const;
-    // How far (m) the pilot gets at `target` before the car itself meets a wall, within `reach`.
-    std::optional<float> wallAhead(float target, float reach) const;
+    // How far (m) the pilot gets at `target` before the car itself comes within `room` of a wall, within
+    // `reach`.
+    std::optional<float> wallAhead(float target, float reach, float room) const;
     // The speed that takes the pilot's car past the walls it would brush, 0 where none does.
     float speedPastWalls(float request) const;
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.

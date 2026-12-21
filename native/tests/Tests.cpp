@@ -4219,7 +4219,8 @@ int main(int argc, char** argv) try {
     Trace::begin({}, root, mode);
     const Catalog catalog(root);
     if (trips) {
-        checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 40);
+        checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 80,
+                        argc >= 6 ? std::atoi(argv[5]) : 1);
         Trace::end(0);
         return 0;
     }

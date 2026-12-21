@@ -516,10 +516,12 @@ float Game::stopAhead() const {
     }
     return std::numeric_limits<float>::infinity();
 }
-std::optional<float> Game::wallAhead(float target, float reach) const {
-    // Every other tick of the game. Why not each: the sweep covers the way between two steps, and the
-    // probe drives up to four times a look.
-    constexpr float step = 2.f / frequency, longest = 12;
+std::optional<float> Game::wallAhead(float target, float reach, float room) const {
+    // The game's own tick. Why not every other one, though the probe drives up to five times a look: the
+    // steering answers a longer step differently, and a probe a few cm off its car called poles clear
+    // until 0.2 s before the car, back at full speed, ran into them.
+    constexpr float step = 1.f / frequency, longest = 12;
+    const VehicleBody body{playerBody.halfLength + room, playerBody.halfWidth + room};
     const float rain = prefs.rain(environment.weather);
     const auto& route = guide.route;
     Driver probe = driver;
@@ -537,7 +539,7 @@ std::optional<float> Game::wallAhead(float target, float reach) const {
             const auto& road = city->graph.roads[on.edge];
             probe.car.height += road.height(probe.car.p) - road.height(from.p);
         }
-        const bool brushes = BodySweep(from, probe.car).walls(*city).has_value();
+        const bool brushes = BodySweep(from, probe.car, body).walls(*city).has_value();
         if (brushes)
             return gone;
         gone += distance(from.p, probe.car.p);
@@ -555,16 +557,23 @@ std::optional<float> Game::wallAhead(float target, float reach) const {
 float Game::speedPastWalls(float request) const {
     // Far enough to stop, and the way until the next look.
     const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
-    const bool clear = !wallAhead(request, reach);
+    // The car is not driven quite as the probe (the speed asked for changes on the way), and grazed poles
+    // by millimetres. Why not more: a wider one stopped it on streets it fits through.
+    constexpr float room = .02f;
+    const bool clear = !wallAhead(request, reach, room);
     if (clear)
         return std::numeric_limits<float>::infinity();
-    constexpr float past = 9;
-    for (const float slower : {3.f, 2.f, 1.2f}) {
-        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past));
+    constexpr float past = 9, crawl = 1.2f;
+    for (const float slower : {3.f, 2.f, crawl}) {
+        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past), room);
         if (clears)
             return slower;
     }
-    return 0;
+    // Up to the wall itself, without the room, so a gap the car just fits is still tried. Only at a crawl:
+    // a touch there is under the speed the accident rules count.
+    static_assert(crawl * 3.6f < law::accidentKmh);
+    const bool creeps = !wallAhead(std::min(request, crawl), reach, 0);
+    return creeps ? crawl : 0;
 }
 float Game::frontGap() const {
     float gap = std::numeric_limits<float>::infinity();

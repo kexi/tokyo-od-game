@@ -77,9 +77,7 @@ struct Outcome {
     bool slowRoad = false;
 };
 
-Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
-    Outcome result;
-    Game game(catalog, city);
+void depart(Game& game, Point start, Point dir, Point goal, int weather) {
     game.prefs.weather = weather;
     game.prefs.traffic = false;
     game.prefs.rules = true;
@@ -91,8 +89,22 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     game.driver.belt = true;
     game.guideTo({goal, "終点", "point", ""});
     game.action(Action::Pilot);
-    const bool planned = game.automatic && !game.guide.route.empty();
-    if (!planned)
+}
+bool planned(const Game& game) {
+    return game.automatic && !game.guide.route.empty();
+}
+// Whether the trip counts as one, without driving it.
+bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+    Game game(catalog, city);
+    depart(game, start, dir, goal, weathers[0].setting);
+    return planned(game);
+}
+
+Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
+    Outcome result;
+    Game game(catalog, city);
+    depart(game, start, dir, goal, weather);
+    if (!planned(game))
         return result;
     result.started = true;
     const auto& source = game.guide.route.source;
@@ -149,10 +161,12 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // the street rules must be none, and no street rule's condition may come near its time. Why random trips:
 // the bundled scripts drive a few fixed routes, and the bookings this check found (a lane line crossed for
 // under a metre at a seam, a side street met just before a junction, a sharp left, a jog run wide in rain)
-// lay on none of them. The seeds are fixed, so a run is repeatable. slowRoadTrips counts the trips whose
-// route runs on a 徐行 road: on the saved surveys none does, so 徐行 is held to its rule here only by
-// checkPilotSlowsAhead's built road.
-void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart) {
+// lay on none of them. The seeds are fixed, so a run is repeatable, and it speaks for its own trips only:
+// a build with none booked over the first 400 (40 each departure) struck walls and poles on eight of the 2800
+// after those. A change tuned on some trips is tried on later ones (`firstTrip`;
+// knowledge/mac-accident-law.md). slowRoadTrips counts the trips whose route runs on a 徐行 road: on the
+// saved surveys none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
+void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip) {
     Stream stream(catalog, tiles, true);
     // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
     // longest each one's condition held over every trip, with where.
@@ -195,6 +209,11 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             if (!fits)
                 continue;
             const Point dir = from.direction(sign);
+            const bool before = done + 1 < firstTrip;
+            if (before) {
+                done += starts(catalog, city, p, dir, goal);
+                continue;
+            }
             bool counted = false;
             for (const auto& weather : weathers) {
                 const auto run = drive(catalog, city, p, dir, goal, weather.setting);
