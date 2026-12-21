@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 # What the far lights' plan guarantees on a real start (farlights.jsonl): the state says lit at night and
-# out by day (in the rain too: the rain's darkness stays under DARK_BAND.from), with 21:15's fill; the
+# out by day (in the rain too: the rain's darkness stays under DARK_BAND.from), out at 18:00 in fair weather
+# but part up in the rain, with 21:15's fill; the roads and decks are read once, and the
 # scene the capture lights lays at least 5,000 slots round Tokyo Station and drops none (MAX_SLOTS.full
 # holds the busiest place in the wards). Both the requests' answers and the log follow their schemas.
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
@@ -42,6 +43,15 @@ foreach(line IN LISTS laid)
         message(FATAL_ERROR "The far lights must lay 5,000 slots or more round the start and drop none: ${line}")
     endif()
 endforeach()
+file(STRINGS "${LOG}" read REGEX "\"event\":\"far_paths_read\"")
+list(LENGTH read reads)
+if(NOT reads EQUAL 1)
+    message(FATAL_ERROR "The far lights' roads must be read once, not ${reads} times")
+endif()
+string(JSON decks GET "${read}" decks)
+if(decks LESS 1)
+    message(FATAL_ERROR "The far lights must run along the decks too: ${read}")
+endif()
 file(STRINGS "${LOG}" failed REGEX "\"event\":\"far_lights_failed\"")
 if(failed)
     message(FATAL_ERROR "The far lights' roads must read: ${failed}")

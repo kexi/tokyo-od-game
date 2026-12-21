@@ -25,6 +25,10 @@ verified:
       by: "process:cmake configure（FarLightRules.hpp の霞の 7 値）・vitest（farLights・atmosphere・environment ほか 17 ファイル）・tsc",
       at: 2026-12-21T17:55:00+09:00,
     }
+  - {
+      by: "process:ctest farlight-rules（値を式に書き換えると configure が止まる）・farlights-api（18:00 の晴れと雨）・drive-tests",
+      at: 2026-12-21T18:42:00+09:00,
+    }
 sources:
   - id: code
     resource: "src/world/farLights.ts・farLightsPlan.ts・farLightsRoads.ts・farLightsData.ts・farLightsAssumptions.ts、scripts/far-roads.ts、tests/farLights.test.ts（2026-12-13）"
@@ -47,7 +51,7 @@ sources:
     title: フレーム時間
     author: claude-opus-5-5
   - id: mac
-    resource: "native/FarLightRules.cmake・native/src/FarLights.hpp・FarLights.cpp、Catalog::farPaths（City.cpp）、Scene::prepareLighting（Geometry.cpp）、Game::farLights と tick（Driving.cpp）、native/tests/Tests.cpp の checkFarLights・checkFarStream、native/tests/farlights.jsonl（2026-12-20）"
+    resource: "native/FarLightRules.cmake・native/src/FarLights.hpp・FarLights.cpp、Catalog::farPaths（City.cpp）、Scene::prepareLighting（Geometry.cpp）、Game::farLights と tick（Driving.cpp）、native/tests/Tests.cpp の checkFarLights・checkFarStream、native/tests/farlights.jsonl・CheckFarLightRules.cmake（2026-12-21）"
     title: Mac 版の計画（GPU なし）
     author: claude-opus-5-5
   - id: views
@@ -147,18 +151,21 @@ Why not:
 
 Mac 版は枠の計画と流れの位相までを C++ に移した（描画は次の段）。値はすべて Web の TS から configure 時に読む（`native/FarLightRules.cmake` → `FarLightRules.hpp`）。[^mac]
 
-| 項目     | Web                                                    | Mac                                                                               | 違う理由                                                                                                                                                       |
-| -------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 置き直し | 600 m 動くか地面が変わって 1.5 秒で、2 ms ずつ         | 街（`Scene`）を作るたびに 1 回、中心から 8,600 m（REACH_M.full + REBUILD_M）      | Mac は 238 m（デスクトップ）・300 m（API）で街と `Scene` を作り直すので、プレイヤーは常に中心から 600 m の余白の内。`Scene` はワーカーで作るので分割も要らない |
-| 置く場所 | `FarLights` が持つ                                     | `Scene::prepareLighting`（`Scene::farLights`）                                    | API は先に Inspect の `Scene` を作り、撮る時に照明を足すことがある。どちらの道もここを 1 回通る。2 経路の比較と verify も `Scene` を直接作る                   |
-| 都市高速 | `?expressway` の時だけ                                 | 常に読む（`data/expressway` の番号のタイル全部）                                  | Mac は床版を常に描く                                                                                                                                           |
-| 高さ     | 描かれている地面（遠くは持ち上げた遠い地面）、楕円体高 | `City::ground`（読み込んだ DEM。外は端の値、オフラインは 0）、床版は station の z | Mac の高さは T.P. のまま。遠い地面はまだ無いので持ち上げ（`raise`・`kind` の端数）は 0                                                                         |
-| 位置     | `LocalFrame.toLocal`                                   | `project(lon, lat)`                                                               | 街と同じメートル。道のり・到達・左の向きは Web と同じ式（LAT_M と LON_M·cos）で数えるので、枠の番号は Web と一致する。東西の長さは Mac の方が 0.1 % 長い       |
-| 暗さ     | `darkness(nightFactor, isRaining)`                     | `Daylight::night` + 雨なら `RAIN_DARKNESS`                                        | 雨は `isRaining`（雨量の係数 0.15 超え、自動の灯火と同じ）。Mac の雨は量なので、ごく弱い観測値では空に任せる                                                   |
-| 位相     | `FarLights` が毎フレーム足す                           | `Game::farGone`（double）を tick で足す                                           | 撮影 1 枚・2 経路の比較で同じ車にするため。float だと 4096 近くで 1 ulp が 1 tick の進み（夜の一般道）の約 7 分の 1 になり、進みが丸まる                       |
+| 項目     | Web                                                    | Mac                                                                               | 違う理由                                                                                                                                                                                                   |
+| -------- | ------------------------------------------------------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 置き直し | 600 m 動くか地面が変わって 1.5 秒で、2 ms ずつ         | 街（`Scene`）を作るたびに 1 回、中心から 8,600 m（REACH_M.full + REBUILD_M）      | Mac は 238 m（デスクトップ）・300 m（API）で街と `Scene` を作り直すので、作り直しが間に合う限りプレイヤーは中心から 600 m の余白の内（遅れた時は下の箇条書き）。`Scene` はワーカーで作るので分割も要らない |
+| 置く場所 | `FarLights` が持つ                                     | `Scene::prepareLighting`（`Scene::farLights`）                                    | API は先に Inspect の `Scene` を作り、撮る時に照明を足すことがある。どちらの道もここを 1 回通る。2 経路の比較と verify も `Scene` を直接作る                                                               |
+| 都市高速 | `?expressway` の時だけ                                 | 常に読む（`data/expressway/meta.json` のタイル全部）                              | Mac は床版を常に描く                                                                                                                                                                                       |
+| 高さ     | 描かれている地面（遠くは持ち上げた遠い地面）、楕円体高 | `City::ground`（読み込んだ DEM。外は端の値、オフラインは 0）、床版は station の z | Mac の高さは T.P. のまま。遠い地面はまだ無いので持ち上げ（`raise`・`kind` の端数）は 0                                                                                                                     |
+| 位置     | `LocalFrame.toLocal`                                   | `project(lon, lat)`                                                               | 街と同じメートル。道のり・到達・左の向きは Web と同じ式（LAT_M と LON_M·cos）で数えるので、枠の番号は Web と一致する。東西の長さは Mac の方が 0.1 % 長い                                                   |
+| 暗さ     | `darkness(nightFactor, isRaining)`                     | `Daylight::night` + 雨なら `RAIN_DARKNESS`                                        | 雨は `isRaining`（雨量の係数 0.15 超え、自動の灯火と同じ）。Mac の雨は量なので、ごく弱い観測値では空に任せる                                                                                               |
+| 位相     | `FarLights` が毎フレーム足す                           | `Game::farGone`（double）を tick で足す                                           | 撮影 1 枚・2 経路の比較で同じ車にするため。float だと 4096 の手前で 1 ulp（2^-12 枠）が 1 tick の進み（21:15 の一般道で 0.0032 枠）の約 13 分の 1 になり、進みが丸まる                                     |
 
 - 光っていない時（昼、雨の昼）は Web と同じく流れを止める。
 - 描画の段で使う霞の値（`LIGHT_FLOOR`、Koschmieder の 3.912、視程 25 km・4 km、霞の高さ 1100・2500 m）も Web の `atmosphere.ts`・`environment.ts` から読んである。Mac の霧の係数は夜 0.00091/m で Web の約 6 倍あり、灯りに当てると 5 km 先の光が夜空に埋もれるため使わない。
+- 値の読み取りは、オブジェクトの中身を 1 項目ずつ端まで読む（`far_fields`）。数だけの項目でなければ configure を止める。前は「数に見える所」を拾っていて、Web が `from: 6 * 100` と書くと黙って 6 を読んだ。`native/tests/CheckFarLightRules.cmake` が、値を式・名前・入れ子などに書き換えた 14 通りで止まることを検査する。
+- `roads.json` か都市高速のタイルが読めない時は、Web と同じく床版も含めて何も光らせず、`far_lights_failed` を出す。
+- **描画の段で守ること**: 街の作り直しが失敗すると、次の試みまで 30〜60 秒空き（`Platform.cpp` の `retry`）、その間 `Scene` は古い中心のまま残る。60 km/h で走ると中心から 900 m ほど離れ、置いた 8,600 m の端が進む側で 8 km より手前に来る。Web が `min(reach, laid.reach)` で抑えるのに当たる処理として、描く距離を `min(REACH_M, 8,600 m − 中心からの距離)` に抑える（計画の段では画面に出ないので、まだ入れていない）。
 - 枠: 東京駅の街で 65,211（ログ `far_lights_laid`。オフラインの地面 0 で 1.4〜3.8 ms、保存済みの地図 `.qa/mac/tiles` の DEM で 10.8 ms。どちらも落とした枠・地面の無い枠は 0）。23 区を 0.04° おき（7 × 8 か所）に数えた最大は 66,967（上限 72,000）、簡易の到達で 25,798（上限 30,000）。`roads.json` は千葉市中央区を足して 971 本、都市高速のタイルは 11 枚。
 - API の `state.farLights` は `lit`・`reachM`・`fill`（CPU の値）。
 

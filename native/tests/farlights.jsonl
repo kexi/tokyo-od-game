@@ -9,3 +9,7 @@
 {"op":"expect","path":"/farLights/lit","eq":0}
 {"op":"configure","weather":"rain"}
 {"op":"expect","path":"/farLights/lit","eq":0}
+{"op":"configure","hour":18,"weather":"clear"}
+{"op":"expect","path":"/farLights/lit","eq":0}
+{"op":"configure","weather":"rain"}
+{"op":"expect","path":"/farLights/lit","gte":0.1,"lte":0.9}

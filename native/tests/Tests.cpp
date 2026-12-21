@@ -2255,6 +2255,15 @@ void checkFarLights(const Catalog& catalog) {
         km > 1500 && classes == std::set<int>{0, 1, 2} && !narrowSecondary,
         "far lights: the roads are the 幹線, 国道・主要地方道 and the 都道 of two lanes or more each way");
 
+    {
+        const auto line = road();
+        const auto kept = far::streetPaths(
+            {{}, line, {0, true, {139.7, 35.6}, line.sections}, {0, true, line.coords, {}}, line});
+        require(
+            kept.size() == 2 && kept[0].id == 0 && kept[1].id == 1,
+            "far lights: a road without a line or lanes is left out, and the rest number on without gaps");
+    }
+
     // The decks: the 本線 in the open, at their stations' own heights, numbered after the streets.
     const auto& paths = catalog.farPaths();
     const int deckCount = int(paths.size() - streets.size());

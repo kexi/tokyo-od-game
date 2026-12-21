@@ -184,13 +184,17 @@ std::optional<vector<Road>> readRoads(int version, const vector<RoadRow>& rows) 
 vector<LightPath> streetPaths(const vector<Road>& roads) {
     vector<LightPath> paths;
     paths.reserve(roads.size());
-    for (size_t i = 0; i < roads.size(); ++i) {
-        const auto& r = roads[i];
+    for (const auto& r : roads) {
+        // A row without a line or lanes is left out, where the Web would lay NaN or throw: C++ would read
+        // past the end. No road in the data is one.
+        const bool usable = r.coords.size() >= 4 && !r.sections.empty();
+        if (!usable)
+            continue;
         vector<PathSection> sections;
         sections.reserve(r.sections.size());
         for (const auto& s : r.sections)
             sections.push_back({s.at, s.forward, s.backward, float(s.layer) * rule::LAYER_HEIGHT});
-        paths.push_back(pathOf(int(i), Street, r.oneway, r.coords, {}, std::move(sections)));
+        paths.push_back(pathOf(int(paths.size()), Street, r.oneway, r.coords, {}, std::move(sections)));
     }
     return paths;
 }
@@ -292,8 +296,8 @@ Layout layAround(std::span<const LightPath> paths, Point centre, const GroundAt&
     Layout layout;
     layout.reach = rule::REACH_M::full;
     layout.slots.resize(size_t(rule::MAX_SLOTS_full) * rule::SLOT_FLOATS);
-    // Past the reach by the Web's REBUILD_M: the Mac builds the scene again before the player is
-    // that far from its centre (knowledge/far-lights.md), so this one layout covers it.
+    // Past the reach by the Web's REBUILD_M: the Mac builds the scene again well before the player is
+    // that far from its centre, unless a build fails or runs late (knowledge/far-lights.md).
     layout.count = laySlots(paths, unproject(centre), double(rule::REACH_M::full + rule::REBUILD_M), ground,
                             layout.slots);
     layout.slots.resize(size_t(layout.count.slots) * rule::SLOT_FLOATS);

@@ -192,6 +192,9 @@ target_link_libraries(drive-tests PRIVATE drive)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
 add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")
 
+# The far lights' rules stop the configure when the Web writes a value they cannot read whole.
+add_test(NAME farlight-rules COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckFarLightRules.cmake")
+
 add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
 
 add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"

@@ -614,6 +614,11 @@
       "minimum": 0,
       "description": "Far lights' places within reach without known ground."
     },
+    "decks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' paths along the expressway's decks (the streets' are paths − decks)."
+    },
     "reachM": {
       "type": "number",
       "minimum": 0,
@@ -622,7 +627,7 @@
     "paths": {
       "type": "integer",
       "minimum": 0,
-      "description": "Far lights' roads and decks whose box comes within reach."
+      "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
     },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
@@ -1415,6 +1420,17 @@
         }
       },
       "required": ["chunks", "triangles", "props", "treesPlanted", "treesWithoutModel"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_paths_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["roads", "decks", "paths", "durationUs"]
     },
     {
       "properties": {

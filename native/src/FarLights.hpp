@@ -125,7 +125,8 @@ struct FarFrame {
 // How lit the lights are (0–1) at the Web's night factor, under rain or not (farLights.ts update).
 float litAt(float night, bool raining);
 // The slots gone by since the start, per flow, after `dt` seconds at the hour (farLights.ts stream).
-// Double: near CAR_CYCLE a float's step is about a seventh of a tick's advance.
+// Double: near CAR_CYCLE a float's step is about a thirteenth of a night tick's advance, which it would
+// round.
 void advance(std::array<double, 2>& gone, float hour, float dt);
 std::array<float, 4> phaseOf(const std::array<double, 2>& gone);
 
