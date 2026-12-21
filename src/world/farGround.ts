@@ -72,21 +72,53 @@ export const CARPET_RAMP = 700;
 export const SEA_LEVEL = -1.5;
 /** Linear radiance of built-up land at night (the near city's lit windows, lamps and signs, averaged). */
 const CITY_GLOW = 0.14;
+/**
+ * The far ground's look (linear colours): the land without a photo and its roughness, the sea and its
+ * roughness, and the share of sea a vertex carries from which it starts to look like the sea and does.
+ * Named, plain numbers: the Mac edition reads them at configure time (native/FarLightRules.cmake).
+ */
+export const FAR_LOOK = {
+  grey: [0.18, 0.18, 0.17],
+  landRoughness: 0.95,
+  water: [0.025, 0.04, 0.05],
+  waterRoughness: 0.12,
+  seaFrom: 0.3,
+  seaFull: 0.7,
+} as const;
+/**
+ * The city's glow over CITY_GLOW: its colour (warm sodium and white LED mixed), how much greener than its
+ * other channels a photo may be and still be built up, the patches (how many a z15 tile, their least and
+ * how much they vary), and the photo's luminance from which a block (roofs, roads) lights up more.
+ */
+export const GLOW_LOOK = {
+  tint: [1, 0.78, 0.52],
+  greenest: 0.035,
+  patchesPerTile: 3,
+  patchVary: 0.9,
+  patchLeast: 0.55,
+  brightLuma: 0.25,
+  brightGain: 1.2,
+  darkGain: 0.85,
+} as const;
 /** Tiles fetched at once (DEM, its neighbours and the photo each), after the near terrain's centre. */
-const MAX_CONCURRENT_LOADS = 2;
+export const MAX_CONCURRENT_LOADS = 2;
+/** The Earth's circumference at the equator (m): a web-mercator tile's width there at zoom 0. */
+export const EQUATOR_M = 40_075_016.7;
+/** The latitude a ring's reach is counted at: Tokyo's. */
+export const REACH_LAT = 35.68;
 
 /** A rectangle of z15 tiles: x0 ≤ x < x1, y0 ≤ y < y1. */
 export type TileRect = { x0: number; y0: number; x1: number; y1: number };
 
 /** Width (m, east–west) of a tile of `zoom` at latitude `lat`. */
 export const tileWidth = (zoom: number, lat: number) =>
-  (40_075_016.7 / 2 ** zoom) * Math.cos((lat * Math.PI) / 180);
+  (EQUATOR_M / 2 ** zoom) * Math.cos((lat * Math.PI) / 180);
 
 /**
  * The least distance (m) from a player anywhere in the centre tile to the edge of a ring of `ring`
  * tiles on each side: what the fog's floor may assume is drawn (environment.ts).
  */
-export const farGroundReach = (zoom: number, ring: number, lat = 35.68) => ring * tileWidth(zoom, lat);
+export const farGroundReach = (zoom: number, ring: number, lat = REACH_LAT) => ring * tileWidth(zoom, lat);
 /** This device's reach (device.ts VIEW: ≥ 31 km on every 描画距離). */
 export const FAR_GROUND_REACH = farGroundReach(QUALITY.farGroundZoom, QUALITY.farGroundRing);
 
@@ -513,7 +545,7 @@ export class FarGround {
     const m = new MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
     m.name = "far-ground";
     const aFar = attribute<"vec3">("aFar", "vec3");
-    const sea = smoothstep(0.3, 0.7, aFar.x);
+    const sea = smoothstep(FAR_LOOK.seaFrom, FAR_LOOK.seaFull, aFar.x);
     // How: the carpet is raised along the tile's own up (its ECEF radial), by the horizontal
     // distance of the unraised vertex from the player in the game frame.
     const world = modelWorldMatrix.mul(vec4(positionGeometry, 1)).xyz;
@@ -530,20 +562,28 @@ export class FarGround {
       .and(t.y.greaterThanEqual(h.y))
       .and(t.y.lessThan(h.w));
     m.maskNode = isInSquare.not();
-    const land = photo ? texture(photo, uv()).rgb : vec3(0.18, 0.18, 0.17);
-    const water = vec3(0.025, 0.04, 0.05);
+    const land = photo ? texture(photo, uv()).rgb : vec3(...FAR_LOOK.grey);
+    const water = vec3(...FAR_LOOK.water);
     m.colorNode = mix(land, water, sea);
-    m.roughnessNode = mix(float(0.95), float(0.12), sea);
+    m.roughnessNode = mix(float(FAR_LOOK.landRoughness), float(FAR_LOOK.waterRoughness), sea);
     // Lights over built-up land: not where the photo is green (parks, the palace, riverbanks).
     const greenness = land.g.sub(max(land.r, land.b));
-    const builtUp = smoothstep(0.035, 0.0, greenness).mul(sea.oneMinus());
-    const patches = valueNoise(t.mul(3)).mul(0.9).add(0.55);
+    const builtUp = smoothstep(GLOW_LOOK.greenest, 0.0, greenness).mul(sea.oneMinus());
+    const patches = valueNoise(t.mul(GLOW_LOOK.patchesPerTile))
+      .mul(GLOW_LOOK.patchVary)
+      .add(GLOW_LOOK.patchLeast);
     const luma = dot(land, vec3(0.2126, 0.7152, 0.0722));
-    // Brighter blocks (roofs, roads) light up more than dark ones; warm sodium and white LED mixed.
-    const glow = vec3(1, 0.78, 0.52)
+    // Brighter blocks (roofs, roads) light up more than dark ones.
+    const glow = vec3(...GLOW_LOOK.tint)
       .mul(CITY_GLOW)
       .mul(patches)
-      .mul(select(luma.greaterThan(0.25), float(1.2), float(0.85)));
+      .mul(
+        select(
+          luma.greaterThan(GLOW_LOOK.brightLuma),
+          float(GLOW_LOOK.brightGain),
+          float(GLOW_LOOK.darkGain),
+        ),
+      );
     m.emissiveNode = glow.mul(builtUp).mul(facadeUniforms.uNight);
     return m;
   }

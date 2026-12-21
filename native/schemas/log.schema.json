@@ -720,6 +720,71 @@
       "minimum": 0,
       "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
     },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's mesh and photos in memory (far_ground_ready)."
+    },
+    "photosFailed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's photos that could not be had: their land is grey (far_ground_ready)."
+    },
+    "tilesFailed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's height tiles that could not be had or a recording lacks (far_ground_skipped)."
+    },
+    "groundDayLuma": {
+      "type": "number",
+      "description": "Mean display luma of the far ground 2 to 8 km off by day (far_ground_verified)"
+    },
+    "groundFogLuma": {
+      "type": "number",
+      "description": "The same band without the far ground: the old fog"
+    },
+    "groundWarmth": {
+      "type": "number",
+      "description": "Red over blue of that band at night with the far ground's glow"
+    },
+    "groundSkyWarmth": {
+      "type": "number",
+      "description": "The same without it"
+    },
+    "groundNightLuma": {
+      "type": "number",
+      "description": "Mean display luma of that band at night"
+    },
+    "groundDayStep": {
+      "type": "number",
+      "description": "Difference of display luma just under and just over the horizon by day"
+    },
+    "groundNightStep": {
+      "type": "number",
+      "description": "The same at night"
+    },
+    "groundWheelsApart": {
+      "type": "number",
+      "description": "Difference of mean display luma straight down on the city's own ground from 40 m, with and without the far ground"
+    },
+    "groundSeatChanged": {
+      "type": "integer",
+      "description": "Pixels of the instruments the far ground changes"
+    },
+    "groundWindscreenChanged": {
+      "type": "integer",
+      "description": "Pixels of the whole picture from the driver's seat it changes"
+    },
+    "farGroundTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's tiles Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarGroundTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
     "farLightSlots": {
       "type": "integer",
       "minimum": 0,
@@ -975,6 +1040,9 @@
             },
             "farLightSlots": {
               "$ref": "#/definitions/distribution"
+            },
+            "farGroundTiles": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -993,7 +1061,8 @@
             "tableWrites",
             "instanceBytes",
             "glassPasses",
-            "farLightSlots"
+            "farLightSlots",
+            "farGroundTiles"
           ],
           "additionalProperties": false
         },
@@ -1668,6 +1737,53 @@
     {
       "properties": {
         "event": {
+          "enum": ["far_ground_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "triangles", "bytes", "photosFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_ground_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "groundDayLuma",
+        "groundFogLuma",
+        "groundWarmth",
+        "groundSkyWarmth",
+        "groundNightLuma",
+        "groundDayStep",
+        "groundNightStep",
+        "groundWheelsApart",
+        "groundSeatChanged",
+        "groundWindscreenChanged",
+        "backend",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_ground_skipped"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "tilesFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["far_lights_laid"]
         },
         "level": {
@@ -2132,7 +2248,9 @@
         "indexedDraws",
         "directIndexedDraws",
         "farLightSlots",
-        "directFarLightSlots"
+        "directFarLightSlots",
+        "farGroundTiles",
+        "directFarGroundTiles"
       ]
     },
     {

@@ -1,6 +1,7 @@
 #pragma once
 #include "Arrival.hpp"
 #include "City.hpp"
+#include "FarGround.hpp"
 #include "Tide.hpp"
 #include <functional>
 #include <future>
@@ -13,6 +14,9 @@ Ring tileWaterRing(Tile tile, Ring normalized);
 vector<Ring> roadFragments(Tile tile, std::span<const Ring> normalized);
 Block decodeVectorTile(Tile tile, std::span<const uint8_t> bytes);
 DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
+// The same tile's 256² heights as measured, NaN where it has no value (the sea): the far ground tells the
+// sea by it, which decodeTerrain fills in. No bytes (GSI has no tile there) is all sea.
+vector<float> decodeFarTerrain(std::span<const uint8_t> bytes);
 void addPlateauFace(Building& building, const Triangle& triangle);
 // The geoid undulation (ellipsoid height − orthometric height, m) on data/geoid.json's grid, read as
 // the Web's src/geo/geoid.ts: PLATEAU stands on WGS84 ellipsoidal heights, the GSI DEM on
@@ -55,6 +59,15 @@ class Stream {
     // The live feeds: AMeDAS and the Toei buses, and the tide table of tideYear unless 0. The
     // desktop alone calls it; the API never downloads the tide (see knowledge/mac-tide.md).
     Live live(int tideYear = 0);
+    // The ground to the horizon round `center` (FarGround.hpp), fetched unless the ring held already
+    // serves `center` (FarGround::serves); none where a height tile fails or a replay has none of them,
+    // and the haze stays the old one then. Apart from load(): a recording made before the far ground
+    // still loads.
+    std::shared_ptr<const far::FarGround> far(Point center);
+    // The one held, if `center` is still on its middle three by three tiles; never waits for a fetch.
+    std::shared_ptr<const far::FarGround> farHeld(Point center) const;
+    // Whether the ring held still serves `center` (FarGround::serves), so none need be fetched.
+    bool farCurrent(Point center) const;
     void cancel();
 
   private:

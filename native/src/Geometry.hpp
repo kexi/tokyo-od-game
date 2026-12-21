@@ -1,6 +1,7 @@
 #pragma once
 #include "Cabin.hpp"
 #include "City.hpp"
+#include "FarGround.hpp"
 #include "Models.hpp"
 #include "OpticsRules.hpp"
 #include "PhysicsRules.hpp"
@@ -114,13 +115,17 @@ struct Scene {
     Point skyCenter;
     Bytes coverage;
     // The far traffic's lights' slots round the city's centre, laid with the lighting.
+    // The ground beyond the city's own to the horizon, or none (offline, a recording without it): the haze
+    // then stays the old thick one, which hides where the city's ground ends.
+    std::shared_ptr<const far::FarGround> farGround;
     // Why once a scene rather than the Web's laying again every 600 m: the Mac builds the city and its
     // scene again within 300 m of the player, inside the REBUILD_M the slots reach past the lights' reach.
     far::Layout farLights;
     // Tells one scene from the next, even one built where an old one was freed (TreeDresses).
     uint64_t serial;
     enum class Usage { Render, Inspect };
-    Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render);
+    Scene(const City& city, const Catalog& catalog, const Materials& textures, Usage usage = Usage::Render,
+          std::shared_ptr<const far::FarGround> ground = nullptr);
     void prepareLighting(const City& city, const Catalog& catalog);
 };
 struct Wheel {

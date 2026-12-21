@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { measureExposure, metalPlan } from "../scripts/qa/metalShots";
+import { FAR_GROUND_TILES, measureExposure, metalPlan } from "../scripts/qa/metalShots";
 import { parseViewTable, shotKeys } from "../scripts/qa/viewTable";
 import cameras from "../scripts/qa/views/metal.json";
 
@@ -16,7 +16,7 @@ const observation = {
     fov: first.fov,
     probes: [{ id: "center", inFrame: true, depthM: 9, pixel: [960, 540] }],
   },
-  render: { visible: 241 },
+  render: { visible: 241, farGroundTiles: 0 },
 };
 const state = { online: true, tick: 0, weather: "clear", weekday: 1, traffic: { cars: 0, pedestrians: 0 } };
 
@@ -64,5 +64,20 @@ describe("the Mac review contract", () => {
       { view: { ...observation.view, showCar: true } },
     ])
       expect(() => measureExposure(first, state, { ...observation, ...wrong })).toThrow();
+  });
+  it("fails a far-ground shot drawn without the whole ring, and asks nothing of the others", () => {
+    const horizon = plan.frames.get("far-horizon.day--tower-side")!;
+    expect(FAR_GROUND_TILES).toBe(25);
+    expect(horizon.farGround).toBe(true);
+    expect(first.farGround).toBe(false);
+    const aimed = structuredClone(observation);
+    aimed.view.fov = horizon.fov;
+    for (const tiles of [0, 24])
+      expect(() =>
+        measureExposure(horizon, state, { ...aimed, render: { visible: 241, farGroundTiles: tiles } }),
+      ).toThrow("far ground");
+    const drawn = { ...aimed, render: { visible: 241, farGroundTiles: FAR_GROUND_TILES } };
+    expect(measureExposure(horizon, state, drawn).visible).toBe(241);
+    expect(measureExposure(first, state, observation).visible).toBe(241);
   });
 });

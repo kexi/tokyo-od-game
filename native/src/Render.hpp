@@ -32,6 +32,8 @@ struct FrameStats {
     // The far traffic's lights: slots drawn as quads in one instanced draw of the main pass, 0 where
     // none is lit. Like the sky, that draw is not in draws, executions or triangles.
     uint64_t farLightSlots = 0;
+    // The far ground's tiles, drawn in one draw of the main pass: 0 without one (the old fog then).
+    uint64_t farGroundTiles = 0;
 };
 class Renderer {
   public:
