@@ -6,8 +6,9 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-21T01:10:00Z }
+updated: { by: claude, at: 2026-12-21T12:00:00Z }
 verified:
+  - { by: "process:desktop-bring-forward-posted-events", at: 2026-12-21T12:00:00Z }
   - { by: "process:desktop-loading-screens", at: 2026-12-21T00:57:00Z }
   - { by: "process:check-mac-optics-rain-glass", at: 2026-12-20T10:09:00Z }
   - { by: "process:rain-glass-captures-both-renderers", at: 2026-12-20T08:22:00Z }
@@ -121,6 +122,24 @@ sources:
 同じ日の別のログでは、フォーカスのないウインドウが 1.8 秒の最初の描画から 48.7 秒まで何も読み込まず、その間に受け付けた開始 4 回と移動も画面に出なかった。待機の判定が `drive.update` より先にあったため。読み込むものがある間は、フォーカスがなくても読み込みと描画を続ける（`DesktopFrame::Load`。ゲームの時間は進めない）。入力を受けたときも描き直す。
 
 スタートとワープの画面は `loading_shown`・`loading_lifted` の `kind`（`launch`・`start`・`warp`）、`reason`（`ready`・`bundled`・`failed`・`timeout`・`cancelled`）、`durationUs` で追える。ワープは着く先の道路ができるまで閉じないので、Esc でやめられる（5 秒後に案内を出す）。`open -g` で背面に起動し、リンクでスタートとワープを送った 1 回では、起動 2.0 秒、スタート 3.4 秒、ワープ 6.4 秒だった（他のビルドと同時、通信の速さで変わる）。
+
+### 背面で開いたとき（2026-12-21）
+
+ほかのアプリを使っている間に端末から `open` すると、ウインドウは見えても `isActive`・`isKeyWindow` はどちらも偽のままだった（`-g` の有無によらず同じ）。ゲームが受け取ったクリックとキーは `sendEvent:` に渡さないので、そのまま背面に残る。上の 48.7 秒のログでも、開始や移動を何度も受け付けたのに時間は 0 のままだった。
+
+背面の自分のウインドウに左クリックかキーが届いたら、`NSRunningApplication` の `activateWithOptions:` で前面に出す（`bringsForward`、`Desktop::bringForward`）。背面で時間を進めない方針（`DesktopFrame`）は変えない。
+
+アプリの中でイベントを 1 つ投函して、前面になるかを各 1 回比べた。
+
+| 方法                                                  | 前面になったか |
+| ----------------------------------------------------- | -------------- |
+| 何もしない                                            | ならない       |
+| `sendEvent:` に渡す                                   | ならない       |
+| `makeKeyAndOrderFront:`・`activateIgnoringOtherApps:` | ならない       |
+| `activateWithOptions:`                                | なる           |
+| `NSWorkspace` で自分を開き直す                        | なる           |
+
+修正後は Return の投函から 0.2 秒後に前面になり、約 4 秒で 469 tick 進んだ。投函したイベントはウインドウサーバーを通らない。実際のマウスのクリックでは確かめていないので、`sendEvent:` の結果は本物のクリックに当てはまるとは限らない。
 
 ## 描画の比較
 
