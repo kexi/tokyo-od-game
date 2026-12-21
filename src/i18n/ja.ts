@@ -31,6 +31,11 @@ export const ja = {
   "title.keys": "W/↑ アクセル・S/↓ ブレーキ/バック・A D/← → ハンドル・Space サイド・R 復帰",
   "title.release": "バージョン {version}（{commit}）・{date} リリース",
   "title.releaseNoDate": "バージョン {version}（{commit}）",
+  "title.releaseNotes": "更新内容",
+  "releaseNotes.title": "リリースノート",
+  "releaseNotes.version": "バージョン {version}・{date}",
+  "releaseNotes.current": "今のバージョン",
+  "releaseNotes.other": "ノートが英語しかないバージョンは英語で表示しています。",
   "title.rotate": "📱↻ 端末を横向きにしてください",
 
   // 会話 AI を使えない理由（NpcBrain.support）

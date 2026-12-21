@@ -587,6 +587,8 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (!version.empty())
         release =
             "バージョン " + version + "（" + commit + "）" + (day.empty() ? "" : "・" + day + " リリース");
+    // 62 em: the widest line the notes screen holds at 14 pt (Overlay.cpp releaseNotes).
+    notes = notes::readNotes(root / "release-notes", version, 62);
     // Once a run: the city is rebuilt on every change of start, hour or date.
     const auto began = std::chrono::steady_clock::now();
     int unknown = 0, withoutModel = 0;

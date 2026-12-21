@@ -346,24 +346,35 @@ class Builder {
         for (const auto& patch : city.water.patches) {
             const auto& [a, b, c] = patch.points;
             const float y = city.water.levels[patch.basin];
+            // The colour's w is the basin's share of the tide, which Drive.metal's tidal() raises the
+            // surface by; explicit, since rgb() would leave a held basin at 1 and move it too.
             cell(patch.box.center(), surveyRange)
-                .tri(xyz(a, y), xyz(b, y), xyz(c, y), rgb(0x487479), Water, up);
+                .tri(xyz(a, y), xyz(b, y), xyz(c, y), rgb(0x487479, city.water.tide(patch.basin)), Water, up);
         }
         for (const auto& shore : city.water.banks) {
             const float water = city.water.levels[shore.basin];
             const auto a = shore.a, b = shore.b;
-            const auto base = water - rules::WALL_DEPTH;
             auto& mesh = cell((a + b) * .5f, surveyRange);
-            const auto top = [&](Point p) { return std::max(water + .08f, city.terrainHeight(p) - .14f); };
-            const auto u = xyz(a, top(a)), v = xyz(b, top(b));
+            const auto fa = city.water.face(shore.basin, city.terrainHeight(a));
+            const auto fb = city.water.face(shore.basin, city.terrainHeight(b));
+            const auto u = xyz(a, fa.top), v = xyz(b, fb.top);
             const auto normal = -xyz(shore.out);
-            const auto start = mesh.vertices.size();
-            mesh.quad(xyz(a, base), xyz(b, base), v, u, rgb(0x898884, -.5f), Concrete, normal);
             const auto panels = std::max(1.f, std::round(distance(a, b) / 3.f));
-            mesh.vertices[start].uv = {0, base - water};
-            mesh.vertices[start + 1].uv = {panels * 4, base - water};
-            mesh.vertices[start + 2].uv = {panels * 4, v.y - water};
-            mesh.vertices[start + 3].uv = {0, u.y - water};
+            // Wet up to the tide line, then from the wet colour at that line to concrete at the top, as
+            // the Web's two quads share the line's vertices. -.5 keeps the formwork on both (Drive.metal),
+            // and uv.y is the height over the mean water on both so the panels run on across the line.
+            const auto face = [&](float lowA, float lowB, F4 lower, float highA, float highB, F4 upper) {
+                const auto start = mesh.vertices.size();
+                mesh.quad(xyz(a, lowA), xyz(b, lowB), xyz(b, highB), xyz(a, highA), lower, Concrete, normal);
+                mesh.vertices[start].uv = {0, lowA - water};
+                mesh.vertices[start + 1].uv = {panels * 4, lowB - water};
+                mesh.vertices[start + 2].uv = {panels * 4, highB - water};
+                mesh.vertices[start + 3].uv = {0, highA - water};
+                mesh.vertices[start + 2].color = mesh.vertices[start + 3].color = upper;
+            };
+            const auto wet = rgb(rules::WALL_WET, -.5f);
+            face(fa.bottom, fb.bottom, wet, fa.wet, fb.wet, wet);
+            face(fa.wet, fb.wet, wet, fa.top, fb.top, rgb(0x898884, -.5f));
             const auto x = xyz(shore.backA, u.y), y = xyz(shore.backB, v.y);
             mesh.quad(u, v, y, x, rgb(0xaaa89f), Concrete, up);
             mesh.quad(x, y, y - up, x - up, rgb(0x898983), Concrete, -normal);

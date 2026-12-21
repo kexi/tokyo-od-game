@@ -118,6 +118,7 @@
             "help",
             "settings",
             "credits",
+            "notes",
             "minimap",
             "replay",
             "stats",
@@ -533,6 +534,10 @@
         "trees": {
           "type": "boolean",
           "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
+        },
+        "water": {
+          "type": "boolean",
+          "description": "Describe the nearest water within radius: its mean level, share of the tide, spring high water and surface at the game's tide."
         },
         "furnitureKind": {
           "enum": [

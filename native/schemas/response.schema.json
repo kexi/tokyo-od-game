@@ -56,6 +56,41 @@
         "trees": {
           "$ref": "#/definitions/treeAudit"
         },
+        "water": {
+          "description": "inspect water: the nearest water within radius, or null without any",
+          "type": ["object", "null"],
+          "properties": {
+            "point": {
+              "$ref": "#/definitions/tpPoint",
+              "description": "The water's closest point to the car (the car's own on the water), at levelM"
+            },
+            "distanceM": {
+              "type": "number",
+              "minimum": 0,
+              "description": "From the car to the water's edge (0 on the water)"
+            },
+            "levelM": {
+              "type": "number",
+              "description": "Mean water level (T.P. m) the surface is built at"
+            },
+            "tidal": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Share of the tide the water takes: 1 tidal lowlands and the sea, 0 held by its banks"
+            },
+            "highM": {
+              "type": "number",
+              "description": "Spring high water (T.P. m): levelM + tidal x the tide table's amplitude; the shore walls clear it"
+            },
+            "surfaceM": {
+              "type": "number",
+              "description": "Surface at the game's tide (T.P. m): levelM + tidal x state.water.tideM"
+            }
+          },
+          "required": ["point", "distanceM", "levelM", "tidal", "highM", "surfaceM"],
+          "additionalProperties": false
+        },
         "view": {
           "$ref": "#/definitions/view"
         },
@@ -246,7 +281,8 @@
             "record",
             "replay",
             "startMap",
-            "wideMap"
+            "wideMap",
+            "notes"
           ]
         },
         "speedKmh": {
