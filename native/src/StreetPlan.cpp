@@ -351,12 +351,14 @@ class Planner {
             .foot = [&](Point p, float h) { return clearCurb(p, rules::POST_FOOT_M, h); },
             .open = [&](Point p) { return freePost(p, rules::POST_APART_M); },
             .standing = {},
+            .bare = {},
         };
-        // Why not the lamps and the 電柱: they carry no plate, and where the Web plans its boards
-        // neither stands yet (main.ts). CLEAR_OF_M off them too left 汐留 no site at all.
+        // Why not keep a board CLEAR_OF_M off the lamps and the 電柱 too: where the Web plans its boards
+        // neither stands yet (main.ts), and doing so left 汐留 no site at all.
         for (const auto& post : plan.posts)
-            if (post.kind != "streetLight")
-                room.standing.push_back(post.p);
+            (post.kind == "streetLight" ? room.bare : room.standing).push_back(post.p);
+        for (const auto& pole : plan.utility.poles)
+            room.bare.push_back(pole.p);
         for (const auto& crossing : city.crossings)
             room.standing.push_back(crossing.center());
         plan.entranceBoards = entrance::planStreetBoards(city, std::move(room));

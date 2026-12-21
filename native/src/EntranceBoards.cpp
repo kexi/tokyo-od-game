@@ -55,14 +55,14 @@ Mouth streetAt(const Graph& graph, Point mouth) {
     });
     return best;
 }
-// Whether something at `at` keeps a board off `pole`: too close, or, with `keepSight`, before it in
-// the sight of the traffic heading `travel`.
-bool blocks(Point at, Point pole, Point travel, bool keepSight) {
+// Whether `at` stands before a board at `pole`, in the sight of the traffic heading `travel`.
+bool hides(Point at, Point pole, Point travel) {
     const auto offset = pole - at;
     const float ahead = dot(offset, travel), across = std::abs(cross(offset, travel));
-    const bool inSight = ahead > 0 && ahead < SIGHT_BEFORE_M && across < SIGHT_ACROSS_M;
-    return length(offset) < CLEAR_OF_M || (keepSight && inSight);
+    return ahead > 0 && ahead < SIGHT_BEFORE_M && across < SIGHT_ACROSS_M;
 }
+// What a board is moved from behind: everything, all but the lamps and the 電柱, or nothing.
+enum class Sight { Clear, NoPlate, Any };
 // Whether the board hangs clear of the buildings and of whatever runs over the pavement, its posts'
 // feet where one may stand. Why look before it stands: the Web stands it and hides it when it runs into
 // a wall (guideSigns.ts); the next distance keeps the sign.
@@ -90,7 +90,7 @@ class Siting {
             {{"run", text.run}, {"kind", text.number()}, {"reason", reason}, {"durationUs", spentUs}});
     }
     std::optional<StreetBoard> stand(const BoardText& text, const Match& spot, float before,
-                                     bool keepSight) const {
+                                     Sight sight) const {
         const auto& road = city.graph.roads[size_t(spot.step.edge)];
         // A board of a bridge or a viaduct would need its own fitting on the parapet.
         const bool atGrade = road.layer() == 0 && !road.bridge && !road.elevation;
@@ -100,9 +100,14 @@ class Siting {
         const auto foot = kerbFoot(city, road, spot.p, left(travel));
         if (!foot)
             return {};
-        const bool blocked = std::ranges::any_of(
-            room.standing, [&](Point at) { return blocks(at, foot->p, travel, keepSight); });
-        if (blocked)
+        const bool crowded =
+            std::ranges::any_of(room.standing, [&](Point at) { return distance(at, foot->p) < CLEAR_OF_M; });
+        const auto hidden = [&](const vector<Point>& posts) {
+            return std::ranges::any_of(posts, [&](Point at) { return hides(at, foot->p, travel); });
+        };
+        const bool behind =
+            (sight != Sight::Any && hidden(room.standing)) || (sight == Sight::Clear && hidden(room.bare));
+        if (crowded || behind)
             return {};
         StreetBoard board{.text = text,
                           .size = sizeOf(text),
@@ -112,15 +117,17 @@ class Siting {
                           .before = before,
                           .setback = foot->setback,
                           .kerb = foot->kerb,
-                          .sightClear = keepSight};
+                          .sightClear = sight == Sight::Clear};
         const auto feet = board.feet();
         std::ranges::transform(feet, board.ground.begin(), [&](Point p) { return footHeight(city, p); });
         if (!fits(city, room, board))
             return {};
         return board;
     }
-    // The first of `distances` with the drivers' sight clear; failing all, the first clear of the posts
-    // themselves (a street lined with posts: a plate may stand before the board).
+    // The first of `distances` with the drivers' sight clear; failing all, the first behind no more than a
+    // lamp or a 電柱; failing that, the first clear of the posts themselves (a street lined with posts: a
+    // plate may stand before the board). Why the lamps at all, which the Web does not look at: they
+    // stand before its boards are planned here, and one across the names hides them from the lane.
     void place(BoardText text, Step way, float along, std::span<const int> distances) {
         const auto began = std::chrono::steady_clock::now();
         const auto spent = [&] {
@@ -134,7 +141,7 @@ class Siting {
         }
         const bool advance = text.kind == BoardText::Kind::Advance;
         bool reached = false;
-        for (const bool keepSight : {true, false})
+        for (const auto sight : {Sight::Clear, Sight::NoPlate, Sight::Any})
             for (const int before : distances) {
                 const auto spot = walkBack(city.graph, way, along, float(before));
                 if (!spot)
@@ -142,7 +149,7 @@ class Siting {
                 reached = true;
                 if (advance)
                     text.distance = before;
-                auto board = stand(text, *spot, float(before), keepSight);
+                auto board = stand(text, *spot, float(before), sight);
                 if (!board)
                     continue;
                 for (const auto foot : board->feet())
@@ -151,7 +158,7 @@ class Siting {
                 log("entrance_board_placed", {{"run", text.run},
                                               {"kind", text.number()},
                                               {"before", before},
-                                              {"sightClear", keepSight},
+                                              {"sightClear", sight == Sight::Clear},
                                               {"durationUs", spent()}});
                 return;
             }
@@ -183,14 +190,16 @@ class Siting {
             refuse(text, "one_way", 0);
             return;
         }
-        text.arrowDeg = aligned ? 0 : arrowDeg(along * float(sign), up);
         text.letter = letterOf(float(street.limit), street.lanes(sign));
         const Step way{hit.edge, sign};
         const float reached = distance(street.start(sign), hit.p);
-        place(text, way, reached, directionBefore);
+        // The 104 first. Why not in the Web's order, which lets no board keep off another: before 汐留 the
+        // 103-A took the one distance a 104 can stand at, and the 予告 was lost.
         text.kind = BoardText::Kind::Advance;
-        text.arrowDeg = 0;
         place(text, way, reached, advanceBefore);
+        text.kind = BoardText::Kind::Direction;
+        text.arrowDeg = aligned ? 0 : arrowDeg(along * float(sign), up);
+        place(text, way, reached, directionBefore);
     }
     vector<StreetBoard> take() { return std::move(boards); }
 };

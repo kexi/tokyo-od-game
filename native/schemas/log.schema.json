@@ -181,7 +181,7 @@
     },
     "sightClear": {
       "type": "boolean",
-      "description": "Whether no post with a plate stands before the board in its drivers' sight (entrance_board_placed)."
+      "description": "Whether no post, lamp or utility pole stands before the board in its drivers' sight (entrance_board_placed)."
     },
     "atBooth": {
       "type": "boolean",

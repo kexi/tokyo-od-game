@@ -51,7 +51,7 @@ struct StreetBoard {
     bool kerb = false;
     // The ground under each of feet().
     std::array<float, 2> ground{};
-    // No post stands before it in its drivers' sight.
+    // No post, lamp or 電柱 stands before it in its drivers' sight.
     bool sightClear = false;
     // `x` m from `pole` toward the carriageway.
     Point across(float x) const { return pole - left(travel) * x; }
@@ -75,8 +75,12 @@ struct Room {
     PoleCheck foot;
     // Whether the board's edge may pass over a point: no post stands there.
     std::function<bool(Point)> open;
-    // The posts with plates and the crossings a board keeps CLEAR_OF_M off and does not hide behind.
+    // The posts with plates or lights and the crossings, which a board keeps CLEAR_OF_M off and does not
+    // hide behind.
     vector<Point> standing;
+    // The lamps and the 電柱, which only stand before a board: it is moved from behind them where another
+    // distance is free, but may stand near one.
+    vector<Point> bare;
 };
 // The boards of the city's entrances, each with a log line.
 vector<StreetBoard> planStreetBoards(const City& city, Room room);

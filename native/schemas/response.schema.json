@@ -1752,7 +1752,7 @@
         },
         "sightClear": {
           "type": "boolean",
-          "description": "No post with a plate stands before it in its drivers' sight"
+          "description": "No post, lamp or utility pole stands before it in its drivers' sight"
         },
         "face": {
           "$ref": "#/definitions/tpPoint"

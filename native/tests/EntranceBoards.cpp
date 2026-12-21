@@ -46,7 +46,10 @@ City town(const std::function<void(vector<Road>&)>& shape = {}) {
     return city;
 }
 Room empty() {
-    return {.foot = [](Point, float) { return true; }, .open = [](Point) { return true; }, .standing = {}};
+    return {.foot = [](Point, float) { return true; },
+            .open = [](Point) { return true; },
+            .standing = {},
+            .bare = {}};
 }
 const StreetBoard* of(const vector<StreetBoard>& boards, Kind kind) {
     const auto found =
@@ -83,9 +86,9 @@ void checkPlaces() {
                 "two posts hold it either side of its middle");
     }
     const auto rows = logs.rows("entrance_board_placed");
-    require(rows.size() == 2 && rows[0].at("run") == "1" && rows[0].at("kind") == "103-A" &&
-                rows[0].at("before") == directionBefore[0] && rows[0].at("sightClear") == true &&
-                rows[1].at("kind") == "104" && rows[1].at("before") == advanceBefore[0] &&
+    require(rows.size() == 2 && rows[0].at("run") == "1" && rows[0].at("kind") == "104" &&
+                rows[0].at("before") == advanceBefore[0] && rows[0].at("sightClear") == true &&
+                rows[1].at("kind") == "103-A" && rows[1].at("before") == directionBefore[0] &&
                 rows[1].at("durationUs").is_number_integer() && logs.rows("entrance_board_unplaced").empty(),
             "each board's distance and sight are logged");
 }
@@ -146,6 +149,24 @@ void checkRoom() {
     moved = entrance::planStreetBoards(city, room);
     require(moved.size() == 2 && !moved[0].sightClear && !moved[1].sightClear,
             "a street lined with posts keeps its boards, told as hidden");
+    // A lamp before the board moves it on, one beside it does not.
+    room = empty();
+    room.bare = {at - Point{20, 0}};
+    moved = entrance::planStreetBoards(city, room);
+    require(of(moved, Kind::Advance)->before == advanceBefore[1] && of(moved, Kind::Advance)->sightClear,
+            "a board moves out from behind a lamp");
+    room.bare = {at + Point{2, 0}};
+    moved = entrance::planStreetBoards(city, room);
+    require(of(moved, Kind::Advance)->before == advanceBefore[0] && of(moved, Kind::Advance)->sightClear,
+            "but may stand near one that hides nothing");
+    // Lamps all along, and one plate: behind a lamp rather than behind the plate, and told as hidden.
+    room.bare.clear();
+    for (int i = 1; i < 30; ++i)
+        room.bare.push_back({-14.f * float(i), at.z});
+    room.standing = {at - Point{20, 0}};
+    moved = entrance::planStreetBoards(city, room);
+    require(of(moved, Kind::Advance)->before == advanceBefore[1] && !of(moved, Kind::Advance)->sightClear,
+            "among lamps a board still keeps out from behind a plate");
     // One foot, or the board's far edge, in the way.
     const auto& board = *of(boards, Kind::Advance);
     auto taken = empty();
@@ -164,14 +185,14 @@ void checkRoom() {
     taken = empty();
     taken.foot = [](Point p, float) { return p.x > -52 && p.x < -48; };
     const auto only = entrance::planStreetBoards(city, taken);
-    require(only.size() == 1 && only[0].text.kind == Kind::Direction && only[0].before == 50,
-            "the 104 does not stand where the 103-A does");
+    require(only.size() == 1 && only[0].text.kind == Kind::Advance && only[0].before == 50,
+            "the 103-A leaves the 104 the one place it has");
     taken.foot = [](Point, float) { return false; };
     const LogCapture logs;
     require(entrance::planStreetBoards(city, taken).empty(), "a board with nowhere to stand is left out");
     const auto rows = logs.rows("entrance_board_unplaced");
     require(rows.size() == 2 && rows[0].at("reason") == "no_site" && rows[1].at("reason") == "no_site" &&
-                rows[1].at("kind") == "104" && rows[1].at("run") == "1",
+                rows[0].at("kind") == "104" && rows[1].at("run") == "1",
             "a board left out says why");
 }
 void checkWays() {
@@ -181,12 +202,12 @@ void checkWays() {
     ramp.heading = pi / 2;
     auto boards = entrance::planStreetBoards(city, empty());
     require(boards.size() == 2 && boards[0].travel.x > .99f && boards[1].travel.x > .99f &&
-                boards[0].text.arrowDeg == 90,
+                of(boards, Kind::Direction)->text.arrowDeg == 90,
             "across the street they stand for the traffic that turns left into the ramp");
     ramp.heading = -pi / 2;
     boards = entrance::planStreetBoards(city, empty());
     require(boards.size() == 2 && boards[0].travel.x < -.99f && boards[0].pole.z > 6 &&
-                boards[0].text.arrowDeg == 90,
+                of(boards, Kind::Direction)->text.arrowDeg == 90,
             "south of it, for the traffic going west, on its own left");
     // One way against the ramp.
     ramp.heading = .1f;
