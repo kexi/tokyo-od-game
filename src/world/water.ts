@@ -74,6 +74,11 @@ const SAMPLE_RADIUS = 30;
 const SAMPLE_STEP = 5;
 /** Shore walls reach this far below the still level (the tide falls ~1 m below the mean). */
 const WALL_DEPTH = 3;
+/** Shore walls stand this far above the spring high water, and the water wets the face up to
+ * WET_LINE above it, in WALL_WET (darker and greener than the concrete). */
+const WALL_CLEAR = 0.2;
+const WET_LINE = 0.3;
+const WALL_WET = 0x3c4038;
 /** 胸壁 (parapet) along shores that stand well above the water: height and thickness (m). */
 const PARAPET = 0.9;
 const PARAPET_THICK = 0.22;
@@ -1013,7 +1018,7 @@ export class WaterLayer implements GroundWater {
     const col: number[] = [];
     const idx: number[] = [];
     const concrete = new Color(0x8e8b83);
-    const wet = new Color(0x3c4038);
+    const wet = new Color(WALL_WET);
     const push = (v: Vector3, c: Color) => {
       pos.push(v.x, v.y, v.z);
       col.push(c.r, c.g, c.b);
@@ -1067,7 +1072,7 @@ export class WaterLayer implements GroundWater {
           const raw = ends.map(([gx, gy, k]) => {
             const still = ring.level[k];
             const high = still + ring.tide[k] * this.tide.amplitude;
-            const top = Math.max(crest[k] + 0.03, high + 0.2);
+            const top = Math.max(crest[k] + 0.03, high + WALL_CLEAR);
             const at = this.local(gx, gy, top);
             decks.push(this.deckAt(at.x, at.z));
             return { gx, gy, top, still, high };
@@ -1082,7 +1087,7 @@ export class WaterLayer implements GroundWater {
             return { ...p, top: capped, bottom: p.still - WALL_DEPTH, hasParapet };
           });
           const [a, b] = pieces;
-          const wetLine = (p: (typeof pieces)[number]) => p.high + 0.3;
+          const wetLine = (p: (typeof pieces)[number]) => p.high + WET_LINE;
           // Face: concrete above the tide line, darker and greener where the water wets it.
           const a0 = push(this.local(a.gx, a.gy, a.bottom), wet);
           const b0 = push(this.local(b.gx, b.gy, b.bottom), wet);

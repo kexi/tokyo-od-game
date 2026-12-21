@@ -725,6 +725,20 @@ Json auditRoads(const City& city, Point center, float radius, size_t limit) {
             {"introduced", entered},
             {"resolved", leftWalk}};
 }
+// The nearest water within `radius` and where its surface stands at the game's tide, or null.
+Json inspectWater(const Game& game, const City& city, float radius) {
+    const auto found = city.water.nearby(game.position(), radius);
+    if (!found)
+        return nullptr;
+    const auto& water = city.water;
+    const float level = water.levels[size_t(found->basin)], share = water.tide(found->basin);
+    return {{"point", geodetic(xyz(found->at, level))},
+            {"distanceM", rounded(found->distance)},
+            {"levelM", rounded(level)},
+            {"tidal", rounded(share)},
+            {"highM", rounded(water.high(found->basin))},
+            {"surfaceM", rounded(level + share * game.tideNow())}};
+}
 Json surroundings(const Game& game, const Json& request) {
     const auto here = game.position(), facing = game.direction();
     const float radius = request.value("radius", 80.f);
@@ -1400,6 +1414,8 @@ Json Automation::execute(const Json& request) {
         auto result = surroundings(g, request);
         auto frame = g.frame();
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
+        if (request.value("water", false))
+            result["water"] = inspectWater(g, *city, request.value("radius", 80.f));
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
         if (!audit && !trees)

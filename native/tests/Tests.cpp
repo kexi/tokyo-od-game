@@ -3196,7 +3196,113 @@ void checkTerraces(City& city) {
                 "the upper walkway follows the same triangle as its visible cap");
     }
 }
-void checkWater(City& city) {
+// The tidal water and its shore walls (12d): which basins take the tide, the spring high water the
+// walls clear, the wet band up to the tide line, and the share each water vertex carries to the shader.
+void checkTidalWater(City& city, const Catalog& catalog, const Materials& materials, Point center) {
+    auto& water = city.water;
+    const auto at = [&](float x, float z) { return center + Point{x, z}; };
+    for (size_t i = 0; i < water.levels.size(); ++i)
+        require(water.tide(int(i)) == 1 && water.high(int(i)) == rules::TK_MEAN + tide::AMPLITUDE,
+                "a basin between lowland banks takes the whole tide and its high water is the spring tide's");
+    require(water.tide(water.basin(at(-8, 0))) == water.tide(water.basin(at(22, 0))),
+            "two halves of a canal split at a tile seam take the same share of the tide");
+    const auto low = water.face(0, .3f);
+    require(low.top == water.high(0) + rules::WALL_CLEAR && low.wet == low.top &&
+                low.bottom == rules::TK_MEAN - rules::WALL_DEPTH,
+            "on a low bank the wall stands to the high water's clearance and is wet to its top");
+    const auto tall = water.face(0, 5);
+    require(std::abs(tall.top - 4.86f) < 1e-4f && tall.wet == water.high(0) + rules::WET_LINE,
+            "under a high bank the wall meets the ground and is wet only up to the tide line");
+    const auto onWater = water.nearby(at(-8, 0), 5), onIsland = water.nearby(at(-5, 0), 5);
+    require(onWater && onWater->distance == 0 && onIsland && std::abs(onIsland->distance - 2) < 1e-3f &&
+                !water.nearby(at(-30, 0), 10) &&
+                std::abs(water.nearby(at(-30, 0), 25)->distance - 20) < 1e-3f,
+            "the nearest water is 0 m away on it, and the distance to its edge from the land");
+
+    // A survey of banks 10 m high: the water is held 1.5 m under them and does not take the tide.
+    const auto saved = city.survey;
+    city.survey.terrain = {
+        std::make_shared<const DEM>(DEM{Tile::at(center, 15), vector<float>(256 * 256, 10)})};
+    water.build(city);
+    for (size_t i = 0; i < water.levels.size(); ++i)
+        require(water.tide(int(i)) == 0 && water.levels[i] == 8.5f && water.high(int(i)) == water.levels[i],
+                "a basin held by high banks takes none of the tide and its high water is its level");
+    city.survey = saved;
+    water.build(city);
+
+    // Pretend the second box is held, to see each water vertex carry its own basin's share.
+    const int held = water.basin(at(22, 0));
+    require(held != water.basin(at(-8, 0)), "the two boxes are separate basins");
+    water.tides[size_t(held)] = 0;
+    const Scene scene(city, catalog, materials, Scene::Usage::Inspect);
+    int tidalVertices = 0, heldVertices = 0;
+    struct Seen {
+        float y;
+        bool wet;
+    };
+    std::map<std::pair<int, int>, vector<Seen>> walls;
+    const auto key = [](F3 p) { return std::pair{int(std::round(p.x * 100)), int(std::round(p.z * 100))}; };
+    const auto wet = rgb(rules::WALL_WET, -.5f);
+    for (const auto& chunk : scene.chunks) {
+        const auto& mesh = chunk.mesh;
+        for (size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
+            const auto& first = mesh.vertices[mesh.indices[i]];
+            if (first.kind != Water)
+                continue;
+            F3 middle{};
+            for (size_t k = 0; k < 3; ++k)
+                middle += mesh.vertices[mesh.indices[i + k]].p / 3.f;
+            const int basin = water.basin({middle.x, middle.z});
+            if (basin < 0)
+                continue;
+            const bool isHeld = basin == held;
+            for (size_t k = 0; k < 3; ++k)
+                require(mesh.vertices[mesh.indices[i + k]].color.w == (isHeld ? 0.f : 1.f),
+                        "a water vertex carries its basin's share of the tide, 0 for held water");
+            ++(isHeld ? heldVertices : tidalVertices);
+        }
+        for (const auto& v : mesh.vertices) {
+            const bool face =
+                v.kind == Concrete && v.color.w == -.5f && distance({v.p.x, v.p.z}, at(10, 0)) < 40;
+            if (face)
+                walls[key(v.p)].push_back({v.p.y, simd_equal(v.color, wet)});
+        }
+    }
+    require(tidalVertices > 0 && heldVertices > 0, "both boxes are drawn as water");
+    // Why skip the corners the two boxes share: both basins' walls end on that point.
+    std::map<std::pair<int, int>, std::set<int>> owners;
+    for (const auto& bank : water.banks)
+        for (const auto end : {bank.a, bank.b})
+            owners[key(xyz(end, 0))].insert(bank.basin);
+    int checked = 0;
+    bool concreteShows = false;
+    for (const auto& bank : water.banks) {
+        if (owners[key(xyz(bank.a, 0))].size() > 1)
+            continue;
+        const auto f = water.face(bank.basin, city.terrainHeight(bank.a));
+        const auto it = walls.find(key(xyz(bank.a, 0)));
+        require(it != walls.end(), "every shore point has its wall face");
+        bool bottom = false, line = false, top = false;
+        for (const auto& seen : it->second) {
+            bottom |= seen.wet && std::abs(seen.y - f.bottom) < 1e-4f;
+            line |= seen.wet && std::abs(seen.y - f.wet) < 1e-4f;
+            top |= std::abs(seen.y - f.top) < 1e-4f && !seen.wet;
+            concreteShows |= !seen.wet && seen.y > f.wet + 1e-4f;
+            require(seen.y >= f.bottom - 1e-4f && seen.y <= f.top + 1e-4f, "the face spans bottom to top");
+        }
+        require(bottom && line && top,
+                "a wall face is wet from below the low water to the tide line, then concrete to its top");
+        const bool isHeld = bank.basin == held;
+        require(f.top >= water.high(bank.basin) + rules::WALL_CLEAR - 1e-4f &&
+                    f.wet == std::min(f.top, water.high(bank.basin) + rules::WET_LINE) &&
+                    (isHeld ? f.wet < f.top : f.wet == f.top),
+                "the wall clears its basin's high water, held or tidal");
+        ++checked;
+    }
+    require(checked > 10 && concreteShows, "the held box's walls show concrete above the wet band");
+    water.tides[size_t(held)] = 1;
+}
+void checkWater(City& city, const Catalog& catalog, const Materials& materials) {
     const Point center{23600, 3000};
     city.center = center;
     city.survey = {};
@@ -3216,6 +3322,7 @@ void checkWater(City& city) {
     require(!water.level(at(-5, 0)) && !water.level(at(32, 0)) && water.level(at(-8, 0)) == rules::TK_MEAN &&
                 water.level(at(-8, 0)) == water.level(at(22, 0)),
             "water polygon holes and shared levels survive a tile seam");
+    checkTidalWater(city, catalog, materials, center);
     float perimeter = 0;
     for (const auto& edge : water.banks)
         perimeter += distance(edge.a, edge.b);
@@ -3551,7 +3658,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkBore(city);
     checkKerbside(city, catalog);
     checkTerraces(city);
-    checkWater(city);
+    checkWater(city, catalog, materials);
     checkLaneClearance(city);
     checkKerbAhead(city);
     checkRightTurn(city);

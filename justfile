@@ -186,6 +186,13 @@ check-mac-seasons: build-mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
 
+# 保存済みの地図の出発地の水で、API の潮位（平均・+0.9 m・−1.2 m）どおりに水面の高さが変わるかを検査し、芝の古川の水際を +0.9 m と −1.2 m で撮って水面が画面上で護岸を上下するかを画素で検査する
+check-mac-tide tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @cmake -DAPP=out/drive -DSCRIPT=native/tests/tide.jsonl -DTILES={{ quote(tiles) }} -DREQUIRE_WATER=ON -DDIR=.qa/mac/tide -P native/tests/CheckTide.cmake
+    @out/drive --script native/tests/tide-capture.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/tide-capture-logs >.qa/mac/tide-capture.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/tide-capture.jsonl -DLOG=.qa/mac/tide-capture-logs/latest.jsonl -P native/tests/CheckTideCapture.cmake
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'
