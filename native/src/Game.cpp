@@ -283,6 +283,9 @@ void Game::setScreen(Screen next) {
         wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
+        // Every key is let go here, the horn with them. Why not keep its time as the Web does under its
+        // pause: here every page stops the world, also those the Web plays on under (the phone).
+        hornHeld = 0;
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
     }
     screen = next;
@@ -314,6 +317,11 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
     startPoint = point;
     stopGuide();
     didMove = false;
+    // The taxi is gone before resetOnRoad reads the player's own belt and wipers, so hand them over.
+    if (parked) {
+        driver.belt = parked->belt;
+        driver.wipers = parked->wipers;
+    }
     parked.reset();
     walking = false;
     driver.halt();
@@ -334,6 +342,9 @@ string Game::openLink(const Link& link) {
     if (link.weather) {
         prefs.weather = *link.weather;
         driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
+        // From a taxi a start goes back to the player's own car (departFrom).
+        if (parked)
+            parked->wipers = driver.wipers;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -537,11 +548,15 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
-    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
-    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
-    const int wipers = driver.wipers;
+    // The wiper stalk and the belt stay as the driver left them, as the Web's controls do across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain,
+    // nor its unfastened belt. From a taxi they are the player's own car's.
+    const Driver& own = parked ? *parked : driver;
+    const int wipers = own.wipers;
+    const bool belt = own.belt;
     driver = Driver{};
     driver.wipers = wipers;
+    driver.belt = belt;
     // Put elsewhere: only a landing on a deck holds the car again (land, replaceOnRoad).
     deckHold = DeckHold::None;
     auto& car = driver.car;
@@ -698,7 +713,10 @@ void Game::action(Action a, int n) {
                               {"weekday", now.weekday},
                               {"weather", prefs.weather},
                               {"traffic", prefs.traffic}});
-        say("W で発進　　M で行き先　　1 で操作方法", false, 5);
+        // The Web asks for the belt before the first drive where the driver works the switches
+        // (toast.beltBeforeStart); this build has no 簡単操作 to fasten it.
+        const string fasten = driver.belt ? "" : "B でシートベルト　　";
+        say(fasten + "W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
     }
     case Resume:
@@ -796,8 +814,7 @@ void Game::action(Action a, int n) {
             door();
         break;
     case Phone:
-        if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book(charge(law::Kind::phone));
+        checkPhone();
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -824,7 +841,6 @@ void Game::action(Action a, int n) {
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
-            driver.belt = true;
             if (mission)
                 mission->approaches.clear();
             replan();
@@ -850,9 +866,9 @@ void Game::action(Action a, int n) {
     case Lights:
         driver.lights = (driver.lights + 1) % 3;
         driver.high = false;
-        say(driver.lights == 1   ? "ヘッドライト ON"
-            : driver.lights == 2 ? "ヘッドライト OFF"
-                                 : "オートライト");
+        say(driver.lights == 1                  ? "ヘッドライト ON"
+            : driver.lights == Driver::lampsOff ? "ヘッドライト OFF"
+                                                : "オートライト");
         break;
     case Beam:
         driver.high = !driver.high;

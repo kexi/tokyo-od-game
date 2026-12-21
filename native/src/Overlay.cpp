@@ -401,10 +401,12 @@ struct Overlay::Painter {
                                 : pilot               ? "自動運転"
                                 : !game.driver.engine ? "エンジン停止"
                                                       : "ベルト未着用";
+            // Yellow asks for the belt alone: on foot or with the engine off it is no fault.
+            const bool atWheel = !pilot && !game.walking && game.driver.engine && !game.inTaxi();
+            const unsigned colour = atWheel ? yellow : accent;
             plate({centerX - 91, row - 49, 182, 37}, 18);
-            paint.circle(centerX - 68, row - 31, 4.5f, game.driver.belt ? accent : yellow);
-            paint.text(text, centerX + 6, row - 25, 15, game.driver.belt ? accent : yellow, Font::Strong,
-                       Middle, 133);
+            paint.circle(centerX - 68, row - 31, 4.5f, colour);
+            paint.text(text, centerX + 6, row - 25, 15, colour, Font::Strong, Middle, 133);
         }
         if (!seat || game.walking) {
             button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, "M");

@@ -31,6 +31,7 @@ void prepare(Game& g) {
     g.traffic = {};
     g.setScreen(Screen::Road);
     g.driver = {};
+    g.driver.belt = true;
 }
 // Drive by hand along `path` between two distances at `kmh`, with the indicator `indicator` gives
 // (and the hazard lamps on with `hazards`).
@@ -1040,6 +1041,231 @@ void checkPilotYellowStreet(const Catalog& catalog) {
     require(g.tickets.empty() && g.laneChangesWaived == 0,
             "the pilot along a 進路変更禁止 street keeps its lane: nothing booked, nothing waived");
 }
+// Straight north on a street with no limit in reach, for `seconds` at a held speed, after `setUp`.
+struct SeatDrive {
+    const Catalog& catalog;
+    City city = network({street({0, -400}, {0, 400}, 7, 1, 60)});
+    std::unique_ptr<Game> game() const {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        g->prefs.clock = 13.f;
+        g->driver.car.p = {1.75f, -300};
+        return g;
+    }
+    static void hold(Game& g, float kmh, float seconds) {
+        for (int i = 0; i < int(seconds * Game::frequency); ++i) {
+            g.driver.speed = kmh / 3.6f;
+            g.update(dt);
+        }
+    }
+};
+
+void checkSeatBelt(const Catalog& catalog) {
+    require(!Driver{}.belt, "the car starts with the belt unfastened, as on the Web");
+    const SeatDrive seat{catalog};
+    const auto g = seat.game();
+    g->action(Action::Belt);
+    SeatDrive::hold(*g, 9, 2);
+    require(g->tickets.empty(), "9 km/h with the belt off is not booked");
+    SeatDrive::hold(*g, -11, 1);
+    require(g->tickets.empty(), "nor is backing up at 11 km/h: the speed is the one forward");
+    SeatDrive::hold(*g, 11, 1);
+    require(countKind(*g, law::Kind::seatBelt) == 1 && g->tickets.size() == 1,
+            "11 km/h with the belt off is booked once");
+    require(g->tickets.front().detail == law::seatBeltDetail, "with what happened in the Web's words");
+    // The street is 800 m long: put back every so often, as a jump that no other rule judges.
+    const auto driveOn = [&](int seconds) {
+        for (int i = 0; i < seconds; ++i) {
+            g->driver.car.p = {1.75f, -300};
+            SeatDrive::hold(*g, 11, 1);
+        }
+    };
+    driveOn(590);
+    require(countKind(*g, law::Kind::seatBelt) == 1, "nor again within 10 minutes");
+    driveOn(15);
+    require(countKind(*g, law::Kind::seatBelt) == 2, "but once more after them");
+    const auto lot = seat.game();
+    lot->driver.belt = false;
+    lot->driver.car.p = {30, -300};
+    SeatDrive::hold(*lot, 11, 1);
+    require(countKind(*lot, law::Kind::seatBelt) == 1, "off the carriageway the belt is judged too");
+    const auto worn = seat.game();
+    SeatDrive::hold(*worn, 11, 1);
+    require(worn->tickets.empty(), "with the belt fastened nothing is booked");
+}
+
+void checkBeltKept(const Catalog& catalog) {
+    const auto city = network({street({0, -400}, {0, 400}, 7, 1, 60)});
+    Game g(catalog, city);
+    prepare(g);
+    g.action(Action::Belt);
+    g.reset({1.75f, -300}, {0, 1});
+    require(!g.driver.belt, "a belt taken off stays off when the car is put back on the road");
+    g.action(Action::Belt);
+    g.reset({1.75f, -300}, {0, 1});
+    require(g.driver.belt, "a fastened belt stays fastened when the car is put back on the road");
+    // Off to another start from a taxi, where the pilot wears the belt: the player's own car is as left.
+    Game rider(catalog, city);
+    prepare(rider);
+    rider.driver.car.p = {1.75f, -300};
+    rider.driver.belt = false;
+    rider.driver.wipers = Driver::wiperLow;
+    rider.action(Action::Door);
+    auto destination = catalog.starts.front();
+    destination.p = {1.75f, 200};
+    rider.guideTo(destination);
+    rider.action(Action::Taxi);
+    require(rider.inTaxi(), "a taxi is taken");
+    for (int i = 0; i < Game::frequency; ++i)
+        rider.update(dt);
+    require(rider.driver.belt, "the taxi's belt is worn");
+    rider.departFrom(destination);
+    rider.reset({1.75f, -300}, {0, 1});
+    require(!rider.inTaxi() && !rider.driver.belt && rider.driver.wipers == Driver::wiperLow,
+            "a start chosen in a taxi puts the player's own belt and wipers back as they were left");
+    Game pilot(catalog, city);
+    pilot.prefs.rules = true;
+    pilotTo(pilot, {1.75f, -300}, {0, 1}, {1.75f, 300}, 2);
+    require(pilot.automatic && pilot.driver.belt, "the pilot fastens the belt before it drives");
+    pilot.action(Action::Belt);
+    for (int i = 0; i < 10 * Game::frequency; ++i)
+        pilot.update(dt);
+    require(pilot.driver.belt && pilot.driver.speed * 3.6f > law::seatBeltKmh && pilot.tickets.empty(),
+            "taken off under the pilot it is fastened again, and nothing is booked");
+}
+
+void checkNoLights(const Catalog& catalog) {
+    const SeatDrive seat{catalog};
+    constexpr int automaticLamps = 0, lampsOff = Driver::lampsOff;
+    const auto drive = [&](float hour, int lights, float kmh) {
+        const auto g = seat.game();
+        g->prefs.clock = hour;
+        g->driver.lights = lights;
+        SeatDrive::hold(*g, kmh, 1);
+        return countKind(*g, law::Kind::noLights);
+    };
+    require(drive(21.25f, lampsOff, 6) == 1, "6 km/h at night with the headlights off is booked once");
+    require(drive(21.25f, lampsOff, 4) == 0, "4 km/h is not");
+    require(drive(21.25f, automaticLamps, 30) == 0, "nor with the lamps on auto");
+    require(drive(13, lampsOff, 30) == 0, "nor by day");
+    // The sun 3 degrees below the horizon (knowledge/mac-cabin-law.md: 18:12 here).
+    require(drive(18.15f, lampsOff, 6) == 0 && drive(18.25f, lampsOff, 6) == 1,
+            "the night begins between 18:09 and 18:15");
+    // The pilot switches nothing: it drives on with the lamps the driver left off.
+    Game pilot(catalog, seat.city);
+    pilot.prefs.clock = 21.25f;
+    pilotTo(pilot, {1.75f, -300}, {0, 1}, {1.75f, 300}, 1);
+    pilot.driver.lights = lampsOff;
+    for (int i = 0; i < 15 * Game::frequency; ++i)
+        pilot.update(dt);
+    require(pilot.automatic && pilot.driver.speed * 3.6f > law::noLightsKmh && pilot.tickets.empty(),
+            "under the pilot unlit driving is not booked");
+}
+
+void checkHornMisuse(const Catalog& catalog) {
+    const SeatDrive seat{catalog};
+    const auto sound = [&](float seconds, const std::function<void(Game&)>& around) {
+        const auto g = seat.game();
+        around(*g);
+        g->keys.horn = true;
+        SeatDrive::hold(*g, 0, seconds);
+        return countKind(*g, law::Kind::hornMisuse);
+    };
+    const auto nobody = [](Game&) {};
+    const auto person = [](Point offset) {
+        return [offset](Game& g) { g.traffic.people.emplace_back().pose.p = g.driver.car.p + offset; };
+    };
+    const auto vehicle = [](Point offset) {
+        return [offset](Game& g) {
+            auto& other = g.traffic.cars.emplace_back();
+            other.parked = true;
+            other.pose.p = g.driver.car.p + offset;
+        };
+    };
+    require(sound(.5f, nobody) == 1, "half a second of the horn with nobody about is booked once");
+    require(sound(.3f, nobody) == 0, "a tap of 0.3 s is not");
+    require(sound(.5f, person({0, 18})) == 0, "nor is it with someone on foot 18 m ahead");
+    require(sound(.5f, person({0, 22})) == 1 && sound(.5f, person({0, -10})) == 1,
+            "someone 22 m ahead or behind the car is no danger");
+    require(sound(.5f, vehicle({0, -10})) == 0 && sound(.5f, vehicle({0, 14})) == 1,
+            "another vehicle within 12 m, even behind, is; one at 14 m is not");
+    // Held past the 30 s before the same kind is booked again.
+    require(sound(29, nobody) == 1 && sound(31.5f, nobody) == 2, "held on, it is booked again after 30 s");
+    // 0.3 s, a second with the rules off and the key still down, 0.3 s more: neither time is over 0.4 s.
+    const auto g = seat.game();
+    g->keys.horn = true;
+    SeatDrive::hold(*g, 0, .3f);
+    g->prefs.rules = false;
+    SeatDrive::hold(*g, 0, 1);
+    g->prefs.rules = true;
+    SeatDrive::hold(*g, 0, .3f);
+    require(g->tickets.empty(), "a horn held while nothing was judged starts its count afresh");
+    // Two taps of 0.3 s and 0.2 s with a second out of the car between them, the key let go or not.
+    const auto tapsAroundWalk = [&](bool heldOnFoot) {
+        const auto walker = seat.game();
+        walker->keys.horn = true;
+        SeatDrive::hold(*walker, 0, .3f);
+        walker->keys.horn = heldOnFoot;
+        walker->action(Action::Door);
+        require(walker->walking, "the driver gets out between the taps");
+        SeatDrive::hold(*walker, 0, 1);
+        walker->keys.horn = true;
+        walker->action(Action::Door);
+        require(!walker->walking, "and gets back in");
+        SeatDrive::hold(*walker, 0, .2f);
+        const bool judged = walker->tickets.empty();
+        SeatDrive::hold(*walker, 0, .3f);
+        return judged && countKind(*walker, law::Kind::hornMisuse) == 1;
+    };
+    require(tapsAroundWalk(false) && tapsAroundWalk(true),
+            "a tap before getting out is not added to one after getting back in, which is judged alone");
+    const auto paged = seat.game();
+    paged->keys.horn = true;
+    SeatDrive::hold(*paged, 0, .3f);
+    paged->setScreen(Screen::Help);
+    paged->setScreen(Screen::Road);
+    paged->keys.horn = true;
+    SeatDrive::hold(*paged, 0, .2f);
+    require(paged->tickets.empty(), "nor is a tap before a page was opened added to one after it");
+    // Nor while an accident is dealt with, when the car is held and no rule is looked at.
+    const auto held = seat.game();
+    held->keys.horn = true;
+    SeatDrive::hold(*held, 0, .3f);
+    held->accident = Call{};
+    held->accident->wait = 10;
+    held->keys.horn = false;
+    SeatDrive::hold(*held, 0, 1);
+    held->accident.reset();
+    held->keys.horn = true;
+    SeatDrive::hold(*held, 0, .2f);
+    require(held->tickets.empty(), "nor is one before the wait for the ambulance added to one after it");
+}
+
+void checkPhoneUse(const Catalog& catalog) {
+    const SeatDrive seat{catalog};
+    const auto open = [&](float kmh, const std::function<void(Game&)>& before) {
+        const auto g = seat.game();
+        g->driver.speed = kmh / 3.6f;
+        before(*g);
+        g->action(Action::Phone);
+        require(g->screen == Screen::Phone, "the phone opens either way");
+        return countKind(*g, law::Kind::phone);
+    };
+    const auto asIs = [](Game&) {};
+    require(open(6, asIs) == 1, "taking the phone out at 6 km/h is booked");
+    require(open(4, asIs) == 0, "at 4 km/h it is not");
+    require(open(-6, asIs) == 1, "backing up at 6 km/h is moving too");
+    require(open(30, [](Game& g) { g.automatic = true; }) == 0, "nor under the pilot");
+    require(open(30, [](Game& g) { g.accident = Call{}; }) == 0, "nor to call for the injured");
+    const auto g = seat.game();
+    const auto again = [&](float after) {
+        g->setScreen(Screen::Road);
+        SeatDrive::hold(*g, 6, after);
+        g->action(Action::Phone);
+        return countKind(*g, law::Kind::phone);
+    };
+    require(again(1) == 1 && again(28) == 1 && again(3) == 2, "opened again it is booked after 30 s");
+}
 } // namespace
 
 void checkSignals(const Catalog& catalog) {
@@ -1069,4 +1295,9 @@ void checkSignals(const Catalog& catalog) {
     checkUturnRule(catalog);
     checkSegmentMemory();
     checkPilotYellowStreet(catalog);
+    checkSeatBelt(catalog);
+    checkBeltKept(catalog);
+    checkNoLights(catalog);
+    checkHornMisuse(catalog);
+    checkPhoneUse(catalog);
 }
