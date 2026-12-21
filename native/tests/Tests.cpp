@@ -89,6 +89,15 @@ void checkDesktopFrames() {
             require(desktopFrame(false, focused, pending) == DesktopFrame::Idle,
                     "hidden or minimized windows keep their pending frame until visible");
     }
+    constexpr unsigned long click = 1, release = 2, move = 5, keyDown = 10, keyUp = 11;
+    for (const auto kind : {click, keyDown}) {
+        require(bringsForward(true, false, kind), "a click or a key in a window behind brings it forward");
+        require(!bringsForward(true, true, kind) && !bringsForward(false, false, kind),
+                "a window already in front, or another window's event, leaves the focus alone");
+    }
+    for (const auto kind : {release, move, keyUp})
+        require(!bringsForward(true, false, kind),
+                "passing the pointer over a window behind does not take the focus");
 }
 void checkSizes() {
     require(fitWindow(960, 540) == Resolution{1920, 1080} && fitWindow(1312, 738) == fullHD,
