@@ -17,9 +17,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",     "road",   "paused", "settings", "map",
-                                   "locations", "phone",  "help",   "credits",  "parking",
-                                   "report",    "record", "replay", "startMap", "wideMap"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",    "locations",
+                                   "phone",  "help",     "credits", "parking",  "report", "record",
+                                   "replay", "startMap", "wideMap", "notes"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -79,6 +79,15 @@ Json describePlace(const Place& item, int id, Point p) {
             {"distanceM", rounded(distance(p, item.p))},
             {"lat", geo.lat},
             {"lon", geo.lon}};
+}
+// The windshield's water for state.glass: drop count and volume, how much of the glass the fine
+// droplets cover on average, the strongest wiper film, and whether nothing is on it at all.
+Json glassState(const RainSim& glass) {
+    return {{"drops", glass.count},
+            {"dropVolumeMm3", rounded(glass.dropVolume() * 1e9)},
+            {"wetShare", rounded(glass.wetShare())},
+            {"film", rounded(glass.mostFilm())},
+            {"dry", glass.isDry()}};
 }
 Json nextLight(const Game& game) {
     if (game.deck || game.underpass)
@@ -1040,9 +1049,11 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
+              {"rainGlass", g.prefs.rainGlass},
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
+            {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
@@ -1333,6 +1344,7 @@ void Automation::configure(const Json& request) {
     }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
+    prefs.rainGlass = request.value("rainGlass", prefs.rainGlass);
     g.driver.car.tint = prefs.color();
     if (request.contains("camera"))
         g.camera = indexOf(cameras, request.at("camera").get<string>());

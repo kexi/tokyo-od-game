@@ -3,6 +3,10 @@
 ## 2026-12-21
 
 - [Mac 版の同じ道の上で比べる規則（進路変更禁止・転回禁止）](mac-segment-law.md) を追加。Graph に列（Web の Segment に当たる単位）を持たせ、進路変更禁止と転回禁止を Web の形と値で移し、合図の車線数えの「同じ道」も列で比べるようにした（b2）。Web と違う所と、単体テスト・変異・走行の確認を書いた。
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) に「リリースノート（更新内容）」を足した。ノートを release-notes/<版>.ja.md・.en.md に 1 回だけ書き、Web 版のタイトル画面の「更新内容」、Mac アプリの画面 notes、GitHub Release の本文（just release-notes）が同じファイルを読む。リリースの手順にノートを書く段を足した。
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.1 を足し、package.json のバージョンを 1.3.1 に上げた。
+- **Update**: [バージョン番号とリリース日の表示](release-version.md) のタグの一覧に v1.3.0 を足し、package.json のバージョンを 1.3.0 に上げた。
+- **Update**: [袖看板](signboards.md) に、3 m 未満の路地の壁を舗装越しの表通りの壁より後に回す規則（wallRank）と、富士見本通りの手前の建物に看板が無い理由を追記。`no-street` という前の推測を訂正した（左は割合の抽選で外れ、右は 2 列とも裏の路地に付いていた）。6 地点の前後の数と、壁ごとの理由を読む `signboards.explain`。
 - **Update**: [端末内 AI](on-device-ai.md) に「日本語を chibi-tts に」を足した。日本語の声を chibi-tts + chibi-yomi（chibi-runtime 0.1.0、Apache-2.0）に替え、ナビ・TV・通信指令・女性の通行人は mio、警察・男性の通行人は yamato にした。モデルは Hugging Face から固定 revision で取り、読み込めないときは同梱の sanoTTS-jp が話す。
 - **Update**: [袖看板](signboards.md) の「掛ける壁」に、幅員の縁から 3 m より奥の壁を、間に描いた歩道があればその外の縁から測る規則（pavedSetback）を追記。3 m 以内の道を持つ壁は前と同じ道を使う理由（最初の版で高円寺の柱が消えた）、6 地点の前後の数、東京 7 視点・千葉 3 視点の前後。[地区ルール表](district-rules.md) の残った課題から外した。
 - **Update**: [地区ルール表と 1 階の店舗帯](district-rules.md) に「用途地域の無い地域（千葉市）」を追記。千葉市の LOD1 に用途地域・地上階数が無いことを実タイルで確かめ、PLATEAU の都市計画決定情報（用途地域）のベクトルタイルを public/data/zones に書いて、記録に用途地域の無い建物だけに埋めた（useDistricts.ts）。富士見本通りの袖看板は幅員の縁からの距離（3 m）で出ないことを数え、残った課題に書いた。

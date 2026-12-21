@@ -5,6 +5,7 @@
 #include "Facade.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "ReleaseNotes.hpp"
 #include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
@@ -63,6 +64,8 @@ struct Catalog {
     vector<std::optional<season::TreeKind>> treeKinds;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
+    // リリースノート's lines, newest version first (ReleaseNotes.hpp); empty without release-notes/.
+    vector<notes::Line> notes;
     // pois.json's categories: their names, dot colours (0xRRGGBB) and points.
     struct Category {
         string id, label;

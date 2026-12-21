@@ -797,6 +797,10 @@ make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
 
+# GitHub Release の本文を release-notes/<version>.{ja,en}.md から出す（version を省くと package.json の版。gh release create の --notes-file に渡す）
+release-notes version="":
+    pnpm exec tsx scripts/releaseNotes.ts {{ version }}
+
 # ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
 make-favicon:
     uv run scripts/textures/favicon.py public

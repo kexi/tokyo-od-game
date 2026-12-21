@@ -246,7 +246,8 @@
             "record",
             "replay",
             "startMap",
-            "wideMap"
+            "wideMap",
+            "notes"
           ]
         },
         "speedKmh": {
@@ -505,6 +506,40 @@
           "minimum": 0,
           "description": "Rainfall on the windshield in mm/h: 8 for rain, 2.88 for drizzle, AMeDAS's 10-minute total × 6 for amedas, 0 when dry."
         },
+        "glass": {
+          "type": "object",
+          "description": "Water on the windshield (rainGlass.ts's RainSim), stepped each tick from the driver's seat while options.rainGlass is on, as the Web steps it in its cockpit only; other views leave it as it was",
+          "properties": {
+            "drops": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Simulated drops (1.6 mm and up when they land), at most rainGlass.ts's MAX_DROPS"
+            },
+            "dropVolumeMm3": {
+              "type": "number",
+              "minimum": 0,
+              "description": "Water in the simulated drops, mm³, rounded to 0.001"
+            },
+            "wetShare": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Mean share of the glass the fine droplets cover, rounded to 0.001"
+            },
+            "film": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "The strongest wiper film on the glass, 1 just behind a blade on wet glass"
+            },
+            "dry": {
+              "type": "boolean",
+              "description": "No drops, fine droplets or film"
+            }
+          },
+          "required": ["drops", "dropVolumeMm3", "wetShare", "film", "dry"],
+          "additionalProperties": false
+        },
         "hour": {
           "type": "number",
           "minimum": 0,
@@ -658,6 +693,9 @@
             "paint": {
               "type": "integer"
             },
+            "rainGlass": {
+              "type": "boolean"
+            },
             "bloom": {
               "enum": ["high", "low", "off"]
             },
@@ -668,7 +706,7 @@
               "enum": ["on", "off"]
             }
           },
-          "required": ["rules", "traffic", "hud", "paint", "bloom", "motionBlur", "lensFlare"],
+          "required": ["rules", "traffic", "hud", "paint", "rainGlass", "bloom", "motionBlur", "lensFlare"],
           "additionalProperties": false
         },
         "optics": {
@@ -765,6 +803,7 @@
         "online",
         "weather",
         "rainMmH",
+        "glass",
         "hour",
         "score",
         "points",

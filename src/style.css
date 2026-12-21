@@ -3716,6 +3716,71 @@ pre.notice {
   margin: -4px 0 8px;
   text-align: left;
 }
+/* 更新内容 beside the version line: as quiet as the line, a dot while this version's notes are unread. */
+.title-version .release-notes-open {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 2px 4px;
+  margin-left: 4px;
+}
+.title-version .release-notes-open.is-new::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent-2);
+  vertical-align: middle;
+}
+
+/* リリースノート (src/releaseNotesDialog.ts): newest version first. */
+#release-notes-body {
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#release-notes-body section + section {
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+#release-notes-body h3 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+#release-notes-body h4 {
+  margin: 12px 0 4px;
+  font-size: 14px;
+}
+#release-notes-body p {
+  margin: 4px 0;
+}
+#release-notes-body ul {
+  margin: 4px 0;
+  padding-left: 1.3em;
+}
+#release-notes-body li {
+  margin-bottom: 4px;
+}
+#release-notes-body a {
+  color: var(--accent-2);
+}
+.release-notes-current {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: normal;
+  vertical-align: middle;
+  background: rgba(255, 255, 255, 0.12);
+}
 .title-links a {
   color: inherit;
   opacity: 0.8;
