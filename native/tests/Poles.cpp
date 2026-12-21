@@ -690,9 +690,10 @@ void checkPoleCity(const Catalog& catalog) {
                 "a wall stands round the pole's foot, touching it, from the ground to its top");
         const auto round = std::count_if(city->walls.begin(), city->walls.end(), [&](const auto& wall) {
             return distance(p, nearest(p, wall.a, wall.b)) < r + .01f &&
-                   std::abs(wall.bottom - (foot - poles::SUNK)) < 1e-4f;
+                   std::abs(wall.bottom - (foot - poles::SUNK)) < 1e-4f && wall.what == Struck::Post;
         });
-        require(round == 8, "its eight walls start as deep as the shaft goes into the ground");
+        require(round == 8, "its eight walls start as deep as the shaft goes into the ground, and a car that "
+                            "strikes them strikes a post");
     }
 
     // A car heading at the pole across the pavement stops at it; one along the street does not, on the

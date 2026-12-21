@@ -188,10 +188,15 @@ struct Driver {
         return d * speed + left(d) * lateralSpeed;
     }
     void halt();
+    ImpactBody bodyAtContact() const;
     Impact collide(const ContactPatch& patch, Traffic::Driver* other);
     void advance(const Controls& input, float dt, float rain);
-    float steerTowards(const Guidance& guide) const;
+    // At `along` on the route, or where the route has the car now.
+    float steerTowards(const Guidance& guide) const { return steerTowards(guide, guide.along); }
+    float steerTowards(const Guidance& guide, float along) const;
     void follow(float targetSpeed, float turn, float dt, float rain);
+    // The pedals and the wheel follow() drives with.
+    Controls pedals(float targetSpeed, float turn, float rain) const;
     void updateBody(const City& city, float dt);
     void refitWheels(const City& city);
     bool illuminated(float hour, float rain, bool tunnel) const;
@@ -354,6 +359,16 @@ struct Game {
     int laneChangesWaived = 0;
     // How long each street rule's condition has held at this look (checkRules).
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
+    // When each class was last touched, and last told and booked (reportContact). A post and the ground
+    // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
+    struct Touch {
+        float at = -10, told = -10;
+    };
+    struct Touches {
+        Touch wall, post, ground, vehicle, pedestrian;
+    };
+    // A touch too slight to be told moves `at` alone, so this is the one place it is seen.
+    const Touches& touches() const { return lastImpact; }
     RoadForm form = RoadForm::Street;
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
@@ -473,9 +488,9 @@ struct Game {
     // The glass has been stepped since it was last fresh, so switching the drops off dries it.
     bool glassStepped = false;
     int trafficWaitTicks = 0;
-    struct {
-        float wall = -10, vehicle = -10, pedestrian = -10;
-    } lastImpact;
+    // speedPastWalls as last asked (pilot).
+    float wallSpeed = std::numeric_limits<float>::infinity();
+    Touches lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
@@ -503,6 +518,13 @@ struct Game {
     int pilotIndicator(float dt, float request, bool& hold);
     float frontGap() const;
     float stopAhead() const;
+    // How far (m) the pilot gets at `target` before the car itself comes within 2 cm of a wall, within
+    // `reach`. `squeeze`: up to the wall itself while the car is too slow for a touch to be an accident.
+    std::optional<float> wallAhead(float target, float reach, bool squeeze = false) const;
+    // The speed that takes the pilot's car past the walls it would brush: no limit (infinity) where a
+    // `request` over 1.2 m/s clears them, else 3, 2 or, creeping up to the wall itself, 1.2 m/s, and 0
+    // where even that brushes one.
+    float speedPastWalls(float request) const;
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);
     void checkHorn();
@@ -531,7 +553,9 @@ struct Game {
     void pilot(float dt);
     void movement(float dt);
     void contacts(const Pose& before);
-    void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
+    // own: the car's speed going into the blow; victim: what the blow gave the person struck (m/s).
+    void reportContact(float own, Impact impact, Struck what, const std::optional<Traffic::Contact>& hit,
+                       float victim = 0);
     void checkRules();
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).

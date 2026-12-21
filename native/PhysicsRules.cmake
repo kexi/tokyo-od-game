@@ -17,6 +17,13 @@ foreach(key wheelbase halfTrack wheelRadius rideHeight maxSteer steerSpeed steer
     physics_number(value ${key})
     string(APPEND physicsHeader "inline constexpr float ${key} = ${value};\n")
 endforeach()
+# A cyclist is struck with the bicycle's mass (src/world/pedestrians.ts carrierMass).
+read_rules(masses physics/masses)
+string(REGEX MATCH "\n  bicycle: [{][ \r\n]*curbKg: ([0-9]+)," found "${masses}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the bicycle's curbKg from src/physics/masses.ts")
+endif()
+string(APPEND physicsHeader "inline constexpr float bicycleKg = float(${CMAKE_MATCH_1});\n")
 string(APPEND physicsHeader "struct Spec { float curbKg, powerKw, launchG, cdA; };\n")
 foreach(model playerCar jpnTaxi sedan bus truck10t)
     foreach(field curbKg powerKw launchG cdA)

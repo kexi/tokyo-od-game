@@ -1,3 +1,4 @@
+#include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
 
@@ -505,6 +506,8 @@ void Game::navigate() {
 namespace {
 // The front of the car from its centre, where the pilot measures stops from.
 constexpr float pilotNose = 2.16f;
+// How often the pilot looks ahead for walls (speedPastWalls).
+constexpr int lookTicks = Game::frequency / 10;
 } // namespace
 float Game::stopAhead() const {
     for (const auto& entry : guide.lines) {
@@ -514,6 +517,84 @@ float Game::stopAhead() const {
             return gap;
     }
     return std::numeric_limits<float>::infinity();
+}
+std::optional<float> Game::wallAhead(float target, float reach, bool squeeze) const {
+    // The game's own tick. Why not every other one, though the probe drives up to four times a look: the
+    // steering answers a longer step differently, and a probe a few cm off its car called poles clear
+    // until 0.2 s before the car, back at full speed, ran into them.
+    constexpr float step = 1.f / frequency, longest = 12;
+    // The car is not driven quite as the probe (the speed asked for changes on the way), and grazed poles
+    // by millimetres. Why not more: a wider one stopped it on streets it fits through.
+    constexpr float room = .02f;
+    constexpr VehicleBody roomy{playerBody.halfLength + room, playerBody.halfWidth + room};
+    const float rain = prefs.rain(environment.weather);
+    const auto& route = guide.route;
+    Driver probe = driver;
+    WallsNear walls(*city);
+    float along = guide.along, gone = 0;
+    for (float time = 0; gone < reach && time < longest; time += step) {
+        const Pose from = probe.car;
+        const float before = probe.groundSpeed();
+        probe.follow(target, probe.steerTowards(guide, along), step, rain);
+        along = route.project(probe.car.p, along - 1, along + 3);
+        // The slope of the route's road from the car's own height. Why not the road's height itself:
+        // beside a ramp (西新宿, 5 m) the route's road was not the one the car stood on, and the ramp's
+        // wall lay below what the probe looked at.
+        const auto on = route.stepAt(along);
+        const bool mapped = bool(on);
+        if (mapped) {
+            const auto& road = city->graph.roads[on.edge];
+            probe.car.height += road.height(probe.car.p) - road.height(from.p);
+        }
+        // Both sides of the tick, as the accident rules judge a pole.
+        const bool counts = std::max(before, probe.groundSpeed()) * 3.6f >= law::accidentKmh;
+        const auto& body = squeeze && !counts ? playerBody : roomy;
+        const bool brushes = walls.meets(BodySweep(from, probe.car, body));
+        if (brushes)
+            return gone;
+        gone += distance(from.p, probe.car.p);
+        const bool halted = probe.groundSpeed() < .01f && target < .01f;
+        if (halted)
+            break;
+    }
+    return {};
+}
+// Guidance::checkBarriers clears the route for a car that keeps to it exactly. On streets hardly wider
+// than the car, one rounding a corner runs wide of it and met the walls and poles there (17 of
+// check-mac-trips' 400 trips), which the accident rules book. Slower it keeps closer to its route: the
+// fastest of `brisk`, 2 m/s and `crawl` that clears them is taken. Only where even the crawl brushes a
+// wall does it stop and hand over, as before a barrier. Why not a wider body in checkBarriers: it would
+// close every street the car only just fits.
+float Game::speedPastWalls(float request) const {
+    // Far enough to stop, and the way until the next look.
+    const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
+    constexpr float past = 9, brisk = 3, crawl = 1.2f;
+    // Up to the wall itself, so a gap the car just fits is still tried. Only at a crawl: a touch there is
+    // under the speed the accident rules count. Why not the crawl with the room first: where it clears,
+    // this does too, at the same speed.
+    static_assert(crawl * 3.6f < law::accidentKmh);
+    const auto creep = [&] { return wallAhead(std::min(request, crawl), reach, true) ? 0 : crawl; };
+    // Asked for no more than the crawl, the first trial and the last would be the same drive twice.
+    const bool crawling = request <= crawl;
+    if (crawling)
+        return creep();
+    const bool clear = !wallAhead(request, reach);
+    if (clear)
+        return std::numeric_limits<float>::infinity();
+    // Well above all of them, whichever is chosen is the same full brake until the next look, so none is
+    // tried yet: from 50 km/h the trials crawled on for up to 12 s each, over 1 ms of one tick.
+    Driver later = driver;
+    constexpr float untilNextLook = float(lookTicks) / frequency;
+    later.speed -= (physics::brakeCar + physics::gravity * std::abs(driver.grade)) * untilNextLook;
+    const bool fullBrake = later.pedals(brisk, 0, prefs.rain(environment.weather)).brake >= 1;
+    if (fullBrake)
+        return brisk;
+    for (const float slower : {brisk, 2.f}) {
+        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past));
+        if (clears)
+            return slower;
+    }
+    return creep();
 }
 float Game::frontGap() const {
     float gap = std::numeric_limits<float>::infinity();
@@ -592,7 +673,11 @@ void Game::pilot(float dt) {
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const bool look = ticks % lookTicks == 0;
+    if (look)
+        wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();
+    const float speed = std::min(wanted, wallSpeed);
     bool hold = false;
     const int signal = pilotIndicator(dt, speed, hold);
     driver.follow(hold ? 0.f : speed, turn, dt, prefs.rain(environment.weather));
@@ -603,7 +688,7 @@ void Game::pilot(float dt) {
         driver.indicatorTurn = 0;
     pilotSignal = signal;
     driver.indicator = signal;
-    const bool atWall = guide.blockedAt && *guide.blockedAt - guide.along < 1.6f;
+    const bool atWall = wallSpeed <= 0 || (guide.blockedAt && *guide.blockedAt - guide.along < 1.6f);
     // A blocked light can take a whole cycle to clear. Wait through
     // several cycles, restarting the clock as soon as traffic can move.
     const bool stopped = driver.groundSpeed() < .01f;
@@ -621,21 +706,47 @@ void Game::pilot(float dt) {
                                            : "前方の障害物のため停車しました";
     say(reason, true);
 }
-void Game::reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit) {
+void Game::reportContact(float own, Impact impact, Struck what, const std::optional<Traffic::Contact>& hit,
+                         float victim) {
     const bool person = hit && hit->person;
+    // The forward speed, as main.ts reads vehicle.speedKmh() after the step the blow fell in.
+    const float after = std::abs(driver.speed);
+    const bool judged =
+        person ? isPersonAccident(own * 3.6f, victim * 3.6f) : isBlowAccident(what, after * 3.6f, own * 3.6f);
     // Suppress the repeated impulses of a scrape without masking a
     // subsequent incident of a different kind. Charges have their own timer.
-    auto& last = person ? lastImpact.pedestrian : hit ? lastImpact.vehicle : lastImpact.wall;
-    const bool minor = (person ? speed : impact.closing) <= 1.5f;
-    const bool repeated = seconds - last <= 2;
-    if (minor || repeated)
+    auto& last = person                   ? lastImpact.pedestrian
+                 : hit                    ? lastImpact.vehicle
+                 : what == Struck::Post   ? lastImpact.post
+                 : what == Struck::Ground ? lastImpact.ground
+                                          : lastImpact.wall;
+    constexpr float scrapeS = 2;
+    const bool begins = seconds - last.at > scrapeS;
+    last.at = seconds;
+    const bool slight = (person ? own : impact.closing) <= 1.5f;
+    // The Web judges a contact once, as it begins, however slightly the two close: brushing a building
+    // at 30 km/h is an accident. Why not every slight touch: each tick of a scrape is one here, and a
+    // long scrape was booked again every ACCIDENT_COOLDOWN_MS. A person struck stops the car, so
+    // theirs never repeats.
+    const bool accidental = judged && (person || begins || !slight);
+    const bool repeated = seconds - last.told <= scrapeS && !(person && accidental);
+    const bool unremarkable = slight && !accidental;
+    if (unremarkable || repeated)
         return;
-    last = seconds;
+    last.told = seconds;
     const TraceSpan scope("impact");
     const auto& car = driver.car;
-    Json row = {{"speed", speed},      {"person", person},   {"vehicle", hit && !person},
+    Json row = {{"speed", own},        {"person", person},   {"vehicle", hit && !person},
                 {"gameTime", seconds}, {"x", car.p.x},       {"z", car.p.z},
-                {"yaw", car.yaw},      {"pilot", automatic}, {"closingMps", impact.closing}};
+                {"yaw", car.yaw},      {"pilot", automatic}, {"closingMps", impact.closing},
+                {"accident", judged}};
+    if (person)
+        row["victimMps"] = victim;
+    else {
+        static constexpr const char* names[] = {"vehicle", "building", "post", "ground"};
+        row["struck"] = names[size_t(what)];
+        row["speedAfter"] = after;
+    }
     const bool impulse = impact.impulse > 0;
     if (impulse)
         row["impulseNs"] = impact.impulse;
@@ -646,15 +757,16 @@ void Game::reportContact(float speed, Impact impact, const std::optional<Traffic
             row["participant"]["massKg"] = hit->index ? traffic.cars[*hit->index].mass() : parked->mass();
     }
     log("contact", std::move(row));
-    const bool violation = prefs.rules && hit && speed > 2.2f && !inTaxi();
+    const bool violation = prefs.rules && accidental && !inTaxi();
     if (!violation) {
         say("接触しました　後退または R で復帰", true);
         return;
     }
-    book(charge(law::Kind::safeDriving), 15, speed);
+    constexpr float cooldown = law::accidentCooldownMs / 1000;
+    book(charge(law::Kind::safeDriving), cooldown, own);
     if (!person)
         return;
-    book(injuryTicket(speed * 3.6f), 15, speed);
+    book(injuryTicket(victim * 3.6f), cooldown, own);
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;
@@ -665,6 +777,8 @@ void Game::reportContact(float speed, Impact impact, const std::optional<Traffic
 void Game::contacts(const Pose& before) {
     auto& car = driver.car;
     const auto* unattended = parked ? &parked->car : nullptr;
+    // Read once: a standing car pushed by the first blow does not move by itself in the second.
+    const float entering = driver.groundSpeed();
     // Resolving a corner against one wall may put it against the next.
     for (int i = 0; i < 4; ++i) {
         const BodySweep sweep(before, car);
@@ -673,7 +787,6 @@ void Game::contacts(const Pose& before) {
         const bool clear = !wall && !hit;
         if (clear)
             return;
-        const float speed = driver.groundSpeed();
         const bool participant = hit && (!wall || hit->patch.fraction < wall->fraction);
         if (participant && hit->person) {
             // Pedestrians stop the simulation for the existing incident
@@ -682,15 +795,19 @@ void Game::contacts(const Pose& before) {
             const auto v = driver.velocity() + left(hit->patch.arm) * driver.yawRate;
             const auto relative = v - unit(person.end - person.start) * hit->speed;
             const auto closing = std::max(0.f, -dot(relative, hit->patch.normal));
+            const bool cyclist = person.pose.model == "bicycle";
+            const float kg = physics::adultKg + (cyclist ? physics::bicycleKg : 0);
+            const float victim = struckSpeed(hit->patch, driver.bodyAtContact(), closing, kg);
+            const float own = driver.groundSpeed();
             car = before;
-            reportContact(speed, {closing}, hit);
+            reportContact(own, {closing}, hit->patch.what, hit, victim);
             driver.halt();
             return;
         }
         const bool dynamic = participant && hit->index.has_value();
-        const Impact impact =
-            driver.collide(participant ? hit->patch : *wall, dynamic ? &traffic.cars[*hit->index] : nullptr);
-        reportContact(speed, impact, participant ? hit : std::nullopt);
+        const auto& patch = participant ? hit->patch : *wall;
+        const Impact impact = driver.collide(patch, dynamic ? &traffic.cars[*hit->index] : nullptr);
+        reportContact(entering, impact, patch.what, participant ? hit : std::nullopt);
         const bool stopPilot = automatic && !dynamic;
         if (stopPilot) {
             automatic = false;

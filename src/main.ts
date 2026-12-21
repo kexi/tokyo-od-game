@@ -356,7 +356,7 @@ import { decideSanction } from "./game/sanctions";
 import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
-import { judgeVehicleBlow, ownKmhIntoBlow } from "./game/vehicleBlow";
+import { ACCIDENT_COOLDOWN_MS, judgeVehicleBlow, ownKmhIntoBlow, POST_HALF_M } from "./game/vehicleBlow";
 import { Phone } from "./game/phone";
 import { Transit } from "./world/transit";
 import { Bicycles, riderBoxesOf, walkersOf } from "./world/bicycles";
@@ -8141,7 +8141,7 @@ async function main(): Promise<void> {
       const h = shape.halfExtents;
       const isCarSized = h.x > 0.6 && h.z > 1.5 && h.y < 1.6;
       if (isCarSized) return "vehicle";
-      const isThin = Math.min(h.x, h.z) < 0.4;
+      const isThin = Math.min(h.x, h.z) < POST_HALF_M;
       return isThin ? "pole" : "building";
     }
     const isPost = shape instanceof RAPIER.Cylinder || shape instanceof RAPIER.Capsule;
@@ -8277,13 +8277,13 @@ async function main(): Promise<void> {
     lastCrashAt = now;
     const bookAccident = (v: Violation, cooldownMs: number, detail?: string) =>
       book(v, now, cooldownMs, detail, { incidentKmh: kmh });
-    const careless = bookAccident(VIOLATIONS.safeDriving, 3000);
+    const careless = bookAccident(VIOLATIONS.safeDriving, ACCIDENT_COOLDOWN_MS);
     // A crash with the phone in hand is the 交通の危険 form of ながら運転 (6 points, no 反則金).
     if (phone.isInUse(now) && mode === "car")
       bookAccident(VIOLATIONS.phoneDanger, 30000, inJapanese("violationDetail.phoneCrash"));
     if (kind === "pedestrian") {
       // How badly they are hurt goes with the speed the blow gave them (Δv from both masses).
-      const injury = bookAccident(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), 3000);
+      const injury = bookAccident(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), ACCIDENT_COOLDOWN_MS);
       // In a pursuit: 過失運転致傷 or 危険運転致傷 (自動車運転死傷処罰法), pursuitDirector.ts.
       pursuitDirector.onInjury(
         kmh,

@@ -65,7 +65,17 @@ struct Weather {
 };
 constexpr Weather weathers[] = {{0, "clear"}, {2, "rain"}};
 
+// What the car touched (Game::touches), with the speed it came at. A touch under law::accidentKmh is
+// neither told nor booked: it only stops the car and switches the autopilot off.
+struct Contact {
+    const char* what;
+    float speedKmh;
+    bool told;
+    Point p;
+};
+
 struct Outcome {
+    vector<Contact> contacts;
     bool started = false, arrived = false;
     float seconds = 0;
     int laneChangesWaived = 0;
@@ -77,9 +87,7 @@ struct Outcome {
     bool slowRoad = false;
 };
 
-Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
-    Outcome result;
-    Game game(catalog, city);
+void depart(Game& game, Point start, Point dir, Point goal, int weather) {
     game.prefs.weather = weather;
     game.prefs.traffic = false;
     game.prefs.rules = true;
@@ -91,8 +99,22 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     game.driver.belt = true;
     game.guideTo({goal, "終点", "point", ""});
     game.action(Action::Pilot);
-    const bool planned = game.automatic && !game.guide.route.empty();
-    if (!planned)
+}
+bool planned(const Game& game) {
+    return game.automatic && !game.guide.route.empty();
+}
+// Whether the trip counts as one, without driving it.
+bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+    Game game(catalog, city);
+    depart(game, start, dir, goal, weathers[0].setting);
+    return planned(game);
+}
+
+Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
+    Outcome result;
+    Game game(catalog, city);
+    depart(game, start, dir, goal, weather);
+    if (!planned(game))
         return result;
     result.started = true;
     const auto& source = game.guide.route.source;
@@ -102,7 +124,18 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     });
     size_t seen = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
+        const auto before = game.touches();
+        const float speedKmh = game.driver.groundSpeed() * 3.6f;
         game.update(dt);
+        const auto& after = game.touches();
+        const auto touch = [&](const char* what, Game::Touch was, Game::Touch now) {
+            const bool touched = now.at != was.at;
+            if (touched)
+                result.contacts.push_back({what, speedKmh, now.told != was.told, game.driver.car.p});
+        };
+        touch("wall", before.wall, after.wall);
+        touch("post", before.post, after.post);
+        touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
         const std::pair<const char*, float> held[] = {{"speed", holds.speed},
                                                       {"noEntry", holds.noEntry},
@@ -145,17 +178,24 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 
 // The autopilot over random trips on the recorded streets of every departure (no other traffic, the
 // city loaded once), each driven in clear weather and in rain: what it books against itself for 合図
-// (第53条), 進路変更禁止, 信号無視, 一時不停止 and the street rules must be none, and no street rule's
-// condition may come near its time. Why random trips: the bundled scripts drive a few fixed routes, and the
-// bookings this check found (a lane line crossed for under a metre at a seam, a side street met just before a
-// junction, a sharp left, a jog run wide in rain) lay on none of them. The seeds are fixed, so a run
-// is repeatable. slowRoadTrips counts the trips whose route runs on a 徐行 road: on the saved surveys
-// none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
-void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart) {
+// (第53条), 進路変更禁止, 信号無視, 一時不停止, 安全運転義務違反 (a wall or a pole struck) and
+// the street rules must be none, and no street rule's condition may come near its time. Why random trips:
+// the bundled scripts drive a few fixed routes, and the bookings this check found (a lane line crossed for
+// under a metre at a seam, a side street met just before a junction, a sharp left, a jog run wide in rain)
+// lay on none of them. The seeds are fixed, so a run is repeatable, and it speaks for its own trips only:
+// a build with none booked over the first 400 (40 each departure) struck walls and poles on eight of the 2800
+// after those. A change tuned on some trips is tried on later ones (`firstTrip`;
+// knowledge/mac-accident-law.md). slowRoadTrips counts the trips whose route runs on a 徐行 road: on the
+// saved surveys none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
+void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip) {
     Stream stream(catalog, tiles, true);
     // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
     // longest each one's condition held over every trip, with where.
     struct Tally {
+        // Every touch by what was touched, those never told apart, and the fastest.
+        std::map<string, int> touches{{"wall", 0}, {"post", 0}, {"ground", 0}};
+        int untold = 0;
+        float fastestKmh = 0;
         int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
         std::map<string, int> street{
             {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
@@ -194,6 +234,11 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             if (!fits)
                 continue;
             const Point dir = from.direction(sign);
+            const bool before = done + 1 < firstTrip;
+            if (before) {
+                done += starts(catalog, city, p, dir, goal);
+                continue;
+            }
             bool counted = false;
             for (const auto& weather : weathers) {
                 const auto run = drive(catalog, city, p, dir, goal, weather.setting);
@@ -217,6 +262,22 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     const auto at = run.longestAt.at(id);
                     tally.longest[id] = {
                         {"seconds", s}, {"start", si}, {"trip", done}, {"x", at.x}, {"z", at.z}};
+                }
+                for (const auto& contact : run.contacts) {
+                    ++tally.touches[contact.what];
+                    tally.untold += !contact.told;
+                    tally.fastestKmh = std::max(tally.fastestKmh, contact.speedKmh);
+                    std::cout << Json{{"event", "pilot_trip_touched"},
+                                      {"start", si},
+                                      {"trip", done},
+                                      {"weather", weather.name},
+                                      {"what", contact.what},
+                                      {"speedKmh", contact.speedKmh},
+                                      {"told", contact.told},
+                                      {"x", contact.p.x},
+                                      {"z", contact.p.z}}
+                                     .dump()
+                              << '\n';
                 }
                 for (const auto& booking : run.bookings) {
                     const string id = booking.at("law");
@@ -265,10 +326,14 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
                                  {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
                                  {"otherBookings", tally.others},   {"streetBookings", tally.street},
-                                 {"longestHeldS", tally.longest}};
+                                 {"longestHeldS", tally.longest},   {"touches", tally.touches},
+                                 {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
+    // The touches too slight to book (Game::touches) are reported, not required to be none: over the first
+    // 480 trips four remain, all at one wall in 千葉 where a car waiting on its route turns into it at
+    // 0.1 km/h (knowledge/mac-accident-law.md).
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
         require(tally.omissions == 0,
@@ -280,8 +345,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a
         // turn's curve, or at the edge of its lane, was passed unseen (Guidance::install), 9 times in
         // these trips before.
-        require(tally.others == 0, "the autopilot is not booked at a light, a 止まれ or for anything else, "
-                                   "in clear weather and rain");
+        require(tally.others == 0,
+                "the autopilot is not booked at a light, a 止まれ, for striking a wall or a "
+                "pole or for anything else, in clear weather and rain");
         // Its route runs on open streets the right way at their speed, so none of the street rules books
         // it: a booking here is the rules reading the car on a road it is not on (有楽町一丁目's closed
         // one-way pieces inside a wide junction, a fork beside a right turn), or the car truly off its

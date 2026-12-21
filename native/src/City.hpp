@@ -1,5 +1,6 @@
 #pragma once
 #include "Atlas.hpp"
+#include "Collision.hpp"
 #include "Core.hpp"
 #include "Entrance.hpp"
 #include "ExpresswaySpots.hpp"
@@ -439,6 +440,11 @@ bool openOverStreet(Building& building, const Graph& graph);
 struct Barrier {
     Point a, b;
     float bottom, top;
+    Struck what = Struck::Building;
+    // Its midpoint from `p`: projecting two world positions apart loses narrow clearances.
+    Point middleFrom(Point p) const {
+        return {float((double(a.x) + b.x) * .5 - p.x), float((double(a.z) + b.z) * .5 - p.z)};
+    }
 };
 struct RetainingWall {
     struct End {
@@ -551,7 +557,7 @@ struct City {
     bool blocked(Point p, float height, float r) const;
     bool collision(Point p, Point dir, float height, float halfWidth = body::OWN_WIDTH_HALF,
                    float halfLength = body::OWN_HALF) const;
-    void addWall(Point a, Point b, float bottom, float top);
+    void addWall(Point a, Point b, float bottom, float top, Struck what = Struck::Building);
     // Whether the player's car may stand at `p` facing `dir`: clear of walls, and on a street off the 歩道
     // and islands and off the edge of a cut.
     bool carFits(Point p, Point dir, float height, bool onStreet) const;

@@ -164,10 +164,10 @@ check-mac-chiba tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・街路の 5 規則（速度超過・逆走・通行止め・右側通行・徐行）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する
-check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
+# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 5 規則（速度超過・逆走・通行止め・右側通行・徐行）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ）
+check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1": build-mac-tests
     @mkdir -p .qa/mac
-    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
 # 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
