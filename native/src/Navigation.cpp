@@ -411,6 +411,22 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         float begin, end;
     };
     vector<Bend> bends;
+    // Where along the legs a distance falls, as the drawing loop below finds it.
+    const auto legAt = [&](float s) {
+        size_t k = 0;
+        while (k + 1 < legs.size() && legs[k].finish() < s)
+            ++k;
+        return k;
+    };
+    // A curve from `begin` to `end` that has to come back on itself: one end lies behind the other
+    // along its leg. Why not every such curve: a turn of more than 120° (a U-turn) is drawn that way.
+    const auto folds = [&](float begin, float end) {
+        const auto& from = legs[legAt(begin)];
+        const auto& to = legs[legAt(end)];
+        const Point chord = to.sample(end) - from.sample(begin);
+        const bool turn = dot(from.dir, to.dir) > -.5f;
+        return turn && (dot(chord, from.dir) <= 0 || dot(chord, to.dir) <= 0);
+    };
     for (size_t i = 1; i < legs.size(); ++i) {
         const auto& a = legs[i - 1];
         const auto& b = legs[i];
@@ -424,7 +440,17 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
             clamp(std::sqrt(turn) * (7.f + std::max(a.offset, b.offset)) + std::min(4.f, shift * 1.8f), 2.25f,
                   bendTrimM);
         const float before = std::max(0.f, b.at - trim), after = std::min(total, b.at + trim);
-        if (!bends.empty() && before <= bends.back().end && after - bends.back().begin < 39.f) {
+        const bool overlaps = !bends.empty() && before <= bends.back().end;
+        // Two bends that overlap are split halfway between them unless one curve would be long. A jog
+        // through a short piece of a wide street (靖国通り, 8 m between a right turn in and a left turn
+        // out) puts that halfway point in the far lane, already past the street turned into: the second
+        // curve then folds back on itself, tighter than the car can turn, and the car ran 6 m wide onto
+        // the right of the street ahead. Why not lengthen the 39 m for every pair: two turns the same
+        // way merged that far cut across the block between them.
+        const float split = overlaps ? (bends.back().end + before) * .5f : before;
+        const bool foldsApart = overlaps && before < bends.back().end &&
+                                (folds(bends.back().begin, split) || folds(split, after));
+        if (overlaps && (after - bends.back().begin < 39.f || foldsApart)) {
             bends.back().end = std::max(bends.back().end, after);
         } else {
             float split = before;

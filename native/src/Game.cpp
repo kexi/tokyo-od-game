@@ -403,7 +403,8 @@ void Game::resetOnRoad(const Match& spawn) {
     stops.clear();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
+    reverseTurn = 0;
     trafficWaitTicks = 0;
     lastImpact = {};
     if (mission)
@@ -883,6 +884,8 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;

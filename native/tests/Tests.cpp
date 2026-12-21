@@ -1214,7 +1214,7 @@ void checkExpressway(const fs::path& root) {
     using namespace rules;
     const auto dir = root / "data" / "expressway";
     const auto meta = readJson(dir / "meta.json");
-    size_t profiles = 0, pieces = 0, supported = 0;
+    size_t profiles = 0, pieces = 0, supported = 0, postedOnly = 0;
     float worst = 0;
     for (const auto& entry : fs::directory_iterator(dir)) {
         const auto& file = entry.path();
@@ -1243,6 +1243,16 @@ void checkExpressway(const fs::path& root) {
             require(
                 std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.run == run && run; }),
                 "every piece of a chunk keeps its expressway run, which tells a merge from a lane change");
+            // expresswayRoads.ts limitOf: posted, else maxspeed, else the statutory limit.
+            const auto tag = [&](const char* key) {
+                const auto value = chunk.find(key);
+                return value != chunk.end() && value->is_number() ? value->get<int>() : 0;
+            };
+            const int posted = tag("posted"), maxspeed = tag("maxspeed");
+            const int limit = posted ? posted : maxspeed ? maxspeed : int(law::statutoryLimitKmh);
+            postedOnly += posted && !maxspeed;
+            require(std::all_of(roads.begin(), roads.end(), [&](const Road& r) { return r.limit == limit; }),
+                    "a deck takes the posted speed of its chunk before the OSM maxspeed, as the plates show");
             supported += piers.size();
             for (const auto& pier : piers)
                 require(pier.top > pier.bottom && pier.across > 0,
@@ -1278,6 +1288,8 @@ void checkExpressway(const fs::path& root) {
     }
     require(profiles > 0 && supported == meta.at("counts").at("piers"),
             "all shipped expressway tiles were read");
+    require(postedOnly > 0,
+            "the shipped decks include chunks posted with no maxspeed, so the order is tested");
     log("deck_profiles_tested",
         {{"profiles", profiles}, {"pieces", pieces}, {"piers", supported}, {"maxErrorM", worst}});
     require(worst <= SURFACE_TOLERANCE_M,

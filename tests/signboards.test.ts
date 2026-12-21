@@ -30,9 +30,11 @@ import {
   SIGNBOARD_MAX_HEIGHT,
   SIGNBOARD_MAX_PANELS,
   SIGNBOARD_SIZE,
+  SIGNBOARD_WALL,
 } from "../src/world/signboardAssumptions";
 import {
   distanceToSegment,
+  explainWalls,
   faceOf,
   kindsOf,
   panelsOf,
@@ -363,6 +365,37 @@ describe("which wall they hang on", () => {
     expect(after).toEqual(before);
     const [facing] = streetWalls(shopSouth(4, 2).walls, graphOf(lane, avenue), PAVING.everywhere);
     expect(facing).toMatchObject({ road: 4, paved: false });
+  });
+
+  // 富士見本通り: shops through from the shopping street (north) to a 2.5 m alley behind them (south).
+  it("hangs on the front across a 歩道 drawn before the back wall on an alley, and on the alley alone", () => {
+    const behind = (width: number) =>
+      street(
+        [
+          [-100, -(7.5 + 12 + 1 + width / 2)],
+          [100, -(7.5 + 12 + 1 + width / 2)],
+        ],
+        width,
+      );
+    const shop = shopSouth(6, 4.5);
+    const front = planColumns(shop, around(graphOf(ew(6), behind(2.5)), [], [], PAVING.sidewalk));
+    expect(front.columns.map((c) => Math.round(c.oz))).toEqual([-1]);
+    // A street behind (3 m or more) keeps the signs it had.
+    const street2 = planColumns(shop, around(graphOf(ew(6), behind(4.3)), [], [], PAVING.sidewalk));
+    expect(street2.columns.map((c) => Math.round(c.oz))).toEqual([1]);
+    // With no other front, the alley's wall carries them.
+    const alley = planColumns(shop, around(graphOf(ew(6), behind(2.5))));
+    expect(alley.columns.map((c) => Math.round(c.oz))).toEqual([1]);
+  });
+
+  it("explains each wall's streets: the paving walked across, and the street it was given", () => {
+    const walls = explainWalls(shopSouth(6, 4.5).walls, graphOf(ew(6)), PAVING.sidewalk);
+    const north = walls.find((w) => w.oz < -0.9);
+    expect(north?.chosen).toMatchObject({ road: 6, paved: true });
+    expect(north?.streets).toHaveLength(1);
+    expect(north?.streets[0].setback).toBeCloseTo(4.5, 2);
+    expect(north?.streets[0].paved?.setback).toBeLessThanOrEqual(SIGNBOARD_WALL.value.maxSetback);
+    expect(walls.filter((w) => w.chosen !== null)).toHaveLength(1);
   });
 
   it("counts no paving that is not the street's: a plaza by the wall, or a 歩道 well off the wall", () => {
