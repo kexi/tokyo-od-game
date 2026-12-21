@@ -327,6 +327,16 @@ const toLocal = (frame: LocalFrame, coords: number[], from = 0): Vector3[] => {
 // GSI centrelines and JARTIC lines are digitised independently; a few metres apart is normal.
 const MATCH_DIST = 6;
 const PARALLEL = Math.cos((25 * Math.PI) / 180);
+/**
+ * Where a segment is asked for its JARTIC lines (applyRegulations): at these shares of its length,
+ * and at its middle alone below SHORT_SEGMENT_M. A rule holds where most of them find it.
+ * Native City.cpp reads all three (native/StreetRules.cmake).
+ */
+export const SHORT_SEGMENT_M = 20;
+export const SHORT_SEGMENT_FRACTIONS: readonly number[] = [0.5];
+export const SEGMENT_FRACTIONS: readonly number[] = [0.2, 0.5, 0.8];
+/** Lane-level sections may be digitised on either carriageway half: half the width and this (m). */
+export const HALF_WIDTH_REACH_M = 2;
 // 区域規制 cover the streets inside the ring, not the roads it runs along: JARTIC traces the ring on
 // the bounding roads and never marks 面規制の外周道路有無 in Tokyo, which the spec uses to say a
 // bounding road is included. A point counts as inside only this far from the ring.
@@ -582,7 +592,7 @@ export function applyRegulations(
     seg.lanes = seg.line.section?.lanes ?? 1;
     seg.rules = [];
     seg.closures = [];
-    const fractions = seg.length < 20 ? [0.5] : [0.2, 0.5, 0.8];
+    const fractions = seg.length < SHORT_SEGMENT_M ? SHORT_SEGMENT_FRACTIONS : SEGMENT_FRACTIONS;
     // A divided road's carriageway on the ground, with pavements to ride (WHOLE_ROAD_81_REACH). Why
     // not its 4.3 m underpass: the 81 line runs over it, within the usual reach already. Why not
     // leave bridges out as well: a rider would then get off and push at every bridge.
@@ -610,7 +620,7 @@ export function applyRegulations(
       const lim = limits.nearest(pos.x, pos.z, MATCH_DIST, isParallel);
       if (lim) limitVotes.set(lim.owner, (limitVotes.get(lim.owner) ?? 0) + 1);
       // Lane-level sections may be digitised on either carriageway half: allow half the width.
-      const wide = Math.max(MATCH_DIST, seg.line.width / 2 + 2);
+      const wide = Math.max(MATCH_DIST, seg.line.width / 2 + HALF_WIDTH_REACH_M);
       if (noOvertake.nearest(pos.x, pos.z, wide, isParallel)) overtakeVotes++;
       if (noLaneChange.nearest(pos.x, pos.z, wide, isParallel)) laneChangeVotes++;
       const at: SectionSample = { x: pos.x, z: pos.z, dx: dir.x, dz: dir.z, wide, isPavedGround };

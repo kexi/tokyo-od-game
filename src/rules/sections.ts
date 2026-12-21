@@ -7,6 +7,8 @@ import type { RuleContext } from "./types";
  * 指定方向外進行禁止 reach the segment as fields of their own (oneway, limit, closures, turnRules).
  */
 export const JARTIC = {
+  noStopping: 65,
+  noParking: 115,
   noVehicleCrossing: 50,
   noUturn: 51,
   noOvertake: 53,

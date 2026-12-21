@@ -51,6 +51,7 @@ import type { Surroundings } from "./ai/dialogue";
 import { GameAudio } from "./game/audio";
 import { clockStep, gameStep } from "./game/frameClock";
 import { RuleEngine, streetRules } from "./rules/engine";
+import { JARTIC } from "./rules/sections";
 import type { RuleEvent, RuleVehicle } from "./rules/types";
 import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
@@ -6861,14 +6862,14 @@ async function main(): Promise<void> {
     const crossing = (roadApplied?.crossings ?? []).some(
       (c) => c.seg === hit.seg && Math.abs(c.s - hit.s) < CROSSWALK_HALF_M + NO_STOPPING_M,
     );
-    return { junction, crossing, posted: inForce(65), inForce };
+    return { junction, crossing, posted: inForce(JARTIC.noStopping), inForce };
   };
   const parkingPlace = (hit: { seg: Segment; s: number }): "noStopping" | "noParking" | null => {
     const { junction, crossing, posted, inForce } = noStoppingAt(hit);
     if (junction || crossing || posted) return "noStopping";
     // 消火栓 within 5 m (第45条第1項第5号).
     const isNearHydrant = furniture.nearHydrant(vehicle.position());
-    return inForce(115) || isNearHydrant ? "noParking" : null;
+    return inForce(JARTIC.noParking) || isNearHydrant ? "noParking" : null;
   };
   const parkingDialog = $<HTMLDialogElement>("#parking-dialog");
   // The choice cannot be skipped with Esc: the sticker stays until one is made.
