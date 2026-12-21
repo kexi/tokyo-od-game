@@ -1115,7 +1115,8 @@ Json Automation::state() const {
               {"rainGlass", g.prefs.rainGlass},
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
-              {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
+              {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
+              {"farLights", far::mode(g.prefs.farLights).name}}},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
             {"farLights", farLightsState(g)},
@@ -1421,6 +1422,13 @@ void Automation::configure(const Json& request) {
         if (flare < 0)
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.lensFlare = flare;
+    }
+    if (request.contains("farLights")) {
+        const auto name = request.at("farLights").get<string>();
+        const int farLights = far::modeIndex(name);
+        if (farLights < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.farLights = farLights;
     }
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);

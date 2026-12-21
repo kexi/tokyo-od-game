@@ -260,8 +260,14 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @just build-mac >&2
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
+# 遠くの車の光を夜・昼、遠・近・なしで撮り、描いた枠の数と地平の下の帯の明るさを検査する
+check-mac-farlights: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/farlights.jsonl --logs .qa/mac/farlights >.qa/mac/farlights.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/farlights.jsonl -DLOG=.qa/mac/farlights/latest.jsonl -P native/tests/CheckFarLights.cmake
+
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics check-mac-seasons
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-farlights
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 

@@ -4,12 +4,13 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string_view>
 
 // The far traffic's lights without the GPU (src/world/farLightsPlan.ts, farLightsData.ts and the hour's
 // traffic of trafficVolume.ts): which lanes carry them, the places (slots) the cars pass through, how many
 // of them the hour fills and how fast they go; and the shader's arithmetic, here for the tests and the
-// drawing that follows. Every lane is cut into places SLOT_M long, counted from the road's start, so the
-// same car stands in the same place whatever centre the slots were laid around.
+// drawing (Drive.metal farLight). Every lane is cut into places SLOT_M long, counted from the road's start,
+// so the same car stands in the same place whatever centre the slots were laid around.
 namespace tokyo::far {
 namespace rule = rules::far;
 
@@ -107,6 +108,8 @@ float laneLeft(bool oneway, int lanes, int i);
 struct Layout {
     vector<float> slots;
     SlotCount count;
+    Point centre{};
+    // The reach whose lights the slots hold with the player REBUILD_M from the centre.
     float reach = 0;
     int slotCount() const { return count.slots; }
 };
@@ -122,6 +125,11 @@ struct FarFrame {
     Point player{};
     bool operator==(const FarFrame&) const = default;
 };
+// 画質 › 遠くの車の光（夜）: an option by its index in rule::modes (the default's for an index out of it),
+// and the option's index by name, or -1.
+inline constexpr int modeCount = int(std::size(rule::modes));
+const rule::Mode& mode(int index);
+int modeIndex(std::string_view name);
 // How lit the lights are (0–1) at the Web's night factor, under rain or not (farLights.ts update).
 float litAt(float night, bool raining);
 // The slots gone by since the start, per flow, after `dt` seconds at the hour (farLights.ts stream).
@@ -144,4 +152,23 @@ struct PointSize {
     float px = 0, dim = 0;
 };
 PointSize pointSize(float px);
+
+// The haze the lights shine through (atmosphere.ts, environment.ts), in the Web's terms: extinction at
+// the ground (1/m), scale height and ground height (m).
+struct Haze {
+    float extinction = 0, height = 1, ground = 0;
+};
+// The Web's haze settled in that weather. Why not its easing over WEATHER_TURN_S: a Mac capture is one
+// frame, which would show the last weather's.
+Haze hazeFor(bool raining);
+// The share of a light's radiance that comes through it from `away` metres off, `rise` above an eye at
+// `eyeHeight`.
+float lightThrough(const Haze& haze, float eyeHeight, float rise, float away);
+
+// How far the lights are drawn (m from the player): the setting's reach, but no farther than the slots
+// were laid (farLights.ts update). The Mac's scene stays round its old centre while its next one is
+// late or failed, and the player drives on towards the slots' edge.
+float drawnReach(const Layout& layout, const FarFrame& frame);
+// The slots a frame draws: all or, unlit or without reach, none.
+int drawnSlots(const Layout& layout, const FarFrame& frame);
 } // namespace tokyo::far

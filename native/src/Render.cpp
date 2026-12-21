@@ -190,6 +190,7 @@ struct Renderer::Upload::Data {
     int64_t prepareUs = 0;
     CityBuffers buffers;
     vector<ModelBuffer> chunks;
+    Ref<MTL::Buffer> farSlots;
 };
 Renderer::Upload::Upload() : data(std::make_unique<Data>()) {
 }
@@ -256,6 +257,7 @@ struct Renderer::Impl : gpu::Resources {
         }
         samples = device->supportsTextureSampleCount(4) ? 4 : 1;
         sky = pipeline("fullscreen", "atmosphere", colorFormat, true, samples);
+        farGlow = pipeline("farLight", "farGlow", colorFormat, true, samples, Blend::glow);
         world = pipeline("geometry", "lit", colorFormat, true, samples);
         probe = pipeline("geometry", "surroundings", colorFormat, true, 1);
         probeSky = pipeline("fullscreen", "atmosphere", colorFormat, true, 1);
@@ -278,6 +280,9 @@ struct Renderer::Impl : gpu::Resources {
         desc->setDepthWriteEnabled(true);
         desc->setDepthCompareFunction(CompareFunctionGreaterEqual);
         nearDepth = take(device->newDepthStencilState(desc.get()), "reversed depth");
+        desc->setDepthWriteEnabled(false);
+        behindDepth = take(device->newDepthStencilState(desc.get()), "reversed depth, not written");
+        desc->setDepthWriteEnabled(true);
         desc->setDepthCompareFunction(CompareFunctionLessEqual);
         sunDepth = take(device->newDepthStencilState(desc.get()), "shadow depth");
         shadow = texture(depthFormat, shadowSize, shadowSize, 1, false, true);
@@ -337,7 +342,7 @@ struct Renderer::Impl : gpu::Resources {
                             {"unifiedMemory", device->hasUnifiedMemory()},
                             {"backend", metal4 ? "metal4" : "direct"}});
     }
-    enum class Blend { none, add, over, settle };
+    enum class Blend { none, add, over, settle, glow };
     Ref<RenderPipelineState> pipeline(const char* vertex, const char* fragment, PixelFormat format,
                                       bool withDepth, int count, Blend mode = Blend::none) {
         auto d = take(RenderPipelineDescriptor::alloc()->init(), "pipeline descriptor");
@@ -376,6 +381,19 @@ struct Renderer::Impl : gpu::Resources {
             blend->setDestinationRGBBlendFactor(BlendFactorOneMinusSourceAlpha);
             blend->setSourceAlphaBlendFactor(BlendFactorSourceAlpha);
             blend->setDestinationAlphaBlendFactor(BlendFactorOneMinusSourceAlpha);
+        }
+        const bool glows = mode == Blend::glow;
+        if (glows) {
+            // Light added onto the picture, its alpha left alone: the alpha is the coverage mask the
+            // resolve, the bloom and the exposure read (0 in the cabin), not an opacity.
+            auto* blend = d->colorAttachments()->object(0);
+            blend->setBlendingEnabled(true);
+            blend->setRgbBlendOperation(BlendOperationAdd);
+            blend->setAlphaBlendOperation(BlendOperationAdd);
+            blend->setSourceRGBBlendFactor(BlendFactorOne);
+            blend->setDestinationRGBBlendFactor(BlendFactorOne);
+            blend->setSourceAlphaBlendFactor(BlendFactorZero);
+            blend->setDestinationAlphaBlendFactor(BlendFactorOne);
         }
         if (withDepth)
             d->setDepthAttachmentPixelFormat(depthFormat);
@@ -545,6 +563,7 @@ struct Renderer::Impl : gpu::Resources {
             }
         }
         chunkCount = scene.chunks.size();
+        farSlots = std::move(upload.farSlots);
         if (driven)
             driven->setScene(std::move(upload.buffers));
         else
@@ -789,7 +808,6 @@ struct Renderer::Impl : gpu::Resources {
                     enc->drawIndexedPrimitives(PrimitiveTypeTriangle, m.count, IndexTypeUInt32,
                                                m.indices.get(), 0, draw.count);
                 }
-                enc->endEncoding();
             };
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
@@ -804,6 +822,7 @@ struct Renderer::Impl : gpu::Resources {
                 enc->setRenderPipelineState(depth.get());
                 enc->setDepthBias(1.5, 1.5, .0006);
                 drawList(enc, true);
+                enc->endEncoding();
             }
             {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
@@ -832,6 +851,21 @@ struct Renderer::Impl : gpu::Resources {
                 enc->setFragmentBytes(nearby.data(), std::max<size_t>(1, count) * sizeof(F4), 3);
                 enc->setFragmentBytes(contacts.data(), std::max<size_t>(1, used) * sizeof(F4), 4);
                 drawList(enc, false);
+                const int lights = far::drawnSlots(scene.farLights, frame.far);
+                if (lights > 0) {
+                    const auto far = far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain));
+                    enc->setRenderPipelineState(farGlow.get());
+                    enc->setDepthStencilState(behindDepth.get());
+                    // The globals are still bound at 1 (drawList).
+                    enc->setVertexBuffer(farSlots.get(), 0, 0);
+                    enc->setVertexBytes(&far, sizeof(far), 2);
+                    enc->drawPrimitives(PrimitiveTypeTriangleStrip, NS::UInteger(0), NS::UInteger(4),
+                                        NS::UInteger(lights));
+                    counters.bindings += 2;
+                    counters.copiedBytes += sizeof(far);
+                    counters.farLightSlots = uint64_t(lights);
+                }
+                enc->endEncoding();
             }
             // The bloom (bloom.ts): prefilter into the mode's first level, down to 1/32, back up
             // adding each level onto the next larger one, then the compose into lit.
@@ -1034,6 +1068,15 @@ Renderer::Upload Renderer::prepareScene(const Scene& scene) const {
         for (const auto& chunk : scene.chunks)
             next.chunks.emplace_back(device, chunk.mesh);
     }
+    const auto& lights = scene.farLights.slots;
+    const size_t lightBytes = lights.size() * sizeof(float);
+    next.bytes += lightBytes;
+    // Room for one slot where the scene laid none: a buffer of no length is an error.
+    next.farSlots = take(device->newBuffer(std::max(lightBytes, far::rule::SLOT_FLOATS * sizeof(float)),
+                                           ResourceStorageModeShared),
+                         "far lights' slots");
+    next.farSlots->setLabel(str("Far lights"));
+    std::memcpy(next.farSlots->contents(), lights.data(), lightBytes);
     next.prepareUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
     return pending;
 }
@@ -1117,6 +1160,7 @@ Json Renderer::captureReport() const {
             {"instanceBytes", stats.instanceBytes},
             {"postPasses", stats.postPasses},
             {"glassPasses", stats.glassPasses},
+            {"farLightSlots", stats.farLightSlots},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},
