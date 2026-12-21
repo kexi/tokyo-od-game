@@ -7,6 +7,7 @@
 read_rules(xwWarp game/expresswayWarp)
 read_rules(xwRamp world/entranceRamp)
 read_rules(xwGeo expressway/geo)
+read_rules(xwHold game/deckHold)
 set(header "#pragma once\nnamespace tokyo::rules {\n")
 # Every name must be found as `const NAME = <whole number>;` (exported or not). Why not a looser pattern
 # that takes the first number after the name: a value written as an expression (`2 * 50`) would give
@@ -30,5 +31,23 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read the sphere's radius R from expressway/geo.ts")
 endif()
 string(APPEND header "// The sphere of expressway/geo.ts haversine (m).\n"
-    "inline constexpr double XW_EARTH_RADIUS_M = ${CMAKE_MATCH_1};\n}\n")
+    "inline constexpr double XW_EARTH_RADIUS_M = ${CMAKE_MATCH_1};\n")
+# The accelerator past this lets a car put on a deck go (deckHold.ts, DeckHold.hpp).
+string(REGEX MATCH "\nexport const PEDAL_RELEASE = ([0-9]+[.][0-9]+);" found "${xwHold}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PEDAL_RELEASE from game/deckHold.ts")
+endif()
+string(APPEND header "inline constexpr float XW_PEDAL_RELEASE = ${CMAKE_MATCH_1}f;\n")
+# How far under the car R looks for the deck it puts the car back on (deckHold.ts, Game::replaceOnRoad).
+string(REGEX MATCH "\nexport const DECK_REPLACE_REACH_M = ([0-9]+);" found "${xwHold}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read DECK_REPLACE_REACH_M from game/deckHold.ts")
+endif()
+string(APPEND header "inline constexpr int XW_DECK_REPLACE_REACH_M = ${CMAKE_MATCH_1};\n")
+# The other names a spot is found by in 移動's search (expresswayWarp.ts EXPRESSWAY_AKA).
+string(REGEX MATCH "\nexport const EXPRESSWAY_AKA = \"([^\";\\\\]+)\";" found "${xwWarp}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read EXPRESSWAY_AKA from game/expresswayWarp.ts")
+endif()
+string(APPEND header "inline constexpr char XW_AKA[] = R\"t(${CMAKE_MATCH_1})t\";\n}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/ExpresswayRules.hpp" CONTENT "${header}" @ONLY)

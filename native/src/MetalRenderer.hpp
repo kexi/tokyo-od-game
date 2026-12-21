@@ -1,6 +1,7 @@
 #pragma once
 #include "Apple.hpp"
 #include "Optics.hpp"
+#include "RainGlass.hpp"
 #include "Render.hpp"
 #include <Metal/Metal.hpp>
 #include <QuartzCore/QuartzCore.hpp>
@@ -38,13 +39,20 @@ struct Resources {
     Ref<MTL::Library> library;
     Ref<MTL::RenderPipelineState> sky, world, depth, post, probe, probeSky;
     Ref<MTL::RenderPipelineState> bloomPrefilter, bloomDown, bloomUp, bloomIsolate, sunProbe, compose;
+    // The windshield's drops as caps into glassCaps (rainGlass.ts's dropMaterial).
+    Ref<MTL::RenderPipelineState> glassDrop;
     Ref<MTL::DepthStencilState> nearDepth, sunDepth;
     Ref<MTL::Texture> atlas, guideLayers, shadow, color, msaa, z, output;
     Ref<MTL::Texture> environment, probeDepth, rear, rearDepth, coverage;
     // The bloom chain from 1/2 to 1/32 of the frame, and the frame with the bloom added (the
     // resolve's input). Both 画質 modes share the chain: low starts at its second level.
     std::array<Ref<MTL::Texture>, optics::chainLevels> bloom;
+    // lit has a full mip chain, built only on the frames that draw the windshield's water: the
+    // drops sample the frame minified (the Web's copyForGlass). Why not a copy as the Web makes:
+    // the resolve already reads lit, and the levels are all a copy would add.
     Ref<MTL::Texture> lit;
+    // The drops' glass-space texture (RainGlass's dropsTarget): cap position RG, coverage A.
+    Ref<MTL::Texture> glassCaps;
     // The point-like lights of the ghost level (bloom.ts points), at that level's size: allocated only
     // at the levels a 画質 mode mirrors its lamps' ghosts from (optics::ghostLevel), null elsewhere.
     std::array<Ref<MTL::Texture>, optics::chainLevels> points;
@@ -61,6 +69,22 @@ struct Resources {
     Materials materials;
 };
 inline constexpr size_t framesInFlight = 3;
+static_assert(sizeof(DropInstance) == 24, "Drive.metal's DropInstance reads six floats");
+// The windshield's per-frame data, one for each frame in flight: the drops packed for the drop pass
+// and the fine-droplet field. Why not one shared copy: a frame still on the GPU would read drops the
+// next frame is packing.
+struct GlassSlot {
+    Ref<MTL::Buffer> drops;
+    Ref<MTL::Texture> field;
+    // The simulation's fieldVersion last uploaded here, so the 115 KB field is copied only when
+    // it changed (30 times a second at most).
+    uint64_t fieldVersion = ~uint64_t(0);
+    struct Update {
+        size_t drops = 0, bytes = 0;
+    };
+    void create(MTL::Device* device);
+    Update update(const RainSim& sim);
+};
 struct Destination {
     MTL::Texture* color;
     MTL::Texture* hud;

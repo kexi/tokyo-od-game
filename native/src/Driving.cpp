@@ -211,19 +211,61 @@ void Game::forgetSignals() {
     signalledOff = false;
     pilotSignal = 0;
 }
-void Game::checkHorn(float dt) {
-    hornHeld = keys.horn ? hornHeld + dt : 0;
-    if (hornHeld <= .4f)
+void Game::timeHorn(float dt) {
+    // Why not in checkRules: on foot and while an accident is dealt with the tick never gets there, and
+    // a horn let go meanwhile would leave its time to be added to the next tap.
+    const bool judged = prefs.rules && !walking && !inTaxi();
+    const bool sounding = judged && keys.horn;
+    hornHeld = sounding ? hornHeld + dt : 0;
+}
+void Game::checkHorn() {
+    const bool sounded = hornHeld > law::hornHeldS;
+    if (!sounded)
         return;
     // 警音器 (第54条第2項): only to prevent danger. Nobody close ahead means it was not needed.
     const auto p = driver.car.p, d = direction();
     bool danger = false;
     for (const auto& person : traffic.people)
-        danger |= distance(person.pose.p, p) < 20 && dot(person.pose.p - p, d) > 0;
+        danger |= distance(person.pose.p, p) < law::hornPeopleM && dot(person.pose.p - p, d) > 0;
     for (const auto& other : traffic.cars)
-        danger |= distance(other.pose.p, p) < 12;
+        danger |= distance(other.pose.p, p) < law::hornVehiclesM;
     if (!danger)
-        book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
+        book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
+}
+void Game::checkCabin() {
+    checkHorn();
+    // The speed along the car's forward axis, as main.ts reads vehicle.speedKmh(): negative in reverse,
+    // so backing up books neither.
+    const float kmh = driver.speed * 3.6f;
+    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor).
+    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
+    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
+    // Nor whether the lamps are lit now (Driver::illuminated): main.ts asks the switch alone
+    // (carControls.ts headlightsOn(true)), so on auto nobody is booked wherever LAMPS_NIGHT is put.
+    const bool dark = daylightAt(prefs.hour()).night > law::noLightsNight;
+    const bool switchedOff = driver.lights == Driver::lampsOff;
+    const bool unlit = dark && kmh > law::noLightsKmh && !automatic && switchedOff;
+    if (unlit)
+        book(charge(law::Kind::noLights, law::noLightsDetail), law::noLightsCooldownMs / 1000);
+    // 座席ベルト (第71条の3). Why here and not with the street rules below: off the carriageway (a car
+    // park, a forecourt) the belt is judged too, as on the Web.
+    const bool unbelted = kmh > law::seatBeltKmh && !driver.belt;
+    if (unbelted)
+        book(charge(law::Kind::seatBelt, law::seatBeltDetail), law::seatBeltCooldownMs / 1000);
+}
+void Game::checkPhone() {
+    // 携帯電話 (第71条第5号の5): taking it out while the car moves. The Web also counts the 2 s after each
+    // touch (phone.ts isInUse); here the page stops the world, so opening it is the only use there is.
+    const bool atWheel = playing() && !walking && !inTaxi();
+    const bool moving = std::abs(driver.speed) * 3.6f > law::phoneKmh;
+    // main.ts leaves emergency.active out: the call for the injured is exempt (第71条第5号の5 ただし書).
+    const bool calling = accident.has_value();
+    // Why not under the pilot, though the Web books it there: this page is also the menu for the
+    // destination, the missions and the taxi, and a drive the pilot makes stays free of violations
+    // (knowledge/mac-cabin-law.md).
+    const bool used = atWheel && moving && !calling && !automatic;
+    if (used)
+        book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
 }
 void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi()) {
@@ -245,14 +287,7 @@ void Game::checkRules(const Pose& before, float dt) {
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
-    checkHorn(dt);
-    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor > 0.5).
-    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
-    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
-    const bool dark = daylightAt(prefs.hour()).night > .5f;
-    if (dark && kmh > 5 && !automatic &&
-        !driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel))
-        book(charge(law::Kind::noLights, "夜間に前照灯を消して走行"), 300);
+    checkCabin();
     const auto& graph = city->graph;
     const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
@@ -287,10 +322,6 @@ void Game::checkRules(const Pose& before, float dt) {
     const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
     if (bumperInRange)
         checkStopLines(before, m.step, onRoad);
-    if (!onRoad)
-        return;
-    if (!driver.belt && kmh > 7)
-        book(charge(law::Kind::seatBelt), 60);
 }
 void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
     const auto& graph = city->graph;
@@ -341,11 +372,14 @@ void Game::environmentUpdate() {
         street = "";
         form = RoadForm::Street;
         posted = deck = underpass = streetBridge = false;
+        deckId.clear();
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
     form = road.form();
     deck = road.deck;
+    const bool hasChunk = road.deck && road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
+    deckId = hasChunk ? city->decks.chunks[size_t(road.chunk)].id : string();
     underpass = road.underpass;
     streetBridge = road.raisedStreet() && match.gap <= road.deckSpan() * .5f;
     street = road.name;
@@ -543,6 +577,9 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
     return pilotSide(guide.signals, guide.along, drift);
 }
 void Game::pilot(float dt) {
+    // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
+    // belt fastened the same way, so taking it off with the pilot on does not leave it off.
+    driver.belt = true;
     // A tile can disappear at speed. Keep braking until control can be
     // handed back at rest, even if the next stretch is no longer mapped.
     const bool mapped = !guide.route.empty();
@@ -673,6 +710,12 @@ void Game::contacts(const Pose& before) {
 }
 
 void Game::movement(float dt) {
+    if (automatic && keys.manual() && !inTaxi() && !walking) {
+        automatic = false;
+        say("手動運転に切り替えました");
+    }
+    // Before the walk's return: getting out forgets the hold, as do the autopilot and a taxi.
+    deckHold = stepDeckHold(deckHold, {keys.throttle, driver.engine, !walking && !inTaxi(), automatic});
     if (walking) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
         const float stride = (keys.throttle - keys.brake) * dt * (keys.run ? 4.65f : 1.48f);
@@ -692,14 +735,15 @@ void Game::movement(float dt) {
     auto& car = driver.car;
     const Pose before = car;
     const auto previousRemainder = driver.positionRemainder;
-    if (automatic && keys.manual() && !inTaxi()) {
-        automatic = false;
-        say("手動運転に切り替えました");
-    }
     if (automatic)
         pilot(dt);
     else if (inTaxi())
         driver.advance({0, 0, 0, true}, dt, 0);
+    else if (deckHold != DeckHold::None)
+        // Held as the taxi's car is, on the handbrake with no pedal: neither rolling nor backing. Why not
+        // the Web's kinematic body: the Mac's wheels already hold on a grade (Vehicle.cpp longitudinal);
+        // what a held car must not do is take the brake at a standstill as reverse.
+        driver.advance({0, 0, 0, true}, dt, prefs.rain(environment.weather));
     else
         driver.advance(keys, dt, prefs.rain(environment.weather));
     if (squared(car.p - city->center) > 1100 * 1100 && !relocation) {
@@ -758,12 +802,13 @@ void Game::rainOnGlass() {
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
+    timeHorn(dt);
     if (accident && accident->wait > 0) {
         accident->wait -= dt;
         if (accident->wait <= 0) {
             accident.reset();
             say("救護が完了しました");
-            reset(position(), direction());
+            replaceOnRoad();
         }
     } else
         movement(dt);

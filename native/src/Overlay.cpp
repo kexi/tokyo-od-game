@@ -1,4 +1,5 @@
 #include "AtlasTiles.hpp"
+#include "CabinRules.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include <unordered_set>
@@ -230,6 +231,17 @@ struct Overlay::Painter {
             paint.circle(p.x, p.z, large ? 2.35f : 2.5f, game.record.visited.contains(int(i)) ? dim : yellow,
                          .82f);
         }
+        // 移動's list has the expressway's spots: their points in the green of 広域地図's entrances.
+        const bool showsSpots = large && game.screen == Screen::Locations;
+        for (const auto& spot :
+             showsSpots ? std::span(game.catalog.expressway) : std::span<const DeckSpot>{}) {
+            if (squared(spot.p - center) > reach * reach)
+                continue;
+            const auto p = project(spot.p);
+            // 広域地図's radius for the dot, with a dark rim so that it reads over the deck's stroke.
+            paint.circle(p.x, p.z, atlas::WIDE_ENTRANCE.r + 1.5f, ink, .9f);
+            paint.circle(p.x, p.z, atlas::WIDE_ENTRANCE.r, atlas::WIDE_ENTRANCE.color);
+        }
         if (game.walking) {
             const auto car = project(game.driver.car.p);
             paint.circle(car.x, car.z, 7, blue);
@@ -389,10 +401,12 @@ struct Overlay::Painter {
                                 : pilot               ? "自動運転"
                                 : !game.driver.engine ? "エンジン停止"
                                                       : "ベルト未着用";
+            // Yellow asks for the belt alone: on foot or with the engine off it is no fault.
+            const bool atWheel = !pilot && !game.walking && game.driver.engine && !game.inTaxi();
+            const unsigned colour = atWheel ? yellow : accent;
             plate({centerX - 91, row - 49, 182, 37}, 18);
-            paint.circle(centerX - 68, row - 31, 4.5f, game.driver.belt ? accent : yellow);
-            paint.text(text, centerX + 6, row - 25, 15, game.driver.belt ? accent : yellow, Font::Strong,
-                       Middle, 133);
+            paint.circle(centerX - 68, row - 31, 4.5f, colour);
+            paint.text(text, centerX + 6, row - 25, 15, colour, Font::Strong, Middle, 133);
         }
         if (!seat || game.walking) {
             button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, "M");
@@ -439,6 +453,9 @@ struct Overlay::Painter {
                        15, game.query.empty() ? dim : white, Font::Normal, Start, input.w - 30);
         button({x + width - 106, y + 84, 106, 48}, "駅のみ", Action::Stations, "", game.stations);
         paint.text(num(game.rows()) + " 件　  現在地から近い順", x, y + 163, 13, dim, Font::Strong);
+        // The one tap onto the nearest spot's deck (main.ts #warp-expressway), in 移動 only.
+        if (warp && !game.catalog.expressway.empty())
+            button({x + width - 236, y + 140, 236, 32}, atlas::text::warp_toExpressway, Action::Expressway);
         const auto first = game.selectionStart();
         for (int row = first; row < first + 7 && row < game.rows(); ++row) {
             const auto place = game.item(row);
@@ -450,8 +467,13 @@ struct Overlay::Painter {
                 paint.border(r, accent, .65f, 1, 9);
             paint.text(place.name, r.x + 16, r.y + 34, 16, active ? accent : white, Font::Strong, Start,
                        width - 117);
-            paint.text(metres(distance(game.position(), place.p)), r.x + width - 15, r.y + 34, 15, dim,
-                       Font::Number, End);
+            // An expressway spot says what it is (都市高速の入口 / 出口 / 路線), as the Web's list's kind.
+            const bool isSpot = place.spot >= 0;
+            if (isSpot)
+                paint.text(Catalog::spotKind(game.catalog.expressway[size_t(place.spot)].role),
+                           r.x + width - 15, r.y + 22, 11, dim, Font::Strong, End);
+            paint.text(metres(distance(game.position(), place.p)), r.x + width - 15, r.y + (isSpot ? 43 : 34),
+                       isSpot ? 13 : 15, dim, Font::Number, End);
         }
         if (!game.rows())
             paint.text("該当する場所がありません", x + 8, y + 226, 16, dim);
@@ -505,6 +527,7 @@ struct Overlay::Painter {
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
+            {cabin::rainGlassLabel, on(prefs.rainGlass), Action::RainGlass},
             {"ボディカラー", "変更  ›", Action::Paint},
             {"時間帯", prefs.clock ? timeLabel(*prefs.clock) : times[prefs.moment], Action::Time},
             {"天気", weather[prefs.weather], Action::Weather},
@@ -921,6 +944,8 @@ bool Overlay::activate(Game& game, float u, float v) const {
     const auto town = game.catalog.town(point);
     Place place{point, town ? town->name : "地図上の地点", "point", ""};
     if (game.screen == Screen::Locations) {
+        // A tap on 移動's map is a 移動 as its rows are (main.ts warpTo logs warp_start for every one).
+        game.beginWarp(place, "locations");
         game.departFrom(place);
         game.setScreen(game.previous == Screen::Title ? Screen::Title : Screen::Road);
     } else {

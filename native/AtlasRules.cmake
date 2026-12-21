@@ -270,7 +270,8 @@ if(NOT found)
 endif()
 atlas_text(operatorName "${CMAKE_MATCH_1}")
 string(APPEND header "namespace text {\n")
-set(keys start.default start.picked start.pickedNear toolbar.wideMap help.wideMap toast.warpInTaxi)
+set(keys start.default start.picked start.pickedNear toolbar.wideMap help.wideMap toast.warpInTaxi
+    warp.toExpressway)
 # Any key of the group, then a stop for one that is no C++ name: matching only the names that are
 # would drop a key with a hyphen unseen.
 foreach(group startMap wideMap warp[.]kind)

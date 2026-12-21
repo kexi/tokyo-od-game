@@ -334,6 +334,11 @@
             "deck": {
               "type": "boolean"
             },
+            "xid": {
+              "type": ["string", "null"],
+              "pattern": "^[0-9]+:[0-9]+$",
+              "description": "The expressway chunk (run:k) of the deck under the car, null off the expressway."
+            },
             "crosswalkGapM": {
               "type": "number",
               "description": "Distance from vehicle centre to the painted crossing, clipped at 100 m. Negative inside."
@@ -370,6 +375,10 @@
             },
             "autopilot": {
               "type": "boolean"
+            },
+            "deckHold": {
+              "enum": ["warp", "replace", null],
+              "description": "Put on an expressway deck standing and held until the accelerator is pressed with the engine on: by a warp to a spot, or put back by reset."
             },
             "camera": {
               "type": "string"
@@ -837,6 +846,22 @@
           "maximum": 364,
           "description": "Days since 1 January of date, in a year without 29 February (which counts as 1 March), as the street trees read it"
         },
+        "arrival": {
+          "description": "Where the last warp or start put the car: the place, how it landed (street, an expressway spot's deck, an entrance's ramp, or the main line when the ramp was not found) and the lane. null before any.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "place": { "type": "string" },
+                "landing": { "enum": ["street", "deck", "ramp", "main"] },
+                "lane": { "enum": ["left", "right"] }
+              },
+              "required": ["place", "landing", "lane"],
+              "additionalProperties": false
+            }
+          ]
+        },
         "water": {
           "type": "object",
           "properties": {
@@ -968,6 +993,12 @@
           "minimum": 1,
           "description": "Full-screen passes between the city and the resolve (bloom chain and compose)"
         },
+        "glassPasses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "The windshield's drop pass (with the frame's mipmaps): 1 on a frame from the driver's seat with options.rainGlass on and something on the glass, else 0"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
@@ -1026,6 +1057,7 @@
         "tableWrites",
         "instanceBytes",
         "postPasses",
+        "glassPasses",
         "optics"
       ],
       "additionalProperties": false

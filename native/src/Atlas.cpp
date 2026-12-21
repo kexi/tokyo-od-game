@@ -294,7 +294,7 @@ Finder::Finder(std::span<const Spot> spots) {
         folded.push_back(std::move(f));
     }
 }
-std::vector<int> Finder::find(const std::string& query, std::size_t limit) const {
+std::vector<std::string> searchWords(const std::string& query) {
     // Split before folding, as the Web does: a full-width space (an IME's) parts words too.
     std::vector<std::string> words;
     std::string word;
@@ -313,6 +313,10 @@ std::vector<int> Finder::find(const std::string& query, std::size_t limit) const
         i += size;
     }
     keep();
+    return words;
+}
+std::vector<int> Finder::find(const std::string& query, std::size_t limit) const {
+    const auto words = searchWords(query);
     if (words.empty())
         return {};
     struct Scored {

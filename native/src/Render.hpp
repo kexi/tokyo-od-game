@@ -26,6 +26,9 @@ struct FrameStats {
     // Full-screen passes between the city and the resolve (bloom chain and compose). Not draws:
     // like the sky and the resolve, they are not counted in draws or executions.
     uint64_t postPasses = 0;
+    // The windshield's drop pass with the frame's mipmaps, drawn on the frames glassWet allows.
+    // Counted apart from postPasses, which the 画質 mode alone decides.
+    uint64_t glassPasses = 0;
 };
 class Renderer {
   public:

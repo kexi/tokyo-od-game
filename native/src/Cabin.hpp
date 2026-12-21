@@ -34,13 +34,17 @@ std::array<float, 2> bladeAngles(float swing);
 // leave millimetre steps that make the drops and the wiped edge shimmer as the car moves.
 struct GlassUniforms {
     F4 origin, axisU, axisV, normal;
-    F4 size;   // GLASS_W, GLASS_H (metres along u and v)
+    F4 size;   // GLASS_W, GLASS_H (metres along u and v), 1 when the frame draws the water (glassWet)
     F4 pivots; // the right blade's pivot (u, v), then the left's, in glass metres
     F4 spans;  // the right blade's rIn, rOut, then the left's
     F4 angles; // the right blade's park and current angle φ, then the left's (radians)
 };
 static_assert(sizeof(GlassUniforms) == 128);
 struct Frame;
+// The frame draws the water on the windshield: the driver's seat looking ahead, フロントガラスの雨粒
+// on, and something on the glass. Otherwise the renderers skip the drops, the field upload and the
+// frame's mipmaps, as the Web skips its passes on a dry glass.
+bool glassWet(const Frame& frame);
 // The glass rides the cockpit model's body matrix (Pose::body), so it leans with the car as the
 // driver's eye does; the blades follow Frame::sweep.
 GlassUniforms glassUniforms(const Frame& frame, const CabinLayout& cabin);
