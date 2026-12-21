@@ -145,9 +145,9 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 
 // The autopilot over random trips on the recorded streets of every departure (no other traffic, the
 // city loaded once), each driven in clear weather and in rain: what it books against itself for 合図
-// (第53条), 進路変更禁止 and the street rules must be none, and no street rule's condition may come
-// near its time. Why random trips: the bundled scripts drive a few fixed routes, and the bookings this
-// check found (a lane line crossed for under a metre at a seam, a side street met just before a
+// (第53条), 進路変更禁止, 信号無視, 一時不停止 and the street rules must be none, and no street rule's
+// condition may come near its time. Why random trips: the bundled scripts drive a few fixed routes, and the
+// bookings this check found (a lane line crossed for under a metre at a seam, a side street met just before a
 // junction, a sharp left, a jog run wide in rain) lay on none of them. The seeds are fixed, so a run
 // is repeatable. slowRoadTrips counts the trips whose route runs on a 徐行 road: on the saved surveys
 // none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
@@ -277,6 +277,11 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         // its path keeps the leftmost lane into a right turn until this build plans lanes.
         require(tally.laneChanges == 0,
                 "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
+        // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a
+        // turn's curve, or at the edge of its lane, was passed unseen (Guidance::install), 9 times in
+        // these trips before.
+        require(tally.others == 0, "the autopilot is not booked at a light, a 止まれ or for anything else, "
+                                   "in clear weather and rain");
         // Its route runs on open streets the right way at their speed, so none of the street rules books
         // it: a booking here is the rules reading the car on a road it is not on (有楽町一丁目's closed
         // one-way pieces inside a wide junction, a fork beside a right turn), or the car truly off its

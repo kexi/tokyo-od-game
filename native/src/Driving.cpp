@@ -267,11 +267,13 @@ void Game::checkPhone() {
     if (used)
         book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
 }
-void Game::checkRules(const Pose& before, float dt) {
+void Game::checkRules() {
     if (!prefs.rules || walking || inTaxi()) {
         streetLaw.reset();
         // A lane or heading read before the checks stopped would be compared with one read after.
         segmentLaw.reset();
+        // And no stop line is crossed by the way from there (main.ts: lawPrevPos null while not driving).
+        lawPrevious.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -283,7 +285,8 @@ void Game::checkRules(const Pose& before, float dt) {
     if (hazards)
         indicatorSeen = {seconds, seconds};
     const auto& car = driver.car;
-    const bool jumped = !lawPrevious || distance(*lawPrevious, car.p) >= law::jumpM;
+    const auto previous = lawPrevious;
+    const bool jumped = !previous || distance(*previous, car.p) >= law::jumpM;
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
@@ -316,49 +319,45 @@ void Game::checkRules(const Pose& before, float dt) {
         book(charge(law::Kind::keepLeft), law::keepLeftCooldownMs / 1000);
     if (street.slow)
         book(charge(law::Kind::slow), law::slowCooldownMs / 1000);
-    if (!m)
-        return;
-    const auto& road = graph.roads[m.step.edge];
-    const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
-    if (bumperInRange)
-        checkStopLines(before, m.step, onRoad);
+    checkStopLines(jumped ? std::nullopt : previous, m);
 }
-void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
+void Game::checkStopLines(std::optional<Point> before, const Match& m) {
     const auto& graph = city->graph;
-    const auto& car = driver.car;
-    const auto d = direction();
-    const bool stationaryCar = driver.groundSpeed() < .1f;
-    const auto beforeFront = before.p + heading(before.yaw) * playerBody.halfLength;
-    const auto front = car.p + d * playerBody.halfLength;
-    graph.stopGrid.visit(car.p, 11, [&](int index) {
+    const auto p = driver.car.p;
+    // Remembered wherever the car stands, before any line is looked at: the stop is made short of the
+    // line, on whatever road the car is then located on.
+    const bool standing = std::abs(driver.speed) * 3.6f < law::stoodKmh;
+    if (standing)
+        lastStood = Stood{p, seconds};
+    // On a deck or in an underpass the lines above and below are another level's.
+    const bool otherLevel = m && graph.roads[m.step.edge].layer() != 0;
+    const bool judged = before && !otherLevel;
+    if (!judged)
+        return;
+    const auto from = *before;
+    // Of the car's movement, not of its nose (trafficControl.ts crossed): the nose over the line has
+    // not passed the light, and a car backing over it has. The lines are found from their middles,
+    // so the reach covers half the width of the widest approach.
+    constexpr float halfWidest = 11;
+    graph.stopGrid.visit(mix(from, p, .5f), halfWidest + distance(from, p) * .5f, [&](int index) {
         const auto& stop = graph.stops[index];
-        const bool unrelated = !onRoad && stop.approach != lane;
-        if (unrelated)
+        const float previous = dot(from - stop.line, stop.dir), now = dot(p - stop.line, stop.dir);
+        const bool passed = previous <= 0 && now > 0;
+        if (!passed)
             return;
-        const float alignment = dot(stop.dir, d);
-        const float s = dot(front - stop.line, stop.dir);
-        const bool stopped = stop.mandatory && stationaryCar && s >= -4.5f && s <= .35f;
-        if (stopped) {
-            // The bumper can be outside the painted width when stopped on a
-            // bend. Only project along the vehicle if this is its own approach.
-            const bool inside = alignment >= .64f && stop.covers(front);
-            const bool approaching = stop.approach == lane && alignment >= .5f && s <= 0 &&
-                                     -s <= 4.5f * alignment && stop.covers(front - d * (s / alignment));
-            if (inside || approaching)
-                stops[index] = seconds;
-        }
-        const float previous = dot(beforeFront - stop.line, stop.dir);
-        const bool crossed = alignment >= .64f && s > 0 && previous <= 0 && driver.speed > 0;
-        if (!crossed)
+        const bool within = stop.covers(mix(from, p, -previous / (now - previous)), m.step);
+        if (!within)
             return;
-        const Point intersection = mix(beforeFront, front, -previous / (s - previous));
-        const bool covered = stop.covers(intersection);
-        if (!covered)
+        // 黄 is not booked (plan.ts crossingVerdict): the car may have been too close to stop.
+        const bool red = stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red;
+        if (red)
+            book(charge(law::Kind::signal), law::redLightCooldownMs / 1000);
+        if (!stop.mandatory)
             return;
-        if (stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red)
-            book(charge(law::Kind::signal), 5);
-        if (stop.mandatory && (!stops.contains(index) || seconds - stops.at(index) > 12))
-            book(charge(law::Kind::stopSign), 5);
+        const bool stood = lastStood && seconds - lastStood->at < law::stoodMs / 1000 &&
+                           distance(lastStood->p, stop.line) < law::stoodM;
+        if (!stood)
+            book(charge(law::Kind::stopSign), law::stopSignCooldownMs / 1000);
     });
 }
 void Game::environmentUpdate() {
@@ -773,7 +772,7 @@ void Game::movement(float dt) {
     }
     if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
-    checkRules(before, dt);
+    checkRules();
 }
 void Game::rainOnGlass() {
     if (!prefs.rainGlass) {

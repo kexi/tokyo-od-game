@@ -37,10 +37,10 @@ struct Guidance {
                    const Pose* parked = nullptr);
     Point direction(float offset = 0) const;
     float remaining() const { return std::max(0.f, route.length() - along); }
-    // roadsAhead: also slow in time for each slower road along the route (the autopilot, which the law
-    // judges).
+    // judged: the autopilot's car, which the law judges and the other cars' it does not. It also slows
+    // in time for each slower road along the route, and holds at a red with only its nose over the line.
     float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1,
-                   bool roadsAhead = false);
+                   bool judged = false);
 };
 struct Traffic {
     struct Player {
