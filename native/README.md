@@ -14,6 +14,7 @@ just run-mac
 - 初回は [Dependencies.cmake](Dependencies.cmake) が Apple 公式の [metal-cpp](https://developer.apple.com/metal/cpp/) などを取得し、SHA-256 を照合します。既存のゲームのデータ、モデル、テクスチャと出典をアプリに同梱します。
 - `out/Tokyo Open Drive.app` はローカル用のアドホック署名です。`out/drive` は同じ実行ファイルへのリンクです。Mac 版の実行に Node.js やブラウザは不要です。
 - 通常起動では周囲の地形、建物、街路などをネットワークから読み込みます。タイトル左下の表示で読み込み状態を確認できます。`out/drive --offline` は同梱した道路だけで開始するため、街の見た目や障害物が変わります。
+- シートベルトは外れた状態で始まります。発進の前に B で締めてください（10 km/h を超えると違反になります）。自動運転に切り替えると自動で締まります。
 - セーブ先は `~/Library/Application Support/dev.kexi.tokyo-open-drive/drive.json` です。テストセッションは独立しており、操作を送ったときだけシミュレーションを進めます。
 
 | やりたいこと                 | 通常のキー配置                                       |

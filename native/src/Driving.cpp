@@ -213,23 +213,60 @@ void Game::forgetSignals() {
 }
 void Game::checkHorn(float dt) {
     hornHeld = keys.horn ? hornHeld + dt : 0;
-    if (hornHeld <= .4f)
+    const bool sounded = hornHeld > law::hornHeldS;
+    if (!sounded)
         return;
     // 警音器 (第54条第2項): only to prevent danger. Nobody close ahead means it was not needed.
     const auto p = driver.car.p, d = direction();
     bool danger = false;
     for (const auto& person : traffic.people)
-        danger |= distance(person.pose.p, p) < 20 && dot(person.pose.p - p, d) > 0;
+        danger |= distance(person.pose.p, p) < law::hornPeopleM && dot(person.pose.p - p, d) > 0;
     for (const auto& other : traffic.cars)
-        danger |= distance(other.pose.p, p) < 12;
+        danger |= distance(other.pose.p, p) < law::hornVehiclesM;
     if (!danger)
-        book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
+        book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
+}
+void Game::checkCabin(float dt) {
+    checkHorn(dt);
+    // The speed along the car's forward axis, as main.ts reads vehicle.speedKmh(): negative in reverse,
+    // so backing up books neither.
+    const float kmh = driver.speed * 3.6f;
+    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor).
+    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
+    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
+    const bool dark = daylightAt(prefs.hour()).night > law::noLightsNight;
+    const bool lit =
+        driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel);
+    const bool unlit = dark && kmh > law::noLightsKmh && !automatic && !lit;
+    if (unlit)
+        book(charge(law::Kind::noLights, law::noLightsDetail), law::noLightsCooldownMs / 1000);
+    // 座席ベルト (第71条の3). Why here and not with the street rules below: off the carriageway (a car
+    // park, a forecourt) the belt is judged too, as on the Web.
+    const bool unbelted = kmh > law::seatBeltKmh && !driver.belt;
+    if (unbelted)
+        book(charge(law::Kind::seatBelt, law::seatBeltDetail), law::seatBeltCooldownMs / 1000);
+}
+void Game::checkPhone() {
+    // 携帯電話 (第71条第5号の5): taking it out while the car moves. The Web also counts the 2 s after each
+    // touch (phone.ts isInUse); here the page stops the world, so opening it is the only use there is.
+    const bool atWheel = playing() && !walking && !inTaxi();
+    const bool moving = std::abs(driver.speed) * 3.6f > law::phoneKmh;
+    // main.ts leaves emergency.active out: the call for the injured is exempt (第71条第5号の5 ただし書).
+    const bool calling = accident.has_value();
+    // Why not under the pilot, though the Web books it there: this page is also the menu for the
+    // destination, the missions and the taxi, and a drive the pilot makes stays free of violations
+    // (knowledge/mac-cabin-law.md).
+    const bool used = atWheel && moving && !calling && !automatic;
+    if (used)
+        book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
 }
 void Game::checkRules(const Pose& before, float dt) {
     if (!prefs.rules || walking || inTaxi()) {
         streetLaw.reset();
         // A lane or heading read before the checks stopped would be compared with one read after.
         segmentLaw.reset();
+        // A horn held from before would count the time not driving.
+        hornHeld = 0;
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -245,14 +282,7 @@ void Game::checkRules(const Pose& before, float dt) {
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
-    checkHorn(dt);
-    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor > 0.5).
-    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
-    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
-    const bool dark = daylightAt(prefs.hour()).night > .5f;
-    if (dark && kmh > 5 && !automatic &&
-        !driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel))
-        book(charge(law::Kind::noLights, "夜間に前照灯を消して走行"), 300);
+    checkCabin(dt);
     const auto& graph = city->graph;
     const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
@@ -287,10 +317,6 @@ void Game::checkRules(const Pose& before, float dt) {
     const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
     if (bumperInRange)
         checkStopLines(before, m.step, onRoad);
-    if (!onRoad)
-        return;
-    if (!driver.belt && kmh > 7)
-        book(charge(law::Kind::seatBelt), 60);
 }
 void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
     const auto& graph = city->graph;
@@ -543,6 +569,9 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
     return pilotSide(guide.signals, guide.along, drift);
 }
 void Game::pilot(float dt) {
+    // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
+    // belt fastened the same way, so taking it off with the pilot on does not leave it off.
+    driver.belt = true;
     // A tile can disappear at speed. Keep braking until control can be
     // handed back at rest, even if the next stretch is no longer mapped.
     const bool mapped = !guide.route.empty();

@@ -383,11 +383,15 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
-    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
-    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
-    const int wipers = driver.wipers;
+    // The wiper stalk and the belt stay as the driver left them, as the Web's controls do across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain,
+    // nor its unfastened belt. From a taxi they are the player's own car's.
+    const Driver& own = parked ? *parked : driver;
+    const int wipers = own.wipers;
+    const bool belt = own.belt;
     driver = Driver{};
     driver.wipers = wipers;
+    driver.belt = belt;
     auto& car = driver.car;
     driver.layer = road.layer();
     car.p = spawn.p;
@@ -531,7 +535,10 @@ void Game::action(Action a, int n) {
                               {"weekday", now.weekday},
                               {"weather", prefs.weather},
                               {"traffic", prefs.traffic}});
-        say("W で発進　　M で行き先　　1 で操作方法", false, 5);
+        // The Web asks for the belt before the first drive where the driver works the switches
+        // (toast.beltBeforeStart); this build has no 簡単操作 to fasten it.
+        const string fasten = driver.belt ? "" : "B でシートベルト　　";
+        say(fasten + "W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
     }
     case Resume:
@@ -607,8 +614,7 @@ void Game::action(Action a, int n) {
             door();
         break;
     case Phone:
-        if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book(charge(law::Kind::phone));
+        checkPhone();
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -635,7 +641,6 @@ void Game::action(Action a, int n) {
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
-            driver.belt = true;
             if (mission)
                 mission->approaches.clear();
             replan();

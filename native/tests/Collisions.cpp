@@ -170,6 +170,7 @@ void rearEndWithRules(Game& game, float offset = 0) {
     game.traffic = {};
     game.traffic.replenish = 120;
     game.driver = {};
+    game.driver.belt = true;
     game.driver.speed = 10;
     auto& target = game.traffic.cars.emplace_back();
     target.id = 37;

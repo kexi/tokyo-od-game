@@ -2210,6 +2210,7 @@ void checkPlay(const Catalog& catalog, City& city) {
     game.action(Action::Door);
     require(!game.walking, "return to car");
     game.action(Action::Engine);
+    game.action(Action::Belt);
     game.action(Action::Traffic);
     const Point start = game.position();
     game.keys.throttle = 1;
