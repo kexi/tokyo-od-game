@@ -1102,6 +1102,24 @@ bool City::surveyedRoadway(Point p) const {
     });
     return road && !walk;
 }
+std::optional<float> City::roadwayEdge(Point centre, Point out, float from) const {
+    const auto roadway = [&](float d) { return surveyedRoadway(centre + out * d); };
+    if (!roadway(from))
+        return from;
+    const int steps = int(std::round(float(rules::REACH_OUT) / rules::SCAN_STEP));
+    for (int i = 1; i <= steps; ++i) {
+        float hi = from + float(i) * rules::SCAN_STEP;
+        if (roadway(hi))
+            continue;
+        float lo = hi - rules::SCAN_STEP;
+        for (int k = 0; k < 4; ++k) {
+            const float mid = (lo + hi) * .5f;
+            (roadway(mid) ? lo : hi) = mid;
+        }
+        return hi;
+    }
+    return {};
+}
 bool City::onSidewalk(Point p) const {
     const auto area = surfaceAt(p);
     return area == Feature::Walk || area == Feature::Island;

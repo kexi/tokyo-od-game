@@ -41,6 +41,10 @@ const SIGHT_ACROSS_M = 2.5;
 const ALIGNED = 0.3;
 /** The 103-A's arrow at most this far off straight on (deg, content.ts ArrowAngle). */
 const ARROW_MAX_DEG = 135;
+/** The arrow turns in steps of this (deg). */
+const ARROW_STEP_DEG = 5;
+/** The letters are never smaller than those of a street designed for this speed (km/h). */
+const LETTER_LEAST_KMH = 40;
 
 /**
  * The 103-A's arrow for traffic heading `travel` into a ramp heading `up` (deg, + to the left as
@@ -50,7 +54,7 @@ export function entranceArrowDeg(travel: Vector3, up: Vector3): number {
   const left = leftOf(travel, 1);
   const deg = (Math.atan2(left.dot(up), travel.dot(up)) * 180) / Math.PI;
   const clamped = Math.max(-ARROW_MAX_DEG, Math.min(ARROW_MAX_DEG, deg));
-  return Math.round(clamped / 5) * 5;
+  return Math.round(clamped / ARROW_STEP_DEG) * ARROW_STEP_DEG;
 }
 
 export function planEntranceBoards(
@@ -85,7 +89,7 @@ export function planEntranceBoards(
       continue;
     }
     const arrowDeg = isAligned ? 0 : entranceArrowDeg(along.clone().multiplyScalar(dirSign), up);
-    const letter = letterHeight(Math.max(40, speedLimit(hit.seg)), lanesFor(hit.seg));
+    const letter = letterHeight(Math.max(LETTER_LEAST_KMH, speedLimit(hit.seg)), lanesFor(hit.seg));
     const base = {
       operator: "guide.operator" as const,
       route: routeOf(e),

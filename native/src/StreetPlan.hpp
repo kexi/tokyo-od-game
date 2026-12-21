@@ -1,4 +1,5 @@
 #pragma once
+#include "EntranceBoards.hpp"
 #include "GuidePlan.hpp"
 #include "UtilityPoles.hpp"
 #include <map>
@@ -35,11 +36,16 @@ struct SignalSitePlan {
 };
 struct StreetPlan {
     static constexpr float islandRadius = .7f;
+    // The 歩行者用信号 stand by the 横断歩道 this near the City's centre, the nearest end of the posts'
+    // reaches (the vehicles' signals end at 490 m, the signs and lamps at 510).
+    static constexpr float walkHeadReach = 440;
     vector<Point> signalIslands;
     vector<StreetPost> posts;
     vector<StreetSign> signs;
     vector<SignalSitePlan> heads;
     vector<GuideBoard> guides;
+    // The 103-A・104 before the 都市高速's entrances.
+    vector<entrance::StreetBoard> entranceBoards;
     // The 電柱, planned before every post above, which keeps off them, and stood after them, before
     // the kerbside (City.cpp). Pole i stands as posts[utilityFrom + i] once poles::install() has run.
     poles::Plan utility;

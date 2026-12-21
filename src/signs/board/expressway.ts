@@ -31,6 +31,36 @@ import { ROUTE_FRAME_ASPECT } from "./routeSymbol";
 
 const ARROW_CELL = 1.9;
 
+// The shapes below are in letter heights. The Mac build reads the entrance's from here
+// (native/EntranceBoardRules.cmake), so each number keeps its own `key: number`.
+/** An arrow's stroke and head. */
+const ARROW_SHAPE = { shaft: 0.32, headW: 0.9, headL: 0.66 } as const;
+/** A name block: the 日本字 and the English line under the block's top. */
+const NAME_SHAPE = { top: 0.02, english: 1.1 } as const;
+/**
+ * 103・104. `leastWidthCm` is the figure's board at letters of `figureLetterCm`; the lower band is
+ * `lowerLeast` high or its names' height, and `lowerPad` more.
+ */
+const ENTRANCE_SHAPE = {
+  margin: 0.42,
+  leastWidthCm: 120,
+  figureLetterCm: 20,
+  symbolGap: 0.4,
+  topPad: 0.4,
+  bandRadius: 0.2,
+  operatorTop: 0.2,
+  lowerLeast: 1.4,
+  lowerPad: 1.2,
+  lowerTop: 0.3,
+  arrowGap: 0.3,
+  arrowLength: 1.5,
+  arrowLift: 0.15,
+  textHeight: 0.85,
+  textTop: 0.1,
+} as const;
+/** What the boards call an entrance, before the 104's distance. */
+const ENTRANCE_WORD = "入口";
+
 const arrow = (cx: number, cy: number, angle: number, length: number, h: number): BoxNode => {
   const { dx, dy } = armVector(angle);
   return {
@@ -38,9 +68,9 @@ const arrow = (cx: number, cy: number, angle: number, length: number, h: number)
     colour: "white",
     tail: { x: cx - (dx * length) / 2, y: cy - (dy * length) / 2 },
     tip: { x: cx + (dx * length) / 2, y: cy + (dy * length) / 2 },
-    shaft: 0.32 * h,
-    headW: 0.9 * h,
-    headL: 0.66 * h,
+    shaft: ARROW_SHAPE.shaft * h,
+    headW: ARROW_SHAPE.headW * h,
+    headL: ARROW_SHAPE.headL * h,
   };
 };
 
@@ -59,7 +89,7 @@ function nameNodes(
       font: "xw",
       cm: h,
       x,
-      y: y + 0.02 * h,
+      y: y + NAME_SHAPE.top * h,
       align: "left",
       baseline: "top",
       colour,
@@ -73,7 +103,7 @@ function nameNodes(
       font: "latin",
       cm: romanHeight(h),
       x,
-      y: y + 1.1 * h,
+      y: y + NAME_SHAPE.english * h,
       align: "left",
       baseline: "top",
       colour,
@@ -191,25 +221,27 @@ export function layoutEntrance(
   measure: Measure,
 ): { width: number; height: number; nodes: BoxNode[] } {
   const h = c.letter;
-  const m = 0.42 * h;
+  const shape = ENTRANCE_SHAPE;
+  const m = shape.margin * h;
   const operator: SignName = { ja: ja[c.operator], en: en[c.operator], expressway: false };
   // The band's route symbol: its frame ENTRANCE_ROUTE_SYMBOL of the 日本字 high (an assumption:
   // the cap of 備考一(五)6 is written for 108の2, G5 review W6).
   const symbol = c.route ? (ENTRANCE_ROUTE_SYMBOL.value * h) / ROUTE_FRAME_ASPECT : 0;
-  const topW = m + (symbol > 0 ? symbol + 0.4 * h : 0) + nameWidth(measure, operator, h, "xw") + m;
+  const topW =
+    m + (symbol > 0 ? symbol + shape.symbolGap * h : 0) + nameWidth(measure, operator, h, "xw") + m;
   const lower: SignName[] = [...(c.entranceName ? [c.entranceName] : []), ...c.names];
-  const entranceText = c.distance === null ? "入口" : `入口 ${c.distance}m`;
+  const entranceText = c.distance === null ? ENTRANCE_WORD : `${ENTRANCE_WORD} ${c.distance}m`;
   const lowerW =
     m +
-    (c.angle !== null ? ARROW_CELL * h + 0.3 * h : 0) +
+    (c.angle !== null ? ARROW_CELL * h + shape.arrowGap * h : 0) +
     Math.max(
-      textWidth(measure, "xw", 0.85 * h, entranceText),
+      textWidth(measure, "xw", shape.textHeight * h, entranceText),
       ...lower.map((n) => nameWidth(measure, n, h, "xw")),
     ) +
     m;
-  const width = Math.max((120 * h) / 20, topW, lowerW);
-  const topH = NAME_H(h) + 0.4 * h;
-  const lowerH = Math.max(1.4 * h, lower.length * NAME_H(h)) + 1.2 * h;
+  const width = Math.max((shape.leastWidthCm * h) / shape.figureLetterCm, topW, lowerW);
+  const topH = NAME_H(h) + shape.topPad * h;
+  const lowerH = Math.max(shape.lowerLeast * h, lower.length * NAME_H(h)) + shape.lowerPad * h;
   const height = 2 * m + topH + lowerH;
   const nodes: BoxNode[] = [
     { type: "background", field: "green", letter: h },
@@ -220,7 +252,7 @@ export function layoutEntrance(
       y: m / 2,
       w: width - m,
       h: topH + m / 2,
-      radius: 0.2 * h,
+      radius: shape.bandRadius * h,
       fill: "white",
       stroke: null,
     },
@@ -228,14 +260,15 @@ export function layoutEntrance(
   let x = m;
   if (c.route) {
     nodes.push({ type: "shield", x: x + symbol / 2, y: m + topH / 2, size: symbol, shield: c.route });
-    x += symbol + 0.4 * h;
+    x += symbol + shape.symbolGap * h;
   }
-  nodes.push(...nameNodes(operator, x, m + 0.2 * h, width - x - m, h, "green"));
-  const ly = m + topH + 0.3 * h;
+  nodes.push(...nameNodes(operator, x, m + shape.operatorTop * h, width - x - m, h, "green"));
+  const ly = m + topH + shape.lowerTop * h;
   let lx = m;
   if (c.angle !== null) {
-    nodes.push(arrow(m + (ARROW_CELL * h) / 2, ly + lowerH / 2 - 0.15 * h, c.angle, 1.5 * h, h));
-    lx += ARROW_CELL * h + 0.3 * h;
+    const middle = ly + lowerH / 2 - shape.arrowLift * h;
+    nodes.push(arrow(m + (ARROW_CELL * h) / 2, middle, c.angle, shape.arrowLength * h, h));
+    lx += ARROW_CELL * h + shape.arrowGap * h;
   }
   lower.forEach((n, i) => {
     nodes.push(...nameNodes(n, lx, ly + i * NAME_H(h), width - lx - m, h, "white"));
@@ -244,9 +277,9 @@ export function layoutEntrance(
     type: "text",
     text: entranceText,
     font: "xw",
-    cm: 0.85 * h,
+    cm: shape.textHeight * h,
     x: lx,
-    y: ly + lower.length * NAME_H(h) + 0.1 * h,
+    y: ly + lower.length * NAME_H(h) + shape.textTop * h,
     align: "left",
     baseline: "top",
     colour: "white",

@@ -229,23 +229,13 @@ class Planner {
     // never reads PLATEAU for its poles): 4 of 10 poles at 浅草 and 6 of 10 at 銀座 would stand on the
     // 車道部 PLATEAU draws.
     std::optional<float> offRoadway(Point centre, Point out, float lateral) const {
-        const auto roadway = [&](float d) { return city.surveyedRoadway(centre + out * d); };
-        if (!roadway(lateral))
+        if (!city.surveyedRoadway(centre + out * lateral))
             return lateral;
-        const int steps = int(std::round(float(rules::REACH_OUT) / rules::SCAN_STEP));
-        for (int i = 1; i <= steps; ++i) {
-            float hi = lateral + float(i) * rules::SCAN_STEP;
-            if (roadway(hi))
-                continue;
-            float lo = hi - rules::SCAN_STEP;
-            for (int k = 0; k < 4; ++k) {
-                const float mid = (lo + hi) * .5f;
-                (roadway(mid) ? lo : hi) = mid;
-            }
-            const float at = hi + POLE_SETBACK;
-            return roadway(at) ? std::nullopt : std::optional<float>(at);
-        }
-        return std::nullopt;
+        const auto edge = city.roadwayEdge(centre, out, lateral);
+        if (!edge)
+            return {};
+        const float at = *edge + POLE_SETBACK;
+        return city.surveyedRoadway(centre + out * at) ? std::nullopt : std::optional<float>(at);
     }
     void place(const Line& line) {
         const auto& graph = city.graph;
