@@ -19,7 +19,8 @@ inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
 inline constexpr float pedestrianRadius = .25f;
 
 // What a car can strike, as main.ts hitKind tells them apart for the accident rules. Ground: what the
-// Web build draws in one mesh with the road (kerbs, tunnel walls, parapets, retaining walls).
+// Web build draws in one mesh with the road (kerbs, tunnel walls, parapets, retaining walls), and the
+// kerbside things a car runs over there (pots, flags, boards).
 enum class Struck : uint8_t { Vehicle, Building, Post, Ground };
 
 struct ContactPatch {

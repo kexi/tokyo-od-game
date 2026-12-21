@@ -517,7 +517,9 @@ float Game::stopAhead() const {
     return std::numeric_limits<float>::infinity();
 }
 std::optional<float> Game::wallAhead(float target, float reach) const {
-    constexpr float step = 1.f / 60, longest = 12;
+    // Every other tick of the game. Why not each: the sweep covers the way between two steps, and the
+    // probe drives up to four times a look.
+    constexpr float step = 2.f / frequency, longest = 12;
     const float rain = prefs.rain(environment.weather);
     const auto& route = guide.route;
     Driver probe = driver;
@@ -530,11 +532,13 @@ std::optional<float> Game::wallAhead(float target, float reach) const {
         // beside a ramp (西新宿, 5 m) the route's road was not the one the car stood on, and the ramp's
         // wall lay below what the probe looked at.
         const auto on = route.stepAt(along);
-        if (on) {
+        const bool mapped = bool(on);
+        if (mapped) {
             const auto& road = city->graph.roads[on.edge];
             probe.car.height += road.height(probe.car.p) - road.height(from.p);
         }
-        if (BodySweep(from, probe.car).walls(*city))
+        const bool brushes = BodySweep(from, probe.car).walls(*city).has_value();
+        if (brushes)
             return gone;
         gone += distance(from.p, probe.car.p);
         const bool halted = probe.groundSpeed() < .01f && target < .01f;
@@ -551,7 +555,8 @@ std::optional<float> Game::wallAhead(float target, float reach) const {
 float Game::speedPastWalls(float request) const {
     // Far enough to stop, and the way until the next look.
     const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
-    if (!wallAhead(request, reach))
+    const bool clear = !wallAhead(request, reach);
+    if (clear)
         return std::numeric_limits<float>::infinity();
     constexpr float past = 9;
     for (const float slower : {3.f, 2.f, 1.2f}) {
@@ -681,7 +686,11 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
         person ? isPersonAccident(own * 3.6f, victim * 3.6f) : isBlowAccident(what, after * 3.6f, own * 3.6f);
     // Suppress the repeated impulses of a scrape without masking a
     // subsequent incident of a different kind. Charges have their own timer.
-    auto& last = person ? lastImpact.pedestrian : hit ? lastImpact.vehicle : lastImpact.wall;
+    auto& last = person                   ? lastImpact.pedestrian
+                 : hit                    ? lastImpact.vehicle
+                 : what == Struck::Post   ? lastImpact.post
+                 : what == Struck::Ground ? lastImpact.ground
+                                          : lastImpact.wall;
     constexpr float scrapeS = 2;
     const bool begins = seconds - last.at > scrapeS;
     last.at = seconds;

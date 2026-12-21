@@ -268,7 +268,7 @@ void checkBlowJudgement() {
 // back at `kmh`, under and over the speed at which a car stands.
 void checkPushedCar(const Catalog& catalog) {
     const auto city = straightRoad();
-    const auto runInto = [&](float kmh) {
+    const auto runInto = [&](float kmh, float seconds = 0) {
         Game game(catalog, city);
         settle(game);
         game.driver.speed = -kmh / 3.6f;
@@ -280,9 +280,12 @@ void checkPushedCar(const Catalog& catalog) {
         other.guide.route.append({0, 150});
         game.update(dt);
         require(game.driver.speed * 3.6f > 11, "the blow from behind pushes the car past 11 km/h");
+        for (int i = 0; i < int(seconds * Game::frequency); ++i)
+            game.update(dt);
         return booked(game, law::Kind::safeDriving);
     };
     require(runInto(law::standingKmh * .8f) == 0, "a standing car pushed past 11 km/h books nothing");
+    require(runInto(law::standingKmh * .8f, 5) == 0, "nor does it while it rolls on from the push");
     require(runInto(law::standingKmh * 1.3f) == 1, "a car backing into another is its driver's accident");
 }
 
@@ -325,6 +328,34 @@ void checkFixedBlows(const Catalog& catalog) {
     const auto scraped = meet(Struck::Building, 30, 3, 10, .5f);
     require(scraped.kmh > law::accidentKmh && scraped.gap < .001f, "the car still scrapes along the wall");
     require(scraped.accidents == 1, "one long scrape is one accident, though it outlasts the cooldown");
+}
+
+// A flowerpot, a parapet or a wall met just before must not hide the next thing struck.
+void checkBlowAfterAnother(const Catalog& catalog) {
+    const auto after = [&](Struck first, float firstDegrees, Struck second, float degrees, float kmh) {
+        auto city = straightRoad();
+        city.addWall({2, -400}, {2, 400}, -1, 3, first);
+        city.addWall({-4, -400}, {-4, 400}, -1, 3, second);
+        Game game(catalog, city);
+        settle(game, firstDegrees * rad);
+        auto& driver = game.driver;
+        const auto aside = [&] { return playerBody.reach(heading(driver.car.yaw), {1, 0}); };
+        driver.car.p.x = 2 - aside() - .001f;
+        driver.speed = kmh / 3.6f;
+        game.update(dt);
+        require(game.tickets.empty(), "the first touch books nothing by itself");
+        driver.halt();
+        driver.car.yaw = -degrees * rad;
+        driver.car.p = {-4 + aside() + .001f, 0};
+        driver.speed = kmh / 3.6f;
+        game.update(dt);
+        return booked(game, law::Kind::safeDriving);
+    };
+    require(after(Struck::Ground, 10, Struck::Building, 10, 7) == 1,
+            "brushing a wall right after a parapet or a flowerpot is still an accident");
+    require(after(Struck::Building, 90, Struck::Post, 90, 30) == 1,
+            "a pole run into right after a wall that stopped the car is an accident");
+    require(after(Struck::Ground, 10, Struck::Ground, 10, 7) == 0, "two parapets in a row book nothing");
 }
 
 // 安全運転義務違反 is booked again only once ACCIDENT_COOLDOWN_MS have passed.
@@ -1064,6 +1095,7 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkBlowJudgement();
     checkPushedCar(catalog);
     checkFixedBlows(catalog);
+    checkBlowAfterAnother(catalog);
     checkAccidentCooldown(catalog);
     checkStruckSpeed();
     checkPeopleStruck(catalog);

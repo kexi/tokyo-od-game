@@ -476,12 +476,13 @@ struct Game {
     int trafficWaitTicks = 0;
     // speedPastWalls as last asked (pilot).
     float wallSpeed = std::numeric_limits<float>::infinity();
-    // When each class was last touched, and last told and booked (reportContact).
+    // When each class was last touched, and last told and booked (reportContact). A post and the ground
+    // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
     struct Touch {
         float at = -10, told = -10;
     };
     struct {
-        Touch wall, vehicle, pedestrian;
+        Touch wall, post, ground, vehicle, pedestrian;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;

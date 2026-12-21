@@ -10,6 +10,8 @@ struct Part {
     const char *id, *model;
     float width, depth, height, range;
     std::span<const unsigned> tints;
+    // Whether a car strikes it on the Web (kerbside.ts SOLID).
+    bool collides;
 };
 struct Shares {
     float vending, bikes, car, plants, aircon, garbage, nobori, board, postbox;

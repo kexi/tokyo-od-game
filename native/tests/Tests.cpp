@@ -3307,6 +3307,27 @@ void checkKerbside(City& city, const Catalog& catalog) {
     require(struck(kerbside::fence) == Struck::Post && struck(kerbside::postbox) == Struck::Post &&
                 struck(kerbside::kei) == Struck::Building,
             "a car strikes a guard fence or a post box as a post, a parked car as a wall");
+    for (const auto* part :
+         {&kerbside::pot, &kerbside::planter, &kerbside::noboriA, &kerbside::noboriB, &kerbside::standBoard})
+        require(struck(*part) == Struck::Ground,
+                "a pot, a planter, a flag or a board, which a car runs over on the Web, is no accident");
+    const kerbside::Item rack{&kerbside::bikeRack, {}, {0, 1}}, bike{&kerbside::bike, {}, {0, 1}};
+    require(!rack.solid() && bike.solid() && bike.struckAs() == Struck::Post,
+            "a bicycle rack is struck as the bicycles in it, each a post");
+    int trodden = 0;
+    for (const auto& item : expected) {
+        const bool counted = item.part->collides || !item.solid();
+        if (counted)
+            continue;
+        ++trodden;
+        const auto c = item.corners();
+        require(std::any_of(city.walls.begin(), city.walls.end(),
+                            [&](const auto& wall) {
+                                return wall.a == c[0] && wall.b == c[1] && wall.what == Struck::Ground;
+                            }),
+                "what the Web's car runs over still stops this one, by walls that are not counted");
+    }
+    require(trodden > 0, "the street has pots, flags or boards to check");
     const auto postWalls = std::count_if(city.walls.begin(), city.walls.end(),
                                          [](const auto& wall) { return wall.what == Struck::Post; });
     const auto thinItems = std::count_if(expected.begin(), expected.end(), [](const auto& item) {

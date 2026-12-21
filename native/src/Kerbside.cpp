@@ -12,10 +12,17 @@ bool Item::onApron(Point point) const {
            std::abs(cross(front, offset)) <= width() * .5f;
 }
 bool Item::solid() const {
-    return !overhead() && part != &shutter && part != &garbageNet;
+    // A rack is struck as the bicycles in it. Why not its own walls: they lie on the bicycles' ends and
+    // would be met in their place, so that a blow against the bicycles booked nothing.
+    const bool open = part == &shutter || part == &garbageNet || part == &bikeRack;
+    return !overhead() && !open;
 }
-// main.ts hitKind: a guard fence or a flag's pole stops a car as a post does.
+// main.ts hitKind: a guard fence or a post box stops a car as a post does.
 Struck Item::struckAs() const {
+    // A car on the Web runs over the pots, the flags and the boards, and books nothing. Why not leave out
+    // their walls: this build has always stopped the car at them; only the accident is not its driver's.
+    if (!part->collides)
+        return Struck::Ground;
     const bool thin = std::min(width(), part->depth) * .5f < law::postHalfM;
     return thin ? Struck::Post : Struck::Building;
 }
