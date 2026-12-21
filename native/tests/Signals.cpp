@@ -1455,6 +1455,8 @@ void checkParkingPatrolTimes() {
         const Point p{float(k) * 3, 0};
         const float s = ParkingPatrol::delay(p);
         require(s >= soonestS && s <= latestS, "the pair sets out between 30 and 90 s after the car is left");
+        require(std::abs(s - (soonestS + random01(seedAt(p)) * (latestS - soonestS))) < 1e-3f,
+                "how far into those 60 s is the place's own draw, as Math.random's on the Web");
         delays.insert(int(s / 10));
     }
     require(delays.size() >= 5, "how soon they set out depends on where the car is left");
