@@ -134,41 +134,78 @@ Impact resolveImpact(const ContactPatch& patch, ImpactBody& car, ImpactBody& oth
     return {closing, std::hypot(normal, drag)};
 }
 
+float struckSpeed(const ContactPatch& patch, const ImpactBody& car, float closing, float kg) {
+    // The person's own lever is none: their outline is round, so the blow passes through its middle.
+    const float lever = dot(left(patch.arm), patch.normal);
+    const float inverse = car.inverseMass + lever * lever * car.inverseInertia + 1 / kg;
+    return closing / inverse / kg;
+}
+
 BodySweep::BodySweep(const Pose& from, const Pose& to, VehicleBody dimensions)
     : origin(from.p), destination(to.p), start(heading(from.yaw)), finish(heading(to.yaw)), shape(dimensions),
       height(from.height), rise(to.height - from.height) {
 }
 
-std::optional<ContactPatch> BodySweep::walls(const City& city) const {
-    std::optional<ContactPatch> first;
-    const Point motion = destination - origin;
+float BodySweep::reach() const {
     // A midpoint between adjacent floats rounds to either endpoint. Centre
     // the search on the actual start and allow the whole tick's travel.
-    const float reach = std::hypot(shape.halfLength, shape.halfWidth) + length(motion);
-    city.obstacles.visit(origin, reach, [&](int index) {
-        const auto& wall = city.walls[index];
-        const auto window = heightWindow(*this, wall.bottom - 1.5f, wall.top);
-        if (!window)
-            return;
-        const Point line = wall.b - wall.a;
-        const auto middle = [&](Point p) {
-            return Point{float((double(wall.a.x) + wall.b.x) * .5 - p.x),
-                         float((double(wall.a.z) + wall.b.z) * .5 - p.z)};
-        };
-        const Point gap = middle(origin);
-        const bool far = std::abs(gap.x) > std::abs(line.x) * .5f + reach ||
-                         std::abs(gap.z) > std::abs(line.z) * .5f + reach;
-        if (far)
-            return;
-        const float size = length(line);
-        const auto dir = size > 1e-6f ? line / size : start;
-        const auto patch = intersect(*this, gap, middle(destination), dir, {size * .5f, 0}, *window);
+    return std::hypot(shape.halfLength, shape.halfWidth) + length(destination - origin);
+}
+
+std::optional<ContactPatch> BodySweep::against(const Barrier& wall, float reach) const {
+    const auto window = heightWindow(*this, wall.bottom - 1.5f, wall.top);
+    if (!window)
+        return {};
+    const Point line = wall.b - wall.a;
+    const Point gap = wall.middleFrom(origin);
+    const bool far =
+        std::abs(gap.x) > std::abs(line.x) * .5f + reach || std::abs(gap.z) > std::abs(line.z) * .5f + reach;
+    if (far)
+        return {};
+    const float size = length(line);
+    const auto dir = size > 1e-6f ? line / size : start;
+    auto patch = intersect(*this, gap, wall.middleFrom(destination), dir, {size * .5f, 0}, *window);
+    if (patch)
+        patch->what = wall.what;
+    return patch;
+}
+
+std::optional<ContactPatch> BodySweep::walls(const City& city) const {
+    std::optional<ContactPatch> first;
+    const float around = reach();
+    city.obstacles.visit(origin, around, [&](int index) {
+        const auto patch = against(city.walls[index], around);
         const bool nearer = patch && (!first || patch->fraction < first->fraction ||
                                       (patch->fraction == first->fraction && patch->depth > first->depth));
         if (nearer)
             first = patch;
     });
     return first;
+}
+
+bool WallsNear::meets(const BodySweep& sweep) {
+    const float around = sweep.reach();
+    const bool held = distance(sweep.origin, centre) + around < radius;
+    if (!held)
+        gather(sweep.origin, around + spare);
+    return std::any_of(walls.begin(), walls.end(),
+                       [&](const Barrier* wall) { return sweep.against(*wall, around).has_value(); });
+}
+
+void WallsNear::gather(Point p, float reach) {
+    centre = p;
+    radius = reach;
+    walls.clear();
+    // A little over, so that rounding here never leaves out a wall the sweep itself would try.
+    const float over = reach + .01f;
+    city.obstacles.visit(p, over, [&](int index) {
+        const auto& wall = city.walls[index];
+        const Point line = wall.b - wall.a, gap = wall.middleFrom(p);
+        const bool near = std::abs(gap.x) <= std::abs(line.x) * .5f + over &&
+                          std::abs(gap.z) <= std::abs(line.z) * .5f + over;
+        if (near)
+            walls.push_back(&wall);
+    });
 }
 
 std::optional<ContactPatch> BodySweep::vehicle(const Pose& other, VehicleBody dimensions) const {

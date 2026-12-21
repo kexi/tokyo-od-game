@@ -27,7 +27,9 @@ void checkRainGlass();
 void checkArrival(const tokyo::Catalog& catalog, const tokyo::City& city);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
-void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart);
+// `firstTrip` of each departure on: the ones before are drawn and not driven.
+void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
+                     int firstTrip = 1);
 void checkPoles();
 void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).

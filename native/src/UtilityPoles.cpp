@@ -445,7 +445,7 @@ void install(City& city) {
     street.utilityFrom = street.posts.size();
     // An octagon whose sides touch the pole at the ground: no gap a car's corner slips through, and the
     // walls stay 8 per pole. Why not a round Barrier: the walls already stop every car and walker
-    // (Collision.cpp), and a contact with them is told, not ticketed, as with any other post.
+    // (Collision.cpp), and Struck::Post has a contact judged as the Web's round post is.
     const float corner = radiusGround / std::cos(pi / 8);
     int transformers = 0, closures = 0;
     std::array<int, 5> bands{};
@@ -455,7 +455,7 @@ void install(City& city) {
         for (int k = 0; k < 8; ++k) {
             const Point a = site.p + heading(pi / 8 + float(k) * pi / 4) * corner;
             const Point b = site.p + heading(pi / 8 + float(k + 1) * pi / 4) * corner;
-            city.addWall(a, b, site.foot - SUNK, site.foot + height);
+            city.addWall(a, b, site.foot - SUNK, site.foot + height, Struck::Post);
         }
         transformers += int(site.transformer);
         closures += int(site.closure);

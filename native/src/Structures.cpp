@@ -96,9 +96,9 @@ void City::buildRailway() {
         const auto l = left(d);
         for (int sign : {-1, 1}) {
             const auto edge = p + l * (sign * .69f);
-            addWall(edge - d * .71f, edge + d * .71f, base, y);
+            addWall(edge - d * .71f, edge + d * .71f, base, y, Struck::Ground);
             const auto end = p + d * (sign * .71f);
-            addWall(end - l * .69f, end + l * .69f, base, y);
+            addWall(end - l * .69f, end + l * .69f, base, y, Struck::Ground);
         }
     };
     for (const auto& area : polygons) {
@@ -294,7 +294,8 @@ void City::buildRetainingWalls() {
         }
     }
     for (const auto& [a, b] : retaining)
-        addWall(a.face, b.face, std::min(a.lower, b.lower) - .5f, std::max(a.upper, b.upper) + .9f);
+        addWall(a.face, b.face, std::min(a.lower, b.lower) - .5f, std::max(a.upper, b.upper) + .9f,
+                Struck::Ground);
 }
 std::optional<float> City::terraceHeight(Point p) const {
     std::optional<float> result;
