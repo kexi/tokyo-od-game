@@ -1377,6 +1377,43 @@ void checkSectionRules(const Catalog& catalog) {
             "a street takes every 規制 drawn on its line, not only the first of them");
     require(banAt(city, tower) == law::Kind::parkingNoStop,
             "a car left there stands where stopping is prohibited");
+    // The crosswalks and junctions of the real streets, on the centre line of a road that touches them.
+    const auto& graph = city.graph;
+    const auto stands = [&](int edge, Point p) {
+        const auto& on = graph.roads[size_t(edge)];
+        Pose car;
+        car.p = p;
+        car.height = on.height(p);
+        const auto found = parkedRoad(graph, car, on.layer());
+        // Where two roads overlap the other may be the one found; only this one is asked about.
+        return found.step.edge == edge ? parkingBan(city, found) : law::Kind::parkingNoStop;
+    };
+    int crosswalks = 0, legs = 0;
+    for (const auto& crossing : city.crossings) {
+        const bool onStreet = crossing.edge >= 0 && graph.roads[size_t(crossing.edge)].layer() == 0;
+        if (!onStreet)
+            continue;
+        const auto& street = graph.roads[size_t(crossing.edge)];
+        ++crosswalks;
+        require(stands(crossing.edge, nearest(crossing.center(), street.a, street.b)) ==
+                    law::Kind::parkingNoStop,
+                "on every crosswalk of the bundled streets stopping is prohibited");
+    }
+    for (const auto& node : graph.nodes) {
+        if (!node.junction())
+            continue;
+        for (const auto& leg : node.out) {
+            const auto& street = graph.roads[size_t(leg.edge)];
+            const bool measured = street.layer() == 0 && street.length() > 3;
+            if (!measured)
+                continue;
+            ++legs;
+            require(stands(leg.edge, street.start(leg.sign) + street.direction(leg.sign) * 3) ==
+                        law::Kind::parkingNoStop,
+                    "3 m into every street of every junction stopping is prohibited");
+        }
+    }
+    require(crosswalks > 500 && legs > 1000, "the bundled streets have crosswalks and junctions to look at");
 }
 
 void checkParkingPatrolTimes() {
