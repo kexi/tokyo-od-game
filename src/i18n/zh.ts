@@ -23,6 +23,11 @@ export const zh: Messages = {
   "title.keys": "W/↑ 油门 · S/↓ 刹车/倒车 · A D/← → 转向 · Space 手刹 · R 复位",
   "title.release": "版本 {version}（{commit}）· {date} 发布",
   "title.releaseNoDate": "版本 {version}（{commit}）",
+  "title.releaseNotes": "更新内容",
+  "releaseNotes.title": "更新说明",
+  "releaseNotes.version": "版本 {version} · {date}",
+  "releaseNotes.current": "当前版本",
+  "releaseNotes.other": "更新说明只有日语和英语，这里显示英语版。",
   "title.rotate": "📱↻ 请将设备横过来",
 
   "ai.reason.ios": "iOS 设备内存不足",

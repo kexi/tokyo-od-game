@@ -17,9 +17,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",     "road",   "paused", "settings", "map",
-                                   "locations", "phone",  "help",   "credits",  "parking",
-                                   "report",    "record", "replay", "startMap", "wideMap"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",    "locations",
+                                   "phone",  "help",     "credits", "parking",  "report", "record",
+                                   "replay", "startMap", "wideMap", "notes"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
