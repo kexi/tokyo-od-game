@@ -268,6 +268,19 @@ import { PursuitDirector } from "./game/pursuitDirector";
 import { isEnforcing } from "./game/pursuitEscalation";
 import { loadPursuitModels, PursuitScene } from "./game/pursuitScene";
 import type { StopSite } from "./game/trafficStop";
+import {
+  HORN_COOLDOWN_MS,
+  HORN_HELD_S,
+  HORN_PEOPLE_M,
+  HORN_VEHICLES_M,
+  NO_LIGHTS_COOLDOWN_MS,
+  NO_LIGHTS_KMH,
+  NO_LIGHTS_NIGHT,
+  PHONE_COOLDOWN_MS,
+  PHONE_KMH,
+  SEAT_BELT_COOLDOWN_MS,
+  SEAT_BELT_KMH,
+} from "./game/cabinLaw";
 import { CarControls, type AutoContext } from "./game/carControls";
 import { Cockpit } from "./game/cockpit";
 import { CHARM_TIP, firstCharmTip, MirrorCharms } from "./game/mirrorCharm";
@@ -5583,23 +5596,28 @@ async function main(): Promise<void> {
       }
 
       // 無灯火 (第52条): at night with the headlights switched off.
-      if (env.nightFactor > 0.5 && speed > 5 && !autopilot && !controls.headlightsOn(true))
-        book(VIOLATIONS.noLights, now, 5 * 60_000, inJapanese("violationDetail.noLights"));
+      if (
+        env.nightFactor > NO_LIGHTS_NIGHT &&
+        speed > NO_LIGHTS_KMH &&
+        !autopilot &&
+        !controls.headlightsOn(true)
+      )
+        book(VIOLATIONS.noLights, now, NO_LIGHTS_COOLDOWN_MS, inJapanese("violationDetail.noLights"));
       // 座席ベルト (第71条の3).
-      if (speed > 10 && !controls.belt)
-        book(VIOLATIONS.seatBelt, now, 10 * 60_000, inJapanese("violationDetail.seatBelt"));
+      if (speed > SEAT_BELT_KMH && !controls.belt)
+        book(VIOLATIONS.seatBelt, now, SEAT_BELT_COOLDOWN_MS, inJapanese("violationDetail.seatBelt"));
       // 警音器 (第54条第2項): only to prevent danger; nobody close ahead means it was not needed.
-      if (hornFor > 0.4) {
+      if (hornFor > HORN_HELD_S) {
         const fwd = carForward;
         const isDanger =
           pedestrians.list.some((q) => {
             const d = q.object.position.clone().sub(carPos);
-            return d.length() < 20 && d.dot(fwd) > 0;
-          }) || traffic.positions().some((q) => q.distanceTo(carPos) < 12);
+            return d.length() < HORN_PEOPLE_M && d.dot(fwd) > 0;
+          }) || traffic.positions().some((q) => q.distanceTo(carPos) < HORN_VEHICLES_M);
         // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (src/rules/street/horn.ts) it is the law's.
         const isRequired = rules.rule<HornRule>("horn")?.isRequired(now) ?? false;
         if (!isDanger && !isRequired)
-          book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
+          book(VIOLATIONS.hornMisuse, now, HORN_COOLDOWN_MS, inJapanese("violationDetail.horn"));
       }
 
       // Waiting while someone walks across in front: they may thank the driver (once each).
@@ -5660,8 +5678,8 @@ async function main(): Promise<void> {
 
     // Working the phone while the car moves (in its holder it is fine); emergency calls to rescue
     // the injured are exempt.
-    if (isInCar && phone.isInUse(now) && Math.abs(speed) > 5 && !emergency.active) {
-      book(VIOLATIONS.phone, now, 30000);
+    if (isInCar && phone.isInUse(now) && Math.abs(speed) > PHONE_KMH && !emergency.active) {
+      book(VIOLATIONS.phone, now, PHONE_COOLDOWN_MS);
     }
     // Tokyo's environmental ordinance: switch the engine off when stopped for a while.
     // Not under the loading screen, which holds the car: its 20 s ran out there and the engine went off
