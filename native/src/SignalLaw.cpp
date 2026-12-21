@@ -116,14 +116,24 @@ bool alike(const Road& a, int signA, const Road& b, int signB) {
     const bool place = std::abs(a.laneOffset(signA, 0) - b.laneOffset(signB, 0)) < sameLaneM;
     return count && width && place;
 }
-// laneChangeSide's "the same segment": the same piece the same way, or the next piece of the street
-// in the way the car goes, its lanes laid out alike.
-bool sameStreet(const Graph& graph, const SignalLaw::HeldLane& held, const SignalLaw::HeldLane& now) {
-    const bool samePiece = held.edge == now.edge && held.sign == now.sign;
+} // namespace
+
+bool sameSegment(const Graph& graph, Step held, int heldCounting, Step now, int nowCounting) {
+    const bool samePiece = held == now;
     if (samePiece)
         return true;
-    const bool next = onward(graph, {held.edge, held.sign}) == Step{now.edge, now.sign};
-    return next && alike(graph.roads[held.edge], held.counting, graph.roads[now.edge], now.counting);
+    const bool sameChain = graph.chainOf(held.edge).chain == graph.chainOf(now.edge).chain;
+    const bool sameWay = graph.chainWay(held.edge, held.sign) == graph.chainWay(now.edge, now.sign);
+    // Why the chain rather than only the next piece (as b0 compared): it is the Web build's unit, the
+    // segment, and it holds without assuming that two looks fall on neighbouring pieces.
+    return sameChain && sameWay &&
+           alike(graph.roads[held.edge], heldCounting, graph.roads[now.edge], nowCounting);
+}
+
+namespace {
+// laneChangeSide's "the same segment" for the lanes the 合図 check holds.
+bool sameStreet(const Graph& graph, const SignalLaw::HeldLane& held, const SignalLaw::HeldLane& now) {
+    return sameSegment(graph, {held.edge, held.sign}, held.counting, {now.edge, now.sign}, now.counting);
 }
 } // namespace
 
@@ -165,29 +175,41 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     return events;
 }
 
+bool SignalLaw::turning(const Graph& graph, const SignalSample& sample) const {
+    const auto& m = sample.road;
+    if (!m || !turnWatch)
+        return false;
+    const Point along = graph.roads[m.step.edge].direction(m.step.sign);
+    const Point roadAlong = along * (dot(sample.facing, along) >= 0 ? 1.f : -1.f);
+    return distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
+           turnClass(turnWatch->in, roadAlong) != Turn::Straight;
+}
+
+CountedLane countedLane(const Graph& graph, const Match& m, Point facing) {
+    const auto& road = graph.roads[m.step.edge];
+    const float align = dot(facing, road.direction(m.step.sign));
+    const int dir = align > 0 ? 1 : -1;
+    // laneCountedIn: the road's own lanes, counted from the left of the way the car goes (lateral *
+    // sign(align)). Why not the lanes of `travel`: against a one-way street there are none, and the
+    // Web build counts that street's lanes mirrored.
+    return {
+        {m.step.edge, m.step.sign * dir}, m.step.sign, laneOf(road, m.step.sign, m.side * float(dir)), align};
+}
+
 std::optional<SignalLaw::HeldLane> SignalLaw::count(const Graph& graph, const SignalSample& sample) const {
     const auto& m = sample.road;
     if (!m)
         return std::nullopt;
     const auto& road = graph.roads[m.step.edge];
-    const Point along = road.direction(m.step.sign);
-    const float align = dot(sample.facing, along);
-    const int dir = align > 0 ? 1 : -1;
+    const auto lane = countedLane(graph, m, sample.facing);
     // isInTurn: within TURN_JUDGED_M of the node on a street that leaves the approach other than
     // straight on (a slight bend to the right too), no lane is counted.
-    const Point roadAlong = along * (align >= 0 ? 1.f : -1.f);
-    const bool turning = turnWatch && distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
-                         turnClass(turnWatch->in, roadAlong) != Turn::Straight;
-    const bool runsAlong = sample.route || std::abs(align) > law::laneAlong;
-    const bool counting =
-        sample.kmh > law::laneCountKmh && !turning && road.lanes(m.step.sign) >= 2 && runsAlong;
+    const bool runsAlong = sample.route || std::abs(lane.align) > law::laneAlong;
+    const bool counting = sample.kmh > law::laneCountKmh && !turning(graph, sample) &&
+                          road.lanes(m.step.sign) >= 2 && runsAlong;
     if (!counting)
         return std::nullopt;
-    // laneCountedIn: the road's own lanes, counted from the left of the way the car goes (lateral *
-    // sign(align)). Why not the lanes of `travel`: against a one-way street there are none, and the
-    // Web build counts that street's lanes mirrored.
-    return HeldLane{m.step.edge, m.step.sign * dir, laneOf(road, m.step.sign, m.side * float(dir)),
-                    m.step.sign};
+    return HeldLane{lane.travel.edge, lane.travel.sign, lane.lane, lane.counting};
 }
 
 std::optional<LaneChanged> SignalLaw::change(const Graph& graph, const HeldLane& now, float side) const {
@@ -205,6 +227,62 @@ int SignalLaw::crossing(const Graph& graph, const SignalSample& sample) const {
     const auto counted = count(graph, sample);
     const auto changed = counted ? change(graph, *counted, sample.road.side) : std::nullopt;
     return changed ? changed->side : 0;
+}
+
+SegmentEvents SegmentLaw::step(const Graph& graph, const SegmentSample& sample) {
+    if (sample.jumped)
+        track.reset();
+    return {changedLane(graph, sample), turnedBack(graph, sample)};
+}
+
+bool SegmentLaw::changedLane(const Graph& graph, const SegmentSample& sample) {
+    const auto& m = sample.road;
+    const Road* road = m ? &graph.roads[m.step.edge] : nullptr;
+    // isLaneChangeBanned (src/world/laneChange.ts): yellow between the lanes, two or more of them.
+    const bool banned = road && road->noChange && road->lanes(m.step.sign) >= 2;
+    if (!banned) {
+        track.reset();
+        return false;
+    }
+    const auto now = countedLane(graph, m, sample.facing);
+    const bool counting =
+        sample.kmh > law::laneChangeMinKmh && std::abs(now.align) > law::laneChangeAlign && !sample.turning;
+    if (!counting) {
+        track.reset();
+        return false;
+    }
+    // From lane to lane only: coming in over the edge or the centre line (a turn's curve, a street
+    // that widens) crosses no yellow lane line.
+    const int lanes = road->lanes(now.counting);
+    const auto isLane = [&](int lane) { return lane >= 0 && lane < lanes; };
+    const bool changed = track &&
+                         sameSegment(graph, track->travel, track->counting, now.travel, now.counting) &&
+                         track->lane != now.lane && isLane(track->lane) && isLane(now.lane);
+    track = now;
+    return changed;
+}
+
+bool SegmentLaw::turnedBack(const Graph& graph, const SegmentSample& sample) {
+    const auto& m = sample.road;
+    const bool otherStreet = heading && m && graph.chainOf(m.step.edge).chain != heading->chain;
+    if (otherStreet)
+        heading.reset();
+    if (!m)
+        return false;
+    const auto& road = graph.roads[m.step.edge];
+    // Against the road's own direction, as the Web build's align is against the segment's. Why not
+    // the located step's: on a two-way road locate picks the step the car faces along, so the
+    // alignment against it stays positive through a U-turn.
+    const float align = dot(sample.facing, road.direction());
+    const bool reading = std::abs(align) > law::uturnAlign && sample.kmh > law::uturnMinKmh;
+    if (!reading)
+        return false;
+    const int chain = graph.chainOf(m.step.edge).chain;
+    const int way = graph.chainWay(m.step.edge, align > 0 ? 1 : -1);
+    const bool flipped = heading && heading->chain == chain && heading->way != way &&
+                         sample.seconds - heading->at < law::uturnWithinMs / 1000;
+    heading = Heading{chain, way, sample.seconds};
+    return flipped && road.noUturn;
 }
 
 SignalSample routeSample(const Graph& graph, const Route& route, float at, float kmh, float seconds,
