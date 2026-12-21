@@ -50,9 +50,25 @@ struct Mouth {
     // Whether the ramp goes the street's way rather than across it.
     bool aligned = false;
 };
-// The street at grade nearest the ramp's ground end, for a ramp heading `up`. Why not one that starts at
-// a dead end there: the bundled map draws the ramps of 芝公園入口 and 汐留入口 as streets of their own,
-// nearer than the street beside them, and no traffic comes along them to read a board.
+// Whether the line `way` is driven along starts at a dead end nearer behind `room` m of it than any 104
+// stands, with no junction between: no traffic comes along it to read a board.
+bool startsNear(const Graph& graph, Step way, float room) {
+    const auto nearest = float(*std::ranges::min_element(advanceBefore));
+    while (room < nearest) {
+        const auto& legs = graph.nodes[size_t(graph.roads[size_t(way.edge)].endNode(-way.sign))].out;
+        if (legs.size() < 2)
+            return true;
+        if (legs.size() > 2)
+            return false;
+        const auto leg = legs[0].edge == way.edge ? legs[1] : legs[0];
+        way = {leg.edge, -leg.sign};
+        room += graph.roads[size_t(way.edge)].length();
+    }
+    return false;
+}
+// The street at grade nearest the ramp's ground end, for a ramp heading `up`. Why not one that starts
+// there: the bundled map draws the ramps of 芝公園入口 and 汐留入口 as streets of their own, and beside
+// 汐留入口 a line of 38 m joined to nothing, all nearer than the street the ramp leaves.
 Mouth streetAt(const Graph& graph, Point mouth, Point up) {
     Mouth best;
     graph.edges.visit(mouth, STREET_REACH_M, [&](int id) {
@@ -68,8 +84,7 @@ Mouth streetAt(const Graph& graph, Point mouth, Point up) {
         // Across the street: the travel that turns left into the ramp. Why not the right turn too: it
         // crosses the oncoming lanes, and the board stands on the left kerb of the street it guides.
         const int sign = dot(aligned ? along : left(along), up) >= 0 ? 1 : -1;
-        const bool startsHere = graph.nodes[size_t(road.endNode(-sign))].out.size() < 2;
-        if (startsHere)
+        if (startsNear(graph, {id, sign}, distance(road.start(sign), q)))
             return;
         best = {id, sign, q, gap, aligned};
     });

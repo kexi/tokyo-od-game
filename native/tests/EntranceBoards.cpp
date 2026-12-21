@@ -290,10 +290,13 @@ void checkWays() {
             r.b.z += 5;
         }
         roads.push_back(street({0, 0}, {80, -8}));
+        // Beside it a line joined to nothing, in two pieces as the graph cuts its lines.
+        roads.push_back(street({-30, 2}, {-6, 2}));
+        roads.push_back(street({-6, 2}, {8, 2}));
     });
     const auto beside = entrance::planStreetBoards(city, empty());
     require(beside.size() == 2 && near(of(beside, Kind::Direction)->pole, {-15, -1.9f}, .2f),
-            "a line that starts at the ramp's mouth is not the street before it");
+            "a line that starts near the ramp's mouth is not the street before it");
 }
 void checkWalk() {
     // The street before the 160 m junction turns off: 150 m is reached, 180 m is not.
