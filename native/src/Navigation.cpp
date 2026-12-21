@@ -2,6 +2,7 @@
 #include "Collision.hpp"
 #include "LawRules.hpp"
 #include "SignalLaw.hpp"
+#include "StreetChains.hpp"
 #include <queue>
 #include <unordered_set>
 
@@ -188,6 +189,28 @@ void linkThroughRoads(Graph& graph) {
             pending.push({leg.edge, -leg.sign});
     }
 }
+// Numbers the streets from junction to junction (Graph::chainLinks) on the finished graph: the
+// ramp feet and the underpasses rejoin nodes after the roads are laid. Why not the chains alone: they
+// leave out a street of 0.5 m or less, and every road needs a number for the rules to compare.
+void linkChains(Graph& graph) {
+    graph.chainLinks.assign(graph.roads.size(), {});
+    const auto every = [](const Road&) { return true; };
+    const auto joined = [](const Road&, const Road&) { return true; };
+    int count = 0;
+    for (const auto& chain : chains(graph, every, joined)) {
+        for (size_t k = 0; k < chain.roads.size(); ++k) {
+            const int road = chain.roads[k];
+            const bool alongChain = graph.roads[size_t(road)].from == chain.nodes[k];
+            graph.chainLinks[size_t(road)] = {count, alongChain ? 1 : -1};
+        }
+        ++count;
+    }
+    for (auto& link : graph.chainLinks) {
+        const bool unlinked = link.chain < 0;
+        if (unlinked)
+            link.chain = count++;
+    }
+}
 } // namespace
 
 void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
@@ -274,6 +297,7 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     fitStreets(pavement);
     joinUnderpasses();
     linkThroughRoads(*this);
+    linkChains(*this);
 }
 
 Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGround,
