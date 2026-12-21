@@ -291,11 +291,21 @@ void checkPushedCar(const Catalog& catalog) {
     require(runInto(law::standingKmh * 1.3f) == 1, "a car backing into another is its driver's accident");
 }
 
+// Whether the car has touched anything fixed at all. Why not a sweep between the car before a tick and
+// after it: Game::contacts has already put the car back clear of what it touched. Why not the tickets or
+// the log alone: a touch under law::accidentKmh leaves neither.
+bool touchedFixed(const Game& game) {
+    const auto& touches = game.touches();
+    constexpr float never = Game::Touch{}.at;
+    return touches.wall.at > never || touches.post.at > never || touches.ground.at > never;
+}
+
 // Something fixed 2 m to the car's right, met at an angle, held against for a while.
 void checkFixedBlows(const Catalog& catalog) {
     struct Outcome {
         int accidents;
         float kmh, gap;
+        bool touched, told;
     };
     const auto meet = [&](Struck what, float kmh, float degrees, float held, float gas = 0) {
         auto city = straightRoad();
@@ -315,7 +325,9 @@ void checkFixedBlows(const Catalog& catalog) {
             game.keys.turn = gas > 0 ? .1f : 0.f;
             game.update(dt);
         }
-        return Outcome{booked(game, law::Kind::safeDriving), driver.groundSpeed() * 3.6f, gap()};
+        const auto& post = game.touches().post;
+        return Outcome{booked(game, law::Kind::safeDriving), driver.groundSpeed() * 3.6f, gap(),
+                       touchedFixed(game), post.told == post.at};
     };
     const auto brushed = meet(Struck::Building, 6, 10, 0);
     require(brushed.accidents == 1 && brushed.kmh > law::accidentKmh && brushed.kmh < 6,
@@ -324,7 +336,9 @@ void checkFixedBlows(const Catalog& catalog) {
     const auto walled = meet(Struck::Building, 50, 90, 0);
     require(walled.accidents == 0 && walled.kmh < 1, "a wall that stops the car dead books nothing");
     require(meet(Struck::Post, 50, 90, 0).accidents == 1, "a post that stops the car dead is an accident");
-    require(meet(Struck::Post, 4, 90, 0).accidents == 0, "bumping a post at 4 km/h is not");
+    const auto bumped = meet(Struck::Post, 4, 90, 0);
+    require(bumped.accidents == 0 && bumped.touched && !bumped.told,
+            "bumping a post at 4 km/h is not, though it is a touch, seen in Game::touches alone");
     require(meet(Struck::Ground, 50, 20, 1).accidents == 0,
             "scraping a tunnel wall or a parapet books nothing");
     const auto scraped = meet(Struck::Building, 30, 3, 10, .5f);
@@ -547,15 +561,15 @@ void checkPilotPastPosts(const Catalog& catalog) {
             each(from, game.driver.car);
         }
         const bool arrived = game.record.trips == 1;
-        return std::tuple{planned, arrived, booked(game, law::Kind::safeDriving)};
+        return std::tuple{planned, arrived, booked(game, law::Kind::safeDriving), touchedFixed(game)};
     };
     using Moves = vector<std::pair<Pose, Pose>>;
     const auto unhindered = [&](Turn turn) {
         Moves moves;
         const auto open = corner(turn, {});
-        const auto [mapped, reached, none] =
+        const auto [mapped, reached, accidents, touched] =
             drive(turn, open, [&](const Pose& from, const Pose& to) { moves.emplace_back(from, to); });
-        require(mapped && reached && none == 0, "the pilot rounds the open corner");
+        require(mapped && reached && accidents == 0 && !touched, "the pilot rounds the open corner");
         return moves;
     };
     // How many of `posts` the car would brush at full speed though its route clears them.
@@ -568,15 +582,15 @@ void checkPilotPastPosts(const Catalog& catalog) {
             });
             if (!wide)
                 continue;
-            bool touched = false;
-            const auto [clear, arrived, accidents] = drive(turn, city, [&](const Pose& from, const Pose& to) {
-                touched |= BodySweep(from, to).walls(city).has_value();
-            });
+            const auto [clear, arrived, accidents, touched] =
+                drive(turn, city, [](const Pose&, const Pose&) {});
             if (!clear)
                 continue;
             ++brushed;
-            require(accidents == 0 && !touched,
-                    "the pilot slows or stops short of a pole its route clears and its car would not");
+            require(
+                accidents == 0 && !touched,
+                "the pilot slows past or stops short of a pole its route clears and its car at full speed "
+                "would not, without touching it even at a crawl");
         }
         return brushed;
     };
@@ -609,6 +623,21 @@ void checkPilotPastPosts(const Catalog& catalog) {
         }
         require(passes(bend, free, grazed) > 100, "poles stand where the pilot's car would just graze them");
     }
+    // Poles the car has 4 to 6 cm to spare of. A look ahead at half the game's rate steers a little
+    // otherwise than the car will, takes them to be in the way and stops for good short of each: the 2 cm
+    // of margin hide that from the poles above.
+    struct Beside {
+        Turn turn;
+        Point pole;
+    };
+    constexpr Turn left45{45, 4.3f};
+    for (const auto& [turn, pole] : {Beside{left45, {2.6f, -2.366f}}, Beside{left45, {2.709f, -1.943f}},
+                                     Beside{left45, {2.844f, -1.525f}}, Beside{square, {2.668f, -6.347f}}}) {
+        const auto [clear, arrived, accidents, touched] =
+            drive(turn, corner(turn, pole), [](const Pose&, const Pose&) {});
+        require(clear && arrived && accidents == 0 && !touched,
+                "the look ahead drives its car at the game's own rate, and passes a pole the car clears");
+    }
 }
 
 // Two poles that leave the car a centimetre on either side, on a straight street.
@@ -624,10 +653,18 @@ void checkPilotThroughGap(const Catalog& catalog) {
         const float inner = x + side * (playerBody.halfWidth + .01f);
         city.addWall({inner, 29.9f}, {inner, 30.1f}, -1, 8, Struck::Post);
     }
-    for (int i = 0; i < 90 * Game::frequency && game.automatic; ++i)
+    // The fastest the car went with any of it between the poles.
+    float fastestKmh = 0;
+    for (int i = 0; i < 90 * Game::frequency && game.automatic; ++i) {
         game.update(dt);
-    require(game.record.trips == 1 && game.tickets.empty(),
-            "the pilot creeps through a gap the car just fits, and strikes nothing");
+        const bool between = std::abs(game.driver.car.p.z - 30) < playerBody.halfLength + .1f;
+        if (between)
+            fastestKmh = std::max(fastestKmh, game.driver.groundSpeed() * 3.6f);
+    }
+    require(game.record.trips == 1 && game.tickets.empty() && !touchedFixed(game),
+            "the pilot gets through a gap the car just fits, and touches neither pole");
+    require(fastestKmh > 0 && fastestKmh < law::accidentKmh,
+            "it creeps between them, too slow for a touch to be an accident");
 }
 
 void checkHeightTransition() {

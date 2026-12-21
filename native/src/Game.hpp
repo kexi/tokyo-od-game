@@ -357,6 +357,16 @@ struct Game {
     int laneChangesWaived = 0;
     // How long each street rule's condition has held at this look (checkRules).
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
+    // When each class was last touched, and last told and booked (reportContact). A post and the ground
+    // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
+    struct Touch {
+        float at = -10, told = -10;
+    };
+    struct Touches {
+        Touch wall, post, ground, vehicle, pedestrian;
+    };
+    // A touch too slight to be told moves `at` alone, so this is the one place it is seen.
+    const Touches& touches() const { return lastImpact; }
     RoadForm form = RoadForm::Street;
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
@@ -478,14 +488,7 @@ struct Game {
     int trafficWaitTicks = 0;
     // speedPastWalls as last asked (pilot).
     float wallSpeed = std::numeric_limits<float>::infinity();
-    // When each class was last touched, and last told and booked (reportContact). A post and the ground
-    // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
-    struct Touch {
-        float at = -10, told = -10;
-    };
-    struct {
-        Touch wall, post, ground, vehicle, pedestrian;
-    } lastImpact;
+    Touches lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).

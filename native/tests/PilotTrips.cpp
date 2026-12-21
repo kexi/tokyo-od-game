@@ -65,7 +65,17 @@ struct Weather {
 };
 constexpr Weather weathers[] = {{0, "clear"}, {2, "rain"}};
 
+// What the car touched (Game::touches), with the speed it came at. A touch under law::accidentKmh is
+// neither told nor booked: it only stops the car and switches the autopilot off.
+struct Contact {
+    const char* what;
+    float speedKmh;
+    bool told;
+    Point p;
+};
+
 struct Outcome {
+    vector<Contact> contacts;
     bool started = false, arrived = false;
     float seconds = 0;
     int laneChangesWaived = 0;
@@ -114,7 +124,18 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     });
     size_t seen = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
+        const auto before = game.touches();
+        const float speedKmh = game.driver.groundSpeed() * 3.6f;
         game.update(dt);
+        const auto& after = game.touches();
+        const auto touch = [&](const char* what, Game::Touch was, Game::Touch now) {
+            const bool touched = now.at != was.at;
+            if (touched)
+                result.contacts.push_back({what, speedKmh, now.told != was.told, game.driver.car.p});
+        };
+        touch("wall", before.wall, after.wall);
+        touch("post", before.post, after.post);
+        touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
         const std::pair<const char*, float> held[] = {{"speed", holds.speed},
                                                       {"noEntry", holds.noEntry},
@@ -171,6 +192,10 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
     // longest each one's condition held over every trip, with where.
     struct Tally {
+        // Every touch by what was touched, those never told apart, and the fastest.
+        std::map<string, int> touches{{"wall", 0}, {"post", 0}, {"ground", 0}};
+        int untold = 0;
+        float fastestKmh = 0;
         int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
         std::map<string, int> street{
             {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
@@ -238,6 +263,22 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     tally.longest[id] = {
                         {"seconds", s}, {"start", si}, {"trip", done}, {"x", at.x}, {"z", at.z}};
                 }
+                for (const auto& contact : run.contacts) {
+                    ++tally.touches[contact.what];
+                    tally.untold += !contact.told;
+                    tally.fastestKmh = std::max(tally.fastestKmh, contact.speedKmh);
+                    std::cout << Json{{"event", "pilot_trip_touched"},
+                                      {"start", si},
+                                      {"trip", done},
+                                      {"weather", weather.name},
+                                      {"what", contact.what},
+                                      {"speedKmh", contact.speedKmh},
+                                      {"told", contact.told},
+                                      {"x", contact.p.x},
+                                      {"z", contact.p.z}}
+                                     .dump()
+                              << '\n';
+                }
                 for (const auto& booking : run.bookings) {
                     const string id = booking.at("law");
                     tally.omissions += id == "signalOmission";
@@ -285,7 +326,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
                                  {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
                                  {"otherBookings", tally.others},   {"streetBookings", tally.street},
-                                 {"longestHeldS", tally.longest}};
+                                 {"longestHeldS", tally.longest},   {"touches", tally.touches},
+                                 {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
