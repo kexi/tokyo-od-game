@@ -1407,6 +1407,13 @@
             "$ref": "#/definitions/guideBoard"
           }
         },
+        "entranceBoards": {
+          "description": "The 103-A 入口の方向 and 104 入口の予告 before the 都市高速 entrances, nearest first",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/entranceBoard"
+          }
+        },
         "furniture": {
           "$ref": "#/definitions/furnitureAudit"
         },
@@ -1683,6 +1690,99 @@
         "setbackM",
         "measuredKerb",
         "exits"
+      ],
+      "additionalProperties": false
+    },
+    "entranceBoard": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "description": "The expressway run of the entrance's ramp"
+        },
+        "kind": {
+          "enum": ["103-A", "104"]
+        },
+        "before": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Metres back from the ramp's mouth along the street (ENTRANCE_BEFORE)"
+        },
+        "lat": {
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "lon": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360,
+          "description": "The way the traffic it is for goes"
+        },
+        "arrowDeg": {
+          "type": ["integer", "null"],
+          "minimum": -135,
+          "maximum": 135,
+          "description": "103-A: the arrow off straight on, + to the left; null on a 104"
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "From the car"
+        },
+        "place": {
+          "type": "string",
+          "description": "The entrance's name, empty where the data has none"
+        },
+        "route": {
+          "type": "string",
+          "description": "The route symbol, empty where the route has none"
+        },
+        "letterCm": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "widthM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "heightM": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "sightClear": {
+          "type": "boolean",
+          "description": "No post, lamp or utility pole stands before it in its drivers' sight"
+        },
+        "face": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": [
+        "run",
+        "kind",
+        "before",
+        "lat",
+        "lon",
+        "bearing",
+        "arrowDeg",
+        "distanceM",
+        "place",
+        "route",
+        "letterCm",
+        "widthM",
+        "heightM",
+        "sightClear",
+        "face"
       ],
       "additionalProperties": false
     },

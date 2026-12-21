@@ -750,6 +750,13 @@ class Builder {
             const auto& board = city.street.guides[i];
             mountGuide(cell(board.center(), 510), scene, tex, board, i);
         }
+        // Their pages follow the 108's (Scene::prepareLighting).
+        const auto page = tex.firstGuide + uint32_t(sheetCount(city.street.guides.size()));
+        for (size_t i = 0; i < city.street.entranceBoards.size(); ++i) {
+            const auto& board = city.street.entranceBoards[i];
+            entrance::mountBoard(cell(board.center(), entrance::StreetBoard::range), scene, tex, board,
+                                 page + uint32_t(i));
+        }
     }
     // 電柱 (src/world/utilityPoles.ts): within LOD_near of the eye the pole with its band, transformer
     // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
@@ -1051,7 +1058,7 @@ class Builder {
         std::stable_sort(maps.begin(), maps.end(), [&](const auto* a, const auto* b) {
             return squared(a->p - city.center) < squared(b->p - city.center);
         });
-        const auto reserved = sheetCount(city.street.guides.size());
+        const auto reserved = sheetCount(city.street.guides.size()) + city.street.entranceBoards.size();
         for (const auto* item : maps) {
             const auto model = pose(item->p, item->y, yawOf(item->front));
             const auto index = reserved + scene.mapSites.size();
@@ -1096,15 +1103,20 @@ class Builder {
             const float drawn = float(rules::trees::formSpecs[size_t(kind->form)].spread) * across;
             // A crown can cover the outer edge even if the trunk leaves the
             // centre clear. The visible width narrows towards the driver.
-            for (const auto& board : city.street.guides) {
+            const auto hides = [&](const auto& board, float width) {
                 const auto target = board.center();
                 const auto eye = target - board.travel * 36;
                 const auto closest = nearest(p, target, eye);
-                const float cone = mix(board.width * .5f, .75f, fraction(p, target, eye));
-                const bool hides = distance(p, closest) < drawn * .6f + cone;
-                if (hides)
-                    return;
-            }
+                const float cone = mix(width * .5f, .75f, fraction(p, target, eye));
+                return distance(p, closest) < drawn * .6f + cone;
+            };
+            const bool hidesBoard =
+                std::ranges::any_of(city.street.guides,
+                                    [&](const auto& board) { return hides(board, board.width); }) ||
+                std::ranges::any_of(city.street.entranceBoards,
+                                    [&](const auto& board) { return hides(board, board.size.width); });
+            if (hidesBoard)
+                return;
             bool busy = false;
             seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
             if (busy)
@@ -1204,6 +1216,8 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     skyCenter =
         Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
     guideImages = paintGuides(city.street.guides);
+    for (const auto& board : city.street.entranceBoards)
+        guideImages.push_back(entrance::paintBoard(board.text));
     for (const auto site : mapSites)
         guideImages.push_back(paintAreaMap(city, catalog, site));
     coverage = sky::coverage(city, catalog, skyCenter);
