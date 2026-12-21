@@ -14,6 +14,11 @@ constexpr DesktopFrame desktopFrame(bool visible, bool focused, bool pending, bo
         return DesktopFrame::Load;
     return pending ? DesktopFrame::PaintOnly : DesktopFrame::Idle;
 }
+// Whether an event is the player reaching for a window that is not in front: a left click (NSEvent
+// type 1) or a key down (10) of its own.
+constexpr bool bringsForward(bool own, bool focused, unsigned long kind) {
+    return own && !focused && (kind == 1 || kind == 10);
+}
 
 class Renderer;
 class TestWindow {
