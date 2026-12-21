@@ -86,7 +86,8 @@ enum class Action {
     WideMap,
     MapHere,
     SetDestination,
-    WarpHere
+    WarpHere,
+    Notes
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -107,7 +108,8 @@ enum class Screen {
     Record,
     Replay,
     StartMap,
-    WideMap
+    WideMap,
+    Notes
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;

@@ -152,6 +152,11 @@ struct Overlay::Painter {
         paint.text("TOKYO  /  23 WARDS", w - 42, h - 42, 13, white, Font::Mono, End);
         if (!game.catalog.release.empty())
             paint.text(game.catalog.release, w - 42, h - 66, 12, dim, Font::Normal, End);
+        // 更新内容 above the version line, as the Web's beside it (releaseNotesButton.ts).
+        if (!game.catalog.notes.empty()) {
+            const bool notesHot = region({w - 150, h - 104, 108, 26}, Action::Notes);
+            paint.text("更新内容  ›", w - 42, h - 86, 13, notesHot ? white : accent, Font::Strong, End);
+        }
         if (region({w - 153, 30, 115, 42}, Action::Credits))
             paint.rect({w - 153, 30, 115, 42}, ink, .9f, 10);
         else
@@ -637,6 +642,41 @@ struct Overlay::Painter {
         paint.text(num(first + 1) + " — " + num(std::min(first + 12, total)) + "  /  " + num(total), b.x + 34,
                    b.y + 693, 13, dim, Font::Mono);
     }
+    // リリースノート: every version newest first, 13 lines a page, as the credits scroll (ReleaseNotes.hpp).
+    void releaseNotes() {
+        auto b = box(std::min(w - 75, 1012.f), 725);
+        panel(b, "リリースノート",
+              "↑ ↓ またはスクロールで移動できます。新しいバージョンから順に並んでいます。");
+        const auto& lines = game.catalog.notes;
+        const int total = int(lines.size());
+        const int page = 13;
+        const int first = std::min(game.selected, std::max(0, total - page));
+        for (int i = first; i < std::min(first + page, total); i++) {
+            const auto& line = lines[size_t(i)];
+            const float y = b.y + 137 + float(i - first) * 41;
+            const float x = b.x + 34;
+            const float width = b.w - 68;
+            switch (line.kind) {
+            case notes::Kind::Version:
+                paint.rect({x, y - 17, 4, 21}, accent, 1, 2);
+                paint.text(line.text, x + 14, y, 17, white, Font::Strong, Start, width - 14);
+                break;
+            case notes::Kind::Heading:
+                paint.text(line.text, x, y, 15, accent, Font::Strong, Start, width);
+                break;
+            case notes::Kind::Item:
+                if (!line.continued)
+                    paint.circle(x + 6, y - 5, 2.5f, dim);
+                paint.text(line.text, x + 21, y, 14, white, Font::Normal, Start, width - 21);
+                break;
+            case notes::Kind::Text:
+                paint.text(line.text, x, y, 14, white, Font::Normal, Start, width);
+                break;
+            }
+        }
+        paint.text(num(first + 1) + " — " + num(std::min(first + page, total)) + "  /  " + num(total),
+                   b.x + 34, b.y + 693, 13, dim, Font::Mono);
+    }
     void ticket() {
         const bool report = game.screen == Screen::Report;
         const auto r = box(588, 340);
@@ -796,6 +836,9 @@ struct Overlay::Painter {
             break;
         case Screen::Credits:
             credits();
+            break;
+        case Screen::Notes:
+            releaseNotes();
             break;
         case Screen::Report:
         case Screen::Parking:
