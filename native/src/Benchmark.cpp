@@ -283,7 +283,7 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // car, looking past the sun: both paths measure the same share of the disc (sunSeen) and draw the
     // same ghosts, its five frames settling at 60 Hz from none (the flare off) as lensFlare.ts settles
     // them, so both paths blend the reading across frames alike. The added views go last, so the
-    // sizes and the scene swap (by index) stay where they were.
+    // sizes and the scene swap (by index) stay where they were; "high-tide" follows "flare".
     const Shot cases[] = {{"day", 0, 1, 0, true},         {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},       {"cabin-day", 1, 1, 0, false},
                           {"overhead", 3, 1, 0, true},    {"bonnet", 2, 2, 1, false},

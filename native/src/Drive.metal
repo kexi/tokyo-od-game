@@ -126,8 +126,11 @@ Varying prepare(Vertex a,Instance model) {
 // The tidal water rides the tide (g.sky.z, metres over the mean it was built at) by its basin's share
 // in the colour's w (Geometry.cpp waterways), as the Web's waterMaterial adds uTide * aTidal to y. In
 // the vertex stages of the colour and the shadow passes alike, so the surface and its depth agree.
+float tideLift(uint kind,float4 color,constant Globals& g) {
+    return kind==Water ? color.w*g.sky.z : 0;
+}
 float3 tidal(uint kind,float4 color,float3 p,constant Globals& g) {
-    if(kind==Water)p.y+=color.w*g.sky.z;
+    p.y+=tideLift(kind,color,g);
     return p;
 }
 #if GPU_DRIVEN
@@ -164,9 +167,10 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
     Varying v=prepare(mesh[id],objects[instance]);
     float3 q=fromEye(mesh[id],objects[instance],g);
 #endif
-    // The tide lifts the water's place and its offset from the eye alike.
-    const float3 lift=tidal(v.kind,v.color,float3(0),g);
-    v.point+=lift;q+=lift;
+    // The lift goes on q as well as v.point: q comes from the vertex as built (fromEye), not from v.point.
+    const float lift=tideLift(v.kind,v.color,g);
+    v.point.y+=lift;
+    q.y+=lift;
     v.position=float4(dot(q,g.right.xyz)*g.right.w,dot(q,g.up.xyz)*g.forward.w,.082,dot(q,g.forward.xyz));
     return v;
 }

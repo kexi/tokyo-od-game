@@ -136,11 +136,17 @@ void Waterways::build(const City& city) {
     }
     // The nearest DEM pixel can be the channel bed. Sample the landward
     // strip instead, without carrying an opposite bank across a narrow canal.
+    // The crest stands clear of the spring high water, as the shore wall's top (face) does: the
+    // ground at the wall then meets the wall's top. Why not the mean water + .45 alone: at high tide
+    // that bank lies 0.46 m under the water (Web: max(crest + 0.03, high + WALL_CLEAR)).
+    const auto lowestCrest = [&](int basin) {
+        return std::max(levels[size_t(basin)] + .45f, high(basin) + WALL_CLEAR);
+    };
     vector<float> crest;
     for (const auto& bank : banks) {
         const auto mid = (bank.a + bank.b) * .5f;
         const float water = levels[bank.basin];
-        float h = water + .45f;
+        float h = lowestCrest(bank.basin);
         for (int d = 3; d <= BANK_REACH + SHORE_STEP; d += 3) {
             const auto p = mid + bank.out * float(d);
             if (basin(p) >= 0)
@@ -166,7 +172,7 @@ void Waterways::build(const City& city) {
             total += weight;
             height += weight * crest[i];
         });
-        return total > 0 ? height / total : levels[bank.basin] + .45f;
+        return total > 0 ? height / total : lowestCrest(bank.basin);
     };
     // Share the two ends of a panel, including the corner where its
     // landward normal turns. A difference here leaves a visible slit.

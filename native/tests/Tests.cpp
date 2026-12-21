@@ -3337,9 +3337,14 @@ void checkWater(City& city, const Catalog& catalog, const Materials& materials) 
         perimeter += distance(edge.a, edge.b);
     require(std::abs(perimeter - 136) < .01f, "the island has banks and the shared tile boundary has none");
     const auto lowBank = water.bankHeight(at(-11, 0), -1);
-    require(lowBank > rules::TK_MEAN && water.bankHeight(at(-11, 0), 8) == 8 &&
+    const float tidalCrest = water.high(water.basin(at(-8, 0))) + rules::WALL_CLEAR;
+    require(lowBank >= tidalCrest - 1e-4f && water.bankHeight(at(-11, 0), 8) == 8 &&
                 water.bankHeight(at(-30, 0), -1) == -1,
-            "a channel-bed pixel on land is raised without lowering a high bank or modifying inland terrain");
+            "a channel-bed pixel on land is raised clear of the spring high water without lowering a high "
+            "bank or modifying inland terrain");
+    for (const auto& bank : water.banks)
+        require(std::min(bank.topA, bank.topB) >= water.high(bank.basin) + rules::WALL_CLEAR - 1e-4f,
+                "a tidal bank's crest stands clear of the spring high water, as its wall's top does");
     for (const auto& a : water.banks) {
         const auto width = Waterways::Shore::capWidth;
         require(std::abs(dot(a.backA - a.a, a.out) - width) < .002f &&
@@ -3387,23 +3392,43 @@ void checkWater(City& city, const Catalog& catalog, const Materials& materials) 
     parallel.y0 = parallel.y1 = 3;
     removeViaductPavement(city, std::array{highway, parallel});
     require(city.polygons.size() == 5, "a parallel street bridge retains its own median");
-    vector<Road> pieces;
-    for (int x = -50; x < 70; x += 10) {
-        auto& road = pieces.emplace_back();
-        road.a = at(x, 5);
-        road.b = at(x + 10, 5);
-        if (x == 40) {
-            road.elevation = 1;
-            road.bridge = road.landA = road.landB = true;
+    const auto crossingPieces = [&] {
+        vector<Road> pieces;
+        for (int x = -50; x < 70; x += 10) {
+            auto& road = pieces.emplace_back();
+            road.a = at(x, 5);
+            road.b = at(x + 10, 5);
+            if (x == 40) {
+                road.elevation = 1;
+                road.bridge = road.landA = road.landB = true;
+            }
+            road.width = 7;
+            road.limit = 40;
         }
-        road.width = 7;
-        road.limit = 40;
+        return pieces;
+    };
+    // The same crossing over held water (no tide): the deck keeps to the level's clearance, not the tide's.
+    const auto shares = water.tides;
+    std::fill(water.tides.begin(), water.tides.end(), 0.f);
+    city.graph.build(crossingPieces());
+    fitRiverCrossings(city);
+    int heldDecks = 0;
+    for (const auto& r : city.graph.roads) {
+        const auto mid = (r.a + r.b) * .5f;
+        const int basin = water.basin(mid);
+        if (!r.waterDeck || basin < 0)
+            continue;
+        ++heldDecks;
+        require(std::abs(r.height(mid) - (water.levels[size_t(basin)] + rules::DECK_CLEARANCE)) < 1e-3f,
+                "a deck over held water clears its level by DECK_CLEARANCE and is not raised by the tide");
     }
-    city.graph.build(std::move(pieces));
+    require(heldDecks >= 2, "the held crossing has deck pieces over the water");
+    water.tides = shares;
+    city.graph.build(crossingPieces());
     fitRiverCrossings(city);
     city.indexRoadSurfaces();
     const auto& roads = city.graph.roads;
-    int decks = 0;
+    int decks = 0, tidalDecks = 0;
     for (size_t i = 0; i < roads.size(); ++i) {
         const auto& r = roads[i];
         if (i > 0)
@@ -3418,10 +3443,15 @@ void checkWater(City& city, const Catalog& catalog, const Materials& materials) 
         const float level = r.height(mid);
         require(level >= rules::TK_MEAN + rules::DECK_CLEARANCE - .001f && r.form() == RoadForm::Bridge,
                 "the street clears water even with no elevation tag");
+        const int basin = water.basin(mid);
+        tidalDecks += basin >= 0;
+        require(basin < 0 || (water.tide(basin) == 1 &&
+                              level >= rules::TK_MEAN + tide::AMPLITUDE + rules::DECK_CLEARANCE - .001f),
+                "a deck over tidal water clears the spring high water by DECK_CLEARANCE");
         require(std::abs(city.surfaceHeight(mid + Point{0, 4}) - level) < .001f,
                 "a bridge sidewalk shares the deck height");
     }
-    require(decks >= 4 && !roads.front().waterDeck && !roads.back().waterDeck,
+    require(decks >= 4 && tidalDecks >= 2 && !roads.front().waterDeck && !roads.back().waterDeck,
             "the river crossing ends at the banks");
     require(std::abs(deckProfile(3, 5, 0, 100, 50) - 4.6f) < 1e-4 && deckProfile(3, 5, 0, 100, 0) == 3,
             "deck camber leaves both bank heights intact");
