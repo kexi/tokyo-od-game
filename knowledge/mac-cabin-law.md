@@ -10,8 +10,8 @@ verified:
   - { by: "process:vitest-rules-traffic-b3", at: 2026-12-21T07:30:00Z }
   - { by: "process:night-boundary-script-b3", at: 2026-12-21T07:30:00Z }
   - { by: "process:cabin-rule-mutation-b3", at: 2026-12-21T07:33:00Z }
-  - { by: "process:drive-tests-merged-b3", at: 2026-12-21T07:50:00Z }
-  - { by: "process:city-routes-replay-merged-b3", at: 2026-12-21T08:20:00Z }
+  - { by: "process:drive-tests-merged-b3", at: 2026-12-21T08:28:00Z }
+  - { by: "process:city-routes-replay-merged-b3", at: 2026-12-21T08:29:00Z }
 sources:
   - { resource: src/game/cabinLaw.ts }
   - { resource: src/main.ts }
