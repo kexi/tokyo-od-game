@@ -485,7 +485,7 @@ void City::indexRoadSurfaces() {
             const float height = r.tunnel ? rules::TUNNEL_INNER_HEIGHT_M : rules::PARAPET_HEIGHT;
             const float bottom = std::min(r.y0, r.y1), top = std::max(r.y0, r.y1) + height;
             for (float side : {-inside, inside})
-                addWall(r.a + a * side, r.b + b * side, bottom, top);
+                addWall(r.a + a * side, r.b + b * side, bottom, top, Struck::Ground);
             continue;
         }
         const auto corners = cutOutline(r);
@@ -493,7 +493,7 @@ void City::indexRoadSurfaces() {
             const float bottom = std::min(r.y0, r.y1);
             const float top = std::min(r.rim0, r.rim1) + (r.underground ? -1.f : .85f);
             if (top > bottom + 1)
-                addWall(corners[side], corners[3 - side], bottom, top);
+                addWall(corners[side], corners[3 - side], bottom, top, Struck::Ground);
         }
     }
     if (containsTunnel && !survey.terrain.empty())

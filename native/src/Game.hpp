@@ -186,9 +186,12 @@ struct Driver {
         return d * speed + left(d) * lateralSpeed;
     }
     void halt();
+    ImpactBody bodyAtContact() const;
     Impact collide(const ContactPatch& patch, Traffic::Driver* other);
     void advance(const Controls& input, float dt, float rain);
-    float steerTowards(const Guidance& guide) const;
+    // At `along` on the route, or where the route has the car now.
+    float steerTowards(const Guidance& guide) const { return steerTowards(guide, guide.along); }
+    float steerTowards(const Guidance& guide, float along) const;
     void follow(float targetSpeed, float turn, float dt, float rain);
     void updateBody(const City& city, float dt);
     void refitWheels(const City& city);
@@ -465,8 +468,14 @@ struct Game {
     // The glass has been stepped since it was last fresh, so switching the drops off dries it.
     bool glassStepped = false;
     int trafficWaitTicks = 0;
+    // speedPastWalls as last asked (pilot).
+    float wallSpeed = std::numeric_limits<float>::infinity();
+    // When each class was last touched, and last told and booked (reportContact).
+    struct Touch {
+        float at = -10, told = -10;
+    };
     struct {
-        float wall = -10, vehicle = -10, pedestrian = -10;
+        Touch wall, vehicle, pedestrian;
     } lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;
@@ -495,6 +504,10 @@ struct Game {
     int pilotIndicator(float dt, float request, bool& hold);
     float frontGap() const;
     float stopAhead() const;
+    // How far (m) the pilot gets at `target` before the car itself meets a wall, within `reach`.
+    std::optional<float> wallAhead(float target, float reach) const;
+    // The speed that takes the pilot's car past the walls it would brush, 0 where none does.
+    float speedPastWalls(float request) const;
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);
     void checkHorn();
@@ -521,7 +534,9 @@ struct Game {
     void pilot(float dt);
     void movement(float dt);
     void contacts(const Pose& before);
-    void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
+    // own: the car's speed going into the blow; victim: what the blow gave the person struck (m/s).
+    void reportContact(float own, Impact impact, Struck what, const std::optional<Traffic::Contact>& hit,
+                       float victim = 0);
     void checkRules();
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).

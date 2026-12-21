@@ -576,6 +576,7 @@ void Game::resetOnRoad(const Match& spawn) {
     forgetSignals();
     streetLaw.reset();
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     lastImpact = {};
     if (mission)
         replan();
@@ -837,6 +838,7 @@ void Game::action(Action a, int n) {
         if (walking || inTaxi() || !playing())
             break;
         trafficWaitTicks = 0;
+        wallSpeed = std::numeric_limits<float>::infinity();
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
@@ -1168,6 +1170,7 @@ void Game::taxi() {
     parked = driver;
     driver = *ride;
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     automatic = true;
     walking = false;
     taxiDistance = 0;
@@ -1195,6 +1198,7 @@ void Game::talk() {
 void Game::guideTo(const Place& place, bool timed, bool returning) {
     const auto d = distance(position(), place.p);
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();

@@ -1,3 +1,4 @@
+#include "AccidentLaw.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
 
@@ -223,6 +224,287 @@ void checkConsecutiveContacts(const Catalog& catalog) {
                 std::abs(game.tickets.back().speedKmh - 3.6f * remaining) < .1f && game.record.points == 5 &&
                 game.record.fines == 9000,
             "the incident uses its own speed without duplicating the unsafe driving charge");
+}
+
+// A belted drive on the straight road with nobody else about.
+void settle(Game& game, float yaw = 0) {
+    game.setScreen(Screen::Road);
+    game.prefs.rules = true;
+    game.traffic = {};
+    game.traffic.replenish = 1e6f;
+    game.driver = {};
+    game.driver.belt = true;
+    game.driver.car.yaw = yaw;
+}
+int booked(const Game& game, law::Kind kind) {
+    return int(std::count_if(game.tickets.begin(), game.tickets.end(),
+                             [&](const auto& ticket) { return ticket.kind == kind; }));
+}
+
+// judgeVehicleBlow and judgePedestrianBlow at both sides of each speed.
+void checkBlowJudgement() {
+    using enum Struck;
+    const float over = law::accidentKmh + .1f, under = law::accidentKmh - .1f;
+    const float moving = law::standingKmh + .1f, standing = law::standingKmh - .1f;
+    require(isBlowAccident(Building, over, 30) && !isBlowAccident(Building, under, 30) &&
+                isBlowAccident(Vehicle, over, 30) && !isBlowAccident(Vehicle, under, 30),
+            "a car or a wall is judged by the speed left after the blow, not by the speed going in");
+    require(isBlowAccident(Post, 0, over) && !isBlowAccident(Post, 0, under) && isBlowAccident(Post, over, 3),
+            "a post is judged by the higher of the speeds before and after");
+    require(isBlowAccident(Vehicle, 11, moving) && !isBlowAccident(Vehicle, 11, standing) &&
+                !isBlowAccident(Post, 11, standing),
+            "a car that stood has caused no accident however hard it is pushed");
+    require(!isBlowAccident(Ground, 60, 60), "a kerb or a tunnel wall is the ground, not something struck");
+    const float hurt = law::hurtKmh + .1f, nudged = law::hurtKmh - .1f;
+    require(isPersonAccident(moving, hurt) && !isPersonAccident(standing, hurt) &&
+                !isPersonAccident(moving, nudged),
+            "a person struck is an accident when the car moved by itself and hurt them");
+}
+
+// Run into from behind. The game only looks for contacts while the player's car moves, so it creeps
+// back at `kmh`, under and over the speed at which a car stands.
+void checkPushedCar(const Catalog& catalog) {
+    const auto city = straightRoad();
+    const auto runInto = [&](float kmh) {
+        Game game(catalog, city);
+        settle(game);
+        game.driver.speed = -kmh / 3.6f;
+        auto& other = game.traffic.cars.emplace_back();
+        other.id = 51;
+        other.pose.p = {0, -(playerBody.halfLength + other.dimensions().halfLength + .0001f)};
+        other.speed = 7;
+        other.guide.route.append(other.pose.p);
+        other.guide.route.append({0, 150});
+        game.update(dt);
+        require(game.driver.speed * 3.6f > 11, "the blow from behind pushes the car past 11 km/h");
+        return booked(game, law::Kind::safeDriving);
+    };
+    require(runInto(law::standingKmh * .8f) == 0, "a standing car pushed past 11 km/h books nothing");
+    require(runInto(law::standingKmh * 1.3f) == 1, "a car backing into another is its driver's accident");
+}
+
+// Something fixed 2 m to the car's right, met at an angle, held against for a while.
+void checkFixedBlows(const Catalog& catalog) {
+    struct Outcome {
+        int accidents;
+        float kmh, gap;
+    };
+    const auto meet = [&](Struck what, float kmh, float degrees, float held, float gas = 0) {
+        auto city = straightRoad();
+        city.addWall({2, -400}, {2, 400}, -1, 3, what);
+        Game game(catalog, city);
+        const float yaw = degrees * rad;
+        settle(game, yaw);
+        auto& driver = game.driver;
+        const auto gap = [&] {
+            return 2 - driver.car.p.x - playerBody.reach(heading(driver.car.yaw), {1, 0});
+        };
+        driver.car.p.x += gap() - .001f;
+        driver.speed = kmh / 3.6f;
+        for (int i = 0; i < std::max(1, int(held * Game::frequency)); ++i) {
+            // Steered into the wall as long as it is held, so that the two stay in touch.
+            game.keys.throttle = gas;
+            game.keys.turn = gas > 0 ? .1f : 0.f;
+            game.update(dt);
+        }
+        return Outcome{booked(game, law::Kind::safeDriving), driver.groundSpeed() * 3.6f, gap()};
+    };
+    const auto brushed = meet(Struck::Building, 6, 10, 0);
+    require(brushed.accidents == 1 && brushed.kmh > law::accidentKmh && brushed.kmh < 6,
+            "brushing a wall at 6 km/h and driving on above 5 km/h is an accident");
+    require(meet(Struck::Building, 4, 10, 0).accidents == 0, "brushing a wall at 4 km/h is not");
+    const auto walled = meet(Struck::Building, 50, 90, 0);
+    require(walled.accidents == 0 && walled.kmh < 1, "a wall that stops the car dead books nothing");
+    require(meet(Struck::Post, 50, 90, 0).accidents == 1, "a post that stops the car dead is an accident");
+    require(meet(Struck::Post, 4, 90, 0).accidents == 0, "bumping a post at 4 km/h is not");
+    require(meet(Struck::Ground, 50, 20, 1).accidents == 0,
+            "scraping a tunnel wall or a parapet books nothing");
+    const auto scraped = meet(Struck::Building, 30, 3, 10, .5f);
+    require(scraped.kmh > law::accidentKmh && scraped.gap < .001f, "the car still scrapes along the wall");
+    require(scraped.accidents == 1, "one long scrape is one accident, though it outlasts the cooldown");
+}
+
+// 安全運転義務違反 is booked again only once ACCIDENT_COOLDOWN_MS have passed.
+void checkAccidentCooldown(const Catalog& catalog) {
+    const auto accidents = [&](float after) {
+        auto city = straightRoad();
+        city.addWall({2, -400}, {2, 400}, -1, 3);
+        Game game(catalog, city);
+        settle(game, 10 * rad);
+        auto& driver = game.driver;
+        driver.car.p.x = 2 - playerBody.reach(heading(driver.car.yaw), {1, 0}) - .001f;
+        driver.speed = 5;
+        game.update(dt);
+        require(booked(game, law::Kind::safeDriving) == 1, "the first blow is booked");
+        driver.car.p = {-2, 0};
+        driver.car.yaw = 0;
+        driver.halt();
+        for (int i = 1; i < int(after * Game::frequency); ++i)
+            game.update(dt);
+        auto& other = game.traffic.cars.emplace_back();
+        other.id = 52;
+        other.pose.p = driver.car.p + Point{0, playerBody.halfLength + other.dimensions().halfLength + .001f};
+        other.guide.route.append(other.pose.p);
+        other.guide.route.append({-2, 150});
+        driver.speed = 10;
+        game.update(dt);
+        return booked(game, law::Kind::safeDriving);
+    };
+    constexpr float cooldown = law::accidentCooldownMs / 1000;
+    require(accidents(cooldown - .2f) == 1, "a second blow within the cooldown is not booked");
+    require(accidents(cooldown + .2f) == 2, "a second blow after the cooldown is");
+}
+
+struct PersonBlow {
+    int careless = 0, injured = 0;
+    int points = 0;
+    bool report = false;
+    float kmh = 0;
+};
+// The bumper meets a person who walks towards the car at `walkKmh`, or stands.
+PersonBlow strike(const Catalog& catalog, const City& city, float kmh, float walkKmh = 0,
+                  const string& model = "human") {
+    Game game(catalog, city);
+    settle(game);
+    game.driver.speed = kmh / 3.6f;
+    auto& person = game.traffic.people.emplace_back();
+    person.id = 61;
+    person.pose.model = model;
+    person.pose.p = person.start = {0, playerBody.halfLength + pedestrianRadius + .0001f};
+    person.end = person.start - Point{0, 8};
+    person.speed = walkKmh / 3.6f;
+    person.pose.stride = walkKmh > 0 ? .1f : 0.f;
+    game.update(dt);
+    PersonBlow result{booked(game, law::Kind::safeDriving), booked(game, law::Kind::injury)};
+    result.report = game.accident && game.screen == Screen::Report;
+    for (const auto& ticket : game.tickets)
+        if (ticket.kind == law::Kind::injury) {
+            result.points = ticket.points;
+            result.kmh = ticket.speedKmh;
+        }
+    return result;
+}
+
+// The share of the car's speed a person takes (massContacts.ts centralImpact with e = 0).
+void checkStruckSpeed() {
+    const ImpactBody car({0, 10}, 0, 1450.5f, 1.35f * 1.35f);
+    const ContactPatch square{{0, -1}, {0, 2.15f}, {0, -.25f}, 0, 0};
+    require(std::abs(struckSpeed(square, car, 10, 60.5f) - 10 * 1450.5f / 1511) < .001f,
+            "a square blow gives a person the car's speed less their share of the mass, with no rebound");
+    const ContactPatch corner{{0, -1}, {.92f, 2.15f}, {0, -.25f}, 0, 0};
+    const float corners = struckSpeed(corner, car, 10, 60.5f), squarely = struckSpeed(square, car, 10, 60.5f);
+    require(corners < squarely && corners > squarely * .97f,
+            "a corner gives a little less, as the car turns away from the blow");
+}
+
+void checkPeopleStruck(const Catalog& catalog) {
+    const auto city = straightRoad();
+    const auto nothing = [](const PersonBlow& blow) {
+        return blow.careless == 0 && blow.injured == 0 && !blow.report;
+    };
+    const auto accident = [](const PersonBlow& blow) {
+        return blow.careless == 1 && blow.injured == 1 && blow.report;
+    };
+    // A standing person takes 0.96 of the car's speed.
+    require(nothing(strike(catalog, city, 2.1f)) && nothing(strike(catalog, city, 2.95f)),
+            "a person given under 3 km/h was nudged: no ticket and no report");
+    require(accident(strike(catalog, city, 3.4f)), "a person given over 3 km/h by a slow car was hurt");
+    const auto lighter = strike(catalog, city, 20.5f);
+    require(accident(lighter) && lighter.points == 3 && std::abs(lighter.kmh - 20.5f) < .1f,
+            "under 20 km/h given to the person is the lightest injury, though the car went faster");
+    const auto heavier = strike(catalog, city, 21);
+    require(accident(heavier) && heavier.points == 6, "over 20 km/h given to the person is the next one");
+    require(strike(catalog, city, 18, 5).points == 6,
+            "someone walking into the car is hurt by both speeds, more than the car's alone");
+    require(strike(catalog, city, 21, 0, "bicycle").points == 3,
+            "a cyclist has the bicycle's mass too, and is given less");
+    require(nothing(strike(catalog, city, law::standingKmh * .8f, 6)),
+            "someone walking into a standing car is not the driver's accident");
+    require(accident(strike(catalog, city, law::standingKmh * 1.3f, 6)),
+            "someone walking into a creeping car is");
+}
+
+// Grazed by the corner of the bumper: hardly any of the car's speed reaches the person.
+void checkPersonGrazed(const Catalog& catalog) {
+    const auto city = straightRoad();
+    Game game(catalog, city);
+    settle(game);
+    game.driver.speed = 20 / 3.6f;
+    auto& person = game.traffic.people.emplace_back();
+    const float aside = pedestrianRadius * .996f;
+    person.pose.p = person.start = {playerBody.halfWidth + aside, playerBody.halfLength + .03f};
+    person.end = person.start + Point{0, 8};
+    game.update(dt);
+    require(game.driver.groundSpeed() == 0, "the car stops where its corner touches the person");
+    require(game.tickets.empty() && !game.accident && game.playing(),
+            "a person grazed at 20 km/h and given under 3 km/h is no accident");
+}
+
+// A corner between two streets hardly wider than the car, with a pole beside the way round it. The
+// route clears the pole and the car, running wide of its route at full speed, does not.
+void checkPilotPastPosts(const Catalog& catalog) {
+    const auto corner = [](std::optional<Point> post) {
+        City city;
+        Road in, out;
+        in.a = {0, -80};
+        in.b = out.a = {0, 0};
+        out.b = {80, 0};
+        in.width = out.width = 4.3f;
+        in.limit = out.limit = 30;
+        city.graph.build({in, out});
+        city.indexRoadSurfaces();
+        if (post) {
+            constexpr float r = .15f;
+            const std::array<Point, 4> c{*post + Point{r, 0}, *post + Point{0, r}, *post - Point{r, 0},
+                                         *post - Point{0, r}};
+            for (size_t i = 0; i < c.size(); ++i)
+                city.addWall(c[i], c[(i + 1) % 4], -1, 8, Struck::Post);
+        }
+        return city;
+    };
+    const auto drive = [&](const City& city, auto&& each) {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.prefs.rules = true;
+        game.traffic = {};
+        game.reset({-1, -60}, {0, 1});
+        game.setScreen(Screen::Road);
+        game.guideTo({{70, 0}, "終点", "point", ""});
+        game.action(Action::Pilot);
+        const bool planned = !game.guide.route.empty() && !game.guide.blockedAt;
+        for (int i = 0; i < 90 * Game::frequency && game.automatic; ++i) {
+            const Pose from = game.driver.car;
+            game.update(dt);
+            each(from, game.driver.car);
+        }
+        const bool arrived = game.record.trips == 1;
+        return std::tuple{planned, arrived, booked(game, law::Kind::safeDriving)};
+    };
+    vector<std::pair<Pose, Pose>> free;
+    const auto open = corner({});
+    const auto [mapped, reached, none] =
+        drive(open, [&](const Pose& from, const Pose& to) { free.emplace_back(from, to); });
+    require(mapped && reached && none == 0, "the pilot rounds the open corner");
+    int brushed = 0;
+    for (int column = -8; column <= 12; ++column)
+        for (int row = -12; row <= 8; ++row) {
+            const auto city = corner(Point{float(column) * .5f, float(row) * .5f});
+            const bool wide = std::any_of(free.begin(), free.end(), [&](const auto& move) {
+                return BodySweep(move.first, move.second).walls(city).has_value();
+            });
+            if (!wide)
+                continue;
+            bool touched = false;
+            const auto [clear, arrived, accidents] = drive(city, [&](const Pose& from, const Pose& to) {
+                touched |= BodySweep(from, to).walls(city).has_value();
+            });
+            if (!clear)
+                continue;
+            ++brushed;
+            require(accidents == 0 && !touched,
+                    "the pilot slows or stops short of a pole its route clears and its car would not");
+        }
+    require(brushed > 0, "some poles stand where the pilot's car would run at full speed");
 }
 
 void checkHeightTransition() {
@@ -776,6 +1058,14 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkImpactTickets(catalog);
     checkHeightTransition();
     checkConsecutiveContacts(catalog);
+    checkBlowJudgement();
+    checkPushedCar(catalog);
+    checkFixedBlows(catalog);
+    checkAccidentCooldown(catalog);
+    checkStruckSpeed();
+    checkPeopleStruck(catalog);
+    checkPersonGrazed(catalog);
+    checkPilotPastPosts(catalog);
     checkHeightIntervals();
     checkPlayerHeight(catalog);
     checkStoppedPlayer(city);

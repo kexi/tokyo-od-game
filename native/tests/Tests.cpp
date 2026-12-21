@@ -2841,6 +2841,19 @@ void checkKerbside(City& city, const Catalog& catalog) {
             require(city.blocked(edge, item.y, .05f),
                     "a solid object's footprint participates in collision tests");
     }
+    const auto struck = [](const kerbside::Part& part) {
+        return kerbside::Item{&part, {}, {0, 1}}.struckAs();
+    };
+    require(struck(kerbside::fence) == Struck::Post && struck(kerbside::postbox) == Struck::Post &&
+                struck(kerbside::kei) == Struck::Building,
+            "a car strikes a guard fence or a post box as a post, a parked car as a wall");
+    const auto postWalls = std::count_if(city.walls.begin(), city.walls.end(),
+                                         [](const auto& wall) { return wall.what == Struck::Post; });
+    const auto thinItems = std::count_if(expected.begin(), expected.end(), [](const auto& item) {
+        return item.solid() && item.struckAs() == Struck::Post;
+    });
+    require(postWalls == 4 * thinItems && thinItems > 0,
+            "the four walls of each thin object, and no building's, are struck as a post");
     std::reverse(city.buildings.begin(), city.buildings.end());
     city.buildingGrid = Grid(35);
     for (size_t i = 0; i < city.buildings.size(); ++i) {

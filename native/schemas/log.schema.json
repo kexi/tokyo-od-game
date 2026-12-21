@@ -86,6 +86,24 @@
       "minimum": 0,
       "description": "Relative speed towards the contact plane before the impulse, in metres per second."
     },
+    "accident": {
+      "type": "boolean",
+      "description": "Whether the blow is the driver's accident by its speeds (AccidentLaw.hpp), booked or not."
+    },
+    "struck": {
+      "enum": ["vehicle", "building", "post", "ground"],
+      "description": "What the car struck when it was not a person, as the accident rules tell them apart."
+    },
+    "speedAfter": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Forward speed left after the blow, in metres per second."
+    },
+    "victimMps": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Speed the blow gave the person struck, in metres per second."
+    },
     "impulseNs": {
       "type": "number",
       "minimum": 0,

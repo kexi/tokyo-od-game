@@ -18,11 +18,16 @@ struct VehicleBody {
 inline constexpr VehicleBody playerBody{body::OWN_HALF, body::OWN_WIDTH_HALF};
 inline constexpr float pedestrianRadius = .25f;
 
+// What a car can strike, as main.ts hitKind tells them apart for the accident rules. Ground: what the
+// Web build draws in one mesh with the road (kerbs, tunnel walls, parapets, retaining walls).
+enum class Struck : uint8_t { Vehicle, Building, Post, Ground };
+
 struct ContactPatch {
     Point normal; // from the obstacle towards the moving body
     Point arm;    // relative to the moving body's centre at first contact
     Point otherArm;
     float fraction, depth;
+    Struck what = Struck::Vehicle;
 };
 
 struct ImpactBody {
@@ -37,6 +42,9 @@ struct Impact {
     float closing = 0, impulse = 0;
 };
 Impact resolveImpact(const ContactPatch& patch, ImpactBody& car, ImpactBody& other);
+// The speed (m/s) a blow at `closing` gives a person of `kg`: massContacts.ts resolve() for a person.
+// Why not resolveImpact: it lets the two bounce and rub, and a person does neither there.
+float struckSpeed(const ContactPatch& patch, const ImpactBody& car, float closing, float kg);
 
 struct BodySweep {
     Point origin, destination, start, finish;

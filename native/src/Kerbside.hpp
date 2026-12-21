@@ -1,4 +1,5 @@
 #pragma once
+#include "Collision.hpp"
 #include "Core.hpp"
 
 namespace tokyo {
@@ -26,6 +27,7 @@ struct Item {
     float width() const { return part->width * stretch; }
     bool overhead() const;
     bool solid() const;
+    Struck struckAs() const;
     std::array<Point, 4> corners() const;
 };
 void alignFrontages(City& city);

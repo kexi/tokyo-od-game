@@ -117,6 +117,10 @@ void Driver::halt() {
     braking = reversing = false;
 }
 
+ImpactBody Driver::bodyAtContact() const {
+    return ImpactBody(velocity(), yawRate, mass(), axle * axle);
+}
+
 Impact Driver::collide(const ContactPatch& patch, Traffic::Driver* other) {
     const auto n = patch.normal;
     constexpr float margin = .00004f;
@@ -130,7 +134,7 @@ Impact Driver::collide(const ContactPatch& patch, Traffic::Driver* other) {
     const auto forward = heading(car.yaw);
     car.rollWheels(dot(shift, forward), dot(shift, left(forward)), 0);
 
-    ImpactBody self(velocity(), yawRate, mass(), axle * axle);
+    auto self = bodyAtContact();
     auto obstacle = other ? other->bodyAtContact() : ImpactBody{};
     const Impact result = resolveImpact(patch, self, obstacle);
     const bool contact = result.impulse > 0;
@@ -211,7 +215,7 @@ void Driver::advance(const Controls& input, float dt, float rain) {
     }
 }
 
-float Driver::steerTowards(const Guidance& guide) const {
+float Driver::steerTowards(const Guidance& guide, float along) const {
     const bool noPath = guide.route.empty();
     if (noPath)
         return 0;
@@ -223,14 +227,15 @@ float Driver::steerTowards(const Guidance& guide) const {
     const float drift = physics::wheelbase - v * v / rearStiffness;
     const float look = clamp(1.25f + v * .34f, 2.4f, 12.f) + std::max(0.f, -.5f * drift);
     const float span = physics::wheelbase + .5f * v * v * (1.f / frontStiffness - 1.f / rearStiffness);
-    const float reach = guide.along + look + v * lag;
+    const float reach = along + look + v * lag;
     const float blend = .4f * look;
     // The look-ahead may already be past a stop. A clamped target at the
     // bumper makes the direction flip as the car finishes braking.
     const auto ahead = [&](float at) {
         const bool finished = at > guide.route.length();
         if (finished)
-            return guide.route.path.back() + guide.direction(guide.remaining()) * (at - guide.route.length());
+            return guide.route.path.back() +
+                   guide.direction(guide.route.length() - guide.along) * (at - guide.route.length());
         return guide.route.sample(at);
     };
     const auto centre = ahead(reach);

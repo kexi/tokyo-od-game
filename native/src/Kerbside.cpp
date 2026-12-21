@@ -1,4 +1,5 @@
 #include "KerbLayout.hpp"
+#include "LawRules.hpp"
 #include <tuple>
 
 namespace tokyo::kerbside {
@@ -12,6 +13,11 @@ bool Item::onApron(Point point) const {
 }
 bool Item::solid() const {
     return !overhead() && part != &shutter && part != &garbageNet;
+}
+// main.ts hitKind: a guard fence or a flag's pole stops a car as a post does.
+Struck Item::struckAs() const {
+    const bool thin = std::min(width(), part->depth) * .5f < law::postHalfM;
+    return thin ? Struck::Post : Struck::Building;
 }
 std::array<Point, 4> Item::corners() const {
     const auto w = left(front) * (width() * .5f), d = front * (part->depth * .5f);
@@ -442,7 +448,8 @@ void furnish(City& city, const Catalog& catalog) {
             continue;
         const auto c = item.corners();
         for (size_t i = 0; i < c.size(); ++i)
-            city.addWall(c[i], c[(i + 1) % 4], item.y - item.rise - .15f, item.y + item.part->height);
+            city.addWall(c[i], c[(i + 1) % 4], item.y - item.rise - .15f, item.y + item.part->height,
+                         item.struckAs());
     }
 }
 } // namespace tokyo::kerbside

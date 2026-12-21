@@ -1021,9 +1021,9 @@ float City::junctionGap(Point p) const {
     });
     return result;
 }
-void City::addWall(Point a, Point b, float bottom, float top) {
+void City::addWall(Point a, Point b, float bottom, float top, Struck what) {
     obstacles.add(int(walls.size()), a, b);
-    walls.push_back({a, b, bottom, top});
+    walls.push_back({a, b, bottom, top, what});
 }
 bool City::inBuilding(Point p, float y) const {
     bool hit = false;

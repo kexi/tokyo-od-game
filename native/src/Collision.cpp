@@ -134,6 +134,13 @@ Impact resolveImpact(const ContactPatch& patch, ImpactBody& car, ImpactBody& oth
     return {closing, std::hypot(normal, drag)};
 }
 
+float struckSpeed(const ContactPatch& patch, const ImpactBody& car, float closing, float kg) {
+    // The person's own lever is none: their outline is round, so the blow passes through its middle.
+    const float lever = dot(left(patch.arm), patch.normal);
+    const float inverse = car.inverseMass + lever * lever * car.inverseInertia + 1 / kg;
+    return closing / inverse / kg;
+}
+
 BodySweep::BodySweep(const Pose& from, const Pose& to, VehicleBody dimensions)
     : origin(from.p), destination(to.p), start(heading(from.yaw)), finish(heading(to.yaw)), shape(dimensions),
       height(from.height), rise(to.height - from.height) {
@@ -165,8 +172,10 @@ std::optional<ContactPatch> BodySweep::walls(const City& city) const {
         const auto patch = intersect(*this, gap, middle(destination), dir, {size * .5f, 0}, *window);
         const bool nearer = patch && (!first || patch->fraction < first->fraction ||
                                       (patch->fraction == first->fraction && patch->depth > first->depth));
-        if (nearer)
+        if (nearer) {
             first = patch;
+            first->what = wall.what;
+        }
     });
     return first;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Atlas.hpp"
+#include "Collision.hpp"
 #include "Core.hpp"
 #include "ExpresswaySpots.hpp"
 #include "Facade.hpp"
@@ -396,6 +397,7 @@ bool openOverStreet(Building& building, const Graph& graph);
 struct Barrier {
     Point a, b;
     float bottom, top;
+    Struck what = Struck::Building;
 };
 struct RetainingWall {
     struct End {
@@ -501,7 +503,7 @@ struct City {
     bool blocked(Point p, float height, float r) const;
     bool collision(Point p, Point dir, float height, float halfWidth = body::OWN_WIDTH_HALF,
                    float halfLength = body::OWN_HALF) const;
-    void addWall(Point a, Point b, float bottom, float top);
+    void addWall(Point a, Point b, float bottom, float top, Struck what = Struck::Building);
     Match spawn(Point p, Point dir = {1, 0}, int layer = 0, bool align = false) const;
 };
 } // namespace tokyo
