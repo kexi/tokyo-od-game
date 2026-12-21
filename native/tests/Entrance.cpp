@@ -1,11 +1,12 @@
 // The marks at the 都市高速's entrances (tests/entranceMarks.test.ts) on the bundled decks: the checks at
 // the mouth, the boards on the walls, the ETC gate at the 料金所 and the road's 「ETC」, and how they are
-// drawn. The Web fits them to a chunk's shoulders; here they are fitted to the lines as this edition
-// paints them.
+// drawn, and the gate's bar. The Web fits them to a chunk's shoulders; here they are fitted to the lines as
+// this edition paints them.
 #include "Entrance.hpp"
 #include "Checks.hpp"
 #include "EntranceRules.hpp"
 #include "ExpresswayMesh.hpp"
+#include "Game.hpp"
 #include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include "StreetRules.hpp"
@@ -449,9 +450,207 @@ void checkWalls() {
     cut.tunnel = true;
     require(!wallTop(city, cut, .5f, 1), "a tunnel has no wall with a top to hang on");
 }
+// The bar rises for a car on the ramp at the gate, and for nothing beside, past or under it.
+void checkTrigger() {
+    entrance::Gate gate;
+    gate.at = {{0, 0}, 10};
+    gate.travel = {1, 0};
+    gate.halfWidth = 2.4f;
+    const auto at = [&](float along, float across, float y) {
+        return entrance::isAtGate(gate, Point{along, 0} + left(gate.travel) * across, y);
+    };
+    const float edge = gate.halfWidth + shape_barBeside;
+    require(at(-trigger_beforeM, 0, 10) && at(-20, .5f, 10.5f) && at(3, -1, 10.5f) &&
+                at(trigger_afterM, 0, 10),
+            "a car on the ramp is at the gate from the trigger's reach before it to its reach past it");
+    require(!at(-trigger_beforeM - .1f, 0, 10) && !at(trigger_afterM + .1f, 0, 10),
+            "a car still on its way, or gone through, is not");
+    for (const float side : {-1.f, 1.f})
+        require(at(-10, side * (edge - .05f), 10) && !at(-10, side * (edge + .05f), 10),
+                "a car beside the carriageway is not");
+    require(!at(-10, 0, 10 - trigger_heightM - .1f) && !at(-10, 0, 10 + trigger_heightM + .1f),
+            "a car on the street under the ramp, or on a deck over it, is not");
+}
+void checkTurning() {
+    constexpr float dt = 1.f / Game::frequency, open = bar_openDeg * float(rad);
+    float angle = 0;
+    int ticks = 0;
+    for (; angle < open; ++ticks) {
+        const float next = entrance::turnBar(angle, true, dt);
+        require(next > angle && next - angle <= bar_degPerS * float(rad) * dt + 1e-5f,
+                "the bar rises no faster than its motor turns it");
+        angle = next;
+    }
+    require(angle == open && float(ticks) * dt > .5f && float(ticks) * dt < .53f,
+            "the bar is up in half a second");
+    require(entrance::turnBar(angle, true, dt) == open, "and stays up while a car is there");
+    for (; angle > 0; --ticks)
+        angle = entrance::turnBar(angle, false, dt);
+    require(angle == 0 && ticks == 0, "it comes down as fast, onto its rest exactly");
+}
+void checkPose(const Plan& plan) {
+    const auto& gate = *plan.gate;
+    const auto shut = entrance::barPose(gate, 0), up = entrance::barPose(gate, bar_openDeg * float(rad));
+    const F3 tip{1, 0, 0};
+    const auto pivot = xyz(gate.pivot.p, gate.pivot.y);
+    const auto down = transform(shut, tip) - pivot;
+    require(simd_distance(transform(shut, F3{}), pivot) < .001f &&
+                simd_distance(down, xyz(gate.across) * gate.length) < .001f,
+            "a closed bar lies level from its hinge across the lane, its whole length");
+    const auto raised = transform(up, tip) - pivot;
+    require(std::abs(simd_length(raised) - gate.length) < .001f && raised.y > gate.length * .98f &&
+                simd_distance(transform(up, F3{}), pivot) < .001f,
+            "an open one stands up from the same hinge");
+    // Turned over, its faces would be culled from outside; sheared, it would thicken.
+    for (const auto& m : {shut, up}) {
+        const F3 x = xyz(m.columns[0]), y = xyz(m.columns[1]), z = xyz(m.columns[2]);
+        require(simd_dot(simd_cross(x, y), z) > 0 && std::abs(simd_dot(x, y)) < 1e-3f &&
+                    std::abs(simd_length(y) - 1) < 1e-4f && std::abs(simd_length(z) - 1) < 1e-4f,
+                "its section stays square and the right way out");
+        require(simd_dot(z, xyz(gate.travel)) < -.99f, "its face looks at the cars coming up");
+    }
+}
+// The bar's model: 1 m from its hinge, striped, on the lamps' side of a sign.
+void checkBarModel(const Assets& assets) {
+    const auto& mesh = assets.models.at("gateBar");
+    const auto layer = uint32_t(assets.textures.find(entrance::layerName(Art::BarStripes)));
+    require(layer != 0 && !mesh.empty(), "the bar and its stripes are loaded");
+    F3 least{1e6f, 1e6f, 1e6f}, most = -least;
+    for (const auto& v : mesh.vertices) {
+        least = simd_min(least, v.p);
+        most = simd_max(most, v.p);
+        require(v.kind == Sign && v.texture == layer, "every side of the bar has the stripes, lit as a sign");
+        require(v.uv.x > 0 && v.uv.x < 1 && v.uv.y > 0 && v.uv.y < 1, "within the stripes' own layer");
+    }
+    require(simd_distance(least, F3{0, -shape_barUp / 2, -shape_barAlong / 2}) < 1e-5f &&
+                simd_distance(most, F3{1, shape_barUp / 2, shape_barAlong / 2}) < 1e-5f,
+            "it runs 1 m from its hinge, for its pose to stretch");
+    // Along the bar's middle the layer goes from yellow to black and back, the whole way.
+    const auto& picture = assets.images.at(layer);
+    int changes = 0;
+    bool wasYellow = false;
+    for (int x = 0; x < picture.width; ++x) {
+        const auto* px = &picture.rgba[size_t(picture.width * 12 + x) * 4];
+        const bool yellow = px[0] > 180 && px[1] > 140 && px[2] < 90;
+        changes += x > 0 && yellow != wasYellow;
+        wasYellow = yellow;
+    }
+    require(changes >= 12, "the bar is striped yellow and black along its length");
+}
+Traffic::Driver carAt(Point p, float y) {
+    Traffic::Driver car;
+    car.pose.p = p;
+    car.pose.height = y;
+    return car;
+}
+// In play: whose car lifts it, that it survives the region built again, and what is drawn and told.
+void checkBarInPlay(const Catalog& catalog, const Assets& assets) {
+    constexpr float dt = 1.f / Game::frequency, open = bar_openDeg * float(rad);
+    const auto& entry = entranceOf(catalog, shibakoen);
+    const City city(catalog, project(entry.lon, entry.lat));
+    const auto& gate = *planOf(city, shibakoen).gate;
+    checkPose(planOf(city, shibakoen));
+    const auto angle = [](const Game& game) {
+        const auto bar = std::ranges::find(game.gateBars, string(shibakoen), &entrance::Bar::run);
+        return bar == game.gateBars.end() ? 0.f : bar->angle;
+    };
+    const auto place = [&](Game& game, float along, float drop = 0) {
+        game.driver.car.p = gate.at.p + gate.travel * along;
+        game.driver.car.height = gate.at.y - drop;
+        game.driver.halt();
+    };
+    // Held where it is put: only the bar is looked at.
+    const auto play = [&](float along) {
+        auto game = std::make_unique<Game>(catalog, city);
+        game->prefs.traffic = false;
+        game->traffic = {};
+        game->setScreen(Screen::Road);
+        game->driver.engine = false;
+        game->keys.handbrake = true;
+        place(*game, along);
+        return game;
+    };
+    const auto run = [&](Game& game, float seconds, float frame = dt) {
+        for (int i = 0; i < int(std::round(seconds / frame)); ++i)
+            game.update(frame);
+    };
+    {
+        const auto game = play(-trigger_beforeM - 5);
+        LogCapture logs;
+        run(*game, 1);
+        require(angle(*game) == 0, "the bar stays down for a car still on its way up");
+        require(game->frame().gateBars.size() ==
+                    size_t(std::ranges::count_if(city.entrances, [](const Plan& p) { return bool(p.gate); })),
+                "a closed bar is drawn at every gate");
+        place(*game, -10);
+        run(*game, 1);
+        require(angle(*game) == open, "it goes up for the player's car");
+        // Traffic's cars go with 交通 off; the one at the gate is put there after the switch.
+        place(*game, 60);
+        game->traffic.cars.push_back(carAt(gate.at.p, gate.at.y));
+        run(*game, 1);
+        require(angle(*game) == open, "and stays up for another's");
+        game->traffic.cars.front() = carAt(gate.at.p, gate.at.y - 8);
+        run(*game, 1);
+        require(angle(*game) == 0, "it comes down with only a car on the street under it");
+        const auto rows = logs.rows("gate_bar");
+        require(rows.size() == 2 && rows[0].at("open") == true && rows[1].at("open") == false &&
+                    rows[0].at("run") == shibakoen,
+                "one row as it leaves its rest and one as it is back");
+    }
+    {
+        // On foot: the car left at the gate keeps it up.
+        const auto game = play(-5);
+        game->walking = true;
+        game->foot = gate.at.p + gate.travel * 60;
+        run(*game, 1);
+        require(angle(*game) == open, "the car left at the gate keeps the bar off it");
+    }
+    {
+        // Half a turn, by 120, 60 and 24 frames a second.
+        vector<float> angles;
+        for (const float rate : {120.f, 60.f, 24.f}) {
+            const auto game = play(-10);
+            run(*game, .25f, 1 / rate);
+            angles.push_back(angle(*game));
+        }
+        require(angles[0] > .5f && angles[0] < open && angles[1] == angles[0] && angles[2] == angles[0],
+                "the bar turns by the tick, whatever the frame rate");
+    }
+    {
+        const auto game = play(-10);
+        run(*game, .25f);
+        const float before = angle(*game);
+        const City moved(catalog, city.center + Point{0, 238});
+        game->changeCity(moved);
+        require(before > .5f && angle(*game) == before, "the region built again leaves the bar where it was");
+        run(*game, 1);
+        require(angle(*game) == open, "and it goes on up");
+        const City elsewhere(catalog, city.center + Point{0, City::drawnRoads + 1000});
+        game->changeCity(elsewhere);
+        require(std::ranges::find(elsewhere.entrances, string(shibakoen), &Plan::run) ==
+                        elsewhere.entrances.end() &&
+                    angle(*game) == 0,
+                "a gate that is no longer there keeps no bar up");
+    }
+    // Drawn as far as a signal's lamp, no further.
+    const auto game = play(-10);
+    auto frame = game->frame();
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    const auto drawn = [&](float away) {
+        frame.camera.eye = xyz(gate.at.p + Point{away, 0}, gate.at.y + 2);
+        Instances objects;
+        objectsFor(objects, scene, city, frame, assets.textures);
+        return std::ranges::count_if(objects["gateBar"], [&](const Object& object) {
+            return simd_distance(xyz(object.transform.columns[3]), xyz(gate.pivot.p, gate.pivot.y)) < .01f;
+        });
+    };
+    require(drawn(30) == 1 && drawn(410) == 1 && drawn(430) == 0, "the bar is drawn within 420 m of the eye");
+}
 } // namespace
 
-void checkEntrance(const Catalog& catalog, const Materials& materials) {
+void checkEntrance(const Catalog& catalog, const Assets& assets) {
+    const auto& materials = assets.textures;
     checkSheet();
     checkCrop();
     checkWalls();
@@ -459,4 +658,8 @@ void checkEntrance(const Catalog& catalog, const Materials& materials) {
     checkScene(catalog, materials);
     checkReach(catalog);
     checkFoot();
+    checkTrigger();
+    checkTurning();
+    checkBarModel(assets);
+    checkBarInPlay(catalog, assets);
 }

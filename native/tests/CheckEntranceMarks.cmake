@@ -1,5 +1,6 @@
 # The marks at the bundled 都市高速 entrances through the API (entrance-marks.jsonl): the checks and both
-# boards at 芝公園 and 汐留, none at 台場, whose mouth shares its slab, and a gate at the 料金所 on each ramp.
+# boards at 芝公園 and 汐留, none at 台場, whose mouth shares its slab, and a gate at the 料金所 on each ramp. Then the bar of 芝公園's gate:
+# up for the car, down behind it, each logged once, the same when the run is replayed.
 cmake_minimum_required(VERSION 3.24)
 file(MAKE_DIRECTORY "${DIR}")
 set(results "${DIR}/results.jsonl")
@@ -47,3 +48,32 @@ list(LENGTH seen count)
 if(NOT count EQUAL 3)
     message(FATAL_ERROR "Expected the marks of three entrances, got ${count}")
 endif()
+
+file(STRINGS "${DIR}/logs/latest.jsonl" bars REGEX "\"event\":\"gate_bar\"" ENCODING UTF-8)
+set(turns "")
+foreach(row IN LISTS bars)
+    string(JSON run GET "${row}" run)
+    string(JSON open GET "${row}" open)
+    list(APPEND turns "${run}=${open}")
+endforeach()
+if(NOT turns STREQUAL "861095931=ON;861095931=OFF")
+    message(FATAL_ERROR "Expected 芝公園's bar to go up and come down once, got ${turns}")
+endif()
+# A copy: the replay writes its own trace over latest.
+file(COPY_FILE "${DIR}/logs/latest.jsonl" "${DIR}/recorded.jsonl")
+execute_process(COMMAND "${APP}" --replay "${DIR}/recorded.jsonl" --logs "${DIR}/logs"
+    OUTPUT_FILE "${DIR}/replay.jsonl" ERROR_FILE "${DIR}/replay.stderr" COMMAND_ERROR_IS_FATAL ANY)
+file(STRINGS "${DIR}/replay.jsonl" replayed ENCODING UTF-8)
+list(LENGTH rows expected)
+list(LENGTH replayed got)
+if(NOT got EQUAL expected)
+    message(FATAL_ERROR "The replay answered ${got} of ${expected} requests")
+endif()
+foreach(first second IN ZIP_LISTS rows replayed)
+    string(JSON a GET "${first}" state)
+    string(JSON b GET "${second}" state)
+    string(JSON same EQUAL "${a}" "${b}")
+    if(NOT same)
+        message(FATAL_ERROR "The replay's state differs: ${first}")
+    endif()
+endforeach()

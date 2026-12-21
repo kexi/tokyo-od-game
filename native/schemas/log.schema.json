@@ -170,6 +170,10 @@
       "type": "boolean",
       "description": "Whether an ETC gate stands on the entrance's ramp (entrance_marks_planned)."
     },
+    "open": {
+      "type": "boolean",
+      "description": "The bar of the gate on `run`'s ramp: true as it leaves its rest for a car, false as it comes back to it (gate_bar)."
+    },
     "atBooth": {
       "type": "boolean",
       "description": "The gate stands at an OSM 料金所 on the ramp, not in the assumed range (entrance_marks_planned)."
@@ -1322,6 +1326,10 @@
     {
       "properties": { "event": { "enum": ["entrance_marks_planned"] }, "level": { "const": "info" } },
       "required": ["run", "paving", "roadText", "boards", "gate", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["gate_bar"] }, "level": { "const": "info" } },
+      "required": ["run", "open"]
     },
     {
       "properties": { "event": { "enum": ["ramp_unattached"] }, "level": { "const": "info" } },

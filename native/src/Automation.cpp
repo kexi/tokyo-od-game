@@ -746,6 +746,12 @@ Json inspectWater(const Game& game, const City& city, float radius) {
             {"highM", rounded(water.high(found->basin))},
             {"surfaceM", rounded(level + share * game.tideNow())}};
 }
+// The ETC gates of the region's entrances and how many have their bars up (EntranceMarks.counts).
+Json gatesState(const Game& game) {
+    const auto gates =
+        std::ranges::count_if(game.city->entrances, [](const auto& plan) { return plan.gate.has_value(); });
+    return {{"gates", gates}, {"open", std::ranges::count_if(game.gateBars, &entrance::Bar::open)}};
+}
 // What stands at each entrance of the region (City::entrances), nearest first.
 Json auditEntrances(const City& city, Point here) {
     vector<const entrance::Plan*> plans;
@@ -1116,6 +1122,7 @@ Json Automation::state() const {
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name}}},
+            {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
             {"farLights", farLightsState(g)},
