@@ -465,7 +465,13 @@ struct Game {
     void checkPhone();
     uint32_t serial = 0;
     Point lastSample{};
-    std::map<int, float> stops;
+    // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
+    // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
+    struct Stood {
+        Point p;
+        float at;
+    };
+    std::optional<Stood> lastStood;
     std::map<string, float> violations;
     std::deque<Frame> replay;
     void tick(float dt);
@@ -477,8 +483,10 @@ struct Game {
     void movement(float dt);
     void contacts(const Pose& before);
     void reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit);
-    void checkRules(const Pose& before, float dt);
-    void checkStopLines(const Pose& before, Step lane, bool onRoad);
+    void checkRules();
+    // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
+    // the road under it. None is judged where there is no `before` (the car jumped).
+    void checkStopLines(std::optional<Point> before, const Match& m);
     void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
