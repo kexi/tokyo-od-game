@@ -203,6 +203,9 @@ struct LightUniforms {
 };
 static_assert(sizeof(LightUniforms) == 224 && offsetof(LightUniforms, glare) == 64 &&
               offsetof(LightUniforms, point) == 128 && offsetof(LightUniforms, cars) == 176);
+// The slots go to the shader as laid: SLOT_INFO's places are the MSL struct FarSlot's, field for field.
+static_assert(rule::SLOT_FLOATS == 13 && rule::SLOT_seed == 9 && rule::SLOT_slot == 10 &&
+              rule::SLOT_ends == 11 && rule::SLOT_kind == 12);
 LightUniforms uniformsFor(const Layout& layout, const FarFrame& frame, bool raining);
 } // namespace far
 

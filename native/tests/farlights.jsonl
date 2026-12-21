@@ -15,6 +15,7 @@
 {"op":"expect","path":"/farLights/lit","gte":0.1,"lte":0.9}
 {"op":"configure","time":"night","weather":"clear"}
 {"op":"capture","name":"far-full","requestId":"far-full","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.68056500002481,"lon":139.76339138678193,"h":150},"lookAt":{"lat":35.6985,"lon":139.76339,"h":0},"fov":50},"measure":[{"id":"band","rect":[0,0.44,1,0.54],"above":0.5}]}
+{"op":"capture","name":"far-street","requestId":"far-street","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.677605,"lon":139.764151,"h":200},"lookAt":{"lat":35.6903,"lon":139.767025,"h":0},"fov":12},"measure":[{"id":"left","rect":[0.47,0.42,0.5,0.78],"above":0.5},{"id":"right","rect":[0.5,0.42,0.53,0.78],"above":0.5}]}
 {"op":"configure","farLights":"simple"}
 {"op":"expect","path":"/farLights/reachM","eq":3500}
 {"op":"expect","path":"/options/farLights","eq":"simple"}
@@ -22,9 +23,13 @@
 {"op":"configure","farLights":"off"}
 {"op":"expect","path":"/farLights/lit","eq":0}
 {"op":"capture","name":"far-off","requestId":"far-off","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.68056500002481,"lon":139.76339138678193,"h":150},"lookAt":{"lat":35.6985,"lon":139.76339,"h":0},"fov":50},"measure":[{"id":"band","rect":[0,0.44,1,0.54],"above":0.5}]}
+{"op":"capture","name":"far-street-off","requestId":"far-street-off","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.677605,"lon":139.764151,"h":200},"lookAt":{"lat":35.6903,"lon":139.767025,"h":0},"fov":12},"measure":[{"id":"left","rect":[0.47,0.42,0.5,0.78],"above":0.5},{"id":"right","rect":[0.5,0.42,0.53,0.78],"above":0.5}]}
+{"op":"configure","weather":"rain"}
+{"op":"capture","name":"far-rain-off","requestId":"far-rain-off","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.68056500002481,"lon":139.76339138678193,"h":150},"lookAt":{"lat":35.6985,"lon":139.76339,"h":0},"fov":50},"measure":[{"id":"band","rect":[0,0.44,1,0.54],"above":0.5}]}
 {"op":"action","name":"farLights"}
 {"op":"expect","path":"/options/farLights","eq":"full"}
 {"op":"expect","path":"/farLights/lit","eq":1}
-{"op":"configure","time":"day"}
+{"op":"capture","name":"far-rain","requestId":"far-rain","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.68056500002481,"lon":139.76339138678193,"h":150},"lookAt":{"lat":35.6985,"lon":139.76339,"h":0},"fov":50},"measure":[{"id":"band","rect":[0,0.44,1,0.54],"above":0.5}]}
+{"op":"configure","time":"day","weather":"clear"}
 {"op":"expect","path":"/farLights/lit","eq":0}
 {"op":"capture","name":"far-day","requestId":"far-day","width":1280,"height":720,"hud":false,"view":{"eye":{"lat":35.68056500002481,"lon":139.76339138678193,"h":150},"lookAt":{"lat":35.6985,"lon":139.76339,"h":0},"fov":50},"measure":[{"id":"band","rect":[0,0.44,1,0.54],"above":0.5}]}

@@ -724,7 +724,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 }
 
 // ---- The far traffic's lights at night: src/world/farLights.ts's vertex and fragment stages ----
-// One place for a car on one lane (far::Layout.slots): the lane at its start, one and two slots on.
+// One place for a car on one lane (far::Layout.slots, whose order Optics.hpp asserts): the lane at its
+// start, one and two slots on.
 struct FarSlot {
     packed_float3 p0,p1,p2;
     float seed,slot,ends,kind;

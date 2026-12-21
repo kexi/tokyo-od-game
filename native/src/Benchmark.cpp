@@ -457,7 +457,8 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"icbExecutions", gpu.executions},
                       {"indexedDraws", gpu.indexedDraws},
                       {"directIndexedDraws", cpu.draws},
-                      {"farLightSlots", {cpu.farLightSlots, gpu.farLightSlots}}};
+                      {"farLightSlots", gpu.farLightSlots},
+                      {"directFarLightSlots", cpu.farLightSlots}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
         entry["ok"] = pipeline && !visibleChange && blurred && sunAgrees;

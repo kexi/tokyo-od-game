@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.24)
 # scene the capture lights lays at least 5,000 slots round Tokyo Station and drops none (MAX_SLOTS.full
 # holds the busiest place in the wards). Both the requests' answers and the log follow their schemas.
 # The drawing: a night capture draws the slots at 遠 and 近 and none at なし or by day, whichever the
-# renderer; and on an existing run the band under the horizon is brighter at 遠 than at なし, with 近 between.
+# renderer; and on an existing run the band under the horizon is brighter at 遠 than at なし, with 近 between,
+# less so in the rain, and a two-way road is red on its left half and white on its right (keeping left).
 # Given RESULTS and LOG it checks an existing run; otherwise it runs the scenario first (ctest).
 # Why not the band's brightness in ctest: CI's runner is a virtual GPU whose picture is not the Mac's
 # (knowledge/metal-desktop.md), so just check-mac-farlights and the hand run measure it.
@@ -41,6 +42,15 @@ foreach(row IN LISTS rows)
             micro(luma_${id} "${value}")
             string(JSON value GET "${row}" result measures 0 shareAbove)
             micro(share_${id} "${value}")
+            string(JSON count LENGTH "${row}" result measures)
+            math(EXPR last "${count} - 1")
+            foreach(i RANGE ${last})
+                string(JSON rect GET "${row}" result measures ${i} id)
+                foreach(channel 0 2)
+                    string(JSON value GET "${row}" result measures ${i} meanRgb ${channel})
+                    micro(rgb_${id}_${rect}_${channel} "${value}")
+                endforeach()
+            endforeach()
         endif()
     endif()
 endforeach()
@@ -73,12 +83,12 @@ if(failed)
     message(FATAL_ERROR "The far lights' roads must read: ${failed}")
 endif()
 
-foreach(id far-night far-full far-simple)
+foreach(id far-night far-full far-simple far-street far-rain)
     if(drawn_${id} LESS 5000)
         message(FATAL_ERROR "The capture ${id} must draw 5,000 slots or more, not ${drawn_${id}}")
     endif()
 endforeach()
-foreach(id far-off far-day)
+foreach(id far-off far-day far-street-off far-rain-off)
     if(NOT drawn_${id} EQUAL 0)
         message(FATAL_ERROR "The capture ${id} must draw no far light, not ${drawn_${id}}")
     endif()
@@ -99,4 +109,26 @@ if(near LESS_EQUAL 0 OR near GREATER_EQUAL gain)
 endif()
 if(NOT share_far-full GREATER share_far-off)
     message(FATAL_ERROR "The far lights must light pixels to 0.5: ${share_far-off}e-6 to ${share_far-full}e-6")
+endif()
+# The haze: the rain leaves less than 0.8 of a clear night's gain. Without it the rain's darker picture
+# gains more, not less.
+math(EXPR wet "${luma_far-rain} - ${luma_far-rain-off}")
+math(EXPR most "${gain} * 8 / 10")
+message(STATUS "far lights in the rain: +${wet} of +${gain}")
+if(wet LESS_EQUAL 0 OR wet GREATER_EQUAL most)
+    message(FATAL_ERROR "The rain's haze must dim the far lights: +${wet}e-6 against +${gain}e-6")
+endif()
+# The ends the cars show: blue over red of what the lights add, under 0.7 of the right half's on the left.
+foreach(side left right)
+    math(EXPR red_${side} "${rgb_far-street_${side}_0} - ${rgb_far-street-off_${side}_0}")
+    math(EXPR blue_${side} "${rgb_far-street_${side}_2} - ${rgb_far-street-off_${side}_2}")
+    if(red_${side} LESS 5000)
+        message(FATAL_ERROR "The road's ${side} half must carry lights: +${red_${side}}e-6 of red")
+    endif()
+endforeach()
+math(EXPR leaving "${blue_left} * ${red_right} * 10")
+math(EXPR coming "${blue_right} * ${red_left} * 7")
+message(STATUS "far lights along a road, blue/red: left ${blue_left}/${red_left}, right ${blue_right}/${red_right}")
+if(leaving GREATER_EQUAL coming)
+    message(FATAL_ERROR "The far lights must be red on the left of the road and white on the right")
 endif()

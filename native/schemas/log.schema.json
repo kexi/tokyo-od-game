@@ -651,14 +651,14 @@
       "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
     },
     "farLightSlots": {
-      "type": "array",
-      "items": {
-        "type": "integer",
-        "minimum": 0
-      },
-      "minItems": 2,
-      "maxItems": 2,
-      "description": "Far lights' slots drawn in the compared frame: [direct, metal4]"
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarLightSlots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
     },
     "farGain": {
       "type": "number",
@@ -671,6 +671,18 @@
     "farBrightGain": {
       "type": "number",
       "description": "Share of that band's pixels the far lights at 遠 lift to a display value of 0.5 or more"
+    },
+    "farRainShare": {
+      "type": "number",
+      "description": "What 遠 adds to that band in the rain over what it adds on a clear night (the haze)"
+    },
+    "farLeftWhiteness": {
+      "type": "number",
+      "description": "Blue over red of what the lights add to the left half of a two-way road ahead (tail lamps: low)"
+    },
+    "farRightWhiteness": {
+      "type": "number",
+      "description": "The same of the right half (headlamps: high)"
     },
     "farDayChanged": {
       "type": "integer",
@@ -2002,7 +2014,8 @@
         "icbExecutions",
         "indexedDraws",
         "directIndexedDraws",
-        "farLightSlots"
+        "farLightSlots",
+        "directFarLightSlots"
       ]
     },
     {
@@ -2115,6 +2128,9 @@
         "farGain",
         "farNearGain",
         "farBrightGain",
+        "farRainShare",
+        "farLeftWhiteness",
+        "farRightWhiteness",
         "farDayChanged",
         "farGroundChanged",
         "farWallChanged",

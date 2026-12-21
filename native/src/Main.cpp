@@ -27,6 +27,8 @@ fs::path resourceFolder() {
 // them, more at 遠 than at 近. They are not there by day, on the ground within NEAR_FADE of the player,
 // through the wall of a building in front of the eye, or on the pillar and the instruments of a car lifted
 // clear of the buildings, though the windscreen shows them.
+// Along a two-way road the left half goes away and is red, the right half comes and is white (keeping
+// left, 道路交通法 第17条), and rain's haze takes most of what a clear night lets through.
 // Without the bloom and the lens flare, which would carry a light seen elsewhere onto those.
 void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, Game& game) {
     const auto began = std::chrono::steady_clock::now();
@@ -39,17 +41,20 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
     game.prefs.lensFlare = optics::flareIndex("off");
     struct View {
         F3 eye, at;
+        float fov = 50;
     };
+    constexpr int clear = 0, rain = 2; // Preferences::weather
     uint64_t slots = 0;
     // Without a view: from the driver's seat, the car and its camera 150 m up.
-    auto shot = [&](float hour, int mode, const std::optional<View>& view) {
+    auto shot = [&](float hour, int mode, const std::optional<View>& view, int weather = clear) {
         game.prefs.clock = hour;
+        game.prefs.weather = weather;
         game.prefs.farLights = mode;
         auto frame = game.frame();
         if (view) {
-            frameView(
-                frame, city, 960, 600,
-                {{"view", {{"eye", geodetic(view->eye)}, {"lookAt", geodetic(view->at)}, {"fov", 50}}}});
+            frameView(frame, city, 960, 600,
+                      {{"view",
+                        {{"eye", geodetic(view->eye)}, {"lookAt", geodetic(view->at)}, {"fov", view->fov}}}});
         } else {
             constexpr float lift = 150;
             frame.car.height += lift;
@@ -87,6 +92,28 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
                plain = measure(dark, band, .5);
     const double gain = bright.meanLuma - plain.meanLuma, nearGain = dimmer.meanLuma - plain.meanLuma;
     const double brightGain = bright.shareAbove - plain.shareAbove;
+    // The same band in the rain: the haze's share, on lamps out to 8 km.
+    const auto wet = measure(shot(night, full, over, rain), band, .5),
+               wetPlain = measure(shot(night, off, over, rain), band, .5);
+    const double rainShare = (wet.meanLuma - wetPlain.meanLuma) / std::max(gain, 1e-6);
+    // Down the middle of a two-way street of two lanes each way that runs straight north-north-east 0.9
+    // to 1.6 km from the eye (farlights.jsonl looks at it from the same place). A long lens, so the two
+    // halves are apart. Why not a street found among the slots: this is the only one long and straight
+    // enough from inside the city drawn, and a search would hide its loss (knowledge/far-lights.md).
+    const tokyo::Point here = project(139.764151, 35.677605), there = project(139.767025, 35.6903);
+    const View along{xyz(here, city.surfaceHeight(here) + 200), xyz(there, city.surfaceHeight(there)), 12};
+    const auto streetLit = shot(night, full, along), streetDark = shot(night, off, along);
+    // What the lights add to each channel in a rectangle.
+    const auto added = [&](std::array<double, 4> rect) {
+        auto rgb = measure(streetLit, rect, 0).meanRgb;
+        const auto unlit = measure(streetDark, rect, 0).meanRgb;
+        for (size_t c = 0; c < 3; ++c)
+            rgb[c] -= unlit[c];
+        return rgb;
+    };
+    const auto leaving = added({.47, .42, .5, .78}), coming = added({.5, .42, .53, .78});
+    const auto whiteness = [](const std::array<double, 3>& rgb) { return rgb[2] / std::max(rgb[0], 1e-6); };
+    const double leftWhite = whiteness(leaving), rightWhite = whiteness(coming);
     const int dayChange = changed(shot(day, full, over), shot(day, off, over), whole);
     // Straight down from 400 m: the picture's corners are some 350 m from the car.
     const View down{xyz(car, ground + 400), xyz(car, ground)};
@@ -120,6 +147,9 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
          {"farGain", gain},
          {"farNearGain", nearGain},
          {"farBrightGain", brightGain},
+         {"farRainShare", rainShare},
+         {"farLeftWhiteness", leftWhite},
+         {"farRightWhiteness", rightWhite},
          {"farDayChanged", dayChange},
          {"farGroundChanged", nearChange},
          {"farWallChanged", wallChange},
@@ -131,6 +161,12 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
     const bool shines = gain >= .001 && brightGain > 0 && nearGain > 0 && nearGain < gain;
     if (!drawn || !shines)
         throw std::runtime_error("The far lights do not show under the horizon at night");
+    const bool sides = leaving[0] >= .005 && coming[0] >= .005;
+    if (!sides || leftWhite >= .7 * rightWhite)
+        throw std::runtime_error("The far lights must be red on the left of the road and white on the right");
+    // Without the haze the rain's darker picture gains more from them than the clear one, not less.
+    if (rainShare <= 0 || rainShare >= .8)
+        throw std::runtime_error("The rain's haze does not dim the far lights");
     const bool hidden = nearChange == 0 && wallChange == 0 && seatChange == 0 && screenChange > 0;
     if (dayChange != 0 || !hidden)
         throw std::runtime_error("The far lights show by day, near the player, through a wall or on the "
