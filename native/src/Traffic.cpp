@@ -199,9 +199,10 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         if (nosePast) {
             // Over the line with its nose (stopped in a queue, or switched on there), it waits for the
             // green while its centre can still stop short, as autoDriver.ts blockAhead measures from the
-            // car's place. Why not the other cars too: nobody books them, and holding them on a
-            // crosswalk would change the queues the recorded runs meet.
-            const bool holds = light == Lamp::Red && speed * speed / 11 < centreGap;
+            // car's place. Why not on red alone: set off on a yellow about to end, it takes its centre
+            // over the line on the red. Why not the other cars too: nobody books them, and holding them
+            // on a crosswalk would change the queues the recorded runs meet.
+            const bool holds = light != Lamp::Green && speed * speed / 11 < centreGap;
             if (!holds)
                 continue;
             stoppingFor = entry.stop;
