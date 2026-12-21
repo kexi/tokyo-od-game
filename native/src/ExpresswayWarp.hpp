@@ -17,14 +17,16 @@ struct Arrival {
     // How long the landing took to plan (µs), for warp_landed's durationUs.
     std::int64_t durationUs = 0;
 };
-// The car on chunk `chunk` (City::decks) for a spot at `p`: the chunk's piece nearest p that is open
-// and clear of walls, kept END_CLEARANCE_M off the chunk's ends, in the left lane facing the way the
-// chunk runs (expresswayWarp.ts deckLanding and deckPose). Empty while the city has none of it.
+// The car on chunk `chunk` (City::decks) for a spot at `p`: at the point of the chunk's open piece
+// nearest p, or the nearest one along the chunk clear of walls (deckLaneAt), kept END_CLEARANCE_M off
+// the chunk's ends, in the left lane facing the way the chunk runs (expresswayWarp.ts deckLanding and
+// deckPose). Empty while the city has none of it.
 // Why by the chunk and not the nearest deck: where a ramp runs beside the main line the nearest deck
 // is the other road's (expresswayWarp.ts, 汐留).
 Match deckLanding(const City& city, int chunk, Point p);
-// The car on the deck piece `road` at the point nearest `p`, as deckLanding (R's 床版復帰); empty when
-// a wall stands there.
+// The car on the deck piece `road`'s chunk at the point nearest `p`, as deckLanding (R's 床版復帰, the
+// put-back after an accident); where a wall stands there, at the nearest point along the chunk clear of
+// walls, behind before ahead. Empty when none is within reach.
 Match deckLaneAt(const City& city, int road, Point p);
 // An entrance ramp `run`'s deck near its ground end `foot`: the chunk start within GROUND_END_REACH_M
 // of it, END_CLEARANCE_M up the ramp, facing up (entranceLanding's `ramp`). Empty when no chunk of

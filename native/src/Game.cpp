@@ -477,8 +477,9 @@ void Game::replaceOnRoad() {
     const bool onDeck = !walking && driver.layer == 1;
     if (onDeck) {
         // The deck under the car within DECK_REPLACE_REACH_M (main.ts placeOnStreet nearestOnSurface),
-        // whichever way the car faces. Why not City::spawn with the car's bearing: a car spun round on the
-        // deck would find no lane within 60° of it and drop to the street below.
+        // whichever way the car faces, and along the deck past a wall it stopped against (deckLaneAt).
+        // Why not City::spawn with the car's bearing: a car spun round on the deck would find no lane
+        // within 60° of it and drop to the street below.
         const auto under = city->graph.locate(driver.car.p, float(rules::XW_DECK_REPLACE_REACH_M),
                                               direction(), driver.car.height, false, 1);
         const bool isDeck = under && city->graph.roads[size_t(under.step.edge)].deck;

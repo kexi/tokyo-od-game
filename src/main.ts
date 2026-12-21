@@ -285,6 +285,7 @@ import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
   deckPose,
+  END_CLEARANCE_M,
   entranceLanding,
   type EntranceEnd,
   type EntranceLanding,
@@ -2510,7 +2511,12 @@ async function main(): Promise<void> {
     // R there left the car standing before the wall with no way on (霞が関, 35.67195,139.74458). It
     // goes to the nearest street instead.
     const deckSpot =
-      deckHit && deckPose(graph, deckHit.seg, Math.min(deckHit.seg.length - 2, Math.max(2, deckHit.s)));
+      deckHit &&
+      deckPose(
+        graph,
+        deckHit.seg,
+        Math.min(deckHit.seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, deckHit.s)),
+      );
     const wallAhead = deckSpot
       ? deadEndBefore(
           deckSpot.at,
@@ -2530,7 +2536,7 @@ async function main(): Promise<void> {
     }
     if (deckHit && !wallAhead) {
       const seg = deckHit.seg;
-      const s = Math.min(seg.length - 2, Math.max(2, deckHit.s));
+      const s = Math.min(seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, deckHit.s));
       const isPut = putOnDeck(graph, seg, s) !== null;
       // Put back there standing (R, a respawn): held, so it does not roll on a grade, but not
       // excused from the 停止 check (deckHold.ts isStopExcused). finishWarp marks a 移動's own.

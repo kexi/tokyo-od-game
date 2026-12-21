@@ -5,6 +5,7 @@
 #include "Checks.hpp"
 #include "ExpresswayRules.hpp"
 #include "Game.hpp"
+#include "LogCapture.hpp"
 #include "StreetRules.hpp"
 
 using namespace tokyo;
@@ -72,6 +73,26 @@ City deckCity() {
     city.indexRoadSurfaces();
     return city;
 }
+// deckCity with a wall standing slantwise across both lanes of the main line's first piece, 48 to 52 m up
+// it: as the stand-in town's building across the deck 47 m on from 芝公園出口 when no tiles are fetched.
+City walledDeckCity() {
+    auto city = deckCity();
+    city.addWall({-6, 48}, {6, 52}, 10, 20);
+    return city;
+}
+// The car stopped at that wall in the left lane, facing up the deck, where the lane point nearest it is
+// in the wall (a wall slanting across, as the review's 芝公園出口 one).
+void stopAgainstWall(Game& g, const City& city) {
+    const auto& piece = city.graph.roads.front();
+    g.driver = {};
+    g.driver.layer = 1;
+    g.driver.car.p = piece.lanePoint(1, 50, 0);
+    g.driver.car.yaw = yawOf({0, 1});
+    g.driver.car.height = 12;
+}
+bool clearOfWalls(const City& city, const Game& g) {
+    return !city.collision(g.driver.car.p, g.direction(), g.driver.car.height);
+}
 bool same(Point a, Point b) {
     return distance(a, b) < .01f;
 }
@@ -104,6 +125,23 @@ void checkDeckLanding() {
             "an entrance lands 2 m up its ramp from the ground end, facing up");
     require(!rampLanding(city, "20", {-9, 59}) && !rampLanding(city, "20", {-30, 0}),
             "not from the ramp's top end, nor from a point beyond reach of its ground end");
+
+    // Where a wall stands at the point nearest the spot, the nearest point along the chunk clear of it.
+    const auto walled = walledDeckCity();
+    const auto& first = walled.graph.roads.front();
+    const auto blocked = first.lanePoint(1, 50, 0);
+    require(walled.collision(blocked, first.direction(1), 12),
+            "the wall stands across the left lane at 50 m");
+    const auto next = deckLanding(walled, main, blocked);
+    require(next && roadOf(walled, next).chunk == main &&
+                !walled.collision(next.p, roadOf(walled, next).direction(1), 12) && next.p.z < blocked.z &&
+                distance(next.p, blocked) < 6,
+            "a landing where a wall stands is moved a few metres back along the chunk, clear of the wall");
+    // A wall over the whole chunk within reach: no deck landing (a street is taken instead).
+    auto shut = deckCity();
+    const float laneX = first.lanePoint(1, 0, 0).x;
+    shut.addWall({laneX, -5}, {laneX, 125}, 10, 20);
+    require(!deckLanding(shut, main, {0, 60}), "no landing where walls stand all along the chunk");
 }
 
 void checkHoldAndReplace(const Catalog& catalog) {
@@ -140,6 +178,33 @@ void checkHoldAndReplace(const Catalog& catalog) {
     require(g.stopExcused(), "the law port reads a 移動's hold as excused");
     g.deckHold = DeckHold::Replace;
     require(!g.stopExcused(), "and R's as not");
+
+    // Stopped against a wall across the deck: R puts the car back on the deck clear of the wall, behind
+    // it (the way it came), not down on the street below.
+    const auto walled = walledDeckCity();
+    Game w(catalog, walled);
+    w.prefs.traffic = w.prefs.rules = false;
+    w.traffic = {};
+    w.setScreen(Screen::Road);
+    stopAgainstWall(w, walled);
+    require(!clearOfWalls(walled, w), "the lane point nearest the car is in the wall");
+    const auto stopped = w.driver.car.p;
+    w.action(Action::Reset);
+    require(w.driver.layer == 1 && w.driver.car.height > 11 && w.deckHold == DeckHold::Replace && w.deck,
+            "R against a wall on a deck keeps the car on the deck, held");
+    require(clearOfWalls(walled, w) && w.driver.car.p.z < stopped.z && distance(w.driver.car.p, stopped) < 6,
+            "put back clear of the wall a few metres behind where it stopped");
+    // The same after an accident there: the 救護's put-back is R's.
+    Game a(catalog, walled);
+    a.prefs.traffic = a.prefs.rules = false;
+    a.traffic = {};
+    a.setScreen(Screen::Road);
+    stopAgainstWall(a, walled);
+    a.accident = Call{true, false, .05f, a.driver.car.p};
+    for (int i = 0; i < Game::frequency / 5; ++i)
+        a.update(1.f / Game::frequency);
+    require(!a.accident && a.driver.layer == 1 && a.deckHold == DeckHold::Replace && clearOfWalls(walled, a),
+            "after the 救護 on a deck the car is put back on the deck clear of the wall, held");
 
     // On the street R is as before: no deck under the car, no hold.
     const auto street = straightRoad();
@@ -227,17 +292,56 @@ void checkArrivalFallbacks(const Catalog& catalog) {
                 roadOf(main, onMain.match).chunk == chunk,
             "an entrance whose ramp is not there lands on its main line, the approach marked as missed");
     Game g(catalog, main);
-    g.relocation = place;
-    g.beginWarp(place, "api");
-    g.changeCity(main, true);
+    vector<Json> approachMissed, landed;
+    {
+        const LogCapture log;
+        g.relocation = place;
+        g.beginWarp(place, "api");
+        g.changeCity(main, true);
+        approachMissed = log.rows("warp_approach_missed");
+        landed = log.rows("warp_landed");
+    }
     require(g.arrived && g.arrived->landing == Landing::Main && g.deckHold == DeckHold::Warp && g.deck &&
                 !g.warpSpan,
             "the game lands there as arrivalFor says, held, and the 移動's span is closed");
+    const bool approachLogged = approachMissed.size() == 1 &&
+                                approachMissed[0].value("level", "") == "warn" &&
+                                approachMissed[0].value("place", "") == "芝公園入口" &&
+                                approachMissed[0].value("run", "") == spot.approach->run;
+    require(approachLogged && landed.size() == 1 && landed[0].value("landing", "") == "main",
+            "the missed ramp is logged once as a warning with its run, then the landing on the main line");
     // An exit where the city has none of its deck: no deck landing, a street is looked for instead.
     const auto street = straightRoad();
     const auto missed = arrivalFor(catalog, street, catalog.spotPlace(catalog.spotNamed("芝公園出口")));
     require(missed.landing == Landing::Street && missed.missedDeck && !missed.missedApproach,
             "a spot whose deck is not in the city falls back to a street, the deck marked as missed");
+    // A street through 芝公園出口's spot and no deck: the 移動 there logs the missed deck, then lands.
+    const auto exitPlace = catalog.spotPlace(catalog.spotNamed("芝公園出口"));
+    City below;
+    Road road;
+    road.a = exitPlace.p - Point{0, 200};
+    road.b = exitPlace.p + Point{0, 200};
+    road.width = 12;
+    road.limit = 40;
+    below.graph.build({road});
+    below.indexRoadSurfaces();
+    Game e(catalog, below);
+    vector<Json> deckMissed, streetLanded;
+    {
+        const LogCapture log;
+        e.relocation = exitPlace;
+        e.beginWarp(exitPlace, "api");
+        e.changeCity(below, true);
+        deckMissed = log.rows("warp_deck_missed");
+        streetLanded = log.rows("warp_landed");
+    }
+    const auto& exitSpot = catalog.expressway.at(size_t(exitPlace.spot));
+    require(deckMissed.size() == 1 && deckMissed[0].value("level", "") == "warn" &&
+                deckMissed[0].value("xid", "") == exitSpot.xid,
+            "the missed deck is logged once as a warning with its chunk");
+    require(streetLanded.size() == 1 && streetLanded[0].value("landing", "") == "street" &&
+                e.deckHold == DeckHold::None && e.driver.layer == 0,
+            "then the car lands on the street, not held");
     const auto plain = arrivalFor(catalog, street, Place{{0, 10}, "", "", ""});
     require(plain.match && plain.landing == Landing::Street && !plain.missedDeck,
             "any other place lands on the nearest street as before");

@@ -19,15 +19,22 @@ double keptOffEnds(const DeckChunk& chunk, double s) {
         return (chunk.s0 + chunk.s1) * .5;
     return std::clamp(s, chunk.s0 + XW_END_CLEARANCE_M, chunk.s1 - XW_END_CLEARANCE_M);
 }
-// The car at run distance `s` on chunk `chunk`, in the left lane facing the way the chunk runs: on the
-// piece that holds s, or empty when that piece is not in the city or a wall stands there.
-Match laneAt(const City& city, int chunk, double s) {
+// The open pieces of chunk `chunk` a car may be put on.
+vector<int> landablePieces(const City& city, int chunk) {
+    vector<int> pieces;
     const auto& roads = city.graph.roads;
-    for (size_t id = 0; id < roads.size(); ++id) {
-        const auto& road = roads[id];
+    for (size_t id = 0; id < roads.size(); ++id)
+        if (isLandable(roads[id], chunk))
+            pieces.push_back(int(id));
+    return pieces;
+}
+// The car at run distance `s` on one of `pieces` (a chunk's), in the left lane facing the way the chunk
+// runs: on the piece that holds s, or empty when no piece holds it or a wall stands there.
+Match laneAt(const City& city, const vector<int>& pieces, double s) {
+    for (const int id : pieces) {
+        const auto& road = city.graph.roads[size_t(id)];
         // A centimetre either way: the stations are floats on the piece and doubles on the chunk.
-        const bool holds = isLandable(road, chunk) && s >= road.station - .01 &&
-                           s <= double(road.station) + road.stationSpan + .01;
+        const bool holds = s >= road.station - .01 && s <= double(road.station) + road.stationSpan + .01;
         if (!holds)
             continue;
         const float share = road.stationSpan > 0 ? float((s - road.station) / road.stationSpan) : .5f;
@@ -36,10 +43,20 @@ Match laneAt(const City& city, int chunk, double s) {
         const auto d = road.direction(1);
         if (city.collision(q, d, road.height(q)))
             return {};
-        return {{int(id), 1}, q, 0, along, road.laneOffset(1, 0)};
+        return {{id, 1}, q, 0, along, road.laneOffset(1, 0)};
     }
     return {};
 }
+Match laneAt(const City& city, int chunk, double s) {
+    return laneAt(city, landablePieces(city, chunk), s);
+}
+// How far along the chunk, either way from the point nearest the car, a point clear of walls is looked
+// for (m), and in what steps. Why walk at all, not the Web's put-back without a look at walls (main.ts
+// placeOnStreet): the Mac's sweep finds the car inside the wall and leaves it stuck there, and the old
+// "next nearest piece" fell back on the same run distance, so R dropped the car to the street below
+// (the stand-in town's building across the deck 47 m on from 芝公園出口). Why 100 m and not the whole
+// chunk: past that the car would be put where the player never stood; the street is the honest answer.
+constexpr double clearWalkM = 100, clearStepM = 1;
 // The chunk's run distance at the point of piece `road` nearest `p`.
 double runDistance(const Road& road, Point p) {
     return road.station + double(fraction(p, road.a, road.b)) * road.stationSpan;
@@ -63,28 +80,48 @@ Match deckLaneAt(const City& city, int road, Point p) {
     if (piece.chunk < 0 || piece.chunk >= int(city.decks.chunks.size()))
         return {};
     const auto& chunk = city.decks.chunks[size_t(piece.chunk)];
-    auto m = laneAt(city, piece.chunk, keptOffEnds(chunk, runDistance(piece, p)));
-    if (m)
-        m.gap = distance(m.p, p);
-    return m;
+    const auto pieces = landablePieces(city, piece.chunk);
+    const double nearestS = keptOffEnds(chunk, runDistance(piece, p));
+    const double first = keptOffEnds(chunk, chunk.s0), last = keptOffEnds(chunk, chunk.s1);
+    // Behind before ahead at the same distance: the car came from behind, where the deck was open; ahead
+    // would put it beyond the wall it stopped against.
+    for (double k = 0; k <= clearWalkM; k += clearStepM)
+        for (const double way : {-1., 1.}) {
+            const bool isRepeat = k == 0 && way > 0;
+            const double s = nearestS + way * k;
+            const bool isOffChunk = s < first - 1e-6 || s > last + 1e-6;
+            if (isRepeat || isOffChunk)
+                continue;
+            auto m = laneAt(city, pieces, s);
+            if (!m)
+                continue;
+            m.gap = distance(m.p, p);
+            return m;
+        }
+    return {};
 }
 Match deckLanding(const City& city, int chunk, Point p) {
     if (chunk < 0 || chunk >= int(city.decks.chunks.size()))
         return {};
-    // Nearest first, and the next one where a wall stands at the first (a parapet's end, a toll booth).
-    vector<std::pair<float, int>> pieces;
+    // The chunk's piece nearest p, then along the chunk where a wall stands there (deckLaneAt). Why not
+    // the next nearest piece as before: its nearest point falls back on the same run distance (the
+    // chunk's ends, not the piece's, bound it), so it stood in the same wall.
+    int nearestPiece = -1;
+    float best = 0;
     const auto& roads = city.graph.roads;
-    for (size_t id = 0; id < roads.size(); ++id)
-        if (isLandable(roads[id], chunk))
-            pieces.emplace_back(distance(p, nearest(p, roads[id].a, roads[id].b)), int(id));
-    std::sort(pieces.begin(), pieces.end());
-    for (const auto& [gap, id] : pieces) {
-        auto m = deckLaneAt(city, id, p);
-        if (!m)
+    for (size_t id = 0; id < roads.size(); ++id) {
+        if (!isLandable(roads[id], chunk))
             continue;
-        return m;
+        const float gap = distance(p, nearest(p, roads[id].a, roads[id].b));
+        const bool isNearer = nearestPiece < 0 || gap < best;
+        if (!isNearer)
+            continue;
+        best = gap;
+        nearestPiece = int(id);
     }
-    return {};
+    if (nearestPiece < 0)
+        return {};
+    return deckLaneAt(city, nearestPiece, p);
 }
 Match rampLanding(const City& city, const string& run, Point foot) {
     // The run's chunk ends within reach of the entrance's point: an up end (the chunk's first station)
