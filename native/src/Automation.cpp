@@ -5,6 +5,7 @@
 #include "Kerbs.hpp"
 #include "Optics.hpp"
 #include "Platform.hpp"
+#include "PolePosters.hpp"
 #include "Townscape.hpp"
 #include <cctype>
 #include <chrono>
@@ -518,6 +519,7 @@ Json auditPoles(const Scene& scene, const City& city, Point center, float radius
     const auto& street = city.street;
     const auto& plan = street.utility;
     int total = 0, transformers = 0, closures = 0, inDistrict = 0, onArterial = 0, onWalkLeg = 0;
+    int papers = 0, remnants = 0, plates = 0, unpostered = 0;
     std::array<int, 5> bands{};
     vector<std::pair<float, size_t>> nearby;
     const float walker = poles::radiusGround + pedestrianRadius;
@@ -530,6 +532,15 @@ Json auditPoles(const Scene& scene, const City& city, Point center, float radius
         ++bands[size_t(site.band)];
         transformers += int(site.transformer);
         closures += int(site.closure);
+        const auto posters = poles::posterSlots(site.seed, site.band != poles::Band::None);
+        const auto carries = [&](auto pick) {
+            return int(std::any_of(posters.begin(), posters.end(), pick));
+        };
+        papers +=
+            carries([](const auto& p) { return p.form == poles::PosterForm::Paper && !poles::isRemnant(p); });
+        remnants += carries([](const auto& p) { return poles::isRemnant(p); });
+        plates += carries([](const auto& p) { return p.form == poles::PosterForm::Plate; });
+        unpostered += int(posters.empty());
         inDistrict += int(poles::inDistrict(site.p));
         // The street whose edge the pole stands nearest is the one it stands beside.
         float edge = 1e6f;
@@ -574,6 +585,14 @@ Json auditPoles(const Scene& scene, const City& city, Point center, float radius
                  {"closure", site.closure},
                  {"drops", std::count_if(plan.drops.begin(), plan.drops.end(),
                                          [&](const poles::Drop& d) { return d.pole == int(i); })}});
+        auto& posters = row["posters"] = Json::array();
+        for (const auto& slot : poles::posterSlots(site.seed, site.band != poles::Band::None))
+            posters.push_back({{"form", poles::name(slot.form)},
+                               {"layer", slot.layer},
+                               {"kind", poles::kindOf(slot)},
+                               {"bottomM", rounded(slot.bottom)},
+                               {"yawDeg", rounded(slot.yaw / rad, 10)},
+                               {"radiusM", rounded(slot.radius, 10000)}});
         if (auto view = poleView(city, site))
             row["view"] = std::move(*view);
     }
@@ -593,6 +612,10 @@ Json auditPoles(const Scene& scene, const City& city, Point center, float radius
              {"inDistrict", inDistrict},
              {"onArterial", onArterial},
              {"onWalkLeg", onWalkLeg},
+             {"papers", papers},
+             {"remnants", remnants},
+             {"plates", plates},
+             {"unpostered", unpostered},
              {"items", std::move(items)},
              {"center", {cm(city.center.x), cm(city.center.z)}}};
     out.update(auditWires(scene, city, center, radius));

@@ -2,6 +2,7 @@
 #include "City.hpp"
 #include "Collision.hpp"
 #include "Geometry.hpp"
+#include "PolePosters.hpp"
 #include "UtilityPoles.hpp"
 #include <memory>
 #include <numeric>
@@ -880,6 +881,186 @@ void checkWires() {
                 "from the lowest 低圧 hold, sagging DROP_LINE.sag");
     }
 }
+
+// The 貼り紙 and はり札 (PolePosters.cpp) against the Web edition's tests/polePosters.test.ts: which
+// poles carry what, where on the pole, and the shapes.
+void checkPosters() {
+    using poles::PosterForm;
+    using poles::PosterSlot;
+    vector<uint32_t> seeds;
+    seeds.reserve(20000);
+    for (uint32_t i = 0; i < 20000; ++i)
+        seeds.push_back(hash32(i * 7919u + 1));
+    vector<vector<PosterSlot>> all;
+    all.reserve(seeds.size());
+    for (const auto seed : seeds)
+        all.push_back(poles::posterSlots(seed, true));
+    const auto isFlyer = [](const PosterSlot& s) {
+        return s.form == PosterForm::Paper && !poles::isRemnant(s);
+    };
+    const auto shareOf = [&](auto pick) {
+        return float(std::count_if(all.begin(), all.end(), pick)) / float(all.size());
+    };
+    const auto carries = [](auto pick) {
+        return
+            [pick](const vector<PosterSlot>& slots) { return std::any_of(slots.begin(), slots.end(), pick); };
+    };
+
+    // The same seed gives the same posters, whatever else was drawn before.
+    for (size_t i = 0; i < 500; ++i) {
+        const auto again = poles::posterSlots(seeds[i], true);
+        bool same = again.size() == all[i].size();
+        for (size_t k = 0; same && k < again.size(); ++k)
+            same = again[k].form == all[i][k].form && again[k].layer == all[i][k].layer &&
+                   again[k].yaw == all[i][k].yaw && again[k].bottom == all[i][k].bottom &&
+                   again[k].radius == all[i][k].radius;
+        require(same, "a pole carries the same posters every time, from its seed alone");
+    }
+
+    // The shares the Web assumes (posterAssumptions.ts), within 1.5 points over 20,000 poles, and the
+    // poles left bare about the product of the three misses (about half).
+    const float flyers = shareOf(carries(isFlyer));
+    const float remnants = shareOf(carries([](const PosterSlot& s) { return poles::isRemnant(s); }));
+    const float plates = shareOf(carries([](const PosterSlot& s) { return s.form == PosterForm::Plate; }));
+    const float bare = shareOf([](const vector<PosterSlot>& s) { return s.empty(); });
+    require(std::abs(flyers - poles::FLYER_SHARE) < .015f, "FLYER_SHARE of the poles carry a whole flyer");
+    require(std::abs(remnants - poles::REMNANT_SHARE) < .015f, "REMNANT_SHARE of the poles carry a remnant");
+    require(std::abs(plates - poles::PLATE_SHARE) < .015f, "PLATE_SHARE of the poles carry a plate");
+    const float bareExpected =
+        (1 - poles::FLYER_SHARE) * (1 - poles::REMNANT_SHARE) * (1 - poles::PLATE_SHARE);
+    require(std::abs(bare - bareExpected) < .015f && bare > .45f, "about half the poles carry nothing");
+    // Drawn apart from the pole's equipment: a transformer says nothing of a remnant.
+    int withTransformer = 0, remnantWithTransformer = 0;
+    for (size_t i = 0; i < seeds.size(); ++i) {
+        const bool transformer = random01(seeds[i] + 0x9e3779b9u) < poles::TRANSFORMER_SHARE;
+        withTransformer += int(transformer);
+        remnantWithTransformer +=
+            int(transformer && carries([](const PosterSlot& s) { return poles::isRemnant(s); })(all[i]));
+    }
+    require(std::abs(float(remnantWithTransformer) / float(withTransformer) - poles::REMNANT_SHARE) < .04f,
+            "the posters draw apart from the transformer, the closure, the band and the 引込線");
+
+    // At most three whole flyers on a pole, and every design shows up.
+    std::set<int> paperUsed, plateUsed;
+    int plateCount = 0, scripture = 0;
+    for (const auto& slots : all) {
+        require(std::count_if(slots.begin(), slots.end(), isFlyer) <= 3,
+                "no pole carries more than three flyers");
+        for (const auto& s : slots) {
+            (s.form == PosterForm::Paper ? paperUsed : plateUsed).insert(s.layer);
+            if (s.form != PosterForm::Plate)
+                continue;
+            ++plateCount;
+            scripture += int(std::string_view(poles::kindOf(s)) == "scripture");
+        }
+    }
+    require(int(paperUsed.size()) == poles::paperFaces && int(plateUsed.size()) == poles::plateFaces,
+            "every flyer and every plate of the sheet is used");
+    require(std::abs(float(scripture) / float(plateCount) - poles::PLATE_WEIGHTS_scripture) < .05f,
+            "plates of scripture hang most often, PLATE_WEIGHTS.scripture of them");
+
+    // Where on the pole: a flyer wholly above the band and under the step bolts, or wholly on the band;
+    // just off the concrete or the band, never inside; a sheet over another a LAYER_STEP out.
+    const float paperHeight = poles::POSTER_SIZE_paper_height;
+    int overlaps = 0;
+    for (const bool hasBand : {true, false})
+        for (size_t i = 0; i < seeds.size(); ++i) {
+            const auto slots = hasBand ? all[i] : poles::posterSlots(seeds[i], false);
+            vector<const PosterSlot*> sheets;
+            for (const auto& s : slots) {
+                if (s.form == PosterForm::Plate) {
+                    const bool straight = s.yaw == 0.f || s.yaw == pi;
+                    require(straight, "a plate faces the street or the houses only");
+                    require(poles::POSTER_SIZE_plate_width / 2 <
+                                    poles::poleRadiusAt(s.bottom + poles::POSTER_SIZE_plate_height) &&
+                                s.radius > poles::poleRadiusAt(s.bottom),
+                            "a plate stays clear of the step bolts and off the concrete");
+                    continue;
+                }
+                const float top = s.bottom + paperHeight;
+                const bool above = s.bottom >= poles::band_to && top < poles::steps_from;
+                const bool on = s.bottom >= poles::band_from && top <= poles::band_to;
+                require(above || on, "a flyer lies wholly above the band under the bolts, or wholly on it");
+                const float surface = poles::poleRadiusAt(s.bottom) +
+                                      (hasBand && s.bottom < poles::band_to ? poles::band_pad : 0);
+                require(s.radius > surface && s.radius - surface < .01f,
+                        "paper lies on the concrete or the band, not inside it nor far off it");
+                const bool first = sheets.empty();
+                if (first)
+                    require(std::abs(s.radius - surface - poles::PAPER_GAP) < 1e-6f,
+                            "the first sheet keeps PAPER_GAP off the surface, the band's pad only on a "
+                            "banded pole");
+                for (const auto* under : sheets) {
+                    const bool overlapping = s.bottom < under->bottom + paperHeight && under->bottom < top;
+                    if (!overlapping)
+                        continue;
+                    ++overlaps;
+                    require(s.radius - under->radius > .001f, "a sheet over another steps LAYER_STEP out");
+                }
+                sheets.push_back(&s);
+            }
+        }
+    require(overlaps > 100, "enough sheets overlap to tell");
+
+    // The flyer: an arc about the axis facing out, wound counter-clockwise from outside, about a fifth
+    // of the way round, u left to right seen from outside and v from the top (Metal's rows run down).
+    Mesh paper;
+    PosterSlot sheet{PosterForm::Paper, 0, 0, 0, 1};
+    poles::addPoster(paper, matrix_identity_float4x4, sheet, 7);
+    require(paper.vertices.size() == size_t(2 * (poles::PAPER_SEGMENTS + 1)),
+            "the flyer is PAPER_SEGMENTS pieces");
+    for (size_t i = 0; i < paper.indices.size(); i += 3) {
+        const auto& a = paper.vertices[paper.indices[i]];
+        const auto& b = paper.vertices[paper.indices[i + 1]];
+        const auto& c = paper.vertices[paper.indices[i + 2]];
+        require(simd_dot(simd_cross(b.p - a.p, c.p - a.p), a.normal) > 0,
+                "the flyer's triangles wind counter-clockwise seen from outside");
+    }
+    float minU = 1e6f, maxU = -1e6f, leftX = 0, rightX = 0;
+    for (const auto& v : paper.vertices) {
+        const F3 radial{v.p.x, 0, v.p.z};
+        require(std::abs(simd_length(radial) - 1) < 1e-5f && simd_dot(v.normal, radial) > .9999f,
+                "the flyer lies on its radius, its normals out from the axis");
+        require(v.kind == Matte && v.texture == 7, "the flyer is matte paper with its face");
+        require((v.p.y > .1f) == (v.uv.y < .5f), "v runs from the flyer's top");
+        if (v.uv.x < minU) {
+            minU = v.uv.x;
+            leftX = v.p.x;
+        }
+        if (v.uv.x > maxU) {
+            maxU = v.uv.x;
+            rightX = v.p.x;
+        }
+    }
+    require(rightX > leftX, "u grows to the right seen from outside (+Z)");
+    const float arc = 2 * std::asin(rightX) / (2 * pi);
+    require(arc > .15f && arc < .25f, "the flyer wraps about a fifth of the way round");
+
+    // The plate: the face on the front alone, bare metal elsewhere in the Web's grey brought to the
+    // stored colour; its back at the slot's radius.
+    Mesh plate;
+    poles::addPoster(plate, matrix_identity_float4x4, PosterSlot{PosterForm::Plate, 0, 0, 0, .2f}, 9);
+    int faces = 0;
+    for (const auto& v : plate.vertices) {
+        const bool front = v.normal.z > .5f;
+        require(v.texture == (front ? 9u : 0u), "only the plate's front shows its face");
+        faces += int(front);
+        if (!front)
+            require(std::abs(v.color.x - std::pow(poles::PLATE_METAL[0], 1 / 2.2f)) < 1e-5f,
+                    "the plate's edges and back are the Web's galvanised grey");
+        require(v.p.z >= .2f - 1e-6f && v.p.z <= .2f + poles::POSTER_SIZE_plate_thickness + 1e-6f,
+                "the plate stands from its radius out by its thickness");
+    }
+    require(faces == 4, "one face carries the artwork");
+
+    // In a pole's frame: a flyer turned yaw 0 faces the carriageway, as the arm.
+    const Point toRoad = unit(Point{.6f, -.8f});
+    Mesh turned;
+    poles::addPoster(turned, pose(Point{}, 0, yawOf(toRoad)), sheet, 7);
+    const auto& middle = turned.vertices[size_t(poles::PAPER_SEGMENTS)];
+    require(distance(Point{middle.normal.x, middle.normal.z}, toRoad) < 1e-4f,
+            "a poster's yaw counts from the side facing the carriageway");
+}
 } // namespace
 
 void checkPoles() {
@@ -892,6 +1073,7 @@ void checkPoles() {
     checkBands();
     checkRebuilds();
     checkWires();
+    checkPosters();
 }
 
 // The poles standing in a City (UtilityPoles.cpp install()): posts the rest of the street keeps off,
@@ -974,10 +1156,70 @@ void checkPoleCity(const Catalog& catalog) {
     require(band0 >= poles::band_from - .01f && band1 <= poles::band_to + .01f,
             "the band lies between pole.json's band.from and band.to");
 
+    // The posters' faces: a layer each before the guide boards' pages, which overwrite the layers from
+    // firstGuide on; a remnant cut out by its alpha, with its own colour under the see-through texels
+    // rather than the black a premultiplied decode leaves there.
+    vector<uint32_t> posterLayers;
+    for (const auto form : {poles::PosterForm::Paper, poles::PosterForm::Plate}) {
+        const int faces = form == poles::PosterForm::Paper ? poles::paperFaces : poles::plateFaces;
+        for (int i = 0; i < faces; ++i) {
+            const auto name = poles::layerName(form, i);
+            require(assets.textures.ids.contains(name), "every poster face is a layer of the atlas");
+            const auto layer = assets.textures.ids.at(name);
+            require(layer > 0 && uint32_t(layer) < assets.textures.firstGuide,
+                    "the poster layers lie before the guide boards' pages");
+            posterLayers.push_back(uint32_t(layer));
+            const auto& picture = assets.images.at(size_t(layer));
+            require(picture.width == 512 && picture.height == 512, "a poster face fills a 512 × 512 layer");
+            int clear = 0, opaque = 0, darkClear = 0;
+            for (size_t k = 0; k < picture.rgba.size(); k += 4) {
+                const auto a = picture.rgba[k + 3];
+                clear += int(a == 0);
+                opaque += int(a == 255);
+                darkClear +=
+                    int(a == 0 && std::max({picture.rgba[k], picture.rgba[k + 1], picture.rgba[k + 2]}) < 40);
+            }
+            const bool torn = form == poles::PosterForm::Paper &&
+                              std::string_view(poles::paperKinds[size_t(i)]) == "remnant";
+            if (torn)
+                require(clear > 0 && opaque > 0, "a remnant has see-through and opaque texels");
+            require(darkClear == 0, "no see-through texel of a poster face is black");
+            if (form == poles::PosterForm::Plate)
+                require(clear == 0, "a plate is opaque");
+        }
+    }
+
     // Near and far: within LOD_near of the eye every pole shows its near parts and no far model,
     // beyond it the far model alone, and only a banded pole carries the band.
     const Scene scene(*city, catalog, assets.textures, Scene::Usage::Inspect);
     Instances objects;
+    // Every poster the plan's poles carry is in the scene, on its pole, with its face's layer: a flyer's
+    // PAPER_SEGMENTS + 1 pairs of vertices, a plate's front face of four.
+    size_t expectedFaces = 0;
+    for (const auto& site : sites)
+        for (const auto& slot : poles::posterSlots(site.seed, site.band != poles::Band::None))
+            expectedFaces +=
+                slot.form == poles::PosterForm::Paper ? size_t(2 * (poles::PAPER_SEGMENTS + 1)) : 4;
+    require(expectedFaces > 0, "some of the ten poles carry posters");
+    size_t faced = 0;
+    for (const auto& chunk : scene.chunks)
+        for (const auto& v : chunk.mesh.vertices) {
+            const bool poster =
+                std::find(posterLayers.begin(), posterLayers.end(), v.texture) != posterLayers.end();
+            if (!poster)
+                continue;
+            ++faced;
+            require(chunk.range == poles::POSTER_REACH_full, "posters are drawn within POSTER_REACH");
+            const Point at{v.p.x, v.p.z};
+            const bool onPole = std::any_of(sites.begin(), sites.end(), [&](const auto& site) {
+                const float top = poles::POSTER_HEIGHTS_plate[1] + poles::POSTER_SIZE_plate_height;
+                return distance(at, site.p) < poles::radiusGround + .06f && v.p.y > site.foot + 1 &&
+                       v.p.y < site.foot + top + .01f;
+            });
+            require(onPole, "each poster hangs on its pole at a hand's height");
+        }
+    require(faced == expectedFaces, "the scene draws every poster the poles carry, each with its face");
+
     Frame frame;
     frame.showCar = false;
     const auto placed = [&](const string& model, Point p) {

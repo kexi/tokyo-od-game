@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 # 電柱 at 高円寺, 銀座 and 浅草 (residential streets) and 丸の内 (undergrounded): the responses and the
 # log match their schemas, the poles keep the street audit's zero conditions, their wires hang high
-# enough and reach nearly every pole, a City rebuilt round the same centre at another hour or weekday
+# enough and reach nearly every pole, about half of them carry no poster, a City rebuilt round the same centre at another hour or weekday
 # (other closures, one-way and stops) plans every pole where it stood and hangs the same spans, and a City rebuilt 240 m east of 高円寺 (few PLATEAU roads) or of 銀座 (PLATEAU's roads all
 # round) keeps the poles both plan and the spans between them.
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
@@ -84,6 +84,21 @@ foreach(row IN LISTS rows)
         endif()
         if(tenfold GREATER_EQUAL total)
             message(FATAL_ERROR "A tenth or more of the utility poles near ${site} hang no wire: ${unwired} of ${total}")
+        endif()
+    endif()
+    # The 貼り紙 and はり札: at a residential site some poles carry a flyer, and about half carry nothing
+    # (the Web's shares give 53 %, knowledge/pole-posters.md).
+    foreach(field papers remnants plates unpostered)
+        string(JSON ${field} GET "${poles}" ${field})
+    endforeach()
+    message(STATUS "${site}  papers=${papers}  remnants=${remnants}  plates=${plates}  unpostered=${unpostered}")
+    if(DEFINED MIN_${site})
+        math(EXPR bareShare "${unpostered} * 100 / ${total}")
+        if(NOT papers OR NOT remnants OR NOT plates)
+            message(FATAL_ERROR "No posters on the utility poles near ${site}: papers=${papers} remnants=${remnants} plates=${plates}")
+        endif()
+        if(bareShare LESS 35 OR bareShare GREATER 65)
+            message(FATAL_ERROR "${bareShare} % of the utility poles near ${site} carry no poster (35–65 % expected)")
         endif()
     endif()
     string(JSON cx GET "${poles}" center 0)

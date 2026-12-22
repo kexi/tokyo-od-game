@@ -2264,6 +2264,26 @@
           "minimum": 0,
           "description": "Wire vertices in the whole scene's chunks (2 per point of a wire's centreline)."
         },
+        "papers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a whole flyer (貼り紙)."
+        },
+        "remnants": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying what is left of a torn-off flyer."
+        },
+        "plates": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a plate (はり札)."
+        },
+        "unpostered": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying no poster at all. Why not `bare`: that names the stations that took no pole."
+        },
         "items": {
           "type": "array",
           "maxItems": 150,
@@ -2351,6 +2371,10 @@
         "lowestWireM",
         "lowestCrossingM",
         "wireVertices",
+        "papers",
+        "remnants",
+        "plates",
+        "unpostered",
         "items",
         "center"
       ],
@@ -2414,6 +2438,13 @@
           "maximum": 2,
           "description": "引込線 from the pole to a wall behind it or across the street."
         },
+        "posters": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/definitions/posterItem"
+          }
+        },
         "view": {
           "$ref": "#/definitions/targetView"
         }
@@ -2432,8 +2463,44 @@
         "band",
         "transformer",
         "closure",
-        "drops"
+        "drops",
+        "posters"
       ],
+      "additionalProperties": false
+    },
+    "posterItem": {
+      "type": "object",
+      "description": "A 貼り紙 or はり札 on a pole (PolePosters.cpp posterSlots).",
+      "properties": {
+        "form": {
+          "enum": ["paper", "plate"]
+        },
+        "layer": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The face: the index of its design in assets/poles/posters.json's paper or plate list."
+        },
+        "kind": {
+          "enum": ["ad", "notice", "remnant", "scripture"]
+        },
+        "bottomM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Height of its lower edge over the pole's foot (m)."
+        },
+        "yawDeg": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180,
+          "description": "Turn about the pole from the side facing the carriageway (the arm's bearing), counted as the bearing is subtracted: the face looks out at bearing - yawDeg."
+        },
+        "radiusM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The face's distance from the pole's axis (m): the paper's radius, the plate's back."
+        }
+      },
+      "required": ["form", "layer", "kind", "bottomM", "yawDeg", "radiusM"],
       "additionalProperties": false
     },
     "furnitureAudit": {
