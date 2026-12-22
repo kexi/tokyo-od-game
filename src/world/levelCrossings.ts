@@ -15,6 +15,7 @@ import {
   type BufferGeometry,
   type Scene,
 } from "../gpu";
+import { positionGeometry, varying, vec3 } from "../gpu/shader";
 import { log } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
 import { reanchorBody } from "../physics/reanchor";
@@ -24,6 +25,7 @@ import type { CrossingState } from "./levelCrossingCycle";
 import { pointOn, type PlaceCounts, type PlacedCrossing } from "./levelCrossingPlace";
 import { RoadInstances } from "./roadInstances";
 import type { RoadGraph } from "./roads";
+import { weathered } from "./streetWear";
 
 /**
  * The 踏切's gear and the track either side of the street (the rails in the street itself are the
@@ -115,14 +117,14 @@ type Kit = {
   ballast: BufferGeometry;
   sleeper: BufferGeometry;
   rail: BufferGeometry;
-  striped: Material;
-  crossbuck: Material;
-  black: Material;
-  armPaint: Material;
+  striped: MeshStandardMaterial;
+  crossbuck: MeshStandardMaterial;
+  black: MeshStandardMaterial;
+  armPaint: MeshStandardMaterial;
   lensMaterial: UntonemappedBasicMaterial;
-  stone: Material;
-  wood: Material;
-  steel: Material;
+  stone: MeshStandardMaterial;
+  wood: MeshStandardMaterial;
+  steel: MeshStandardMaterial;
 };
 
 let kit: Kit | null = null;
@@ -171,6 +173,17 @@ function kitOf(): Kit {
     wood: new MeshStandardMaterial({ color: 0x8a8580, roughness: 0.9 }),
     steel: new MeshStandardMaterial({ color: 0x9c9a96, roughness: 0.35, metalness: 0.7 }),
   };
+  // Iron and timber that trains shake and nobody washes.
+  for (const m of [kit.striped, kit.crossbuck, kit.black]) weathered(m, { dirt: 1, rust: 0.55 });
+  weathered(kit.steel, { dirt: 0.6, rust: 0.9, splash: false });
+  for (const m of [kit.stone, kit.wood]) weathered(m, { dirt: 1.4, rust: 0.4, splash: false });
+  // The arm swings: its dirt is its own.
+  weathered(kit.armPaint, {
+    dirt: 0.9,
+    rust: 0.4,
+    splash: false,
+    on: varying(positionGeometry).mul(vec3(4, 1, 1)),
+  });
   return kit;
 }
 

@@ -1010,6 +1010,18 @@ assets:
     used_by: [src/world/streetWear.ts]
     docs: [knowledge/street-things-models.md]
 
+  - id: ground-wear
+    name: 道路と地面に重ねるひび・補修跡・油じみのタイル
+    purpose: 赤にひびの入りやすさ、緑にひび止めの瀝青・油・ガム、青に湿りとほこりと補修した穴の明るさを入れた 14.4 m 四方の継ぎ目のない絵。街の位置で 2 つの大きさに敷くので、4 m のアスファルトや舗装の絵が繰り返しても傷みは繰り返さない。
+    kind: texture
+    files: [assets/wear/textures/ground_wear.png]
+    generator: { script: scripts/textures/ground_wear.py, recipe: make-ground-wear }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定）
+    license: repo
+    used_by: [src/world/groundWear.ts]
+    docs: [knowledge/road-textures.md]
+
   - id: post-parts
     name: 電柱・信号・標識・屋上の設備の材料の見本
     purpose: 打ち放しの柱・亜鉛めっきの鋼管・黄黒の巻き・磁器・塗った鉄・コンクリートの壁・FRP・室外機のフィンなど 19 種類の見本を、錆・雨の筋・苔・はがれ・傷を入れて 1 枚に並べた画像と、粗さ・金属の画像。5 つのモデルが同じ 1 枚を使う。
@@ -1371,19 +1383,23 @@ assets:
     name: 道路以外の地面の素材
     purpose: >-
       車道・歩道の外の地面を近くで描く素材（駐車場や建物の間のコンクリート・芝生・校庭のダスト・砂利、
-      どれも 4 m で 1 タイル）。ワールド座標で敷き、遠くは航空写真のまま。
+      どれも 4 m で 1 タイル）と、歩道のインターロッキングブロック（4 m）・縁石（60 cm のブロック 8 個）・
+      視覚障害者誘導用ブロック（点状と線状）。ワールド座標で敷き、車道・歩道の外の遠くは航空写真のまま。
     kind: texture
     files:
       - assets/ground/textures/ground_paving.jpg
       - assets/ground/textures/ground_grass.jpg
       - assets/ground/textures/ground_soil.jpg
       - assets/ground/textures/ground_gravel.jpg
+      - assets/ground/textures/ground_sidewalk.jpg
+      - assets/ground/textures/ground_kerb.jpg
+      - assets/ground/textures/ground_tactile.jpg
     generator: { script: scripts/textures/ground_textures.py, recipe: make-textures }
     made_by: procedural
     source: 自作（リポジトリ内のスクリプトで手続き生成、シード固定。写真・外部の画像は使っていない）
     license: repo
-    used_by: [src/world/groundMaterials.ts]
-    docs: [knowledge/ground-materials.md]
+    used_by: [src/world/groundMaterials.ts, src/world/pavements.ts]
+    docs: [knowledge/ground-materials.md, knowledge/road-textures.md]
 
   - id: asphalt-textures
     name: 車道のアスファルト
@@ -1417,7 +1433,7 @@ assets:
     made_by: procedural
     source: 自作（リポジトリ内のスクリプトで手続き生成、外部の画像は使っていない）
     license: repo
-    used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts]
+    used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts, src/world/streetFurniture.ts]
     docs: [knowledge/road-textures.md]
 
   - id: expressway-entrance-marks
@@ -1453,7 +1469,7 @@ assets:
       自作（手続き生成、外部の画像は使っていない）。色と寸法の目安は PLATEAU 港区 2025 の橋梁 LOD2・LOD3 から
       読んだ値で、画素と形状は使っていない。事業者の配色・意匠・ロゴは描かない汎用の形（knowledge/road-textures.md）
     license: repo
-    used_by: [src/world/deckSurface.ts]
+    used_by: [src/world/deckSurface.ts, src/world/wornConcrete.ts]
     docs: [knowledge/road-textures.md]
 
   - id: asphalt-texture-extras

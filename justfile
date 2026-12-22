@@ -404,6 +404,10 @@ make-vehicle-wear-textures preview="":
 make-wear-tile:
     uv run scripts/textures/wear_tile.py
 
+# 道路と地面に街の位置で重ねるひび・補修跡・油じみのタイル（assets/wear/textures/ground_wear.png）を手続き生成し直す
+make-ground-wear:
+    uv run scripts/textures/ground_wear.py
+
 # 電柱・信号・標識・屋上の設備が使う、使い込んだ材料の見本（assets/posts/textures）を手続き生成し直す
 make-post-wear:
     uv run scripts/textures/post_wear.py
@@ -554,6 +558,7 @@ make-textures:
     uv run scripts/textures/police_wear.py
     uv run scripts/textures/bike_wear.py
     uv run scripts/textures/wear_tile.py
+    uv run scripts/textures/ground_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
