@@ -4,6 +4,7 @@
 #include "Cabin.hpp"
 #include "CabinRules.hpp"
 #include "FacadeRules.hpp"
+#include "GraphicsRules.hpp"
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
 #include "Projection.hpp"
@@ -257,8 +258,10 @@ struct Renderer::Impl : gpu::Resources {
         auto code = readBytes(catalog.root / "Drive.metal");
         auto options = take(CompileOptions::alloc()->init(), "shader options");
         // The windshield's constants from rainGlass.ts on both paths (CabinRules.cmake).
-        // and the far ground's and its haze's from farGround.ts and atmosphere.ts (FarLightRules.cmake).
-        const string constants = rain::glassShaderPrefix + far::shaderPrefix();
+        // and the far ground's and its haze's from farGround.ts and atmosphere.ts (FarLightRules.cmake),
+        // and 空の映り込み なし's studio from program.ts, environment.ts and skyLight.ts
+        // (GraphicsRules.cmake).
+        const string constants = rain::glassShaderPrefix + far::shaderPrefix() + graphics::studioShaderPrefix;
         code.insert(code.begin(), constants.begin(), constants.end());
         if (metal4) {
             const string prefix = "#define GPU_DRIVEN 1\n";

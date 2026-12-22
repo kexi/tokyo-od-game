@@ -235,12 +235,21 @@ uint3 surfaceLevels(constant Globals& g) {
     const uint code=uint(g.sky.w+.5);
     return uint3(code%3u,code/3u%3u,code/9u);
 }
-// 空の映り込み なし: the sky's own light where the city's cube would be, without the sun's disc. The Web's
-// なし is a fixed grey studio (gpu/program.ts environment); why not that: it lights a car at night as by
-// day, while this follows the hour as the cube's sky does (knowledge/metal-desktop.md). The cube is then
-// never drawn, so nothing may read it.
+// 空の映り込み なし: the Web's studio where the city's cube would be (the cube is then never drawn, so
+// nothing may read it): a grey room lit from above (gpu/program.ts STUDIO), dimmed by the hour, the cloud
+// and a low sun as environment.ts sets the studio's intensity (STUDIO_LIGHT) and cut in a tunnel as there
+// (SHELTER_SKY_CUT). Why not the room at the Web's fixed brightness: the Web's renderer (gpu/device.ts)
+// drops that intensity for the studio, so its cars glow at night and in tunnels as by day. Why not the
+// sky's colour (skyWith): its horizon is the sky's brightest, and level or downward rays, which meet
+// streets and walls in the cube, turned shop glass white by day (knowledge/metal-desktop.md). No gain of
+// the Mac's own: at the Web's values the clear day's shop glass comes within a few per cent of 高's.
 float3 studio(float3 ray,constant Globals& g) {
-    return skyWith(0.,ray,g);
+    const float day=g.sun.w,golden=g.sky.x,cloud=saturate(g.up.w);
+    const float daylight=mix(STUDIO_LIGHT_clearDay*DAYLIGHT_BALANCE_sky,STUDIO_LIGHT_overcastDay,cloud);
+    const float intensity=mix(STUDIO_LIGHT_night,daylight,day)+golden*STUDIO_LIGHT_golden;
+    const bool sheltered=g.shadowCenter.w>.5;
+    const float open=sheltered?1.-SHELTER_SKY_CUT:1.;
+    return mix(float3(STUDIO_floor),STUDIO_ceiling,ray.y*.5+.5)*intensity*open;
 }
 // Reuse the city's six faces for wet streets, windows and water. Broaden
 // the reflected image with distance instead of drawing a synthetic skyline.

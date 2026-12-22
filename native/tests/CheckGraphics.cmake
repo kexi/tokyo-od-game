@@ -14,8 +14,15 @@ cmake_minimum_required(VERSION 3.24)
 # - On a rainy night 空の映り込み なし, 夜の窓 flat and lit and 雨の路面 なし and 簡易 each change the picture where
 #   they act: the car without the city's cube, the windows' light, lit unlike both rooms and flat (the shop
 #   fronts without their rooms), the road darkest dry, then 簡易 without the puddles, then full. 低 draws
-#   the same cube as 高 where it draws, and 高 after なし is the same picture as before, byte for byte, so
-#   the cube is drawn again when the reflections come back. Each capture reports its levels.
+#   the same cube as 高 where it draws, and 高 after なし and 低 is the same picture as before, byte for
+#   byte: neither leaves 高's cube changed where nothing moved. Why not also that 高 draws the cube again
+#   on its return: in this run nothing moves while なし lasts, so the old cube would pass as well. Each
+#   capture reports its levels.
+# - 空の映り込み なし lights the glass no brighter than 高's cube by more than a tenth on a clear day
+#   (the shop fronts, the upper floors' glass, the whole frame from overhead): its studio is darker
+#   level and downward, where the cube holds streets and walls, than the sky's horizon.
+# - With SHELTER (studio-underpass.jsonl, on the saved map): in the underpass by day, なし lights the car
+#   no brighter than 高, whose cube holds the underpass: the studio is cut there as the sky is.
 # - With REFLECT_HIGH, REFLECT_LOW and REFLECT_OFF (benchmark.json of the same drive at each 空の映り込み):
 #   低 draws the cube, and on at most half the frames 高 does (the Metal 4 cube's six executions over なし's).
 # Both streams follow their schemas.
@@ -62,7 +69,7 @@ foreach(row IN LISTS rows)
 endforeach()
 foreach(id day-high day-low day-ultra day-high-again day-1024 day-shadowless day-high-back night-high night-low
         night-bloomless rain-high no-reflection low-reflection flat-windows lit-windows dry simple-wet rain-high-again
-        glass-on glass-off)
+        glass-on glass-off day-reflectionless overhead-high overhead-reflectionless)
     if(NOT id IN_LIST captures)
         message(FATAL_ERROR "graphics.jsonl did not capture ${id}")
     endif()
@@ -100,6 +107,9 @@ expect_render(simple-wet 4 2048 high ON "high rooms simple")
 expect_render(rain-high-again 4 2048 high ON)
 expect_render(glass-on 4 2048 high ON)
 expect_render(glass-off 4 2048 high OFF)
+expect_render(day-reflectionless 4 2048 high ON "off rooms full")
+expect_render(overhead-high 4 2048 high ON)
+expect_render(overhead-reflectionless 4 2048 high ON "off rooms full")
 
 foreach(id day-high-again day-high-back)
     if(NOT hash_${id} STREQUAL hash_day-high)
@@ -138,6 +148,42 @@ if(hash_lit-windows STREQUAL hash_flat-windows)
 endif()
 if(NOT luma_rain-high_road GREATER luma_simple-wet_road OR NOT luma_simple-wet_road GREATER luma_dry_road)
     message(FATAL_ERROR "The road at night should be darkest dry (${luma_dry_road}), then wet without puddles (${luma_simple-wet_road}), then with them (${luma_rain-high_road}) in millionths of luma")
+endif()
+# なし's glass against 高's: at most 11/10 of it, in millionths of luma.
+function(expect_studio_within off high what)
+    math(EXPR offTen "10 * ${off}")
+    math(EXPR highEleven "11 * ${high}")
+    if(offTen GREATER highEleven)
+        message(FATAL_ERROR "${what} without the city's reflection (${off}) is more than a tenth brighter than with it (${high}) in millionths of luma: the studio glares")
+    endif()
+endfunction()
+foreach(rect leftShop rightShop upper)
+    expect_studio_within("${luma_day-reflectionless_${rect}}" "${luma_day-high_${rect}}" "The clear day's ${rect}")
+endforeach()
+expect_studio_within("${luma_overhead-reflectionless}" "${luma_overhead-high}" "The clear day from overhead")
+if(SHELTER)
+    execute_process(COMMAND "${APP}" --check-schema response "${SHELTER}" COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${SHELTER}" shelterRows ENCODING UTF-8)
+    foreach(row IN LISTS shelterRows)
+        string(JSON ok GET "${row}" ok)
+        string(JSON op GET "${row}" op)
+        if(NOT ok)
+            message(FATAL_ERROR "Failed ${op} in the underpass: ${row}")
+        endif()
+        if(NOT op STREQUAL "capture")
+            continue()
+        endif()
+        string(JSON id GET "${row}" requestId)
+        string(JSON value GET "${row}" result measures 0 meanLuma)
+        micro(car_${id} "${value}")
+    endforeach()
+    if(NOT DEFINED car_underpass-high OR NOT DEFINED car_underpass-reflectionless)
+        message(FATAL_ERROR "studio-underpass.jsonl did not capture underpass-high and underpass-reflectionless")
+    endif()
+    if(car_underpass-reflectionless GREATER car_underpass-high)
+        message(FATAL_ERROR "In the underpass the car without the city's reflection (${car_underpass-reflectionless}) is brighter than with it (${car_underpass-high}) in millionths of luma: the studio is not cut under the roof")
+    endif()
+    message(STATUS "空の映り込み なし in the underpass: car ${car_underpass-reflectionless} against 高 ${car_underpass-high} (millionths)")
 endif()
 if(REFLECT_HIGH AND REFLECT_LOW AND REFLECT_OFF)
     foreach(level HIGH LOW OFF)

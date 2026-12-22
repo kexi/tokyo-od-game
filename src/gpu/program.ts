@@ -11,6 +11,12 @@ import {
   wgslType,
 } from "./shader";
 
+/**
+ * 画質 › 空の映り込み なし: the studio's light (environment below, when the scene has no environment map),
+ * a grey room lit from above: floor straight down, ceiling straight up, blended by the direction's height.
+ */
+export const STUDIO = { floor: 0.18, ceiling: [0.68, 0.72, 0.79] } as const;
+
 // Frame data is shared by every draw in a view. The second binding changes
 // offset per draw, including when one material is used by several objects.
 const common = `
@@ -88,7 +94,7 @@ fn visibility(p:vec3f,n:vec3f)->f32{
 }
 fn environment(d:vec3f,roughness:f32)->vec3f{
  if(frame.screen.w<0){
-   return mix(vec3f(.18),vec3f(.68,.72,.79),d.y*.5+.5);
+   return mix(vec3f(${STUDIO.floor}),vec3f(${STUDIO.ceiling}),d.y*.5+.5);
  }
  let p=vec2f(atan2(d.z,d.x)/6.2831853+.5,acos(clamp(d.y,-1.,1.))/3.14159265);
  return textureSampleLevel(skyMap,skySampler,p,roughness*f32(textureNumLevels(skyMap)-1u)).rgb*frame.screen.w;

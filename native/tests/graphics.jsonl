@@ -1,7 +1,10 @@
 {"op":"start","requestId":"drive"}
 {"op":"configure","time":"day","weather":"clear","traffic":false}
 {"op":"step","seconds":2}
-{"op":"capture","name":"day-high","requestId":"day-high","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
+{"op":"capture","name":"day-high","requestId":"day-high","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]},{"id":"leftShop","rect":[0,0.48,0.23,0.7]},{"id":"rightShop","rect":[0.81,0.44,0.99,0.59]},{"id":"upper","rect":[0,0.14,0.21,0.42]}]}
+{"op":"configure","graphics":{"reflections":"off"}}
+{"op":"capture","name":"day-reflectionless","requestId":"day-reflectionless","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]},{"id":"leftShop","rect":[0,0.48,0.23,0.7]},{"id":"rightShop","rect":[0.81,0.44,0.99,0.59]},{"id":"upper","rect":[0,0.14,0.21,0.42]}]}
+{"op":"configure","graphics":{"reflections":"high"}}
 {"op":"configure","graphics":{"preset":"low"}}
 {"op":"expect","path":"/options/graphics/restartRequired","eq":true}
 {"op":"capture","name":"day-low","requestId":"day-low","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
@@ -46,4 +49,9 @@
 {"op":"configure","graphics":{"rainGlass":"off"}}
 {"op":"step","ticks":1}
 {"op":"capture","name":"glass-off","requestId":"glass-off","hud":false}
+{"op":"configure","graphics":{"preset":"high"},"time":"day","weather":"clear","camera":"overhead"}
+{"op":"step","ticks":2}
+{"op":"capture","name":"overhead-high","requestId":"overhead-high","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
+{"op":"configure","graphics":{"reflections":"off"}}
+{"op":"capture","name":"overhead-reflectionless","requestId":"overhead-reflectionless","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
 {"op":"shutdown"}
