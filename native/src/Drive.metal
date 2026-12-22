@@ -229,9 +229,23 @@ float shadowAt(float3 p,float3 n,constant Globals& g,depth2d<float> map){
         s+=map.sample_compare(compareSampler,uv+float2(i,j)*g.lightUp.w*.92,d);
     return mix(s/9.,1.,smoothstep(.86,1.,edge));
 }
+// 画質's surface levels, each 0 (plainest) to 2 (fullest), from g.sky.w (Render.cpp surfaceCode): x 空の映り込み
+// (off, low, high), y 夜の窓 (flat, lit, rooms), z 雨の路面 (off, simple, full).
+uint3 surfaceLevels(constant Globals& g) {
+    const uint code=uint(g.sky.w+.5);
+    return uint3(code%3u,code/3u%3u,code/9u);
+}
+// 空の映り込み なし: the sky's own light where the city's cube would be, without the sun's disc. The Web's
+// なし is a fixed grey studio (gpu/program.ts environment); why not that: it lights a car at night as by
+// day, while this follows the hour as the cube's sky does (knowledge/metal-desktop.md). The cube is then
+// never drawn, so nothing may read it.
+float3 studio(float3 ray,constant Globals& g) {
+    return skyWith(0.,ray,g);
+}
 // Reuse the city's six faces for wet streets, windows and water. Broaden
 // the reflected image with distance instead of drawing a synthetic skyline.
-float3 cityReflection(texturecube<float> city,float3 ray,float roughness,float dist) {
+float3 cityReflection(texturecube<float> city,float3 ray,float roughness,float dist,constant Globals& g) {
+    if(surfaceLevels(g).x==0u)return studio(ray,g);
     const float lod=clamp(roughness+2.15*smoothstep(15.,122.,dist),1.,5.8);
     return city.sample(glossSampler,ray,level(lod)).rgb;
 }
@@ -280,11 +294,20 @@ float2 windowReach(texture2d_array<float> images,float2 uv) {
     return float2(smoothstep(PANE_glassLod.x,PANE_glassLod.y,images.calculate_clamped_lod(tileSampler,uv)),
                   smoothstep(NEAR_WINDOWS_fadeFrom,NEAR_WINDOWS_fadeTo,max(fw.x,fw.y)));
 }
+// 夜の窓 flat: every lit pane one colour, facade.ts FLAT_WINDOWS' hue at the luminance of the Mac's mean
+// office pane. Why not the Web's gain: it is for the Web's lamps (USE_POWER), not the Mac's PANE_level.
+float3 flatPane() {
+    const float3 luma=float3(.2126,.7152,.0722);
+    return FLAT_WINDOWS_colour*(dot(paneMean(false),luma)/dot(FLAT_WINDOWS_colour,luma));
+}
 // A façade's windows at a texel: pane by pane (its lamp's tone, blind and draw; lit by the building's share
 // of the hour and the floor's), the glass where the mask is open; going over to their average as `reach` grows: the
 // mask's own level for the glass (its mean in the end, as the far skyline's), the share and paneMean for
-// the panes, so a wall adds the same light per pixel near and far.
-float3 windowLight(Varying v,float mask,float2 reach,float2 rate,float day,float dusk) {
+// the panes, so a wall adds the same light per pixel near and far. `windows`, 夜の窓's level: flat (0) lights
+// the same panes in flatPane's one colour, without tone, blind or draw.
+// Why not the Web's fixed 40 % for flat: the far skyline keeps the hour's share, and a near wall lit
+// otherwise would change brightness where the two meet (knowledge/metal-desktop.md).
+float3 windowLight(Varying v,float mask,float2 reach,float2 rate,float day,float dusk,uint windows) {
     const float2 cell=floor(v.uv*4.);
     const float seed=floor(v.color.r*241.)+floor(v.color.g*521.);
     const float2 pane=cell+seed;
@@ -299,7 +322,8 @@ float3 windowLight(Varying v,float mask,float2 reach,float2 rate,float day,float
     const float tone=hash(pane+12.47);
     const float3 temperature=mix(PANE_warm,PANE_cool,span.x+tone*span.y);
     const float blind=mix(1.,PANE_blindPass,smoothstep(0.,.014,tone*PANE_blindReach-fract(v.uv.y*4.)));
-    const float3 lamp=mix(temperature*blind*(PANE_level.x+variation*PANE_level.y),paneMean(home),reach.y);
+    const float3 lamp=windows==0u?flatPane():
+        mix(temperature*blind*(PANE_level.x+variation*PANE_level.y),paneMean(home),reach.y);
     return lamp*on*glass*(1.-day+dusk*.32);
 }
 float band(float x,float mid,float halfSpan,float aa) {
@@ -374,8 +398,9 @@ float3 interior(float2 entry,float2 slope,float span,float seed,float pixel,bool
     return mix(room,float3(.265,.17,.105)+.96*lightEdge,desk*step(counterZ,travel));
 }
 
+// `rooms`: 夜の窓 rooms, the only level that draws the room behind the glass (interior).
 void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,float facing,
-                 float pixel,float day,float dusk,float share,thread float3& albedo,thread float3& env,
+                 float pixel,float day,float dusk,float share,bool rooms,thread float3& albedo,thread float3& env,
                  thread float3& emission) {
     const float near=1.-smoothstep(47.,82.,dist);
     const float seed=hash(floor(v.color.rg*151.));
@@ -396,7 +421,7 @@ void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,
     const float pane=band(y,1.56,1.56,aa)*(1.-max(column,max(rail,stud)));
     const float kick=band(y,.10,.09,aa);
     float3 inside=ambient*.45;
-    if(near>0. && pane>0.) {
+    if(rooms && near>0. && pane>0.) {
         const float2 axis=normalize(float2(v.normal.z,-v.normal.x));
         const float floorScale=.35/fract(v.color.w);
         const float2 slope=-float2(dot(view.xz,axis),view.y*floorScale)/max(facing,.075);
@@ -442,7 +467,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     float3 col=pow(max(albedo,.001),2.2)*light;
     if(facadeSurface(v.kind)) {
         const float2 rate=windowRate(g,v);
-        col+=windowLight(v,mask,reach,rate,g.sun.w,g.sky.x);
+        col+=windowLight(v,mask,reach,rate,g.sun.w,g.sky.x,surfaceLevels(g).y);
         col+=float3(.04,.046,.06)*mask;
         if(v.kind!=ResidentialWall && -v.uv.y*14.<3.4) {
             const float strip=smoothstep(.022,.055,abs(fract(v.uv.x*2.14)-.5));
@@ -552,6 +577,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(bore)rain=0.;
     const bool tactile=k==TactileDots||k==TactileBars;
     const bool pavement=k==Asphalt||k==PaintLine||k==Pavement||tactile||k==Kerbstone;
+    const uint3 levels=surfaceLevels(g);
+    // 雨の路面 なし: the paving stays dry in the rain (darkening, gloss, the reflection, the lamps' streaks);
+    // the sky, the fog and the falling rain keep `rain`. 簡易 keeps the wet colour and gloss without the
+    // puddles and their rings (streetLights.ts wetMode).
+    const float wet=levels.z==0u?0.:rain;
     float mask=0.;
     float2 reach=0.;
     if(v.tex!=0) {
@@ -589,11 +619,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         float open=smoothstep(.45,.85,mask);
         float reflectionRate=(.07+.75*grazing)*mask+.095*open;
         r.y+=.024*(chance-.5);
-        const float3 skyline=cityReflection(city,r,2.35,dist);
+        const float3 skyline=cityReflection(city,r,2.35,dist,g);
         env=skyline*reflectionRate;
         albedo*=1.-.22*open;
         const float2 rate=windowRate(g,v);
-        emission+=windowLight(v,mask,reach,rate,day,dusk);
+        emission+=windowLight(v,mask,reach,rate,day,dusk,levels.y);
         ao=.58+.42*smoothstep(0.,8.,height);
         if(k==ResidentialWall){
             const float plinth=1.-smoothstep(.23,.29,height);
@@ -602,7 +632,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             emission*=1.-plinth;
         } else if(height<3.44) {
             const float pixel=2.*dist/(g.display.y*g.forward.w*max(facing,.2));
-            groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,k==ShopWall?g.controls.x:rate.x,albedo,env,emission);
+            groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,k==ShopWall?g.controls.x:rate.x,
+                        levels.y==2u,albedo,env,emission);
         }
     }
     if(k==Asphalt){
@@ -610,13 +641,13 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         float grain=hash(floor(p.xz*76));
         albedo=albedo*1.36+float3(.058,.061,.065)+patch*.22;
         albedo*=mix(.9+grain*.17,1.,smoothstep(4.,24.,dist));
-        albedo*=1.-rain*.31;
-        gloss=.04+rain*.51;
+        albedo*=1.-wet*.31;
+        gloss=.04+wet*.51;
     }
     if(k==PaintLine) {
         float wear=noise(p.xz*9);
         albedo*=.9+wear*.13;
-        gloss=.11+rain*.56;
+        gloss=.11+wet*.56;
     }
     if(k==Concrete||k==Pavement||k==Roof){
         albedo*=.86+.18*noise(p.xz*.37+p.y*.3);
@@ -645,7 +676,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         shade*=1.-.31*face*smoothstep(.03,.50,v.uv.y);
         shade+=(.10*bevel-.40*joint)*(1.-smoothstep(.025,.16,du));
         albedo*=shade;
-        gloss=.025+.16*rain;
+        gloss=.025+.16*wet;
     }
     if(tactile) {
         const float2 uv=v.uv;
@@ -660,7 +691,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         const float ridge=ring*(.045+1.18*bias);
         const float detail=1.-smoothstep(.045,.145,pixel);
         albedo*=.94+.075*noise(p.xz*4.)+detail*(ridge-.42*joint);
-        gloss=.08+rain*.25;
+        gloss=.08+wet*.25;
     }
     if(k==Foliage) {
         // The leaves' gain is in their grey (treeMark), as the Web's LEAF_LIGHT; 1.25 is the Mac's
@@ -679,7 +710,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         r=reflect(-view,n);
         float edge=1.-saturate(dot(n,view));
         edge*=edge;
-        env=cityReflection(city,r,1.92,dist)*(.085+.86*edge*edge);
+        env=cityReflection(city,r,1.92,dist,g)*(.085+.86*edge*edge);
         albedo*=float3(.45,.53,.55);gloss=.43;
     }
     if(k==BodyPaint||k==Glass){
@@ -689,7 +720,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         const float footprint=max(length(dfdx(r)),length(dfdy(r)))*float(city.get_width());
         const float roughness=glass?1.64:2.53;
         const float lod=clamp(max(roughness,log2(max(footprint,1.))+.42),1.,5.65);
-        const float3 reflected=city.sample(glossSampler,r,level(lod)).rgb;
+        const float3 reflected=levels.x==0u?studio(r,g):city.sample(glossSampler,r,level(lod)).rgb;
         const float fresnel=glass?.18+.27*grazing:.059+.32*grazing;
         env=reflected*fresnel;
         albedo*=glass?.48:.93;
@@ -771,16 +802,18 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
                 col*=1.-occlusion*(actor.w<.6?.56:.84);
                 if(actor.w>.6&&longitudinal<0){
                     float2 halo=float2(abs(lateralDistance)-.69,(longitudinal+facing.z)*.6);
-                    col+=float3(.13,.002,.001)*exp(-dot(halo,halo)*1.6)*(night*.4+facing.w)*(.09*night+rain);
+                    col+=float3(.13,.002,.001)*exp(-dot(halo,halo)*1.6)*(night*.4+facing.w)*(.09*night+wet);
                 }
             }
         }
-        if(rain>.0){
-            const float ripples=noise(p.xz*float2(3,5))*noise(p.xz*.84);
-            r.y+=.095*(ripples-.16);
-            const float puddle=smoothstep(.36,.68,noise(p.xz*.29+2.7));
-            const float3 wet=cityReflection(city,r,mix(3.8,2.3,puddle),dist);
-            col+=wet*rain*(.052+.32*grazing)*(.50+ripples+.34*puddle);
+        if(wet>.0){
+            // 簡易: the film's reflection alone, at the rough end and without the rings' tilt.
+            const bool full=levels.z==2u;
+            const float ripples=full?noise(p.xz*float2(3,5))*noise(p.xz*.84):0.;
+            if(full)r.y+=.095*(ripples-.16);
+            const float puddle=full?smoothstep(.36,.68,noise(p.xz*.29+2.7)):0.;
+            const float3 film=cityReflection(city,r,mix(3.8,2.3,puddle),dist,g);
+            col+=film*wet*(.052+.32*grazing)*(.50+ripples+.34*puddle);
         }
     }
     if(!bore&&dist<100&&(night+.65*dusk+rain*.5)>.01){
@@ -804,7 +837,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             const float3 tint=display ? float3(.72,.86,1.) : float3(1.,.82,.57);
             float cone=smoothstep(.21,.72,l.y);
             localLight+=tint*fall*cone*(base*(.24+.76*saturate(dot(n,l)))+.1*gloss*pow(saturate(dot(l,r)),13.));
-            if(pavement)localLight+=tint*rain*.86*fall*pow(saturate(dot(l,r)),12.);
+            if(pavement)localLight+=tint*wet*.86*fall*pow(saturate(dot(l,r)),12.);
         }
         col+=localLight*(night+.53*dusk+rain*.27)*(1-smoothstep(72.,100.,dist));
     }

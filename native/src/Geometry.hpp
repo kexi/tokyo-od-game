@@ -183,6 +183,11 @@ struct Effects {
     int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
     // 影: the sun's shadow map in texels, 0 for none (shadowMapSize of the 画質).
     int shadowMap = graphics::defaultShadowMap;
+    // 空の映り込み, 夜の窓 and 雨の路面 as levels, 0 the plainest to 2 the fullest (surfaceLevel of the
+    // 画質).
+    int reflections = graphics::default_reflections;
+    int windows = graphics::default_windows;
+    int wetRoads = graphics::default_wetRoads;
 };
 struct Frame {
     Camera camera;

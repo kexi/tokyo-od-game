@@ -37,7 +37,10 @@ void checkGraphics(const Catalog& catalog) {
     require(toJson(preset("low")) == Json{{"preset", "low"},
                                           {"resolution", "0.75"},
                                           {"shadows", "off"},
+                                          {"reflections", "off"},
                                           {"bloom", "off"},
+                                          {"windows", "flat"},
+                                          {"wetRoads", "simple"},
                                           {"rainGlass", "off"},
                                           {"antialias", "off"}},
             "the settings write as the Web's tod.graphics does");
@@ -63,6 +66,35 @@ void checkGraphics(const Catalog& catalog) {
     const auto low = preset("low");
     require(shadowMapSize(low) == 0 && low.value("bloom") == "off" && !rainGlassOn(low) && !antialiasOn(low),
             "低 draws without shadows, bloom, drops or antialiasing (graphics.ts PRESETS.low)");
+    // 空の映り込み, 夜の窓 and 雨の路面 (G4): 高 is the cube redrawn every 1.65 m, the rooms and the puddles
+    // the Mac drew before; 中 and 低 are graphics.ts's PRESETS as levels.
+    auto levels = [](const GraphicsSettings& s) {
+        return std::array{surfaceLevel(s, "reflections"), surfaceLevel(s, "windows"),
+                          surfaceLevel(s, "wetRoads")};
+    };
+    require(levels(standard) == std::array{2, 2, 2} && levels(preset("ultra")) == std::array{2, 2, 2},
+            "高 and 最高 draw the reflections, the rooms and the puddles the Mac drew before");
+    require(levels(preset("medium")) == std::array{1, 1, 1},
+            "中 redraws the reflections less often, lights the windows without rooms, wets the roads simply");
+    require(levels(low) == std::array{0, 0, 1},
+            "低 reflects the sky alone and lights the windows flat, its roads wet simply");
+    require(Frame{}.effects.reflections == 2 && Frame{}.effects.windows == 2 && Frame{}.effects.wetRoads == 2,
+            "a frame made without a game draws 高's surfaces");
+    for (const char* key : {"reflections", "windows", "wetRoads"}) {
+        const auto& options = graphics::items[graphicsItem(key)].options;
+        std::array<bool, 3> seen{};
+        for (const auto& option : options) {
+            const int level = surfaceLevel(withItem(standard, key, option.value), key);
+            require(level >= 0 && level < 3 && !seen[size_t(level)],
+                    "each option of a surface row is its own level");
+            seen[size_t(level)] = true;
+        }
+    }
+    require(surfaceLevel(withItem(standard, "reflections", "off"), "reflections") == 0 &&
+                surfaceLevel(withItem(standard, "windows", "lit"), "windows") == 1 &&
+                surfaceLevel(withItem(standard, "wetRoads", "full"), "wetRoads") == 2 &&
+                surfaceLevel(standard, "shadows") == -1,
+            "the levels run from the plainest option to the fullest; another row has none");
     for (int i = 0; i < graphics::itemCount; ++i)
         require(graphics::items[i].restart == (std::string_view(graphics::items[i].key) == "antialias"),
                 "アンチエイリアス alone waits for the next launch; the Mac applies every other row at once");
@@ -84,7 +116,8 @@ void checkGraphics(const Catalog& catalog) {
                 changedRows(standard, standard).empty(),
             "the resolution applies at once; only the rows that differ are named");
     require(needsRestart(standard, low) && !needsRestart(standard, preset("medium")) &&
-                changedRows(standard, low) == "resolution,shadows,bloom,rainGlass,antialias",
+                changedRows(standard, low) ==
+                    "resolution,shadows,reflections,bloom,windows,wetRoads,rainGlass,antialias",
             "低 turns the antialiasing off, which waits for the next launch; 中 keeps it on");
 
     require(parseGraphics(Json()) == standard && parseGraphics(Json::object()) == standard,
@@ -133,6 +166,8 @@ void checkGraphics(const Catalog& catalog) {
         require(frame.effects.shadowMap == 4096 && frame.effects.bloom == optics::bloomIndex("low") &&
                     frame.glass == nullptr,
                 "the game hands the renderer the 画質's shadow map, bloom and (no) drops each frame");
+        require(frame.effects.reflections == 0 && frame.effects.windows == 0 && frame.effects.wetRoads == 1,
+                "the game hands the renderer the 画質's reflections, windows and wet roads each frame");
         drawn.prefs.graphics = standard;
         require(drawn.view().glass == &drawn.glassRain, "with the drops on the frame borrows the glass");
     }

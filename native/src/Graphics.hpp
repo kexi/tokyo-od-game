@@ -56,6 +56,10 @@ int shadowMapSize(const GraphicsSettings& s);
 bool antialiasOn(const GraphicsSettings& s);
 // フロントガラスの雨粒: whether the windshield's drops are simulated and drawn (cockpit.ts).
 bool rainGlassOn(const GraphicsSettings& s);
+// 空の映り込み, 夜の窓 and 雨の路面 as the shader's level, 0 the plainest to 2 the fullest
+// (GraphicsRules.cmake levels_<key>: off/low/high, flat/lit/rooms, off/simple/full); -1 for a key that is no
+// such row.
+int surfaceLevel(const GraphicsSettings& s, std::string_view key);
 // The 画質 of a whole drive.json: its graphics object (parseGraphics), and for a row that object does
 // not hold, the key an earlier Mac saved it under at the top level (bloom, rainGlass) before the row
 // joined the 画質, then the stored preset's value. Shared by the launch's restore and savedGraphics,

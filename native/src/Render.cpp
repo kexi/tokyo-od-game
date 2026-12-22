@@ -145,6 +145,11 @@ struct Slot {
     Ref<Texture> overlay;
     GlassSlot glass;
 };
+// 空の映り込み, 夜の窓 and 雨の路面 in one float, each a level 0–2: reflections + 3 windows + 9 wetRoads,
+// exact in a float and read back by Drive.metal's surfaceLevels.
+float surfaceCode(const Effects& e) {
+    return float(e.reflections + 3 * e.windows + 9 * e.wetRoads);
+}
 // shadowSize: the shadow map's side in texels. lightUp.w carries its texel, 0 when 画質 › 影 is off,
 // which shadowAt in Drive.metal reads as no shadow. Why not a field of its own: Uniforms would grow past
 // 224 bytes and CullView (Uniforms and 32 bytes) past the 256 bytes its views are apart in GpuDriven.
@@ -172,8 +177,10 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height,
             extend(lens.top, frame.rain),
             extend(sun, light.day),
             // z is the tide for Drive.metal's tidal(): no shader read the speed there, and Uniforms
-            // stays 224 bytes (CullView 256) instead of growing a field for one number.
-            F4{light.lowSun, frame.exposure, frame.tide, float(frame.cockpit)},
+            // stays 224 bytes (CullView 256) instead of growing a field for one number. w is the 画質's
+            // surface levels (surfaceCode) for the same reason: it held the cockpit flag, which no shader
+            // has read since the windshield's drops left the resolve.
+            F4{light.lowSun, frame.exposure, frame.tide, surfaceCode(frame.effects)},
             extend(lightRight, shadowRange),
             extend(lightUp, frame.effects.shadowMap > 0 ? 1.f / float(shadowSize) : 0.f),
             extend(center, frame.sheltered ? 1.f : -cover),
@@ -229,6 +236,8 @@ struct Renderer::Impl : gpu::Resources {
     // mode and whether the windshield's drops were lent.
     int captureShadow = 0, captureBloom = 0;
     bool captureGlass = false;
+    // 空の映り込み, 夜の窓 and 雨の路面 of the last captured frame, as levels.
+    int captureReflections = 0, captureWindows = 0, captureWetRoads = 0;
     std::map<string, ModelBuffer> models;
     vector<ModelBuffer> chunks;
     int w = 0, h = 0;
@@ -684,12 +693,23 @@ struct Renderer::Impl : gpu::Resources {
             chunks = std::move(upload.chunks);
     }
     bool updateProbe(const Frame& frame, bool capture) {
+        // 画質 › 空の映り込み なし: no city is drawn into the cube and Drive.metal reads the sky instead. The
+        // next frame with reflections draws it afresh, wherever the car is by then.
+        const bool reflectionsOff = frame.effects.reflections <= 0;
+        if (reflectionsOff) {
+            probeHour = -1;
+            return false;
+        }
+        // 低 waits as much longer as the Web's smaller map waits for the sun (REFLECTIONS low.step over
+        // high.step), in metres driven as in hours.
+        const bool low = frame.effects.reflections == 1;
+        const float stretch = low ? graphics::reflectionStepLow / graphics::reflectionStepHigh : 1.f;
         // A free camera can inspect a storefront several blocks from the parked car.
         const bool freeView = !frame.showCar && !frame.cockpit;
         const F3 p = freeView ? frame.camera.eye : xyz(frame.car.p, frame.car.height + 1.38f);
-        const float reuseDistance = (freeView && capture) ? .001f : 1.65f;
+        const float reuseDistance = (freeView && capture) ? .001f : 1.65f * stretch;
         const bool reusable = simd_distance(p, probePosition) < reuseDistance &&
-                              std::abs(frame.hour - probeHour) < .025f && frame.rain == probeRain &&
+                              std::abs(frame.hour - probeHour) < .025f * stretch && frame.rain == probeRain &&
                               frame.dayOff == probeDayOff;
         if (reusable)
             return false;
@@ -1137,6 +1157,9 @@ struct Renderer::Impl : gpu::Resources {
         captureShadow = frame.effects.shadowMap > 0 ? shadowSize : 0;
         captureBloom = frame.effects.bloom;
         captureGlass = frame.glass != nullptr;
+        captureReflections = frame.effects.reflections;
+        captureWindows = frame.effects.windows;
+        captureWetRoads = frame.effects.wetRoads;
         // The probe ran this frame (it always does) and the frame is complete: its reading is this frame's,
         // settled by frame.flareSettle (1 for a capture of its own: the raw reading).
         _Float16 seen = 0;
@@ -1307,6 +1330,9 @@ Json Renderer::captureReport() const {
             {"shadowMap", impl->captureShadow},
             {"bloom", optics::bloomMode(impl->captureBloom).name},
             {"rainGlass", impl->captureGlass},
+            {"reflections", graphics::reflectionsLevels[impl->captureReflections]},
+            {"windows", graphics::windowsLevels[impl->captureWindows]},
+            {"wetRoads", graphics::wetRoadsLevels[impl->captureWetRoads]},
             {"unifiedMemory", unifiedMemory()},
             {"cpuMs", stats.cpuMs},
             {"gpuMs", stats.gpuMs},

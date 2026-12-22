@@ -1014,6 +1014,18 @@
           "type": "boolean",
           "description": "Whether 画質 › フロントガラスの雨粒 lent the frame the windshield's drops"
         },
+        "reflections": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 空の映り込み the frame was drawn with: high redraws the city's cube every 1.65 m, low as much further as the Web's sky map waits (REFLECTIONS), off reads the sky instead"
+        },
+        "windows": {
+          "enum": ["rooms", "lit", "flat"],
+          "description": "画質 › 夜の窓 the frame was drawn with: rooms with the room behind the shop fronts, lit without it, flat in one colour"
+        },
+        "wetRoads": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 雨の路面 the frame was drawn with: full with puddles and rings, simple the wet colour and gloss alone, off dry"
+        },
         "unifiedMemory": {
           "type": "boolean"
         },
@@ -1144,6 +1156,9 @@
         "shadowMap",
         "bloom",
         "rainGlass",
+        "reflections",
+        "windows",
+        "wetRoads",
         "unifiedMemory",
         "cpuMs",
         "gpuMs",

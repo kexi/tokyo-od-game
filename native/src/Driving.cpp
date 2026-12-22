@@ -1262,6 +1262,9 @@ Frame Game::view() const {
     result.rainMmH = prefs.rainMmH(environment.weather);
     result.effects.bloom = prefs.bloom();
     result.effects.shadowMap = shadowMapSize(prefs.graphics);
+    result.effects.reflections = surfaceLevel(prefs.graphics, "reflections");
+    result.effects.windows = surfaceLevel(prefs.graphics, "windows");
+    result.effects.wetRoads = surfaceLevel(prefs.graphics, "wetRoads");
     result.effects.motionBlur = prefs.motionBlur;
     result.effects.lensFlare = prefs.lensFlare;
     result.far = farLights();

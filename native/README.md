@@ -149,21 +149,21 @@ out/drive --replay .qa/mac/test-a/latest.jsonl --logs .qa/mac/test-b
 
 ## 検査
 
-| コマンド                      | 調べること                                                                                                       |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車                                         |
-| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                                                        |
-| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                                               |
-| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査                                |
-| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                                                     |
-| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                                                    |
-| `just check-mac-optics`       | ブルーム・ブラー・フレア・雨粒の画素（Metal で撮るので ctest の外）                                              |
-| `just check-mac-graphics`     | 画質の高・低・最高の MSAA・影・ブルーム・雨粒の実効値、低の設定での 2 つの描画経路の一致（Metal で撮る）         |
-| `just check-mac-farlights`    | 遠くの車の光の描いた枠の数と、地平の下の帯の明るさ                                                               |
-| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、`check-mac-seasons`、`check-mac-farlights`、Metal 読み戻しとログ検査 |
-| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                                                |
-| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                                               |
-| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                                                 |
+| コマンド                      | 調べること                                                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `just test-mac`               | C++ 単体テスト、スキーマ、API と再生、銀座往復、経路が途切れたときの停車                                                         |
+| `just lint-mac`               | clang-tidy。Apple Clang の PCH を使わない専用のビルド設定                                                                        |
+| `just measure-physics`        | 加減速・勾配・操舵・衝突・すれ違い・横断の反復計測                                                                               |
+| `just measure-offline-routes` | 同梱道路で同じ地域の全経路（23 区の 72 経路）の到着・操作返却、未完了と違反の検査                                                |
+| `just check-mac-weather`      | 保存した地図で小雨と雨の各 10 経路を自動運転                                                                                     |
+| `just lint-schema`            | 要求・応答・ログの JSON Schema とシナリオ検査                                                                                    |
+| `just check-mac-optics`       | ブルーム・ブラー・フレア・雨粒の画素（Metal で撮るので ctest の外）                                                              |
+| `just check-mac-graphics`     | 画質の高・低・最高の MSAA・影・ブルーム・雨粒・映り込み・窓・雨の路面の実効値、低の設定での 2 つの描画経路の一致（Metal で撮る） |
+| `just check-mac-farlights`    | 遠くの車の光の描いた枠の数と、地平の下の帯の明るさ                                                                               |
+| `just check-mac`              | `test-mac`、`lint-mac`、`check-mac-optics`、`check-mac-seasons`、`check-mac-farlights`、Metal 読み戻しとログ検査                 |
+| `just check-renderers`        | 直接描画と Metal 4 の画像と命令数。API とシェーダーの検証を有効化                                                                |
+| `just check-ane`              | Core ML の割り当て候補、CPU との最大誤差と所要時間                                                                               |
+| `out/drive --smoke`           | フォーカス前の初回描画、入力、走行、リサイズを試し、自動で閉じる                                                                 |
 
 [ログのスキーマ](schemas/log.schema.json) はイベント名、レベル、計測結果の定義元です。ビルド時に C++ のイベント一覧と `benchmark.schema.json` が生成されます。`out/drive --check-schema benchmark ファイル名` でも検査できます。
 
@@ -239,7 +239,7 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer metal4 --preset drive --m
 out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --mode throughput --frames 2400
 ```
 
-`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--shadows 4096|2048|1024|off` で影、`--antialias on|off` でアンチエイリアス（`--compare-renderers` にも付けられます）、`--blur strong|light|off` でブラー、`--far-lights full|simple|off` で遠くの車の光（夜の `cabin` だけ）を変えて比べられます（既定は `high`・`light`・`full`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
+`drive` は昼の追従、`cabin` は雨の夜の運転席、`parked` は静止です。`--bloom high|low|off` で光のにじみ、`--shadows 4096|2048|1024|off` で影、`--antialias on|off` でアンチエイリアス、`--reflections high|low|off` で空の映り込み、`--windows rooms|lit|flat` で夜の窓、`--wet-roads full|simple|off` で雨の路面（この 5 つは `--compare-renderers` にも付けられます）、`--blur strong|light|off` でブラー、`--far-lights full|simple|off` で遠くの車の光（夜の `cabin` だけ）を変えて比べられます（既定は `high`・`light`・`full`）。報告の `blurFrames` は、用意した走行のうちブラーが実際に掛かるフレームの数です。自動運転は街なかの速さで走るので 0 になることがあり、そのときの `--blur` の比較はどちらもブラーなしです。`throughput` は最大 600 フレームの走行を用意して繰り返し、固定 HUD で画面外に描画します。物理計算、HUD の更新、ディスプレイの同期は計測外です。`latency` はフレームごとに完了を待ち、`stages` は Metal 4 の工程別の時刻を測ります。
 
 ## 実装の範囲
 

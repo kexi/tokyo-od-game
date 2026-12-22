@@ -8,7 +8,7 @@
 read_rules(graphicsTs graphics)
 read_rules(japanese i18n/ja)
 
-set(nativeGraphics resolution shadows bloom rainGlass antialias)
+set(nativeGraphics resolution shadows reflections bloom windows wetRoads rainGlass antialias)
 # Rows the Web applies on its next load (onReload) that the Mac applies at once.
 set(liveOnMac traffic)
 # The Mac's own step above 最高: 2880 × 1620 (2.25 × 1280 × 720), the 高精細 of the Mac's earlier
@@ -20,6 +20,14 @@ set(numericGraphics resolution)
 # Rows whose values are a size in texels or off (影: the sun's shadow map), read by Graphics.cpp's
 # shadowMapSize.
 set(sizeGraphics shadows)
+# Rows of three steps the shader takes as a level, 0 the plainest and 2 the fullest (Graphics.cpp
+# surfaceQuality, Drive.metal surfaceLevels): 空の映り込み, 夜の窓 and 雨の路面, each option's name with its
+# level. Why the names rather than the options' order in graphics.ts: a renamed or added option would
+# shift every level silently; here the configure stops on it.
+set(levelGraphics reflections windows wetRoads)
+set(levels_reflections off low high)
+set(levels_windows flat lit rooms)
+set(levels_wetRoads off simple full)
 # 高 rather than graphics.ts defaultGraphics' 最高 for a computer: 高 draws what the Mac drew before
 # the presets (1920 × 1080, which --smoke requires of the first drawable), and 最高's 1440p would
 # change every saved QA picture.
@@ -160,6 +168,9 @@ foreach(key IN LISTS nativeGraphics)
         if(key IN_LIST sizeGraphics AND NOT value MATCHES "^([1-9][0-9]*|off)$")
             message(FATAL_ERROR "The ${key} row's option ${value} in graphics.ts is neither a size nor off")
         endif()
+        if(key IN_LIST levelGraphics AND NOT value IN_LIST levels_${key})
+            message(FATAL_ERROR "The ${key} row's option ${value} in graphics.ts is none of the levels ${levels_${key}} the shader knows")
+        endif()
         if(value IN_LIST values)
             message(FATAL_ERROR "The ${key} row has ${value} twice (graphics.ts or macOptions_${key})")
         endif()
@@ -175,6 +186,13 @@ foreach(key IN LISTS nativeGraphics)
         string(APPEND header "    {\"${value}\", \"${label}\"},\n")
     endforeach()
     string(APPEND header "};\n")
+    if(key IN_LIST levelGraphics)
+        list(LENGTH values valueCount)
+        list(LENGTH levels_${key} levelCount)
+        if(NOT valueCount EQUAL levelCount)
+            message(FATAL_ERROR "The ${key} row in graphics.ts has ${valueCount} options, the shader ${levelCount} levels (${levels_${key}})")
+        endif()
+    endif()
     set(values_${key} "${values}")
     string(APPEND itemRows "    {\"${key}\", \"${itemLabel}\", ${key}Options, ${restart}},\n")
 endforeach()
@@ -219,6 +237,30 @@ if(NOT defaultShadow MATCHES "^[1-9][0-9]*$")
     message(FATAL_ERROR "PRESETS.${macDefaultPreset}.shadows ${defaultShadow} is not a size: the Mac's default draws shadows")
 endif()
 string(APPEND header "// The default preset's 影 in texels (PRESETS.${macDefaultPreset}.shadows).\ninline constexpr int defaultShadowMap = ${defaultShadow};\n")
+# Each level row's names in level order, and the default preset's level, for Graphics.cpp and a Frame
+# made without a Game (as defaultShadowMap).
+foreach(key IN LISTS levelGraphics)
+    set(names "")
+    foreach(name IN LISTS levels_${key})
+        string(APPEND names "\"${name}\", ")
+    endforeach()
+    list(FIND levels_${key} "${preset_${macDefaultPreset}_${key}}" level)
+    string(APPEND header "// ${key}'s options by level, plainest first, and PRESETS.${macDefaultPreset}'s level.\n")
+    string(APPEND header "inline constexpr const char* ${key}Levels[] = {${names}};\n")
+    string(APPEND header "inline constexpr int default_${key} = ${level};\n")
+endforeach()
+# 空の映り込み 低: how much further the sky's reflection moves before it is drawn again, as graphics.ts's
+# environment.ts REFLECTIONS low.step over high.step (degrees of sun between redraws). Render.cpp stretches
+# its own redraw distance and hour by it. Why not the Web's smaller map too: the Mac's cube is 192 texels
+# with mips the surfaces read by roughness, and a 48-texel one would blur the 高 picture's levels.
+read_rules(environmentTs world/environment)
+string(REGEX MATCH "const REFLECTIONS = [{][ \n]*low: [{] size: [0-9]+, step: ([0-9.]+), gapMs: [0-9]+ [}],[ \n]*high: [{] size: [0-9]+, step: ([0-9.]+), gapMs: [0-9]+ [}],?[ \n]*[}]" found "${environmentTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read REFLECTIONS (low and high step) from world/environment.ts")
+endif()
+string(APPEND header "// environment.ts REFLECTIONS: degrees of sun between the sky map's redraws at 低 and at 高.\n")
+string(APPEND header "inline constexpr float reflectionStepLow = float(${CMAKE_MATCH_1});\n")
+string(APPEND header "inline constexpr float reflectionStepHigh = float(${CMAKE_MATCH_2});\n")
 string(REGEX MATCH "\n  custom: \"(graphics[.][A-Za-z0-9]+)\"" found "${presetLabelTs}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read PRESET_LABEL.custom from graphics.ts")

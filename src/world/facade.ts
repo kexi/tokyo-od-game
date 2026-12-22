@@ -146,6 +146,15 @@ export const NEAR_WINDOWS = {
   fadeTo: 0.8,
 } as const;
 
+/**
+ * 画質 › 夜の窓 flat: every lit window's one colour (linear) and its gain before exposure. Exported for
+ * the Mac (native/FarLightRules.cmake), which takes the colour's hue.
+ */
+export const FLAT_WINDOWS = {
+  colour: [1.0, 0.78, 0.45],
+  gain: 1.2,
+} as const;
+
 export type { WindowUse } from "./districtRules";
 
 /**
@@ -1103,7 +1112,10 @@ const SHOP_DAY_SHOWN = 0.12;
 function emission(mode: WindowsMode): Node<"vec3"> {
   const night = facadeUniforms.uNight;
   const signs = fSign.mul(night);
-  if (mode === "flat") return vec3(1.0, 0.78, 0.45).mul(fWindow).mul(fLit).mul(night).mul(1.2).add(signs);
+  if (mode === "flat") {
+    const [r, g, b] = FLAT_WINDOWS.colour;
+    return vec3(r, g, b).mul(fWindow).mul(fLit).mul(night).mul(FLAT_WINDOWS.gain).add(signs);
+  }
   return Fn(() => {
     const nv = clamp(dot(normalView, positionViewDirection), 0, 1);
     const f0 = select(fCurtain.greaterThan(0.5), float(0.2), float(0.04));
