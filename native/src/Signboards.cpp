@@ -1,4 +1,5 @@
 #include "Signboards.hpp"
+#include "ChainSpotRules.hpp"
 #include "City.hpp"
 #include "FacadeRules.hpp"
 #include <map>
@@ -426,6 +427,65 @@ Shops readShops(const fs::path& file) {
         return {};
     }
     return shops;
+}
+int facesPerPage(const Shops& shops) {
+    const bool fits = shops.faceWidth > 0 && shops.faceHeight > 0 && shops.faceWidth <= PAGE_SIDE &&
+                      shops.faceHeight <= PAGE_SIDE;
+    if (!fits)
+        return 0;
+    return (PAGE_SIDE / shops.faceWidth) * (PAGE_SIDE / shops.faceHeight);
+}
+int pageCount(const Shops& shops) {
+    const int each = facesPerPage(shops);
+    if (each == 0)
+        return 0;
+    return (int(shops.kinds.size()) + each - 1) / each;
+}
+string pageName(int page) {
+    return "signboard:" + std::to_string(page);
+}
+int pageOf(const Shops& shops, int face) {
+    const int each = facesPerPage(shops);
+    return each == 0 ? 0 : face / each;
+}
+std::array<int, 4> faceRect(const Shops& shops, int face) {
+    const int each = facesPerPage(shops);
+    if (each == 0)
+        return {};
+    const int across = PAGE_SIDE / shops.faceWidth, at = face % each;
+    return {(at % across) * shops.faceWidth, (at / across) * shops.faceHeight, shops.faceWidth,
+            shops.faceHeight};
+}
+std::array<float, 4> faceUv(const Shops& shops, int face) {
+    const auto [x, y, w, h] = faceRect(shops, face);
+    const float side = PAGE_SIDE;
+    return {(float(x) + chain::UV_INSET) / side, (float(y) + chain::UV_INSET) / side,
+            (float(x + w) - chain::UV_INSET) / side, (float(y + h) - chain::UV_INSET) / side};
+}
+Picture page(const Picture& sheet, const Shops& shops, int page) {
+    const bool laidOut = sheet.width == shops.columns * shops.faceWidth &&
+                         sheet.height == shops.rows * shops.faceHeight && facesPerPage(shops) > 0;
+    if (!laidOut)
+        throw std::runtime_error("The signboard sheet is not the size shops.json lays out");
+    if (page < 0 || page >= pageCount(shops))
+        throw std::out_of_range("No signboard page " + std::to_string(page));
+    Picture out{PAGE_SIDE, PAGE_SIDE, Bytes(size_t(PAGE_SIDE) * PAGE_SIDE * 4, 255)};
+    const size_t row = size_t(shops.faceWidth) * 4;
+    const int each = facesPerPage(shops);
+    const int first = page * each, last = std::min(first + each, int(shops.kinds.size()));
+    for (int face = first; face < last; ++face) {
+        const auto [x, y, w, h] = faceRect(shops, face);
+        const int sx = (face % shops.columns) * w, sy = (face / shops.columns) * h;
+        // Down to the next face's top, or the page's foot: the face's own rows, then its bottom row again.
+        const bool lowest = y + 2 * h > PAGE_SIDE;
+        const int through = lowest ? PAGE_SIDE : y + h;
+        for (int line = 0; line < through - y; ++line) {
+            const int from = sy + std::min(line, h - 1);
+            std::copy_n(sheet.rgba.begin() + ptrdiff_t((size_t(from) * size_t(sheet.width) + size_t(sx)) * 4),
+                        row, out.rgba.begin() + ptrdiff_t((size_t(y + line) * PAGE_SIDE + size_t(x)) * 4));
+        }
+    }
+    return out;
 }
 Point Panel::tip() const {
     return p + out * float(SIGNBOARD_SIZE_wallGap + width);
