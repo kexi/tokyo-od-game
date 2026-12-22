@@ -171,6 +171,31 @@ void checkGraphics(const Catalog& catalog) {
         drawn.prefs.graphics = standard;
         require(drawn.view().glass == &drawn.glassRain, "with the drops on the frame borrows the glass");
     }
+    {
+        // Recorded on 高 at night with the far lights on, watched after lowering everything.
+        Game watched(catalog, city);
+        watched.setScreen(Screen::Road);
+        watched.prefs.traffic = false;
+        watched.prefs.clock = 22.f;
+        for (int i = 0; i < 40; ++i)
+            watched.update(.1f);
+        watched.action(Action::Replay);
+        const auto before = watched.frame();
+        require(
+            watched.screen == Screen::Replay && before.clock < watched.seconds &&
+                before.effects.shadowMap == 2048 && before.far.lit > 0,
+            "a replay opened on 高 at night shows a recorded frame with its shadow map and lit far lights");
+        // Lowered with the replay open: a frame recorded on 高 is then drawn on 低.
+        watched.prefs.graphics = low;
+        watched.prefs.farLights = far::modeIndex("off");
+        const auto replayed = watched.frame();
+        require(replayed.effects.shadowMap == 0 && replayed.effects.bloom == optics::bloomIndex("off") &&
+                    replayed.effects.reflections == 0 && replayed.effects.windows == 0 &&
+                    replayed.effects.wetRoads == 1 && replayed.glass == nullptr,
+                "a replay draws with the 画質 of now, as the Web's replay records only the poses");
+        require(replayed.far.reach == 0 && replayed.far.lit == 0,
+                "a replay draws the far lights as the 遠くの車の光 row of now says");
+    }
 
     // The 画質 screen (graphicsPanel.ts buildGraphicsPanel) and the title's row (buildTitlePreset).
     for (int i = 0; i < graphics::itemCount; ++i) {

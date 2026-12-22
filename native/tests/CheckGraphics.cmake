@@ -31,6 +31,8 @@ cmake_minimum_required(VERSION 3.24)
 #   0.163 against 高's 0.176; 0.189 with the cut taken out, 0.238 with the sky's colour as before).
 # - With REFLECT_HIGH, REFLECT_LOW and REFLECT_OFF (benchmark.json of the same drive at each 空の映り込み):
 #   低 draws the cube, and on at most half the frames 高 does (the Metal 4 cube's six executions over なし's).
+# - A replay draws with the 画質 of now, as the Web's (replay.ts records only the poses): opened on 高 it draws
+#   高, and lowered to 低 while open the same recorded frames draw 低.
 # Both streams follow their schemas.
 # Why not in ctest: it captures, and CI's runner has no GPU that draws the Mac's picture
 # (knowledge/metal-desktop.md).
@@ -75,7 +77,8 @@ foreach(row IN LISTS rows)
 endforeach()
 foreach(id day-high day-low day-ultra day-high-again day-1024 day-shadowless day-high-back night-high night-low
         night-bloomless rain-high no-reflection low-reflection flat-windows lit-windows dry simple-wet rain-high-again
-        glass-on glass-off day-reflectionless overhead-high overhead-reflectionless flat-reflectionless flat-windows-fresh)
+        glass-on glass-off day-reflectionless overhead-high overhead-reflectionless flat-reflectionless flat-windows-fresh
+        replay-high replay-low)
     if(NOT id IN_LIST captures)
         message(FATAL_ERROR "graphics.jsonl did not capture ${id}")
     endif()
@@ -118,6 +121,10 @@ expect_render(glass-off 4 2048 high OFF)
 expect_render(day-reflectionless 4 2048 high ON "off rooms full")
 expect_render(overhead-high 4 2048 high ON)
 expect_render(overhead-reflectionless 4 2048 high ON "off rooms full")
+# A replay draws with the 画質 of now (replay.ts records only the poses): the frames recorded on 高, watched
+# after lowering to 低, draw on 低.
+expect_render(replay-high 4 2048 high ON)
+expect_render(replay-low 1 0 off OFF "off flat simple")
 
 foreach(id day-high-again day-high-back)
     if(NOT hash_${id} STREQUAL hash_day-high)

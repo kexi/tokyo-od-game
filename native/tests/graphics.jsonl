@@ -58,4 +58,11 @@
 {"op":"capture","name":"overhead-high","requestId":"overhead-high","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
 {"op":"configure","graphics":{"reflections":"off"}}
 {"op":"capture","name":"overhead-reflectionless","requestId":"overhead-reflectionless","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
+{"op":"configure","graphics":{"preset":"high"}}
+{"op":"step","seconds":1}
+{"op":"action","name":"replay"}
+{"op":"expect","path":"/screen","eq":"replay"}
+{"op":"capture","name":"replay-high","requestId":"replay-high","hud":false}
+{"op":"configure","graphics":{"preset":"low"}}
+{"op":"capture","name":"replay-low","requestId":"replay-low","hud":false}
 {"op":"shutdown"}
