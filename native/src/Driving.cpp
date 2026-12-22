@@ -163,6 +163,10 @@ Match Game::lawLocate(Point p, Point d) const {
     if (!against)
         return m;
     const Step step = guide.route.stepAt(guide.along);
+    // A route put in by hand has no steps to read the carriageway from: the nearest one stands.
+    const bool hasStep = bool(step);
+    if (!hasStep)
+        return m;
     const auto& own = graph.roads[step.edge];
     const auto q = nearest(p, own.a, own.b);
     const float side = dot(p - q, left(own.direction(step.sign)));
@@ -799,6 +803,10 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
 // the lane ahead of it later is the same pass. Why not the Web's way: its autopilot (autoDriver.ts) does
 // not look at the rule either; this build's would be booked where the Web's is.
 float Game::keepBehind() const {
+    const auto passable = overtakeLaw.passable(seconds);
+    const bool followsNone = passable.empty();
+    if (followsNone)
+        return std::numeric_limits<float>::infinity();
     const auto& car = driver.car;
     const Point facing = direction();
     const auto m = lawRoad(car.p, facing);
@@ -806,9 +814,15 @@ float Game::keepBehind() const {
     if (!banned)
         return std::numeric_limits<float>::infinity();
     float cap = std::numeric_limits<float>::infinity();
-    for (const int id : overtakeLaw.passable(seconds)) {
+    for (const int id : passable) {
         const auto other = std::ranges::find(traffic.cars, id, &Traffic::Driver::id);
         if (other == traffic.cars.end())
+            continue;
+        // A car as far off to the side as the rule's beside (OvertakeLaw: drawn level within
+        // overtakeBesideM) is not passed when drawn level, so it does not hold the car back.
+        const float side = dot(other->pose.p - car.p, left(facing));
+        const bool apart = std::abs(side) >= law::overtakeBesideM;
+        if (apart)
             continue;
         const float along = dot(other->pose.p - car.p, facing);
         const float ahead = std::max(0.f, other->speed * dot(heading(other->pose.yaw), facing));
