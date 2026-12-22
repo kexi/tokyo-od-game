@@ -32,8 +32,12 @@
 {"op":"capture","name":"low-reflection","requestId":"low-reflection","hud":false}
 {"op":"configure","graphics":{"reflections":"high","windows":"flat"}}
 {"op":"capture","name":"flat-windows","requestId":"flat-windows","hud":false,"measure":[{"id":"road","rect":[0.6,0.75,0.75,0.95]},{"id":"car","rect":[0.44,0.6,0.56,0.7]},{"id":"windows","rect":[0.66,0.15,0.82,0.36]}]}
+{"op":"configure","graphics":{"windows":"lit"}}
+{"op":"capture","name":"lit-windows","requestId":"lit-windows","hud":false}
 {"op":"configure","graphics":{"windows":"rooms","wetRoads":"off"}}
 {"op":"capture","name":"dry","requestId":"dry","hud":false,"measure":[{"id":"road","rect":[0.6,0.75,0.75,0.95]},{"id":"car","rect":[0.44,0.6,0.56,0.7]},{"id":"windows","rect":[0.66,0.15,0.82,0.36]}]}
+{"op":"configure","graphics":{"wetRoads":"simple"}}
+{"op":"capture","name":"simple-wet","requestId":"simple-wet","hud":false,"measure":[{"id":"road","rect":[0.6,0.75,0.75,0.95]},{"id":"car","rect":[0.44,0.6,0.56,0.7]},{"id":"windows","rect":[0.66,0.15,0.82,0.36]}]}
 {"op":"configure","graphics":{"wetRoads":"full"}}
 {"op":"capture","name":"rain-high-again","requestId":"rain-high-again","hud":false}
 {"op":"configure","graphics":{"preset":"high"},"time":"dusk","weather":"rain","camera":"cockpit"}

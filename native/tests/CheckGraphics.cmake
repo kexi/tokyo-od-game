@@ -11,10 +11,13 @@ cmake_minimum_required(VERSION 3.24)
 #   adds light), each against 高 with that row alone changed: 低 also changes the reflections and the
 #   windows, whose sky-lit glass can brighten the night.
 # - フロントガラスの雨粒 off lends the frame no drops and draws no glass pass in the rain from the seat.
-# - On a rainy night 空の映り込み なし, 夜の窓 flat and 雨の路面 なし each change the picture where they act: the
-#   car without the city's cube, the windows' light, the road darker without its film and streaks. 低 draws
+# - On a rainy night 空の映り込み なし, 夜の窓 flat and lit and 雨の路面 なし and 簡易 each change the picture where
+#   they act: the car without the city's cube, the windows' light, lit unlike both rooms and flat (the shop
+#   fronts without their rooms), the road darkest dry, then 簡易 without the puddles, then full. 低 draws
 #   the same cube as 高 where it draws, and 高 after なし is the same picture as before, byte for byte, so
-#   the cube is drawn again when the reflections come back. 高 and 低 report their levels (rooms, full; flat).
+#   the cube is drawn again when the reflections come back. Each capture reports its levels.
+# - With REFLECT_HIGH, REFLECT_LOW and REFLECT_OFF (benchmark.json of the same drive at each 空の映り込み):
+#   低 draws the cube, and on at most half the frames 高 does (the Metal 4 cube's six executions over なし's).
 # Both streams follow their schemas.
 # Why not in ctest: it captures, and CI's runner has no GPU that draws the Mac's picture
 # (knowledge/metal-desktop.md).
@@ -58,7 +61,8 @@ foreach(row IN LISTS rows)
     endif()
 endforeach()
 foreach(id day-high day-low day-ultra day-high-again day-1024 day-shadowless day-high-back night-high night-low
-        night-bloomless rain-high no-reflection low-reflection flat-windows dry rain-high-again glass-on glass-off)
+        night-bloomless rain-high no-reflection low-reflection flat-windows lit-windows dry simple-wet rain-high-again
+        glass-on glass-off)
     if(NOT id IN_LIST captures)
         message(FATAL_ERROR "graphics.jsonl did not capture ${id}")
     endif()
@@ -90,7 +94,9 @@ expect_render(rain-high 4 2048 high ON)
 expect_render(no-reflection 4 2048 high ON "off rooms full")
 expect_render(low-reflection 4 2048 high ON "low rooms full")
 expect_render(flat-windows 4 2048 high ON "high flat full")
+expect_render(lit-windows 4 2048 high ON "high lit full")
 expect_render(dry 4 2048 high ON "high rooms off")
+expect_render(simple-wet 4 2048 high ON "high rooms simple")
 expect_render(rain-high-again 4 2048 high ON)
 expect_render(glass-on 4 2048 high ON)
 expect_render(glass-off 4 2048 high OFF)
@@ -116,7 +122,7 @@ foreach(id low-reflection rain-high-again)
         message(FATAL_ERROR "${id} differs from rain-high: 低 should draw the same cube where it draws, and 高 after なし the cube again")
     endif()
 endforeach()
-foreach(id no-reflection flat-windows dry)
+foreach(id no-reflection flat-windows lit-windows dry simple-wet)
     if(hash_${id} STREQUAL hash_rain-high)
         message(FATAL_ERROR "${id} drew the same picture as 高 in the rain: its row did not reach the frame")
     endif()
@@ -127,8 +133,25 @@ endif()
 if(luma_flat-windows_windows EQUAL luma_rain-high_windows)
     message(FATAL_ERROR "The flat windows (${luma_flat-windows_windows}) read as the lit ones with rooms (${luma_rain-high_windows})")
 endif()
-if(NOT luma_rain-high_road GREATER luma_dry_road)
-    message(FATAL_ERROR "The dry road at night (${luma_dry_road}) should be darker than the wet one with its film and the lamps' streaks (${luma_rain-high_road}) in millionths of luma")
+if(hash_lit-windows STREQUAL hash_flat-windows)
+    message(FATAL_ERROR "夜の窓 lit drew the same picture as flat: the panes' variety did not reach the frame")
+endif()
+if(NOT luma_rain-high_road GREATER luma_simple-wet_road OR NOT luma_simple-wet_road GREATER luma_dry_road)
+    message(FATAL_ERROR "The road at night should be darkest dry (${luma_dry_road}), then wet without puddles (${luma_simple-wet_road}), then with them (${luma_rain-high_road}) in millionths of luma")
+endif()
+if(REFLECT_HIGH AND REFLECT_LOW AND REFLECT_OFF)
+    foreach(level HIGH LOW OFF)
+        file(READ "${REFLECT_${level}}" report)
+        string(JSON value GET "${report}" metrics icbExecutions mean)
+        micro(executions_${level} "${value}")
+    endforeach()
+    math(EXPR cubesHigh "${executions_HIGH} - ${executions_OFF}")
+    math(EXPR cubesLow "${executions_LOW} - ${executions_OFF}")
+    math(EXPR twiceLow "2 * ${cubesLow}")
+    if(cubesLow LESS_EQUAL 0 OR twiceLow GREATER cubesHigh)
+        message(FATAL_ERROR "空の映り込み 低 should still draw the cube, on at most half the frames 高 does: executions over なし ${cubesLow} and ${cubesHigh} (millionths per frame)")
+    endif()
+    message(STATUS "空の映り込み: cube executions per frame over なし 高 ${cubesHigh}, 低 ${cubesLow} (millionths)")
 endif()
 if(NOT glassPasses_glass-on EQUAL 1 OR NOT glassPasses_glass-off EQUAL 0)
     message(FATAL_ERROR "The rainy seat should draw the glass with the drops on (${glassPasses_glass-on}) and not with them off (${glassPasses_glass-off})")

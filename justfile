@@ -272,7 +272,8 @@ check-mac-farlights: build-mac
 check-mac-graphics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -P native/tests/CheckGraphics.cmake
+    @for level in high low off; do out/drive --benchmark --renderer metal4 --preset drive --frames 600 --reflections $level --out .qa/mac/reflections-$level >/dev/null 2>&1; done
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -DREFLECT_HIGH=.qa/mac/reflections-high/benchmark.json -DREFLECT_LOW=.qa/mac/reflections-low/benchmark.json -DREFLECT_OFF=.qa/mac/reflections-off/benchmark.json -P native/tests/CheckGraphics.cmake
     @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -P native/tests/CheckGraphics.cmake
     env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --reflections off --windows flat --wet-roads simple --out .qa/mac/compare-low
