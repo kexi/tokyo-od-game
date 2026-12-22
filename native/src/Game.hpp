@@ -493,6 +493,8 @@ struct Game {
     float replayProgress() const;
     // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
     far::FarFrame farLights() const;
+    // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
+    Effects effects() const;
 
   private:
     void resetOnRoad(const Match& spawn);

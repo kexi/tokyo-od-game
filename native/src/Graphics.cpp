@@ -170,6 +170,22 @@ bool antialiasOn(const GraphicsSettings& s) {
 bool rainGlassOn(const GraphicsSettings& s) {
     return s.value("rainGlass") != "off";
 }
+int surfaceLevel(const GraphicsSettings& s, std::string_view key) {
+    const auto value = s.value(key);
+    auto levelIn = [&](std::span<const char* const> names) {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (value == names[i])
+                return int(i);
+        return -1;
+    };
+    if (key == "reflections")
+        return levelIn(graphics::reflectionsLevels);
+    if (key == "windows")
+        return levelIn(graphics::windowsLevels);
+    if (key == "wetRoads")
+        return levelIn(graphics::wetRoadsLevels);
+    return -1;
+}
 GraphicsSettings storedGraphics(const Json& save) {
     if (!save.is_object())
         return defaultGraphics();

@@ -1075,6 +1075,18 @@
           "enum": ["4096", "2048", "1024", "off"],
           "description": "画質 › 影 during the run (--shadows; the 高 preset's 2048 when omitted). msaa says アンチエイリアス (--antialias)"
         },
+        "reflections": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 空の映り込み during the run (--reflections; the 高 preset's high when omitted)"
+        },
+        "windows": {
+          "enum": ["rooms", "lit", "flat"],
+          "description": "画質 › 夜の窓 during the run (--windows; the 高 preset's rooms when omitted)"
+        },
+        "wetRoads": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 雨の路面 during the run (--wet-roads; the 高 preset's full when omitted)"
+        },
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"

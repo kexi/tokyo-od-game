@@ -16,9 +16,12 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
               [--start N] [--tiles DIR] [--out DIR] [--bloom high|low|off]
               [--blur strong|light|off] [--rain-glass on|off]
               [--shadows 4096|2048|1024|off] [--antialias on|off]
+              [--reflections high|low|off] [--windows rooms|lit|flat]
+              [--wet-roads full|simple|off]
                                              描画計測と比較用画像の出力
   --check                                    Metal 実機テスト
   --compare-renderers [--tiles DIR] [--out DIR] [--shadows ...] [--antialias on|off]
+                      [--reflections ...] [--windows ...] [--wet-roads ...]
                                              従来版と Metal 4 の画素・描画命令を検証
   --check-ane                                Core ML の実行計画、誤差、処理時間
   --smoke                                    ウインドウと入力の実機テスト
