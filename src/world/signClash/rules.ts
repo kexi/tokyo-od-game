@@ -1,7 +1,9 @@
 /**
  * 標識の貫通のルール: a sign the game stands up (its post, plate, arm or board) must not run through
  * an expressway deck over the street nor into a building, and nothing that stands (a sign's post, a
- * signal pole) stands in a crosswalk's mouth (X5, 横断歩道の渡り口: src/world/crosswalkMouths.ts). One table (SIGN_CLASH_RULES) read by the
+ * signal pole, a 電柱, a street tree, a thing of the kerbside) stands in a crosswalk's mouth (X5,
+ * 横断歩道の渡り口: src/world/crosswalkMouths.ts), in a carriageway (X6) or through a railway's viaduct
+ * (X7; X8 for what is held). One table (SIGN_CLASH_RULES) read by the
  * game's review hook (window.__game.debug.signClashes, src/world/signClash/gather.ts), the check
  * tool (scripts/qa/signClashes.ts, `just check-sign-clashes`) and the test (tests/signClash.test.ts),
  * as the road's shape rules are (src/world/shapeRules/rules.ts). knowledge/sign-clash-rules.md.
@@ -15,14 +17,26 @@
  * SAMPLE_STEP_M; the parts are posts, plates and boards a few centimetres to a few metres across.
  */
 
-export type ClashRuleId = "X1" | "X2" | "X3" | "X4" | "X5";
+export type ClashRuleId = "X1" | "X2" | "X3" | "X4" | "X5" | "X6" | "X7" | "X8";
 
 /**
  * Which signs a part belongs to: the street's 規制・指示・警戒 plates, the 案内標識, the deck's signs
  * (G6), the signals' poles (車両用 and 歩行者用, trafficControl.ts) and the street's lamp poles
- * (道路照明, streetLights.ts). The last two are judged for X5 and X3 only (they have no panels here).
+ * (道路照明, streetLights.ts), the 電柱 (utilityPoles.ts), the street trees' trunks (streetTrees.ts) and
+ * what stands on the kerbside off the carriageway (kerbside.ts). From the signals on they have no
+ * panels here: only the rules for what stands judge them.
  */
-export type SignFamily = "plate" | "guide" | "deck" | "signal" | "lamp";
+export const SIGN_FAMILIES = [
+  "plate",
+  "guide",
+  "deck",
+  "signal",
+  "lamp",
+  "utility",
+  "tree",
+  "kerbside",
+] as const;
+export type SignFamily = (typeof SIGN_FAMILIES)[number];
 
 /** 柱 (what stands: post, pole, gantry leg) or 板・腕 (what is held: plate, board, arm, band, truss). */
 export type PartClass = "support" | "panel";
@@ -63,6 +77,10 @@ export type ClashWorld = {
    * CrosswalkMouths.into. Absent: X5 finds nothing.
    */
   mouthDepth?: (x: number, z: number) => number;
+  /** How far a local (x, z) is inside a street's carriageway from its edge (m, 0 outside). Absent: X6 finds nothing. */
+  roadDepth?: (x: number, z: number) => number;
+  /** The railway viaducts' decks over a local (x, z). Absent: X7 and X8 find nothing. */
+  railSlabsAt?: (x: number, z: number) => readonly DeckSlab[];
 };
 
 export type ClashInput = { parts: readonly ClashPart[]; world: ClashWorld };
@@ -84,10 +102,10 @@ export type ClashRule = {
   title: string;
   /** What parts it judges. */
   cls: PartClass;
-  obstacle: "deck" | "building" | "crosswalk";
+  obstacle: "deck" | "building" | "crosswalk" | "carriageway" | "rail";
   /**
-   * m: how far the part reaches up into the slab (X1・X2) or into a crosswalk's mouth along the
-   * street (X5); share: of the part's points inside a building.
+   * m: how far the part reaches up into the slab (X1・X2・X7・X8), into a crosswalk's mouth along the
+   * street (X5) or into a carriageway from its edge (X6); share: of the part's points inside a building.
    */
   unit: "m" | "share";
   limit: number;
@@ -135,6 +153,31 @@ export const SIGN_CLASH_RULES: readonly ClashRule[] = [
     unit: "m",
     limit: 0,
   },
+  {
+    id: "X6",
+    title: "標識・信号・街灯・電柱・街路樹・道端の物が車道の中に立たない",
+    cls: "support",
+    obstacle: "carriageway",
+    unit: "m",
+    // A post's middle on the carriageway's edge: the 幅員 is a survey's, given to the decimetre at best.
+    limit: 0.1,
+  },
+  {
+    id: "X7",
+    title: "柱・街路樹が鉄道の高架を貫通しない",
+    cls: "support",
+    obstacle: "rail",
+    unit: "m",
+    limit: 0,
+  },
+  {
+    id: "X8",
+    title: "標識の板・腕が鉄道の高架に入らない",
+    cls: "panel",
+    obstacle: "rail",
+    unit: "m",
+    limit: 0,
+  },
 ];
 
 /** Spacing of the points sampled through a part (m). */
@@ -162,6 +205,8 @@ const SUPPORT_ROLES: ReadonlySet<string> = new Set([
   "boardPost",
   "gantryLeg",
   "gantryFoot",
+  "trunk",
+  "item",
 ]);
 
 export const partClass = (role: string): PartClass => (SUPPORT_ROLES.has(role) ? "support" : "panel");
@@ -236,8 +281,8 @@ function intoDeck(
   return { value: worst, at };
 }
 
-/** How far a part's points reach into a crosswalk's mouth (m, the deepest), and where. */
-function intoMouth(points: readonly Vec3[], depthAt: NonNullable<ClashWorld["mouthDepth"]>) {
+/** How far a part's points reach into a crosswalk's mouth or a carriageway (m, the deepest), and where. */
+function intoArea(points: readonly Vec3[], depthAt: NonNullable<ClashWorld["mouthDepth"]>) {
   let worst = 0;
   let at: Vec3 | null = null;
   const columns = new Set<string>();
@@ -268,23 +313,23 @@ function intoBuilding(points: readonly Vec3[], isIn: NonNullable<ClashWorld["isI
 
 /**
  * One rule over one part: what it finds, or null when its probe is absent or the part is not its
- * kind (a deck sign whose deck is unknown for X1・X2; a deck sign for X5: it stands on its deck,
- * over whatever crosswalk the street under it has).
+ * kind (a deck sign whose deck is unknown for X1・X2; a deck sign for X5・X6: it stands on its deck,
+ * over whatever crosswalk or street is under it).
  */
 function judge(
   rule: ClashRule,
   part: ClashPart,
   points: readonly Vec3[],
-  slabsAt: ClashWorld["slabsAt"],
-  isInBuilding: ClashWorld["isInBuilding"],
-  mouthDepth: ClashWorld["mouthDepth"],
+  { slabsAt, isInBuilding, mouthDepth, roadDepth, railSlabsAt }: ClashWorld,
 ): { value: number; at: Vec3 | null } | null {
   if (rule.obstacle === "deck") {
     const isJudged = part.family !== "deck" || part.standsOn !== undefined;
     return slabsAt && isJudged ? intoDeck(points, slabsAt, part.standsOn) : null;
   }
   if (rule.obstacle === "building") return isInBuilding ? intoBuilding(points, isInBuilding) : null;
-  return mouthDepth && part.family !== "deck" ? intoMouth(points, mouthDepth) : null;
+  if (rule.obstacle === "rail") return railSlabsAt ? intoDeck(points, railSlabsAt, undefined) : null;
+  const depth = rule.obstacle === "carriageway" ? roadDepth : mouthDepth;
+  return depth && part.family !== "deck" ? intoArea(points, depth) : null;
 }
 
 /**
@@ -293,12 +338,11 @@ function judge(
  */
 export function checkSignClashes(input: ClashInput): ClashViolation[] {
   const worst = new Map<string, ClashViolation>();
-  const { slabsAt, isInBuilding, mouthDepth } = input.world;
   for (const part of input.parts) {
     const points = samplePoints(part);
     for (const rule of SIGN_CLASH_RULES) {
       if (rule.cls !== part.cls) continue;
-      const found = judge(rule, part, points, slabsAt, isInBuilding, mouthDepth);
+      const found = judge(rule, part, points, input.world);
       const isOver = found !== null && found.at !== null && found.value > rule.limit;
       if (!isOver) continue;
       const key = `${rule.id}|${part.family}|${part.sign}`;

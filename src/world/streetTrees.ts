@@ -50,6 +50,8 @@ import { reanchorCollider } from "../physics/reanchor";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import type { RoadGraph, Segment } from "./roads";
+import { postPart } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import { STREET_LIFT_M } from "./terrainSurface";
 import {
   BARK,
@@ -457,6 +459,30 @@ export class StreetTrees {
   /** Everything planned, read-only, for the checks. */
   sites(): ReadonlyArray<Readonly<Tree>> {
     return this.all();
+  }
+
+  /**
+   * The trunks standing near `at` as the clash rules' boxes (src/world/signClash, family "tree"), up to
+   * where each tree is cut to: its crown over a street is where a crown hangs, so only the trunk is
+   * judged. Not those further off: they stand where the plan has them until the camera comes near
+   * (settleSome), which moves or hides them (580 of 585 in a carriageway were such, Mac 2026-12-22).
+   */
+  debugClashParts(at: { x: number; z: number }): ClashPart[] {
+    const isSettled = (t: Tree) => Math.hypot(t.x - at.x, t.z - at.z) < SETTLE_RADIUS - 60;
+    return this.all().flatMap((t, i) =>
+      this.isStanding(t) && isSettled(t)
+        ? [
+            postPart(
+              "tree",
+              String(i),
+              "trunk",
+              { x: t.x, y: t.ground ?? 0, z: t.z },
+              t.radius,
+              t.stands ?? t.height,
+            ),
+          ]
+        : [],
+    );
   }
 
   /** Hide the trees for the next `ms` (the review views' hide, called every frame while a view is placed). */

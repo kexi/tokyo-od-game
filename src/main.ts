@@ -8863,7 +8863,7 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
-          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // 標識の貫通のルール X1–X8 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
           // standing now: the decks everywhere, the buildings within `radius` of the car (their
           // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
           signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
@@ -8875,9 +8875,14 @@ async function main(): Promise<void> {
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
+                ...utilityPoles.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
+                ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,
+              streets: roadGraph ? { graph: roadGraph, kerb: control.kerb } : null,
+              railSlabsAt: (x, z) => railViaducts.slabsAt(x, z),
               world,
               colliders: buildings.tileColliders(),
               frame,
