@@ -658,13 +658,20 @@ void Game::endDay() {
                     {"sanction", sanctionName(pending.kind)}});
     // The car stands as it is: off the road screen the world is not stepped (the Web freezes it).
     setScreen(Screen::DayEnd);
+    dayEndAt = menuTime;
+}
+vector<DayRow> Game::dayRecord() const {
+    int fines = 0;
+    for (const auto& t : tickets)
+        fines += t.fine;
+    return dayRows(dayDistance, int(tickets.size()), fines, record.points, record.prior);
 }
 void Game::executeSanction() {
     using enum Sanction::Kind;
     if (pending.kind == Suspension)
         record.suspendedDays = pending.days;
     else if (pending.kind == Revocation)
-        record.suspendedDays = 365 * pending.years;
+        record.suspendedDays = sanction::daysPerYear * pending.years;
     ++record.prior;
     record.points = 0;
     // course: whether the 講習 shortened it. Why not the Web's false here: its day end carries the
@@ -1545,7 +1552,7 @@ void Game::restore(const fs::path& path) {
         stats.trips = number("trips", 10000000);
         // A save from before the 行政処分 has neither: no 前歴 and no suspension.
         stats.prior = number("prior", 1000);
-        stats.suspendedDays = number("suspendedDays", 365 * 100);
+        stats.suspendedDays = number("suspendedDays", sanction::daysPerYear * 100);
         for (int i : arrayOf(dict, "visited"))
             if (i >= 0 && size_t(i) < catalog.places.size())
                 stats.visited.insert(i);

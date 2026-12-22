@@ -26,6 +26,10 @@ string yenText(int yen);
 // The 行政処分 section of 1 日の終わり (main.ts endDay and the 講習 button): the suspension or revocation
 // with the points and 前歴 it was decided at, or once the course is taken the days it left; empty for none.
 string sanctionText(const Sanction& sanction, int points, int prior, bool courseTaken);
+// The licence's standing, as the HUD's plate (plate) and 走行記録's last line (!plate) write it: the days
+// left while suspended, else the 処分 the points stand at by decideSanction. With none the plate is
+// empty and the record's line 「安全運転を続けましょう」.
+string licenceLine(int points, int prior, int suspendedDays, bool plate);
 // The 4 rows of 今日の記録 (main.ts endDay stats): 走行距離, 違反, 反則金など and 累積点数, each a label and
 // its value. Every violation the Mac books is 検挙 at once, so none is counted 未検挙.
 struct DayRow {

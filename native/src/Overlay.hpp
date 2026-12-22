@@ -70,6 +70,9 @@ class Overlay {
     // The seals drawn once each (Overlay.cpp); stamp_drawn is logged as a seal is first drawn.
     std::shared_ptr<StampPictures> stampPictures;
     int toolbarRedraws = 0;
+    // The 1 日の終わり (Game::dayEndAt) whose drawing day_end_drawn already logged: once each, as
+    // stamp_drawn.
+    float dayEndLogged = -1e9f;
     struct Painter;
 };
 } // namespace tokyo

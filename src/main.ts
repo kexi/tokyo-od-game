@@ -356,7 +356,7 @@ import { Darkroom } from "./game/darkroom";
 import { DueQueue } from "./game/frameSlices";
 import { frameStats, longFramesDuring, perf, round, watchFrames } from "./game/perf";
 import { adviceFor } from "./game/drivingTips";
-import { decideSanction } from "./game/sanctions";
+import { DAYS_PER_YEAR, decideSanction } from "./game/sanctions";
 import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
@@ -7862,7 +7862,7 @@ async function main(): Promise<void> {
   /** The 処分 is carried out: the licence is handed in, points cleared, and it becomes 前歴. */
   const executeSanction = (sanction: ReturnType<typeof decideSanction>, withCourse: boolean) => {
     if (sanction.kind === "suspension") suspendedDays = sanction.days - (withCourse ? sanction.shortened : 0);
-    else if (sanction.kind === "revocation") suspendedDays = 365 * sanction.years;
+    else if (sanction.kind === "revocation") suspendedDays = DAYS_PER_YEAR * sanction.years;
     prior++;
     law.state.points = 0;
     law.state.suspended = suspendedDays > 0;

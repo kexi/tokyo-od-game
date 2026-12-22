@@ -26,7 +26,7 @@
     },
     "sanction": {
       "enum": ["none", "suspension", "revocation"],
-      "description": "The 行政処分 the day's 累積点数 came to (day_end)."
+      "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
     },
     "suspendedDays": {
       "type": "integer",
@@ -2069,6 +2069,10 @@
     {
       "properties": { "event": { "enum": ["day_end"] }, "level": { "const": "info" } },
       "required": ["distanceM", "violations", "caught", "notices", "points", "sanction"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
+      "required": ["sanction", "durationUs"]
     },
     {
       "properties": {

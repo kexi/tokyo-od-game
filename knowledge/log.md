@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2 のレビュー対応）。停止中は Web の main.ts isDriving と同じく走行中の法令の検査を止めた（Web では無免許運転が計上されないことの申し送り、携帯電話・事故が残りの停止日数を上書きしうるのは Web と同じで判断待ち）。1 日の終わりを開いた直後 0.5 秒のクリックを受け付けない理由、DAYS_PER_YEAR、cmake の数の照合、`day_end_drawn` を足した。
 - **Creation**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2）。sanctions.ts の表と欠格年数を名前付きにして SanctionRules.cmake で読み、ja.ts の文言を WordingRules.cmake で読む。NextDay を 1 日の終わり → 翌日への 2 段にし、点数は処分の執行でだけ 0、前歴と停止日数を保存。計画と違った所（列挙の末尾、Record.day の代わりに Game::days、携帯電話の冷却 30 秒）と Web と違う所（その場の執行、course の記録、全件検挙）。
 - **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
 - **Creation**: [Mac 版の違反の判子](mac-stamp.md)（② 02-1）。stamp.ts の値を名前付きの表に出し、style.css と合わせて StampRules.cmake で読む。押す 3 か所、計画と違った所（角度 -13°、確認標章は監視員が貼った時、放置違反金の二重押しを避ける enter）、Web と違う所（HUD を揺らす、乗算なし、消音を守る、外枠）と理由、検査と撮影、`stamp_drawn` の描画時間

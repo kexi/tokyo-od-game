@@ -25,6 +25,7 @@
 #include "ReleaseNotes.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "SanctionRules.hpp"
 #include "Seasons.hpp"
 #include "StampRules.hpp"
 #include "StreetRules.hpp"
@@ -4745,8 +4746,6 @@ void checkGeoid(const fs::path& root) {
     require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
             "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
 }
-// 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
-// the face it is set in, and that it is drawn over the page.
 // 行政処分 and 1 日の終わり (② 02-2): sanctions.ts decideSanction's table, the day end's two steps, the
 // course, the days served, the save, the wording filled and the buttons drawn.
 void checkSanctions(const Catalog& catalog, const City& city) {
@@ -4788,6 +4787,14 @@ void checkSanctions(const Catalog& catalog, const City& city) {
                 sanctionText(Sanction{Suspension, 1, 0, 0}, 6, 0, true) ==
                     "講習を受けました。免許停止は 1 日になりました。",
             "the suspension and the course read as ja.ts dayEnd.suspension and dayEnd.courseTaken");
+    require(licenceLine(5, 0, 0, true).empty() && licenceLine(5, 0, 0, false) == "安全運転を続けましょう" &&
+                licenceLine(4, 1, 0, true) == "免許停止の対象" && licenceLine(4, 1, 0, false) == "免許停止" &&
+                licenceLine(10, 1, 0, true) == "免許取消の対象" &&
+                licenceLine(10, 1, 0, false) == "免許取消" &&
+                licenceLine(0, 1, 29, true) == "免許停止中　あと 29 日" &&
+                licenceLine(20, 1, 29, false) == "免許停止中　あと 29 日",
+            "the HUD's plate and 走行記録's line follow the table with 前歴 and give the days left while "
+            "suspended");
 
     // 6 points: 1 日の終わり, then 翌日へ carries the suspension out and serves its first day.
     const auto dayAt = [&](int points, bool course) {
@@ -4825,6 +4832,7 @@ void checkSanctions(const Catalog& catalog, const City& city) {
                 "a day of suspension is served each day and the count stops at 0");
     }
     {
+        LogCapture logs;
         auto game = dayAt(6, true);
         require(is(game->pending, Suspension, 1, 0) && game->courseTaken,
                 "the course takes 29 days off the 30");
@@ -4833,6 +4841,21 @@ void checkSanctions(const Catalog& catalog, const City& city) {
         game->action(Action::NextDay);
         require(game->record.suspendedDays == 0 && game->record.prior == 1 && game->record.points == 0,
                 "a 1-day suspension after the course is served by the next day");
+        const auto carried = logs.rows("sanction");
+        require(carried.size() == 1 && carried[0].at("course") == true && carried[0].at("suspendedDays") == 1,
+                "sanction logs the course taken and the 1 day it left (the Mac's, not the Web's false)");
+    }
+    {
+        // 反則金など is the day's: the fines of earlier days stay in record.fines alone.
+        Game game(catalog, city);
+        game.record.fines = 50000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 9000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 6000;
+        const auto rows = game.dayRecord();
+        require(rows[1].value.starts_with("2 件") && rows[2].value == "15,000 円",
+                "今日の記録 counts and sums today's tickets, not every day's fines");
     }
     {
         auto game = dayAt(5, false);
@@ -4873,6 +4896,41 @@ void checkSanctions(const Catalog& catalog, const City& city) {
         require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0, "without a 処分 only 翌日へ");
     }
 
+    // A double click on 今日の運転を終える: its second half lands on 1 日の終わり's 翌日へ, laid where that
+    // button was, and must not carry the 処分 out before the page is read.
+    {
+        Game game(catalog, city);
+        game.action(Action::Start);
+        game.record.points = 6;
+        game.action(Action::Stats);
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        const auto canvas = ui.canvas();
+        const auto at = [&](Action action) {
+            const auto& buttons = ui.regions();
+            const auto b = std::find_if(buttons.begin(), buttons.end(),
+                                        [&](const Button& button) { return button.action == action; });
+            require(b != buttons.end(), "the button is drawn");
+            return std::pair{b->bounds.midX() / canvas.w, b->bounds.midY() / canvas.h};
+        };
+        const auto [u, v] = at(Action::NextDay);
+        ui.activate(game, u, v);
+        require(game.screen == Screen::DayEnd, "今日の運転を終える opens 1 日の終わり");
+        ui.activate(game, u, v);
+        ui.draw(game, 1920, 1080);
+        const auto [nextU, nextV] = at(Action::NextDay);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::DayEnd && game.pending.any() && game.record.prior == 0,
+                "a click right after it opens, on the old buttons or the new, carries nothing out");
+        game.update(Game::dayEndSettleS + .1f);
+        ui.draw(game, 1920, 1080);
+        const auto [courseU, courseV] = at(Action::Course);
+        ui.activate(game, courseU, courseV);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::Title && game.record.prior == 1 && game.record.suspendedDays == 0,
+                "once settled its buttons are pressed: the course, then 翌日へ");
+    }
+
     // A suspended driver: told at 発進, and asked twice before getting in.
     {
         Game game(catalog, city);
@@ -4888,6 +4946,12 @@ void checkSanctions(const Catalog& catalog, const City& city) {
                 "the first press warns of 無免許運転 with the door's key and leaves the driver outside");
         game.action(Action::Door);
         require(!game.walking, "a second press within the warning gets in");
+        game.walking = true;
+        game.notice.clear();
+        game.menuTime += sanction::suspendedAskS + .1f;
+        game.action(Action::Door);
+        require(game.walking && game.notice.starts_with("免許停止中です（あと 29 日）"),
+                "past the warning's time the next press is warned again");
     }
 
     // Saved and restored: 前歴 and the days left; a save from before them reads none.
@@ -4914,6 +4978,8 @@ void checkSanctions(const Catalog& catalog, const City& city) {
         fs::remove_all(folder);
     }
 }
+// 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
+// the face it is set in, and that it is drawn over the page.
 void checkStamps(const Catalog& catalog, const City& city) {
     require(
         shortLabel("信号無視（赤色等）") == "信号無視" && shortLabel("右折禁止違反") == "右折禁止違反" &&

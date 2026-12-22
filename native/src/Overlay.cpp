@@ -459,12 +459,9 @@ struct Overlay::Painter {
             button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, cap(Action::Help));
         }
         // The licence's standing from the 行政処分 table (SanctionRules.hpp), the days left while suspended.
-        const auto standing = decideSanction(game.record.points, game.record.prior);
-        const bool suspended = game.record.suspendedDays > 0;
-        if (suspended || standing.any()) {
-            const string line = suspended ? "免許停止中　あと " + daysText(game.record.suspendedDays)
-                                : standing.kind == Sanction::Kind::Revocation ? "免許取消の対象"
-                                                                              : "免許停止の対象";
+        const string line =
+            licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, true);
+        if (!line.empty()) {
             plate({w - 245, 129, 217, 39}, 11);
             paint.text(line, w - 136, 155, 14, red, Font::Strong, Middle, 197);
         }
@@ -848,18 +845,28 @@ struct Overlay::Painter {
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
         }
         // As the HUD's plate: the days left while suspended, else what the points stand at.
-        const auto standing = decideSanction(game.record.points, game.record.prior);
-        const bool suspended = game.record.suspendedDays > 0;
-        const string note = suspended ? "免許停止中　あと " + daysText(game.record.suspendedDays)
-                            : standing.kind == Sanction::Kind::Revocation ? "免許取消"
-                            : standing.kind == Sanction::Kind::Suspension ? "免許停止"
-                                                                          : "安全運転を続けましょう";
-        paint.text(note, x, y + 547, 18, suspended || standing.any() ? red : accent, Font::Strong);
+        const bool warned =
+            game.record.suspendedDays > 0 || decideSanction(game.record.points, game.record.prior).any();
+        paint.text(licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, false), x,
+                   y + 547, 18, warned ? red : accent, Font::Strong);
         button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
     }
     // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record and the 行政処分, then
     // 翌日へ. Its 運転のアドバイス and 違反の記録を見る come with the record screen (② 02-3).
     void dayEnd() {
+        const auto began = std::chrono::steady_clock::now();
+        layDayEnd();
+        // Once a day end: the HUD draws it again at 30 Hz while it is up, the world standing still.
+        const bool first = ui.dayEndLogged != game.dayEndAt;
+        if (!first)
+            return;
+        ui.dayEndLogged = game.dayEndAt;
+        log("day_end_drawn", {{"sanction", sanctionName(game.pending.kind)},
+                              {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                 std::chrono::steady_clock::now() - began)
+                                                 .count()}});
+    }
+    void layDayEnd() {
         const auto& pending = game.pending;
         const bool told = pending.any();
         const bool offered = pending.kind == Sanction::Kind::Suspension;
@@ -878,11 +885,7 @@ struct Overlay::Painter {
                    Font::Normal, Start, width);
         y += 80;
         heading(words::dayEnd_record, y);
-        int fines = 0;
-        for (const auto& t : game.tickets)
-            fines += t.fine;
-        const auto rows =
-            dayRows(game.dayDistance, int(game.tickets.size()), fines, game.record.points, game.record.prior);
+        const auto rows = game.dayRecord();
         for (size_t i = 0; i < rows.size(); ++i) {
             const float row = y + 40 + float(i) * 32;
             paint.text(rows[i].label, x, row, 14, dim);
@@ -1237,6 +1240,10 @@ void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_
     context.render();
 }
 bool Overlay::activate(Game& game, float u, float v) const {
+    // A click just after 1 日の終わり opened is the second half of the one that opened it (Game.hpp
+    // dayEndAt): taken here, so it neither presses a button nor starts a drag.
+    if (game.dayEndSettling())
+        return true;
     const auto button = hit(u, v);
     if (button.action == Action::None)
         return false;

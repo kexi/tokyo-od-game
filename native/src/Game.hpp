@@ -388,6 +388,15 @@ struct Game {
     // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
     // 翌日へ; none on every other screen.
     Sanction pending;
+    // When 1 日の終わり was opened (menuTime). For dayEndSettleS after it a click on it is not taken: its
+    // 翌日へ lies where 走行記録's 今日の運転を終える was, and a double click would carry the 処分 out
+    // (and save it) before the page was read or its 講習 offered. Why not move 翌日へ instead: a
+    // click on the record's buttons as last drawn, before the HUD is drawn again, is NextDay too.
+    // Why the clicks alone and not every NextDay: no key leads from 走行記録 to 翌日へ, and the API's
+    // newDay is the script's own choice.
+    float dayEndAt = -1e9f;
+    static constexpr float dayEndSettleS = .5f;
+    bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
     std::optional<law::Kind> penalty;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
@@ -443,6 +452,9 @@ struct Game {
     }
     // Under the loading screen: the world is held, and no key or click reaches it.
     bool covered() const { return environment.arrival && environment.arrival->opaque(); }
+    // 1 日の終わり's 今日の記録 (main.ts endDay stats): the day's distance, its tickets and their fines (the
+    // day's alone, not record.fines' sum of every day), the 累積点数 and 前歴.
+    vector<DayRow> dayRecord() const;
     bool inTaxi() const { return parked.has_value(); }
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.

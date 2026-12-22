@@ -53,6 +53,9 @@ export const SHORTENED: Record<number, number> = { 30: 29, 60: 30, 90: 45, 120: 
 /** 欠格期間 of a revocation: baseYears, and one more per 前歴 up to priorCap of them. */
 export const DISQUALIFICATION = { baseYears: 1, priorCap: 2 } as const;
 
+/** The days a year of 欠格期間 keeps the car out of reach (main.ts executeSanction). */
+export const DAYS_PER_YEAR = 365;
+
 export function decideSanction(points: number, prior: number): Sanction {
   const table = SUSPENSION[Math.min(prior, SUSPENSION.length - 1)];
   if (points >= table.revoke)

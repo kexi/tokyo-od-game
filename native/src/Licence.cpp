@@ -66,6 +66,19 @@ string sanctionText(const Sanction& sanction, int points, int prior, bool course
                                                {"years", std::to_string(sanction.years)}});
     return {};
 }
+string licenceLine(int points, int prior, int suspendedDays, bool plate) {
+    if (suspendedDays > 0)
+        return "免許停止中　あと " + daysText(suspendedDays);
+    switch (decideSanction(points, prior).kind) {
+    case Sanction::Kind::Revocation:
+        return plate ? "免許取消の対象" : "免許取消";
+    case Sanction::Kind::Suspension:
+        return plate ? "免許停止の対象" : "免許停止";
+    case Sanction::Kind::None:
+        break;
+    }
+    return plate ? "" : "安全運転を続けましょう";
+}
 vector<DayRow> dayRows(double metres, int violations, int fines, int points, int prior) {
     char km[32];
     std::snprintf(km, sizeof km, "%.1f", metres / 1000);

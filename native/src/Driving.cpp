@@ -375,7 +375,12 @@ void Game::checkPhone() {
         book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
 }
 void Game::checkRules() {
-    if (!prefs.rules || walking || inTaxi()) {
+    // main.ts isDriving leaves out a suspended licence: none of the street and cabin rules below are
+    // judged then, while the phone and accidents (booked outside this) still are. Why not keep judging
+    // them as a stricter Mac: every point booked while suspended decides a new 処分 at the day's end,
+    // whose days replace (never add to) those still to serve (knowledge/mac-licence-sanctions.md).
+    const bool suspended = record.suspendedDays > 0;
+    if (!prefs.rules || walking || inTaxi() || suspended) {
         streetLaw.reset();
         // A lane or heading read before the checks stopped would be compared with one read after.
         segmentLaw.reset();

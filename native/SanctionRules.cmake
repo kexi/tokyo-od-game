@@ -30,6 +30,15 @@ set(tierRows "")
 foreach(tier IN LISTS tiers)
     string(REGEX MATCHALL "[[]([0-9]+), ([0-9]+)[]]" pairs "${tier}")
     list(LENGTH pairs pairCount)
+    # Every inner `[` must open a pair read above (the first is the steps' own), so one written another
+    # way in every tier alike is not dropped unseen.
+    # Counted as characters: a CMake list does not split at a `;` inside brackets.
+    string(REGEX REPLACE "[^[]" "" opened "${tier}")
+    string(LENGTH "${opened}" openedCount)
+    math(EXPR openedCount "${openedCount} - 1")
+    if(NOT pairCount EQUAL openedCount)
+        message(FATAL_ERROR "Cannot read every step of a SUSPENSION tier in src/game/sanctions.ts (${pairCount} of ${openedCount})")
+    endif()
     if(stepCount EQUAL -1)
         set(stepCount ${pairCount})
     elseif(NOT pairCount EQUAL stepCount)
@@ -58,7 +67,14 @@ string(REGEX MATCH "export const SHORTENED: Record<number, number> = [{]([0-9:, 
 if(NOT found)
     message(FATAL_ERROR "Cannot read SHORTENED from src/game/sanctions.ts")
 endif()
-string(REGEX MATCHALL "[0-9]+: [0-9]+" shortenedPairs "${CMAKE_MATCH_1}")
+set(shortenedBody "${CMAKE_MATCH_1}")
+string(REGEX MATCHALL "[0-9]+: [0-9]+" shortenedPairs "${shortenedBody}")
+string(REGEX REPLACE "[^:]" "" colons "${shortenedBody}")
+list(LENGTH shortenedPairs shortenedCount)
+string(LENGTH "${colons}" colonCount)
+if(NOT shortenedCount EQUAL colonCount)
+    message(FATAL_ERROR "Cannot read every entry of SHORTENED in src/game/sanctions.ts (${shortenedCount} of ${colonCount})")
+endif()
 set(shortenedRows "")
 foreach(pair IN LISTS shortenedPairs)
     string(REGEX MATCH "([0-9]+): ([0-9]+)" found "${pair}")
@@ -76,6 +92,14 @@ endif()
 string(APPEND sanctionHeader
     "// sanctions.ts DISQUALIFICATION: a revocation's 欠格期間 is baseYears + min(前歴, priorCap) years.\n"
     "inline constexpr int baseYears = ${CMAKE_MATCH_1}, priorCap = ${CMAKE_MATCH_2};\n")
+
+string(REGEX MATCH "export const DAYS_PER_YEAR = ([0-9]+);" found "${sanctionTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read DAYS_PER_YEAR from src/game/sanctions.ts")
+endif()
+string(APPEND sanctionHeader
+    "// sanctions.ts DAYS_PER_YEAR: the days of suspension a year of 欠格期間 counts for.\n"
+    "inline constexpr int daysPerYear = ${CMAKE_MATCH_1};\n")
 
 foreach(pair "suspensionPoints;SUSPENSION_POINTS" "revocationPoints;REVOCATION_POINTS")
     list(GET pair 0 name)
