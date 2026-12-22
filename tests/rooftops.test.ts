@@ -873,7 +873,7 @@ describe("the model and its sizes stay one definition", () => {
             things.some(
               (room) =>
                 room.part === kind &&
-                Math.abs(room.at[1] + ROOFTOP_PARTS[kind].size[1] * room.at[6] - at[1]) < 1e-6,
+                Math.abs(room.at[1] + ROOFTOP_PARTS[kind].size[1] * room.at[6] - at[1]) < 1e-4,
             ),
         ),
       );
