@@ -1269,6 +1269,89 @@ void checkJunctionBox() {
     }
 }
 
+// Traffic::yieldToPlayer (convergingSpeed): a car of the traffic behind and beside the player's car, whose
+// route turns across into where that car stands (both turning right off a one-way street of two lanes, the
+// player's from the right lane and the traffic's from the left, 蔵前四丁目), stops clear of its body.
+void checkConvergingTurn() {
+    auto oneWay = Road{};
+    oneWay.a = {0, -200};
+    oneWay.b = {0, 0};
+    oneWay.width = 7.55f;
+    oneWay.forward = 2;
+    oneWay.backward = 0;
+    oneWay.limit = 40;
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 7;
+        r.forward = r.backward = 1;
+        r.limit = 40;
+        return r;
+    };
+    City city;
+    city.graph.build({oneWay, street({0, 0}, {0, 200}), street({0, 0}, {-200, 0}), street({0, 0}, {200, 0})});
+    city.indexRoadSurfaces();
+    const auto& graph = city.graph;
+    const auto& road = graph.roads[size_t(graph.locate({0, -100}, 5).step.edge)];
+    // Left is +x going +z: lane 0 is the kerb lane, lane 1 the right one; the right turn goes to -x, into
+    // the lane at z = +1.75.
+    const auto own = graph.plan({road.laneOffset(1, 1), -40}, {0, 1}, {-150, 1.75f});
+    // The player's car stands part of the way into its turn, as for oncoming traffic (蔵前: it stopped
+    // there).
+    const float stand = own.project({road.laneOffset(1, 1), -6}) + 3;
+    // The least margin round the player's body the traffic's car comes within (m, in 5 cm steps).
+    const auto least = [&](float from) {
+        // The traffic's car turns from the kerb lane on a 12 m arc (no lane plan for the traffic,
+        // Graph::follow), from `from` z.
+        const float x0 = road.laneOffset(1, 0), radius = 12, bend = 1.75f - radius;
+        Route path;
+        const auto add = [&](Point p, Point d) { path.append(p, graph.locate(p, 5, d).step); };
+        for (float z = from; z < bend; z += 1)
+            add({x0, z}, {0, 1});
+        for (int k = 0; k <= 12; ++k) {
+            const float a = float(k) / 12 * float(pi) * .5f;
+            add({x0 - radius + radius * std::cos(a), bend + radius * std::sin(a)},
+                {-std::sin(a), std::cos(a)});
+        }
+        for (float x = x0 - radius - 1; x > -150; x -= 1)
+            add({x, 1.75f}, {-1, 0});
+        Traffic traffic;
+        traffic.replenish = 60;
+        Traffic::Driver car;
+        car.id = 1;
+        car.pose.model = "traffic";
+        car.limit = .4f;
+        car.guide.install(city, std::move(path), car.dimensions(), false);
+        car.pose.p = car.guide.route.sample(0);
+        car.pose.yaw = yawOf(car.guide.direction());
+        car.speed = 4.4f;
+        traffic.cars.push_back(std::move(car));
+        const auto& other = traffic.cars.front();
+        Pose player;
+        float closest = 2;
+        for (int tick = 0; tick < 20 * 30; ++tick) {
+            const float t = float(tick) / 30;
+            player.p = own.sample(stand);
+            player.yaw = yawOf(own.tangent(stand));
+            traffic.tick(city, {player, 0}, t, 1.f / 30);
+            for (float margin = .05f; margin < closest; margin += .05f) {
+                const VehicleBody wider{playerBody.halfLength + margin, playerBody.halfWidth + margin};
+                if (BodySweep(other.pose, other.pose, other.dimensions()).vehicle(player, wider)) {
+                    closest = margin;
+                    break;
+                }
+            }
+        }
+        return closest;
+    };
+    // Without the look the car came on until its next step met the body, 0.20–0.25 m from it.
+    for (const float from : {-40.f, -36.f, -32.f, -28.f, -24.f, -20.f})
+        require(least(from) > .3f,
+                "a car of the traffic turning right from the kerb lane behind the player's car "
+                "standing in its right turn from the right lane stops 0.3 m or more clear of it");
+}
+
 void checkCollisions(const Catalog& catalog, City& city) {
     checkWalls(catalog, city);
     checkImpulses();
@@ -1296,6 +1379,7 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkMergingTraffic(city);
     checkYieldingVehicle();
     checkJunctionBox();
+    checkConvergingTurn();
     checkTurningClearance();
     checkBarriers(catalog);
     checkPedestrianTurn();

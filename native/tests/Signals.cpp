@@ -2545,6 +2545,48 @@ void checkPilotLanePlan(const Catalog& catalog) {
     }
 }
 
+// Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not pass
+// the slow car it was following in the kerb lane.
+void checkPilotKeepsBehind(const Catalog& catalog) {
+    const float width = 2 * 7 + .55f;
+    const auto city =
+        network(under({street({0, -400}, {0, 200}, width, 2, 50), street({0, 200}, {0, 400}, width, 2, 50),
+                       street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)},
+                      rules::noOvertakeCode));
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    Game g(catalog, city);
+    g.prefs.traffic = true;
+    g.prefs.rules = true;
+    g.reset({road.laneOffset(north, 0), -100}, {0, 1});
+    g.setScreen(Screen::Road);
+    g.traffic.cars.clear();
+    g.traffic.people.clear();
+    g.traffic.replenish = 300;
+    Traffic::Driver slow;
+    slow.id = 1;
+    slow.pose.model = "traffic";
+    slow.limit = .3f;
+    Route ahead;
+    for (int metre = 0; metre < 480; ++metre)
+        ahead.append({road.laneOffset(north, 0), -70 + float(metre)},
+                     {city.graph.locate({0, -70 + float(metre)}, 5, {0, 1}).step});
+    slow.guide.install(city, std::move(ahead), slow.dimensions(), false);
+    slow.pose.p = slow.guide.route.sample(0);
+    slow.pose.yaw = yawOf({0, 1});
+    slow.speed = 50 * .3f / 3.6f;
+    g.traffic.cars.push_back(std::move(slow));
+    g.guideTo({westbound(-120), "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic, "the pilot sets off behind the slow car");
+    for (int tick = 0; tick < 150 * Game::frequency && g.automatic; ++tick)
+        g.update(dt);
+    require(
+        countKind(g, law::Kind::overtake) == 0 && !g.accident,
+        "moving across to the right lane for a right turn under 追越し禁止, the pilot does not pass the slow "
+        "car it was following");
+}
+
 void checkDividedCarriageways(const Catalog& catalog) {
     // Two one-way carriageways of four lanes each way, their centre lines 9 m apart (east-bound at
     // z = -4.5, west-bound on its right at z = 4.5): the east-bound car in its right lane is nearer the
@@ -2576,8 +2618,10 @@ void checkDividedCarriageways(const Catalog& catalog) {
             "though "
             "nearer the other's centre line");
     g.automatic = false;
-    require(g.lawLocate(p, {1, 0}).step.edge == westEdge,
-            "a driver without the autopilot is found by the nearer centre line, as the Web build finds it");
+    require(
+        g.lawLocate(p, {1, 0}).step.edge == westEdge,
+        "a driver without the autopilot is found by the nearer centre line (a driver in its own right lane "
+        "there may be booked for 逆走: a known gap, knowledge/mac-lane-plan.md)");
     // A west-bound driver down the east-bound carriageway where the two overlap: 2.2 m and 3.5 m from the
     // east-bound centre line (6.8 m and 5.5 m from the west-bound's, inside its lanes too).
     for (const float z : {-2.3f, -1.f}) {
@@ -2651,5 +2695,6 @@ void checkSignals(const Catalog& catalog) {
     checkLanePlan();
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
+    checkPilotKeepsBehind(catalog);
     checkDividedCarriageways(catalog);
 }

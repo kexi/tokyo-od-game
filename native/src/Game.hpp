@@ -559,6 +559,8 @@ struct Game {
     float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
     Match lawRoad(Point p, Point d) const;
+    // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
+    float keepBehind() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.

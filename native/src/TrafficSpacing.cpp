@@ -603,8 +603,50 @@ float yieldToVehicle(const Traffic::Driver& other, const Pose& car, float speed,
 
 } // namespace
 
+namespace {
+// A car of the traffic whose route goes across into where the player's car stands now, from beside it or
+// out of line behind it, stops short of it. 蔵前四丁目 (measure-offline-routes, b9): the autopilot in the
+// right lane of a one-way street got ready to turn right (the lane plan) past a car standing in the left
+// lane, which then turned right as well from there, 2–4 m behind and abreast of it, at its full speed
+// until the last step, and touched it. 駒形一丁目: a car in the kerb lane moved 1.6 m right at a joint into
+// the autopilot changing lanes beside it. Why not turnConflict, which weighs paths: it leaves out two
+// cars going the same way. Why not the following's band (speedBehind): it looks along the heading, which
+// the route turns or shifts away from. Why not a car in line with the player ahead of it: following
+// gives it room at the player's speed, while this takes the player as standing. The clearance and the
+// look ahead are this build's, as the traffic's other stops (no rule of the Web's traffic to read).
+float convergingSpeed(const Traffic::Driver& agent, const Pose& player) {
+    constexpr float clearance = .3f, nearM = 30, lookSeconds = 2, lookLeastM = 12, stepM = .5f;
+    const auto& guide = agent.guide;
+    const Point diff = player.p - agent.pose.p;
+    const bool apart = guide.route.empty() || squared(diff) > nearM * nearM ||
+                       std::abs(player.height - agent.pose.height) > 2.25f;
+    if (apart)
+        return 100;
+    const Point dir = heading(agent.pose.yaw);
+    const auto body = agent.dimensions();
+    const bool behind = dot(diff, dir) < -body.halfLength;
+    const bool inLine = std::abs(dot(diff, left(dir))) < body::IN_LANE;
+    if (behind || inLine)
+        return 100;
+    const VehicleBody wider{playerBody.halfLength + clearance, playerBody.halfWidth + clearance};
+    const float reach = std::min(guide.remaining(), lookLeastM + agent.speed * lookSeconds);
+    BodySweep sweep(agent.pose.p, dir, agent.pose.height, body);
+    for (float d = stepM; d <= reach; d += stepM) {
+        sweep.destination = guide.route.sample(guide.along + d);
+        sweep.finish = guide.direction(d);
+        const bool meets = sweep.vehicle(player, wider).has_value();
+        if (meets)
+            return stoppingSpeed(d - stepM, 3.25f);
+        sweep.origin = sweep.destination;
+        sweep.start = sweep.finish;
+    }
+    return 100;
+}
+} // namespace
+
 float Traffic::yieldToPlayer(const Driver& agent, const Player& user, const Guidance* pilot) const {
-    float limit = yieldToVehicle(agent, user.car, user.speed, pilot, cars);
+    float limit =
+        std::min(yieldToVehicle(agent, user.car, user.speed, pilot, cars), convergingSpeed(agent, user.car));
     if (user.parked)
         limit = std::min(limit, yieldToVehicle(agent, *user.parked, 0, nullptr, cars));
     if (!user.walker)

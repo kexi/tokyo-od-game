@@ -1,6 +1,7 @@
 #include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
+#include "Powertrain.hpp"
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -789,6 +790,33 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
     }
     return pilotSide(guide.signals, guide.along, drift);
 }
+// 追越し禁止 in force on the road under the car (第30条, JARTIC 53): no drawing level with a moving car it
+// was right behind in its line (OvertakeLaw::passable), however it got beside it. The lane plan moves the
+// autopilot across before a right turn, and on 平河町二丁目 (measure-offline-routes 0-5, b9) it moved from
+// behind a car going 17 km/h into the next lane at 58 km/h and passed it there, and was booked. Kept
+// behind it by its nose and that car's half length, at that car's speed along its way. Why not in the
+// lane plan, waiting to move across: the plan is drawn before the traffic is known, and a car moving into
+// the lane ahead of it later is the same pass. Why not the Web's way: its autopilot (autoDriver.ts) does
+// not look at the rule either; this build's would be booked where the Web's is.
+float Game::keepBehind() const {
+    const auto& car = driver.car;
+    const Point facing = direction();
+    const auto m = lawRoad(car.p, facing);
+    const bool banned = m && city->graph.roads[m.step.edge].inForce(rules::noOvertakeCode, ruleClock());
+    if (!banned)
+        return std::numeric_limits<float>::infinity();
+    float cap = std::numeric_limits<float>::infinity();
+    for (const int id : overtakeLaw.passable(seconds)) {
+        const auto other = std::ranges::find(traffic.cars, id, &Traffic::Driver::id);
+        if (other == traffic.cars.end())
+            continue;
+        const float along = dot(other->pose.p - car.p, facing);
+        const float ahead = std::max(0.f, other->speed * dot(heading(other->pose.yaw), facing));
+        const float gap = along - pilotNose - other->dimensions().halfLength;
+        cap = std::min(cap, ahead + physics::stoppingSpeed(std::max(0.f, gap), 3.25f));
+    }
+    return cap;
+}
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
     // belt fastened the same way, so taking it off with the pilot on does not leave it off.
@@ -808,7 +836,7 @@ void Game::pilot(float dt) {
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f, keepBehind()});
     const bool look = ticks % lookTicks == 0;
     if (look)
         wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();
