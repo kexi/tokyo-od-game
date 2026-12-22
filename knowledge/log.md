@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **Update**: [車・トラック・バス・救急車のモデル](vehicle-models.md)。トラック 2 種・路線バス・救急車を作り直し、錆・傷・汚れの入った画像を付けた。[大型車・二輪のモデリング](large-vehicles-blender.md) の寸法・法令・ノードの規約はそのまま有効で、形の作り方と画像はこのページが新しい。
 - **Update**: [人のモデル](people-models.md)。歩行者・制服警察官・白バイ隊員（立ち）を、つなぎ目のない 1 枚の体にし、10 個の関節で滑らかに曲げた（body.py・src/world/body.ts）。歩き方を足の通り道から解き（src/world/gait.ts）、足が地面を滑らないようにした。
 - **Creation**: [車のモデルと使い込んだ表面](vehicle-models.md)。自車・タクシー・AI 車の鼻先と尾部、灯火、グリル、車輪を作り直し、塗装・ガラス・ホイール・灯火に汚れと傷の画像を付けた。[Blender CLI でのモデリング](car-model-blender.md) の車の節はこのページが新しい。
 - **Creation**: [人のモデル](people-models.md)。歩行者・制服警察官・白バイ隊員を共通の体（figure.py）で作り直し、服と装備の画像を使い込んだ見た目にした。肩の関節を x ±0.235 から ±0.185 に狭めた。[路上キャラクター](street-characters-blender.md) と [警察車両](police-vehicles-blender.md) の人の部分はこのページが新しい。
