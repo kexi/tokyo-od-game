@@ -2198,6 +2198,8 @@ export const LOG_EVENTS = {
   rooftop_spec_written: info({ file: z.string() }),
   /** scripts/rooftopFixture.ts wrote what the Web's rooftop rules give, for the Mac edition's checks. */
   rooftop_fixture_written: info({ file: z.string() }),
+  /** scripts/signboardFixture.ts wrote what the Web's 袖看板 rules give, for the Mac edition's checks. */
+  signboard_fixture_written: info({ file: z.string() }),
   grade_lut_written: info({ file: z.string(), size: count }),
   /**
    * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`

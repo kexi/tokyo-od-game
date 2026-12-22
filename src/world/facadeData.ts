@@ -39,6 +39,12 @@ export const hash = (a: number, b: number) => {
   return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
 };
 
+/**
+ * The salts of a building's draws for its 袖看板 (districtRules.ts signboardRule's rSign and rSecond).
+ * Named so the Mac edition reads the same numbers (native/SignboardRules.cmake).
+ */
+export const SIGNBOARD_DRAWS = { carried: 0x516e, second: 0x2c01 } as const;
+
 /** No record for a building: the height rule decides. */
 const NO_FACTS = { usage: 0, zone: 0, storeys: 0 } as const;
 
@@ -111,7 +117,12 @@ export function* facadeAttributeSteps(
     storeyScale.set(id, TEXTURE_STOREY_M / rule.storeyM);
     // Only a building with a gml:id of its own: without one its signs could not be the same on every load.
     if (!signs || !hasOwnSeed) continue;
-    const carried = signboardRule(facts, rule, hash(buildingSeed, 0x516e), hash(buildingSeed, 0x2c01));
+    const carried = signboardRule(
+      facts,
+      rule,
+      hash(buildingSeed, SIGNBOARD_DRAWS.carried),
+      hash(buildingSeed, SIGNBOARD_DRAWS.second),
+    );
     const isBare = carried.columns === 0;
     if (isBare) continue;
     signs.push({ id, seed: buildingSeed, zone: facts.zone, storeyM: rule.storeyM, rule: carried });
