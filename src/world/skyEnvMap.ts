@@ -1,5 +1,6 @@
 import { HalfFloatType, RenderTarget, RepeatWrapping, type Texture, type WebGPURenderer } from "../gpu";
 import { type SkyLook, TokyoSky } from "./skyShader";
+import type { SkyView } from "./skyView";
 
 /** What the environment map was drawn for; a new one is drawn when this has moved enough. */
 export type EnvState = {
@@ -31,8 +32,8 @@ export function isEnvStale(drawn: EnvState | null, now: EnvState, step = 1): boo
 
 /** Reuse one equirectangular HDR sky. Rough surfaces sample successively coarser mip levels. */
 export class SkyEnvMap {
-  private readonly sky = new TokyoSky();
-  readonly look: SkyLook = this.sky.look;
+  private readonly sky: TokyoSky;
+  readonly look: SkyLook;
   private target: RenderTarget | null = null;
   private drawn: EnvState | null = null;
   private drawnAt = -Infinity;
@@ -44,7 +45,10 @@ export class SkyEnvMap {
   constructor(
     private readonly renderer: WebGPURenderer,
     readonly size: number,
+    view: SkyView,
   ) {
+    this.sky = new TokyoSky(view);
+    this.look = this.sky.look;
     this.sky.frustumCulled = false;
     // The sun's disc stays out: the DirectionalLight's highlight is the sun on glossy surfaces, and
     // a disc of radiance ~10⁴ would ring through the filtered mips.
