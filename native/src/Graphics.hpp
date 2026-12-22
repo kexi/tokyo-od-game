@@ -49,6 +49,21 @@ Json toJson(const GraphicsSettings& s);
 std::string changedRows(const GraphicsSettings& before, const GraphicsSettings& after);
 // The drawable's pixel budget the resolution row gives (fitWindow keeps the window's aspect).
 Resolution renderTarget(const GraphicsSettings& s);
+// 影: the sun's shadow map in texels, 0 when off (device.ts: shadows !== "off", shadowMapSize).
+int shadowMapSize(const GraphicsSettings& s);
+// アンチエイリアス: whether the renderer draws with 4× MSAA (device.ts antialias: g.antialias === "on").
+// Read when the renderer is made, so a change waits for the next launch (the row's restart).
+bool antialiasOn(const GraphicsSettings& s);
+// フロントガラスの雨粒: whether the windshield's drops are simulated and drawn (cockpit.ts).
+bool rainGlassOn(const GraphicsSettings& s);
+// The 画質 of a whole drive.json: its graphics object (parseGraphics), and for a row that object does
+// not hold, the key an earlier Mac saved it under at the top level (bloom, rainGlass) before the row
+// joined the 画質, then the stored preset's value. Shared by the launch's restore and savedGraphics,
+// which reads the file before the renderer is made.
+GraphicsSettings storedGraphics(const Json& save);
+// The 画質 of the save at `path` (version 1, as Game::restore reads it), the default without a readable
+// one: the desktop makes its renderer, whose アンチエイリアス is fixed, before the save is restored.
+GraphicsSettings savedGraphics(const fs::path& path);
 // The preset's name, カスタム when none matches.
 std::string presetName(const GraphicsSettings& s);
 // The 画質 screen's value of a row (an index into graphics::items): the option's name, and for the

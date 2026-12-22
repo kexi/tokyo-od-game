@@ -103,6 +103,8 @@ struct Resources {
         return level >= 0 ? points[size_t(level)].get() : sunSeen.get();
     }
     int samples = 1;
+    // The side of `shadow` in texels: 画質 › 影's size, the last one drawn with when it is off.
+    int shadowSize = graphics::defaultShadowMap;
     Materials materials;
 };
 inline constexpr size_t framesInFlight = 3;
@@ -139,6 +141,10 @@ class GpuDriven {
     GpuDriven& operator=(const GpuDriven&) = delete;
     bool boundedRange() const;
     void setScene(CityBuffers buffers);
+    // A render target other than the color (the shadow map) was made again: each slot writes its tables
+    // and residency set afresh before its next frame. Why not a key per texture as for the color: a
+    // released texture's resource ID can come back on the new one, and the set would keep the old.
+    void retarget();
     void encode(size_t slot, const Scene& scene, const City& city, const Frame& frame, Uniforms globals,
                 const OpticsUniforms& lens, const Destination& output, bool refresh, F3 probeCenter,
                 FrameStats& stats);

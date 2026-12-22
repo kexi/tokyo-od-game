@@ -635,6 +635,11 @@
     "samples": {
       "type": "integer"
     },
+    "shadowMap": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The side of the sun's shadow map in texels, 画質 › 影 (shadow_map_ready)"
+    },
     "noon": {
       "type": "number"
     },
@@ -1065,6 +1070,10 @@
         "rainGlass": {
           "type": "boolean",
           "description": "フロントガラスの雨粒 during the run (--rain-glass; on when omitted)"
+        },
+        "shadows": {
+          "enum": ["4096", "2048", "1024", "off"],
+          "description": "画質 › 影 during the run (--shadows; the 高 preset's 2048 when omitted). msaa says アンチエイリアス (--antialias)"
         },
         "blur": {
           "enum": ["strong", "light", "off"],
@@ -2562,6 +2571,17 @@
         }
       },
       "required": ["width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["shadow_map_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["shadowMap", "durationUs"]
     },
     {
       "properties": {

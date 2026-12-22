@@ -269,6 +269,16 @@ check-mac-farlights: build-mac
     @out/drive --script native/tests/farlights.jsonl --logs .qa/mac/farlights >.qa/mac/farlights.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/farlights.jsonl -DLOG=.qa/mac/farlights/latest.jsonl -P native/tests/CheckFarLights.cmake
 
+# 画質の高・低・最高と影の大きさの切り替えを Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒の実効値、作り直した影の地図で同じ絵になること、明るさの増減を検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する
+check-mac-graphics: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -P native/tests/CheckGraphics.cmake
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -P native/tests/CheckGraphics.cmake
+    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --out .qa/mac/compare-low
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
 check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-farlights
     out/drive --check

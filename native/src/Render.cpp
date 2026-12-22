@@ -112,7 +112,6 @@ void finish(CommandBuffer* buffer) {
 }
 constexpr auto colorFormat = PixelFormatRGBA16Float, depthFormat = PixelFormatDepth32Float,
                outputFormat = PixelFormatBGRA8Unorm;
-constexpr int shadowSize = 2048;
 constexpr int probeSize = 192;
 constexpr float shadowRange = 118.f;
 struct ModelBuffer {
@@ -146,7 +145,10 @@ struct Slot {
     Ref<Texture> overlay;
     GlassSlot glass;
 };
-Uniforms parameters(const Frame& frame, const City& city, int width, int height) {
+// shadowSize: the shadow map's side in texels. lightUp.w carries its texel, 0 when 画質 › 影 is off,
+// which shadowAt in Drive.metal reads as no shadow. Why not a field of its own: Uniforms would grow past
+// 224 bytes and CullView (Uniforms and 32 bytes) past the 256 bytes its views are apart in GpuDriven.
+Uniforms parameters(const Frame& frame, const City& city, int width, int height, int shadowSize) {
     const auto& camera = frame.camera;
     const Projection lens(camera, width, height);
     const auto light = daylightAt(frame.hour);
@@ -173,7 +175,7 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height)
             // stays 224 bytes (CullView 256) instead of growing a field for one number.
             F4{light.lowSun, frame.exposure, frame.tide, float(frame.cockpit)},
             extend(lightRight, shadowRange),
-            extend(lightUp, 1.f / shadowSize),
+            extend(lightUp, frame.effects.shadowMap > 0 ? 1.f / float(shadowSize) : 0.f),
             extend(center, frame.sheltered ? 1.f : -cover),
             F2{float(width), float(height)},
             illumination.windows,
@@ -223,10 +225,14 @@ struct Renderer::Impl : gpu::Resources {
     optics::Blur captureBlur; // what the blur did in the last captured frame, as the API reports it
     optics::Flare captureFlare;
     float captureSunSeen = 0; // the sunProbe pass's reading of the last captured frame
+    // The 画質 the last captured frame was drawn with: the shadow map's side (0 without one), the bloom
+    // mode and whether the windshield's drops were lent.
+    int captureShadow = 0, captureBloom = 0;
+    bool captureGlass = false;
     std::map<string, ModelBuffer> models;
     vector<ModelBuffer> chunks;
     int w = 0, h = 0;
-    explicit Impl(const Catalog& catalog, RenderMode requested) {
+    explicit Impl(const Catalog& catalog, RenderMode requested, bool antialias) {
         if (requested == RenderMode::Auto) {
             if (const char* value = std::getenv("TOKYO_RENDERER"))
                 requested = renderMode(value);
@@ -247,7 +253,7 @@ struct Renderer::Impl : gpu::Resources {
         code.insert(code.begin(), constants.begin(), constants.end());
         // Known before the shader is built: the wires' coverage (Drive.metal wireSamples) counts the
         // samples a pixel, and one sample leaves the pixels' dither alone to thin them.
-        samples = device->supportsTextureSampleCount(4) ? 4 : 1;
+        samples = antialias && device->supportsTextureSampleCount(4) ? 4 : 1;
         if (samples == 1) {
             const string single = "#define WIRE_SAMPLES 1\n";
             code.insert(code.begin(), single.begin(), single.end());
@@ -499,6 +505,24 @@ struct Renderer::Impl : gpu::Resources {
     void wait() {
         for (size_t i = 0; i < slots.size(); ++i)
             collect(i);
+    }
+    // 画質 › 影 at another size: a new map once the frames in flight are done with the old one. Off keeps
+    // the last map (nothing draws into it or reads it), so switching it back on costs nothing.
+    void resizeShadow(int size) {
+        const bool unchanged = size <= 0 || size == shadowSize;
+        if (unchanged)
+            return;
+        wait();
+        const auto begin = Clock::now();
+        shadow = texture(depthFormat, size, size, 1, false, true);
+        shadowSize = size;
+        // The Metal 4 tables and residency sets hold the old map.
+        if (driven)
+            driven->retarget();
+        log("shadow_map_ready",
+            {{"shadowMap", size},
+             {"durationUs",
+              std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count()}});
     }
     void resize(int width, int height) {
         if (width == w && height == h)
@@ -795,7 +819,9 @@ struct Renderer::Impl : gpu::Resources {
         counters.waitMs = millis(waiting);
         counters.workers = 1;
         auto* target = drawable ? drawable->texture() : output.get();
-        auto args = parameters(frame, city, w, h);
+        resizeShadow(frame.effects.shadowMap);
+        auto args = parameters(frame, city, w, h, shadowSize);
+        const bool shadows = frame.effects.shadowMap > 0;
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
         args.controls.w = far::airIndex(bool(farGround), isRaining(frame.rain));
@@ -825,7 +851,7 @@ struct Renderer::Impl : gpu::Resources {
                 const auto& c = scene.chunks[i];
                 const bool show =
                     distance(eye, c.center) < c.range + c.radius && visible(args, c.center, c.radius);
-                const bool cast = distance(center, c.center) < shadowRange * 1.42f + c.radius;
+                const bool cast = shadows && distance(center, c.center) < shadowRange * 1.42f + c.radius;
                 const bool mirror = frame.cockpit &&
                                     distance(eye, c.center) < std::min(230.f, c.range) + c.radius &&
                                     dot(c.center - eye, heading(frame.car.yaw)) < c.radius;
@@ -906,7 +932,8 @@ struct Renderer::Impl : gpu::Resources {
                                                m.indices.get(), 0, draw.count);
                 }
             };
-            {
+            // 影 off draws no map: the main pass's shadowAt reads lightUp.w 0 and leaves the old one be.
+            if (shadows) {
                 auto* pass = RenderPassDescriptor::renderPassDescriptor();
                 auto* d = pass->depthAttachment();
                 d->setTexture(shadow.get());
@@ -1113,6 +1140,9 @@ struct Renderer::Impl : gpu::Resources {
         captureMetrics = slot.counters;
         captureBlur = optics::blurFor(frame, w, h);
         captureFlare = optics::flareFor(frame, w, h);
+        captureShadow = frame.effects.shadowMap > 0 ? shadowSize : 0;
+        captureBloom = frame.effects.bloom;
+        captureGlass = frame.glass != nullptr;
         // The probe ran this frame (it always does) and the frame is complete: its reading is this frame's,
         // settled by frame.flareSettle (1 for a capture of its own: the raw reading).
         _Float16 seen = 0;
@@ -1157,7 +1187,8 @@ gpu::GlassSlot::Update gpu::GlassSlot::update(const RainSim& sim) {
     return result;
 }
 
-Renderer::Renderer(const Catalog& catalog, RenderMode mode) : impl(std::make_unique<Impl>(catalog, mode)) {
+Renderer::Renderer(const Catalog& catalog, RenderMode mode, bool antialias)
+    : impl(std::make_unique<Impl>(catalog, mode, antialias)) {
 }
 Renderer::~Renderer() = default;
 void Renderer::attach(CA::MetalLayer* layer) {
@@ -1279,6 +1310,9 @@ Json Renderer::captureReport() const {
     return {{"serial", stats.frame},
             {"backend", backend()},
             {"msaa", sampleCount()},
+            {"shadowMap", impl->captureShadow},
+            {"bloom", optics::bloomMode(impl->captureBloom).name},
+            {"rainGlass", impl->captureGlass},
             {"unifiedMemory", unifiedMemory()},
             {"cpuMs", stats.cpuMs},
             {"gpuMs", stats.gpuMs},
