@@ -22,6 +22,15 @@ export const OVERTAKE = {
   MOVING_MPS: 1.4,
 } as const;
 
+/** The other vehicle goes the car's way: forward · its forward above this. */
+export const OVERTAKE_ALIGN = 0.7;
+
+/** One 追越し違反 or one はみ出し is booked at most once in this long (game ms). */
+export const OVERTAKE_COOLDOWN_MS = 15000;
+
+/** A pass over the yellow line is settled at most this long (ms) after keepLeft.ts would have booked it. */
+export const SETTLE_AFTER_MS = 500;
+
 /**
  * 追越し違反 (JARTIC 53 追越し禁止, 第30条) and 通行区分違反 at a yellow centre line (JARTIC 17
  * はみ出し禁止, 第17条第4項 since 第17条第5項第4号 does not let the car out there): an overtaking of a
@@ -51,14 +60,14 @@ export class OvertakeRule implements Rule {
 
   step(ctx: RuleContext, out: RuleEvent[]): void {
     const { road, align, car, forward, now } = ctx;
-    if (road && road.seg.oneway === 0 && Math.abs(align) > 0.7)
+    if (road && road.seg.oneway === 0 && Math.abs(align) > OVERTAKE_ALIGN)
       this.offsets.push({ at: now, left: road.lateral * Math.sign(align) });
     this.offsets = this.offsets.filter((o) => now - o.at <= OVERTAKE.WINDOW_MS);
     this.settle(now, out);
     leftOf(forward, 1, this.left);
     for (const o of ctx.others) {
       const isLight = o.kind === "bicycle";
-      const isSameWay = o.forward.dot(forward) > 0.7;
+      const isSameWay = o.forward.dot(forward) > OVERTAKE_ALIGN;
       const isMoving = o.speed > OVERTAKE.MOVING_MPS;
       if (isLight || !isSameWay || !isMoving) {
         this.seen.delete(o.key);
@@ -90,7 +99,7 @@ export class OvertakeRule implements Rule {
     const { road } = ctx;
     if (!road) return;
     if (ruleInForce(ctx, JARTIC.noOvertake)) {
-      out.push(violation(VIOLATIONS.overtake, 15000, inJapanese("violationDetail.overtake")));
+      out.push(violation(VIOLATIONS.overtake, OVERTAKE_COOLDOWN_MS, inJapanese("violationDetail.overtake")));
       return;
     }
     const isYellowLine = road.seg.noOvertake && road.seg.oneway === 0;
@@ -103,14 +112,16 @@ export class OvertakeRule implements Rule {
     if (!p) return;
     const latest = this.offsets.at(-1);
     const isBack = latest !== undefined && latest.at === now && latest.left >= CAR_HALF.x;
-    const isLong = now - p.at > KEEP_LEFT.HELD_MS + 500;
+    const isLong = now - p.at > KEEP_LEFT.HELD_MS + SETTLE_AFTER_MS;
     if (!isBack && !isLong) return;
     this.pending = null;
     const during = this.offsets.filter((o) => o.at >= p.since);
     // Well over for longer than keepLeft.ts waits: that rule has booked the same 第17条第4項 already.
     const isKeepLeftsCase = longestRun(during, (o) => o.left < KEEP_LEFT.OVER_M) > KEEP_LEFT.HELD_MS;
     if (!isKeepLeftsCase)
-      out.push(violation(VIOLATIONS.centreLine, 15000, inJapanese("violationDetail.centreLine")));
+      out.push(
+        violation(VIOLATIONS.centreLine, OVERTAKE_COOLDOWN_MS, inJapanese("violationDetail.centreLine")),
+      );
   }
 }
 
