@@ -1,13 +1,16 @@
 ---
 type: Reference
 title: 電柱の貼り紙とはり札（怪しいチラシ・聖書の言葉の板・はがした跡）
-description: 住宅街の電柱に、即日融資・土地買います・不用品回収・霊視などの怪しいチラシ、迷い猫の貼り紙、はがされた跡のテープと紙片、針金で留めた聖書の言葉などの板を貼った方法。柱の種から決める置き方、巻きと足場ボルトを避ける高さ、柱に沿って曲がる面、図柄の約束（実在の名前を書かない・かからない電話番号）、仮定と残る課題。
+description: 住宅街の電柱に、即日融資・土地買います・不用品回収・霊視などの怪しいチラシ、迷い猫の貼り紙、はがされた跡のテープと紙片、針金で留めた聖書の言葉などの板を貼った方法。柱の種から決める置き方、巻きと足場ボルトを避ける高さ、柱に沿って曲がる面、図柄の約束（実在の名前を書かない・かからない電話番号）、仮定と残る課題。Mac 版（native）への移し方と Web との違い。
 tags: [rendering, assets, roads]
 status: draft
 stale_after: 2027-06-13T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-13T02:30:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-13T02:00:00Z }
+  - { by: process:drive-tests, at: 2026-12-22T06:50:00Z }
+  - { by: process:check-mac-poles, at: 2026-12-22T06:58:00Z }
+  - { by: process:mac-api-capture, at: 2026-12-22T07:10:00Z }
 sources:
   - id: tokyo
     resource: "https://www.toshiseibi.metro.tokyo.lg.jp/ryokuchi_keikan/kekan_kese/koukoku/ihan （東京都都市整備局「違反広告物及び違反対策」。共同除却キャンペーンで「道路内の電柱等に放置された捨て看板、はり紙、はり札、広告旗、立看板等を集中的に除却する」。2026-12-13 に読んだ）"
@@ -21,6 +24,10 @@ sources:
   - id: code
     resource: "src/world/polePosters.ts・polePosterArt.ts・posterAssumptions.ts・utilityPoles.ts（refreshInstances・setPrewarm・clear）、scripts/polePosterArt.ts、scripts/textures/pole_poster_textures.py、tests/polePosters.test.ts（2026-12-13）"
     title: 実装とテスト
+    author: claude-opus-5-5
+  - id: native
+    resource: "native/PoleRules.cmake（貼り紙の節）・native/src/PolePosters.cpp・Assets.cpp・Geometry.cpp polePosters()・Automation.cpp auditPoles()・native/tests/Poles.cpp checkPosters()・CheckPoles.cmake（Mac 版、2026-12-22、⑧ 08-4）"
+    title: Mac 版の貼り紙とはり札
     author: claude-opus-5-5
 ---
 
@@ -77,6 +84,29 @@ sources:
 - 幹線と無電柱化された地区には電柱が無いので、貼り紙も無い。信号柱・標識柱・街灯の柱には貼っていない。
 - 画面での見え方は Mac のヘッドレスで撮って確かめる（クラウドの環境は地図データに届かない）。
 
+# Mac 版（native、⑧ 08-4）
+
+Mac 版も同じ規則で貼る。[^native] 値は C++ に写さず、`native/PoleRules.cmake` が posterAssumptions.ts（割合・1 本の枚数・板の重み・寸法・高さ）、polePosters.ts（`POSTER_REACH.full`・`LAYER_STEP`・`PAPER_GAP`・弧の分母 0.17・紙の分割 8・板の道路側 0.7・板の巻き判定の 0.01・板の灰色）と assets/poles/posters.json（シートの割り付け・各面の id と種類）をビルド時に読む。読めなければ cmake が止まる。高さは範囲（`[lo, hi]`）を名前で抜いてから残りを `名前: 数値` として読み、項目が増えても黙って抜けない。
+
+Web と違うところと、その理由:
+
+- 乱数: Web の `seedUnit(seed, salt)` の salt の並び（1〜9・10・20・30…）は同じだが、柱の種をそのまま使わず、`hash32(seed ^ 定数)` で貼り紙用の系列に分けてから引く。Mac 版の柱の装備（変圧器・接続箱・巻き・引込線）は `random01(seed + golden × n)` の n = 1〜9 を使っており、同じ salt で引くと、はがした跡が必ず変圧器と、板が必ず引込線 2 本と一緒に出る。2 万本の割合のテストでは見えないので、変圧器のある柱での跡の割合が `REMNANT_SHARE` に近いことを別に調べる。Web と同じ柱に同じ紙が貼られることは狙わない（柱の種の取り方からして違う、[住宅街の電柱](utility-poles.md)）。
+- 描き方: InstancedMesh ではなく、案内標識の面と同じくチャンクに焼く（`cell(柱, POSTER_REACH.full)`）。1 本に多くて 5 枚で、インスタンス属性も要らない。チャンクは目がその中心から「範囲 + 半径（約 170 m）」に入る間ずっと描かれるので、Web の「カメラから 80 m」と違い、最大 250 m ほど先の紙も描かれる（そこでは mip で点になる）。焼くのは街の中心から 80 m + 作り直しの 238 m 以内の柱だけ（ほかの柱には次の街ができるまで目が近づかない）。
+- 図柄の層: Mac の材質は 512 × 512 の配列 1 枚なので、紙 16 面・板 8 面をそれぞれ 1 層に引き伸ばし、案内標識のページ（`firstGuide` から後ろを上書きする）より前に足す。1 層に 2 面を並べないのは、配列が repeat と mip で隣の面の色と抜きを境目から引き込むため。mip 込みで約 33 MB 増える。
+- はがした跡の縁: Web は乗算済みの層を作り、シェーダーでフィルタ後のアルファで割り戻す。Mac は全面共通のシェーダーを変えず、切り出した後に色を割り戻し、透明の画素にはその面の不透明部の平均色を入れる。フィルタと mip が紙自身の色の間で混ざり、縁が黒ずまない（テストが透明の画素に暗い色が無いことを調べる）。uv は 1/512 内側に寄せる（材質の配列は repeat なので、上だけ残った跡の上端に下の透明が回り込む）。
+- 抜きの閾値: Web の `alphaTest` 0.5 に対し、Mac は既存のシェーダーの 0.46（葉・標識と同じ）。
+- 行の向き: Metal の行は上からなので v は上を 0 にする（Web は行を反転して下から）。外から見て u が左→右で、撮影で文字が正立し左から読めることを確かめた。
+- 板の灰色: Web の `vec3(0.42, 0.43, 0.44)` は線形の色。Mac の頂点色はシェーダーで 2.2 乗されるので、1/2.2 乗して入れる（そのままだと約 0.15 まで暗くなる）。
+- 影: Web は影を落とさないが、Mac のチャンクはすべて太陽の影の pass に入る。紙は柱に 2 mm で貼り付き、弧の幅（弦 0.2 m）は柱の太さ（約 0.31 m）より細く、板も柱の影にほぼ重なるので、シェーダーに種類の分岐を足していない。当たりは足さない（Web と同じ）。
+- 監査とログ: `streetAudit.poles` の `papers`・`remnants`・`plates`（それぞれを持つ柱の数）と `unpostered`（何も無い柱の数。`bare` は柱の立たなかった測点の名前で使っているため別名）、`items[].posters`（`form`・`layer`・`kind`・`bottomM`・`yawDeg`・`radiusM`）。ログ `pole_posters_drawn`（焼いた柱・紙・板の数と `durationUs`）。
+- 画質「減らす」の 40 m、`?posters=off` と `enabled` の切替は移さない（Mac の画質は解像度だけ）。
+
+## Mac 版で確かめたこと
+
+- `just test-mac`（`checkPosters`・`checkPoleCity`）: 同じ種で同じ結果、2 万本でチラシ・跡・板の割合が仮定の ±1.5 ポイント、何も無い柱が 3 つの外れの積（53 %）の ±1.5 ポイント、変圧器のある柱でも跡の割合が変わらない、1 本に 3 枚まで、全 24 面が使われる、板は聖書が 6 割、紙が巻きの上端より上でボルトの下か巻きの上、柱（巻きのある柱だけ巻きの厚み）より外で 1 cm 以内、最初の紙は面から `PAPER_GAP`、重なる紙が 1 mm より外、板の向きは 0 か π、紙の法線が外向き・外から反時計回り・約 1/5 周・u が左→右・v が上から、板は前面だけ図柄で縁は灰色、柱の向きに沿う。図柄の 24 層が `firstGuide` より前、跡の層に透明と不透明の両方、透明の画素が黒くない、板は不透明。合成した街で、柱の持つ貼り紙が全部チャンクに入り、範囲が 80 m で、柱の手の届く高さにある。
+- `just check-mac-poles`: 高円寺 535 本中 チラシ 157・跡 118・板 27・何も無い 277（52 %）、浅草 539 本中 134・111・36・294（55 %）。住宅地では紙・跡・板が 1 本以上あり、何も無い柱が 35〜65 % であることを調べる。
+- 撮影（高円寺・浅草、`capture` の視点を柱の面の向きから作る）: 文字が正立し左から読める、巻きの上の紙が巻きより外、重ね貼りがちらつかない、跡の破れた縁が黒ずまず抜けた所から柱が見える、板は前面だけ図柄、夜と雨。同じ視点を 08-3 のビルドで撮り、柱だけだったことを並べて見た。40 m・80 m で道に沿って見ると紙は横向きで線になり、抜きの破綻は見えなかった。
+
 [^tokyo]: 都の違反広告物の対策
 
 [^numbering]: 日本の電話番号の形
@@ -84,3 +114,5 @@ sources:
 [^a4]: 紙の寸法
 
 [^code]: 実装とテスト
+
+[^native]: Mac 版の貼り紙とはり札

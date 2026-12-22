@@ -1498,6 +1498,16 @@
       "type": "integer",
       "minimum": 0
     },
+    "papers": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "貼り紙 (whole flyers and torn-off remnants) drawn on the 電柱 (PolePosters.cpp)."
+    },
+    "plates": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "はり札 drawn on the 電柱 (PolePosters.cpp)."
+    },
     "bands": {
       "type": "object",
       "properties": {
@@ -2684,6 +2694,17 @@
         "skipped",
         "durationUs"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pole_posters_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["poles", "papers", "plates", "durationUs"]
     }
   ],
   "definitions": {
