@@ -6,6 +6,7 @@
 
 ## 2026-12-22
 
+- **Update**: [物の置き方のルール](sign-clash-rules.md) に X6（車道の中に立たない）・X7（柱と街路樹が鉄道の高架を貫通しない）・X8（板と腕が鉄道の高架に入らない）を足し、見る物に電柱・街路樹・道端の物を加えた。車道の中に残っていた車両用の信号柱は、角の周り 12 m までで車道の外のいちばん近い所へ動かす（`spotAround`）。9 地点で測り、幅員の中の柱は 92 本から 59 本、描いた車道の上の柱は 178 本から 98 本になった。標識・電柱・街灯にも車道の中に立つ物が見つかり、まだ直していない。
 - **Update**: [道ばたの物・電柱・信号・標識・屋上の設備のモデル](street-things-models.md) に「街での速さ」を足した。街灯を軽くし、傘を手に持たせた。[車のモデルと使い込んだ表面](vehicle-models.md) に、ボンネットの下の隔壁を足した。
 - **Update**: [架空のチェーンの場所](chain-spots.md) の描き方に、近くの店・駐車場・給油所をモデルで書く仕組み（chainParts.ts、chain_parts.glb）と、ガラスの奥の売り場などの絵を足した。[道ばたの物のモデル](street-things-models.md) に「街灯・踏切・消火栓・傘・駐車監視員の持ち物」（street_gear.glb、streetGear.ts）と線路の砕石の絵、[踏切](level-crossings.md) に部品の形の変更を書いた。コードの箱と円柱で描いていた物をモデルに替えた。事故のときに来るパトカーも箱のままだったので、作り直したパトカー（police_patrol.glb）にした（src/game/emergency.ts）。
 - **Update**: [車内のモデリング](cockpit-blender.md) に「使い込んだ車内」を足した。シート・ハンドル・肘掛けを作り直し、手や靴が当たる場所だけを擦れさせた（src/game/cabinWear.ts）。下を向いていて見えなかった床も直した。[オービス](orbis.md)・[警察ヘリと検問の資材](police-vehicles-blender.md) も作り直し、[道ばたの物のモデル](street-things-models.md) に看板の色あせと、人が使う物の傷み（src/world/handledWear.ts）を書いた。

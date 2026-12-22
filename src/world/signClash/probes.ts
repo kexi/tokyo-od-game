@@ -1,6 +1,10 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../../expressway/assumptions";
+import { Vector3 } from "../../gpu";
 import type { DeckOverhead } from "../deckOverhead";
+import type { KerbLine } from "../kerbLine";
+import { carriagewayWidth } from "../laneChange";
+import type { RoadGraph } from "../roads";
 import type { DeckSlab } from "./rules";
 
 /**
@@ -17,6 +21,62 @@ import type { DeckSlab } from "./rules";
 export function deckSlabs(decks: DeckOverhead): (x: number, z: number) => DeckSlab[] {
   return (x, z) =>
     decks.viaductsOver(x, z, PARAPET_WIDTH.value).map((top) => ({ top, bottom: top - GIRDER_DEPTH.value }));
+}
+
+/** The edge of the carriageway drawn is looked for this far round (m), a step at a time, this many ways. */
+const DRAWN_REACH_M = 10;
+const DRAWN_STEP_M = 0.25;
+const DRAWN_WAYS = 8;
+/**
+ * Past the 幅員, the carriageway drawn counts only this far (m) in from its edge. A street without a 歩道
+ * is drawn to its walls, 路側帯 and all, where poles, lamps and signs rightly stand: counting from the
+ * edge gave 582–1,777 a place, four in five of them under 2 m (Mac, 2026-12-22).
+ */
+const DRAWN_LEAST_M = 2;
+
+/**
+ * From a point to where `isAsphalt` changes, each way round (m; Infinity past the reach). On the
+ * asphalt that is how far to its edge, off it how far to the asphalt.
+ */
+function changesRound(isAsphalt: (x: number, z: number) => boolean, x: number, z: number): number[] {
+  const here = isAsphalt(x, z);
+  return Array.from({ length: DRAWN_WAYS }, (_, i) => {
+    const a = (i * 2 * Math.PI) / DRAWN_WAYS;
+    for (let d = DRAWN_STEP_M; d <= DRAWN_REACH_M; d += DRAWN_STEP_M)
+      if (isAsphalt(x + Math.cos(a) * d, z + Math.sin(a) * d) !== here) return d;
+    return Infinity;
+  });
+}
+
+/**
+ * How far a point is inside a street's carriageway from its edge (m): its 幅員, but on the paving drawn
+ * only its lanes, as the things are placed (KerbLine.inRoad), or PLATEAU's carriageway drawn, which can
+ * reach past the 幅員 (12 of 35 poles moved off the 幅員 still stood on it, Mac 2026-12-22). Off the
+ * carriageway drawn with it on two opposite sides is a 中央分離帯 or an island, no carriageway. Not a
+ * street in a tunnel: what stands over it stands on the ground above.
+ */
+export function carriagewayDepth(
+  graph: Pick<RoadGraph, "carriagewaysAt" | "nearestOn">,
+  kerb: Pick<KerbLine, "isPaving" | "isOnAsphalt">,
+): (x: number, z: number) => number {
+  return (x, z) => {
+    const p = new Vector3(x, 0, z);
+    const isOnPaving = kerb.isPaving(x, z);
+    const isOnAsphalt = kerb.isOnAsphalt(x, z);
+    const isOnAsphaltAt = (px: number, pz: number) => kerb.isOnAsphalt(px, pz);
+    const drawn = isOnAsphalt ? Math.min(DRAWN_REACH_M, ...changesRound(isOnAsphaltAt, x, z)) : 0;
+    let deepest = drawn >= DRAWN_LEAST_M ? drawn : 0;
+    for (const { seg } of graph.carriagewaysAt(p)) {
+      if (seg.line.tunnel) continue;
+      const half = (isOnPaving ? carriagewayWidth(seg) : seg.line.width) / 2;
+      deepest = Math.max(deepest, half - graph.nearestOn(seg, p).dist);
+    }
+    if (deepest === 0 || isOnAsphalt) return deepest;
+    const gaps = changesRound(isOnAsphaltAt, x, z);
+    const half = DRAWN_WAYS / 2;
+    const isIsland = gaps.slice(0, half).some((d, i) => d < Infinity && gaps[i + half] < Infinity);
+    return isIsland ? 0 : deepest;
+  };
 }
 
 /** Lowest and highest local y a column's ray covers (m): below every street, above every tower. */
