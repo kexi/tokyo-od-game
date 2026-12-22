@@ -23,6 +23,7 @@ import {
   SUN_ABOVE_AIR,
   sunThrough,
 } from "../src/world/airModel";
+import { dryHazeHeight, HAZE_HEIGHT } from "../src/world/environment";
 import { lightBalance, type Rgb, skyShown } from "../src/world/skyLight";
 
 const sinDeg = (deg: number) => Math.sin((deg * Math.PI) / 180);
@@ -160,6 +161,27 @@ describe("the sky", () => {
     for (let row = 0; row < MULTI.rows; row++) rows.set(multiRow(clear, row), row * MULTI.columns * 3);
     expect(rows).toEqual(table);
     expect(table.every((v) => Number.isFinite(v) && v >= 0)).toBe(true);
+  });
+});
+
+describe("a foggy day under a clear sky", () => {
+  it("keeps the sun on the fog: the horizon stays as bright as a clear day's and turns no darker orange", () => {
+    const mu = sinDeg(17);
+    const horizon = (visibility: number) => {
+      const extinction = 3.912 / visibility;
+      const air = airFor(extinction, dryHazeHeight(extinction), 0);
+      return skyRadiance(air, multiTable(air), 2, sinDeg(2), mu, 0).light;
+    };
+    const usual = horizon(25_000);
+    for (const visibility of [900, 2000, 5000]) {
+      const foggy = horizon(visibility);
+      expect(luma(foggy) / luma(usual)).toBeGreaterThan(0.6);
+      expect(foggy.r / foggy.b).toBeLessThan(2);
+    }
+  });
+
+  it("leaves a clear day's haze as high as it was", () => {
+    expect(dryHazeHeight(3.912 / 25_000)).toBe(HAZE_HEIGHT.dry);
   });
 });
 

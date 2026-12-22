@@ -31,6 +31,10 @@ SEED = 42
 random.seed(SEED)
 np.random.seed(SEED)
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from fields import fbm, mixed, scratches, specks  # noqa: E402
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 TEXTURES_DIR = PROJECT_ROOT / "assets" / "car" / "textures"
 # Noto Sans JP (SIL OFL 1.1) pinned to a google/fonts commit and checked by hash, so every run
@@ -843,6 +847,25 @@ def generate_contact_sheet(textures: Dict[str, Image.Image], output_path: Path) 
 
 
 # ----------------------------------------------------------------------
+# Wear: every picture is dirtied from its own seed, so that no two are alike
+# ----------------------------------------------------------------------
+def weather(
+    img: Image.Image, seed: int, dirt: float, colour: tuple[float, float, float], marks: int = 60
+) -> Image.Image:
+    """Road dirt over a picture: a film thickest at the foot, spots thrown on it, fine scratches."""
+    rng = np.random.default_rng(seed)
+    w, h = img.size
+    pixels = np.asarray(img.convert("RGBA")).astype(np.float64) / 255
+    v = 1 - (np.arange(h) + 0.5)[:, None] / h
+    film = np.clip(0.30 + 0.45 * fbm(rng, w, h, 5, 4, 4) + 0.45 * (1 - v) ** 2, 0, 1)
+    rgb = mixed(pixels[:, :, :3], colour, np.clip(dirt * film, 0, 1))
+    rgb = mixed(rgb, colour, np.clip(1.4 * dirt * specks(rng, w, h, 0.05, (0.6, 1.0, 1.8)) * (0.3 + film), 0, 0.8))
+    rgb = mixed(rgb, (0.62, 0.62, 0.60), 0.35 * scratches(rng, w, h, marks, (0.01, 0.12), 0.0, 0.6))
+    out = (np.dstack((rgb, pixels[:, :, 3])) * 255 + 0.5).clip(0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGBA").convert(img.mode)
+
+
+# ----------------------------------------------------------------------
 # Main Execution Entry Point
 # ----------------------------------------------------------------------
 def main() -> None:
@@ -866,14 +889,28 @@ def main() -> None:
         "grille.png": generate_grille,
     }
 
+    # How dirty each gets, and with what: tyres grey with road dust, plates brown, lamps under their lens less.
+    road, dust = (0.40, 0.35, 0.28), (0.36, 0.34, 0.31)
+    wear = {
+        "plate_private.png": (11, 0.42, road),
+        "plate_commercial.png": (12, 0.38, road),
+        "taxi_sign.png": (13, 0.20, (0.62, 0.54, 0.36)),
+        "vacancy_sign.png": (14, 0.12, dust),
+        "tire_tread.png": (15, 0.40, dust),
+        "tire_sidewall.png": (16, 0.42, dust),
+        "headlight.png": (17, 0.30, (0.62, 0.58, 0.46)),
+        "taillight.png": (18, 0.28, (0.34, 0.25, 0.20)),
+        "grille.png": (19, 0.45, road),
+    }
     textures: Dict[str, Image.Image] = {}
 
     for filename, gen_fn in generators.items():
         print(f"Generating {filename}...")
-        img = gen_fn()
+        img = weather(gen_fn(), *wear[filename])
         textures[filename] = img
         out_path = TEXTURES_DIR / filename
-        # Save PNG with optimization (<200KB target)
+        # 256 colours: dirt's fine grain makes a full-colour PNG three times the size (<200KB target).
+        img = img.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
         img.save(str(out_path), "PNG", optimize=True)
         file_size_kb = out_path.stat().st_size / 1024
         print(f"  -> Saved {out_path.name} ({img.width}x{img.height}, {img.mode}, {file_size_kb:.1f} KB)")
