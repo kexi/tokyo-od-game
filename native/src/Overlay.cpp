@@ -53,12 +53,19 @@ AtlasLayout atlasLayout(float w, float h, bool wide) {
     out.credit = {m.x + m.w - 340, m.y + m.h - 30, 330, 22};
     return out;
 }
+// The toolbar as last drawn (Painter::toolbar) and what it showed.
+struct ToolbarPicture {
+    string key;
+    std::shared_ptr<CGImage> image;
+};
 struct Overlay::Painter {
     Overlay& ui;
     const Game& game;
     Canvas& paint;
     float w, h;
     bool editing;
+    // Bitmap pixels per HUD unit (logicalSize's ratio).
+    float ratio;
     bool region(Rect r, Action action, int parameter = 0) {
         ui.buttons.push_back({r, action, parameter});
         return r.contains(ui.mouse.x * w, ui.mouse.z * h);
@@ -448,46 +455,78 @@ struct Overlay::Painter {
     }
     // The toolbar (toolbar.ts): a button per action with its key on a keycap, as #hud-toolbar draws it.
     // Why not Painter::button: its margins leave a 120-wide button three characters of label.
+    // The buttons are drawn into a picture of their own, kept until a button lights, the pointer moves
+    // onto another one or the size changes, and the HUD copies that picture in. Why not draw them on
+    // every HUD redraw: 29 buttons' labels and keycaps took the HUD's 30 redraws a second from about
+    // 2.4 ms to 4.1 ms each at 1920 × 1080 (knowledge/metal-desktop.md).
     void toolbar() {
-        namespace style = tokyo::toolbar;
         const auto layout = toolbarLayout(w, h, game.walking);
         const ToolCell* tip = nullptr;
+        string key = std::to_string(w) + "x" + std::to_string(h) + "@" + std::to_string(ratio) +
+                     (game.prefs.ccd ? "c" : "w") + (game.walking ? "f" : "d");
+        Rect area = layout.cells.front().bounds;
         for (const auto& cell : layout.cells) {
-            const auto& r = cell.bounds;
-            const auto action = cell.tool.action;
-            const bool hot = region(r, action);
-            const bool lit = toolbarActive(game, action);
-            const auto fg = lit ? ink : hot ? accent : white;
-            const auto bg = lit ? accent : hot ? 0x265260 : ink;
-            paint.rect(r, bg, lit ? 1 : .87f, 7);
-            paint.border(r, hot ? accent : white, hot ? .68f : .18f, 1, 7);
-            const auto key = string(keyCap(action, game.prefs.ccd));
-            float labelRight = r.x + r.w - style::padding;
-            if (!key.empty()) {
-                const float capW = std::max(style::keySize * 1.6f + 8,
-                                            Canvas::textWidth(key, style::keySize, Font::Mono) + 8);
-                const Rect cap = {labelRight - capW, r.midY() - 9, capW, 18};
-                paint.border(cap, fg, .3f, 1, 4);
-                paint.rect({cap.x, cap.y + cap.h - 2, cap.w, 2}, fg, .3f, 1);
-                paint.text(key, cap.midX(), cap.midY() + style::keySize * .35f, style::keySize, fg,
-                           Font::Mono, Middle, 0, .8f);
-                labelRight = cap.x - 6;
-            }
-            paint.text(cell.tool.label, r.x + style::padding, r.midY() + style::textSize * .36f,
-                       style::textSize, fg, Font::Strong, Start, labelRight - r.x - style::padding);
+            const bool hot = region(cell.bounds, cell.tool.action);
+            key += hot ? 'h' : toolbarActive(game, cell.tool.action) ? 'l' : '.';
             if (hot)
                 tip = &cell;
+            const auto& r = cell.bounds;
+            const float right = std::max(area.x + area.w, r.x + r.w),
+                        bottom = std::max(area.y + area.h, r.y + r.h);
+            area.x = std::min(area.x, r.x);
+            area.y = std::min(area.y, r.y);
+            area.w = right - area.x;
+            area.h = bottom - area.y;
         }
+        // On whole pixels, so the picture is copied 1:1 rather than resampled.
+        const float left = std::floor((area.x - 1) * ratio) / ratio,
+                    top = std::floor((area.y - 1) * ratio) / ratio;
+        const int pixelsW = int(std::ceil((area.x + area.w + 1 - left) * ratio)),
+                  pixelsH = int(std::ceil((area.y + area.h + 1 - top) * ratio));
+        const Rect shown = {left, top, float(pixelsW) / ratio, float(pixelsH) / ratio};
+        const bool stale = !ui.toolbarPicture || ui.toolbarPicture->key != key;
+        if (stale) {
+            Canvas picture(pixelsW, pixelsH, ratio, nullptr, 0);
+            picture.translate(-left, -top);
+            for (const auto& cell : layout.cells)
+                toolButton(picture, cell, &cell == tip);
+            ui.toolbarPicture = std::make_shared<ToolbarPicture>(
+                ToolbarPicture{key, std::shared_ptr<CGImage>(picture.snapshot(), CGImageRelease)});
+        }
+        paint.image(ui.toolbarPicture->image.get(), {0, 0, float(pixelsW), float(pixelsH)}, shown);
         if (!tip)
             return;
         // The button's title (the Web's tooltip) on a plate to its left, as the pointer rests on it.
         const auto text = toolTip(tip->tool, game.prefs.ccd);
-        const float width =
-            std::min(Canvas::textWidth(text, 13, Font::Strong) + 24, layout.cells.front().bounds.x - 40);
+        const float width = std::min(Canvas::textWidth(text, 13, Font::Strong) + 24, area.x - 40);
         const auto& r = tip->bounds;
-        const float left = layout.cells.front().bounds.x - 10 - width;
-        plate({left, r.y, width, r.h}, 8, .94f);
-        paint.text(text, left + 12, r.midY() + 13 * .36f, 13, white, Font::Strong, Start, width - 24);
+        const float plateX = area.x - 10 - width;
+        plate({plateX, r.y, width, r.h}, 8, .94f);
+        paint.text(text, plateX + 12, r.midY() + 13 * .36f, 13, white, Font::Strong, Start, width - 24);
+    }
+    void toolButton(Canvas& canvas, const ToolCell& cell, bool hot) const {
+        namespace style = tokyo::toolbar;
+        const auto& r = cell.bounds;
+        const auto action = cell.tool.action;
+        const bool lit = toolbarActive(game, action);
+        const auto fg = lit ? ink : hot ? accent : white;
+        const auto bg = lit ? accent : hot ? 0x265260 : ink;
+        canvas.rect(r, bg, lit ? 1 : .87f, 7);
+        canvas.border(r, hot ? accent : white, hot ? .68f : .18f, 1, 7);
+        const auto key = string(keyCap(action, game.prefs.ccd));
+        float labelRight = r.x + r.w - style::padding;
+        if (!key.empty()) {
+            const float capW =
+                std::max(style::keySize * 1.6f + 8, Canvas::textWidth(key, style::keySize, Font::Mono) + 8);
+            const Rect cap = {labelRight - capW, r.midY() - 9, capW, 18};
+            canvas.border(cap, fg, .3f, 1, 4);
+            canvas.rect({cap.x, cap.y + cap.h - 2, cap.w, 2}, fg, .3f, 1);
+            canvas.text(key, cap.midX(), cap.midY() + style::keySize * .35f, style::keySize, fg, Font::Mono,
+                        Middle, 0, .8f);
+            labelRight = cap.x - 6;
+        }
+        canvas.text(cell.tool.label, r.x + style::padding, r.midY() + style::textSize * .36f, style::textSize,
+                    fg, Font::Strong, Start, labelRight - r.x - style::padding);
     }
     void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
@@ -1046,7 +1085,7 @@ void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_
     w = size.w;
     h = size.h;
     Canvas paint(width, height, size.ratio, pixels, pitch);
-    Painter context{*this, game, paint, w, h, editing};
+    Painter context{*this, game, paint, w, h, editing, size.ratio};
     context.render();
 }
 bool Overlay::activate(Game& game, float u, float v) const {

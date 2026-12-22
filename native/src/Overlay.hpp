@@ -22,6 +22,7 @@ struct AtlasLayout {
 };
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
+struct ToolbarPicture;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -55,6 +56,8 @@ class Overlay {
     Rect field{}, map{}, atlas{};
     Point center{};
     float scale = 1;
+    // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
+    std::shared_ptr<ToolbarPicture> toolbarPicture;
     struct Painter;
 };
 } // namespace tokyo

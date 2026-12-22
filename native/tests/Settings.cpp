@@ -553,9 +553,14 @@ void checkToolbar(const Catalog& catalog) {
             "the Web's 目的地 opens the Mac's 目的地を検索 (Nav), not a mission at once");
 
     // Where the buttons go: on the screen, apart, and clear of the rest of the HUD.
-    const auto fullHdSize = logicalSize(1920, 1080), fourThree = logicalSize(1440, 1080);
+    const auto fullHdSize = logicalSize(1920, 1080), fourThree = logicalSize(1440, 1080),
+               sixteenTen = logicalSize(1728, 1080);
+    // 16:10 (a MacBook's full screen) is 1376 wide in the HUD's units, under the Web's 1400: 15 buttons.
+    require(!toolbarLayout(sixteenTen.w, sixteenTen.h).wide,
+            "16:10 shows the 15 buttons, as the Web under 1400");
     for (const auto [w, h] : {std::pair{fullHdSize.w, fullHdSize.h}, std::pair{1100.f, 860.f},
-                              std::pair{fourThree.w, fourThree.h}, std::pair{2560.f / 1080 * 860, 860.f}}) {
+                              std::pair{fourThree.w, fourThree.h}, std::pair{sixteenTen.w, sixteenTen.h},
+                              std::pair{2560.f / 1080 * 860, 860.f}}) {
         const auto layout = toolbarLayout(w, h);
         const bool wide = w >= toolbar::wideWidth;
         require(layout.wide == wide, "every button shows from the Web's wide width on");
@@ -637,6 +642,14 @@ void checkToolbar(const Catalog& catalog) {
     ui.draw(game, 1920, 1080);
     require(count(Action::Reset) == 1 && count(Action::Title) == 1 && count(Action::Help) == 1,
             "every button of the toolbar is a click region, the bottom 操作 button gone");
+    // The pointer on 天気: the tooltip is drawn beside the toolbar, not over a button.
+    ui.hover(.7776f, .3221f);
+    ui.draw(game, 1920, 1080);
+    require(ui.hit(.7776f, .3221f).action == Action::Weather && ui.hit(.7f, .3221f).action == Action::None &&
+                toolTip(tools()[6], false) == "天気 (Y)" &&
+                toolTip(tools()[12], false) == "設定（開いている間は一時停止）",
+            "the tooltip is the title with its key, as the Web's, and takes no click from the street");
+    ui.hover(-1, -1);
     game.action(Action::Toolbar);
     ui.draw(game, 1920, 1080);
     require(!game.prefs.toolbar && count(Action::Reset) == 0 && count(Action::Help) == 1 &&

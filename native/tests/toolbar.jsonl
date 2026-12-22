@@ -13,3 +13,6 @@
 {"op":"configure","camera":"chase","toolbar":false,"requestId":"toolbar-off"}
 {"op":"expect","path":"/toolbar/visible","eq":false}
 {"op":"expect","path":"/options/toolbar","eq":false}
+{"op":"action","name":"toolbar","requestId":"toolbar-on"}
+{"op":"expect","path":"/options/toolbar","eq":true}
+{"op":"expect","path":"/toolbar/visible","eq":true}
