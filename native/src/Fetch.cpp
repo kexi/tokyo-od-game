@@ -1,6 +1,7 @@
 #include "Fetch.hpp"
 #include <curl/curl.h>
 #include <fstream>
+#include <memory>
 
 namespace tokyo {
 namespace {
@@ -18,6 +19,17 @@ size_t collect(char* data, size_t size, size_t count, void* context) {
 }
 int cancelled(void* c, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     return static_cast<std::atomic<bool>*>(c)->load();
+}
+// The thread's one handle, reset before each request: it keeps its connections and TLS sessions open, so a
+// lane fetching a chunk's 64 photo tiles one after another connects once. Why not a new handle each time
+// as before: each would connect and shake hands with the server again.
+CURL* threadHandle() {
+    using Curl = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
+    thread_local Curl curl(curl_easy_init(), curl_easy_cleanup);
+    if (!curl)
+        throw std::runtime_error("curl init");
+    curl_easy_reset(curl.get());
+    return curl.get();
 }
 } // namespace
 Fetch::Fetch(fs::path folder, bool replayOnly) : replayFolder(std::move(folder)), readOnly(replayOnly) {
@@ -50,12 +62,8 @@ Bytes Fetch::get(const string& url) {
             throw std::runtime_error("Missing tile " + frozen.filename().string());
         }
     }
-    using Curl = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
-    Curl curl(curl_easy_init(), curl_easy_cleanup);
-    if (!curl)
-        throw std::runtime_error("curl init");
     Bytes bytes;
-    auto handle = curl.get();
+    auto handle = threadHandle();
     curl_easy_setopt(handle, CURLOPT_URL, url.c_str());
     curl_easy_setopt(handle, CURLOPT_CONNECTTIMEOUT_MS, 3000L);
     curl_easy_setopt(handle, CURLOPT_TIMEOUT_MS, 11000L);

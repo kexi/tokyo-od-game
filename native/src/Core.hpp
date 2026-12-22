@@ -230,4 +230,8 @@ Picture decodeImage(std::span<const uint8_t> data, int side = 0);
 // The region `px` (x, y from the top left, width, height) of a picture, drawn over `side` × `side`.
 Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side);
 void writeImage(const fs::path& file, const Picture& image);
+// Tiles drawn on one picture, n × n of `side` pixels, tile i + j·n at column i and row j from the top left,
+// each over `backing` (source over, as a canvas's drawImage). `holes` counts the tiles with no bytes or that
+// do not decode, which leave the backing.
+Picture tileMosaic(std::span<const Bytes> tiles, int n, int side, std::array<uint8_t, 3> backing, int& holes);
 } // namespace tokyo

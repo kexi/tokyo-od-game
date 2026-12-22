@@ -166,6 +166,11 @@ struct Stream::Cache {
     std::mutex skylineGate, skylineMutex;
     std::shared_ptr<const far::FarSkyline> skylineHeld;
     std::optional<Point> skylineUnrecorded;
+    // The aerial photo's: a fetch whose missing tiles mark nothing, and the tiles' compressed bytes by
+    // address (some 30 KB each). Why not on disk: the Web neither bundles nor redistributes GSI's tiles
+    // (credits.gsi), and the game keeps what it fetched in RAM.
+    Fetch photoFetch;
+    Memory<Bytes> photoBytes{1024};
     Cache(const Catalog& source, fs::path folder, bool readOnly)
         : catalog(source), fetch(folder, readOnly),
           roots(prefectures(catalog.root / "data/plateau/tileset.json")),
@@ -175,7 +180,7 @@ struct Stream::Cache {
           joinedAdds(readJson(catalog.root / "data/plateau/tileset.json").at("root").value("refine", "") ==
                      "ADD"),
           geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(folder, readOnly),
-          skylineFetch(std::move(folder), readOnly) {
+          skylineFetch(folder, readOnly), photoFetch(std::move(folder), readOnly) {
         auto areas = readJson(catalog.root / "data/areas.json");
         std::ifstream file(catalog.root / "pavements.txt");
         for (const auto& ward : areas.at("wards")) {
@@ -246,6 +251,40 @@ void Stream::cancel() {
     cache->stop = true;
     cache->farFetch.stop = true;
     cache->skylineFetch.stop = true;
+    cache->photoFetch.stop = true;
+}
+
+namespace {
+// The photo's requests at once, on top of the survey's five. Why not more: a chunk under the car is 64 tiles
+// of z18, and the GSI and PLATEAU's servers are asked for them while a town may be loading.
+constexpr size_t photoLanes = 4;
+} // namespace
+vector<Bytes> Stream::photos(ground::Style style, std::span<const Tile> tiles) {
+    auto& c = *cache;
+    auto& fetch = c.photoFetch;
+    vector<Bytes> out(tiles.size());
+    vector<Job> jobs;
+    jobs.reserve(tiles.size());
+    for (size_t i = 0; i < tiles.size(); ++i)
+        jobs.push_back([&, i] {
+            const auto address = ground::url(style, tiles[i]);
+            // A recording without the tile has none, as a 404. Why not let the fetch throw: it would count
+            // as a missing tile of the recording.
+            const bool unrecorded = fetch.readOnly && !fs::exists(fetch.snapshot(address));
+            if (address.empty() || unrecorded)
+                return;
+            try {
+                // A 404 or 403 comes back as no bytes and is kept; a time-out or an HTTP error throws out of
+                // the loader, so it is not kept and a later request tries again.
+                out[i] = *c.photoBytes.get(address, [&] { return fetch.get(address); });
+            } catch (const std::exception&) {
+                // None: the chunk's backing shows there (terrain.ts loadImagery catches each tile alike).
+            }
+        });
+    process(jobs, fetch.stop, nullptr, photoLanes);
+    if (fetch.stop)
+        throw std::runtime_error("cancelled");
+    return out;
 }
 
 namespace {
