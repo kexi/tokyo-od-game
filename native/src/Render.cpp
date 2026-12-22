@@ -872,7 +872,15 @@ struct Renderer::Impl : gpu::Resources {
                     // Direct draws share one instance list. Front visibility alone
                     // loses distant props in the mirror beyond the shadow radius.
                     const bool reflected = frame.cockpit && visible(rearCamera, q, 13);
-                    if (!main && !far && !reflected && !visible(args, q, 13) && distance(center, q) > 185)
+                    // Inside the sun's shadow map, which is square to the light: a part on a tall roof
+                    // well over 185 m off casts into it all the same (the Metal 4 path culls by that
+                    // map, and the two would differ by the 屋上広告's shadow on a tower).
+                    const F3 lit = xyz(p) - xyz(args.shadowCenter);
+                    const bool casts = shadows &&
+                                       std::abs(simd_dot(lit, xyz(args.lightRight))) < shadowRange + 13 &&
+                                       std::abs(simd_dot(lit, xyz(args.lightUp))) < shadowRange + 13;
+                    if (!main && !far && !reflected && !casts && !visible(args, q, 13) &&
+                        distance(center, q) > 185)
                         continue;
                     instances.push_back(obj);
                 }
