@@ -701,17 +701,46 @@ class Builder {
             if (facadeSurface(v.kind))
                 v.uv.y = (b.bottom - v.p.y) / (4.f * face.storeyM);
         }
-        // A roof cut down under a deck has no room for them: the soffit is 0.3 m over it.
-        const bool isCut = b.surveyedHeight > 0;
-        if (distance(p, city.center) > 590 || height < 14 || b.canopy || isCut)
-            return;
-        const auto size = b.box.hi - b.box.lo;
-        if (size.x > 14 && size.z > 14 && size.x < 80 && size.z < 80) {
-            const Point d = {0, 1};
-            mesh.box(xyz(p, b.top - .08f), d, 4.6f, 1.85f, 3.2f, rgb(0x979fa1), Concrete);
-            mesh.box(xyz(p, b.top + 1.78f), d, 4.8f, .15f, 3.4f, rgb(0xc7c4bc), Roof);
-            if (height > 38)
-                mesh.pole(xyz(p, b.top + 1.9f), xyz(p, b.top + 5.5f), .08f, rgb(0xb8bdba));
+    }
+
+    // The City's rooftop parts as instances, a batch a part and a cell (Scene::rooftops).
+    void rooftops() {
+        std::map<std::tuple<int, int, int>, size_t> batches;
+        for (const auto& item : city.rooftops) {
+            if (item.hidden)
+                continue;
+            const auto& part = rooftop::spec(item.part);
+            const int x = int(std::floor(item.p.x / 144)), z = int(std::floor(item.p.z / 144));
+            const auto [it, added] = batches.try_emplace({x, z, int(item.part)}, scene.rooftops.size());
+            if (added)
+                scene.rooftops.push_back({item.part,
+                                          rooftop::modelOf(part),
+                                          Point{x * 144.f + 72, z * 144.f + 72},
+                                          0,
+                                          float(part.reach),
+                                          {}});
+            auto& batch = scene.rooftops[it->second];
+            // X along the part's long side, Y up, Z its front (rooftops.ts itemMatrix).
+            const auto [ux, uz] = item.along;
+            const auto [sx, sy, sz] = std::array{item.scale.x, item.scale.y, item.scale.z};
+            Mat m = matrix_identity_float4x4;
+            m.columns[0] = F4{ux * sx, 0, uz * sx, 0};
+            m.columns[1] = F4{0, sy, 0, 0};
+            m.columns[2] = F4{-uz * sz, 0, ux * sz, 0};
+            m.columns[3] = F4{item.p.x, item.y, item.p.z, 1};
+            // Painted walls differ from building to building, the makers' cabinets hardly do; every part
+            // is worn by its building's own draw (rooftops.ts shadeOf). The Web scales its linear colour by
+            // the wear; the tint here is in the encoded space the shader opens by pow 2.2.
+            const double wear = rooftop::random(item.seed, int(rooftop::WEAR_DRAW));
+            const double worn = rooftop::WORN_least + rooftop::WORN_range * wear;
+            const double pick = rooftop::random(item.seed, int(rooftop::SHADE_DRAW));
+            const auto shade = part.painted
+                                   ? rgb(rooftop::SHADES[size_t(pick * double(std::size(rooftop::SHADES)))])
+                                   : rgb(0xffffff);
+            const float dim = float(std::pow(worn, 1 / 2.2));
+            batch.objects.push_back({m, F4{shade.x * dim, shade.y * dim, shade.z * dim, 1}});
+            const float reach = distance(item.p, batch.center) + .5f * float(part.x) * item.scale.x;
+            batch.radius = std::max(batch.radius, reach);
         }
     }
 
@@ -1329,6 +1358,7 @@ class Builder {
         junctions();
         kerbItems();
         chainSpots();
+        rooftops();
         trees();
         for (const auto& l : catalog.landmarks) {
             const auto p = l.location.p;

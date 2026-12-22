@@ -1113,6 +1113,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         plannedSidewalks = planSidewalks(*this, area);
     }
     buildRailway();
+    rooftop::plan(*this, source.cuts);
     // Signals, painted crossings and waiting pedestrians must all see the
     // same alignment after the pavement fit, before any stop lines are set.
     const auto measured = crossings.size();

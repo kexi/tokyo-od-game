@@ -4,9 +4,11 @@
 #include "FrameView.hpp"
 #include "GroundRules.hpp"
 #include "Kerbs.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
 #include "Platform.hpp"
 #include "PolePosters.hpp"
+#include "Toolbar.hpp"
 #include "Townscape.hpp"
 #include <cctype>
 #include <chrono>
@@ -143,6 +145,23 @@ Json describePlace(const Place& item, int id, Point p) {
             {"distanceM", rounded(distance(p, item.p))},
             {"lat", geo.lat},
             {"lon", geo.lon}};
+}
+// The toolbar for state.toolbar: whether the HUD draws it, whether every button shows (a wide
+// screen), and the buttons shown with their keycap, whether lit, and their centre in the window's 0–1
+// (as click takes it) for a window of `width` × `height`. None while it is hidden: a click there would
+// land on the street, not on a button.
+Json toolbarState(const Game& game, int width, int height) {
+    const auto size = logicalSize(width, height);
+    const auto layout = toolbarLayout(size.w, size.h, game.walking);
+    const bool visible = toolbarVisible(game);
+    auto buttons = Json::array();
+    for (const auto& cell : visible ? std::span(layout.cells) : std::span<const ToolCell>{})
+        buttons.push_back({{"id", cell.tool.id},
+                           {"key", keyCap(cell.tool.action, game.prefs.ccd)},
+                           {"active", toolbarActive(game, cell.tool.action)},
+                           {"x", rounded(cell.bounds.midX() / size.w, 10000)},
+                           {"y", rounded(cell.bounds.midY() / size.h, 10000)}});
+    return {{"visible", visible}, {"wide", layout.wide}, {"buttons", std::move(buttons)}};
 }
 // The windshield's water for state.glass: drop count and volume, how much of the glass the fine
 // droplets cover on average, the strongest wiper film, and whether nothing is on it at all.
@@ -1311,7 +1330,9 @@ Json Automation::state() const {
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
               {"farLights", far::mode(g.prefs.farLights).name},
+              {"toolbar", g.prefs.toolbar},
               {"graphics", graphicsState(g)}}},
+            {"toolbar", toolbarState(g, width, height)},
             {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
@@ -1674,6 +1695,7 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
+    prefs.toolbar = request.value("toolbar", prefs.toolbar);
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);

@@ -1071,6 +1071,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   kerbside_spec_written: { file: "assets/kerbside/parts.json" },
   signal_heads_written: { file: "assets/signals/heads.json", heads: 5 },
   rooftop_spec_written: { file: "assets/rooftops/parts.json" },
+  rooftop_fixture_written: { file: "tests/fixtures/rooftops.json" },
   grade_lut_written: { file: "assets/grade/street.cube", size: 17 },
   street_tree_data_written: {
     rows: 144183,

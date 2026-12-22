@@ -155,7 +155,8 @@
             "setDestination",
             "warpHere",
             "expressway",
-            "rainGlass"
+            "rainGlass",
+            "toolbar"
           ]
         },
         "index": {
@@ -308,6 +309,10 @@
         },
         "hud": {
           "type": "boolean"
+        },
+        "toolbar": {
+          "type": "boolean",
+          "description": "設定 › ツールバー: the buttons down the right of the HUD (state.toolbar). Hidden from the driver's seat whatever it is"
         },
         "rainGlass": {
           "type": "boolean",

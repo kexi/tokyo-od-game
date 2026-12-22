@@ -42,6 +42,7 @@ import {
   type RooftopSource,
 } from "../src/world/rooftops";
 import { ROOFTOP_PART_NAMES, ROOFTOP_PARTS, ROOFTOP_SPEC_PATH } from "../src/world/rooftopSpec";
+import { ROOFTOP_FIXTURE_PATH, rooftopFixture } from "./rooftopFixture";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -854,6 +855,31 @@ describe("the model and its sizes stay one definition", () => {
       expect(high).toBeLessThanOrEqual((isUp ? size[axis] : size[axis] / 2) + 0.002);
       expect(high - low).toBeGreaterThan(size[axis] * 0.85);
     }
+  });
+
+  it("keeps the Mac edition's fixture what the rules and the planner give now (scripts/rooftopFixture.ts)", () => {
+    const text = readFileSync(join(ROOT, ROOFTOP_FIXTURE_PATH), "utf8");
+    expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(rooftopFixture())));
+  });
+
+  it("gives the Mac edition's fixture a tank on a stair's head, one on a machine room and a 屋上広告", () => {
+    const { plans } = rooftopFixture();
+    const onRoom = (kind: "stair" | "machine") =>
+      plans.some(({ things, tallM }) =>
+        things.some(
+          ({ part, at }) =>
+            part === "tank" &&
+            at[1] > tallM + 0.01 &&
+            things.some(
+              (room) =>
+                room.part === kind &&
+                Math.abs(room.at[1] + ROOFTOP_PARTS[kind].size[1] * room.at[6] - at[1]) < 1e-4,
+            ),
+        ),
+      );
+    expect(onRoom("stair")).toBe(true);
+    expect(onRoom("machine")).toBe(true);
+    expect(plans.some(({ things }) => things.some(({ part }) => part === "billboard"))).toBe(true);
   });
 
   it("says of every assumption that it is unverified, and why", () => {

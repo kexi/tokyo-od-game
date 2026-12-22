@@ -646,7 +646,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、メーカー名・ロゴ・文字は入れていない。屋上広告は骨組みだけで面が無い）
     license: repo
-    used_by: [src/world/rooftops.ts]
+    used_by: [src/world/rooftops.ts, native/src/Assets.cpp, native/src/Rooftops.cpp]
     inputs: [post-parts, rooftop-parts-spec]
     docs: [knowledge/street-things-models.md, knowledge/rooftops.md]
     notes: 寸法は assets/rooftops/parts.json（src/world/rooftopSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。どの建物に何を置くかは src/world/rooftopRules.ts、置き場所は rooftopPlan.ts が決める。
@@ -660,7 +660,7 @@ assets:
     made_by: procedural
     source: 自作（src/world/rooftopSpec.ts から生成。仮定は knowledge/rooftops.md）
     license: repo
-    used_by: []
+    used_by: [native/RooftopRules.cmake]
     docs: [knowledge/rooftops.md]
 
   - id: utility-pole
