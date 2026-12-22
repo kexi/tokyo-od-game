@@ -291,6 +291,13 @@ Assets::Assets(const Catalog& catalog) {
             addImage(region.name, &region == &stripes ? stackedStripes(sheet, region.px)
                                                       : cropImage(sheet, region.px, 512));
     }
+    // The made-up chains' art, a page each in the chains' order (ChainSpots.hpp page), before the guide
+    // signs' pages, which follow firstGuide.
+    if (!catalog.chains.brands.empty()) {
+        const auto sheet = decodeImage(readBytes(root / "assets/chainspots/textures/chainspots.png"));
+        for (size_t row = 0; row < catalog.chains.brands.size(); ++row)
+            addImage("chain:" + std::to_string(row), chain::page(sheet, catalog.chains.sheet, int(row)));
+    }
     textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");

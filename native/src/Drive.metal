@@ -6,9 +6,14 @@ enum Surface : uint {
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
     Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall,
-    Wire, Cabin, Instrument, TurnLeft, TurnRight,
+    Wire, LitSign, Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
+// A made-up chain's art and a canopy's lamps (ChainSpots.cpp): its vertex colour's w is its light at night
+// as the Web's chainGlow times NIGHT_LIGHT, both read from chainSpots(Plan).ts at build time. Why this
+// one factor here: the Web's emissive is in three.js's exposure; this is the Mac's, matched on the night
+// captures so a white band's lettering does not drown (knowledge/chain-spots.md).
+constant float LIT_SIGN_EXPOSURE=1.;
 inline bool facadeSurface(uint kind) {
     return kind==Wall||kind==ShopWall||kind==ResidentialWall;
 }
@@ -483,6 +488,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     }
     if(v.kind==Light)col+=albedo*3.;
     if(v.kind==VendingDisplay)col+=albedo*albedo*(1.2+1.3*(1.-g.sun.w));
+    if(v.kind==LitSign)col+=albedo*albedo*v.color.w*(1.-g.sun.w)*LIT_SIGN_EXPOSURE;
     if(v.kind==HeadLight)col+=float3(1.,.96,.79)*(.07+v.lights.x*5.);
     if(v.kind==TailLight)col+=float3(1.,.014,.004)*(.3+v.lights.y*3.8);
     if(v.kind==RoadLight)col+=float3(1.5,1.2,.9)*(v.color.w<-1.?3.:1.-g.sun.w);
@@ -767,6 +773,7 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if((k==BlinkerL&&(v.lights.z<-.5||v.lights.z>1.5))||(k==BlinkerR&&v.lights.z>.5))emission=float3(5.,1.25,.02);
     if(k==Light)emission=albedo*albedo*4.;
     if(k==VendingDisplay)emission=albedo*albedo*(.52+.22*night);
+    if(k==LitSign)emission=albedo*albedo*v.color.w*night*LIT_SIGN_EXPOSURE;
     if(k==RoadLight)emission=albedo*(bore?7.:night*5.+dusk);
     if(k==Guide)emission=albedo*1.4;
     float3 base=pow(max(albedo,float3(.001)),float3(2.2));

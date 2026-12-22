@@ -43,7 +43,8 @@ const JUDGE_MS = 0.8;
 /** A place that could not be judged yet is asked again after this (ms). */
 const RETRY_MS = 3000;
 /** Things are drawn within this of the camera (m); phones nearer. */
-const DRAW_RADIUS = QUALITY.isMobile ? 350 : 700;
+const DRAW_REACH = { phone: 350, pc: 700 } as const;
+const DRAW_RADIUS = QUALITY.isMobile ? DRAW_REACH.phone : DRAW_REACH.pc;
 /** A shop front lies within this of its place (m): the point is the shop's, somewhere in the building. */
 const FRONT_REACH = 25;
 /** The mesh is filled again when the camera has moved this far (m). */
@@ -404,9 +405,12 @@ export function cellUv(cell: SheetCell | "white", row: number): [number, number,
   const y = cell === "white" ? r.y : row * CHAIN_SHEET.row + r.y;
   const W = CHAIN_SHEET.width;
   const H = CHAIN_SHEET.row * CHAIN_IDS.length;
-  const inset = 1.5;
+  const inset = UV_INSET;
   return [(r.x + inset) / W, 1 - (y + r.h - inset) / H, (r.x + r.w - inset) / W, 1 - (y + inset) / H];
 }
+
+/** A cell's texture coordinates keep this far in from its edges (texels): mip levels do not bring in the next cell. */
+const UV_INSET = 1.5;
 
 /** Boxes into one indexed geometry: position, normal, uv, colour and glow (night light) per vertex. */
 export class GeometryWriter {

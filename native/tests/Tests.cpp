@@ -4892,6 +4892,7 @@ int main(int argc, char** argv) try {
     checkSidewalkPlan();
     checkPoles();
     checkPoleCity(catalog);
+    checkChainSpots(catalog, assets);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);
