@@ -92,7 +92,7 @@ void checkPlans(const Json& data) {
                     roof->edges.size() == shape.at("edges").get<size_t>() && near(roof->y, 30),
                 "the roof read from the faces has the Web's area, outline and height");
     }
-    int plans = 0;
+    int plans = 0, tanksOnStairs = 0, tanksOnMachines = 0, billboards = 0;
     for (const auto& plan : data.at("plans")) {
         const string usage = plan.at("usage"), zone = plan.at("zone");
         const Facts facts{usage, zone, plan.at("storeys").get<int>(), plan.at("tallM").get<double>()};
@@ -108,9 +108,18 @@ void checkPlans(const Json& data) {
         // On the roof, the edge's gap in from it, and apart: what the plan promises, asked again here.
         for (size_t i = 0; i < placed.size(); ++i) {
             const auto& item = placed[i];
+            billboards += item.part == Part::billboard;
             const bool isOnRoom = item.part == Part::tank && item.y > roof->y + .01;
-            if (isOnRoom)
+            if (isOnRoom) {
+                const auto room = std::find_if(placed.begin(), placed.end(), [&](const Local& r) {
+                    const bool isRoom = r.part == Part::stair || r.part == Part::machine;
+                    return isRoom && near(item.y, r.y + spec(r.part).y * r.sy);
+                });
+                require(room != placed.end(), "a tank above the roof stands on a 塔屋's head");
+                tanksOnStairs += room->part == Part::stair;
+                tanksOnMachines += room->part == Part::machine;
                 continue;
+            }
             const double margin = item.part == Part::billboard ? ROOFTOP_INSET_rail + PLACING_billboardInside
                                                                : ROOFTOP_GAP_edge;
             require(isRectOnRoof(roof->edges, rectOf(item), margin - 1e-6),
@@ -129,6 +138,11 @@ void checkPlans(const Json& data) {
         ++plans;
     }
     require(plans >= 20, "the fixture holds the Web's plans for 20 and more roofs");
+    // Without these the comparison above passes over addTank's branch onto the 塔屋 (moved over a machine
+    // room's tall part, turned across) and the 屋上広告's: a sign or axis taken wrong there goes unseen.
+    require(tanksOnStairs > 0 && tanksOnMachines > 0,
+            "the fixture holds a tank on a stair's head and one on a machine room, matched to the Web's");
+    require(billboards > 0, "the fixture holds a 屋上広告 matched to the Web's");
 }
 
 void checkShapes() {

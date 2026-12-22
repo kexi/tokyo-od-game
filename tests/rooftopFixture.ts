@@ -119,7 +119,12 @@ function* draws(seed: number): Generator<number> {
   }
 }
 
-const PLANS: Array<{ shape: string; facts: Facts }> = [
+/**
+ * The roofs planned, each with every one of PLAN_SEEDS or with its own `seeds`. The last two are seeded
+ * so a 高置水槽 stands on the 塔屋 (a stair's head, then a machine room) under a 屋上広告, on the turned
+ * box: addTank's branch that moves it over the room and turns it across, which none of PLAN_SEEDS reaches.
+ */
+const PLANS: Array<{ shape: string; facts: Facts; seeds?: number[] }> = [
   { shape: "box", facts: { usage: "業務施設", zone: "商業地域", storeys: 8, tallM: 30 } },
   { shape: "box", facts: { usage: "共同住宅", zone: "第1種住居地域", storeys: 6, tallM: 18 } },
   { shape: "clockwise", facts: { usage: "商業施設", zone: "商業地域", storeys: 5, tallM: 22 } },
@@ -129,6 +134,16 @@ const PLANS: Array<{ shape: string; facts: Facts }> = [
   { shape: "ell", facts: { usage: "宿泊施設", zone: "商業地域", storeys: 9, tallM: 32 } },
   { shape: "courtyard", facts: { usage: "", zone: "商業地域", storeys: 0, tallM: 26 } },
   { shape: "wedge", facts: { usage: "商業系複合施設", zone: "近隣商業地域", storeys: 6, tallM: 24 } },
+  {
+    shape: "clockwise",
+    facts: { usage: "商業施設", zone: "商業地域", storeys: 4, tallM: 15.6 },
+    seeds: [0x538453d7],
+  },
+  {
+    shape: "clockwise",
+    facts: { usage: "商業施設", zone: "商業地域", storeys: 6, tallM: 22.4 },
+    seeds: [0x538453d7],
+  },
 ];
 const PLAN_SEEDS = [0x1234567, 0x9e3779b9, 0xdeadbeef];
 
@@ -156,8 +171,8 @@ export function rooftopFixture() {
       return [name, { triangles, area: round(roof.area), edges: roof.edges.length / 4 }];
     }),
   );
-  const plans = PLANS.flatMap(({ shape, facts }) =>
-    PLAN_SEEDS.map((seed) => {
+  const plans = PLANS.flatMap(({ shape, facts, seeds = PLAN_SEEDS }) =>
+    seeds.map((seed) => {
       const roof = roofOf(SHAPES[shape], facts.tallM);
       return {
         shape,

@@ -862,6 +862,26 @@ describe("the model and its sizes stay one definition", () => {
     expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(rooftopFixture())));
   });
 
+  it("gives the Mac edition's fixture a tank on a stair's head, one on a machine room and a 屋上広告", () => {
+    const { plans } = rooftopFixture();
+    const onRoom = (kind: "stair" | "machine") =>
+      plans.some(({ things, tallM }) =>
+        things.some(
+          ({ part, at }) =>
+            part === "tank" &&
+            at[1] > tallM + 0.01 &&
+            things.some(
+              (room) =>
+                room.part === kind &&
+                Math.abs(room.at[1] + ROOFTOP_PARTS[kind].size[1] * room.at[6] - at[1]) < 1e-6,
+            ),
+        ),
+      );
+    expect(onRoom("stair")).toBe(true);
+    expect(onRoom("machine")).toBe(true);
+    expect(plans.some(({ things }) => things.some(({ part }) => part === "billboard"))).toBe(true);
+  });
+
   it("says of every assumption that it is unverified, and why", () => {
     const entries = Object.entries(assumptions);
     expect(entries.length).toBeGreaterThan(8);
