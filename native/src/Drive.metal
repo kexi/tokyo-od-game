@@ -441,17 +441,19 @@ float3 interior(float2 entry,float2 slope,float span,float seed,float pixel,bool
 }
 
 // `windows`: 夜の窓's level. rooms (2) is the only one that draws the room behind the glass (interior);
-// lit (1) and flat (0) show, where rooms draws the room, a flat light at the room's mean (.3 of the
-// ambient, where the light rooms fades to beyond 82 m is .45), with the shop's lamps lowered by day to
-// SHOP_DAY_SHOWN as facade.ts lowers every shop's glow. Why not the far light as it is: it is brighter than
-// the room and does not dim by day, so the near shop fronts were a bright panel against 高's rooms (the
-// shop fronts' luma 1.2 to 1.3 times 高's by day and night; .3 brings the night within 1.05).
+// lit (1) and flat (0) show a flat light: where rooms draws the room at the room's mean (.3 of the ambient),
+// beyond 82 m the .45 rooms fades to, and at every distance with the shop's lamps lowered by day to
+// SHOP_DAY_SHOWN, as facade.ts lowers every shop's glow wherever it is. Why not rooms' far light as it is:
+// it is brighter than the room and does not dim by day, so the near shop fronts were a bright panel
+// against 高's rooms (their luma 1.2 to 1.3 times 高's by day and night; .3 brings the night within 1.05),
+// and dimming only the near ones made the far shops some 4 times brighter by day than the near.
 // Why not lower 高's rooms too (the Web does): 高 keeps the picture it drew before the rows were wired.
 // flat lights the shop fronts at night in flatHue at their tint's luminance, as facade.ts's flat lights
 // the shop band in FLAT_WINDOWS' one colour (fLit = fShopOpen), and by day in their own tint: the Web's
-// flat lights nothing by day, so its hue there would only tint the glass. Why not drop the tint's
-// luminance too: the bays' brightness is the shops' share of the hour and the day, which flat keeps for
-// the upper floors as well.
+// flat lights nothing by day, so its hue there would only tint the glass. Why not dark by day as the
+// Web's flat, nor drop the tint's luminance: the bays' brightness is the shops' share of the hour and the
+// day, which flat keeps for the upper floors as well (it lights them by the hour's share, not the Web's
+// fixed four tenths), so flat's shops by day are lit's.
 void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,float facing,
                  float pixel,float day,float dusk,float share,uint windows,thread float3& albedo,thread float3& env,
                  thread float3& emission) {
@@ -484,10 +486,10 @@ void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,
         const float3 lit=interior(float2(body,y),slope,span,tone,pixel,shop);
         inside=mix(inside,lit*ambient,near);
     }
-    if(!rooms && near>0.) {
+    if(!rooms) {
         const float night=1.-day;
         const float shown=night+(1.-night)*SHOP_DAY_SHOWN;
-        inside=mix(inside,tint*(.025+.06*day+lamps*shown)*.30,near);
+        inside=tint*(.025+.06*day+lamps*shown)*mix(.45,.3,near);
     }
     const float handle=band(abs(body-span*.5),.12,.017,aa)*band(y,1.20,.41,aa);
     const float frost=band(y,1.08,.027,aa)*(.57+.43*repeatBand(x,.255,.078,aa));

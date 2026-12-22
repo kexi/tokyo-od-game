@@ -201,7 +201,7 @@ expect_studio_within("${luma_overhead-reflectionless}" "${luma_overhead-high}" "
 # as the Web lowers a shop's light (facade.ts SHOP_DAY_SHOWN): on a clear night within a tenth of 高's
 # rooms either way (1.05 and 1.01 when measured; 1.31 and 1.23 at the far light's .45), by day no brighter
 # than 高 by a tenth (0.77 and 0.74 measured, as 高 keeps its rooms unlowered; 1.19 and 1.17 before) and not
-# below seven tenths of it, which a shop front gone black would be.
+# below seven tenths of it: a shop front gone black reads 0.58 and 0.57 by day, 0.27 and 0.39 at night.
 function(expect_shop_between id rect lowTenths highTenths)
     math(EXPR shopTen "10 * ${luma_${id}_${rect}}")
     string(REGEX REPLACE "-[a-z]+$" "-high" high "${id}")
