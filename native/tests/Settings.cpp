@@ -3,6 +3,7 @@
 #include "Data.hpp"
 #include "Game.hpp"
 #include "Graphics.hpp"
+#include "Optics.hpp"
 #include "Overlay.hpp"
 #include <fstream>
 #include <unistd.h>
@@ -33,14 +34,40 @@ void checkGraphics(const Catalog& catalog) {
             "each preset draws at graphics.ts's resolution of 1280 × 720 (2, 1, 0.75)");
     for (int p = 0; p < graphics::presetCount; ++p)
         require(withPreset(p).preset() == p, "every preset reads as itself, none hides another");
-    require(toJson(preset("low")) == Json{{"preset", "low"}, {"resolution", "0.75"}},
+    require(toJson(preset("low")) == Json{{"preset", "low"},
+                                          {"resolution", "0.75"},
+                                          {"shadows", "off"},
+                                          {"bloom", "off"},
+                                          {"rainGlass", "off"},
+                                          {"antialias", "off"}},
             "the settings write as the Web's tod.graphics does");
 
     require(withItem(standard, "resolution", "3") == standard &&
-                withItem(standard, "shadows", "off") == standard,
+                withItem(standard, "shaderPrebuild", "off") == standard,
             "an unknown value, or a row the Mac does not draw with, changes nothing");
-    const auto sharper = withItem(preset("low"), "resolution", "2");
-    require(sharper.preset() == graphicsPreset("ultra"),
+
+    // What the renderer is handed (G3): 高 is what the Mac drew before the rows were wired, so the
+    // default picture does not change; each preset is graphics.ts's PRESETS row for row.
+    require(shadowMapSize(standard) == 2048 && shadowMapSize(standard) == graphics::defaultShadowMap &&
+                standard.value("bloom") == "high" && rainGlassOn(standard) && antialiasOn(standard),
+            "高 keeps the 2048 shadow map, the full bloom, the drops and 4× MSAA the Mac drew with");
+    require(Frame{}.effects.shadowMap == shadowMapSize(standard) &&
+                Frame{}.effects.bloom == optics::bloomIndex(standard.value("bloom")),
+            "a frame made without a game (benchmark, verify, compare-renderers) draws 高");
+    require(shadowMapSize(preset("ultra")) == 4096 && shadowMapSize(preset("medium")) == 1024 &&
+                shadowMapSize(withItem(standard, "shadows", "off")) == 0,
+            "影 is the map's side, 0 when off");
+    require(preset("medium").value("bloom") == "low" && rainGlassOn(preset("medium")) &&
+                antialiasOn(preset("medium")),
+            "中 halves the bloom and keeps the drops and the antialiasing");
+    const auto low = preset("low");
+    require(shadowMapSize(low) == 0 && low.value("bloom") == "off" && !rainGlassOn(low) && !antialiasOn(low),
+            "低 draws without shadows, bloom, drops or antialiasing (graphics.ts PRESETS.low)");
+    for (int i = 0; i < graphics::itemCount; ++i)
+        require(graphics::items[i].restart == (std::string_view(graphics::items[i].key) == "antialias"),
+                "アンチエイリアス alone waits for the next launch; the Mac applies every other row at once");
+    const auto softer = withItem(standard, "shadows", "1024");
+    require(softer.preset() == -1 && withItem(softer, "shadows", "2048").preset() == graphicsPreset("high"),
             "changing a row takes the preset it now matches (graphics.ts withItem)");
     const auto mac = withItem(standard, "resolution", "2.25");
     require(mac.preset() == -1 && renderTarget(mac) == Resolution{2880, 1620} &&
@@ -52,9 +79,13 @@ void checkGraphics(const Catalog& catalog) {
         cycled = nextOption(cycled, "resolution");
     require(cycled == standard && nextOption(standard, "resolution") != standard,
             "the 設定 row's click goes through every resolution and back");
-    require(!needsRestart(standard, preset("low")) && changedRows(standard, preset("low")) == "resolution" &&
+    const auto smaller = withItem(standard, "resolution", "1");
+    require(!needsRestart(standard, smaller) && changedRows(standard, smaller) == "resolution" &&
                 changedRows(standard, standard).empty(),
             "the resolution applies at once; only the rows that differ are named");
+    require(needsRestart(standard, low) && !needsRestart(standard, preset("medium")) &&
+                changedRows(standard, low) == "resolution,shadows,bloom,rainGlass,antialias",
+            "低 turns the antialiasing off, which waits for the next launch; 中 keeps it on");
 
     require(parseGraphics(Json()) == standard && parseGraphics(Json::object()) == standard,
             "nothing stored is the default");
@@ -87,13 +118,24 @@ void checkGraphics(const Catalog& catalog) {
                 "the save writes the settings object, not the old quality");
     }
     require(restored(catalog, city, path, R"({"version": 1, "quality": 2})") == mac &&
-                restored(catalog, city, path, R"({"version": 1, "quality": 0})").preset() ==
-                    graphicsPreset("medium"),
+                restored(catalog, city, path, R"({"version": 1, "quality": 0})") == smaller,
             "an old save's quality becomes the resolution of the same pixels");
+    require(savedGraphics(path) == smaller && savedGraphics(folder / "none.json") == standard,
+            "the desktop reads the save's 画質 before it makes the renderer, the default without one");
     require(restored(catalog, city, path, R"({"version": 1, "quality": 0, "graphics": {"preset": "low"}})") ==
                 preset("low"),
             "the settings object wins over a quality left beside it");
     fs::remove_all(folder);
+    {
+        Game drawn(catalog, city);
+        drawn.prefs.graphics = withItem(withItem(low, "shadows", "4096"), "bloom", "low");
+        const auto frame = drawn.view();
+        require(frame.effects.shadowMap == 4096 && frame.effects.bloom == optics::bloomIndex("low") &&
+                    frame.glass == nullptr,
+                "the game hands the renderer the 画質's shadow map, bloom and (no) drops each frame");
+        drawn.prefs.graphics = standard;
+        require(drawn.view().glass == &drawn.glassRain, "with the drops on the frame borrows the glass");
+    }
 
     // The 画質 screen (graphicsPanel.ts buildGraphicsPanel) and the title's row (buildTitlePreset).
     for (int i = 0; i < graphics::itemCount; ++i) {

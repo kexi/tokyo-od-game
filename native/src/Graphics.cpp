@@ -152,6 +152,59 @@ std::string changedRows(const GraphicsSettings& before, const GraphicsSettings& 
 Resolution renderTarget(const GraphicsSettings& s) {
     return resolutionFor(hundredths(s.value("resolution")));
 }
+int shadowMapSize(const GraphicsSettings& s) {
+    const auto value = s.value("shadows");
+    // GraphicsRules.cmake stops the configure on a value that is neither digits nor off.
+    int size = 0;
+    for (const char c : value) {
+        const bool isDigit = c >= '0' && c <= '9';
+        if (!isDigit)
+            return 0;
+        size = size * 10 + (c - '0');
+    }
+    return size;
+}
+bool antialiasOn(const GraphicsSettings& s) {
+    return s.value("antialias") != "off";
+}
+bool rainGlassOn(const GraphicsSettings& s) {
+    return s.value("rainGlass") != "off";
+}
+GraphicsSettings storedGraphics(const Json& save) {
+    if (!save.is_object())
+        return defaultGraphics();
+    // Before the presets a save had "quality" (0–2) for the resolution alone.
+    const auto legacy = save.find("quality");
+    const bool hasLegacy = legacy != save.end() && legacy->is_number_integer();
+    const auto found = save.find("graphics");
+    const Json stored = found != save.end() ? *found : Json();
+    auto s = parseGraphics(stored, hasLegacy ? std::optional{legacy->get<int>()} : std::nullopt);
+    auto holds = [&](const char* key) { return stored.is_object() && stored.contains(key); };
+    // 光のにじみ and フロントガラスの雨粒 were settings of their own before they joined the 画質. Why not
+    // let the preset decide them: a player who had switched the drops off would get them back.
+    const auto bloom = save.find("bloom");
+    const bool hasBloom = !holds("bloom") && bloom != save.end() && bloom->is_string();
+    if (hasBloom)
+        s = withItem(s, "bloom", bloom->get<string>());
+    const auto glass = save.find("rainGlass");
+    const bool hasGlass = !holds("rainGlass") && glass != save.end() && glass->is_boolean();
+    if (hasGlass)
+        s = withItem(s, "rainGlass", glass->get<bool>() ? "on" : "off");
+    return s;
+}
+GraphicsSettings savedGraphics(const fs::path& path) {
+    std::error_code error;
+    const bool readable = !path.empty() && fs::exists(path, error);
+    if (!readable)
+        return defaultGraphics();
+    // Why not report a broken save here: Game::restore reads the same file right after and says so.
+    try {
+        const auto dict = readJson(path);
+        return dict.value("version", 0) == 1 ? storedGraphics(dict) : defaultGraphics();
+    } catch (const std::exception&) {
+        return defaultGraphics();
+    }
+}
 std::string presetName(const GraphicsSettings& s) {
     const int preset = s.preset();
     return preset < 0 ? graphics::customLabel : presets[preset].label;
