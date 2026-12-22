@@ -892,8 +892,9 @@ void checkLaneChangeBan(const Catalog& catalog) {
     g.guide.signals = previewSignals(city.graph, g.guide.route, SignalLaw{}, 0);
     for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick)
         g.update(dt);
-    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): the
-    // autopilot is let off nothing, as on the Web.
+    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): off the
+    // curve of a move a laneBlocked route cannot reach (Game::checkSegments; this path is not laneBlocked),
+    // the autopilot is let off nothing, as on the Web.
     require(countKind(g, law::Kind::laneChange) == 1,
             "the pilot's own crossing of a yellow lane line is booked");
 }
