@@ -47,7 +47,9 @@ StreetSample streetSample(const Graph& graph, const Match& m, Point p, Point fac
     const auto& road = graph.roads[m.step.edge];
     sample.limit = road.limit;
     sample.alignment = dot(facing, road.direction(m.step.sign));
-    sample.side = m.side;
+    // From the painted centre line, as the はみ出し check measures (Overtake.cpp): it leaves out a pass
+    // the 右側通行 check has booked, so the two must agree on where the line is.
+    sample.side = leftOfCentreLine(road, m);
     sample.lineWidth = road.envelope();
     sample.oneWay = (road.forward > 0) != (road.backward > 0);
     sample.twoWay = road.forward > 0 && road.backward > 0;

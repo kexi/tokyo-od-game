@@ -298,6 +298,18 @@ struct Road {
         return index <= forward ? laneSpan() * .5f - laneWidth() * index
                                 : -laneSpan() * .5f + laneWidth(-1) * (forward + backward - index);
     }
+    // The centre line of a two-way road, left of the axis along direction(): where Geometry paints it,
+    // laneBoundary(forward), which is off the axis where the two ways have different lane counts. Why not
+    // the axis, as the Web's lateral 0 is: the Web's segments have one lane count for both ways, so its
+    // line is always on the axis, and here a 2+1 street's line is laneSpan/6 off it. With a median both
+    // ways are laid out alike about the axis (laneBoundary(forward) is the median's left edge).
+    float centreLine() const {
+        const bool isTwoWay = forward > 0 && backward > 0;
+        const bool isDivided = median > 0;
+        if (!isTwoWay || isDivided)
+            return 0;
+        return laneBoundary(forward);
+    }
     float laneOffset(int sign, int lane = 0) const {
         const int n = std::max(1, forward + backward);
         const bool single = n == 1;
@@ -383,6 +395,11 @@ struct Match {
     float gap = 1e8f, along = 0, side = 0;
     explicit operator bool() const { return bool(step); }
 };
+// How far the found point is left of the road's painted centre line (Road::centreLine), looking along the
+// found step; Match::side is measured from the axis.
+inline float leftOfCentreLine(const Road& road, const Match& m) {
+    return m.side - float(m.step.sign) * road.centreLine();
+}
 struct Stop {
     Point line, dir;
     float width;

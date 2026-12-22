@@ -1878,6 +1878,274 @@ void checkPilotHorn(const Catalog& catalog) {
             "the pilot taps the horn within BEFORE_MS before the street, and not again once 30 m in");
 }
 
+// A car of the traffic going north along x = `x` from z = `z` at `kmh`, numbered `id`.
+Traffic::Driver northbound(int id, float x, float z, float kmh) {
+    Traffic::Driver car;
+    car.id = id;
+    car.pose.p = {x, z};
+    car.pose.yaw = yawOf({0, 1});
+    car.speed = kmh / 3.6f;
+    return car;
+}
+// The car's centre at `t` between keyframes {t, x, z}, on straight lines between them.
+Point keyed(const vector<std::array<float, 3>>& keys, float t) {
+    for (size_t k = 1; k < keys.size(); ++k) {
+        const auto &a = keys[k - 1], &b = keys[k];
+        const bool isWithin = t <= b[0];
+        if (!isWithin)
+            continue;
+        const float f = (t - a[0]) / (b[0] - a[0]);
+        return {mix(a[1], b[1], f), mix(a[2], b[2], f)};
+    }
+    return {keys.back()[1], keys.back()[2]};
+}
+// Drive by hand for `seconds`, the car's centre at `at(t)` and its nose the way it goes, while `other`
+// goes north at its own speed (moved each tick: the traffic does not tick in these tests).
+void passBy(Game& g, const std::function<Point(float)>& at, const Traffic::Driver& other, float seconds) {
+    g.traffic.cars = {other};
+    for (int tick = 0; tick < int(seconds * Game::frequency); ++tick) {
+        const float t = float(tick) * dt;
+        const Point p = at(t), next = at(t + dt);
+        auto& d = g.driver;
+        d.car.p = p;
+        d.car.yaw = yawOf(next - p);
+        d.speed = distance(next, p) / dt;
+        d.lateralSpeed = d.yawRate = 0;
+        d.indicator = 0;
+        g.traffic.cars.front().pose.p = other.pose.p + Point{0, other.speed * t};
+        g.update(dt);
+    }
+}
+// 40 km/h north from z = -215, 15 m behind a car at 20 km/h in its line at x = `line`: out to x = `out`
+// from 1 s to 2 s, level with it at 2.7 s, back to `line` from 4.5 s to 5.5 s.
+std::function<Point(float)> overtaking(float line, float out) {
+    return [=](float t) {
+        const float z = -215 + 40 / 3.6f * t;
+        return Point{keyed({{0, line, 0}, {1, line, 0}, {2, out, 0}, {4.5f, out, 0}, {5.5f, line, 0}}, t).x,
+                     z};
+    };
+}
+
+void checkOvertakeBan(const Catalog& catalog) {
+    // A two-way street of two lanes each way under 追越し禁止, the car in the outer lane (x = 5.25).
+    const auto city = network(under(pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60), rules::noOvertakeCode));
+    const auto passes = [&](const std::function<Point(float)>& at, const Traffic::Driver& other,
+                            float seconds = 8) {
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, at, other, seconds);
+        require(!g.accident, "the car passed by touches nothing");
+        return countKind(g, law::Kind::overtake);
+    };
+    const auto slow = northbound(1, 5.25f, -200, 20);
+    require(passes(overtaking(5.25f, 1.75f), slow) == 1,
+            "out of the line behind a car at 20 km/h and level with it beside it under 追越し禁止 is one "
+            "追越し違反");
+    require(passes(overtaking(5.25f, -1.75f), slow) == 0,
+            "level with it 7 m to the side (more than BESIDE_M) is no 追越し");
+    // Behind it at 20 km/h, out beside it from 1 s to 2 s and held there 10 m back, then past it at 40 km/h
+    // `ago` seconds after the last look right behind it (in line until 1.2 m of the 3.5 m out).
+    const auto heldBack = [](float ago) {
+        const float run = 20 / 3.6f, fast = 40 / 3.6f;
+        const float lastInLine = 1 + law::overtakeInLineM / 3.5f, closing = 10 / (fast - run);
+        const float held = ago - (2 + closing - lastInLine);
+        return [=](float t) {
+            const float x = keyed({{0, 5.25f, 0}, {1, 5.25f, 0}, {2, 1.75f, 0}}, t).x;
+            const float z = t < 2 + held ? -210 + run * t : -210 + run * (2 + held) + fast * (t - 2 - held);
+            return Point{x, z};
+        };
+    };
+    require(passes(heldBack(14), slow, 18) == 1,
+            "past it 14 s after it was last right behind it is a 追越し");
+    require(passes(heldBack(16), slow, 20) == 0,
+            "past it 16 s after (more than WINDOW_MS) it was last right behind it is no 追越し");
+    auto above = slow;
+    above.pose.height = 6;
+    require(passes(overtaking(5.25f, 1.75f), above) == 0,
+            "the same pass of a car 6 m above (on a deck over the street) is no 追越し");
+    require(passes(overtaking(5.25f, 1.75f), northbound(1, 5.25f, -190, 0)) == 0,
+            "going round a car standing still is no 追越し");
+}
+
+void checkCentreLine(const Catalog& catalog) {
+    // A two-way street of two lanes each way with a yellow centre line, the car slow at x = 4.
+    auto roads = pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto city = network(roads);
+    const auto slow = northbound(1, 4, -200, 20);
+    const auto passes = [&](float out) {
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, overtaking(4, out), slow, 8);
+        require(!g.accident, "the car passed by touches nothing");
+        return std::pair{countKind(g, law::Kind::centreLine), countKind(g, law::Kind::keepLeft)};
+    };
+    require(passes(-.3f) == std::pair{1, 0},
+            "past it with the centre 0.3 m right of a yellow centre line (the body over it) is one はみ出し");
+    require(passes(1) == std::pair{0, 0},
+            "past it with the centre 1.0 m left of the line (the body inside) is none");
+    require(passes(-1.6f) == std::pair{0, 1},
+            "1.6 m right of the line for more than 2 s is booked as 右側通行 alone, not again as はみ出し");
+}
+
+void checkCentreLineAsymmetric(const Catalog& catalog) {
+    // A yellow-lined street of `north` lanes north and `south` lanes south, its pieces drawn northward or
+    // southward (`reversed`: Road::direction() south, so the located step runs against it going north).
+    const auto town = [](int north, int south, bool reversed) {
+        auto roads = reversed ? pieces({0, 300}, {0, -300}, 14, 1, 19.5f, 60)
+                              : pieces({0, -300}, {0, 300}, 14, 1, 19.5f, 60);
+        for (auto& road : roads) {
+            road.forward = reversed ? south : north;
+            road.backward = reversed ? north : south;
+            road.noOvertake = true;
+        }
+        return network(roads);
+    };
+    // Where the line is painted (Road::centreLine, off the axis) as an x.
+    const auto lineXOf = [](const City& city) {
+        const auto& first = roadAt(city, {0, -100});
+        return (left(first.direction()) * first.centreLine()).x;
+    };
+    for (const bool reversed : {false, true}) {
+        const auto city = town(2, 1, reversed);
+        const float lineX = lineXOf(city);
+        require(std::abs(lineX) > 1, "the test street's centre line is off its axis");
+        const auto& first = roadAt(city, {0, -100});
+        const int northSign = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+        require(first.lanes(northSign) == 2 && lineX < 0,
+                "the two-lane side is north, its line right of the axis going north");
+        for (const Point facing : {Point{0, 1}, Point{0, -1}}) {
+            const Point p{1, -100};
+            const auto m = city.graph.locate(p, 10, facing);
+            const float side = streetSample(city.graph, m, p, facing, 40, 0, {}).side;
+            const float expected = facing.z > 0 ? p.x - lineX : lineX - p.x;
+            require(std::abs(side - expected) < .01f,
+                    "the 右側通行 check reads the car's place from the painted centre line, either way along "
+                    "a street of different lane counts each way, whichever way its pieces are drawn");
+        }
+    }
+    // A car at 20 km/h north `lead` m left of the line, passed with the centre `out` m left of it.
+    const auto passes = [&](int north, int south, bool reversed, float lead, float out) {
+        const auto city = town(north, south, reversed);
+        const float lineX = lineXOf(city);
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, overtaking(lineX + lead, lineX + out), northbound(1, lineX + lead, -200, 20), 8);
+        require(!g.accident, "the car passed by touches nothing");
+        return std::pair{countKind(g, law::Kind::centreLine), countKind(g, law::Kind::keepLeft)};
+    };
+    for (const bool reversed : {false, true}) {
+        require(passes(2, 1, reversed, 5.25f, 1.75f) == std::pair{0, 0},
+                "out of the outer lane into the inner lane of the two-lane side (the centre on the axis, "
+                "1.75 m left of the painted line) to pass is no はみ出し");
+        require(
+            passes(1, 2, reversed, 3.15f, .65f) == std::pair{1, 0},
+            "on the one-lane side, past it with the centre 0.65 m left of the painted line (the body over "
+            "it, though 2.4 m left of the axis) is one はみ出し");
+    }
+}
+
+void checkCentreLineSettles(const Catalog& catalog) {
+    // A two-way street of two lanes each way with a yellow centre line; level with a car at 20 km/h at
+    // 2.7 s with the centre 0.3 m right of the line, and held there.
+    auto roads = pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto city = network(roads);
+    const auto heldOut = [](float t) {
+        return Point{keyed({{0, 4, 0}, {1, 4, 0}, {2, -.3f, 0}}, t).x, -215 + 40 / 3.6f * t};
+    };
+    const auto booked = [&](float seconds) {
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, heldOut, northbound(1, 4, -200, 20), seconds);
+        return countKind(g, law::Kind::centreLine);
+    };
+    const float level = 15 / (20 / 3.6f), settle = law::keepLeftHeldS + law::overtakeSettleAfterMs / 1000;
+    require(booked(level + settle - .1f) == 0,
+            "a pass over the line not back on its own half is not booked before HELD_MS + SETTLE_AFTER_MS");
+    require(booked(level + settle + .1f) == 1,
+            "and is booked as one はみ出し once HELD_MS + SETTLE_AFTER_MS is past, still over the line");
+}
+
+void checkOvertakeMemory() {
+    // OvertakeLaw alone on a street of two lanes each way: right behind a car (10 m ahead in its line),
+    // then level with it in the next lane, under 追越し禁止 or at a yellow centre line.
+    const auto look = [](const City& city, float t, Point p, bool jumped = false) {
+        OvertakeSample s;
+        s.p = p;
+        s.facing = {0, 1};
+        // Reach past the outer lane's 5.25 m off the axis, as the game's lawRoad does.
+        s.road = city.graph.locate(p, 10, s.facing);
+        s.seconds = t;
+        s.jumped = jumped;
+        return s;
+    };
+    const vector<Traffic::Driver> ahead{northbound(7, 5.25f, -205, 20)},
+        beside{northbound(7, 5.25f, -201, 20)};
+    const auto banned = network(under(pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60), rules::noOvertakeCode));
+    const auto banPass = [&](bool forget) {
+        OvertakeLaw law;
+        law.step(banned.graph, look(banned, 0, {5.25f, -215}), ahead);
+        if (forget)
+            law.forgetCars();
+        return law.step(banned.graph, look(banned, 1, {1.75f, -200}), beside).overtake;
+    };
+    require(banPass(false), "level with a car it was right behind is a 追越し under 追越し禁止");
+    require(!banPass(true), "after forgetCars (the traffic numbered afresh) the same number is no car it was "
+                            "behind, and drawing level with it is no 追越し");
+    auto roads = pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto yellow = network(roads);
+    const auto linePass = [&](bool jumpBack) {
+        OvertakeLaw law;
+        law.step(yellow.graph, look(yellow, 0, {5.25f, -215}), ahead);
+        const bool atPass = law.step(yellow.graph, look(yellow, 1, {-.3f, -200}), beside).centreLine;
+        const vector<Traffic::Driver> behind{northbound(7, 5.25f, -198, 20)};
+        const bool back =
+            law.step(yellow.graph, look(yellow, 1.5f, {5.25f, -190}, jumpBack), behind).centreLine;
+        return std::pair{atPass, back};
+    };
+    require(
+        linePass(false) == std::pair{false, true},
+        "a pass with the centre 0.3 m right of the yellow line is settled as はみ出し once back on its half");
+    require(linePass(true) == std::pair{false, false},
+            "a jump while the pass waits forgets it and the sideways positions: nothing is settled");
+}
+
+void checkPilotFollows(const Catalog& catalog) {
+    // A two-way street of one lane each way with a yellow centre line, a car at 20 km/h 40 m ahead.
+    auto roads = pieces({0, -300}, {0, 300}, 7, 1, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto city = network(roads);
+    const auto& first = roadAt(city, {0, -100});
+    const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float lane = first.laneOffset(north, 0);
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.traffic = {};
+    g.reset({lane, -250}, {0, 1});
+    g.setScreen(Screen::Road);
+    g.guideTo({{lane, 250}, "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic && !g.guide.route.empty(), "the test route can be driven by the pilot");
+    g.traffic.cars = {northbound(1, lane, -210, 20)};
+    float leastAhead = 1e9f;
+    for (int tick = 0; tick < 50 * Game::frequency && g.automatic; ++tick) {
+        auto& slow = g.traffic.cars.front();
+        slow.pose.p.z += slow.speed * dt;
+        g.update(dt);
+        const float ahead = slow.pose.p.z - g.driver.car.p.z;
+        leastAhead = std::min(leastAhead, ahead);
+    }
+    require(leastAhead < law::overtakeBehindM && leastAhead > 0 && g.tickets.empty(),
+            "the pilot behind a slow car on a yellow-lined street follows it within BEHIND_M, never level, "
+            "unbooked");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -1922,4 +2190,10 @@ void checkSignals(const Catalog& catalog) {
     checkNoCrossing(catalog);
     checkHornRequired(catalog);
     checkPilotHorn(catalog);
+    checkOvertakeBan(catalog);
+    checkCentreLine(catalog);
+    checkCentreLineAsymmetric(catalog);
+    checkCentreLineSettles(catalog);
+    checkOvertakeMemory();
+    checkPilotFollows(catalog);
 }
