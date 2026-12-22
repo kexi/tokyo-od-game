@@ -1080,6 +1080,11 @@
           "minimum": 0,
           "description": "The ground to the horizon: its tiles, drawn in one draw of the main pass with the thin haze, 25 where the saved or live map holds them, else 0 with the old thick fog"
         },
+        "farSkylineTiles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The far skyline: PLATEAU's coarse tiles round the place, drawn in one draw of the main pass after the ground to the horizon, 0 without that ground or where the saved or live map lacks them"
+        },
         "optics": {
           "type": "object",
           "description": "What the post-processing did in this captured frame, at its size and from its camera",
@@ -1141,6 +1146,7 @@
         "glassPasses",
         "farLightSlots",
         "farGroundTiles",
+        "farSkylineTiles",
         "optics"
       ],
       "additionalProperties": false
