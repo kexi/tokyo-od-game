@@ -28,6 +28,9 @@ struct Illumination {
     WindowRates windows;
     float shops;
 };
+// A number in [0, 1) from a building's seed and a salt, mixed as the Web's façade, rooftop and signboard
+// draws are (rooftopPlan.ts hash): what each feature decides of a building from its seed.
+double draw(uint32_t seed, uint32_t salt);
 void readRecord(Building& building, const Json& batch, size_t id);
 Facade select(const Record& record, float height, double styleDraw, double shopDraw);
 Facade facade(const Building& building);

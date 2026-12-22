@@ -29,11 +29,6 @@ uint32_t idSeed(std::string_view id) {
     return seed ? seed : 1;
 }
 
-double draw(uint32_t seed, uint32_t salt) {
-    uint32_t h = seed * 0x9e3779b1u ^ salt * 0x85ebca77u;
-    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
-    return double(h ^ (h >> 13)) / 4294967296.;
-}
 std::string_view trim(std::string_view value) {
     constexpr auto spaces = " \t\r\n\f\v";
     const auto start = value.find_first_not_of(spaces);
@@ -75,6 +70,11 @@ float storeyHeight(float height, unsigned count) {
     return plausible ? clamp(floor, STOREY_DRAWN_M[0], STOREY_DRAWN_M[1]) : TEXTURE_STOREY_M;
 }
 } // namespace
+double draw(uint32_t seed, uint32_t salt) {
+    uint32_t h = seed * 0x9e3779b1u ^ salt * 0x85ebca77u;
+    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+    return double(h ^ (h >> 13)) / 4294967296.;
+}
 
 void readRecord(Building& building, const Json& batch, size_t id) {
     const auto text = [&](const char* name) -> std::string_view {

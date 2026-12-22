@@ -10,6 +10,11 @@
 #include <string_view>
 
 namespace tokyo {
+// 車と歩行者の数 as shares of the Mac's own caps (Traffic.cpp): 1 each at the step the caps stand for.
+struct TrafficDensity {
+    float cars = 1, people = 1;
+    bool operator==(const TrafficDensity&) const = default;
+};
 struct GraphicsSettings {
     // Each row's option, an index into graphics::items[i].options.
     std::array<uint8_t, graphics::itemCount> choice{};
@@ -56,6 +61,9 @@ int shadowMapSize(const GraphicsSettings& s);
 bool antialiasOn(const GraphicsSettings& s);
 // フロントガラスの雨粒: whether the windshield's drops are simulated and drawn (cockpit.ts).
 bool rainGlassOn(const GraphicsSettings& s);
+// 車と歩行者の数: the step's maxAiCars and crowdScale (device.ts TRAFFIC) over the Mac's own step's
+// (GraphicsRules.cmake macTrafficBase), so 普通 is {1, 1} and spawns as the Mac did before the row.
+TrafficDensity trafficDensity(const GraphicsSettings& s);
 // 空の映り込み, 夜の窓 and 雨の路面 as the shader's level, 0 the plainest to 2 the fullest
 // (GraphicsRules.cmake levels_<key>: off/low/high, flat/lit/rooms, off/simple/full); -1 for a key that is no
 // such row.
