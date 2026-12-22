@@ -17,16 +17,20 @@ just run-mac
 - シートベルトは外れた状態で始まります。発進の前に B で締めてください（10 km/h を超えると違反になります）。自動運転に切り替えると自動で締まります。
 - セーブ先は `~/Library/Application Support/dev.kexi.tokyo-open-drive/drive.json` です。テストセッションは独立しており、操作を送ったときだけシミュレーションを進めます。
 
-| やりたいこと                 | 通常のキー配置                                       |
-| ---------------------------- | ---------------------------------------------------- |
-| 発進、ブレーキ、操舵         | W、S、A、D または矢印。停車後に S を長押しすると後退 |
-| 駐車、乗降、シートベルト     | Space、Q、B                                          |
-| ウインカー、ライト、ワイパー | コンマとピリオド、L、Tab                             |
-| 目的地を検索して自動運転     | M で検索、Enter で決定、J で切替                     |
-| 視点、時間帯、天気           | C または V、T、Y                                     |
-| 出発地を変える、道路に復帰   | X、R                                                 |
-| 撮影、操作一覧、出典         | 0、1、I                                              |
-| 一時停止、戻る               | P、Esc                                               |
+| やりたいこと                 | 通常のキー配置                                        |
+| ---------------------------- | ----------------------------------------------------- |
+| 発進、ブレーキ、操舵         | W、S、A、D または矢印。停車後に S を長押しすると後退  |
+| 駐車、乗降、シートベルト     | Space、Q、B                                           |
+| ウインカー、ライト、ワイパー | コンマとピリオド、L、Tab                              |
+| 目的地を検索して自動運転     | M で検索、Enter で決定、J で切替                      |
+| 視点、時間帯、天気           | C または V、T、Y                                      |
+| 出発地を変える、道路に復帰   | X、R                                                  |
+| 撮影、操作一覧、出典         | 0、1、I                                               |
+| 一時停止、戻る               | P、Esc                                                |
+| 空から見る（俯瞰・遠景）     | C か V で視点を切替。ドラッグで回転、スクロールで高さ |
+
+- 画面の右端に、Web 版と同じ並びのボタン（ツールバー）が出ます。各ボタンにはキーキャップでキーを表示し、ポインタを乗せると左に説明が出ます。点いているスイッチ（自動運転、ハザード、合図、ライト、ハイビーム、ワイパー、ベルト、消音、ミニマップ、標高）は明るく塗られます。HUD は画面全体で拡縮するので、16:9・16:10・4:3 のどれでも 29 個を 3 列に並べます（Web 版は幅 1400 px 未満だと主な 15 個を 2 列）。ボタンの描き直しはログ `toolbar_drawn`（`buttons`・`wide`・`durationUs`）に出ます（点灯・大きさ・キー配置・徒歩が変わった時だけで、ポインタが別のボタンへ移っただけの描き直しでは出しません）。徒歩中は、乗降のボタンが出ていない 2 列の時だけ自動運転のボタンが乗降になります。運転席視点では前が見えるように隠れます。設定の「ツールバー」で消すと、下部中央の 4 ボタン（ナビ・自動・視点・操作）に戻ります。
+- 視点は C で 追従 → 運転席 → ボンネット → 俯瞰 → 遠景 と進み、V で戻ります。俯瞰と遠景で街を空から見られ、ドラッグで向きと傾き、スクロールで距離（高さ）を変えます。
 
 ## リンクで開く（URL スキーム）
 
@@ -101,6 +105,7 @@ out/drive --cli --session demo shutdown
 - 応答の `ok` と `state` を読み、失敗なら `error.code` と `error.message` を確認します。シナリオの途中で失敗すると後続の応答も記録し、終了コードで失敗を返します。
 - `configure` の `graphics` は設定画面の「画質」です。`{"preset":"low"}` のようにプリセット（`ultra`・`high`・`medium`・`low`、Web 版の `src/graphics.ts` の PRESETS）を当て、`{"resolution":"2"}` のように行を 1 つずつ変えます。両方あればプリセットを先に当てます。行と値はビルド時に `graphics.ts` から読むので（[GraphicsRules.cmake](GraphicsRules.cmake)）、Mac で描画に効く行だけを受け付け、知らない行・値・プリセットは要求全体を `unknown_graphics` で断ります（エラー文に有効な値を並べます）。いまの行は `resolution`（1280 × 720 の `2.25`・`2`・`1.5`・`1`・`0.75` 倍 = 1620p・1440p・1080p・720p・540p。`2.25` は Mac だけの段でどのプリセットにも当たらずカスタム）、`shadows`（影の地図の一辺 `4096`・`2048`・`1024`・`off`）、`bloom`（`high`・`low`・`off`）、`reflections`（空の映り込み `high`・`low`・`off`。`high` は車が 1.65 m 動くか時刻が進むと街のキューブを描き直し、`low` はその幅を Web の REFLECTIONS の比で 3 倍にし、`off` はキューブを描かず、Web の灰色のスタジオ光を時刻・天気・トンネルで暗くして映します）、`windows`（夜の窓 `rooms`・`lit`・`flat`。`rooms` は店先の奥の部屋まで、`lit` は部屋を描かず点灯のばらつきだけ、`flat` は点いた窓を 1 色に）、`wetRoads`（雨の路面 `full`・`simple`・`off`。`full` は水たまりと波紋、`simple` は濡れた色と艶だけ、`off` は乾いた路面）、`rainGlass`（`on`・`off`）、`traffic`（車と歩行者の数 `many`・`normal`・`few`。Web の `device.ts` の TRAFFIC の比で、Mac の上限（車 62 台、歩行者 52・95・65 人）を `normal` に対し `few` は車 28 台・歩行者半分、`many` は車 92 台・歩行者 1.4 倍にします。`many` でも張り直しの直後は `normal` と同じ 62 台で、残りは走行中の補充で数秒〜十数秒かけて増えます（街の差し替えのたびの張り直しを `normal` と同じ長さに保つため）。Web は再読み込みで反映しますが、Mac は交通が ON ならその場で張り直し、ログに `traffic_spawned` を残します）、`antialias`（`on`・`off`。4× MSAA。次回の起動で反映し、窓なしの API では次の `capture` が描画を作り直します）です。既定は 高（1080p・影 2048・映り込み high・ブルーム high・窓 rooms・路面 full・雨粒あり・交通 normal・AA あり、移植前と同じ絵と台数）。`capture` の `render` に実際に描いた `msaa`・`shadowMap`（影なしは 0）・`reflections`・`bloom`・`windows`・`wetRoads`・`rainGlass` が入ります。`state.options.graphics` に `preset`（どれにも一致しなければ `custom`）・各行の値・描画先の画素数 `target`・次回起動で反映する行が変わったか `restartRequired` が入り、変更はログの `graphics_changed` に残ります。デスクトップの窓も `--serve --window` の窓もこの画素数で描き、`capture` の大きさは変わりません。CLI では `out/drive --cli --session demo configure graphics='{"preset":"low"}'` と書きます。設定画面の「画質」の行とタイトルの「画質」の行は画質画面（`state.screen` が `graphics`）を開き、`action` の `graphics` も同じです。画質画面は Web 版の 設定 › 画質（`graphicsPanel.ts`）と同じく先頭がプリセット、続いて Mac で描画に効く行が `graphics.ts` の順に並び、クリックで次の選択肢に進みます（`action` の `graphicsPreset` は 最高→高→中→低 の順でカスタムは選べず、`graphicsItem` は `index` の行を進めます。`index` が無いときと行の外のときは `unknown_graphics`）。次回の起動で反映する行には「＊」が付き、起動時から変わると「アプリを再起動すると反映されます」と出ます。戻るは開いた画面（設定かタイトル）に戻ります。[settings.jsonl](tests/settings.jsonl)、[settings-refused.jsonl](tests/settings-refused.jsonl)
 - `configure` の `bloom`（`high`・`low`・`off`）は画質の行 `bloom`（画質画面の「光のにじみ（ブルーム）」）の旧来の書き方で、`graphics` の `bloom` と同じです。`state.optics.bloom` にしきい値と強さが入ります。`capture` に `measure`（`rect` は左上からの u0, v0, u1, v1、`above` は表示値）を付けると、矩形ごとの平均輝度・最大輝度・隣の画素との差・`above` 以上の画素の割合を `result.measures` に返します。[optics.jsonl](tests/optics.jsonl) が昼夜の例です。`just test-mac` の `optics-api` はスキーマと描いたパスの数、ブラーを描いたか、レンズフレアの CPU の値（太陽の画面上の位置、`inView`、夜の灯りのゴースト 0.5）、雨の運転席でガラスの水を描いたか（`glassPasses`）と、雨粒の設定を OFF→ON にした後に同じ状態を 4 枚撮って一致するかを、`just check-mac-optics` は画素（夜の明るさの増分、ブレーキ灯のにじみ、計器を覆わないこと、昼にほぼ変えないこと、ブラーの横の流れと消失点の鮮明さ、GPU が測った `sunSeen` とゴーストの明るさ、太陽が背後なら変えないこと、雨粒がガラスの細部を増やし計器盤を変えないこと、ブラーがワイパーの膜を鮮明にしないこと）を検査します。画素の検査は Metal で撮影するので ctest には入れていません（CI の仮想 GPU はテールランプなどを描かない。[knowledge](../knowledge/metal-desktop.md)）。
+- `state.toolbar` は右端のボタン列です。`visible`（道路の画面で HUD とツールバーが ON、運転席視点でない）、`wide`（全ボタンが出る広さか）、表示中の `buttons`（Web 版の名前 `id`、キーキャップ `key`、点灯 `active`、`click` にそのまま渡せる中心 `x`・`y`）が入り、隠れている間 `buttons` は空です。`configure` の `toolbar`（`state.options.toolbar`）と `action` の `toolbar` で切り替えます。[toolbar.jsonl](tests/toolbar.jsonl) が天気のボタンを押す例です。
 - `configure` の `motionBlur`（`strong`・`light`・`off`、既定は `light`）は設定画面の「ブラー（速度と旋回）」と同じです。40 km/h を超えると消失点（車の 300 m 先・1 m 上）へ向かって流れ、視点が回ると横に流れます。`state.optics.blur` は運転者の視点を 1920 × 1080 で描いたときの `{active, radial, swing, focus}`（`focus` は左上からの u, v、視界の外なら `null`）で、`capture` の `result.render.optics.blur` は撮った視点・大きさでの同じ値です。歩行中・タクシー・リプレイ・`view` を付けた撮影では掛かりません。運転席の計器とピラーはぼけません。
 - `configure` の `lensFlare`（`on`・`off`、既定は `on`）は設定画面の「レンズフレア」と同じです。太陽が画面にあると、中心を通る線上のゴースト・太陽のまわりの輪・光条を足し、夜は街灯や前照灯のゴーストを足します（光のにじみ が なし のときは出ません）。`state.optics.flare` は運転者の視点を 1920 × 1080 で描いたときの `{inView, sunUv, cap, ghosts}`（CPU の値。`sunUv` は左上からの u, v、測らないときは `null`）で、`capture` の `result.render.optics.flare` は撮った視点での同じ値に、GPU が太陽の円盤のうち見えていると測った割合 `sunSeen` を足したものです。建物・車内の屋根やピラー・雲が太陽を隠すと `sunSeen` が 0 になり、フレアは描かれません。デスクトップの画面では Web と同じく測った値を 0.08 s かけてならします（電柱が一瞬横切ってもフレアは消えません）。`capture` は 1 フレームで撮るので、ならさない値です。
 - `configure` の `farLights`（`full`・`simple`・`off`、既定は `full`）は設定画面の「遠くの車の光（夜）」の 遠（8 km）・近（3.5 km）・なし と同じで、`action` の `farLights` は順に切り替えます。`capture` の `result.render.farLightSlots` が描いた枠の数で、昼と なし では 0 です。後方ミラーには描きません。
