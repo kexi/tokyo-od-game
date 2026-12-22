@@ -528,8 +528,10 @@ struct Graph {
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
+    // The route to `goal`, in the lanes the lane plan takes (LanePlan.hpp), or with `laned` false in the
+    // leftmost lane of every road (Guidance::planDrive's fallback where the planned lanes meet a wall).
     Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
-               std::span<const Step> blocked = {}) const;
+               std::span<const Step> blocked = {}, bool laned = true) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
     // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`

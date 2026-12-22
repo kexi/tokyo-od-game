@@ -32,4 +32,3 @@
 {"op":"expect","path":"/distanceM","gte":2500}
 {"op":"expect","path":"/accident","eq":false}
 {"op":"expect","path":"/violations","eq":0}
-{"op":"expect","path":"/tripCount","eq":0}

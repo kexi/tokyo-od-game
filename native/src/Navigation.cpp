@@ -600,7 +600,7 @@ Route Graph::trace(const vector<Step>& steps, float start, float end, const Lane
 }
 
 Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> layer,
-                  std::span<const Step> blocked) const {
+                  std::span<const Step> blocked, bool laned) const {
     const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
         return {};
@@ -756,6 +756,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         steps.push_back(stepAt(k));
     std::reverse(steps.begin(), steps.end());
     auto route = trace(steps, start.along, end);
+    if (!laned)
+        return route;
     // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions judged as
     // the 合図 check judges them, from the lane the car is in. Why only here, not for follow(): it draws the
     // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for.

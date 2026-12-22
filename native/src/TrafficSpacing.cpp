@@ -605,15 +605,16 @@ float yieldToVehicle(const Traffic::Driver& other, const Pose& car, float speed,
 
 namespace {
 // A car of the traffic whose route goes across into where the player's car stands now, from beside it or
-// out of line behind it, stops short of it. 蔵前四丁目 (measure-offline-routes, b9): the autopilot in the
-// right lane of a one-way street got ready to turn right (the lane plan) past a car standing in the left
-// lane, which then turned right as well from there, 2–4 m behind and abreast of it, at its full speed
-// until the last step, and touched it. 駒形一丁目: a car in the kerb lane moved 1.6 m right at a joint into
-// the autopilot changing lanes beside it. Why not turnConflict, which weighs paths: it leaves out two
-// cars going the same way. Why not the following's band (speedBehind): it looks along the heading, which
-// the route turns or shifts away from. Why not a car in line with the player ahead of it: following
-// gives it room at the player's speed, while this takes the player as standing. The clearance and the
-// look ahead are this build's, as the traffic's other stops (no rule of the Web's traffic to read).
+// out of line behind it (not one the player waits for), stops short of it. 蔵前四丁目
+// (measure-offline-routes, b9): the autopilot in the right lane of a one-way street got ready to turn right
+// (the lane plan) past a car standing in the left lane, which then turned right as well from there, 2–4 m
+// behind and abreast of it, at its full speed until the last step, and touched it. 駒形一丁目: a car in the
+// kerb lane moved 1.6 m right at a joint into the autopilot changing lanes beside it. Why not turnConflict,
+// which weighs paths: it leaves out two cars going the same way. Why not the following's band (speedBehind):
+// it looks along the heading, which the route turns or shifts away from. Why not a car in line with the
+// player ahead of it: following gives it room at the player's speed, while this takes the player as standing.
+// The clearance and the look ahead are this build's, as the traffic's other stops (no rule of the Web's
+// traffic to read).
 float convergingSpeed(const Traffic::Driver& agent, const Pose& player) {
     constexpr float clearance = .3f, nearM = 30, lookSeconds = 2, lookLeastM = 12, stepM = .5f;
     const auto& guide = agent.guide;
@@ -627,6 +628,21 @@ float convergingSpeed(const Traffic::Driver& agent, const Pose& player) {
     const bool behind = dot(diff, dir) < -body.halfLength;
     const bool inLine = std::abs(dot(diff, left(dir))) < body::IN_LANE;
     if (behind || inLine)
+        return 100;
+    // A car the player waits for is left to the player's own following: its centre past the player's
+    // along its own way, and its body in the player's way ahead. Holding it for the player as well left
+    // the two waiting for each other (measure-offline-routes 1-3: a car 1.9 m ahead and 2.3 m left of the
+    // autopilot getting ready to turn right, 17° right of it, its front corner across the autopilot's
+    // way; both at 0 for 110 s, b9). Why not every car whose centre is ahead along the player's heading:
+    // the player turning right faces across the kerb lane, and in 蔵前's shape (checkConvergingTurn) the
+    // car coming on behind it was then ahead along that heading and came within 0.3 m of it. Why not the
+    // player's way alone: the nose of a car still beside it, moving across (駒形), reaches into that way too,
+    // and its centre is not yet past.
+    const Point facing = heading(player.yaw);
+    BodySweep way(player.p, facing, player.height, playerBody);
+    way.destination = player.p + facing * lookLeastM;
+    const bool waitedFor = dot(diff, dir) < 0 && way.vehicle(agent.pose, body).has_value();
+    if (waitedFor)
         return 100;
     const VehicleBody wider{playerBody.halfLength + clearance, playerBody.halfWidth + clearance};
     const float reach = std::min(guide.remaining(), lookLeastM + agent.speed * lookSeconds);
@@ -659,13 +675,12 @@ float Traffic::yieldToPlayer(const Driver& agent, const Player& user, const Guid
     return std::min(limit, safe);
 }
 
-float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver* me,
-                         const Guidance* pilot) const {
+float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver* me, const Guidance* pilot,
+                         int* waitsOn) const {
     float limit = 100;
     const Point offset = pilot ? car.p - pilot->route.sample(pilot->along) : Point{};
-    for (const auto& other : cars) {
-        if (&other == me || squared(other.pose.p - car.p) > 64 * 64)
-            continue;
+    // Each car's own limit, apart: the one that sets the least is the car this one waits on.
+    const auto consider = [&](const Driver& other) {
         if (pilot) {
             const bool sameLevel = std::abs(other.pose.height - car.height) < 2.25f;
             const auto across = sameLevel ? rightTurnSpeed(*pilot, nose, other) : std::nullopt;
@@ -676,13 +691,13 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
             if (turn) {
                 limit = std::min(limit, turn->player);
                 if (turn->passing)
-                    continue;
+                    return;
                 // With an oncoming vehicle stopped for us, projecting our
                 // current heading straight across a bend can stall both cars.
                 const bool yielding = turn->other < .25f && other.speed < .25f;
                 if (yielding) {
                     limit = std::min(limit, passingSpeed({*pilot, offset}, car, speed, nose, other));
-                    continue;
+                    return;
                 }
             } else if (sameLevel && ahead > 0)
                 limit = std::min(limit, mergingSpeed({*pilot, offset}, speed, nose, other));
@@ -691,12 +706,12 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
             const auto turn = turnConflict(me->guide, car, speed, nose, other, cars, me);
             if (turn) {
                 limit = std::min(limit, turn->player);
-                continue;
+                return;
             }
             const auto crossing = crossingSpeed(*me, other);
             if (crossing) {
                 limit = std::min(limit, *crossing);
-                continue;
+                return;
             }
         }
         // A shallow angle already puts the far corner into our path. The old
@@ -710,7 +725,17 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
             std::max(body::IN_LANE, own + body::OTHER_WIDTH_HALF) + shape.widthBeyond(vehicle, path);
         limit = std::min(limit, speedBehind(car, speed, nose, other.pose.p, other.pose.height,
                                             std::max(0.f, other.speed * angle), radius, width));
+    };
+    for (const auto& other : cars) {
+        if (&other == me || squared(other.pose.p - car.p) > 64 * 64)
+            continue;
+        const float before = limit;
+        consider(other);
+        const bool tighter = limit < before;
+        if (tighter && waitsOn)
+            *waitsOn = other.id;
     }
+    const float byCars = limit;
     const auto body = me ? me->dimensions() : playerBody;
     const auto* path = me ? &me->guide : pilot;
     for (const auto& person : people) {
@@ -733,6 +758,9 @@ float Traffic::safeSpeed(const Pose& car, float speed, float nose, const Driver*
         const auto future = p + unit(person.end - person.start) * advance;
         limit = std::min(limit, speedBehind(car, speed, nose, future, person.pose.height, 0, .48f, 1.75f));
     }
+    const bool byPeople = limit < byCars;
+    if (byPeople && waitsOn)
+        *waitsOn = 0;
     return limit;
 }
 } // namespace tokyo

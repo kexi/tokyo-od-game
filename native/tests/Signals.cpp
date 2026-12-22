@@ -2550,46 +2550,120 @@ void checkPilotLanePlan(const Catalog& catalog) {
     }
 }
 
-// Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not pass
-// the slow car it was following in the kerb lane.
-void checkPilotKeepsBehind(const Catalog& catalog) {
-    const float width = 2 * 7 + .55f;
-    const auto city =
-        network(under({street({0, -400}, {0, 200}, width, 2, 50), street({0, 200}, {0, 400}, width, 2, 50),
-                       street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)},
-                      rules::noOvertakeCode));
+// Guidance::planDrive: where the lane plan's right lane meets a wall before a right turn and the leftmost
+// lane does not, the autopilot's route keeps the leftmost lane on the same roads rather than blocking the
+// road and going round.
+void checkLanePlanWall() {
+    constexpr float wallAt = 170;
+    auto city = avenueWithTurn(3);
     const auto& road = roadAt(city, {0, -100});
     const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
-    Game g(catalog, city);
-    g.prefs.traffic = true;
-    g.prefs.rules = true;
-    g.reset({road.laneOffset(north, 0), -100}, {0, 1});
-    g.setScreen(Screen::Road);
-    g.traffic.cars.clear();
-    g.traffic.people.clear();
-    g.traffic.replenish = 300;
-    Traffic::Driver slow;
-    slow.id = 1;
-    slow.pose.model = "traffic";
-    slow.limit = .3f;
-    Route ahead;
-    for (int metre = 0; metre < 480; ++metre)
-        ahead.append({road.laneOffset(north, 0), -70 + float(metre)},
-                     {city.graph.locate({0, -70 + float(metre)}, 5, {0, 1}).step});
-    slow.guide.install(city, std::move(ahead), slow.dimensions(), false);
-    slow.pose.p = slow.guide.route.sample(0);
-    slow.pose.yaw = yawOf({0, 1});
-    slow.speed = 50 * .3f / 3.6f;
-    g.traffic.cars.push_back(std::move(slow));
-    g.guideTo({westbound(-120), "終点", "point", ""});
-    g.action(Action::Pilot);
-    require(g.automatic, "the pilot sets off behind the slow car");
-    for (int tick = 0; tick < 150 * Game::frequency && g.automatic; ++tick)
-        g.update(dt);
-    require(
-        countKind(g, law::Kind::overtake) == 0 && !g.accident,
-        "moving across to the right lane for a right turn under 追越し禁止, the pilot does not pass the slow "
-        "car it was following");
+    const float leftmost = road.laneOffset(north, 0), rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    Pose car;
+    car.p = {leftmost, -100};
+    car.yaw = yawOf({0, 1});
+    const auto direct = city.graph.plan(car.p, {0, 1}, westbound(-150));
+    // The x the route has where it passes the wall's z on the approach.
+    const auto sideAtWall = [&](const Route& route) {
+        return route.sample(route.project({leftmost, wallAt}, 0, 300)).x;
+    };
+    {
+        Guidance clear;
+        clear.planDrive(city, car, 0, westbound(-150));
+        require(
+            !clear.blockedAt && std::abs(sideAtWall(clear.route) - rightmost) < .5f,
+            "without a wall the autopilot's route is in the rightmost of three lanes 30 m before the turn");
+    }
+    // A wall across the rightmost lane only, 5 cm short of its lines.
+    city.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3, Struck::Post);
+    Guidance guide;
+    guide.planDrive(city, car, 0, westbound(-150));
+    require(!guide.blockedAt && guide.route.steps == direct.steps &&
+                std::abs(sideAtWall(guide.route) - leftmost) < .5f &&
+                distance(guide.route.path.back(), westbound(-150)) < Route::arrivalRadius,
+            "with the rightmost lane walled 30 m before the turn the route keeps the same roads in the "
+            "leftmost lane, not blocked and not round another way");
+}
+
+// Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
+// level with the slow car it was following in the kerb lane where that lane is nearer than the rule's
+// beside (OvertakeLaw, overtakeBesideM), and passes it where it is farther.
+void checkPilotKeepsBehind(const Catalog& catalog) {
+    for (const int lanes : {2, 3}) {
+        const float width = float(lanes) * 7 + .55f;
+        const auto city = network(under(
+            {street({0, -400}, {0, 200}, width, lanes, 50), street({0, 200}, {0, 400}, width, lanes, 50),
+             street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)},
+            rules::noOvertakeCode));
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        // 3.6 m across to the right lane of two, 7.2 m to that of three: 2.4 m inside and 1.2 m outside the
+        // rule's beside, clear of the 6 m line either way.
+        const float across = road.laneOffset(north, 0) - road.laneOffset(north, lanes - 1);
+        const bool beside = std::abs(across) < law::overtakeBesideM;
+        Game g(catalog, city);
+        g.prefs.traffic = true;
+        g.prefs.rules = true;
+        g.reset({road.laneOffset(north, 0), -100}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.traffic.cars.clear();
+        g.traffic.people.clear();
+        g.traffic.replenish = 300;
+        Traffic::Driver slow;
+        slow.id = 1;
+        slow.pose.model = "traffic";
+        slow.limit = .3f;
+        Route ahead;
+        for (int metre = 0; metre < 480; ++metre)
+            ahead.append({road.laneOffset(north, 0), -70 + float(metre)},
+                         {city.graph.locate({0, -70 + float(metre)}, 5, {0, 1}).step});
+        slow.guide.install(city, std::move(ahead), slow.dimensions(), false);
+        slow.pose.p = slow.guide.route.sample(0);
+        slow.pose.yaw = yawOf({0, 1});
+        slow.speed = 50 * .3f / 3.6f;
+        g.traffic.cars.push_back(std::move(slow));
+        g.guideTo({westbound(-120), "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic, "the pilot sets off behind the slow car");
+        // When (s) the pilot was last right behind the slow car in its line, and when it first drew level
+        // with it (its centre at or past that car's) on the approach.
+        float lastInLine = 0;
+        std::optional<float> level;
+        for (int tick = 0; tick < 150 * Game::frequency && g.automatic; ++tick) {
+            g.update(dt);
+            const float now = float(tick) / Game::frequency;
+            const auto other = std::ranges::find(g.traffic.cars, 1, &Traffic::Driver::id);
+            const bool approaching = other != g.traffic.cars.end() && g.position().z < 200 - 15;
+            if (!approaching)
+                continue;
+            const Point rel = other->pose.p - g.position();
+            const bool inLine =
+                rel.z > 0 && rel.z < law::overtakeBehindM && std::abs(rel.x) < law::overtakeInLineM;
+            if (inLine)
+                lastInLine = now;
+            if (!level && rel.z <= 0)
+                level = now;
+        }
+        require(
+            countKind(g, law::Kind::overtake) == 0 && !g.accident,
+            "moving across to the right lane for a right turn under 追越し禁止, the pilot is booked for no "
+            "overtaking");
+        // Held, it draws level only as the rule stops counting the car, OVERTAKE_WINDOW after it was last
+        // behind it in line; 2 s short of that, as the rule reads "in line" along the pilot's turned heading
+        // and lets go a little before this test's straight count does (14.4 s held, 11.0 s not, here).
+        const float heldAtLeast = law::overtakeWindowMs / 1000 - 2;
+        if (beside)
+            require(
+                level && *level - lastInLine > heldAtLeast,
+                "with the right lane nearer than the rule's beside, the pilot does not draw level with the "
+                "slow car it was following while the rule still counts it");
+        else
+            require(
+                level && *level - lastInLine < heldAtLeast,
+                "with the right lane farther than the rule's beside, the pilot is not held behind the slow "
+                "car and draws level with it sooner");
+    }
 }
 
 void checkDividedCarriageways(const Catalog& catalog) {
@@ -2622,6 +2696,15 @@ void checkDividedCarriageways(const Catalog& catalog) {
             "the autopilot in the right lane of a divided street is found on the carriageway of its route, "
             "though "
             "nearer the other's centre line");
+    // The same way put in by hand, without steps: no carriageway to read from it.
+    Route bare;
+    for (const Point q : path.path)
+        bare.append(q);
+    g.guide.route = bare;
+    g.guide.along = bare.project(p);
+    require(g.lawLocate(p, {1, 0}).step.edge == westEdge,
+            "the autopilot on a route without steps is found by the nearer centre line, as a driver without "
+            "it");
     g.automatic = false;
     require(
         g.lawLocate(p, {1, 0}).step.edge == westEdge,
@@ -2698,6 +2781,7 @@ void checkSignals(const Catalog& catalog) {
     checkOvertakeMemory();
     checkPilotFollows(catalog);
     checkLanePlan();
+    checkLanePlanWall();
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);
