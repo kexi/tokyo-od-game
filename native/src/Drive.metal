@@ -303,11 +303,16 @@ float2 windowReach(texture2d_array<float> images,float2 uv) {
     return float2(smoothstep(PANE_glassLod.x,PANE_glassLod.y,images.calculate_clamped_lod(tileSampler,uv)),
                   smoothstep(NEAR_WINDOWS_fadeFrom,NEAR_WINDOWS_fadeTo,max(fw.x,fw.y)));
 }
-// 夜の窓 flat: every lit pane one colour, facade.ts FLAT_WINDOWS' hue at the luminance of the Mac's mean
-// office pane. Why not the Web's gain: it is for the Web's lamps (USE_POWER), not the Mac's PANE_level.
-float3 flatPane() {
-    const float3 luma=float3(.2126,.7152,.0722);
-    return FLAT_WINDOWS_colour*(dot(paneMean(false),luma)/dot(FLAT_WINDOWS_colour,luma));
+// 夜の窓 flat: every lit pane one colour, facade.ts FLAT_WINDOWS' hue at a luminance. flatHue is the hue at a
+// luminance of 1; flatPane the use's mean pane (paneMean, homes or not) in it, so a flat wall adds the light
+// the far skyline adds for the same use. Why not the Web's gain: it is for the Web's lamps (USE_POWER), not
+// the Mac's PANE_level. Why not the offices' mean for homes too: their panes are some 13 % dimmer.
+constant float3 LUMA=float3(.2126,.7152,.0722);
+float3 flatHue(float luminance) {
+    return FLAT_WINDOWS_colour*(luminance/dot(FLAT_WINDOWS_colour,LUMA));
+}
+float3 flatPane(bool home) {
+    return flatHue(dot(paneMean(home),LUMA));
 }
 // A façade's windows at a texel: pane by pane (its lamp's tone, blind and draw; lit by the building's share
 // of the hour and the floor's), the glass where the mask is open; going over to their average as `reach` grows: the
@@ -331,7 +336,7 @@ float3 windowLight(Varying v,float mask,float2 reach,float2 rate,float day,float
     const float tone=hash(pane+12.47);
     const float3 temperature=mix(PANE_warm,PANE_cool,span.x+tone*span.y);
     const float blind=mix(1.,PANE_blindPass,smoothstep(0.,.014,tone*PANE_blindReach-fract(v.uv.y*4.)));
-    const float3 lamp=windows==0u?flatPane():
+    const float3 lamp=windows==0u?flatPane(home):
         mix(temperature*blind*(PANE_level.x+variation*PANE_level.y),paneMean(home),reach.y);
     return lamp*on*glass*(1.-day+dusk*.32);
 }
@@ -407,10 +412,14 @@ float3 interior(float2 entry,float2 slope,float span,float seed,float pixel,bool
     return mix(room,float3(.265,.17,.105)+.96*lightEdge,desk*step(counterZ,travel));
 }
 
-// `rooms`: 夜の窓 rooms, the only level that draws the room behind the glass (interior).
+// `windows`: 夜の窓's level. rooms (2) is the only one that draws the room behind the glass (interior);
+// flat (0) lights the shop fronts in flatHue at their tint's luminance, as facade.ts's flat lights the shop
+// band in FLAT_WINDOWS' one colour (fLit = fShopOpen). Why not drop the tint's luminance too: the bays'
+// brightness is the shops' share of the hour and the day, which flat keeps for the upper floors as well.
 void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,float facing,
-                 float pixel,float day,float dusk,float share,bool rooms,thread float3& albedo,thread float3& env,
+                 float pixel,float day,float dusk,float share,uint windows,thread float3& albedo,thread float3& env,
                  thread float3& emission) {
+    const bool rooms=windows==2u;
     const float near=1.-smoothstep(47.,82.,dist);
     const float seed=hash(floor(v.color.rg*151.));
     const bool shop=v.kind==ShopWall;
@@ -420,7 +429,8 @@ void groundFloor(Varying v,float3 view,float3 reflected,float height,float dist,
     const float body=x-bay*span;
     const float tone=hash(float2(bay,seed));
     const float open=smoothstep(-.018,.018,share-hash(float2(bay+3.7,seed)));
-    const float3 tint=mix(float3(1.,.62,.33),float3(.77,.89,1.),tone*.72+(shop?0.:.24));
+    const float3 tone3=mix(float3(1.,.62,.33),float3(.77,.89,1.),tone*.72+(shop?0.:.24));
+    const float3 tint=windows==0u?flatHue(dot(tone3,LUMA)):tone3;
     const float3 ambient=tint*(.025+.06*day+(.22+.09*dusk)*open);
     const float y=height-.19;
     const float aa=clamp(.58*pixel,.001,.12);
@@ -534,8 +544,7 @@ float3 airlight(float3 toward,constant Globals& g) {
 // LIGHT_FLOOR of itself through any depth, and at the far ground's end all is haze (the linear floor).
 float3 hazed(float3 col,float3 ray,float3 air,constant Globals& g) {
     const float4 haze=g.controls.w>1.5?AIR_RAIN:AIR_CLEAR;
-    const float3 luma=float3(.2126,.7152,.0722);
-    const float through=smoothstep(PIERCE_FROM,PIERCE_FULL,dot(col,luma)/max(dot(air,luma),1e-4));
+    const float through=smoothstep(PIERCE_FROM,PIERCE_FULL,dot(col,LUMA)/max(dot(air,LUMA),1e-4));
     const float veil=(1.-exp(-opticalDepth(ray,g.eye.y,haze.xyz)))*(1.-LIGHT_FLOOR*through);
     const float floor=saturate((length(ray)-FLOOR_FROM*haze.w)/((1.-FLOOR_FROM)*haze.w));
     return mix(col,air,max(veil,floor));
@@ -642,7 +651,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         } else if(height<3.44) {
             const float pixel=2.*dist/(g.display.y*g.forward.w*max(facing,.2));
             groundFloor(v,view,skyline,height,dist,facing,pixel,day,dusk,k==ShopWall?g.controls.x:rate.x,
-                        levels.y==2u,albedo,env,emission);
+                        levels.y,albedo,env,emission);
         }
     }
     if(k==Asphalt){
