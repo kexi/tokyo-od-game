@@ -11,8 +11,9 @@ double tidy(double value) {
 // (Building::roofAt, its faces) higher than the part's foot in a building whose foot is under the
 // part's top. Why not City::inBuilding or Building::covers: those ask the outline of the walls Tiles.cpp
 // kept, which an audit asking the same outline as the plan once did passed in every building that lost
-// its walls (台東区's PLATEAU leans them a few cm). Why a grid of points and not the plan's overlap of
-// the part's rectangle with the faces: counted another way, a slip in either shows.
+// its walls (台東区's PLATEAU leans them a few cm). It reads the same faces as the plan's probe does
+// (Building::roofAt), but by a grid of points where the plan overlaps the part's rectangle with them:
+// a slip in either way of counting shows.
 bool inDrawnBuilding(const City& city, const chain::Part& part) {
     constexpr int steps = 15;
     constexpr float tolerance = .05f;
@@ -109,11 +110,12 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
             ++built[chain::name(spot.built)];
         if (spot.skip != chain::Skip::none)
             ++skipped[chain::name(spot.skip)];
-        // A store front and a station's band hang on a wall, their backs on it: only what stands free
-        // is asked whether it reaches into a building.
-        const bool standsFree = spot.built == chain::Built::pole || spot.built == chain::Built::canopy;
         for (const auto& part : spot.parts) {
-            const bool indoors = standsFree && inDrawnBuilding(city, part);
+            // A store front's band, glass and skirt and a station's band hang on a wall, their backs on it;
+            // the price sign beside a station's band stands free like any pole sign.
+            const bool sign = part.face == chain::Cell::pole || part.face == chain::Cell::panel;
+            const bool onWall = spot.built == chain::Built::front && !part.solid && !sign;
+            const bool indoors = !onWall && inDrawnBuilding(city, part);
             if (!part.solid) {
                 signsInBuilding += int(indoors);
                 continue;

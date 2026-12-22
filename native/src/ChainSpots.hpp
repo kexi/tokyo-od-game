@@ -90,8 +90,8 @@ struct Probe {
     // cuts or 歩道 to ask, so it is always true there; the City's keeps the foot off them (ChainSpots.cpp).
     virtual bool fits(const Part&) const { return true; }
     // Whether a sign's face or panel reaches into a building. The Web asks one ray along the face's
-    // middle (poleAt's `behind`), which misses a building's corner beside it; the City's tests the face's
-    // corners against the buildings' outlines.
+    // middle (poleAt's `behind`), which misses a building's corner beside it; the City's overlaps the
+    // part's rectangle with the buildings' drawn roofs.
     virtual bool inBuilding(const Part&) const { return false; }
 };
 struct Plan {
