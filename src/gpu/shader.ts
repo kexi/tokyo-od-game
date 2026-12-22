@@ -1,5 +1,5 @@
 import { Color, Matrix4, Vector2, Vector3, Vector4, type Matrix3 } from "./math";
-import type { Camera } from "./scene";
+import type { Camera, Mesh } from "./scene";
 import type { Material, Texture } from "./material";
 
 // Game shaders are expressions. Emit a shared subexpression once in its lexical
@@ -24,7 +24,11 @@ export type NodeBuilder = {
   material: Material;
 };
 type Value = number | Vector2 | Vector3 | Vector4 | Color | Matrix4;
-type Input = { value: Value | Value[] };
+type Input = {
+  value: Value | Value[];
+  /** Called with each mesh as its draw is written; what it returns is the value for that draw. */
+  objectUpdate?: ((mesh: Mesh) => Value | Value[]) | null;
+};
 export type Binding = { source: Input; slot: number };
 // Kept per renderer. Shared values have one stable address across all the
 // pipelines in a view, even when their material-specific inputs differ.
@@ -562,9 +566,14 @@ export function uniform<T extends Value>(value: T) {
   return new UniformNode<never, T extends number ? number : T>(value as T extends number ? number : T);
 }
 export function uniformArray<K extends Kind>(values: Value[], kind: K) {
-  const input = { value: values };
+  const input: Input = { value: values };
   let shared = false;
   return {
+    /** Gives each mesh values of its own (three's onObjectUpdate), as many as the array has. */
+    onObjectUpdate(update: (mesh: Mesh) => Value[]) {
+      input.objectUpdate = update;
+      return this;
+    },
     setGroup(group: typeof renderGroup) {
       shared = group === renderGroup;
       return this;

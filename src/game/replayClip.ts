@@ -17,8 +17,8 @@ import type { VehicleKind } from "./vehicleModels";
  * can be built again.
  */
 export type ActorDesc =
-  | { type: "vehicle"; kind: VehicleKind }
-  | { type: "lowCar"; color: number; taxi?: boolean }
+  | { type: "vehicle"; kind: VehicleKind; look?: number }
+  | { type: "lowCar"; color: number; taxi?: boolean; dirt?: number }
   /**
    * A person; `stroller` when they were pushing one, `bicycle` (its variant) when they had a bicycle:
    * a pavement one (Pedestrians.spawn) or a roadway rider (bicycles.ts, PR B1). main.ts buildActor

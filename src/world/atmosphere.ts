@@ -7,11 +7,11 @@ import {
   exp,
   float,
   fog,
+  inverseSqrt,
   length,
   max,
   output,
   positionWorld,
-  pow,
   rangeFogFactor,
   reference,
   renderGroup,
@@ -20,21 +20,25 @@ import {
   uniform,
   vec3,
 } from "../gpu/shader";
+import { HAZE_G, RAYLEIGH } from "./airModel";
 
 /**
- * Depth fog as the air does it, for every material with `fog` on (the scene's fogNode):
- * - Extinction follows Beer–Lambert, 1 − exp(−τ), with τ the optical depth along the view ray, so
- *   near things keep their contrast and the haze builds up with distance instead of a wall.
- * - The air thins with height (density σ₀·exp(−h/H)): τ is integrated along the ray, so the tops of
- *   towers stand out of the haze that swallows the streets at the same distance.
- * - σ₀ comes from the meteorological visibility V (Koschmieder: V = 3.912 / σ₀, the distance at which
- *   a black object's contrast falls to 2%).
- * - Looking towards the sun the haze glows (forward Mie scattering): a warm lobe around the sun.
- * - The fog colour is a radiance like the lit surfaces (the same value the water reflects as its
- *   horizon). Node materials mix the fog in linear light and the frame is tone-mapped once at the
- *   end (render/frame.ts), so the haze is tone-mapped exactly as the surface it veils. (The WebGL
- *   version tone-mapped the fog colour inside the chunk, because three's chunk ran after the
- *   surface's tone mapping; the sky's horizon haze, skyShader.ts, is mixed the same way as here.)
+ * Depth fog as the air does it, for every material with `fog` on (the scene's fogNode): the light of
+ * a surface dies out along the view ray and the air's own light takes its place, by the medium of
+ * airModel.ts (molecules and haze), the one the sky is drawn from (skyView.ts).
+ * - Extinction follows Beer–Lambert, 1 − exp(−τ), for each colour: blue goes first, so a far
+ *   dark wall turns blue before it turns pale, and a far lamp or a white wall turns warm.
+ * - The haze thins with height (exp(−h/H)): τ is integrated along the ray, so the tops of towers
+ *   stand out of the haze that swallows the streets at the same distance.
+ * - The haze comes from the meteorological visibility V (Koschmieder: V = 3.912 / σ₀, the distance at
+ *   which a black object's contrast falls to 2%).
+ * - The air's light is airModel.ts airlight: sunlight scattered once by the molecules and by the haze
+ *   (each by its phase function: bright and sun-coloured towards the sun), and everything scattered
+ *   more than once, the same from all sides. Environment.update sets the three every frame, with
+ *   the night's city glow and the rain in the last.
+ * - It is a radiance like the lit surfaces' (the water reflects it as its horizon). Node materials mix
+ *   the fog in linear light and the frame is tone-mapped once at the end (render/frame.ts), so
+ *   the haze is tone-mapped exactly as the surface it veils.
  * - A light much brighter than the haze around it keeps LIGHT_FLOOR of its radiance however far it
  *   is (lightsThrough): a floodlit tower in the rain at night, a lamp across the bay.
  * The old linear ramp (fogNear → fogFar) stays as a floor at the edge of the drawn world (the far
@@ -51,19 +55,28 @@ import {
  * uniforms below read them by reference (render group: uploaded once per render call).
  */
 export const ATMOSPHERE = {
-  /** x: σ₀ ground extinction (1/m); y: scale height H (m); z: ground height (m); w: 1 = on. */
-  fogAtmo: new Vector4(3.912 / 25000, 1200, 0, 1),
-  /** xyz: direction to the sun (or moon); w: strength of the glow around it. */
-  fogSun: new Vector4(0, 1, 0, 0),
-  /** Colour of the light scattered towards the viewer around the sun. */
-  fogSunColor: new Vector3(1, 0.85, 0.6),
+  /** x: unused; y: the haze's scale height H (m); z: ground height (m); w: unused. */
+  fogAtmo: new Vector4(0, 1200, 0, 1),
+  /** The haze's extinction at the ground (1/m) for red, green and blue. */
+  fogHaze: new Vector3(1, 1, 1).multiplyScalar(3.912 / 25000),
+  /** Unit vector to the sun. */
+  fogSun: new Vector3(0, 1, 0),
+  /** The air's own light (radiance), airModel.ts Airlight: by the molecules, times rayleighPhase… */
+  fogMolecules: new Vector3(),
+  /** …by the haze, times hazePhase… */
+  fogHazeLight: new Vector3(),
+  /** …and from all around alike: scattered again and again, the city's glow, the rain's grey. */
+  fogAround: new Vector3(),
 };
 
 /** The fog's shared parameters as TSL uniforms (the sky's horizon haze reads them too). */
 export const FOG_UNIFORMS = {
   atmo: uniform(ATMOSPHERE.fogAtmo).setGroup(renderGroup),
+  haze: uniform(ATMOSPHERE.fogHaze).setGroup(renderGroup),
   sun: uniform(ATMOSPHERE.fogSun).setGroup(renderGroup),
-  sunColor: uniform(ATMOSPHERE.fogSunColor).setGroup(renderGroup),
+  molecules: uniform(ATMOSPHERE.fogMolecules).setGroup(renderGroup),
+  hazeLight: uniform(ATMOSPHERE.fogHazeLight).setGroup(renderGroup),
+  around: uniform(ATMOSPHERE.fogAround).setGroup(renderGroup),
 };
 
 /**
@@ -107,15 +120,21 @@ export const LEVEL_RISE = 0.001;
 export const extinctionFor = (visibility: number) =>
   VISIBILITY_DEPTH / Math.max(LEAST_VISIBILITY, visibility);
 
-/**
- * The haze's colour along a view direction (unit vector): the fog's radiance plus the sun's
- * forward-scattered glow, a tight core and a broad warm lobe around it.
- */
-export function hazeTint(fogColor: Node<"vec3">, direction: Node<"vec3">): Node<"vec3"> {
+/** The air's own light towards the eye from a view direction (unit vector): airModel.ts airlight. */
+export function hazeTint(direction: Node<"vec3">): Node<"vec3"> {
   const u = FOG_UNIFORMS;
-  const mu = max(dot(direction, u.sun.xyz), 0);
-  const lobe = pow(mu, 24).mul(0.75).add(pow(mu, 4).mul(0.35));
-  return fogColor.add(u.sunColor.mul(u.sun.w).mul(lobe));
+  const c = dot(direction, u.sun);
+  const byMolecules = c
+    .mul(c)
+    .add(1)
+    .mul(3 / (16 * Math.PI));
+  const g2 = HAZE_G * HAZE_G;
+  // Henyey–Greenstein: 1 / x^1.5 as inverseSqrt(x) / x.
+  const x = float(1 + g2).sub(c.mul(2 * HAZE_G));
+  const byHaze = inverseSqrt(x)
+    .div(x)
+    .mul((1 - g2) / (4 * Math.PI));
+  return u.molecules.mul(byMolecules).add(u.hazeLight.mul(byHaze)).add(u.around);
 }
 
 /** A reference uploaded once per render call, as three's own scene fog does (ReferenceNode has
@@ -125,11 +144,12 @@ function perRender(node: unknown): Node {
 }
 
 /**
- * Optical depth of σ₀·exp(−h/H) from the eye (height h₀) along `ray` (of length `dist`, rising by Δh):
- * τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H). Near level rays take the series (the quotient
- * is 0/0 there; select keeps it out of the result).
+ * Optical depth, by colour, from the eye (height h₀) along `ray` (of length `dist`, rising by Δh):
+ * the haze's σ₀·exp(−h/H), τ = σ₀ · d · exp(−h₀/H) · (1 − exp(−Δh/H)) / (Δh/H), and the molecules',
+ * whose 8 km scale height is level over anything drawn. Near level rays take the series (the
+ * quotient is 0/0 there; select keeps it out of the result).
  */
-function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
+function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"vec3"> {
   const u = FOG_UNIFORMS;
   const k = ray.y.div(u.atmo.y);
   const rise = select(
@@ -138,7 +158,8 @@ function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
     float(1).sub(k.mul(0.5)),
   );
   const base = exp(max(cameraPosition.y.sub(u.atmo.z), 0).negate().div(u.atmo.y));
-  return u.atmo.x.mul(dist).mul(base).mul(rise);
+  const molecules = vec3(RAYLEIGH.r, RAYLEIGH.g, RAYLEIGH.b);
+  return u.haze.mul(base.mul(rise)).add(molecules).mul(dist);
 }
 
 /**
@@ -148,32 +169,26 @@ function opticalDepth(ray: Node<"vec3">, dist: Node<"float">): Node<"float"> {
  * second time.
  */
 export function lightThrough(ray: Node<"vec3">): Node<"float"> {
-  const veil = float(1).sub(exp(opticalDepth(ray, length(ray)).negate()));
-  const isOn = FOG_UNIFORMS.atmo.w.greaterThan(0.5);
-  return select(isOn, float(1).sub(veil.mul(1 - LIGHT_FLOOR)), float(1));
+  const veil = float(1).sub(exp(opticalDepth(ray, length(ray)).y.negate()));
+  return float(1).sub(veil.mul(1 - LIGHT_FLOOR));
 }
 
 /**
- * The scene's fog node (scene.fogNode) for a three Fog whose colour (a radiance), near and far the
- * environment sets: the linear ramp is the floor, the atmosphere's optical depth the rest.
+ * The scene's fog node (scene.fogNode) for a three Fog whose near and far the environment sets: the
+ * linear ramp is the floor, the air's optical depth the rest.
  */
 export function atmosphereFog(sceneFog: Fog): Node<"vec4"> {
-  const u = FOG_UNIFORMS;
-  const color = perRender(reference("color", "color", sceneFog)) as Node<"vec3">;
   const near = perRender(reference("near", "float", sceneFog)) as Node<"float">;
   const far = perRender(reference("far", "float", sceneFog)) as Node<"float">;
   const floorFactor = rangeFogFactor(near, far);
   const ray = positionWorld.sub(cameraPosition);
   const dist = length(ray);
   const tau = opticalDepth(ray, dist);
-  const isOn = u.atmo.w.greaterThan(0.5);
-  const direction = ray.div(max(dist, 1e-3));
-  const tint = select(isOn, hazeTint(color, direction), color);
+  const tint = hazeTint(ray.div(max(dist, 1e-3)));
   // How: `output` is the surface's colour (NodeMaterial.setupFog assigns it before the fog node).
   const luma = vec3(0.2126, 0.7152, 0.0722);
   const brightness = dot(output.rgb, luma).div(max(dot(tint, luma), 1e-4));
   const lightsThrough = smoothstep(PIERCE_FROM, PIERCE_FULL, brightness);
-  const veil = float(1).sub(exp(tau.negate())).mul(lightsThrough.mul(-LIGHT_FLOOR).add(1));
-  const factor = select(isOn, max(veil, floorFactor), floorFactor);
-  return fog(tint, factor);
+  const veil = vec3(1).sub(exp(tau.negate())).mul(lightsThrough.mul(-LIGHT_FLOOR).add(1));
+  return fog(tint, max(veil, floorFactor));
 }

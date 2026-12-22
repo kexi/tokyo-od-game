@@ -37,9 +37,9 @@ TEX = os.path.join(ROOT, "assets", "stroller", "textures")
 HUMAN_GLB = os.path.join(ROOT, "public", "models", "human.glb")
 
 # ---------------------------------------------------------------- pushing pose (human.py skeleton)
-# Shoulder pivots at (±0.235, 1.40, 0); the elbow is 0.27 below the shoulder and the hand
+# Shoulder pivots at (±0.185, 1.40, 0); the elbow is 0.27 below the shoulder and the hand
 # ellipsoid's centre 0.315 beyond the elbow along the forearm. human.ts bends joints about X only
-# (negative = forward), so the hands stay in the planes x = ±0.235.
+# (negative = forward) and turns the arms out at the shoulder to reach x = ±0.235 at the handle.
 SHOULDER_Y = 1.40
 HAND_X = 0.235
 UPPER_ARM = 0.27

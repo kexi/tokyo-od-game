@@ -173,6 +173,10 @@ class Frontages {
             if (size < STORE_WIDTH_least)
                 return false;
             const auto p = wall + front * (part.depth * .5f + .015f);
+            // Not over a made-up chain's store front (kerbsidePlan.ts hangFront's isOtherFront).
+            const bool chainFront = city.chainFront(p, size * .5f);
+            if (chainFront)
+                return false;
             return place(part, p, front, hash32(at.seed + 3), size / part.width);
         };
         const auto storeRoll = at.draw(2);
