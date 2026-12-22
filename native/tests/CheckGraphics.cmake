@@ -26,6 +26,9 @@ cmake_minimum_required(VERSION 3.24)
 #   level and downward, where the cube holds streets and walls, than the sky's horizon. Nor darker than
 #   six tenths of 高 on the car (0.216 against 0.268 when measured): a studio gone black would pass the
 #   upper bounds alone.
+# - 夜の窓 lit and flat light the near shop fronts, where 高 draws the rooms, no more than a tenth brighter
+#   than 高 there on a clear day and night, nor darker than seven tenths by day (the Web lowers a shop's
+#   light by day, and 高 keeps its rooms unlowered) or nine tenths at night.
 # - With SHELTER (studio-underpass.jsonl, on the saved map): in the underpass by day, なし lights the car
 #   no brighter than 高, whose cube holds the underpass: the studio is cut there as the sky is (car
 #   0.163 against 高's 0.176; 0.189 with the cut taken out, 0.238 with the sky's colour as before).
@@ -78,7 +81,7 @@ endforeach()
 foreach(id day-high day-low day-ultra day-high-again day-1024 day-shadowless day-high-back night-high night-low
         night-bloomless rain-high no-reflection low-reflection flat-windows lit-windows dry simple-wet rain-high-again
         glass-on glass-off day-reflectionless overhead-high overhead-reflectionless flat-reflectionless flat-windows-fresh
-        replay-high replay-low)
+        replay-high replay-low day-lit day-flat night-lit night-flat)
     if(NOT id IN_LIST captures)
         message(FATAL_ERROR "graphics.jsonl did not capture ${id}")
     endif()
@@ -104,6 +107,10 @@ expect_render(day-1024 4 1024 high ON)
 expect_render(day-shadowless 4 0 high ON)
 expect_render(day-high-back 4 2048 high ON)
 expect_render(night-high 4 2048 high ON)
+expect_render(day-lit 4 2048 high ON "high lit full")
+expect_render(day-flat 4 2048 high ON "high flat full")
+expect_render(night-lit 4 2048 high ON "high lit full")
+expect_render(night-flat 4 2048 high ON "high flat full")
 expect_render(night-low 1 0 off OFF "off flat simple")
 expect_render(night-bloomless 4 2048 off ON)
 expect_render(rain-high 4 2048 high ON)
@@ -190,6 +197,26 @@ foreach(rect leftShop rightShop upper)
     expect_studio_within("${luma_day-reflectionless_${rect}}" "${luma_day-high_${rect}}" "The clear day's ${rect}")
 endforeach()
 expect_studio_within("${luma_overhead-reflectionless}" "${luma_overhead-high}" "The clear day from overhead")
+# 夜の窓 lit and flat light the near shop fronts without 高's rooms, at the room's mean and by day lowered
+# as the Web lowers a shop's light (facade.ts SHOP_DAY_SHOWN): on a clear night within a tenth of 高's
+# rooms either way (1.05 and 1.01 when measured; 1.31 and 1.23 at the far light's .45), by day no brighter
+# than 高 by a tenth (0.77 and 0.74 measured, as 高 keeps its rooms unlowered; 1.19 and 1.17 before) and not
+# below seven tenths of it, which a shop front gone black would be.
+function(expect_shop_between id rect lowTenths highTenths)
+    math(EXPR shopTen "10 * ${luma_${id}_${rect}}")
+    string(REGEX REPLACE "-[a-z]+$" "-high" high "${id}")
+    math(EXPR highLow "${lowTenths} * ${luma_${high}_${rect}}")
+    math(EXPR highHigh "${highTenths} * ${luma_${high}_${rect}}")
+    if(shopTen LESS highLow OR shopTen GREATER highHigh)
+        message(FATAL_ERROR "${id}'s ${rect} (${luma_${id}_${rect}}) is not within ${lowTenths}/10 to ${highTenths}/10 of 高's rooms (${luma_${high}_${rect}}) in millionths of luma: the shop fronts without rooms glare or went dark")
+    endif()
+endfunction()
+foreach(level lit flat)
+    foreach(rect leftShop rightShop)
+        expect_shop_between(day-${level} ${rect} 7 11)
+        expect_shop_between(night-${level} ${rect} 9 11)
+    endforeach()
+endforeach()
 math(EXPR carOffTen "10 * ${luma_day-reflectionless_car}")
 math(EXPR carHighSix "6 * ${luma_day-high_car}")
 if(carOffTen LESS carHighSix)

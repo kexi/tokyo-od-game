@@ -1102,8 +1102,8 @@ const facadeNormal = Fn(() => {
   return select(isPane, tilted, normalView);
 })();
 
-/** Share of an open shop's night glow that shows through its window by day. */
-const SHOP_DAY_SHOWN = 0.12;
+/** Share of an open shop's night glow that shows through its window by day (also the Mac's shop fronts). */
+export const SHOP_DAY_SHOWN = 0.12;
 
 /**
  * Lit windows: the room behind near the camera, the flat glow further away, less what the glass

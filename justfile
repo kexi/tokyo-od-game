@@ -268,7 +268,7 @@ check-mac-farlights: build-mac
     @out/drive --script native/tests/farlights.jsonl --logs .qa/mac/farlights >.qa/mac/farlights.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/farlights.jsonl -DLOG=.qa/mac/farlights/latest.jsonl -P native/tests/CheckFarLights.cmake
 
-# 画質の高・低・最高と影の大きさ、雨の夜の空の映り込み・夜の窓・雨の路面の切り替え、晴れの昼と保存の地図のアンダーパスの映り込みなしを Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒・各面の段の実効値、作り直した影の地図と映り込みで同じ絵になること、明るさの増減、リプレイが今の画質で描くことを検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する（撮影は通ったら消す）
+# 画質の高・低・最高と影の大きさ、雨の夜の空の映り込み・夜の窓・雨の路面の切り替え、晴れの昼と保存の地図のアンダーパスの映り込みなし、晴れの昼と夜の夜の窓 lit・flat の店先を Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒・各面の段の実効値、作り直した影の地図と映り込みで同じ絵になること、明るさの増減、リプレイが今の画質で描くことを検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する（撮影は通ったら消す）
 check-mac-graphics tiles=".qa/mac/tiles": build-mac
     @rm -rf .qa/mac/graphics-shots
     @mkdir -p .qa/mac/graphics-shots
