@@ -36,6 +36,7 @@ import {
   inQuad,
   planSteps,
   railTileOf,
+  slabsOver,
   type LocalLevel,
   type LocalLine,
   type Pier,
@@ -45,6 +46,7 @@ import {
   type TrackPlan,
   type ViaductPlan,
 } from "./railViaductPlan";
+import type { DeckSlab } from "./signClash/rules";
 import {
   bankEdges,
   embankmentSteps,
@@ -384,6 +386,17 @@ export class RailViaducts {
     const p = new Vector3(x, 0, z).applyMatrix4(this.fromCurrent);
     for (const q of this.cover.get(coverKey(p.x, p.z)) ?? []) if (inQuad(q, p.x, p.z)) return true;
     return false;
+  }
+
+  /**
+   * The viaducts' decks over (x, z) (current frame), rail level to underside, for the clash rules
+   * X7・X8 (src/world/signClash). Not where the deck lies on the ground (`solid`).
+   */
+  slabsAt(x: number, z: number): DeckSlab[] {
+    if (!this.plan || !this.isOver(x, z)) return [];
+    const p = new Vector3(x, 0, z).applyMatrix4(this.fromCurrent);
+    const lift = new Vector3(p.x, 0, p.z).applyMatrix4(this.toCurrent).y;
+    return slabsOver(this.plan.tracks, p.x, p.z).map((s) => ({ top: s.top + lift, bottom: s.bottom + lift }));
   }
 
   /** What the last build found (tests, QA). */

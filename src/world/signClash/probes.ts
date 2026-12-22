@@ -1,6 +1,10 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../../expressway/assumptions";
+import { Vector3 } from "../../gpu";
 import type { DeckOverhead } from "../deckOverhead";
+import type { KerbLine } from "../kerbLine";
+import { carriagewayWidth } from "../laneChange";
+import type { RoadGraph } from "../roads";
 import type { DeckSlab } from "./rules";
 
 /**
@@ -17,6 +21,28 @@ import type { DeckSlab } from "./rules";
 export function deckSlabs(decks: DeckOverhead): (x: number, z: number) => DeckSlab[] {
   return (x, z) =>
     decks.viaductsOver(x, z, PARAPET_WIDTH.value).map((top) => ({ top, bottom: top - GIRDER_DEPTH.value }));
+}
+
+/**
+ * How far a point is inside a street's carriageway from its edge (m): its 幅員, but on the paving drawn
+ * only its lanes, as the things are placed (KerbLine.inRoad). Not a street in a tunnel: what stands
+ * over it stands on the ground above.
+ */
+export function carriagewayDepth(
+  graph: Pick<RoadGraph, "carriagewaysAt" | "nearestOn">,
+  kerb: Pick<KerbLine, "isPaving">,
+): (x: number, z: number) => number {
+  return (x, z) => {
+    const p = new Vector3(x, 0, z);
+    const isOnPaving = kerb.isPaving(x, z);
+    let deepest = 0;
+    for (const { seg } of graph.carriagewaysAt(p)) {
+      if (seg.line.tunnel) continue;
+      const half = (isOnPaving ? carriagewayWidth(seg) : seg.line.width) / 2;
+      deepest = Math.max(deepest, half - graph.nearestOn(seg, p).dist);
+    }
+    return deepest;
+  };
 }
 
 /** Lowest and highest local y a column's ray covers (m): below every street, above every tower. */

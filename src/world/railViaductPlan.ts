@@ -1478,3 +1478,32 @@ export function inQuad(q: readonly number[], x: number, z: number): boolean {
   }
   return inside;
 }
+
+/** A deck's quad reaches no further than this (m) from its first sample: SAMPLE_STEP and the deck's half width. */
+const SLAB_LOOK_M = 25;
+
+/** The tracks' decks over (x, z), from rail level (top) to underside; none where a deck is solid to the ground. */
+export function slabsOver(
+  tracks: readonly TrackPlan[],
+  x: number,
+  z: number,
+): Array<{ top: number; bottom: number }> {
+  const out: Array<{ top: number; bottom: number }> = [];
+  for (const t of tracks)
+    for (let i = 0; i + 1 < t.n; i++) {
+      const isFar = Math.abs(t.x[i] - x) > SLAB_LOOK_M || Math.abs(t.z[i] - z) > SLAB_LOOK_M;
+      if (isFar || t.solid[i] || t.solid[i + 1]) continue;
+      const a = edges(t, i);
+      const b = edges(t, i + 1);
+      if (!inQuad([a.lx, a.lz, b.lx, b.lz, b.rx, b.rz, a.rx, a.rz], x, z)) continue;
+      const dx = t.x[i + 1] - t.x[i];
+      const dz = t.z[i + 1] - t.z[i];
+      const len2 = dx * dx + dz * dz || 1;
+      const f = Math.min(1, Math.max(0, ((x - t.x[i]) * dx + (z - t.z[i]) * dz) / len2));
+      out.push({
+        top: t.top[i] + (t.top[i + 1] - t.top[i]) * f,
+        bottom: t.soffit[i] + (t.soffit[i + 1] - t.soffit[i]) * f,
+      });
+    }
+  return out;
+}

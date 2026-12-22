@@ -1,7 +1,8 @@
 // 標識の貫通のルール (src/world/signClash/rules.ts, knowledge/sign-clash-rules.md) at fixed places of
 // the running game: each place is loaded, the car let settle, the building colliders round it built,
-// and window.__game.debug.signClashes() asked for X1–X5 over the signs standing (the street's plates,
-// the 案内標識, the decks' signs) and the signals' poles. The decks and the crosswalks' mouths are
+// and window.__game.debug.signClashes() asked for X1–X8 over what stands: the signs (the street's
+// plates, the 案内標識, the decks' signs), the signals' and lamps' poles, the 電柱, the street trees and
+// the kerbside's things. The decks and the crosswalks' mouths are
 // judged over every sign, the buildings over those within the hook's radius of the car (where their
 // colliders stand).
 //

@@ -50,6 +50,8 @@ import { reanchorCollider } from "../physics/reanchor";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import type { RoadGraph, Segment } from "./roads";
+import { postPart } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import { STREET_LIFT_M } from "./terrainSurface";
 import {
   BARK,
@@ -448,6 +450,27 @@ export class StreetTrees {
   /** Everything planned, read-only, for the checks. */
   sites(): ReadonlyArray<Readonly<Tree>> {
     return this.all();
+  }
+
+  /**
+   * The trunks standing now as the clash rules' boxes (src/world/signClash, family "tree"), up to where
+   * each tree is cut to: its crown over a street is where a crown hangs, so only the trunk is judged.
+   */
+  debugClashParts(): ClashPart[] {
+    return this.all().flatMap((t, i) =>
+      this.isStanding(t)
+        ? [
+            postPart(
+              "tree",
+              String(i),
+              "trunk",
+              { x: t.x, y: t.ground ?? 0, z: t.z },
+              t.radius,
+              t.stands ?? t.height,
+            ),
+          ]
+        : [],
+    );
   }
 
   /** Hide the trees for the next `ms` (the review views' hide, called every frame while a view is placed). */
