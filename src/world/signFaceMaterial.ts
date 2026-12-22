@@ -30,10 +30,12 @@ import {
   texture,
   uniform,
   uv,
+  vec3,
   vec4,
 } from "../gpu/shader";
 import { ENT_POWER, LAMP, OBS_FALLOFF, RETRO_HALF, RETRO_MAX } from "../signs/retroAssumptions";
 import { RA_PEAK } from "../signs/retroreflection";
+import { ageOfPlace, weatheredColour } from "./streetWear";
 
 /**
  * SignFaceMaterial: the one material of every sign face (規制・警戒・指示・補助標識 and the 案内標識's
@@ -177,6 +179,19 @@ class SignFaceLightingModel extends PhysicalLightingModel {
   override readonly diffuseOnlyForMarkedLights = true;
 }
 
+/**
+ * The artwork as the years leave it, by where the sign stands: dust and rain runs, and where things are old
+ * the inks bleached towards their own grey. Light on both, so that every sign is still read at once: a town
+ * replaces the ones that are not.
+ */
+function agedFace(ink: Node<"vec3">): Node<"vec3"> {
+  const grey = dot(ink, vec3(0.2126, 0.7152, 0.0722))
+    .mul(0.8)
+    .add(0.12);
+  const bleached = smoothstep(0.75, 1.3, ageOfPlace()).mul(0.42);
+  return weatheredColour(mix(ink, vec3(grey), bleached), { dirt: 0.9, rust: 0, splash: false });
+}
+
 export type SignFaceOptions = {
   /** Layers 0 … smallLayers − 1. */
   small: DataArrayTexture;
@@ -205,7 +220,8 @@ export class SignFaceMaterial extends MeshStandardNodeMaterial {
           step(large.base - 0.5, layer),
         )
       : small;
-    this.colorNode = vec4(albedo);
+    const aged = agedFace(vec4(albedo).rgb);
+    this.colorNode = vec4(aged, vec4(albedo).a);
     const n = normalize(normalWorld);
     const view = normalize(signGlow.observer.sub(positionWorld));
     const L = fromLamp(signGlow.lampA, n, view).add(fromLamp(signGlow.lampB, n, view));
@@ -214,7 +230,7 @@ export class SignFaceMaterial extends MeshStandardNodeMaterial {
     // as the plain far material had none.
     const isDrawn = step(0.5, layer);
     const glow = signGlow.base.mul(options.baseGlow).mul(isDrawn).add(retro);
-    this.emissiveNode = vec4(albedo).rgb.mul(glow);
+    this.emissiveNode = aged.mul(glow);
   }
 
   override setupLightingModel(): PhysicalLightingModel {

@@ -267,7 +267,7 @@ Assets::Assets(const Catalog& catalog) {
     load("wear", "road/textures/marking_wear.png");
     for (const string name : district::textures) {
         const string prefix = "buildings/textures/facade_" + name;
-        load(name, prefix + ".png");
+        load(name, prefix + ".jpg");
         // Facades are opaque. Packing the window mask in alpha makes a
         // single sample sufficient in the city, mirror and reflection passes.
         const auto mask = decodeImage(readBytes(root / "assets" / (prefix + "_mask.png")), 512);

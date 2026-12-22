@@ -1,3 +1,4 @@
+import { texturedParts } from "../src/world/modelParts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -1516,7 +1517,9 @@ describe("in the world (Kerbside)", () => {
       part("Vending", ["TintVending", "VendingDark"]),
       part("RecycleBin", ["BinBody"]),
       part("ParkedBike", ["TintBike", "BikeMetal"]),
+      part("ParkedBikeFar", ["TintBike", "BikeMetal"]),
       part("KeiWagon", ["TintCar", "CarGlass"]),
+      part("KeiWagonFar", ["TintCar", "CarGlass"]),
       part("PotPlant", ["TintPot", "Leaf"]),
       part("Planter", ["TintPot"]),
       part("AirCon", ["TintAircon"]),
@@ -1837,8 +1840,9 @@ describe("in the world (Kerbside)", () => {
         scene.children.filter((o) => (o as InstancedMesh).isInstancedMesh && o.visible) as InstancedMesh[];
       expect(shown()).toHaveLength(0);
       await kerbside.prewarm();
-      // Two groups (near with shadows, far) of 37 kinds' parts and 2 windows, and the light on the ground.
-      expect(shown()).toHaveLength(2 * 39 + 1);
+      // Two groups (near with shadows, far) of 37 kinds' parts and 2 windows, the finer bicycle and van (2 parts each), and the light
+      // on the ground.
+      expect(shown()).toHaveLength(2 * 39 + 4 + 1);
       const at = new Matrix4();
       for (const mesh of shown()) {
         mesh.getMatrixAt(0, at);
@@ -2066,6 +2070,25 @@ describe("in the world (Kerbside)", () => {
   );
 });
 
+describe("a model's parts", () => {
+  it("are one mesh for each material, with the picture's coordinates kept", async () => {
+    const part = (...names: string[]) => {
+      const root = new Group();
+      for (const name of names) {
+        const material = new MeshStandardMaterial();
+        material.name = name;
+        root.add(new Mesh(new BoxGeometry(1, 1, 1), material));
+      }
+      return root;
+    };
+    const parts = texturedParts(part("TintBike", "StreetParts", "TintBike"), 0.5);
+    expect(parts.map((p) => p.material.name)).toEqual(["TintBike", "StreetParts"]);
+    expect(parts[0].geometry.getAttribute("uv").count).toBe(48);
+    parts[0].geometry.computeBoundingBox();
+    expect(parts[0].geometry.boundingBox!.min.y).toBeCloseTo(0);
+  });
+});
+
 describe("the light a vending machine throws on the ground", () => {
   it("is filtered: an unfiltered map drops the sampler from shaders three builds at the same time", () => {
     const t = spotTexture();
@@ -2118,8 +2141,16 @@ describe("the models", () => {
         "特売",
       ].toSorted(),
     );
-    // Two images in the glb: the windows, and the one sheet of everything else printed.
-    expect(json.images).toHaveLength(2);
+    // The glb's images: the windows, the one sheet of everything else printed, and three with no writing at all
+    // (scripts/textures/street_wear.py): the samples of paint, steel and leaves, the van's skin, their roughness.
+    expect(json.images.map((i: { name: string }) => i.name).toSorted()).toEqual([
+      "kei_rough",
+      "kei_skin",
+      "street_parts",
+      "street_parts_rough",
+      "streetside_signs",
+      "vending_display",
+    ]);
   });
 });
 

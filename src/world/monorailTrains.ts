@@ -14,6 +14,7 @@ import {
   type Object3D,
   type Scene,
 } from "../gpu";
+import { positionGeometry, varying } from "../gpu/shader";
 import { GLTFLoader } from "../gpu/gltf";
 import { log, warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -32,6 +33,7 @@ import {
   type RouteTrack,
   type Train,
 } from "./monorailTrainPlan";
+import { weathered } from "./streetWear";
 import { MONORAIL_BOGIE, MONORAIL_CAR, MONORAIL_SERVICE } from "./railViaductAssumptions";
 
 /**
@@ -128,6 +130,8 @@ export class MonorailTrains {
         new MeshStandardMaterial({ vertexColors: true, roughness: 0.08, metalness: 0, side: DoubleSide }),
       ],
     ];
+    // It moves: the dirt is its own, not the place's.
+    weathered(parts[0][1], { dirt: 0.7, rust: 0, splash: false, on: varying(positionGeometry) });
     for (const [node, material] of parts) {
       const mesh = new InstancedMesh(paintedGeometry(node), material, MOST_CARS);
       mesh.name = `monorail-${node.name.toLowerCase()}`;
