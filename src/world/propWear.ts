@@ -8,7 +8,7 @@ import { type StreetWear, weathered } from "./streetWear";
  */
 
 /** Out in the rain for ten years and more: zinc gone dull and rusting at the joints, paint run with soot. */
-const ORBIS_WEAR: Readonly<Record<string, StreetWear>> = {
+export const ORBIS_WEAR: Readonly<Record<string, StreetWear>> = {
   Galvanized: { dirt: 0.8, rust: 0.32 },
   Grating: { dirt: 1.1, rust: 0.5 },
   Housing: { dirt: 1, rust: 0.2 },
@@ -27,7 +27,7 @@ export function weatherOrbis(materials: readonly Material[]): void {
 }
 
 /** Set up for a day and taken away again: knocked in the van and scraped on the asphalt, not weathered. */
-const PORTABLE_WEAR: Readonly<Record<string, Handled>> = {
+export const PORTABLE_WEAR: Readonly<Record<string, Handled>> = {
   Housing: { dust: 0.5, scuff: 0.75, grease: 0.4 },
   HousingDark: { dust: 0.6, scuff: 0.4, grease: 0.4 },
   RadarFace: { dust: 0.3, scuff: 0.3, grease: 0.2 },
@@ -45,7 +45,7 @@ export function wearPortable(materials: readonly Material[]): void {
 }
 
 /** The checkpoint's things lie loose in the patrol car's boot: scraped, trodden on, never washed. */
-const PROP_WEAR: Readonly<Record<string, Handled>> = {
+export const PROP_WEAR: Readonly<Record<string, Handled>> = {
   ConeRed: { dust: 0.6, scuff: 0.95, grease: 0 },
   ConeReflective: { dust: 0.5, scuff: 0.8, grease: 0 },
   ConeBase: { dust: 1, scuff: 0.8, grease: 0 },
@@ -58,7 +58,7 @@ const PROP_WEAR: Readonly<Record<string, Handled>> = {
 };
 
 /** The helicopter's plain metals; its painted skin has a picture of its own (scripts/textures/heli_wear.py). */
-const HELI_WEAR: Readonly<Record<string, Handled>> = {
+export const HELI_WEAR: Readonly<Record<string, Handled>> = {
   Trim: { dust: 0.5, scuff: 0.4, grease: 0.5 },
   Rotor: { dust: 0.3, scuff: 0.8, grease: 0.3 },
   Skid: { dust: 0.4, scuff: 0.9, grease: 0.4 },

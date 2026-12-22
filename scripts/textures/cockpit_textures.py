@@ -397,11 +397,6 @@ def shift_gate(size: int = 256) -> Image.Image:
 # ---------------------------------------------------------------------------- materials
 
 
-def turned(image: np.ndarray, offset: int) -> np.ndarray:
-    """A tileable field moved round by a random step, so that two uses of one noise do not line up."""
-    return np.roll(image, tuple(rng(offset).integers(0, image.shape[0], 2)), axis=(0, 1))
-
-
 def rubbed(size: int, count: int, length: tuple[float, float], offset: int, slant: float, spread: float) -> np.ndarray:
     """Fine scratches that run on over the tile's edges: lengths in shares of the tile, 0–1."""
     big = size * 2

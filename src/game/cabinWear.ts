@@ -10,7 +10,7 @@ import { type Handled, type Rub, wearByHand } from "../world/handledWear";
  */
 
 /** By the material's name in cockpit.glb. What is not here (glass, dials, lamps, mirrors, seals) stays clean. */
-const STUFFS: Readonly<Record<string, Handled>> = {
+export const CABIN_STUFFS: Readonly<Record<string, Handled>> = {
   Dash: { dust: 0.55, scuff: 0.35, grease: 0.25 },
   DashTrim: { dust: 0.5, scuff: 0.6, grease: 0.35 },
   DoorTrim: { dust: 0.35, scuff: 0.7, grease: 0.3 },
@@ -31,7 +31,7 @@ const STUFFS: Readonly<Record<string, Handled>> = {
 };
 
 /** The car's left is +X, so the driver sits at −X (cockpit.py, DRIVER_X). */
-const RUBS: readonly Rub[] = [
+export const CABIN_RUBS: readonly Rub[] = [
   // Getting in and out: over the bolsters on the door side, the driver's far more than the other.
   { on: ["SeatSide"], use: "fade", at: [-0.6, -0.36, 0.0], reach: [0.07, 0.09, 0.17], much: 0.9 },
   { on: ["SeatSide"], use: "fade", at: [-0.59, -0.1, -0.2], reach: [0.07, 0.16, 0.12], much: 0.7 },
@@ -101,13 +101,13 @@ export function wearCabin(root: Object3D): void {
     const isStill = !onWheel && isIdentity(o, root);
     const frame = onWheel ? "wheel" : isStill ? "cabin" : "part";
     const worn = (m: Material): Material => {
-      const stuff = STUFFS[m.name];
+      const stuff = CABIN_STUFFS[m.name];
       if (!stuff || !(m instanceof MeshStandardMaterial)) return m;
       // One glb material lies on several frames, and what it looks like depends on the frame.
       let own = done[frame].get(m);
       if (!own) {
         const c = m.clone();
-        wearByHand(c, stuff, { rubs: onWheel ? WHEEL_RUBS : isStill ? RUBS : [] });
+        wearByHand(c, stuff, { rubs: onWheel ? WHEEL_RUBS : isStill ? CABIN_RUBS : [] });
         done[frame].set(m, (own = c));
       }
       return own;

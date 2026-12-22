@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **Update**: [車内のモデリング](cockpit-blender.md) に「使い込んだ車内」を足した。シート・ハンドル・肘掛けを作り直し、手や靴が当たる場所だけを擦れさせた（src/game/cabinWear.ts）。下を向いていて見えなかった床も直した。[オービス](orbis.md)・[警察ヘリと検問の資材](police-vehicles-blender.md) も作り直し、[道ばたの物のモデル](street-things-models.md) に看板の色あせと、人が使う物の傷み（src/world/handledWear.ts）を書いた。
 - **Update**: [ランドマークのモデリング](landmarks-blender.md) に「傷みは材質の名前で決める」を足した。モデルと絵は変えず、材質の名前から素材を選んで街の位置で汚れ・錆を重ねる（src/world/landmarkWear.ts）。
 - **Update**: [舗装のテクスチャ](road-textures.md) に「傷み」を足した。ひび・補修跡・油じみを街の位置で重ねる仕組み（groundWear.ts）、歩道・縁石・誘導用ブロックの新しい絵、高架・護岸・橋のコンクリート（wornConcrete.ts）。[道路以外の地面](ground-materials.md) の 4 つの絵も描き直した。
 - **Update**: [建物外壁のシェーダー](building-facade-shader.md) に「壁と屋根の傷み」を足した。外壁 8 種の画像を 2 倍の細かさにして種類ごとの傷みを描き（building_wear.py）、ほこり・雨の筋・錆を街の位置で重ねた。tint のハッシュが砂嵐になる落とし穴と、テクスチャのメモリの増え方も書いた。
