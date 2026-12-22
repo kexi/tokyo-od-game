@@ -85,7 +85,10 @@ void readRecord(Building& building, const Json& batch, size_t id) {
     Record record;
     building.canopy = text(classKey).find("無壁舎") != string::npos;
     record.seed = idSeed(text(idKey));
-    record.zone = zoneOf(trim(text(zoneKey)));
+    const auto zone = trim(text(zoneKey));
+    record.zone = zoneOf(zone);
+    const auto listed = std::find(std::begin(zones), std::end(zones), zone);
+    record.zoneIndex = listed == std::end(zones) ? 0 : uint8_t(listed - std::begin(zones));
     const auto label = trim(text(usageKey));
     for (const auto& rule : usages) {
         const bool match = rule.label == label;

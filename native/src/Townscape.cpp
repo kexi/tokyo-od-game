@@ -1,4 +1,5 @@
 #include "Townscape.hpp"
+#include "City.hpp"
 #include "FrameView.hpp"
 #include <map>
 
@@ -186,8 +187,169 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
             {"inMouth", inMouth},       {"postClashes", byPost},    {"frontClashes", frontClashes},
             {"items", std::move(items)}};
 }
+// A rooftop part's plan rectangle in the City: its middle, its long side's direction and half sizes.
+struct RoofRect {
+    Point p, u;
+    float hx, hz;
+};
+RoofRect rectOf(const rooftop::Item& item) {
+    const auto& part = rooftop::spec(item.part);
+    return {item.p, item.along, float(part.x) * item.scale.x * .5f, float(part.z) * item.scale.z * .5f};
+}
+// Whether `q` lies strictly inside the rectangle (a centimetre in from its sides).
+bool covers(const RoofRect& r, Point q) {
+    const Point d = q - r.p;
+    return std::abs(dot(d, r.u)) < r.hx - .01f && std::abs(cross(r.u, d)) < r.hz - .01f;
+}
+// Whether two parts' rectangles overlap, by a 9 × 9 grid of points over each tested in the other: not the
+// plan's own separating axes (Rooftops.cpp areApart), so a slip in either shows.
+bool overlap(const RoofRect& a, const RoofRect& b) {
+    const auto into = [](const RoofRect& from, const RoofRect& to) {
+        constexpr int n = 8;
+        const Point v{-from.u.z, from.u.x};
+        for (int i = 0; i <= n; ++i)
+            for (int j = 0; j <= n; ++j) {
+                const Point q =
+                    from.p + from.u * (from.hx * (2.f * i / n - 1)) + v * (from.hz * (2.f * j / n - 1));
+                if (covers(to, q))
+                    return true;
+            }
+        return false;
+    };
+    return into(a, b) || into(b, a);
+}
+// Whether a part stands in or under a raised road or a railway, by the decks' own roads (City::viaducts,
+// their width and girder) and not the cut points the plan judged by (DeckCuts): along its middle line.
+bool underDeck(const City& city, const rooftop::Item& item) {
+    const auto r = rectOf(item);
+    const float foot = item.y, top = item.y + float(rooftop::spec(item.part).y) * item.scale.y;
+    const int steps = std::max(1, int(std::ceil(r.hx * 2)));
+    bool found = false;
+    for (int k = 0; k <= steps && !found; ++k) {
+        const Point at = r.p + r.u * (r.hx * (2.f * k / steps - 1));
+        city.viaducts.visit(at, 30, [&](int i) {
+            const auto& road = city.graph.roads[size_t(i)];
+            const auto q = nearest(at, road.a, road.b);
+            const bool over = distance(at, q) < road.width * .5f + rules::PARAPET_WIDTH + r.hz;
+            const float deck = road.height(q);
+            found = found || (over && rooftop::standsIntoDeck(deck - road.girder, deck, foot, top));
+        });
+        city.spans.visit(at, RailSpan::halfWidth + r.hz, [&](int i) {
+            const auto& rail = city.rails[size_t(i)];
+            const auto q = nearest(at, rail.a, rail.b);
+            const float deck = rail.height(q);
+            found = found || (distance(at, q) < RailSpan::halfWidth + r.hz &&
+                              rooftop::standsIntoDeck(deck - RailSpan::depth, deck, foot, top));
+        });
+    }
+    return found;
+}
+// Whether (p, y) is inside a drawn building: under its roof (its faces, Building::roofAt) and over its foot.
+bool insideDrawn(const City& city, Point p, float y) {
+    bool inside = false;
+    city.buildingGrid.visit(p, 0, [&](int index) {
+        const auto& b = city.buildings[size_t(index)];
+        if (inside || b.bottom >= y)
+            return;
+        const auto roof = b.roofAt(p);
+        inside = roof && *roof > y;
+    });
+    return inside;
+}
+// A view from above and aside, as the expressway looks down on a roof: the first eye of a few headings,
+// distances and heights round the part's foot that stands in no building and sees it past every roof.
+std::optional<Json> roofView(const City& city, const rooftop::Item& item) {
+    const F3 foot = xyz(item.p, item.y);
+    const float front = yawOf(Point{-item.along.z, item.along.x});
+    for (const float rise : {18.f, 30.f})
+        for (const float away : {24.f, 36.f})
+            for (int k = 0; k < 8; ++k) {
+                const Point eye = item.p + heading(front + pi + float(k) * pi / 4) * away;
+                const float y = item.y + rise;
+                if (distance(eye, city.center) >= 449 || insideDrawn(city, eye, y))
+                    continue;
+                bool clear = true;
+                for (float t = .05f; clear && t < .95f; t += .02f)
+                    clear = !insideDrawn(city, mix(eye, item.p, t), mix(y, item.y + .5f, t));
+                if (clear)
+                    return Json{{"eye", geodetic(xyz(eye, y))},
+                                {"lookAt", geodetic(foot)},
+                                {"fov", 49},
+                                {"showCar", false}};
+            }
+    return std::nullopt;
+}
+// The 屋上の設備 round the point: what stands, what the decks hide, and the parts off their roof, on each
+// other or in a deck (all 0 when right), with a view of each from above.
+Json rooftops(const City& city, Point center, float radius, size_t limit) {
+    std::array<int, rooftop::partCount> counts{};
+    int hidden = 0, offRoof = 0, overlaps = 0, decks = 0;
+    std::map<uint32_t, vector<size_t>> byBuilding;
+    vector<std::pair<float, size_t>> nearby;
+    for (size_t i = 0; i < city.rooftops.size(); ++i) {
+        const auto& item = city.rooftops[i];
+        const float gap = distance(center, item.p);
+        if (gap > radius)
+            continue;
+        ++counts[size_t(item.part)];
+        nearby.emplace_back(gap, i);
+        if (item.hidden) {
+            ++hidden;
+            continue;
+        }
+        byBuilding[item.building].push_back(i);
+        decks += int(underDeck(city, item));
+    }
+    for (const auto& [index, parts] : byBuilding) {
+        const auto& b = city.buildings[index];
+        vector<RoofRect> solid;
+        for (const size_t i : parts) {
+            const auto& item = city.rooftops[i];
+            // A tank on a 塔屋 stands on the 塔屋, not on the roof.
+            const bool isOnRoom = item.part == rooftop::Part::tank && item.y > b.top + .05f;
+            if (isOnRoom)
+                continue;
+            offRoof += int(!b.roofAt(item.p));
+            const bool isEdging = item.part == rooftop::Part::rail || item.part == rooftop::Part::parapet;
+            if (!isEdging)
+                solid.push_back(rectOf(item));
+        }
+        for (size_t a = 0; a < solid.size(); ++a)
+            for (size_t c = a + 1; c < solid.size(); ++c)
+                overlaps += int(overlap(solid[a], solid[c]));
+    }
+    // The hidden ones first (what the decks leave out is what a look at the roofs checks), then the nearest.
+    std::sort(nearby.begin(), nearby.end(), [&](const auto& a, const auto& b) {
+        const bool hiddenA = city.rooftops[a.second].hidden, hiddenB = city.rooftops[b.second].hidden;
+        return hiddenA != hiddenB ? hiddenA : a < b;
+    });
+    auto items = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        if (items.size() >= limit)
+            break;
+        const auto& item = city.rooftops[i];
+        const auto& part = rooftop::spec(item.part);
+        auto& row = items.emplace_back(
+            Json{{"part", part.name},
+                 {"hidden", item.hidden},
+                 {"distanceM", tidy(gap)},
+                 {"position", geodetic(xyz(item.p, item.y))},
+                 {"sizeM",
+                  {tidy(part.x * item.scale.x), tidy(part.y * item.scale.y), tidy(part.z * item.scale.z)}},
+                 {"bearing", std::fmod(540. - yawOf(item.along) / rad, 360.)}});
+        if (const auto view = roofView(city, item))
+            row["view"] = *view;
+    }
+    Json parts = Json::object();
+    for (size_t i = 0; i < rooftop::partCount; ++i)
+        parts[string(rooftop::PARTS[i].name)] = counts[i];
+    return {{"roofs", byBuilding.size()}, {"parts", parts},       {"hidden", hidden},
+            {"offRoof", offRoof},         {"overlaps", overlaps}, {"underDeck", decks},
+            {"items", std::move(items)}};
+}
 } // namespace
 Json townscapeAudit(const City& city, Point center, float radius, size_t limit) {
-    return {{"chainSpots", chainSpots(city, center, radius, limit)}};
+    return {{"chainSpots", chainSpots(city, center, radius, limit)},
+            {"rooftops", rooftops(city, center, radius, limit)}};
 }
 } // namespace tokyo
