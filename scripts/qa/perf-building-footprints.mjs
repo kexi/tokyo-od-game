@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 import { servedBuild, servedRecord, warnIfNotSame } from "./servedBuild.ts";
 
 // The landmarks' cut-outs of real PLATEAU meshes: the reference commit's Buildings.cutFootprints
@@ -33,14 +34,7 @@ for (const [key, value] of Object.entries({
   url.searchParams.set(key, value);
 const legacy = execFileSync("git", ["show", reference + ":src/world/buildings.ts"], { encoding: "utf8" });
 writeFileSync(join(out, "buildings-legacy.ts.txt"), legacy);
-writeFileSync(
-  join(refDir, "buildings.ts"),
-  legacy.replace(
-    /from (["'])(\.[^"']+)\1/g,
-    (_match, _quote, specifier) =>
-      `from "${new URL(specifier, new URL("src/world/buildings.ts", url)).href}"`,
-  ),
-);
+writeFileSync(join(refDir, "buildings.ts"), servedReference(legacy, "src/world/buildings.ts", url));
 const sources = {};
 for (const file of [
   "src/world/buildings.ts",
@@ -81,7 +75,7 @@ try {
   report.version = (await browser.send("Browser.getVersion")).result;
   report.result = await browser.evaluate(`(async () => {
     const G = __game;
-    const T = await import(new URL('node_modules/.vite/deps/three.js', location.href).href);
+    const T = await import(new URL('src/gpu/index.ts', location.href).href);
     const {BuildingFootprints} = await import(new URL('src/world/buildingFootprints.ts', location.href).href);
     const {Buildings} = await import(new URL('.qa/reference/building-footprints/buildings.ts', location.href).href);
     const {GRAPHICS} = await import(new URL('src/device.ts', location.href).href);

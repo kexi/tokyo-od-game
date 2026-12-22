@@ -78,7 +78,7 @@ const CRANK_PARK_RATE = BICYCLE_CRANK_PARK_RATE.value;
  */
 export const RIDER_LIMBS = {
   hipY: 0.86,
-  shoulderX: 0.235,
+  shoulderX: 0.185,
   shoulderY: 1.4,
   thigh: [-0.42, 0.012],
   shin: [-0.44, 0.043],
@@ -347,6 +347,9 @@ export function mountRider(bike: BicycleModel, human: HumanModel): void {
   human.umbrella.visible = false; // 傘差し運転はしない（東京都道路交通規則 第8条第3号）
   human.body.position.set(0, 0, 0);
   human.body.rotation.set(bike.spec.rider.bodyLean, 0, 0);
+  // The pose was solved with the sole square to the shin; the next walk starts from standing.
+  for (const f of human.feet ?? []) f.rotation.set(0, 0, 0);
+  human.stepping = 0;
   bike.tilt.add(human.root);
   poseBicycle(bike);
 }
@@ -485,6 +488,22 @@ export function solveArm(target: Vector3): ArmAngles {
   const roll = Math.asin(Math.max(-1, Math.min(1, target.x / -qy)));
   const pitch = Math.atan2(target.z, target.y) - Math.atan2(qz, qy * Math.cos(roll));
   return { pitch: wrapPi(pitch), roll, elbow };
+}
+
+const held = { at: new Vector3(), turn: new Quaternion() };
+
+/**
+ * Puts hand `k` (0 right, 1 left) at `target`, in the frame of the person's root: what they push stays
+ * in the hand while the body sways, turns and rises with the walk (animateHuman).
+ */
+export function reachFor(human: HumanModel, k: 0 | 1, target: Vector3): void {
+  const { position, quaternion, scale } = human.body;
+  const at = held.at.copy(target).sub(position).applyQuaternion(held.turn.copy(quaternion).invert());
+  at.x = at.x / scale.x - (k === 0 ? -1 : 1) * RIDER_LIMBS.shoulderX;
+  at.y -= RIDER_LIMBS.shoulderY;
+  const arm = solveArm(at);
+  human.arms[k].rotation.set(arm.pitch, 0, arm.roll);
+  human.forearms[k].rotation.set(arm.elbow, 0, 0);
 }
 
 /** Each arm onto its own grip as the handlebar turns (solveArm in the leaned body's frame). */

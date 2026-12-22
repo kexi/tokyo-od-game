@@ -43,23 +43,27 @@ function set(a: Float32Array, o: number, value: number | Color | Vector2 | Vecto
   a[o + 2] = value.z;
   if (value instanceof Vector4) a[o + 3] = value.w;
 }
+/**
+ * A material's values, as the program reads them from `params`. Of the mesh it holds the matrix
+ * (read there only by a program with a block per mesh), whether it takes shadows and a sprite's centre.
+ */
 export function drawData(a: Float32Array, offset: number, mesh: Mesh, m: Material, inputs: ShaderInputs) {
-  mesh.matrixWorld.toArray(a, offset);
+  a.set(mesh.matrixWorld.elements, offset);
+  a[offset + 27] = Number(mesh.receiveShadow);
+  if (mesh instanceof Sprite) set(a, offset + 28, mesh.center);
   rgb(a, offset + 16, m.color);
   a[offset + 19] = m.opacity;
   rgb(a, offset + 20, m.emissive, m.emissiveIntensity);
   a[offset + 24] = m.roughness;
   a[offset + 25] = m.metalness;
   a[offset + 26] = m.alphaTest;
-  a[offset + 27] = Number(mesh.receiveShadow);
-  if (mesh instanceof Sprite) set(a, offset + 28, mesh.center);
   a[offset + 30] = m.normalScale.x;
   a[offset + 31] = m.normalScale.y;
   a[offset + 32] = m.clearcoat;
   a[offset + 33] = m.clearcoatRoughness;
   rgb(a, offset + 36, m.sheenColor);
   a[offset + 39] = m.sheenRoughness;
-  writeUniforms(a, offset, inputs);
+  writeUniforms(a, offset, inputs, mesh);
 }
 /** The camera of the render pass being written (uniforms' onRenderUpdate read it). */
 let passCamera: Camera | null = null;
@@ -67,14 +71,14 @@ export function setPassCamera(camera: Camera | null) {
   passCamera = camera;
 }
 type Updated = { renderUpdate?: ((frame: { camera: Camera | null }) => unknown) | null; value: unknown };
-function writeUniforms(a: Float32Array, offset: number, inputs: UniformLayout) {
+function writeUniforms(a: Float32Array, offset: number, inputs: UniformLayout, mesh?: Mesh) {
   for (const { slot, source } of inputs.uniforms) {
     const update = (source as Updated).renderUpdate;
     if (update) {
       const next = update({ camera: passCamera });
       if (next !== undefined) (source as Updated).value = next;
     }
-    const v = source.value;
+    const v = mesh && source.objectUpdate ? source.objectUpdate(mesh) : source.value;
     const start = offset + slot * 4;
     if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) set(a, start + i * 4, v[i]);

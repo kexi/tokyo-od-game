@@ -140,7 +140,6 @@ export class Images {
         { bytesPerRow: width * texel, rowsPerImage: height },
         size,
       );
-      if (t instanceof DataArrayTexture) t.clearLayerUpdates();
     } else if (
       image instanceof HTMLCanvasElement ||
       image instanceof ImageBitmap ||
