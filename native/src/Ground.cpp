@@ -288,13 +288,16 @@ Loader::Loader(Fetch fetch, Upload upload)
       worker([this, origin = Trace::current()] { work(origin); }) {
 }
 Loader::~Loader() {
+    stop();
+    worker.join();
+}
+void Loader::stop() {
     {
         const std::scoped_lock held(lock);
         stopping = true;
         queue.clear();
     }
     wake.notify_all();
-    worker.join();
 }
 void Loader::submit(std::span<const Request> requests) {
     if (requests.empty())
@@ -326,7 +329,7 @@ vector<Result> Loader::take() {
 }
 bool Loader::busy() const {
     const std::scoped_lock held(lock);
-    return working || !queue.empty();
+    return working || !queue.empty() || !done.empty();
 }
 void Loader::work(Trace origin) {
     for (;;) {

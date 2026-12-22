@@ -109,6 +109,7 @@ struct Journey {
         renderer.setScene(region->scene, std::move(region->upload));
     }
     ~Journey() {
+        groundLoader.stop();
         stream.cancel();
         if (live.valid())
             live.wait();

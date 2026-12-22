@@ -9,15 +9,19 @@ generated: { by: claude-opus-5-5, at: 2026-12-22T19:17:00Z }
 verified:
   - {
       by: "process:just test-mac（drive-tests checkGround の checkLoader・checkGroundSwitch、checkToolbar、ctest ground-api の action ground / elevation）",
-      at: 2026-12-23T05:20:00Z,
+      at: 2026-12-22T20:20:00Z,
     }
   - {
       by: "process:API の撮影（.qa/mac/tiles の東京駅前、1920 × 1080 と 1100 × 860 の走行 HUD、ツールバー OFF の下部ボタン、操作一覧、出典）を目で見た",
-      at: 2026-12-23T05:28:00Z,
+      at: 2026-12-22T20:28:00Z,
     }
   - {
       by: "process:デスクトップ版を HOME を差し替えて 75 秒起動し、imagery_loaded が z18 × 1・z17 × 8・z16 × 16 で欠け 0 と確かめた（キーの 2 は送れなかった）",
-      at: 2026-12-23T05:33:00Z,
+      at: 2026-12-22T20:33:00Z,
+    }
+  - {
+      by: "process:デスクトップ版を --offline で 25 秒起動し、imagery_* が出ないことを確かめた",
+      at: 2026-12-22T21:05:00Z,
     }
   - {
       by: "process:out/drive --check（ground_verified、Metal 4 と TOKYO_RENDERER=direct。映り込みの描き直しを外す変異で止まる）",
@@ -111,12 +115,12 @@ Web はチャンク（z15 タイル 1 枚、東京で約 990 m）ごとに、子
 - **裏の取得（`ground::Loader`）**。要求の列と作業スレッド 1 本。作業スレッドは `ground::load`（中で 4 並列）からテクスチャ（`Renderer::prepareGround`）までを行い、結果を mutex つきの受け取り列に積む。Layer に触れるのは主スレッドだけ。取得とアップロードは `std::function` で渡すので、検査では偽物に差し替える。作業スレッドを 1 本にしたのは、z18 のチャンク 1 つがすでに 64 枚を 4 並列で取るから（地形・道路の 5 並列に上乗せする分を増やさない）。API の `settleGround` を使わないのは、フレームがチャンクの取得を数秒待つため。[^desktop]
 - **順番**。列から取るのは、窓の中心のチャンクに最も近い（Chebyshev）要求。Layer は 1 回の要求を近い順に返すが、車が進んで中心が変わると、前に積んだ外側の要求より新しい中心の要求を先にしたいので、取り出すときに並べる。
 - **手放す要求**。Layer が返した要求は loading になり、`accept` か `release` で戻らないと二度と要求されない。そこで、通信 OFF の間に返った要求はすぐ `release`、列に残った要求のうち様式が変わったもの・窓を出たもの・通信 OFF になったものは `Loader::drop` で取り出して `release`、取得かテクスチャ作りが例外を投げたら失敗（タイル 0）として返し、60 秒待ちにする。テクスチャを作ったら levels は捨てる（z18 で約 22 MB を二重に持たない）。そのため `Result::failed()` を「ハンドルも levels も無い」で判定するように変えた。
-- **Journey::updateGround**。毎フレーム（`loads` のフレーム）カメラの目で、受け取り列を Layer に渡し、窓を動かし、要求を積み、スナップショットの `revision` が変わったときだけ `setGround` を呼ぶ。`Journey::update` に入れないのは、街の読み込み中（約 238 m ごと）に早く return するから。Region と `game.refresh` からは独立させた。写真は Region より長生きで、様式の切替で交通まで作り直さないため。メンバーは stream の後に置き、~Journey が先に stream を cancel するので、取得中の要求はすぐ終わり、join は短い。取得中は `busy()` に数える（窓が後ろにあっても届いた写真を描く）。60 秒の待ちは数えない。
+- **Journey::updateGround**。毎フレーム（`loads` のフレーム）カメラの目で、受け取り列を Layer に渡し、窓を動かし、要求を積み、スナップショットの `revision` が変わったときだけ `setGround` を呼ぶ。`Journey::update` に入れないのは、街の読み込み中（約 238 m ごと）に早く return するから。Region と `game.refresh` からは独立させた。写真は Region より長生きで、様式の切替で交通まで作り直さないため。メンバーは stream の後に置く。~Journey はまず `Loader::stop` で列を捨て、次に stream を cancel するので、取得中の要求はすぐ終わり、join は短い。stop を先にするのは、cancel で投げた例外を失敗と読んで、終了のたびに積んであったチャンクの数だけ `imagery_failed` を出さないため。取得中と、届いて主スレッドがまだ受け取っていない結果は `busy()` に数える（窓が後ろにあっても最後のチャンクまで描く）。60 秒の待ちは数えない。
 - **切替**。`Action::Ground` は Web の `input.on("ground")` と同じく、photo なら plateau、それ以外なら photo にして、`rules::ground` のトーストを出す。通信 OFF でも切り替わり、トーストも出る（読み込み済みの写真は残る）。保存しない（terrain.ts も保存しない）ので、デスクトップは起動のたびに photo から始まる。API の `state.ground` の数は、直前の撮影の様式が今の様式と同じときだけ出す（`action ground` やツールバーの「地面」で切り替えた直後は 0）。
 - **標高表示を 6 / F6 へ**。Mac 独自の標高表示（住所の下の「標高 N m」）は 2 / F2 にあった。Web の 2 / F2 は地面の写真なので（オーナー決定）、`Action::Elevation`（キー 6・F6、API の `elevation`）へ移した。6 と F6 は Mac のキー表で空いていた。ツールバーの ground は Web と同じ「地面」になり、点灯は無くなった（[Mac 版の描画](metal-desktop.md)）。
 - **出典**。出典画面の地理院の行は、遠景の地面のときから「全国最新写真（シームレス）」を含んでいる。PLATEAU の行に「PLATEAU オルソ画像 2023（PLATEAU 配信サービス（試験運用）から取得）」を足した。名前は ja.ts の `toast.groundPlateau` と `credits.link.plateauService` を GroundRules.cmake で読む。行は長くなり、地理院の行と同じく横に縮めて 1 行に収まる。走行 HUD の下端中央には「地理院タイル ｜© OpenStreetMap contributors」を出す。文言は index.html の `#attribution` から「出典・ライセンス」のボタンの前までを cmake で読み、タグとコメントを取り除いたもの。出すのは街のデータ（地理院のベクトルタイル）か写真を描いている間で、幅はミニマップと速度計の間に収める。HUD を隠すキー（`）は Mac 独自の撮影用のキーなので、隠した絵には出典を出さない（視点表の HUD なしの撮影を変えないため。Web には HUD を隠すキーが無い）。HUD つきの API の撮影は、`--tiles` で街を読むとすべてこの 1 行が増える。
 
-確かめたこと（11-C）: drive-tests の `checkLoader` で次を確かめた。中心に近い要求が先に取られること。新しい様式が届くまで古い写真を描くこと。切り替えた後に届いた旧様式の結果は描かず、列の旧様式は手放すこと。例外は失敗として返ること。25 件を積んで破棄しても 1〜2 件しか取らず 500 ms 未満で止まること。`checkGroundSwitch` で次を確かめた。photo → plateau → photo とトーストが ja.ts どおりになること。通信 OFF でも切り替わること。保存と読み込みの後は photo に戻ること。Elevation と Ground が互いに触れないこと。キー 2・F2・6・F6 の割り当て。ctest の `ground-api` では `action ground` を 2 回と `elevation` の通知を見た。API の撮影では、HUD の出典がミニマップ・速度計・下部のボタン（ツールバー OFF）に重ならないこと（1920 × 1080 と 1100 × 860）、操作一覧の「8 2 6」の行と出典画面の PLATEAU の行が枠に収まることを目で見た。デスクトップ版は HOME を差し替えて起動し、起動直後のタイトル画面の目の周りで `imagery_loaded` が z18 の中心 1 枚から z17 の 8 枚、z16 の 16 枚の順に出て、欠けが 0 であることを見た（1 枚 37〜358 ms）。キーの 2 を送る手段（アクセシビリティの許可）が無かったので、デスクトップで切り替えて古い写真から置き換わる様子と、通信 OFF で新しい `imagery_loaded` が出ないことは見ていない。そのログは SIGTERM で止めたので `session_end` が無く、`--check-schema log` はそれ以外の 100 行を通した。
+確かめたこと（11-C）: drive-tests の `checkLoader` で次を確かめた。中心に近い要求が先に取られること。新しい様式が届くまで古い写真を描くこと。切り替えた後に届いた旧様式の結果は描かず、列の旧様式は手放すこと。例外は失敗として返ること。25 件を積んで破棄しても積んだ分を取り切らずに止まること（他のビルドと並ぶので上限は緩くした。手元では 1〜2 件、500 ms 未満）。`checkGroundSwitch` で次を確かめた。photo → plateau → photo とトーストが ja.ts どおりになること。通信 OFF でも切り替わること。保存と読み込みの後は photo に戻ること。Elevation と Ground が互いに触れないこと。キー 2・F2・6・F6 の割り当て。ctest の `ground-api` では `action ground` を 2 回と `elevation` の通知を見た。API の撮影では、HUD の出典がミニマップ・速度計・下部のボタン（ツールバー OFF）に重ならないこと（1920 × 1080 と 1100 × 860）、操作一覧の「8 2 6」の行と出典画面の PLATEAU の行が枠に収まることを目で見た。デスクトップ版は HOME を差し替えて起動し、起動直後のタイトル画面の目の周りで `imagery_loaded` が z18 の中心 1 枚から z17 の 8 枚、z16 の 16 枚の順に出て、欠けが 0 であることを見た（1 枚 37〜358 ms）。`--offline`（通信 OFF と同じく `game.streaming()` が false）で 25 秒起動すると、`imagery_*` は 1 行も出なかった。キーの 2 を送る手段（アクセシビリティの許可）が無かったので、デスクトップで切り替えて古い写真から置き換わる様子と、走行中に設定で通信を OFF にした後の様子は見ていない。そのログは SIGTERM で止めたので `session_end` が無く、`--check-schema log` はそれ以外の 100 行を通した。
 
 # まだ無いもの
 

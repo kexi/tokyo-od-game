@@ -182,6 +182,10 @@ class Loader {
     ~Loader();
     Loader(const Loader&) = delete;
     Loader& operator=(const Loader&) = delete;
+    // Gives up what is queued and takes no more; a fetch that throws from here on is the stop's, not a
+    // failure, and is not logged. Called before the stream is cancelled, so quitting mid-fetch logs no
+    // imagery_failed for every chunk it was asked for.
+    void stop();
     // Queues the layer's requests (Layer::update).
     void submit(std::span<const Request> requests);
     // The chunk the window is round: the worker takes the queued request nearest it (Chebyshev) first, so
@@ -193,7 +197,8 @@ class Loader {
     // The results done since the last call, each for Layer::accept. A fetch or texture that threw comes
     // back as a failure (no tiles), so its chunk waits Layer::retryAfter rather than stay loading.
     vector<Result> take();
-    // Whether a request is queued or being fetched (not a chunk waiting to be asked again).
+    // Whether a request is queued or being fetched, or a result waits to be taken (not a chunk waiting to be
+    // asked again): a window in the background keeps loading frames until the last chunk is drawn.
     bool busy() const;
 
   private:
