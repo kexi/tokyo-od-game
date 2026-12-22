@@ -275,15 +275,29 @@ async function measure({ frames, width, height }) {
     calls[name] = Math.round(((n - (before[name] ?? 0)) / frames) * 10) / 10;
   const pictures = [];
   for (const n of [0, 37, 90]) pictures.push(await pixelsAt(n));
+  window.__pictures = pictures;
   const middle = (a) => a.toSorted((x, y) => x - y)[Math.floor(a.length / 2)];
   return {
     cpuMs: middle(cpu),
     cpuP95: cpu.toSorted((x, y) => x - y)[Math.floor(cpu.length * 0.95)],
     afterSubmitMs: middle(gpu),
     calls,
-    pictures,
+    pictureLengths: pictures.map((p) => p.length),
     faults: window.__gpuFaults,
   };
+}
+
+/**
+ * A long string of the page, in pieces. Why not in one reply: three frames of 1280 × 800 are 16 MB,
+ * and under Node 26 (macOS, 2026-12-22) the DevTools connection failed there; under Node 24, or with
+ * a 640 × 400 canvas, it did not. Taken for a limit on a message's length, not confirmed.
+ */
+async function readText(browser, name, length) {
+  const PIECE = 1 << 20;
+  let text = "";
+  for (let at = 0; at < length; at += PIECE)
+    text += await browser.evaluate(`${name}.slice(${at}, ${at + PIECE})`);
+  return text;
 }
 
 async function run(base) {
@@ -301,6 +315,9 @@ async function run(base) {
     );
     if (!result) throw new Error("the renderer page failed: " + browser.logs.join("\n"));
     if (result.faults.length > 0) throw new Error("WebGPU errors: " + result.faults.join("\n"));
+    result.pictures = [];
+    for (const [i, length] of result.pictureLengths.entries())
+      result.pictures.push(await readText(browser, `window.__pictures[${i}]`, length));
     if (profiled) result.selfMs = selfTimes((await browser.send("Profiler.stop")).result.profile);
     return result;
   } finally {
