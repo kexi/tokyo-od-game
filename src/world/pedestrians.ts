@@ -28,6 +28,7 @@ import {
   type HumanColors,
   type HumanModel,
 } from "./human";
+import type { CrosswalkWalker } from "./crosswalkYield";
 import type { Segment } from "./roads";
 import { isRiderComing, riderComingReach, type SidewalkNetwork, type Walk } from "./sidewalks";
 import {
@@ -762,6 +763,30 @@ export class Pedestrians {
   /** How many ride a pavement bicycle now. */
   pavementRiders(): number {
     return this.list.reduce((n, p) => n + (p.bike?.mode === "ride" ? 1 : 0), 0);
+  }
+
+  /**
+   * The people crossing a street or waiting at its kerb to, within `reach` (m) of `near`, for 第38条
+   * (crosswalkYield.ts): the rule on the player's car and the self-driving one. Someone held by a red
+   * walk light is not waiting for the cars.
+   */
+  crosswalkWalkers(near: Vector3, reach: number): CrosswalkWalker[] {
+    const out: CrosswalkWalker[] = [];
+    for (const p of this.list) {
+      const leg = p.walk?.leg;
+      if (p.state !== "walk" || !leg || p.isWaitingForLight) continue;
+      const isWaiting = p.isWaitingToCross === true;
+      if (!isWaiting && leg.i !== leg.crossTo) continue;
+      const { position } = p.object;
+      if (Math.hypot(position.x - near.x, position.z - near.z) > reach) continue;
+      out.push({
+        key: p,
+        position,
+        forward: new Vector3(Math.sin(p.heading), 0, Math.cos(p.heading)),
+        state: isWaiting ? "waiting" : "crossing",
+      });
+    }
+    return out;
   }
 
   /**

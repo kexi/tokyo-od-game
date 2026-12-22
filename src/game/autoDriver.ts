@@ -1,6 +1,7 @@
 import { Vector3 } from "../gpu/math";
 import { MAX_STEER, steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange";
+import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
@@ -24,6 +25,7 @@ import {
 import {
   crossesTurn,
   crossingsAhead,
+  crosswalksOnRoute,
   followSpeed,
   frontSlant,
   IN_LANE,
@@ -48,6 +50,7 @@ import {
   type Seen,
   type Verdict,
 } from "./autoTraffic";
+import { CrosswalkKeeper } from "./crosswalkKeeper";
 import { laneCentre } from "./drivePath";
 import {
   AUTOPILOT_GAP_MARGIN,
@@ -147,6 +150,8 @@ export type DriveWorld = {
   laneUse?: readonly LaneUse[];
   /** 横断歩道 (第30条第3号・第50条第2項). */
   crossings?: readonly CrossingRef[];
+  /** People crossing or waiting to cross near a place (第38条). Absent: only those in its way stop it. */
+  walkersNear?: (p: Vector3) => readonly CrosswalkWalker[];
   /**
    * Whether the car's body at a pose (chassis centre x, z and heading) is clear of buildings, poles
    * and the other fixed colliders (autoRecovery.ts rapierClearance). Without it manoeuvres only
@@ -525,6 +530,7 @@ export class AutoDriver {
   private readonly attemptFrom = new Vector3();
   private lastSteer = 0;
   private readonly stood = new Map<object, number>();
+  private readonly crosswalkKeeper = new CrosswalkKeeper();
   private pass: Pass | null = null;
   private passShift = 0;
   /**
@@ -1334,7 +1340,10 @@ export class AutoDriver {
       cap = kerb.cap;
       this.looked.follow = kerb.cap;
     }
-    const junction = this.junctions(route, world, vehicles, kerb.follow);
+    const junction = Math.min(
+      this.junctions(route, world, vehicles, kerb.follow),
+      this.crosswalks(dt, route, world, vehicles),
+    );
     const merge = this.merge(route, world);
     this.looked.junction = junction;
     this.looked.merge = merge;
@@ -1877,6 +1886,27 @@ export class AutoDriver {
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;
+  }
+
+  /** The speed that keeps to 第38条 at the crosswalks ahead (crosswalkKeeper.ts). */
+  private crosswalks(dt: number, route: Route, world: DriveWorld, vehicles: readonly Seen[]): number {
+    // An ambulance or a patrol on a call goes on past waiting people, who keep back for it (第41条の2).
+    if (!world.walkersNear || world.isEmergency) return Infinity;
+    const list = crosswalksOnRoute(route, world.crossings ?? [], this.at - 5, this.at + 60);
+    if (list.length === 0) return Infinity;
+    return this.crosswalkKeeper.cap(
+      dt,
+      this.at,
+      this.at + OWN_HALF,
+      this.speed,
+      list.map((c) => ({ ...c, pos: this.pathAt(route, c.at), dir: axisAt(route, c.at).dir })),
+      {
+        graph: world.graph,
+        walkers: world.walkersNear(this.position),
+        pedLight: (c) => world.control.pedLight(c.seg, c.pos),
+        vehicles: vehicles.filter((s) => s.o.kind !== "rider" && isSameWay(route, s)),
+      },
+    );
   }
 
   /**
