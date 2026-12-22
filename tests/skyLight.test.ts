@@ -91,13 +91,14 @@ describe("skylight and night", () => {
 });
 
 describe("the light balance", () => {
-  it("rebalances noon on a clear day as decided (2026-12-20): sun 2.8 × 1.7, sky 1.5 and 0.42 × 0.5, exposure × 1.15", () => {
+  it("rebalances noon on a clear day as decided (2026-12-20): sun 2.8 × 1.7, sky 1.5 and 1.05 × 0.5, exposure × 1.15", () => {
     expect(DAYLIGHT_BALANCE).toMatchObject({ sun: 1.7, sky: 0.5, exposure: 1.15, decidedAt: "2026-12-20" });
     expect(DAYLIGHT_BALANCE.decidedBy).toContain("けいさん");
     const noon = lightBalance(50, 0);
     expect(noon.sunIntensity).toBeCloseTo(4.76, 1);
     expect(noon.hemiIntensity).toBeCloseTo(0.75, 2);
-    expect(noon.envIntensity).toBeCloseTo(0.21, 3);
+    // 0.21 with Preetham's sky, 2.5 times as bright as the air's own (2026-12-22): the same shade.
+    expect(noon.envIntensity).toBeCloseTo(0.525, 3);
     const old = hex(0xbfd9ff);
     expect(noon.hemiSky.r).toBeCloseTo(old.r, 2);
     expect(noon.hemiSky.b).toBeCloseTo(old.b, 2);
@@ -149,17 +150,15 @@ describe("the light balance", () => {
     expect(clear.moonIntensity).toBeGreaterThan(0);
   });
 
-  it("hazes the night with the glow (warm, not the old near-black navy) and the noon with the old colour", () => {
+  it("hazes the night with the glow (warm, not the old near-black navy) and leaves the noon to the air", () => {
     const night = lightBalance(-40, 0);
     expect(night.fog.r).toBeGreaterThan(night.fog.b);
     expect(night.fog.r).toBeCloseTo(GLOW_CLEAR.r * 1.15, 4);
-    const noon = lightBalance(50, 0);
-    const old = hex(0xbfd2e4);
-    expect(noon.fog.g).toBeCloseTo(old.g, 3);
+    expect(luma(lightBalance(50, 0).fog)).toBe(0);
   });
 
   it("changes smoothly with the sun: no jumps over 0.1° steps from −20° to 70°, the moon swap included", () => {
-    const keys = ["moonIntensity", "hemiIntensity", "exposure", "envIntensity", "skyGain"] as const;
+    const keys = ["moonIntensity", "hemiIntensity", "exposure", "envIntensity"] as const;
     let prev = lightBalance(-20, 0);
     for (let h = -19.9; h <= 70; h += 0.1) {
       const next = lightBalance(h, 0);

@@ -12,14 +12,25 @@ import {
   type Scene,
 } from "../gpu";
 import { type Node, type WebGPURenderer } from "../gpu";
+import {
+  airFor,
+  airlight,
+  hazePhase,
+  rayleighPhase,
+  shownColour,
+  skyAdaptation,
+  SUN_ABOVE_AIR,
+  sunThrough,
+} from "./airModel";
 import { ATMOSPHERE, atmosphereFog, extinctionFor } from "./atmosphere";
 import { FAR_GROUND_REACH } from "./farGround";
 import { GRAPHICS, QUALITY } from "../device";
 import { jstDateAt, jstHour, sunPosition } from "../geo/sun";
 import { spellMinutes, rainRateMmH } from "./weatherSpells";
 import { SkyEnvMap, type EnvState } from "./skyEnvMap";
-import { type SkyLook, TokyoSky } from "./skyShader";
-import { DAYLIGHT_BALANCE, lightBalance, nightFactorAt, type LightBalance } from "./skyLight";
+import { SKY_MAX, type SkyLook, TokyoSky } from "./skyShader";
+import { SkyView } from "./skyView";
+import { DAYLIGHT_BALANCE, lightBalance, nightFactorAt, skyLeft, type LightBalance } from "./skyLight";
 import { TONE_MAP, TONE_MAPS } from "../render/toneMap";
 
 export type TimeMode = "real" | "morning" | "day" | "evening" | "night";
@@ -72,9 +83,11 @@ const RAIN_BOX = 90;
 const WEATHER_TURN_S = 25;
 /** Where the moonlight comes from (high in the south-east; its phase is not modelled). */
 const MOON_DIR = new Vector3(0.3, 0.8, 0.4).normalize();
-/** The game sky's numeric uniforms that the environment map's sky takes over (the clouds drift with
- * the renderer's clock in both, so no time is copied). */
-const SKY_COPIED = ["turbidity", "rayleigh", "mieCoefficient", "mieDirectionalG", "cloudCoverage"] as const;
+/** The sun's disc as a solid angle (sr): its radiance is its light over this. */
+const SUN_DISC_SR = 6.8e-5;
+const scratch = new Vector3();
+/** Where the clouds are lit (m): higher than the street, so they keep the sun after it has set there. */
+const CLOUD_HEIGHT = 1500;
 /**
  * 画質 › 空の映り込み: the sky's environment map size (per cube face) and how far the sky moves
  * before it is drawn again (degrees of sun, see isEnvStale) and how often at most. 高 is 256, the
@@ -110,9 +123,11 @@ export class Environment {
   private readonly tunnelLight = new AmbientLight(0xffe2b8, 0);
   /** How far the camera is shut in from the sky, 0 (outside) – 1 (deep in a tunnel). */
   private shelter = 0;
-  /** Preetham's sky with clouds, with Tokyo's additions (skyShader.ts). */
-  private readonly sky = new TokyoSky();
-  /** The night glow, stars, blue hour, rain deck and horizon haze added to the sky (skyShader.ts). */
+  /** The clear air's own light (skyView.ts), drawn once for the sky and the environment map. */
+  private readonly skyView = new SkyView();
+  /** The sky dome: the clear sky with the sun, the clouds and Tokyo's additions (skyShader.ts). */
+  private readonly sky = new TokyoSky(this.skyView);
+  /** The night glow, stars, rain deck and horizon haze added to the sky (skyShader.ts). */
   private readonly look: SkyLook = this.sky.look;
   /** scene.environment drawn from this sky (skyEnvMap.ts), or the studio for 空の映り込み なし. */
   envMap: SkyEnvMap | null = null;
@@ -154,7 +169,8 @@ export class Environment {
   ) {
     // Image-based lighting, set once now (a noon sun) so that materials compile with an
     // environment map from the start; update() redraws it as the sky changes.
-    this.sky.sunPosition.value.set(0, 1, 0.6);
+    this.sunDir.set(0, Math.sin(MathUtils.degToRad(59)), Math.cos(MathUtils.degToRad(59)));
+    this.updateAir(59, 0, 0, extinctionFor(VISIBILITY.clear), lightBalance(59, 0));
     this.updateReflections({ elevation: 59, azimuth: 180, overcast: 0 }, lightBalance(59, 0));
     this.sky.scale.setScalar(40000);
     this.sky.frustumCulled = false;
@@ -330,15 +346,9 @@ export class Environment {
     this.overcast = isFirstOrReplay ? cloudTarget : MathUtils.clamp(this.overcast + cloudStep, 0, 1);
     const cloud = MathUtils.smoothstep(this.overcast, 0, 1);
     // The clouds drift with the renderer's clock (the GLSL Sky took a time uniform).
-    const sky = this.sky;
-    sky.sunPosition.value.copy(this.sunDir);
-    sky.turbidity.value = MathUtils.lerp(4, 12, cloud);
-    // More Rayleigh while the sun is low (the old step at 12°, smoothed over 8–16°).
-    sky.rayleigh.value = MathUtils.lerp(1.4, 2.4, MathUtils.smoothstep(-elevation, -16, -8));
-    sky.mieCoefficient.value = MathUtils.lerp(0.005, 0.02, cloud);
     // Clear skies nearly clear: at 0.35 a large soft cloud stood in every 晴れ frame, where clear
     // winter and autumn photos of 千葉 show next to none (look-dev review 2026-12-19).
-    sky.cloudCoverage.value = MathUtils.lerp(0.15, 0.85, cloud);
+    this.sky.cloudCoverage.value = MathUtils.lerp(0.15, 0.85, cloud);
     this.sky.position.copy(camera);
 
     // 1 at deep night, 0 in full daylight, smooth through civil twilight.
@@ -361,9 +371,6 @@ export class Environment {
     this.hemi.groundColor.setRGB(light.hemiGround.r, light.hemiGround.g, light.hemiGround.b);
     this.hemi.intensity = light.hemiIntensity;
 
-    // A radiance, tone-mapped with the frame; the water reflects it as its horizon.
-    const fog = light.fog;
-    this.fog.color.setRGB(fog.r, fog.g, fog.b);
     // The linear ramp only hides the end of the drawn world, the far ground's (≥ 31 km); the haze is
     // atmosphere.ts. Why not at the streamed world's end (2.2–4.2 km) as before: the far skyline and
     // ground carry on past it, and the ramp painted the town in front of them fog-coloured.
@@ -374,30 +381,16 @@ export class Environment {
     this.extinction = isExtinctionSet
       ? this.extinction * Math.pow(extinction / this.extinction, Math.min(1, dt / 10))
       : extinction;
-    ATMOSPHERE.fogAtmo.x = this.extinction;
-    // Rain fills the whole column; dry haze sits in the lowest ~1 km of the boundary layer.
-    ATMOSPHERE.fogAtmo.y = MathUtils.lerp(HAZE_HEIGHT.dry, HAZE_HEIGHT.overcast, cloud);
-    ATMOSPHERE.fogSun.x = lightDir.x;
-    ATMOSPHERE.fogSun.y = lightDir.y;
-    ATMOSPHERE.fogSun.z = lightDir.z;
-    // The glow is the sun's (warm and strongest when low); the moon's is faint.
-    ATMOSPHERE.fogSun.w = isSunUp
-      ? MathUtils.lerp(0.55, 0.15, cloud) * (0.4 + golden) * (0.3 + 0.7 * day)
-      : 0.04;
-    ATMOSPHERE.fogSunColor.x = sunColor.r;
-    ATMOSPHERE.fogSunColor.y = sunColor.g * 0.9;
-    ATMOSPHERE.fogSunColor.z = sunColor.b * 0.75;
+    this.updateAir(elevation, cloud, camera.y, this.extinction, light);
     this.renderer.toneMappingExposure = light.exposure * TONE_MAPS[TONE_MAP].gain;
 
     const look = this.look;
-    look.uSkyGain.value = light.skyGain;
-    look.uOzone.value = light.ozone;
     look.uGlow.value.setRGB(light.glow.r, light.glow.g, light.glow.b);
     look.uStars.value = light.stars;
-    look.uTwilight.value = light.twilight;
     look.uDeck.value.set(light.deck.r, light.deck.g, light.deck.b, cloud);
-    // The haze over the sky: less of it in rain, where the deck itself is the grey.
-    look.uHaze.value.set(fog.r, fog.g, fog.b, MathUtils.lerp(0.35, 0.12, cloud));
+    // The haze over the night's glow and the rain deck (the clear sky has its own in the table): less
+    // of it in rain, where the deck itself is the grey.
+    look.uHaze.value = MathUtils.lerp(0.35 * this.nightFactor, 0.12, cloud);
     // After the sky's uniforms: the environment map copies this frame's.
     const isStudio = this.updateReflections({ elevation, azimuth, overcast: cloud }, light);
     // The studio is a bright room whatever the hour (the old balance); the sky's map dims by itself.
@@ -425,6 +418,56 @@ export class Environment {
   }
 
   /**
+   * The air for this sun and weather (airModel.ts), one medium for everything that shows it: the sky's
+   * table, the haze over distance (atmosphere.ts), the sun's disc and the light on the clouds.
+   */
+  private updateAir(
+    elevation: number,
+    cloud: number,
+    eyeHeight: number,
+    extinction: number,
+    light: LightBalance,
+  ): void {
+    // Rain fills the whole column; dry haze sits in the lowest ~1 km of the boundary layer.
+    const hazeHeight = MathUtils.lerp(HAZE_HEIGHT.dry, HAZE_HEIGHT.overcast, cloud);
+    const air = airFor(extinction, hazeHeight, cloud);
+    const table = this.skyView.prepare(air);
+    const height = MathUtils.clamp(eyeHeight, 1, 10_000);
+    const muSun = this.sunDir.y;
+    const shown = SUN_ABOVE_AIR * skyAdaptation(elevation) * skyLeft(elevation);
+    this.skyView.update(this.renderer, air, this.sunDir, shown, height);
+
+    const near = airlight(air, table, height, muSun);
+    // Under the deck the haze has the deck's light, the same from all sides.
+    const clear = shown * (1 - cloud);
+    const { fogAtmo, fogHaze, fogSun, fogMolecules, fogHazeLight, fogAround } = ATMOSPHERE;
+    fogAtmo.y = hazeHeight;
+    fogHaze.set(...air.haze);
+    fogSun.copy(this.sunDir);
+    const [molecules, haze, around] = [near.molecules, near.haze, near.around].map(shownColour);
+    fogMolecules.set(molecules.r, molecules.g, molecules.b).multiplyScalar(clear);
+    fogHazeLight.set(haze.r, haze.g, haze.b).multiplyScalar(clear);
+    const fog = light.fog;
+    fogAround
+      .set(around.r, around.g, around.b)
+      .multiplyScalar(clear)
+      .add(scratch.set(fog.r, fog.g, fog.b));
+    // The water reflects the haze square to the sun as its horizon.
+    const side = scratch
+      .copy(fogAround)
+      .addScaledVector(fogMolecules, rayleighPhase(0))
+      .addScaledVector(fogHazeLight, hazePhase(0));
+    this.fog.color.setRGB(side.x, side.y, side.z);
+
+    const atEye = sunThrough(air, height, muSun);
+    const disc = shown / SUN_DISC_SR;
+    // Held in half float, all three channels alike so that it keeps its colour.
+    const held = Math.min(1, SKY_MAX / Math.max(1, disc * Math.max(...atEye)));
+    this.look.uSunDisc.value.set(...atEye).multiplyScalar(disc * held);
+    this.look.uSunOnCloud.value.set(...sunThrough(air, CLOUD_HEIGHT, muSun)).multiplyScalar(shown);
+  }
+
+  /**
    * How far the camera is shut in from the sky (P9): 0 outside, 1 deep in a tunnel (main.ts eases it
    * in over the first metres from a portal, as the eye adapts at a tunnel's entrance zone).
    */
@@ -449,7 +492,7 @@ export class Environment {
     const isResized = this.envMap?.size !== size;
     if (isResized) {
       this.envMap?.dispose();
-      this.envMap = new SkyEnvMap(this.renderer, size);
+      this.envMap = new SkyEnvMap(this.renderer, size, this.skyView);
     }
     const envMap = this.envMap;
     if (!envMap) return false;
@@ -463,14 +506,13 @@ export class Environment {
    * and night, without the disc, the stars or the screen's haze, and with a ground under it.
    */
   private syncEnvSky(sky: TokyoSky, light: LightBalance): void {
-    sky.sunPosition.value.copy(this.sky.sunPosition.value);
-    for (const name of SKY_COPIED) sky[name].value = this.sky[name].value;
+    // The clouds drift with the renderer's clock in both, and the clear sky and the sun's place are
+    // the one table's, so neither is copied.
+    sky.cloudCoverage.value = this.sky.cloudCoverage.value;
     const look = this.look;
     const envLook = sky.look;
-    envLook.uSkyGain.value = look.uSkyGain.value;
-    envLook.uOzone.value = look.uOzone.value;
+    envLook.uSunOnCloud.value.copy(look.uSunOnCloud.value);
     envLook.uGlow.value.copy(look.uGlow.value);
-    envLook.uTwilight.value = look.uTwilight.value;
     envLook.uDeck.value.copy(look.uDeck.value);
     envLook.uGround.value.set(light.ground.r, light.ground.g, light.ground.b, 1);
   }

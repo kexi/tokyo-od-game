@@ -10,12 +10,9 @@ import {
   type UniformNode,
 } from "../gpu";
 import {
-  acos,
-  add,
   atan,
   cameraPosition,
   clamp,
-  cos,
   dot,
   exp,
   float,
@@ -36,41 +33,42 @@ import {
   step,
   time,
   uniform,
-  varying,
   vec2,
   vec3,
   vec4,
 } from "../gpu/shader";
 import { FOG_UNIFORMS, hazeTint } from "./atmosphere";
+import { SkyView } from "./skyView";
 
 /**
- * Preetham sky with clouds, adapted from SkyMesh (see scripts/notices/sky-mit.txt).
- * The following effects are specific to Tokyo.
+ * Tokyo's sky: the clear air's own light from the sky-view table (skyView.ts, physically based
+ * scattering), with the sun's disc and the clouds adapted from SkyMesh (see
+ * scripts/notices/sky-mit.txt), and what is specific to Tokyo:
  * - Night: the city's light scattered back by the air (light pollution), brightest at the horizon;
  *   under a cloud deck the whole sky glows and the cloud base is lit from below.
  * - A few stars, on clear nights only and well above the horizon's glow (above ~15°).
- * - Blue hour: once the sun is below the horizon Preetham's sky goes black; a blue dome brightest on
- *   the sun's side with the afterglow low under it.
  * - Rain: an overcast deck (brighter overhead than at the horizon, as the CIE overcast sky, though
  *   only 2.2× where the CIE sky has 3×: the rain's haze fills the low sky) mottled by the sky's own
- *   cloud noise, instead of Preetham's flat white.
- * - The haze in front of the sky: the same air the depth fog integrates (atmosphere.ts), mixed in
- *   linear light like the fog, so the horizon fades into the colour of the far city.
+ *   cloud noise.
+ * - The haze in front of what the table has not: the night's glow and the rain deck fade into the
+ *   colour of the far city (atmosphere.ts), as the clear sky does by itself.
  * - For the environment map only: the ground and a ragged skyline (lit windows at night) below
  *   and just above the horizon, so car paint and glass reflect a city, not a sky all round.
+ *
+ * The blue hour and the afterglow are the table's: a sun below the horizon still lights the air
+ * above Earth's shadow, and ozone takes the orange out of it.
  *
  * Stars and city glow belong behind the clouds. Compositing them in the sky
  * shader avoids a separate dome, and daytime branches skip the night effects.
  */
 export type SkyLook = {
-  /** Gain on Preetham's radiance. */
-  uSkyGain: UniformNode<"float", number>;
-  /** Ozone's blue on the sky of a low sun, 0–1. */
-  uOzone: UniformNode<"float", number>;
+  /** The sun's disc (radiance), reddened by the air in front of it. */
+  uSunDisc: UniformNode<"vec3", Vector3>;
+  /** Sunlight on the clouds (what falls on a surface facing the sun up there). */
+  uSunOnCloud: UniformNode<"vec3", Vector3>;
   /** City glow at the horizon (linear radiance; 0 by day). */
   uGlow: UniformNode<"color", Color>;
   uStars: UniformNode<"float", number>;
-  uTwilight: UniformNode<"float", number>;
   /** rgb: the rain deck's zenith radiance; w: how overcast, 0–1. */
   uDeck: UniformNode<"vec4", Vector4>;
   /**
@@ -78,8 +76,8 @@ export type SkyLook = {
    * them (the environment map's sky only).
    */
   uGround: UniformNode<"vec4", Vector4>;
-  /** rgb: the haze (the fog's radiance); w: its strength, 0 in the environment map. */
-  uHaze: UniformNode<"vec4", Vector4>;
+  /** Strength of the haze before the night's glow and the rain deck, 0 in the environment map. */
+  uHaze: UniformNode<"float", number>;
 };
 
 type F = Node<"float">;
@@ -88,18 +86,19 @@ type V3 = Node<"vec3">;
 type V4 = Node<"vec4">;
 
 /** The brightest a sky pixel may be: the sun's disc (~6·10⁴) stays inside half float (65504). */
-const SKY_MAX = 60000;
+export const SKY_MAX = 60000;
+/** A thick cloud's albedo over π: its radiance per unit of light falling on it. */
+const CLOUD_WHITE = 0.22;
 
 export function createSkyLook(): SkyLook {
   return {
-    uSkyGain: uniform(1),
-    uOzone: uniform(0),
+    uSunDisc: uniform(new Vector3()),
+    uSunOnCloud: uniform(new Vector3()),
     uGlow: uniform(new Color(0, 0, 0)),
     uStars: uniform(0),
-    uTwilight: uniform(0),
     uDeck: uniform(new Vector4(0, 0, 0, 0)),
     uGround: uniform(new Vector4(0, 0, 0, 0)),
-    uHaze: uniform(new Vector4(0, 0, 0, 0)),
+    uHaze: uniform(0),
   };
 }
 
@@ -151,16 +150,12 @@ function fbm(position: V2, drift: F): F {
 }
 
 /**
- * The sky dome (a box around the camera; Environment moves it with the camera). The uniforms have
- * SkyMesh's names and types, so code written for SkyMesh drives it unchanged; `look` holds the
- * additions' values (Environment.update sets them from skyLight.ts every frame).
+ * The sky dome (a box around the camera; Environment moves it with the camera). The clouds' uniforms
+ * have SkyMesh's names; `look` holds the rest (Environment.update sets them from skyLight.ts and
+ * airModel.ts every frame). The clear sky and the sun's place are the `view`'s, which the game's sky
+ * and the environment map's share.
  */
 export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
-  readonly turbidity = uniform(2);
-  readonly rayleigh = uniform(1);
-  readonly mieCoefficient = uniform(0.005);
-  readonly mieDirectionalG = uniform(0.8);
-  readonly sunPosition = uniform(new Vector3());
   readonly cloudScale = uniform(0.0002);
   readonly cloudSpeed = uniform(0.00002);
   readonly cloudCoverage = uniform(0.4);
@@ -169,7 +164,7 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
   readonly showSunDisc = uniform(1);
   readonly look = createSkyLook();
 
-  constructor() {
+  constructor(readonly view = new SkyView()) {
     super(new BoxGeometry(1, 1, 1), new NodeMaterial());
     const material = this.material;
     material.name = "tokyo-sky";
@@ -185,91 +180,17 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
 
   private buildColour(): V4 {
     const look = this.look;
-    // Per vertex, as SkyMesh's varyings (they depend on the uniforms only).
-    const sunDirection = normalize(this.sunPosition);
-    const zenithAngleCos = clamp(sunDirection.y, -1, 1);
-    const sunE = float(1000).mul(
-      max(0, float(1).sub(exp(float(1.6110731556870734).sub(acos(zenithAngleCos)).div(1.5).negate()))),
-    );
-    const sunfade = float(1).sub(clamp(float(1).sub(exp(this.sunPosition.y.div(450000))), 0, 1));
-    const rayleighCoefficient = this.rayleigh.sub(sunfade.oneMinus());
-    const totalRayleigh = vec3(5.804542996261093e-6, 1.3562911419845635e-5, 3.0265902468824876e-5);
-    const mieConst = vec3(1.8399918514433978e14, 2.7798023919660528e14, 4.0790479543861094e14);
-    // Preetham's Mie coefficient: 0.434 · c · MieConst, with c = 0.2 · T · 10⁻¹⁷ (0.434 is his,
-    // written as 0.217 · 2 so it is not read as log₁₀e).
-    const totalMie = float(0.217 * 2)
-      .mul(float(0.2).mul(this.turbidity).mul(10e-18))
-      .mul(mieConst);
-    const vSunDirection = varying(sunDirection) as V3;
-    const vSunE = varying(sunE) as F;
-    const vBetaR = varying(totalRayleigh.mul(rayleighCoefficient)) as V3;
-    const vBetaM = varying(totalMie.mul(this.mieCoefficient)) as V3;
-
     return Fn(() => {
-      const pi = Math.PI;
       const direction = normalize(positionWorld.sub(cameraPosition)).toVar();
-      // Optical length; the zenith angle is cut off at 90° to avoid the formula's singularity.
-      const zenithAngle = acos(max(0, direction.y));
-      const inverse = float(1).div(
-        cos(zenithAngle).add(float(0.15).mul(pow(float(93.885).sub(zenithAngle.mul(180 / pi)), -1.253))),
-      );
-      const sR = inverse.mul(8.4e3);
-      const sM = inverse.mul(1.25e3);
-      // Combined extinction factor.
-      const Fex = exp(vBetaR.mul(sR).add(vBetaM.mul(sM)).negate()).toVar();
-      // In-scattering.
-      const cosTheta = dot(direction, vSunDirection).toVar();
-      const c = cosTheta.mul(0.5).add(0.5);
-      const rPhase = float(3 / (16 * pi)).mul(c.mul(c).add(1));
-      const betaRTheta = vBetaR.mul(rPhase);
-      const g = this.mieDirectionalG;
-      const g2 = g.mul(g);
-      const hg = float(1).div(pow(float(1).sub(g.mul(2).mul(cosTheta)).add(g2), 1.5));
-      const mPhase = float(1 / (4 * pi))
-        .mul(g2.oneMinus())
-        .mul(hg);
-      const betaMTheta = vBetaM.mul(mPhase);
-      const ratio = add(betaRTheta, betaMTheta).div(add(vBetaR, vBetaM)).toVar();
-      const Lin = pow(vSunE.mul(ratio).mul(Fex.oneMinus()), vec3(1.5)).toVar();
-      Lin.mulAssign(
-        mix(
-          vec3(1),
-          pow(vSunE.mul(ratio).mul(Fex), vec3(0.5)),
-          clamp(pow(vSunDirection.y.oneMinus(), 5), 0, 1),
-        ),
-      );
-      // Night sky.
-      const L0 = Fex.mul(0.1);
-      // Composition and the solar disc.
+      const air = this.view.at(direction).toVar();
+      const zenith = this.view.at(vec3(0, 1, 0)).rgb;
+      const cosTheta = dot(direction, this.view.sun).toVar();
       const sundisc = clamp(cosTheta.sub(0.9999566769464484).mul(50000), 0, 1).mul(this.showSunDisc);
-      const sundiscColor = min(vSunE.mul(Fex), 80).mul(760).mul(sundisc).toVar();
-      const texColor = Lin.add(L0)
-        .mul(0.04)
-        .add(sundiscColor)
-        .add(vec3(0, 0.0003, 0.00075))
-        .toVar();
+      const sundiscColor = look.uSunDisc.mul(sundisc).toVar();
+      const texColor = air.rgb.add(sundiscColor).toVar();
 
       // Behind the clouds (they composite over what is added here).
-      // Ozone (the Chappuis band) takes orange and green out of a low sun's long light path: the
-      // dusk sky turns blue instead of Preetham's teal (not the sun's own glow).
-      const skyOzone = look.uOzone.mul(pow(max(cosTheta, 0), 3).oneMinus());
-      const gain = look.uSkyGain.mul(mix(vec3(1), vec3(0.66, 0.8, 1.2), skyOzone)).toVar();
-      texColor.mulAssign(gain);
-      // The disc as it now shows, for the clouds to hide (the night term is too faint to matter).
-      sundiscColor.mulAssign(gain);
       const skyUp = max(direction.y, 0).toVar();
-      // Guarded and clamped: a zero-length normalize or the pow() of a negative rounding error is
-      // NaN, and one NaN in the environment map spreads through every filtered mip.
-      const sunAz = normalize(vSunDirection.xz.add(vec2(1e-5)));
-      const azDir = direction.xz.div(max(length(direction.xz), 1e-4));
-      const sunSide = clamp(dot(azDir, sunAz).mul(0.5).add(0.5), 0, 1);
-      If(look.uTwilight.greaterThan(0), () => {
-        const dome = vec3(0.005, 0.0095, 0.026).mul(sunSide.mul(0.55).add(0.45)).mul(skyUp.mul(-0.4).add(1));
-        const afterglow = vec3(0.045, 0.02, 0.006)
-          .mul(pow(sunSide, 4))
-          .mul(exp(skyUp.mul(-9)));
-        texColor.addAssign(dome.add(afterglow).mul(look.uTwilight));
-      });
       texColor.addAssign(look.uGlow.mul(exp(skyUp.mul(-6)).mul(0.78).add(0.22)));
       If(look.uStars.greaterThan(0), () => {
         // A hash on a 240-cell grid over the sphere: about one cell in 3,300 holds a star.
@@ -301,13 +222,8 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
         const cloudMask = smoothstep(threshold, threshold.add(0.3), cloudNoise).toVar();
         const horizonFade = smoothstep(0, this.cloudElevation.mul(0.06).add(0.03), direction.y);
         cloudMask.mulAssign(horizonFade);
-        // Cloud lighting from the sky's own radiance.
-        const dayFactor = smoothstep(-0.08, 0.3, vSunDirection.y);
-        const sunColor = vSunE
-          .mul(Fex)
-          .mul(0.22 * 0.04)
-          .toVar();
-        const skyAmbient = Lin.mul(0.04).add(vec3(0, 0.0003, 0.00075));
+        // Lit by the sun at the clouds' own height, and by the sky above them.
+        const sunColor = look.uSunOnCloud.mul(CLOUD_WHITE).toVar();
         // Beer-powder self-shadow from the sampled density.
         const depth = max(0, cloudNoise.sub(threshold)).toVar();
         const beer = exp(depth.mul(-4)).toVar();
@@ -316,16 +232,15 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
         // Henyey-Greenstein forward lobe (g = 0.7): silver lining on rims toward the sun.
         const silver = clamp(float(0.51).div(pow(float(1.49).sub(cosTheta.mul(1.4)), 1.5)), 0, 3);
         const edge = cloudMask.mul(cloudMask.oneMinus()).mul(4);
-        const cloudColor = skyAmbient.add(sunColor.mul(shade)).toVar();
+        const cloudColor = zenith.add(sunColor.mul(shade)).toVar();
         cloudColor.addAssign(sunColor.mul(silver).mul(edge).mul(0.6));
-        cloudColor.mulAssign(max(dayFactor, 0.03));
         // The cloud base reflects the city's light down.
         cloudColor.addAssign(look.uGlow.mul(shade).mul(0.9));
         // Opacity by Beer's law; the sun's disc and glow hide behind opaque cloud.
         const alpha = exp(depth.mul(this.cloudDensity).mul(-12)).oneMinus().mul(horizonFade).toVar();
-        texColor.subAssign(L0.mul(0.04).add(sundiscColor).mul(alpha));
+        texColor.subAssign(sundiscColor.mul(alpha));
         // Composite through the atmosphere so distant clouds dissolve into haze.
-        const cloudAerial = mix(texColor, cloudColor, Fex);
+        const cloudAerial = mix(texColor, cloudColor, air.w);
         texColor.assign(mix(texColor, cloudAerial, alpha));
       });
 
@@ -346,12 +261,10 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
 
       // The environment map's ground and skyline.
       If(look.uGround.w.greaterThan(0.5), () => {
-        // As light, Preetham's radiance is far bluer than the sky looks: half of it is kept. Held
-        // below 16 too: Preetham's glow around the (hidden) sun reaches hundreds, which the rough
-        // mips would smear into fireflies; the sun's highlight is the DirectionalLight's.
+        // Held below 16: the glow around the (hidden) sun would be smeared into fireflies by the
+        // rough mips; the sun's highlight is the DirectionalLight's.
         texColor.assign(min(texColor, vec3(16)));
         const skyLuma = dot(texColor, vec3(0.2126, 0.7152, 0.0722)).toVar();
-        texColor.assign(mix(vec3(skyLuma), texColor, 0.5));
         // The city under and just above the horizon, lit as the horizon is (texColor below it is
         // the horizon's): the ground, and blocks of 3–8° all round (sin of elevation), windows lit
         // at night.
@@ -369,12 +282,12 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
         texColor.assign(select(direction.y.lessThan(0), below, above));
       });
 
-      // The haze in front of everything: the optical depth of σ₀·exp(−h/H) up a ray at this
-      // elevation, σ₀·H / sin(elevation), and the fog's colour and sun glow (atmosphere.ts).
-      If(look.uHaze.w.greaterThan(0), () => {
-        const atmo = FOG_UNIFORMS.atmo;
-        const tau = atmo.x.mul(atmo.y).div(max(direction.y, 0.02)).mul(look.uHaze.w);
-        texColor.assign(mix(texColor, hazeTint(look.uHaze.xyz, direction), exp(tau.negate()).oneMinus()));
+      // The haze in front of the glow and the deck: the optical depth of σ₀·exp(−h/H) up a ray at this
+      // elevation, σ₀·H / sin(elevation), and the fog's colour (atmosphere.ts).
+      If(look.uHaze.greaterThan(0), () => {
+        const { haze, atmo } = FOG_UNIFORMS;
+        const tau = haze.y.mul(atmo.y).div(max(direction.y, 0.02)).mul(look.uHaze);
+        texColor.assign(mix(texColor, hazeTint(direction), exp(tau.negate()).oneMinus()));
       });
       return vec4(clamp(texColor, 0, SKY_MAX), 1);
     })();
