@@ -97,6 +97,36 @@ function strollerStuff(name: string): Handled | null {
   return { dust: 0.3, scuff: 0.65, grease: 0.3 };
 }
 
+/** What is stuck or screwed onto a vehicle: plates, lettering, the destination box, badges. */
+const FITTINGS = /^(Plate|Decal|Dest|Badge)/;
+
+/**
+ * The plates and the lettering of a vehicle, whose pictures are drawn clean (every plate of a kind is one
+ * picture): knocked and wiped like the body they are on, which has its wear in its own picture.
+ */
+export function wearFittings(m: Material): void {
+  if (FITTINGS.test(m.name) && m instanceof MeshStandardMaterial && !m.colorNode) {
+    wearByHand(m, { dust: 0, scuff: 0.7, grease: 0.4 });
+  }
+}
+
+/** The charm on the mirror: years of sun and dust on plush, cord and brocade. */
+export function wearCharms(materials: readonly Material[]): void {
+  for (const m of materials) {
+    if (m instanceof MeshStandardMaterial)
+      wearByHand(m, { dust: 0.6, scuff: 0.3, grease: 0.15 }, { turn: 2 });
+  }
+}
+
+/** The phone in a hand: its case scraped from the pocket, its glass full of finger marks. */
+export function wearPhone(materials: readonly Material[]): void {
+  for (const m of materials) {
+    const isBody = /^Phone(Case|Metal|Glass)$/.test(m.name);
+    if (isBody && m instanceof MeshStandardMaterial)
+      wearByHand(m, { dust: 0.1, scuff: 0.8, grease: 1 }, { turn: 3 });
+  }
+}
+
 /** A stroller's material; `turn` = which of several looks it has. */
 export function wearStroller(m: MeshStandardMaterial, turn: number): void {
   const stuff = strollerStuff(m.name);

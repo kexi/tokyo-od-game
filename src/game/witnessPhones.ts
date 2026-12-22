@@ -17,6 +17,7 @@ import {
   Vector3,
   type WebGPURenderer,
 } from "../gpu";
+import { wearPhone } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import type { Pedestrians } from "../world/pedestrians";
@@ -106,6 +107,7 @@ export class WitnessPhones {
   private async load(): Promise<void> {
     const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
     const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/smartphone.glb`);
+    wearPhone(gltf.materials);
     const phone = gltf.scene.getObjectByName("Smartphone");
     if (!phone) throw new Error("smartphone.glb has no Smartphone");
     phone.removeFromParent();

@@ -13,6 +13,7 @@ import {
   Vector3,
   MeshStandardNodeMaterial,
 } from "../gpu";
+import { bleached, weatheredColour } from "./streetWear";
 import { attribute, texture, uv } from "../gpu/shader";
 import sheetUrl from "../../assets/chainspots/textures/chainspots.png?url";
 import { QUALITY } from "../device";
@@ -540,7 +541,8 @@ function chainMaterial(isOff: boolean): MeshStandardNodeMaterial {
   const art = texture(sheet, uv()).rgb;
   const tint = attribute<"vec3">("color", "vec3");
   const glow = attribute<"float">(GLOW, "float");
-  m.colorNode = art.mul(tint);
+  // A chain washes its fronts: less than the street's, but the roofs and posts take their share.
+  m.colorNode = weatheredColour(bleached(art.mul(tint), 0.25), { dirt: 0.7, rust: 0.12, splash: false });
   m.emissiveNode = art.mul(glow).mul(facadeUniforms.uNight).mul(NIGHT_LIGHT);
   return m;
 }

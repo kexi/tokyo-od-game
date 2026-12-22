@@ -80,6 +80,16 @@ export function weatheredColour(
   return mix(colour, vec3(...RUST).mul(here.r.mul(0.6).add(0.7)), eaten.mul(0.85));
 }
 
+/**
+ * Print and paint after summers in the sun: the colour drains toward a pale grey of its own lightness, more
+ * where the place is old. `share` = how much of it an old place loses (0 … 1).
+ */
+export function bleached(own: Node<"vec3">, share: number): Node<"vec3"> {
+  const light = own.dot(vec3(0.21, 0.72, 0.07));
+  const pale = vec3(light.mul(0.8).add(0.09));
+  return mix(own, pale, clamp(placeAge().mul(1.5).sub(0.35), 0, 1).mul(share));
+}
+
 /** How old the place is, 0 (new) … 1, the same over a few metres. */
 export function placeAge(): Node<"float"> {
   return texture(tile, positionWorld.add(cityOrigin).xz.div(AGE_TILE)).r;
