@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 
 // The signal snap of TrafficControl.buildSignals, the old (the branch's base on main) against this
 // tree, on the game's own road graph, regulations and OSM signal records of two real regions
@@ -22,13 +23,13 @@ const source = execFileSync("git", ["show", `${reference}:src/world/trafficContr
   encoding: "utf8",
 });
 const current = readFileSync("src/world/trafficControl.ts", "utf8");
+const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 writeFileSync(
   join(out, "trafficControl-before.ts"),
-  source.replaceAll('from "../', 'from "../../../src/').replaceAll('from "./', 'from "../../../src/world/'),
+  servedReference(source, "src/world/trafficControl.ts", url),
 );
 writeFileSync(join(out, "trafficControl-current.txt"), current);
 const hash = (text) => createHash("sha256").update(text).digest("hex");
-const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 for (const [key, value] of Object.entries({
   seed: "20261006",
   start: "35.681236,139.767125",

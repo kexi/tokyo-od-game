@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 
 const isReferenceGiven = process.env.QA_REFERENCE !== undefined;
 const reference =
@@ -38,6 +39,7 @@ if (isSameNavigation && !isReferenceGiven) {
 // Relative: the page imports the base's files from the dev server, which serves the repository root.
 const out = join(".qa/perf", new Date().toISOString().replace(/[:.]/g, "-") + "-route-search");
 mkdirSync(out, { recursive: true });
+const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 const sources = {};
 const currentSources = {};
 // The modules served from the base, and the base's imports among them pointed at each other's
@@ -54,13 +56,9 @@ const served = ["navigation", "drivingRoute", "autoDriver"].filter(isAtReference
 for (const name of served) {
   const source = readAtReference(name);
   sources[name] = hash(source);
-  let text = source
-    .replaceAll('from "../', 'from "../../../src/')
-    .replaceAll('from "./', 'from "../../../src/game/');
-  for (const other of served) {
-    // The closing quote keeps ./drivingRoutePlanner and ./drivingRouteData on the tree's files.
-    text = text.replaceAll(`from "../../../src/game/${other}";`, `from "./${other}-before";`);
-  }
+  // ./drivingRoutePlanner and ./drivingRouteData stay on the tree's files.
+  const own = Object.fromEntries(served.map((other) => [`./${other}`, `./${other}-before`]));
+  const text = servedReference(source, `src/game/${name}.ts`, url, own);
   // The copy each served module plans through must be the old one: autoDriver through drivingRoute's
   // where the base has it (else navigation's), drivingRoute through navigation's. A changed import
   // form leaves the rewrite above a silent no-op. Not caught: a planner module main adds under
@@ -78,7 +76,6 @@ for (const name of served) {
   currentSources[name] = hash(current);
   writeFileSync(join(out, `${name}-current.txt`), current);
 }
-const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 for (const [key, value] of Object.entries({
   seed: "20261006",
   start: "35.681236,139.767125",

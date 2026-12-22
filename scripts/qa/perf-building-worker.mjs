@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 
 // Measure the near buildings' ECEF transform and façade attribute: the synchronous code of the
 // reference commit (main before the worker) against the worker and its yielding fallback, on real
@@ -22,13 +23,7 @@ for (const [key, value] of Object.entries({
   url.searchParams.set(key, value);
 const legacy = execFileSync("git", ["show", reference + ":src/world/facade.ts"], { encoding: "utf8" });
 mkdirSync(".qa/reference/building-worker", { recursive: true });
-writeFileSync(
-  ".qa/reference/building-worker/facade.ts",
-  legacy.replace(
-    /from (["'])(\.[^"']+)\1/g,
-    (_match, _quote, specifier) => `from "${new URL("src/world/" + specifier, url).href}"`,
-  ),
-);
+writeFileSync(".qa/reference/building-worker/facade.ts", servedReference(legacy, "src/world/facade.ts", url));
 writeFileSync(join(out, "legacy-facade.ts.txt"), legacy);
 const sources = {};
 for (const file of [
@@ -71,7 +66,7 @@ try {
     const G = __game;
     const {BuildingFacadeCompute} = await import(new URL('src/world/buildingFacadeCompute.ts',location.href).href);
     const legacy = await import(new URL('.qa/reference/building-worker/facade.ts',location.href).href);
-    const T = await import(new URL('node_modules/.vite/deps/three.js',location.href).href);
+    const T = await import(new URL('src/gpu/index.ts',location.href).href);
     const {frameStats,longFramesDuring} = await import(new URL('src/game/perf.ts',location.href).href);
     const frame = () => new Promise(requestAnimationFrame);
     const same = (a,b) => a.length === b.length && a.every((v,i) => Object.is(v,b[i]));

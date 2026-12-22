@@ -9,7 +9,6 @@ const isValid = Number.isFinite(seconds) && seconds > 0;
 if (!isValid) throw new Error("QA_SECONDS must be positive");
 const out = join(".qa/perf", new Date().toISOString().replace(/[:.]/g, "-") + "-matrices");
 mkdirSync(out, { recursive: true });
-const backend = process.env.QA_BACKEND ?? "auto";
 const report = {
   commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   status: execFileSync("git", ["status", "--short"], { encoding: "utf8" }),
@@ -19,7 +18,7 @@ const report = {
 };
 const save = () => writeFileSync(join(out, "report.json"), JSON.stringify(report, null, 2));
 const preload = `
-  localStorage.setItem('tod.graphics', JSON.stringify({preset:'ultra',backend:${JSON.stringify(backend)}}));
+  localStorage.setItem('tod.graphics', JSON.stringify({preset:'ultra'}));
   window.__qaFreeze = false; window.__qaCapture = false; window.__qaCpu = [];
   const nativeRAF = requestAnimationFrame.bind(window), mainCallbacks = new WeakMap();
   window.requestAnimationFrame = callback => nativeRAF(time => {
@@ -155,8 +154,6 @@ for (const time of process.env.QA_TIMES?.split(",") ?? ["night", "day"]) {
       G.start();
       return {render:G.renderInfo,graphics:GRAPHICS.settings,userAgent:navigator.userAgent};
     })()`);
-    const ignoredWebGL = backend === "webgl" && context.render.backend !== "webgl2";
-    if (ignoredWebGL) throw new Error("requested WebGL2 backend was not used");
     await browser.sleep(30000);
     const warmed = await browser.evaluate(
       `__game.getState()==='playing' && __game.getRoadGraph()?.segments.length>100 && !__game.debug.roads.input().loading && __qaCockpit?.active`,

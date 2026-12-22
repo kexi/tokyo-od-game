@@ -10,8 +10,8 @@ export { S, STYLES } from "./districtRules";
  * (0: the style's own use; 1–6, USES order, 6 a station building), and a shop front in bit 6. The fraction is the building's brightness
  * tint (0.05–0.95). y is the height above the building's base in texture storeys of 3.5 m (the
  * record's own storeys stretched to them; see districtRules.ts storeyHeight).
- * Why not a third component: the attribute's layout is in three's pipeline key, which the
- * stand-ins (facadeShaderLayouts.ts), the far skyline's compile and the QA scenes all match, and
+ * Why not a third component: the pipelines hold the attribute's layout, which the stand-ins
+ * (facadeShaderLayouts.ts) and the far skyline's compile match, and
  * the near town's memory budgets were set with a vec2 (plateau-buildings.md); float32 holds the
  * integers up to 127 with the tint's fraction to 1e-5.
  */
