@@ -28,6 +28,7 @@ import bpy
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import body  # noqa: E402
 import figure as fig  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -75,38 +76,49 @@ SHOES = material("Shoes", "shoes.jpg", 0.45)
 HAIR = material("Hair", "hair.jpg", 0.6, double_sided=True)
 BAG = material("Bag", "bag.jpg", 0.75, "bag_normal.jpg")
 
-# ---------------------------------------------------------------- tops
+# ---------------------------------------------------------------- bodies, each one skin (body.py)
 
 for name, trunk, cloth, thick, cuff in (
     ("", fig.SHIRT, SHIRT, 1.0, 1.0),
     ("Knit", fig.KNIT, KNIT, 1.10, 0.98),
     ("Jacket", fig.JACKET, JACKET, 1.06, 1.12),
 ):
-    part = fig.Part()
-    fig.add_trunk(part, trunk)
-    fig.add_pelvis(part, 1)
-    mats = [cloth, PANTS]
+    upper = body.Body()
+    body.add_upper(upper, trunk, 0, thick, cuff)
+    mats = [cloth, SKIN]
     if name == "":
-        fig.add_collar(part, trunk, 0, 0.90)
+        fig.add_collar(upper, trunk, 0, 0.90)
     elif name == "Jacket":
-        fig.add_shirtfront(part, trunk, 2)
-        fig.add_collar(part, trunk, 2, 0.95, stand=0.024)
-        fig.add_collar(part, trunk, 0, 0.88, stand=0.010, open_front=1.7, grow=0.006)
+        fig.add_shirtfront(upper, trunk, 2)
+        fig.add_collar(upper, trunk, 2, 0.95, stand=0.024)
+        fig.add_collar(upper, trunk, 0, 0.88, stand=0.010, open_front=1.7, grow=0.009)
         mats.append(FRONT)
     else:
-        fig.add_hood(part, trunk, 0)
-    part.finish(f"Torso{name}", mats)
-    for side, end in ((1, "L"), (-1, "R")):
-        fig.upper_arm(side, f"UpperArm{name}{end}", [cloth], thick)
-        fig.forearm(side, f"Forearm{name}{end}", [cloth, SKIN], fig.PLAIN_SKIN, thick, cuff)
+        fig.add_hood(upper, trunk, 0)
+    for side in (1, -1):
+        body.add_hand(upper, side, 1)
+    upper.finish(f"Upper{name}", mats)
 
-# ---------------------------------------------------------------- legs
+for name, rows in (("", body.LEG_ROWS), ("Slim", body.SLIM_ROWS)):
+    lower = body.Body()
+    body.add_legs(lower, 0, rows)
+    for side in (1, -1):
+        body.add_shoe(lower, side, 1)
+    lower.finish(f"Lower{name}", [PANTS, SHOES])
 
+# The plain set again in rigid parts, a joint at each one's origin: the macOS app poses these
+# (native/src/Assets.cpp), and the bicycles' and strollers' scripts are solved on their pivots.
+part = fig.Part()
+fig.add_trunk(part, fig.SHIRT)
+fig.add_pelvis(part, 1)
+fig.add_collar(part, fig.SHIRT, 0, 0.90)
+part.finish("Torso", [SHIRT, PANTS])
 for side, end in ((1, "L"), (-1, "R")):
+    fig.upper_arm(side, f"UpperArm{end}", [SHIRT])
+    fig.forearm(side, f"Forearm{end}", [SHIRT, SKIN], fig.PLAIN_SKIN)
     fig.thigh(side, f"Thigh{end}", [PANTS])
     fig.shin(side, f"Shin{end}", [PANTS, SHOES])
-    fig.thigh(side, f"ThighSlim{end}", [PANTS], slim=True)
-    fig.shin(side, f"ShinSlim{end}", [PANTS, SHOES], slim=True)
+
 fig.skirt("Skirt", [SKIRT])
 
 # ---------------------------------------------------------------- head and hair
@@ -156,7 +168,7 @@ bun = fig.hair_part(skull, fig.round_head(54, 74, 93, 138), lambda a, t: 0.013 -
 fig.add_bun(bun, (0.0, 1.725, -0.128), 0.038)
 bun.finish("HairBun", [HAIR])
 
-fig.backpack("Backpack", [BAG], fig.KNIT)
+fig.backpack("Backpack", [BAG], body.narrow(fig.KNIT))
 
 # ---------------------------------------------------------------- export
 

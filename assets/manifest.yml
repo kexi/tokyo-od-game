@@ -112,7 +112,7 @@ assets:
     kind: model
     files: [public/models/human.glb]
     generator:
-      script: [scripts/blender/human.py, scripts/blender/figure.py]
+      script: [scripts/blender/human.py, scripts/blender/figure.py, scripts/blender/body.py]
       recipe: make-human-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。外部の 3D 素材は使っていない）
@@ -120,7 +120,7 @@ assets:
     used_by: [src/world/human.ts]
     inputs: [human-textures]
     docs: [knowledge/people-models.md]
-    notes: 上着 3 種・ズボン 2 種・スカート・髪型 5 種・リュックをノードで持ち、src/world/humanLook.ts が人の番号から選ぶ。
+    notes: つなぎ目のない上半身・下半身の網を 10 個の関節で曲げる（src/world/body.ts）。上着 3 種・ズボン 2 種・スカート・髪型 5 種・リュックをノードで持ち、src/world/humanLook.ts が人の番号から選ぶ。
 
   - id: signals
     name: 信号機
@@ -235,7 +235,7 @@ assets:
     kind: model
     files: [public/models/police.glb]
     generator:
-      script: [scripts/blender/police.py, scripts/blender/figure.py]
+      script: [scripts/blender/police.py, scripts/blender/figure.py, scripts/blender/body.py]
       recipe: make-police-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。服制は警察官の服制に関する規則 別表による。旭日章・組織名は入れていない）
@@ -244,7 +244,7 @@ assets:
     inputs: [police-officer-textures, human-textures]
     docs:
       [knowledge/street-characters-blender.md, knowledge/people-models.md, knowledge/pursuit-and-aftermath.md]
-    notes: human.glb と同じ体（figure.py）。路肩での停止で窓まで歩く警察官と、検問で誘導灯を振る警察官に使う（world/officer.ts が服装の変種のノードを切り替える）。
+    notes: human.glb と同じ体（figure.py・body.py）。路肩での停止で窓まで歩く警察官と、検問で誘導灯を振る警察官に使う（world/officer.ts が服装の変種のノードを切り替える）。
 
   - id: stroller
     name: ベビーカー（A 形）
@@ -337,7 +337,13 @@ assets:
     kind: model
     files: [public/models/police_rider.glb]
     generator:
-      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py, scripts/blender/figure.py]
+      script:
+        [
+          scripts/blender/police_bike.py,
+          scripts/blender/police_common.py,
+          scripts/blender/figure.py,
+          scripts/blender/body.py,
+        ]
       recipe: make-police-bike-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）

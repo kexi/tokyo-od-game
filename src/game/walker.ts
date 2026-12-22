@@ -2,6 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { MathUtils, Vector3, type PerspectiveCamera, type Scene } from "../gpu";
 import { ADULT_KG } from "../physics/masses";
 import { animateHuman, createHuman, type HumanModel } from "../world/human";
+import { phasePerMetre } from "../world/gait";
 
 /** `pitch`: looking up (+) or down, a rate like `turn` (the camera orbits under / over the head). */
 export type WalkInput = {
@@ -139,7 +140,7 @@ export class Walker {
     const feet = this.position();
     this.model.root.position.copy(feet);
     this.model.root.rotation.set(0, this.heading, 0);
-    this.phase += dt * this.speed * 4.2;
+    this.phase += dt * this.speed * phasePerMetre(this.speed);
     animateHuman(this.model, this.phase, this.speed, raining);
   }
 
