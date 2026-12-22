@@ -223,8 +223,8 @@ vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now, b
         order[size_t(i)] = i;
     std::stable_sort(order.begin(), order.end(),
                      [&](int a, int b) { return plan_.wants[size_t(a)].ring < plan_.wants[size_t(b)].ring; });
-    // reserve しない: デスクトップは毎フレームここを通り、写真が揃った後は要求が 0 件なので、
-    // 先に確保すると何も積まないフレームでも毎回ヒープを確保して捨てることになる。
+    // Why not reserve: the desktop comes here every frame, and once the photos are in nothing is asked for,
+    // so reserving first would allocate and free on every such frame.
     vector<Request> requests;
     for (const int i : order) {
         auto& slot = slots_[size_t(i)];
@@ -396,13 +396,19 @@ Snapshot Feed::advance(Point eye, Style style, bool fetching, int maxZoom, doubl
     // for on the next frame. Why not drop first: the layer would still count the dropped chunks as loading
     // in this update and ask for nothing new until the next frame anyway.
     const auto requests = layer.update(eye, style, maxZoom, now, fetching);
-    const auto& window = layer.window();
-    const auto unwanted = loader.drop([&](const Request& request) {
-        return fetching && request.style == style && window.slot(request.chunk) >= 0;
+    // One reference captured, not three: a lambda holding fetching, style and window (24 bytes) does not fit
+    // libc++'s std::function small buffer, so every frame would allocate even with nothing queued.
+    const struct {
+        bool fetching;
+        Style style;
+        const Window& window;
+    } wanted{fetching, style, layer.window()};
+    const auto unwanted = loader.drop([&wanted](const Request& request) {
+        return wanted.fetching && request.style == wanted.style && wanted.window.slot(request.chunk) >= 0;
     });
     for (const auto& request : unwanted)
         layer.release(request);
-    loader.aim(window.centre());
+    loader.aim(layer.window().centre());
     const bool starts = !requests.empty() && !began;
     if (starts) {
         began = std::chrono::steady_clock::now();
