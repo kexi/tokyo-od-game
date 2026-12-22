@@ -374,6 +374,37 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
         supported = same;
         best = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(dir))};
     });
+    // A street divided into two one-way carriageways: a car in the right lane of its own (the lane plan
+    // puts it there before a right turn) can be nearer the centre line of the other, which it faces
+    // against, and was booked for 逆走 there (富久町, measure-offline-routes: 4 lanes each, 4.2 m from the
+    // other's centre line and 5.0 m from its own). Where the
+    // car's centre lies on a road that goes its way as well, that is the road under it. Why not prefer the
+    // car's way everywhere: a car that does go the wrong way down a one-way street with no road of its
+    // way under it is still found on that street.
+    const auto permitted = [&](const Road& r) { return r.direction(r.forward ? 1 : -1); };
+    const auto isOneWay = [](const Road& r) { return (r.forward > 0) != (r.backward > 0); };
+    const bool against =
+        best && isOneWay(roads[best.step.edge]) && dot(facing, permitted(roads[best.step.edge])) < -.5f;
+    if (against) {
+        Match own;
+        float nearestOwn = std::numeric_limits<float>::max();
+        edges.visit(p, reach, [&](int i) {
+            const auto& r = roads[i];
+            const auto q = nearest(p, r.a, r.b);
+            const float d = distance(q, p);
+            const float level = std::abs(r.height(q) - y);
+            const int sign = r.lanes(1) && dot(facing, r.direction()) >= 0 ? 1 : r.lanes(-1) ? -1 : 1;
+            const bool goesOurWay = r.lanes(sign) > 0 && dot(facing, r.direction(sign)) > .5f;
+            const bool under =
+                d <= r.width * .5f && d < nearestOwn && (preferGround ? r.layer() == 0 : level < 1.6f);
+            if (!goesOurWay || !under || i == best.step.edge)
+                return;
+            nearestOwn = d;
+            own = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(r.direction(sign)))};
+        });
+        if (own)
+            return own;
+    }
     // Parallel roads can overlap in a coarse survey. The kerb lane
     // of an avenue can then be nearer the centre of the side street.
     // Require support from the whole lane, a matching level and heading.
@@ -535,7 +566,14 @@ Route Graph::trace(const vector<Step>& steps, float start, float end, const Lane
         // Within the slight turns' bound (classifyTurn) of straight on.
         static const float straightOnTurn = 1 - std::cos(law::slightDegrees * float(rad));
         const bool straightOn = turn < straightOnTurn;
-        const float jog = straightOn ? shift / (2 * jogSlope) : 0.f;
+        // Not into or out of a 進路変更禁止 stretch: the longer S would carry the move across its yellow
+        // lines (晴海, three lanes widening to six, measure-offline-routes), where the short one keeps
+        // it at the joint.
+        const auto banned = [](const Leg& leg) {
+            return leg.road->noChange && leg.road->lanes(leg.sign) >= 2;
+        };
+        const bool eased = straightOn && !banned(a) && !banned(b);
+        const float jog = eased ? shift / (2 * jogSlope) : 0.f;
         const float trim = clamp(
             std::max(std::sqrt(turn) * (7.f + std::max(aOffset, bOffset)) + std::min(4.f, shift * 1.8f), jog),
             2.25f, bendTrimM);

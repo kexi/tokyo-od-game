@@ -2298,6 +2298,35 @@ void checkPilotLanePlan(const Catalog& catalog) {
     }
 }
 
+void checkDividedCarriageways(const Catalog& catalog) {
+    // Two one-way carriageways of four lanes each way, their centre lines 9 m apart (east-bound at
+    // z = -4.5, west-bound on its right at z = 4.5): the east-bound car in its right lane is nearer the
+    // other's.
+    auto east = street({-300, -4.5f}, {300, -4.5f}, 13.8f, 4, 60);
+    east.backward = 0;
+    auto west = street({300, 4.5f}, {-300, 4.5f}, 13.8f, 4, 60);
+    west.backward = 0;
+    const auto city = network({east, west});
+    const auto& own = roadAt(city, {0, -4.5f});
+    const float rightLane = own.laneOffset(1, 3);
+    const Point p = own.lanePoint(1, 300, 3);
+    const auto found = city.graph.locate(p, 21, {1, 0});
+    const auto& other = roadAt(city, {0, 4.5f});
+    const bool nearerOther =
+        distance(p, nearest(p, other.a, other.b)) < distance(p, nearest(p, own.a, own.b));
+    require(nearerOther && found && found.step.edge == city.graph.locate({0, -4.5f}, 5).step.edge,
+            "a car in the right lane of a divided street is found on its own carriageway, though nearer the "
+            "other's "
+            "centre line");
+    Game g(catalog, city);
+    prepare(g);
+    Route path;
+    for (int metre = 0; metre < 400; ++metre)
+        path.append(own.start(1) + own.direction() * float(100 + metre) + left(own.direction()) * rightLane);
+    driveAlong(g, path, 0, 300, 30, noIndicator);
+    require(countKind(g, law::Kind::noEntry) == 0, "it is not booked for 逆走 on the other carriageway");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -2351,4 +2380,5 @@ void checkSignals(const Catalog& catalog) {
     checkLanePlan();
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
+    checkDividedCarriageways(catalog);
 }
