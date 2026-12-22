@@ -12,10 +12,10 @@ vi.mock("../src/gpu/gltf", () => ({
     setDRACOLoader(): this {
       return this;
     }
-    // The same material names as the models of scripts/blender/{truck,bus}.py.
+    // The same material names as the models of scripts/blender/{truck,bus,motorbike}.py.
     async loadAsync(): Promise<{ scene: Group }> {
       const scene = new Group();
-      for (const name of ["Paint", "Box", "Chassis", "TailLamp"]) {
+      for (const name of ["Paint", "Box", "Chassis", "TailLamp", "RiderJacket", "Helmet"]) {
         const m = new Mesh();
         const material = new MeshStandardMaterial();
         material.name = name;
@@ -27,7 +27,10 @@ vi.mock("../src/gpu/gltf", () => ({
   },
 }));
 
-function materials(kind: "truck10t" | "bus" | "unmarked" | "patrol", look?: number): Map<string, Material> {
+function materials(
+  kind: "truck10t" | "bus" | "unmarked" | "patrol" | "motorbike",
+  look?: number,
+): Map<string, Material> {
   const found = new Map<string, Material>();
   createVehicle(kind, look)?.object.traverse((o) => {
     if (o instanceof Mesh) found.set((o.material as Material).name, o.material as Material);
@@ -45,7 +48,7 @@ describe("the looks of lorries and buses", () => {
   it("shares the materials of vehicles with the same look, but for the lamps", () => {
     const a = materials("truck10t", 7);
     const b = materials("truck10t", 7);
-    expect(a.size).toBe(4);
+    expect(a.size).toBe(6);
     expect(b.get("Paint")).toBe(a.get("Paint"));
     expect(b.get("Box")).toBe(a.get("Box"));
     expect(b.get("TailLamp")).not.toBe(a.get("TailLamp"));
@@ -73,6 +76,15 @@ describe("the looks of lorries and buses", () => {
     );
     expect(cars.size).toBe(5);
     expect(materials("patrol", 1).get("Paint")).toBe(materials("patrol", 2).get("Paint"));
+  });
+
+  it("dresses motorcyclists differently, seldom twice in the same jacket and helmet", () => {
+    const outfits = Array.from({ length: 12 }, (_, look) => {
+      const m = materials("motorbike", look);
+      return `${hex(m.get("RiderJacket"))}/${hex(m.get("Helmet"))}`;
+    });
+    expect(new Set(outfits).size).toBe(12);
+    expect(materials("motorbike", 3).get("RiderJacket")).toBe(materials("motorbike", 3).get("RiderJacket"));
   });
 
   it("keeps the model's own materials when no look is asked for", () => {

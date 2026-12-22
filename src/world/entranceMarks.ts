@@ -33,6 +33,7 @@ import {
 import type { GeoToLocal } from "./expresswayMerge";
 import { facadeUniforms } from "./facade";
 import { StreetMaterial } from "./streetLights";
+import { weathered } from "./streetWear";
 
 /**
  * The marks of a 都市高速 entrance on its ramp (knowledge/expressway-entrances.md): what the
@@ -709,6 +710,7 @@ export class EntranceMarks {
     // steel and posts from going black: all of it glows as the steel does, so the darker posts
     // (11 of 255 at night by their own colour, round 4) read as well as the beam.
     const steel = new Color(STEEL);
+    weathered(this.structure, { dirt: 0.8, rust: 0.35, splash: false });
     this.structure.emissiveNode = vec3(steel.r, steel.g, steel.b)
       .mul(GLOW.structure)
       .mul(facadeUniforms.uNight);

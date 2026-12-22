@@ -8,14 +8,15 @@
 # [tool.uv]
 # exclude-newer = "2026-10-03T00:00:00Z"
 # ///
-"""The printed faces of the kerbside's things (streetside_signs.png): two のぼり, a 立て看板, the 日よけ's
+"""The printed faces of the kerbside's things (streetside_signs.jpg): two のぼり, a 立て看板, the 日よけ's
 cloths, a shop's shutter and the goods before a shop, a roadworks' board and bars, and a
 station's タクシーのりば and 周辺案内図. The map is made up: no place on it is a real one.
 
 One sheet, 2048 x 1024, its cells in streetside_cells.py (scripts/blender/kerbside_parts.py maps the
 parts onto the same cells): the のぼり are 450 x 1,800 mm over the full height, and the free corner holds
-plain colours for the parts of one mesh. No shop, maker or brand: only common words, in Noto Sans JP
-(OFL 1.1, pinned and checked by car_textures.py).
+worn stuff for the parts of one mesh. Every
+face is aged as the thing is in the street: cloth bleached and sooty, sheet rusting from its edges, paint scuffed.
+No shop, maker or brand: only common words, in Noto Sans JP (OFL 1.1, pinned and checked by car_textures.py).
 
 Usage: uv run scripts/textures/streetside_textures.py   (through `just make-kerbside-models`)
 Knowledge: knowledge/kerbside.md
@@ -25,11 +26,30 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
+import street_wear as wear
 from car_textures import get_noto_font
+from fields import (
+    Field,
+    blur,
+    coords,
+    fbm,
+    folds,
+    mixed,
+    noise,
+    patches,
+    runs,
+    rusted,
+    scratches,
+    smooth,
+    specks,
+    write,
+)
 from PIL import Image, ImageDraw
 from streetside_cells import CELLS, HEIGHT, SWATCHES, WIDTH, swatch_cell
 
-OUT = Path(__file__).resolve().parents[2] / "assets" / "kerbside" / "textures" / "streetside_signs.png"
+OUT = Path(__file__).resolve().parents[2] / "assets" / "kerbside" / "textures" / "streetside_signs.jpg"
+SEED = 20261223
 SIZE, SS = HEIGHT, 2
 
 
@@ -316,29 +336,150 @@ def put(sheet: Image.Image, cell: tuple[int, int, int, int], art: Image.Image) -
     sheet.paste(art, (left, top))
 
 
+# ---------------------------------------------------------------- years in the street
+
+
+def aged(
+    rng: np.random.Generator,
+    art: Image.Image,
+    sun: float = 0.0,
+    soot: float = 0.0,
+    rust: float = 0.0,
+    scuffs: float = 0.0,
+    foot: float = 0.0,
+    creases: float = 0.0,
+) -> Image.Image:
+    """A printed face after some years: bleached in patches, streaked by the rain, rusting from its edges, scuffed,
+    splashed at its foot, creased. Each 0…1; the places are drawn, so that none is worn evenly."""
+    rgb = np.asarray(art, dtype=np.float64) / 255
+    h, w = rgb.shape[:2]
+    u, v = coords(w, h)
+    pale = np.clip(0.45 + 0.8 * fbm(rng, w, h, 2, 3, 3), 0, 1)
+    grey = rgb.mean(axis=2, keepdims=True)
+    rgb = mixed(rgb, 0.55 * (0.4 * grey + 0.6 * rgb) + 0.42, 0.75 * sun * pale)
+    if creases:
+        fold = folds(rng, w, h, 3, 7, 0.4, 0.10)
+        rgb = rgb * (1 - 0.22 * creases * fold + 0.06 * creases * noise(rng, w, h, 5, 3))[:, :, None]
+    drip = np.clip(noise(rng, w, h, max(6, w // 14), 3) * 0.8 + 0.6 * fbm(rng, w, h, 5, 3, 4), 0, 1)
+    film = np.clip(0.75 * drip + 0.5 * np.clip(fbm(rng, w, h, 3, 4, 4), 0, 1), 0, 1)
+    rgb = mixed(rgb, wear.SOOT, 0.55 * soot * film)
+    if scuffs:
+        cuts = scratches(rng, w, h, int(25 + 90 * scuffs), (0.04, 0.25), 0.0, 0.7, 1.6)
+        rgb = mixed(rgb, (0.66, 0.65, 0.63), 0.75 * cuts * np.clip(0.4 + fbm(rng, w, h, 3, 3, 3), 0, 1))
+    if rust:
+        rim = np.minimum(np.minimum(u, 1 - u) * w, np.minimum(v, 1 - v) * h)
+        edge = smooth(9, 1, rim) * smooth(0.0, 0.5, fbm(rng, w, h, 9, 9, 4))
+        spot = specks(rng, w, h, 0.004, (0.9, 1.6)) * patches(fbm(rng, w, h, 4, 4, 3), 0.3, 0.2)
+        rgb = rusted(rng, rgb, np.clip(rust * np.maximum(edge, spot), 0, 1), int(0.07 * h))
+    if foot:
+        splash = np.clip(smooth(0.22, 0.0, v) * (0.6 + 0.6 * fbm(rng, w, h, 9, 5, 4)), 0, 1)
+        rgb = mixed(rgb, wear.DUST, 0.75 * foot * splash)
+    return wear.to_image(np.clip(rgb, 0, 1))
+
+
+def cloth_sample(rng: np.random.Generator, w: int, h: int, colour: tuple[float, float, float]) -> Field:
+    grain = blur(rng.uniform(-1, 1, (h, w)), 0.7)
+    shade = 0.92 + 0.06 * grain - 0.25 * folds(rng, w, h, 3, 5, 0.3, 0.1)
+    rgb = wear.flat(h, w, colour, shade)
+    rgb = mixed(rgb, tuple(0.6 * c + 0.3 for c in colour), 0.5 * np.clip(0.3 + fbm(rng, w, h, 2, 2, 3), 0, 1))
+    return mixed(rgb, wear.SOOT, 0.35 * np.clip(0.2 + fbm(rng, w, h, 4, 4, 4), 0, 1))
+
+
+def card_sample(rng: np.random.Generator, w: int, h: int, colour: tuple[float, float, float]) -> Field:
+    """Board: fluted, its edges bruised, damp at a corner."""
+    u, _ = coords(w, h)
+    rgb = wear.flat(h, w, colour, 0.95 + 0.03 * np.sin(u * w * 0.9) + 0.05 * fbm(rng, w, h, 4, 4, 4))
+    rgb = mixed(rgb, (0.40, 0.29, 0.18), 0.5 * patches(fbm(rng, w, h, 3, 3, 3), 0.18, 0.12))
+    return mixed(rgb, (0.85, 0.74, 0.58), 0.6 * scratches(rng, w, h, 40, (0.05, 0.3), 0.0, 0.9))
+
+
+def skin_sample(rng: np.random.Generator, w: int, h: int, colour: tuple[float, float, float]) -> Field:
+    """Fruit, or a printed box: riper in places, freckled, bruised."""
+    rgb = wear.flat(h, w, colour, 0.92 + 0.12 * fbm(rng, w, h, 5, 5, 3))
+    rgb = mixed(rgb, tuple(0.55 * c + 0.42 for c in colour), 0.55 * patches(fbm(rng, w, h, 4, 4, 3), 0.22, 0.3))
+    rgb = mixed(rgb, tuple(0.45 * c for c in colour), 0.55 * specks(rng, w, h, 0.05, (0.7, 1.4)))
+    return mixed(rgb, (0.30, 0.17, 0.08), 0.5 * patches(fbm(rng, w, h, 7, 7, 3), 0.03, 0.05))
+
+
+FRUIT = {
+    "red": (0.72, 0.14, 0.12),
+    "orange": (0.90, 0.50, 0.12),
+    "yellow": (0.91, 0.76, 0.22),
+    "purple": (0.36, 0.21, 0.42),
+    "paleGreen": (0.66, 0.77, 0.40),
+    "leaf": (0.28, 0.50, 0.20),
+    "blue": (0.19, 0.36, 0.62),
+}
+
+
+def sample(name: str, rng: np.random.Generator, w: int, h: int) -> Field:
+    if name in FRUIT:
+        return skin_sample(rng, w, h, FRUIT[name])
+    if name == "white":  # railings: painted pipe
+        return wear.painted(rng, w, h, (0.93, 0.93, 0.915), 3.2, 0.2)[0]
+    if name == "metal":
+        return np.clip(wear.steel(rng, w, h)[0] * 1.18, 0, 1)
+    if name == "steel":
+        return wear.steel(rng, w, h)[0] * 0.78
+    if name == "dark":
+        return wear.dark(rng, w, h)[0]
+    if name == "greenCloth":
+        return cloth_sample(rng, w, h, (0.15, 0.36, 0.24))
+    if name == "coneRed":  # soft plastic: scraped, tyre marks
+        rgb = wear.moulded(rng, w, h, (0.83, 0.21, 0.12))[0]
+        return mixed(rgb, (0.12, 0.11, 0.10), 0.6 * scratches(rng, w, h, 14, (0.1, 0.5), 0.1, 0.4, 3.0))
+    if name in ("wood", "woodDark"):
+        rgb = wear.wood(rng, w, h)[0]
+        return np.clip(rgb * (1.55 if name == "wood" else 1.0), 0, 1)
+    if name == "sand":
+        rgb = wear.flat(h, w, (0.60, 0.56, 0.47), 0.9 + 0.12 * blur(rng.uniform(-1, 1, (h, w)), 0.8))
+        return mixed(rgb, wear.SOOT, 0.5 * np.clip(0.2 + fbm(rng, w, h, 4, 4, 4), 0, 1))
+    return card_sample(rng, w, h, (0.75, 0.60, 0.42) if name == "cardboard" else (0.50, 0.35, 0.22))
+
+
+def dented(rng: np.random.Generator, art: Image.Image) -> Image.Image:
+    """A shutter's curtain: knocked in low down, its slats catching the light askew there; tape marks."""
+    rgb = np.asarray(art, dtype=np.float64) / 255
+    h, w = rgb.shape[:2]
+    _, v = coords(w, h)
+    bent = fbm(rng, w, h, 5, 6, 2) * smooth(0.75, 0.2, v)
+    shifted = np.clip(np.arange(h)[:, None] + 3.0 * bent, 0, h - 1).astype(int)
+    rgb = rgb[shifted, np.arange(w)[None, :]]
+    rgb = rgb * (1 + 0.10 * bent)[:, :, None]
+    seams = runs(specks(rng, w, h, 0.001, (1.5, 2.5)), 40)
+    return wear.to_image(np.clip(mixed(rgb, (0.44, 0.30, 0.18), 0.45 * seams), 0, 1))
+
+
 def main() -> None:
     sheet = Image.new("RGB", (WIDTH, HEIGHT), (200, 200, 200))
-    sheet.paste(nobori((196, 36, 40), (255, 255, 255), (250, 250, 248), "営業中"), CELLS["noboriA"][:2])
-    sheet.paste(nobori((242, 196, 48), (190, 30, 34), (196, 36, 40), "大売出し"), CELLS["noboriB"][:2])
-    sheet.paste(board(), CELLS["board"][:2])
-    for name, colour in SWATCHES.items():
-        ImageDraw.Draw(sheet).rectangle(swatch_cell(name), fill=colour)
+    streams = np.random.default_rng(SEED).spawn(32)
+    red_flag = nobori((196, 36, 40), (255, 255, 255), (250, 250, 248), "営業中")
+    yellow_flag = nobori((242, 196, 48), (190, 30, 34), (196, 36, 40), "大売出し")
+    sheet.paste(aged(streams[0], red_flag, sun=0.55, soot=0.5, creases=0.9, foot=0.35), CELLS["noboriA"][:2])
+    sheet.paste(aged(streams[1], yellow_flag, sun=0.75, soot=0.6, creases=1.0, foot=0.5), CELLS["noboriB"][:2])
+    sheet.paste(aged(streams[2], board(), sun=0.12, soot=0.3, scuffs=0.5, foot=0.4), CELLS["board"][:2])
+    for k, name in enumerate(SWATCHES):
+        left, top, right, bottom = swatch_cell(name)
+        rng = np.random.default_rng(SEED + 100 + k)
+        sheet.paste(wear.to_image(sample(name, rng, right - left, bottom - top)), (left, top))
     white = (240, 238, 230)
-    put(sheet, CELLS["awningRed"], awning((186, 40, 40), white))
-    put(sheet, CELLS["awningGreen"], awning((34, 104, 70), white))
-    # Tinted by the game (TINTS): one cloth for every plain colour.
-    put(sheet, CELLS["awningPlain"], awning((236, 236, 234), (236, 236, 234)))
-    put(sheet, CELLS["shutter"], shutter())
+    awnings = {
+        "awningRed": awning((186, 40, 40), white),
+        "awningGreen": awning((34, 104, 70), white),
+        # Tinted by the game (TINTS): one cloth for every plain colour.
+        "awningPlain": awning((236, 236, 234), (236, 236, 234)),
+    }
+    for k, (name, art) in enumerate(awnings.items()):
+        put(sheet, CELLS[name], aged(streams[3 + k], art, sun=0.35, soot=0.95, creases=0.25))
+    put(sheet, CELLS["shutter"], aged(streams[6], dented(streams[7], shutter()), 0.1, 0.65, 0.9, 0.5, 0.8))
     put(sheet, CELLS["cardSale"], card("cardSale", "特売", (246, 220, 70), (190, 30, 34)))
     put(sheet, CELLS["cardPrice"], card("cardPrice", "100円", (250, 250, 246), (30, 30, 32)))
-    put(sheet, CELLS["crate"], crate())
-    put(sheet, CELLS["worksSign"], works_sign())
-    put(sheet, CELLS["bar"], bar())
-    put(sheet, CELLS["taxi"], taxi_sign())
-    put(sheet, CELLS["map"], area_map())
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(OUT, optimize=True)
-    print(f"wrote {OUT}")
+    put(sheet, CELLS["crate"], aged(streams[8], crate(), soot=0.45, scuffs=0.7))
+    put(sheet, CELLS["worksSign"], aged(streams[9], works_sign(), sun=0.15, soot=0.45, rust=0.8, scuffs=0.8, foot=0.8))
+    put(sheet, CELLS["bar"], aged(streams[10], bar(), sun=0.25, soot=0.4, scuffs=0.7))
+    put(sheet, CELLS["taxi"], aged(streams[11], taxi_sign(), sun=0.4, soot=0.5, rust=0.8, scuffs=0.15))
+    put(sheet, CELLS["map"], aged(streams[12], area_map(), sun=0.5, soot=0.35, scuffs=0.45))
+    write(OUT, sheet)
 
 
 if __name__ == "__main__":

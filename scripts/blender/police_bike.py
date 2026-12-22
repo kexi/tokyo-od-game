@@ -20,29 +20,30 @@
 #     WheelFront origin at the front axle, axle along X (spin about local X, + = forward)
 #   WheelRear    origin at the rear axle
 #   Siren        empty at the right-hand trumpet (positional siren audio)
-#   Rider        the officer, jointed like motorbike.glb's rider: Torso (pivot at the hips) → Head
-#                (neck), UpperArmL/R (shoulders) → ForearmL/R (elbows); ThighL/R (hips) → ShinL/R
-#                (knees). The parts are human.glb's skeleton (same lengths and pivots) posed on the
-#                bike by node rotations; the angles are in Rider's extras (pose: about X, negative =
-#                forward; poseZ: about Z, + = toward the rider's left).
+#   Rider        the officer in one skin (body.py), posed once by riding.py: hands on the grips, boots
+#                on the footrests
+# Materials: PaintWhite (one picture for the shells with the lettering and the dirt), Parts and Wheel as
+# the motorbike's (bike_common.py; pictures: scripts/textures/bike_wear.py).
 # Beacon materials as ambulance.glb: BeaconL (+X lamp, left half of the rear dome) and BeaconR.
 # Lamp materials keep car.glb's names. No real emblem or wordmark (generic gold shield, PATROL,
 # made-up numbers; textures by agy, scripts/textures/police_vehicle_textures.py).
-import json
 import math
 import os
 import sys
 
-import bmesh
 import bpy
-from mathutils import Euler, Matrix, Vector
+from mathutils import Matrix, Vector
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the scripts
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bike_common as bc  # noqa: E402
 import body as skin  # noqa: E402
 import figure as fig  # noqa: E402
+import heavy_common as hc  # noqa: E402
 import police_common as pc  # noqa: E402
+import riding  # noqa: E402
 from police_common import Mesh, empty, log, material  # noqa: E402
+from vehicle_layout import POLICE_BIKE  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 VARIANT = ARGS[0] if ARGS else "shirobai"
@@ -54,22 +55,7 @@ OFFICER_TEX = os.path.join(pc.ROOT, "assets", "police", "textures")
 
 # ---------------------------------------------------------------------------- skeleton (figure.py)
 
-SHOULDER, HIP = fig.SHOULDER, fig.HIP
-ELBOW_DROP, KNEE_DROP = fig.ELBOW_DROP, fig.KNEE_DROP
-HAND = fig.HAND_DROP  # elbow → palm centre
 HEAD_C = 1.665
-NECK_Y = 1.50  # Head pivot on the bike (human.glb's Head has its origin at the feet)
-ANKLE = (0.08, 0.02)  # (y, z) of the ankle when standing
-PIVOTS = {
-    "UpperArmL": (SHOULDER[0], SHOULDER[1], 0.0),
-    "UpperArmR": (-SHOULDER[0], SHOULDER[1], 0.0),
-    "ForearmL": (SHOULDER[0], SHOULDER[1] - ELBOW_DROP, 0.0),
-    "ForearmR": (-SHOULDER[0], SHOULDER[1] - ELBOW_DROP, 0.0),
-    "ThighL": (HIP[0], HIP[1], 0.0),
-    "ThighR": (-HIP[0], HIP[1], 0.0),
-    "ShinL": (HIP[0], HIP[1] - KNEE_DROP, fig.KNEE_Z),
-    "ShinR": (-HIP[0], HIP[1] - KNEE_DROP, fig.KNEE_Z),
-}
 
 pc.reset()
 SCENE = bpy.context.scene
@@ -89,25 +75,14 @@ material("HelmetLiner", 0x1A1B1E, roughness=0.9)
 material("Shield", 0x5A6876, metallic=0.2, roughness=0.05, alpha=0.55)
 material("Badge", 0xC9A23A, tex="patrol_badge.png", metallic=0.8, roughness=0.3, clip=True)
 if VARIANT == "shirobai":
-    material("PaintWhite", 0xF2F3F1, metallic=0.1, roughness=0.28, coat=0.8)
-    material("Frame", 0x1E2024, metallic=0.5, roughness=0.4)
-    material("Engine", 0x3A3D42, metallic=0.7, roughness=0.4)
-    material("Steel", 0xC3C7CC, metallic=1.0, roughness=0.25)
-    material("Chrome", 0xDDE1E6, metallic=1.0, roughness=0.12)
-    material("Trim", 0x141518, roughness=0.6)
-    material("Seat", 0x1A1B1E, roughness=0.8)
+    bc.bike_materials()
+    paint = [os.path.join(pc.TEX, f"shirobai_skin{part}.jpg") for part in ("", "_rough")]
+    hc.material("PaintWhite", 0xF2F3F1, metallic=0.1, roughness=0.9, tex=paint[0], rough=paint[1])
     material("Screen", 0x56636F, metallic=0.2, roughness=0.05, alpha=0.45)
     material("Plate", 0xFFFFFF, tex="shirobai_plate.png", roughness=0.45, clip=True)
-    material("BoxSide", 0x111111, tex="shirobai_box_side.png", roughness=0.35, clip=True)
-    material("BoxTop", 0x111111, tex="shirobai_box_top.png", roughness=0.35, clip=True)
-    material("HeadLamp", 0xF4F6F8, roughness=0.1, emissive=0xFFF4DE)
-    material("TailLamp", 0x8A0A0A, roughness=0.15, emissive=0xFF2A1A)
-    material("IndicatorL", 0xC96A00, roughness=0.15, emissive=0xFF8A00)
-    material("IndicatorR", 0xC96A00, roughness=0.15, emissive=0xFF8A00)
     for name in ("BeaconL", "BeaconR"):
         material(name, 0xD8141C, tex="red_lens.png", roughness=0.25, emissive=True)
-    material("Tire", 0x18191B, roughness=0.9)
-    material("WheelFace", 0xFFFFFF, tex="shirobai_wheel.png", metallic=0.5, roughness=0.4, clip=True)
+    hc.MAT |= {name: pc.MAT[name] for name in ("Screen", "Plate", "BeaconL", "BeaconR")}
 
 
 # ---------------------------------------------------------------------------- rider meshes
@@ -123,14 +98,6 @@ def add_throat(part):
         fig.trunk_ring((y - 0.012 + lift, w + out, f + out, b + out, cz)) for lift, out in ((0, 0.004), (0.036, -0.002))
     ]
     part.skin([*rings, fig.trunk_ring((y + 0.022, w - 0.007, f - 0.007, b - 0.007, cz))], lambda i, k: (0.52, 0.985), 0)
-
-
-def build_torso(name):
-    part = fig.Part()
-    fig.add_trunk(part, fig.RIDING, 0)
-    fig.add_pelvis(part, 1, full=0.012)
-    add_throat(part)
-    return part.finish(name, [pc.MAT["Jacket"], pc.MAT["Breeches"]])
 
 
 def build_head(name):
@@ -222,73 +189,26 @@ def build_head(name):
     return ob
 
 
-def build_part(name):
-    """One part as an object, its origin at the joint."""
-    side = 1 if name.endswith("L") else -1
-    cloth, legs = pc.MAT["Jacket"], pc.MAT["Breeches"]
-    if name == "Torso":
-        return build_torso(name)
-    if name == "Head":
-        return build_head(name)
-    if name.startswith("UpperArm"):
-        return fig.upper_arm(side, name, [cloth], 1.10)
-    if name.startswith("Forearm"):
-        return fig.forearm(side, name, [cloth, pc.MAT["Gloves"]], GLOVE_UV, 1.08, gauntlet=True)
-    if name.startswith("Thigh"):
-        return fig.thigh(side, name, [legs])
-    return fig.boot_shin(side, name, [legs, pc.MAT["Boots"]])
-
-
-def part_object(name, pivot, parent=None, location=None, rotation=(0.0, 0.0, 0.0)):
-    """Object for a rider part with its origin at `pivot` (standing coordinates)."""
-    ob = build_part(name)
-    # Head and torso are built about the feet: move the origin where this pose turns them.
-    ob.data.transform(Matrix.Translation(ob.location - Vector(pivot)))
-    if parent is not None:
-        ob.parent = parent
-    ob.location = location if location is not None else pivot
-    ob.rotation_euler = rotation
-    return ob
-
-
-def solve(fk, target, guess, limits):
-    """Damped least squares on the joint angles so that fk(angles) reaches target."""
-    q = list(guess)
-    target = Vector(target)
-    for _ in range(80):
-        err = target - fk(q)
-        if err.length < 1e-5:
-            break
-        jac = []
-        for i in range(len(q)):
-            dq = list(q)
-            dq[i] += 1e-4
-            jac.append((fk(dq) - fk(q)) / 1e-4)
-        # J is 3 × n; solve (JᵀJ + λI) Δ = Jᵀ e.
-        n = len(q)
-        jtj = [
-            [sum(jac[i][k] * jac[j][k] for k in range(3)) + (0.002 if i == j else 0.0) for j in range(n)]
-            for i in range(n)
-        ]
-        jte = [sum(jac[i][k] * err[k] for k in range(3)) for i in range(n)]
-        delta = Matrix(jtj).inverted() @ Vector(jte)
-        q = [min(max(q[i] + delta[i], limits[i][0]), limits[i][1]) for i in range(n)]
-    return q, (target - fk(q)).length
-
-
-def build_standing(root):
-    """The rider on foot: the clothes in one skin each, bent by the joints (body.py)."""
-    mat = pc.MAT
+def build_clothes():
+    """The rider's upper and lower clothes, standing, bent by the joints (body.py)."""
     upper = skin.Body()
-    skin.add_upper(upper, fig.RIDING, 0, thick=1.10)
+    skin.add_upper(upper, fig.RIDING, 0, thick=1.10, end=0.47)  # the sleeve ends inside the glove
     add_throat(upper)
     for side in (1, -1):
         skin.add_gauntlet(upper, side, 1, GLOVE_UV, 1.08)
-        skin.add_hand(upper, side, 1, GLOVE_UV)
     lower = skin.Body()
     skin.add_legs(lower, 0, skin.BREECHES_ROWS, full=0.006)
     for side in (1, -1):
         skin.add_boot(lower, side, 1)
+    return upper, lower
+
+
+def build_standing(root):
+    """The rider on foot: the clothes in one skin each."""
+    mat = pc.MAT
+    upper, lower = build_clothes()
+    for side in (1, -1):
+        skin.add_hand(upper, side, 1, GLOVE_UV)
     parts = [
         upper.finish("Upper", [mat["Jacket"], mat["Gloves"]]),
         lower.finish("Lower", [mat["Breeches"], mat["Boots"]]),
@@ -343,359 +263,445 @@ def axis_z(y):
 
 
 root = empty("PoliceShirobai")
-body = Mesh(
-    [
-        "PaintWhite",
-        "Frame",
-        "Engine",
-        "Steel",
-        "Chrome",
-        "Trim",
-        "Seat",
-        "Screen",
-        "Plate",
-        "BoxSide",
-        "BoxTop",
-        "HeadLamp",
-        "TailLamp",
-        "IndicatorL",
-        "IndicatorR",
-        "BeaconL",
-        "BeaconR",
-    ]
-)
-# Frame: head tube, twin spars, cradle round the engine, seat rails, swingarm, twin shocks.
-head_lo, head_hi = 0.70, 0.93
-body.tube((0, head_lo, axis_z(head_lo)), (0, head_hi, axis_z(head_hi)), 0.045, 0.045, "Frame", segs=8)
+HEAD = Vector((0.0, 0.82, axis_z(0.82)))
+UP = Vector((0.0, math.cos(RAKE), -math.sin(RAKE)))  # along the steering axis
 PIVOT_Y, PIVOT_Z = 0.46, -0.24
+m = bc.Bike(21)
+
+# Frame: head tube, a double cradle round the engine, seat rails, swingarm, twin shocks with their springs.
+m.tube([HEAD - UP * 0.12, HEAD + UP * 0.11], 0.040, "black", segs=14)
 for s in (1, -1):
-    body.beam((s * 0.07, 0.90, axis_z(0.90) - 0.03), (s * 0.13, 0.80, 0.05), 0.05, "Frame")
-    body.beam((s * 0.13, 0.80, 0.05), (s * 0.13, PIVOT_Y + 0.04, PIVOT_Z), 0.05, "Frame")
-    body.beam((s * 0.06, 0.72, axis_z(0.72)), (s * 0.11, 0.20, 0.30), 0.04, "Frame")  # down tubes
-    body.beam((s * 0.11, 0.20, 0.30), (s * 0.12, 0.17, -0.14), 0.04, "Frame")
-    body.beam((s * 0.12, 0.17, -0.14), (s * 0.13, PIVOT_Y, PIVOT_Z), 0.04, "Frame")
-    body.beam((s * 0.11, 0.78, -0.05), (s * 0.09, 0.84, -0.66), 0.03, "Frame")  # seat rails
-    body.beam((s * 0.13, PIVOT_Y, PIVOT_Z), (s * 0.13, R_R, AXLE_R), 0.055, "Frame")  # swingarm
-    body.tube((s * 0.13, R_R + 0.06, AXLE_R + 0.12), (s * 0.11, 0.80, -0.46), 0.03, 0.03, "Steel", segs=8)
-    body.beam((s * 0.10, 0.33, -0.05), (s * 0.22, 0.33, -0.05), 0.03, "Trim")  # rider footpegs
-# Engine: air/water-cooled inline four.
-body.box((0.0, 0.31, 0.05), (0.46, 0.22, 0.42), "Engine")
-body.box((0.0, 0.52, 0.17), (0.42, 0.24, 0.20), "Engine", rot=Matrix.Rotation(0.26, 3, "X"))
-for k in range(4):
-    body.box((0.0, 0.47 + 0.045 * k, 0.16 + 0.012 * k), (0.44, 0.012, 0.21), "Steel", rot=Matrix.Rotation(0.26, 3, "X"))
-body.box((0.0, 0.67, 0.21), (0.40, 0.08, 0.19), "Steel", rot=Matrix.Rotation(0.26, 3, "X"))  # cylinder head
-body.tube((0.23, 0.30, 0.02), (0.26, 0.30, 0.02), 0.11, 0.10, "Chrome", segs=14)  # side covers
-body.tube((-0.23, 0.32, 0.08), (-0.26, 0.32, 0.08), 0.10, 0.09, "Chrome", segs=14)
-body.box((0.0, 0.62, 0.40), (0.42, 0.30, 0.04), "Trim", rot=Matrix.Rotation(-0.15, 3, "X"))  # radiator
-# Exhaust: four headers into one, a low muffler on the right (−X) under the side box.
-for x in (0.15, 0.05, -0.05, -0.15):
-    body.tube((x, 0.50, 0.29), (x, 0.24, 0.33), 0.022, 0.022, "Chrome", segs=6, caps=False)
-    body.tube((x, 0.24, 0.33), (x * 0.4, 0.12, 0.10), 0.022, 0.024, "Chrome", segs=6, caps=False)
-body.tube((0.0, 0.12, 0.10), (-0.16, 0.20, -0.22), 0.04, 0.04, "Chrome", segs=8, caps=False)
-body.tube((-0.17, 0.21, -0.24), (-0.20, 0.33, -0.80), 0.065, 0.06, "Chrome", segs=12)
-# Tank (white, black knee pads), seat, side covers, tail cowl, rear fender. The rounded shells are a
-# separate smooth-shaded mesh joined into Body at the end.
-shell = Mesh(["PaintWhite", "Seat", "HeadLamp"])
-shell.loft_z(
-    [
-        (0.54, 0.10, 0.90, 1.00),
-        (0.46, 0.17, 0.86, 1.08),
-        (0.32, 0.205, 0.84, 1.12),
-        (0.16, 0.195, 0.84, 1.10),
-        (0.05, 0.15, 0.85, 1.02),
-        (0.00, 0.10, 0.86, 0.95),
-    ],
-    "PaintWhite",
-    segs=18,
-)
+    main = [(s * 0.040, 0.895, axis_z(0.895) - 0.03), (s * 0.115, 0.830, 0.22), (s * 0.135, 0.785, 0.00)]
+    main += [(s * 0.140, 0.650, -0.17), (s * 0.135, PIVOT_Y, PIVOT_Z)]
+    m.tube(bc.curve(main, 4), 0.0190, "black", segs=10)
+    down = [(s * 0.045, 0.740, axis_z(0.740) - 0.03), (s * 0.115, 0.480, 0.365), (s * 0.130, 0.235, 0.330)]
+    down += [
+        (s * 0.140, 0.170, 0.180),
+        (s * 0.140, 0.172, -0.120),
+        (s * 0.138, 0.300, -0.225),
+        (s * 0.135, PIVOT_Y, PIVOT_Z),
+    ]
+    m.tube(bc.curve(down, 4), 0.0165, "black", segs=10)
+    rail = [(s * 0.135, 0.770, -0.03), (s * 0.115, 0.790, -0.30), (s * 0.100, 0.815, -0.62), (s * 0.085, 0.830, -0.84)]
+    m.tube(bc.curve(rail, 3), 0.0140, "black", segs=8)
+    m.box((s * 0.135, PIVOT_Y, PIVOT_Z), (0.030, 0.130, 0.090), "alloy", soft=0.014)
+    bc.bolts(m, [(s * 0.150, PIVOT_Y, PIVOT_Z)], (s, 0, 0), 0.017)
+    m.bar((s * 0.128, PIVOT_Y, PIVOT_Z + 0.02), (s * 0.130, R_R + 0.010, AXLE_R + 0.06), 0.034, 0.058, "alloy", 0.010)
+    m.bar((s * 0.130, R_R, AXLE_R + 0.09), (s * 0.130, R_R, AXLE_R - 0.055), 0.030, 0.046, "alloy", 0.006)
+    m.tube([(s * 0.145, R_R, AXLE_R), (s * 0.158, R_R, AXLE_R)], 0.019, "steel", segs=6)
+    foot, top = Vector((s * 0.158, R_R + 0.055, AXLE_R + 0.11)), Vector((s * 0.128, 0.790, -0.47))
+    m.tube([foot, foot.lerp(top, 0.45)], 0.022, "alloy", segs=12)
+    m.tube([foot, top], 0.009, "steel", segs=8)
+    m.tube([foot.lerp(top, 0.90), top], 0.024, "alloy", segs=12)
+    way = (top - foot).normalized()
+    u = way.orthogonal().normalized()
+    w = way.cross(u)
+    turns = [(i / 8, i / 8 * 2 * math.pi) for i in range(8 * 8 + 1)]
+    coil = [foot.lerp(top, 0.16 + 0.093 * n) + (u * math.cos(t) + w * math.sin(t)) * 0.030 for n, t in turns]
+    m.tube(coil, 0.0055, "steel", segs=5)
+    # Footrest, its hanger; the pedal and the lever.
+    m.box((s * 0.165, 0.345, -0.085), (0.018, 0.130, 0.090), "alloy", soft=0.008)
+    m.tube([(s * 0.165, 0.325, -0.050), (s * 0.200, 0.325, -0.050)], 0.011, "steel", segs=8)
+    m.bar((s * 0.198, 0.325, -0.050), (s * 0.272, 0.328, -0.050), 0.034, 0.020, "rubber", 0.006)
+    lever = [(s * 0.180, 0.335, -0.02), (s * 0.198, 0.310, 0.06), (s * 0.200, 0.325, 0.125)]
+    m.tube(bc.curve(lever, 3), 0.0070, "steel", segs=6)
+    m.tube([(s * 0.190, 0.328, 0.125), (s * 0.238, 0.328, 0.125)], 0.010, "rubber", segs=8)
+m.tube([(-0.14, R_R, AXLE_R), (0.14, R_R, AXLE_R)], 0.011, "steel", segs=8)
+
+# Engine: an in-line four across the frame. Case, sump, covers, fins, head, two cam covers.
+m.box((0.0, 0.330, 0.050), (0.400, 0.190, 0.40), "cast", soft=0.034)
+m.box((0.0, 0.215, 0.080), (0.230, 0.090, 0.26), "cast", soft=0.026)
+m.box((0.0, 0.420, -0.095), (0.300, 0.130, 0.17), "cast", soft=0.032)
+for s, z, y, r in (
+    (1, 0.080, 0.330, 0.098),
+    (-1, 0.080, 0.330, 0.092),
+    (-1, -0.080, 0.335, 0.108),
+    (1, -0.095, 0.350, 0.070),
+):
+    cover = [
+        (0.190, r + 0.008),
+        (0.222, r + 0.006),
+        (0.240, r - 0.006),
+        (0.248, r - 0.026),
+        (0.249, r * 0.5),
+        (0.243, r * 0.42),
+    ]
+    cover = [(s * a, q) for a, q in (cover if s > 0 else reversed(cover))]
+    m.lathe(cover, (0, y, z), "steel", segs=28)
+    angles = [2 * math.pi * k / 8 + 0.2 for k in range(8)]
+    bc.bolts(m, [(s * 0.220, y + r * math.sin(a), z + r * math.cos(a)) for a in angles], (s, 0, 0), 0.0055)
+tilt = Matrix.Rotation(0.26, 3, "X")
+base = Vector((0.0, 0.420, 0.155))
+m.box(base + tilt @ Vector((0, 0.070, 0)), (0.350, 0.160, 0.140), "cast", rot=tilt, soft=0.012)
+for k in range(6):
+    m.box(base + tilt @ Vector((0, 0.020 + 0.023 * k, 0)), (0.385, 0.0065, 0.172), "cast", rot=tilt)
+m.box(base + tilt @ Vector((0, 0.185, 0)), (0.385, 0.066, 0.175), "cast", rot=tilt, soft=0.014)
+for z in (-0.048, 0.048):
+    m.box(base + tilt @ Vector((0, 0.236, z)), (0.390, 0.044, 0.074), "steel", rot=tilt, soft=0.020)
+    for s in (1, -1):
+        p = base + tilt @ Vector((s * 0.188, 0.236, z))
+        m.tube([p, p + Vector((s * 0.014, 0, 0))], 0.026, "steel", segs=16)
+for x in (0.135, 0.045, -0.045, -0.135):  # leads and carburettors
+    a = base + tilt @ Vector((x, 0.250, 0))
+    m.tube(bc.curve([a, a + Vector((0, 0.030, -0.02)), Vector((x * 0.6, 0.800, 0.12))], 3), 0.006, "rubber", segs=5)
+    b = base + tilt @ Vector((x, 0.185, -0.085))
+    m.tube([b, b + Vector((0, 0.008, -0.075))], 0.026, "rubber", segs=10)
+    m.box(b + Vector((0, 0.010, -0.110)), (0.066, 0.085, 0.060), "cast", soft=0.012)
+m.box((0.0, 0.640, -0.120), (0.200, 0.140, 0.15), "plastic", soft=0.024)
+# Radiator: core, tanks and guard bars; hoses.
+lean = Matrix.Rotation(-0.15, 3, "X")
+core = Vector((0.0, 0.575, 0.415))
+m.box(core, (0.360, 0.270, 0.028), "cast", rot=lean, soft=0.004)
+for i in range(12):
+    m.box(core + lean @ Vector((0, -0.121 + 0.022 * i, 0.013)), (0.335, 0.004, 0.012), "black", rot=lean)
 for s in (1, -1):
-    body.box((s * 0.185, 0.95, 0.20), (0.03, 0.10, 0.22), "Trim", rot=Matrix.Rotation(s * 0.25, 3, "Z"))
-    body.box((s * 0.13, 0.70, -0.24), (0.04, 0.14, 0.30), "PaintWhite")  # side covers
-shell.loft_z(
-    [
-        (0.05, 0.10, 0.80, 0.86),
-        (-0.06, 0.155, 0.77, SEAT_Y + 0.005),
-        (-0.26, 0.165, 0.77, SEAT_Y),
-        (-0.42, 0.15, 0.79, 0.835),
-        (-0.56, 0.13, 0.81, 0.875),
-        (-0.64, 0.10, 0.83, 0.885),
-        (-0.67, 0.06, 0.85, 0.875),
-    ],
-    "Seat",
-    segs=18,
+    m.box(core + Vector((s * 0.188, 0, 0)), (0.030, 0.285, 0.042), "black", rot=lean, soft=0.010)
+    hose = [core + Vector((s * 0.150, 0.130, -0.02)), (s * 0.165, 0.690, 0.300), (s * 0.120, 0.640, 0.220)]
+    m.tube(bc.curve(hose, 4), 0.016, "rubber", segs=8)
+# Exhaust: four headers, side by side in front, together under the engine, one silencer on the right.
+for x in (0.135, 0.045, -0.045, -0.135):
+    a = base + tilt @ Vector((x, 0.180, 0.080))
+    pipe = [a, a + Vector((0, -0.016, 0.045)), (x, 0.420, 0.375), (x * 0.95, 0.240, 0.350), (x * 0.75, 0.150, 0.230)]
+    pipe += [(x * 0.35 - 0.02, 0.128, 0.040), (-0.045, 0.135, -0.070)]
+    m.tube(bc.curve(pipe, 4), 0.0195, "heat", segs=10, whole=True)
+    m.tube([a, a + Vector((0, -0.004, 0.012))], 0.031, "steel", segs=10)
+m.tube(
+    bc.curve([(-0.040, 0.135, -0.060), (-0.110, 0.150, -0.170), (-0.185, 0.215, -0.300)], 4), 0.034, "steel", segs=12
 )
-shell.loft_z(
-    [(-0.40, 0.14, 0.68, 0.81), (-0.62, 0.12, 0.72, 0.85), (-0.80, 0.08, 0.76, 0.85), (-0.86, 0.04, 0.78, 0.83)],
-    "PaintWhite",
-    segs=18,
+can = [Vector((-0.188, 0.220, -0.300)), Vector((-0.200, 0.262, -0.400)), Vector((-0.212, 0.350, -0.830))]
+way = (can[2] - can[1]).normalized()
+m.tube(
+    [can[0], can[0].lerp(can[1], 0.5), can[1], can[2], can[2] + way * 0.016],
+    [0.034, 0.052, 0.062, 0.060, 0.050],
+    "steel",
+    segs=20,
 )
-for k in range(5):  # rear fender strip over the tyre, inside the swingarm
-    a0, a1 = math.radians(62 + 17 * k), math.radians(62 + 17 * (k + 1))
-    rr = R_R + 0.04
-    (z0, y0), (z1, y1) = [(AXLE_R + rr * math.cos(a), R_R + rr * math.sin(a)) for a in (a0, a1)]
-    body.face(
-        [(0.075, y0, z0), (-0.075, y0, z0), (-0.075, y1, z1), (0.075, y1, z1)],
-        "PaintWhite",
-        facing=(0, math.sin((a0 + a1) / 2), math.cos((a0 + a1) / 2)),
+m.tube([can[2], can[2] + way * 0.050], 0.028, "black", segs=14)
+for t in (0.10, 0.92):
+    p = can[1].lerp(can[2], t)
+    m.tube([p - way * 0.008, p + way * 0.008], 0.0650, "alloy", segs=20)
+bc.chain(m, 0.088, (0.430, -0.110, 0.036), (R_R, AXLE_R, 0.100))
+m.box((0.140, 0.425, -0.120), (0.090, 0.120, 0.130), "cast", soft=0.030)
+m.bar((0.094, 0.490, -0.24), (0.094, R_R + 0.125, AXLE_R + 0.02), 0.034, 0.009, "steel", 0.002)
+bc.caliper(m, (-0.096, R_R + 0.080, AXLE_R + 0.060), -1, Matrix.Rotation(-0.9, 3, "X"))
+
+# Tank with its knee pads, filler; side covers; the seat; the tail and the mudguards.
+
+
+def knees(p, turn):
+    side = math.copysign(1, p.x) if abs(p.x) > 1e-6 else 0
+    dent = 0.036 * fig.bump(p.z, 0.10, 0.13) * fig.bump(p.y, 0.945, 0.065)
+    return Vector((p.x - side * dent * min(1.0, abs(p.x) / 0.10), p.y, p.z))
+
+
+tank = [(0.015, 0.095, 0.850, 0.940), (0.060, 0.145, 0.842, 1.010), (0.160, 0.190, 0.835, 1.085)]
+tank += [(0.300, 0.205, 0.835, 1.118), (0.430, 0.185, 0.850, 1.095), (0.520, 0.120, 0.885, 1.020)]
+m.loft(tank, "PaintWhite", n=2.5, segs=30, steps=4, shape=knees)
+m.lathe([(1.104, 0.046), (1.119, 0.046), (1.125, 0.038)], (0, 0, 0.305), "steel", segs=22, axis="Y")
+for s in (1, -1):
+    m.loft(
+        [(0.030, 0.009, 0.905, 0.955), (0.110, 0.012, 0.885, 0.990), (0.200, 0.010, 0.895, 0.980)],
+        "rubber",
+        n=3.0,
+        segs=12,
+        steps=2,
+        x=s * 0.166,
     )
-# Half fairing (frame-mounted) with the headlight, front indicators, screen and meter.
-shell.loft_z(
+    m.loft(
+        [(-0.390, 0.016, 0.640, 0.765), (-0.240, 0.024, 0.580, 0.775), (-0.085, 0.018, 0.600, 0.775)],
+        "PaintWhite",
+        n=3.2,
+        segs=16,
+        steps=2,
+        x=s * 0.150,
+    )
+    bc.bolts(m, [(s * 0.176, 0.735, -0.13), (s * 0.174, 0.660, -0.33)], (s, 0, 0), 0.007)
+m.loft(
     [
-        (0.845, 0.06, 0.90, 0.96),
-        (0.825, 0.15, 0.85, 1.02),
-        (0.77, 0.24, 0.80, 1.09),
-        (0.67, 0.30, 0.78, 1.12),
-        (0.58, 0.30, 0.80, 1.12),
-        (0.53, 0.22, 0.86, 1.08),
+        (0.030, 0.090, 0.800, 0.862),
+        (-0.050, 0.145, 0.775, 0.812),
+        (-0.190, 0.168, 0.768, SEAT_Y),
+        (-0.330, 0.168, 0.772, SEAT_Y + 0.006),
+        (-0.420, 0.150, 0.790, 0.842),
+        (-0.560, 0.128, 0.808, 0.880),
+        (-0.660, 0.085, 0.828, 0.880),
+    ],
+    "seat",
+    n=3.0,
+    segs=24,
+    steps=3,
+)
+m.loft(
+    [
+        (-0.400, 0.148, 0.700, 0.800),
+        (-0.620, 0.126, 0.735, 0.848),
+        (-0.790, 0.090, 0.765, 0.852),
+        (-0.850, 0.055, 0.785, 0.838),
     ],
     "PaintWhite",
-    n=2.0,
-    segs=22,
+    n=2.8,
+    segs=20,
+    steps=3,
 )
-shell.loft_z([(0.79, 0.095, 0.885, 0.975), (0.858, 0.088, 0.89, 0.97)], "HeadLamp", n=2.6, segs=14)
+m.guard((R_R, AXLE_R), R_R + 0.040, 0.100, 58, 172, "PaintWhite", crown=0.022, steps=16)
+
+# Half fairing fixed to the frame, its headlight behind glass, indicators, the screen, the instruments.
+nose = [(0.545, 0.195, 0.880, 1.085), (0.600, 0.250, 0.825, 1.115), (0.680, 0.262, 0.795, 1.120)]
+nose += [(0.760, 0.232, 0.797, 1.098), (0.815, 0.185, 0.815, 1.060), (0.850, 0.138, 0.838, 1.010)]
+
+
+def fairing(p, turn):
+    """The brow leans back toward the screen; a crease runs from the headlight to the sides, hollow below."""
+    front_ = fig.smooth(0.60, 0.80, p.z)
+    side = math.copysign(1, p.x) if abs(p.x) > 1e-6 else 0
+    line = 0.955 - 0.10 * (0.82 - p.z)
+    crease = 0.012 * fig.bump(p.y, line, 0.014) - 0.016 * fig.bump(p.y, line - 0.062, 0.030)
+    keep = min(1.0, abs(p.x) / 0.12)
+    return Vector((p.x + side * crease * keep, p.y, p.z - 0.42 * front_ * max(0.0, p.y - 0.985)))
+
+
+m.loft(nose, "PaintWhite", n=2.6, segs=56, steps=4, shape=fairing, ends=0.30)
+lens = [(-0.060, 0.968), (-0.128, 0.950), (-0.112, 0.888), (-0.078, 0.862), (0.078, 0.862), (0.112, 0.888)]
+lens += [(0.128, 0.950), (0.060, 0.968)]
+hc.cut_end(m, 1, 0.80, lens[::-1], "HeadLamp", "PaintWhite", lip="black", depth=0.010, whole=True)
+m.adopt("black")
+for s in (1, -1):  # ducts below the headlight's ends, a dark inner shell towards the forks
+    m.box((s * 0.168, 0.848, 0.795), (0.062, 0.022, 0.040), "black", rot=Matrix.Rotation(s * 0.70, 3, "Y"), soft=0.008)
+m.loft([(0.535, 0.175, 0.900, 1.065), (0.575, 0.190, 0.880, 1.075)], "plastic", n=2.6, segs=24, steps=1)
 for s, mat in ((1, "IndicatorL"), (-1, "IndicatorR")):
-    body.box((s * 0.33, 0.86, 0.62), (0.03, 0.03, 0.07), mat)
-screen = [(-0.21, 1.10, 0.72), (0.21, 1.10, 0.72), (0.18, 1.33, 0.60), (-0.18, 1.33, 0.60)]
-body.face(screen, "Screen", facing=(0, 0.5, 1))
-body.face(list(reversed(screen)), "Screen", facing=(0, -0.5, -1))  # seen from the saddle too
-body.box((0.0, 1.10, 0.57), (0.26, 0.08, 0.08), "Trim", rot=Matrix.Rotation(0.6, 3, "X"))  # speed meter
-# Front crash bars carrying the red lamps; the trumpets are the speaker housings (left megaphone,
-# right siren).
+    m.box((s * 0.250, 0.905, 0.690), (0.040, 0.044, 0.100), "plastic", soft=0.014)
+    m.box((s * 0.256, 0.905, 0.698), (0.040, 0.034, 0.088), mat, soft=0.012, fill=True)
+SCREEN_W, SCREEN_H = 12, 5
+sheets = []
+for off in (0.0, -0.004):  # both faces: it is seen from the saddle too
+    grid = []
+    for j in range(SCREEN_H + 1):
+        t = j / SCREEN_H
+        half, y0, z0 = 0.215 - 0.035 * t - 0.030 * t**4, 1.085 + 0.265 * t, 0.745 - 0.150 * t - 0.035 * t * t
+        row = []
+        for i in range(SCREEN_W + 1):
+            q = 2 * i / SCREEN_W - 1
+            row.append(m.bm.verts.new((half * q, y0 - 0.030 * t * q**4, z0 - 0.085 * q * q + off)))
+        grid.append(row)
+    sheets.append(grid)
+for grid, way in ((sheets[0], 1), (sheets[1], -1)):
+    for j in range(SCREEN_H):
+        for i in range(SCREEN_W):
+            quad = [grid[j][i], grid[j][i + 1], grid[j + 1][i + 1], grid[j + 1][i]]
+            m.face(quad, "Screen", facing=(0, 0.4 * way, way), smooth=True)
+rim = [v.co.copy() for v in sheets[0][0][::-1]] + [row[0].co.copy() for row in sheets[0][1:]]
+rim += [v.co.copy() for v in sheets[0][-1][1:]] + [row[-1].co.copy() for row in sheets[0][-2::-1]]
+m.tube(rim, 0.0042, "rubber", segs=5, closed=False)
+dash = Matrix.Rotation(-0.80, 3, "X")
+at = Vector((0.0, 1.085, 0.570))
+m.box(at, (0.300, 0.115, 0.050), "plastic", rot=dash, soft=0.018)
+for x in (-0.072, 0.072):  # two dials in bright rims
+    p = at + dash @ Vector((x, 0.0, -0.024))
+    q = dash @ Vector((0, 0, -1))
+    m.tube([p, p + q * 0.012], 0.046, "steel", segs=20)
+    m.tube([p, p + q * 0.013], 0.041, "black", segs=20)
+m.box((0.0, 1.150, 0.600), (0.090, 0.055, 0.040), "plastic", soft=0.010)  # the radar's display
+
+# Crash bars in front with the red lamps on the trumpets (left the megaphone, right the siren).
 for s, mat in ((1, "BeaconL"), (-1, "BeaconR")):
-    pts = [(s * 0.10, 0.72, 0.36), (s * 0.36, 0.64, 0.40), (s * 0.39, 0.34, 0.33), (s * 0.13, 0.20, 0.12)]
-    for p0, p1 in zip(pts, pts[1:], strict=False):
-        body.tube(p0, p1, 0.016, 0.016, "Chrome", segs=8)
-    c = Vector((s * 0.385, 0.66, 0.43))
-    body.tube(c - Vector((0, 0, 0.09)), c, 0.05, 0.068, "PaintWhite", segs=14)  # trumpet
-    body.tube(c, c + Vector((0, 0, 0.004)), 0.064, 0.064, "Trim", segs=14)
-    body.ellipsoid(
-        tuple(c + Vector((0, 0, 0.006))),
-        (0.062, 0.062, 0.05),
-        mat,
-        segs=14,
-        rows=6,
-        uv_of=lambda p, mid: (0.5 + 0.42 * p.x / 0.062, 0.5 + 0.42 * p.y / 0.062),
-    )
-# Side boxes inside the rear crash bars, the radio top box with its number, two antennas and the
-# tall rotating beacon (BeaconL / BeaconR halves).
-BOX_X, BOX_Y, BOX_Z = (0.225, 0.43), (0.46, 0.82), (-0.88, -0.42)
+    guard = [(s * 0.110, 0.700, 0.370), (s * 0.290, 0.690, 0.400), (s * 0.385, 0.600, 0.400), (s * 0.395, 0.420, 0.350)]
+    guard += [(s * 0.300, 0.250, 0.250), (s * 0.140, 0.195, 0.150)]
+    m.tube(bc.curve(guard, 4), 0.0150, "steel", segs=10)
+    m.tube([(s * 0.385, 0.520, 0.385), (s * 0.130, 0.480, 0.330)], 0.0110, "steel", segs=8)
+    c = Vector((s * 0.385, 0.680, 0.440))
+    m.tube([c + Vector((0, -0.075, -0.045)), c + Vector((0, -0.010, -0.045))], 0.012, "black", segs=8)
+    horn = [(-0.135, 0.020), (-0.125, 0.034), (-0.075, 0.040), (-0.030, 0.052), (0.000, 0.070), (0.006, 0.070)]
+    m.lathe(horn, c, "PaintWhite", segs=24, axis="Z")
+    dome = []
+    for depth, r in ((0.004, 0.062), (0.020, 0.060), (0.036, 0.048), (0.046, 0.026), (0.049, 0.004)):
+        around = [2 * math.pi * k / 20 for k in range(20)]
+        dome.append([m.bm.verts.new(c + Vector((r * math.cos(t), r * math.sin(t), depth))) for t in around])
+    for a, b in zip(dome, [*dome[1:], None], strict=True):
+        for ring in [[a[k], a[(k + 1) % 20], b[(k + 1) % 20], b[k]] for k in range(20)] if b else [a]:
+            uvs = [(0.5 + 0.42 * (v.co.x - c.x) / 0.062, 0.5 + 0.42 * (v.co.y - c.y) / 0.062) for v in ring]
+            m.face(ring, mat, uvs=uvs, smooth=True)
+
+# Side boxes with lids, latches and hinges, behind the rear crash bars; the radio's box on its carrier.
+BOX_X, BOX_Y, BOX_Z = (0.225, 0.430), (0.445, 0.820), (-0.90, -0.42)
 for s in (1, -1):
-    xc = s * (BOX_X[0] + BOX_X[1]) / 2
-    body.box(
-        (xc, sum(BOX_Y) / 2, sum(BOX_Z) / 2),
-        (BOX_X[1] - BOX_X[0], BOX_Y[1] - BOX_Y[0], BOX_Z[1] - BOX_Z[0]),
+    xs = (s * BOX_X[0], s * BOX_X[1])
+    m.span(*xs, BOX_Y[0], 0.760, *BOX_Z, "PaintWhite", soft=0.034)
+    m.span(
+        s * (BOX_X[0] - 0.004),
+        s * (BOX_X[1] + 0.004),
+        0.766,
+        BOX_Y[1],
+        BOX_Z[0] - 0.004,
+        BOX_Z[1] + 0.004,
         "PaintWhite",
+        soft=0.034,
     )
-    body.box((xc, 0.765, sum(BOX_Z) / 2), (BOX_X[1] - BOX_X[0] + 0.012, 0.012, BOX_Z[1] - BOX_Z[0] + 0.012), "Chrome")
-    xo = s * (BOX_X[1] + 0.003)
-    z0, z1, y0, y1 = BOX_Z[1] - 0.04, BOX_Z[0] + 0.04, 0.50, 0.74
-    if s > 0:  # seen from the left, u runs front → rear
-        quad = [(xo, y0, z0), (xo, y0, z1), (xo, y1, z1), (xo, y1, z0)]
-    else:  # seen from the right, rear → front
-        quad = [(xo, y0, z1), (xo, y0, z0), (xo, y1, z0), (xo, y1, z1)]
-    body.face(quad, "BoxSide", uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], facing=(s, 0, 0))
-    bar = [(s * 0.13, 0.80, -0.36), (s * 0.45, 0.80, -0.38), (s * 0.45, 0.43, -0.38), (s * 0.45, 0.43, -0.86)]
-    bar += [(s * 0.24, 0.43, -0.90)]
-    for p0, p1 in zip(bar, bar[1:], strict=False):
-        body.tube(p0, p1, 0.014, 0.014, "Chrome", segs=8)
-    body.tube((s * 0.45, 0.43, -0.38), (s * 0.13, 0.48, -0.30), 0.014, 0.014, "Chrome", segs=8)
-body.box((0.0, 0.885, -0.76), (0.34, 0.02, 0.40), "Trim")  # carrier
-TOP_Y = (0.895, 1.095)
-TOP_Z = (-0.95, -0.60)
-body.box((0.0, sum(TOP_Y) / 2, sum(TOP_Z) / 2), (0.36, TOP_Y[1] - TOP_Y[0], TOP_Z[1] - TOP_Z[0]), "PaintWhite")
-yt = TOP_Y[1] + 0.003
-# Readable from the left: image right → rear (−Z), image up → the bike's right (−X).
-body.face(
-    [(0.15, yt, -0.62), (0.15, yt, -0.93), (-0.15, yt, -0.93), (-0.15, yt, -0.62)],
-    "BoxTop",
-    uvs=[(0, 0), (1, 0), (1, 1), (0, 1)],
-    facing=(0, 1, 0),
-)
-body.tube((-0.15, yt, -0.93), (-0.16, yt + 0.80, -0.99), 0.006, 0.003, "Trim", segs=6)  # long antenna
-body.tube((0.15, yt, -0.93), (0.15, yt + 0.30, -0.95), 0.006, 0.004, "Trim", segs=6)  # short antenna
+    m.span(s * BOX_X[0], s * (BOX_X[1] + 0.001), 0.756, 0.770, BOX_Z[0] + 0.012, BOX_Z[1] - 0.012, "steel")
+    for z in (-0.78, -0.54):
+        m.box((s * (BOX_X[1] + 0.006), 0.762, z), (0.012, 0.058, 0.030), "steel", soft=0.004)
+    bar = [
+        (s * 0.120, 0.790, -0.360),
+        (s * 0.330, 0.800, -0.375),
+        (s * 0.450, 0.770, -0.390),
+        (s * 0.455, 0.600, -0.395),
+    ]
+    bar += [
+        (s * 0.455, 0.440, -0.410),
+        (s * 0.455, 0.415, -0.640),
+        (s * 0.440, 0.420, -0.890),
+        (s * 0.230, 0.430, -0.925),
+    ]
+    m.tube(bc.curve(bar, 4), 0.0135, "steel", segs=10)
+    m.tube(
+        bc.curve([(s * 0.455, 0.470, -0.400), (s * 0.300, 0.455, -0.350), (s * 0.140, 0.480, -0.290)], 3),
+        0.0115,
+        "steel",
+        segs=8,
+    )
+    m.bar((s * 0.100, 0.640, -0.66), (s * 0.230, 0.640, -0.66), 0.030, 0.030, "black", 0.004)
+for x in (-0.13, 0.0, 0.13):
+    m.tube([(x, 0.880, -0.560), (x, 0.880, -0.950)], 0.009, "black", segs=8)
+for z in (-0.60, -0.90):
+    m.tube([(-0.16, 0.880, z), (0.16, 0.880, z)], 0.009, "black", segs=8)
+    m.tube([(0.0, 0.880, z), (0.0, 0.820, z)], 0.014, "black", segs=8)
+TOP_Y, TOP_Z = (0.892, 1.095), (-0.955, -0.595)
+m.span(-0.185, 0.185, TOP_Y[0], 1.040, *TOP_Z, "PaintWhite", soft=0.030)
+m.span(-0.189, 0.189, 1.046, TOP_Y[1], TOP_Z[0] - 0.004, TOP_Z[1] + 0.004, "PaintWhite", soft=0.022)
+m.span(-0.180, 0.180, 1.036, 1.050, TOP_Z[0] + 0.006, TOP_Z[1] - 0.006, "rubber")
+for x in (-0.11, 0.11):
+    m.box((x, 1.040, TOP_Z[0] - 0.006), (0.030, 0.055, 0.012), "steel", soft=0.004)
+yt = TOP_Y[1] - 0.004
+m.lathe([(yt, 0.018), (yt + 0.028, 0.012), (yt + 0.034, 0.006)], (-0.150, 0, -0.925), "rubber", segs=10, axis="Y")
+m.tube([(-0.150, yt + 0.02, -0.925), (-0.160, yt + 0.80, -0.985)], [0.0045, 0.0018], "black", segs=6)  # long antenna
+m.lathe([(yt, 0.016), (yt + 0.024, 0.010)], (0.150, 0, -0.925), "rubber", segs=10, axis="Y")
+m.tube([(0.150, yt + 0.02, -0.925), (0.150, yt + 0.30, -0.945)], [0.0045, 0.0030], "black", segs=6)
 pole_top = 1.40
-body.tube((0.0, yt, -0.93), (0.0, pole_top, -0.93), 0.016, 0.014, "Steel", segs=8)
-body.tube((0.0, pole_top, -0.93), (0.0, pole_top + 0.035, -0.93), 0.07, 0.07, "PaintWhite", segs=16)
-dome = body.ellipsoid(
-    (0.0, pole_top + 0.035, -0.93),
-    (0.072, 0.11, 0.072),
-    "BeaconL",
-    segs=16,
-    rows=8,
-    uv_of=lambda p, mid: (0.5 + 0.42 * p.z / 0.072, 0.5 + 0.42 * p.y / 0.11),
-)
-for f in dome:
-    if f.calc_center_median().y < pole_top + 0.035:
-        body.bm.faces.remove(f)
-    elif f.calc_center_median().x < 0:
-        f.material_index = body.mat("BeaconR")
-for v in [v for v in body.bm.verts if not v.link_faces]:
-    body.bm.verts.remove(v)
-# Tail lamp, rear indicators, plate (小型二輪, rear only) on a hugger.
-body.box((0.0, 0.80, -0.865), (0.14, 0.05, 0.03), "TailLamp")
+m.lathe([(yt, 0.034), (yt + 0.010, 0.034), (yt + 0.016, 0.020)], (0, 0, -0.925), "steel", segs=16, axis="Y")
+m.tube([(0.0, yt, -0.925), (0.0, pole_top, -0.925)], [0.0150, 0.0135], "steel", segs=12)
+collar = [(pole_top - 0.010, 0.030), (pole_top + 0.004, 0.072), (pole_top + 0.036, 0.074), (pole_top + 0.040, 0.066)]
+m.lathe(collar, (0, 0, -0.925), "PaintWhite", segs=24, axis="Y")
+dome = []
+for up, r in ((0.034, 0.066), (0.085, 0.066), (0.112, 0.058), (0.132, 0.040), (0.143, 0.018), (0.145, 0.003)):
+    around = [2 * math.pi * k / 24 for k in range(24)]
+    dome.append([m.bm.verts.new((r * math.sin(t), pole_top + up, -0.925 + r * math.cos(t))) for t in around])
+for a, b in zip(dome, [*dome[1:], None], strict=True):
+    for k in range(24):
+        ring = [a[k], a[(k + 1) % 24], b[(k + 1) % 24], b[k]] if b else [a[k], a[(k + 1) % 24], a[12]]
+        if len({v.index if v.index >= 0 else id(v) for v in ring}) < len(ring) or len(set(ring)) < 3:
+            continue
+        mid = sum(v.co.x for v in ring) / len(ring)
+        uvs = []
+        for v in ring:  # the lens' picture is a disc: nothing outside it
+            side, up = (v.co.z + 0.925) / 0.066, (v.co.y - pole_top - 0.090) / 0.055
+            far = 0.44 / max(1.0, math.hypot(side, up))
+            uvs.append((0.5 + side * far, 0.5 + up * far))
+        m.face(ring, "BeaconL" if mid > 0 else "BeaconR", uvs=uvs, smooth=True)
+
+# Tail lamp, rear indicators, plate (小型二輪, rear only) and its lamp.
+m.box((0.0, 0.812, -0.862), (0.170, 0.062, 0.030), "plastic", soft=0.012)
+m.box((0.0, 0.812, -0.874), (0.150, 0.046, 0.022), "TailLamp", soft=0.008, fill=True)
 for s, mat in ((1, "IndicatorL"), (-1, "IndicatorR")):
-    body.beam((s * 0.04, 0.72, -0.84), (s * 0.15, 0.72, -0.86), 0.015, "Trim")
-    body.box((s * 0.16, 0.72, -0.865), (0.05, 0.035, 0.05), mat)
-body.beam((0.0, 0.76, -0.80), (0.0, 0.62, -0.95), 0.05, "Trim")
-tilt = math.radians(12)
-plate_c = Vector((0.0, 0.58, -0.965))
-pr = Matrix.Rotation(tilt, 3, "X")
-pw, ph = 0.23, 0.125
-corners = [
-    plate_c + pr @ Vector((x, y, 0.0))
-    for x, y in ((pw / 2, -ph / 2), (-pw / 2, -ph / 2), (-pw / 2, ph / 2), (pw / 2, ph / 2))
-]
-body.face(corners, "Plate", uvs=[(0, 0), (1, 0), (1, 1), (0, 1)], facing=(0, 0.2, -1))
-body.box(tuple(plate_c + pr @ Vector((0, 0, 0.012))), (pw + 0.01, ph + 0.01, 0.012), "Trim", rot=pr)
-body_ob = body.obj("Body", root)
-shell_ob = shell.obj("Shell", root, smooth=True)
-pc.mark_sharp(shell_ob, 55)
-pc.join_into(body_ob, [shell_ob])
-body_ob.name = "Body"
-siren = empty("Siren", root, location=(-0.385, 0.66, 0.44))
-
-
-# ---------------------------------------------------------------------------- wheels
-
-
-def wheel(name, radius, width, disc_r, disc_sides, parent, location):
-    """Rounded tyre, two cast-wheel faces (spokes are alpha) and brake discs; axle along X."""
-    m = Mesh(["Tire", "WheelFace"])
-    segs = 20
-    hw = width / 2
-    prof = [
-        (-0.9 * hw, RIM_R),
-        (-hw, RIM_R + 0.035),
-        (-0.8 * hw, radius - 0.03),
-        (0.0, radius),
-        (0.8 * hw, radius - 0.03),
-        (hw, RIM_R + 0.035),
-        (0.9 * hw, RIM_R),
-    ]
-    grid = [
-        [
-            m.bm.verts.new((dx, rr * math.cos(2 * math.pi * k / segs), rr * math.sin(2 * math.pi * k / segs)))
-            for dx, rr in prof
-        ]
-        for k in range(segs)
-    ]
-    for k in range(segs):
-        j = (k + 1) % segs
-        for i in range(len(prof) - 1):
-            m.face([grid[k][i], grid[k][i + 1], grid[j][i + 1], grid[j][i]], "Tire")
-        m.face([grid[k][-1], grid[k][0], grid[j][0], grid[j][-1]], "Tire")  # rim barrel
-    bmesh.ops.recalc_face_normals(m.bm, faces=m.bm.faces)
-    for f in m.bm.faces:
-        f.tag = True
-
-    def disc(x, r, u0, facing):
-        pts, uvs = [], []
-        for k in range(segs):
-            a = 2 * math.pi * k / segs
-            pts.append((x, r * math.cos(a), r * math.sin(a)))
-            uvs.append((u0 + 0.25 + 0.248 * math.sin(a) * -facing, 0.5 + 0.496 * math.cos(a)))
-        m.face(pts, "WheelFace", uvs=uvs, facing=(facing, 0, 0))
-
-    for sgn in (1, -1):  # spokes, seen from both sides
-        disc(sgn * 0.012, RIM_R, 0.0, sgn)
-        for ds in disc_sides:
-            disc(ds * 0.06 + sgn * 0.002, disc_r, 0.5, sgn)
-    bmesh.ops.translate(m.bm, verts=m.bm.verts, vec=location)  # obj() takes world coordinates
-    return m.obj(name, parent, Matrix.Translation(location))
-
+    bc.indicator(m, (s * 0.040, 0.735, -0.850), (s * 0.165, 0.735, -0.880), mat)
+hang = [(0.0, 0.770, -0.82), (0.0, 0.700, -0.90), (0.0, 0.640, -0.940)]
+for a, b in zip(hang, hang[1:], strict=False):
+    m.bar(a, b, 0.080, 0.016, "plastic", 0.004)
+m.box((0.0, 0.660, -0.950), (0.080, 0.024, 0.036), "plastic", soft=0.006)
+m.box((0.0, 0.648, -0.955), (0.055, 0.006, 0.020), "HeadLamp", fill=True)
+bc.plate(m, (0.0, 0.580, -0.965), math.radians(12))
+m.obj("Body", layout=POLICE_BIKE, skins=("PaintWhite",), parent=root, angle=40)
+siren = empty("Siren", root, location=(-0.385, 0.68, 0.45))
 
 # ---------------------------------------------------------------------------- steering
 
-STEER_C = Vector((0.0, 0.82, axis_z(0.82)))
-STEER_M = Matrix.Translation(STEER_C) @ Matrix.Rotation(-RAKE, 4, "X")
-steer = Mesh(["PaintWhite", "Steel", "Trim", "Frame", "Chrome"])
-up = Vector((0.0, math.cos(RAKE), -math.sin(RAKE)))  # along the steering axis
+STEER_M = Matrix.Translation(HEAD) @ Matrix.Rotation(-RAKE, 4, "X")
+m = bc.Bike(22)
 axle_f = Vector((0.0, R_F, AXLE_F))
-leg_top = axle_f + up * ((0.93 - R_F) / up.y)
+reach = (0.945 - R_F) / UP.y
+bc.fork(m, axle_f, UP, 0.105, reach, 0.175, thick=1.12)
+top = axle_f + UP * reach
+bar_c = Vector((0.0, 1.030, top.z - 0.030))
+GRIP = Vector((0.348, 1.045, bar_c.z - 0.095))
 for s in (1, -1):
-    off = Vector((s * 0.10, 0, 0))
-    steer.tube(axle_f + off + up * 0.02, axle_f + off + up * 0.32, 0.036, 0.036, "Trim", segs=8)  # lowers
-    steer.tube(axle_f + off + up * 0.30, leg_top + off, 0.025, 0.025, "Steel", segs=8)  # stanchions
-    steer.box((s * 0.085, R_F + 0.06, AXLE_F - 0.12), (0.035, 0.09, 0.08), "Trim")  # twin calipers
-steer.box(tuple(leg_top), (0.28, 0.04, 0.09), "Frame", rot=Matrix.Rotation(-RAKE, 3, "X"))  # top clamp
-steer.box(tuple(leg_top - up * 0.17), (0.26, 0.035, 0.08), "Frame", rot=Matrix.Rotation(-RAKE, 3, "X"))
-bar_c = Vector((0.0, 1.03, leg_top.z - 0.03))
-GRIP = Vector((0.355, 1.045, bar_c.z - 0.09))
+    m.tube([top + Vector((s * 0.045, 0, 0)), bar_c + Vector((s * 0.045, 0, 0))], 0.016, "alloy", segs=10)
+    m.box(bar_c + Vector((s * 0.045, 0, 0)), (0.036, 0.040, 0.042), "alloy", soft=0.008)
+half = [
+    (0.405, 1.045, GRIP.z - 0.016),
+    (0.270, 1.046, GRIP.z + 0.022),
+    (0.130, 1.036, bar_c.z - 0.006),
+    (0.0, 1.030, bar_c.z),
+]
+bar = [Vector((-x, y, z)) for x, y, z in half] + [Vector(p) for p in half[-2::-1]]
+m.tube(bc.curve(bar, 3), 0.0118, "steel", segs=10)
 for s in (1, -1):
-    steer.beam(leg_top + Vector((s * 0.04, 0.0, 0.0)), bar_c + Vector((s * 0.05, -0.02, 0.0)), 0.03, "Trim")
-    steer.beam(bar_c + Vector((s * 0.04, 0, 0)), Vector((s * 0.30, GRIP.y, GRIP.z + 0.01)), 0.024, "Trim")
-    steer.tube((s * 0.29, GRIP.y, GRIP.z + 0.008), (s * 0.40, GRIP.y, GRIP.z - 0.002), 0.019, 0.019, "Trim", segs=6)
-    steer.beam((s * 0.26, GRIP.y + 0.01, GRIP.z + 0.03), (s * 0.36, GRIP.y + 0.01, GRIP.z + 0.07), 0.012, "Steel")
-    steer.beam((s * 0.24, GRIP.y, GRIP.z + 0.01), (s * 0.30, GRIP.y + 0.16, GRIP.z + 0.02), 0.012, "Trim")
-    steer.box((s * 0.31, GRIP.y + 0.18, GRIP.z + 0.02), (0.12, 0.07, 0.025), "Trim")  # mirrors
-for k in range(6):  # front fender
-    a0, a1 = math.radians(20 + 22 * k), math.radians(20 + 22 * (k + 1))
-    rr = R_F + 0.035
-    (z0, y0), (z1, y1) = [(AXLE_F + rr * math.cos(a), R_F + rr * math.sin(a)) for a in (a0, a1)]
-    steer.face(
-        [(0.07, y0, z0), (-0.07, y0, z0), (-0.07, y1, z1), (0.07, y1, z1)],
-        "PaintWhite",
-        facing=(0, math.sin((a0 + a1) / 2), math.cos((a0 + a1) / 2)),
+    fitting = bc.controls(m, (s * GRIP.x, GRIP.y, GRIP.z), s, 0.058, lean=-0.26)
+    bc.mirror(m, fitting, (s * 0.335, GRIP.y + 0.165, GRIP.z + 0.075), s, size=(0.130, 0.082))
+    a = fitting + Vector((-s * 0.012, 0, 0.010))
+    line = [
+        a,
+        a + Vector((-s * 0.09, 0.012, 0.060)),
+        Vector((s * 0.060, 0.930, top.z + 0.050)),
+        Vector((s * 0.050, 0.800, top.z + 0.020)),
+    ]
+    m.tube(bc.curve(line, 5), 0.0045, "rubber", segs=5)
+    m.lathe(
+        [(1.062, 0.020), (1.092, 0.021), (1.095, 0.017)], (s * 0.235, 0, GRIP.z + 0.045), "plastic", segs=14, axis="Y"
     )
-steer_ob = steer.obj("Steer", root, STEER_M)
-front = wheel("WheelFront", R_F, W_F, 0.155, (1, -1), steer_ob, axle_f)
-rear = wheel("WheelRear", R_R, W_R, 0.12, (-1,), root, Vector((0.0, R_R, AXLE_R)))
+    hose = [
+        Vector((s * 0.215, 1.050, GRIP.z + 0.055)),
+        Vector((s * 0.150, 0.880, top.z + 0.040)),
+        Vector((s * 0.135, 0.600, AXLE_F - 0.090)),
+    ]
+    m.tube(bc.curve([*hose, Vector((s * 0.105, R_F + 0.13, AXLE_F - 0.13))], 5), 0.0048, "rubber", segs=5)
+    bc.caliper(m, (s * 0.092, R_F + 0.085, AXLE_F - 0.110), s, Matrix.Rotation(0.65, 3, "X"))
+    m.bar(
+        (s * 0.074, R_F + 0.240, AXLE_F - 0.080), (s * 0.100, R_F + 0.095, AXLE_F - 0.058), 0.007, 0.055, "steel", 0.002
+    )
+m.guard((R_F, AXLE_F), R_F + 0.028, 0.074, 14, 156, "PaintWhite", steps=18)
+steer = m.obj("Steer", matrix=STEER_M, layout=POLICE_BIKE, skins=("PaintWhite",), angle=40)
+steer.parent = root
+front = bc.wheel("WheelFront", R_F, W_F, 0.155, (1, -1), 23)
+front.parent = steer
+front.matrix_local = STEER_M.inverted() @ Matrix.Translation(axle_f)
+rear = bc.wheel("WheelRear", R_R, W_R, 0.125, (-1,), 24, sprocket=0.104)
+rear.parent = root
+rear.location = (0.0, R_R, AXLE_R)
 
 # ---------------------------------------------------------------------------- rider on the bike
 
-rider = empty("Rider", root)
-HIP_C = Vector((0.0, 0.875, -0.17))  # hips on the saddle (seat 0.79 m)
-LEAN = math.radians(18)  # upright touring posture
-PEG = Vector((0.21, 0.33, -0.05))
-torso_rot = Matrix.Rotation(LEAN, 3, "X")
-torso = part_object("Torso", (0.0, HIP[1], 0.0), rider, tuple(HIP_C), (LEAN, 0.0, 0.0))
-head = part_object("Head", (0.0, NECK_Y, 0.0), torso, (0.0, NECK_Y - HIP[1], 0.0), (-LEAN + math.radians(6), 0, 0))
-pose, pose_z, misses = {}, {}, {}
-for s, tag in ((1, "L"), (-1, "R")):
-    # Arms in the torso frame: shoulder → elbow → palm on the grip.
-    sh = Vector((s * SHOULDER[0], SHOULDER[1] - HIP[1], 0.0))
-    grip_t = torso_rot.inverted() @ (Vector((s * GRIP.x, GRIP.y, GRIP.z)) - HIP_C)
-
-    def hand(q, sh=sh):
-        ru = Euler((q[0], 0.0, q[1])).to_matrix()
-        rf = Euler((q[2], 0.0, 0.0)).to_matrix()
-        return sh + ru @ Vector((0, -ELBOW_DROP, 0)) + ru @ rf @ Vector((0, -HAND, 0))
-
-    lim = [(-2.5, 0.5), (0.0, 1.0) if s > 0 else (-1.0, 0.0), (-2.2, 0.0)]  # elbows bend forward only
-    q, miss = solve(hand, grip_t, (-0.9, s * 0.2, -0.6), lim)
-    ua = part_object(f"UpperArm{tag}", PIVOTS[f"UpperArm{tag}"], torso, tuple(sh), (q[0], 0.0, q[1]))
-    part_object(f"Forearm{tag}", PIVOTS[f"Forearm{tag}"], ua, (0.0, -ELBOW_DROP, 0.0), (q[2], 0.0, 0.0))
-    pose[f"UpperArm{tag}"], pose_z[f"UpperArm{tag}"], pose[f"Forearm{tag}"] = q
-    misses[f"Arm{tag}"] = round(miss, 4)
-    # Legs in the rider frame: hip → knee → ankle above the footpeg, knees out round the tank.
-    hp = Vector((s * HIP[0], HIP_C.y, HIP_C.z))
-    ankle_t = Vector((s * PEG.x, PEG.y + 0.075, PEG.z - 0.035))
-
-    def ankle(q, hp=hp):
-        rt = Euler((q[0], 0.0, q[1])).to_matrix()
-        rs = Euler((q[2], 0.0, 0.0)).to_matrix()
-        knee = Vector((0, -KNEE_DROP, 0.012))
-        return hp + rt @ knee + rt @ rs @ Vector((0, ANKLE[0] - (HIP[1] - KNEE_DROP), ANKLE[1] - 0.012))
-
-    lim = [(-2.0, 0.3), (0.0, 0.6) if s > 0 else (-0.6, 0.0), (0.0, 2.6)]
-    q, miss = solve(ankle, ankle_t, (-1.3, s * 0.2, 1.6), lim)
-    th = part_object(f"Thigh{tag}", PIVOTS[f"Thigh{tag}"], rider, tuple(hp), (q[0], 0.0, q[1]))
-    part_object(f"Shin{tag}", PIVOTS[f"Shin{tag}"], th, (0.0, -KNEE_DROP, 0.012), (q[2], 0.0, 0.0))
-    pose[f"Thigh{tag}"], pose_z[f"Thigh{tag}"], pose[f"Shin{tag}"] = q
-    misses[f"Leg{tag}"] = round(miss, 4)
-pose["Torso"] = LEAN
-pose["Head"] = -LEAN + math.radians(6)
-rider["pose"] = json.dumps({k: round(v, 4) for k, v in pose.items()})
-rider["poseZ"] = json.dumps({k: round(v, 4) for k, v in pose_z.items()})
-rider["poseEuler"] = "XYZ (Blender) = ZYX in three.js"  # the X bend is applied before the Z splay
-log("rider_ik", miss_m=misses)
+PEG = Vector((0.232, 0.337, -0.050))
+seat = riding.Seat(
+    hips=Vector((0.0, 0.872, -0.200)),
+    pelvis=math.radians(3),
+    chest=math.radians(18),  # upright touring posture
+    wrist={s: Vector((s * (GRIP.x - 0.010), GRIP.y + 0.046, GRIP.z - 0.076)) for s in (1, -1)},
+    ankle={s: Vector((s * PEG.x, PEG.y + 0.098, PEG.z - 0.075)) for s in (1, -1)},
+    elbow={s: Vector((s * 0.7, -0.75, -0.25)) for s in (1, -1)},
+    knee={s: Vector((s * 0.18, 0.8, 0.6)) for s in (1, -1)},
+    head=math.radians(5),
+    sole=math.radians(6),
+    toe_out=math.radians(6),
+)
+upper, lower = build_clothes()
+seat.pose(upper)
+seat.pose(lower)
+for side in (1, -1):
+    riding.add_fist(upper, side, Vector((side * GRIP.x, GRIP.y, GRIP.z)), seat.wrist[side], 1, GLOVE_UV)
+rider = riding.finish(upper, "Rider", [pc.MAT["Jacket"], pc.MAT["Gloves"]])
+legs = riding.finish(lower, "Lower", [pc.MAT["Breeches"], pc.MAT["Boots"]])
+head = build_head("Head")
+head.data.transform(Matrix.Translation(head.location))
+head.location = (0.0, 0.0, 0.0)
+seat.pose_head(head)
+bpy.context.view_layer.update()
+pc.join_into(rider, [legs, head])
+rider.parent = root
 
 # Origin at the middle of the overall length (tyre front to the rear hugger), as motorbike.glb.
 bpy.context.view_layer.update()
 zs = [
     (o.matrix_world @ v.co).z
     for o in root.children_recursive
-    if o.type == "MESH" and not o.name.startswith(("Torso", "Head", "UpperArm", "Forearm", "Thigh", "Shin"))
+    if o.type == "MESH" and o.name != "Rider"
     for v in o.data.vertices
 ]
 SHIFT = (max(zs) + min(zs)) / 2
@@ -719,7 +725,6 @@ log(
     bytes=os.path.getsize(OUT),
     tris={o.name: pc.tris(o) for o in SCENE.objects if o.type == "MESH"},
     total=sum(pc.tris(o) for o in SCENE.objects if o.type == "MESH"),
-    pose={k: round(v, 3) for k, v in pose.items()},
 )
 
 # ---------------------------------------------------------------------------- previews (not exported)
@@ -727,7 +732,7 @@ log(
 if PREVIEW:
     os.makedirs(PREVIEW, exist_ok=True)
     cam = pc.preview_setup(lens=50, ground=6.0)
-    rider_parts = [rider, *rider.children_recursive]
+    rider_parts = [rider]
     views = {
         "front-left": ((3.4, 1.7, 3.9), (0.0, 0.85, 0.1), True),
         "rear-right": ((-3.4, 1.8, -3.9), (0.0, 0.9, -0.1), True),

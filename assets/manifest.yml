@@ -90,20 +90,25 @@ assets:
       GirderHanger）。図柄は実行時に sign-textures を貼り、部材は src/signs/mount.ts の resolveMount が伸ばす・並べる。
     kind: model
     files: [public/models/signs.glb]
-    generator: { script: scripts/blender/signs.py, recipe: make-sign-model }
+    generator: { script: [scripts/blender/signs.py, scripts/blender/post_common.py], recipe: make-sign-model }
     made_by: blender-cli
     source: >-
       自作（bpy で手続きモデリング。板の種類・形・寸法は sign-registry の plates（src/signs/plates.ts）を読む。
       寸法は道路標識、区画線及び道路標示に関する命令 別表第二と警察庁「交通規制基準」による）
     license: repo
     used_by: [src/world/signs.ts]
-    inputs: [sign-registry]
-    docs: [knowledge/sign-system.md, knowledge/car-model-blender.md, knowledge/road-markings-and-signs.md]
+    inputs: [post-parts, sign-registry]
+    docs:
+      [
+        knowledge/street-things-models.md,
+        knowledge/sign-system.md,
+        knowledge/car-model-blender.md,
+        knowledge/road-markings-and-signs.md,
+      ]
     notes: >-
       G2 から板を src/signs/plates.ts の宣言から作る（それまでは signs.py に寸法を直書き）。移したあとの出力が
       移す前の signs.glb とバイト一致することを確かめた（knowledge/sign-system.md）。ノード名は互換のため固定。
-      G4 で単位部材のノードを末尾に足した。既存のノード（板・Post・Bracket）は符号化済みの頂点までバイト一致のまま
-      （Post・Bracket はゲームでは使わなくなったが互換のため残す）。部材の径は仮定（mount.ts の MEMBER_SIZES、
+      G4 で単位部材のノードを末尾に足した。Post・Bracket はゲームでは使わなくなったが互換のため残す。2026-12-22 に裏板・支柱・金具を作り直した（板の輪郭と表の UV は同じ）。部材の径は仮定（mount.ts の MEMBER_SIZES、
       tests/signMount.test.ts が signs.py の定数と照合）。
 
   - id: human
@@ -127,13 +132,14 @@ assets:
     purpose: 交差点と単路の横断歩道の車両用 LED 3 灯横型・歩行者用 2 灯縦型の灯器、信号柱・アーム、単路の押ボタン式の柱に付ける歩行者用押ボタン箱（おまちください灯つき）。点灯はゲームがレンズの色で切り替える。右折矢印段付きは右折専用車線のある交差点に出す。縦型 3 灯と左折・直進・右折の矢印段付きの灯器も入っているが、ゲームではまだ出さない。
     kind: model
     files: [public/models/signals.glb]
-    generator: { script: scripts/blender/signals.py, recipe: make-signal-model }
+    generator:
+      { script: [scripts/blender/signals.py, scripts/blender/post_common.py], recipe: make-signal-model }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。外部の 3D 素材は使っていない）
     license: repo
     used_by: [src/world/signalModels.ts]
-    inputs: [signal-heads, signal-textures]
-    docs: [knowledge/signal-system.md, knowledge/car-model-blender.md]
+    inputs: [post-parts, signal-heads, signal-textures]
+    docs: [knowledge/street-things-models.md, knowledge/signal-system.md, knowledge/car-model-blender.md]
 
   - id: signal-heads
     name: 信号灯器の型と灯の配置
@@ -237,16 +243,29 @@ assets:
 
   - id: motorbike
     name: バイク（250cc 軽二輪とライダー）
-    purpose: 交通に混ざって走る 250cc のバイク。ライダーは歩行者と同じ関節で姿勢を変えられる。
+    purpose: 交通に混ざって走る 250cc のバイク。ライダーは歩行者と同じ体を乗車姿勢で固めた、つなぎ目のない 1 枚の網。
     kind: model
     files: [public/models/motorbike.glb]
-    generator: { script: scripts/blender/motorbike.py, recipe: make-motorbike-model }
+    generator:
+      script:
+        [
+          scripts/blender/motorbike.py,
+          scripts/blender/bike_common.py,
+          scripts/blender/riding.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/blender/police_common.py,
+          scripts/blender/figure.py,
+          scripts/blender/body.py,
+          scripts/textures/vehicle_layout.py,
+        ]
+      recipe: make-motorbike-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。メーカーのロゴは描いていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [motorbike-textures]
-    docs: [knowledge/large-vehicles-blender.md]
+    inputs: [motorbike-textures, bike-textures, car-textures, human-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/large-vehicles-blender.md]
 
   - id: police-officer
     name: 制服警察官
@@ -284,13 +303,15 @@ assets:
     purpose: 車道や歩道を走る自転車。ハンドル・車輪・クランクはノードで動かし、乗る人は human.glb の関節で姿勢を作る。
     kind: model
     files: [public/models/bicycle.glb]
-    generator: { script: scripts/blender/bicycle.py, recipe: make-bicycle-model }
+    generator:
+      script: [scripts/blender/bicycle.py, scripts/textures/vehicle_layout.py]
+      recipe: make-bicycle-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。大きさは普通自転車の範囲、ブランドのロゴは入れていない）
     license: repo
     used_by: [src/world/bicycleModel.ts, src/world/pedestrians.ts]
-    inputs: [bicycle-textures]
-    docs: [knowledge/street-characters-blender.md]
+    inputs: [bicycle-textures, bike-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/street-characters-blender.md]
     notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。PR P1 から JARTIC 81（普通自転車歩道通行可）の歩道を歩行者の仲間として走る（src/world/pedestrians.ts）。車道にはまだ出さない（B1）。開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）でも置ける。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
 
   - id: smartphone
@@ -353,14 +374,25 @@ assets:
     kind: model
     files: [public/models/police_shirobai.glb]
     generator:
-      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py, scripts/blender/figure.py]
+      script:
+        [
+          scripts/blender/police_bike.py,
+          scripts/blender/bike_common.py,
+          scripts/blender/riding.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/blender/police_common.py,
+          scripts/blender/figure.py,
+          scripts/blender/body.py,
+          scripts/textures/vehicle_layout.py,
+        ]
       recipe: make-police-bike-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [police-vehicle-textures, police-officer-textures, human-textures]
-    docs: [knowledge/police-vehicles-blender.md]
+    inputs: [police-vehicle-textures, bike-textures, police-officer-textures, human-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
   - id: police-rider
     name: 白バイ隊員（立ち姿）
@@ -606,13 +638,17 @@ assets:
       屋上広告の骨組み・手すり・パラペット。ゲームが部品ごとにインスタンス描画する。
     kind: model
     files: [public/models/rooftop_parts.glb]
-    generator: { script: scripts/blender/rooftop_parts.py, recipe: make-rooftop-models }
+    generator:
+      {
+        script: [scripts/blender/rooftop_parts.py, scripts/blender/post_common.py],
+        recipe: make-rooftop-models,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、メーカー名・ロゴ・文字は入れていない。屋上広告は骨組みだけで面が無い）
     license: repo
     used_by: [src/world/rooftops.ts, native/src/Assets.cpp, native/src/Rooftops.cpp]
-    inputs: [rooftop-parts-spec]
-    docs: [knowledge/rooftops.md]
+    inputs: [post-parts, rooftop-parts-spec]
+    docs: [knowledge/street-things-models.md, knowledge/rooftops.md]
     notes: 寸法は assets/rooftops/parts.json（src/world/rooftopSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。どの建物に何を置くかは src/world/rooftopRules.ts、置き場所は rooftopPlan.ts が決める。
 
   - id: rooftop-parts-spec
@@ -634,13 +670,17 @@ assets:
       一部の柱にだけ付く柱上変圧器と通信線の接続箱、遠景の単純な柱。ゲームが部品ごとにインスタンス描画し、柱の間に電線を張る。
     kind: model
     files: [public/models/utility_pole.glb]
-    generator: { script: scripts/blender/utility_pole.py, recipe: make-utility-pole-model }
+    generator:
+      {
+        script: [scripts/blender/utility_pole.py, scripts/blender/post_common.py],
+        recipe: make-utility-pole-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は JIS A 5373 の 14 m 柱の末口・テーパーと、総務省の資料の共用柱の図の装柱の高さ。外部の 3D 素材・写真は使わず、電力会社・通信会社の名前・ロゴ・柱番号札の文字は入れていない）
     license: repo
     used_by: [src/world/utilityPoles.ts]
-    inputs: [utility-pole-spec]
-    docs: [knowledge/utility-poles.md]
+    inputs: [post-parts, utility-pole-spec]
+    docs: [knowledge/street-things-models.md, knowledge/utility-poles.md]
     notes: 寸法は assets/poles/pole.json（src/world/utilityPoleSpec.ts から生成）から読み、glb の extras の specSha256 にその SHA-256 を書く。置き場所は src/world/utilityPoles.ts が道路網から決める。
 
   - id: utility-pole-spec
@@ -795,16 +835,21 @@ assets:
       （GantryLeg・GantryFoot）と梁の 1 m の節（GantryTruss）。ゲームが標識ごとに伸縮・反復してインスタンス描画する。
     kind: model
     files: [public/models/guide_signs.glb]
-    generator: { script: scripts/blender/guide_signs.py, recipe: make-guide-sign-model }
+    generator:
+      {
+        script: [scripts/blender/guide_signs.py, scripts/blender/post_common.py],
+        recipe: make-guide-sign-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は道路標識設置基準の設置高さと一般的な F 形柱の鋼管径。外部の 3D 素材・写真は使っていない）
     license: repo
     used_by: [src/world/guideSigns.ts]
-    docs: [knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
+    inputs: [post-parts]
+    docs: [knowledge/street-things-models.md, knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
     notes: >-
       板の面（GuideFace）は実行時に src/world/guideArt.ts が標識ごとに描く。腕（GuideArm）と板は長さ 1 で、ゲームが伸ばす。
       配置は G4 から src/signs/mount.ts の resolveMount（片持式 cantilever-f・路側式 double-post）。門型の部材は G6（都市高速）
-      まで使わない。既存のノードは G4 の前とバイト一致。
+      まで使わない。2026-12-22 に作り直した（寸法は同じ）。
 
   - id: mirror-charms
     name: ミラーの飾り（ぬいぐるみ・お守り）
@@ -876,13 +921,16 @@ assets:
       狭い交差点のカーブミラー（支柱と鏡 1 枚）。ゲームが部品ごとにインスタンス描画し、色を 1 つずつ変える。
     kind: model
     files: [public/models/kerbside.glb]
-    generator: { script: scripts/blender/kerbside_parts.py, recipe: make-kerbside-models }
+    generator:
+      script:
+        [scripts/blender/kerbside_parts.py, scripts/blender/street_common.py, scripts/blender/bike_common.py]
+      recipe: make-kerbside-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機・室外機・ゴミ集積ボックス・ポスト・カーブミラーの一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカー・家電メーカーの名前・ロゴ・車種の形、郵便の印は入れていない。ナンバープレートは無地）
     license: repo
     used_by: [src/world/kerbside.ts, native/src/Assets.cpp]
-    inputs: [kerbside-parts-spec, vending-display, streetside-signs]
-    docs: [knowledge/kerbside.md]
+    inputs: [kerbside-parts-spec, vending-display, streetside-signs, street-parts-wear]
+    docs: [knowledge/kerbside.md, knowledge/street-things-models.md]
     notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。
 
   - id: kerbside-parts-spec
@@ -914,14 +962,81 @@ assets:
     name: 道端の物の図柄（のぼり・立て看板・日よけ・シャッター・商品の札）
     purpose: 店先ののぼり 2 種（赤地に「営業中」、黄地に「大売出し」）、A 型の立て看板の黒板（本日のおすすめ・品書き 3 行・営業中）、日よけの布 3 種、シャッターの板と「定休日」の紙、商品の札（特売・100円）、木箱の側面、工事中の標示板とコーンバーの縞、タクシーのりばの板、架空の町の周辺案内図、無地の色見本。kerbside-parts に埋め込む（1 枚の 2048×1024、マスの位置は scripts/textures/streetside_cells.py）。
     kind: texture
-    files: [assets/kerbside/textures/streetside_signs.png]
-    generator: { script: scripts/textures/streetside_textures.py, recipe: make-kerbside-models }
+    files: [assets/kerbside/textures/streetside_signs.jpg]
+    generator:
+      script: [scripts/textures/streetside_textures.py, scripts/textures/streetside_cells.py]
+      recipe: make-kerbside-models
     made_by: procedural
     source: 自作（Pillow で描画。文字は一般名詞の「営業中」「大売出し」「本日のおすすめ」「ランチ」「日替わり定食」「コーヒー」「定休日」「特売」「工事中」「タクシーのりば」「周辺案内図」「駅」「現在地」と値段だけで、店・メーカーの名前・ロゴは無い。文字は Noto Sans JP を画像に描いたもの）
     license: repo
     used_by: []
     inputs: [noto-sans-jp]
     docs: [knowledge/kerbside.md]
+
+  - id: street-parts-wear
+    name: 道端の物の使い込んだ表面
+    purpose: 塗った鉄板・亜鉛めっき・樹脂・素焼き・木・葉・網などの見本を並べた 1 枚と粗さ、軽ワゴンの車体を 5 方向から見た塗装とガラスと粗さ。錆・色あせ・雨の筋・擦り傷つき。kerbside-parts に埋め込み、部品はそれぞれ見本の別の場所を使う。
+    kind: texture
+    files:
+      - assets/kerbside/textures/street_parts.jpg
+      - assets/kerbside/textures/street_parts_rough.jpg
+      - assets/kerbside/textures/kei_skin.jpg
+      - assets/kerbside/textures/kei_rough.jpg
+    generator:
+      script:
+        [
+          scripts/textures/street_wear.py,
+          scripts/textures/streetside_cells.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-kerbside-models
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・実在のロゴは使っていない）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-things-models.md]
+
+  - id: wear-tile
+    name: 街の物に重ねる汚れと錆のタイル
+    purpose: 赤にほこりのむら、緑に雨だれ、青に錆びやすさを入れた 4.8 m 四方の継ぎ目のない絵。世界の位置で貼るので、同じモデルでも立つ場所ごとに汚れ方が違う。
+    kind: texture
+    files: [assets/wear/textures/wear_tile.png]
+    generator: { script: scripts/textures/wear_tile.py, recipe: make-wear-tile }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定）
+    license: repo
+    used_by: [src/world/streetWear.ts]
+    docs: [knowledge/street-things-models.md]
+
+  - id: ground-wear
+    name: 道路と地面に重ねるひび・補修跡・油じみのタイル
+    purpose: 赤にひびの入りやすさ、緑にひび止めの瀝青・油・ガム、青に湿りとほこりと補修した穴の明るさを入れた 14.4 m 四方の継ぎ目のない絵。街の位置で 2 つの大きさに敷くので、4 m のアスファルトや舗装の絵が繰り返しても傷みは繰り返さない。
+    kind: texture
+    files: [assets/wear/textures/ground_wear.png]
+    generator: { script: scripts/textures/ground_wear.py, recipe: make-ground-wear }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定）
+    license: repo
+    used_by: [src/world/groundWear.ts]
+    docs: [knowledge/road-textures.md]
+
+  - id: post-parts
+    name: 電柱・信号・標識・屋上の設備の材料の見本
+    purpose: 打ち放しの柱・亜鉛めっきの鋼管・黄黒の巻き・磁器・塗った鉄・コンクリートの壁・FRP・室外機のフィンなど 19 種類の見本を、錆・雨の筋・苔・はがれ・傷を入れて 1 枚に並べた画像と、粗さ・金属の画像。5 つのモデルが同じ 1 枚を使う。
+    kind: texture
+    files: [assets/posts/textures/post_parts.jpg, assets/posts/textures/post_parts_rough.jpg]
+    generator:
+      {
+        script: [scripts/textures/post_wear.py, scripts/textures/post_cells.py, scripts/textures/fields.py],
+        recipe: make-post-wear,
+      }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真は使っていない）
+    license: repo
+    used_by: [src/world/postLook.ts]
+    docs: [knowledge/street-things-models.md]
 
   - id: sign-textures
     name: 道路標識の図柄
@@ -965,13 +1080,21 @@ assets:
     name: 建物の外壁
     purpose: PLATEAU LOD1 の建物に貼る外壁 8 種（色と窓のマスク、1 枚 = 幅 12.8 m × 高さ 14 m で繰り返す）。
     kind: texture
-    files: [assets/buildings/textures/*.png]
-    generator: { script: scripts/textures/building_textures.py, recipe: make-textures }
+    files: [assets/buildings/textures/*.jpg, assets/buildings/textures/*.png]
+    generator:
+      script: [scripts/textures/building_textures.py, scripts/textures/building_wear.py]
+      recipe: make-textures
     made_by: agy
     source: 自作（手続き生成、シード固定。外部の画像は使っていない）
     license: repo
     used_by: [src/world/facade.ts]
-    docs: [assets/buildings/textures/README.md, knowledge/plateau-buildings.md]
+    docs:
+      [
+        assets/buildings/textures/README.md,
+        knowledge/plateau-buildings.md,
+        knowledge/building-facade-shader.md,
+      ]
+    notes: 色には、ひび・雨だれ・すす・カビ・錆・貼り替えたタイルなどの傷みを場所ごとに変えて入れてある（building_wear.py）。建物ごとの差は src/world/streetWear.ts が重ねる。
 
   - id: signal-textures
     name: 信号のレンズ
@@ -1048,7 +1171,7 @@ assets:
 
   - id: motorbike-textures
     name: バイクのテクスチャ
-    purpose: 軽二輪の後部ナンバー（第14号様式）と、キャストホイール・ブレーキディスク。
+    purpose: 軽二輪の後部ナンバー（第14号様式）。
     kind: texture
     files: [assets/motorbike/textures/*.png]
     generator: { script: scripts/textures/motorbike_textures.py, recipe: make-textures }
@@ -1058,6 +1181,34 @@ assets:
     used_by: []
     inputs: [noto-sans-jp]
     docs: [assets/motorbike/textures/README.md, knowledge/large-vehicles-blender.md]
+
+  - id: bike-textures
+    name: 二輪の使い込んだ表面
+    purpose: バイク・白バイ・自転車の塗装、鋳物・鉄・樹脂・革・ゴムの見本を並べた 1 枚、車輪、前照灯、ライダーの上着・手袋・ヘルメット。錆・傷・油・飛び石・ほこり入り。
+    kind: texture
+    files:
+      [
+        assets/motorbike/textures/*.jpg,
+        assets/bicycle/textures/*.jpg,
+        assets/police_vehicles/textures/shirobai_*.jpg,
+      ]
+    generator:
+      script:
+        [
+          scripts/textures/bike_wear.py,
+          scripts/textures/police_vehicle_textures.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-textures
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。メーカーのロゴ・実在の標章・組織名なし）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/vehicle-models.md, assets/motorbike/textures/README.md]
+    notes: 部品ごとに画像の別の場所を当てるので、同じ鉄でも錆の出方が部品ごとに違う。
 
   - id: police-officer-textures
     name: 警察官の制服
@@ -1076,7 +1227,7 @@ assets:
 
   - id: police-vehicle-textures
     name: 警察車両のテクスチャ
-    purpose: 白バイのホイールと箱の文字、警光灯のレンズ、盾形、ナンバー。
+    purpose: 警光灯のレンズ、盾形、拡声器、ナンバー。白バイの箱の文字は関数だけ残し、bike_wear.py が車体の画像に描き込む。
     kind: texture
     files: [assets/police_vehicles/textures/*.png]
     generator: { script: scripts/textures/police_vehicle_textures.py, recipe: make-textures }
@@ -1092,7 +1243,7 @@ assets:
     name: パトカー・覆面パトカーの使い込んだ表面
     purpose: 白黒の塗り分け・PATROL・機番と汚れを 5 方向から描いた車体、覆面の塗装の汚れ、窓の中、アルミホイールとタイヤ。
     kind: texture
-    files: [assets/police_vehicles/textures/*.jpg]
+    files: [assets/police_vehicles/textures/patrol_*.jpg, assets/police_vehicles/textures/saloon_*.jpg]
     generator:
       script:
         [
@@ -1126,10 +1277,12 @@ assets:
 
   - id: bicycle-textures
     name: 自転車のテクスチャ
-    purpose: ママチャリの前かごの網（隙間は透過、色は材質で付ける）。
+    purpose: ママチャリの前かごの網（隙間は透過、底と角に錆）。
     kind: texture
     files: [assets/bicycle/textures/*.png]
-    generator: { script: scripts/textures/bicycle_textures.py, recipe: make-textures }
+    generator:
+      script: [scripts/textures/bicycle_textures.py, scripts/textures/fields.py]
+      recipe: make-textures
     made_by: procedural
     source: 自作（手続き生成）
     license: repo
@@ -1230,19 +1383,23 @@ assets:
     name: 道路以外の地面の素材
     purpose: >-
       車道・歩道の外の地面を近くで描く素材（駐車場や建物の間のコンクリート・芝生・校庭のダスト・砂利、
-      どれも 4 m で 1 タイル）。ワールド座標で敷き、遠くは航空写真のまま。
+      どれも 4 m で 1 タイル）と、歩道のインターロッキングブロック（4 m）・縁石（60 cm のブロック 8 個）・
+      視覚障害者誘導用ブロック（点状と線状）。ワールド座標で敷き、車道・歩道の外の遠くは航空写真のまま。
     kind: texture
     files:
       - assets/ground/textures/ground_paving.jpg
       - assets/ground/textures/ground_grass.jpg
       - assets/ground/textures/ground_soil.jpg
       - assets/ground/textures/ground_gravel.jpg
+      - assets/ground/textures/ground_sidewalk.jpg
+      - assets/ground/textures/ground_kerb.jpg
+      - assets/ground/textures/ground_tactile.jpg
     generator: { script: scripts/textures/ground_textures.py, recipe: make-textures }
     made_by: procedural
     source: 自作（リポジトリ内のスクリプトで手続き生成、シード固定。写真・外部の画像は使っていない）
     license: repo
-    used_by: [src/world/groundMaterials.ts]
-    docs: [knowledge/ground-materials.md]
+    used_by: [src/world/groundMaterials.ts, src/world/pavements.ts]
+    docs: [knowledge/ground-materials.md, knowledge/road-textures.md]
 
   - id: asphalt-textures
     name: 車道のアスファルト
@@ -1276,7 +1433,7 @@ assets:
     made_by: procedural
     source: 自作（リポジトリ内のスクリプトで手続き生成、外部の画像は使っていない）
     license: repo
-    used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts]
+    used_by: [src/world/roadSurface.ts, src/world/deckSurface.ts, src/world/streetFurniture.ts]
     docs: [knowledge/road-textures.md]
 
   - id: expressway-entrance-marks
@@ -1312,7 +1469,7 @@ assets:
       自作（手続き生成、外部の画像は使っていない）。色と寸法の目安は PLATEAU 港区 2025 の橋梁 LOD2・LOD3 から
       読んだ値で、画素と形状は使っていない。事業者の配色・意匠・ロゴは描かない汎用の形（knowledge/road-textures.md）
     license: repo
-    used_by: [src/world/deckSurface.ts]
+    used_by: [src/world/deckSurface.ts, src/world/wornConcrete.ts]
     docs: [knowledge/road-textures.md]
 
   - id: asphalt-texture-extras

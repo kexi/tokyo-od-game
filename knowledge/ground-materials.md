@@ -45,6 +45,7 @@ sources:
 - 素材は 4 m で 1 タイル、ワールド座標の XZ で敷く（車道のアスファルトと同じ）。駐車場は車道の `asphalt_albedo.jpg` を使い回す。
   繰り返しが格子に見えないよう、40 m と 250 m の value noise で明るさを ±9 % 揺らし、芝生とコンクリートはもう 1 回 0.23 倍
   （17 m）で引いて混ぜる。
+- ひび・油・湿り・苔は、街の位置で重ねる（2026-12-22、`groundWear.ts`、[舗装のテクスチャ](road-textures.md)）。ひびと油はコンクリートとアスファルトだけ。芝・土・砂利は明るさのむらだけで、最も暗い所（アスファルトで補修した穴）は使わない。
 - 色は全チャンクで 1 つの `colorNode`（`terrainColour`）。写真は材質の `map` を three の `materialColor`（color × map）で読み、
   土地利用のマスクは `materialReference("terrainGroundMap")` で読むので、チャンクごとに値だけが替わり program の鍵は替わらない
   （水域マスクと同じ理由、terrain-mask-performance.md）。
