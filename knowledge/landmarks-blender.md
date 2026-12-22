@@ -197,6 +197,18 @@ sources:
 
 [^previews]
 
+# 傷みは材質の名前で決める（2026-12-22）
+
+ランドマークの絵は窓の格子・骨組み・瓦で、数 m ごとに戻ってくる。部品の多くは絵の無い 1 色だった。絵に汚れを描くと同じ汚れが並び、glb も作り直しになるので、`src/world/landmarkWear.ts` が読み込み時に材質の名前（`Day_<部品>`・`Light_<様式>_<部品>`）から素材を選び、街の位置で汚れを重ねる。
+
+- 表 `STUFFS` は上から順に最初に合う行を使う。ガラス・灯り・時計・座席・芝・遠景のモデルは汚さない。
+- 1 色のコンクリート・石・屋上には、型枠の目地とひびの絵も掛ける（`wornConcrete.ts` の `castColour`）。鉄は塗装のはげと錆、木と漆喰はすすだけ。
+- 昼の材質と点灯の材質は必ず同じ素材になる（`tests/landmarkWear.test.ts`）。違うと、点灯した瞬間に壁がきれいになる。
+- 4.8 m のタイルは 200 m の塔では一様な灰色に見えるので、57.6 m に広げた 2 段目の筋を足した（`stainsOfPlace`）。
+- 骨組みの絵の抜き（アルファ）は残す。
+- 暗い瓦屋根に強く掛けると迷彩柄に見えたので、瓦・銅・天然スレートの屋根は 0.3 に抑えた。
+- スマホでは重ねない。macOS アプリにも無い。
+
 # 参考写真（Wikimedia Commons、見た目と比率の参照のみ）
 
 - 東京タワー: Tokyo Tower 2023.jpg（Akonnchiroll, CC BY-SA 4.0）、Tokyo Tower seen from Shiba Park.jpg / Tokyo Tower lower part seen from Tokyo Tower-dori street.jpg（Ymblanter, CC BY-SA 4.0）、Minato City, Tokyo, Japan (Night).jpg（David Kernan, CC BY 4.0）、Azabudai Hills and Tokyo Tower seen from Tokyo Midtown.jpg / Tokyo Tower light up for Rare Disease Day 2023.jpg（Syced, CC0）
