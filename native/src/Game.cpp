@@ -283,11 +283,33 @@ void Game::setQuery(const string& search) {
 }
 void Game::setGraphics(const GraphicsSettings& next) {
     const auto changed = changedRows(prefs.graphics, next);
+    const bool isDensityChanged = trafficDensity(prefs.graphics) != trafficDensity(next);
     prefs.graphics = next;
     if (changed.empty())
         return;
     log("graphics_changed",
         {{"graphics", toJson(next)}, {"changed", changed}, {"restart", needsRestart(graphicsLoaded, next)}});
+    // 車と歩行者の数 applies at once, as 設定's 車・歩行者 switch spawns the town again. Why not wait for
+    // the next launch as the Web's reload does: the Mac's reset spawns the pool again in one call (多's cars
+    // past 普通's follow from tick's top-ups).
+    const bool isRespawned = isDensityChanged && prefs.traffic;
+    if (!isRespawned)
+        return;
+    resetTraffic();
+    overtakeLaw.forgetCars();
+}
+void Game::resetTraffic() {
+    const auto began = std::chrono::steady_clock::now();
+    const auto density = trafficDensity(prefs.graphics);
+    traffic.reset(*city, trafficPlayer(), environment.buses, density);
+    log("traffic_spawned", {{"trafficDensity", string(prefs.graphics.value("traffic"))},
+                            {"carShare", density.cars},
+                            {"peopleShare", density.people},
+                            {"cars", traffic.cars.size()},
+                            {"pedestrians", traffic.people.size()},
+                            {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - began)
+                                               .count()}});
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
@@ -481,7 +503,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
         driver.updateBody(*city, 0);
     }
     if (prefs.traffic)
-        traffic.reset(*city, trafficPlayer(), environment.buses);
+        resetTraffic();
     // Traffic::reset numbers the cars from 1 again: one seen ahead before is not the car of that id now.
     overtakeLaw.forgetCars();
     replan(true);
@@ -600,7 +622,7 @@ void Game::resetOnRoad(const Match& spawn) {
     automatic = walking = false;
     parked.reset();
     if (prefs.traffic)
-        traffic.reset(*city, trafficPlayer(), environment.buses);
+        resetTraffic();
     lastStood.reset();
     guide = Guidance{};
     forgetSignals();
@@ -1031,7 +1053,7 @@ void Game::action(Action a, int n) {
     case Traffic:
         prefs.traffic = !prefs.traffic;
         if (prefs.traffic)
-            traffic.reset(*city, trafficPlayer(), environment.buses);
+            resetTraffic();
         else
             traffic = tokyo::Traffic{};
         overtakeLaw.forgetCars();
@@ -1448,8 +1470,13 @@ void Game::restore(const fs::path& path) {
         }
         if (start || startPoint)
             relocation = home;
+        // The constructor spawned the traffic at the default 画質; a saved 少 or 多 spawns it again now,
+        // rather than on the first start or new town, so the title's street already shows it.
+        const bool isDensityStale = prefs.traffic && traffic.density != trafficDensity(prefs.graphics);
         if (!prefs.traffic)
             traffic = tokyo::Traffic{};
+        else if (isDensityStale)
+            resetTraffic();
     } catch (const std::exception& e) {
         log("save_unreadable", {{"reason", e.what()}});
         say("記録を読み込めませんでした", true);

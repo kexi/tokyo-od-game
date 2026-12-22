@@ -8,9 +8,17 @@
 read_rules(graphicsTs graphics)
 read_rules(japanese i18n/ja)
 
-set(nativeGraphics resolution shadows reflections bloom windows wetRoads rainGlass antialias)
-# Rows the Web applies on its next load (onReload) that the Mac applies at once.
+set(nativeGraphics resolution shadows reflections bloom windows wetRoads rainGlass traffic antialias)
+# Rows the Web applies on its next load (onReload) that the Mac applies at once. 車と歩行者の数: the Web
+# sizes its pools when the page loads; the Mac's Traffic::reset spawns the town's cars and people again
+# in one call (as 設定's 車・歩行者 switch does), so there is nothing to wait for.
 set(liveOnMac traffic)
+# 車と歩行者の数: the TRAFFIC step (device.ts) the Mac's own caps stand for. The Mac keeps its caps (62 cars,
+# 52 / 95 / 65 people, Traffic.hpp) at this step and scales them by the other steps' maxAiCars and
+# crowdScale over this one's. Why not the Web's absolute numbers: the Mac spawns over 358 m rather than the
+# Web's view, so 22 cars would thin the Mac's streets on 高, and every recorded scenario (drive.jsonl,
+# ginza.jsonl, the replays' equality) was recorded on these caps.
+set(macTrafficBase normal)
 # The Mac's own step above 最高: 2880 × 1620 (2.25 × 1280 × 720), the 高精細 of the Mac's earlier
 # three steps, kept so a save on it keeps its pixels. Not a Web value: the Web scales the window's pixels
 # and has no 1620p. It is in no preset, so it reads カスタム.
@@ -302,6 +310,57 @@ endif()
 string(APPEND studioShader "#define SHELTER_SKY_CUT float(${CMAKE_MATCH_1})\\n")
 string(APPEND header "// 空の映り込み なし's studio for Drive.metal (studio()), put in front of the shader by Render.cpp.\n")
 string(APPEND header "inline constexpr char studioShaderPrefix[] = \"${studioShader}\";\n")
+# 車と歩行者の数 (device.ts TRAFFIC): each step's crowdScale and maxAiCars, read for every option of the
+# traffic row, and which step is the Mac's own caps (macTrafficBase). Graphics.cpp trafficDensity turns
+# them into the shares Traffic scales its caps by.
+read_rules(deviceTs device)
+string(FIND "${deviceTs}" "\nconst TRAFFIC: " at)
+if(at LESS 0)
+    message(FATAL_ERROR "Cannot find TRAFFIC in device.ts")
+endif()
+string(SUBSTRING "${deviceTs}" ${at} -1 trafficTs)
+string(FIND "${trafficTs}" "\n};" end)
+if(end LESS 0)
+    message(FATAL_ERROR "Cannot find the end of TRAFFIC in device.ts")
+endif()
+string(SUBSTRING "${trafficTs}" 0 ${end} trafficTs)
+# Every line at two spaces of indent, so a step the pattern below does not read stops the configure.
+string(REGEX MATCHALL "\n  [^\n]*" trafficSteps "${trafficTs}")
+set(trafficRows "")
+set(trafficIds "")
+set(trafficBase -1)
+foreach(step IN LISTS trafficSteps)
+    string(REGEX MATCH "^\n  ([A-Za-z]+): [{] crowdScale: ([0-9]+([.][0-9]+)?), maxAiCars: ([1-9][0-9]*) [}],?$" found "${step}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read a step of TRAFFIC in device.ts:${step}")
+    endif()
+    set(id "${CMAKE_MATCH_1}")
+    set(scale "${CMAKE_MATCH_2}")
+    set(cars "${CMAKE_MATCH_4}")
+    if(NOT id IN_LIST values_traffic)
+        message(FATAL_ERROR "TRAFFIC.${id} in device.ts is no option of the traffic row (${values_traffic})")
+    endif()
+    if(id STREQUAL macTrafficBase)
+        list(LENGTH trafficIds trafficBase)
+    endif()
+    list(APPEND trafficIds "${id}")
+    string(APPEND trafficRows "    {\"${id}\", float(${scale}), ${cars}},\n")
+endforeach()
+foreach(value IN LISTS values_traffic)
+    if(NOT value IN_LIST trafficIds)
+        message(FATAL_ERROR "The traffic row's option ${value} has no step in TRAFFIC of device.ts (${trafficIds})")
+    endif()
+endforeach()
+if(trafficBase LESS 0)
+    message(FATAL_ERROR "The Mac's traffic step ${macTrafficBase} is not in TRAFFIC of device.ts (${trafficIds})")
+endif()
+# The default preset draws the Mac's own caps, so a fresh Mac and every recorded scenario spawn as before.
+if(NOT preset_${macDefaultPreset}_traffic STREQUAL macTrafficBase)
+    message(FATAL_ERROR "PRESETS.${macDefaultPreset}.traffic is ${preset_${macDefaultPreset}_traffic}, not the Mac's own caps ${macTrafficBase}")
+endif()
+string(APPEND header "struct TrafficStep {\n    const char* value;\n    float crowdScale;\n    int maxAiCars;\n};\n")
+string(APPEND header "// device.ts TRAFFIC: 車と歩行者の数's steps.\ninline constexpr TrafficStep trafficSteps[] = {\n${trafficRows}};\n")
+string(APPEND header "// The step of the Mac's own caps (macTrafficBase), an index into trafficSteps.\ninline constexpr int trafficBase = ${trafficBase};\n")
 string(REGEX MATCH "\n  custom: \"(graphics[.][A-Za-z0-9]+)\"" found "${presetLabelTs}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read PRESET_LABEL.custom from graphics.ts")
