@@ -20,9 +20,12 @@ import math
 import os
 import sys
 
-import bmesh
 import bpy
 from mathutils import Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import heavy_common as hc  # noqa: E402
+from post_common import Post, post_materials  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -41,91 +44,33 @@ SIGNAL_POLE_R = 0.13
 POST_STANDOFF = POST_R + 0.02
 
 
-def log(event, **fields):
-    print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
-
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
+hc.start()
 SCENE = bpy.context.scene
-
-
-def lin(hex_color):
-    def ch(v):
-        v /= 255
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-    return (ch((hex_color >> 16) & 255), ch((hex_color >> 8) & 255), ch(hex_color & 255), 1.0)
-
-
-MAT = {}
-
-
-def material(name, color, metallic=0.0, roughness=0.5, image=None):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = lin(color)
-    b.inputs["Metallic"].default_value = metallic
-    b.inputs["Roughness"].default_value = roughness
-    if image and os.path.exists(image):
-        tex = m.node_tree.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(image)
-        m.node_tree.links.new(tex.outputs["Color"], b.inputs["Base Color"])
-        rnd = m.node_tree.nodes.new("ShaderNodeMath")
-        rnd.operation = "ROUND"  # glTF alphaMode MASK
-        m.node_tree.links.new(tex.outputs["Alpha"], rnd.inputs[0])
-        m.node_tree.links.new(rnd.outputs[0], b.inputs["Alpha"])
-    MAT[name] = m
-    return m
-
-
+post_materials()
+MAT = hc.MAT
 # The face texture is replaced per sign at runtime; speed_40 is only a placeholder for previews.
-material("SignFace", 0xFFFFFF, roughness=0.45, image=os.path.join(TEX, "speed_40.png"))
-material("SignBack", 0x9AA1A8, metallic=0.6, roughness=0.45)
-material("Post", 0xA7ADB3, metallic=0.7, roughness=0.4)
-material("Bracket", 0x6E747A, metallic=0.7, roughness=0.5)
-
-
-def new_object(name, bm, mats, smooth=False, sharp_angle=40):
-    for e in bm.edges:
-        if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(sharp_angle):
-            e.smooth = False
-    me = bpy.data.meshes.new(name)
-    bm.to_mesh(me)
-    bm.free()
-    for m in mats:
-        me.materials.append(MAT[m])
-    for p in me.polygons:
-        p.use_smooth = smooth
-    ob = bpy.data.objects.new(name, me)
-    SCENE.collection.objects.link(ob)
-    return ob
+hc.material("SignFace", 0xFFFFFF, roughness=0.45, tex=os.path.join(TEX, "speed_40.png"), clip=True)
 
 
 def plate(name, outline, uv_box):
     """Flat plate from a 2D outline (counter-clockwise, metres): textured face, rolled edge, back."""
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new("UVMap")
+    m = Post(sum(map(ord, name)))
     (u0x, u0y), (u1x, u1y) = uv_box  # outline coordinates that map to UV (0,0) and (1,1)
-    front = [bm.verts.new((x, y, 0.0)) for x, y in outline]
-    back = [bm.verts.new((x, y, -RIM)) for x, y in outline]
-    inner = [bm.verts.new((x * 0.985, y * 0.985, -THICK)) for x, y in outline]
-    face = bm.faces.new(front)
-    face.material_index = 0
-    for loop in face.loops:
-        x, y = loop.vert.co.x, loop.vert.co.y
-        loop[uvl].uv = ((x - u0x) / (u1x - u0x), (y - u0y) / (u1y - u0y))
+    front = [m.bm.verts.new((x, y, 0.0)) for x, y in outline]
+    back = [m.bm.verts.new((x, y, -RIM)) for x, y in outline]
+    inner = [m.bm.verts.new((x * 0.985, y * 0.985, -THICK)) for x, y in outline]
+    uvs = [((x - u0x) / (u1x - u0x), (y - u0y) / (u1y - u0y)) for x, y in outline]
+    m.face(front, "SignFace", uvs=uvs, facing=(0, 0, 1))  # the artwork must face +Z
     n = len(outline)
+    m.count += 1
     for i in range(n):
         j = (i + 1) % n
-        bm.faces.new((front[j], front[i], back[i], back[j])).material_index = 1  # rolled edge
-        bm.faces.new((back[j], back[i], inner[i], inner[j])).material_index = 1  # lip
-    bm.faces.new(list(reversed(inner))).material_index = 1  # back sheet
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    if face.normal.z < 0:  # the artwork must face +Z
-        for f in bm.faces:
-            f.normal_flip()
-    return new_object(name, bm, ["SignFace", "SignBack"])
+        out = Vector((outline[i][0] + outline[j][0], outline[i][1] + outline[j][1], 0))
+        m.face([front[j], front[i], back[i], back[j]], "sheet", facing=out)  # rolled edge
+        m.face([back[j], back[i], inner[i], inner[j]], "sheet", facing=-out)  # lip
+    m.count += 1
+    m.face(list(reversed(inner)), "sheet", facing=(0, 0, -1))  # back sheet
+    return m.obj(name, angle=40)
 
 
 def rounded(points, radius, steps=6):
@@ -206,61 +151,24 @@ for node, spec in REGISTRY["plates"].items():
     plate(node, rounded(points, radius) if radius > 0 else points, bounds(points))
 
 
+POST_SEGS = 14
+
+
 def post(name):
     """60.5 mm steel pipe from the ground (origin) up to POST_H, with a domed cap."""
-    bm = bmesh.new()
-    ring0, ring1 = [], []
-    segs = 12
-    for i in range(segs):
-        a = 2 * math.pi * i / segs
-        x, z = POST_R * math.cos(a), POST_R * math.sin(a)
-        ring0.append(bm.verts.new((x, 0.0, z)))
-        ring1.append(bm.verts.new((x, POST_H, z)))
-    for i in range(segs):
-        j = (i + 1) % segs
-        bm.faces.new((ring0[i], ring0[j], ring1[j], ring1[i]))
-    tip = bm.verts.new((0.0, POST_H + 0.02, 0.0))
-    for i in range(segs):
-        bm.faces.new((ring1[i], ring1[(i + 1) % segs], tip))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Post"], smooth=True, sharp_angle=60)
+    m = Post(11)
+    m.wrap((0, 0, 0), (0, POST_H, 0), POST_R, POST_R, "post", segs=POST_SEGS)
+    m.dome((0, POST_H, 0), POST_R + 0.002, 0.02, "black", segs=POST_SEGS)
+    return m.obj(name, angle=60)
 
 
 def bracket(name):
     """Back rail and U-band clamp joining a plate (at z = 0) to a post behind it (axis at z = −0.05)."""
-    bm = bmesh.new()
-
-    def box(cx, cy, cz, sx, sy, sz):
-        vs = [
-            bm.verts.new((cx + dx * sx / 2, cy + dy * sy / 2, cz + dz * sz / 2))
-            for dx, dy, dz in [
-                (-1, -1, -1),
-                (1, -1, -1),
-                (1, 1, -1),
-                (-1, 1, -1),
-                (-1, -1, 1),
-                (1, -1, 1),
-                (1, 1, 1),
-                (-1, 1, 1),
-            ]
-        ]
-        for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (0, 4, 7, 3)]:
-            bm.faces.new([vs[i] for i in f])
-
-    box(0.0, 0.0, -0.018, 0.40, 0.04, 0.012)  # horizontal rail riveted to the plate back
-    box(0.0, 0.0, -0.035, 0.05, 0.05, 0.025)  # saddle
-    # U-band around the post.
-    segs = 10
-    prev = None
-    for i in range(segs + 1):
-        a = math.pi * i / segs
-        x, z = (POST_R + 0.006) * math.cos(a), -0.05 - (POST_R + 0.006) * math.sin(a)
-        cur = [bm.verts.new((x, y, z)) for y in (-0.018, 0.018)]
-        if prev:
-            bm.faces.new((prev[0], cur[0], cur[1], prev[1]))
-        prev = cur
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"])
+    m = Post(12)
+    m.box((0, 0, -0.018), (0.40, 0.04, 0.012), "steel", soft=0.002)  # horizontal rail riveted to the plate back
+    m.box((0, 0, -0.035), (0.05, 0.05, 0.025), "iron")  # saddle
+    m.strap(POST_R + 0.004, 0, 0.018, "iron", segs=20, axis_z=-0.05, a0=math.pi, sweep=math.pi)  # round the post
+    return m.obj(name)
 
 
 post("Post")
@@ -274,136 +182,84 @@ bracket("Bracket")
 # 40 cm rail stuck out past the 30 cm 通学路 plate (knowledge/sign-system.md, G2 残課題).
 
 
-def add_box(bm, cx, cy, cz, sx, sy, sz):
-    vs = [
-        bm.verts.new((cx + dx * sx / 2, cy + dy * sy / 2, cz + dz * sz / 2))
-        for dx, dy, dz in [
-            (-1, -1, -1),
-            (1, -1, -1),
-            (1, 1, -1),
-            (-1, 1, -1),
-            (-1, -1, 1),
-            (1, -1, 1),
-            (1, 1, 1),
-            (-1, 1, 1),
-        ]
-    ]
-    for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (0, 4, 7, 3)]:
-        bm.faces.new([vs[i] for i in f])
-
-
-def band(bm, radius, axis_z, half_height, arc=math.pi, segs=10):
-    """A strap of `radius` round a vertical axis at z = axis_z, over `arc` from the face side's back."""
-    prev = None
-    for i in range(segs + 1):
-        a = arc * i / segs + (math.pi - arc) / 2
-        x, z = radius * math.cos(a), axis_z - radius * math.sin(a)
-        cur = [bm.verts.new((x, y, z)) for y in (-half_height, half_height)]
-        if prev:
-            bm.faces.new((prev[0], cur[0], cur[1], prev[1]))
-        prev = cur
-
-
 def post_unit(name):
     """60.5 mm pipe from y = 0 to 1, open ends: the game scales it in Y to the post's height."""
-    bm = bmesh.new()
-    segs = 12
-    rings = [
-        [
-            bm.verts.new((POST_R * math.cos(2 * math.pi * i / segs), y, POST_R * math.sin(2 * math.pi * i / segs)))
-            for i in range(segs)
-        ]
-        for y in (0.0, 1.0)
-    ]
-    for i in range(segs):
-        j = (i + 1) % segs
-        bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Post"], smooth=True, sharp_angle=60)
+    m = Post(13)
+    m.wrap((0, 0, 0), (0, 1, 0), POST_R, POST_R, "post", segs=POST_SEGS)
+    return m.obj(name, angle=60)
 
 
 def post_cap(name):
     """The domed cap sitting on a post's top (origin at the pipe's end)."""
-    bm = bmesh.new()
-    segs = 12
-    ring = [
-        bm.verts.new((POST_R * math.cos(2 * math.pi * i / segs), 0.0, POST_R * math.sin(2 * math.pi * i / segs)))
-        for i in range(segs)
-    ]
-    tip = bm.verts.new((0.0, 0.02, 0.0))
-    for i in range(segs):
-        bm.faces.new((ring[i], ring[(i + 1) % segs], tip))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Post"], smooth=True, sharp_angle=60)
+    m = Post(14)
+    m.dome((0, 0, 0), POST_R, 0.02, "black", segs=POST_SEGS)
+    return m.obj(name, angle=60)
 
 
 def rail(name):
-    """The horizontal rail riveted to a plate's back (plate face at z = 0), 1 m along X, centred."""
-    bm = bmesh.new()
-    add_box(bm, 0.0, 0.0, -0.018, 1.0, 0.04, 0.012)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"])
+    """The horizontal rail riveted to a plate's back (plate face at z = 0), 1 m along X, centred: a channel
+    whose lips look away from the plate."""
+    m = Post(15)
+    m.box((0, 0, -0.0135), (1.0, 0.04, 0.003), "steel")
+    for y in (-0.018, 0.018):
+        m.box((0, y, -0.0195), (1.0, 0.004, 0.009), "steel")
+    return m.obj(name)
 
 
 def post_band(name):
-    """Saddle and U-band joining a plate's rail to a 60.5 mm post (axis at z = −POST_STANDOFF)."""
-    bm = bmesh.new()
-    add_box(bm, 0.0, 0.0, -0.035, 0.05, 0.05, 0.025)
-    band(bm, POST_R + 0.006, -POST_STANDOFF, 0.018)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"])
+    """Saddle and U-band joining a plate's rail to a 60.5 mm post (axis at z = −POST_STANDOFF), its two bolts."""
+    m = Post(16)
+    m.box((0, 0, -0.035), (0.05, 0.05, 0.025), "iron", soft=0.004)
+    m.strap(POST_R + 0.003, 0, 0.018, "iron", segs=24, axis_z=-POST_STANDOFF, a0=math.pi, sweep=math.pi)
+    for s in (1, -1):
+        m.box((s * (POST_R + 0.008), 0, -POST_STANDOFF + 0.012), (0.018, 0.034, 0.030), "iron")
+        m.bolt_at((s * (POST_R + 0.017), 0, -POST_STANDOFF + 0.012), (s, 0, 0), 0.007)
+    return m.obj(name)
 
 
 def signal_band(name):
     """Two-piece band round the signal pole (axis at z = −(SIGNAL_POLE_R + 0.05)) and the saddle
     from the plate's rail to the pole's surface, with the bolt lugs either side."""
-    bm = bmesh.new()
+    m = Post(17)
     axis = -(SIGNAL_POLE_R + 0.05)
-    band(bm, SIGNAL_POLE_R + 0.006, axis, 0.022, arc=2 * math.pi, segs=24)
-    add_box(bm, 0.0, 0.0, -0.037, 0.06, 0.05, 0.026)  # saddle: rail back (−0.024) to the pole (−0.05)
-    for sx in (-1, 1):
-        add_box(bm, sx * (SIGNAL_POLE_R + 0.025), 0.0, axis, 0.035, 0.044, 0.012)  # bolt lugs
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"], smooth=True, sharp_angle=50)
+    m.strap(SIGNAL_POLE_R + 0.003, 0, 0.022, "iron", segs=24, axis_z=axis)
+    m.box((0, 0, -0.037), (0.06, 0.05, 0.026), "iron", soft=0.004)  # saddle: rail back (−0.024) to the pole (−0.05)
+    for s in (-1, 1):
+        for z in (-0.009, 0.009):  # bolt lugs, a gap between the two halves
+            m.box((s * (SIGNAL_POLE_R + 0.022), 0, axis + z), (0.035, 0.044, 0.006), "iron")
+        p = (s * (SIGNAL_POLE_R + 0.026), 0, axis)
+        m.tube([(p[0], 0, axis - 0.022), (p[0], 0, axis + 0.022)], 0.006, "iron", segs=6)
+    return m.obj(name, angle=50)
 
 
 def barrier_bracket(name):
     """Clamp on a 壁高欄's top (origin at the top's centre): base plate, socket for the 60.5 mm
     post, and two anchor bolts. Sized for a parapet 0.25 m wide or more."""
-    bm = bmesh.new()
-    add_box(bm, 0.0, 0.012, 0.0, 0.24, 0.024, 0.22)
-    segs = 12
-    rings = [
-        [
-            bm.verts.new(
-                (
-                    (POST_R + 0.008) * math.cos(2 * math.pi * i / segs),
-                    y,
-                    (POST_R + 0.008) * math.sin(2 * math.pi * i / segs),
-                )
-            )
-            for i in range(segs)
-        ]
-        for y in (0.024, 0.16)
-    ]
-    for i in range(segs):
-        j = (i + 1) % segs
-        bm.faces.new((rings[0][i], rings[0][j], rings[1][j], rings[1][i]))
-    for sx in (-1, 1):
-        add_box(bm, sx * 0.08, 0.04, 0.0, 0.03, 0.03, 0.03)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"])
+    m = Post(18)
+    m.box((0, 0.012, 0), (0.24, 0.024, 0.22), "steel", soft=0.003)
+    m.tube([(0, 0.024, 0), (0, 0.16, 0)], POST_R + 0.008, "steel", segs=POST_SEGS)
+    for x in (-0.09, 0.09):
+        for z in (-0.08, 0.08):
+            m.bolt_at((x, 0.024, z), (0, 1, 0), 0.014)
+    for k in range(4):  # ribs from the plate to the socket
+        way = Vector((math.cos(k * math.pi / 2), 0, math.sin(k * math.pi / 2)))
+        size = (0.045, 0.07, 0.007) if k % 2 == 0 else (0.007, 0.07, 0.045)
+        m.box(way * (POST_R + 0.026) + Vector((0, 0.058, 0)), size, "steel")
+    return m.obj(name)
 
 
 def girder_hanger(name):
     """A channel bolted to a girder's face (z = 0) holding a board's back at z = 0.06; 1 m along Y,
     centred, scaled to the board's height."""
-    bm = bmesh.new()
-    add_box(bm, 0.0, 0.0, 0.03, 0.075, 1.0, 0.04)
+    m = Post(19)
+    m.box((0, 0, 0.0125), (0.075, 1.0, 0.005), "steel")
+    for x in (-0.035, 0.035):
+        m.box((x, 0, 0.0325), (0.005, 1.0, 0.035), "steel")
     for y in (-0.45, 0.45):
-        add_box(bm, 0.0, y, 0.006, 0.16, 0.08, 0.012)  # bolt plates on the girder
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    return new_object(name, bm, ["Bracket"])
+        m.box((0, y, 0.006), (0.16, 0.08, 0.012), "iron")  # bolt plates on the girder
+        for x in (-0.06, 0.06):
+            m.bolt_at((x, y, 0.012), (0, 0, 1), 0.011)
+    return m.obj(name)
 
 
 post_unit("SignPostUnit")
@@ -414,20 +270,7 @@ signal_band("SignalBand")
 barrier_bracket("BarrierBracket")
 girder_hanger("GirderHanger")
 
-for ob in list(SCENE.objects):
-    ob.select_set(False)
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
-bpy.ops.export_scene.gltf(
-    filepath=OUT,
-    export_format="GLB",
-    export_yup=False,
-    export_apply=True,
-    export_draco_mesh_compression_enable=True,
-    export_image_format="AUTO",
-    export_cameras=False,
-    export_lights=False,
-)
-log("exported", file=OUT, bytes=os.path.getsize(OUT), objects=[o.name for o in SCENE.objects])
+hc.export(OUT)
 
 if PREVIEW:
     os.makedirs(PREVIEW, exist_ok=True)
@@ -492,4 +335,4 @@ if PREVIEW:
         cam.rotation_euler = Matrix((right, up, -fwd)).transposed().to_euler()
         SCENE.render.filepath = os.path.join(PREVIEW, f"signs-{view}.png")
         bpy.ops.render.render(write_still=True)
-        log("preview", view=view)
+        hc.log("preview", view=view)

@@ -69,6 +69,67 @@ def porous_asphalt() -> tuple[Image.Image, Image.Image]:
     return albedo, packed_image(height, 1.6, rough)
 
 
+def mix_in(rgb: np.ndarray, colour: tuple[float, float, float], share: np.ndarray) -> None:
+    m = np.clip(share, 0, 1)[..., None]
+    rgb[:] = rgb * (1 - m) + np.array(colour) * m
+
+
+def step(a: float, b: float, x: np.ndarray) -> np.ndarray:
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def aged_concrete(rgb: np.ndarray, hole: np.ndarray, micro: np.ndarray, broad: np.ndarray) -> np.ndarray:
+    """Decades on the cast face, drawn into `rgb`: hairlines that bled lime, patches of mortar, rust from the ties and
+    from bars that lie too near the face. Returns 1 where the face has come off.
+
+    All of it small and faint, as it comes back every 3.6 m: what is larger is laid over it by place
+    (src/world/streetWear.ts).
+    """
+    rng = np.random.default_rng(SEED + 20)
+
+    def below(spots: np.ndarray, rows: int, keep: float) -> np.ndarray:
+        out = spots.copy()
+        for k in range(1, rows):
+            out = np.maximum(out, np.roll(spots, k, axis=0) * keep**k)
+        return out
+
+    # Hairlines wander up the face; water comes out of them and leaves its lime.
+    line = np.zeros((SIZE, SIZE), dtype=np.float32)
+    for _ in range(9):
+        x, y, way = rng.uniform(0, SIZE), rng.integers(0, SIZE), rng.uniform(-0.5, 0.5)
+        for _ in range(int(rng.uniform(80, 380))):
+            way = float(np.clip(way + rng.normal(0, 0.25), -1.4, 1.4))
+            x, y = x + way, y + 1
+            line[y % SIZE, int(x) % SIZE] = rng.uniform(0.5, 1)
+    wide = np.maximum(line, 0.8 * np.roll(line, 1, axis=1))
+    mix_in(rgb, (186, 184, 176), 0.45 * below(wide * (broad > 0.5), 30, 0.93) * (0.4 + micro))
+    mix_in(rgb, (52, 50, 47), 0.85 * line)
+    # Where a hole or a honeycomb was filled the mortar never took the colour of the rest.
+    y, x = np.mgrid[0:SIZE, 0:SIZE].astype(np.float32)
+    for _ in range(5):
+        cx, cy = rng.uniform(0, SIZE, 2)
+        w, h = rng.uniform(16, 60), rng.uniform(12, 40)
+        dx, dy = (x - cx + SIZE / 2) % SIZE - SIZE / 2, (y - cy + SIZE / 2) % SIZE - SIZE / 2
+        inside = ((dx / w) ** 4 + (dy / h) ** 4) ** 0.25 + 1.2 * (broad - 0.5)
+        mix_in(rgb, (150, 149, 145) if rng.uniform() < 0.6 else (112, 110, 104), 0.38 * step(1.05, 0.95, inside))
+    # A tie here and there rusts and runs.
+    rusty = hole * (np.kron(rng.uniform(size=(16, 16)), np.ones((SIZE // 16, SIZE // 16))) < 0.045)
+    mix_in(rgb, (116, 74, 44), 0.7 * below(rusty, 60, 0.95) * (0.5 + micro))
+    # A bar too near the face swells and throws the cover off it.
+    spalls = np.zeros((SIZE, SIZE), dtype=np.float32)
+    for _ in range(2):
+        cx, cy, half = rng.uniform(0, SIZE), rng.uniform(0, SIZE), rng.uniform(12, 30)
+        dx, dy = (x - cx + SIZE / 2) % SIZE - SIZE / 2, (y - cy + SIZE / 2) % SIZE - SIZE / 2
+        off = step(1.0, 0.85, np.hypot(dx / half, dy / 9) + 2.4 * (broad - 0.5) + 0.6 * (micro - 0.5))
+        mix_in(rgb, (98, 92, 84), 0.55 * off * (0.6 + 0.5 * micro))
+        bar = off * (np.abs(dy) < 2)
+        mix_in(rgb, (84, 56, 40), 0.85 * bar)
+        mix_in(rgb, (116, 92, 72), 0.4 * below(bar, 36, 0.93))
+        spalls = np.maximum(spalls, off)
+    return spalls
+
+
 def concrete() -> tuple[Image.Image, Image.Image]:
     """Formed concrete: panels, joints, tie holes, mottling; rain streaks in the alpha.
 
@@ -130,8 +191,10 @@ def concrete() -> tuple[Image.Image, Image.Image]:
         - hole * 0.35
     )
     shade = shade / shade.mean()
-    albedo = rgb_image(*(shade * c for c in CONCRETE_RGB))
-    height = (meso - 0.5) * 0.15 + (pores - 0.5) * 0.25 - joint * 0.6 - hole * 1.0
+    rgb = np.stack([shade * c for c in CONCRETE_RGB], axis=-1)
+    spalls = aged_concrete(rgb, hole, micro=pores, broad=fft_noise(SIZE, 1.2, SEED + 16))
+    albedo = rgb_image(rgb[..., 0], rgb[..., 1], rgb[..., 2])
+    height = (meso - 0.5) * 0.15 + (pores - 0.5) * 0.25 - joint * 0.6 - hole * 1.0 - spalls * 0.9
     rough = np.clip(0.88 + (pores - 0.5) * 0.08 - joint * 0.1, 0, 1)
     return albedo, packed_image(height, 2.5, rough, extra=streaks)
 
