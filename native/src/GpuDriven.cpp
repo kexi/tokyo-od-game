@@ -216,6 +216,9 @@ struct FrameSlot {
     // The far ground's: its mesh, the main view's globals, where the city's own ends; its photos.
     Ref<MTL4::ArgumentTable> farGround;
     Ref<Buffer> farPlace;
+    // The far skyline's: its walls, the main view's globals, the far ground's place (the Earth's curve);
+    // the façades' atlas.
+    Ref<MTL4::ArgumentTable> farSkyline;
     GlassSlot water;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
     // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
@@ -293,6 +296,7 @@ struct FrameSlot {
         farUniforms = shared(device, sizeof(far::LightUniforms), "Far lights' parameters");
         farGround = table(device, 3, 1);
         farPlace = shared(device, sizeof(far::GroundUniforms), "Far ground's place");
+        farSkyline = table(device, 3, 1);
         water.create(device);
         prefilter = table(device, 3, 1);
         probe = table(device, 3, 1); // optics 2, the frame
@@ -501,6 +505,15 @@ struct GpuDriven::Impl {
             slot.farGround->setAddress(slot.farPlace->gpuAddress(), 2);
             slot.farGround->setTexture(ground.photo->gpuResourceID(), 0);
         }
+        const auto& skyline = r.farSkyline;
+        if (skyline.count) {
+            set->addAllocation(skyline.mesh->vertices.get());
+            set->addAllocation(skyline.indices.get());
+            slot.farSkyline->setAddress(skyline.mesh->vertices->gpuAddress(), 0);
+            slot.farSkyline->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+            slot.farSkyline->setAddress(slot.farPlace->gpuAddress(), 2);
+            slot.farSkyline->setTexture(r.atlas->gpuResourceID(), 0);
+        }
         for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
                               r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),
                               r.rearDepth.get(), r.lit.get(), r.glassCaps.get(), slot.water.field.get()})
@@ -575,7 +588,8 @@ struct GpuDriven::Impl {
             slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size() + (r.farGround ? 4 : 0);
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size() + (r.farGround ? 4 : 0) +
+               (r.farSkyline.count ? 4 : 0);
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -672,6 +686,13 @@ struct GpuDriven::Impl {
             enc->setArgumentTable(slot.farGround.get(), renderStages);
             enc->drawIndexedPrimitives(PrimitiveTypeTriangle, ground.count, IndexTypeUInt32,
                                        ground.indices->gpuAddress(), ground.indices->length());
+            const auto& skyline = r.farSkyline;
+            if (skyline.count) {
+                enc->setRenderPipelineState(r.farFacade.get());
+                enc->setArgumentTable(slot.farSkyline.get(), renderStages);
+                enc->drawIndexedPrimitives(PrimitiveTypeTriangle, skyline.count, IndexTypeUInt32,
+                                           skyline.indices->gpuAddress(), skyline.indices->length());
+            }
         }
         const bool lit = index == mainView && active.farLights > 0;
         if (lit) {
@@ -886,6 +907,8 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.glassPasses = water ? 1 : 0;
     stats.farLightSlots = active.farLights;
     stats.farGroundTiles = p.r.farGround ? uint64_t(p.r.farGround->source->tiles()) : 0;
+    const bool skyline = p.r.farGround && p.r.farSkyline.count;
+    stats.farSkylineTiles = skyline ? uint64_t(p.r.farSkyline.mesh->source->tiles.size()) : 0;
     stats.bindings = active.count() + 2 + postPasses + stats.glassPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }

@@ -2,6 +2,7 @@
 #include "Arrival.hpp"
 #include "City.hpp"
 #include "FarGround.hpp"
+#include "FarSkyline.hpp"
 #include "Tide.hpp"
 #include <functional>
 #include <future>
@@ -68,6 +69,17 @@ class Stream {
     std::shared_ptr<const far::FarGround> farHeld(Point center) const;
     // Whether the ring held still serves `center` (FarGround::serves), so none need be fetched.
     bool farCurrent(Point center) const;
+    // The far skyline round `center` (FarSkyline.hpp), gathered unless the one held still serves it: its
+    // own fetch, so a tile a recording lacks never marks the survey incomplete, and its own caches (the
+    // municipalities' pruned trees, the tiles by bytes), so the town's are neither pruned nor pushed out.
+    // None where nothing is to be had: offline, a recording made before it (a municipality's tileset
+    // missing), every tile failing.
+    std::shared_ptr<const far::FarSkyline> skyline(Point center);
+    // The one held, if `center` is within SKYLINE_HELD_M of where it was gathered; never waits for a fetch.
+    std::shared_ptr<const far::FarSkyline> skylineHeld(Point center) const;
+    // Whether the one held still serves `center` (FarSkyline::serves), or a recording was found without it
+    // there, so none need be gathered.
+    bool skylineCurrent(Point center) const;
     void cancel();
 
   private:

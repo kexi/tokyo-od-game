@@ -122,6 +122,10 @@ Facade select(const Record& record, float height, double styleDraw, double shopD
         commercial || record.zone == Zone::unknown ? UNKNOWN_SHOP_COMMERCIAL : UNKNOWN_SHOP_ELSEWHERE;
     return {style, styleUse[style], tall && !quiet && shopDraw < chance * styleChance, storey};
 }
+std::array<float, 3> wallTone(uint32_t seed) {
+    const float k = .80f + random01(seed) * .27f;
+    return {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f)};
+}
 Facade facade(const Building& b) {
     const uint32_t seed = b.record.seed ? b.record.seed : seedAt(b.box.center());
     const float height = b.surveyedHeight > 0 ? b.surveyedHeight : b.top - b.bottom;

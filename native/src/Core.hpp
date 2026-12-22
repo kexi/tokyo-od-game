@@ -25,6 +25,8 @@ using std::string;
 using std::vector;
 constexpr float pi = std::numbers::pi_v<float>;
 constexpr double rad = std::numbers::pi / 180.0;
+// The camera's vertical field of view by default (°, Camera::fov), which the far skyline refines for.
+constexpr float cameraFov = 56;
 constexpr double startLat = 35.68075, startLon = 139.76345;
 // The City is rebuilt round a point ahead of the car once the car is this far from its centre (m,
 // Platform.cpp), so whatever is drawn round the centre must reach this much past what it plans.

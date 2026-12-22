@@ -50,6 +50,59 @@ Json opticsState(const Game& game) {
             {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
 }
 // The far lights the hour and the weather give, from the CPU (the slots are the scene's: render).
+Json graphicsState(const Game& game) {
+    auto out = toJson(game.prefs.graphics);
+    const auto target = renderTarget(game.prefs.graphics);
+    out["target"] = {{"width", target.width}, {"height", target.height}};
+    out["restartRequired"] = needsRestart(game.graphicsLoaded, game.prefs.graphics);
+    return out;
+}
+// configure graphics: the preset first, then each row named, checked whole before anything changes.
+// Why not ignore an unknown value as withItem does: a scenario that misspells one would go on
+// testing the settings it did not ask for.
+GraphicsSettings configuredGraphics(GraphicsSettings s, const Json& request) {
+    if (!request.is_object())
+        throw Failure("invalid_value", "graphics must be an object of rows and their values");
+    auto choices = [](std::span<const graphics::Option> options) {
+        string list;
+        for (const auto& option : options)
+            list += (list.empty() ? "" : ", ") + string(option.value);
+        return list;
+    };
+    if (request.contains("preset")) {
+        const auto& id = request.at("preset");
+        const int preset = id.is_string() ? graphicsPreset(id.get<string>()) : -1;
+        if (preset < 0) {
+            string ids;
+            for (const auto& p : graphics::presets)
+                ids += (ids.empty() ? "" : ", ") + string(p.id);
+            throw Failure("unknown_graphics", "graphics.preset must be one of " + ids);
+        }
+        s = withPreset(preset);
+    }
+    for (const auto& [key, value] : request.items()) {
+        if (key == "preset")
+            continue;
+        const int item = graphicsItem(key);
+        if (item < 0) {
+            string keys = "preset";
+            for (const auto& row : graphics::items)
+                keys += string(", ") + row.key;
+            // Why not only "No row": bloom and the other rows the Mac already sets on their own are on
+            // the 設定 screen, and the bare refusal read as if the Mac had no such setting at all.
+            throw Failure("unknown_graphics", "graphics takes " + keys + " on the Mac, not " + key +
+                                                  "; a row the Mac sets on its own (bloom, for one) goes at "
+                                                  "configure's top level, beside graphics");
+        }
+        const auto& options = graphics::items[item].options;
+        const auto next = value.is_string() ? withItem(s, key, value.get<string>()) : s;
+        const bool known = value.is_string() && next.value(key) == value.get<string>();
+        if (!known)
+            throw Failure("unknown_graphics", "graphics." + key + " must be one of " + choices(options));
+        s = next;
+    }
+    return s;
+}
 Json farLightsState(const Game& game) {
     const auto far = game.farLights();
     return {{"lit", rounded(far.lit, 10000)},
@@ -1226,7 +1279,8 @@ Json Automation::state() const {
               {"bloom", optics::bloomMode(g.prefs.bloom).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
-              {"farLights", far::mode(g.prefs.farLights).name}}},
+              {"farLights", far::mode(g.prefs.farLights).name},
+              {"graphics", graphicsState(g)}}},
             {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
@@ -1354,12 +1408,15 @@ void Automation::prepareRenderer() {
         renderer = std::make_unique<Renderer>(catalog);
     // Only here: a run without pictures never asks for the far ground.
     const auto ground = upload && stream ? stream->far(city->center) : nullptr;
+    // The skyline stands in the ground's thin haze: none is gathered without it.
+    const auto skyline = ground ? stream->skyline(city->center) : nullptr;
     // A scene built for an audit has no rim to meet the far ground at.
     const bool lacksRim = upload && scene && ground;
     if (lacksRim)
         scene.reset();
     if (!scene)
-        scene = std::make_unique<Scene>(*city, catalog, renderer->materials(), Scene::Usage::Render, ground);
+        scene = std::make_unique<Scene>(*city, catalog, renderer->materials(), Scene::Usage::Render, ground,
+                                        skyline);
     if (upload) {
         scene->prepareLighting(*city, catalog);
         renderer->setScene(*scene);
@@ -1374,7 +1431,7 @@ void Automation::display() {
         done = true;
         return;
     }
-    const auto [w, h] = window->size();
+    const auto [w, h] = window->size(renderTarget(game->prefs.graphics));
     if (!dirty && w == width && h == height)
         return;
     width = w;
@@ -1460,6 +1517,10 @@ void Automation::configure(const Json& request) {
     auto& prefs = g.prefs;
     // JSON objects do not keep their key order here, so "the later one wins" holds between
     // requests only; one request naming both would be ambiguous.
+    // Checked before the clock below can rebuild the city: a refused request changes nothing.
+    const auto graphics = request.contains("graphics")
+                              ? std::optional{configuredGraphics(prefs.graphics, request.at("graphics"))}
+                              : std::nullopt;
     const bool presetAndHour = request.contains("time") && request.contains("hour");
     if (presetAndHour)
         throw Failure("invalid_value",
@@ -1547,6 +1608,8 @@ void Automation::configure(const Json& request) {
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.farLights = farLights;
     }
+    if (graphics)
+        g.setGraphics(*graphics);
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     prefs.rainGlass = request.value("rainGlass", prefs.rainGlass);

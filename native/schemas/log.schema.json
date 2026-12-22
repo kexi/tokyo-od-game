@@ -69,6 +69,21 @@
     "gameTime": {
       "type": "number"
     },
+    "graphics": {
+      "type": "object",
+      "description": "画質 after the change, as configure graphics and state.options.graphics write it: preset (or custom) and the Mac's rows",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "changed": {
+      "type": "string",
+      "description": "The 画質 rows that changed, comma-separated (graphics_changed)"
+    },
+    "restart": {
+      "type": "boolean",
+      "description": "Whether a row that applies on the next launch now differs from the launch's (graphics_changed)"
+    },
     "from": {
       "type": "number"
     },
@@ -803,6 +818,116 @@
       "minimum": 0,
       "description": "The same, drawn directly"
     },
+    "farSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
+    "cacheBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles kept between gatherings, by their bytes (far_skyline_ready)"
+    },
+    "wards": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The municipalities whose PLATEAU tileset comes within the far skyline's radius"
+    },
+    "wardsSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Those of them (and of the prefectures' roots) not to be had: a recording without them, a failure"
+    },
+    "tilesSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's coarse tiles chosen that a recording lacks or that failed"
+    },
+    "skylineDayPixels": {
+      "type": "integer",
+      "description": "Pixels the made-up far skyline changes by day, from 150 m over the car (far_skyline_verified)"
+    },
+    "skylineDayContrast": {
+      "type": "number",
+      "description": "Their mean change of display luma"
+    },
+    "skylineTopContrast": {
+      "type": "number",
+      "description": "The same over the upper quarter of their rows: the towers' tops"
+    },
+    "skylineFootContrast": {
+      "type": "number",
+      "description": "The same over the lower quarter: their feet, deeper in the haze"
+    },
+    "skylineNightPixels": {
+      "type": "integer",
+      "description": "Pixels it changes at night"
+    },
+    "skylineNightLuma": {
+      "type": "number",
+      "description": "Their mean display luma at night"
+    },
+    "skylineNightSkyLuma": {
+      "type": "number",
+      "description": "The same pixels' without the skyline"
+    },
+    "skylineNightWarmth": {
+      "type": "number",
+      "description": "Red over blue of them at night (the offices' lamps are near white)"
+    },
+    "skylinePanedLight": {
+      "type": "number",
+      "description": "Exposed linear light the made-up towers' windows add per pixel (21:15 against 3:30), close in (8°, 960 × 600) where their panes are lit one by one"
+    },
+    "skylineStoreyedLight": {
+      "type": "number",
+      "description": "The same view's at 120 × 75, where a storey is under a pixel and lit as its share"
+    },
+    "skylinePaneToShare": {
+      "type": "number",
+      "description": "skylinePanedLight over skylineStoreyedLight: about 1 where the panes average to their share"
+    },
+    "skylineNightAdded": {
+      "type": "number",
+      "description": "Exposed linear light the made-up towers' windows add over the 50° view at night (21:15 against 3:30), per pixel the towers change"
+    },
+    "skylineNearAllLight": {
+      "type": "number",
+      "description": "The light a made-up tower's windows add per pixel as the city's own building, whole in a 120 × 75 view (a storey and a pane under a pixel, lit at its share)"
+    },
+    "skylineFarAllLight": {
+      "type": "number",
+      "description": "skylineNearAllLight's, with the tower on the far skyline instead"
+    },
+    "skylineNearToFar": {
+      "type": "number",
+      "description": "skylineNearAllLight over skylineFarAllLight: about 1 where the far copy is as lit as the near one"
+    },
+    "skylineNearWholeLight": {
+      "type": "number",
+      "description": "Exposed linear light a made-up tower's windows add per pixel as the city's own building, 21:15 against 3:30, 1.2 km off in a 2.9° view at 960 × 600 (a pane some 32 pixels, the window mask's 2nd mip level)"
+    },
+    "skylineNearQuarterLight": {
+      "type": "number",
+      "description": "The same at 240 × 150 (a pane 8 pixels, the window mask's 4th mip level)"
+    },
+    "skylineNearSmallLight": {
+      "type": "number",
+      "description": "The same at 120 × 75 (a pane 4 pixels, the window mask's 5th mip level, the panes' fade not yet begun)"
+    },
+    "skylineNearQuarterKept": {
+      "type": "number",
+      "description": "skylineNearQuarterLight over skylineNearWholeLight"
+    },
+    "skylineNearKept": {
+      "type": "number",
+      "description": "skylineNearSmallLight over skylineNearWholeLight: about 1 where the city's walls keep their light per pixel as they shrink"
+    },
     "farLightSlots": {
       "type": "integer",
       "minimum": 0,
@@ -1061,6 +1186,9 @@
             },
             "farGroundTiles": {
               "$ref": "#/definitions/distribution"
+            },
+            "farSkylineTiles": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -1080,7 +1208,8 @@
             "instanceBytes",
             "glassPasses",
             "farLightSlots",
-            "farGroundTiles"
+            "farGroundTiles",
+            "farSkylineTiles"
           ],
           "additionalProperties": false
         },
@@ -1704,6 +1833,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["graphics_changed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["graphics", "changed", "restart"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["captured"]
         },
         "level": {
@@ -1813,6 +1953,84 @@
         }
       },
       "required": ["reason", "tilesFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "buildings",
+        "triangles",
+        "bytes",
+        "cacheBytes",
+        "wards",
+        "wardsSkipped",
+        "tilesSkipped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_skipped"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "wards", "wardsSkipped", "tilesSkipped", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_shown"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "triangles", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "skylineDayPixels",
+        "skylineDayContrast",
+        "skylineTopContrast",
+        "skylineFootContrast",
+        "skylineNightPixels",
+        "skylineNightLuma",
+        "skylineNightSkyLuma",
+        "skylineNightWarmth",
+        "skylinePanedLight",
+        "skylineStoreyedLight",
+        "skylinePaneToShare",
+        "skylineNightAdded",
+        "skylineNearWholeLight",
+        "skylineNearQuarterLight",
+        "skylineNearSmallLight",
+        "skylineNearQuarterKept",
+        "skylineNearKept",
+        "skylineNearAllLight",
+        "skylineFarAllLight",
+        "skylineNearToFar",
+        "backend",
+        "durationUs"
+      ]
     },
     {
       "properties": {
@@ -2283,7 +2501,9 @@
         "farLightSlots",
         "directFarLightSlots",
         "farGroundTiles",
-        "directFarGroundTiles"
+        "directFarGroundTiles",
+        "farSkylineTiles",
+        "directFarSkylineTiles"
       ]
     },
     {
