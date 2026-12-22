@@ -164,17 +164,17 @@ export class ParkingPatrol {
           umbrella: 0x223355,
         },
         0.98,
-        k,
       );
       // Cap (with the uniform's colour) and the handheld terminal.
-      // Hair spans y 1.62–1.795 (human.glb); the crown sits down over it.
-      const cap = new Mesh(new CylinderGeometry(0.112, 0.119, 0.1, 14), capMaterial);
-      cap.position.set(0, 1.765, 0);
+      // The hair reaches y 1.785 (human.glb); the crown sits down over it.
+      const cap = new Mesh(new CylinderGeometry(0.1, 0.106, 0.088, 16), capMaterial);
+      cap.position.set(0, 1.752, -0.008);
+      cap.scale.z = 1.12;
       const brim = new Mesh(
-        new CylinderGeometry(0.12, 0.12, 0.012, 14, 1, false, -Math.PI / 2, Math.PI),
+        new CylinderGeometry(0.105, 0.105, 0.01, 14, 1, false, -Math.PI / 2, Math.PI),
         capMaterial,
       );
-      brim.position.set(0, 1.72, 0.06);
+      brim.position.set(0, 1.714, 0.058);
       const terminal = new Mesh(new CylinderGeometry(0.035, 0.035, 0.16, 6), terminalMaterial);
       terminal.position.set(0, -0.26, 0.05);
       model.forearms[0].add(terminal);

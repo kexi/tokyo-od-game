@@ -217,7 +217,7 @@ export const buildRider: BuildRider = (variant, paint, colors, humanVariant) => 
   const bike = createBicycle(variant, paint);
   if (!bike) return null;
   // Height 1: the riding pose was solved for that skeleton (bicycleModel.ts mountRider).
-  const human = createHuman(colors, 1, humanVariant);
+  const human = createHuman(colors, 1, humanVariant, { rides: true });
   mountRider(bike, human);
   const vehicle: VehicleInstance = {
     object: bike.object,

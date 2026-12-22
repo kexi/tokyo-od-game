@@ -3,9 +3,11 @@ cmake_minimum_required(VERSION 3.24)
 # default with the shadows, bloom, drops and antialiasing on, 低 turning those off and asking for a
 # restart for the antialiasing, a row on its own taking the preset it matches, bloom and rainGlass at
 # configure's top level and the bloom action setting the 画質's rows, the Mac's 1620p reading カスタム, the
-# 画質 screen opened from 設定 and the title, its preset and row cells stepping, and 戻る returning to
-# where it was opened), each change is logged once as graphics_changed, and both streams follow their
-# schemas.
+# 画質 screen opened from 設定 and the title, its preset and row cells stepping, 戻る returning to where it
+# was opened, 車と歩行者の数 少 thinning a 普通 town at once to at most 28 cars and 48 people (47 and the
+# second pavement of the last road) without a restart, and 多 spawning no more cars at once than 普通's 62
+# (so changeCity's reset costs no more) and then topping up past that town's 普通 cars and people (62 and
+# 92)), each change is logged once as graphics_changed, and both streams follow their schemas.
 # settings-refused.jsonl: an unknown row, value or preset, or a graphicsItem index past the rows or left out,
 # is refused with unknown_graphics, and a refused request changes nothing, not even its valid preset.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/api-settings")
@@ -17,8 +19,8 @@ execute_process(COMMAND "${APP}" --check-schema response "${dir}/results.jsonl" 
 execute_process(COMMAND "${APP}" --check-schema log "${dir}/logs/latest.jsonl" COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${dir}/logs/latest.jsonl" changes REGEX "\"event\":\"graphics_changed\"" ENCODING UTF-8)
 list(LENGTH changes changeCount)
-if(NOT changeCount EQUAL 10)
-    message(FATAL_ERROR "Expected 10 graphics_changed events (seven configures, one of them by the old names bloom and rainGlass, the bloom action and the 画質 screen's preset and row), found ${changeCount}")
+if(NOT changeCount EQUAL 12)
+    message(FATAL_ERROR "Expected 12 graphics_changed events (nine configures, one of them by the old names bloom and rainGlass, the bloom action and the 画質 screen's preset and row), found ${changeCount}")
 endif()
 
 execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/settings-refused.jsonl" --logs "${dir}/refused-logs"

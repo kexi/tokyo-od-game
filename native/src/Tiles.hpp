@@ -18,6 +18,11 @@ DEM decodeTerrain(Tile tile, std::span<const uint8_t> bytes);
 // The same tile's 256² heights as measured, NaN where it has no value (the sea): the far ground tells the
 // sea by it, which decodeTerrain fills in. No bytes (GSI has no tile there) is all sea.
 vector<float> decodeFarTerrain(std::span<const uint8_t> bytes);
+// How far a PLATEAU face's normal may tip up (its plan area over its whole area) and still be a wall:
+// 0.1 is 10 cm of lean a metre up, past the few cm 台東区's walls lean and short of any roof (the
+// drawing takes a face whose normal tips up past district::roofSlope for one).
+inline constexpr float PLATEAU_UPRIGHT = .1f;
+// Keeps the face and, if it stands upright, its lower edge as one of the building's walls.
 void addPlateauFace(Building& building, const Triangle& triangle);
 // The geoid undulation (ellipsoid height − orthometric height, m) on data/geoid.json's grid, read as
 // the Web's src/geo/geoid.ts: PLATEAU stands on WGS84 ellipsoidal heights, the GSI DEM on
