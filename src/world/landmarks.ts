@@ -3,8 +3,10 @@ import { GLTFLoader, type GLTF } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { haversineMeters } from "../geo/ellipsoid";
 import { warn } from "../log";
+import { QUALITY } from "../device";
 import { sharedDraco } from "../render/draco";
 import { LandmarkEntrySchema, type LandmarkEntry } from "./landmarkEntry";
+import { wearLandmark } from "./landmarkWear";
 import { retireObject } from "../render/retire";
 
 export type { LandmarkEntry } from "./landmarkEntry";
@@ -223,6 +225,7 @@ export class Landmarks {
   private async loadGltf(path: string, l: Loaded): Promise<GLTF | null> {
     try {
       const gltf = await this.loader.loadAsync(`${import.meta.env.BASE_URL}${path}`);
+      if (!QUALITY.isMobile) for (const m of gltf.materials) wearLandmark(m);
       for (const m of gltf.materials) l.materials.set(`${path}|${m.name}`, m);
       gltf.scene.userData.path = path;
       gltf.scene.traverse((o) => {
