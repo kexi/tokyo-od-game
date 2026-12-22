@@ -96,6 +96,11 @@ struct Probe {
     // middle (poleAt's `behind`), which misses a building's corner beside it; the City's overlaps the
     // part's rectangle with the buildings' drawn roofs.
     virtual bool inBuilding(const Part&) const { return false; }
+    // Whether a part cars hit stands at a crossing's head: within its stripes' reach plus MOUTH_SIDE_M, in
+    // its 渡り口 (Kerbs, MOUTH_REACH_M behind the kerb) with POST_FOOT_M to spare, or where its waiting
+    // pedestrians walk (the 電柱's Crosswalk and walkLegs clearance, UtilityPoles.cpp).
+    // Asked of the Mac's own places alone (ChainSpots.cpp AWAY_MOST): the Web's sign keeps off neither.
+    virtual bool atCrossing(const Part&) const { return false; }
 };
 struct Plan {
     Built built = Built::none;

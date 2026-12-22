@@ -568,7 +568,8 @@ void checkDrawnBuildings(const Catalog& catalog) {
     require(!inside, "no pole sign nor pay machine stands in a block drawn with no walls' outline");
 }
 // A City's foot guard and a station's canopy through City and Scene: a car park's kerb on PLATEAU's
-// carriageway wider than the GSI 幅員, another's beside a river, and a station with room for a canopy.
+// carriageway wider than the GSI 幅員 with a crossing level with it, another's beside a river, and a
+// station with room for a canopy.
 void checkGuardCity(const Catalog& catalog, const Assets& assets) {
     auto city = straightRoad();
     const auto area = [&](Feature::Kind kind, Ring ring) {
@@ -579,6 +580,8 @@ void checkGuardCity(const Catalog& catalog, const Assets& assets) {
     // The 12 m street's carriageway as PLATEAU surveys it, 3 m wider each side, and a river.
     area(Feature::Carriageway, rectangle(-9, 40, 9, 80));
     area(Feature::Water, rectangle(6.2f, -75, 30, -45));
+    // A crossing level with the first car park, its stripes reaching the carriageway's surveyed edge.
+    city.crossings.push_back({{-9, 60}, {9, 60}});
     const vector<chain::Site> sites{{catalog.chains.find("park_yellow"), {8, 60}, {}},
                                     {catalog.chains.find("park_yellow"), {8, -60}, {}},
                                     {catalog.chains.find("fuel_red"), {20, 160}, {}}};
@@ -592,6 +595,10 @@ void checkGuardCity(const Catalog& catalog, const Assets& assets) {
             offRoadway &= !part.solid || (p.x >= 9 && city.surfaceAt(p) != Feature::Carriageway);
     require(kerb.built == chain::Built::pole && kerb.guard == chain::Guard::moved && offRoadway,
             "a car park's sign the Web's rules put on PLATEAU's carriageway stands past its edge instead");
+    bool offCrossing = true;
+    for (const auto& part : kerb.parts)
+        offCrossing &= !part.solid || city.crossingGap(part.p) >= rules::MOUTH_SIDE_M;
+    require(offCrossing, "a sign moved past the carriageway keeps off the head of the crossing beside it");
     const auto& river = city.chainSpots[1];
     require(river.built == chain::Built::none && river.guard == chain::Guard::dropped && river.parts.empty(),
             "no car park's sign nor pay machine stands in the water");

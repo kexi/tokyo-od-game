@@ -6,7 +6,7 @@ tags: [roads, rendering, physics, assets]
 status: draft
 stale_after: 2027-06-10T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-10T05:00:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T11:40:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T12:00:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-10T04:40:00Z }
   - { by: process:headless-chrome-cdp, at: 2026-12-10T04:30:00Z }
@@ -24,6 +24,7 @@ verified:
   - { by: process:check-mac-poles, at: 2026-12-22T05:45:00Z }
   - { by: process:drive-script-pole-building-log, at: 2026-12-22T11:15:00Z }
   - { by: process:check-mac-poles, at: 2026-12-22T11:32:00Z }
+  - { by: process:check-mac-poles, at: 2026-12-22T11:57:00Z }
 sources:
   - id: research
     resource: "調査役のサブエージェントの報告（2026-12-10、Web 検索・e-Gov 法令 API・OSM API）。写しは .qa/poles/research.md（コミットしない作業用）"

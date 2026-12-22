@@ -98,8 +98,10 @@ struct Tried {
 Tried refused(Refused why) {
     return {std::nullopt, why};
 }
-// A pole sign at `p` beside street `s` (poleAt).
-Tried poleAt(const Brand& brand, Point p, const Near& s, const Probe& probe, Kind kind) {
+// A pole sign at `p` beside street `s` (poleAt). `macOnly`: a place the Web never tries (AWAY_MOST),
+// kept off a crossing's head as well.
+Tried poleAt(const Brand& brand, Point p, const Near& s, const Probe& probe, Kind kind,
+             bool macOnly = false) {
     const auto g = probe.groundAt(p);
     if (!g)
         return {skipped(Skip::noGround)};
@@ -133,6 +135,13 @@ Tried poleAt(const Brand& brand, Point p, const Near& s, const Probe& probe, Kin
     });
     if (!fits)
         return refused(Refused::guard);
+    // Why only at the Mac's own places: the Web's stand where the Web's do, and it keeps them off no
+    // crossing; a place farther off the street came to the waiting pedestrians' corner (秋葉原 3629).
+    const bool atCrossing = macOnly && std::any_of(parts.begin(), parts.end(), [&](const Part& part) {
+                                return part.solid && probe.atCrossing(part);
+                            });
+    if (atCrossing)
+        return refused(Refused::rule);
     return {Plan{Built::pole, Skip::none, std::move(parts), -s.n}};
 }
 bool stands(const Tried& tried) {
@@ -153,7 +162,7 @@ std::optional<Plan> awayFromKerb(const Brand& brand, const Near& s, const Probe&
     for (const float along : alongs)
         for (int k = 1; k <= steps; ++k) {
             const Point p = s.p + s.t * along + s.n * (s.half + from + float(k) * KERB_INSET_least);
-            auto tried = poleAt(brand, p, s, probe, kind);
+            auto tried = poleAt(brand, p, s, probe, kind, true);
             if (stands(tried)) {
                 tried.plan->guard = Guard::moved;
                 return std::move(tried.plan);
@@ -261,7 +270,7 @@ Plan planPark(const Brand& brand, const Ring& ring, const Near& s, const Probe& 
         const Point q = *best + (c - *best) / len * (float(k) * LOT_EDGE_inward);
         if (!inside(q, ring))
             continue;
-        auto in = poleAt(brand, q, *near, probe, Kind::park);
+        auto in = poleAt(brand, q, *near, probe, Kind::park, true);
         if (stands(in)) {
             in.plan->guard = Guard::moved;
             return std::move(*in.plan);
@@ -812,6 +821,17 @@ class CityProbe final : public Probe {
                city.street.free(part.p, radius + rules::POST_FOOT_M);
     }
     bool inBuilding(const Part& part) const override { return reachesInto(part); }
+    bool atCrossing(const Part& part) const override {
+        const float radius = .5f * std::hypot(part.w, part.d);
+        const bool byStripes = city.crossingGap(part.p) < rules::MOUTH_SIDE_M + radius ||
+                               !city.kerbs.clear(part.p, rules::POST_FOOT_M + radius);
+        if (byStripes)
+            return true;
+        const float walker = radius + pedestrianRadius;
+        return std::any_of(city.walkLegs.begin(), city.walkLegs.end(), [&](const WalkLeg& leg) {
+            return distance(part.p, nearest(part.p, leg.a, leg.b)) < walker;
+        });
+    }
 };
 } // namespace
 
