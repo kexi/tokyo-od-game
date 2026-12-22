@@ -45,6 +45,9 @@ export function pushHand(upper = PUSH_UPPER_ARM, fore = PUSH_FOREARM): { y: numb
   return { y: elbowY - FOREARM_REACH * Math.cos(a), z: elbowZ - FOREARM_REACH * Math.sin(a) };
 }
 
+/** How far each hand is from the middle in the push pose (the arms PUSH_ROLL out from the shoulders). */
+export const PUSH_HAND_X = 0.185 + (UPPER_ARM + FOREARM_REACH * Math.cos(PUSH_FOREARM)) * Math.sin(PUSH_ROLL);
+
 /**
  * How far in front of a person's feet the stroller's origin is (m, world), for a height scale: the
  * hands reach pushHand().z × height, and the handle is HANDLE_BACK behind the origin. The handle's

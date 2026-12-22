@@ -36,6 +36,7 @@ from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import body  # noqa: E402
 import figure as fig  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
@@ -147,6 +148,10 @@ material("Kit", image="kit.jpg", roughness=0.45)
 # Seen inside at the armholes.
 material("Vest", image="vest.jpg", normal="vest_normal.jpg", roughness=0.7, emission=0.12, double_sided=True)
 material("Reflective", image="kit.jpg", roughness=0.3, metallic=0.2)
+
+
+# The blouson's trunk between its sleeves (body.py): what the equipment lies on.
+BLOUSON = body.narrow(fig.UNIFORM)
 
 
 class Builder(fig.Part):
@@ -285,7 +290,7 @@ def kit_uv(cell, u=0.5, v=0.5):
 
 def on_torso(y, theta, lift=0.0):
     """Point on the blouson at height y and angle θ (0 front, +π/2 left), pushed out by `lift`."""
-    p, n = fig.trunk_at(fig.UNIFORM, theta, fig.trunk_v(y, fig.UNIFORM))
+    p, n = fig.trunk_at(BLOUSON, theta, fig.trunk_v(y, BLOUSON))
     return p + n * lift, n
 
 
@@ -296,14 +301,23 @@ def plate_axes(n):
 
 SEAM = -math.pi / 2  # UV seams at the person's right side
 
-tb = Builder(["Shirt", "Pants", "Kit"])
-fig.add_trunk(tb, fig.UNIFORM, 0)
-fig.add_pelvis(tb, 1, full=0.019)
+# What does not bend with the arms and legs: the collar, the belt and all that hangs on them.
+tb = Builder(["Shirt", "Kit"])
 fig.add_collar(tb, fig.UNIFORM, 0, 0.90, stand=0.014, open_front=1.35, grow=0.004)
 
 # Shoulder straps (肩章) along the shoulder's slope, with a button near the collar.
+worn = body.Body()
+body.add_upper(worn, fig.UNIFORM)
+SHOULDERS = worn.bvh()
+
+
+def on_shoulder(x, z, lift):
+    at, out, _, _ = SHOULDERS.ray_cast(Vector((x, 1.6, z)), Vector((0, -1, 0)))
+    return at + out * lift
+
+
 for side in (1, -1):
-    a, b = Vector((side * 0.088, 1.481, -0.012)), Vector((side * 0.178, 1.441, -0.012))
+    a, b = (on_shoulder(side * x, -0.012, 0.004) for x in (0.090, 0.166))
     along = (b - a).normalized()
     up = Vector((0, 0, 1)).cross(along).normalized() * (1 if side > 0 else -1)
     tb.box(
@@ -335,7 +349,7 @@ for y, lift in (
     (BELT[1], -0.002),
 ):
     belt.append(fig.trunk_ring((y, 0.175, 0.119, 0.130, 0.0), 24, lift))
-tb.skin(belt, lambda i, k: kit_uv("leather", (i / 6) % 1.0 if i % 6 or i == 0 else 1.0, k / 5), 2)
+tb.skin(belt, lambda i, k: kit_uv("leather", (i / 6) % 1.0 if i % 6 or i == 0 else 1.0, k / 5), 1)
 p, n = on_torso(0.901, 0.0, lift=0.017)
 tb.box(p, (0.056, 0.044, 0.008), plate_axes(n), "Kit", kit_rect("silver"), kit_uv("silver"))
 for turn in (0.55, 1.15, -0.75, 2.75, -2.7, 3.5):  # keepers (帯革止め)
@@ -392,16 +406,16 @@ for y, th in ((1.440, 0.98), (1.405, 0.92), (1.355, 0.86), (1.31, 0.82), (1.262,
 tb.tube(cord, 0.0032, 5, "Kit", kit_uv("cord"))
 p, n = on_torso(1.236, 0.76, lift=0.008)
 tb.box(p, (0.012, 0.022, 0.010), plate_axes(n), "Kit", kit_rect("silver"), kit_uv("silver"))
-tb.done("Torso")
+tb.done("Gear")
 
 # ---------------------------------------------------------------- what the collar's V shows
 V_LOW = fig.trunk_v(1.315, fig.UNIFORM)
 vb = Builder(["Shirtfront"])
-fig.add_shirtfront(vb, fig.UNIFORM, 0, low=V_LOW, half=0.075)
+fig.add_shirtfront(vb, BLOUSON, 0, low=V_LOW, half=0.075)
 fig.add_collar(vb, fig.UNIFORM, 0, 0.95, stand=0.024, grow=-0.002)
 vb.done("Tie")
 ob = Builder(["Skin"])
-fig.add_shirtfront(ob, fig.UNIFORM, 0, low=fig.trunk_v(1.36, fig.UNIFORM), half=0.070)
+fig.add_shirtfront(ob, BLOUSON, 0, low=fig.trunk_v(1.36, fig.UNIFORM), half=0.070)
 for f in ob.bm.faces:
     for loop in f.loops:
         loop[ob.uv].uv = fig.PLAIN_SKIN
@@ -553,30 +567,29 @@ def add_patch(arm, y, rx, rz):
     arm.strip([p for p, _ in path], [n for _, n in path], 0.066, "Kit", lambda a, b: kit_uv("patch", a, 1 - b))
 
 
+class Uniform(Builder, body.Body):
+    """A body (one skin, bent by its joints) whose material slots go by name."""
+
+
 GLOVE_UV = (0.62, 0.60)  # the plain middle of knit.jpg's back
-for side, end in ((1, "L"), (-1, "R")):
-    for short in (False, True):
-        make = fig.upper_arm_short if short else fig.upper_arm
-        ob = make(
-            side, f"UpperArm{'Short' if short else ''}{end}", [MAT["Shirt"], MAT["Skin"]] if short else [MAT["Shirt"]]
-        )
-        if side < 0:
-            pb = Builder(["Kit"])
-            add_patch(
-                pb,
-                fig.SHOULDER[1] - (0.075 if short else 0.090),
-                0.0510 if short else 0.0485,
-                0.0575 if short else 0.0535,
-            )
-            patch = pb.done("Patch", origin=(side * fig.SHOULDER[0], fig.SHOULDER[1], 0.0))
-            with bpy.context.temp_override(
-                active_object=ob, selected_editable_objects=[ob, patch], selected_objects=[ob, patch]
-            ):
-                bpy.ops.object.join()
-    fig.forearm(side, f"Forearm{end}", [MAT["Shirt"], MAT["Hands"]], GLOVE_UV)
-    fig.forearm_bare(side, f"ForearmBare{end}", [MAT["Skin"], MAT["Hands"]])
-    fig.thigh(side, f"Thigh{end}", [MAT["Pants"]])
-    fig.shin(side, f"Shin{end}", [MAT["Pants"], MAT["Shoes"]])
+for name, short in (("Upper", False), ("UpperSummer", True)):
+    ub = Uniform(["Shirt", "Hands", "Skin", "Kit"] if short else ["Shirt", "Hands", "Kit"])
+    body.add_upper(ub, fig.UNIFORM, 0, end=0.155 if short else fig.SLEEVE, thick=1.06 if short else 1.0)
+    for side in (1, -1):
+        body.add_hand(ub, side, 1, GLOVE_UV)
+        if short:
+            body.add_bare_arm(ub, side, 2)
+    before = set(ub.bm.verts)
+    add_patch(
+        ub, fig.SHOULDER[1] - (0.105 if short else 0.115), 0.0530 if short else 0.0510, 0.0595 if short else 0.0560
+    )
+    ub.bind_new(before, body.joint_of(body.SHOULDER, -1), 1.0)
+    ub.done(name)
+lb = Uniform(["Pants", "Shoes"])
+body.add_legs(lb, 0, full=0.010)
+for side in (1, -1):
+    body.add_shoe(lb, side, 1)
+lb.done("Lower")
 
 # ---------------------------------------------------------------- vest (夜光チョッキ)
 vestb = Builder(["Vest", "Reflective"])
@@ -584,10 +597,10 @@ VEST_LOW, VEST_HIGH = 0.950, 1.300
 
 
 def vest_ring(y, grow, n=20):
-    v = fig.trunk_v(y, fig.UNIFORM)
+    v = fig.trunk_v(y, BLOUSON)
     ring = []
     for i in range(n):
-        p, out = fig.trunk_at(fig.UNIFORM, SEAM + 2 * math.pi * i / n, v)
+        p, out = fig.trunk_at(BLOUSON, SEAM + 2 * math.pi * i / n, v)
         # Hangs straight from the chest instead of following the waist.
         ring.append(p + out * (grow + 0.010 * fig.bump(y, 1.09, 0.09)))
     return ring
@@ -624,24 +637,24 @@ POSES = {
     "rest": {},
     # 施行令第4条「腕を横に水平にあげた状態」: traffic parallel to the arms = 青, traffic facing the
     # officer's front or back = 赤. Lowering the arms without turning keeps the same meaning.
-    "signalHorizontal": {"UpperArmL": [0, 0, HALF_PI], "UpperArmR": [0, 0, -HALF_PI]},
+    "signalHorizontal": {"armL": [0, 0, HALF_PI], "armR": [0, 0, -HALF_PI]},
     # 「腕を垂直にあげた状態」(and while raising or lowering between horizontal and vertical):
     # traffic parallel to the arms as they were horizontal = 黄, facing traffic = 赤.
-    "signalVertical": {"UpperArmL": [0, 0, math.pi], "UpperArmR": [0, 0, -math.pi]},
+    "signalVertical": {"armL": [0, 0, math.pi], "armR": [0, 0, -math.pi]},
     # Palm toward a right-turning vehicle: 停止の合図 (right arm forward).
-    "stopRight": {"UpperArmR": [-1.50, 0, 0], "ForearmR": [-0.10, 0, 0]},
+    "stopRight": {"armR": [-1.50, 0, 0], "forearmR": [-0.10, 0, 0]},
 }
 POLICE = {
-    "skeleton": "human.glb (UpperArm/Forearm/Thigh/Shin pivots)",
+    "skeleton": "human.glb (src/world/human.ts createJoints)",
     "poses": POSES,
     "variants": {
-        "patrol": {"show": ["Cap", "Tie", "UpperArmL", "UpperArmR", "ForearmL", "ForearmR"], "handsColor": "skin"},
+        "patrol": {"show": ["Upper", "Cap", "Tie"], "handsColor": "skin"},
         "traffic": {
-            "show": ["Cap", "CapCover", "Vest", "Tie", "UpperArmL", "UpperArmR", "ForearmL", "ForearmR"],
+            "show": ["Upper", "Cap", "CapCover", "Vest", "Tie"],
             "handsColor": "gloves",
         },
         "summer": {
-            "show": ["Cap", "OpenNeck", "UpperArmShortL", "UpperArmShortR", "ForearmBareL", "ForearmBareR"],
+            "show": ["UpperSummer", "Cap", "OpenNeck"],
             "shirtColor": "summerShirt",
             "pantsColor": "summerTrousers",
         },

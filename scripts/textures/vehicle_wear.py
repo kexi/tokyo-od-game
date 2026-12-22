@@ -172,13 +172,14 @@ def side_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Fie
 def top_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Field, Field]:
     z, x = view.a + layout.z0, view.b - layout.half
     w, h = view.w, view.h
+    nose, cowl = layout.z1 - 0.20, layout.cowl
     rgb = np.ones((h, w, 3)) * (0.975 + 0.02 * fbm(rng, w, h, 5, 3, 3))[:, :, None]
     # Dust lies thickest where the wind leaves it: the roof's rear, along the gutters, by the screen.
     lie = 0.16 + 0.14 * fbm(rng, w, h, 7, 5, 4)
     lie += 0.22 * bump(np.abs(x), layout.half - 0.24, 0.05) * (z < layout.roof[1]) * (z > layout.roof[0])
     lie += 0.25 * smooth(layout.roof[1] - 0.3, layout.roof[0], z)
     if layout.bonnet:
-        lie += 0.30 * bump(z, 1.02, 0.07)
+        lie += 0.30 * bump(z, cowl + 0.07, 0.07)
     # Dried drops: a ring of what the water held, each its own size.
     drops = np.zeros((h, w))
     for _ in range(520):
@@ -192,11 +193,15 @@ def top_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Fiel
     if layout.bonnet:
         lead, wide = layout.bonnet
         lead = lead - layout.bow[0] * (x / 0.95) ** 2  # the edge follows the nose's bow
-        d = np.where((z > 0.95) & (z < lead), np.abs(np.abs(x) - (wide + 0.12 * smooth(2.0, 0.95, z))), 9)
+        d = np.where((z > cowl) & (z < lead), np.abs(np.abs(x) - (wide + 0.12 * smooth(nose, cowl, z))), 9)
         d = np.minimum(d, np.where(np.abs(x) < wide, np.abs(z - lead), 9))
+        if layout.boot:
+            edge, broad = layout.boot
+            d = np.minimum(d, np.where(z < edge, np.abs(np.abs(x) - broad), 9))
+            d = np.minimum(d, np.where(np.abs(x) < broad, np.abs(z - edge), 9))
         line, shade = shut(view, d)
-        knocked = chips(rng, view, smooth(1.35, 2.1, z) ** 2, 130, (0.0008, 0.0032))
-    droppings = patches(fbm(rng, w, h, 30, 14, 2), 0.0016, 0.03) * (z > -1.4)
+        knocked = chips(rng, view, smooth(nose - 0.65, nose + 0.1, z) ** 2, 130, (0.0008, 0.0032))
+    droppings = patches(fbm(rng, w, h, 30, 14, 2), 0.0016, 0.03) * (z > layout.screen[1] - 0.1)
 
     rgb *= (1 - 0.28 * shade)[:, :, None]
     rgb = mixed(rgb, (1.0, 1.0, 1.0), 0.22 * swirl)
@@ -209,6 +214,7 @@ def top_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Fiel
 
 def end_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Field, Field]:
     x, y = view.a - layout.half, view.b + layout.y0
+    road = y - layout.ground
     w, h = view.w, view.h
     front = view.name == "front"
     rgb = np.ones((h, w, 3)) * (0.975 + 0.02 * fbm(rng, w, h, 4, 3, 3))[:, :, None]
@@ -217,21 +223,21 @@ def end_view(rng: np.random.Generator, layout: Layout, view: View) -> tuple[Fiel
     line, shade = np.zeros((h, w)), np.zeros((h, w))
     soot = np.zeros((h, w))
     if front:
-        flies = chips(rng, view, np.clip(1.2 - np.abs(y + 0.15) / 0.5, 0, 1), 90, (0.0008, 0.0028))
-        knocked = chips(rng, view, np.clip(1.2 - np.abs(y + 0.2) / 0.4, 0, 1), 110, (0.0008, 0.0034))
+        flies = chips(rng, view, np.clip(1.2 - np.abs(road - 0.71) / 0.5, 0, 1), 90, (0.0008, 0.0028))
+        knocked = chips(rng, view, np.clip(1.2 - np.abs(road - 0.66) / 0.4, 0, 1), 110, (0.0008, 0.0034))
     else:
         flies = np.zeros((h, w))
-        knocked = chips(rng, view, bump(y, -0.30, 0.05), 24, (0.002, 0.006))
+        knocked = chips(rng, view, bump(road, 0.56, 0.05), 24, (0.002, 0.006))
         if layout.tailgate:
             gate, wide = layout.tailgate
             d = np.where(np.abs(x) < wide, np.abs(y - gate), 9)
-            d = np.minimum(d, np.where((y > gate) & (y < 0.2), np.abs(np.abs(x) - wide - 0.05 * (y - gate)), 9))
+            d = np.minimum(d, np.where((y > gate) & (road < 1.06), np.abs(np.abs(x) - wide - 0.05 * (y - gate)), 9))
             line, shade = shut(view, d)
         if layout.exhaust:
             ex, ey = layout.exhaust
             soot = np.exp(-(((x - ex) / 0.13) ** 2) - ((y - ey) / 0.10) ** 2)
     # Car parks: the corners of the bumpers are rubbed, sideways, down to the primer.
-    corner = np.clip((np.abs(x) - 0.55 * layout.half) / (0.35 * layout.half), 0, 1) * bump(y, -0.32, 0.14)
+    corner = np.clip((np.abs(x) - 0.55 * layout.half) / (0.35 * layout.half), 0, 1) * bump(road, 0.54, 0.14)
     rub = scratches(rng, w, h, 150, (0.02, 0.14), 0.0, 0.06) * corner
     if rng.random() < 0.8:
         rub *= smooth(-0.2, 0.4, fbm(rng, w, h, 3, 3, 2))
@@ -287,32 +293,35 @@ def glass(layout: Layout, seed: int, solid: bool) -> Image.Image:
     ox, oy = layout.origin("top")
     z, x = x_m - ox + layout.z0, y_m - oy - layout.half
     # The screen: two blades pivoting at the cowl leave the corners and the middle's top dirty.
-    screen = (z > 0.1) & (z < 1.0) & (np.abs(x) < layout.half)
+    cowl = layout.cowl
+    screen = (z > cowl - 0.85) & (z < cowl + 0.05) & (np.abs(x) < layout.half)
     swept = np.zeros((h, w))
     for pivot in (0.52, -0.12):
-        r = np.hypot((z - 0.95) * 1.18, x - pivot)
-        ang = np.arctan2(0.95 - z, x - pivot)
+        r = np.hypot((z - cowl) * 1.18, x - pivot)
+        ang = np.arctan2(cowl - z, x - pivot)
         arc = smooth(0.12, 0.15, r) * (1 - smooth(0.60, 0.62, r)) * smooth(0.05, 0.1, ang) * (1 - smooth(2.7, 2.8, ang))
         swept = np.maximum(swept, arc)
         dust += 0.10 * bump(r, 0.615, 0.012) * screen * (ang > 0.05) * (ang < 2.8)
-    dust = np.where(screen, dust * (1.9 - 1.6 * swept) + 0.10 * bump(z, 0.93, 0.05), dust)
-    rear = (z < -1.3) & (z > -1.85) & (np.abs(x) < layout.half)
-    dust = np.where(rear, dust * 2.0 + 0.12 * smooth(-1.55, -1.75, z), dust)
+    dust = np.where(screen, dust * (1.9 - 1.6 * swept) + 0.10 * bump(z, cowl - 0.02, 0.05), dust)
+    foot, top = layout.screen
+    rear = (z < top) & (z > foot) & (np.abs(x) < layout.half)
+    dust = np.where(rear, dust * 2.0 + 0.12 * smooth(foot + 0.3, foot + 0.1, z), dust)
     for name in ("left", "right"):
         ox, oy = layout.origin(name)
         sz, sy = x_m - ox + layout.z0, y_m - oy + layout.y0
         here = (sz > layout.z0) & (sz < layout.z1) & (sy > layout.y0) & (sy < layout.y1)
         belt = np.interp(sz, [p[0] for p in layout.belt], [p[1] for p in layout.belt])
         dust = np.where(here, dust + 0.22 * np.clip(1 - (sy - belt) / 0.10, 0, 1) ** 2, dust)
-        for seat in (-0.45, -1.22):
-            back = np.maximum(np.abs(sz - seat - 0.10 * (0.30 - sy)) - 0.075, sy - 0.33)
-            head = np.maximum(np.abs(sz - seat + 0.03) - 0.055, np.abs(sy - 0.41) - 0.065)
+        road = sy - layout.ground
+        for seat in layout.seats:
+            back = np.maximum(np.abs(sz - seat - 0.10 * (1.16 - road)) - 0.075, road - 1.19)
+            head = np.maximum(np.abs(sz - seat + 0.03) - 0.055, np.abs(road - 1.27) - 0.065)
             shape = np.maximum(shape, here * (1 - smooth(-0.012, 0.012, np.minimum(back, head))))
     streak = patches(fbm(rng, w, h, 50, 12, 2), 0.05, 0.06)
     dust = np.clip(dust + 0.07 * streak, 0, 0.75)
     if solid:
         base = np.ones((h, w, 3)) * np.array((0.085, 0.105, 0.12))
-        base += 0.05 * smooth(0.0, 0.5, z)[:, :, None] * screen[:, :, None]
+        base += 0.05 * smooth(cowl - 0.95, cowl - 0.45, z)[:, :, None] * screen[:, :, None]
         base = mixed(base, (0.035, 0.036, 0.040), 0.85 * blur(shape, 1.0))
         return to_image(mixed(base, (0.52, 0.49, 0.43), 0.75 * dust))
     alpha = 0.42 + 0.50 * dust
