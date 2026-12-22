@@ -2404,6 +2404,10 @@ void checkLanePlan() {
         }
         require(kept, "a route that starts inside yellow lane lines with no room to move before or after "
                       "them keeps the lane it starts in up to the right turn, crossing no line");
+        require(
+            !route.laneBlocked,
+            "and that turn, 20 m past the end of the lines (beyond the bend into it), is not counted as one "
+            "its lane cannot reach");
     }
     {
         // A one-way street of five lanes with yellow lane lines (z 0–150) that goes on as a one-way alley of
@@ -2517,6 +2521,39 @@ void checkLaneUse(const Catalog& catalog) {
         require(countKind(g, law::Kind::laneUse) == 0,
                 "the time in the right lane starts again when the car is put back on the road");
     }
+    {
+        // A street of two lanes each way north that turns right at z = 200 (the street on the left is one-way
+        // into the junction): the autopilot with no destination, put on at z = 60 and let go a second later,
+        // leaves its way there (Graph::follow), with the right turn 140 m ahead of where it was let go.
+        auto in = street({200, 200}, {0, 200}, 7, 1);
+        in.backward = 0;
+        const auto bend = network(
+            {street({0, -400}, {0, 200}, 2 * 7 + .55f, 2, 50), street({0, 200}, {-200, 200}, 7, 1), in});
+        Game g(catalog, bend);
+        prepare(g);
+        const auto& road = roadAt(bend, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        g.reset({road.laneOffset(north, 0), 60}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.action(Action::Pilot);
+        const bool turnAhead = std::any_of(g.guide.route.turns.begin(), g.guide.route.turns.end(),
+                                           [](const RouteTurn& turn) { return turn.turn == Turn::Right; });
+        require(g.automatic && !g.mission && turnAhead,
+                "the autopilot with no destination follows a way that turns right ahead");
+        for (int tick = 0; tick < Game::frequency; ++tick)
+            g.update(dt);
+        g.action(Action::Pilot);
+        require(!g.automatic && !g.guide.route.empty(), "and let go, its way stays");
+        Route path;
+        for (int metre = 0; metre < 200; ++metre)
+            path.append({road.laneOffset(north, 1), -300 + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        driveAlong(g, path, 0, 15 / 3.6f * 21.5f, 15, noIndicator);
+        require(countKind(g, law::Kind::laneUse) == 1,
+                "21 s in the right lane after the autopilot with no destination is let go is one "
+                "通行帯違反: the way it leaves is no route to the destination to get ready to turn on");
+    }
     auto oneWay = street({0, -400}, {0, 400}, 2 * 3.5f + .55f, 2, 50);
     oneWay.backward = 0;
     require(
@@ -2584,6 +2621,117 @@ void checkLanePlanWall() {
                 distance(guide.route.path.back(), westbound(-150)) < Route::arrivalRadius,
             "with the rightmost lane walled 30 m before the turn the route keeps the same roads in the "
             "leftmost lane, not blocked and not round another way");
+    {
+        // Yellow lane lines from z = 120 up to the turn, and no way round it.
+        auto banned = avenueWithTurn(3, 120);
+        banned.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3,
+                       Struck::Post);
+        Guidance walled;
+        walled.planDrive(banned, car, 0, westbound(-150));
+        require(!walled.route.laneBlocked && walled.blockedAt,
+                "where the leftmost lanes would turn right across yellow lane lines with no way round, the "
+                "autopilot keeps the walled route (it stops short of the wall) rather than cross the line");
+    }
+}
+
+// The avenue of avenueWithTurn(3) with yellow lane lines from z = `bannedFrom` up to the crossing at z = 200,
+// going on to z = 500 and crossed again at z = 400 by a street west to x = -200, which a street of one lane
+// each way joins to the first crossing's west street: a way round the right turn at z = 200.
+City avenueWithWayRound(float bannedFrom) {
+    const float width = 3 * 7 + .55f;
+    auto banned = street({0, bannedFrom}, {0, 200}, width, 3, 50);
+    banned.noChange = true;
+    return network({street({0, -400}, {0, bannedFrom}, width, 3, 50), banned,
+                    street({0, 200}, {0, 400}, width, 3, 50), street({0, 400}, {0, 500}, width, 3, 50),
+                    street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1),
+                    street({0, 400}, {-200, 400}, 7, 1), street({-200, 200}, {-200, 400}, 7, 1)});
+}
+// Whether `route` goes on past the avenue's first crossing (the way round), not right at it.
+bool goesRound(const Route& route) {
+    return std::any_of(route.path.begin(), route.path.end(), [](Point p) { return p.z > 300; });
+}
+
+// Graph::plan and Guidance::planDrive: a route whose right turn its lanes cannot reach without crossing
+// yellow lane lines that run up to the junction is planned again without that turn (navigation.ts planRoute's
+// drivePath `blocked`), and the autopilot drives the way round unbooked.
+void checkLaneBlockedReplan(const Catalog& catalog) {
+    {
+        // Set off in the leftmost lane inside the lines (z -350 to the crossing): no room to move across.
+        const auto city = avenueWithWayRound(-350);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point start{road.laneOffset(north, 0), -100};
+        const auto route = city.graph.plan(start, {0, 1}, westbound(-150));
+        require(
+            !route.laneBlocked && goesRound(route) &&
+                distance(route.path.back(), westbound(-150)) < Route::arrivalRadius,
+            "a route that sets off in the kerb lane inside yellow lane lines running up to its right turn "
+            "is planned again round the turn, by the next crossing");
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, westbound(-150), 150);
+        const bool arrived = distance(trace.at.back(), westbound(-150)) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(), "and the autopilot drives it to the goal booked for nothing "
+                                              "(no 進路変更禁止 in the turn's curve)");
+        const auto noWayRound = avenueWithTurn(3, -350);
+        const auto kept = noWayRound.graph.plan(start, {0, 1}, westbound(-150));
+        require(kept.laneBlocked && distance(kept.path.back(), westbound(-150)) < Route::arrivalRadius,
+                "with no way round, the route still takes the turn its lane cannot reach, marked laneBlocked "
+                "(navigation.ts keeps the last route of its re-plans)");
+    }
+    {
+        // Lines from z = 120: the plan's rightmost lane, moved into before them, is walled at z = 170, and
+        // the leftmost lanes would turn right across the lines.
+        constexpr float wallAt = 170;
+        auto city = avenueWithWayRound(120);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float rightmost = road.laneOffset(north, 2);
+        const float half = road.laneWidth(north) * .5f;
+        city.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3,
+                     Struck::Post);
+        Pose car;
+        car.p = {road.laneOffset(north, 0), -100};
+        car.yaw = yawOf({0, 1});
+        Guidance guide;
+        guide.planDrive(city, car, 0, westbound(-150));
+        require(!guide.blockedAt && !guide.route.laneBlocked && goesRound(guide.route) &&
+                    distance(guide.route.path.back(), westbound(-150)) < Route::arrivalRadius,
+                "where the planned lane is walled, the leftmost lanes' fallback does not turn right across "
+                "yellow lane lines: it goes round by the next crossing");
+    }
+}
+
+// Game::update: past the turn after a wall the planned lanes met, the autopilot's route in the leftmost lanes
+// (Guidance::planDrive's fallback) is planned again in the planned lanes, so a right turn further on off
+// yellow lane lines is taken from the right lane.
+void checkLaneFallbackReplan(const Catalog& catalog) {
+    // The avenue north turns right at z = 200 into a street west of three lanes each way, whose last 150 m
+    // up to a junction at x = -400 (a street south, the next right turn) are marked 進路変更禁止; the
+    // avenue's rightmost lane is walled 30 m before its turn.
+    const float width = 3 * 7 + .55f;
+    auto banned = street({-250, 200}, {-400, 200}, width, 3, 50);
+    banned.noChange = true;
+    auto city = network({street({0, -400}, {0, 200}, width, 3, 50), street({0, 200}, {200, 200}, 7, 1),
+                         street({0, 200}, {-250, 200}, width, 3, 50), banned,
+                         street({-400, 200}, {-600, 200}, width, 3, 50),
+                         street({-400, 200}, {-400, -100}, 7, 1), street({-400, 200}, {-400, 400}, 7, 1)});
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    city.addWall({rightmost - half + .05f, 170}, {rightmost + half - .05f, 170}, -1, 3, Struck::Post);
+    const auto& south = roadAt(city, {-400, 0});
+    const int down = dot(south.direction(), {0, -1}) > 0 ? 1 : -1;
+    const Point goal = south.lanePoint(down, dot(Point{-400, 50} - south.start(down), south.direction(down)));
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, {road.laneOffset(north, 0), -100}, {0, 1}, goal, 150);
+    const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+    require(
+        arrived && g.tickets.empty(),
+        "the autopilot that keeps the leftmost lanes past a walled right lane plans its lanes again after "
+        "that turn and takes the next right turn, off yellow lane lines, from the right lane unbooked");
 }
 
 // Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
@@ -2782,6 +2930,8 @@ void checkSignals(const Catalog& catalog) {
     checkPilotFollows(catalog);
     checkLanePlan();
     checkLanePlanWall();
+    checkLaneBlockedReplan(catalog);
+    checkLaneFallbackReplan(catalog);
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);

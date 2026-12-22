@@ -294,9 +294,12 @@ void Game::checkOvertaking(const Match& m, bool jumped) {
         book(charge(law::Kind::centreLine, law::centreLineDetail), law::overtakeCooldownMs / 1000);
 }
 void Game::checkLaneUse(const Match& m) {
-    // The route being followed, by hand too (laneUse.ts reads the navigation's route); without one no
-    // turn is ahead to get ready for, as on the Web.
-    const bool guided = !guide.route.empty();
+    // The route to the destination, by hand too (laneUse.ts reads the navigation's route, planned to the
+    // current mission only); without one no turn is ahead to get ready for, as on the Web. Why not any route
+    // in `guide`: the autopilot's way with no destination (Graph::follow) stays there when it is let go, and
+    // navigate() no longer moves `along` on it, so a right turn near where it was let go would keep the
+    // right lane 右折の準備 wherever the car went.
+    const bool guided = mission && !guide.route.empty();
     const LaneUseSample sample{
         m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
     if (laneUseLaw.step(city->graph, sample))
@@ -559,7 +562,7 @@ void Game::replan(bool survey) {
     else if (mission)
         guide.install(*city, city->graph.plan(p, d, mission->goal(),
                                               walking ? city->surfaceHeight(p) : driver.car.height,
-                                              walking ? 0 : driver.layer));
+                                              walking ? 0 : driver.layer, {}, RouteLanes{!walking}));
     else
         guide = {};
     if (automatic)
@@ -1190,7 +1193,13 @@ void Game::tick(float dt) {
             const bool ready = !automatic || driver.groundSpeed() < .01f;
             const bool extend = !mission || (ready && !mission->reaches(position(), atEnd));
             const bool needsMore = guide.remaining() < 12 && extend;
-            if (leftRoute || needsMore)
+            // Past the turn after a wall the planned lanes met (Guidance::planDrive's fallback in the
+            // leftmost lanes): the lanes are planned again, so a turn to the right further on is taken from
+            // the right lane, not from the kerb lane across a yellow lane line.
+            const auto& fallbackEnd = guide.route.leftmostEnd;
+            const bool pastFallback = automatic && fallbackEnd && !guide.route.empty() &&
+                                      guide.route.stepAt(guide.along) == fallbackEnd;
+            if (leftRoute || needsMore || pastFallback)
                 replan();
         }
     }

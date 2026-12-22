@@ -456,6 +456,16 @@ struct RouteTurn {
     bool expressway = false;
 };
 struct LanePlan;
+// How Graph::plan lays a route across the lanes.
+struct RouteLanes {
+    // In the lanes the lane plan takes (LanePlan.hpp), planned again round a turn they cannot reach; without,
+    // in the leftmost lane of every road as drawn (a walk: navigation.ts plans no lanes on foot).
+    bool planned = true;
+    // The leftmost lane of every road (Guidance::planDrive's fallback where the planned lanes meet a wall on
+    // this step), only the turns up to and through the first past it planned again round; none if it is
+    // not on the route.
+    Step leftmostTo{};
+};
 struct Route {
     static constexpr float arrivalRadius = 22;
     static constexpr float approachRadius = 180;
@@ -464,6 +474,12 @@ struct Route {
     vector<float> at;
     // The junctions it goes through, in order (Guidance::install fills them for the installed route).
     vector<RouteTurn> turns;
+    // Graph::plan found no way round a turn its lanes cannot reach without crossing a yellow lane line
+    // (LanePlan::blocked): the route still takes it.
+    bool laneBlocked = false;
+    // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo): the step after the first
+    // turn past the walled one, where the route is planned again in the planned lanes (Game::update).
+    Step leftmostEnd{};
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     Point sample(float s, size_t& next) const;
@@ -529,10 +545,9 @@ struct Graph {
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
-    // The route to `goal`, in the lanes the lane plan takes (LanePlan.hpp), or with `laned` false in the
-    // leftmost lane of every road (Guidance::planDrive's fallback where the planned lanes meet a wall).
+    // The route to `goal` without the steps `blocked`, across the lanes as `lanes` says.
     Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
-               std::span<const Step> blocked = {}, bool laned = true) const;
+               std::span<const Step> blocked = {}, RouteLanes lanes = {}) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
     // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`

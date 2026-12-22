@@ -38,8 +38,6 @@ constexpr float sharpLeftCost = 1200;
 // How far back along a route a junction can lie and still be judged on the piece being added: the
 // path folds back on itself in a hairpin, so the straight TURN_JUDGED_M can be longer along it.
 constexpr float reachBackM = 3 * law::turnJudgedM;
-// The furthest trace() starts bending into a piece before its node.
-constexpr float bendTrimM = 16;
 // Where the route goes on about straight from one road to the next, the shift between their lanes is
 // drawn no steeper than this sideways per metre on average (an S of 20° at most). Why: where the kerb
 // lane of a one-way street goes on as the kerb lane of an avenue 38 m wide, the lanes lie 8.8 m apart,
@@ -600,7 +598,7 @@ Route Graph::trace(const vector<Step>& steps, float start, float end, const Lane
 }
 
 Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> layer,
-                  std::span<const Step> blocked, bool laned) const {
+                  std::span<const Step> blocked, RouteLanes lanes) const {
     const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
         return {};
@@ -613,7 +611,7 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
     };
     auto key = [](Step step) { return 2 * step.edge + slot(step); };
     auto stepAt = [](int k) { return Step{k / 2, k % 2 == 0 ? 1 : -1}; };
-    vector<Arrival> arrivals(roads.size() * 2);
+    vector<Arrival> arrivals;
     using Pair = std::pair<float, int>;
     std::priority_queue<Pair, vector<Pair>, std::greater<Pair>> queue;
 
@@ -714,60 +712,122 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         }
         return charged;
     };
-    visit(start.step, -1, start.along, 0);
-    while (!queue.empty()) {
-        const auto [cost, k] = queue.top();
-        queue.pop();
-        const bool finished = reached && cost >= best;
-        if (finished)
-            break;
-        if (cost > arrivals[k].cost)
-            continue;
-        const auto incoming = stepAt(k);
-        const auto& road = roads[incoming.edge];
-        const auto forward = road.direction(incoming.sign);
-        const auto& node = nodes[road.endNode(incoming.sign)];
-        for (auto step : node.out) {
-            const auto& r = roads[step.edge];
-            const float alignment = dot(forward, r.direction(step.sign));
-            const bool reverse = step.edge == incoming.edge ||
-                                 (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
-                                                        road.inForce(rules::noUturnCode, rulesAt)));
-            // Turned round onto a street marked 転回禁止 through a link a few metres long (between the two
-            // one-way carriageways of a divided street, a right turn at each end of it): the car comes
-            // round onto it still facing back, and the U-turn check reads the flip of its heading on it
-            // (駒形, measure-offline-routes, from the right lane the lane plan takes). Why not leave it to
-            // `reverse`: that sees the turn at one node, and each of the two is under 141°. Why the turn
-            // over TURN_WATCH_M and not the whole way: going round a block is no U-turn.
-            const float turned = turnedIn(k) + turnDegrees(forward, r.direction(step.sign));
-            const bool turnsRound =
-                std::abs(turned) > law::uturnDegrees && r.inForce(rules::noUturnCode, rulesAt);
-            const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
-            if (reverse || turnsRound || !r.lanes(step.sign) || r.closed() || obstructed)
+    // Moves (the key of the step in, the key of the step out) a route of an earlier try may not make.
+    using Move = std::pair<int, int>;
+    vector<Move> bannedMoves;
+    // The cheapest route without the moves banned: its steps, from start.along to `end` along the last.
+    const auto search = [&]() -> vector<Step> {
+        arrivals.assign(roads.size() * 2, Arrival{});
+        queue = {};
+        best = std::numeric_limits<float>::max();
+        end = 0;
+        reached = false;
+        last = {};
+        via = -1;
+        visit(start.step, -1, start.along, 0);
+        while (!queue.empty()) {
+            const auto [cost, k] = queue.top();
+            queue.pop();
+            const bool finished = reached && cost >= best;
+            if (finished)
+                break;
+            if (cost > arrivals[k].cost)
                 continue;
-            const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
-            visit(step, k, 0, cost + turn + sharpTurns(k, step));
+            const auto incoming = stepAt(k);
+            const auto& road = roads[incoming.edge];
+            const auto forward = road.direction(incoming.sign);
+            const auto& node = nodes[road.endNode(incoming.sign)];
+            for (auto step : node.out) {
+                const auto& r = roads[step.edge];
+                const float alignment = dot(forward, r.direction(step.sign));
+                const bool reverse = step.edge == incoming.edge ||
+                                     (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
+                                                            road.inForce(rules::noUturnCode, rulesAt)));
+                // Turned round onto a street marked 転回禁止 through a link a few metres long (between the
+                // two one-way carriageways of a divided street, a right turn at each end of it): the car
+                // comes round onto it still facing back, and the U-turn check reads the flip of its heading
+                // on it (駒形, measure-offline-routes, from the right lane the lane plan takes). Why not
+                // leave it to `reverse`: that sees the turn at one node, and each of the two is under 141°.
+                // Why the turn over TURN_WATCH_M and not the whole way: going round a block is no U-turn.
+                const float turned = turnedIn(k) + turnDegrees(forward, r.direction(step.sign));
+                const bool turnsRound =
+                    std::abs(turned) > law::uturnDegrees && r.inForce(rules::noUturnCode, rulesAt);
+                const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
+                const bool banned = std::find(bannedMoves.begin(), bannedMoves.end(), Move{k, key(step)}) !=
+                                    bannedMoves.end();
+                if (reverse || turnsRound || !r.lanes(step.sign) || r.closed() || obstructed || banned)
+                    continue;
+                const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
+                visit(step, k, 0, cost + turn + sharpTurns(k, step));
+            }
         }
-    }
-    if (!last)
-        return {};
-    vector<Step> steps{last};
-    for (int k = via; k >= 0; k = arrivals[k].via)
-        steps.push_back(stepAt(k));
-    std::reverse(steps.begin(), steps.end());
-    auto route = trace(steps, start.along, end);
-    if (!laned)
-        return route;
+        if (!last)
+            return {};
+        vector<Step> steps{last};
+        for (int k = via; k >= 0; k = arrivals[k].via)
+            steps.push_back(stepAt(k));
+        std::reverse(steps.begin(), steps.end());
+        return steps;
+    };
     // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions judged as
     // the 合図 check judges them, from the lane the car is in. Why only here, not for follow(): it draws the
     // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for.
     const float inLane = laneAtSide(roads[start.step.edge], start.step.sign, start.side);
     const float nearest = std::round(inLane);
     const bool settled = std::abs(inLane - nearest) < laneSettledShare;
-    const auto lanes =
-        planLanes(*this, steps, start.along, end, routeTurns(*this, route), settled ? nearest : inLane);
-    if (lanes.moves)
-        route = trace(steps, start.along, end, &lanes);
+    if (!lanes.planned) {
+        const auto steps = search();
+        return steps.empty() ? Route{} : trace(steps, start.along, end);
+    }
+    // A route whose turn its lanes cannot reach without crossing a yellow lane line (進路変更禁止, the plan's
+    // `blocked`) is planned again without that move, LANE_REPLANS times at most (navigation.ts planRoute);
+    // the last route stands, its turn still blocked, where no other is found.
+    Route route;
+    for (int attempt = 0; attempt <= int(law::laneReplans); ++attempt) {
+        const auto steps = search();
+        const bool isFound = !steps.empty();
+        if (!isFound)
+            break;
+        auto tried = trace(steps, start.along, end);
+        const bool isDrawn = !tried.path.empty();
+        if (!isDrawn)
+            break;
+        const auto wall = std::find(steps.begin(), steps.end(), lanes.leftmostTo);
+        const bool isWalled = lanes.leftmostTo && wall != steps.end();
+        const auto plan =
+            planLanes(*this, steps, start.along, end, routeTurns(*this, tried), settled ? nearest : inLane,
+                      isWalled ? std::optional(size_t(wall - steps.begin())) : std::nullopt);
+        if (plan.moves)
+            tried = trace(steps, start.along, end, &plan);
+        // Why not take a route that ends farther from the goal: where the goal cannot be reached this search
+        // returns the route that gets nearest, where the Web's finds none and keeps the route before (a
+        // right turn banned off the only way to the goal ended the route at the junction).
+        const float gap = distance(tried.path.back(), goal);
+        const bool isFarther =
+            attempt > 0 && gap >= Route::arrivalRadius && gap > distance(route.path.back(), goal);
+        if (isFarther)
+            break;
+        route = std::move(tried);
+        route.laneBlocked = !plan.blocked.empty();
+        const bool endsFallback = isWalled && plan.leftmostEnd < steps.size();
+        route.leftmostEnd = endsFallback ? steps[plan.leftmostEnd] : Step{};
+        if (!route.laneBlocked)
+            break;
+        bool isNew = false;
+        for (const size_t at : plan.blocked) {
+            const bool hasNext = at + 1 < steps.size();
+            if (!hasNext)
+                continue;
+            const Move move{key(steps[at]), key(steps[at + 1])};
+            const bool known = std::find(bannedMoves.begin(), bannedMoves.end(), move) != bannedMoves.end();
+            if (known)
+                continue;
+            bannedMoves.push_back(move);
+            isNew = true;
+        }
+        if (!isNew)
+            break;
+    }
     return route;
 }
 

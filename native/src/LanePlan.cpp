@@ -102,7 +102,7 @@ struct Turning {
 } // namespace
 
 LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, float end,
-                   std::span<const RouteTurn> turns, float startLane) {
+                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo) {
     LanePlan plan;
     plan.steps.resize(steps.size());
     // The legs as Graph::trace lays them out: the first from `start`, the last to `end`, one without
@@ -223,6 +223,40 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         for (size_t k = j + 1; k-- > 0 && samples[k].step == samples[j].step;)
             if (preparing[k])
                 want[k] = lane;
+    }
+    // Whether a yellow lane line runs within the bend into the turn at the node sample `node` (bendTrimM
+    // before it), so that its curve, drawn from the lane it is approached in, sets off across the line.
+    const auto yellowInBend = [&](size_t node) {
+        for (size_t k = node; k-- > 0 && samples[node].s - samples[k].s <= bendTrimM;)
+            if (samples[k].banned)
+                return true;
+        return false;
+    };
+    // Guidance::planDrive's fallback, drawn in the leftmost lane of every road: the turns up to and through
+    // the first past the walled step that a yellow lane line running up to them leaves out of reach of the
+    // kerb lane (the curve sets off across the line). Why not those further on: the route is planned again
+    // in the planned lanes once past that turn (Game::update, Route::leftmostEnd), and a turn far past the
+    // wall counted as out of reach gave the route up for a detour though the plan reaches it from the right
+    // lane (measure-offline-routes 2-1: the wall 840 m on, that turn 2,392 m on). Why not the plan after
+    // the turn in this route, the leftmost lanes before: the plan's right lanes met walls again further on
+    // (2-1, five times), each blocking a step for a detour, and the car was handed back against a wall.
+    if (leftmostTo) {
+        plan.leftmostEnd = steps.size();
+        for (const auto& m : maneuvers) {
+            const bool past = m.step >= *leftmostTo;
+            if (!past)
+                continue;
+            plan.leftmostEnd = m.step + 1;
+            break;
+        }
+        for (size_t node = 1; node < n; ++node) {
+            const size_t j = node - 1;
+            const bool isWithin = samples[node].step < plan.leftmostEnd;
+            const bool isWrong = isWithin && turnAt[node] && want[j] != 0 && yellowInBend(node);
+            if (isWrong)
+                plan.blocked.push_back(turnAt[node]->step);
+        }
+        return plan;
     }
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
@@ -352,6 +386,25 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             held[j] = 1;
         }
         anchor = samples[b].s;
+    }
+    // Turns approached in a held lane that does not go their way, judged at the point before the node
+    // (drivePath.ts planLanes' approach, which has its レーン案内 too, data this build lacks), where a yellow
+    // lane line runs within the bend into the turn. Why not wherever the lane is held, as drivePath.ts: a
+    // lane held on from a stretch to the turn after it (no room to change between) is turned from past the
+    // end of the line, crossing none, and the routes to 銀座四丁目 of check-mac-routes were planned again
+    // round a U-turn 29 m past a line's end, off the roads they were recorded on. Why not where the held lane
+    // is the one that lands on the planned lane of the road after a slight turn (`landing`): it was chosen so
+    // that the curve goes on into that lane without crossing, though it is not the lane the plain plan wants
+    // before the turn.
+    for (size_t node = 1; node < n; ++node) {
+        if (!turnAt[node])
+            continue;
+        const size_t j = node - 1;
+        const int lane = laneAt(j);
+        const bool isWrongLane = held[j] && lane != want[j];
+        const bool isLanded = landing(node) == std::optional(lane);
+        if (isWrongLane && !isLanded && yellowInBend(node))
+            plan.blocked.push_back(turnAt[node]->step);
     }
     // Within the painted lines of the lane a point is held in (drivePath.ts laneBand), in lanes.
     const auto inBand = [&](size_t j, float value) {

@@ -4,6 +4,8 @@
 #include <span>
 
 namespace tokyo {
+// The furthest Graph::trace starts bending into a piece before its node.
+inline constexpr float bendTrimM = 16;
 // isRightward (src/game/drivePath.ts): a turn the right lane is taken for, LANE_PREPARE before it.
 bool rightward(Turn turn);
 // Whether laneUse.ts takes the right lane before `turn` as 右折の準備 (its /right|uturn/i).
@@ -23,15 +25,25 @@ struct LanePlan {
     };
     // One list for each step traced, empty for a step trace leaves out (no length).
     vector<vector<Knot>> steps;
+    // The steps whose turn at their end the lanes cannot reach (drivePath.ts planLanes' `blocked`):
+    // approached in a lane a yellow lane line holds the car in, other than the lane that turn is taken
+    // from, so its curve would cross the line. The move is from that step to the next.
+    vector<size_t> blocked;
+    // With planLanes' `leftmostTo`, the index of the first step past the stretch whose turns `blocked` is
+    // worked out for (the step after the first turn past the walled one; the steps' count if none).
+    size_t leftmostEnd = 0;
     // Some lane is other than the leftmost somewhere: without, trace draws the route as before.
     bool moves = false;
     float laneAt(size_t step, float s) const;
 };
 // The plan for `steps` from `start` along the first to `end` along the last, as Graph::trace lays
 // them out, given the junctions the route turns at (routeTurns on the route traced without a plan)
-// and the lane the car is in where it starts (fractional across a lane line).
+// and the lane the car is in where it starts (fractional across a lane line). With `leftmostTo` (an index
+// into `steps`), the route is drawn in the leftmost lane of every road (Guidance::planDrive's fallback where
+// the planned lanes meet a wall on that step) and only `blocked` is worked out, for the turns up to and
+// through the first at or past the end of that step.
 LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, float end,
-                   std::span<const RouteTurn> turns, float startLane);
+                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo = {});
 // The offset (left of the road's centre line along `sign`) trace() drives the leftmost lane at
 // (Navigation.cpp).
 float drivingOffset(const Road& road, int sign);

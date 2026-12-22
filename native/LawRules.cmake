@@ -429,6 +429,9 @@ law_number(lanePrepareM drivePathRules LANE_PREPARE)
 law_number(laneSlope drivePathRules LANE_SLOPE)
 law_number(banLeadM drivePathRules BAN_LEAD)
 law_number(turnRoomM drivePathRules TURN_ROOM)
+# A route whose turn its lanes cannot reach (drivePath's `blocked`) is planned again without that turn this
+# many times at most (src/game/navigation.ts planRoute).
+law_number(laneReplans navigationRules LANE_REPLANS)
 # A lane a stretch holds is kept inside its painted lines by laneBand's margin (src/world/laneChange.ts), a
 # share of a narrow lane's width at most.
 read_rules(laneBandRules world/laneChange)

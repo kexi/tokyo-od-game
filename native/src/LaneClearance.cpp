@@ -82,6 +82,8 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     const auto reach = flat + transition;
     Route corrected;
     corrected.steps = route.steps;
+    corrected.laneBlocked = route.laneBlocked;
+    corrected.leftmostEnd = route.leftmostEnd;
     corrected.append(route.path.front(), route.source.front());
     size_t first = 0;
     for (size_t i = 1; i < route.path.size(); ++i) {
@@ -201,6 +203,8 @@ void finishTurn(const City& city, Route& path, const Guidance& prior, const Pose
         if (blocked)
             return;
         joined.steps = std::move(path.steps);
+        joined.laneBlocked = path.laneBlocked;
+        joined.leftmostEnd = path.leftmostEnd;
         const auto next = std::upper_bound(path.at.begin(), path.at.end(), t);
         for (size_t j = next - path.at.begin(); j < path.at.size(); ++j)
             joined.append(path.path[j], path.source[j]);
@@ -237,17 +241,18 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
     float maxGap = 0;
     for (int attempt = 0; attempt <= retries; ++attempt) {
         const bool first = attempt == 0;
-        // The route around the same blocked steps, in the planned lanes or the leftmost ones; empty where
-        // it ends farther from the goal than the first.
-        const auto attemptRoute = [&](bool laned) {
-            auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked, laned)
+        // The route around the same blocked steps, across the lanes as `lanes` says; empty where it ends
+        // farther from the goal than the first.
+        const auto attemptRoute = [&](RouteLanes lanes) {
+            auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked, lanes)
                              : graph.follow(car.p, d, 720, car.height, false, layer);
             const bool endsOnStreet = goal && !goal->onDeck;
             if (endsOnStreet)
                 city.prepareArrival(path, goal->p);
             const float gap = goal && !path.empty() ? distance(path.path.back(), goal->p) : 0;
             // A partial route ending before a wall is not a successful detour.
-            if (first && laned)
+            const bool isPlain = first && !lanes.leftmostTo;
+            if (isPlain)
                 maxGap = std::max(Route::arrivalRadius, gap);
             else if (path.empty() || gap > maxGap)
                 return std::optional<Guidance>{};
@@ -257,7 +262,7 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
             candidate->install(city, std::move(path));
             return candidate;
         };
-        auto candidate = attemptRoute(true);
+        auto candidate = attemptRoute({});
         if (!candidate)
             break;
         const auto step = candidate->checkBarriers(city, playerBody, parked);
@@ -266,17 +271,20 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
             return;
         }
         // Where the planned lanes meet a wall (the right lane drawn into a kerb or a post before a right
-        // turn), the same roads in the leftmost lanes, before blocking the step: blocking it gave up a
-        // road the car could drive, for a detour that went round and back (measure-offline-routes 2-1,
-        // 2-3, 2-6 from 東京タワー, 3,690 m down to 972 m, b9). Why not only the stretch by the wall out of
-        // the plan: the plan is drawn over whole roads (LanePlan.cpp), and the leftmost lanes are the
-        // route the build drove before the plan. Why not without the plan at all: the right lane before a
-        // right turn is the Web's (drivePath.ts), and the fallback leaves the turn from the left lane.
+        // turn), the same route in the leftmost lanes, before blocking the step: blocking it gave up a road
+        // the car could drive, for a detour that went round and back (measure-offline-routes 2-1, 2-3, 2-6
+        // from 東京タワー, 3,690 m down to 972 m, b9). Why not only the stretch by the wall out of the plan:
+        // the plan is drawn over whole roads (LanePlan.cpp), and the plan's right lanes met walls again
+        // further on (LanePlan.cpp). Why not without the plan at all: the right lane before a right turn
+        // is the Web's (drivePath.ts); the route is planned again in the planned lanes past the turn after
+        // the wall (Route::leftmostEnd). Graph::plan plans it again round a turn up to there that a yellow
+        // lane line leaves out of the kerb lane's reach; with no way round (laneBlocked) the curve would
+        // cross the line, booked on the Web too, so the step is blocked and a way round sought as before.
         if (goal) {
-            auto leftmost = attemptRoute(false);
+            auto leftmost = attemptRoute({true, step});
             if (leftmost)
                 leftmost->checkBarriers(city, playerBody, parked);
-            const bool clear = leftmost && !leftmost->blockedAt;
+            const bool clear = leftmost && !leftmost->blockedAt && !leftmost->route.laneBlocked;
             if (clear) {
                 *this = std::move(*leftmost);
                 return;
