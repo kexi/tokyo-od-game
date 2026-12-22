@@ -225,7 +225,8 @@ function paintBase(): StreetBase {
     .mul(ground.tar.mul(-0.5).add(1));
   const paint = vec3(materialColor as unknown as Node<"vec3">).mul(grime);
   return {
-    color: vec4(mix(paint, asphaltColour(ground), wear), 1),
+    // The numerals and the arrows are cut out of a picture: their alpha stays.
+    color: vec4(mix(paint, asphaltColour(ground), wear), materialColor.a),
     roughness: mix(materialRoughness, texture(asphaltRough, worldUv).g, wear),
   };
 }
@@ -282,6 +283,7 @@ function digitsMaterial(limit: number): StreetMaterial {
   map.colorSpace = SRGBColorSpace;
   m = new StreetMaterial("paint", {
     hasStreet: true,
+    base: paintBase(),
     map,
     alphaTest: 0.5,
     roughness: 0.7,
@@ -360,6 +362,7 @@ function arrowMaterial(set: readonly LaneDirection[]): StreetMaterial {
   map.colorSpace = SRGBColorSpace;
   m = new StreetMaterial("paint", {
     hasStreet: true,
+    base: paintBase(),
     map,
     alphaTest: 0.5,
     roughness: 0.7,
