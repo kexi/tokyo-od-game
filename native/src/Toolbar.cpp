@@ -105,15 +105,15 @@ ToolbarLayout toolbarLayout(float w, float h, bool walking) {
     out.wide = wideBottom + gap <= h - speedometerReach && leftOf(toolbar::wideColumns) >= w * .5f;
     const int columns = out.wide ? toolbar::wideColumns : toolbar::columns;
     const float left = leftOf(columns);
-    // On foot 自動運転's cell is 乗降 where 乗降 has no button of its own, as the bottom buttons had it.
+    // On foot 自動運転's cell is 乗降, as the bottom buttons had it (the plan's default). With every button
+    // 乗降 also has its own cell; left so, as 自動運転 does nothing on foot (Game::action Pilot).
     const auto* door = doorTool();
-    const bool doorShown = door && (out.wide || !door->wide);
     int index = 0;
     for (const auto& tool : tools()) {
         const bool hidden = tool.wide && !out.wide;
         if (hidden)
             continue;
-        const bool onFoot = walking && !doorShown && door && tool.action == Action::Pilot;
+        const bool onFoot = walking && door && tool.action == Action::Pilot;
         const int column = index % columns, row = index / columns;
         out.cells.push_back(
             {onFoot ? *door : tool,

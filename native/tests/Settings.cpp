@@ -590,13 +590,10 @@ void checkToolbar(const Catalog& catalog) {
                 std::abs(weather->bounds.midY() / fullHdSize.h - .3221f) < 2e-4f,
             "天気 is the 7th button, where toolbar.jsonl clicks at 1920 × 1080");
     const auto onFoot = toolbarLayout(fullHdSize.w, fullHdSize.h, true);
-    require(onFoot.cells[1].tool.action == Action::Pilot && fullHd.cells[1].tool.action == Action::Pilot &&
-                std::count_if(onFoot.cells.begin(), onFoot.cells.end(),
-                              [](const ToolCell& c) { return c.tool.action == Action::Door; }) == 1,
-            "on foot with every button 自動運転 stays, as the Web's, and 乗降 shows once");
     const auto narrowOnFoot = toolbarLayout(1100, 500, true);
-    require(narrowOnFoot.cells[1].tool.action == Action::Door,
-            "on foot without 乗降's own button 自動運転's cell is 乗降, as the bottom buttons had it");
+    require(onFoot.cells[1].tool.action == Action::Door && fullHd.cells[1].tool.action == Action::Pilot &&
+                narrowOnFoot.cells[1].tool.action == Action::Door,
+            "on foot 自動運転's button is 乗降, as the bottom buttons had it");
 
     // When it shows, and which switches it lights.
     const City city = straightRoad();
