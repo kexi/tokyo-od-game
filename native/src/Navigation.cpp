@@ -374,47 +374,6 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
         supported = same;
         best = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(dir))};
     });
-    // A street divided into two one-way carriageways: a car in the right lane of its own (the lane plan
-    // puts it there before a right turn) can be nearer the centre line of the other, which it faces
-    // against, and was booked for 逆走 there (富久町, measure-offline-routes: 4 lanes each, 4.2 m from the
-    // other's centre line and 5.0 m from its own). Where the car's centre lies in a lane of a road that goes
-    // its way as well, at most half that lane's width further from its centre line than from the other's,
-    // that is the road under it. Why not prefer the car's way wherever its road is under it: the surveyed
-    // carriageways overlap by metres, and a car that does go the wrong way down one, in its lanes 2–3 m from
-    // its centre line, lay inside the other's lanes too and went unbooked. Why not a lane of the other alone:
-    // such a car is 5.5 m from the other's centre line, inside its right lane as well. Half a lane is a
-    // choice of this build's survey, not a threshold of the rule, so it is not read from TS.
-    const auto permitted = [&](const Road& r) { return r.direction(r.forward ? 1 : -1); };
-    const auto isOneWay = [](const Road& r) { return (r.forward > 0) != (r.backward > 0); };
-    const bool against =
-        best && isOneWay(roads[best.step.edge]) && dot(facing, permitted(roads[best.step.edge])) < -.5f;
-    if (against) {
-        Match own;
-        float nearestOwn = std::numeric_limits<float>::max();
-        edges.visit(p, reach, [&](int i) {
-            const auto& r = roads[i];
-            const auto q = nearest(p, r.a, r.b);
-            const float d = distance(q, p);
-            const float level = std::abs(r.height(q) - y);
-            const int sign = r.lanes(1) && dot(facing, r.direction()) >= 0 ? 1 : r.lanes(-1) ? -1 : 1;
-            const bool goesOurWay = r.lanes(sign) > 0 && dot(facing, r.direction(sign)) > .5f;
-            if (!goesOurWay || i == best.step.edge)
-                return;
-            const float side = dot(p - q, left(r.direction(sign)));
-            const int lane = laneOf(r, sign, side);
-            const bool inItsLanes = lane >= 0 && lane < r.lanes(sign);
-            const bool nearlyAsNear = d - best.gap <= r.laneWidth(sign) * .5f;
-            const bool onLevel = (!supported || supports(r, p, q, level, layer)) &&
-                                 (preferGround ? r.layer() == 0 : level < 1.6f);
-            const bool under = inItsLanes && nearlyAsNear && onLevel && d < nearestOwn;
-            if (!under)
-                return;
-            nearestOwn = d;
-            own = {{i, sign}, q, d, distance(q, r.start(sign)), side};
-        });
-        if (own)
-            return own;
-    }
     // Parallel roads can overlap in a coarse survey. The kerb lane
     // of an avenue can then be nearer the centre of the side street.
     // Require support from the whole lane, a matching level and heading.

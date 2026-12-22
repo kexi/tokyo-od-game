@@ -493,6 +493,9 @@ struct Game {
     float replayProgress() const;
     // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
     far::FarFrame farLights() const;
+    // The road under `p` facing `d` as the rules locate it (Graph::locate), or the autopilot's route's
+    // where that is a one-way carriageway it faces against. Public for the tests.
+    Match lawLocate(Point p, Point d) const;
 
   private:
     void resetOnRoad(const Match& spawn);

@@ -140,9 +140,43 @@ SignalRecord Game::signalRecord(const SignalSample& sample) const {
     record.sideM = sample.road.side;
     return record;
 }
-Match Game::lawRoad(Point p, Point d) const {
+Match Game::lawLocate(Point p, Point d) const {
     const auto& graph = city->graph;
     const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
+    // A street divided into two one-way carriageways: the autopilot in the right lane of its own (the
+    // lane plan puts it there before a right turn) can be nearer the centre line of the other, which it
+    // faces against, and was booked for 逆走 there (富久町 and 芝公園, measure-offline-routes: 4.2 m from
+    // the other's centre line and 5.0 m from its own, and 2.9 m against 4.6 m). Where the road of its
+    // route goes its way and the car lies in that road's lanes, that is the road under it. Why not
+    // prefer any road going its way in Graph::locate: the surveyed carriageways overlap by metres, and a
+    // driver who does go the wrong way down one, 3.5 m from its centre line, lay in the other's lanes too
+    // (the Web's roadGraph.nearest takes the nearer centre line, and so does a driver here); a gap
+    // between the two distances could not tell 2.0 m wrong-way from 1.7 m in its own lane. The autopilot
+    // drives its route, so its route says which carriageway it is in.
+    const bool piloted = m && automatic && !guide.route.empty();
+    if (!piloted)
+        return m;
+    const auto& found = graph.roads[m.step.edge];
+    const bool oneWay = (found.forward > 0) != (found.backward > 0);
+    const bool against = oneWay && dot(d, found.direction(found.forward ? 1 : -1)) < -.5f;
+    if (!against)
+        return m;
+    const Step step = guide.route.stepAt(guide.along);
+    const auto& own = graph.roads[step.edge];
+    const auto q = nearest(p, own.a, own.b);
+    const float side = dot(p - q, left(own.direction(step.sign)));
+    const int lane = laneOf(own, step.sign, side);
+    const bool goesOurWay = own.lanes(step.sign) > 0 && dot(d, own.direction(step.sign)) > .5f;
+    const bool inItsLanes = lane >= 0 && lane < own.lanes(step.sign);
+    const bool onLevel = own.layer() == found.layer();
+    const bool routeRoad = goesOurWay && inItsLanes && onLevel;
+    if (!routeRoad)
+        return m;
+    return {step, q, distance(p, q), distance(q, own.start(step.sign)), side};
+}
+Match Game::lawRoad(Point p, Point d) const {
+    const auto& graph = city->graph;
+    const auto m = lawLocate(p, d);
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
@@ -386,7 +420,7 @@ void Game::checkRules() {
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
     const auto& graph = city->graph;
-    const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
+    const auto m = lawLocate(car.p, d);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).

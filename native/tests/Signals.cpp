@@ -2318,6 +2318,36 @@ void checkLanePlan() {
                 std::any_of(spans.begin(), spans.end(), [](const SignalSpan& span) { return span.side < 0; });
             require(!leftSignal, "and the pilot is shown no left indicator on the way");
         }
+    {
+        // A one-way carriageway of four lanes that goes on 50 m before the right turn as an avenue of two
+        // lanes each way with a median, the avenue's right lane (4.4 m left of the axis) over the
+        // carriageway's leftmost (4.9 m): its rightmost (4.9 m right) goes on into no lane.
+        constexpr float jointAt = turnAt - 50;
+        auto carriageway = street({0, -400}, {0, jointAt}, 14, 4, 50);
+        carriageway.backward = 0;
+        auto avenue = street({0, jointAt}, {0, turnAt}, 19.58f, 2, 50);
+        avenue.median = 5.58f;
+        auto avenueOn = street({0, turnAt}, {0, 400}, 19.58f, 2, 50);
+        avenueOn.median = 5.58f;
+        const auto city = network({carriageway, avenue, avenueOn, street({0, turnAt}, {-200, turnAt}, 7, 1),
+                                   street({0, turnAt}, {200, turnAt}, 7, 1)});
+        const auto& road = roadAt(city, {0, -100});
+        const auto route = city.graph.plan({road.laneOffset(1, 0), -100}, {0, 1}, westbound(-150));
+        bool leftmost = true;
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool approach = p.z > jointAt - law::lanePrepareM && p.z < jointAt;
+            leftmost &= !approach || p.x > road.laneOffset(1, 0) - .5f * road.laneWidth(1);
+        }
+        require(leftmost,
+                "getting ready for a right turn beyond a joint, the route keeps the lane that goes on "
+                "into the right lane after it, not the rightmost of four that goes on into none");
+        const auto spans = previewSignals(city.graph, route, SignalLaw{}, 0);
+        const bool leftSignal =
+            std::any_of(spans.begin(), spans.end(), [](const SignalSpan& span) { return span.side < 0; });
+        require(!leftSignal,
+                "and the pilot is not shown the left indicator moving back across before the turn");
+    }
 }
 
 void checkLaneUse(const Catalog& catalog) {
@@ -2401,26 +2431,31 @@ void checkDividedCarriageways(const Catalog& catalog) {
     west.backward = 0;
     const auto city = network({east, west});
     const auto& own = roadAt(city, {0, -4.5f});
+    const auto& other = roadAt(city, {0, 4.5f});
+    const int eastEdge = city.graph.locate({0, -4.5f}, 5).step.edge;
+    const int westEdge = city.graph.locate({0, 4.5f}, 5, {-1, 0}).step.edge;
     const float rightLane = own.laneOffset(1, 3);
     const Point p = own.lanePoint(1, 300, 3);
-    const auto found = city.graph.locate(p, 21, {1, 0});
-    const auto& other = roadAt(city, {0, 4.5f});
     const bool nearerOther =
         distance(p, nearest(p, other.a, other.b)) < distance(p, nearest(p, own.a, own.b));
-    require(nearerOther && found && found.step.edge == city.graph.locate({0, -4.5f}, 5).step.edge,
-            "a car in the right lane of a divided street is found on its own carriageway, though nearer the "
-            "other's "
-            "centre line");
     Game g(catalog, city);
     prepare(g);
     Route path;
     for (int metre = 0; metre < 400; ++metre)
-        path.append(own.start(1) + own.direction() * float(100 + metre) + left(own.direction()) * rightLane);
-    driveAlong(g, path, 0, 300, 30, noIndicator);
-    require(countKind(g, law::Kind::noEntry) == 0, "it is not booked for 逆走 on the other carriageway");
-    // A west-bound car down the east-bound carriageway where the two overlap: 2.2 m and 3.5 m from the
+        path.append(own.start(1) + own.direction() * float(100 + metre) + left(own.direction()) * rightLane,
+                    {eastEdge, 1});
+    g.guide.route = path;
+    g.guide.along = path.project(p);
+    g.automatic = true;
+    require(nearerOther && g.lawLocate(p, {1, 0}).step.edge == eastEdge,
+            "the autopilot in the right lane of a divided street is found on the carriageway of its route, "
+            "though "
+            "nearer the other's centre line");
+    g.automatic = false;
+    require(g.lawLocate(p, {1, 0}).step.edge == westEdge,
+            "a driver without the autopilot is found by the nearer centre line, as the Web build finds it");
+    // A west-bound driver down the east-bound carriageway where the two overlap: 2.2 m and 3.5 m from the
     // east-bound centre line (6.8 m and 5.5 m from the west-bound's, inside its lanes too).
-    const auto eastEdge = city.graph.locate({0, -4.5f}, 5).step.edge;
     for (const float z : {-2.3f, -1.f}) {
         const auto wrong = city.graph.locate({0, z}, 21, {-1, 0});
         require(
