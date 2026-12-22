@@ -481,7 +481,7 @@ shoot-mac-views tiles=".qa/mac/tiles": build-mac
 check-convergence name:
     pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
 
-# 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）を 8 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
+# 物の置き方のルール（X1〜X8: 標識・信号・街灯・電柱・街路樹・道端の物が、高速の床版・建物・横断歩道の渡り口・車道・鉄道の高架に入らない）を 9 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
 check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/signClashes.ts --label {{ label }} --base {{ base }} {{ if only != "" { "--only " + only } else { "" } }}
 
@@ -537,6 +537,7 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/ballast_textures.py
     uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
@@ -652,6 +653,10 @@ make-police-bike-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- shirobai public/models/police_shirobai.glb
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- rider public/models/police_rider.glb
 
+# 警察ヘリの使い込んだ塗装（assets/police_vehicles/textures/police_heli.jpg）を手続き生成し直す（このあと make-pursuit-models）
+make-heli-wear:
+    uv run scripts/textures/heli_wear.py
+
 # 逃走車を追う警察ヘリ（汎用の中型双発機）と検問の資材（パイロン・コーンバー・誘導灯・立て看板・赤色灯）を Blender CLI でモデリングし public/models/police_heli.glb・checkpoint.glb を書き出す
 make-pursuit-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_heli.py -- public/models/police_heli.glb
@@ -696,6 +701,18 @@ make-pole-poster-textures:
     pnpm exec tsx scripts/polePosterArt.ts
     pnpm exec oxfmt assets/poles/posters.json
     uv run scripts/textures/pole_poster_textures.py
+
+# 架空のコンビニ・コインパーキング・ガソリンスタンドの部品を Blender CLI でモデリングし public/models/chain_parts.glb を書き出す
+make-chain-parts-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/chain_parts.py -- public/models/chain_parts.glb
+
+# 街灯・踏切・消火栓・傘・駐車監視員の帽子と端末を Blender CLI でモデリングし public/models/street_gear.glb を書き出す
+make-street-gear-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_gear.py -- public/models/street_gear.glb
+
+# 踏切の先の線路の砕石（assets/ground/textures/ground_ballast.jpg）を手続き生成し直す
+make-ballast-textures:
+    uv run scripts/textures/ballast_textures.py
 
 # 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄を描き assets/chainspots/textures/chainspots.png を書き出す（一覧 assets/chainspots/chains.json を src/world/chainSpotsData.ts から作り直してから）
 make-chain-spot-textures:

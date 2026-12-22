@@ -1,6 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
-  BufferAttribute,
   BufferGeometry,
   type Camera,
   type Matrix4,
@@ -13,16 +12,20 @@ import {
   Vector3,
   MeshStandardNodeMaterial,
 } from "../gpu";
-import { attribute, texture, uv } from "../gpu/shader";
+import { bleached, weatheredColour } from "./streetWear";
+import { attribute, float, mix, texture, uv } from "../gpu/shader";
 import sheetUrl from "../../assets/chainspots/textures/chainspots.png?url";
 import { QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
 import { reanchorCollider } from "../physics/reanchor";
-import { CHAIN_IDS, CHAIN_SHEET, type ChainSpot } from "./chainSpotsData";
-import { planSpot, type BoxPart, type ChainProbe, type SheetCell, type SkipReason } from "./chainSpotsPlan";
+import { type Chunk, GeometryWriter, GLOSS, GLOW, joined } from "./chainGeometry";
+import { type ChainParts, writePlace } from "./chainParts";
+import { CHAIN_IDS, type ChainSpot } from "./chainSpotsData";
+import { planSpot, type BoxPart, type ChainProbe, type SkipReason } from "./chainSpotsPlan";
 import { facadeUniforms } from "./facade";
+import { wornStuff } from "./postLook";
 import type { RoadGraph } from "./roads";
 
 /**
@@ -47,6 +50,8 @@ const DRAW_REACH = { phone: 350, pc: 700 } as const;
 const DRAW_RADIUS = QUALITY.isMobile ? DRAW_REACH.phone : DRAW_REACH.pc;
 /** A shop front lies within this of its place (m): the point is the shop's, somewhere in the building. */
 const FRONT_REACH = 25;
+/** Nearer than this a place is drawn from its models, beyond it as plain boxes (m); more than REFILL_STEP. */
+const MODEL_REACH = QUALITY.isMobile ? 90 : 140;
 /** The mesh is filled again when the camera has moved this far (m). */
 const REFILL_STEP = 60;
 /** isRoad looks for the nearest street within this (m). */
@@ -65,6 +70,8 @@ type Place = {
   skip: SkipReason | null;
   parts: BoxPart[];
   colliders: RAPIER.Collider[];
+  /** Its vertices as last written, from its models and as boxes (null: to be written again). */
+  written: { near: { sheet: Chunk; worn: Chunk } | null; far: Chunk | null };
 };
 
 export type ChainSpotsDeps = {
@@ -86,13 +93,16 @@ export class ChainSpots {
   private furniture = new Map<string, Array<[number, number]>>();
   private readonly body: RAPIER.RigidBody;
   private readonly mesh: Mesh<BufferGeometry, MeshStandardNodeMaterial>;
+  /** What of the models lies on the picture of worn stuff (postLook.ts): posts, kerbs, frames. */
+  private worn: Mesh | null = null;
+  private models: ChainParts | null = null;
   private isDirty = false;
   private lastFill = new Vector3(Infinity, 0, Infinity);
   private judgedMs = 0;
   private hasLogged = false;
 
   constructor(
-    scene: Scene,
+    private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly deps: ChainSpotsDeps,
   ) {
@@ -105,6 +115,21 @@ export class ChainSpots {
     this.mesh.name = "chain-spots";
     this.mesh.visible = false; // nothing to draw yet (an empty geometry lacks the glow attribute's data)
     scene.add(this.mesh);
+  }
+
+  /** The models came (chainParts.ts, loadChainParts): what stands near is drawn from them. */
+  setModels(models: ChainParts | null): void {
+    if (this.deps.isOff || !models) return;
+    this.models = models;
+    this.worn = new Mesh(new BufferGeometry(), wornStuff.material());
+    this.worn.frustumCulled = false;
+    this.worn.castShadow = this.mesh.castShadow;
+    this.worn.receiveShadow = true;
+    this.worn.matrixAutoUpdate = false;
+    this.worn.name = "chain-spots-worn";
+    this.worn.visible = false;
+    this.scene.add(this.worn);
+    this.isDirty = true;
   }
 
   /** The places from the file (null: none). */
@@ -151,6 +176,7 @@ export class ChainSpots {
         skip: null,
         parts: [],
         colliders: [],
+        written: { near: null, far: null },
       });
     }
     this.hasLogged = false;
@@ -206,6 +232,7 @@ export class ChainSpots {
       place.parts = plan.parts;
       place.colliders = plan.parts.filter((p) => p.solid).map((p) => this.solid(p));
     }
+    place.written = { near: null, far: null };
     if (wasBuilt !== null || place.built !== null) this.isDirty = true;
     const isFrontChanged = (wasBuilt === "front") !== (place.built === "front");
     if (isFrontChanged) this.deps.onFront?.(new Vector3(place.x, 0, place.z), FRONT_REACH);
@@ -309,17 +336,22 @@ export class ChainSpots {
   private fill(eye: Vector3): void {
     this.isDirty = false;
     this.lastFill.copy(eye);
-    const out = new GeometryWriter();
+    const sheet: Chunk[] = [];
+    const worn: Chunk[] = [];
     for (const place of this.places) {
-      const isNear = Math.hypot(place.x - eye.x, place.z - eye.z) < DRAW_RADIUS;
-      if (!isNear || place.built === null) continue;
-      const row = CHAIN_IDS.indexOf(place.spot.chain);
-      for (const part of place.parts) out.box(part, row);
+      const away = Math.hypot(place.x - eye.x, place.z - eye.z);
+      if (away >= DRAW_RADIUS || place.built === null) continue;
+      if (this.models && away < MODEL_REACH) {
+        place.written.near ??= writePlace(place.parts, place.spot, this.models);
+        sheet.push(place.written.near.sheet);
+        worn.push(place.written.near.worn);
+        continue;
+      }
+      place.written.far ??= boxes(place);
+      sheet.push(place.written.far);
     }
-    const old = this.mesh.geometry;
-    this.mesh.visible = !out.isEmpty;
-    this.mesh.geometry = out.geometry();
-    old.dispose();
+    refit(this.mesh, sheet, joined);
+    if (this.worn) refit(this.worn, worn, (c) => joined(c, { glow: wornStuff.attribute, gloss: GLOSS }));
   }
 
   private logOnce(eye: Vector3): void {
@@ -380,6 +412,7 @@ export class ChainSpots {
         point.set(part.fx, 0, part.fz).applyQuaternion(rotation);
         [part.fx, part.fz] = [point.x, point.z];
       }
+      place.written = { near: null, far: null };
       for (const collider of place.colliders) reanchorCollider(collider, matrix, rotation);
     }
     const furniture = this.furnitureList().map(([x, z]) => point.set(x, 0, z).applyMatrix4(matrix).clone());
@@ -404,119 +437,6 @@ export class ChainSpots {
   }
 }
 
-/** The sheet's texture coordinates of a cell in a chain's row: u0, v0, u1, v1 (v up), a texel and a half in. */
-export function cellUv(cell: SheetCell | "white", row: number): [number, number, number, number] {
-  const r = cell === "white" ? CHAIN_SHEET.white : CHAIN_SHEET[cell];
-  const y = cell === "white" ? r.y : row * CHAIN_SHEET.row + r.y;
-  const W = CHAIN_SHEET.width;
-  const H = CHAIN_SHEET.row * CHAIN_IDS.length;
-  const inset = UV_INSET;
-  return [(r.x + inset) / W, 1 - (y + r.h - inset) / H, (r.x + r.w - inset) / W, 1 - (y + inset) / H];
-}
-
-/** A cell's texture coordinates keep this far in from its edges (texels): mip levels do not bring in the next cell. */
-const UV_INSET = 1.5;
-
-/** Boxes into one indexed geometry: position, normal, uv, colour and glow (night light) per vertex. */
-export class GeometryWriter {
-  private readonly pos: number[] = [];
-  private readonly nor: number[] = [];
-  private readonly uvs: number[] = [];
-  private readonly col: number[] = [];
-  private readonly glow: number[] = [];
-  private readonly idx: number[] = [];
-
-  get isEmpty(): boolean {
-    return this.idx.length === 0;
-  }
-
-  /** One face: centre c, normal n, its right a (unit, square to n), half sizes along a and along b = n × a. */
-  quad(
-    c: readonly [number, number, number],
-    n: readonly [number, number, number],
-    a: readonly [number, number, number],
-    ha: number,
-    hb: number,
-    uvRect: [number, number, number, number],
-    colour: number,
-    glow: number,
-  ): void {
-    const b = [n[1] * a[2] - n[2] * a[1], n[2] * a[0] - n[0] * a[2], n[0] * a[1] - n[1] * a[0]];
-    const base = this.pos.length / 3;
-    const corners: Array<[number, number, number, number]> = [
-      [-1, -1, uvRect[0], uvRect[1]],
-      [1, -1, uvRect[2], uvRect[1]],
-      [1, 1, uvRect[2], uvRect[3]],
-      [-1, 1, uvRect[0], uvRect[3]],
-    ];
-    const r = ((colour >> 16) & 255) / 255;
-    const g = ((colour >> 8) & 255) / 255;
-    const bl = (colour & 255) / 255;
-    for (const [sa, sb, u, v] of corners) {
-      this.pos.push(
-        c[0] + a[0] * sa * ha + b[0] * sb * hb,
-        c[1] + a[1] * sa * ha + b[1] * sb * hb,
-        c[2] + a[2] * sa * ha + b[2] * sb * hb,
-      );
-      this.nor.push(n[0], n[1], n[2]);
-      this.uvs.push(u, v);
-      this.col.push(r, g, bl);
-      this.glow.push(glow);
-    }
-    this.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-  }
-
-  /** A part: its faces, the art ones white-tinted with the chain's cell, the rest its plain colour. */
-  box(p: BoxPart, row: number): void {
-    const fl = Math.hypot(p.fx, p.fz) || 1;
-    const f = [p.fx / fl, 0, p.fz / fl] as const;
-    // Right of a face looking at it: up × n.
-    const r = [f[2], 0, -f[0]] as const;
-    const up = [0, 1, 0] as const;
-    const cy = p.y + p.h / 2;
-    const at = (along: number, side: number, h: number) =>
-      [p.x + f[0] * along + r[0] * side, cy + h, p.z + f[2] * along + r[2] * side] as const;
-    const white = cellUv("white", row);
-    const face = (cell: SheetCell | undefined): [[number, number, number, number], number, number] =>
-      cell ? [cellUv(cell, row), 0xffffff, p.glow ?? 0] : [white, p.colour, 0];
-    // Front and back (the back's right is the front's left).
-    this.quad(at(p.d / 2, 0, 0), f, r, p.w / 2, p.h / 2, ...face(p.front));
-    this.quad(at(-p.d / 2, 0, 0), neg(f), neg(r), p.w / 2, p.h / 2, ...face(p.back));
-    // Right and left sides.
-    this.quad(at(0, p.w / 2, 0), r, neg(f), p.d / 2, p.h / 2, ...face(p.sides));
-    this.quad(at(0, -p.w / 2, 0), neg(r), f, p.d / 2, p.h / 2, ...face(p.sides));
-    // Top, and the under side (a canopy's lamps).
-    this.quad(at(0, 0, p.h / 2), up, r, p.w / 2, p.d / 2, white, p.colour, 0);
-    this.quad(
-      at(0, 0, -p.h / 2),
-      neg(up),
-      r,
-      p.w / 2,
-      p.d / 2,
-      white,
-      p.underGlow ? 0xffffff : p.colour,
-      p.underGlow ?? 0,
-    );
-  }
-
-  geometry(): BufferGeometry {
-    const g = new BufferGeometry();
-    g.setAttribute("position", new BufferAttribute(new Float32Array(this.pos), 3));
-    g.setAttribute("normal", new BufferAttribute(new Float32Array(this.nor), 3));
-    g.setAttribute("uv", new BufferAttribute(new Float32Array(this.uvs), 2));
-    g.setAttribute("color", new BufferAttribute(new Float32Array(this.col), 3));
-    g.setAttribute(GLOW, new BufferAttribute(new Float32Array(this.glow), 1));
-    const vertices = this.pos.length / 3;
-    g.setIndex(
-      new BufferAttribute(vertices > 65535 ? new Uint32Array(this.idx) : new Uint16Array(this.idx), 1),
-    );
-    g.computeBoundingSphere();
-    return g;
-  }
-}
-
-const neg = (v: readonly [number, number, number]) => [-v[0], -v[1], -v[2]] as const;
-const GLOW = "chainGlow";
 /** A pole sign keeps this far from a pole already at the kerb (m): past a lamp's or sign post's foot and a sign face's half width. */
 const FURNITURE_CLEAR = 1.6;
 const FURNITURE_CELL = 4;
@@ -524,6 +444,25 @@ const cellKey = (x: number, z: number) =>
   `${Math.floor(x / FURNITURE_CELL)},${Math.floor(z / FURNITURE_CELL)}`;
 /** The art's light at night: under the 1.5 of a lit shop band, so a white face keeps its lettering (signboards.ts). */
 const NIGHT_LIGHT = 1.1;
+
+function boxes(place: Place): Chunk {
+  const out = new GeometryWriter();
+  const row = CHAIN_IDS.indexOf(place.spot.chain);
+  for (const part of place.parts) out.box(part, row);
+  return out.chunk();
+}
+
+/** New geometry for a mesh; hidden while it has none (an empty geometry lacks its attributes' data). */
+function refit(
+  mesh: Mesh,
+  chunks: readonly Chunk[],
+  join: (chunks: readonly Chunk[]) => BufferGeometry,
+): void {
+  const old = mesh.geometry;
+  mesh.visible = chunks.some((c) => c.idx.length > 0);
+  mesh.geometry = mesh.visible ? join(chunks) : new BufferGeometry();
+  old.dispose();
+}
 
 /** The sheet times the vertex colour; the art faces and the lamps lit by the façades' night factor. */
 function chainMaterial(isOff: boolean): MeshStandardNodeMaterial {
@@ -540,7 +479,10 @@ function chainMaterial(isOff: boolean): MeshStandardNodeMaterial {
   const art = texture(sheet, uv()).rgb;
   const tint = attribute<"vec3">("color", "vec3");
   const glow = attribute<"float">(GLOW, "float");
-  m.colorNode = art.mul(tint);
+  // A chain washes its fronts: less than the street's, but the roofs and posts take their share.
+  m.colorNode = weatheredColour(bleached(art.mul(tint), 0.25), { dirt: 0.7, rust: 0.12, splash: false });
+  // Panes and lit faces shine; the rest is painted metal and plastic.
+  m.roughnessNode = mix(float(0.55), 0.12, attribute<"float">(GLOSS, "float"));
   m.emissiveNode = art.mul(glow).mul(facadeUniforms.uNight).mul(NIGHT_LIGHT);
   return m;
 }

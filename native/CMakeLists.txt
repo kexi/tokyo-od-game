@@ -28,6 +28,7 @@ include(LawRules.cmake)
 include(OpticsRules.cmake)
 include(FarLightRules.cmake)
 include(GraphicsRules.cmake)
+include(ToolbarRules.cmake)
 
 # Match the Web driver's length allowances (rounded for trucks) and actual model widths.
 read_rules(driving game/autoTraffic)
@@ -108,7 +109,7 @@ add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
-    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp)
+    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
 target_include_directories(drive PUBLIC src)
@@ -284,3 +285,8 @@ add_test(NAME api-settings COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:Tokyo
 # the sea refused, ここへ移動 to 銀座 keeping the guidance, a police station found, ◎ back to the car.
 add_test(NAME map-wide COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/wide-map.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/map-wide-logs")
+
+# The toolbar through the API (offline, no GPU): drawn on the road, 天気's button with its keycap and a
+# click on it stepping the weather, hidden from the driver's seat and with configure toolbar false.
+add_test(NAME api-toolbar COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/toolbar.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/api-toolbar-logs")

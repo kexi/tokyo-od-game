@@ -67,7 +67,27 @@ export type BoxPart = {
   underGlow?: number;
   /** Cars hit it. */
   solid?: boolean;
+  /** What it is, for who draws it as a model and not as a box (chainParts.ts). */
+  role?: PartRole;
 };
+
+/**
+ * `sign*` is a whole pole sign, drawn from its pole's box; `inSign` its face and its panel, which are boxes
+ * of their own only until the models are here.
+ */
+export type PartRole =
+  | "band"
+  | "window"
+  | "skirt"
+  | "signConv"
+  | "signPark"
+  | "signFuel"
+  | "inSign"
+  | "pay"
+  | "roof"
+  | "pillar"
+  | "island"
+  | "pump";
 
 export type SheetCell = "band" | "strip" | "pole" | "panel";
 
@@ -142,7 +162,7 @@ const PLANE_BACK = 3;
  * this under the band, this thick, lit this at night; the skirt under it from this deep in the ground,
  * this tall (m).
  */
-const GLASS = {
+export const GLASS = {
   out: 0.03,
   foot: 0.12,
   inset: 0.5,
@@ -381,6 +401,7 @@ function storeFront(
       fz: nz,
       colour: hex(c.ground),
       front: "band",
+      role: "band",
       glow: artGlow(chain),
     },
     // The glass front: the lit shop seen through it, a hand's breadth off the wall.
@@ -395,6 +416,7 @@ function storeFront(
       fz: nz,
       colour: GREY,
       front: "strip",
+      role: "window",
       glow: GLASS.glow,
     },
     // Under the glass, down into the ground: on a slope the ground falls away from the middle.
@@ -408,6 +430,7 @@ function storeFront(
       fx: nx,
       fz: nz,
       colour: DARK,
+      role: "skirt",
     },
   ];
 }
@@ -468,6 +491,8 @@ function poleAt(
   return { built: "pole", parts: poleParts(chain, px, g, pz, s.tx, s.tz, kind) };
 }
 
+const SIGN_ROLE = { conv: "signConv", park: "signPark", fuel: "signFuel" } as const;
+
 /** A pole, its face on top and the panel under it, the faces square to the street (normal along it). */
 export function poleParts(
   chain: ChainId,
@@ -492,6 +517,7 @@ export function poleParts(
       fx: tx,
       fz: tz,
       colour: GREY,
+      role: SIGN_ROLE[kind],
       solid: true,
     },
     {
@@ -505,6 +531,7 @@ export function poleParts(
       fz: tz,
       colour: hex(c.ground),
       front: "pole",
+      role: "inSign",
       back: "pole",
       glow: artGlow(chain),
     },
@@ -519,6 +546,7 @@ export function poleParts(
       fz: tz,
       colour: DARK,
       front: "panel",
+      role: "inSign",
       back: "panel",
       glow: PANEL_GLOW,
     },
@@ -535,6 +563,7 @@ export function poleParts(
       fx: -tz,
       fz: tx,
       colour: hex(c.ground),
+      role: "pay",
       solid: true,
     });
   }
@@ -744,6 +773,7 @@ function stationFront(
       fz: hit.nz,
       colour: hex(CHAINS[chain].ground),
       front: "band",
+      role: "band",
       glow: BAND_GLOW * artGlow(chain),
     },
   ];
@@ -768,6 +798,7 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
       fz: -nz,
       colour: PALE,
       front: "band",
+      role: "roof",
       back: "band",
       sides: "band",
       glow: BAND_GLOW * artGlow(chain),
@@ -790,6 +821,7 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
         fx: r.tx,
         fz: r.tz,
         colour: PALE,
+        role: "pillar",
         solid: true,
       });
   // Islands along the street between the pillars' rows, a pump on each.
@@ -807,6 +839,7 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
       fx: r.tx,
       fz: r.tz,
       colour: ISLAND,
+      role: "island",
       solid: true,
     });
     parts.push({
@@ -819,6 +852,7 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
       fx: nx,
       fz: nz,
       colour: hex(c.ground),
+      role: "pump",
       solid: true,
     });
   }

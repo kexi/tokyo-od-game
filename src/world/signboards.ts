@@ -42,6 +42,7 @@ import {
   type Wall,
   type WireLine,
 } from "./signboardPlan";
+import { bleached, weatheredColour } from "./streetWear";
 import { SIGNBOARD_SHEET, SIGNBOARD_SHOPS } from "./signboardShops";
 
 /**
@@ -728,7 +729,12 @@ function signMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
     vec3(ARM_COLOUR.r, ARM_COLOUR.g, ARM_COLOUR.b),
     part.sub(1).clamp(0, 1),
   );
-  m.colorNode = mix(frame, shown, isFace);
+  // The films fade behind their glass, the frames rust at the corners and run down over the face.
+  m.colorNode = weatheredColour(mix(frame, bleached(shown, 0.4), isFace), {
+    dirt: 0.9,
+    rust: isFace.mul(-0.28).add(0.42),
+    splash: false,
+  });
   const night = facadeUniforms.uNight;
   m.emissiveNode = shown.mul(isFace).mul(face.y).mul(night).mul(GLOW);
   return m;

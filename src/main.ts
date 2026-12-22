@@ -124,6 +124,8 @@ import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
+import { loadChainParts } from "./world/chainParts";
+import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
@@ -764,6 +766,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStreetGear(),
     loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
@@ -1967,7 +1970,10 @@ async function main(): Promise<void> {
     onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
-  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  if (!isChainSpotsOff) {
+    void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+    void loadChainParts().then((parts) => chainSpots.setModels(parts));
+  }
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);
@@ -8857,7 +8863,7 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
-          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // 標識の貫通のルール X1–X8 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
           // standing now: the decks everywhere, the buildings within `radius` of the car (their
           // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
           signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
@@ -8869,9 +8875,14 @@ async function main(): Promise<void> {
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
+                ...utilityPoles.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
+                ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,
+              streets: roadGraph ? { graph: roadGraph, kerb: control.kerb } : null,
+              railSlabsAt: (x, z) => railViaducts.slabsAt(x, z),
               world,
               colliders: buildings.tileColliders(),
               frame,

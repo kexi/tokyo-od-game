@@ -129,7 +129,7 @@ def gauge_speed(size: int = 512) -> Image.Image:
         deg = DIAL_START + DIAL_SWEEP * v / SPEED_MAX
         text_center(draw, clock(cx, cy, r * 0.62, deg), str(v), font, WHITE)
     text_center(draw, (cx, cy + r * 0.36), "km/h", get_noto_font(int(r * 0.11)), (200, 204, 210))
-    return downsample(img, (size, size))
+    return handled(downsample(img, (size, size)), 90, printed=0.0, dust=0.14)
 
 
 def gauge_tacho(size: int = 512) -> Image.Image:
@@ -146,7 +146,7 @@ def gauge_tacho(size: int = 512) -> Image.Image:
         deg = DIAL_START + DIAL_SWEEP * v / 8
         text_center(draw, clock(cx, cy, r * 0.63, deg), str(v), font, RED if v >= 7 else WHITE)
     text_center(draw, (cx, cy + r * 0.36), "×1000r/min", get_noto_font(int(r * 0.095)), (200, 204, 210))
-    return downsample(img, (size, size))
+    return handled(downsample(img, (size, size)), 100, printed=0.0, dust=0.14)
 
 
 def fuel_pump(draw, cx, cy, s, fill):
@@ -361,7 +361,24 @@ def hvac_panel(width: int = 512, height: int = 256) -> Image.Image:
     draw.polygon(tri, outline=RED, width=SS * 4)
     inner = [(cx, cy - s * 0.4), (cx + s * 0.55, cy + s * 0.45), (cx - s * 0.55, cy + s * 0.45)]
     draw.polygon(inner, outline=RED, width=SS * 3)
-    return downsample(img, (width, height))
+    return handled(downsample(img, (width, height)), 70, printed=0.7, dust=0.35)
+
+
+def handled(img: Image.Image, offset: int, printed: float, dust: float) -> Image.Image:
+    """A panel after years of fingers: the print rubbed thin in patches (`printed`, 0–1), scratches,
+    dust along the scales (`dust`, 0–1). Works on the finished picture, so the drawing stays plain."""
+    size = max(img.size)
+    square = np.zeros((size, size, 3))
+    square[: img.height, : img.width] = np.asarray(img, dtype=np.float64)
+    ground = np.median(np.asarray(img, dtype=np.float64).reshape(-1, 3), axis=0)
+    thin = cut(periodic_noise(size, 14, offset), 0.5, 0.85) * (0.4 + 0.6 * periodic_noise(size, 150, offset + 1))
+    is_print = cut(np.abs(square - ground).max(axis=-1), 30, 90)
+    square += (ground - square) * (printed * thin * is_print)[..., None]
+    marks = (0.4 if printed else 0.12) * rubbed(size, 70, (0.01, 0.12), offset + 2, 0.1, 0.8)
+    marks = np.maximum(marks, dust * spots(size, 220, (0.5, 1.1), offset + 3))
+    square += (np.array([120.0, 117.0, 110.0]) - square) * np.clip(marks, 0, 1)[..., None]
+    out = np.clip(square[: img.height, : img.width], 0, 255).astype(np.uint8)
+    return Image.fromarray(out, "RGB")
 
 
 def shift_gate(size: int = 256) -> Image.Image:
@@ -374,40 +391,209 @@ def shift_gate(size: int = 256) -> Image.Image:
     for i, ch in enumerate("PRNDB"):
         y = big * (0.14 + 0.18 * i)
         text_center(draw, (big * 0.25, y), ch, font, RED if ch == "P" else (220, 224, 230))
-    return downsample(img, (size, size))
+    return handled(downsample(img, (size, size)), 80, printed=0.6, dust=0.45)
 
 
 # ---------------------------------------------------------------------------- materials
 
 
-def fabric_seat(size: int = 256) -> Image.Image:
-    """Dark grey melange weave (tileable)."""
-    coarse = periodic_noise(size, 10, 1)
-    fine = periodic_noise(size, 90, 2)
+def rubbed(size: int, count: int, length: tuple[float, float], offset: int, slant: float, spread: float) -> np.ndarray:
+    """Fine scratches that run on over the tile's edges: lengths in shares of the tile, 0–1."""
+    big = size * 2
+    layer = Image.new("L", (big, big), 0)
+    draw = ImageDraw.Draw(layer)
+    r = rng(offset)
+    for _ in range(count):
+        long = r.uniform(*length) * big
+        a = r.normal(slant, spread)
+        x, y = r.uniform(0, big, 2)
+        bend = r.normal(0, 0.12) * long
+        shade = int(255 * r.uniform(0.25, 1) ** 1.5)
+        dx, dy = math.cos(a) * long / 2, math.sin(a) * long / 2
+        pts = [(x - dx, y - dy), (x - dy / long * bend, y + dx / long * bend), (x + dx, y + dy)]
+        for ox in (-big, 0, big):
+            for oy in (-big, 0, big):
+                draw.line([(px + ox, py + oy) for px, py in pts], fill=shade, width=2 if shade > 200 else 1)
+    return np.asarray(downsample(layer, (size, size)), dtype=np.float64) / 255
+
+
+def spots(size: int, count: int, radius: tuple[float, float], offset: int) -> np.ndarray:
+    """Soft round marks (crumbs, drops, lint) that run on over the tile's edges, 0–1; radii in texels."""
+    layer = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(layer)
+    r = rng(offset)
+    for _ in range(count):
+        x, y = r.uniform(0, size, 2)
+        s = r.uniform(*radius)
+        shade = int(255 * r.uniform(0.3, 1))
+        for ox in (-size, 0, size):
+            for oy in (-size, 0, size):
+                draw.ellipse([x + ox - s, y + oy - s, x + ox + s, y + oy + s], fill=shade)
+    return np.asarray(layer.filter(ImageFilter.GaussianBlur(0.7)), dtype=np.float64) / 255
+
+
+def cut(field: np.ndarray, low: float, high: float) -> np.ndarray:
+    t = np.clip((field - low) / (high - low), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def picture(
+    base: tuple[int, int, int], lum: np.ndarray, *marks: tuple[np.ndarray, tuple[int, int, int]]
+) -> Image.Image:
+    """`base` × `lum`, with each mark's colour laid over it by its mask."""
+    rgb = np.array(base, dtype=np.float64)[None, None, :] * lum[..., None]
+    for mask, colour in marks:
+        m = np.clip(mask, 0, 1)[..., None]
+        rgb = rgb * (1 - m) + np.array(colour, dtype=np.float64) * m
+    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+
+
+def leather(size: int, cells: int, offset: int) -> np.ndarray:
+    """Hide: small plates with a fold round each (by the two nearest of `cells`² points), 0 in the folds … 1."""
+    r = rng(offset)
+    step = size / cells
+    gx, gy = np.meshgrid(np.arange(cells), np.arange(cells))
+    px = (gx + r.uniform(0.1, 0.9, gx.shape)) * step
+    py = (gy + r.uniform(0.1, 0.9, gy.shape)) * step
+    y, x = np.mgrid[0:size, 0:size].astype(np.float64)
+    ci, cj = (x // step).astype(int), (y // step).astype(int)
+    near = np.full((2, size, size), 1e9)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            i, j = ci + di, cj + dj
+            qx = px[j % cells, i % cells] + (i // cells) * size
+            qy = py[j % cells, i % cells] + (j // cells) * size
+            d = np.hypot(x - qx, y - qy)
+            near[1] = np.where(d < near[0], near[0], np.minimum(near[1], d))
+            near[0] = np.minimum(near[0], d)
+    return cut((near[1] - near[0]) / step, 0.02, 0.28)
+
+
+def fabric_seat(size: int = 512) -> Image.Image:
+    """Dark grey melange weave as it is after some years: threads of two greys, pilled and rubbed
+    pale in patches, a few stains with an edge, lint. Tileable; 0.5 m in cockpit.py."""
     y, x = np.mgrid[0:size, 0:size]
-    weave = 0.5 + 0.5 * np.sin(2 * np.pi * x / 4) * np.sin(2 * np.pi * y / 4)
-    lum = 0.55 * coarse + 0.3 * fine + 0.15 * weave
-    base = np.array([52, 54, 60], dtype=np.float64)
-    rgb = base[None, None, :] * (0.72 + 0.56 * lum[..., None])
-    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+    over = np.sin(np.pi * x / 3) * np.sin(np.pi * y / 3)
+    yarn = 0.6 * periodic_noise(size, 170, 2, (1, 0.15)) + 0.4 * periodic_noise(size, 170, 7, (0.15, 1))
+    lum = 0.62 + 0.12 * over + 0.75 * (yarn - 0.2)
+    rub = cut(periodic_noise(size, 5, 1), 0.5, 0.85)
+    fuzz = periodic_noise(size, 200, 8)
+    lum *= 0.92 + 0.3 * rub * (0.6 + 0.8 * fuzz)
+    blot = periodic_noise(size, 6, 9)
+    stain = 0.3 * cut(blot, 0.72, 0.78) + 0.25 * np.exp(-(((blot - 0.75) / 0.012) ** 2))
+    return picture(
+        (56, 58, 64),
+        lum,
+        (stain, (34, 31, 28)),
+        (0.35 * spots(size, 90, (0.8, 1.7), 10), (112, 110, 106)),
+        (0.35 * rubbed(size, 60, (0.01, 0.035), 11, 0, 2), (150, 146, 138)),
+    )
 
 
-def fabric_headliner(size: int = 128) -> Image.Image:
-    """Light grey knit headliner (tileable)."""
-    lum = 0.6 * periodic_noise(size, 60, 3) + 0.4 * periodic_noise(size, 14, 4)
-    base = np.array([188, 186, 180], dtype=np.float64)
-    rgb = base[None, None, :] * (0.9 + 0.16 * lum[..., None])
-    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+def leather_side(size: int = 512) -> Image.Image:
+    """Leatherette of the bolsters, the rim and the armrests: grain, creases worn pale, scuffs.
+    Tileable; 0.4 m in cockpit.py."""
+    grain = leather(size, 110, 20)
+    tone = periodic_noise(size, 4, 21)
+    crease = np.exp(-(((periodic_noise(size, 9, 22, (1, 0.3)) - 0.5) / 0.012) ** 2)) * cut(tone, 0.35, 0.8)
+    lum = (0.74 + 0.3 * grain) * (0.86 + 0.3 * tone)
+    return picture(
+        (44, 44, 47),
+        lum,
+        (0.45 * crease, (92, 86, 78)),
+        (0.3 * cut(periodic_noise(size, 12, 23), 0.68, 0.9), (72, 69, 65)),
+        (0.5 * rubbed(size, 90, (0.01, 0.07), 24, 0.6, 1.2), (98, 94, 88)),
+    )
 
 
-def plastic_grain(size: int = 256) -> Image.Image:
-    """Soft-touch dashboard plastic: fine leather-like grain on dark grey (tileable)."""
-    cells = periodic_noise(size, 40, 5)
-    pits = periodic_noise(size, 120, 6)
-    lum = 0.7 * np.abs(cells - 0.5) * 2 + 0.3 * pits
-    base = np.array([40, 42, 46], dtype=np.float64)
-    rgb = base[None, None, :] * (0.85 + 0.3 * lum[..., None])
-    return Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8), "RGB")
+def carpet(size: int = 512) -> Image.Image:
+    """Needle-punched carpet: tufts, trodden flat in patches, sand and grit in it. Tileable; 0.5 m."""
+    tuft = periodic_noise(size, 210, 30)
+    clump = periodic_noise(size, 45, 31)
+    trodden = cut(periodic_noise(size, 5, 32), 0.45, 0.85)
+    lum = 0.45 + 0.75 * tuft * (1 - 0.4 * trodden) + 0.35 * clump
+    grit = spots(size, 420, (0.6, 1.5), 33) * (0.35 + 0.65 * trodden)
+    return picture(
+        (40, 41, 45),
+        lum,
+        (0.4 * trodden * (0.5 + 0.5 * clump), (74, 66, 55)),
+        (0.8 * grit, (128, 116, 96)),
+        (0.4 * rubbed(size, 40, (0.01, 0.05), 34, 0, 2), (110, 104, 95)),
+    )
+
+
+def trim_plastic(size: int = 512) -> Image.Image:
+    """Hard moulded trim: spark-eroded grain, scratches from shoes, bags and nails, patches wiped
+    shiny. Light, because cockpit.py multiplies it by each trim's own colour. Tileable; 0.5 m."""
+    grain = periodic_noise(size, 150, 40)
+    tone = periodic_noise(size, 5, 41)
+    lum = 0.74 + 0.16 * grain + 0.16 * tone
+    long = rubbed(size, 70, (0.04, 0.3), 42, 0.15, 0.35)
+    short = rubbed(size, 160, (0.01, 0.05), 43, 0, 1.5)
+    return picture(
+        (226, 226, 228),
+        lum,
+        (0.3 * cut(periodic_noise(size, 8, 44), 0.62, 0.85), (150, 144, 134)),
+        (0.75 * np.maximum(long, 0.8 * short), (255, 255, 252)),
+    )
+
+
+def fabric_headliner(size: int = 256) -> Image.Image:
+    """Light grey knit headliner: loops, yellowed in patches, hand marks. Tileable; 0.5 m."""
+    y, x = np.mgrid[0:size, 0:size]
+    loops = 0.5 + 0.5 * np.sin(np.pi * x / 2) * np.sin(np.pi * y / 2)
+    lum = 0.9 + 0.05 * loops + 0.1 * periodic_noise(size, 90, 3)
+    aged = periodic_noise(size, 4, 4)
+    return picture(
+        (188, 186, 180),
+        lum,
+        (0.4 * cut(aged, 0.4, 0.95), (172, 162, 140)),
+        (0.22 * cut(periodic_noise(size, 9, 12), 0.72, 0.88), (120, 113, 102)),
+    )
+
+
+def plastic_grain(size: int = 512) -> Image.Image:
+    """Soft-touch dashboard plastic: hide-like grain, sun-bleached in patches, wiped, scratched
+    (tileable; 0.45 m in cockpit.py)."""
+    grain = leather(size, 130, 5)
+    pits = periodic_noise(size, 240, 6)
+    bleached = periodic_noise(size, 4, 13)
+    lum = (0.78 + 0.2 * grain + 0.1 * pits) * (0.9 + 0.24 * bleached)
+    return picture(
+        (41, 42, 46),
+        lum,
+        (0.22 * cut(periodic_noise(size, 10, 14), 0.6, 0.85), (70, 67, 62)),
+        (0.5 * rubbed(size, 90, (0.01, 0.09), 15, 0.1, 0.7), (88, 87, 85)),
+    )
+
+
+def cabin_wear(size: int = 512) -> Image.Image:
+    """What use leaves on every surface of the cabin, laid by place in the game (cabinWear.ts), not
+    by the parts' own UVs; not in the glb. R: dust with lint, G: hand grease (finger marks and
+    wiping strokes), B: scuffs. Tileable; 0.7 m."""
+    soft = periodic_noise(size, 7, 50)
+    dust = 0.25 + 0.5 * soft + 0.25 * periodic_noise(size, 120, 51)
+    # Wiped in strokes, and never to the corners: round clean patches read as camouflage.
+    dust *= 1 - 0.6 * cut(periodic_noise(size, 16, 52, (0.25, 1)), 0.45, 0.95)
+    dust = np.clip(dust + 0.5 * spots(size, 160, (0.6, 1.3), 53) + 0.5 * rubbed(size, 50, (0.01, 0.04), 54, 0, 2), 0, 1)
+    fingers = Image.new("L", (size, size), 0)
+    draw = ImageDraw.Draw(fingers)
+    r = rng(55)
+    for _ in range(26):
+        x, y = r.uniform(0, size, 2)
+        a = r.uniform(0, 2 * math.pi)
+        for k in range(int(r.integers(1, 5))):
+            fx, fy = x + 15 * k * math.cos(a), y + 15 * k * math.sin(a) - 5 * math.sin(k)
+            shade = int(r.uniform(90, 230))
+            for ox in (-size, 0, size):
+                for oy in (-size, 0, size):
+                    draw.ellipse([fx + ox - 5, fy + oy - 7, fx + ox + 5, fy + oy + 7], fill=shade)
+    grease = np.asarray(fingers.filter(ImageFilter.GaussianBlur(1.6)), dtype=np.float64) / 255
+    wiped = cut(periodic_noise(size, 30, 56, (0.12, 1)), 0.45, 0.8) * cut(soft, 0.3, 0.7)
+    grease = np.clip(np.maximum(grease, 0.55 * wiped) + 0.25 * periodic_noise(size, 5, 57), 0, 1)
+    scuff = np.maximum(rubbed(size, 120, (0.01, 0.12), 58, 0.1, 0.6), 0.7 * rubbed(size, 200, (0.005, 0.03), 59, 0, 2))
+    scuff = np.clip(scuff + 0.35 * cut(periodic_noise(size, 14, 60), 0.6, 0.85), 0, 1)
+    return Image.fromarray(np.round(np.stack([dust, grease, scuff], axis=-1) * 255).astype(np.uint8), "RGB")
 
 
 def speaker_grille(size: int = 128) -> Image.Image:
@@ -433,10 +619,14 @@ GENERATORS = {
     "telltales.png": telltales,
     "hvac_panel.png": hvac_panel,
     "shift_gate.png": shift_gate,
-    "fabric_seat.png": fabric_seat,
-    "fabric_headliner.png": fabric_headliner,
-    "plastic_grain.png": plastic_grain,
+    "fabric_seat.jpg": fabric_seat,
+    "fabric_headliner.jpg": fabric_headliner,
+    "plastic_grain.jpg": plastic_grain,
     "speaker_grille.png": speaker_grille,
+    "leather_side.jpg": leather_side,
+    "carpet.jpg": carpet,
+    "trim_plastic.jpg": trim_plastic,
+    "cabin_wear.png": cabin_wear,
 }
 
 
@@ -462,7 +652,8 @@ def main() -> None:
     images = {}
     for name, gen in GENERATORS.items():
         img = gen()
-        img.save(OUTPUT_DIR / name, optimize=True)
+        # The noisy tiles as JPEG: as PNG they made cockpit.glb 2.2 MB.
+        img.save(OUTPUT_DIR / name, **({"quality": 88} if name.endswith(".jpg") else {"optimize": True}))
         images[name] = img
         print(f"{name}: {img.width}x{img.height} {(OUTPUT_DIR / name).stat().st_size / 1024:.1f} KB")
     if len(sys.argv) > 1:
