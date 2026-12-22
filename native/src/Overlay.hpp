@@ -45,6 +45,8 @@ class Overlay {
     std::pair<float, float> atlasSize() const { return {atlas.w, atlas.h}; }
     // The 標準地図 tiles the map screens draw; none draws the play area alone.
     AtlasTiles* tiles = nullptr;
+    // macOS's 視差効果を減らす (the Web's prefers-reduced-motion): the seals neither slam nor shake.
+    bool still = false;
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
@@ -62,6 +64,8 @@ class Overlay {
     // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
     std::shared_ptr<ToolbarPicture> toolbarPicture;
     int toolbarRedraws = 0;
+    // The number of the last seal logged as drawn (stamp_drawn).
+    int stampLogged = -1;
     struct Painter;
 };
 } // namespace tokyo

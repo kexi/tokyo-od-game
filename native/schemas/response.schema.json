@@ -1234,6 +1234,37 @@
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
           "additionalProperties": false
         },
+        "stamp": {
+          "description": "判子 (src/game/stamp.ts): count stamped this run, live on the screen now, and the newest of those (null when none is shown). Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "live": { "type": "integer", "minimum": 0 },
+            "last": {
+              "type": ["object", "null"],
+              "properties": {
+                "text": {
+                  "description": "The large word: a violation's short name, or 確認標章 / 放置違反金 …",
+                  "type": "string"
+                },
+                "sub": { "description": "The small line under it, empty for a violation", "type": "string" },
+                "severe": { "type": "boolean" },
+                "ageS": {
+                  "description": "Seconds since it was stamped, on the menu clock (it runs while paused)",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "dx": { "description": "Offset from the screen's centre, CSS px", "type": "number" },
+                "dy": { "type": "number" },
+                "angleDeg": { "type": "number" }
+              },
+              "required": ["text", "sub", "severe", "ageS", "dx", "dy", "angleDeg"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["count", "live", "last"],
+          "additionalProperties": false
+        },
         "notice": {
           "type": "string"
         },

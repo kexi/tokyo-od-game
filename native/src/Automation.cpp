@@ -1204,6 +1204,25 @@ string token(const Json& row, const char* key, const string& fallback) {
     return valid ? value : fallback;
 }
 } // namespace
+namespace {
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+Json stampState(const Game& g) {
+    Json last = nullptr;
+    const bool shown = !g.stamps.empty();
+    if (shown) {
+        const auto& s = g.stamps.back();
+        const auto place = stampPlace(s.index);
+        last = {{"text", s.main},
+                {"sub", s.sub},
+                {"severe", s.severe},
+                {"ageS", rounded(g.menuTime - s.born)},
+                {"dx", place.dx},
+                {"dy", place.dy},
+                {"angleDeg", place.angleDeg}};
+    }
+    return {{"count", g.stampCount}, {"live", g.stamps.size()}, {"last", std::move(last)}};
+}
+} // namespace
 Json Automation::state() const {
     const auto& g = *game;
     const auto& d = g.driver;
@@ -1347,6 +1366,7 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"stamp", stampState(g)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},

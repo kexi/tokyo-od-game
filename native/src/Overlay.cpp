@@ -1031,19 +1031,53 @@ struct Overlay::Painter {
     }
     void render() {
         const auto& arrival = game.environment.arrival;
-        if (!arrival) {
-            page();
-            return;
-        }
         // Not the page under it: its buttons would still take clicks.
-        if (arrival->opaque()) {
+        const bool covered = arrival && arrival->opaque();
+        if (covered) {
             cover(*arrival);
             return;
         }
-        page();
+        shakenPage();
+        stamps();
+        if (!arrival)
+            return;
         paint.beginLayer(arrival->opacity());
         cover(*arrival);
         paint.endLayer();
+    }
+    // The seals over the page (the Web's #stamps covers it), oldest first.
+    void stamps() {
+        for (const auto& s : game.stamps) {
+            const auto began = std::chrono::steady_clock::now();
+            const bool drawn = paintStamp(paint, s, game.menuTime - s.born, w, h, ui.still);
+            // Once a seal, the first time it shows. Why not every drawing: a seal is drawn on each of the
+            // HUD's 30 redraws a second for 3 s, and the cost hardly changes as it moves.
+            const bool first = drawn && s.index > ui.stampLogged;
+            if (!first)
+                continue;
+            ui.stampLogged = s.index;
+            log("stamp_drawn", {{"seal", s.main},
+                                {"severe", s.severe},
+                                {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                   std::chrono::steady_clock::now() - began)
+                                                   .count()}});
+        }
+    }
+    // The page jolted as a seal lands, the seals themselves held still (the Web shakes #scene under
+    // #stamps). Why the HUD and not the 3D view the Web shakes: the view is the Metal frame, and moving
+    // it would take an offset through the frame, the optics uniforms and the resolve pass for 0.22 s
+    // of 3 px (knowledge/mac-stamp.md). The buttons' regions stay put: they are logical rectangles.
+    void shakenPage() {
+        const Point shake = stampViewShake(game.stamps, game.menuTime, ui.still);
+        const bool shaking = shake.x != 0 || shake.z != 0;
+        if (!shaking) {
+            page();
+            return;
+        }
+        paint.save();
+        paint.translate(shake.x, shake.z);
+        page();
+        paint.restore();
     }
     void page() {
         switch (game.screen) {
