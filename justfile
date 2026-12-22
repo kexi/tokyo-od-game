@@ -270,16 +270,19 @@ check-mac-farlights: build-mac
 
 # 画質の高・低・最高と影の大きさ、雨の夜の空の映り込み・夜の窓・雨の路面の切り替え、晴れの昼と保存の地図のアンダーパスの映り込みなしを Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒・各面の段の実効値、作り直した影の地図と映り込みで同じ絵になること、明るさの増減を検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する
 check-mac-graphics tiles=".qa/mac/tiles": build-mac
-    @mkdir -p .qa/mac
-    @out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
-    @out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/studio-underpass >.qa/mac/studio-underpass.jsonl
+    @rm -rf .qa/mac/graphics-shots
+    @mkdir -p .qa/mac/graphics-shots
+    @out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
+    @out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass >.qa/mac/studio-underpass.jsonl
     @rm -rf .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
     @for level in high low off; do out/drive --benchmark --renderer metal4 --preset drive --frames 600 --reflections $level --out .qa/mac/reflections-$level >/dev/null || exit 1; done
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -DSHELTER=.qa/mac/studio-underpass.jsonl -DREFLECT_HIGH=.qa/mac/reflections-high/benchmark.json -DREFLECT_LOW=.qa/mac/reflections-low/benchmark.json -DREFLECT_OFF=.qa/mac/reflections-off/benchmark.json -P native/tests/CheckGraphics.cmake
-    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
-    @env TOKYO_RENDERER=direct out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/studio-underpass-direct >.qa/mac/studio-underpass-direct.jsonl
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass-direct >.qa/mac/studio-underpass-direct.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -DSHELTER=.qa/mac/studio-underpass-direct.jsonl -P native/tests/CheckGraphics.cmake
+    @rm -rf .qa/mac/graphics-shots .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
     env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --reflections off --windows flat --wet-roads simple --out .qa/mac/compare-low
+    @rm -rf .qa/mac/compare-low
     out/drive --check-schema log .qa/logs/latest.jsonl
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
