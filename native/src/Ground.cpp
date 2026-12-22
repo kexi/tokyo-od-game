@@ -223,8 +223,9 @@ vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now, b
         order[size_t(i)] = i;
     std::stable_sort(order.begin(), order.end(),
                      [&](int a, int b) { return plan_.wants[size_t(a)].ring < plan_.wants[size_t(b)].ring; });
+    // reserve しない: デスクトップは毎フレームここを通り、写真が揃った後は要求が 0 件なので、
+    // 先に確保すると何も積まないフレームでも毎回ヒープを確保して捨てることになる。
     vector<Request> requests;
-    requests.reserve(slots);
     for (const int i : order) {
         auto& slot = slots_[size_t(i)];
         const auto& want = plan_.wants[size_t(i)];
