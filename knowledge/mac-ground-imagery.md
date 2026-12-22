@@ -8,6 +8,10 @@ stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-22T19:17:00Z }
 verified:
   - {
+      by: "process:デスクトップ版を HOME を差し替えて 70 秒起動し、ground_streamed（chunks 25・tiles 256・missing 0）が出ること、--offline の 25 秒では imagery_* も ground_streamed も出ないことを確かめた",
+      at: 2026-12-22T21:57:00Z,
+    }
+  - {
       by: "process:just test-mac（drive-tests checkGround の checkFeed・checkCredits を足した後。Feed・Loader・Overlay の 8 か所を 1 つずつ消す変異でどれも落ちることも確かめた）",
       at: 2026-12-22T21:45:00Z,
     }
@@ -126,7 +130,7 @@ Web はチャンク（z15 タイル 1 枚、東京で約 990 m）ごとに、子
 
 確かめたこと（11-C）: drive-tests の `checkLoader` で次を確かめた。中心に近い要求が先に取られること。新しい様式が届くまで古い写真を描くこと。切り替えた後に届いた旧様式の結果は描かず、列の旧様式は手放すこと。例外は失敗として返ること。25 件を積んで破棄しても積んだ分を取り切らずに止まること（他のビルドと並ぶので上限は緩くした。手元では 1〜2 件、500 ms 未満）。`checkGroundSwitch` で次を確かめた。photo → plateau → photo とトーストが ja.ts どおりになること。通信 OFF でも切り替わること。保存と読み込みの後は photo に戻ること。Elevation と Ground が互いに触れないこと。キー 2・F2・6・F6 の割り当て。ctest の `ground-api` では `action ground` を 2 回と `elevation` の通知を見た。API の撮影では、HUD の出典がミニマップ・速度計・下部のボタン（ツールバー OFF）に重ならないこと（1920 × 1080 と 1100 × 860）、操作一覧の「8 2 6」の行と出典画面の PLATEAU の行が枠に収まることを目で見た。デスクトップ版は HOME を差し替えて起動し、起動直後のタイトル画面の目の周りで `imagery_loaded` が z18 の中心 1 枚から z17 の 8 枚、z16 の 16 枚の順に出て、欠けが 0 であることを見た（1 枚 37〜358 ms）。`--offline`（通信 OFF と同じく `game.streaming()` が false）で 25 秒起動すると、`imagery_*` は 1 行も出なかった。キーの 2 を送る手段（アクセシビリティの許可）が無かったので、デスクトップで切り替えて古い写真から置き換わる様子と、走行中に設定で通信を OFF にした後の様子は見ていない。そのログは SIGTERM で止めたので `session_end` が無く、`--check-schema log` はそれ以外の 100 行を通した。
 
-確かめたこと（11-C のレビュー後）: drive-tests の `checkFeed` で `ground::Feed` を偽の取得（Gate）で 1 フレームずつ回し、次を確かめた。通信 ON で 25 チャンクが 1 回ずつ取られてレンダラに渡り、変化が無ければ渡し直さず、`ground_streamed` が 1 行（asked 25、uploadUs はアップロード 1 ms × 25 以上）出ること。通信 OFF の間は取得が 1 回も呼ばれず（様式を替えても）、ON に戻すと 25 件が要求されること。列に積んだまま通信 OFF にすると取得中の 1 件しか取られず、ON に戻すと残りが要求し直されること。列に積んだまま様式を替えると旧様式は取得中の 1 件だけで、新様式が 25 件取られ、さらに替えると届くまで全チャンクが古い写真のまま（数えない）で、届いたら全部差し替わること。窓が 7 km 動くと、出たチャンクは取得中の 1 件しか取られないこと。`checkLoader` 側では、受け取り待ちの結果だけでも `busy()` が true のこと、`stop()` の後に投げた例外は `imagery_failed` にならず、そうでない例外は所要時間つきで出ること。`checkCredits` で、出典画面の行がオルソ画像と配信サービスの名前を含むこと、走行 HUD を画素で比べ、写真があるときだけ下端中央（ミニマップと速度計の間）に出典が載り、他の画素は変わらないことを確かめた。消すと落ちるかも確かめた（変異）: Feed の submit・drop の後の release・通信 OFF の扱い・setGround の呼び出し、Loader の `busy()` の受け取り待ち・stop 後の記録の抑止、Overlay の `sources()` の呼び出しと写真の条件を 1 つずつ消すと、どれも drive-tests が落ちた。
+確かめたこと（11-C のレビュー後）: drive-tests の `checkFeed` で `ground::Feed` を偽の取得（Gate）で 1 フレームずつ回し、次を確かめた。通信 ON で 25 チャンクが 1 回ずつ取られてレンダラに渡り、変化が無ければ渡し直さず、`ground_streamed` が 1 行（asked 25、uploadUs はアップロード 1 ms × 25 以上）出ること。通信 OFF の間は取得が 1 回も呼ばれず（様式を替えても）、ON に戻すと 25 件が要求されること。列に積んだまま通信 OFF にすると取得中の 1 件しか取られず、ON に戻すと残りが要求し直されること。列に積んだまま様式を替えると旧様式は取得中の 1 件だけで、新様式が 25 件取られ、さらに替えると届くまで全チャンクが古い写真のまま（数えない）で、届いたら全部差し替わること。窓が 7 km 動くと、出たチャンクは取得中の 1 件しか取られないこと。`checkLoader` 側では、受け取り待ちの結果だけでも `busy()` が true のこと、`stop()` の後に投げた例外は `imagery_failed` にならず、そうでない例外は所要時間つきで出ること。`checkCredits` で、出典画面の行がオルソ画像と配信サービスの名前を含むこと、走行 HUD を画素で比べ、写真があるときだけ下端中央（ミニマップと速度計の間）に出典が載り、他の画素は変わらないことを確かめた。消すと落ちるかも確かめた（変異）: Feed の submit・drop の後の release・通信 OFF の扱い・setGround の呼び出し、Loader の `busy()` の受け取り待ち・stop 後の記録の抑止、Overlay の `sources()` の呼び出しと写真の条件を 1 つずつ消すと、どれも drive-tests が落ちた。デスクトップ版を HOME を差し替えて 70 秒起動すると、`imagery_loaded` が z18 × 1・z17 × 8・z16 × 16 の後に `ground_streamed`（asked 25・chunks 25・tiles 256・missing 0、約 1.63 s、uploadUs 10612）が 1 行出た。`--offline` で 25 秒起動すると `imagery_*` も `ground_streamed` も出なかった。どちらも SIGTERM で止めたので `session_end` が無く、`--check-schema log` はその 1 件だけで落ちた（キーの 2 を送れないので、切替と正常終了はまだ目で見ていない）。
 
 # Web と違う所・未決（11-C）
 
