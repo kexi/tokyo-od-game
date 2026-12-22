@@ -1,25 +1,5 @@
-import { Mesh, MeshStandardMaterial, type Material, type Node, type Object3D } from "../gpu";
-import {
-  abs,
-  attribute,
-  clamp,
-  exp,
-  float,
-  materialColor,
-  materialRoughness,
-  max,
-  mix,
-  positionGeometry,
-  select,
-  smoothstep,
-  texture,
-  varying,
-  vec2,
-  vec3,
-  vec4,
-} from "../gpu/shader";
-import wearUrl from "../../assets/cockpit/textures/cabin_wear.png?url";
-import { groundTile } from "../world/groundWear";
+import { Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
+import { type Handled, type Rub, wearByHand } from "../world/handledWear";
 
 /**
  * What the driver has done to the cabin. The pictures in cockpit.glb say what a stuff is like after some
@@ -29,24 +9,8 @@ import { groundTile } from "../world/groundWear";
  * the car moves.
  */
 
-/** m the wear tile covers (scripts/textures/cockpit_textures.py, cabin_wear). */
-const TILE = 0.7;
-/** In the light they are seen in (linear). */
-const DUST = [0.2, 0.185, 0.16] as const;
-const SCUFF = [0.13, 0.125, 0.115] as const;
-const MUD = [0.075, 0.058, 0.04] as const;
-
-type Stuff = {
-  /** How much dust lies on what faces up: 1 for what is never wiped. */
-  dust: number;
-  /** How much a scrape shows on it. */
-  scuff: number;
-  /** How much hand grease shows on it, as a change of its gloss. */
-  grease: number;
-};
-
 /** By the material's name in cockpit.glb. What is not here (glass, dials, lamps, mirrors, seals) stays clean. */
-const STUFFS: Readonly<Record<string, Stuff>> = {
+const STUFFS: Readonly<Record<string, Handled>> = {
   Dash: { dust: 0.55, scuff: 0.35, grease: 0.25 },
   DashTrim: { dust: 0.5, scuff: 0.6, grease: 0.35 },
   DoorTrim: { dust: 0.35, scuff: 0.7, grease: 0.3 },
@@ -64,17 +28,6 @@ const STUFFS: Readonly<Record<string, Stuff>> = {
   Pillar: { dust: 0.1, scuff: 0.25, grease: 0.15 },
   HVACPanel: { dust: 0.35, scuff: 0.3, grease: 0.6 },
   ShiftGate: { dust: 0.6, scuff: 0.4, grease: 0.3 },
-};
-
-/** shine: polished by skin; fade: rubbed pale; mud: brought in under the shoes; scrape: knocked by shoes and nails. */
-type Use = "shine" | "fade" | "mud" | "scrape";
-type Rub = {
-  on: readonly string[];
-  use: Use;
-  /** The middle of the place, and how far it reaches each way (m): a soft ellipsoid. */
-  at: readonly [number, number, number];
-  reach: readonly [number, number, number];
-  much: number;
 };
 
 /** The car's left is +X, so the driver sits at −X (cockpit.py, DRIVER_X). */
@@ -132,63 +85,6 @@ const WHEEL_RUBS: readonly Rub[] = [
   { on: ["Grip"], use: "shine", at: [0, -0.03, -0.06], reach: [0.05, 0.03, 0.03], much: 0.5 },
 ];
 
-function share(rubs: readonly Rub[], use: Use, at: Node<"vec3">): Node<"float"> | null {
-  let sum: Node<"float"> | null = null;
-  for (const rub of rubs) {
-    if (rub.use !== use) continue;
-    const d = at.sub(vec3(...rub.at)).div(vec3(...rub.reach));
-    const here = exp(d.dot(d).negate()).mul(rub.much);
-    sum = sum ? max(sum, here) : here;
-  }
-  return sum;
-}
-
-/** Lays a cabin material's wear on it. `rubs` are those of the part's own frame. */
-function wear(m: MeshStandardMaterial, stuff: Stuff, rubs: readonly Rub[]): void {
-  const at = varying(positionGeometry);
-  const normal = varying(attribute<"vec3">("normal", "vec3"));
-  const n = abs(normal);
-  const side = select(n.x.greaterThan(n.z), at.zy, at.xy);
-  const tile = texture(
-    cabinTile(),
-    select(n.y.greaterThan(0.7), at.xz, side).div(TILE).add(vec2(0.31, 0.17)),
-  ).rgb;
-  const mine = rubs.filter((rub) => rub.on.includes(m.name));
-  const [shine, fade, mud, scrape] = (["shine", "fade", "mud", "scrape"] as const).map((use) =>
-    share(mine, use, at),
-  );
-
-  let colour: Node<"vec3"> = materialColor.rgb;
-  let rough: Node<"float"> = materialRoughness;
-  if (fade) {
-    // Threads and hide go pale unevenly: along the scuffs first.
-    const pale = clamp(fade.mul(tile.b.mul(0.8).add(0.45)), 0, 1);
-    colour = mix(colour, colour.mul(1.7).add(0.012), pale);
-  }
-  if (shine) {
-    const worn = clamp(shine.mul(tile.g.mul(0.5).add(0.65)), 0, 1);
-    colour = mix(colour, colour.mul(0.72), worn);
-    rough = mix(rough, 0.24, worn);
-  }
-  const scuffs = tile.b.mul(scrape ? scrape.mul(0.9).add(0.22) : 0.22).mul(stuff.scuff);
-  colour = mix(colour, vec3(...SCUFF), clamp(scuffs, 0, 0.8));
-  if (mud) colour = mix(colour, vec3(...MUD), clamp(mud.mul(tile.r.mul(0.9).add(0.25)), 0, 0.8));
-  if (stuff.grease > 0) rough = rough.add(tile.g.sub(0.3).mul(0.4 * stuff.grease));
-  if (stuff.dust > 0) {
-    // What faces up holds it; hands and sleeves keep the shiny places clean.
-    const lies = smoothstep(0.35, 0.9, normal.y)
-      .mul(tile.r)
-      .mul(shine ? float(1).sub(clamp(shine, 0, 1)) : 1);
-    colour = mix(colour, vec3(...DUST), clamp(lies.mul(stuff.dust * 0.42), 0, 0.6));
-    rough = mix(rough, 0.95, clamp(lies.mul(stuff.dust), 0, 1));
-  }
-  m.colorNode = vec4(colour, materialColor.a);
-  m.roughnessNode = clamp(rough, 0.05, 1);
-}
-
-let tile: ReturnType<typeof groundTile> | null = null;
-const cabinTile = () => (tile ??= groundTile(wearUrl, false));
-
 /** Materials that take wear, by the frame their part stands in: the wheel turns, the rest is the cabin. */
 export function wearCabin(root: Object3D): void {
   const wheel = root.getObjectByName("SteeringWheel");
@@ -211,7 +107,7 @@ export function wearCabin(root: Object3D): void {
       let own = done[frame].get(m);
       if (!own) {
         const c = m.clone();
-        wear(c, stuff, onWheel ? WHEEL_RUBS : isStill ? RUBS : []);
+        wearByHand(c, stuff, { rubs: onWheel ? WHEEL_RUBS : isStill ? RUBS : [] });
         done[frame].set(m, (own = c));
       }
       return own;

@@ -476,6 +476,7 @@ class Part:
                 profile=0.5,
                 affect="EDGES",
                 clamp_overlap=True,
+                material=-1,  # the default, 0, paints the rounding in the first material of the mesh
             )
         return faces
 
