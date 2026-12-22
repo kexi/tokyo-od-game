@@ -1,0 +1,7 @@
+{"op":"start"}
+{"op":"configure","time":"day","traffic":false,"weekday":1}
+{"op":"warp","lat":35.7068,"lon":139.647}
+{"op":"capture","name":"koenji-wires","requestId":"koenji-wires"}
+{"op":"configure","time":"night"}
+{"op":"capture","name":"koenji-wires-night","requestId":"koenji-wires-night"}
+{"op":"shutdown"}

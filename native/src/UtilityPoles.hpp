@@ -56,6 +56,40 @@ struct Site {
     // SHIFTS along the street it took: what a City rebuilt round another centre may undo.
     float pushed = 0;
     int shift = 0;
+    // The carriageway the foot stands beside, as the poles measure it (poleWidth): a 引込線 across the
+    // street looks for a wall beyond its far edge.
+    float width = 0;
+};
+// Wires hang between two poles (indices into Plan::poles): along a street or round a junction's
+// corner and across it (utilityPoles.ts spanSteps). `crossing` when the two lie on opposite sides of a
+// carriageway the span passes over.
+struct Span {
+    int a = -1, b = -1;
+    bool crossing = false;
+};
+// A 引込線 from a pole to a wall behind it or across the street: where on the wall it ends (the ground
+// there plus DROP_LINE.behind or .across).
+struct Drop {
+    int pole = -1;
+    Point to;
+    float top = 0;
+    bool across = false;
+};
+enum class WireClass { High, Low, Comm, Drop };
+// Where a wire is held in the pole's frame: `y` up from its foot, `z` along toRoad from its axis.
+struct Hold {
+    WireClass cls;
+    float y, z;
+};
+// One wire in the world: from (a, ya) to (b, yb), sagging `sag` at its middle (a parabola).
+struct Wire {
+    WireClass cls;
+    Point a, b;
+    float ya, yb, radius, sag;
+};
+// A wire's run in plan between two poles (utilityPoles.ts WireRun).
+struct WireRun {
+    Point a, b;
 };
 // A station that took no pole: where its unshifted foot would stand on the GSI-based edge, its seed,
 // why (the first reason over the shifts), and how far PLATEAU's 車道部 had moved the foot that met it.
@@ -74,6 +108,9 @@ struct Plan {
     // The graph nodes at the start and the end of each street the poles stand along.
     vector<std::array<int, 2>> ends;
     std::array<int, size_t(Skip::Count)> skipped{};
+    // The spans the wires hang in, and the 引込線, both for the whole plan.
+    vector<Span> spans;
+    vector<Drop> drops;
     // How long plan() took, for utility_poles_placed.
     int64_t durationUs = 0;
     int count(Skip why) const { return skipped[size_t(why)]; }
@@ -103,6 +140,37 @@ vector<float> poleStations(float length, float spacing, float fromReach, float t
 // another centre can gain or lose the odd pole, and its fit, made over the inner nine tiles alone, can
 // carry a foot a few decimetres along with the road it draws (knowledge/utility-poles.md).
 Plan plan(const City& city, const StreetPlan& street, float radius);
+// Every wire's hold on a pole (utilityPoles.ts wireHolds("full")): three 高圧 on the 腕金, three 低圧
+// and two 通信 on their racks.
+vector<Hold> wireHolds();
+// Each wire's run in plan, one a span for every distance from the axis a class is held at (to 0.1 m):
+// where the wires lie over the street, for the furniture that must keep under or off them.
+vector<WireRun> wireRuns(const Plan& plan);
+// Height below the chord at `t` of a span `length` long sagging `ratio` of it (a parabola).
+float sagAt(float t, float length, float ratio = SAG_RATIO);
+// The lowest point of a wire from height ya to yb over a span `length` long.
+float lowestOfSpan(float ya, float yb, float length, float ratio = SAG_RATIO);
+// The span's wires: the three 高圧 paired by where they lie across the span, so two poles facing each
+// other across the street do not cross them, then the 低圧 and the 通信 hold for hold.
+vector<Wire> wiresOf(const Plan& plan, const Span& span);
+vector<Wire> wiresBetween(const Site& a, const Site& b);
+// The least height of the wires over the ground under them (City::surfaceHeight), at CLEARANCE_STEPS
+// pieces of each: of them all and where, and of the power lines (高圧 and 低圧) alone. Eight pieces take
+// the middle, where the sag is deepest, and are 5.6 m apart at most, about the DEM's sample (4.8 m at
+// z15). Why not 16: twice the plan's time for ground the DEM does not resolve.
+inline constexpr int CLEARANCE_STEPS = 8;
+// The audit looks at four times the pieces (1.4 m apart at most). Why not the plan's eight: the audit
+// would then see only the points the plan already kept over 5 m, and a crest between them would pass.
+inline constexpr int AUDIT_CLEARANCE_STEPS = 32;
+struct Clearance {
+    float lowest = 1e6f, power = 1e6f;
+    Point at;
+};
+Clearance clearanceOf(const City& city, const vector<Wire>& wires, int steps = CLEARANCE_STEPS);
+// The 引込線 from the lowest 低圧 hold to its wall.
+Wire wireOf(const Plan& plan, const Drop& drop);
+// How many of the plan's poles no span reaches.
+int unwired(const Plan& plan);
 // Stands the poles planStreet() took into city.street (its `utility`): each a post of kind "utilityPole"
 // (so the kerbside and the street trees keep off it and the street audit sees it) and a wall round its
 // foot, and logs utility_poles_placed.

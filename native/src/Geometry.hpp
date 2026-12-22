@@ -47,6 +47,10 @@ struct Mesh {
     void box(F3 base, Point forward, float w, float h, float len, F4 tint, uint32_t kind);
     void pole(F3 a, F3 b, float r, F4 tint, uint32_t kind = Matte, int sides = 8);
     void strip(Point a, Point b, float ya, float yb, float w, F4 color, uint32_t type, uint32_t texture = 0);
+    // A wire from a to b sagging `sag` at its middle (a parabola), cut into `pieces`: (pieces + 1) pairs
+    // of vertices on its centreline, each carrying the tangent as its normal and ± the radius in uv.x,
+    // which the shader pushes apart across the view (Drive.metal stretchWire).
+    void wire(F3 a, F3 b, float radius, float sag, F4 tint, int pieces);
 };
 void drawUnderpass(Mesh& mesh, const City& city, const Road& r, int asphalt, float distance);
 struct Joint {
