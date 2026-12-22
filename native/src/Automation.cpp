@@ -942,7 +942,7 @@ Json surroundings(const Game& game, const Json& request) {
                           {"opposing", road.lanes(-match.step.sign)},
                           {"leftOfCenterM", match.side},
                           {"laneCenterM", road.laneOffset(match.step.sign)},
-                          {"noUturn", road.noUturn},
+                          {"noUturn", road.inForce(rules::noUturnCode, game.ruleClock())},
                           {"closed", road.closed()},
                           {"closureKind", road.closure},
                           {"roadEndM", road.length() - match.along}};

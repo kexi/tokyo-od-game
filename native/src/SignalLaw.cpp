@@ -282,7 +282,7 @@ bool SegmentLaw::turnedBack(const Graph& graph, const SegmentSample& sample) {
     const bool flipped = heading && heading->chain == chain && heading->way != way &&
                          sample.seconds - heading->at < law::uturnWithinMs / 1000;
     heading = Heading{chain, way, sample.seconds};
-    return flipped && road.noUturn;
+    return flipped && road.inForce(rules::noUturnCode, sample.at);
 }
 
 SignalSample routeSample(const Graph& graph, const Route& route, float at, float kmh, float seconds,

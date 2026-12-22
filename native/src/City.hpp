@@ -177,6 +177,45 @@ struct Polygon {
     vector<Ring> rings;
 };
 enum class RoadForm { Street, Bridge, Viaduct, Embankment, Cut, Tunnel };
+// The moment the JARTIC hours are read at (src/time/ruleTime.ts GameClock): the minute of the day and
+// the weekday, 0 Sunday ... 6 Saturday. Why no 祝日 as the Web's has: native keeps no holiday calendar,
+// and the day codes are read as the city has always read them (RuleTime::inForce).
+struct RuleClock {
+    int minutes = 720, weekday = 1;
+};
+// A window of a JARTIC row's hours: minutes of the day (start > end runs over midnight) and the spec's
+// 曜日コード (0 every day).
+struct RuleWindow {
+    int start = 0, end = 1440, day = 0;
+    bool operator==(const RuleWindow&) const = default;
+};
+// When a JARTIC row holds (src/time/ruleTime.ts RuleTime): within any of `on` (none: always) and none
+// of `off`.
+struct RuleTime {
+    vector<RuleWindow> on, off;
+    bool operator==(const RuleTime&) const = default;
+    bool inForce(RuleClock at) const;
+};
+// One JARTIC section code on a road (src/world/roads.ts Segment.rules), with its hours and the ways
+// along the road it covers: forward (a to b, the road's left side in left-hand traffic) and backward.
+// `samples`: the points the road was asked at (City.cpp sampleShares) that found it, one bit each.
+// Why each hour apart and not the first vote's alone, as applyRegulations keeps: rows of one code with
+// other hours on the same street (a 7-9 row by a 17-19 one) would leave the street at the first one's.
+struct SectionRule {
+    int code = 0;
+    RuleTime time;
+    bool forward = true, backward = true;
+    std::uint8_t samples = 0xff;
+};
+// The ways along a road a JARTIC section row covers (regulations.ts sectionSides, laneSectionMatcher):
+// a lane row (24, 1112) drawn on one side covers ONE_SIDED_ROW_SIDE of its own coordinate order, so the
+// road's forward way (its left) where the row runs along the road; any other row, both ways. `second`:
+// the row's second number (BOTH_WAYS_ROW for both sides); `along`: the row's direction · the road's.
+struct SectionWays {
+    bool forward = true, backward = true;
+    bool operator==(const SectionWays&) const = default;
+};
+SectionWays sectionWays(int code, int second, float along);
 struct Road {
     Point a, b;
     int from = -1, to = -1;
@@ -226,7 +265,15 @@ struct Road {
     }
     float rim(Point p) const { return mix(rim0, rim1, fraction(p, a, b)); }
     bool stopForward = false, stopBack = false, posted = false;
-    bool parking = false, stopping = false, noUturn = false, slow = false;
+    // The JARTIC sections on the road (City.cpp matchSections) and how many of the sample points must
+    // find a code (applyRegulations' Math.ceil(n / 2)).
+    vector<SectionRule> sections;
+    std::uint8_t sectionQuorum = 1;
+    // A section code holds here at `at` (src/rules/sections.ts ruleInForce), for travel along `sign`
+    // (0: either way, which every code but the bus lanes' is).
+    bool inForce(int code, RuleClock at, int sign = 0) const;
+    // A code over the whole road at all hours, or at `time`, along `sign` (0 both ways).
+    void addSection(int code, RuleTime time = {}, int sign = 0);
     int closure = 0;
     // The chunk of City::decks a deck piece was cut from; -1 off the expressway and on a connector.
     int chunk = -1;
@@ -395,8 +442,26 @@ struct Graph {
     // a chain number lets go of it when the survey changes (Game::changeCity).
     struct ChainLink {
         int chain = -1, sign = 1;
+        // How far along the chain (its way) the road begins.
+        float start = 0;
     };
     vector<ChainLink> chainLinks;
+    // Each chain's roads in its order, its end nodes (-1 for a road of a graph never built) and length.
+    struct ChainSpan {
+        vector<int> roads;
+        int first = -1, last = -1;
+        float length = 0;
+    };
+    vector<ChainSpan> chainSpans;
+    // Where `p` falls on `chain` (the Web build's RoadGraph.nearestOn): how far along its way, and how
+    // far left (+) of that way, and the surveyed width there; none if the chain has no road.
+    struct OnChain {
+        float along = 0, side = 0, width = 0;
+    };
+    std::optional<OnChain> onChain(int chain, Point p) const;
+    // The moment the section rules on the roads are read at by whatever has no clock of its own (route
+    // planning, the traffic, the kerbside plan): the moment the City was built for.
+    RuleClock rulesAt;
     // The chain of `edge`; a road of a graph never built has a chain of its own.
     ChainLink chainOf(int edge) const {
         const bool linked = edge >= 0 && size_t(edge) < chainLinks.size();

@@ -27,6 +27,14 @@ const WALK = 1.25; // m/s
 const SPAWN_DISTANCE = 70;
 const PHOTO_TIMES = [3, 8, 13]; // seconds into the check; three shots as the terminal requires
 const STICKER_AT = 17;
+/** Patrols pass every so often: the first after this long, or up to PATROL_SPREAD_MS later. */
+const PATROL_SOONEST_MS = 30_000;
+const PATROL_SPREAD_MS = 60_000;
+/** How near the kerb beside the car the pair stops (m). */
+const ARRIVED_M = 0.6;
+/** How far they walk off afterwards, and how near its end they are gone (m). */
+const LEAVE_M = 45;
+const GONE_M = 1;
 
 const UNIFORM = 0x9be3c4; // peppermint green
 const capMaterial = new MeshStandardMaterial({ color: 0x7fd0ae, roughness: 0.7 });
@@ -75,8 +83,7 @@ export class ParkingPatrol {
         this.due = null;
         return null;
       }
-      // Patrols pass every so often; somewhere between half a minute and a minute and a half.
-      this.due ??= now + 30_000 + Math.random() * 60_000;
+      this.due ??= now + PATROL_SOONEST_MS + Math.random() * PATROL_SPREAD_MS;
       if (now < this.due) return null;
       this.spawn(kerb, along);
       return null;
@@ -89,7 +96,7 @@ export class ParkingPatrol {
       }
     }
     if (this.state === "approaching") {
-      const arrived = this.walkTo(dt, this.target, 0.6);
+      const arrived = this.walkTo(dt, this.target, ARRIVED_M);
       if (arrived) {
         this.state = "confirming";
         this.checkStart = now;
@@ -119,7 +126,7 @@ export class ParkingPatrol {
         this.leave(along ?? new Vector3(1, 0, 0));
       }
     } else if (this.state === "leaving") {
-      if (this.walkTo(dt, this.exit, 1)) this.clear();
+      if (this.walkTo(dt, this.exit, GONE_M)) this.clear();
     }
     // Flash decays within a fraction of a second.
     this.flash.intensity = Math.max(0, this.flash.intensity - dt * 400);
@@ -182,7 +189,7 @@ export class ParkingPatrol {
 
   private leave(along: Vector3): void {
     this.state = "leaving";
-    this.exit.copy(this.officers[0]?.model.root.position ?? this.target).addScaledVector(along, 45);
+    this.exit.copy(this.officers[0]?.model.root.position ?? this.target).addScaledVector(along, LEAVE_M);
   }
 
   /** Walk both officers toward `goal` (the second one a pace behind); true once there. */

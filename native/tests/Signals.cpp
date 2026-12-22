@@ -941,7 +941,8 @@ void checkUturnRule(const Catalog& catalog) {
     const auto street = [](bool noUturn) {
         auto roads = pieces({0, -200}, {0, 200}, 7, 1);
         for (auto& road : roads)
-            road.noUturn = noUturn;
+            if (noUturn)
+                road.addSection(rules::noUturnCode);
         return network(roads);
     };
     const auto path = turnBack();
@@ -962,7 +963,7 @@ void checkUturnRule(const Catalog& catalog) {
                          pieces({0, 0}, {0, 100}, 7, 1), pieces({0, 0}, {50, 0}, 7, 1),
                          pieces({50, 0}, {50, -50}, 7, 1), pieces({50, -50}, {0, -50}, 7, 1)});
     for (auto& road : roads)
-        road.noUturn = true;
+        road.addSection(rules::noUturnCode);
     const auto block = network(roads);
     Route around;
     for (int z = -150; z < -2; ++z)
@@ -987,7 +988,7 @@ void checkSegmentMemory() {
     // a side street to the left; and a yellow street of two lanes each way.
     auto south = pieces({0, -200}, {0, 0}, 7, 1);
     for (auto& road : south)
-        road.noUturn = true;
+        road.addSection(rules::noUturnCode);
     const auto city =
         network(joined({south, pieces({0, 0}, {0, 200}, 7, 1), pieces({0, 0}, {200, 0}, 7, 1)}));
     const auto& graph = city.graph;
@@ -1268,6 +1269,615 @@ void checkPhoneUse(const Catalog& catalog) {
 }
 } // namespace
 
+// A car left at `p` on foot, its driver at `foot`, at the moment the car's place has been judged.
+std::unique_ptr<Game> leftAt(const Catalog& catalog, const City& city, Point p, Point foot) {
+    auto g = std::make_unique<Game>(catalog, city);
+    prepare(*g);
+    g->driver.car.p = p;
+    g->action(Action::Door);
+    require(g->walking, "the driver gets out");
+    g->foot = foot;
+    g->update(dt);
+    return g;
+}
+void wait(Game& g, float seconds) {
+    for (int i = 0; i < int(seconds * Game::frequency) && g.playing(); ++i)
+        g.update(dt);
+}
+// The 監視員's times as src/game/parkingPatrol.ts has them, written out rather than read from law::, so
+// that a misread of the TS by LawRules.cmake fails here: they set out 30–90 s after the car is left
+// (PATROL_SOONEST_MS 30_000, PATROL_SPREAD_MS 60_000), walk 70 m (SPAWN_DISTANCE) to 0.6 m off it
+// (ARRIVED_M) at 1.25 m/s (WALK), check it for 17 s (STICKER_AT), and called off, walk from 45 m
+// (LEAVE_M) to 1 m (GONE_M) of where they vanish.
+constexpr float soonestS = 30, latestS = 90, checkS = 17;
+constexpr float walkUpS = (70 - .6f) / 1.25f, goneS = (45 - 1) / 1.25f;
+// From the driver's leaving to the 監視員's arrival at the car, and to the sticker.
+float arrivalS(Point car) {
+    return ParkingPatrol::delay(car) + walkUpS;
+}
+float stickerS(Point car) {
+    return arrivalS(car) + checkS;
+}
+std::optional<law::Kind> banAt(const City& city, Point p, int layer = 0) {
+    Pose car;
+    car.p = p;
+    return parkingBan(city, parkedRoad(city.graph, car, layer), city.graph.rulesAt);
+}
+
+void checkNoStoppingPlaces() {
+    // A T junction at the origin: a street 7 m wide along z in pieces of 3 m, so that a joint of two
+    // pieces lies between the car and the node, and an avenue 14 m wide meeting it from +x.
+    const auto city = network(joined({pieces({0, -200}, {0, 0}, 7, 1, 3), pieces({0, 0}, {0, 200}, 7, 1, 3),
+                                      pieces({0, 0}, {200, 0}, 14, 2)}));
+    // The side edge is half the widest road that meets there (7 m), and 第44条 adds 5 m.
+    require(banAt(city, {2, -11}) == law::Kind::parkingNoStop &&
+                banAt(city, {2, 11}) == law::Kind::parkingNoStop,
+            "a car 4 m short of a junction's side edge, or past it, stands where stopping is prohibited");
+    require(!banAt(city, {2, -13}) && !banAt(city, {2, 13}),
+            "6 m from the side edge a car may be left, where no sign says otherwise");
+    require(!banAt(city, {2, -50}), "a joint of two pieces of one street is no junction");
+    // Along the avenue the edge is its own half width too, as the Web takes the widest of them all.
+    require(banAt(city, {11, 5}) == law::Kind::parkingNoStop && !banAt(city, {13, 5}),
+            "the distance is measured from the side edge on each of the streets that meet");
+}
+
+void checkCrosswalkPlaces() {
+    auto city = network(pieces({0, -200}, {0, 200}, 7, 1, 3));
+    const auto cross = [&](float z) {
+        const int edge = city.graph.locate({0, z}, 5).step.edge;
+        city.crossings.push_back({{-3.5f, z}, {3.5f, z}, -1, edge});
+    };
+    cross(.5f);
+    for (const float side : {-1.f, 1.f})
+        require(banAt(city, {2, .5f + 6 * side}) == law::Kind::parkingNoStop &&
+                    !banAt(city, {2, .5f + 8 * side}),
+                "a car 6 m from the middle of a crosswalk is within 5 m of its edge, 8 m from it is not");
+    // A crosswalk of another street that ends beside this one.
+    auto beside = network({street({0, -200}, {0, 200}, 7, 1), street({6, 0}, {200, 0}, 7, 1)});
+    beside.crossings.push_back({{8, -3.5f}, {8, 3.5f}, -1, beside.graph.locate({100, 0}, 5).step.edge});
+    require(!banAt(beside, {2, 0}), "a crosswalk of another street does not count");
+}
+
+void checkNoParkingPlaces() {
+    const auto marked = [](bool parking, bool stopping) {
+        auto road = street({0, -200}, {0, 200}, 7, 1);
+        if (parking)
+            road.addSection(rules::noParkingCode);
+        if (stopping)
+            road.addSection(rules::noStoppingCode);
+        return network({road});
+    };
+    const auto noParking = marked(true, false), noStopping = marked(true, true), open = marked(false, false);
+    require(banAt(noParking, {2, 0}) == law::Kind::parking &&
+                banAt(noStopping, {2, 0}) == law::Kind::parkingNoStop && !banAt(open, {2, 0}),
+            "符号 115 prohibits parking, 符号 65 stopping as well, and an unmarked street neither");
+    require(banAt(noParking, {3.4f, 0}) == law::Kind::parking && !banAt(noParking, {3.6f, 0}) &&
+                !banAt(noParking, {-3.6f, 0}) && !banAt(noParking, {40, 0}),
+            "off the carriageway, by the kerb or far from any street, a car is not left on the street");
+    Pose across;
+    across.p = {2, 0};
+    across.yaw = pi / 2;
+    require(parkingBan(noParking, parkedRoad(noParking.graph, across, 0), noParking.graph.rulesAt) ==
+                law::Kind::parking,
+            "a car left across the street stands on it as well");
+    // On a deck over the street, 5 m up.
+    auto below = street({0, -200}, {0, 200}, 7, 1);
+    below.addSection(rules::noParkingCode);
+    auto deck = street({1, -200}, {1, 200}, 7, 1);
+    deck.deck = deck.bridge = true;
+    deck.addSection(rules::noStoppingCode);
+    deck.y0 = deck.y1 = 5;
+    const auto stacked = network({below, deck});
+    Pose up;
+    up.p = {2, 0};
+    up.height = 5;
+    require(!parkingBan(stacked, parkedRoad(stacked.graph, up, 1), stacked.graph.rulesAt) &&
+                banAt(stacked, {2, 0}) == law::Kind::parking,
+            "on a deck no 駐車監視員 comes, whatever the street below says; under it they do");
+    // An underpass 6 m down in its cut, marked 115 (and 65).
+    const auto sunk = [](bool stopping) {
+        auto road = street({0, -200}, {0, 200}, 7, 1);
+        road.underpass = true;
+        road.addSection(rules::noParkingCode);
+        if (stopping)
+            road.addSection(rules::noStoppingCode);
+        road.y0 = road.y1 = -6;
+        return network({road});
+    };
+    const auto noParkingBelow = sunk(false), noStoppingBelow = sunk(true);
+    Pose down;
+    down.p = {2, 0};
+    down.height = -6;
+    const auto below115 = parkedRoad(noParkingBelow.graph, down, -1);
+    require(below115 && noParkingBelow.graph.roads[size_t(below115.step.edge)].underpass,
+            "a car left in an underpass stands on it");
+    require(parkingBan(noParkingBelow, below115, noParkingBelow.graph.rulesAt) == law::Kind::parking &&
+                parkingBan(noStoppingBelow, parkedRoad(noStoppingBelow.graph, down, -1),
+                           noStoppingBelow.graph.rulesAt) == law::Kind::parkingNoStop,
+            "an underpass is a street like any other: its 規制 hold there as main.ts judges it");
+}
+
+void checkSectionRules(const Catalog& catalog) {
+    // 芝公園四丁目, the start by 東京タワー: the shipped data draws 転回禁止 (51) and 駐停車禁止 (65) on one
+    // line.
+    const Point tower{-1601.f, 2414.8f};
+    const City city(catalog, tower);
+    const auto m = city.graph.locate(tower, law::parkedRoadM);
+    require(bool(m), "the bundled data alone has the street");
+    const auto& road = city.graph.roads[size_t(m.step.edge)];
+    require(road.inForce(rules::noUturnCode, city.graph.rulesAt) &&
+                road.inForce(rules::noStoppingCode, city.graph.rulesAt),
+            "a street takes every 規制 drawn on its line, not only the first of them");
+    require(banAt(city, tower) == law::Kind::parkingNoStop,
+            "a car left there stands where stopping is prohibited");
+    // The crosswalks and junctions of the real streets, on the centre line of a road that touches them.
+    const auto& graph = city.graph;
+    // Places where the car was found on the road asked about.
+    int judged = 0;
+    const auto stands = [&](int edge, Point p) -> std::optional<law::Kind> {
+        const auto& on = graph.roads[size_t(edge)];
+        Pose car;
+        car.p = p;
+        car.height = on.height(p);
+        const auto found = parkedRoad(graph, car, on.layer());
+        // Where two roads overlap the other may be the one found; only this one is asked about.
+        const bool another = found.step.edge != edge;
+        if (another)
+            return law::Kind::parkingNoStop;
+        ++judged;
+        return parkingBan(city, found, graph.rulesAt);
+    };
+    int crosswalks = 0, legs = 0;
+    for (const auto& crossing : city.crossings) {
+        const bool onStreet = crossing.edge >= 0 && !graph.roads[size_t(crossing.edge)].deck;
+        if (!onStreet)
+            continue;
+        const auto& street = graph.roads[size_t(crossing.edge)];
+        ++crosswalks;
+        require(stands(crossing.edge, nearest(crossing.center(), street.a, street.b)) ==
+                    law::Kind::parkingNoStop,
+                "on every crosswalk of the bundled streets stopping is prohibited");
+    }
+    for (const auto& node : graph.nodes) {
+        if (!node.junction())
+            continue;
+        for (const auto& leg : node.out) {
+            const auto& street = graph.roads[size_t(leg.edge)];
+            const bool measured = !street.deck && street.length() > 3;
+            if (!measured)
+                continue;
+            ++legs;
+            require(stands(leg.edge, street.start(leg.sign) + street.direction(leg.sign) * 3) ==
+                        law::Kind::parkingNoStop,
+                    "3 m into every street of every junction stopping is prohibited");
+        }
+    }
+    require(crosswalks > 500 && legs > 1000, "the bundled streets have crosswalks and junctions to look at");
+    require(judged * 10 > (crosswalks + legs) * 9, "and nearly all of them were judged on their own street");
+}
+
+void checkParkingPatrolTimes() {
+    const Point here{12.5f, -80};
+    std::set<int> delays;
+    for (int k = 0; k < 40; ++k) {
+        const Point p{float(k) * 3, 0};
+        const float s = ParkingPatrol::delay(p);
+        require(s >= soonestS && s <= latestS, "the pair sets out between 30 and 90 s after the car is left");
+        require(std::abs(s - (soonestS + random01(seedAt(p)) * (latestS - soonestS))) < 1e-3f,
+                "how far into those 60 s is the place's own draw, as Math.random's on the Web");
+        delays.insert(int(s / 10));
+    }
+    require(delays.size() >= 5, "how soon they set out depends on where the car is left");
+    using Event = ParkingPatrol::Event;
+    // The first event, and when: a car abandoned from `from` on and until `to`.
+    const auto watch = [&](ParkingPatrol& patrol, float from, float to, float until) {
+        std::pair<Event, float> seen{Event::None, 0.f};
+        for (int tick = 0; float(tick) * dt < until && seen.first == Event::None; ++tick) {
+            const float now = float(tick) * dt;
+            seen = {patrol.step(now >= from && now < to, here, now), now};
+        }
+        return seen;
+    };
+    const auto near = [](float a, float b) { return std::abs(a - b) < .05f; };
+    ParkingPatrol first, second;
+    const auto a = watch(first, 0, 1000, 400), b = watch(second, 0, 1000, 400);
+    require(a.first == Event::Ticketed && near(a.second, stickerS(here)) && a == b,
+            "the sticker goes on after the wait, the walk up and the check, at the same moment each time");
+    ParkingPatrol checked;
+    const auto called = watch(checked, 0, arrivalS(here) + 10, 400);
+    require(called.first == Event::Aborted && near(called.second, arrivalS(here) + 10),
+            "a driver back during their check stops it");
+    ParkingPatrol approached;
+    require(watch(approached, 0, arrivalS(here) - 5, 400).first == Event::None,
+            "a driver back before they reach the car hears nothing of them");
+    // Back at the car for a moment while they are still on their round, then away again.
+    ParkingPatrol waited;
+    float stuck = 0;
+    for (int tick = 0; float(tick) * dt < 400 && !stuck; ++tick) {
+        const float now = float(tick) * dt;
+        const bool back = now >= 20 && now < 21;
+        if (waited.step(!back, here, now) == Event::Ticketed)
+            stuck = now;
+    }
+    require(near(stuck, 21 + stickerS(here)), "the wait starts over when the car is left again");
+    // Back at the car for one tick during their check, then away again at once: they walk off first.
+    ParkingPatrol recalled;
+    const int backTick = int((arrivalS(here) + 10) / dt);
+    float abortedAt = 0, ticketedAt = 0;
+    for (int tick = 0; float(tick) * dt < 600 && !ticketedAt; ++tick) {
+        const float now = float(tick) * dt;
+        const auto seen = recalled.step(tick != backTick, here, now);
+        if (seen == Event::Aborted)
+            abortedAt = now;
+        if (seen == Event::Ticketed)
+            ticketedAt = now;
+    }
+    require(abortedAt > 0 && std::abs(ticketedAt - (abortedAt + goneS + stickerS(here))) < .1f,
+            "called off, the pair walk out of sight before they can set out for the car again");
+}
+
+void checkParkedCar(const Catalog& catalog) {
+    auto road = street({0, -200}, {0, 200}, 7, 1);
+    road.addSection(rules::noParkingCode);
+    const auto city = network({road});
+    const Point car{2, 0};
+    const auto ticketed = [&](Point foot) {
+        auto g = leftAt(catalog, city, car, foot);
+        wait(*g, stickerS(car) + 1);
+        return g->penalty;
+    };
+    require(ticketed({2, 5.2f}) == law::Kind::parking && !ticketed({2, 4.8f}),
+            "a car is left once its driver is more than 5 m away");
+    {
+        auto g = leftAt(catalog, city, car, {2, 30});
+        wait(*g, stickerS(car) - 1);
+        require(!g->penalty, "no sticker before the end of their check");
+        g->foot = {2, 4};
+        g->update(dt);
+        require(g->notice == law::parkingAbortedToast, "the driver is told the 監視員 stopped the check");
+        g->action(Action::Door);
+        wait(*g, 60);
+        require(!g->walking && !g->penalty && g->tickets.empty() && g->record.points == 0,
+                "back before the sticker, nothing is recorded");
+    }
+    const auto answer = [&](Action choice) {
+        auto g = leftAt(catalog, city, car, {2, 30});
+        wait(*g, stickerS(car) + 1);
+        require(g->penalty == law::Kind::parking && g->notice == law::parkingTicketedToast &&
+                    g->tickets.empty(),
+                "the sticker alone records nothing yet");
+        g->foot = {2, 4};
+        g->action(Action::Door);
+        require(g->screen == Screen::Parking, "back at the car the driver is asked how to answer it");
+        g->action(choice);
+        require(g->screen == Screen::Road && !g->walking && !g->penalty,
+                "answered, the driver is in the car");
+        return g;
+    };
+    const auto& spec = lawSpec(law::Kind::parking);
+    const auto appeared = answer(Action::Appear), paid = answer(Action::Pay);
+    require(appeared->tickets.size() == 1 && appeared->record.points == spec.points &&
+                appeared->record.fines == spec.fine,
+            "coming forward books the 放置駐車違反 with its points and 反則金");
+    require(paid->tickets.size() == 1 && paid->record.points == 0 && paid->record.fines == spec.fine,
+            "the 放置違反金 costs the same and no points");
+    {
+        auto g = leftAt(catalog, city, car, {2, 30});
+        g->prefs.rules = false;
+        wait(*g, stickerS(car) + 1);
+        require(!g->penalty, "with the rules off the 監視員 pass the car by");
+        g->prefs.rules = true;
+        g->accident = Call{true, true, stickerS(car) + 10, car};
+        wait(*g, stickerS(car) + 1);
+        require(!g->penalty, "while an accident is dealt with the car is not abandoned");
+    }
+    // Taken away by a taxi, out of the survey of the car's street.
+    const auto elsewhere = network({street({5000, -200}, {5000, 200}, 7, 1)});
+    auto g = leftAt(catalog, city, car, {2, 30});
+    g->foot = {5002, 0};
+    City far = elsewhere;
+    far.center = {5000, 0};
+    g->changeCity(far);
+    wait(*g, stickerS(car) + 1);
+    require(g->penalty == law::Kind::parking, "the car stays where it was left when the survey moves on");
+    // The survey built again round the car, now with 符号 115 on its street (the hour moved on).
+    {
+        const auto unmarked = network({street({0, -200}, {0, 200}, 7, 1)});
+        auto again = leftAt(catalog, unmarked, car, {2, 30});
+        wait(*again, stickerS(car) + 1);
+        require(!again->penalty, "on an unmarked street the car may be left");
+        again->changeCity(city);
+        wait(*again, stickerS(car) + 1);
+        require(again->penalty == law::Kind::parking, "the place is judged again on the survey built anew");
+    }
+    // The next day starts with neither the sticker nor the pair on their round.
+    {
+        auto day = leftAt(catalog, city, car, {2, 30});
+        wait(*day, stickerS(car) + 1);
+        require(day->penalty == law::Kind::parking, "the sticker went on the day before");
+        day->action(Action::NextDay);
+        require(!day->penalty, "the next day there is no sticker on the car");
+    }
+    {
+        // Mid-check when the day ends, and the next day begun at home (the survey built there anew).
+        auto day = leftAt(catalog, city, car, {2, 30});
+        wait(*day, arrivalS(car) + 5);
+        day->action(Action::NextDay);
+        day->setScreen(Screen::Road);
+        day->changeCity(city, true);
+        wait(*day, checkS);
+        require(day->playing() && !day->penalty && day->notice != law::parkingAbortedToast,
+                "the pair on their check the day before neither stick their sticker on nor call it off");
+    }
+    // Left in an underpass 6 m down, marked 115.
+    auto sunken = street({0, -200}, {0, 200}, 7, 1);
+    sunken.underpass = true;
+    sunken.addSection(rules::noParkingCode);
+    sunken.y0 = sunken.y1 = -6;
+    const auto cut = network({sunken});
+    auto below = std::make_unique<Game>(catalog, cut);
+    prepare(*below);
+    below->driver.car.p = car;
+    below->driver.car.height = -6;
+    below->driver.layer = -1;
+    // Why not Action::Door: Game::exitPoint finds no place to step out in this bare cut (why was not
+    // looked into); the place is judged the same once the driver is away on foot.
+    below->walking = true;
+    below->foot = {2, 30};
+    wait(*below, stickerS(car) + 1);
+    require(below->penalty == law::Kind::parking, "the 監視員 come down into an underpass as well");
+}
+
+// `roads` under the section code `code` at `time` (all day by default), both ways.
+vector<Road> under(vector<Road> roads, int code, RuleTime time = {}) {
+    for (auto& road : roads)
+        road.addSection(code, time);
+    return roads;
+}
+// 7:00–9:30 every day.
+const RuleTime rushHour{{{420, 570, 0}}, {}};
+// Drive by hand along `path` between two distances at `kmh`, sounding the horn where `horn` says.
+void driveHorn(Game& g, const Route& path, float from, float to, float kmh,
+               const std::function<bool(float)>& horn) {
+    auto& d = g.driver;
+    const float v = kmh / 3.6f;
+    const int ticks = int((to - from) / (v * dt));
+    for (int tick = 0; tick < ticks; ++tick) {
+        const float s = from + float(tick) * v * dt;
+        d.car.p = path.sample(s);
+        d.car.yaw = yawOf(path.tangent(s));
+        d.speed = v;
+        d.lateralSpeed = d.yawRate = 0;
+        d.indicator = 0;
+        g.keys.horn = horn(s);
+        g.update(dt);
+    }
+    g.keys.horn = false;
+}
+Route northAt(float x, float from, float to) {
+    Route path;
+    for (int z = int(from); z <= int(to); ++z)
+        path.append({x, float(z)});
+    return path;
+}
+
+void checkRuleTimes() {
+    require(rushHour.inForce({466, 1}) && !rushHour.inForce({600, 1}),
+            "a row of 7:00–9:30 holds at 7:46 and not at 10:00");
+    const RuleTime night{{{1320, 300, 0}}, {}};
+    require(night.inForce({1380, 1}) && night.inForce({180, 2}) && !night.inForce({720, 1}),
+            "a row from 22:00 to 5:00 holds either side of midnight and not at noon");
+    const RuleTime saturdayNight{{{1320, 300, 4}}, {}};
+    require(saturdayNight.inForce({1380, 6}) && saturdayNight.inForce({180, 0}) &&
+                !saturdayNight.inForce({180, 6}),
+            "a window over midnight belongs to the day it starts on (曜日コード 4 土)");
+    const RuleTime weekdays{{}, {{0, 1440, 1}}};
+    require(weekdays.inForce({720, 3}) && !weekdays.inForce({720, 0}) && !weekdays.inForce({720, 6}),
+            "a row lifted on Saturdays and Sundays (除外 1 土日) holds on a Wednesday only");
+    const RuleTime sundays{{{0, 1440, 5}}, {}};
+    require(sundays.inForce({720, 0}) && !sundays.inForce({720, 1}), "曜日コード 5 is Sunday alone");
+    require(RuleTime{}.inForce({0, 0}) && RuleTime{}.inForce({1439, 6}), "a row without hours always holds");
+    // Two of three points found by a 7:00–9:30 row and the third by an all-day one: the majority (2) is
+    // reached only while the first holds.
+    Road road;
+    road.sectionQuorum = 2;
+    road.sections.push_back({rules::noParkingCode, rushHour, true, true, 0b011});
+    road.sections.push_back({rules::noParkingCode, {}, true, true, 0b100});
+    require(road.inForce(rules::noParkingCode, {480, 1}) && !road.inForce(rules::noParkingCode, {600, 1}),
+            "a code holds where the points that found its rows in force reach the majority");
+    require(!road.inForce(rules::noStoppingCode, {480, 1}), "and no other code holds there");
+}
+
+void checkSectionSides() {
+    using rules::busLaneCode;
+    require(sectionWays(busLaneCode, 0, 1) == SectionWays{true, false} &&
+                sectionWays(busLaneCode, 0, -1) == SectionWays{false, true},
+            "a one-sided 1112 row covers the way it runs along (the left of its coordinate order)");
+    require(sectionWays(busLaneCode, rules::BOTH_WAYS_ROW, 1) == SectionWays{} &&
+                sectionWays(rules::busPriorityCode, rules::BOTH_WAYS_ROW, -1) == SectionWays{},
+            "a row of both sides covers both ways");
+    require(sectionWays(rules::noParkingCode, 0, 1) == SectionWays{},
+            "a one-sided row of any code but the lanes' covers the whole road, as applyRegulations keeps it");
+    Road road;
+    road.addSection(busLaneCode, {}, 1);
+    require(road.inForce(busLaneCode, {}, 1) && !road.inForce(busLaneCode, {}, -1) &&
+                road.inForce(busLaneCode, {}),
+            "a road's one-sided lane answers for its own way, and for either way when no way is asked");
+}
+
+void checkTimedSections(const Catalog& catalog) {
+    // 徐行 7:00–9:30 on a straight street: 20 km/h at 8:00 is booked, at 10:00 it is not.
+    const auto slowCity = network(under(pieces({0, -200}, {0, 200}, 7, 1), rules::slowCode, rushHour));
+    const auto path = northAt(1.75f, -150, 150);
+    const auto slowAt = [&](float hour) {
+        Game g(catalog, slowCity);
+        prepare(g);
+        g.prefs.clock = hour;
+        driveAlong(g, path, 0, 100, 20, noIndicator);
+        return countKind(g, law::Kind::slow);
+    };
+    require(slowAt(8) == 1 && slowAt(10) == 0, "徐行 of 61 is judged in its hours only");
+    // 転回禁止 7:00–9:30.
+    const auto uturnCity = network(under(pieces({0, -200}, {0, 200}, 7, 1), rules::noUturnCode, rushHour));
+    const auto back = turnBack();
+    const float turn = back.project({0, 1.75f});
+    const auto uturnAt = [&](float hour) {
+        Game g(catalog, uturnCity);
+        prepare(g);
+        g.prefs.clock = hour;
+        driveAlong(g, back, turn - 20, turn + 25, 5, noIndicator);
+        return countKind(g, law::Kind::uturn);
+    };
+    require(uturnAt(8) == 1 && uturnAt(10) == 0, "転回禁止 of 51 is judged in its hours only");
+    // 駐車禁止 (115) and 駐停車禁止 (65) 7:00–9:30.
+    const auto parked = [&](int code, int minutes) {
+        auto city = network({under({street({0, -200}, {0, 200}, 7, 1)}, code, rushHour)});
+        Pose car;
+        car.p = {2, 0};
+        return parkingBan(city, parkedRoad(city.graph, car, 0), {minutes, 1});
+    };
+    require(parked(rules::noParkingCode, 480) == law::Kind::parking && !parked(rules::noParkingCode, 600) &&
+                parked(rules::noStoppingCode, 480) == law::Kind::parkingNoStop &&
+                !parked(rules::noStoppingCode, 600),
+            "a car left under 115 or 65 is judged in their hours only");
+}
+
+void checkNoCrossing(const Catalog& catalog) {
+    // North on the left half of a two-way street under 車両横断禁止, then across to the right, 1.5 m
+    // beyond its right edge (3.5 m off the centre line), starting `at` metres along.
+    const auto across = [](int at) {
+        Route path;
+        for (int z = -150; z < at; ++z)
+            path.append({1.75f, float(z)});
+        // 6.75 m across over 4.5 m on.
+        constexpr float run = 4.5f;
+        for (int k = 0; k <= 10; ++k)
+            path.append({mix(1.75f, -5.f, float(k) / 10), float(at) + run * float(k) / 10});
+        for (int metre = 1; metre < 12; ++metre)
+            path.append({-5.f, float(at) + run + float(metre)});
+        return path;
+    };
+    const auto crossings = [&](const City& city, const Route& path, float kmh, float standS = 0,
+                               float standAt = 0) {
+        Game g(catalog, city);
+        prepare(g);
+        if (standS <= 0) {
+            driveAlong(g, path, 10, path.length() - 1, kmh, noIndicator);
+            return countKind(g, law::Kind::noCrossing);
+        }
+        driveAlong(g, path, 10, standAt, kmh, noIndicator);
+        g.driver.speed = 0;
+        for (int tick = 0; tick < int(standS * Game::frequency); ++tick)
+            g.update(dt);
+        driveAlong(g, path, standAt, path.length() - 1, kmh, noIndicator);
+        return countKind(g, law::Kind::noCrossing);
+    };
+    const auto marked = network(under(pieces({0, -200}, {0, 200}, 7, 1), rules::noVehicleCrossingCode));
+    require(crossings(marked, across(-60), 20) == 1,
+            "from the left half to 1.5 m beyond the right edge of a 車両横断禁止 street is booked once");
+    require(crossings(network(pieces({0, -200}, {0, 200}, 7, 1)), across(-60), 20) == 0,
+            "where the sign is not, the same crossing is not booked");
+    // A side street on the left at the origin ends the street there.
+    const auto junction =
+        network(under(joined({pieces({0, -200}, {0, 0}, 7, 1), pieces({0, 0}, {0, 200}, 7, 1),
+                              pieces({0, 0}, {200, 0}, 7, 1)}),
+                      rules::noVehicleCrossingCode));
+    require(crossings(junction, across(-60), 20) == 1 && crossings(junction, across(-14), 20) == 0,
+            "within 15 m of a junction (10 m short of it) the crossing is turning into a side street, not "
+            "booked");
+    // Standing 16 s on the right half on the way across (where the left half is not read again): the
+    // left half is stale by the time the car goes off the edge.
+    const auto halfway = across(-60);
+    const float rightHalf = halfway.project({-2, -60 + 4.5f * (1.75f + 2) / 6.75f});
+    require(crossings(marked, halfway, 10, 1, rightHalf) == 1 &&
+                crossings(marked, halfway, 10, 16, rightHalf) == 0,
+            "a crossing 15 s or more after the car last ran on the left half is not booked");
+    // A street of its own beside it, its edge 0.5 m beyond this one's: the car comes onto it first.
+    auto beside = under(pieces({0, -200}, {0, 200}, 7, 1), rules::noVehicleCrossingCode);
+    beside.push_back(street({-7.5f, -200}, {-7.5f, 200}, 7, 1));
+    require(crossings(network(beside), across(-60), 20) == 0,
+            "coming onto another street on the way off the right edge is no crossing");
+}
+
+void checkHornRequired(const Catalog& catalog) {
+    // North to a junction at the origin (a side street to the left) and on north under 警笛鳴らせ.
+    const auto city = network(
+        joined({pieces({0, -200}, {0, 0}, 7, 1), under(pieces({0, 0}, {0, 200}, 7, 1), rules::hornCode),
+                pieces({0, 0}, {-200, 0}, 7, 1)}));
+    const auto path = northAt(1.75f, -150, 150);
+    const float kmh = 30;
+    const auto drive = [&](const std::function<bool(float)>& horn) {
+        auto g = std::make_unique<Game>(catalog, city);
+        prepare(*g);
+        driveHorn(*g, path, 50, 260, kmh, horn);
+        return std::pair{countKind(*g, law::Kind::hornRequired), countKind(*g, law::Kind::hornMisuse)};
+    };
+    const auto at = [&](float z) { return path.project({1.75f, z}); };
+    require(drive([](float) { return false; }).first == 1,
+            "30 m into a 警笛鳴らせ street without the horn is 警音器吹鳴義務違反");
+    // A tap 2 s before the street (16.7 m at 30 km/h), shorter than HORN_HELD_S.
+    const float before = kmh / 3.6f * 2;
+    const float tap = kmh / 3.6f * law::hornHeldS * .5f;
+    const auto tapped = drive([&](float s) { return s >= at(-before) && s < at(-before) + tap; });
+    require(tapped.first == 0 && tapped.second == 0,
+            "a tap 2 s before entering is the horn the sign asks for");
+    // Held 1 s far from the street (z = -100), and 1 s on it (z = 60, after the entry was judged).
+    const float second = kmh / 3.6f;
+    require(drive([&](float s) { return s >= at(-100) && s < at(-100) + second; }).second == 1,
+            "held 1 s with nobody about 100 m short of the street is 警音器使用制限違反");
+    require(drive([&](float s) { return s >= at(60) && s < at(60) + second; }).second == 0,
+            "held 1 s on the street is the law's horn, not 警音器使用制限違反");
+    // Standing 8 m short of the junction where the street starts, held 1 s.
+    Game g(catalog, city);
+    prepare(g);
+    g.driver.car.p = {1.75f, -8};
+    g.driver.car.yaw = yawOf({0, 1});
+    g.driver.speed = 0;
+    for (int tick = 0; tick < int(1.5f * Game::frequency); ++tick) {
+        g.keys.horn = tick < Game::frequency;
+        g.update(dt);
+    }
+    require(countKind(g, law::Kind::hornMisuse) == 0,
+            "held 1 s 8 m short of the junction where a 警笛鳴らせ street starts is not 警音器使用制限違反");
+}
+
+void checkPilotHorn(const Catalog& catalog) {
+    const auto city = network(
+        joined({pieces({0, -200}, {0, 0}, 7, 1), under(pieces({0, 0}, {0, 200}, 7, 1), rules::hornCode),
+                pieces({0, 0}, {-200, 0}, 7, 1)}));
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.traffic = {};
+    g.reset({1.75f, -120}, {0, 1});
+    g.setScreen(Screen::Road);
+    g.guideTo({{1.75f, 150}, "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic && !g.guide.route.empty(), "the test route can be driven by the pilot");
+    // When each tap began and where the car was, and when the car came onto the street (past the node).
+    vector<std::pair<float, float>> taps;
+    std::optional<float> entered;
+    bool sounding = false;
+    for (int tick = 0; tick < 90 * Game::frequency && g.automatic; ++tick) {
+        g.update(dt);
+        const float z = g.driver.car.p.z;
+        const bool rises = g.pilotHornSounding() && !sounding;
+        sounding = g.pilotHornSounding();
+        if (rises)
+            taps.push_back({g.seconds, z});
+        if (!entered && z > 0)
+            entered = g.seconds;
+    }
+    require(entered && g.driver.car.p.z > 60 && g.tickets.empty(),
+            "the pilot drives through a 警笛鳴らせ street unbooked");
+    const bool tappedBefore = std::any_of(taps.begin(), taps.end(), [&](auto tap) {
+        return tap.first <= *entered && tap.first >= *entered - law::hornBeforeMs / 1000;
+    });
+    const bool tappedInside =
+        std::any_of(taps.begin(), taps.end(), [](auto tap) { return tap.second > law::hornJudgeM; });
+    require(tappedBefore && !tappedInside,
+            "the pilot taps the horn within BEFORE_MS before the street, and not again once 30 m in");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -1300,4 +1910,16 @@ void checkSignals(const Catalog& catalog) {
     checkNoLights(catalog);
     checkHornMisuse(catalog);
     checkPhoneUse(catalog);
+    checkNoStoppingPlaces();
+    checkCrosswalkPlaces();
+    checkNoParkingPlaces();
+    checkSectionRules(catalog);
+    checkParkingPatrolTimes();
+    checkParkedCar(catalog);
+    checkRuleTimes();
+    checkSectionSides();
+    checkTimedSections(catalog);
+    checkNoCrossing(catalog);
+    checkHornRequired(catalog);
+    checkPilotHorn(catalog);
 }

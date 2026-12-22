@@ -8,6 +8,7 @@
 #include "LawRules.hpp"
 #include "RampJoin.hpp"
 #include "Traffic.hpp"
+#include <bit>
 #include <chrono>
 #include <ctime>
 #include <unordered_set>
@@ -30,7 +31,23 @@ struct Rule {
     int value = 0, back = 0;
     float width = 0;
     string name;
+    // A section row's hours (Sources::times), and whether they hold at the moment the City is built for.
+    int time = -1;
+    bool live = true;
 };
+// A TIME block of a regulation row from `at` on (src/time/ruleTime.ts readTime): [nOn, (start, end,
+// day) x nOn, nOff, (start, end, day) x nOff]; `at` is left after it.
+RuleTime readTime(const Json& row, size_t& at) {
+    RuleTime time;
+    for (auto* windows : {&time.on, &time.off}) {
+        const int n = row.at(at++);
+        for (int i = 0; i < n; ++i) {
+            const int start = row.at(at++), end = row.at(at++), day = row.at(at++);
+            windows->push_back({start, end, day});
+        }
+    }
+    return time;
+}
 struct Sources {
     vector<Rule> lines;
     Closures closures;
@@ -43,44 +60,39 @@ struct Sources {
     Grid grid{42};
     std::unordered_set<uint64_t> unique;
     Point center;
-    int minutes, weekday;
-    explicit Sources(Point c, int minute, int day) : center(c), minutes(minute), weekday(day) {}
+    RuleClock clock;
+    // The distinct hours of the section rows read (Rule::time).
+    vector<RuleTime> times;
+    explicit Sources(Point c, int minute, int day) : center(c), clock{minute, day} {}
     bool inRange(Point p) const {
         return std::abs(p.x - center.x) < City::radius + 240 && std::abs(p.z - center.z) < City::radius + 240;
     }
-    bool active(const Json& row, size_t& at) const {
-        auto hit = [&](bool on) {
-            const int n = row.at(at++);
-            bool matches = n == 0 && on;
-            for (int i = 0; i < n; ++i) {
-                const int start = row.at(at++), end = row.at(at++), code = row.at(at++);
-                const bool overnight = start > end;
-                const bool inside =
-                    overnight ? (minutes >= start || minutes < end) : (minutes >= start && minutes < end);
-                const int day = (weekday + (overnight && minutes < end ? 6 : 0)) % 7;
-                const bool allowed = code == 0 || code == 99 ||
-                                     ((code == 1 || code == 2) && (day == 6 || day == 0)) ||
-                                     ((code == 3 || code == 5) && day == 0) || (code == 4 && day == 6);
-                matches |= inside && allowed;
-            }
-            return matches;
-        };
-        const bool on = hit(true), off = hit(false);
-        return on && !off;
+    bool active(const Json& row, size_t& at) const { return readTime(row, at).inForce(clock); }
+    int timeIndex(RuleTime time) {
+        const auto known = std::find(times.begin(), times.end(), time);
+        if (known != times.end())
+            return int(known - times.begin());
+        times.push_back(std::move(time));
+        return int(times.size()) - 1;
     }
     void add(const Json& row, size_t index, Rule::Type type, int value = 0, int back = 0, float width = 0,
-             string name = "") {
+             string name = "", int time = -1, bool live = true) {
         const auto path = pathOf(row, index);
+        // A section row's hours and side are part of what makes it another row: two rows of one code
+        // over one line at other hours both hold, each at its own (one tile's copy of a row is still the
+        // other tiles' copy).
+        const bool isSection = type == Rule::Section;
+        const uint64_t section = isSection ? (uint64_t(time + 1) << 24) ^ (uint64_t(back & 0xff) << 44) : 0;
         for (size_t j = 1; j < path.size(); j++) {
             const auto a = path[j - 1], b = path[j];
             if (distance(a, b) < .3f || !inRange(nearest(center, a, b)))
                 continue;
-            const auto key =
-                packedKey(int(seedAt(a)), int(seedAt(b))) ^ (uint64_t(type) << 12) ^ uint64_t(value * 31);
+            const auto key = packedKey(int(seedAt(a)), int(seedAt(b))) ^ (uint64_t(type) << 12) ^
+                             uint64_t(value * 31) ^ section;
             if (!unique.insert(key).second)
                 continue;
             grid.add(int(lines.size()), a, b);
-            lines.push_back({a, b, type, value, back, width, name});
+            lines.push_back({a, b, type, value, back, width, name, time, live});
         }
     }
     void regs(const Json& tile, City& city) {
@@ -99,10 +111,13 @@ struct Sources {
             if (active(a, i))
                 add(a, i, Rule::OneWay);
         }
+        // Every section row with its hours, not only those in force now: the roads answer for the hour
+        // asked (Road::inForce).
         for (const auto& a : arrayOf(tile, "sections")) {
             size_t i = 2;
-            if (active(a, i))
-                add(a, i, Rule::Section, a[0]);
+            auto time = readTime(a, i);
+            const bool live = time.inForce(clock);
+            add(a, i, Rule::Section, a[0], a.at(1).get<int>(), 0, "", timeIndex(std::move(time)), live);
         }
         for (const auto& a : arrayOf(tile, "closures")) {
             size_t i = 2;
@@ -122,14 +137,29 @@ struct Sources {
                 city.crossings.emplace_back(p, q);
         }
     }
+    // Where a road is asked for its JARTIC lines (regulations.ts applyRegulations `fractions`): the
+    // shares of its length, its middle alone when short. A rule holds where most of them find it.
+    static std::span<const float> sampleShares(float length) {
+        static_assert(std::size(rules::SHORT_SEGMENT_FRACTIONS) <= std::size(rules::SEGMENT_FRACTIONS));
+        if (length < float(rules::SHORT_SEGMENT_M))
+            return rules::SHORT_SEGMENT_FRACTIONS;
+        return rules::SEGMENT_FRACTIONS;
+    }
+    // Math.ceil(n / 2), as applyRegulations counts its majority.
+    static int majorityOf(size_t samples) { return int(samples + 1) / 2; }
+    // The reach for lines drawn over either carriageway half (applyRegulations `wide`).
+    static float halfWidthReach(float width) {
+        return std::max(float(rules::MATCH_DIST), width * .5f + float(rules::HALF_WIDTH_REACH_M));
+    }
     LaneEvidence laneEvidence(const Road& line, const Grid& live, std::span<const Road> streets) const {
         using namespace rules;
         const auto axis = line.direction();
         const float parallel = std::cos(PARALLEL_DEGREES * rad);
         const float reach = std::min(float(GRID_REACH), line.width * .5f + OSM_ONEWAY_REACH);
-        const float wide = std::max(float(MATCH_DIST), line.width * .5f + 2.f);
-        const int samples = line.length() < 20 ? 1 : 3;
-        const int majority = samples / 2 + 1;
+        const float wide = halfWidthReach(line.width);
+        const auto shares = sampleShares(line.length());
+        const int samples = int(shares.size());
+        const int majority = majorityOf(shares.size());
         const auto mutual = [&](Point p, Point dir, float gap) {
             bool closer = false;
             live.visit(p, gap, [&](int id) {
@@ -145,7 +175,7 @@ struct Sources {
             return !closer;
         };
         struct Vote {
-            std::array<int, 3> observations{};
+            std::array<int, std::size(rules::SEGMENT_FRACTIONS)> observations{};
             int winner(int majority) const {
                 int count = 0, best = 0;
                 for (int n : observations) {
@@ -163,7 +193,7 @@ struct Sources {
         vector<float> separation;
         int votes = 0, listed = 0, count = 0, osmDirection = 0;
         for (int k = 0; k < samples; ++k) {
-            const auto p = mix(line.a, line.b, samples == 1 ? .5f : .2f + .3f * k);
+            const auto p = mix(line.a, line.b, shares[size_t(k)]);
             struct Hit {
                 const Rule* rule = nullptr;
                 float gap = 1e6f;
@@ -229,6 +259,47 @@ struct Sources {
                 widths.winner(majority) * .1f,
                 divided ? separation[separation.size() / 2] : 0.f};
     }
+    // The 規制 by section (regulations.ts sectionMatcher and laneSectionMatcher): every code of
+    // src/rules/sections.ts JARTIC, at the same points and by the same majority as the lanes above.
+    // Why each code by itself: JARTIC draws several over one line (転回禁止 and 駐停車禁止 by 東京タワー),
+    // and the nearest row alone let the first drawn hide the others. Each (code, hours, side) is kept
+    // with the points that found it, so a code holds at an hour where those in force then reach the
+    // majority, as the rows in force were counted when the City read only those.
+    void matchSections(Road& road, float surveyed) const {
+        using namespace rules;
+        const auto dir = road.direction();
+        const float parallel = std::cos(REGULATION_DEGREES * rad);
+        const float reach = halfWidthReach(surveyed);
+        const auto shares = sampleShares(road.length());
+        road.sections.clear();
+        road.sectionQuorum = std::uint8_t(majorityOf(shares.size()));
+        for (size_t k = 0; k < shares.size(); ++k) {
+            const auto p = mix(road.a, road.b, shares[k]);
+            grid.visit(p, reach, [&](int i) {
+                const Rule& row = lines[size_t(i)];
+                const bool kept = row.kind == Rule::Section &&
+                                  std::find(std::begin(sectionCodes), std::end(sectionCodes), row.value) !=
+                                      std::end(sectionCodes);
+                if (!kept)
+                    return;
+                const float along = dot(unit(row.b - row.a), dir);
+                const bool found =
+                    std::abs(along) > parallel && distance(p, nearest(p, row.a, row.b)) <= reach;
+                if (!found)
+                    return;
+                const auto ways = sectionWays(row.value, row.back, along);
+                SectionRule rule{row.value, times[size_t(row.time)], ways.forward, ways.backward, 0};
+                auto same =
+                    std::find_if(road.sections.begin(), road.sections.end(), [&](const SectionRule& r) {
+                        return r.code == rule.code && r.time == rule.time && r.forward == rule.forward &&
+                               r.backward == rule.backward;
+                    });
+                if (same == road.sections.end())
+                    same = road.sections.insert(same, std::move(rule));
+                same->samples |= std::uint8_t(1u << k);
+            });
+        }
+    }
     void match(Road& road) const {
         // The width surveyed (GSI, the Web build's line.width) before lane data and the lanes widen it.
         const float surveyed = road.width;
@@ -250,13 +321,8 @@ struct Sources {
                 return;
             best[row.kind] = score;
             evidence[row.kind] = &row;
-            if (row.kind == Rule::Section) {
-                road.parking |= row.value == 115 || row.value == 65;
-                road.stopping |= row.value == 65;
-                road.noUturn |= row.value == 51;
-                road.slow |= row.value == 61;
-            }
         });
+        matchSections(road, surveyed);
         if (auto hint = evidence[Rule::Name])
             road.name = hint->name;
         if (auto hint = evidence[Rule::Lanes]) {
@@ -424,7 +490,10 @@ void streets(City& city, Sources& source) {
     // Keep the same graph and rules when outside the live vector tiles or when offline.
     for (auto kind : {Rule::Lanes, Rule::Name, Rule::OneWay, Rule::Speed, Rule::Section})
         for (const auto& row : source.lines) {
-            if (row.kind != kind)
+            // A section row stands for a road here only in its hours, as when the City read no other.
+            // Why not every row: the bundled streets outside the survey would change from what the routes
+            // were planned and checked on.
+            if (row.kind != kind || !row.live)
                 continue;
             const float len = distance(row.a, row.b);
             const int count = std::max(1, int(std::ceil(len / 48.f)));
@@ -950,12 +1019,51 @@ void joinFeet(const City& city, vector<Road>& segments) {
 }
 } // namespace
 
+SectionWays sectionWays(int code, int second, float along) {
+    using namespace rules;
+    const bool laneRow = code == busPriorityCode || code == busLaneCode;
+    const bool oneSided = laneRow && second != BOTH_WAYS_ROW;
+    if (!oneSided)
+        return {};
+    const int side = along > 0 ? ONE_SIDED_ROW_SIDE : -ONE_SIDED_ROW_SIDE;
+    return {side > 0, side < 0};
+}
+bool RuleTime::inForce(RuleClock at) const {
+    // A window over midnight belongs to the day it starts on (spec 3.7, ruleTime.ts windowHits).
+    const auto hits = [&](const RuleWindow& w) {
+        const bool overnight = w.start > w.end;
+        const bool inside = overnight ? (at.minutes >= w.start || at.minutes < w.end)
+                                      : (at.minutes >= w.start && at.minutes < w.end);
+        const int day = (at.weekday + (overnight && at.minutes < w.end ? 6 : 0)) % 7;
+        const bool saturday = day == 6, sunday = day == 0;
+        const bool allowed = w.day == 0 || w.day == 99 ||
+                             ((w.day == 1 || w.day == 2) && (saturday || sunday)) ||
+                             ((w.day == 3 || w.day == 5) && sunday) || (w.day == 4 && saturday);
+        return inside && allowed;
+    };
+    const bool isWithin = on.empty() || std::any_of(on.begin(), on.end(), hits);
+    return isWithin && std::none_of(off.begin(), off.end(), hits);
+}
+bool Road::inForce(int code, RuleClock at, int sign) const {
+    std::uint8_t found = 0;
+    for (const auto& rule : sections) {
+        const bool covers = sign == 0 || (sign > 0 ? rule.forward : rule.backward);
+        const bool holds = rule.code == code && covers && rule.time.inForce(at);
+        if (holds)
+            found |= rule.samples;
+    }
+    return std::popcount(found) >= sectionQuorum;
+}
+void Road::addSection(int code, RuleTime time, int sign) {
+    sections.push_back({code, std::move(time), sign >= 0, sign <= 0, 0xff});
+}
+
 City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday)
     : center(c), survey(std::move(data)) {
     if (const auto t = catalog.town(c))
         district = t->name;
     Sources source(c, minutes, weekday);
-    dayOff = source.weekday == 0 || source.weekday == 6;
+    dayOff = source.clock.weekday == 0 || source.clock.weekday == 6;
     for (const auto& block : survey.poleRoads)
         for (const auto& f : block->features) {
             const bool area = f.kind == Feature::Carriageway || f.kind == Feature::Junction ||
@@ -975,6 +1083,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     removeViaductPavement(*this, source.segments);
     joinFeet(*this, source.segments);
     graph.build(std::move(source.segments), polygons);
+    graph.rulesAt = source.clock;
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
         if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)

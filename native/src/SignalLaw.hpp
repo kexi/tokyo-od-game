@@ -133,6 +133,8 @@ struct SegmentSample {
     Point facing;
     float kmh = 0, seconds = 0;
     bool turning = false, jumped = false;
+    // The moment the 規制 are read at.
+    RuleClock at{};
 };
 struct SegmentEvents {
     bool laneChange = false, uturn = false;

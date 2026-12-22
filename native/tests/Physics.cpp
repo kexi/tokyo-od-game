@@ -964,14 +964,14 @@ void checkStreetRuleBookings(const Catalog& catalog) {
     slowStreet.b = {0, 200};
     slowStreet.width = 7;
     slowStreet.limit = 30;
-    slowStreet.slow = true;
+    slowStreet.addSection(rules::slowCode);
     const auto [slowTickets, slowCounts] = drive(slowStreet, 4, 3);
     require(slowTickets.size() == 1 && slowTickets.front().kind == law::Kind::slow,
             "above 10 km/h on a 徐行 street through Game is 徐行場所違反 alone");
     // 14.4 km/h in the lane of the other way on a 7 m two-way street, for 19 s: 右側通行 once held, and
     // again once its own 15 s cooldown has passed (the other rules wait 20 s).
     Road twoWay = slowStreet;
-    twoWay.slow = false;
+    twoWay.sections.clear();
     const auto [rightTickets, rightCounts] = drive(twoWay, 4, 19, true);
     const bool allKeepLeft = std::all_of(rightTickets.begin(), rightTickets.end(),
                                          [](const Ticket& t) { return t.kind == law::Kind::keepLeft; });
@@ -1196,7 +1196,8 @@ void checkHeldStreetRules() {
     Graph graph;
     graph.build({one});
     const Point north{0, 1};
-    const auto against = streetSample(graph, graph.locate({0, 0}, 5, north), {0, 0}, north, 20, 0);
+    const auto against =
+        streetSample(graph, graph.locate({0, 0}, 5, north), {0, 0}, north, 20, 0, graph.rulesAt);
     require(against.oneWay && !against.twoWay && against.alignment < -law::onewayAgainstAlign,
             "a car facing against a one-way street reads as going against its permitted direction");
 }
@@ -1213,7 +1214,8 @@ void checkPilotSlowsAhead(const Catalog& catalog) {
         slower.a = {0, 0};
         slower.b = {0, 300};
         slower.limit = slowSection ? 60 : 30;
-        slower.slow = slowSection;
+        if (slowSection)
+            slower.addSection(rules::slowCode);
         City city;
         city.graph.build({fast, slower});
         city.indexRoadSurfaces();

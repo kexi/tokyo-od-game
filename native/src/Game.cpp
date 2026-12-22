@@ -210,6 +210,9 @@ Game::Game(const Catalog& source, const City& initial)
     : catalog(source), city(&initial), cabin(readCabin(source.root)), home(catalog.starts.front()) {
     reset(initial.center);
 }
+RuleClock Game::ruleClock() const {
+    return {moment().minutes(), city->graph.rulesAt.weekday};
+}
 Moment Game::moment() const {
     const bool live = prefs.moment == 4 && !prefs.clock;
     if (!live)
@@ -413,14 +416,19 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
-    // And its chains afresh: the lane and the heading were read on a chain of the old one.
+    // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
+    // the left half of a 車両横断禁止 street and the 警笛鳴らせ street entered.
     segmentLaw.reset();
+    noCrossingLaw.reset();
+    hornLaw.renumbered();
     // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
     // built again would else see it drop and rise.
     std::erase_if(gateBars, [&](const entrance::Bar& bar) {
         const auto same = std::ranges::find(next.entrances, bar.run, &entrance::Plan::run);
         return same == next.entrances.end() || !same->gate;
     });
+    // The rules in force may have changed with it (the hour is read as the survey is built).
+    leftCar.judged = false;
     if (relocate) {
         const Place place = relocation ? *relocation : Place{next.center, "", "", ""};
         relocation.reset();
@@ -603,8 +611,11 @@ void Game::nextDay() {
     tickets.clear();
     violations.clear();
     forgetSignals();
-    record.points = record.fines = penalty = 0;
-    dayDistance = parkingTime = 0;
+    record.points = record.fines = 0;
+    dayDistance = 0;
+    penalty.reset();
+    patrol = {};
+    leftCar = {};
     accident.reset();
     setScreen(Screen::Title);
     didMove = false;
@@ -1008,7 +1019,9 @@ void Game::action(Action a, int n) {
         break;
     case Pay:
     case Appear: {
-        auto ticket = charge(penalty == 3 ? law::Kind::parkingNoStop : law::Kind::parking);
+        if (!penalty)
+            break;
+        auto ticket = charge(*penalty);
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.
             const string act = "放置駐車違反";
@@ -1018,8 +1031,7 @@ void Game::action(Action a, int n) {
             ticket.points = 0;
         }
         book(ticket, 0);
-        penalty = 0;
-        parkingTime = 0;
+        penalty.reset();
         walking = false;
         driver.occupants = 1;
         setScreen(Screen::Road);
@@ -1092,7 +1104,6 @@ void Game::door() {
         driver.occupants = 1;
         viewYaw = driver.car.yaw;
         orbit = 0;
-        parkingTime = 0;
         replan();
         say("乗車しました　E でエンジン始動");
         return;
@@ -1106,6 +1117,7 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    leftCar = {};
     // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
     streetLaw.reset();
     segmentLaw.reset();
