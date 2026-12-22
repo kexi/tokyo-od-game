@@ -1014,7 +1014,16 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "The far ground's mesh and photos in memory (far_ground_ready)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded)."
+    },
+    "style": {
+      "enum": ["none", "photo", "plateau", "pattern"],
+      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed)."
+    },
+    "missing": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "An aerial photo chunk's tiles that could not be had: the backing grey shows there (imagery_loaded)."
     },
     "photosFailed": {
       "type": "integer",
@@ -2256,6 +2265,28 @@
         }
       },
       "required": ["reason", "tilesFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "zoom", "x", "y", "tiles", "missing", "bytes", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "style", "zoom", "x", "y", "durationUs"]
     },
     {
       "properties": {

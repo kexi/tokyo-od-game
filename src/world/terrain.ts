@@ -107,11 +107,23 @@ const newPlan = (): ColliderPlan => ({ mesh: null, next: 0, built: [] });
 const hasWholeCollider = (chunk: Chunk) => chunk.colliders.length > 0;
 const MAX_CONCURRENT_BUILDS = 3;
 const RENDER_RADIUS = QUALITY.terrainRadius;
+/**
+ * The photo's zoom past TERRAIN_ZOOM by ring (the chunk under the player, the next ring, the rest):
+ * z18 (~0.5 m/px) under the car, z17 next ring, z16 at the fog edge. Exported for the Mac edition's
+ * build (native/GroundRules.cmake), which reads these values instead of keeping its own.
+ */
+export const IMAGERY_RING_ZOOM = [3, 2, 1] as const;
+/** How many levels sharper than its ring wants a chunk's photo may stay before it is fetched again. */
+export const IMAGERY_KEEP_SHARPER = 1;
+/** The ground a photo tile that could not be had leaves, under the tiles of its chunk. */
+export const IMAGERY_BACKING = "#5d6b6e";
+/** The photo's anisotropic filtering, at most (the renderer's own maximum caps it). */
+export const IMAGERY_ANISOTROPY = 8;
 /** Imagery zoom by ring: sharpest under the player, capped on phones (2048² canvases are heavy). */
 const imageryZoom = (ring: number) =>
   Math.min(
     QUALITY.maxImageryZoom,
-    ring === 0 ? TERRAIN_ZOOM + 3 : ring === 1 ? TERRAIN_ZOOM + 2 : TERRAIN_ZOOM + 1,
+    TERRAIN_ZOOM + IMAGERY_RING_ZOOM[Math.min(ring, IMAGERY_RING_ZOOM.length - 1)],
   );
 
 /**
@@ -271,7 +283,9 @@ export class Terrain {
       // Upgrade when approaching; downgrade only when two levels too sharp (bounded GPU memory
       // without thrashing at ring boundaries).
       const needsImagery =
-        chunk.imageryZoom < zoom || chunk.imageryZoom > zoom + 1 || chunk.imageryStyle !== this.style;
+        chunk.imageryZoom < zoom ||
+        chunk.imageryZoom > zoom + IMAGERY_KEEP_SHARPER ||
+        chunk.imageryStyle !== this.style;
       if (needsImagery && !chunk.imageryLoading) void this.loadImagery(chunk, zoom);
     }
     this.square = builtSquare(cx, cy, RENDER_RADIUS, (x, y) => this.chunks.has(`${x}/${y}`));
@@ -544,7 +558,7 @@ export class Terrain {
     canvas.width = canvas.height = 256 * n;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.fillStyle = "#5d6b6e";
+    ctx.fillStyle = IMAGERY_BACKING;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const jobs: Promise<void>[] = [];
     for (let j = 0; j < n; j++) {
@@ -570,7 +584,7 @@ export class Terrain {
     if (isDisposed) return;
     const photo = new CanvasTexture(canvas);
     photo.colorSpace = SRGBColorSpace;
-    photo.anisotropy = Math.min(8, this.renderer.getMaxAnisotropy());
+    photo.anisotropy = Math.min(IMAGERY_ANISOTROPY, this.renderer.getMaxAnisotropy());
     // Cut the water out of the ground: the photo there shows the river from above, and the water
     // layer draws the surface and the shore walls instead. Only once the photo is on, which is
     // also when the river would show as ground. The mask's rows run north first (v = 1 here).
