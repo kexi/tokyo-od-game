@@ -1990,31 +1990,60 @@ void checkCentreLine(const Catalog& catalog) {
 }
 
 void checkCentreLineAsymmetric(const Catalog& catalog) {
-    // A yellow-lined street of `forward` lanes north and `backward` south, the line where it is painted
-    // (Road::centreLine, off the axis), a car at 20 km/h north `lead` m left of the line.
-    const auto passes = [&](int forward, int backward, float lead, float out) {
-        auto roads = pieces({0, -300}, {0, 300}, 14, 1, 19.5f, 60);
+    // A yellow-lined street of `north` lanes north and `south` lanes south, its pieces drawn northward or
+    // southward (`reversed`: Road::direction() south, so the located step runs against it going north).
+    const auto town = [](int north, int south, bool reversed) {
+        auto roads = reversed ? pieces({0, 300}, {0, -300}, 14, 1, 19.5f, 60)
+                              : pieces({0, -300}, {0, 300}, 14, 1, 19.5f, 60);
         for (auto& road : roads) {
-            road.forward = forward;
-            road.backward = backward;
+            road.forward = reversed ? south : north;
+            road.backward = reversed ? north : south;
             road.noOvertake = true;
         }
-        const auto city = network(roads);
+        return network(roads);
+    };
+    // Where the line is painted (Road::centreLine, off the axis) as an x.
+    const auto lineXOf = [](const City& city) {
         const auto& first = roadAt(city, {0, -100});
-        const float lineX = (left(first.direction()) * first.centreLine()).x;
+        return (left(first.direction()) * first.centreLine()).x;
+    };
+    for (const bool reversed : {false, true}) {
+        const auto city = town(2, 1, reversed);
+        const float lineX = lineXOf(city);
         require(std::abs(lineX) > 1, "the test street's centre line is off its axis");
+        const auto& first = roadAt(city, {0, -100});
+        const int northSign = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+        require(first.lanes(northSign) == 2 && lineX < 0,
+                "the two-lane side is north, its line right of the axis going north");
+        for (const Point facing : {Point{0, 1}, Point{0, -1}}) {
+            const Point p{1, -100};
+            const auto m = city.graph.locate(p, 10, facing);
+            const float side = streetSample(city.graph, m, p, facing, 40, 0, {}).side;
+            const float expected = facing.z > 0 ? p.x - lineX : lineX - p.x;
+            require(std::abs(side - expected) < .01f,
+                    "the 右側通行 check reads the car's place from the painted centre line, either way along "
+                    "a street of different lane counts each way, whichever way its pieces are drawn");
+        }
+    }
+    // A car at 20 km/h north `lead` m left of the line, passed with the centre `out` m left of it.
+    const auto passes = [&](int north, int south, bool reversed, float lead, float out) {
+        const auto city = town(north, south, reversed);
+        const float lineX = lineXOf(city);
         Game g(catalog, city);
         prepare(g);
         passBy(g, overtaking(lineX + lead, lineX + out), northbound(1, lineX + lead, -200, 20), 8);
         require(!g.accident, "the car passed by touches nothing");
         return std::pair{countKind(g, law::Kind::centreLine), countKind(g, law::Kind::keepLeft)};
     };
-    require(passes(2, 1, 5.25f, 1.75f) == std::pair{0, 0},
-            "out of the outer lane into the inner lane of the two-lane side (the centre on the axis, 1.75 m "
-            "left of the painted line) to pass is no はみ出し");
-    require(passes(1, 2, 3.15f, .65f) == std::pair{1, 0},
+    for (const bool reversed : {false, true}) {
+        require(passes(2, 1, reversed, 5.25f, 1.75f) == std::pair{0, 0},
+                "out of the outer lane into the inner lane of the two-lane side (the centre on the axis, "
+                "1.75 m left of the painted line) to pass is no はみ出し");
+        require(
+            passes(1, 2, reversed, 3.15f, .65f) == std::pair{1, 0},
             "on the one-lane side, past it with the centre 0.65 m left of the painted line (the body over "
             "it, though 2.4 m left of the axis) is one はみ出し");
+    }
 }
 
 void checkCentreLineSettles(const Catalog& catalog) {
