@@ -246,6 +246,8 @@ class Canvas {
         CGContextEndTransparencyLayer(ctx);
         restore();
     }
+    // What has been drawn, as an image for the caller to release.
+    CGImageRef snapshot() const { return CGBitmapContextCreateImage(ctx); }
     // How wide `value` is drawn at `size`.
     static float textWidth(const string& value, float size, Font font) {
         const auto line = typeset(value, size, font);
