@@ -4,6 +4,7 @@
 #include "Geometry.hpp"
 #include "KerbsideRules.hpp"
 #include "PolePosters.hpp"
+#include "Rooftops.hpp"
 #include <functional>
 
 namespace tokyo {
@@ -108,6 +109,10 @@ class Import {
             else if (name.starts_with("Tint") || name == "StreetsideSigns")
                 m.kind = StreetPaint;
         }
+        // Every material of the rooftop parts takes its building's shade (rooftops.ts shadeOf), as the
+        // Web's one vertex-coloured material does; the instance's tint carries it (Geometry.cpp rooftops).
+        if (file == "models/rooftop_parts.glb")
+            m.kind = StreetPaint;
         if (file == "models/cockpit.glb") {
             m.kind = Cabin;
             if (name.starts_with("Gauge_") || name == "Needle")
@@ -402,6 +407,9 @@ Assets::Assets(const Catalog& catalog) {
     }
     for (const string face : {"VendingDisplayA", "VendingDisplayB"})
         street.part(face, face);
+    Import roofs(*this, root, "models/rooftop_parts.glb");
+    for (const auto& part : rooftop::PARTS)
+        roofs.part(rooftop::modelOf(part), string(part.node));
     textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
@@ -561,6 +569,20 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
             group = &objects[prop.modelAt(frame.hour)];
         }
         group->push_back(prop.object);
+    }
+    // The rooftop parts within their reach (rooftops.ts ROOFTOP_LOD at the full setting), a cell's batch
+    // passed over whole when it is out of reach.
+    for (const auto& batch : scene.rooftops) {
+        const float within = batch.reach + batch.radius;
+        if (squared(eye - batch.center) > within * within)
+            continue;
+        auto& group = objects[batch.model];
+        const float reach = batch.reach * batch.reach;
+        for (const auto& object : batch.objects) {
+            const Point at{object.transform.columns[3].x, object.transform.columns[3].z};
+            if (squared(eye - at) < reach)
+                group.push_back(object);
+        }
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);

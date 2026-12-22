@@ -637,9 +637,11 @@ export function itemMatrix(item: RoofItem, into: Matrix4): Matrix4 {
 /** Painted walls differ from building to building; the makers' cabinets hardly do. */
 const SHADES = [0xffffff, 0xf2e6d2, 0xd9dde0, 0xc9b9a6, 0xe9e4da, 0xb9bcbe].map((hex) => new Color(hex));
 const PAINTED = new Set<RooftopPart>(["stair", "machine", "parapet"]);
+/** Every part is dimmed by a building's own wear: least + range × its draw. */
+const WORN = { least: 0.82, range: 0.18 } as const;
 
 function shadeOf(part: RooftopPart, seed: number, into: Color): Color {
-  const worn = 0.82 + 0.18 * roofRandom(seed, 21);
+  const worn = WORN.least + WORN.range * roofRandom(seed, 21);
   const isPainted = PAINTED.has(part);
   if (isPainted) into.copy(SHADES[Math.floor(roofRandom(seed, 20) * SHADES.length)]);
   else into.copy(WHITE);

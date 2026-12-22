@@ -4818,6 +4818,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The rooftops' checks alone, for working on them (the whole run takes minutes).
+    if (option == "--check-rooftops") {
+        checkRooftops(catalog, Assets(catalog));
+        Trace::end(0);
+        return 0;
+    }
     if (measuring) {
         if (offline)
             measureOfflineRoutes(catalog);
@@ -4923,6 +4929,7 @@ int main(int argc, char** argv) try {
     checkPoles();
     checkPoleCity(catalog);
     checkChainSpots(catalog, assets);
+    checkRooftops(catalog, assets);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);

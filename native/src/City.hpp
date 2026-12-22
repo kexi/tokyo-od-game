@@ -10,6 +10,7 @@
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
 #include "ReleaseNotes.hpp"
+#include "Rooftops.hpp"
 #include "Seasons.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
@@ -590,6 +591,9 @@ struct City {
     // Whether a chain's store front comes within `reach` of `p` (chainSpots.ts hasFrontNear): no other
     // shop's shutter or awning hangs there.
     bool chainFront(Point p, float reach) const;
+    // The 屋上の設備 on the roofs round the centre (Rooftops.cpp), planned once the buildings are cut under
+    // the decks and the railway stands.
+    vector<rooftop::Item> rooftops;
     Grid aprons{8};
     Kerbs kerbs;
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,

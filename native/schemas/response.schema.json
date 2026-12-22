@@ -195,9 +195,154 @@
       "properties": {
         "chainSpots": {
           "$ref": "#/definitions/chainSpotAudit"
+        },
+        "rooftops": {
+          "$ref": "#/definitions/rooftopAudit"
         }
       },
-      "required": ["chainSpots"],
+      "required": ["chainSpots", "rooftops"],
+      "additionalProperties": false
+    },
+    "rooftopAudit": {
+      "type": "object",
+      "description": "The 屋上の設備 within the radius (Rooftops.cpp): the roofs that carry them, the parts by kind, those an expressway deck or a railway hides, and the drawn parts whose middle is off their roof, the solid ones overlapping on one roof, and those standing in or under a deck (the last three 0 when right)",
+      "properties": {
+        "roofs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parts": {
+          "type": "object",
+          "properties": {
+            "stair": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "machine": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tank": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cubicle": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "acLarge": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "acSmall": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "cooling": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "billboard": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rail": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parapet": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "stair",
+            "machine",
+            "tank",
+            "cubicle",
+            "acLarge",
+            "acSmall",
+            "cooling",
+            "billboard",
+            "rail",
+            "parapet"
+          ],
+          "additionalProperties": false
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offRoof": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overlaps": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "underDeck": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/rooftopItem"
+          }
+        }
+      },
+      "required": ["roofs", "parts", "hidden", "offRoof", "overlaps", "underDeck", "items"],
+      "additionalProperties": false
+    },
+    "rooftopItem": {
+      "type": "object",
+      "properties": {
+        "hidden": {
+          "type": "boolean",
+          "description": "An expressway deck or a railway leaves it out (not drawn)"
+        },
+        "part": {
+          "enum": [
+            "stair",
+            "machine",
+            "tank",
+            "cubicle",
+            "acLarge",
+            "acSmall",
+            "cooling",
+            "billboard",
+            "rail",
+            "parapet"
+          ]
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "sizeM": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3,
+          "description": "Along its long side, its height and across, as drawn"
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": ["part", "hidden", "distanceM", "position", "sizeM", "bearing"],
       "additionalProperties": false
     },
     "chainSpotAudit": {

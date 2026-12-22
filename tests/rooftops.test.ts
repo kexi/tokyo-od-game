@@ -42,6 +42,7 @@ import {
   type RooftopSource,
 } from "../src/world/rooftops";
 import { ROOFTOP_PART_NAMES, ROOFTOP_PARTS, ROOFTOP_SPEC_PATH } from "../src/world/rooftopSpec";
+import { ROOFTOP_FIXTURE_PATH, rooftopFixture } from "./rooftopFixture";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -854,6 +855,11 @@ describe("the model and its sizes stay one definition", () => {
       expect(high).toBeLessThanOrEqual((isUp ? size[axis] : size[axis] / 2) + 0.002);
       expect(high - low).toBeGreaterThan(size[axis] * 0.85);
     }
+  });
+
+  it("keeps the Mac edition's fixture what the rules and the planner give now (scripts/rooftopFixture.ts)", () => {
+    const text = readFileSync(join(ROOT, ROOFTOP_FIXTURE_PATH), "utf8");
+    expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(rooftopFixture())));
   });
 
   it("says of every assumption that it is unverified, and why", () => {

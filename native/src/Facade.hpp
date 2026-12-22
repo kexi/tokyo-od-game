@@ -13,7 +13,12 @@ struct Record {
     uint32_t seed = 0;
     uint8_t storeys = 0;
     Zone zone = Zone::unknown;
+    // The 用途地域 as its index in the Web's ZONES (FacadeRules.hpp zones, 0 for none): the rooftops tell
+    // 商業 from 近隣商業 and the three 住居 zones a 屋上広告 is capped in, which `zone` folds together.
+    uint8_t zoneIndex = 0;
 };
+// Kept as small as before: every building carries one.
+static_assert(sizeof(Record) == 16);
 struct Facade {
     unsigned style;
     Use use;

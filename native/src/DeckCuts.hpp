@@ -27,6 +27,8 @@ class DeckCuts {
     // The points of a chunk that `within` takes.
     void add(const Json& chunk, const std::function<bool(Point)>& within);
     size_t size() const { return points.size(); }
+    // The points within `reach` of `p` (buildings.ts decksNear): what the rooftops judge their parts by.
+    vector<DeckCut> near(Point p, float reach) const;
     // Lowers a building whose roof covers a point of a deck and rises above its soffit to
     // CLEARANCE_M under the lowest such soffit, walls and roof alike, and tells whether it did. One
     // whose lowest point clears the deck's road by 4.5 m spans it and is left, and so is a

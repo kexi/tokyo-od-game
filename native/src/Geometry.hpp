@@ -101,6 +101,17 @@ struct Chunk {
     Point center;
     float radius = 0, range = 0;
 };
+// The 屋上の設備 of one part in one 144 m cell (Rooftops.cpp), each an instance of the part's model. Why
+// not a Placement each: objectsFor walks every prop every frame and looks its model up in a map, and a
+// town has ten thousand and more of these; a batch is looked up once and passed whole when out of reach.
+// Why not baked into the chunks as the buildings are: 24 to 280 triangles a part, some 440,000 over
+// 銀座, at 64 bytes a vertex (knowledge/rooftops.md).
+struct RoofBatch {
+    string model;
+    Point center;
+    float radius = 0, reach = 0;
+    vector<Object> objects;
+};
 struct MountedHead {
     Mat transform;
     Point base, dir;
@@ -115,6 +126,7 @@ struct Scene {
     // Adding a road sign can allocate a new chunk while its street is still being built.
     std::deque<Chunk> chunks;
     vector<Placement> props;
+    vector<RoofBatch> rooftops;
     vector<F4> lamps;
     // Street trees planted, and surveyed ones in reach left out for want of a model.
     int trees = 0, treesWithoutModel = 0;
