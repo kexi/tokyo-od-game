@@ -14,6 +14,8 @@ type Shot = {
   fov: number;
   /** The tiles of far ground the capture must draw: the whole ring, or any number when not asked. */
   farGround: boolean;
+  /** Whether it must draw the far skyline too (any of its tiles). */
+  farSkyline: boolean;
 };
 
 /** A native script is deterministic: one warp per site, no time between exposures. */
@@ -57,7 +59,8 @@ export function metalPlan(table: ViewTable) {
       }
       const fov = view.fov ?? table.defaults.fov;
       const farGround = load.session.farGround ?? false;
-      frames.set(key, { view, look, weekday, width, height, fov, farGround });
+      const farSkyline = load.session.farSkyline ?? false;
+      frames.set(key, { view, look, weekday, width, height, fov, farGround, farSkyline });
       commands.push({
         op: "capture",
         name: key.replaceAll(".", "-"),
@@ -95,6 +98,7 @@ const Exposure = z.object({
   render: z.object({
     visible: z.number().int().positive(),
     farGroundTiles: z.number().int().nonnegative(),
+    farSkylineTiles: z.number().int().nonnegative(),
   }),
 });
 const Conditions = z.object({
@@ -121,6 +125,8 @@ export function measureExposure(shot: Shot, state: unknown, result: unknown) {
     throw new Error(
       `The far ground has ${render.farGroundTiles} of ${FAR_GROUND_TILES} tiles: record them (just record-mac-views)`,
     );
+  const lacksSkyline = shot.farSkyline && render.farSkylineTiles === 0;
+  if (lacksSkyline) throw new Error("The far skyline has no tiles: record them (just record-mac-views)");
   const [x, y] = view.probes[0].pixel;
   return { path, aimError: Math.hypot(x - width / 2, y - height / 2), visible: render.visible };
 }

@@ -2,6 +2,7 @@
 #include "Fetch.hpp"
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
+#include "Tileset.hpp"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -12,19 +13,12 @@ namespace tokyo {
 namespace {
 constexpr auto gsi = "https://cyberjapandata.gsi.go.jp/xyz/";
 constexpr auto plateau = "https://assets.cms.plateau.reearth.io/assets/";
-using Transform = std::array<double, 16>;
-constexpr Transform identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-Transform combined(Transform m, const Json& item) {
-    const auto& array = arrayOf(item, "transform");
-    if (array.size() != 16)
-        return m;
-    const auto local = array.get<Transform>();
-    Transform next{};
-    for (int i = 0; i < 16; i++)
-        for (int k = 0; k < 4; k++)
-            next[i] += m[4 * k + i % 4] * local[4 * (i / 4) + k];
-    return next;
-}
+using tileset::combined;
+using tileset::gapToTile;
+using tileset::identity;
+using tileset::link;
+using tileset::regionBox;
+using tileset::Transform;
 template <class T> class Memory {
     struct Entry {
         std::shared_ptr<const T> data;
@@ -62,27 +56,6 @@ struct File {
     string url;
     Transform matrix = identity;
 };
-string link(const Json& node) {
-    if (!node.contains("content"))
-        return "";
-    const auto& item = node.at("content");
-    return item.value("uri", item.value("url", ""));
-}
-// A 3D Tiles region (west, south, east, north in radians) as a box of the game's metres.
-Box regionBox(const Json& region) {
-    Box box;
-    box.add(project(region[0].get<double>() / rad, region[1].get<double>() / rad));
-    box.add(project(region[2].get<double>() / rad, region[3].get<double>() / rad));
-    return box;
-}
-float gapToTile(const Json& node, Point p) {
-    if (!node.contains("boundingVolume"))
-        return 0;
-    const auto& region = arrayOf(node.at("boundingVolume"), "region");
-    if (region.size() < 4)
-        return 0;
-    return regionBox(region).gap(p);
-}
 // How near a municipality or a prefecture's gate the car must be for its buildings (m).
 constexpr float buildingReach = 1420;
 // One prefecture's PLATEAU LOD1 root, as the Web's joined root lists it (public/data/plateau/
@@ -172,6 +145,10 @@ struct Stream::Cache {
     Memory<vector<Building>> buildings{52};
     std::map<string, string> streets;
     vector<Prefecture> roots;
+    // The joined root's geometric error and refinement: the far skyline's walk answers to them
+    // (far::planSkyline).
+    float joinedError;
+    bool joinedAdds;
     Geoid geoid;
     // The far ground's own: a tile of it a recording lacks must not mark the survey incomplete, and its
     // ring is held apart from the survey's memories. `farGate` has one fetch at a time; `farHeld` and the
@@ -180,10 +157,25 @@ struct Stream::Cache {
     std::mutex farGate, farMutex;
     std::shared_ptr<const far::FarGround> farHeld;
     std::optional<Tile> farUnrecorded;
+    // The far skyline's: a fetch, the municipalities' trees pruned to their coarse levels (the town's
+    // `indexes` keeps them whole), the tiles by bytes, and where a recording was found without it. One
+    // gathering at a time (`skylineGate`); `skylineHeld` is read while one runs.
+    Fetch skylineFetch;
+    Memory<Json> coarse{96};
+    far::SkylineCache skylineTiles;
+    std::mutex skylineGate, skylineMutex;
+    std::shared_ptr<const far::FarSkyline> skylineHeld;
+    std::optional<Point> skylineUnrecorded;
     Cache(const Catalog& source, fs::path folder, bool readOnly)
         : catalog(source), fetch(folder, readOnly),
           roots(prefectures(catalog.root / "data/plateau/tileset.json")),
-          geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(std::move(folder), readOnly) {
+          joinedError(readJson(catalog.root / "data/plateau/tileset.json")
+                          .at("root")
+                          .value("geometricError", std::numeric_limits<float>::infinity())),
+          joinedAdds(readJson(catalog.root / "data/plateau/tileset.json").at("root").value("refine", "") ==
+                     "ADD"),
+          geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(folder, readOnly),
+          skylineFetch(std::move(folder), readOnly) {
         auto areas = readJson(catalog.root / "data/areas.json");
         std::ifstream file(catalog.root / "pavements.txt");
         for (const auto& ward : areas.at("wards")) {
@@ -253,6 +245,7 @@ Stream::~Stream() = default;
 void Stream::cancel() {
     cache->stop = true;
     cache->farFetch.stop = true;
+    cache->skylineFetch.stop = true;
 }
 
 namespace {
@@ -373,6 +366,145 @@ std::shared_ptr<const far::FarGround> Stream::far(Point center) {
     const std::lock_guard guard(c.farMutex);
     c.farHeld = ground;
     return ground;
+}
+
+namespace {
+// How far from where it was gathered a skyline is still good enough for a town loading meanwhile: its tiles
+// reach SKYLINE_RADIUS, and a few kilometres off it lacks only the finer levels round the new place.
+constexpr float SKYLINE_HELD_M = 4000;
+} // namespace
+std::shared_ptr<const far::FarSkyline> Stream::skylineHeld(Point center) const {
+    const std::lock_guard guard(cache->skylineMutex);
+    const auto& held = cache->skylineHeld;
+    const bool near = held && distance(held->centre, center) <= SKYLINE_HELD_M;
+    return near ? held : nullptr;
+}
+bool Stream::skylineCurrent(Point center) const {
+    const auto& c = *cache;
+    const std::lock_guard guard(cache->skylineMutex);
+    const bool unrecorded =
+        c.skylineUnrecorded && distance(*c.skylineUnrecorded, center) <= far::FarSkyline::STAY_M;
+    return unrecorded || (c.skylineHeld && c.skylineHeld->serves(center));
+}
+std::shared_ptr<const far::FarSkyline> Stream::skyline(Point center) {
+    auto& c = *cache;
+    const std::lock_guard one(c.skylineGate);
+    {
+        const std::lock_guard guard(c.skylineMutex);
+        const bool held = c.skylineHeld && c.skylineHeld->serves(center);
+        if (held)
+            return c.skylineHeld;
+        const bool unrecorded =
+            c.skylineUnrecorded && distance(*c.skylineUnrecorded, center) <= far::FarSkyline::STAY_M;
+        if (unrecorded)
+            return nullptr;
+    }
+    const auto began = std::chrono::steady_clock::now();
+    const auto since = [&] {
+        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    };
+    auto& fetch = c.skylineFetch;
+    const auto recorded = [&](const string& url) {
+        return !fetch.readOnly || fs::exists(fetch.snapshot(url));
+    };
+    // The prefectures the town reads (Cache::nearby): Tokyo always, another near one of its gates.
+    vector<string> roots;
+    for (const auto& prefecture : c.roots) {
+        const bool isNear = !prefecture.gated ||
+                            std::any_of(prefecture.gates.begin(), prefecture.gates.end(),
+                                        [&](const Box& gate) { return gate.gap(center) < buildingReach; });
+        const bool unsaved = prefecture.gated && !recorded(prefecture.url);
+        if (isNear && !unsaved)
+            roots.push_back(prefecture.url);
+    }
+    const auto tree = [&](const string& url) -> std::shared_ptr<const Json> {
+        // The prefectures' roots, and the municipalities' tilesets the town would read (Cache::nearby).
+        const bool known =
+            url.starts_with(plateau) || std::find(roots.begin(), roots.end(), url) != roots.end();
+        if (!known || !recorded(url) || fetch.stop)
+            return nullptr;
+        try {
+            return c.coarse.get(url, [&] {
+                auto json = Json::parse(fetch.get(url));
+                far::pruneTree(json.at("root"));
+                return json;
+            });
+        } catch (const std::exception& e) {
+            log("ward_failed", {{"reason", e.what()}});
+            return nullptr;
+        }
+    };
+    const auto plan = far::planSkyline(center, roots, tree, c.joinedError, c.joinedAdds);
+    const bool unrecorded = fetch.readOnly && (plan.wardsMissing > 0 || plan.rootsMissing > 0);
+    if (unrecorded) {
+        // Once a place: every capture of a recording made before the far skyline would say it again.
+        const std::lock_guard guard(c.skylineMutex);
+        c.skylineUnrecorded = center;
+        log("far_skyline_skipped", {{"reason", "not_recorded"},
+                                    {"wards", plan.wards},
+                                    {"wardsSkipped", plan.wardsMissing + plan.rootsMissing},
+                                    {"tilesSkipped", 0},
+                                    {"durationUs", since()}});
+        return nullptr;
+    }
+    vector<std::shared_ptr<const far::SkylineTile>> tiles(plan.files.size());
+    std::atomic<int> skipped = 0;
+    vector<Job> jobs;
+    jobs.reserve(plan.files.size());
+    const auto cut = [&](Point p) { return landmarkSite(c.catalog, p, 12); };
+    for (size_t i = 0; i < plan.files.size(); ++i)
+        jobs.push_back([&, i] {
+            const auto& file = plan.files[i];
+            tiles[i] = c.skylineTiles.find(file.url);
+            if (tiles[i])
+                return;
+            // A tile the recording lacks is passed over and counted: the rest still stands.
+            if (!recorded(file.url)) {
+                ++skipped;
+                return;
+            }
+            try {
+                const auto buildings = decodePlateau(fetch.get(file.url), file.matrix, c.geoid);
+                auto tile =
+                    std::make_shared<const far::SkylineTile>(far::skylineTile(file.url, buildings, cut));
+                c.skylineTiles.put(tile);
+                tiles[i] = std::move(tile);
+            } catch (const std::exception&) {
+                ++skipped;
+            }
+        });
+    // The far ground's requests at once (MAX_CONCURRENT_LOADS). Why not the survey's five: a town loading
+    // meanwhile (a recentring every 240 m) would ask the same servers for ten, and the skyline is never
+    // waited for.
+    process(jobs, fetch.stop, nullptr, size_t(rules::far::GROUND_LOADS));
+    if (fetch.stop)
+        return nullptr;
+    std::erase_if(tiles, [](const auto& tile) { return !tile || tile->buildings.empty(); });
+    if (tiles.empty()) {
+        log("far_skyline_skipped", {{"reason", plan.files.empty() ? "no_tiles" : "fetch_failed"},
+                                    {"wards", plan.wards},
+                                    {"wardsSkipped", plan.wardsMissing + plan.rootsMissing},
+                                    {"tilesSkipped", skipped.load()},
+                                    {"durationUs", since()}});
+        return nullptr;
+    }
+    auto skyline = std::make_shared<far::FarSkyline>();
+    skyline->centre = center;
+    skyline->tiles = std::move(tiles);
+    skyline->skipped = skipped;
+    log("far_skyline_ready", {{"tiles", skyline->tiles.size()},
+                              {"buildings", skyline->buildings()},
+                              {"triangles", skyline->triangles()},
+                              {"bytes", skyline->bytes()},
+                              {"cacheBytes", c.skylineTiles.bytes()},
+                              {"wards", plan.wards},
+                              {"wardsSkipped", plan.wardsMissing + plan.rootsMissing},
+                              {"tilesSkipped", skyline->skipped},
+                              {"durationUs", since()}});
+    const std::lock_guard guard(c.skylineMutex);
+    c.skylineHeld = skyline;
+    return skyline;
 }
 
 vector<Tile> outerRoadTiles(Point center) {
