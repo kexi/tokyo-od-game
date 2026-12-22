@@ -12,9 +12,8 @@ import {
   holdFootDown,
   mountRider,
   rideBicycle,
-  RIDER_LIMBS,
+  reachFor,
   setBicycleLamps,
-  solveArm,
   steeredGrip,
   type BicycleModel,
   type BicycleVariant,
@@ -28,6 +27,7 @@ import {
   type HumanColors,
   type HumanModel,
 } from "./human";
+import { phasePerMetre } from "./gait";
 import { isFemaleId } from "./humanLook";
 import type { Segment } from "./roads";
 import { isRiderComing, riderComingReach, type SidewalkNetwork, type Walk } from "./sidewalks";
@@ -55,9 +55,8 @@ import {
   createStroller,
   FRONT_WHEEL_RADIUS,
   hasStrollerModel,
-  PUSH_FOREARM,
-  PUSH_ROLL,
-  PUSH_UPPER_ARM,
+  PUSH_HAND_X,
+  pushHand,
   REAR_WHEEL_RADIUS,
   STROLLER_BOX,
   strollerReach,
@@ -1367,7 +1366,7 @@ export class Pedestrians {
     }
 
     p.object.rotation.set(0, p.heading, 0);
-    p.phase += dt * speed * 4.2;
+    p.phase += dt * speed * phasePerMetre(speed);
     if (bike) {
       // The walk may have come onto another street this frame (a corner's end): off or on the saddle
       // now, not a frame later.
@@ -1385,10 +1384,9 @@ export class Pedestrians {
    * rolled by the distance walked, the casters swivelled into the turn, and the stroller's centre.
    */
   private pushStroller(p: Pedestrian, ride: StrollerRide, moved: number, dt: number): void {
-    for (const k of [0, 1] as const) {
-      p.model.arms[k].rotation.set(PUSH_UPPER_ARM, 0, (k === 0 ? -1 : 1) * PUSH_ROLL);
-      p.model.forearms[k].rotation.set(PUSH_FOREARM, 0, 0);
-    }
+    const hand = pushHand();
+    for (const k of [0, 1] as const)
+      reachFor(p.model, k, handle.set((k === 0 ? -1 : 1) * PUSH_HAND_X, hand.y, hand.z));
     const { model } = ride;
     for (const w of model.frontWheels) w.rotation.x += moved / FRONT_WHEEL_RADIUS;
     for (const w of model.rearWheels) w.rotation.x += moved / REAR_WHEEL_RADIUS;
@@ -1461,7 +1459,7 @@ export class Pedestrians {
         dt * STROLLER_DODGE_TURN.value,
       );
       p.object.rotation.set(0, p.heading, 0);
-      p.phase += dt * p.speed * 4.2;
+      p.phase += dt * p.speed * phasePerMetre(p.speed);
       animateHuman(p.model, p.phase, p.speed, false);
       return;
     }
@@ -2061,20 +2059,19 @@ function placeBikeEnds(p: Pedestrian, bike: PavementBike): void {
   rear.set(cx - sin * BIKE_HALF_LENGTH, origin.y, cz - cos * BIKE_HALF_LENGTH);
 }
 
+/** Scratch: where a hand holds the stroller's handle. */
+const handle = new Vector3();
+
 /**
  * Pushing: the hand on the bike's side on the handlebar's nearer grip (the right hand on the left grip
  * with the bike on their right, and the other way round), the arm solved as the rider's are
- * (bicycleModel.ts solveArm). The person stands at the group's origin, upright and at height 1; the
+ * (bicycleModel.ts reachFor). The person stands at the group's origin, upright and at height 1; the
  * bike PUSH_SIDE to that side. The other arm keeps the walk's swing.
  */
 function gripHandlebar(human: HumanModel, bike: BicycleModel, side: 1 | -1): void {
   const grip = steeredGrip(bike, side === -1 ? 1 : -1).add(bike.object.position);
-  const shoulder = new Vector3(side * RIDER_LIMBS.shoulderX, RIDER_LIMBS.shoulderY, 0);
-  const arm = solveArm(grip.sub(shoulder));
   // [right, left]: their right hand is on their −X side.
-  const k = side === -1 ? 0 : 1;
-  human.arms[k].rotation.set(arm.pitch, 0, arm.roll);
-  human.forearms[k].rotation.set(arm.elbow, 0, 0);
+  reachFor(human, side === -1 ? 0 : 1, grip);
 }
 
 /**

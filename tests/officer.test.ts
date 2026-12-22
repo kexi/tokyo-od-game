@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BufferGeometry, Group, Mesh, MeshStandardMaterial, type Object3D } from "../src/gpu";
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  type Object3D,
+} from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { createOfficer, registerOfficer, type OfficerDress, type OfficerKind } from "../src/world/officer";
 
@@ -35,8 +42,11 @@ function loaderScene(json: GltfJson): Group {
     const name = node.name ?? "";
     const mesh = node.mesh === undefined ? null : json.meshes[node.mesh];
     const prims = mesh?.primitives ?? [];
-    const meshOf = (p: { material?: number }, i: number) =>
-      Object.assign(new Mesh(new BufferGeometry(), materials[p.material ?? 0]), { name: `${name}_${i + 1}` });
+    const meshOf = (p: { material?: number }, i: number) => {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute("uv1", new BufferAttribute(new Float32Array(2), 2));
+      return Object.assign(new Mesh(geometry, materials[p.material ?? 0]), { name: `${name}_${i + 1}` });
+    };
     const object: Object3D =
       prims.length === 1
         ? Object.assign(meshOf(prims[0], 0), { name })
@@ -82,21 +92,19 @@ const CASES: Array<[OfficerKind, OfficerDress]> = [
 describe("officers on foot (world/officer.ts)", () => {
   it("is built from the real models as GLTFLoader hands them over (multi-material parts are Groups)", () => {
     // The parts that were missing before: their mesh has several materials.
-    expect(primitivesOf(foot, "Torso")).toBeGreaterThan(1);
+    expect(primitivesOf(foot, "Upper")).toBeGreaterThan(1);
     expect(primitivesOf(rider, "Head")).toBeGreaterThan(1);
   });
 
-  it("keeps a solid torso, the head and both arms and legs in every dress", () => {
+  it("keeps the clothes, the hands, the shoes and the head in every dress", () => {
     for (const [kind, dress] of CASES) {
       const officer = createOfficer(kind, dress);
       if (!officer) throw new Error(`no ${kind} officer`);
       const body = drawnMaterials(officer.body);
       // The torso's shirt (or the rider's jacket) is drawn, with nothing see-through.
       const cloth = kind === "foot" ? "Shirt" : "Jacket";
-      expect(body.filter((m) => m === cloth).length, `${kind} ${dress}`).toBeGreaterThanOrEqual(2);
-      expect(body, `${kind} ${dress}`).toContain("Skin");
-      for (const limb of [...officer.arms, ...officer.forearms, ...officer.legs, ...officer.shins])
-        expect(drawnMaterials(limb).length, `${kind} ${dress}`).toBeGreaterThan(0);
+      const worn = kind === "foot" ? ["Hands", "Pants", "Shoes"] : ["Gloves", "Breeches", "Boots"];
+      for (const m of [cloth, "Skin", ...worn]) expect(body, `${kind} ${dress}`).toContain(m);
       // Only the rider's helmet visor (Shield) is see-through.
       officer.body.traverse((o) => {
         const m = o instanceof Mesh ? (o.material as MeshStandardMaterial) : null;

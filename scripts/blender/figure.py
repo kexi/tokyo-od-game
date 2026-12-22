@@ -1,14 +1,15 @@
 """The people of TOKYO OPEN DRIVE: one jointed figure, measured like a person, for every script that
-builds one (human.py today; the officers and the riders next).
+builds one (human.py, police.py, police_bike.py).
 
 Game coordinates: +Y up, facing +Z, feet at y = 0, the person's left = +X. Lengths in metres for a
 1.76 m adult, the heights of the joints kept from the figure before it (the bicycles', the pushed
 stroller's and the macOS app's poses are solved on them): shoulder 1.40, elbow 0.27 below it, hip
 0.86, knee 0.42 below it, the hand's middle 0.315 below the elbow.
 
-Why each limb is a rigid part that overlaps the next instead of one skinned mesh: the crowd shares
-the parts' geometry, and the game poses plain nodes (src/world/human.ts). So that a bent joint shows
-no gap, both parts are round about the joint's own X axis there, the lower one a little larger.
+The web game wears seamless clothes that bend (body.py, on these measurements). The rigid limb parts
+here are for whoever poses plain nodes: the macOS app and the riders on vehicles. So that a bent joint
+of theirs shows no gap, both parts are round about the joint's own X axis there, the lower one a
+little larger.
 """
 
 import math
@@ -441,8 +442,9 @@ def forearm_bare(side: int, name: str, mats: Sequence):
     return part.finish(name, mats, (x, y, 0.0))
 
 
-def add_hand(part: Part, side: int, x: float, wrist: float, mat: int, uv: UV) -> None:
-    """A relaxed hand: the palm toward the thigh, the fingers a little curled in and back."""
+def add_hand(part: Part, side: int, x: float, wrist: float, mat: int, uv: UV, solid: bool = False) -> None:
+    """A relaxed hand: the palm toward the thigh, the fingers a little curled in and back. `solid`: every
+    piece closed at both ends, to be run together (body.py)."""
 
     def plain(_i: int, _k: int) -> UV:
         return uv
@@ -458,7 +460,7 @@ def add_hand(part: Part, side: int, x: float, wrist: float, mat: int, uv: UV) ->
     rings = []
     for y, rx, rz, dx, z in reversed(rows):
         rings.append([(x + inward * dx + px, y, z + pz) for px, _, pz in limb_ring(0, 0, 0, rx, rz, 8, 2.6)])
-    part.skin(rings, plain, mat, start=True)
+    part.skin(rings, plain, mat, start=True, end=solid)
     # Four fingers in two joints, then the thumb.
     tip = wrist - 0.088
     for f, length in enumerate((0.062, 0.072, 0.067, 0.052)):
@@ -467,12 +469,12 @@ def add_hand(part: Part, side: int, x: float, wrist: float, mat: int, uv: UV) ->
         m = (x + inward * 0.012, tip - length * 0.55, z - 0.002)
         e = (x + inward * 0.028, tip - length, z - 0.004)
         rings = [limb_ring(px, py, pz, r, r * 1.05, 5) for (px, py, pz), r in ((e, 0.0065), (m, 0.0088), (a, 0.0098))]
-        part.skin(rings, plain, mat, start=True)
+        part.skin(rings, plain, mat, start=True, end=solid)
     a = (x + inward * 0.006, wrist - 0.022, 0.030)
     m = (x + inward * 0.018, wrist - 0.056, 0.052)
     e = (x + inward * 0.024, wrist - 0.088, 0.056)
     rings = [limb_ring(px, py, pz, r, r, 5) for (px, py, pz), r in ((e, 0.0070), (m, 0.0100), (a, 0.0130))]
-    part.skin(rings, plain, mat, start=True)
+    part.skin(rings, plain, mat, start=True, end=solid)
 
 
 def forearm(
@@ -549,15 +551,15 @@ def thigh(side: int, name: str, mats: Sequence, slim: bool = False):
 
 def add_shoe(part: Part, x: float, mat: int, low: bool) -> None:
     """A shoe with a sole, a rounded toe and an instep; `low` = a pump cut below the ankle."""
-    top = 0.062 if low else 0.104
+    top = 0.062 if low else 0.088
     rows = [  # y, half-width, toe, heel, v
         (0.000, 0.040, 0.158, 0.080, 0.02),
         (0.010, 0.045, 0.168, 0.086, 0.10),
         (0.026, 0.045, 0.168, 0.086, 0.24),
         (0.030, 0.043, 0.164, 0.084, 0.34),
         (0.052, 0.041, 0.140, 0.081, 0.55),
-        (0.074 if not low else 0.058, 0.037, 0.092, 0.077, 0.76),
-        (top, 0.034, 0.050 if not low else 0.070, 0.062, 0.97),
+        (0.070 if not low else 0.058, 0.037, 0.090, 0.072, 0.76),
+        (top, 0.034, 0.044 if not low else 0.070, 0.052 if not low else 0.062, 0.97),
     ]
     n = 14
     rings = []
@@ -915,10 +917,10 @@ def backpack(name: str, mats: Sequence, trunk: Trunk):
         for y in (1.02, 1.10, 1.19, 1.28, 1.35, 1.40):
             v = trunk_v(y, trunk)
             at, out = trunk_at(trunk, side * math.radians(mix(74, 38, (y - 1.02) / 0.36)), v)
-            path.append(at + out * 0.006)
+            path.append(at + out * 0.008)
         for turn in (100, 128):
             at, out = trunk_at(trunk, side * math.radians(turn), trunk_v(1.005, trunk))
-            path.insert(0, at + out * 0.006)
+            path.insert(0, at + out * 0.011)
         path.append(Vector((side * 0.104, 1.462, 0.030)))
         path.append(Vector((side * 0.098, 1.482, -0.030)))
         path.append(Vector((side * 0.092, 1.440, -0.105)))

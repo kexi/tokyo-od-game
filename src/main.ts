@@ -4736,7 +4736,7 @@ async function main(): Promise<void> {
       "unmarked",
       "shirobai",
     ];
-    const vehicles = kinds.map((k) => createVehicle(k)).filter((v): v is VehicleInstance => v !== null);
+    const vehicles = kinds.map((k) => createVehicle(k, 0)).filter((v): v is VehicleInstance => v !== null);
     for (const v of vehicles) gallery.add(v.object);
     gallery.add(createLowCar({ color: 0xd0d4d8 }));
     const person = createHuman({
