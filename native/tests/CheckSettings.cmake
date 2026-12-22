@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 # What configure graphics guarantees without a GPU: settings.jsonl's expectations hold (高 at 1080p by
-# default, a preset, a row on its own taking the preset it matches, the Mac's 1620p reading カスタム, the
+# default with the shadows, bloom, drops and antialiasing on, 低 turning those off and asking for a
+# restart for the antialiasing, a row on its own taking the preset it matches, bloom and rainGlass at
+# configure's top level and the bloom action setting the 画質's rows, the Mac's 1620p reading カスタム, the
 # 画質 screen opened from 設定 and the title, its preset and row cells stepping, and 戻る returning to
 # where it was opened), each change is logged once as graphics_changed, and both streams follow their
 # schemas.
@@ -15,8 +17,8 @@ execute_process(COMMAND "${APP}" --check-schema response "${dir}/results.jsonl" 
 execute_process(COMMAND "${APP}" --check-schema log "${dir}/logs/latest.jsonl" COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${dir}/logs/latest.jsonl" changes REGEX "\"event\":\"graphics_changed\"" ENCODING UTF-8)
 list(LENGTH changes changeCount)
-if(NOT changeCount EQUAL 6)
-    message(FATAL_ERROR "Expected 6 graphics_changed events (four configures and the 画質 screen's preset and row), found ${changeCount}")
+if(NOT changeCount EQUAL 10)
+    message(FATAL_ERROR "Expected 10 graphics_changed events (seven configures, one of them by the old names bloom and rainGlass, the bloom action and the 画質 screen's preset and row), found ${changeCount}")
 endif()
 
 execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/settings-refused.jsonl" --logs "${dir}/refused-logs"

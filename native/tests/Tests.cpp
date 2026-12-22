@@ -2081,44 +2081,53 @@ void checkLinks(const Catalog& catalog, City& city) {
 void checkSettings(const Catalog& catalog, City& city) {
     Game game(catalog, city);
     const auto file = fs::temp_directory_path() / ("tokyo-bloom-" + std::to_string(::getpid()) + ".json");
+    // 光のにじみ and フロントガラスの雨粒 are rows of the 画質 now (graphics.ts's bloom and rainGlass).
+    auto rowOf = [](const Game& g, const char* key) { return string(g.prefs.graphics.value(key)); };
+    auto reload = [&](const Json& save) {
+        std::ofstream(file) << save.dump();
+        Game restored(catalog, city);
+        restored.restore(file);
+        return restored;
+    };
     for (int i = 0; i < optics::bloomModeCount; ++i) {
-        game.prefs.bloom = i;
+        game.prefs.graphics = withItem(defaultGraphics(), "bloom", optics::bloomMode(i).name);
         game.save(file);
         Game restored(catalog, city);
-        restored.prefs.bloom = (i + 1) % optics::bloomModeCount;
         restored.restore(file);
-        require(restored.prefs.bloom == i, "each 光のにじみ setting survives drive.json");
+        require(restored.prefs.bloom() == i, "each 光のにじみ setting survives drive.json");
+        require(!readJson(file).contains("bloom"), "the save keeps 光のにじみ in its graphics object alone");
     }
-    auto saved = readJson(file);
-    saved.erase("bloom");
-    std::ofstream(file) << saved.dump();
-    Game older(catalog, city);
-    older.prefs.bloom = optics::bloomIndex("off");
-    older.restore(file);
-    require(older.prefs.bloom == rules::optics::defaultBloom,
-            "a save from before the setting gets the default");
-    // フロントガラスの雨粒 (rainGlass): both settings come back, and an older save gets it on.
-    for (const bool on : {false, true}) {
-        game.prefs.rainGlass = on;
-        game.save(file);
-        Game restored(catalog, city);
-        restored.prefs.rainGlass = !on;
-        restored.restore(file);
-        require(restored.prefs.rainGlass == on, "the windshield drops setting survives drive.json");
-    }
-    saved = readJson(file);
-    saved.erase("rainGlass");
-    std::ofstream(file) << saved.dump();
-    Game beforeDrops(catalog, city);
-    beforeDrops.prefs.rainGlass = false;
-    beforeDrops.restore(file);
-    require(beforeDrops.prefs.rainGlass, "a save from before the drops setting gets them on");
+    // A save from before the row joined the 画質 kept it at the top level, beside a graphics object
+    // without it: the player's choice comes back rather than the preset's.
+    const Json older = {{"version", 1},
+                        {"graphics", {{"preset", "high"}, {"resolution", "1.5"}}},
+                        {"bloom", "low"},
+                        {"rainGlass", false}};
+    const auto migrated = reload(older);
+    require(rowOf(migrated, "bloom") == "low" && !migrated.prefs.rainGlass(),
+            "an earlier save's 光のにじみ and フロントガラスの雨粒 come back from their old keys");
+    require(migrated.prefs.graphics.preset() < 0, "and read カスタム on 高, whose rows they differ from");
+    auto both = older;
+    both["graphics"]["bloom"] = "off";
+    both["graphics"]["rainGlass"] = "on";
+    const auto inside = reload(both);
+    require(rowOf(inside, "bloom") == "off" && inside.prefs.rainGlass(),
+            "the graphics object's row wins over an old key left beside it");
+    const auto oldest = reload(Json{{"version", 1}});
+    require(oldest.prefs.graphics == defaultGraphics() && oldest.prefs.rainGlass(),
+            "a save from before either setting gets the default preset's, the drops on");
+    const auto lowSave = reload(Json{{"version", 1}, {"graphics", {{"preset", "low"}}}});
+    require(rowOf(lowSave, "bloom") == "off" && !lowSave.prefs.rainGlass(),
+            "without an old key the stored preset decides them (低: no bloom, no drops)");
     fs::remove(file);
-    game.prefs.bloom = rules::optics::defaultBloom;
+    game.prefs.graphics = defaultGraphics();
     for (int i = 0; i < optics::bloomModeCount; ++i)
         game.action(Action::Bloom);
-    require(game.prefs.bloom == rules::optics::defaultBloom,
-            "the setting cycles through every option and back");
+    require(game.prefs.graphics == defaultGraphics(), "the setting cycles through every option and back");
+    game.action(Action::Bloom);
+    require(rowOf(game, "bloom") == "low" && game.prefs.graphics.preset() < 0,
+            "Action::Bloom steps the 画質's row, so the preset reads カスタム");
+    game.prefs.graphics = defaultGraphics();
     const auto blurFile = fs::temp_directory_path() / ("tokyo-blur-" + std::to_string(::getpid()) + ".json");
     for (int i = 0; i < optics::blurModeCount; ++i) {
         game.prefs.motionBlur = i;
@@ -2196,12 +2205,10 @@ void checkSettings(const Catalog& catalog, City& city) {
         ui.draw(game, width, height);
         const auto& buttons = ui.regions();
         const auto canvas = ui.canvas();
-        const bool listed = std::any_of(buttons.begin(), buttons.end(),
-                                        [](const Button& b) { return b.action == Action::Bloom; });
-        require(listed, "the settings screen offers 光のにじみ");
-        const bool drops = std::any_of(buttons.begin(), buttons.end(),
-                                       [](const Button& b) { return b.action == Action::RainGlass; });
-        require(drops, "the settings screen offers フロントガラスの雨粒");
+        const bool listed = std::any_of(buttons.begin(), buttons.end(), [](const Button& b) {
+            return b.action == Action::Bloom || b.action == Action::RainGlass;
+        });
+        require(!listed, "光のにじみ and フロントガラスの雨粒 are on the 画質 screen, not twice on 設定");
         const bool blurListed = std::any_of(buttons.begin(), buttons.end(),
                                             [](const Button& b) { return b.action == Action::Blur; });
         require(blurListed, "the settings screen offers ブラー");

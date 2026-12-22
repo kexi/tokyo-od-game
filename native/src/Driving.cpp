@@ -991,7 +991,7 @@ void Game::movement(float dt) {
     checkRules();
 }
 void Game::rainOnGlass() {
-    if (!prefs.rainGlass) {
+    if (!prefs.rainGlass()) {
         // Switched off: a fresh glass, so the drops are gone when switched on again. The Web only
         // stops stepping its one RainGlass (and keeps the old drops); the plan asked for a dry glass
         // (knowledge/metal-desktop.md). Here in the tick rather than in each place that sets the
@@ -1260,13 +1260,14 @@ Frame Game::view() const {
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
-    result.effects.bloom = prefs.bloom;
+    result.effects.bloom = prefs.bloom();
+    result.effects.shadowMap = shadowMapSize(prefs.graphics);
     result.effects.motionBlur = prefs.motionBlur;
     result.effects.lensFlare = prefs.lensFlare;
     result.far = farLights();
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
-    result.glass = prefs.rainGlass ? &glassRain : nullptr;
+    result.glass = prefs.rainGlass() ? &glassRain : nullptr;
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;

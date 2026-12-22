@@ -1093,14 +1093,14 @@ struct Launch {
 };
 // Builds the renderer and the bundled streets off the main thread, the window showing how far they
 // are. Before, there was no window for 1.2-1.8 s and then a black one for 0.6-2.5 s.
-Launch launch(const Catalog& catalog, Desktop& window, bool still) {
+Launch launch(const Catalog& catalog, Desktop& window, bool still, bool antialias) {
     arrival::Progress progress;
     progress.begin(arrival::Stage::Renderer);
     auto pending = std::async(std::launch::async, [&, origin = Trace::current()] {
         const auto pool = autoreleasePool();
         const TraceSpan span("launch", {}, origin);
         Launch next;
-        next.renderer = std::make_unique<Renderer>(catalog);
+        next.renderer = std::make_unique<Renderer>(catalog, RenderMode::Auto, antialias);
         next.region =
             std::make_unique<Region>(catalog, *next.renderer, Point{}, Survey{}, Moment{}, progress);
         return next;
@@ -1136,16 +1136,20 @@ bool reduceMotion() {
 int desktop(const Catalog& catalog, bool smoke, bool offline) {
     Desktop window(smoke);
     const bool still = reduceMotion();
-    auto [prepared, region] = launch(catalog, window, still);
+    const fs::path savePath =
+        smoke ? fs::path{} : homePath() / "Library/Application Support/dev.kexi.tokyo-open-drive/drive.json";
+    // The smoke test draws the default 画質 whatever the player saved.
+    const auto launched = smoke ? defaultGraphics() : savedGraphics(savePath);
+    auto [prepared, region] = launch(catalog, window, still, antialiasOn(launched));
     Renderer& renderer = *prepared;
     renderer.attach(window.metal);
     Journey drive(catalog, renderer, std::move(region));
     auto& game = drive.game;
-    const fs::path savePath =
-        smoke ? fs::path{} : homePath() / "Library/Application Support/dev.kexi.tokyo-open-drive/drive.json";
     const string gpu = renderer.deviceName();
     if (!smoke)
         game.restore(savePath);
+    // What the renderer was made with, should the save have changed between the two reads.
+    game.graphicsLoaded = launched;
     // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
     game.firstDay = tokyoDate(std::time(nullptr));
     const auto today = game.moment();

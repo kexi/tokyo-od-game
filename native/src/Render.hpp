@@ -37,7 +37,9 @@ struct FrameStats {
 };
 class Renderer {
   public:
-    explicit Renderer(const Catalog& catalog, RenderMode mode = RenderMode::Auto);
+    // antialias: 画質 › アンチエイリアス, 4× MSAA where the GPU has it. Fixed for the renderer's life: the
+    // pipelines are made for its sample count, so the row waits for the next launch.
+    explicit Renderer(const Catalog& catalog, RenderMode mode = RenderMode::Auto, bool antialias = true);
     ~Renderer();
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;

@@ -37,7 +37,7 @@ double rounded(double value, double scale = 1000) {
 // The blur is the driver's view at 1920 × 1080, from the frame's camera without its traffic.
 Json opticsState(const Game& game) {
     const auto& prefs = game.prefs;
-    const auto& mode = optics::bloomMode(prefs.bloom);
+    const auto& mode = optics::bloomMode(prefs.bloom());
     const auto bloom =
         optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(game.environment.weather));
     const bool chained = mode.levels > 0;
@@ -88,11 +88,12 @@ GraphicsSettings configuredGraphics(GraphicsSettings s, const Json& request) {
             string keys = "preset";
             for (const auto& row : graphics::items)
                 keys += string(", ") + row.key;
-            // Why not only "No row": bloom and the other rows the Mac already sets on their own are on
-            // the 設定 screen, and the bare refusal read as if the Mac had no such setting at all.
-            throw Failure("unknown_graphics", "graphics takes " + keys + " on the Mac, not " + key +
-                                                  "; a row the Mac sets on its own (bloom, for one) goes at "
-                                                  "configure's top level, beside graphics");
+            // Why not only "No row": motionBlur and the other rows the Mac already sets on their own are
+            // on the 設定 screen, and the bare refusal read as if the Mac had no such setting at all.
+            throw Failure("unknown_graphics",
+                          "graphics takes " + keys + " on the Mac, not " + key +
+                              "; a row the Mac sets on its own (motionBlur, for one) goes "
+                              "at configure's top level, beside graphics");
         }
         const auto& options = graphics::items[item].options;
         const auto next = value.is_string() ? withItem(s, key, value.get<string>()) : s;
@@ -1213,8 +1214,8 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
-              {"rainGlass", g.prefs.rainGlass},
-              {"bloom", optics::bloomMode(g.prefs.bloom).name},
+              {"rainGlass", g.prefs.rainGlass()},
+              {"bloom", optics::bloomMode(g.prefs.bloom()).name},
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
               {"farLights", far::mode(g.prefs.farLights).name},
@@ -1308,6 +1309,7 @@ void Automation::reset() {
     scene.reset();
     game = std::move(initial);
     city = std::move(next);
+    matchLaunch();
 }
 void Automation::sync() {
     auto& g = *game;
@@ -1340,10 +1342,31 @@ void Automation::sync() {
         throw;
     }
 }
-void Automation::prepareRenderer() {
-    const bool upload = !renderer || !scene || scene->coverage.empty();
+void Automation::matchLaunch() {
     if (!renderer)
-        renderer = std::make_unique<Renderer>(catalog);
+        return;
+    for (int i = 0; i < graphics::itemCount; ++i)
+        if (graphics::items[i].restart)
+            game->graphicsLoaded.choice[i] = rendererGraphics.choice[i];
+}
+void Automation::prepareRenderer() {
+    // Without a window the next picture may come from a new renderer, as a relaunch would give: a
+    // scenario can then capture アンチエイリアス off in the same run. A window's TestWindow holds the
+    // renderer, so there the row waits for the next launch as on the desktop (restartRequired).
+    const auto& wanted = game->prefs.graphics;
+    const bool relaunch = renderer && !window && antialiasOn(rendererGraphics) != antialiasOn(wanted);
+    if (relaunch) {
+        renderer->wait();
+        // The scene's buffers were made for the old renderer's device and materials.
+        scene.reset();
+        renderer.reset();
+    }
+    const bool upload = !renderer || !scene || scene->coverage.empty();
+    if (!renderer) {
+        renderer = std::make_unique<Renderer>(catalog, RenderMode::Auto, antialiasOn(wanted));
+        rendererGraphics = wanted;
+    }
+    matchLaunch();
     // Only here: a run without pictures never asks for the far ground.
     const auto ground = upload && stream ? stream->far(city->center) : nullptr;
     // A scene built for an audit has no rim to meet the far ground at.
@@ -1453,9 +1476,20 @@ void Automation::configure(const Json& request) {
     // JSON objects do not keep their key order here, so "the later one wins" holds between
     // requests only; one request naming both would be ambiguous.
     // Checked before the clock below can rebuild the city: a refused request changes nothing.
-    const auto graphics = request.contains("graphics")
-                              ? std::optional{configuredGraphics(prefs.graphics, request.at("graphics"))}
-                              : std::nullopt;
+    auto graphics = request.contains("graphics")
+                        ? std::optional{configuredGraphics(prefs.graphics, request.at("graphics"))}
+                        : std::nullopt;
+    // bloom and rainGlass at the top level are the 画質's rows under the names they had before they
+    // joined it. Why not refuse them now: optics.jsonl, cabin-rain.jsonl and recorded logs send them.
+    if (request.contains("bloom")) {
+        const auto name = request.at("bloom").get<string>();
+        if (optics::bloomIndex(name) < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        graphics = withItem(graphics.value_or(prefs.graphics), "bloom", name);
+    }
+    if (request.contains("rainGlass"))
+        graphics = withItem(graphics.value_or(prefs.graphics), "rainGlass",
+                            request.at("rainGlass").get<bool>() ? "on" : "off");
     const bool presetAndHour = request.contains("time") && request.contains("hour");
     if (presetAndHour)
         throw Failure("invalid_value",
@@ -1515,13 +1549,6 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
-    if (request.contains("bloom")) {
-        const auto name = request.at("bloom").get<string>();
-        const int bloom = optics::bloomIndex(name);
-        if (bloom < 0)
-            throw Failure("invalid_value", "Unsupported value " + name);
-        prefs.bloom = bloom;
-    }
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);
@@ -1547,7 +1574,6 @@ void Automation::configure(const Json& request) {
         g.setGraphics(*graphics);
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
-    prefs.rainGlass = request.value("rainGlass", prefs.rainGlass);
     g.driver.car.tint = prefs.color();
     if (request.contains("camera"))
         g.camera = indexOf(cameras, request.at("camera").get<string>());

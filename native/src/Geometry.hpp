@@ -2,6 +2,7 @@
 #include "Cabin.hpp"
 #include "City.hpp"
 #include "FarGround.hpp"
+#include "GraphicsRules.hpp"
 #include "Models.hpp"
 #include "OpticsRules.hpp"
 #include "PhysicsRules.hpp"
@@ -174,6 +175,8 @@ struct Effects {
     int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
     int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
+    // 影: the sun's shadow map in texels, 0 for none (shadowMapSize of the 画質).
+    int shadowMap = graphics::defaultShadowMap;
 };
 struct Frame {
     Camera camera;
