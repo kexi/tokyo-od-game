@@ -478,6 +478,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     }
     if (prefs.traffic)
         traffic.reset(*city, trafficPlayer(), environment.buses);
+    // Traffic::reset numbers the cars from 1 again: one seen ahead before is not the car of that id now.
+    overtakeLaw.forgetCars();
     replan(true);
     environmentUpdate();
 }
@@ -1028,6 +1030,7 @@ void Game::action(Action a, int n) {
             traffic.reset(*city, trafficPlayer(), environment.buses);
         else
             traffic = tokyo::Traffic{};
+        overtakeLaw.forgetCars();
         break;
     case Layout:
         prefs.ccd = !prefs.ccd;
