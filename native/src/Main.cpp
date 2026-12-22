@@ -2,9 +2,11 @@
 #include "Automation.hpp"
 #include "FrameView.hpp"
 #include "Game.hpp"
+#include "GroundRules.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
 #include "Platform.hpp"
+#include "Projection.hpp"
 #include "Render.hpp"
 #include "Sky.hpp"
 #include "Tiles.hpp"
@@ -563,6 +565,101 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     if (!meets)
         throw std::runtime_error("A tower's windows add other light on the far skyline than in the city");
 }
+// The aerial photo on the city's ground (Ground.hpp, Drive.metal GROUND_PHOTO), its made-up pattern straight
+// down from 600 m over the chunk under the start at noon. Where the ground shows the photo (the pixels the
+// pattern changed), red grows to the east and green to the south as the pattern's do, so a flip or a turn of
+// the window would show; and the picture is not the one without it. Points of the chunk are found in the
+// picture through the camera's projection and the chunk's own Mercator corners, not the shader's mapping.
+void verifyGround(Renderer& renderer, const City& city, const Scene& scene, Game& game) {
+    const auto began = std::chrono::steady_clock::now();
+    const Tile chunk = Tile::at(game.driver.car.p, rules::ground::terrainZoom);
+    const tokyo::Point middle = chunk.point(.5, .5);
+    const float ground = city.terrainHeight(middle);
+    constexpr int width = 960, height = 600;
+    auto frame = game.frame();
+    frame.hour = 13;
+    frame.rain = 0;
+    frame.effects.lensFlare = optics::flareIndex("off");
+    frame.camera = {xyz(middle, ground + 600), xyz(middle, ground), 70};
+    ground::Layer layer;
+    const int sharpest = rules::ground::maxZoom[ground::drawnView];
+    const auto settle = [&](ground::Style style) {
+        return settleGround(renderer, layer, nullptr, middle, style, sharpest, 0);
+    };
+    settle(ground::Style::None);
+    renderer.draw(scene, city, frame, width, height, nullptr, true);
+    // The work of a frame: Metal 4's executions, the direct path's draws; the reflections' cube adds its six
+    // faces' to a frame that draws it again.
+    const auto work = [&] { return renderer.captureStats().executions + renderer.captureStats().draws; };
+    const auto plain = renderer.draw(scene, city, frame, width, height, nullptr, true);
+    const auto plainWork = work();
+    const auto shown = settle(ground::Style::Pattern);
+    const auto laid = renderer.draw(scene, city, frame, width, height, nullptr, true);
+    const auto laidWork = work();
+    // Photo without a stream asks for nothing and counts nothing, the pattern still drawn until it comes.
+    const auto unfetched = settle(ground::Style::Photo);
+    settle(ground::Style::None);
+    const Projection lens(frame.camera, width, height);
+    struct Side {
+        double sum = 0;
+        int count = 0;
+        double mean() const { return count ? sum / count : 0; }
+    };
+    Side east, west, south, north;
+    int changed = 0;
+    for (int j = 1; j < 20; ++j)
+        for (int i = 1; i < 20; ++i) {
+            const double u = i / 20., v = j / 20.;
+            const auto place = chunk.point(u, v);
+            const auto seen = lens.image(xyz(place, city.terrainHeight(place)));
+            if (!seen.inFrame())
+                continue;
+            const size_t at = (size_t(seen.uv.y * height) * width + size_t(seen.uv.x * width)) * 4;
+            const bool photo = std::abs(int(laid.rgba[at]) - int(plain.rgba[at])) > 3 ||
+                               std::abs(int(laid.rgba[at + 1]) - int(plain.rgba[at + 1])) > 3;
+            if (!photo)
+                continue;
+            ++changed;
+            const double red = laid.rgba[at], green = laid.rgba[at + 1];
+            auto& across = u > .6 ? east : west;
+            auto& down = v > .6 ? south : north;
+            if (u > .6 || u < .4) {
+                across.sum += red;
+                ++across.count;
+            }
+            if (v > .6 || v < .4) {
+                down.sum += green;
+                ++down.count;
+            }
+        }
+    const double plainLuma = measure(plain, {0, 0, 1, 1}, 0).meanLuma,
+                 laidLuma = measure(laid, {0, 0, 1, 1}, 0).meanLuma;
+    const auto elapsed = std::chrono::steady_clock::now() - began;
+    log("ground_verified",
+        {{"chunks", shown.chunks},
+         {"samples", changed},
+         {"eastRed", east.mean()},
+         {"westRed", west.mean()},
+         {"southGreen", south.mean()},
+         {"northGreen", north.mean()},
+         {"plainLuma", plainLuma},
+         {"laidLuma", laidLuma},
+         {"plainWork", plainWork},
+         {"laidWork", laidWork},
+         {"backend", renderer.backend()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    const bool enough = shown.chunks == ground::slots && east.count >= 20 && west.count >= 20 &&
+                        south.count >= 20 && north.count >= 20;
+    const bool oriented = east.mean() > west.mean() + 20 && south.mean() > north.mean() + 20;
+    const bool drawn = std::abs(laidLuma - plainLuma) > .002;
+    // The cube drawn with the paving is drawn again with the pattern, though nothing else changed.
+    const bool reflected = laidWork > plainWork;
+    const bool idle = unfetched.chunks == 0 && unfetched.tiles == 0;
+    if (!enough || !oriented || !drawn || !reflected || !idle)
+        throw std::runtime_error(
+            "The aerial photo's pattern is missing, flipped or turned on the ground, its "
+            "reflections stale, or a photo counted without a stream");
+}
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);
     City city(catalog, {});
@@ -894,6 +991,7 @@ int verify(const Catalog& catalog) {
     verifyFarLights(renderer, city, scene, game);
     verifyFarGround(renderer, city, scene, catalog, game);
     verifyFarSkyline(renderer, city, scene, catalog, game);
+    verifyGround(renderer, city, scene, game);
     renderer.wait();
     log("metal_verified", {{"noon", noon},
                            {"night", night},

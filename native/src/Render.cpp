@@ -5,6 +5,7 @@
 #include "CabinRules.hpp"
 #include "FacadeRules.hpp"
 #include "GraphicsRules.hpp"
+#include "GroundRules.hpp"
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
 #include "Projection.hpp"
@@ -145,6 +146,14 @@ struct Slot {
     Ref<Buffer> instances;
     Ref<Texture> overlay;
     GlassSlot glass;
+    // The aerial photos this frame was drawn with, let go once it is done (collect): a photo swapped out
+    // (Renderer::setGround) stays alive while a frame in flight may still sample it.
+    std::array<ground::Handle, ground::slots> ground;
+};
+// A chunk's photo on the GPU (Renderer::prepareGround), behind ground::Handle.
+struct GroundTexture {
+    Ref<Texture> texture;
+    size_t bytes = 0;
 };
 // 空の映り込み, 夜の窓 and 雨の路面 in one float, each a level 0–2: reflections + 3 windows + 9 wetRoads,
 // exact in a float and read back by Drive.metal's surfaceLevels.
@@ -152,8 +161,9 @@ float surfaceCode(const Effects& e) {
     return float(e.reflections + 3 * e.windows + 9 * e.wetRoads);
 }
 // shadowSize: the shadow map's side in texels. lightUp.w carries its texel, 0 when 画質 › 影 is off,
-// which shadowAt in Drive.metal reads as no shadow. Why not a field of its own: Uniforms would grow past
-// 224 bytes and CullView (Uniforms and 32 bytes) past the 256 bytes its views are apart in GpuDriven.
+// which shadowAt in Drive.metal reads as no shadow. Why not a field of its own: each field Uniforms grows
+// by is copied into every view of every frame (and into CullView), so a spare lane carries a number where
+// one is free. The aerial photo's window took three fields of its own (draw), having twelve numbers.
 Uniforms parameters(const Frame& frame, const City& city, int width, int height, int shadowSize) {
     const auto& camera = frame.camera;
     const Projection lens(camera, width, height);
@@ -178,7 +188,7 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height,
             extend(lens.top, frame.rain),
             extend(sun, light.day),
             // z is the tide for Drive.metal's tidal(): no shader read the speed there, and Uniforms
-            // stays 224 bytes (CullView 256) instead of growing a field for one number. w is the 画質's
+            // does not grow a field for one number. w is the 画質's
             // surface levels (surfaceCode) for the same reason: it held the cockpit flag, which no shader
             // has read since the windshield's drops left the resolve.
             F4{light.lowSun, frame.exposure, frame.tide, surfaceCode(frame.effects)},
@@ -190,6 +200,9 @@ Uniforms parameters(const Frame& frame, const City& city, int width, int height,
             extend(xyz(frame.car.p, frame.car.height + 1.f), frame.headlights ? 1.f : 0.f),
             extend(xyz(heading(frame.car.yaw)), frame.car.lights.x),
             F4{illumination.shops, 0, 0, 0},
+            {},
+            {},
+            {},
             {}};
 }
 } // namespace
@@ -264,7 +277,12 @@ struct Renderer::Impl : gpu::Resources {
         // and the far ground's and its haze's from farGround.ts and atmosphere.ts (FarLightRules.cmake),
         // and 空の映り込み なし's studio from program.ts, environment.ts and skyLight.ts
         // (GraphicsRules.cmake).
-        const string constants = rain::glassShaderPrefix + far::shaderPrefix() + graphics::studioShaderPrefix;
+        // The aerial photo's window and anisotropy (Ground.hpp, GroundRules.hpp from terrain.ts).
+        const string groundPrefix = "#define GROUND_SPAN " + std::to_string(ground::span) +
+                                    "\n#define GROUND_ANISOTROPY " +
+                                    std::to_string(rules::ground::anisotropy) + "\n";
+        const string constants =
+            rain::glassShaderPrefix + far::shaderPrefix() + graphics::studioShaderPrefix + groundPrefix;
         code.insert(code.begin(), constants.begin(), constants.end());
         // Known before the shader is built: the wires' coverage (Drive.metal wireSamples) counts the
         // samples a pixel, and one sample leaves the pixels' dither alone to thin them.
@@ -353,6 +371,10 @@ struct Renderer::Impl : gpu::Resources {
         clearHud = texture(PixelFormatRGBA8Unorm, 1, 1, 1, true, true, false);
         constexpr uint32_t transparent = 0;
         clearHud->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &transparent, 4);
+        // A slot without a photo samples clear, which leaves the paving as it was (Drive.metal GROUND_PHOTO).
+        noGround = texture(PixelFormatRGBA8Unorm, 1, 1, 1, true, true, false);
+        noGround->replaceRegion(MTL::Region(0, 0, 1, 1), 0, &transparent, 4);
+        groundTextures.fill(noGround.get());
         if (metal4)
             driven = std::make_unique<GpuDriven>(*this, data);
         else {
@@ -514,6 +536,7 @@ struct Renderer::Impl : gpu::Resources {
             slot.work.reset();
         }
         slot.hud.reset();
+        slot.ground = {};
         if (profiling)
             history.push_back(slot.counters);
     }
@@ -704,6 +727,66 @@ struct Renderer::Impl : gpu::Resources {
         else
             chunks = std::move(upload.chunks);
     }
+    // The aerial photos drawn now (setGround), the window's place on them, and whether any is drawn.
+    std::array<ground::Handle, ground::slots> groundHeld;
+    ground::Mapping groundPlace;
+    bool groundShown = false;
+    // The direct path's lit and surroundings read the window's slots at 5 onwards.
+    void bindGround(RenderCommandEncoder* enc) {
+        enc->setFragmentTextures(groundTextures.data(), NS::Range::Make(5, ground::slots));
+        counters.bindings++;
+    }
+    ground::Handle prepareGround(std::span<const Picture> levels) const {
+        const bool empty = levels.empty() || levels.front().width < 1 || levels.front().height < 1;
+        if (empty)
+            throw std::invalid_argument("A ground photo without a picture");
+        const auto& top = levels.front();
+        auto d = take(TextureDescriptor::alloc()->init(), "ground photo descriptor");
+        d->setTextureType(TextureType2D);
+        // Why not _sRGB: Drive.metal opens every albedo by pow 2.2 itself, the photo's with the paving's.
+        d->setPixelFormat(PixelFormatRGBA8Unorm);
+        d->setStorageMode(StorageModeShared);
+        d->setWidth(NS::UInteger(top.width));
+        d->setHeight(NS::UInteger(top.height));
+        d->setMipmapLevelCount(NS::UInteger(levels.size()));
+        d->setUsage(TextureUsageShaderRead);
+        auto made = std::make_shared<GroundTexture>();
+        made->texture = take(device->newTexture(d.get()), "ground photo");
+        made->texture->setLabel(str("Ground photo"));
+        for (size_t i = 0; i < levels.size(); ++i) {
+            const auto& level = levels[i];
+            made->texture->replaceRegion(MTL::Region(0, 0, level.width, level.height), NS::UInteger(i),
+                                         level.rgba.data(), NS::UInteger(level.width) * 4);
+            made->bytes += level.rgba.size();
+        }
+        return made;
+    }
+    void setGround(const ground::Snapshot& shot) {
+        bool changed = false;
+        for (size_t i = 0; i < groundTextures.size(); ++i) {
+            const auto* held = static_cast<const GroundTexture*>(shot.handles[i].get());
+            auto* texture = held ? held->texture.get() : noGround.get();
+            changed |= texture != groundTextures[i];
+            groundTextures[i] = texture;
+        }
+        groundHeld = shot.handles;
+        groundPlace = ground::mapping(shot.origin);
+        // Any photo held is drawn, of the style switched from too until the new one comes. Why not the count
+        // (shot.chunks): it holds the current style's alone, and the old photos would go back to paving at
+        // each switch until a chunk of the new style came.
+        const bool shown = std::any_of(shot.handles.begin(), shot.handles.end(),
+                                       [](const ground::Handle& h) { return bool(h); });
+        changed |= shown != groundShown;
+        groundShown = shown;
+        // The reflections' cube and the mirrors' ground show the photo too: a cube drawn with the old one is
+        // drawn again (updateProbe), as for 夜の窓.
+        if (changed)
+            probeHour = -1;
+        // Each Metal 4 slot writes its handles and residency afresh before its next frame; a frame in flight
+        // keeps its own (FrameSlot), and the textures it reads stay alive in Slot::ground.
+        if (changed && driven)
+            driven->retarget();
+    }
     bool updateProbe(const Frame& frame, bool capture) {
         // 画質 › 空の映り込み なし: no city is drawn into the cube and Drive.metal reads the Web's studio
         // (the grey room dimmed by the hour, the clouds and a roof) instead. The next frame with
@@ -763,6 +846,7 @@ struct Renderer::Impl : gpu::Resources {
             enc->setVertexBytes(&args, sizeof(args), 1);
             enc->setVertexBuffer(instances, 0, 2);
             enc->setFragmentTexture(atlas.get(), 0);
+            bindGround(enc);
             for (size_t i = 0; i < chunks.size(); i++) {
                 const auto& cell = scene.chunks[i];
                 const Point q = cell.center - Point{probePosition.x, probePosition.z};
@@ -812,6 +896,7 @@ struct Renderer::Impl : gpu::Resources {
         enc->setVertexBytes(&args, sizeof(args), 1);
         enc->setVertexBuffer(instances, 0, 2);
         enc->setFragmentTexture(atlas.get(), 0);
+        bindGround(enc);
         for (const auto& draw : draws) {
             if (!draw.mirror)
                 continue;
@@ -856,6 +941,10 @@ struct Renderer::Impl : gpu::Resources {
         args.cityGrid = F4{scene.skyCenter.x, scene.skyCenter.z, 1.f / (tokyo::sky::side * tokyo::sky::cell),
                            frame.showCar ? 1.f : 0.f};
         args.controls.w = far::airIndex(bool(farGround), isRaining(frame.rain));
+        args.groundU = F4{groundPlace.u[0], groundPlace.u[1], groundPlace.u[2], groundPlace.u[3]};
+        args.groundV = F4{groundPlace.v[0], groundPlace.v[1], groundPlace.v[2], groundPlace.v[3]};
+        args.groundMix = F4{groundShown ? 1.f : 0.f, 0, 0, 0};
+        slot.ground = groundHeld;
         const bool refresh = updateProbe(frame, readback);
         const auto lensArgs = opticsFor(frame, w, h);
         const auto& mode = optics::bloomMode(frame.effects.bloom);
@@ -967,6 +1056,7 @@ struct Renderer::Impl : gpu::Resources {
                 enc->setVertexBytes(&args, sizeof(args), 1);
                 enc->setFragmentBytes(&args, sizeof(args), 1);
                 enc->setFragmentTexture(atlas.get(), 0);
+                bindGround(enc);
                 enc->setVertexBuffer(slot.instances.get(), 0, 2);
                 for (const auto& draw : draws) {
                     if (casting ? !draw.shadow : !draw.visible)
@@ -1252,6 +1342,53 @@ void Renderer::attach(CA::MetalLayer* layer) {
 }
 const Materials& Renderer::materials() const {
     return impl->materials;
+}
+ground::Handle Renderer::prepareGround(std::span<const Picture> levels) const {
+    const auto pool = autoreleasePool();
+    return impl->prepareGround(levels);
+}
+void Renderer::setGround(const ground::Snapshot& snapshot) {
+    impl->setGround(snapshot);
+}
+ground::Snapshot settleGround(Renderer& renderer, ground::Layer& layer, Stream* stream, Point eye,
+                              ground::Style style, int maxZoom, double now) {
+    const auto began = Clock::now();
+    const bool fetches = style == ground::Style::Photo || style == ground::Style::Plateau;
+    int asked = 0;
+    // A chunk that cannot be had now waits Layer::retryAfter, so the loop ends.
+    for (auto requests = layer.update(eye, style, maxZoom, now); !requests.empty();
+         requests = layer.update(eye, style, maxZoom, now)) {
+        for (const auto& request : requests) {
+            ++asked;
+            const bool unreachable = fetches && !stream;
+            if (unreachable) {
+                // Without a stream (offline, no --tiles) the photo is not asked for, and stays so.
+                layer.release(request);
+                continue;
+            }
+            auto result = request.style == ground::Style::Pattern ? ground::loadPattern(request)
+                                                                  : ground::load(*stream, request);
+            if (!result.failed())
+                result.handle = renderer.prepareGround(result.levels);
+            layer.accept(std::move(result), now);
+        }
+        if (fetches && !stream)
+            break;
+    }
+    auto shot = layer.snapshot();
+    renderer.setGround(shot);
+    // Only when a chunk was asked for: a window's display settles before every frame it draws.
+    if (asked == 0)
+        return shot;
+    log("ground_settled",
+        {{"style", ground::name(style)},
+         {"chunks", shot.chunks},
+         {"tiles", shot.tiles},
+         {"missing", shot.missing},
+         {"asked", asked},
+         {"durationUs",
+          std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count()}});
+    return shot;
 }
 Renderer::Upload Renderer::prepareScene(const Scene& scene) const {
     const auto pool = autoreleasePool();
