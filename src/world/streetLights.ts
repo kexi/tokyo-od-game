@@ -1,14 +1,10 @@
 import { reanchorBody } from "../physics/reanchor";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
-  BoxGeometry,
-  type BufferGeometry,
   type Camera,
   Color,
-  CylinderGeometry,
   InstancedMesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
   Object3D,
   Quaternion,
   SRGBColorSpace,
@@ -22,7 +18,6 @@ import {
   type Node,
   type NodeBuilder,
 } from "../gpu";
-import { mergeGeometries } from "../gpu/geometry";
 import { CrosswalkMouths } from "./crosswalkMouths";
 import { KerbLine } from "./kerbLine";
 import {
@@ -79,7 +74,7 @@ import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import { lampLight } from "./nightSpill";
-import { weathered } from "./streetWear";
+import { gearParts, gearShape } from "./streetGear";
 import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
@@ -1287,34 +1282,10 @@ GRAPHICS.onChange((settings) => {
 
 // ---------- lamp models ----------
 
-/** Lamp model at H = 10 m, pole foot at the origin, the arm along +Z; scaled by H / 10. */
+/** The model (streetGear.ts Lamp, LampLens) is a lamp at H = 10 m, pole foot at the origin, the arm along +Z; scaled by H / 10. */
 const MODEL_HEIGHT = 10;
 const MODEL_REACH = 1.8;
-const ARM_RISE = 0.35;
 const LENS_DROP = 0.07; // lens centre below the arm's end
-
-function lampGeometries(): { metal: BufferGeometry; lens: BufferGeometry } {
-  const pole = new CylinderGeometry(0.075, 0.11, MODEL_HEIGHT - 0.3, 8);
-  pole.translate(0, (MODEL_HEIGHT - 0.3) / 2, 0);
-  const foot = new CylinderGeometry(0.16, 0.18, 0.45, 8);
-  foot.translate(0, 0.225, 0);
-  // The arm rises a little from the pole top to the luminaire, as on Japanese テーパーポール.
-  const from = new Vector3(0, MODEL_HEIGHT - 0.3 - ARM_RISE, 0);
-  const to = new Vector3(0, MODEL_HEIGHT, MODEL_REACH);
-  const span = to.clone().sub(from);
-  const arm = new CylinderGeometry(0.05, 0.06, span.length(), 6);
-  arm.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), span.clone().normalize()));
-  arm.translate((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
-  const housing = new BoxGeometry(0.34, 0.1, 0.78);
-  housing.translate(0, MODEL_HEIGHT + 0.02, MODEL_REACH + 0.2);
-  const merged = mergeGeometries([pole, foot, arm, housing]);
-  // The LED panel: the whole underside of the housing, deep enough to read from the side.
-  const lens = new BoxGeometry(0.32, 0.04, 0.72);
-  lens.translate(0, MODEL_HEIGHT - LENS_DROP + 0.025, MODEL_REACH + 0.2);
-  for (const g of [pole, foot, arm, housing]) g.dispose();
-  if (!merged) throw new Error("street lamp geometry did not merge");
-  return { metal: merged, lens };
-}
 
 // ---------- the lights in the world ----------
 
@@ -1401,13 +1372,7 @@ export class StreetLights {
   private stagedBody: RAPIER.RigidBody | null = null;
   private metal: InstancedMesh | null = null;
   private lens: InstancedMesh | null = null;
-  private readonly metalMaterial = new MeshStandardMaterial({
-    color: 0x8e9398,
-    metalness: 0.5,
-    roughness: 0.5,
-  });
   private readonly lensMaterial = new MeshBasicMaterial({ color: 0xffffff });
-  private readonly geometry = lampGeometries();
   private readonly led = lampColour(LED_KELVIN);
   private readonly sodium = lampColour(SODIUM_KELVIN);
   private lastSettle = -Infinity;
@@ -1424,10 +1389,7 @@ export class StreetLights {
     private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly deps: StreetLightDeps,
-  ) {
-    // Zinc that has stood in the traffic: grey runs, dirt at the foot, a little rust.
-    weathered(this.metalMaterial, { dirt: 0.8, rust: 0.3 });
-  }
+  ) {}
 
   get count(): number {
     return this.lamps.length;
@@ -1660,8 +1622,9 @@ export class StreetLights {
     this.set = next;
     this.stagedBody = null;
     const n = next.lamps.length;
-    this.metal = this.instances.take(this.geometry.metal, this.metalMaterial, n);
-    this.lens = this.instances.take(this.geometry.lens, this.lensMaterial, n);
+    const [metal] = gearParts("Lamp");
+    this.metal = this.instances.take(metal.geometry, metal.material, n);
+    this.lens = this.instances.take(gearShape("LampLens"), this.lensMaterial, n);
     for (let i = 0; i < n; i++) this.lens.setColorAt(i, this.colour.setScalar(0.2));
     for (const m of [this.metal, this.lens]) {
       m.instanceMatrix.array.set(matrices);

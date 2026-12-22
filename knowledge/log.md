@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **Update**: [架空のチェーンの場所](chain-spots.md) の描き方に、近くの店・駐車場・給油所をモデルで書く仕組み（chainParts.ts、chain_parts.glb）と、ガラスの奥の売り場などの絵を足した。[道ばたの物のモデル](street-things-models.md) に「街灯・踏切・消火栓・傘・駐車監視員の持ち物」（street_gear.glb、streetGear.ts）と線路の砕石の絵、[踏切](level-crossings.md) に部品の形の変更を書いた。コードの箱と円柱で描いていた物をモデルに替えた。事故のときに来るパトカーも箱のままだったので、作り直したパトカー（police_patrol.glb）にした（src/game/emergency.ts）。
 - **Update**: [車内のモデリング](cockpit-blender.md) に「使い込んだ車内」を足した。シート・ハンドル・肘掛けを作り直し、手や靴が当たる場所だけを擦れさせた（src/game/cabinWear.ts）。下を向いていて見えなかった床も直した。[オービス](orbis.md)・[警察ヘリと検問の資材](police-vehicles-blender.md) も作り直し、[道ばたの物のモデル](street-things-models.md) に看板の色あせと、人が使う物の傷み（src/world/handledWear.ts）を書いた。
 - **Update**: [ランドマークのモデリング](landmarks-blender.md) に「傷みは材質の名前で決める」を足した。モデルと絵は変えず、材質の名前から素材を選んで街の位置で汚れ・錆を重ねる（src/world/landmarkWear.ts）。
 - **Update**: [舗装のテクスチャ](road-textures.md) に「傷み」を足した。ひび・補修跡・油じみを街の位置で重ねる仕組み（groundWear.ts）、歩道・縁石・誘導用ブロックの新しい絵、高架・護岸・橋のコンクリート（wornConcrete.ts）。[道路以外の地面](ground-materials.md) の 4 つの絵も描き直した。

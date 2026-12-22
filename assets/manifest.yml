@@ -750,7 +750,8 @@ assets:
     name: 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄
     purpose: >-
       実在のチェーンの場所（OSM）に置く架空のチェーン 8 つの看板。1 チェーン 1 段（256 px）で、店の帯（8:1）・2 本目の帯（コンビニの明るい窓、駐車場の料金、スタンドのセルフ）・
-      柱の看板の面・その下の板（24 HOURS・空・価格）を並べ、右上の白い角は無地の部品が使う。夜は面と給油所の屋根の下が光る。
+      柱の看板の面・その下の板（24 HOURS・空・価格）を並べ、右上の白い角は無地の部品が使う。空いていた右の列には、
+      ガラスの奥の棚と売り場 6 種・自動ドア・計量機と精算機の面・貼り紙・ごみ箱・駐車場の利用規則を描いた（どのチェーンも使う）。夜は面と給油所の屋根の下が光る。
     kind: texture
     files: [assets/chainspots/textures/chainspots.png]
     generator: { script: scripts/textures/chain_spot_textures.py, recipe: make-chain-spot-textures }
@@ -761,6 +762,56 @@ assets:
     inputs: [chain-spot-chains, noto-sans-jp]
     docs: [knowledge/chain-spots.md]
 
+  - id: chain-parts-model
+    name: 架空のコンビニ・コインパーキング・ガソリンスタンドの部品
+    purpose: >-
+      店の帯・窓・自動ドア・ごみ箱・柱の看板 3 種・精算機・給油所の柱・島・計量機・屋根。箱で置いていた部品の代わりに、
+      カメラの近く（140 m、スマホ 90 m）だけこの形で書く。伸ばす部品（帯・屋根）は 1 m の大きさ。
+    kind: model
+    files: [public/models/chain_parts.glb]
+    generator:
+      {
+        script: [scripts/blender/chain_parts.py, scripts/blender/post_common.py],
+        recipe: make-chain-parts-model,
+      }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、実在の店・機械のメーカーの名前・ロゴ・形は入れていない）
+    license: repo
+    used_by: [src/world/chainParts.ts]
+    inputs: [chain-spot-sheet, chain-spot-chains, post-parts]
+    docs: [knowledge/chain-spots.md]
+
+  - id: street-gear-model
+    name: 街灯・踏切・消火栓・傘・駐車監視員の帽子と端末
+    purpose: >-
+      街灯の柱と灯具、踏切の警報機・踏切警標・閃光灯・遮断機・腕・線路 0.6 m（砕石・枕木・レール）、地上式消火栓の柱、
+      歩行者の傘、駐車監視員の帽子と端末。前はコードの円柱と箱だった物。
+    kind: model
+    files: [public/models/street_gear.glb]
+    generator:
+      {
+        script: [scripts/blender/street_gear.py, scripts/blender/post_common.py],
+        recipe: make-street-gear-model,
+      }
+    made_by: blender-cli
+    source: 自作（bpy で手続きモデリング。寸法は src/world/levelCrossingAssumptions.ts などの仮定。外部の 3D 素材・写真は使わず、メーカー・団体の名前・記章は入れていない）
+    license: repo
+    used_by: [src/world/streetGear.ts]
+    inputs: [post-parts, ballast-texture]
+    docs: [knowledge/street-things-models.md, knowledge/level-crossings.md]
+
+  - id: ballast-texture
+    name: 線路の砕石
+    purpose: 踏切の先の線路の砕石（1.5 m 四方、上下左右に継ぎ目なし）。約 4 cm の割れた石に、明るさ・向き・鉄粉の茶色を 1 つずつ変えて付ける。街の位置で敷くので、線路のどの 0.6 m も同じ石にならない。
+    kind: texture
+    files: [assets/ground/textures/ground_ballast.jpg]
+    generator: { script: scripts/textures/ballast_textures.py, recipe: make-ballast-textures }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真は使っていない）
+    license: repo
+    used_by: [src/world/streetGear.ts]
+    docs: [knowledge/street-things-models.md]
+
   - id: chain-spot-chains
     name: 架空のチェーンの一覧（図柄の入力）
     purpose: src/world/chainSpotsData.ts から書き出した、架空のチェーンの名前・色と図柄の割り付け。図柄のスクリプトと Mac 版（チェーンの並び・種類・地色・図柄の割り付け）が読む（Web 版は同じ一覧を TS から読む）。
@@ -770,7 +821,7 @@ assets:
     made_by: procedural
     source: 自作（src/world/chainSpotsData.ts から生成。名前はすべて架空）
     license: repo
-    used_by: [native/src/ChainSpots.cpp]
+    used_by: [native/src/ChainSpots.cpp, scripts/blender/chain_parts.py]
     docs: [knowledge/chain-spots.md]
 
   - id: street-trees
