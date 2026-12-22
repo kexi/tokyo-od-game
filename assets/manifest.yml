@@ -55,16 +55,18 @@ assets:
   # ---------------------------------------------------------------- 3D モデル
   - id: car
     name: 自車・AI 車・タクシー
-    purpose: 自車の詳細モデル（約 5 万三角形）と AI 車の低ポリゴン版、それぞれのタクシー仕様として道路を走らせる。
+    purpose: 自車の詳細モデル（約 6 万三角形）と AI 車・路上駐車の低ポリゴン版（約 5 千三角形）、それぞれのタクシー仕様として道路を走らせる。
     kind: model
     files: [public/models/car.glb]
-    generator: { script: scripts/blender/car.py, recipe: make-car-model }
+    generator:
+      script: [scripts/blender/car.py, scripts/blender/vehicle_common.py, scripts/textures/vehicle_layout.py]
+      recipe: make-car-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は src/physics/vehicle.ts に合わせた。外部の 3D 素材は使っていない）
     license: repo
-    used_by: [src/game/carModel.ts]
-    inputs: [car-textures]
-    docs: [knowledge/car-model-blender.md]
+    used_by: [src/game/carModel.ts, src/world/kerbside.ts]
+    inputs: [car-textures, vehicle-wear-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/car-model-blender.md]
 
   - id: cockpit
     name: 車内（運転席）
@@ -783,10 +785,21 @@ assets:
   # ---------------------------------------------------------------- テクスチャ
   - id: car-textures
     name: 車のテクスチャ
-    purpose: 自車・タクシーのナンバー（自家用・事業用）、行灯、空車表示、灯火、グリル、タイヤの図柄。car.glb などに埋め込む。
+    purpose: 自車・タクシーのナンバー（自家用・事業用）、行灯、空車表示、灯火、グリル、タイヤの図柄（泥はね・土ぼこり・擦り傷つき）。car.glb などに埋め込む。
     kind: texture
-    files: [assets/car/textures/*.png]
-    generator: { script: scripts/textures/car_textures.py, recipe: make-car-textures }
+    files:
+      - assets/car/textures/plate_private.png
+      - assets/car/textures/plate_commercial.png
+      - assets/car/textures/taxi_sign.png
+      - assets/car/textures/vacancy_sign.png
+      - assets/car/textures/tire_tread.png
+      - assets/car/textures/tire_sidewall.png
+      - assets/car/textures/headlight.png
+      - assets/car/textures/taillight.png
+      - assets/car/textures/grille.png
+    generator:
+      script: [scripts/textures/car_textures.py, scripts/textures/fields.py]
+      recipe: make-car-textures
     made_by: agy
     source: 自作（手続き生成、シード固定。文字はコミット固定の Noto Sans JP、番号は架空、実在のロゴなし）
     license: repo
@@ -794,6 +807,26 @@ assets:
     inputs: [noto-sans-jp]
     docs: [assets/car/textures/README.md, knowledge/car-model-blender.md]
     notes: agy への委譲ジョブ agy-7b811c で作り、システムフォントの使用とフォールバックを Claude Code が直した。grille.png は cockpit とパトカーも使う。
+
+  - id: vehicle-wear-textures
+    name: 使い込んだ車の表面
+    purpose: 塗装の汚れ・飛び石・擦り傷、ガラスのほこり、ホイールのブレーキ粉、錆びたディスク、色あせた樹脂、座席、くもった灯火、遠くの車の一枚絵。車のモデルに埋め込む。
+    kind: texture
+    files:
+      - assets/car/textures/*.jpg
+      - assets/car/textures/glass.png
+      - assets/car/textures/*_normal.png
+    generator:
+      script:
+        [scripts/textures/vehicle_wear.py, scripts/textures/vehicle_layout.py, scripts/textures/fields.py]
+      recipe: make-vehicle-wear-textures
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・実在のロゴは使っていない）
+    license: repo
+    used_by: []
+    inputs: [car-textures]
+    docs: [assets/car/textures/README.md, knowledge/vehicle-models.md]
+    notes: 塗装とガラスの絵は車体を 5 方向から見た配置（vehicle_layout.py）で、モデルのスクリプトも同じ配置を読む。
 
   - id: kerbside-parts
     name: 路肩の小物（自販機・回収箱・止めた自転車・軽ワゴン・鉢植え・室外機・ゴミ集積所・のぼり・立て看板・ポスト・日よけ・シャッター・店先の商品・歩行者用の柵・工事用コーン・駐輪ラック・タクシー乗り場の標識・案内図・カーブミラー）

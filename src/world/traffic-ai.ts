@@ -2,6 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { type Object3D, Quaternion, Vector3, type Group, type Scene } from "../gpu";
 import { QUALITY } from "../device";
 import { createLowCar } from "../game/carModel";
+import { CAR_DIRT } from "../game/carPaint";
 import { FrameWork } from "../game/frameWork";
 import {
   createVehicle,
@@ -770,8 +771,9 @@ export class TrafficAI {
       if (ground === null) continue;
       const yaw = Math.atan2(dir.x, dir.z) + (side < 0 ? Math.PI : 0);
       const color = COLORS[(h >>> 13) % COLORS.length];
-      const object = createLowCar({ color });
-      object.userData.replay = { type: "lowCar", color };
+      const dirt = (h >>> 17) % CAR_DIRT.length;
+      const object = createLowCar({ color, dirt });
+      object.userData.replay = { type: "lowCar", color, dirt };
       object.position.set(pos.x, ground + 0.86, pos.z);
       object.rotation.y = yaw;
       this.scene.add(object);
@@ -3792,9 +3794,11 @@ export class TrafficAI {
       const vehicle = kind && hasVehicleModel(kind) ? createVehicle(kind) : null;
       const taxi = !vehicle && this.serial % 5 < 2;
       const color = taxi ? 0x1d2a4a : COLORS[this.serial % COLORS.length];
-      const object = vehicle?.object ?? createLowCar({ color, taxi });
+      const dirt = (this.serial >>> 9) % CAR_DIRT.length;
+      const object = vehicle?.object ?? createLowCar({ color, taxi, dirt });
       // How to build it again for a saved violation's replay (replayClip.ts).
-      object.userData.replay = vehicle && kind ? { type: "vehicle", kind } : { type: "lowCar", color, taxi };
+      object.userData.replay =
+        vehicle && kind ? { type: "vehicle", kind } : { type: "lowCar", color, taxi, dirt };
       this.scene.add(object);
       this.cars.push({
         id: this.nextId++,

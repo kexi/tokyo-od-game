@@ -13,7 +13,7 @@ import { createVehicle } from "./vehicleModels";
  */
 export function buildActor(d: ActorDesc): Object3D | null {
   if (d.type === "vehicle") return createVehicle(d.kind)?.object ?? null;
-  if (d.type === "lowCar") return createLowCar({ color: d.color, taxi: d.taxi });
+  if (d.type === "lowCar") return createLowCar({ color: d.color, taxi: d.taxi, dirt: d.dirt });
   const person = createHuman(d.colors, d.height, d.variant, { rides: d.bicycle !== undefined });
   const bike = d.bicycle ? createBicycle(d.bicycle) : null;
   if (!bike) return person.root;

@@ -384,6 +384,10 @@ check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
 make-car-textures:
     uv run scripts/textures/car_textures.py
 
+# 使い込んだ車の表面（塗装の汚れ・傷、ガラスのほこり、ホイールのブレーキ粉など、assets/car/textures）を手続き生成し直す（先に car-textures。preview に PNG のパスを渡すと一覧も書く）
+make-vehicle-wear-textures preview="":
+    uv run scripts/textures/vehicle_wear.py {{ preview }}
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
