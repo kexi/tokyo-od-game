@@ -6,7 +6,7 @@ tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-22T05:10:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T06:10:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T07:05:00Z }
 verified:
   - { by: "process:drive-tests-b9", at: 2026-12-22T04:30:00Z }
   - { by: "process:check-mac-pilot-trips-b9", at: 2026-12-22T04:58:00Z }
@@ -77,10 +77,12 @@ sources:
 
 ## 確かめた結果（2026-12-22）
 
-- `drive-tests`（ctest の全 17 件）が通る。
-- `check-mac-trips`（800 行程、晴れと雨）: 合図不履行・進路変更禁止・その他の記録・街路の規則・接触がどれも 0。到着 615（外す前の同じ行程は 618）。通行帯違反の条件が続いた最長は 8.0 秒（20 秒の 3/4 未満）。
-- `check-mac-route`・`check-mac-departures` が通る。
+- `test-mac`（ctest の全 18 件）・`lint-mac`・`lint-schema` が通る。
+- `check-mac-trips`（既定の 1〜80 番、800 行程、晴れと雨）: 合図不履行・進路変更禁止・その他の記録・街路の規則・接触がどれも 0。到着 615（b8 の同じ行程は 618。減った 3 件は調べていない）。通行帯違反の条件が続いた最長は 8.0 秒（20 秒の 3/4 未満）。
+- `check-mac-trips .qa/mac/tiles 160 81`（調整に使っていない 81〜160 番）: 進路変更禁止 0（b8 は数えるだけで 14）。合図不履行は 3（b8 は 2）: 出発地 9 の 87 番（右折の合図なし、b8 にもある）と、出発地 0 の 83 番・160 番の同じ所（(156.6, 49.8)、片側 4 車線、進路変更の合図なし、b8 には無い）。b8 の出発地 6 の 122 番は出なくなった。到着 637（b8 は 642・641）。
+- `check-mac-route`・`check-mac-departures`・`check-mac-expressway` が通る。`check-mac-route` の止まり方は 銀座四丁目 22.26 m・東京駅 18.82 m（横断歩道の手前）。ctest の pilot-ginza（地図なし）は b8 と同じ 21.92 m・18.60 m。
 - `pilot-partial`（ctest）の東京駅 → 西新宿（地図なし、交通あり）は、手放すのが 821 秒から 1,558 秒に延びた（計画で右折の車線へ移ると、前に詰まっていた左の車線の列に並ばなくなった）。手放す形（解けない列で止まって手放す）は同じなので、台本の上限を 850 秒待ってから 900 秒に延ばした。
+- 通らないもの: `check-mac-routes`（秋葉原 → 東京駅）、`check-mac-weather`（同じ経路の小雨）、`measure-offline-routes`（9 件）。下の残る課題。
 
 ## 残る課題
 
