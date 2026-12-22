@@ -726,10 +726,12 @@ class Builder {
             // Painted walls differ from building to building, the makers' cabinets hardly do; every part
             // is worn by its building's own draw (rooftops.ts shadeOf). The Web scales its linear colour by
             // the wear; the tint here is in the encoded space the shader opens by pow 2.2.
-            const double worn = rooftop::WORN_least + rooftop::WORN_range * rooftop::random(item.seed, 21);
-            const auto shade = part.painted ? rgb(rooftop::SHADES[size_t(rooftop::random(item.seed, 20) *
-                                                                         double(std::size(rooftop::SHADES)))])
-                                            : rgb(0xffffff);
+            const double wear = rooftop::random(item.seed, int(rooftop::WEAR_DRAW));
+            const double worn = rooftop::WORN_least + rooftop::WORN_range * wear;
+            const double pick = rooftop::random(item.seed, int(rooftop::SHADE_DRAW));
+            const auto shade = part.painted
+                                   ? rgb(rooftop::SHADES[size_t(pick * double(std::size(rooftop::SHADES)))])
+                                   : rgb(0xffffff);
             const float dim = float(std::pow(worn, 1 / 2.2));
             batch.objects.push_back({m, F4{shade.x * dim, shade.y * dim, shade.z * dim, 1}});
             const float reach = distance(item.p, batch.center) + .5f * float(part.x) * item.scale.x;

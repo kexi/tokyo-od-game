@@ -223,6 +223,11 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read WORN from rooftops")
 endif()
 string(APPEND header "inline constexpr double WORN_least = ${CMAKE_MATCH_1}, WORN_range = ${CMAKE_MATCH_2};\n")
+# rooftops.ts: the building's draws for the shade and the wear, and how far round itself a part asks the
+# decks' cut points (they lie up to that far apart).
+foreach(key SHADE_DRAW WEAR_DRAW DECK_POINT_GAP)
+    roof_number(${key} roofDraw)
+endforeach()
 string(APPEND header "}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/RooftopRules.in" "${header}")
 configure_file("${CMAKE_BINARY_DIR}/RooftopRules.in" "${CMAKE_BINARY_DIR}/RooftopRules.hpp" COPYONLY)

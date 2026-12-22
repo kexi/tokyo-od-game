@@ -679,8 +679,8 @@ struct Roof {
     bool read = false;
     vector<Item> items;
 };
-// The decks' cut points lie up to this far apart (deckCuts.ts): a part asks this much round itself.
-constexpr float deckPointGap = 2.6f;
+// The decks' cut points lie up to DECK_POINT_GAP apart (deckCuts.ts): a part asks this much round itself.
+constexpr auto deckPointGap = float(DECK_POINT_GAP);
 void standOn(Roof& roof, const City& city, const DeckCuts& cuts) {
     const auto& b = city.buildings[roof.index];
     const auto shape = roofShape(b, roof.origin);

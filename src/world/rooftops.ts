@@ -639,11 +639,14 @@ const SHADES = [0xffffff, 0xf2e6d2, 0xd9dde0, 0xc9b9a6, 0xe9e4da, 0xb9bcbe].map(
 const PAINTED = new Set<RooftopPart>(["stair", "machine", "parapet"]);
 /** Every part is dimmed by a building's own wear: least + range × its draw. */
 const WORN = { least: 0.82, range: 0.18 } as const;
+/** The building's draws (roofRandom's k) that pick a painted part's shade and every part's wear. */
+const SHADE_DRAW = 20;
+const WEAR_DRAW = 21;
 
 function shadeOf(part: RooftopPart, seed: number, into: Color): Color {
-  const worn = WORN.least + WORN.range * roofRandom(seed, 21);
+  const worn = WORN.least + WORN.range * roofRandom(seed, WEAR_DRAW);
   const isPainted = PAINTED.has(part);
-  if (isPainted) into.copy(SHADES[Math.floor(roofRandom(seed, 20) * SHADES.length)]);
+  if (isPainted) into.copy(SHADES[Math.floor(roofRandom(seed, SHADE_DRAW) * SHADES.length)]);
   else into.copy(WHITE);
   return into.multiplyScalar(worn);
 }
