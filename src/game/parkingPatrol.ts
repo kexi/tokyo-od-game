@@ -9,6 +9,7 @@ import {
   type Scene,
 } from "../gpu";
 import { animateHuman, createHuman, disposeHuman, type HumanModel } from "../world/human";
+import { phasePerMetre } from "../world/gait";
 import { retireObject } from "../render/retire";
 
 /**
@@ -206,7 +207,7 @@ export class ParkingPatrol {
         d.normalize();
         root.position.addScaledVector(d, Math.min(dist, WALK * dt));
         root.rotation.y = Math.atan2(d.x, d.z);
-        o.phase += dt * WALK * 4.2;
+        o.phase += dt * WALK * phasePerMetre(WALK);
         animateHuman(o.model, o.phase, WALK, false);
       } else animateHuman(o.model, o.phase, 0, false);
       const g = this.groundAt(root.position.x, root.position.z);

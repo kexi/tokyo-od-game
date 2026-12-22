@@ -15,9 +15,8 @@ function nodesOf(file: string): Set<string> {
 
 /** The nodes createHuman takes for a look. */
 const nodesFor = (look: HumanLook) => [
-  `Torso${look.top}`,
-  ...["UpperArm", "Forearm"].flatMap((part) => ["L", "R"].map((side) => `${part}${look.top}${side}`)),
-  ...["Thigh", "Shin"].flatMap((part) => ["L", "R"].map((side) => `${part}${look.legs}${side}`)),
+  `Upper${look.top}`,
+  `Lower${look.legs}`,
   look.head,
   look.hair,
   ...(look.skirt ? ["Skirt"] : []),

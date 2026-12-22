@@ -59,7 +59,7 @@ export function drawData(a: Float32Array, offset: number, mesh: Mesh, m: Materia
   a[offset + 33] = m.clearcoatRoughness;
   rgb(a, offset + 36, m.sheenColor);
   a[offset + 39] = m.sheenRoughness;
-  writeUniforms(a, offset, inputs);
+  writeUniforms(a, offset, inputs, mesh);
 }
 /** The camera of the render pass being written (uniforms' onRenderUpdate read it). */
 let passCamera: Camera | null = null;
@@ -67,14 +67,14 @@ export function setPassCamera(camera: Camera | null) {
   passCamera = camera;
 }
 type Updated = { renderUpdate?: ((frame: { camera: Camera | null }) => unknown) | null; value: unknown };
-function writeUniforms(a: Float32Array, offset: number, inputs: UniformLayout) {
+function writeUniforms(a: Float32Array, offset: number, inputs: UniformLayout, mesh?: Mesh) {
   for (const { slot, source } of inputs.uniforms) {
     const update = (source as Updated).renderUpdate;
     if (update) {
       const next = update({ camera: passCamera });
       if (next !== undefined) (source as Updated).value = next;
     }
-    const v = source.value;
+    const v = mesh && source.objectUpdate ? source.objectUpdate(mesh) : source.value;
     const start = offset + slot * 4;
     if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) set(a, start + i * 4, v[i]);
