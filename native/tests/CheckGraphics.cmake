@@ -22,7 +22,8 @@ cmake_minimum_required(VERSION 3.24)
 #   (the shop fronts, the upper floors' glass, the whole frame from overhead): its studio is darker
 #   level and downward, where the cube holds streets and walls, than the sky's horizon.
 # - With SHELTER (studio-underpass.jsonl, on the saved map): in the underpass by day, なし lights the car
-#   no brighter than 高, whose cube holds the underpass: the studio is cut there as the sky is.
+#   no brighter than 高, whose cube holds the underpass: the studio is cut there as the sky is (car
+#   0.163 against 高's 0.176; 0.189 with the cut taken out, 0.238 with the sky's colour as before).
 # - With REFLECT_HIGH, REFLECT_LOW and REFLECT_OFF (benchmark.json of the same drive at each 空の映り込み):
 #   低 draws the cube, and on at most half the frames 高 does (the Metal 4 cube's six executions over なし's).
 # Both streams follow their schemas.
