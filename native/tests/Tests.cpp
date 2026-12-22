@@ -4830,6 +4830,25 @@ void checkStamps(const Catalog& catalog, const City& city) {
     game.stamp(stampRules::violationWord, "信号無視");
     game.stamps.back().born -= 1;
     require(reds() > 1500, "a resting seal draws its red frame and word around the centre");
+
+    // Another game's seal under the same number, drawn by the same Overlay (the API's reset makes a new
+    // Game and keeps the Overlay): it shows its own words, as an Overlay that never saw the first.
+    Game other(catalog, city);
+    other.screen = Screen::Road;
+    other.prefs.hud = false;
+    other.stamp(stampRules::violationWord, "携帯電話使用等");
+    other.stamps.back().born = game.stamps.back().born;
+    other.stamps.back().index = game.stamps.back().index;
+    other.menuTime = game.menuTime;
+    const size_t pitch = size_t(width) * 4;
+    vector<uint8_t> first(pixels.size()), kept(pixels.size()), fresh(pixels.size());
+    Overlay shared;
+    shared.draw(game, width, height, false, first.data(), pitch);
+    shared.draw(other, width, height, false, kept.data(), pitch);
+    Overlay unseen;
+    unseen.draw(other, width, height, false, fresh.data(), pitch);
+    require(kept == fresh && kept != first,
+            "a seal is drawn from its own picture, not one kept for another seal of the same number");
 }
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));

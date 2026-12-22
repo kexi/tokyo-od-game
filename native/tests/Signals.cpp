@@ -1601,6 +1601,18 @@ void checkParkedCar(const Catalog& catalog) {
         wait(*again, stickerS(car) + 1);
         require(again->penalty == law::Kind::parking, "the place is judged again on the survey built anew");
     }
+    // Under 駐停車禁止 (65) the 確認標章 names that place: the literal words, so a misread
+    // noStoppingWord fails as well as the branch turned round.
+    {
+        auto stopping = street({0, -200}, {0, 200}, 7, 1);
+        stopping.addSection(rules::noStoppingCode);
+        const auto banned = network({stopping});
+        auto g = leftAt(catalog, banned, car, {2, 30});
+        wait(*g, stickerS(car) + 1);
+        require(g->penalty == law::Kind::parkingNoStop && g->stamps.size() == 1 &&
+                    g->stamps.back().main == "確認標章" && g->stamps.back().sub == "駐停車禁止場所",
+                "a car left where stopping is banned is stamped 確認標章／駐停車禁止場所");
+    }
     // The next day starts with neither the sticker nor the pair on their round.
     {
         auto day = leftAt(catalog, city, car, {2, 30});

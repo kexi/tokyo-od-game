@@ -61,12 +61,20 @@ struct ToolbarPicture {
     string settled; // the key without the pointer
     std::shared_ptr<CGImage> image;
 };
-// The seals' pictures by their number, with the HUD's width and scale each was drawn for.
+// The seals' pictures, each with the seal it shows and the HUD's width and scale it was drawn for.
+// Why not the seal's number alone: the API's reset puts a new Game under the same Overlay, and its first
+// seal is number 0 again with other words, so the number would hand it the old game's picture.
 struct StampPictures {
     struct Entry {
         int index = 0;
+        string main, sub;
+        float born = 0;
+        bool severe = false;
         float w = 0, ratio = 0;
         StampPicture picture;
+        bool shows(const Stamp& s) const {
+            return index == s.index && main == s.main && sub == s.sub && born == s.born && severe == s.severe;
+        }
     };
     vector<Entry> entries;
 };
@@ -1060,30 +1068,32 @@ struct Overlay::Painter {
         if (!ui.stampPictures)
             ui.stampPictures = std::make_shared<StampPictures>();
         auto& kept = ui.stampPictures->entries;
-        // A seal gone, or a picture drawn for another size of the HUD, is dropped.
+        // A seal gone is dropped with its picture.
         std::erase_if(kept, [&](const StampPictures::Entry& e) {
-            const bool shown = std::any_of(game.stamps.begin(), game.stamps.end(),
-                                           [&](const Stamp& s) { return s.index == e.index; });
-            return !shown || e.w != w || e.ratio != ratio;
+            return std::none_of(game.stamps.begin(), game.stamps.end(),
+                                [&](const Stamp& s) { return e.shows(s); });
         });
         for (const auto& s : game.stamps) {
             auto it = std::find_if(kept.begin(), kept.end(),
-                                   [&](const StampPictures::Entry& e) { return e.index == s.index; });
+                                   [&](const StampPictures::Entry& e) { return e.shows(s); });
             const bool missing = it == kept.end();
             if (missing) {
                 const auto began = std::chrono::steady_clock::now();
-                kept.push_back({s.index, w, ratio, drawStampPicture(s, w, ratio)});
+                kept.push_back(
+                    {s.index, s.main, s.sub, s.born, s.severe, w, ratio, drawStampPicture(s, w, ratio)});
                 it = std::prev(kept.end());
-                // Once a seal: the picture is drawn again only for a new size of the HUD.
-                const bool first = s.index > ui.stampLogged;
-                if (first) {
-                    ui.stampLogged = s.index;
-                    log("stamp_drawn", {{"seal", s.main},
-                                        {"severe", s.severe},
-                                        {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                           std::chrono::steady_clock::now() - began)
-                                                           .count()}});
-                }
+                // Once a seal: a new size of the HUD draws its picture again below, unlogged.
+                log("stamp_drawn", {{"seal", s.main},
+                                    {"severe", s.severe},
+                                    {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                       std::chrono::steady_clock::now() - began)
+                                                       .count()}});
+            }
+            const bool resized = it->w != w || it->ratio != ratio;
+            if (resized) {
+                it->picture = drawStampPicture(s, w, ratio);
+                it->w = w;
+                it->ratio = ratio;
             }
             paintStamp(paint, s, it->picture, game.menuTime - s.born, w, h, ui.still);
         }

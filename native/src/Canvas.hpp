@@ -56,15 +56,18 @@ class Canvas {
                                                     value.size(), kCFStringEncodingUTF8, false);
         if (!string)
             return nullptr;
+        // The kern number only for a tracked line: every other line of the HUD (30 Hz) skips its allocation.
+        const bool tracked = tracking != 0;
         const CGFloat spacing = tracking;
-        auto kern = CFNumberCreate(nullptr, kCFNumberCGFloatType, &spacing);
+        auto kern = tracked ? CFNumberCreate(nullptr, kCFNumberCGFloatType, &spacing) : nullptr;
         const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName,
                               kCTKernAttributeName};
         const void* values[] = {face(font, size), kCFBooleanTrue, kern};
-        const CFIndex count = tracking != 0 ? 3 : 2;
+        const CFIndex count = tracked ? 3 : 2;
         auto style = CFDictionaryCreate(nullptr, keys, values, count, &kCFTypeDictionaryKeyCallBacks,
                                         &kCFTypeDictionaryValueCallBacks);
-        CFRelease(kern);
+        if (kern)
+            CFRelease(kern);
         auto content = CFAttributedStringCreate(nullptr, string, style);
         auto line = CTLineCreateWithAttributedString(content);
         CFRelease(content);
