@@ -897,6 +897,12 @@ struct Renderer::Impl : gpu::Resources {
                 const bool main = key == "car" || key == "wheel" || key == "caliper";
                 const bool landmark = key.starts_with("models/");
                 const bool far = landmark || key == "bus" || key == "truck10t";
+                const bool cabin =
+                    key == "cockpit" || std::any_of(materials.joints.begin(), materials.joints.end(),
+                                                    [&](const Joint& part) { return key == part.name; });
+                const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
+                const bool shadowless =
+                    cabin || lens || key == "arrow" || key == poles::farModel || rooftop::shadowless(key);
                 for (const auto& obj : group) {
                     const auto p = obj.transform.columns[3];
                     const Point q = {p.x, p.z};
@@ -905,11 +911,18 @@ struct Renderer::Impl : gpu::Resources {
                     const bool reflected = frame.cockpit && visible(rearCamera, q, 13);
                     // Inside the sun's shadow map, which is square to the light: a part on a tall roof
                     // well over 185 m off casts into it all the same (the Metal 4 path culls by that
-                    // map, and the two would differ by the 屋上広告's shadow on a tower).
+                    // map, and the two would differ by the 屋上広告's shadow on a tower). Its depth too,
+                    // as Cull.metal's shadow pass: Drive.metal's lightPosition maps .56 - d/620 to 0..1,
+                    // so d from 37.2 - 310 to 37.2 + 310; a low sun's map is a long strip on the ground,
+                    // and without it every far prop along that strip would be kept. Why not for a group
+                    // that casts no shadow: it would be kept only to be drawn where nobody sees it.
                     const auto casts = [&] {
                         const F3 lit = xyz(p) - xyz(args.shadowCenter);
-                        return shadows && std::abs(simd_dot(lit, xyz(args.lightRight))) < shadowRange + 13 &&
-                               std::abs(simd_dot(lit, xyz(args.lightUp))) < shadowRange + 13;
+                        const float depth = simd_dot(lit, xyz(args.sun)) - (.56f * 620 - 310);
+                        return shadows && !shadowless &&
+                               std::abs(simd_dot(lit, xyz(args.lightRight))) < shadowRange + 13 &&
+                               std::abs(simd_dot(lit, xyz(args.lightUp))) < shadowRange + 13 &&
+                               std::abs(depth) < 310 + 13;
                     };
                     // The shadow map's test last: most props are near or in view.
                     if (!main && !far && !reflected && !visible(args, q, 13) && distance(center, q) > 185 &&
@@ -918,12 +931,6 @@ struct Renderer::Impl : gpu::Resources {
                     instances.push_back(obj);
                 }
                 const auto count = instances.size() - start;
-                const bool cabin =
-                    key == "cockpit" || std::any_of(materials.joints.begin(), materials.joints.end(),
-                                                    [&](const Joint& part) { return key == part.name; });
-                const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
-                const bool shadowless =
-                    cabin || lens || key == "arrow" || key == poles::farModel || rooftop::shadowless(key);
                 if (count)
                     draws.push_back({&model, start, count, !shadowless, true, !cabin && key != "arrow"});
             }
