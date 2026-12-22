@@ -9,7 +9,6 @@ namespace {
 constexpr unsigned muted = 0x112338, blue = 0x279ef6;
 constexpr const char* times[] = {"朝", "昼", "夕方", "夜", "東京時刻"};
 constexpr const char* weather[] = {"晴れ", "小雨", "雨", "実況"};
-constexpr const char* quality[] = {"省電力  720p", "標準  1080p", "高精細  1620p"};
 string num(int n) {
     return std::to_string(n);
 }
@@ -523,7 +522,7 @@ struct Overlay::Painter {
         };
         const auto& prefs = game.prefs;
         const vector<Cell> cells = {
-            {"画質", quality[prefs.quality], Action::Quality},
+            {"画質", graphicsSummary(prefs.graphics), Action::Quality},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
