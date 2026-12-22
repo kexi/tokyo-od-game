@@ -377,8 +377,8 @@ describe("進路変更禁止違反 (第26条の2第3項)", () => {
 
 describe("指定場所一時不停止等 (第43条)", () => {
   /** A 止まれ line across the north-bound half at y = -10. */
-  const stopAt = (): RuleControl => {
-    const ap = { kind: "stop", a: at(-7, -10), b: at(0, -10), travel: NORTH } as unknown as Approach;
+  const stopAt = (travel = NORTH): RuleControl => {
+    const ap = { kind: "stop", a: at(-7, -10), b: at(0, -10), travel } as unknown as Approach;
     return {
       ...noSignals,
       crossed: (p: Vector3, c: Vector3) => {
@@ -392,6 +392,17 @@ describe("指定場所一時不停止等 (第43条)", () => {
   it("is booked for crossing the line without stopping", () => {
     const { graph } = town();
     expect(kinds(drive(graph, engine(stopAt()), north(-3.5, -40, -5, 20)))).toEqual(["stopSign"]);
+  });
+
+  it("is not booked on a wide road for the line of a side street that slants into it", () => {
+    const { graph } = town();
+    for (const deg of [35, 60]) {
+      const rad = (deg * Math.PI) / 180;
+      const slanted = NORTH.clone()
+        .multiplyScalar(Math.cos(rad))
+        .addScaledVector(at(1, 0).sub(at(0, 0)).normalize(), Math.sin(rad));
+      expect(drive(graph, engine(stopAt(slanted)), north(-3.5, -40, -5, 20))).toEqual([]);
+    }
   });
 
   it("praises a full stop just before the line", () => {

@@ -4,7 +4,7 @@ import { inJapanese } from "../../i18n/reverse";
 import { CAR_HALF } from "../../physics/carBody";
 import { crosswalkAhead, CROSSWALK_HALF_M } from "../../world/crosswalkYield";
 import type { Crossing } from "../../world/regulations";
-import { junctionClearance } from "../../world/roadMarkings";
+import { crossingArms } from "../../world/roadMarkings";
 import { usesGroundSurface } from "../../world/roadClass";
 import { halfOf, violation, type Rule, type RuleContext, type RuleEvent, type RuleVehicle } from "../types";
 
@@ -14,6 +14,8 @@ const WATCH_M = 40;
 const SLOW_AHEAD_MPS = 2;
 /** The room needed beyond the box or the stripes: the car's length and this (m). */
 const ROOM_SPARE_M = 0.5;
+/** The nose is in it once this far (m) past its edge: the edges are worked out from the maps' widths. */
+const IN_BY_M = 0.5;
 /** In the car's line: no further across than this (m), headed its way (the dot above ALIGN). */
 const IN_LINE_M = 1.5;
 const ALIGN = 0.7;
@@ -95,9 +97,13 @@ export class BoxBlockedRule implements Rule {
     ] as const) {
       if (this.junctions.has(node) || Math.hypot(pos.x - car.x, pos.z - car.z) > WATCH_M) continue;
       const arms = [...new Set(graph.nodes.get(node) ?? [])].map((id) => graph.segments[id]);
-      const isJunction = arms.length >= 3 && arms.every((s) => usesGroundSurface(s.line));
-      // The kerb line of the widest road crossing (its half width): the box, not the stop line's 1.5 m back.
-      if (isJunction) this.junctions.set(node, { pos, half: junctionClearance(graph, node, seg) - 1.5 });
+      const crossing = crossingArms(graph, node, seg);
+      const isJunction =
+        arms.length >= 3 && crossing.length > 0 && arms.every((s) => usesGroundSurface(s.line));
+      // The box ends at the kerb line of the widest road crossing (its half width). Only what crosses:
+      // the car's own wide road drawn twice made a box of its width with no junction there (銀座).
+      if (isJunction)
+        this.junctions.set(node, { pos, half: Math.max(...crossing.map((s) => s.line.width)) / 2 });
     }
   }
 
@@ -110,7 +116,7 @@ export class BoxBlockedRule implements Rule {
   }
 
   private judge(ctx: RuleContext, zone: Zone, out: RuleEvent[]): void {
-    const isIn = zone.start < CAR_HALF.z && zone.end > -CAR_HALF.z;
+    const isIn = zone.start + IN_BY_M < CAR_HALF.z && zone.end > -CAR_HALF.z;
     const known = this.entries.get(zone.key);
     const e: Entry = known ?? { isIn, behind: null, stoodSince: null, isBooked: false };
     this.entries.set(zone.key, e);

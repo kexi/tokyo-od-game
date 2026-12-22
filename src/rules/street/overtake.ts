@@ -4,6 +4,7 @@ import { inJapanese } from "../../i18n/reverse";
 import { CAR_HALF } from "../../physics/carBody";
 import { crosswalkAhead, CROSSWALK_HALF_M, isCrossingAllowed } from "../../world/crosswalkYield";
 import { usesGroundSurface } from "../../world/roadClass";
+import { crossingArms } from "../../world/roadMarkings";
 import { leftOf } from "../../world/roads";
 import type { TrafficControl } from "../../world/trafficControl";
 import { JARTIC, ruleInForce } from "../sections";
@@ -186,11 +187,13 @@ function isBeforeJunction(ctx: RuleContext): boolean {
   const dir = align > 0 ? 1 : -1;
   const toNode = dir === 1 ? road.seg.length - road.s : road.s;
   if (toNode > NO_PASS_BEFORE_M) return false;
-  const ids = new Set(graph.nodes.get(dir === 1 ? road.seg.to : road.seg.from) ?? []);
-  const others = [...ids].map((id) => graph.segments[id]).filter((s) => s !== road.seg);
-  if (others.length < 2) return false;
+  const node = dir === 1 ? road.seg.to : road.seg.from;
+  const others = new Set(graph.nodes.get(node) ?? []);
+  others.delete(road.seg.id);
+  const arms = crossingArms(graph, node, road.seg);
+  if (others.size < 2 || arms.length === 0) return false;
   // The narrowest arms cross a road with a centre line: that road goes on through as 優先道路.
-  const crossing = others.map((s) => s.line.width).toSorted((a, b) => a - b);
+  const crossing = arms.map((s) => s.line.width).toSorted((a, b) => a - b);
   const isPriority = road.seg.line.width >= CENTRE_LINE_M && crossing[0] < CENTRE_LINE_M;
   return !isPriority;
 }

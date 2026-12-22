@@ -31,6 +31,8 @@ type Scene = {
   /** The people and vehicles about at each step, moved by the test. */
   walkers?: (now: Moment) => CrosswalkWalker[];
   vehicles?: DriveObstacle[];
+  /** The car's brakes: the hardest braking (m/s²) and how late it follows the pedal (s). */
+  brakes?: { most: number; lag: number };
 };
 
 /** A two-way street north with a crosswalk at y = 100, driven 180 m by the autopilot (kinematic car). */
@@ -80,6 +82,8 @@ function run(scene: Scene, seconds = 60) {
   let v = 0;
   let yaw = NORTH_YAW;
   let steer = 0;
+  let braking = 0;
+  const brakes = scene.brakes ?? { most: 7, lag: 0 };
   let prev: Vector3 | null = null;
   const dt = 1 / 30;
   for (let i = 0; i * dt < seconds; i++) {
@@ -87,7 +91,9 @@ function run(scene: Scene, seconds = 60) {
     const out = driver.update(dt, world, { position: pos, yaw, speed: v });
     if (out.done) break;
     steer += (out.input.steer * steerLimit(v) - steer) * Math.min(1, dt * 8);
-    v = Math.max(0, v + (out.input.throttle * 4.16 - 0.12 * v - out.input.brake * 7) * dt);
+    braking +=
+      (out.input.brake * brakes.most - braking) * (brakes.lag > 0 ? Math.min(1, dt / brakes.lag) : 1);
+    v = Math.max(0, v + (out.input.throttle * 4.16 - 0.12 * v - braking) * dt);
     yaw += ((v * Math.tan(steer)) / WHEELBASE) * dt;
     pos.x += Math.sin(yaw) * v * dt;
     pos.z += Math.cos(yaw) * v * dt;
@@ -137,7 +143,10 @@ function run(scene: Scene, seconds = 60) {
   /** When the nose came onto the stripes, and the longest stand short of them (s). */
   const onStripes = frames.find((f) => f.y + NOSE > STRIPES_Y - 2);
   const stoodFor = frames.filter((f) => f.speed < 0.25 && f.y > 60 && f.y + NOSE < STRIPES_Y - 2).length * dt;
-  return { found, onStripes, stoodFor, last: frames.at(-1)! };
+  /** How far short of the stripes the nose was when the car first stood (m). */
+  const stop = frames.find((f) => f.speed < 0.05 && f.y > 60);
+  const shortBy = stop ? STRIPES_Y - 2 - (stop.y + NOSE) : null;
+  return { found, onStripes, stoodFor, shortBy, last: frames.at(-1)! };
 }
 
 const EAST = new Vector3(1, 0, 0);
@@ -182,6 +191,24 @@ describe("the self-driving car at a crosswalk (第38条)", () => {
     expect(r.found).toEqual([]);
     expect(r.stoodFor).toBeGreaterThan(3);
     expect(r.stoodFor).toBeLessThan(8);
+    expect(r.last.y).toBeGreaterThan(170);
+  });
+
+  it.each([
+    { most: 7, lag: 0 },
+    { most: 5, lag: 0.3 },
+    { most: 4, lag: 0.4 },
+  ])("stands short of the stripes with brakes of $most m/s² that follow in $lag s", (brakes) => {
+    const person: CrosswalkWalker = {
+      key: {},
+      position: at(-1, STRIPES_Y),
+      forward: EAST,
+      state: "crossing",
+    };
+    const r = run({ brakes, walkers: (now) => (now.t < 25 ? [person] : []) });
+    expect(r.shortBy).toBeGreaterThan(0.3);
+    expect(r.shortBy).toBeLessThan(3);
+    expect(r.found).toEqual([]);
     expect(r.last.y).toBeGreaterThan(170);
   });
 

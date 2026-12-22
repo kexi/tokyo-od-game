@@ -269,6 +269,38 @@ describe("交差点等進入禁止違反 (第50条)", () => {
     expect(events).toHaveLength(1);
   });
 
+  it("is not booked where one street's lines only meet, cut or drawn twice (no 交差点)", () => {
+    // A wide avenue, its next stretch drawn twice a little apart, as at 銀座.
+    const avenue = new RoadGraph(
+      [
+        line([[0, -300], [0, 0]], 32), // prettier-ignore
+        line([[0, 0], [0, 200]], 32), // prettier-ignore
+        line([[0, 0], [8, 200]], 32), // prettier-ignore
+      ],
+      frame,
+    );
+    expect(drive(avenue, intoQueue(-14, 22, 5))).toEqual([]);
+    expect(drive(avenue, intoQueue(1, 22, 5))).toEqual([]);
+  });
+
+  it("has a box as wide as the street that crosses, not as the car's own wide one drawn twice", () => {
+    const crossed = new RoadGraph(
+      [
+        line([[0, -300], [0, 0]], 32), // prettier-ignore
+        line([[0, 0], [0, 200]], 32), // prettier-ignore
+        line([[0, 0], [8, 200]], 32), // prettier-ignore
+        line([[0, 0], [200, 0]], 8), // prettier-ignore
+      ],
+      frame,
+    );
+    expect(drive(crossed, intoQueue(-10, 7, 5))).toEqual([]);
+    expect(kinds(drive(crossed, intoQueue(1, 7, 5)))).toEqual(["boxBlocked"]);
+  });
+
+  it("is not booked for a nose a hand's breadth over the edge", () => {
+    expect(drive(graph, intoQueue(-4 - 2.15 + 0.2, 7, 5))).toEqual([]);
+  });
+
   it("is not booked when the queue moves off in time, or for waiting before the junction", () => {
     expect(drive(graph, intoQueue(1, 7, 2))).toEqual([]);
     expect(drive(graph, intoQueue(-8, 7, 5))).toEqual([]);

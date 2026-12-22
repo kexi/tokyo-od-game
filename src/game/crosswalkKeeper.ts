@@ -13,11 +13,19 @@ import type { CrossingRef } from "./autoTraffic";
 /** m/s²: braking planned for a crosswalk with someone at it (the car stops for them only if this is enough). */
 const STOP_MPS2 = 3.15;
 const HARDEST_MPS2 = 4.5;
-/** The nose stands this far (m) short of the stripes. */
-const SHORT_M = 1;
+/**
+ * The nose stands this far (m) short of the stripes, as a 停止線 does. Not less: the car's brakes follow
+ * the wanted speed late, and with 1 m 13 of 16 stops on the real streets ended up to 0.3 m on the
+ * stripes, 6 of them booked by the rule (Mac, 2026-12-22).
+ */
+const SHORT_M = 2;
+/** The braking comes about this late (s) after the wanted speed: planned for from that much further back. */
+const LATE_S = 0.4;
 /** Standing at the stripes: slower than this (m/s) with the nose within this far of them (m). */
 const STANDING_MPS = 0.25;
 const AT_STRIPES_M = 4;
+/** A 一時停止 before going past a vehicle standing there (s): a real one, which the rule sees too. */
+const STOP_ONCE_S = 0.6;
 /** Stood this long (s) for someone who waits on: they let the car go (the rule's WAVED_ON_MS is 2 s). */
 const WAVE_ON_S = 4;
 /** Stood this long (s) for anyone: something keeps them there, and the car goes on past them as past anyone standing. */
@@ -74,18 +82,20 @@ export class CrosswalkKeeper {
       const light = w.pedLight(c.crossing);
       const toEdge = c.at - CROSSWALK_HALF_M - front;
       if (isCrossingAllowed(light)) cap = Math.min(cap, passCap(c.at, own, w.vehicles));
-      if (toEdge < -0.3) continue;
+      // Past the edge it goes on, but for one it is stopping at: stood a little on the stripes rather
+      // than driven through those it was letting by.
+      if (toEdge < (this.yieldingAt === c.crossing ? -CROSSWALK_HALF_M : -0.3)) continue;
       const isStanding = Math.abs(speed) < STANDING_MPS && toEdge < AT_STRIPES_M;
       const stoodFor = (this.stood.get(c.crossing) ?? 0) + (isStanding ? dt : 0);
       this.stood.set(c.crossing, stoodFor);
       const isStopNeeded =
         this.isSomeoneToLetBy(c, light, stoodFor, w) ||
-        (isCrossingAllowed(light) && stoodFor === 0 && w.vehicles.some((v) => standsAt(v, c.at)));
+        (isCrossingAllowed(light) && stoodFor < STOP_ONCE_S && w.vehicles.some((v) => standsAt(v, c.at)));
       // Someone who comes to the kerb right in front of the car: no stopping short any more.
       const canStop = this.yieldingAt === c.crossing || (speed * speed) / (2 * HARDEST_MPS2) <= toEdge;
       if (!isStopNeeded || !canStop) continue;
       yielding ??= c.crossing;
-      cap = Math.min(cap, Math.sqrt(2 * STOP_MPS2 * Math.max(0, toEdge - SHORT_M)));
+      cap = Math.min(cap, Math.sqrt(2 * STOP_MPS2 * Math.max(0, toEdge - SHORT_M - speed * LATE_S)));
     }
     this.yieldingAt = yielding;
     return cap;

@@ -3,6 +3,7 @@ import { VIOLATIONS } from "../../game/traffic";
 import { inJapanese } from "../../i18n/reverse";
 import { CAR_HALF } from "../../physics/carBody";
 import { usesGroundSurface } from "../../world/roadClass";
+import { crossingArms } from "../../world/roadMarkings";
 import type { Segment } from "../../world/roads";
 import type { TrafficControl } from "../../world/trafficControl";
 import { halfOf, violation, type Rule, type RuleContext, type RuleEvent, type RuleVehicle } from "../types";
@@ -98,7 +99,8 @@ export class JunctionYieldRule implements Rule {
     const node = dir === 1 ? seg.to : seg.from;
     if (toNode > APPROACH_M || this.at?.node === node) return;
     const arms = [...new Set(graph.nodes.get(node) ?? [])].map((id) => graph.segments[id]);
-    if (arms.length < 3 || !arms.every((s) => usesGroundSurface(s.line))) return;
+    const isJunction = arms.length >= 3 && crossingArms(graph, node, seg).length > 0;
+    if (!isJunction || !arms.every((s) => usesGroundSurface(s.line))) return;
     const end = graph.sample(seg, dir === 1 ? seg.length : 0);
     this.at = {
       node,

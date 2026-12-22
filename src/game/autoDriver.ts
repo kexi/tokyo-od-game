@@ -68,6 +68,7 @@ import {
 } from "./kerbPass";
 import { axisAt, laneAt, progressOn, type Route } from "./navigation";
 import { isOnGround } from "../world/roadClass";
+import { crossingArms } from "../world/roadMarkings";
 import { drivingRoute, isUturnBanned, routingState, type RouteStart } from "./drivingRoute";
 import type { DrivingRoutePlanner } from "./drivingRoutePlanner";
 import { log, newSpan, warn } from "../log";
@@ -1846,7 +1847,12 @@ export class AutoDriver {
     };
     const zones: Array<{ start: number; end: number }> = [];
     const list = streetJunctionsAhead(route, world, this.at - 30, this.at + 70);
-    for (const j of list) zones.push({ start: j.at - j.half, end: j.at + j.half });
+    // The box as the rule on the player's car has it (boxBlocked.ts): none where nothing crosses.
+    for (const j of list) {
+      const widest = Math.max(0, ...crossingArms(world.graph, j.node, j.inSeg).map((s) => s.line.width));
+      const half = Math.max(3, widest / 2);
+      if (widest > 0) zones.push({ start: j.at - half, end: j.at + half });
+    }
     for (const c of crossingsAhead(route, world.crossings ?? [], this.at - 10, this.at + 70))
       zones.push({ start: c - 2, end: c + 2 });
     for (const z of zones) {
