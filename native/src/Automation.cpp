@@ -88,7 +88,11 @@ GraphicsSettings configuredGraphics(GraphicsSettings s, const Json& request) {
             string keys = "preset";
             for (const auto& row : graphics::items)
                 keys += string(", ") + row.key;
-            throw Failure("unknown_graphics", "No 画質 row " + key + " on the Mac; the rows are " + keys);
+            // Why not only "No row": bloom and the other rows the Mac already sets on their own are on
+            // the 設定 screen, and the bare refusal read as if the Mac had no such setting at all.
+            throw Failure("unknown_graphics", "graphics takes " + keys + " on the Mac, not " + key +
+                                                  "; a row the Mac sets on its own (bloom, for one) goes at "
+                                                  "configure's top level, beside graphics");
         }
         const auto& options = graphics::items[item].options;
         const auto next = value.is_string() ? withItem(s, key, value.get<string>()) : s;

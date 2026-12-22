@@ -77,10 +77,9 @@ GraphicsSettings withPreset(int preset) {
     return s;
 }
 GraphicsSettings defaultGraphics() {
-    // 高 rather than graphics.ts defaultGraphics' 最高 for a computer: 高 draws what the Mac drew before
-    // the presets (1920 × 1080, which --smoke requires of the first drawable), and 最高's 1440p would
-    // change every saved QA picture.
-    return withPreset(graphicsPreset("high"));
+    // Why not graphicsPreset("high") here: a preset renamed in graphics.ts would give -1 and the first
+    // option, 1620p, without a word; GraphicsRules.cmake stops the configure instead (macDefaultPreset).
+    return withPreset(graphics::defaultPreset);
 }
 GraphicsSettings withItem(GraphicsSettings s, std::string_view key, std::string_view value) {
     const int item = graphicsItem(key);

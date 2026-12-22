@@ -6,11 +6,12 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T03:00:00Z }
+updated: { by: claude, at: 2026-12-22T02:52:00Z }
 verified:
-  - { by: "process:drive-tests-api-settings-graphics", at: 2026-12-22T02:20:00Z }
-  - { by: "process:smoke-first-drawable-1080p-graphics", at: 2026-12-22T02:16:00Z }
-  - { by: "process:session-settings-captures-graphics", at: 2026-12-22T02:30:00Z }
+  - { by: "process:session-settings-captures-graphics", at: 2026-12-22T02:50:20Z }
+  - { by: "process:smoke-first-drawable-1080p-graphics", at: 2026-12-22T02:45:15Z }
+  - { by: "process:drive-tests-api-settings-graphics", at: 2026-12-22T02:44:00Z }
+  - { by: "process:graphics-rules-cmake-mutations", at: 2026-12-22T02:42:00Z }
   - { by: "process:desktop-bring-forward-posted-events", at: 2026-12-21T12:00:00Z }
   - { by: "process:desktop-loading-screens", at: 2026-12-21T00:57:00Z }
   - { by: "process:check-mac-optics-rain-glass", at: 2026-12-20T10:09:00Z }
@@ -156,9 +157,10 @@ sources:
 - **保存の移行**: 保存は Web の `tod.graphics` と同じ形の `"graphics": {"preset":"high","resolution":"1.5"}` を書き、旧 `"quality"` は書かない（version は 1 のまま）。`graphics` が無い古い保存は `quality` の 0・1・2 を 720p・1080p・1620p の解像度に移す（同じ画素数）。
 - **設定画面の行**は「高 1080p」（プリセット名と描画先の行数、どれにも一致しなければ カスタム）。クリックは詳細画面ができるまで、プリセットではなく解像度の選択肢を順に回す（プリセットを回すと 1620p に戻れない）。
 - **API の窓**（`--serve --window`）もデスクトップと同じく画質の画素数で描く。`capture` の大きさは要求の `width`・`height` のまま変わらない。
+- **graphics.ts の形が変わったら構成で止める。** `GraphicsRules.cmake` には G2 以降も行を足していくので、読めなかった所を黙って落とさない。選択肢は 1 行の形と oxfmt が折り返した形の両方を読み、行の中の `value:` の数と読めた数が違えば止める。onReload は options の後ろに書かれても読む（行の範囲は次の `key:` まで）。PRESETS と PRESET_LABEL（custom を除く）は 2 字下げの行をすべて id として読み、読めない行があるか両者の id が違えば止める。Mac の既定 `macDefaultPreset`（high）が PRESETS に無ければ止め、その添字を `defaultPreset` として出す（C++ で名前を引くと、無いときに -1 から先頭の 1620p になるため）。解像度の値が数でなければ止める（`Graphics.cpp` は倍率として読む）。`nativeGraphics` が GRAPHICS_ITEMS と違う順なら止める（設定画面の行の順を Web と揃える）。
 - 次回起動で反映する行（Web の onReload から、Mac が即時に張り直す traffic を除いたもの）は `Game::graphicsLoaded`（起動時の設定）と比べて `restartRequired` を出す。いまの行（解像度）は即時なので常に false。
 
-確かめたこと: `just test-mac` の `drive-tests`（checkGraphics: 既定=高=1920 × 1080、各プリセットの解像度、withItem の未知の値・行、1620p が カスタム、parseGraphics の空・preset のみ・不正値・旧 quality、save→restore の往復と旧保存の移行、設定の行の巡回）と `api-settings`（settings.jsonl の期待値、graphics_changed が 5 件、settings-refused.jsonl の 4 要求が unknown_graphics で断られ状態が 高 のまま）。`out/drive --smoke` の初回 `drawable_resized` が 1920 × 1080。`--serve --window` のセッションで 低 にすると窓の `drawable_resized` が 960 × 540、2.25 で 2880 × 1620 になり、設定画面の行が「低 540p」「カスタム 1620p」「高 1080p」と出ることを撮影で見た。描画の中身（影・ブルームなど）がプリセットで変わることはまだ確かめていない（未配線）。
+確かめたこと: `just test-mac` の `drive-tests`（checkGraphics: 既定=高=1920 × 1080、各プリセットの解像度、withItem の未知の値・行、1620p が カスタム、parseGraphics の空・preset のみ・不正値・旧 quality、save→restore の往復と旧保存の移行、設定の行の巡回）と `api-settings`（settings.jsonl の期待値、graphics_changed が 5 件、settings-refused.jsonl の 4 要求が unknown_graphics で断られ状態が 高 のまま）。`out/drive --smoke` の初回 `drawable_resized` が 1920 × 1080。`--serve --window` のセッションで 低 にすると窓の `drawable_resized` が 960 × 540、2.25 で 2880 × 1620 になり、設定画面の行が「低 540p」「カスタム 1620p」「高 1080p」と出ることを撮影で見た（構成の検査を足した後にも 低・1620p を撮り直し、同じ表示と drawable_resized を確かめた）。構成の検査は、graphics.ts の写しを変えて `cmake -P` で読ませて確かめた。選択肢を引用符の違う形で足す・PRESETS の id だけを変える・high を消す・解像度に "auto" を足す・id を引用符で囲む・`nativeGraphics` を逆順にする、の 6 通りすべてで止まった。折り返した選択肢と options の後ろの onReload は正しく読み、元の graphics.ts からは前と同じヘッダー（`defaultPreset` の行が増えただけ）が出た。描画の中身（影・ブルームなど）がプリセットで変わることはまだ確かめていない（未配線）。
 
 ## 描画の比較
 
