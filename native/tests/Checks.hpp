@@ -29,6 +29,9 @@ void checkGraphics(const tokyo::Catalog& catalog);
 // The toolbar and the key table it reads its keycaps from (Settings.cpp).
 void checkToolbar(const tokyo::Catalog& catalog);
 void checkArrival(const tokyo::Catalog& catalog, const tokyo::City& city);
+// The aerial photo on the ground without the GPU: rules, window, mapping, pictures, state, fetch
+// (Ground.cpp).
+void checkGround(const tokyo::Catalog& catalog);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
 // `firstTrip` of each departure on: the ones before are drawn and not driven.

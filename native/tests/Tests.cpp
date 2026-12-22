@@ -4860,6 +4860,7 @@ int main(int argc, char** argv) try {
     checkFarLights(catalog);
     checkFarStreamReplay(catalog);
     checkFarStreamRing(catalog);
+    checkGround(catalog);
     checkSkylinePrune();
     checkSkylineReplay(catalog);
     checkSkylineMemory();

@@ -31,6 +31,8 @@ constexpr double startLat = 35.68075, startLon = 139.76345;
 // The City is rebuilt round a point ahead of the car once the car is this far from its centre (m,
 // Platform.cpp), so whatever is drawn round the centre must reach this much past what it plans.
 constexpr float recentreDistance = 238;
+// The new centre is put this far ahead of the car at most (m, three seconds at its speed, Platform.cpp).
+constexpr float recentreLead = 84;
 // How far round the City's centre street furniture is planned (m): the street trees and the 電柱.
 constexpr float furnitureRadius = 710;
 
@@ -230,4 +232,8 @@ Picture decodeImage(std::span<const uint8_t> data, int side = 0);
 // The region `px` (x, y from the top left, width, height) of a picture, drawn over `side` × `side`.
 Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side);
 void writeImage(const fs::path& file, const Picture& image);
+// Tiles drawn on one picture, n × n of `side` pixels, tile i + j·n at column i and row j from the top left,
+// each over `backing` (source over, as a canvas's drawImage). `holes` counts the tiles with no bytes or that
+// do not decode, which leave the backing.
+Picture tileMosaic(std::span<const Bytes> tiles, int n, int side, std::array<uint8_t, 3> backing, int& holes);
 } // namespace tokyo
