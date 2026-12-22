@@ -2,9 +2,9 @@
 # 増トン flatbed (平ボディ, 低床). One variant per run:
 #
 #   nix develop .#blender -c blender --background --factory-startup \
-#     --python scripts/blender/truck.py -- 10t public/models/truck10t.glb [preview-dir]
+#     --python scripts/blender/truck.py -- 10t public/models/truck10t.glb
 #   nix develop .#blender -c blender --background --factory-startup \
-#     --python scripts/blender/truck.py -- 8t public/models/truck8t.glb [preview-dir]
+#     --python scripts/blender/truck.py -- 8t public/models/truck8t.glb
 #
 # Game coordinates (+Y up, nose toward +Z, ground at y = 0, the truck's left = +X), exported with
 # export_yup=False; the origin is the middle of the overall length. Sizes follow public figures
@@ -19,22 +19,38 @@
 #   WheelFL/FR                 steered front wheels, origin at the hub, axle along X
 #   WheelR1L/R1R/R2L/R2R       (10t) twin tyres on the two rear axles
 #   WheelRL/RR                 (8t) twin tyres on the rear axle
+# What the parts are built of: heavy_common.py. Their worn pictures: scripts/textures/heavy_wear.py.
 # Lamp materials keep car.glb's names (HeadLamp, TailLamp, IndicatorL/R, Reverse) plus MarkerLamp.
-# Paint is the cab colour (clone it to recolour). Textures: assets/truck/textures.
-import json
+# Paint is the cab colour (clone it to recolour). Lettering and plates: assets/truck/textures.
 import math
 import os
 import sys
 
-import bmesh
 import bpy
-from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import heavy_common as hc  # noqa: E402
+from heavy_common import (  # noqa: E402
+    CAR,
+    HEAVY,
+    ROOT,
+    Mesh,
+    arch,
+    atlas,
+    cut_end,
+    cut_side,
+    lamp,
+    material,
+    oblong,
+    plan,
+    quad,
+)
+from vehicle_layout import FLATBED, WING_VAN  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 VARIANT = ARGS[0] if ARGS else "10t"
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.abspath(ARGS[1]) if len(ARGS) > 1 else os.path.join(ROOT, "public", "models", f"truck{VARIANT}.glb")
-PREVIEW = os.path.abspath(ARGS[2]) if len(ARGS) > 2 else None
 TEX = os.path.join(ROOT, "assets", "truck", "textures")
 
 SPECS = {
@@ -120,702 +136,546 @@ REAR_AXLES = [round(AXLE_F - d, 4) for d in SP["rear_axles"]]
 PIVOT_Z = round(sum(REAR_AXLES) / len(REAR_AXLES), 4)  # turning centre of a tandem: midway between the axles
 WHEEL_R = SP["wheel_r"]
 ARCH_R = SP["arch_r"]
-CORNER_R = 0.20
-ROOF_R = 0.20
+LAYOUT = WING_VAN if VARIANT == "10t" else FLATBED
 
-DECAL_TEX = (1024, 512)
-DECALS = {
-    "load10": (0, 0, 512, 96),
-    "load8": (0, 96, 512, 192),
-    "reflector": (512, 0, 1024, 128),
-    "grille10": (0, 192, 512, 352),
-    "grille8": (512, 192, 1024, 352),
-    "steps": (0, 352, 256, 512),
-}
+DECAL_TEX = (1024, 256)
+DECALS = {"load10": (0, 0, 512, 96), "load8": (0, 96, 512, 192), "reflector": (512, 0, 1024, 128)}
 PLATE_TEX = (512, 512)
 PLATES = {"10t": (0, 0, 512, 256), "8t": (0, 256, 512, 512)}
+WING = SP["body"] == "wing"
 
+hc.start()
+NAME = f"truck{VARIANT}"
+SKIN, ROUGH = os.path.join(HEAVY, f"{NAME}_skin.jpg"), os.path.join(HEAVY, f"{NAME}_rough.jpg")
+hc.common_materials(NAME, "wheel_truck.jpg")
+material("Paint", SP["paint"], metallic=0.15, roughness=0.6, tex=SKIN, rough=ROUGH)
+material("Box", metallic=0.45, roughness=0.75, tex=SKIN, rough=ROUGH)
+material("Aluminium", metallic=0.45, roughness=0.75, tex=SKIN, rough=ROUGH)
+material("Deck", roughness=0.85, tex=os.path.join(HEAVY, "deck.jpg"), tile=1.2)
+material("Grille", roughness=0.5, metallic=0.3, tex=os.path.join(HEAVY, f"{SP['grille']}.jpg"))
+material("Decal", roughness=0.4, tex=os.path.join(TEX, "truck_decals.png"), clip=True)
+material("Plate", roughness=0.45, tex=os.path.join(TEX, "truck_plates.png"), clip=True)
+material("Mesh", roughness=0.6, tex=os.path.join(CAR, "mesh.jpg"), tile=0.5)
+SKINS = ("Paint", "Box", "Aluminium", "Glass")
 
-def log(event, **fields):
-    print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
+body = Mesh()
 
+# ---------------------------------------------------------------------------- cab
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-SCENE = bpy.context.scene
-
-
-# ---------------------------------------------------------------------------- materials
-
-
-def lin(hex_color):
-    def ch(v):
-        v /= 255
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-    return (ch((hex_color >> 16) & 255), ch((hex_color >> 8) & 255), ch(hex_color & 255), 1.0)
-
-
-MAT = {}
-
-
-def material(name, color=0xFFFFFF, metallic=0.0, roughness=0.5, image=None, emissive=None, clip=False):
-    """Principled material; emissive = hex colour."""
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    nt = m.node_tree
-    b = nt.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = lin(color)
-    b.inputs["Metallic"].default_value = metallic
-    b.inputs["Roughness"].default_value = roughness
-    if image:
-        path = os.path.join(TEX, image)
-        if os.path.exists(path):
-            tex = nt.nodes.new("ShaderNodeTexImage")
-            tex.image = bpy.data.images.get(image) or bpy.data.images.load(path)
-            nt.links.new(tex.outputs["Color"], b.inputs["Base Color"])
-            if clip:
-                rnd = nt.nodes.new("ShaderNodeMath")
-                rnd.operation = "ROUND"  # glTF alphaMode MASK
-                nt.links.new(tex.outputs["Alpha"], rnd.inputs[0])
-                nt.links.new(rnd.outputs[0], b.inputs["Alpha"])
-        else:
-            log("texture_missing", file=image)
-    if emissive is not None:
-        b.inputs["Emission Color"].default_value = lin(emissive)
-        b.inputs["Emission Strength"].default_value = 1.0
-    MAT[name] = m
-    return m
-
-
-material("Paint", SP["paint"], metallic=0.1, roughness=0.35)
-material("Trim", 0x1C1E21, roughness=0.6)
-material("Glass", 0x121A22, metallic=0.4, roughness=0.08)
-material("Steel", 0xB8BDC3, metallic=0.8, roughness=0.3)
-material("Box", 0xFFFFFF, metallic=0.3, roughness=0.45, image="truck_box.png")
-material("Deck", 0x6E5E4E, roughness=0.8)
-material("Aluminium", 0xC9CDD2, metallic=0.6, roughness=0.35)
-material("Decal", 0xFFFFFF, roughness=0.4, image="truck_decals.png", clip=True)
-material("Plate", 0xFFFFFF, roughness=0.45, image="truck_plates.png", clip=True)
-material("HeadLamp", 0xF4F6F8, roughness=0.1, emissive=0xFFF4DE)
-material("TailLamp", 0x8A0A0A, roughness=0.15, emissive=0xFF2A1A)
-material("IndicatorL", 0xC96A00, roughness=0.15, emissive=0xFF8A00)
-material("IndicatorR", 0xC96A00, roughness=0.15, emissive=0xFF8A00)
-material("Reverse", 0xDADDE0, roughness=0.1, emissive=0xFFFFFF)
-material("MarkerLamp", 0xC96A00, roughness=0.2, emissive=0xFF8A00)
-material("Wheel", 0xFFFFFF, roughness=0.7, image="truck_wheel.png")
-
-
-# ---------------------------------------------------------------------------- mesh helpers
-
-
-class Mesh:
-    """bmesh + UV layer whose material slots are addressed by name."""
-
-    def __init__(self, mats):
-        self.bm = bmesh.new()
-        self.uv = self.bm.loops.layers.uv.new("UVMap")
-        self.mats = list(mats)
-
-    def face(self, verts, mat, uvs=None, facing=None):
-        vs = [v if isinstance(v, bmesh.types.BMVert) else self.bm.verts.new(v) for v in verts]
-        f = self.bm.faces.new(vs)
-        f.material_index = self.mats.index(mat)
-        if uvs:
-            for loop, uv in zip(f.loops, uvs, strict=True):
-                loop[self.uv].uv = uv
-        if facing is not None:
-            f.normal_update()
-            if f.normal.dot(Vector(facing)) < 0:
-                f.normal_flip()
-        return f
-
-    def box(self, center, size, mat, rot=None):
-        cx, cy, cz = center
-        sx, sy, sz = (s / 2 for s in size)
-        vs = []
-        for dx, dy, dz in [
-            (-1, -1, -1),
-            (1, -1, -1),
-            (1, 1, -1),
-            (-1, 1, -1),
-            (-1, -1, 1),
-            (1, -1, 1),
-            (1, 1, 1),
-            (-1, 1, 1),
-        ]:
-            p = Vector((dx * sx, dy * sy, dz * sz))
-            if rot is not None:
-                p = rot @ p
-            vs.append(self.bm.verts.new(p + Vector((cx, cy, cz))))
-        for quad in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (0, 4, 7, 3)]:
-            self.face([vs[i] for i in quad], mat)
-
-    def span(self, x0, x1, y0, y1, z0, z1, mat):
-        """Axis-aligned box from corner to corner."""
-        self.box(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), (abs(x1 - x0), abs(y1 - y0), abs(z1 - z0)), mat)
-
-    def beam(self, p0, p1, thickness, mat):
-        p0, p1 = Vector(p0), Vector(p1)
-        axis = p1 - p0
-        rot = axis.to_track_quat("Z", "Y").to_matrix()
-        self.box((p0 + p1) / 2, (thickness, thickness, axis.length), mat, rot=rot)
-
-    def cylinder_z(self, center, radius, length, mat, segs=12):
-        """Closed cylinder along Z (fuel tank, air tanks)."""
-        cx, cy, cz = center
-        rings = []
-        for zz in (cz - length / 2, cz + length / 2):
-            rings.append(
-                [
-                    self.bm.verts.new(
-                        (
-                            cx + radius * math.cos(2 * math.pi * k / segs),
-                            cy + radius * math.sin(2 * math.pi * k / segs),
-                            zz,
-                        )
-                    )
-                    for k in range(segs)
-                ]
-            )
-        for k in range(segs):
-            j = (k + 1) % segs
-            self.face([rings[0][k], rings[0][j], rings[1][j], rings[1][k]], mat)
-        self.face(list(reversed(rings[0])), mat)
-        self.face(rings[1], mat)
-
-    def obj(self, name, parent=None, origin=(0.0, 0.0, 0.0), recalc=False):
-        if recalc:
-            bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
-        bmesh.ops.translate(self.bm, verts=self.bm.verts, vec=-Vector(origin))
-        me = bpy.data.meshes.new(name)
-        self.bm.to_mesh(me)
-        self.bm.free()
-        for m in self.mats:
-            me.materials.append(MAT[m])
-        for p in me.polygons:
-            p.use_smooth = False
-        ob = bpy.data.objects.new(name, me)
-        ob.location = origin
-        SCENE.collection.objects.link(ob)
-        if parent is not None:
-            ob.parent = parent
-        return ob
-
-
-def atlas_uv(box, tex, u0=0.0, v0=0.0, u1=1.0, v1=1.0):
-    """UV of the fractional rectangle (v up) inside an atlas pixel box."""
-    x0, y0, x1, y1 = box
-    w, h = tex
-
-    def at(u, v):
-        return ((x0 + (x1 - x0) * u) / w, 1 - (y1 - (y1 - y0) * v) / h)
-
-    return at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)
-
-
-def side_quad(m, x, side, z0, z1, y0, y1, mat, uv):
-    """Quad facing ±X at x; uv = (BL, BR, TR, TL) as read from outside (left side: front → rear)."""
-    za, zb = (max(z0, z1), min(z0, z1)) if side > 0 else (min(z0, z1), max(z0, z1))
-    return m.face([(x, y0, za), (x, y0, zb), (x, y1, zb), (x, y1, za)], mat, uvs=uv, facing=(side, 0, 0))
-
-
-def front_quad(m, x0, x1, y0, y1, z, mat, uv):
-    """Quad facing +Z; seen from the front the truck's left (+X) is on the right: x0 < x1."""
-    return m.face([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], mat, uvs=uv, facing=(0, 0, 1))
-
-
-def rear_quad(m, x0, x1, y0, y1, z, mat, uv):
-    """Quad facing −Z; seen from behind +X is on the left: x0 > x1 reads left to right."""
-    return m.face([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], mat, uvs=uv, facing=(0, 0, -1))
-
-
-FULL = ((0, 0), (1, 0), (1, 1), (0, 1))
-BODY_MATS = [
-    "Paint",
-    "Trim",
-    "Glass",
-    "Steel",
-    "Box",
-    "Deck",
-    "Aluminium",
-    "Decal",
-    "Plate",
-    "HeadLamp",
-    "TailLamp",
-    "IndicatorL",
-    "IndicatorR",
-    "Reverse",
-    "MarkerLamp",
-]
-body = Mesh(BODY_MATS)
-bm = body.bm
-
-# ---------------------------------------------------------------------------- cab (loft)
-
-SB, SILL, HEAD, RAIL, ROOF = SP["screen_bottom"], SP["sill"], SP["head"], SP["rail"], SP["roof"]
+SB, SILL, HEAD, ROOF = SP["screen_bottom"], SP["sill"], SP["head"], SP["roof"]
+CAB_BOTTOM = SP["cab_bottom"]
 DOOR_FRONT, DOOR_REAR = FRONT - SP["door"][0], FRONT - SP["door"][1]
-
-
-def rake(y):
-    return 0.0 if y <= SB else 0.22 * (y - SB) / (ROOF - SB)
-
-
-def rake_weight(z):
-    return min(1.0, max(0.0, (z - (FRONT - 0.36)) / 0.16))
-
-
-def cab_half_width(z):
-    d = z - (FRONT - CORNER_R)
-    if d > 0:
-        return CAB_HW - CORNER_R + math.sqrt(max(CORNER_R**2 - d * d, 0.0))
-    if z < CAB_BACK + 0.05:
-        return CAB_HW - 0.03
-    return CAB_HW
-
-
-def cab_top(z):
-    r = 0.14
-    d = z - (FRONT - r)
-    if d > 0:
-        return ROOF - r + math.sqrt(max(r * r - d * d, 0.0))
-    return ROOF if z > CAB_BACK + 0.05 else ROOF - 0.03
-
-
-def cab_bottom(z):
-    y = SP["cab_bottom"]
-    dz = abs(z - AXLE_F)
-    if dz < ARCH_R:
-        y = max(y, WHEEL_R + math.sqrt(ARCH_R**2 - dz**2) * 0.98)
-    return y
-
-
-CAB_LEVELS = [SB, SILL, HEAD, RAIL]
-
-
-def cab_chain(z):
-    hw, top, bottom = cab_half_width(z), cab_top(z), cab_bottom(z)
-    r = min(ROOF_R, (top - bottom) * 0.3)
-    lo, hi = bottom + 0.05, top - r - 0.01
-    n = len(CAB_LEVELS)
-    levels = [min(max(y, lo + 0.002 * k), hi - 0.002 * (n - k)) for k, y in enumerate(CAB_LEVELS)]
-    chain = [(hw - 0.03, bottom), (hw, bottom + 0.04)] + [(hw, y) for y in levels]
-    for k in range(5):
-        a = math.radians(90 * k / 4)
-        chain.append((hw - r + r * math.cos(a), top - r + r * math.sin(a)))
-    return chain
-
-
-def cab_material(zc, y):
-    if zc > FRONT - CORNER_R - 0.001:  # rounded front corners: the windscreen wraps round
-        if SB < y < HEAD:
-            return "Glass"
-        return "Paint"
-    if zc > DOOR_FRONT and SILL < y < HEAD:
-        return "Trim"  # A-pillar
-    if DOOR_REAR + 0.05 < zc < DOOR_FRONT - 0.05 and SILL < y < HEAD:
-        return "Glass"  # door window
-    return "Paint"
-
-
-cab_stations = {FRONT, DOOR_FRONT, DOOR_REAR, FRONT - 0.20, CAB_BACK, CAB_BACK + 0.05}
-for phi in (35, 65, 85):
-    cab_stations.add(round(FRONT - CORNER_R * (1 - math.sin(math.radians(phi))), 4))
-for k in range(-3, 4):
-    z = round(AXLE_F + ARCH_R * 1.02 * k / 3, 4)
-    if CAB_BACK < z < FRONT:
-        cab_stations.add(z)
-cab_stations = sorted(cab_stations, reverse=True)
-
-
-def placed(x, y, z):
-    return (x, y, z - rake(y) * rake_weight(z))
-
-
-cab_rings = []
-for z in cab_stations:
-    chain = cab_chain(z)
-    cab_rings.append(
-        ([bm.verts.new(placed(x, y, z)) for x, y in chain], [bm.verts.new(placed(-x, y, z)) for x, y in chain])
-    )
-cab_faces = []
-for (za, (ra, la)), (zb, (rb, lb)) in zip(
-    zip(cab_stations, cab_rings, strict=True), zip(cab_stations[1:], cab_rings[1:], strict=True), strict=False
-):
-    for ca, cb, side in ((ra, rb, 1), (la, lb, -1)):
-        for i in range(len(ca) - 1):
-            if (ca[i].co - ca[i + 1].co).length < 1e-4 and (cb[i].co - cb[i + 1].co).length < 1e-4:
-                continue
-            f = bm.faces.new((ca[i], cb[i], cb[i + 1], ca[i + 1]) if side > 0 else (ca[i], ca[i + 1], cb[i + 1], cb[i]))
-            y = f.calc_center_median().y
-            f.material_index = BODY_MATS.index(cab_material((za + zb) / 2, y))
-            cab_faces.append(f)
-    cab_faces.append(bm.faces.new((ra[0], la[0], lb[0], rb[0])))
-    cab_faces[-1].material_index = BODY_MATS.index("Trim")
-    cab_faces.append(bm.faces.new((ra[-1], rb[-1], lb[-1], la[-1])))
-    cab_faces[-1].material_index = BODY_MATS.index("Paint")
-for ring, facing in ((cab_rings[0], 1), (cab_rings[-1], -1)):
-    right, left = ring
-    for i in range(len(right) - 1):
-        if (right[i].co - right[i + 1].co).length < 1e-4:
-            continue
-        f = bm.faces.new((right[i], left[i], left[i + 1], right[i + 1]))
-        y = f.calc_center_median().y
-        mat = (
-            "Glass"
-            if facing > 0 and SB < y < HEAD
-            else ("Trim" if facing < 0 and y < SP["cab_bottom"] + 0.1 else "Paint")
-        )
-        f.material_index = BODY_MATS.index(mat)
-        cab_faces.append(f)
-bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
-bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f.is_valid])
+RAKE = 0.24
+NOSE = FRONT - 0.03  # the bumper stands a little ahead of the cab
 
 
 def front_z(y):
-    return FRONT - rake(y)
+    """The nose's middle at a height: upright to the screen, then leaning back."""
+    return NOSE - RAKE * max(0.0, (y - SB) / (ROOF - SB)) ** 1.15
 
 
-# Grille, bumper, lamps, plate, steps, visor, wipers, mirrors, door seams and the 最大積載量 lettering.
-gx = CAB_HW - 0.30
-g0 = SP["cab_bottom"] + 0.20
-front_quad(body, -gx, gx, g0, SB - 0.06, FRONT + 0.004, "Decal", atlas_uv(DECALS[SP["grille"]], DECAL_TEX))
-b0, b1 = SP["bumper"]
-body.span(-CAB_HW + 0.02, CAB_HW - 0.02, b0, b1, FRONT - 0.10, FRONT + 0.04, "Trim")
-front_quad(body, -0.22, 0.22, b0 + 0.03, b0 + 0.25, FRONT + 0.045, "Plate", atlas_uv(PLATES[SP["plate"]], PLATE_TEX))
-hy = (b0 + b1) / 2 + 0.06
+def cab_plan(y, inset=0.0):
+    lean = 0.035 * max(0.0, (y - SILL) / (ROOF - SILL))
+    return plan(front_z(y) - inset, CAB_BACK + 0.4 * inset, CAB_HW - lean - inset, bow=0.09, nose=0.19, tail=0.05)
+
+
+shoulder = 0.17
+levels = [(CAB_BOTTOM, cab_plan(CAB_BOTTOM, 0.03)), (CAB_BOTTOM + 0.03, cab_plan(CAB_BOTTOM + 0.03))]
+levels += [(y, cab_plan(y)) for y in (CAB_BOTTOM + 0.35, SB, (SB + HEAD) / 2, HEAD, ROOF - shoulder)]
+levels += [(y, cab_plan(y, d)) for y, d in hc.rounded([], ROOF, shoulder, 5, 1.0)]
+hc.stack(body, levels, "Paint")
+
+glass_half = CAB_HW - 0.075
+cut_end(
+    body,
+    1,
+    NOSE,
+    [(-glass_half, SB + 0.03), (glass_half, SB + 0.03), (glass_half - 0.03, HEAD), (-glass_half + 0.03, HEAD)],
+    "Glass",
+    "Paint",
+    lip="Trim",
+    depth=0.006,
+)
+cowl = SB - 0.12
+cut_end(body, 1, NOSE, oblong(-glass_half, glass_half, cowl, SB + 0.02, 0.02, 1), "Trim", "Paint", depth=0.012)
+g0, g1 = CAB_BOTTOM + 0.16, cowl - 0.05
+gx = CAB_HW - 0.24
+cut_end(
+    body,
+    1,
+    NOSE,
+    [(-gx + 0.06, g0), (gx - 0.06, g0), (gx, g1), (-gx, g1)],
+    "Grille",
+    "Paint",
+    lip="Trim",
+    depth=0.025,
+    whole=True,
+)
 for s in (1, -1):
-    for x in (CAB_HW - 0.55, CAB_HW - 0.34):
-        body.box((s * x, hy, FRONT + 0.04), (0.19, 0.13, 0.03), "HeadLamp")
-    body.box((s * (CAB_HW - 0.14), hy, FRONT + 0.035), (0.14, 0.13, 0.03), "IndicatorL" if s > 0 else "IndicatorR")
-    body.box(
-        (s * (CAB_HW + 0.005), SP["cab_bottom"] + 0.45, FRONT - 0.55),
-        (0.03, 0.06, 0.14),
-        "IndicatorL" if s > 0 else "IndicatorR",
+    zf, zr = DOOR_FRONT - 0.05, DOOR_REAR + 0.07
+    cut_side(  # the glass drops toward the mirror, so that the driver sees the kerb
+        body,
+        s,
+        CAB_HW,
+        [(zr, SILL), (zf - 0.30, SILL), (zf, SILL - 0.13), (zf, HEAD - 0.10), (zf - 0.06, HEAD), (zr, HEAD)],
+        "Glass",
+        "Paint",
+        lip="Trim",
+        depth=0.006,
     )
-    # Entry steps ahead of the front wheel, below the door.
-    zs0, zs1 = AXLE_F + ARCH_R + 0.04, FRONT - 0.30
-    for k, y in enumerate((b0 + 0.06, (b0 + SP["cab_bottom"]) / 2 + 0.06)):
-        body.span(s * (CAB_HW - 0.30 + 0.06 * k), s * (CAB_HW - 0.02), y - 0.03, y, zs0, zs1, "Steel")
-    # Door seams and handle.
-    x = s * (CAB_HW + 0.004)
-    for zz in (DOOR_FRONT, DOOR_REAR):
-        body.span(
-            x - 0.003,
-            x + 0.003,
-            max(cab_bottom(zz) + 0.06, SP["cab_bottom"] + 0.06),
-            HEAD + 0.06,
-            zz - 0.006,
-            zz + 0.006,
-            "Trim",
+arch(body, CAB_HW, AXLE_F, WHEEL_R, ARCH_R, CAB_BOTTOM, "Paint", inner=0.55)
+
+# The bumper with its lamps, the air intakes and the steps.
+b0, b1 = SP["bumper"]
+bumper = "Paint" if WING else "Trim"
+back = AXLE_F + ARCH_R + 0.05
+
+
+def bumper_plan(inset=0.0):
+    return plan(FRONT + 0.035 - inset, back, CAB_HW + 0.005 - inset, bow=0.10, nose=0.20, tail=0.02)
+
+
+hc.stack(
+    body,
+    [
+        (b0, bumper_plan(0.05)),
+        (b0 + 0.05, bumper_plan(0.012)),
+        (b0 + 0.12, bumper_plan()),
+        (b1 - 0.05, bumper_plan()),
+        (b1 + 0.005, bumper_plan(0.03)),
+    ],
+    bumper,
+)
+FACE = FRONT + 0.035
+ly0, ly1 = b0 + 0.17, b0 + 0.34
+for s in (1, -1):
+    turn = "IndicatorL" if s > 0 else "IndicatorR"
+    xo = CAB_HW - 0.19
+    cut_end(
+        body,
+        1,
+        FACE,
+        [(xo - 0.46, ly0 + 0.02), (xo, ly0), (xo, ly1), (xo - 0.43, ly1)],
+        "HeadLamp",
+        bumper,
+        lip="Trim",
+        depth=0.012,
+        whole=True,
+        side=s,
+    )
+    cut_end(
+        body,
+        1,
+        FACE,
+        oblong(xo + 0.02, xo + 0.12, ly0, ly1, 0.02, 2),
+        turn,
+        bumper,
+        lip="Trim",
+        depth=0.006,
+        whole=True,
+        side=s,
+    )
+    lamp(body, (s * (xo - 0.12), b0 + 0.075, FACE - 0.075), (0.12, 0.055, 0.03), "MarkerLamp" if WING else "HeadLamp")
+    lamp(body, (s * (CAB_HW + 0.004), CAB_BOTTOM + 0.42, FRONT - 0.30), (0.026, 0.055, 0.13), turn, facing="x")
+    for k, y in enumerate((b0 + 0.05, b0 + 0.27)):  # the way up to the door
+        cut_side(
+            body,
+            s,
+            CAB_HW,
+            oblong(back + 0.06, FRONT - 0.30, y, y + 0.15, 0.03, 2),
+            "Chassis",
+            bumper,
+            lip="Trim",
+            depth=0.13,
         )
-    body.span(x - 0.003, x + 0.003, HEAD + 0.055, HEAD + 0.065, DOOR_REAR, DOOR_FRONT, "Trim")
-    body.span(x - 0.012, x + 0.012, SILL - 0.10, SILL - 0.07, DOOR_REAR + 0.10, DOOR_REAR + 0.26, "Steel")
-    # 最大積載量 on both doors (customary; the rear one is the one 保安基準 requires).
+        body.span(
+            s * (CAB_HW - 0.12),
+            s * (CAB_HW + 0.012),
+            y + 0.0,
+            y + 0.022,
+            back + 0.08,
+            FRONT - 0.32,
+            "Steel",
+            soft=0.006,
+        )
+        del k
+cut_end(body, 1, FACE, oblong(-0.40, 0.40, b0 + 0.27, b0 + 0.36, 0.02, 2), "Mesh", bumper, lip="Trim", depth=0.03)
+quad(body, 1, -0.22, 0.22, b0 + 0.02, b0 + 0.24, FACE + 0.012, "Plate", atlas(PLATES[SP["plate"]], PLATE_TEX))
+body.box((0.0, b0 + 0.13, FACE + 0.0), (0.47, 0.25, 0.02), "Trim", soft=0.008)
+
+for s in (1, -1):
+    x = s * CAB_HW
+    # Handle in its dished recess, grab rail, rubbing strip.
+    hz, hy = LAYOUT.handles[0]
+    body.box((x + s * 0.004, hy, hz), (0.012, 0.075, 0.20), "Trim", soft=0.005)
+    body.box((x + s * 0.020, hy + 0.008, hz), (0.018, 0.028, 0.17), "Paint", soft=0.008)
+    rail = DOOR_REAR - 0.06
+    body.tube(
+        [
+            (x, SILL - 0.42, rail),
+            (x + s * 0.045, SILL - 0.38, rail),
+            (x + s * 0.045, HEAD - 0.32, rail),
+            (x, HEAD - 0.28, rail),
+        ],
+        0.013,
+        "Steel",
+        6,
+    )
     lw = 0.62
     zc = (DOOR_FRONT + DOOR_REAR) / 2
-    side_quad(
+    hc.side_quad(  # 最大積載量 on the doors (customary; the rear one is what 保安基準 requires)
         body,
-        s * (CAB_HW + 0.006),
         s,
+        CAB_HW + 0.0025,
         zc + lw / 2,
         zc - lw / 2,
-        SILL - 0.42,
-        SILL - 0.42 + lw * 96 / 512,
+        SILL - 0.62,
+        SILL - 0.62 + lw * 96 / 512,
         "Decal",
-        atlas_uv(DECALS[SP["load"]], DECAL_TEX),
+        atlas(DECALS[SP["load"]], DECAL_TEX),
     )
-    # Big mirror on a stay from the A-pillar, and a wide-angle one under it.
-    root_p = (s * (CAB_HW - 0.02), HEAD - 0.05, FRONT - 0.28)
-    tip = (s * (CAB_HW + 0.26), HEAD - 0.12, FRONT - 0.20)
-    body.beam(root_p, tip, 0.035, "Trim")
-    body.box((s * (CAB_HW + 0.28), HEAD - 0.35, FRONT - 0.20), (0.07, 0.42, 0.24), "Trim")
-    body.box((s * (CAB_HW + 0.28), HEAD - 0.72, FRONT - 0.20), (0.07, 0.20, 0.20), "Trim")
-    body.beam(
-        (s * (CAB_HW + 0.28), HEAD - 0.12, FRONT - 0.20),
-        (s * (CAB_HW + 0.28), HEAD - 0.82, FRONT - 0.20),
-        0.025,
+    # The big mirror and the wide-angle one under it, on a stay from the door's front pillar.
+    mx, mz = s * (CAB_HW + 0.26), FRONT - 0.17
+    body.tube(
+        [
+            (x - s * 0.03, HEAD - 0.02, FRONT - 0.42),
+            (mx, HEAD + 0.0, mz + 0.02),
+            (mx, HEAD - 0.86, mz + 0.02),
+            (x - s * 0.01, HEAD - 0.90, FRONT - 0.40),
+        ],
+        0.014,
         "Trim",
+        6,
     )
-# Sun visor with five marker lamps across the top of the windscreen.
-vz = front_z(HEAD + 0.08)
-body.span(-CAB_HW + 0.15, CAB_HW - 0.15, HEAD + 0.06, HEAD + 0.10, vz - 0.02, vz + 0.18, "Trim")
+    hc.mirror(body, (mx, HEAD - 0.29, mz), (0.22, 0.44, 0.085), s)
+    hc.mirror(body, (mx, HEAD - 0.66, mz), (0.21, 0.20, 0.085), s)
+    # Fairing that closes the gap to the load.
+    body.box(
+        (s * (CAB_HW - 0.05), (CAB_BOTTOM + ROOF) / 2 + 0.05, CAB_BACK - 0.03),
+        (0.03, ROOF - CAB_BOTTOM - 0.25, 0.16),
+        "Paint",
+        soft=0.012,
+    )
+# The mirror over the kerb-side corner (直前直左確認鏡).
+body.tube(
+    [
+        (CAB_HW - 0.12, ROOF - 0.10, front_z(ROOF) - 0.02),
+        (CAB_HW - 0.06, ROOF - 0.02, FRONT + 0.10),
+        (CAB_HW - 0.06, ROOF - 0.12, FRONT + 0.14),
+    ],
+    0.012,
+    "Trim",
+    6,
+)
+body.lathe(
+    [(-0.05, 0.07), (0.0, 0.115), (0.02, 0.115), (0.04, 0.08)],
+    (CAB_HW - 0.06, ROOF - 0.20, FRONT + 0.14),
+    "Trim",
+    segs=14,
+    axis="Y",
+)
+# Sun visor on brackets, with the marker lamps over it.
+vy, vz = HEAD + 0.06, front_z(HEAD) - 0.02
+for k in range(8):
+    xa, xb = (-1 + k / 4) * (CAB_HW - 0.20), (-1 + (k + 1) / 4) * (CAB_HW - 0.20)
+    za, zb = (vz - 0.09 * (x / CAB_HW) ** 2 for x in (xa, xb))
+    for (y0, d0), (y1, d1), up in (
+        ((vy + 0.05, 0.0), (vy - 0.02, 0.17), 1),
+        ((vy + 0.035, 0.0), (vy - 0.035, 0.17), -1),
+        ((vy - 0.02, 0.17), (vy - 0.035, 0.17), 0),
+    ):
+        body.face(
+            [(xa, y0, za + d0), (xb, y0, zb + d0), (xb, y1, zb + d1), (xa, y1, za + d1)],
+            "Trim",
+            facing=(0, up, 0.3 if up >= 0 else 0),
+        )
 for k in range(5):
-    body.box(((k - 2) * 0.32, HEAD + 0.12, vz + 0.12), (0.10, 0.04, 0.05), "MarkerLamp")
-body.beam((0.05, SB + 0.08, front_z(SB + 0.08) + 0.03), (0.85, SB + 0.10, front_z(SB + 0.10) + 0.03), 0.025, "Trim")
-body.beam((-0.95, SB + 0.08, front_z(SB + 0.08) + 0.03), (-0.15, SB + 0.10, front_z(SB + 0.10) + 0.03), 0.025, "Trim")
-body.box((CAB_HW - 0.10, ROOF + 0.06, FRONT - 0.30), (0.14, 0.12, 0.14), "Trim")  # 直前直左確認鏡 on the kerb side
+    x = (k - 2) * 0.36
+    lamp(
+        body,
+        (x, HEAD + 0.165, front_z(HEAD + 0.165) - 0.09 * (x / CAB_HW) ** 2 + 0.005),
+        (0.10, 0.035, 0.03),
+        "MarkerLamp",
+    )
+for x0, x1 in ((0.05, 0.86), (-0.95, -0.14)):  # wipers at rest, on their arms
+    y = SB + 0.05
+    wz = front_z(y) - 0.02
+    body.tube([(x0, SB - 0.04, wz + 0.03), ((x0 * 0.4 + x1 * 0.6), y + 0.005, wz + 0.055)], 0.010, "Trim", 5)
+    body.beam((x0 + 0.12, y - 0.002, wz + 0.035), (x1, y + 0.03, wz + (0.0 if abs(x1) > 0.5 else 0.03)), 0.016, "Trim")
+body.tube(
+    [(-CAB_HW + 0.22, ROOF - 0.02, CAB_BACK + 0.35), (-CAB_HW + 0.18, ROOF + 0.55, CAB_BACK + 0.10)], 0.006, "Trim", 5
+)
+fz = AXLE_F
+for s in (1, -1):  # behind the front wheel the mudguard hangs from the frame
+    hc.fender(body, s, SP["track_f"] / 2 - 0.20, CAB_HW - 0.02, fz, WHEEL_R, ARCH_R - 0.01, 125, 185)
 
 # ---------------------------------------------------------------------------- chassis
 
 f0, f1 = SP["frame"]
 for s in (1, -1):
-    body.span(s * 0.38, s * 0.46, f0, f1, CAB_BACK + 0.6, REAR + 0.25, "Trim")  # frame rails
-body.span(-0.46, 0.46, f0, f1 - 0.05, CAB_BACK + 0.1, CAB_BACK + 0.6, "Trim")  # under the cab back
-front_rear_gap = (AXLE_F - ARCH_R - 0.10, REAR_AXLES[0] + WHEEL_R + 0.18)
-# Fuel tank on the right (−X), battery box and air tanks on the left (+X).
-tank_l = min(1.2, front_rear_gap[0] - front_rear_gap[1] - 0.6)
-tz = front_rear_gap[0] - 0.25 - tank_l / 2
-body.cylinder_z((-(HW - 0.40), f0 - 0.05, tz), 0.26, tank_l, "Steel")
-body.span(HW - 0.70, HW - 0.12, f0 - 0.35, f0 + 0.10, tz + tank_l / 2, tz + tank_l / 2 - 0.55, "Trim")
-body.cylinder_z((HW - 0.42, f0 - 0.05, tz - 0.55), 0.13, 0.75, "Steel", segs=10)
-# 巻き込み防止装置 (side guards) between the front and rear wheels, both sides.
-gz0, gz1 = front_rear_gap
-for s in (1, -1):
-    gx = s * (HW - 0.07)
-    for y in (0.42, 0.66):
-        body.span(gx - 0.02, gx + 0.02, y, y + 0.07, gz1, gz0, "Steel")
-    for z in (gz0 - 0.05, (gz0 + gz1) / 2, gz1 + 0.05):
-        body.span(gx - s * 0.03, gx - s * 0.25, 0.42, f0, z - 0.025, z + 0.025, "Trim")
-# Mud flaps behind the last rear wheels.
-for s in (1, -1):
-    body.span(
-        s * (SP["track_r"] / 2 - 0.25),
-        s * (HW - 0.06),
-        0.14,
-        min(f1 - 0.05, 0.75),
-        REAR_AXLES[-1] - WHEEL_R - 0.22,
-        REAR_AXLES[-1] - WHEEL_R - 0.20,
-        "Trim",
+    body.span(s * 0.38, s * 0.46, f0, f1, AXLE_F + 0.55, REAR + 0.25, "Chassis")  # frame rails
+for z in (AXLE_F + 0.3, (AXLE_F + REAR_AXLES[0]) / 2, REAR_AXLES[0] + 0.7, REAR + 0.4):
+    body.span(-0.40, 0.40, f0 + 0.05, f1 - 0.05, z - 0.05, z + 0.05, "Chassis")
+body.lathe(
+    [(-0.55, 0.20), (-0.35, 0.24), (0.35, 0.24), (0.55, 0.16)],
+    (0.0, f0 - 0.02, AXLE_F - 0.75),
+    "Chassis",
+    segs=12,
+    axis="Z",
+)  # gearbox
+prop = REAR_AXLES[0]
+body.tube([(0.0, f0, AXLE_F - 1.2), (0.0, WHEEL_R, prop + 0.25)], 0.055, "Chassis", 10)
+for z in (AXLE_F, *REAR_AXLES):
+    body.tube(
+        [(-SP["track_r"] / 2, WHEEL_R, z), (SP["track_r"] / 2, WHEEL_R, z)],
+        0.07 if z != AXLE_F else 0.05,
+        "Chassis",
+        10,
     )
+    if z != AXLE_F:
+        body.lathe([(-0.20, 0.08), (-0.10, 0.20), (0.06, 0.22), (0.20, 0.10)], (0.0, WHEEL_R, z), "Chassis", segs=14)
+    for s in (1, -1):  # leaf springs
+        for k in range(3):
+            body.span(
+                s * 0.40,
+                s * 0.49,
+                WHEEL_R + 0.09 + 0.022 * k,
+                WHEEL_R + 0.108 + 0.022 * k,
+                z - 0.62 + 0.13 * (2 - k),
+                z + 0.62 - 0.13 * (2 - k),
+                "Chassis",
+            )
+gap0, gap1 = AXLE_F - ARCH_R - 0.12, REAR_AXLES[0] + WHEEL_R + 0.20
+tank = min(1.25, gap0 - gap1 - 0.7)
+tz = gap0 - 0.18 - tank / 2
+ty = f0 - 0.06
+body.box((-(HW - 0.40), ty, tz), (0.52, 0.52, tank), "Steel", soft=0.09)
+for dz in (-0.3, 0.3):  # the tank's straps
+    body.box((-(HW - 0.40), ty, tz + dz * tank), (0.545, 0.545, 0.05), "Trim", soft=0.09)
+body.lathe([(0.0, 0.05), (0.035, 0.05)], (-(HW - 0.30), ty + 0.26, tz + tank * 0.42), "Trim", segs=10, axis="Y")
+body.box((HW - 0.40, f0 - 0.08, tz + tank / 2 - 0.32), (0.52, 0.44, 0.60), "Trim", soft=0.03)  # batteries
+for k, y in enumerate((f0 - 0.17, f0 + 0.10)):
+    body.lathe(
+        [(-0.42, 0.06), (-0.38, 0.12), (0.38, 0.12), (0.42, 0.06)],
+        (HW - 0.40, y, tz - 0.42),
+        "Steel" if k else "Chassis",
+        segs=14,
+        axis="Z",
+    )
+for s in (1, -1):  # 巻き込み防止装置: the side guards between the wheels
+    gx = HW - 0.06
+    for y in (0.44, 0.67):
+        body.box((s * gx, y + 0.035, (gap0 + gap1) / 2), (0.035, 0.075, gap0 - gap1), "Steel", soft=0.012)
+    for z in (gap0 - 0.06, gap0 - (gap0 - gap1) * 0.36, gap0 - (gap0 - gap1) * 0.68, gap1 + 0.06):
+        body.span(s * (gx - 0.02), s * (gx - 0.06), 0.42, f1, z - 0.03, z + 0.03, "Chassis")
+    flap = REAR_AXLES[-1] - WHEEL_R - 0.20
+    body.box((s * (SP["track_r"] / 2 + 0.02), 0.42, flap), (0.56, 0.50, 0.012), "Trim")
 
-# Rear under-run bar (突入防止装置), lamps, plate, 大型後部反射器.
-bar_z = REAR + (0.18 if SP["body"] == "wing" else 0.12)
-body.span(-HW + 0.10, HW - 0.10, 0.42, 0.56, bar_z, bar_z + 0.10, "Trim")
+bar_z = REAR + (0.12 if WING else 0.10)
+body.box(
+    (0.0, 0.49, bar_z + 0.05), (WIDTH - 0.16, 0.13, 0.10), "Steel" if not WING else "Trim", soft=0.02
+)  # 突入防止装置
+lamp_y = max(f0 + 0.04, 0.72)
+body.box((0.0, lamp_y, bar_z + 0.07), (WIDTH - 0.22, 0.05, 0.05), "Chassis")
 for s in (1, -1):
-    body.span(s * 0.40, s * 0.46, 0.50, f0, bar_z + 0.02, bar_z + 0.08, "Trim")  # bar stays
-    rear_quad(body, s * 0.95, s * 0.45, 0.43, 0.555, bar_z - 0.002, "Decal", atlas_uv(DECALS["reflector"], DECAL_TEX))
-lamp_y = max(f0 + 0.02, 0.70)  # above the under-run bar so the reflectors stay visible
-body.span(-HW + 0.12, HW - 0.12, lamp_y - 0.10, lamp_y + 0.10, bar_z + 0.02, bar_z + 0.10, "Trim")  # lamp bar
-for s in (1, -1):
-    for x, mat in (
-        (HW - 0.30, "IndicatorL" if s > 0 else "IndicatorR"),
-        (HW - 0.50, "TailLamp"),
-        (HW - 0.70, "Reverse"),
-    ):
-        body.box((s * x, lamp_y, bar_z + 0.005), (0.17, 0.15, 0.03), mat)
-rear_quad(
-    body, 0.22, -0.22, lamp_y - 0.36, lamp_y - 0.14, bar_z - 0.006, "Plate", atlas_uv(PLATES[SP["plate"]], PLATE_TEX)
-)
-body.box((0.0, lamp_y - 0.115, bar_z - 0.01), (0.16, 0.03, 0.03), "HeadLamp")  # licence-plate lamp
+    body.span(s * 0.40, s * 0.46, 0.46, f0 + 0.1, bar_z + 0.03, bar_z + 0.09, "Chassis")
+    quad(
+        body,
+        -1,
+        s * 0.98 if s > 0 else -0.46,
+        s * 0.46 if s > 0 else -0.98,
+        0.43,
+        0.555,
+        bar_z - 0.004,
+        "Decal",
+        atlas(DECALS["reflector"], DECAL_TEX),
+    )
+    unit = s * (HW - 0.42)
+    body.box((unit, lamp_y, bar_z + 0.03), (0.60, 0.17, 0.06), "Trim", soft=0.015)
+    for x, mat in ((0.19, "IndicatorL" if s > 0 else "IndicatorR"), (0.0, "TailLamp"), (-0.19, "Reverse")):
+        body.lathe(
+            [(-0.022, 0.070), (-0.004, 0.066)][::-1],
+            (unit + s * x, lamp_y, bar_z),
+            mat,
+            segs=16,
+            axis="Z",
+            smooth=False,
+        )
+quad(body, -1, 0.22, -0.22, lamp_y - 0.13, lamp_y + 0.09, bar_z - 0.012, "Plate", atlas(PLATES[SP["plate"]], PLATE_TEX))
+body.box((0.0, lamp_y - 0.02, bar_z + 0.0), (0.47, 0.25, 0.02), "Trim", soft=0.006)
+lamp(body, (0.0, lamp_y + 0.115, bar_z - 0.02), (0.16, 0.025, 0.03), "HeadLamp")  # licence-plate lamp
 
-# ---------------------------------------------------------------------------- load body
+# ---------------------------------------------------------------------------- load
 
-load_x = HW - 0.005
-if SP["body"] == "wing":
-    BOX_FRONT = CAB_BACK - 0.12
+if WING:
+    zf, zr = CAB_BACK - 0.12, REAR
     y0, y1 = SP["floor"], HEIGHT
-    zf, zr = BOX_FRONT, REAR
-    corners = {}
-    for x in (-HW, HW):
-        for y in (y0, y1):
-            for z in (zf, zr):
-                corners[x, y, z] = bm.verts.new((x, y, z))
-
-    def c(x, y, z):
-        return corners[x, y, z]
-
-    length_m = zf - zr
-    # Sides: the 1 m panel texture tiles along the body (u in metres), v spans the full height.
-    body.face(
-        [c(HW, y0, zf), c(HW, y0, zr), c(HW, y1, zr), c(HW, y1, zf)],
-        "Box",
-        uvs=[(0, 0), (length_m, 0), (length_m, 1), (0, 1)],
-    )
-    body.face(
-        [c(-HW, y0, zr), c(-HW, y0, zf), c(-HW, y1, zf), c(-HW, y1, zr)],
-        "Box",
-        uvs=[(0, 0), (length_m, 0), (length_m, 1), (0, 1)],
-    )
-    body.face(
-        [c(-HW, y0, zf), c(HW, y0, zf), c(HW, y1, zf), c(-HW, y1, zf)],
-        "Box",
-        uvs=[(0, 0), (WIDTH, 0), (WIDTH, 1), (0, 1)],
-    )
-    body.face(
-        [c(HW, y0, zr), c(-HW, y0, zr), c(-HW, y1, zr), c(HW, y1, zr)],
-        "Box",
-        uvs=[(-HW, 0), (HW, 0), (HW, 1), (-HW, 1)],
-    )
-    body.face([c(HW, y1, zf), c(HW, y1, zr), c(-HW, y1, zr), c(-HW, y1, zf)], "Box", uvs=[(0.5, 0.5)] * 4)
-    body.face([c(HW, y0, zr), c(HW, y0, zf), c(-HW, y0, zf), c(-HW, y0, zr)], "Trim")
-    # Sub-frame and cross-members under the floor.
+    outline = plan(zf, zr, HW, nose=0.05, tail=0.02)
+    inner = plan(zf - 0.02, zr, HW - 0.02, nose=0.05, tail=0.02)
+    hc.stack(body, [(y0, outline), (y1 - 0.02, outline), (y1, inner)], "Box")
     for s in (1, -1):
-        body.span(s * 0.40, s * 0.50, f1, y0, zf - 0.1, zr + 0.1, "Trim")
-        body.span(s * (HW - 0.06), s * HW, y0 - 0.10, y0, zf, zr, "Trim")  # side sill
-    # Rear frame: corner posts, header, door seam, lock rods and hinges; 最大積載量 on the rear door.
+        body.span(s * 0.40, s * 0.50, f1 - 0.01, y0 - 0.07, zf - 0.1, zr + 0.1, "Chassis")
+        body.span(s * (HW - 0.07), s * (HW - 0.01), y0 - 0.10, y0, zf, zr, "Steel")
+    for k in range(17):  # the floor's cross-members, seen under it from the kerb
+        z = zf - 0.25 - (zf - zr - 0.5) * k / 16
+        body.span(-HW + 0.07, HW - 0.07, y0 - 0.09, y0 - 0.003, z - 0.03, z + 0.03, "Chassis")
+    gate = LAYOUT.extra["gate"]
+    ribs = [REAR + 0.05 + 1.62 * k for k in range(6)] + [zf - 0.05]
     for s in (1, -1):
-        body.span(s * (HW - 0.07), s * (HW + 0.004), y0, y1, zr - 0.012, zr + 0.06, "Steel")
+        for z in ribs:  # latches of the drop sides
+            body.box((s * (HW + 0.008), gate - 0.05, z), (0.022, 0.13, 0.05), "Steel", soft=0.006)
+        for k in range(12):  # their hinges
+            z = zf - 0.45 - (zf - zr - 0.9) * k / 11
+            body.box((s * (HW + 0.005), y0 + 0.05, z), (0.016, 0.07, 0.09), "Steel", soft=0.004)
+        body.box((s * (HW + 0.004), gate + 0.0, (zf + zr) / 2), (0.014, 0.035, zf - zr - 0.06), "Box", soft=0.005)
+        for k in range(6):  # 側方灯
+            z = zf - 0.6 - (zf - zr - 1.2) * k / 5
+            lamp(body, (s * (HW + 0.0), y0 - 0.05, z), (0.03, 0.045, 0.11), "MarkerLamp", facing="x")
+        # Rear frame, lock rods on their guides, hinges.
+        body.box((s * (HW - 0.035), (y0 + y1) / 2, zr - 0.012), (0.075, y1 - y0, 0.03), "Steel", soft=0.006)
         for k in range(2):
             x = s * (0.30 + 0.62 * k)
-            body.span(x - 0.018, x + 0.018, y0 + 0.12, y1 - 0.14, zr - 0.04, zr - 0.006, "Steel")
-            for y in (y0 + 0.10, y1 - 0.12):
-                body.span(x - 0.04, x + 0.04, y - 0.04, y + 0.04, zr - 0.05, zr - 0.006, "Trim")
+            body.tube([(x, y0 + 0.06, zr - 0.035), (x, y1 - 0.10, zr - 0.035)], 0.017, "Steel", 8)
+            for y in (y0 + 0.10, y0 + 0.55, (y0 + y1) / 2 + 0.2, y1 - 0.14):
+                body.box((x, y, zr - 0.025), (0.09, 0.05, 0.05), "Steel", soft=0.006)
+            body.box((x + s * 0.12, y0 + 0.52, zr - 0.045), (0.26, 0.035, 0.02), "Steel", soft=0.006)  # its handle
         for y in (y0 + 0.4, (y0 + y1) / 2, y1 - 0.4):
-            body.span(s * (HW - 0.10), s * (HW - 0.02), y - 0.05, y + 0.05, zr - 0.025, zr, "Trim")  # hinges
-    body.span(-HW, HW, y1 - 0.10, y1 + 0.004, zr - 0.012, zr + 0.06, "Steel")
-    body.span(-0.006, 0.006, y0 + 0.02, y1 - 0.10, zr - 0.008, zr, "Trim")
-    rear_quad(  # on the right-hand door, between its lock rods
+            body.box((s * (HW - 0.10), y, zr - 0.02), (0.16, 0.07, 0.035), "Steel", soft=0.008)
+        lamp(body, (s * (HW - 0.15), y1 - 0.055, zr - 0.02), (0.12, 0.045, 0.03), "TailLamp")  # 後部上側端灯
+        lamp(body, (s * (HW - 0.15), y1 - 0.055, zf + 0.01), (0.12, 0.045, 0.03), "HeadLamp")  # 前部上側端灯
+    body.box((0.0, y1 - 0.05, zr - 0.012), (WIDTH - 0.08, 0.10, 0.03), "Steel", soft=0.006)
+    body.box((0.0, y0 + 0.03, zr - 0.03), (WIDTH - 0.02, 0.10, 0.07), "Trim", soft=0.02)  # dock rubber
+    quad(
         body,
+        -1,
         -0.345,
         -0.875,
-        y0 + 0.32,
-        y0 + 0.32 + 0.53 * 96 / 512,
-        zr - 0.007,
+        y0 + 0.62,
+        y0 + 0.62 + 0.53 * 96 / 512,
+        zr - 0.004,
         "Decal",
-        atlas_uv(DECALS[SP["load"]], DECAL_TEX),
+        atlas(DECALS[SP["load"]], DECAL_TEX),
     )
-    for s in (1, -1):
-        body.box((s * (HW - 0.15), y1 - 0.05, zr - 0.01), (0.12, 0.05, 0.03), "TailLamp")  # 後部上側端灯
-        body.box((s * (HW - 0.15), y1 - 0.05, zf + 0.01), (0.12, 0.05, 0.03), "HeadLamp")  # 前部上側端灯
-        n = 6
-        for k in range(n):  # 側方灯 along the bottom rail
-            z = zf - 0.6 - (length_m - 1.2) * k / (n - 1)
-            body.box((s * (HW + 0.006), y0 - 0.05, z), (0.02, 0.05, 0.12), "MarkerLamp")
-    # Roof air deflector from the cab roof up to the body.
-    w0, w1, yz0 = 1.70, SP["cab_w"] - 0.30, ROOF - 0.01
-    za, zb = FRONT - 0.55, CAB_BACK + 0.05
-    yt = HEIGHT - 0.08
-    p = [
-        (-w0 / 2, yz0, za),
-        (w0 / 2, yz0, za),
-        (w1 / 2, yt, zb),
-        (-w1 / 2, yt, zb),
-        (w1 / 2, yz0, zb),
-        (-w1 / 2, yz0, zb),
-    ]
-    body.face([p[0], p[1], p[2], p[3]], "Paint", facing=(0, 1, 1))
-    body.face([p[1], p[4], p[2]], "Paint", facing=(1, 0, 0))
-    body.face([p[0], p[3], p[5]], "Paint", facing=(-1, 0, 0))
-    body.face([p[5], p[4], p[2], p[3]], "Paint", facing=(0, 0, -1))
-    # Rear tandem mudguard across both axles.
-    for s in (1, -1):
+    # Roof deflector: one curved shell from the cab's roof up to the body's.
+    za, zb = front_z(ROOF) - 0.24, CAB_BACK - 0.02
+    rows = []
+    for i in range(9):
+        t = i / 8
+        z = za + (zb - za) * t
+        y = ROOF - 0.03 + (HEIGHT - 0.06 - ROOF) * math.sin(t * math.pi / 2) ** 1.15
+        half = 0.86 + 0.24 * t
+        r = 0.05 + 0.10 * t
+        row = [(-half - 0.02, ROOF - 0.05, z)]
+        for a in range(5):
+            b = math.radians(90 * a / 4)
+            row.append((-half + r - r * math.cos(b), max(y - r + r * math.sin(b), ROOF - 0.045), z))
+        row += [(-x, yy, zz) for x, yy, zz in reversed(row)]
+        rows.append([body.bm.verts.new(p) for p in row])
+    for a, b in zip(rows, rows[1:], strict=False):
+        for i in range(len(a) - 1):
+            x = (a[i].co.x + a[i + 1].co.x) / 2
+            body.face([a[i], a[i + 1], b[i + 1], b[i]], "Paint", facing=(x * 0.6, 1, 0.8))
+    body.face([(v.co.x, v.co.y, v.co.z) for v in rows[-1]], "Chassis", facing=(0, 0, -1))
+    for s in (1, -1):  # one guard over both rear axles
+        hc.fender(body, s, SP["track_r"] / 2 - 0.28, HW - 0.05, REAR_AXLES[0], WHEEL_R, WHEEL_R + 0.075, 20, 90)
+        hc.fender(body, s, SP["track_r"] / 2 - 0.28, HW - 0.05, REAR_AXLES[1], WHEEL_R, WHEEL_R + 0.075, 90, 165)
         body.span(
             s * (SP["track_r"] / 2 - 0.28),
-            s * (HW - 0.04),
-            WHEEL_R * 2 + 0.04,
-            WHEEL_R * 2 + 0.08,
-            REAR_AXLES[0] + WHEEL_R + 0.12,
-            REAR_AXLES[-1] - WHEEL_R - 0.12,
+            s * (HW - 0.05),
+            WHEEL_R * 2 + 0.06,
+            WHEEL_R * 2 + 0.09,
+            REAR_AXLES[0],
+            REAR_AXLES[1],
             "Trim",
         )
 else:
-    DECK_FRONT = CAB_BACK - 0.22
-    dy = SP["deck"]
-    gh = SP["gate_h"]
-    zf, zr = DECK_FRONT, REAR
-    body.span(-HW, HW, dy - 0.10, dy, zf, zr, "Steel")  # deck frame (side rails)
-    body.face(
-        [
-            (HW - 0.05, dy + 0.002, zf),
-            (-HW + 0.05, dy + 0.002, zf),
-            (-HW + 0.05, dy + 0.002, zr),
-            (HW - 0.05, dy + 0.002, zr),
-        ],
-        "Deck",
-        facing=(0, 1, 0),
-    )
+    zf, zr = CAB_BACK - 0.22, REAR
+    dy, gh = SP["deck"], SP["gate_h"]
     for s in (1, -1):
-        body.span(s * 0.38, s * 0.52, f1, dy - 0.10, zf, zr + 0.05, "Trim")  # sub-frame
-        # Side gates (アオリ) in three sections with posts between them.
+        body.box((s * (HW - 0.04), dy - 0.05, (zf + zr) / 2), (0.08, 0.10, zf - zr), "Steel", soft=0.012)
+    for z in (zf - 0.03, zr + 0.03):
+        body.box((0.0, dy - 0.05, z), (WIDTH - 0.16, 0.10, 0.06), "Steel")
+    m = 1.2
+    ends = [(HW - 0.05, zf), (-HW + 0.05, zf), (-HW + 0.05, zr), (HW - 0.05, zr)]
+    body.face([(x, dy + 0.002, z) for x, z in ends], "Deck", uvs=[(z / m, x / m) for x, z in ends], facing=(0, 1, 0))
+    body.face([(x, dy - 0.06, z) for x, z in ends], "Chassis", facing=(0, -1, 0))
+    for k in range(13):
+        z = zf - 0.2 - (zf - zr - 0.4) * k / 12
+        body.span(-HW + 0.08, HW - 0.08, dy - 0.13, dy - 0.06, z - 0.025, z + 0.025, "Chassis")
+    for s in (1, -1):
+        body.span(s * 0.38, s * 0.50, f1 - 0.01, dy - 0.10, zf, zr + 0.05, "Chassis")
         cuts = [zf, zf - (zf - zr) / 3, zf - 2 * (zf - zr) / 3, zr]
-        for za, zb in zip(cuts, cuts[1:], strict=False):
-            body.span(s * (HW - 0.05), s * HW, dy, dy + gh, za - 0.012, zb + 0.012, "Aluminium")
-            for k in range(1, 3):  # aluminium-block ribs
-                y = dy + gh * k / 3
-                body.span(s * (HW - 0.001), s * (HW + 0.004), y - 0.006, y + 0.006, za - 0.02, zb + 0.02, "Trim")
+        for za, zb in zip(cuts, cuts[1:], strict=False):  # アオリ in three lengths
+            body.box(
+                (s * (HW - 0.022), dy + gh / 2, (za + zb) / 2), (0.042, gh, za - zb - 0.05), "Aluminium", soft=0.01
+            )
+            for dz in (0.35, -0.35):
+                body.box(
+                    (s * (HW + 0.004), dy + 0.04, (za + zb) / 2 + dz * (za - zb)),
+                    (0.018, 0.10, 0.07),
+                    "Steel",
+                    soft=0.005,
+                )
         for z in cuts:
-            body.span(s * (HW - 0.06), s * (HW + 0.01), dy - 0.10, dy + gh + 0.03, z - 0.03, z + 0.03, "Steel")
-        for k in range(8):  # rope hooks under the deck edge
-            z = zf - 0.3 - (zf - zr - 0.6) * k / 7
-            body.span(s * (HW - 0.02), s * (HW + 0.03), dy - 0.16, dy - 0.10, z - 0.04, z + 0.04, "Steel")
-        n = 4
-        for k in range(n):  # 側方灯
-            z = zf - 0.5 - (zf - zr - 1.0) * k / (n - 1)
-            body.box((s * (HW + 0.006), dy - 0.06, z), (0.02, 0.05, 0.12), "MarkerLamp")
-    # Rear gate with 最大積載量 (required on the rear), and the headboard (鳥居) behind the cab.
-    body.span(-HW, HW, dy, dy + gh, zr + 0.05, zr, "Aluminium")
-    for k in range(1, 3):
-        y = dy + gh * k / 3
-        body.span(-HW + 0.02, HW - 0.02, y - 0.006, y + 0.006, zr - 0.004, zr + 0.01, "Trim")
-    rear_quad(
-        body, 0.5, -0.5, dy + 0.14, dy + 0.14 + 96 / 512, zr - 0.006, "Decal", atlas_uv(DECALS[SP["load"]], DECAL_TEX)
+            zz = min(max(z, zr + 0.03), zf - 0.03)
+            body.box((s * (HW - 0.025), dy + gh / 2 - 0.02, zz), (0.065, gh + 0.10, 0.055), "Steel", soft=0.01)
+            body.box((s * (HW + 0.013), dy + gh - 0.07, zz), (0.02, 0.11, 0.09), "Trim", soft=0.006)  # its latch
+        for k in range(9):  # rope hooks under the deck's edge
+            z = zf - 0.3 - (zf - zr - 0.6) * k / 8
+            body.tube(
+                [
+                    (s * (HW - 0.02), dy - 0.09, z - 0.05),
+                    (s * (HW + 0.02), dy - 0.14, z - 0.04),
+                    (s * (HW + 0.02), dy - 0.14, z + 0.04),
+                    (s * (HW - 0.02), dy - 0.09, z + 0.05),
+                ],
+                0.009,
+                "Steel",
+                5,
+            )
+        for k in range(4):  # 側方灯
+            z = zf - 0.5 - (zf - zr - 1.0) * k / 3
+            lamp(body, (s * (HW + 0.0), dy - 0.05, z), (0.03, 0.045, 0.11), "MarkerLamp", facing="x")
+        lamp(body, (s * (HW - 0.17), dy - 0.05, zr - 0.005), (0.12, 0.045, 0.03), "TailLamp")
+        hc.fender(body, s, SP["track_r"] / 2 - 0.27, HW - 0.05, REAR_AXLES[0], WHEEL_R, WHEEL_R + 0.05, 25, 160)
+    body.box((0.0, dy + gh / 2, zr + 0.022), (WIDTH - 0.09, gh, 0.042), "Aluminium", soft=0.01)
+    quad(
+        body, -1, 0.5, -0.5, dy + 0.14, dy + 0.14 + 96 / 512, zr - 0.003, "Decal", atlas(DECALS[SP["load"]], DECAL_TEX)
     )
-    hb_top = ROOF - 0.05
+    # 鳥居: the headboard behind the cab, of round bars, with a mesh between them.
+    top = ROOF - 0.05
+    hz = zf - 0.05
     for s in (1, -1):
-        body.span(s * (HW - 0.10), s * (HW - 0.02), dy, hb_top, zf - 0.02, zf - 0.10, "Steel")
-        body.box((s * (HW - 0.15), dy + gh - 0.05, zr - 0.01), (0.12, 0.05, 0.03), "TailLamp")
-    body.span(-HW + 0.02, HW - 0.02, dy, dy + gh + 0.05, zf - 0.04, zf - 0.08, "Aluminium")
-    for y in (hb_top - 0.04, hb_top - 0.42, dy + gh + 0.28):
-        body.span(-HW + 0.10, HW - 0.10, y - 0.04, y + 0.04, zf - 0.04, zf - 0.09, "Steel")
-    for x in (-0.6, 0.0, 0.6):
-        body.span(x - 0.02, x + 0.02, dy + gh, hb_top, zf - 0.05, zf - 0.08, "Steel")
-
-# Front-wheel arch baffle (see-through) under the cab.
-for s in (1, -1):
-    body.face(
-        [
-            (0.0, 0.2, AXLE_F - ARCH_R),
-            (0.0, 0.2, AXLE_F + ARCH_R),
-            (0.0, cab_bottom(AXLE_F), AXLE_F + ARCH_R),
-            (0.0, cab_bottom(AXLE_F), AXLE_F - ARCH_R),
-        ],
-        "Trim",
-        facing=(s, 0, 0),
-    )
+        body.box((s * (HW - 0.06), (dy + top) / 2, hz), (0.07, top - dy, 0.07), "Steel", soft=0.012)
+    body.box((0.0, dy + gh / 2, hz), (WIDTH - 0.16, gh, 0.04), "Aluminium", soft=0.008)
+    for y in (top - 0.03, top - 0.40, dy + gh + 0.30):
+        body.tube([(-HW + 0.08, y, hz), (HW - 0.08, y, hz)], 0.027, "Steel", 8)
+    for k in range(7):
+        x = (k - 3) * 0.34
+        body.tube([(x, dy + gh, hz), (x, top - 0.03, hz)], 0.015, "Steel", 6)
+    for x, h in ((0.62, 0.0), (0.30, 0.03)):  # a tarpaulin rolled against the headboard, two chocks
+        body.lathe(
+            [(-0.52, 0.05), (-0.50, 0.10 + h), (0.0, 0.115 + h), (0.48, 0.095 + h), (0.52, 0.04)],
+            (0.35 - x, dy + 0.11, zf - 0.24 - x * 0.5),
+            "Trim",
+            segs=10,
+        )
+    for x in (-0.75, -0.55):
+        body.box((x, dy + 0.07, zf - 0.22), (0.13, 0.13, 0.22), "MarkerLamp", soft=0.02)
 
 root = bpy.data.objects.new(SP["name"], None)
-SCENE.collection.objects.link(root)
-body_ob = body.obj("Body", root)
-
+bpy.context.scene.collection.objects.link(root)
+body.obj("Body", LAYOUT, SKINS, root)
 
 # ---------------------------------------------------------------------------- wheels
 
-
-def wheel(name, x, z, side, dual):
-    """Tyre lathe (one tyre or a twin pair) + flat steel-wheel face; axle along X, origin at the hub."""
-    m = Mesh(["Wheel"])
-    segs = 18
-    w = SP["tyre_w"] + (SP["dual"] if dual else 0.0)
-    R, r = WHEEL_R, SP["rim_r"]
-    prof = [(-w / 2 + 0.01, r), (-w / 2, R - 0.07), (-w / 2 + 0.04, R - 0.005)]
-    if dual:
-        prof += [(-0.03, R - 0.005), (0.0, R - 0.09), (0.03, R - 0.005)]
-    prof += [(w / 2 - 0.04, R - 0.005), (w / 2, R - 0.07), (w / 2 - 0.01, r)]
-    prof = [(side * dx, rr) for dx, rr in prof]
-    grid = []
-    for k in range(segs + 1):
-        a = 2 * math.pi * k / segs
-        grid.append([m.bm.verts.new((dx, rr * math.cos(a), rr * math.sin(a))) for dx, rr in prof])
-    for k in range(segs):
-        for i in range(len(prof) - 1):
-            f = m.face([grid[k][i], grid[k][i + 1], grid[k + 1][i + 1], grid[k + 1][i]], "Wheel")
-            u0, u1 = 0.5 + 0.5 * i / (len(prof) - 1), 0.5 + 0.5 * (i + 1) / (len(prof) - 1)
-            v0, v1 = k / segs, (k + 1) / segs
-            for loop, uv in zip(f.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)], strict=True):
-                loop[m.uv].uv = uv
-    for col, outer in ((-1, True), (0, False)):
-        pts, uvs = [], []
-        for k in range(segs):
-            a = 2 * math.pi * k / segs
-            pts.append(grid[k][col])
-            uvs.append((0.25 + 0.248 * math.cos(a), 0.5 + 0.496 * math.sin(a)) if outer else (0.52, 0.5))
-        m.face(pts, "Wheel", uvs=uvs)
-    bmesh.ops.remove_doubles(m.bm, verts=m.bm.verts, dist=1e-6)
-    bmesh.ops.recalc_face_normals(m.bm, faces=m.bm.faces)
-    ob = m.obj(name, root)
-    ob.location = (x, WHEEL_R, z)
-    return ob
-
-
-wheels = [
-    wheel("WheelFL", SP["track_f"] / 2, AXLE_F, 1, False),
-    wheel("WheelFR", -SP["track_f"] / 2, AXLE_F, -1, False),
-]
+tyre = {"radius": WHEEL_R, "rim": SP["rim_r"], "width": SP["tyre_w"]}
+hc.wheel("WheelFL", (SP["track_f"] / 2, WHEEL_R, AXLE_F), 1, root, **tyre)
+hc.wheel("WheelFR", (-SP["track_f"] / 2, WHEEL_R, AXLE_F), -1, root, **tyre)
 for k, z in enumerate(REAR_AXLES):
     tag = "R" if len(REAR_AXLES) == 1 else f"R{k + 1}"
-    wheels.append(wheel(f"Wheel{tag}L", SP["track_r"] / 2, z, 1, True))
-    wheels.append(wheel(f"Wheel{tag}R", -SP["track_r"] / 2, z, -1, True))
-
+    for s, letter in ((1, "L"), (-1, "R")):
+        hc.wheel(f"Wheel{tag}{letter}", (s * SP["track_r"] / 2, WHEEL_R, z), s, root, dual=SP["dual"], **tyre)
 root["length"] = LENGTH
 root["width"] = WIDTH
 root["height"] = HEIGHT
@@ -829,66 +689,4 @@ root["trackRear"] = SP["track_r"]
 root["maxPayloadKg"] = SP["payload"]
 root["grossWeightKg"] = SP["gvw"]
 
-# ---------------------------------------------------------------------------- export
-
-for ob in list(SCENE.objects):
-    ob.select_set(False)
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
-bpy.ops.export_scene.gltf(
-    filepath=OUT,
-    export_format="GLB",
-    export_yup=False,
-    export_apply=True,
-    export_extras=True,
-    export_draco_mesh_compression_enable=True,
-    export_draco_mesh_compression_level=6,
-    export_image_format="AUTO",
-    export_cameras=False,
-    export_lights=False,
-)
-tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in SCENE.objects if o.type == "MESH"}
-log("exported", file=OUT, bytes=os.path.getsize(OUT), tris=tris, total=sum(tris.values()))
-
-# ---------------------------------------------------------------------------- previews (not exported)
-
-if PREVIEW:
-    os.makedirs(PREVIEW, exist_ok=True)
-    material("Ground", 0x6A6D70, roughness=0.9)
-    gm = Mesh(["Ground"])
-    gm.face([(-30, 0, -30), (-30, 0, 30), (30, 0, 30), (30, 0, -30)], "Ground", facing=(0, 1, 0))
-    gm.obj("Ground")
-    world = bpy.data.worlds.new("World")
-    world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.6, 0.68, 0.8, 1)
-    SCENE.world = world
-    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
-    sun.data.energy = 3.5
-    sun.rotation_euler = (math.radians(-60), math.radians(35), 0)
-    SCENE.collection.objects.link(sun)
-    cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
-    cam.data.lens = 35
-    SCENE.collection.objects.link(cam)
-    SCENE.camera = cam
-    SCENE.render.engine = "CYCLES"
-    SCENE.cycles.device = "CPU"
-    SCENE.cycles.samples = int(os.environ.get("PREVIEW_SAMPLES", "32"))
-    SCENE.render.resolution_x = 1280
-    SCENE.render.resolution_y = 720
-    k = LENGTH / 10.5
-    views = {
-        "front-left": ((8.0 * k, 3.2, 10.0 * k), (0.0, 1.5, 1.5 * k)),
-        "rear-right": ((-8.0 * k, 3.4, -10.0 * k), (0.0, 1.5, -1.5 * k)),
-        "left": ((16.0 * k, 1.8, 0.0), (0.0, 1.6, 0.0)),
-        "right": ((-16.0 * k, 1.8, 0.0), (0.0, 1.6, 0.0)),
-        "front": ((0.0, 2.2, FRONT + 7.0), (0.0, 1.6, 0.0)),
-        "rear": ((0.0, 2.2, REAR - 7.0), (0.0, 1.6, 0.0)),
-    }
-    for view, (eye, target) in views.items():
-        cam.location = eye
-        fwd = (Vector(target) - Vector(eye)).normalized()
-        right = fwd.cross(Vector((0.0, 1.0, 0.0))).normalized()
-        up = right.cross(fwd)
-        cam.rotation_euler = Matrix((right, up, -fwd)).transposed().to_euler()
-        SCENE.render.filepath = os.path.join(PREVIEW, f"truck{VARIANT}-{view}.png")
-        bpy.ops.render.render(write_still=True)
-        log("preview", view=view)
+hc.export(OUT)

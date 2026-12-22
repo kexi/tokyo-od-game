@@ -152,26 +152,35 @@ assets:
     purpose: 緊急走行で近づき、道を譲る場面を作る高規格救急車（赤色灯は左右交互に光らせる）。
     kind: model
     files: [public/models/ambulance.glb]
-    generator: { script: scripts/blender/ambulance.py, recipe: make-ambulance-model }
+    generator:
+      {
+        script:
+          [scripts/blender/ambulance.py, scripts/blender/heavy_common.py, scripts/blender/vehicle_common.py],
+        recipe: make-ambulance-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。赤十字などの標章・組織名は入れていない）
     license: repo
     used_by: [src/game/emergency.ts]
-    inputs: [ambulance-textures]
-    docs: [knowledge/car-model-blender.md]
+    inputs: [ambulance-textures, heavy-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/car-model-blender.md]
 
   - id: bus
     name: 大型路線バス
     purpose: 交通に混ざって走る都市型ノンステップの路線バス（扉と車輪はノードで動かせる）。
     kind: model
     files: [public/models/bus.glb]
-    generator: { script: scripts/blender/bus.py, recipe: make-bus-model }
+    generator:
+      {
+        script: [scripts/blender/bus.py, scripts/blender/heavy_common.py, scripts/blender/vehicle_common.py],
+        recipe: make-bus-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は国内の 10.5 m 級ノンステップバスの公表値の範囲）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [bus-textures]
-    docs: [knowledge/large-vehicles-blender.md]
+    inputs: [bus-textures, heavy-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/large-vehicles-blender.md]
 
   - id: monorail-car
     name: 懸垂式モノレールの車
@@ -195,26 +204,36 @@ assets:
     purpose: 交通に混ざって走る 10t 級のアルミウイング車。
     kind: model
     files: [public/models/truck10t.glb]
-    generator: { script: scripts/blender/truck.py, recipe: make-truck-model }
+    generator:
+      {
+        script:
+          [scripts/blender/truck.py, scripts/blender/heavy_common.py, scripts/blender/vehicle_common.py],
+        recipe: make-truck-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。メーカーのロゴ・事業者名は入れていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [truck-textures]
-    docs: [knowledge/large-vehicles-blender.md]
+    inputs: [truck-textures, heavy-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/large-vehicles-blender.md]
 
   - id: truck-8t
     name: 中型トラック（8t 増トン平ボディ）
     purpose: 交通に混ざって走る 8t 増トンの平ボディ車（車両総重量 11t 超で大型免許の区分）。
     kind: model
     files: [public/models/truck8t.glb]
-    generator: { script: scripts/blender/truck.py, recipe: make-truck-model }
+    generator:
+      {
+        script:
+          [scripts/blender/truck.py, scripts/blender/heavy_common.py, scripts/blender/vehicle_common.py],
+        recipe: make-truck-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。メーカーのロゴ・事業者名は入れていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [truck-textures]
-    docs: [knowledge/large-vehicles-blender.md]
+    inputs: [truck-textures, heavy-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/large-vehicles-blender.md]
 
   - id: motorbike
     name: バイク（250cc 軽二輪とライダー）
@@ -956,7 +975,7 @@ assets:
 
   - id: ambulance-textures
     name: 救急車のテクスチャ
-    purpose: 救急車の側面・後面の赤帯と「救急」「AMBULANCE」、ボンネットの鏡文字、赤色灯のレンズ。
+    purpose: 赤色灯のレンズと、8 ナンバー（架空の番号）。
     kind: texture
     files: [assets/ambulance/textures/*.png]
     generator: { script: scripts/textures/ambulance_textures.py, recipe: make-textures }
@@ -969,7 +988,7 @@ assets:
 
   - id: bus-textures
     name: 路線バスのテクスチャ
-    purpose: 路線バスの LED 行先表示、架空の塗装帯とステッカー、緑ナンバー、ホイール。
+    purpose: 路線バスの LED 行先表示、「入口」「出口」「ワンマン」の札、緑ナンバー。
     kind: texture
     files: [assets/bus/textures/*.png]
     generator: { script: scripts/textures/bus_textures.py, recipe: make-textures }
@@ -982,7 +1001,7 @@ assets:
 
   - id: truck-textures
     name: トラックのテクスチャ
-    purpose: ウイング荷台の側板、「最大積載量」の表示、大型後部反射器、グリル、緑ナンバー、ホイール。
+    purpose: 「最大積載量」の表示、大型後部反射器、緑ナンバー。
     kind: texture
     files: [assets/truck/textures/*.png]
     generator: { script: scripts/textures/truck_textures.py, recipe: make-textures }
@@ -992,6 +1011,28 @@ assets:
     used_by: []
     inputs: [noto-sans-jp]
     docs: [assets/truck/textures/README.md, knowledge/large-vehicles-blender.md]
+
+  - id: heavy-textures
+    name: トラック・バス・救急車の使い込んだ表面
+    purpose: 車体を 5 方向から見た塗装・アルミ・文字とその汚れ、窓の中、車輪、シャシー、亜鉛めっき、荷台の板、グリル。
+    kind: texture
+    files: [assets/heavy/textures/*.jpg]
+    generator:
+      script:
+        [
+          scripts/textures/heavy_wear.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-textures
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。メーカー・事業者・消防のロゴや名前は入れていない）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/vehicle-models.md]
+    notes: 錆・傷・雨の筋・ほこりを、留め具・裾・車輪の後ろなど起きる場所から描く。量は場所ごとに変えてある。
 
   - id: motorbike-textures
     name: バイクのテクスチャ
