@@ -5,13 +5,13 @@ description: Web の src/world/terrain.ts loadImagery（地理院 全国最新�
 tags: [terrain, rendering, licensing, logging, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-22T17:30:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-22T17:40:00Z }
 verified:
-  - { by: "process:drive-tests checkGround（native/tests/Ground.cpp）", at: 2026-12-22T17:25:00Z }
-  - { by: "process:ctest 全 18 件（just test-mac）と just lint-schema", at: 2026-12-22T17:25:00Z }
+  - { by: "process:drive-tests checkGround（native/tests/Ground.cpp）", at: 2026-12-22T17:30:03Z }
+  - { by: "process:ctest 全 18 件（just test-mac）と just lint-schema", at: 2026-12-22T17:30:30Z }
   - {
       by: "process:check-mac-route .qa/mac/tiles（写真の入口を足しても記録の再生が落ちない）",
-      at: 2026-12-22T17:25:00Z,
+      at: 2026-12-22T17:30:56Z,
     }
   - {
       by: "process:record-mac-route を使い捨てのフォルダーに --live で録った（curl の handle を使い回して 152 件を取得、tile_skipped 0、経路の検査は合格）",
