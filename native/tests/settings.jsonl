@@ -71,3 +71,6 @@
 {"op":"expect","path":"/traffic/cars","lte":28}
 {"op":"expect","path":"/traffic/pedestrians","lte":48}
 {"op":"expect","path":"/options/graphics/restartRequired","eq":false}
+{"op":"configure","graphics":{"traffic":"many"},"requestId":"traffic-many"}
+{"op":"expect","path":"/traffic/cars","gte":63}
+{"op":"expect","path":"/traffic/pedestrians","gte":93}
