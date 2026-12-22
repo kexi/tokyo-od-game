@@ -12,11 +12,12 @@
 {"op":"configure","time":"day"}
 {"op":"warp","start":8}
 {"op":"inspect","radius":400,"streetAudit":true,"requestId":"shiba","limit":60}
-{"op":"capture","name":"shiba-fuel-day","requestId":"shiba-fuel-day","width":1280,"height":720,"view":{"eye":{"h":5.832271099090576,"lat":35.653372212115016,"lon":139.74615604464864,"ref":"tp"},"fov":49,"lookAt":{"h":10.276272773742676,"lat":35.65328208697813,"lon":139.74615456240545,"ref":"tp"},"showCar":false}}
+{"op":"capture","name":"shiba-fuel-day","requestId":"shiba-fuel-day","width":1280,"height":720,"view":{"eye":{"h":5.837969779968262,"lat":35.65336131066155,"lon":139.74621237991852,"ref":"tp"},"fov":49,"lookAt":{"h":11.010490417480469,"lat":35.65329751273283,"lon":139.74613438762407,"ref":"tp"},"showCar":false}}
 {"op":"warp","lat":35.7007,"lon":139.7806}
 {"op":"inspect","radius":400,"streetAudit":true,"requestId":"okachimachi","limit":60}
 {"op":"capture","name":"okachimachi-fuel-day","requestId":"okachimachi-fuel-day","width":1280,"height":720,"view":{"eye":{"lat":35.70090394876787,"lon":139.78064281596843,"h":3.8,"ref":"tp"},"lookAt":{"lat":35.70077776125323,"lon":139.78090797328338,"h":5,"ref":"tp"},"fov":49,"showCar":false}}
 {"op":"capture","name":"okachimachi-street-day","requestId":"okachimachi-street-day","width":1280,"height":720,"view":{"eye":{"lat":35.70054341301174,"lon":139.7805543440279,"h":3.8,"ref":"tp"},"lookAt":{"lat":35.70062453355687,"lon":139.78086374256586,"h":6,"ref":"tp"},"fov":49,"showCar":false}}
+{"op":"capture","name":"okachimachi-sign-far-day","requestId":"okachimachi-sign-far-day","width":1280,"height":720,"view":{"eye":{"lat":35.703058149910774,"lon":139.7810631657115,"h":5,"ref":"tp"},"lookAt":{"lat":35.700804801434934,"lon":139.78080853499256,"h":6,"ref":"tp"},"fov":20,"showCar":false}}
 {"op":"configure","time":"night"}
 {"op":"capture","name":"okachimachi-fuel-night","requestId":"okachimachi-fuel-night","width":1280,"height":720,"view":{"eye":{"lat":35.70090394876787,"lon":139.78064281596843,"h":3.8,"ref":"tp"},"lookAt":{"lat":35.70077776125323,"lon":139.78090797328338,"h":5,"ref":"tp"},"fov":49,"showCar":false}}
 {"op":"shutdown"}

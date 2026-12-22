@@ -112,22 +112,32 @@ chain_table(DRAW_REACH chainDraw)
 foreach(key FRONT_REACH FURNITURE_CLEAR NIGHT_LIGHT UV_INSET)
     chain_number(${key} chainDraw)
 endforeach()
-# The credit as the Web's credits page gives it (credits.ts): the heading, the extract's sentence with
-# the Geofabrik link's words and address in it, and where the ODbL notice ships, one row of the Mac's.
+# The credit as the Web's credits page gives it (credits.ts): the heading with the ODbL notice the
+# data ships with, then the extract's two sentences (where the places come from, with the Geofabrik
+# link's address; that the names and the art are made up), a row each of the Mac's credits, which
+# squeezes a longer row to the panel's width.
 atlas_text(chainHeading credits.h.chainSpots)
 atlas_text(chainExtract credits.chainSpots.extract)
-atlas_text(chainLinkWords credits.link.geofabrik)
 read_rules(chainCredits game/credits)
 string(REGEX MATCH "text[(]\"credits[.]chainSpots[.]extract\", [{][ \r\n]*geofabrik: link[(]\"([^\"]+)\""
     found "${chainCredits}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read the chain spots' Geofabrik link from credits")
 endif()
-string(REPLACE "{geofabrik}" "${chainLinkWords}（${CMAKE_MATCH_1}）" chainExtract "${chainExtract}")
-if(chainExtract MATCHES "[{}]")
-    message(FATAL_ERROR "credits.chainSpots.extract has a placeholder the Mac does not fill: ${chainExtract}")
+# The sentence names the extract round the placeholder ("Geofabrik の関東抽出（{geofabrik}）"): the
+# address stands in it alone.
+string(REPLACE "{geofabrik}" "${CMAKE_MATCH_1}" chainExtract "${chainExtract}")
+# Why FIND, not a regex: cmake's regex reads bytes, and "[^。]" would refuse the kana that share its lead byte.
+string(FIND "${chainExtract}" "。" stop)
+math(EXPR stop "${stop} + 3")
+string(SUBSTRING "${chainExtract}" 0 ${stop} chainSource)
+string(SUBSTRING "${chainExtract}" ${stop} -1 chainFiction)
+if(stop LESS 3 OR chainFiction STREQUAL "" OR chainExtract MATCHES "[{}]")
+    message(FATAL_ERROR "credits.chainSpots.extract is not the two sentences read here: ${chainExtract}")
 endif()
-string(APPEND header "inline constexpr char credit[] = \"${chainHeading}　${chainExtract}　ODbL 1.0: Resources/data/chainspots.LICENSE.txt\";\n")
+string(APPEND header "inline constexpr char credit[] = \"${chainHeading}　© OpenStreetMap contributors、ODbL 1.0（Resources/data/chainspots.LICENSE.txt）\";\n"
+    "inline constexpr char creditSource[] = \"${chainSource}\";\n"
+    "inline constexpr char creditFiction[] = \"${chainFiction}\";\n")
 string(APPEND header "}\n")
 file(WRITE "${CMAKE_BINARY_DIR}/ChainSpotRules.in" "${header}")
 configure_file("${CMAKE_BINARY_DIR}/ChainSpotRules.in" "${CMAKE_BINARY_DIR}/ChainSpotRules.hpp" COPYONLY)

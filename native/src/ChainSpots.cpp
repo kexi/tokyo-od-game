@@ -582,8 +582,10 @@ class CityProbe final : public Probe {
                 return;
             seen.push_back(index);
             const auto& b = city.buildings[size_t(index)];
-            // Open structures and roofs on posts (無壁舎) have no wall to hang a front on.
-            const bool walled = !b.open && !b.canopy && b.bottom - 1 <= y && y <= b.top;
+            // Within the building's height: a 無壁舎 over a street is a slab up in the air (openOverStreet
+            // raised its bottom), which a ray under it passes, as the Web's collider; any other 無壁舎 is a
+            // solid block in both editions, the station canopy PLATEAU has whose top the band hangs on.
+            const bool walled = b.bottom - 1 <= y && y <= b.top;
             // A ray from inside a building sees none of its faces, as the Web's collider ray.
             if (!walled || b.covers(from))
                 return;

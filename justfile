@@ -148,13 +148,13 @@ check-mac-poles tiles=".qa/mac/tiles": build-mac
 record-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/townscape-live >.qa/mac/townscape-live.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=11 -P native/tests/CheckTownscape.cmake
 
 # 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないことを検査して昼と夜を撮影する
 check-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/townscape >.qa/mac/townscape.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=11 -P native/tests/CheckTownscape.cmake
 
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac

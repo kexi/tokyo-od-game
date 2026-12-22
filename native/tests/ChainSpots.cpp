@@ -169,6 +169,20 @@ void checkPlans(const chain::Chains& chains) {
         require(smallPillars == 1 && islands == 1, "a smaller canopy stands on one pillar over one island");
     }
     {
+        // A tall block over the default canopy's far corner alone: once 0.7 times as large, round the same
+        // middle, it clears it.
+        const World corner(5, {{6, 7.5f, 20, 22, 10}});
+        const auto plan = chain::planSpot(red, {0, 17}, {}, corner);
+        require(plan.built == Built::canopy && near(plan.parts[0].w, 14 * .7f) &&
+                    near(plan.parts[0].d, 9 * .7f) && near(plan.parts[0].p.z, 17),
+                "a canopy that meets a roof is tried once 0.7 times as large round the same middle");
+        // An office block from just behind the kerb over the whole lot: no canopy, no band, no sign.
+        const World block(5, {{-30, 30, 5.5f, 40, 30}});
+        const auto covered = chain::planSpot(red, {0, 17}, {}, block);
+        require(covered.built == Built::none && covered.skip == Skip::covered,
+                "a station under an office block flush with the kerb is covered");
+    }
+    {
         // A 6.5 m block from 3 m behind the kerb, 16 m along the street.
         const World world(5, {{-8, 8, 8, 30, 6.5f}});
         const auto plan = chain::planSpot(fuelBlue, {0, 15}, {}, world);
