@@ -3,6 +3,7 @@
 #include "City.hpp"
 #include "FarGround.hpp"
 #include "FarSkyline.hpp"
+#include "Ground.hpp"
 #include "Tide.hpp"
 #include <functional>
 #include <future>
@@ -85,6 +86,11 @@ class Stream {
     // Whether the one held still serves `center` (FarSkyline::serves), or a recording was found without it
     // there, so none need be gathered.
     bool skylineCurrent(Point center) const;
+    // The aerial photo's tiles of a style (ground::url), each its compressed bytes, or none where it could
+    // not be had: a 404 or 403, a time-out, an HTTP error, a recording without it. Never fatal, and apart
+    // from load()'s fetch, so a recording made before the photos still loads whole. Kept in RAM only, so a
+    // style switched back and forth is not fetched again. Throws once cancel() was called.
+    vector<Bytes> photos(ground::Style style, std::span<const Tile> tiles);
     void cancel();
 
   private:

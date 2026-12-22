@@ -64,6 +64,48 @@ Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side) 
     return draw(part.get(), side, side, kCGInterpolationHigh);
 }
 
+Picture tileMosaic(std::span<const Bytes> tiles, int n, int side, std::array<uint8_t, 3> backing,
+                   int& holes) {
+    holes = 0;
+    const bool sized = n > 0 && side > 0 && n * side <= 8192 && tiles.size() == size_t(n) * size_t(n);
+    if (!sized)
+        throw std::runtime_error("Invalid tile mosaic");
+    const int across = n * side;
+    Picture picture{across, across, Bytes(size_t(across) * size_t(across) * 4)};
+    auto rgb = CGColorSpaceCreateDeviceRGB();
+    auto context = CGBitmapContextCreate(picture.rgba.data(), size_t(across), size_t(across), 8,
+                                         size_t(across) * 4, rgb, info);
+    CGColorSpaceRelease(rgb);
+    if (!context)
+        throw std::runtime_error("No image context");
+    CGContextSetRGBFillColor(context, backing[0] / 255., backing[1] / 255., backing[2] / 255., 1);
+    CGContextFillRect(context, CGRectMake(0, 0, across, across));
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    for (size_t k = 0; k < tiles.size(); ++k) {
+        const auto& bytes = tiles[k];
+        Image image;
+        if (!bytes.empty()) {
+            auto data =
+                CFDataCreateWithBytesNoCopy(nullptr, bytes.data(), CFIndex(bytes.size()), kCFAllocatorNull);
+            auto source = CGImageSourceCreateWithData(data, nullptr);
+            CFRelease(data);
+            if (source) {
+                image.reset(CGImageSourceCreateImageAtIndex(source, 0, nullptr));
+                CFRelease(source);
+            }
+        }
+        if (!image) {
+            ++holes;
+            continue;
+        }
+        // CoreGraphics counts rows from the bottom: the top row of tiles is the highest.
+        const int i = int(k) % n, j = int(k) / n;
+        CGContextDrawImage(context, CGRectMake(i * side, (n - 1 - j) * side, side, side), image.get());
+    }
+    CGContextRelease(context);
+    return picture;
+}
+
 void writeImage(const fs::path& file, const Picture& image) {
     if (!file.parent_path().empty())
         fs::create_directories(file.parent_path());

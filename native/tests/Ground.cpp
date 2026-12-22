@@ -1,0 +1,371 @@
+// The aerial photo on the city's ground without the GPU (Ground.hpp): the rules read from the Web, the
+// 5 × 5 window and its zooms, the shader's mapping, the composed picture and its levels, the chunks' state
+// and the stream's photo fetch.
+#include "Ground.hpp"
+#include "Checks.hpp"
+#include "Data.hpp"
+#include "FarGround.hpp"
+#include "Fetch.hpp"
+#include "GroundRules.hpp"
+#include "Tiles.hpp"
+
+using namespace tokyo;
+using ground::Layer;
+using ground::Request;
+using ground::Result;
+using ground::Style;
+
+namespace {
+namespace rule = rules::ground;
+constexpr int z15 = rule::terrainZoom;
+Point at(double lat, double lon) {
+    return project(lon, lat);
+}
+// A picture filled with one colour, a white 16 × 16 mark in its top-left corner.
+Picture marked(int side, std::array<uint8_t, 4> colour) {
+    Picture picture{side, side, Bytes(size_t(side) * size_t(side) * 4)};
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x) {
+            const bool mark = x < 16 && y < 16;
+            auto* px = &picture.rgba[(size_t(y) * size_t(side) + size_t(x)) * 4];
+            for (int c = 0; c < 4; ++c)
+                px[c] = mark ? 255 : colour[size_t(c)];
+        }
+    return picture;
+}
+Bytes encoded(const Picture& picture, const fs::path& folder, const string& name) {
+    const auto file = folder / name;
+    writeImage(file, picture);
+    return readBytes(file);
+}
+std::array<int, 4> pixel(const Picture& picture, int x, int y) {
+    const auto* px = &picture.rgba[(size_t(y) * size_t(picture.width) + size_t(x)) * 4];
+    return {px[0], px[1], px[2], px[3]};
+}
+bool near(std::array<int, 4> a, std::array<int, 4> b, int by = 1) {
+    for (size_t c = 0; c < 4; ++c)
+        if (std::abs(a[c] - b[c]) > by)
+            return false;
+    return true;
+}
+const std::array<int, 4> backing{rule::backing[0], rule::backing[1], rule::backing[2], 255};
+
+// The rules come from the Web whole: the two styles' addresses, z18 / z17 / z16 by ring, the grey under a
+// failed tile, the anisotropy, the zooms of each 描画距離 and the toast's two sentences.
+void checkRules() {
+    const Tile tile{232845, 103227, 18};
+    const auto photo = ground::url(Style::Photo, tile), ortho = ground::url(Style::Plateau, tile);
+    require(photo.starts_with("https://") && photo.ends_with("/seamlessphoto/18/232845/103227.jpg"),
+            "ground: the photo is GSI's seamless photo, z/x/y.jpg");
+    require(ortho.starts_with("https://") && ortho.ends_with("/plateau-ortho-2023/18/232845/103227.png"),
+            "ground: the orthophoto is PLATEAU's of 2023, z/x/y.png");
+    require(ground::url(Style::None, tile).empty() && ground::url(Style::Pattern, tile).empty(),
+            "ground: none and the pattern have no address");
+    require(z15 + rule::ringZoom[0] == 18 && z15 + rule::ringZoom[1] == 17 && z15 + rule::ringZoom[2] == 16,
+            "ground: z18 under the car, z17 next ring, z16 beyond");
+    require(rule::keepSharper == 1 && rule::anisotropy == 8,
+            "ground: one level sharper is kept; 8× anisotropy");
+    require(backing == std::array<int, 4>{0x5d, 0x6b, 0x6e, 255}, "ground: a failed tile leaves #5d6b6e");
+    require(rule::maxZoom[0] == 17 && rule::maxZoom[1] == 18 && rule::maxZoom[2] == 18,
+            "ground: 描画距離 低 stops at z17, 中 and 高 at z18");
+    const std::string_view photoToast = rule::photoToast, orthoToast = rule::orthoToast;
+    require(photoToast.starts_with("地面") && photoToast.find("地理院") != string::npos &&
+                orthoToast.starts_with("地面") && orthoToast.find("PLATEAU") != string::npos,
+            "ground: the toast names the style switched to");
+    for (const auto style : {Style::None, Style::Photo, Style::Plateau, Style::Pattern})
+        require(ground::styleNamed(ground::name(style)) == style, "ground: each style's API name reads back");
+    require(!ground::styleNamed("std"), "ground: 標準地図 is no style (config.ts GroundStyle)");
+}
+
+// The window is the 5 × 5 round the eye's chunk, z18 in the middle, z17 round it and z16 at its edge,
+// capped by the 描画距離's zoom.
+void checkPlan() {
+    const Point eye = at(35.6812, 139.7671);
+    const auto window = ground::plan(eye, 18);
+    require(window.centre() == Tile::at(eye, z15) && window.wants[12].chunk == window.centre(),
+            "ground: the window's middle slot is the eye's chunk");
+    int counts[19] = {};
+    for (const auto& want : window.wants)
+        ++counts[want.zoom];
+    require(window.wants[12].zoom == 18 && counts[18] == 1 && counts[17] == 8 && counts[16] == 16,
+            "ground: one z18, eight z17 and sixteen z16");
+    for (int i = 0; i < ground::slots; ++i)
+        require(window.slot(window.wants[size_t(i)].chunk) == i, "ground: a chunk finds its own slot");
+    require(window.slot(window.origin.offset(-1, 0)) < 0 && window.slot(window.origin.offset(0, 5)) < 0,
+            "ground: a chunk outside the window has no slot");
+    require(ground::plan(eye, 17).wants[12].zoom == 17 && ground::plan(eye, 17).wants[0].zoom == 16,
+            "ground: 描画距離 低's z17 caps the middle, the edge keeps z16");
+    const auto tiles = ground::children(window.centre(), 17);
+    require(tiles.size() == 16 && tiles[0] == Tile{window.centre().x * 4, window.centre().y * 4, 17} &&
+                tiles[1].x == tiles[0].x + 1 && tiles[4].y == tiles[0].y + 1,
+            "ground: a chunk's tiles run row by row from the north-west");
+}
+
+// Wherever the eye is over a chunk (its corners and middle), at the four corners and the middle of the 23
+// wards, and wherever the city's centre has drifted from it (centreDrift, any of eight ways), all the ground
+// the city draws round that centre (groundHalf along x and z) is on the window.
+void checkReach() {
+    require(ground::groundHalf == 1584 && ground::groundHalf + ground::centreDrift < 1983,
+            "ground: the city's ground and the centre's drift stay inside two chunks");
+    const std::array<std::array<double, 2>, 5> places{
+        {{35.82, 139.56}, {35.82, 139.92}, {35.52, 139.56}, {35.52, 139.92}, {35.68, 139.76}}};
+    for (const auto& [lat, lon] : places) {
+        const auto chunk = Tile::at(at(lat, lon), z15);
+        for (const auto& [u, v] : std::array<std::array<double, 2>, 5>{
+                 {{.001, .001}, {.999, .001}, {.001, .999}, {.999, .999}, {.5, .5}}}) {
+            const Point eye = chunk.point(u, v);
+            const auto window = ground::plan(eye, 18);
+            for (int k = 0; k < 8; ++k) {
+                const auto drift = heading(float(k) * pi / 4);
+                // The drift's own length along each axis, so the eight ways reach centreDrift along x or z.
+                const float scale = ground::centreDrift / std::max(std::abs(drift.x), std::abs(drift.z));
+                const Point centre = eye + drift * scale;
+                // The square's edges every 99 m, its corners included (2 · 1584 is 32 steps).
+                for (int step = 0; step <= 32; ++step) {
+                    const float t = -ground::groundHalf + float(step) * ground::groundHalf / 16;
+                    for (const Point p :
+                         {centre + Point{t, -ground::groundHalf}, centre + Point{t, ground::groundHalf},
+                          centre + Point{-ground::groundHalf, t}, centre + Point{ground::groundHalf, t}})
+                        require(window.slot(Tile::at(p, z15)) >= 0,
+                                "ground: the city's ground lies on the window");
+                }
+            }
+        }
+    }
+}
+
+// Each 25 chunks' corners, middles and quarters, put through the shader's float arithmetic, land within a
+// quarter of a z18 pixel (some 12 cm) of where the Mercator tiles put them, near Tokyo Station and at the
+// wards' far ends alike.
+void checkMapping() {
+    const double tolerance = 1. / (4 * 256 * 8);
+    const std::array<std::array<double, 2>, 5> places{{{35.6812, 139.7671},
+                                                       {35.7487, 139.5627},
+                                                       {35.6840, 139.9180},
+                                                       {35.8170, 139.7860},
+                                                       {35.5300, 139.7600}}};
+    double worst = 0;
+    for (const auto& [lat, lon] : places) {
+        const auto window = ground::plan(at(lat, lon), 18);
+        const auto m = ground::mapping(window.origin);
+        for (int j = 0; j < ground::span; ++j)
+            for (int i = 0; i < ground::span; ++i)
+                for (const double u : {0., .25, .5, .75, 1.})
+                    for (const double v : {0., .25, .5, .75, 1.}) {
+                        const auto c = ground::locate(m, window.origin.offset(i, j).point(u, v));
+                        worst = std::max({worst, std::abs(c[0] - (i + u)), std::abs(c[1] - (j + v))});
+                    }
+    }
+    require(worst < tolerance, "ground: the mapping finds a place within a quarter of a z18 pixel");
+}
+
+// The composed picture: the north-west tile at its top left, the next east beside it, the next row below,
+// each upright; a tile with no bytes or that does not decode leaves the backing and is counted, and a
+// transparent tile shows the backing through.
+void checkCompose(const fs::path& folder) {
+    const std::array<std::array<uint8_t, 4>, 4> colours{
+        {{200, 30, 30, 255}, {30, 200, 30, 255}, {30, 30, 200, 255}, {200, 200, 30, 255}}};
+    vector<Bytes> tiles;
+    tiles.reserve(colours.size());
+    for (size_t k = 0; k < colours.size(); ++k)
+        tiles.push_back(encoded(marked(256, colours[k]), folder, "tile" + std::to_string(k) + ".png"));
+    const auto image = ground::compose(tiles, 2);
+    require(image.picture.width == 512 && image.tiles == 4 && image.missing == 0,
+            "ground: four tiles make one 512² picture");
+    for (int k = 0; k < 4; ++k) {
+        const int x = (k % 2) * 256, y = (k / 2) * 256;
+        const auto& c = colours[size_t(k)];
+        require(near(pixel(image.picture, x + 128, y + 128), {c[0], c[1], c[2], c[3]}),
+                "ground: tile i + j·n lies at column i, row j from the top left");
+        require(near(pixel(image.picture, x + 4, y + 4), {255, 255, 255, 255}) &&
+                    near(pixel(image.picture, x + 4, y + 250), {c[0], c[1], c[2], c[3]}),
+                "ground: each tile is drawn upright, its top row at the top");
+    }
+
+    Picture clear{256, 256, Bytes(size_t(256) * 256 * 4, 0)};
+    const vector<Bytes> holes{{}, Bytes{1, 2, 3, 4, 5}, tiles[1], encoded(clear, folder, "clear.png")};
+    const auto holed = ground::compose(holes, 2);
+    require(holed.missing == 2 && holed.tiles == 4, "ground: no bytes and broken bytes count as missing");
+    require(near(pixel(holed.picture, 100, 100), backing) && near(pixel(holed.picture, 356, 100), backing) &&
+                near(pixel(holed.picture, 100, 356), {30, 200, 30, 255}),
+            "ground: a missing tile leaves the backing #5d6b6e");
+    require(near(pixel(holed.picture, 356, 356), backing), "ground: a transparent tile shows the backing");
+}
+
+// The levels: 2048² down to 1 × 1 in 12, each the linear-light mean of 2 × 2 of the one before (black and
+// white make sRGB 188, not 128), as the far ground's photos.
+void checkMips() {
+    const auto levels = ground::mipChain(ground::pattern({0, 0, z15}, 18));
+    require(levels.size() == 12 && levels.front().width == 2048 && levels.back().width == 1 &&
+                levels.back().height == 1,
+            "ground: a z18 chunk has 12 levels down to 1 × 1");
+    for (size_t i = 1; i < levels.size(); ++i)
+        require(levels[i].width == levels[i - 1].width / 2, "ground: each level is half the one before");
+    require(levels[1].rgba == far::halved(levels[0]).rgba && levels[11].rgba == far::halved(levels[10]).rgba,
+            "ground: each level is the one before halved");
+    const Picture board{2, 2, {0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 255}};
+    const auto mean = ground::mipChain(board);
+    require(mean.size() == 2 && near(pixel(mean[1], 0, 0), {188, 188, 188, 255}),
+            "ground: the levels average in linear light");
+}
+
+// The made-up pattern tells east from west, south from north and one chunk from the next.
+void checkPattern() {
+    const Tile chunk{29105, 12903, z15};
+    const auto picture = ground::pattern(chunk, 16);
+    require(picture.width == 512 && pixel(picture, 400, 100)[0] > pixel(picture, 100, 100)[0] &&
+                pixel(picture, 100, 400)[1] > pixel(picture, 100, 100)[1] &&
+                pixel(picture, 100, 400)[0] == pixel(picture, 100, 100)[0],
+            "ground: the pattern's red grows to the east and its green to the south");
+    require(pixel(picture, 0, 0)[2] != pixel(ground::pattern(chunk.offset(1, 0), 16), 0, 0)[2],
+            "ground: neighbouring chunks differ in blue");
+}
+
+Result fetched(const Request& request, int missing = 0) {
+    const int n = ground::tilesAcross(request.zoom);
+    Result result{request, {}, n * n, missing, nullptr};
+    if (missing < n * n)
+        result.levels = {Picture{1, 1, {1, 2, 3, 255}}};
+    return result;
+}
+std::optional<Request> requestFor(const vector<Request>& requests, Tile chunk) {
+    for (const auto& request : requests)
+        if (request.chunk == chunk)
+            return request;
+    return std::nullopt;
+}
+
+// The chunks' state, the Web's imageryZoom / imageryStyle / imageryLoading.
+void checkLayer() {
+    const Point eye = at(35.6812, 139.7671);
+    const auto window = ground::plan(eye, 18);
+    const auto middle = window.centre();
+    // Width of a chunk east–west at the eye (m).
+    const float chunkWidth = distance(middle.point(0, .5), middle.point(1, .5));
+    const auto east = [&](int chunks) { return eye + Point{chunkWidth * float(chunks), 0}; };
+    Layer layer;
+    auto requests = layer.update(eye, Style::Pattern, 18, 0);
+    require(requests.size() == 25 && requests[0].chunk == middle && requests[0].zoom == 18,
+            "ground: every chunk is asked for, the eye's first");
+    require(
+        std::all_of(requests.begin() + 1, requests.begin() + 9,
+                    [](const Request& r) { return r.zoom == 17; }) &&
+            std::all_of(requests.begin() + 9, requests.end(), [](const Request& r) { return r.zoom == 16; }),
+        "ground: the nearer ring is asked for before the further");
+    require(layer.update(eye, Style::Pattern, 18, 0).empty(),
+            "ground: a chunk loading is not asked for again");
+    require(layer.snapshot().chunks == 0, "ground: nothing is drawn before a chunk comes");
+
+    const auto first = ground::loadPattern(requests[0]);
+    const auto before = layer.snapshot().revision;
+    require(layer.accept(first, 0), "ground: a chunk that came is drawn");
+    const auto shot = layer.snapshot();
+    require(shot.chunks == 1 && shot.tiles == 64 && shot.missing == 0 && shot.handles[12] &&
+                shot.revision > before && shot.origin == window.origin,
+            "ground: the snapshot holds the eye's chunk, its 64 tiles");
+    const auto held = shot.handles[12];
+
+    // Another style: the old photo stays until the new one comes; one of the old style coming late is
+    // dropped.
+    requests = layer.update(eye, Style::Photo, 18, 1);
+    const auto photo = requestFor(requests, middle);
+    require(
+        requests.size() == 1 && photo && photo->style == Style::Photo && photo->zoom == 18,
+        "ground: switched, a chunk drawn is asked for in the new style; those loading wait for their load");
+    require(layer.snapshot().handles[12] == held,
+            "ground: the old style's photo is drawn until the new one comes");
+    const auto below = middle.offset(0, 1);
+    require(!layer.accept(fetched({below, 17, Style::Pattern}), 1) && !layer.snapshot().handles[17],
+            "ground: a chunk of the style switched from is dropped");
+    requests = layer.update(eye, Style::Photo, 18, 1);
+    const auto again = requestFor(requests, below);
+    require(requests.size() == 1 && again && again->style == Style::Photo,
+            "ground: a dropped chunk is asked for in the new style");
+    // A load given up (cancelled) frees its chunk to be asked for again.
+    layer.release({window.origin, 16, Style::Pattern});
+    const auto freed = requestFor(layer.update(eye, Style::Photo, 18, 1), window.origin);
+    require(freed && freed->style == Style::Photo, "ground: a released chunk is asked for again");
+
+    // Not a tile came: nothing changes, and the chunk waits a minute.
+    require(!layer.accept(fetched(*photo, 64), 2) && layer.snapshot().handles[12] == held,
+            "ground: a chunk with no tile keeps what it showed");
+    require(!requestFor(layer.update(eye, Style::Photo, 18, 2 + Layer::retryAfter - 1), middle),
+            "ground: a chunk with no tile is not asked for again within a minute");
+    const auto retry = requestFor(layer.update(eye, Style::Photo, 18, 2 + Layer::retryAfter + 1), middle);
+    require(retry && *retry == *photo, "ground: a minute on, it is asked for again");
+    require(layer.accept(fetched(*retry, 10), 70) && layer.snapshot().handles[12] != held &&
+                layer.snapshot().missing == 10,
+            "ground: a chunk with some tiles is drawn, the rest counted missing");
+    const auto z18 = layer.snapshot().handles[12];
+
+    // One chunk east: the z18 chunk is one ring out and kept; two east, it falls to z16.
+    requests = layer.update(east(1), Style::Photo, 18, 71);
+    auto moved = layer.snapshot();
+    require(moved.origin == window.origin.offset(1, 0) && moved.handles[11] == z18,
+            "ground: a chunk keeps its photo in its slot as the window moves");
+    require(!requestFor(requests, middle), "ground: a z18 photo one ring out is kept (one level sharper)");
+    require(!layer.accept(fetched({window.origin, 16, Style::Photo}), 71),
+            "ground: a chunk the window has left is dropped");
+    requests = layer.update(east(2), Style::Photo, 18, 72);
+    const auto coarser = requestFor(requests, middle);
+    require(coarser && coarser->zoom == 16, "ground: two rings out the z18 photo is fetched again at z16");
+
+    // None: nothing drawn, nothing asked for; back to the photo, what was held shows again.
+    require(layer.update(east(2), Style::None, 18, 73).empty() && layer.snapshot().chunks == 0,
+            "ground: none draws and fetches nothing");
+    layer.update(east(2), Style::Photo, 18, 74);
+    require(layer.snapshot().handles[10] == z18, "ground: switched back, the photos held show again");
+}
+
+// The stream's photos from a recording: a tile saved under its address's snapshot comes back, one not saved
+// is none without an error, and a chunk with one of its four tiles is drawn with three missing.
+void checkPhotoStream(const Catalog& catalog, const fs::path& folder) {
+    const auto recording = folder / "tiles";
+    fs::create_directories(recording);
+    const Tile chunk = Tile::at({}, z15);
+    const auto tiles = ground::children(chunk, 16);
+    const auto saved = encoded(marked(256, {90, 120, 60, 255}), folder, "saved.png");
+    {
+        const Fetch names(recording);
+        std::ofstream file(names.snapshot(ground::url(Style::Photo, tiles[0])), std::ios::binary);
+        file.write(reinterpret_cast<const char*>(saved.data()), std::streamsize(saved.size()));
+    }
+    Stream stream(catalog, recording, true);
+    const auto bytes = stream.photos(Style::Photo, tiles);
+    require(bytes.size() == 4 && bytes[0] == saved && bytes[1].empty() && bytes[3].empty(),
+            "ground: a recorded photo comes back and an unrecorded one is none");
+    const auto none = stream.photos(Style::Pattern, tiles);
+    require(std::all_of(none.begin(), none.end(), [](const Bytes& b) { return b.empty(); }),
+            "ground: the pattern fetches nothing");
+    const auto result = ground::load(stream, {chunk, 16, Style::Photo});
+    require(!result.failed() && result.tiles == 4 && result.missing == 3 && result.levels.size() == 10 &&
+                near(pixel(result.levels[0], 128, 128), {90, 120, 60, 255}) &&
+                near(pixel(result.levels[0], 384, 128), backing),
+            "ground: a chunk is composed of the tiles to be had, the backing for the rest");
+    require(ground::load(stream, {chunk, 16, Style::Plateau}).failed(),
+            "ground: a chunk not a tile of which was recorded fails");
+    stream.cancel();
+    bool threw = false;
+    try {
+        stream.photos(Style::Photo, tiles);
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    require(threw, "ground: a cancelled stream throws rather than give empty photos");
+}
+} // namespace
+
+void checkGround(const Catalog& catalog) {
+    const auto folder = fs::temp_directory_path() / ("ground-" + Trace::id());
+    fs::create_directories(folder);
+    checkRules();
+    checkPlan();
+    checkReach();
+    checkMapping();
+    checkCompose(folder);
+    checkMips();
+    checkPattern();
+    checkLayer();
+    checkPhotoStream(catalog, folder);
+    fs::remove_all(folder);
+}
