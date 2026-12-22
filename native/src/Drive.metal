@@ -555,10 +555,16 @@ constant uint allSamples=0xffffffffu;
 // ordered dither between two counts, starting at a sample that turns from pixel to pixel. Why not a
 // share of all the pixel's samples: a ribbon 1.5 px wide covers some samples of each pixel only, and
 // the kept ones then fell outside it in some pixels, dotting a near wire with gaps.
-constant float bayer[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+// The 4×4 Bayer rank comes from the bits of x^y and y (0 8 2 10 / 12 4 14 6 / 3 11 1 9 / 15 7 13 5).
+// Why not a table: Metal's shader validation reports every read of a program-scope constant array
+// here as an invalid constant load and aborts the frame, though the index stays in 0…15.
+uint bayerRank(uint2 px) {
+    const uint mixed=px.x^px.y;
+    return ((mixed&1u)<<3)|((px.y&1u)<<2)|(mixed&2u)|((px.y>>1)&1u);
+}
 uint wireSamples(Varying v,uint covered) {
     const uint2 px=uint2(v.position.xy)&3u;
-    const float dither=(bayer[px.y*4u+px.x]+.5)/16.;
+    const float dither=(float(bayerRank(px))+.5)/16.;
     const uint inside=popcount(covered&((1u<<uint(WIRE_SAMPLES))-1u));
     uint left=min(uint(v.uv.y*float(inside)+dither),inside);
     uint kept=0u;

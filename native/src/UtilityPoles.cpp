@@ -404,7 +404,7 @@ class Planner {
             if (overPlot)
                 return std::nullopt;
             const float overhead = city.ceiling(mid);
-            const bool underDeck = overhead > ground - .5f && overhead < ground + height;
+            const bool underDeck = overhead > ground - SPAN_DECK_BELOW && overhead < ground + height;
             if (underDeck)
                 return std::nullopt;
         }
@@ -676,7 +676,7 @@ vector<WireRun> wireRuns(const Plan& plan) {
     // The classes held at about the same distance from the axis are one line.
     vector<float> offsets;
     for (const auto& hold : wireHolds()) {
-        const float z = std::round(hold.z * 10) / 10;
+        const float z = std::round(hold.z * WIRE_RUN_ROUND) / WIRE_RUN_ROUND;
         if (std::find(offsets.begin(), offsets.end(), z) == offsets.end())
             offsets.push_back(z);
     }
@@ -696,8 +696,8 @@ float sagAt(float t, float length, float ratio) {
 }
 float lowestOfSpan(float ya, float yb, float length, float ratio) {
     float low = 1e30f;
-    for (int k = 0; k <= 32; ++k) {
-        const float t = float(k) / 32;
+    for (int k = 0; k <= LOWEST_STEPS; ++k) {
+        const float t = float(k) / LOWEST_STEPS;
         low = std::min(low, ya + (yb - ya) * t - sagAt(t, length, ratio));
     }
     return low;
@@ -753,11 +753,11 @@ vector<Wire> wiresBetween(const Site& a, const Site& b) {
     return high;
 }
 
-Clearance clearanceOf(const City& city, const vector<Wire>& wires) {
+Clearance clearanceOf(const City& city, const vector<Wire>& wires, int steps) {
     Clearance out;
     for (const auto& wire : wires)
-        for (int k = 0; k <= CLEARANCE_STEPS; ++k) {
-            const float t = float(k) / CLEARANCE_STEPS;
+        for (int k = 0; k <= steps; ++k) {
+            const float t = float(k) / float(steps);
             const Point p = mix(wire.a, wire.b, t);
             const float clear =
                 wire.ya + (wire.yb - wire.ya) * t - 4 * wire.sag * t * (1 - t) - city.surfaceHeight(p);

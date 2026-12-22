@@ -472,7 +472,7 @@ Json auditWires(const Scene& scene, const City& city, Point center, float radius
             continue;
         ++spans;
         crossings += int(span.crossing);
-        const auto clear = poles::clearanceOf(city, poles::wiresOf(plan, span));
+        const auto clear = poles::clearanceOf(city, poles::wiresOf(plan, span), poles::AUDIT_CLEARANCE_STEPS);
         if (clear.lowest < lowest) {
             lowest = clear.lowest;
             lowestAt = clear.at;

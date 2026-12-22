@@ -159,11 +159,14 @@ vector<Wire> wiresBetween(const Site& a, const Site& b);
 // the middle, where the sag is deepest, and are 5.6 m apart at most, about the DEM's sample (4.8 m at
 // z15). Why not 16: twice the plan's time for ground the DEM does not resolve.
 inline constexpr int CLEARANCE_STEPS = 8;
+// The audit looks at four times the pieces (1.4 m apart at most). Why not the plan's eight: the audit
+// would then see only the points the plan already kept over 5 m, and a crest between them would pass.
+inline constexpr int AUDIT_CLEARANCE_STEPS = 32;
 struct Clearance {
     float lowest = 1e6f, power = 1e6f;
     Point at;
 };
-Clearance clearanceOf(const City& city, const vector<Wire>& wires);
+Clearance clearanceOf(const City& city, const vector<Wire>& wires, int steps = CLEARANCE_STEPS);
 // The 引込線 from the lowest 低圧 hold to its wall.
 Wire wireOf(const Plan& plan, const Drop& drop);
 // How many of the plan's poles no span reaches.
