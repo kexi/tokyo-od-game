@@ -11,7 +11,7 @@
 //   pnpm exec tsx scripts/qa/memory-buildings.ts --label L [--base URL] [--seconds S]
 //     [--route wards|lat,lon;lat,lon;…] [--step 300] [--every 10] [--sample-every S] [--title] [--start lat,lon]
 //     [--view near|medium|far] [--mobile] [--heap-limit MB] [--sample held,used,heap,backing]
-//     [--shots all|200,230] [--counts] [--alloc FROM,TO] [--snapshot-at T1,T2] [--census-at T1,T2] [--trace-removals] [--query k=v]
+//     [--shots all|200,230] [--counts] [--alloc FROM,TO] [--snapshot-at T1,T2] [--query k=v]
 //     [--prebuild on|off]
 //
 // --prebuild writes 画質 › シェーダーの事前作成 to the page's saved 画質 (localStorage tod.graphics)
@@ -114,47 +114,8 @@ const shotTimes = isEveryShot ? [] : (shotsFlag ?? "").split(",").filter(Boolean
 const WATCH = `(() => {
   if (window.__mem) return;
   const m = (window.__mem = { usedMb: 0, usedPeakMb: 0, fullFrames: 0, frames: 0, loads: 0, disposes: 0, farLoads: 0, farDisposes: 0, hooked: null, farHooked: null, gaps: [], last: 0, skip: true });
-  // Render pipelines the backend builds (pipelineCount.ts): a pipeline thrown away with its last
-  // render object and built again shows here as a hitch would.
+  // The render pipelines made (pipelineCount.ts): one made in play shows here as a hitch would.
   ${COUNT_PIPELINES};
-  // And what each was built for (the census and the run's pipelineLog count them by material and
-  // model), wrapped around the counter under its own guard.
-  const backend = __game.renderer.backend;
-  if (backend && !backend.__logged) {
-    const build = backend.createRenderPipeline.bind(backend);
-    m.pipelineLog = [];
-    backend.createRenderPipeline = (...args) => {
-      const ro = args[0]; let top = ro?.object; while (top?.parent) top = top.parent;
-      // The object by its own name or the nearest named parent's, the material by type and name.
-      const mesh = ro?.object; let named = mesh; while (named && !named.name && named.parent) named = named.parent;
-      const made = mesh ? ((named?.name || "") + "/" + (mesh.name || (mesh.geometry?.type ?? mesh.type))) : "?";
-      const material = ro?.material ? ro.material.type + ":" + (ro.material.name || "") : "?";
-      // Third: the kind (pipelineCount.ts), which tells the shadow pass from the object's own material.
-      const kind = window.__pipelineKind ? window.__pipelineKind(ro, __game) : "?";
-      m.pipelineLog.push([performance.now(), material + " | " + made + (top?.isScene ? "" : " (floating)"), kind]);
-      return build(...args);
-    };
-    backend.__logged = true;
-  }
-  // Marks every object given dispose() (the census tells retired objects from ones never retired).
-  let proto = Object.getPrototypeOf(__game.scene);
-  while (proto && !Object.prototype.hasOwnProperty.call(proto, "traverse")) proto = Object.getPrototypeOf(proto);
-  if (proto && !proto.__marked) {
-    const dispose = proto.dispose;
-    proto.dispose = function () { this.__retiredAt = performance.now(); return dispose.call(this); };
-    proto.__marked = true;
-    // --trace-removals: who took each object out (the first frames of the game's code; the dev
-    // server's names are readable), for the census of floating ones.
-    const remove = proto.remove;
-    proto.remove = function (...objects) {
-      if (window.__traceRemovals) {
-        const frames = new Error().stack.split("\\n").slice(2).map((s) => s.trim().replace(/^at /, "").replace(/\\?[^:)]*/, "").replace(/https?:\\/\\/[^/]+\\/tokyo-od-game\\//, ""));
-        const by = frames.filter((s) => !/node_modules|three|Object3D/.test(s)).slice(0, 3).join(" < ");
-        for (const o of objects) o.__removedBy = by;
-      }
-      return remove.apply(this, objects);
-    };
-  }
   const tick = (now) => {
     // Frame gaps; the one across the probe's forced GC (skip, set before it) is not the game's.
     if (!m.skip && m.last) {
@@ -215,8 +176,6 @@ const COUNTS = `(() => {
   return { counts: {
     objects, lights, topChildren: top.slice(0, 8),
     geometries: read(() => g.renderer.info.memory.geometries), textures: read(() => g.renderer.info.memory.textures),
-    // three's own set of render objects (RenderObjects._renderObjects, 0.186): read here only, never by the game.
-    renderObjects: read(() => g.renderer._objects._renderObjects.size),
     pipelines: read(() => window.__pipelines.n),
     bodies: read(() => g.world.bodies.len()), colliders: read(() => g.world.colliders.len()),
     cars, pedestrians: read(() => g.pedestrians.list.length), licenseLog: read(() => g.law.state.log.length),
@@ -225,7 +184,6 @@ const COUNTS = `(() => {
 const isCounted = argv.includes("--counts");
 let pipelineLog: Array<[number, string, string?]> = [];
 let longFrames: Array<[number, number]> = [];
-const isTracingRemovals = argv.includes("--trace-removals");
 
 /**
  * --alloc FROM,TO: the sampling heap profiler between those seconds; what it reports is what was
@@ -236,48 +194,6 @@ const isTracingRemovals = argv.includes("--trace-removals");
  */
 const allocWindow = flag("alloc")?.split(",").map(Number) ?? null;
 const snapshotTimes = (flag("snapshot-at") ?? "").split(",").filter(Boolean).map(Number);
-/**
- * --census-at T1,T2: once at each of those seconds, the render objects whose object no longer reaches a scene
- * (floating: taken out but still held by the renderer), counted by what the top parent looks like
- * (a person by its part names, a car, anything else), by mesh name and by pass (camera, context).
- * Why the parts' names: a retired model has no other mark, and human.glb's parts are named.
- */
-const censusTimes = (flag("census-at") ?? "").split(",").filter(Boolean).map(Number);
-const censusesTaken = new Set<number>();
-const census: Array<Record<string, unknown>> = [];
-const CENSUS = `(() => {
-  const set = __game.renderer._objects._renderObjects;
-  const topOf = (o) => { while (o.parent) o = o.parent; return o; };
-  const kindOf = (root) => {
-    let isPerson = false; let isCar = false;
-    root.traverse((o) => { const n = o.name || ""; if (/Torso|Head|Thigh|UpperArm/.test(n)) isPerson = true; if (/wheel|tire|body|car|bumper/i.test(n)) isCar = true; });
-    return isPerson ? "person" : isCar ? "car" : "other";
-  };
-  // Unnamed meshes go by their material and geometry (what they are made of is all there is to go by).
-  const signature = (root) => { const names = []; let made = ""; root.traverse((c) => { if (names.length < 4 && c.isMesh && c.name) names.push(c.name); if (!made && c.isMesh) made = (c.material?.name || c.material?.type || "?") + "/" + (c.geometry?.type || "?"); }); return (root.name || root.type) + "[" + (names.length ? names.join(",") : made) + "]"; };
-  const add = (m, k) => m.set(k, (m.get(k) || 0) + 1);
-  const byKind = new Map(), byMesh = new Map(), byPass = new Map(), byRoot = new Map(), rootsBy = new Map(), byRemoval = new Map(); const roots = new Set();
-  let total = 0, floating = 0;
-  for (const ro of set) {
-    total++;
-    const root = topOf(ro.object);
-    if (root.isScene) continue;
-    floating++;
-    // retired: the object had dispose() (its render object was made again after); never: it did not.
-    const mark = ro.object.__retiredAt ? " retired" : " never";
-    const kind = kindOf(root) + mark;
-    add(byKind, kind); add(byMesh, kind + ":" + (ro.object.name || ro.object.type));
-    add(byPass, (ro.camera?.name || ro.camera?.type || "?") + " ctx" + (ro.context?.id ?? "?")); add(byRoot, signature(root) + mark);
-    if (!roots.has(root)) { roots.add(root); add(rootsBy, signature(root) + mark); }
-    add(byRemoval, signature(root) + " <= " + (root.__removedBy || "(no removal seen)"));
-  }
-  // Pipelines built since the last census, by what they were for.
-  const log = window.__mem.pipelineLog || []; const since = window.__mem.censusAt || 0; const pipelinesBy = new Map();
-  for (const [at, key] of log) if (at >= since) add(pipelinesBy, key);
-  window.__mem.censusAt = performance.now();
-  const top = (m) => [...m].toSorted((a, b) => b[1] - a[1]).slice(0, 12);
-  return { total, floating, floatingRoots: roots.size, byKind: top(byKind), byMesh: top(byMesh), byPass: top(byPass), byRoot: top(byRoot), rootsBy: top(rootsBy), byRemoval: [...byRemoval].toSorted((a, b) => b[1] - a[1]).slice(0, 25), pipelinesBy: [...pipelinesBy].toSorted((a, b) => b[1] - a[1]).slice(0, 20) };
-})()`;
 const snapshotsTaken = new Set<number>();
 let isAllocating = false;
 type AllocNode = {
@@ -361,7 +277,6 @@ try {
     const isReady = (await b.evaluate("window.__game?.getState()").catch(() => null)) === "ready";
     if (isReady) break;
   }
-  if (isTracingRemovals) await b.evaluate("window.__traceRemovals = true");
   await b.evaluate(WATCH);
   if (!isTitle) {
     await b.evaluate("window.__game.start()");
@@ -429,12 +344,6 @@ try {
         allocDone = { t, ...summariseAlloc(profile.head) };
         process.stdout.write(`${JSON.stringify({ t, alloc: "stopped", totalMB: allocDone.totalMB })}\n`);
       }
-      for (const at of censusTimes.filter((x) => t >= x && !censusesTaken.has(x))) {
-        censusesTaken.add(at);
-        const counted = { t, ...(await b.evaluate<Record<string, unknown>>(CENSUS)) };
-        census.push(counted);
-        process.stdout.write(`${JSON.stringify({ census: counted })}\n`);
-      }
       for (const at of snapshotTimes.filter((x) => t >= x && !snapshotsTaken.has(x))) {
         snapshotsTaken.add(at);
         const file = join(outDir, `${label}.t${at}.heapsnapshot`);
@@ -451,7 +360,9 @@ try {
   if (isCounted) {
     pipelineLog =
       (await b
-        .evaluate<Array<[number, string, string?]>>("window.__mem.pipelineLog || []")
+        .evaluate<Array<[number, string, string?]>>(
+          "(({ at, labels, kinds }) => at.map((t, i) => [t, labels[i], kinds[i]]))(window.__pipelines)",
+        )
         .catch(() => [])) ?? [];
     longFrames =
       (await b.evaluate<Array<[number, number]>>("window.__mem.longFrames || []").catch(() => [])) ?? [];
@@ -475,7 +386,6 @@ const out = {
   crashed,
   slopes: slopeSummary(samples as MemorySample[]),
   alloc: allocDone,
-  census,
   pipelineLog,
   pipelinesByKind: countKinds(
     pipelineLog.map((row) => row[0]),

@@ -72,6 +72,8 @@ sources:
     author: claude-opus-5-5/1m
 ---
 
+2026-12-22 の時点では履歴: 下の「宙に浮いた控え」は three.js の RenderObjects のことで、今のレンダラーは物ごとの控えを持たない。`memory-buildings.ts` の `--census-at`・`--trace-removals` と `renderObjects` の数は削除した（最後の版は git の 9501f48）。
+
 # 公開の版では、今の道具で測れない
 
 - `window.__game`（`scene`・`buildings`・`debug.roads.warp` ほか）は `src/main.ts` の `if (import.meta.env.DEV)` の中で作られ、本番のビルドからは消える。`vite build` の出力に `__game` は 1 件も無い。[^m11-bundle]

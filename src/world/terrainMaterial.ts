@@ -25,11 +25,9 @@ import { groundNightLuxNode, lampSpill } from "./nightSpill";
 
 /**
  * The map a chunk draws with until its photo arrives: one white texel, which times the grey colour
- * draws the grey ground as before. How it keeps the program: three (0.186) keys it by whether there
- * is a map, its mapping and, on WebGPU, its filters and wraps, not by which texture it is
- * (RenderObject.getMaterialCacheKey). The colour space is baked into the sampling code without being
- * in that key, so the texel is sRGB like the photo: another one would leave the photo decoded as the
- * texel. Filters, mipmaps and flipY are set as Terrain.loadImagery's CanvasTexture has them too.
+ * draws the grey ground as before. How it keeps the program: the shader's text says only that there
+ * is a map, not which (src/gpu/program.ts). Colour space, filters, mipmaps and flipY are set as
+ * Terrain.loadImagery's CanvasTexture has them.
  */
 const WHITE_MAP = new DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 WHITE_MAP.magFilter = LinearFilter;
@@ -47,11 +45,7 @@ const waterMask = context(waterSample, {
 
 /**
  * Share shader code while the material reference keeps each chunk's current mask separate.
- * How: three's materialReference reads `terrainWaterMap` from the material being drawn (each render
- * object's own binding), as three's own `map` does. The premise: terrain chunks cast no shadow. In a
- * shadow pass the material drawn is three's shadow material, which has no `terrainWaterMap`, so the
- * mask would break there without a word; a chunk that casts shadows needs a maskShadowNode made with
- * a reference bound to its own material (as Renderer._getShadowNodes does for `map`).
+ * How: materialReference reads `terrainWaterMap` from the material being drawn, as `map` is read.
  */
 export function bindTerrainMask(material: MeshStandardNodeMaterial, mask: Texture): void {
   // A per-chunk TextureNode in maskNode would give identical shaders different cache keys.
@@ -63,7 +57,7 @@ export function bindTerrainMask(material: MeshStandardNodeMaterial, mask: Textur
 
 /**
  * No land-use area over the chunk: one empty RGBA texel (landuseData.ts), filtered like the masks
- * that replace it so the program stays the same (three keys WebGPU programs by the sampler).
+ * that replace it as every chunk's is.
  */
 const NO_LANDUSE = new DataTexture(new Uint8Array(4), 1, 1, RGBAFormat);
 NO_LANDUSE.magFilter = LinearFilter;
@@ -108,7 +102,7 @@ function hardShare(weights: GroundWeights): Node<"float"> {
 
 let groundNode: Node<"vec4"> | null = null;
 /**
- * The colour every chunk draws with: the ground materials near the camera, the photo (three's
+ * The colour every chunk draws with: the ground materials near the camera, the photo (the
  * colour times map, so the grey before it comes) far away (groundMaterials.ts). It also leaves the
  * hard-surface share for the lamps' light (terrainNight).
  * Why one node for every chunk: as with the water mask, a node per chunk would give each chunk its
@@ -142,8 +136,8 @@ function terrainNight(): Node<"vec3"> {
  * A new chunk's material: the grey ground of before, already built as the photo's program (the white
  * map and the shared water mask, here the dry texel), so the photo only changes values.
  * Why not start without a map and mask and set needsUpdate when the photo comes (as before): that
- * changes the program's key, and three builds the new program synchronously inside the frame that
- * first draws the chunk with its photo.
+ * changes the program, and a new one is built inside the frame that first draws the chunk with its
+ * photo.
  */
 export function createTerrainMaterial(dry: Texture): MeshStandardNodeMaterial {
   const material = new MeshStandardNodeMaterial({
