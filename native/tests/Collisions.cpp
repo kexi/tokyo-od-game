@@ -1307,15 +1307,15 @@ void checkConvergingTurn() {
         const float x0 = road.laneOffset(1, 0), radius = 12, bend = 1.75f - radius;
         Route path;
         const auto add = [&](Point p, Point d) { path.append(p, graph.locate(p, 5, d).step); };
-        for (float z = from; z < bend; z += 1)
-            add({x0, z}, {0, 1});
+        for (int z = int(from); float(z) < bend; ++z)
+            add({x0, float(z)}, {0, 1});
         for (int k = 0; k <= 12; ++k) {
             const float a = float(k) / 12 * float(pi) * .5f;
             add({x0 - radius + radius * std::cos(a), bend + radius * std::sin(a)},
                 {-std::sin(a), std::cos(a)});
         }
-        for (float x = x0 - radius - 1; x > -150; x -= 1)
-            add({x, 1.75f}, {-1, 0});
+        for (int k = 1; x0 - radius - float(k) > -150; ++k)
+            add({x0 - radius - float(k), 1.75f}, {-1, 0});
         Traffic traffic;
         traffic.replenish = 60;
         Traffic::Driver car;
@@ -1335,7 +1335,8 @@ void checkConvergingTurn() {
             player.p = own.sample(stand);
             player.yaw = yawOf(own.tangent(stand));
             traffic.tick(city, {player, 0}, t, 1.f / 30);
-            for (float margin = .05f; margin < closest; margin += .05f) {
+            for (int step = 1; float(step) * .05f < closest; ++step) {
+                const float margin = float(step) * .05f;
                 const VehicleBody wider{playerBody.halfLength + margin, playerBody.halfWidth + margin};
                 if (BodySweep(other.pose, other.pose, other.dimensions()).vehicle(player, wider)) {
                     closest = margin;

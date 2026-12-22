@@ -631,7 +631,9 @@ float convergingSpeed(const Traffic::Driver& agent, const Pose& player) {
     const VehicleBody wider{playerBody.halfLength + clearance, playerBody.halfWidth + clearance};
     const float reach = std::min(guide.remaining(), lookLeastM + agent.speed * lookSeconds);
     BodySweep sweep(agent.pose.p, dir, agent.pose.height, body);
-    for (float d = stepM; d <= reach; d += stepM) {
+    const int steps = int(reach / stepM);
+    for (int i = 1; i <= steps; ++i) {
+        const float d = float(i) * stepM;
         sweep.destination = guide.route.sample(guide.along + d);
         sweep.finish = guide.direction(d);
         const bool meets = sweep.vehicle(player, wider).has_value();
