@@ -792,7 +792,7 @@ const colourSlots = Array.from({ length: MAX_LIGHTS }, () => new Vector4());
  * stRain: the share of ripple cells with a drop. stFar, stFarLight: the average light of the lamps
  * not in the list, on the streets beyond them (farLight).
  */
-const UNIFORMS = {
+export const STREET_LIGHT_UNIFORMS = {
   stLight: uniformArray<"vec4">(lightSlots, "vec4").setGroup(renderGroup),
   stColor: uniformArray<"vec4">(colourSlots, "vec4").setGroup(renderGroup),
   stState: uniform(new Vector4()).setGroup(renderGroup),
@@ -996,7 +996,7 @@ function buildStreetNodes(
 }
 
 /** Cut-off luminaire by cos γ from the nadir (luminaire() above). */
-const luminaireNode = (c: Node<"float">) =>
+export const luminaireNode = (c: Node<"float">) =>
   c
     .mul(c)
     .oneMinus()
@@ -1388,6 +1388,8 @@ const lampSet = (lamps: Lamp[], heads: Head[], body: RAPIER.RigidBody | null): L
  * 道路照明 along the road graph: instanced poles and luminaires (two draw calls), solid poles, and
  * each frame the nearest lamps, signal heads and car lamps written into the street shading.
  */
+const UNIFORMS = STREET_LIGHT_UNIFORMS;
+
 export class StreetLights {
   /** Debug switch (window.__game.streetLights.enabled) for A/B frame timing. */
   enabled = true;

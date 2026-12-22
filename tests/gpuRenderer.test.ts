@@ -5,6 +5,7 @@ import {
   Group,
   InstancedMesh,
   KEEP_ALL,
+  KEEP_DEPTH,
   KEEP_PICTURE,
   KEEP_SAMPLES,
   Mesh,
@@ -290,6 +291,7 @@ describe("what a pass keeps for the next", () => {
   it.each([
     [KEEP_ALL, "store", "store"],
     [KEEP_SAMPLES, "store", "discard"],
+    [KEEP_DEPTH, "discard", "store"],
     [KEEP_PICTURE, "discard", "discard"],
   ])("stores the samples and the depth as asked (%o)", (keep, colour, depth) => {
     renderer.render(new Scene(), camera, keep);

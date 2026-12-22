@@ -234,6 +234,7 @@ export const en: Messages = {
   "graphics.shadows": "Shadows",
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
+  "graphics.streetAir": "Light shafts and lamp haze",
   "graphics.lensFlare": "Lens flare",
   "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",

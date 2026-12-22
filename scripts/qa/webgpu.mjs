@@ -129,7 +129,7 @@ async function checkSky() {
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     const encoder = r.device.createCommandEncoder();
-    const source = { texture: r.backend.get(view.target.texture).texture };
+    const source = { texture: r.gpuTexture(view.target.texture) };
     encoder.copyTextureToBuffer(source, { buffer, bytesPerRow }, [width, height]);
     r.device.queue.submit([encoder.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);
@@ -159,6 +159,85 @@ async function checkSky() {
   return worst;
 }
 
+/**
+ * The air's sunlight (src/world/streetAir.ts) in the open and under a roof that shades the whole view, on
+ * a target of one sample and of four, against the integral it stands for: the largest difference as a
+ * share of the open air's light. The whole way is checked: the depth read, the shadow map, the march.
+ */
+async function checkStreetAir() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { ATMOSPHERE } = await import("./src/world/atmosphere.ts");
+  const { hazePhase } = await import("./src/world/airModel.ts");
+  const air = await import("./src/world/streetAir.ts");
+  const WALL = 60;
+  const results = [];
+  for (const antialias of [false, true]) {
+    const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias });
+    await r.init();
+    r.setSize(64, 32);
+    r.shadowMap.enabled = true;
+    const composer = new FrameComposer(r);
+    const pass = new air.StreetAir(r, composer.target);
+    composer.streetPasses.push(pass);
+    const scene = new gpu.Scene();
+    const sun = new gpu.DirectionalLight(0xffffff, 3);
+    sun.castShadow = true;
+    sun.position.set(0, 600, 0);
+    sun.shadow.mapSize.set(512, 512);
+    Object.assign(sun.shadow.camera, { left: -140, right: 140, top: 140, bottom: -140, near: 10, far: 1500 });
+    const box = new gpu.BoxGeometry(1, 1, 1);
+    const wall = new gpu.Mesh(box, new gpu.MeshBasicMaterial({ color: 0x000000 }));
+    wall.scale.set(400, 400, 1);
+    wall.position.z = -WALL - 0.5;
+    const roof = new gpu.Mesh(box, wall.material);
+    roof.scale.set(270, 1, 270);
+    roof.position.y = 100;
+    roof.castShadow = true;
+    scene.add(sun, sun.target, wall, roof);
+    const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
+    camera.updateMatrixWorld();
+    ATMOSPHERE.fogHaze.set(1.4e-4, 1.4e-4, 1.4e-4);
+    ATMOSPHERE.fogHazeLight.set(6, 5, 3);
+    ATMOSPHERE.fogSun.set(0, 1, 0);
+    GRAPHICS.settings.streetAir = "high";
+    const extra = air.streetHaze(1.4e-4, air.STREET_VISIBILITY);
+    const phase = (1 - air.EVEN_SHARE) * hazePhase(0) + air.EVEN_SHARE / (4 * Math.PI);
+    const wanted = (lit) => {
+      let sum = 0;
+      for (let x = 0.05; x < WALL; x += 0.1)
+        sum += air.shaftWeight(lit, extra, air.shaftFade(x)) * Math.exp(-1.4e-4 * (1 + extra) * x) * 0.1;
+      return sum * 1.4e-4 * phase * 5;
+    };
+    for (const lit of [1, 0]) {
+      roof.visible = lit === 0;
+      pass.update(camera, { sun, hasShadows: true, openness: 1, headlamps: [] });
+      composer.begin();
+      composer.drawWorld(scene, camera, true);
+      composer.street(true);
+      const { width, height, texture } = pass.target;
+      const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
+      const buffer = r.device.createBuffer({
+        size: bytesPerRow * height,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      });
+      const encoder = r.device.createCommandEncoder();
+      const source = { texture: r.gpuTexture(texture) };
+      encoder.copyTextureToBuffer(source, { buffer, bytesPerRow }, [width, height]);
+      r.device.queue.submit([encoder.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const halves = new Uint16Array(buffer.getMappedRange());
+      const at = ((height / 2) * bytesPerRow) / 2 + (width / 2) * 4;
+      const light = gpu.DataUtils.fromHalfFloat(halves[at + 1]);
+      const depth = gpu.DataUtils.fromHalfFloat(halves[at + 3]);
+      buffer.destroy();
+      results.push({ antialias, lit, off: Math.abs(light - wanted(lit)) / wanted(1), depth });
+    }
+  }
+  return results;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -172,12 +251,18 @@ try {
   const sky = await browser.evaluate(`(${checkSky.toString()})()`);
   for (const { elevation, most } of sky)
     assert.ok(most < 0.03, `the sky at ${elevation}°: GPU and CPU differ by ${most}`);
+  const air = await browser.evaluate(`(${checkStreetAir.toString()})()`);
+  for (const { antialias, lit, off, depth } of air) {
+    const where = `${lit ? "open" : "shaded"} air, ${antialias ? 4 : 1} samples`;
+    assert.ok(off < 0.03, `${where}: GPU and CPU differ by ${off}`);
+    assert.ok(Math.abs(depth - 60) < 0.2, `${where}: the wall 60 m off reads ${depth}`);
+  }
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify({ ...result, sky }) + "\n");
+  process.stdout.write(JSON.stringify({ ...result, sky, air }) + "\n");
 } finally {
   await browser.close();
 }

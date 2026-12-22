@@ -626,6 +626,29 @@ class Texture3DNode extends TextureNode {
     return "3d";
   }
 }
+/**
+ * The depth a render target holds (RenderTarget `readsDepth`), for a full-screen pass drawn after what
+ * wrote it: reversed, 1 at the near plane and 0 where nothing was drawn. It has no sampler: a
+ * multisampled texture can only be read texel by texel.
+ */
+export class DepthNode extends TextureNode {
+  constructor(readonly target: { readonly texture: Texture; readonly samples: number }) {
+    super(target.texture);
+  }
+  /** The depth of the pixel's first sample at whole-pixel coordinates. */
+  load(pixel: Expr): Expr {
+    return new Expr(
+      "float",
+      // How: the last argument is the sample of a multisampled texture, the mip level of another.
+      (w) => "textureLoad(tex" + textureSlot(w, this) + ",vec2i(" + w.emit(pixel) + "),0)",
+    );
+  }
+}
+function textureSlot(w: Writer, node: TextureNode) {
+  const list = w.inputs.textures;
+  const i = list.indexOf(node);
+  return i < 0 ? list.push(node) - 1 : i;
+}
 let placeholder: Texture | null = null;
 function placeholderTexture(): Texture {
   placeholder ??= new textureClass!();
@@ -641,9 +664,7 @@ class Sample extends Expr {
   private slice?: Expr;
   constructor(source: TextureNode, coord: Expr) {
     super("vec4", (w) => {
-      const list = w.inputs.textures;
-      let i = list.indexOf(source);
-      if (i < 0) i = list.push(source) - 1;
+      const i = textureSlot(w, source);
       const args = ["tex" + i, "smp" + i, w.emit(coord)];
       if (this.slice) args.push("i32(" + w.emit(this.slice) + ")");
       if (this.lod) args.push(w.emit(this.lod));
@@ -665,6 +686,12 @@ export const texture3D = (t: Texture, at?: Expr) => new Texture3DNode(t, at ?? r
 export function materialReference(property: string, _type: "texture") {
   return new MaterialTextureNode(property);
 }
+/**
+ * How much of the sun reaches a point of the world (0–1), by the shadow map: 1 beyond the map's reach and
+ * where shadows are off. In a full-screen pass, only with the quad's `sun` set (QuadMesh).
+ */
+export const sunVisibility = (at: Expr) =>
+  new Expr("float", (w) => "visibility(" + w.emit(at) + ",vec3f(0))");
 /** three's context(): here only a texture's getUV, which samples it there. */
 export function context(node: Expr, options: { getUV?: () => Expr }) {
   const isTexture = node instanceof TextureNode && options.getUV !== undefined;
