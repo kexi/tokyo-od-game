@@ -4,6 +4,74 @@
   "type": "object",
   "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
   "properties": {
+    "judged": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Places of the made-up chains judged round the City's centre (chain_spots_placed)."
+    },
+    "built": {
+      "type": "object",
+      "properties": {
+        "front": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pole": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "canopy": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["front", "pole", "canopy"],
+      "additionalProperties": false,
+      "description": "Made-up chains' places by what stands there: a store front or a station's band, a pole sign, a canopy."
+    },
+    "skippedSpots": {
+      "type": "object",
+      "properties": {
+        "no-street": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-ground": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "far": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-room": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "covered": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["no-street", "no-ground", "far", "no-room", "covered"],
+      "additionalProperties": false,
+      "description": "Made-up chains' places left with nothing, by the reason (chainSpotsPlan.ts SkipReason)."
+    },
+    "solids": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Parts of the made-up chains' fronts that cars hit, each walled."
+    },
+    "guardMoved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot (chain_spots_placed)."
+    },
+    "guardDropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Web's rules let stand that the Mac's foot guard left with no place (chain_spots_placed)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -75,6 +143,21 @@
       "additionalProperties": {
         "type": "string"
       }
+    },
+    "trafficDensity": {
+      "type": "string",
+      "minLength": 1,
+      "description": "画質 › 車と歩行者の数 the traffic was spawned at (graphics.ts's traffic row: many, normal, few; traffic_spawned)"
+    },
+    "carShare": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "The share of the Mac's car caps the spawn used: device.ts TRAFFIC maxAiCars over normal's. A reset spawns up to 62 at a share of at most 1 (many spawns normal's 62 and tick tops it up), tick keeps 60 at the full share (traffic_spawned)"
+    },
+    "peopleShare": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The share of the Mac's pedestrian caps (52 on the crossings, 95 filled, 65 kept) the spawn used: device.ts TRAFFIC crowdScale over normal's (traffic_spawned)"
     },
     "changed": {
       "type": "string",
@@ -1087,6 +1170,10 @@
           "enum": ["full", "simple", "off"],
           "description": "画質 › 雨の路面 during the run (--wet-roads; the 高 preset's full when omitted)"
         },
+        "traffic": {
+          "enum": ["many", "normal", "few"],
+          "description": "画質 › 車と歩行者の数 the trip was recorded with (--traffic; the 高 preset's normal when omitted)"
+        },
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"
@@ -1875,6 +1962,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["traffic_spawned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["trafficDensity", "carShare", "peopleShare", "cars", "pedestrians", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["captured"]
         },
         "level": {
@@ -2435,7 +2533,8 @@
             "trace_limit",
             "link_rejected",
             "link_listener_failed",
-            "map_tile_skipped"
+            "map_tile_skipped",
+            "chain_spot_skipped"
           ]
         },
         "level": {
@@ -2737,6 +2836,26 @@
         }
       },
       "required": ["poles", "papers", "plates", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["chain_spots_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "spots",
+        "judged",
+        "built",
+        "skippedSpots",
+        "solids",
+        "guardMoved",
+        "guardDropped",
+        "durationUs"
+      ]
     }
   ],
   "definitions": {

@@ -7,23 +7,25 @@
 # [tool.uv]
 # exclude-newer = "2026-10-03T00:00:00Z"
 # ///
-"""Procedural textures for the street police officer (scripts/blender/police.py).
+"""Pictures for the police officers on foot and the motorcycle officer (scripts/blender/police.py,
+police_bike.py; the layouts are figure.py's).
 
     uv run scripts/textures/police_textures.py [contact-sheet.png]
 
 Writes assets/police/textures/:
-  uniform.png   512x512 white-based greyscale: 活動服 (jacket) on the torso loft, same layout as
-                human shirt.png (front left half, back right half, bottom 1/8 = sleeves). The model
-                multiplies it by the uniform colour (baseColorFactor), so 冬/合 (紺) and 夏服 (水色)
-                share one image.
-  trousers.png  512x256 white-based greyscale: one loop round the leg (crease at the front).
-  kit.png       256x256 full colour atlas of 4x4 cells: leather, metal, insignia, cap parts, the
-                shirt-and-tie panel, a generic cap badge and sleeve patch.
-  vest.png      256x128 full colour: fluorescent yellow-green mesh of the 夜光チョッキ.
+  uniform.jpg, uniform_normal.jpg     the 活動服, white based: the model multiplies it by the cloth's
+                                      colour, so 冬/合 (紺) and 夏服 (水色) share it
+  kit.jpg                             a 4 × 4 atlas in full colour: leather, metal, insignia, cap, radio
+  vest.jpg, vest_normal.jpg           the fluorescent mesh of the 夜光チョッキ
+  rider_jacket.jpg, …_normal.jpg      the 乗車服's jacket with the pale vest and the white belt
+  rider_breeches.jpg, …_normal.jpg    its breeches with the yellow side stripe (側章)
+  boots.jpg                           long riding boots
+  helmet.jpg                          the white helmet's shell
 
-No emblem, wordmark or lettering: the cap badge and sleeve patch are plain generic shapes, so the
-figure reads as a Japanese police officer without reproducing the 旭日章 or any organisation name.
-No external images or fonts; fixed seed.
+Everything has been worn for a while: cloth faded and rumpled where it bends, leather creased and
+scuffed at its edges, metal scratched and dull, the helmet with stone chips and road film.
+No emblem, wordmark or lettering: the cap badge and the sleeve patch are plain shapes, so the figure
+reads as a Japanese police officer without the 旭日章 or any organisation's name. Fixed seed.
 """
 
 from __future__ import annotations
@@ -32,317 +34,347 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from fields import (
+    ASPECT,
+    TOP_H,
+    TOP_W,
+    Field,
+    blur,
+    bump,
+    coords,
+    fbm,
+    folds,
+    grime,
+    groove,
+    inside,
+    line,
+    mixed,
+    noise,
+    normal_map,
+    patches,
+    scratches,
+    shading,
+    smooth,
+    to_image,
+    top_folds,
+    worn,
+    write,
+)
+from PIL import Image
 
-SEED = 7
-RNG = np.random.default_rng(SEED)
+SEED = 1948
 OUT = Path(__file__).resolve().parent.parent.parent / "assets" / "police" / "textures"
+LEG_W, LEG_H = 0.46, 0.90  # as human_textures.py's trousers
 
-# Torso loft heights (scripts/blender/police.py): v = 0.125 + 0.875 (y - Y_LO) / (Y_HI - Y_LO).
-Y_LO, Y_HI = 0.84, 1.47
-
-
-def row_of(y: float, h: int = 512) -> float:
-    v = 0.125 + 0.875 * (y - Y_LO) / (Y_HI - Y_LO)
-    return (1.0 - v) * h
+ROYAL_BLUE = np.array([0.105, 0.250, 0.500])
+VEST_BLUE = np.array([0.600, 0.685, 0.765])
+SILVER = np.array([0.74, 0.76, 0.79])
 
 
-def weave(h: int, w: int, base: float = 246.0, amp: float = 6.0) -> np.ndarray:
-    """Fine twill: diagonal ribs plus grain noise, seamless across x when w is a power of two."""
-    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
-    ribs = np.sin((x + y) * (2 * np.pi / 4.0)) * amp * 0.35
-    noise = RNG.normal(0.0, amp * 0.12, (h, w))
-    # Quantised: the image is multiplied by a dark uniform colour, so finer steps are invisible
-    # and only cost PNG size.
-    return np.round(np.clip(base + ribs + noise, 0, 255) / 3.0) * 3.0
+def picture(name: str, rgb: Field) -> None:
+    write(OUT / name, to_image(rgb))
 
 
-def to_img(a: np.ndarray) -> Image.Image:
-    return Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "L").convert("RGB")
+def flat(w: int, h: int, colour) -> Field:
+    return np.ones((h, w, 1)) * np.asarray(colour, dtype=float)
 
 
-def seam(draw: ImageDraw.ImageDraw, p0, p1, fill=150, width=2, stitch=True):
-    draw.line([p0, p1], fill=(fill,) * 3, width=width)
-    if not stitch:
-        return
-    (x0, y0), (x1, y1) = p0, p1
-    length = max(1.0, float(np.hypot(x1 - x0, y1 - y0)))
-    nx, ny = -(y1 - y0) / length * 3, (x1 - x0) / length * 3
-    t = 0.0
-    while t < length:
-        a = t / length
-        b = min(1.0, (t + 3) / length)
-        draw.line(
-            [(x0 + (x1 - x0) * a + nx, y0 + (y1 - y0) * a + ny), (x0 + (x1 - x0) * b + nx, y0 + (y1 - y0) * b + ny)],
-            fill=(fill + 30,) * 3,
-            width=1,
-        )
-        t += 6
+def frame(u: Field, v: Field, u0: float, v0: float, u1: float, v1: float) -> list[tuple[float, float]]:
+    return [(u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0)]
 
 
-def button(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float = 4.5, shade: int = 70):
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(shade,) * 3, outline=(shade - 30,) * 3)
-    draw.ellipse([cx - r * 0.45 - 1, cy - r * 0.45 - 1, cx - r * 0.45 + 1, cy - r * 0.45 + 1], fill=(shade + 60,) * 3)
+# ---------------------------------------------------------------- the officer on foot
+
+UNIFORM_LOW, UNIFORM_HIGH = 0.880, 1.492  # figure.py's UNIFORM
 
 
-# ---------------------------------------------------------------- uniform.png
-def generate_uniform() -> Image.Image:
+def uniform_v(y: float) -> float:
+    return 0.125 + 0.875 * (y - UNIFORM_LOW) / (UNIFORM_HIGH - UNIFORM_LOW)
+
+
+def uniform(rng: np.random.Generator) -> None:
     w = h = 512
-    img = to_img(weave(h, w))
-    d = ImageDraw.Draw(img)
-    r_hem_lo, r_hem_hi = row_of(0.925), row_of(0.968)  # 前裾ベルト / 伸縮性後裾ベルト
-    r_pocket_top, r_pocket_bot = row_of(1.225), row_of(1.105)
-    r_flap = row_of(1.195)
-    r_v = row_of(1.315)  # bottom of the V opening (the Tie object covers it)
-    r_yoke = row_of(1.365)
-    fc, bc = 128, 384  # front and back centre columns
-
-    # Hem belt: a band with a seam above, front buttons at the sides, gathers at the back.
-    d.rectangle([0, r_hem_hi, w, r_hem_lo], fill=(226, 226, 226))
-    seam(d, (0, r_hem_hi), (w, r_hem_hi), fill=150)
-    seam(d, (0, r_hem_lo - 2), (w, r_hem_lo - 2), fill=165, stitch=False)
-    for x in range(260, 508, 7):  # elastic gathers across the back
-        d.line([(x, r_hem_hi + 3), (x + 2, r_hem_lo - 4)], fill=(200, 200, 200), width=1)
-    for x in (300, 316, 452, 468):
-        button(d, x, (r_hem_hi + r_hem_lo) / 2, r=3.5, shade=95)
-
-    # Front placket with four buttons (前立てに桜葉ボタン四個) from the hem belt up to the V.
-    d.rectangle([fc - 7, r_v, fc + 7, r_hem_hi], fill=(238, 238, 238))
-    seam(d, (fc - 7, r_v), (fc - 7, r_hem_hi), fill=140, stitch=False)
-    seam(d, (fc + 7, r_v), (fc + 7, r_hem_hi), fill=165)
-    for k in range(4):
-        y = r_v + 14 + k * (r_hem_hi - r_v - 30) / 3
-        button(d, fc, y, r=5, shade=80)
-
-    # Turn-down collar edges either side of the V (折り襟式).
-    for s in (-1, 1):
-        d.line([(fc + s * 6, r_v), (fc + s * 46, 0)], fill=(120, 120, 120), width=3)
-        d.line([(fc + s * 12, r_v + 4), (fc + s * 58, 18)], fill=(175, 175, 175), width=1)
-
-    # Chest pockets with flap, pleat (ひだ一条) and button, both sides.
-    for cx in (fc - 46, fc + 46):
-        x0, x1 = cx - 24, cx + 24
-        d.rectangle([x0, r_pocket_top, x1, r_pocket_bot], fill=(236, 236, 236))
-        seam(d, (x0, r_pocket_top), (x0, r_pocket_bot), fill=150)
-        seam(d, (x1, r_pocket_top), (x1, r_pocket_bot), fill=150)
-        seam(d, (x0, r_pocket_bot), (x1, r_pocket_bot), fill=150)
-        d.line([(cx, r_flap), (cx, r_pocket_bot - 3)], fill=(185, 185, 185), width=2)  # pleat
-        d.polygon(
-            [(x0 - 2, r_pocket_top - 2), (x1 + 2, r_pocket_top - 2), (x1 + 2, r_flap), (x0 - 2, r_flap)],
-            fill=(222, 222, 222),
-        )
-        d.line([(x0 - 2, r_flap), (x1 + 2, r_flap)], fill=(120, 120, 120), width=2)
-        d.line([(x0 - 2, r_pocket_top - 2), (x1 + 2, r_pocket_top - 2)], fill=(150, 150, 150), width=1)
-        button(d, cx, (r_pocket_top + r_flap) / 2 + 1, r=4.5, shade=80)
-
-    # Side seams and back yoke / centre seam.
-    for x in (1, 255, 257, 511):
-        d.line([(x, 0), (x, r_hem_hi)], fill=(190, 190, 190), width=1)
-    seam(d, (256, r_yoke), (512, r_yoke), fill=165)
-    d.line([(bc, r_yoke), (bc, r_hem_hi)], fill=(205, 205, 205), width=1)
-
-    # Soft shading: a little darker under the arms and toward the hem.
-    a = np.asarray(img).astype(np.float32)
-    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
-    side = np.minimum(np.abs(x - 0), np.minimum(np.abs(x - 256), np.abs(x - 512))) / 128.0
-    shade = 0.93 + 0.07 * np.clip(side, 0, 1)
-    a *= shade[..., None]
-
-    # Sleeve band (bottom 1/8): v = 0.09 (y - wrist) / (top - wrist); cuff at the wrist (row 512).
-    a[448:, :, :] = np.repeat(weave(64, w)[..., None], 3, axis=2)
-    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGB")
-    d = ImageDraw.Draw(img)
-    cuff = 512 - 0.09 * 0.075 / 0.54 * 512  # cuff 7.5 cm of the 54 cm sleeve
-    seam(d, (0, cuff), (w, cuff), fill=150)
-    for x in (384,):  # cuff button at the back of the wrist (カフス式、紺色樹脂ボタン一個)
-        button(d, x, (cuff + 512) / 2, r=3, shade=90)
-    elbow_row = 512 - 0.09 * (0.52 - 0.27) / 0.54 * 512
-    for k in range(5):  # a few elbow creases
-        x0 = 330 + k * 22
-        d.arc([x0, elbow_row - 6, x0 + 30, elbow_row + 6], 200, 340, fill=(215, 215, 215), width=1)
-    return img
+    u, v = coords(w, h)
+    z = top_folds(rng, w, h, 0.0044)
+    tone = np.ones_like(u)
+    body = smooth(0.125, 0.13, v)
+    band = smooth(uniform_v(0.928), uniform_v(0.931), v) * (1 - smooth(uniform_v(0.964), uniform_v(0.967), v))
+    # The hem belt: flat at the front, gathered by elastic across the back.
+    back = smooth(0.52, 0.56, u) * (1 - smooth(0.94, 0.98, u))
+    z = z * (1 - 0.7 * band) + band * back * 0.0016 * np.cos(2 * np.pi * u * 74)
+    for y in (0.930, 0.966):
+        z += groove(v - uniform_v(y), 0.0030, 0.0016)
+    # The front: a placket with four buttons up to the open collar, the collar's fall either side.
+    front = np.abs(u - 0.25) * TOP_W
+    top = uniform_v(1.315)
+    placket = (1 - smooth(top, top + 0.01, v)) * smooth(uniform_v(0.966), uniform_v(0.970), v)
+    z += placket * (0.0008 * (1 - smooth(0.014, 0.016, front)) + groove(front - 0.0170, 0.0020, 0.0012))
+    buttons = [(0.25, y) for y in np.linspace(uniform_v(0.995), top - 0.02, 4)]
+    for side in (-1, 1):
+        fall = [
+            (0.25 + side * 0.004, top),
+            (0.25 + side * 0.100, uniform_v(1.400)),
+            (0.25 + side * 0.125, uniform_v(1.440)),
+            (0.25 + side * 0.070, 1.0),
+            (0.25 + side * 0.045, 1.0),
+        ]
+        z += 0.0015 * blur(inside(u, v, fall), 1.0) + groove(line(u, v, fall[:4], ASPECT), 0.0030, 0.0024)
+        tone *= 1 - 0.22 * bump(line(u, v, fall[:4], ASPECT), 0.0, 0.0035)
+        # A patch pocket with a pleat and a buttoned flap on each breast.
+        x0, x1 = 0.25 + side * 0.055, 0.25 + side * 0.155
+        low, high, flap = uniform_v(1.125), uniform_v(1.255), uniform_v(1.215)
+        pocket = frame(u, v, min(x0, x1), low, max(x0, x1), high)
+        z += 0.0009 * blur(inside(u, v, pocket[:-1]), 1) + groove(line(u, v, pocket, ASPECT), 0.0024, 0.0015)
+        cover = frame(u, v, min(x0, x1) - 0.004, flap, max(x0, x1) + 0.004, high)
+        z += 0.0010 * blur(inside(u, v, cover[:-1]), 1) + groove(line(u, v, cover, ASPECT), 0.0024, 0.0018)
+        middle = (x0 + x1) / 2
+        z += groove((u - middle) * ASPECT, 0.0030, 0.0014) * inside(u, v, pocket[:-1]) * (1 - inside(u, v, cover[:-1]))
+        buttons.append((middle, (flap + high) / 2))
+    for bu, bv in buttons:
+        d = np.hypot((u - bu) * TOP_W, (v - bv) * TOP_H)
+        z += 0.0018 * (1 - smooth(0.0055, 0.0075, d))
+        tone *= 1 - 0.45 * (1 - smooth(0.0060, 0.0080, d)) + 0.25 * bump(d, 0.0, 0.0025)
+    # Yoke and middle seam of the back, side seams, the cuff.
+    z += groove(v - uniform_v(1.365), 0.0028, 0.0014) * smooth(0.49, 0.51, u)
+    z += groove((u - 0.75) * ASPECT, 0.0022, 0.0009) * body
+    for seam in (0.0, 0.5, 1.0):
+        z += groove((u - seam) * ASPECT, 0.0022, 0.0010) * body
+    z += groove(v - 0.0125, 0.0012, 0.0014)
+    twill = np.cos(2 * np.pi * (u * 128 + v * 128))
+    # Shiny and pale where the belt, the seat and the elbows rub, dark where hands go.
+    tone *= 1 + 0.10 * bump(v, 0.050, 0.010) * np.clip(0.5 + noise(rng, w, h, 8, 60), 0, 1)
+    tone *= 1 - 0.10 * bump(v, uniform_v(1.215), 0.02) - 0.12 * (1 - smooth(0.0, 0.012, v))
+    tone *= worn(rng, w, h, 0.075) * (1 + 0.016 * twill + 0.012 * noise(rng, w, h, 170, 170))
+    picture("uniform.jpg", shading(z, 0.42) * tone)
+    write(OUT / "uniform_normal.jpg", normal_map(z, TOP_W, TOP_H))
 
 
-# ---------------------------------------------------------------- trousers.png
-def generate_trousers() -> Image.Image:
+CELL = 128
+
+
+def disc(u: Field, v: Field, cx: float, cy: float, rx: float, ry: float) -> Field:
+    return np.hypot((u - cx) / rx, (v - cy) / ry)
+
+
+def kit(rng: np.random.Generator) -> None:
+    """The atlas (scripts/blender/police.py's CELLS, row by row from the top left)."""
+    n = CELL
+    u, v = coords(n, n)
+    edge = np.minimum(np.minimum(u, 1 - u), np.minimum(v, 1 - v))
+    grain = 1 + 0.05 * noise(rng, n, n, 60, 60)
+    cells = []
+
+    def leather(colour, scuff: float, crease: float) -> Field:
+        rgb = flat(n, n, colour) * grain[:, :, None]
+        wrinkle = folds(rng, n, n, 5, 7, 0.6, 0.2)
+        rgb = rgb * (1 - crease * wrinkle)[:, :, None]
+        rub = (1 - smooth(0.0, 0.16, edge)) * np.clip(0.45 + fbm(rng, n, n, 9, 9), 0, 1)
+        marks = np.maximum(rub, scratches(rng, n, n, 26, (0.08, 0.35), 0.4, 0.9))
+        return mixed(rgb, (0.34, 0.31, 0.28), scuff * marks)
+
+    def metal(colour, brush: float) -> Field:
+        light = 0.80 + 0.25 * np.sin(np.pi * u) + brush * noise(rng, n, n, 3, 60)
+        rgb = flat(n, n, colour) * light[:, :, None]
+        dull = np.clip(0.35 + 0.6 * fbm(rng, n, n, 4, 4), 0, 1)
+        rgb = mixed(rgb, np.asarray(colour) * 0.55, 0.35 * dull)
+        return mixed(rgb, np.minimum(1, np.asarray(colour) * 1.35), 0.6 * scratches(rng, n, n, 40, (0.05, 0.4)))
+
+    gold = (0.70, 0.53, 0.18)
+    cells.append(leather((0.090, 0.085, 0.080), 0.50, 0.35))  # leather
+    cells.append(metal(tuple(SILVER), 0.05))  # silver
+    cells.append(metal(gold, 0.04))  # gold
+    cells.append(metal((0.70, 0.72, 0.74), 0.03))  # idbadge
+    felt = flat(n, n, (0.115, 0.145, 0.235)) * (grain * worn(rng, n, n, 0.12))[:, :, None]
+    lint = 0.10 * patches(fbm(rng, n, n, 40, 40, 2), 0.03, 0.05)
+    cells.append(mixed(felt, (0.42, 0.44, 0.48), lint))  # capnavy
+    cells.append(flat(n, n, (0.085, 0.085, 0.092)) * (1 + 0.35 * np.cos(2 * np.pi * v * 16))[:, :, None])  # capband
+    gloss = flat(n, n, (0.040, 0.040, 0.045)) * (1 + 0.25 * fbm(rng, n, n, 3, 3))[:, :, None]
+    cells.append(mixed(gloss, (0.30, 0.30, 0.31), 0.45 * scratches(rng, n, n, 45, (0.05, 0.3), 0.0, 1.2)))  # glossblack
+    white = flat(n, n, (0.93, 0.93, 0.91)) * worn(rng, n, n, 0.07)[:, :, None]
+    cells.append(mixed(white, (0.62, 0.60, 0.54), 0.30 * grime(rng, n, n, 0.35)))  # white
+    # Spare (the shirt and tie have their own picture): the radio's cord clip, plain rubber.
+    cells.append(leather((0.11, 0.11, 0.12), 0.2, 0.1))
+    # The cap badge: an oval ring round a raised middle on black felt, deliberately not the 旭日章.
+    badge = flat(n, n, (0.060, 0.060, 0.068))
+    d = disc(u, v, 0.5, 0.5, 0.36, 0.42)
+    shine = (0.70 + 0.5 * smooth(-0.5, 0.6, (v - 0.5) - (u - 0.5)))[:, :, None]
+    badge = mixed(badge, np.asarray(gold) * shine, 1 - smooth(0.96, 1.0, d))
+    badge = mixed(badge, np.asarray(gold) * 0.42, bump(d, 0.72, 0.09))
+    badge = mixed(badge, np.minimum(1, np.asarray(gold) * 1.35 * shine), 1 - smooth(0.36, 0.44, d))
+    cells.append(badge)
+    # The sleeve patch: a navy field in a gold border.
+    patch = flat(n, n, (0.085, 0.115, 0.205)) * grain[:, :, None]
+    rim = np.maximum(bump(edge, 0.07, 0.022), bump(v, 0.62, 0.018) * (edge > 0.09))
+    thread = 0.8 + 0.2 * np.cos(2 * np.pi * (u + v) * 32)
+    cells.append(mixed(patch, np.asarray(gold)[None, None, :] * thread[:, :, None], np.clip(rim * 1.2, 0, 1)))
+    rank = metal((0.72, 0.73, 0.75), 0.03)
+    rank = mixed(rank, (0.150, 0.185, 0.300), bump(v, 0.5, 0.16) > 0.45)
+    cells.append(mixed(rank, gold, ((np.abs(u - 0.5) < 0.10) & (np.abs(v - 0.5) < 0.30)).astype(float)))
+    radio = flat(n, n, (0.120, 0.122, 0.130)) * grain[:, :, None]
+    slots = ((np.abs(v - 0.62) < 0.24) & (np.abs(u - 0.5) < 0.32)) * smooth(0.2, 0.5, np.cos(2 * np.pi * v * 13))
+    radio = mixed(mixed(radio, (0.03, 0.03, 0.03), slots), (0.24, 0.245, 0.26), (disc(u, v, 0.5, 0.2, 0.18, 0.08) < 1))
+    cells.append(mixed(radio, (0.40, 0.40, 0.41), 0.5 * scratches(rng, n, n, 18, (0.05, 0.25)) + 0.3 * (edge < 0.03)))
+    sole = leather((0.150, 0.150, 0.156), 0.2, 0.2)
+    cells.append(mixed(sole, (0.34, 0.31, 0.27), 0.5 * grime(rng, n, n, 0.7)))
+    twist = 1 + 0.4 * np.cos(2 * np.pi * (u * 8 + v * 8))
+    cells.append(flat(n, n, (0.075, 0.075, 0.085)) * twist[:, :, None])  # cord
+    cells.append(flat(n, n, (0.20, 0.17, 0.15)))
+    rows = [np.concatenate(cells[r * 4 : r * 4 + 4], axis=1) for r in range(4)]
+    picture("kit.jpg", np.concatenate(rows, axis=0))
+
+
+def vest(rng: np.random.Generator) -> None:
+    """Mesh, the front's zip at u = 0.25; bound edges, greyed where it has been worn and washed."""
     w, h = 512, 256
-    img = to_img(weave(h, w, base=244, amp=5))
-    d = ImageDraw.Draw(img)
-    # Pressed front crease at u = 0 (front of the leg) and a softer back crease at u = 0.5.
-    for x, shade, width in ((0, 205, 3), (511, 205, 3), (256, 225, 2)):
-        d.line([(x, 0), (x, h)], fill=(shade,) * 3, width=width)
-    # Out/inseams at the sides (u = 0.25 and 0.75), stitched.
-    for x in (128, 384):
-        seam(d, (x, 0), (x, h), fill=175)
-    # Hem fold.
-    d.line([(0, h - 6), (w, h - 6)], fill=(190,) * 3, width=2)
-    # Knee wrinkles (shin/thigh meet around v = 0.47).
-    for k, x0 in enumerate(range(20, 500, 64)):
-        y0 = 132 + (k % 2) * 4
-        d.arc([x0, y0 - 5, x0 + 40, y0 + 5], 190, 350, fill=(218,) * 3, width=1)
-    # Side pocket opening near the top of the outseam.
-    for x in (128, 384):
-        d.line([(x - 10, 6), (x + 2, 44)], fill=(165,) * 3, width=2)
-    return img
+    u, v = coords(w, h)
+    z = 0.0035 * folds(rng, w, h, 7, 3, 0.2, 0.10) + 0.0012 * noise(rng, w, h, 8, 5)
+    holes = np.clip(np.sin(2 * np.pi * u * 128) * np.sin(2 * np.pi * v * 64), 0, 1)
+    rgb = flat(w, h, (0.745, 0.900, 0.130)) * (shading(z, 0.35) - 0.10 * holes)[:, :, None]
+    fade = np.clip(0.35 + 0.6 * fbm(rng, w, h, 5, 3), 0, 1)
+    rgb = mixed(rgb, (0.83, 0.90, 0.42), 0.35 * fade)
+    stain = 0.20 * patches(fbm(rng, w, h, 5, 3), 0.12, 0.30) + 0.25 * grime(rng, w, h, 0.4)
+    rgb = mixed(rgb, (0.36, 0.38, 0.22), stain)
+    zip_line = np.abs(u - 0.25)
+    rgb = mixed(rgb, (0.22, 0.25, 0.12), 1 - smooth(0.004, 0.006, zip_line))
+    for at in (0.0, 0.5, 1.0):
+        rgb = mixed(rgb, (0.42, 0.52, 0.10), 0.7 * bump(u - at, 0.0, 0.004))
+    rgb = mixed(rgb, (0.46, 0.56, 0.12), np.maximum(1 - smooth(0.02, 0.03, v), smooth(0.97, 0.98, v)))
+    picture("vest.jpg", rgb)
+    write(OUT / "vest_normal.jpg", normal_map(z, 1.02, 0.36))
 
 
-# ---------------------------------------------------------------- kit.png (4x4 atlas)
-CELL = 64
-KIT_CELLS = [
-    "leather",  # 0 帯革・拳銃入れ・手錠入れ・短靴
-    "silver",  # 1 バックル・警笛
-    "gold",  # 2 階級章の板、耳ボタン
-    "idbadge",  # 3 識別章（銀色）
-    "capnavy",  # 4 制帽の生地（濃紺）
-    "capband",  # 5 帯章（黒色の地紋織布）
-    "glossblack",  # 6 ひさし・あごひも
-    "white",  # 7 警笛つりひも（白）など
-    "tie",  # 8 ワイシャツとネクタイの V（Tie オブジェクト）
-    "capbadge",  # 9 帽章の代わりの汎用の金色バッジ
-    "patch",  # 10 右袖エンブレムの代わりの無地パッチ
-    "rank",  # 11 階級章（汎用）
-    "radio",  # 12 無線機
-    "sole",  # 13 靴底・ゴム
-    "cord",  # 14 黒ひも
-    "skinshadow",  # 15 予備（濃い影）
-]
+# ---------------------------------------------------------------- the motorcycle officer
+
+RIDING_LOW, RIDING_HIGH = 0.835, 1.505  # figure.py's RIDING
 
 
-def cell_box(i: int) -> tuple[int, int, int, int]:
-    c, r = i % 4, i // 4
-    return c * CELL, r * CELL, (c + 1) * CELL, (r + 1) * CELL
+def riding_v(y: float) -> float:
+    return 0.125 + 0.875 * (y - RIDING_LOW) / (RIDING_HIGH - RIDING_LOW)
 
 
-def noise_fill(img: Image.Image, i: int, rgb, amp: float = 6.0):
-    x0, y0, x1, y1 = cell_box(i)
-    n = np.round(RNG.normal(0, amp * 0.4, (CELL, CELL, 1)))  # faint grain; keeps the PNG small
-    a = np.clip(np.array(rgb, dtype=np.float32)[None, None, :] + n, 0, 255).astype(np.uint8)
-    img.paste(Image.fromarray(a, "RGB"), (x0, y0))
+def rider_jacket(rng: np.random.Generator) -> None:
+    w = h = 512
+    u, v = coords(w, h)
+    z = top_folds(rng, w, h, 0.0046)
+    twill = 1 + 0.03 * np.cos(2 * np.pi * (u * 128 + v * 128))
+    rgb = ROYAL_BLUE * np.ones((h, w, 1))
+    low, high = riding_v(1.000), riding_v(1.455)
+    shell = np.zeros_like(u)
+    piping = np.zeros_like(u)
+    for middle in (0.25, 0.75):
+        pts = [
+            (middle - 0.215, low),
+            (middle + 0.215, low),
+            (middle + 0.205, riding_v(1.24)),
+            (middle + 0.145, riding_v(1.33)),
+            (middle + 0.155, high),
+            (middle - 0.155, high),
+            (middle - 0.145, riding_v(1.33)),
+            (middle - 0.205, riding_v(1.24)),
+        ]
+        shell = np.maximum(shell, inside(u, v, pts))
+        piping = np.maximum(piping, 1 - smooth(0.0055, 0.0075, line(u, v, [*pts, pts[0]], ASPECT)))
+    # The vest is quilted over its pads: it stands off the jacket and creases less.
+    z = z * (1 - 0.55 * shell) + 0.0030 * blur(shell, 1.5) + 0.0010 * piping
+    for y in (1.10, 1.22):
+        z += groove(v - riding_v(y), 0.0030, 0.0016) * shell
+    rgb = mixed(rgb, VEST_BLUE, shell)
+    rgb = mixed(rgb, (0.93, 0.95, 0.97), piping)
+    zip_line = np.abs(u - 0.25) * TOP_W
+    rgb = mixed(rgb, (0.20, 0.21, 0.24), (1 - smooth(0.004, 0.006, zip_line)) * (v > low) * (v < high))
+    # A plate on the left breast, pouches on the right.
+    plate = frame(u, v, 0.325, riding_v(1.300), 0.385, riding_v(1.320))
+    rgb = mixed(rgb, SILVER, inside(u, v, plate[:-1]))
+    pouch = frame(u, v, 0.115, riding_v(1.115), 0.195, riding_v(1.200))
+    z += 0.0040 * blur(inside(u, v, pouch[:-1]), 1.2) + groove(line(u, v, pouch, ASPECT), 0.003, 0.0020)
+    # The white belt with its buckle.
+    belt = smooth(riding_v(0.934), riding_v(0.937), v) * (1 - smooth(riding_v(0.973), riding_v(0.976), v))
+    z = z * (1 - 0.8 * belt) + 0.0030 * blur(belt, 1.0)
+    rgb = mixed(rgb, (0.92, 0.92, 0.90), belt)
+    buckle = frame(u, v, 0.226, riding_v(0.932), 0.274, riding_v(0.978))
+    rgb = mixed(rgb, SILVER * 0.9, inside(u, v, buckle[:-1]))
+    rgb = mixed(rgb, (0.30, 0.31, 0.33), bump(line(u, v, buckle, ASPECT), 0.0, 0.004))
+    z += groove(v - 0.0125, 0.0012, 0.0014)
+    # Exhaust and road dirt on the pale parts, sun on the shoulders, the cuffs rubbed.
+    rgb = rgb * (shading(z, 0.42) * worn(rng, w, h, 0.09) * twill)[:, :, None]
+    dirt = np.clip(0.25 + 0.7 * fbm(rng, w, h, 7, 7), 0, 1)
+    rgb = mixed(rgb, (0.33, 0.33, 0.32), 0.20 * dirt * np.maximum(shell, belt) + 0.45 * piping * dirt)
+    faded = np.clip(0.4 + 0.7 * fbm(rng, w, h, 6, 9), 0, 1) * (1 - shell) * (1 - belt)
+    rgb = mixed(rgb, (0.32, 0.43, 0.62), 0.22 * faded)
+    picture("rider_jacket.jpg", rgb)
+    write(OUT / "rider_jacket_normal.jpg", normal_map(z, TOP_W, TOP_H))
 
 
-def generate_kit() -> Image.Image:
-    img = Image.new("RGB", (4 * CELL, 4 * CELL), (128, 128, 128))
-    noise_fill(img, 0, (24, 23, 22), 4)
-    # Brushed silver gradient.
-    x0, y0, _, _ = cell_box(1)
-    g = np.round(np.linspace(150, 235, CELL)[None, :, None] + RNG.normal(0, 1.5, (CELL, CELL, 1)))
-    img.paste(Image.fromarray(np.clip(np.repeat(g, 3, axis=2), 0, 255).astype(np.uint8), "RGB"), (x0, y0))
-    noise_fill(img, 2, (205, 160, 55), 6)
-    noise_fill(img, 3, (196, 200, 205), 4)
-    noise_fill(img, 4, (30, 38, 62), 3)
-    # Woven black band with fine horizontal lines.
-    x0, y0, _, _ = cell_box(5)
-    band = Image.new("RGB", (CELL, CELL), (20, 20, 22))
-    bd = ImageDraw.Draw(band)
-    for y in range(0, CELL, 4):
-        bd.line([(0, y), (CELL, y)], fill=(38, 38, 42))
-    img.paste(band, (x0, y0))
-    noise_fill(img, 6, (12, 12, 14), 2)
-    noise_fill(img, 7, (240, 240, 236), 3)
-
-    # Shirt-and-tie V panel: white shirt, 藍ねず色 tie with a knot; v runs up the panel.
-    x0, y0, _, _ = cell_box(8)
-    p = Image.new("RGB", (CELL, CELL), (242, 243, 245))
-    pd = ImageDraw.Draw(p)
-    tie = (70, 84, 104)
-    pd.polygon([(28, 9), (36, 9), (39, 52), (32, 63), (25, 52)], fill=tie)
-    pd.polygon([(27, 2), (37, 2), (35, 10), (29, 10)], fill=(62, 75, 94))  # knot
-    pd.line([(4, 0), (27, 8)], fill=(200, 202, 206), width=2)  # collar edges
-    pd.line([(60, 0), (37, 8)], fill=(200, 202, 206), width=2)
-    for k in range(4):
-        pd.line([(28, 20 + k * 9), (37, 16 + k * 9)], fill=(80, 95, 116), width=1)  # faint stripes
-    img.paste(p, (x0, y0))
-
-    # Generic cap badge: gold oval ring with a raised centre on black felt — deliberately not the
-    # 旭日章 (no rays, no wreath).
-    x0, y0, _, _ = cell_box(9)
-    b = Image.new("RGB", (CELL, CELL), (16, 16, 18))
-    bd = ImageDraw.Draw(b)
-    bd.ellipse([10, 6, 54, 58], fill=(196, 150, 48), outline=(120, 88, 24), width=2)
-    bd.ellipse([18, 14, 46, 50], fill=(150, 110, 34))
-    bd.ellipse([24, 21, 40, 43], fill=(228, 190, 92))
-    bd.ellipse([27, 24, 32, 30], fill=(255, 236, 170))
-    img.paste(b.filter(ImageFilter.SMOOTH), (x0, y0))
-
-    # Sleeve patch: navy field with a gold frame and a plain divider; no emblem or name.
-    x0, y0, _, _ = cell_box(10)
-    pt = Image.new("RGB", (CELL, CELL), (22, 30, 52))
-    ptd = ImageDraw.Draw(pt)
-    ptd.rounded_rectangle([3, 3, 60, 60], radius=10, outline=(200, 160, 60), width=3)
-    ptd.line([(8, 24), (56, 24)], fill=(200, 160, 60), width=2)
-    img.paste(pt, (x0, y0))
-
-    # Rank insignia: brushed plate with a darker centre bar (generic).
-    x0, y0, _, _ = cell_box(11)
-    rk = Image.new("RGB", (CELL, CELL), (190, 192, 196))
-    rd = ImageDraw.Draw(rk)
-    rd.rectangle([0, 22, 63, 42], fill=(40, 50, 80))
-    rd.rectangle([26, 14, 38, 50], fill=(205, 165, 60))
-    img.paste(rk, (x0, y0))
-
-    # Radio: black plastic with a speaker grille.
-    x0, y0, _, _ = cell_box(12)
-    rr = Image.new("RGB", (CELL, CELL), (30, 31, 33))
-    rrd = ImageDraw.Draw(rr)
-    for yy in range(10, 40, 5):
-        rrd.line([(12, yy), (52, yy)], fill=(12, 12, 12), width=2)
-    rrd.rectangle([20, 46, 44, 56], fill=(60, 62, 66))
-    img.paste(rr, (x0, y0))
-    noise_fill(img, 13, (40, 40, 42), 3)
-    noise_fill(img, 14, (18, 18, 20), 2)
-    noise_fill(img, 15, (60, 50, 45), 2)
-    return img
+def rider_breeches(rng: np.random.Generator) -> None:
+    """The outer seam at u = 0 (figure.py's legs) with the yellow stripe on it; the seat above v 0.88."""
+    w = h = 512
+    u, v = coords(w, h)
+    knee, hip = bump(v, 0.418, 0.075), bump(v, 0.84, 0.08)
+    z = 0.0050 * folds(rng, w, h, 3, 17, 0.25, 0.10) * (0.15 + 0.9 * knee + 0.55 * hip)
+    z += 0.0020 * noise(rng, w, h, 4, 6) + groove((u - 0.5) * LEG_W / LEG_H, 0.0022, 0.0011)
+    side = np.minimum(u, 1 - u) * LEG_W
+    stripe = 1 - smooth(0.0105, 0.0125, side)
+    z += 0.0007 * stripe + groove(side - 0.013, 0.0018, 0.0010)
+    twill = 1 + 0.03 * np.cos(2 * np.pi * (u * 128 + v * 160))
+    rgb = mixed(ROYAL_BLUE * np.ones((h, w, 1)), (0.80, 0.62, 0.12), stripe)
+    rgb = rgb * (shading(z, 0.42) * worn(rng, w, h, 0.08) * twill)[:, :, None]
+    front = bump(u, 0.25, 0.12)
+    rub = front * bump(v, 0.44, 0.10) + bump(u, 0.5, 0.14) * bump(v, 0.70, 0.16) + bump(v, 0.93, 0.06)
+    rgb = mixed(rgb, (0.34, 0.45, 0.63), 0.30 * np.clip(rub, 0, 1) * np.clip(0.6 + fbm(rng, w, h, 9, 14), 0, 1))
+    picture("rider_breeches.jpg", rgb)
+    write(OUT / "rider_breeches_normal.jpg", normal_map(z, LEG_W, LEG_H))
 
 
-# ---------------------------------------------------------------- vest.png
-def generate_vest() -> Image.Image:
-    """Fluorescent yellow-green mesh; front zip at u = 0.25 (torso layout), side seams."""
-    w, h = 256, 128
-    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
-    mesh = (np.sin(x * np.pi / 2.0) * np.sin(y * np.pi / 2.0) > 0.6).astype(np.float32)
-    base = np.array([196, 236, 30], dtype=np.float32)
-    a = base[None, None, :] * (1.0 - 0.10 * mesh[..., None])
-    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGB")
-    d = ImageDraw.Draw(img)
-    d.line([(64, 0), (64, h)], fill=(120, 140, 30), width=2)  # zip
-    d.line([(66, 0), (66, h)], fill=(225, 245, 120), width=1)
-    for xx in (0, 127, 128, 255):
-        d.line([(xx, 0), (xx, h)], fill=(160, 195, 25), width=1)
-    d.line([(0, h - 3), (w, h - 3)], fill=(150, 180, 25), width=3)  # binding at the hem
-    d.line([(0, 1), (w, 1)], fill=(150, 180, 25), width=3)
-    return img
+def boots(rng: np.random.Generator) -> None:
+    """Black leather: the foot below v 0.30 (toe at u = 0), the shaft above it, creased at the ankle,
+    scuffed by the gear lever on the toe and by the engine on the inside."""
+    w, h = 256, 256
+    u, v = coords(w, h)
+    toe = np.minimum(u, 1 - u)
+    light = 1 + 0.10 * fbm(rng, w, h, 6, 6)
+    ankle = bump(v, 0.40, 0.09)
+    light *= 1 - 0.45 * folds(rng, w, h, 4, 14, 0.12, 0.08) * (0.15 + ankle + 0.4 * bump(v, 0.17, 0.05))
+    light *= 1 - 0.5 * bump(v, 0.085, 0.012) - 0.4 * bump(v, 0.965, 0.008) - 0.3 * bump(np.abs(u - 0.5), 0.0, 0.006)
+    rgb = flat(w, h, (0.095, 0.092, 0.092)) * light[:, :, None]
+    rub = bump(toe, 0.0, 0.10) * bump(v, 0.17, 0.05) + 0.6 * bump(u, 0.25, 0.14) * bump(v, 0.62, 0.20)
+    marks = np.clip(rub * (0.4 + fbm(rng, w, h, 24, 24, 3)), 0, 1)
+    marks += 0.6 * scratches(rng, w, h, 60, (0.03, 0.2), 0.3, 0.8)
+    rgb = mixed(rgb, (0.33, 0.31, 0.29), np.clip(0.55 * marks, 0, 1))
+    rgb = mixed(rgb, (0.36, 0.33, 0.28), 0.65 * grime(rng, w, h, 0.22))
+    picture("boots.jpg", rgb)
 
 
-def contact_sheet(textures: dict[str, Image.Image], path: Path) -> None:
-    pad = 16
-    width = sum(min(256, t.width) for t in textures.values()) + pad * (len(textures) + 1)
-    sheet = Image.new("RGB", (width, 256 + 2 * pad), (40, 42, 46))
-    x = pad
-    for t in textures.values():
-        s = 256 / max(t.width, t.height)
-        im = t.resize((int(t.width * s), int(t.height * s)), Image.Resampling.NEAREST)
-        sheet.paste(im, (x, pad))
-        x += im.width + pad
-    path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(path)
-    print(f"contact sheet: {path}")
+def helmet(rng: np.random.Generator) -> None:
+    """The white shell seen as a map (u round it, front at 0.5; v from the rim to the crown)."""
+    w, h = 512, 256
+    u, v = coords(w, h)
+    rgb = flat(w, h, (0.945, 0.945, 0.935)) * (1 + 0.012 * fbm(rng, w, h, 5, 4))[:, :, None]
+    rgb = mixed(rgb, (0.58, 0.55, 0.49), 0.42 * grime(rng, w, h, 0.42))
+    rgb = mixed(rgb, (0.50, 0.50, 0.49), 0.35 * scratches(rng, w, h, 70, (0.01, 0.10), 0.0, 1.4))
+    front = bump(u, 0.5, 0.16)
+    chips = patches(fbm(rng, w, h, 70, 35, 2), 0.005, 0.03) * np.clip(front + 0.2, 0, 1)
+    rgb = mixed(rgb, (0.24, 0.24, 0.25), 0.65 * chips)
+    rgb = mixed(rgb, (0.10, 0.10, 0.11), 1 - smooth(0.030, 0.040, v))  # the rubber rim
+    picture("helmet.jpg", rgb)
+
+
+MAKERS = (uniform, kit, vest, rider_jacket, rider_breeches, boots, helmet)
 
 
 def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    textures = {
-        # Greyscale PNGs (mode L): a third of the RGB size, and the glTF exporter embeds the file as is.
-        "uniform.png": generate_uniform().convert("L"),
-        "trousers.png": generate_trousers().convert("L"),
-        "kit.png": generate_kit(),
-        "vest.png": generate_vest(),
-    }
-    for name, img in textures.items():
-        path = OUT / name
-        img.save(path, optimize=True)
-        print(f"{name}: {img.width}x{img.height} {path.stat().st_size / 1024:.1f} KB")
+    for i, make in enumerate(MAKERS):
+        make(np.random.default_rng(SEED + i))
+    files = sorted(OUT.glob("*.jpg"))
     if len(sys.argv) > 1:
-        contact_sheet(textures, Path(sys.argv[1]))
+        tile = 384
+        sheet = Image.new("RGB", (tile * 4, tile * -(-len(files) // 4)), "gray")
+        for i, f in enumerate(files):
+            im = Image.open(f)
+            im.thumbnail((tile, tile))
+            sheet.paste(im, (i % 4 * tile, i // 4 * tile))
+        sheet.save(sys.argv[1])
+    for f in files:
+        print(f"{f.name}\t{f.stat().st_size}")
 
 
 if __name__ == "__main__":

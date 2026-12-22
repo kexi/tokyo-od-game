@@ -692,6 +692,8 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
          {"unknown", unknown},
          {"withoutModel", withoutModel},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    chains = chain::readChains(root / "assets/chainspots/chains.json");
+    chainSites = chain::readSites(data / "chainspots.json", chains);
     const auto guide = readJson(data / "guide-places.json");
     for (const auto& a : guide.at("places"))
         guidePlaces.push_back(
@@ -1136,6 +1138,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     // Stood after the posts took their sites round them, before the kerbside fills in round both.
     poles::install(*this);
+    // After the posts and the 電柱 (a pole sign keeps off them), before the kerbside, which keeps off
+    // the signs' walls and the store fronts (Kerbside.cpp mount).
+    chain::place(*this, catalog);
     kerbside::furnish(*this, catalog);
     // Last: a ramp's walls are cut back by the surfaces round its foot, the signals' islands among them,
     // and the boards hang on the walls as they are drawn.

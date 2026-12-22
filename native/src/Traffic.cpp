@@ -12,6 +12,11 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
+// A cap at the 画質's share, truncated: a share of exactly 1 is the cap itself (the recorded scenarios
+// replay on it), and 多's 60 × 34 / 22 = 92.7 stays within the Web's share rather than above it.
+size_t capped(int cap, float share) {
+    return size_t(float(cap) * share);
+}
 // Guidance::speedFor's look along the route for a slower road: how far, and how far before the road
 // it is down to the road's speed (the law locates the car's centre, and near a node the next road
 // can be the nearer one first). This build's own values; how firmly it slows is the Web autopilot's
@@ -325,19 +330,26 @@ void Traffic::populate(const City& city, const Player& user) {
         people.push_back({pose, a, b, t, speed, signal, crossing, ++nextId});
     };
     for (const auto& leg : city.walkLegs) {
-        const bool nearby = distance(leg.a, center) <= 148 && people.size() < 52;
+        const bool nearby =
+            distance(leg.a, center) <= 148 && people.size() < capped(crossersNear, density.people);
         if (nearby)
             makePerson(leg.a, leg.b, true, leg.signal, leg.minimumSpeed);
     }
     std::unordered_set<int> seen;
     city.graph.edges.visit(center, 160, [&](int id) {
-        if (people.size() >= 95 || !seen.insert(id).second)
+        if (people.size() >= capped(peopleFilled, density.people) || !seen.insert(id).second)
             return;
         const auto& r = city.graph.roads[id];
         if (r.layer() != 0 || r.width < 4 || distance(r.a, center) > 158 || r.length() < 7.f)
             return;
         for (int side : {1, -1}) {
-            if (hash32(sequence++ + id) % 3 != 0 && distance(r.a, center) > 75)
+            // Past 75 m a third of the pavements get a walker, and 多 keeps more of the rest so the share
+            // grows with crowdScale (1.4 / 3). Why not only a higher cap: 普通 already walks every pavement
+            // it keeps before reaching 95, so a cap alone left 多 no busier. Why a second draw: at 普通 and
+            // 少 the first draw and the sequence stay as before, so the recorded scenarios replay.
+            const uint32_t draw = hash32(sequence++ + id);
+            const bool extra = density.people > 1 && random01(draw + 7) < (density.people - 1) * .5f;
+            if (draw % 3 != 0 && !extra && distance(r.a, center) > 75)
                 continue;
             const Point d = r.direction(side),
                         offset = left(d) * (r.width * .5f + 1.25f + .64f * random01(sequence));
@@ -357,15 +369,22 @@ void Traffic::populate(const City& city, const Player& user) {
         }
     });
 }
-void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses) {
+void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses,
+                    Density chosen) {
     *this = Traffic{};
+    density = chosen;
     sequence = seedAt(city.center);
     const Point d = heading(user.car.yaw), center = user.focus();
     addBuses(city, user, buses);
     spawn(city, center + d * 31, -d, user, "traffic", 18);
     spawn(city, center + d * 49, d, user, "taxi", 25);
     spawn(city, center - d * 26, d, user, "traffic", 15);
-    for (int i = 0; i < 480 && cars.size() < 62; ++i) {
+    // 多 spawns no more cars here than 普通 and leaves the rest to tick's top-ups (carsKept at its share, 6
+    // tries a tick). Why not all 95 at once with more tries: a reset runs on the main thread at every
+    // changeCity (each recentreDistance of driving), and 95 routed cars made that one frame about twice
+    // 普通's (median 54 ms against 25 ms, knowledge/metal-desktop.md). 少 still stops at its own share.
+    const size_t carCap = capped(carsAtReset, std::min(1.f, density.cars));
+    for (int i = 0; i < resetTries && cars.size() < carCap; ++i) {
         const auto seed = hash32(++sequence);
         const Point p = center + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
         const auto facing = heading(random01(seed + 2) * 2 * pi);
@@ -563,9 +582,9 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         return gap > 455 || ((other.guide.remaining() < .5f || other.wait > 70) && gap > 50);
     });
     std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, user.focus()) > 200; });
-    if (people.size() < 65)
+    if (people.size() < capped(peopleKept, density.people))
         populate(city, user);
-    for (int i = 0; i < 6 && cars.size() < 60; i++) {
+    for (int i = 0; i < 6 && cars.size() < capped(carsKept, density.cars); i++) {
         const auto seed = hash32(++sequence);
         const Point p = user.focus() + heading(random01(seed) * 2 * pi) * (135 + random01(seed + 1) * 180);
         spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
