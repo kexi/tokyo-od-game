@@ -1,8 +1,11 @@
 import type { TrafficControl } from "../world/trafficControl";
+import { BoxBlockedRule } from "./street/boxBlocked";
 import { BusLaneRule } from "./street/busLane";
 import { BusPriorityRule } from "./street/busPriority";
 import { ClosedRoadRule } from "./street/closedRoad";
+import { CrosswalkRule } from "./street/crosswalk";
 import { HornRule } from "./street/horn";
+import { JunctionYieldRule } from "./street/junctionYield";
 import { KeepLeftRule } from "./street/keepLeft";
 import { LaneChangeRule } from "./street/laneChange";
 import { LaneDirectionRule } from "./street/laneDirection";
@@ -11,9 +14,11 @@ import { NoCrossingRule } from "./street/noCrossing";
 import { OnewayRule } from "./street/oneway";
 import { OvertakeRule } from "./street/overtake";
 import { RailCrossingRule } from "./street/railCrossing";
+import { SidewalkDrivingRule } from "./street/sidewalkDriving";
 import { SlowRule } from "./street/slow";
 import { SpeedRule } from "./street/speed";
 import { StopLineRule } from "./street/stopLine";
+import { TailgatingRule } from "./street/tailgating";
 import { TurnBanRule } from "./street/turnBan";
 import { UturnRule } from "./street/uturn";
 import type { Rule, RuleContext, RuleEvent, RuleId } from "./types";
@@ -59,12 +64,20 @@ export class RuleEngine {
   }
 }
 
+/** What the rules ask the signals and stop lines. */
+export type RuleControl = Pick<
+  TrafficControl,
+  "crossed" | "permits" | "permitsBefore" | "pedLight" | "nextStop"
+>;
+
 /**
  * The street rules of the game: first the ones main.ts judged before the engine, in its order, then
  * the ones added for the signs that stood without a check (追越し禁止, はみ出し禁止, the bus lanes,
- * 警笛鳴らせ, 車両横断禁止), and the 踏切 (第33条・第50条第2項).
+ * 警笛鳴らせ, 車両横断禁止), the 踏切 (第33条・第50条第2項), and the ones toward other road users that no
+ * sign says: people at a crosswalk (第38条), a blocked junction (第50条), 車間距離 (第26条), who goes
+ * first at a junction (第36条・第37条) and the 歩道 (第17条第1項).
  */
-export function streetRules(control: Pick<TrafficControl, "crossed" | "permits" | "permitsBefore">): Rule[] {
+export function streetRules(control: RuleControl): Rule[] {
   return [
     new SpeedRule(),
     new KeepLeftRule(),
@@ -77,11 +90,16 @@ export function streetRules(control: Pick<TrafficControl, "crossed" | "permits" 
     new LaneUseRule(),
     new LaneChangeRule(),
     new StopLineRule(control),
-    new OvertakeRule(),
+    new OvertakeRule(control),
     new BusLaneRule(),
     new BusPriorityRule(),
     new HornRule(),
     new NoCrossingRule(),
     new RailCrossingRule(control),
+    new CrosswalkRule(control),
+    new BoxBlockedRule(),
+    new TailgatingRule(),
+    new JunctionYieldRule(control),
+    new SidewalkDrivingRule(),
   ];
 }

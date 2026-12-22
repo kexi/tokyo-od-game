@@ -491,6 +491,12 @@ export const ja = {
   "violation.label.noCrossing": "指定横断等禁止違反（横断禁止）",
   "violation.label.pedestrianCrossing": "横断歩行者等妨害等",
   "violation.label.sidePassing": "歩行者等側方安全通過義務違反",
+  "violation.label.boxBlocked": "交差点等進入禁止違反",
+  "violation.label.tailgating": "車間距離不保持",
+  "violation.label.xwTailgating": "高速自動車国道等車間距離不保持",
+  "violation.label.turnObstruct": "交差点優先車妨害",
+  "violation.label.priorityObstruct": "優先道路通行車妨害等",
+  "violation.label.sidewalkDriving": "通行区分違反（歩道通行）",
   "violation.label.safeDriving": "安全運転義務違反",
   "violation.label.injury": "人身事故（付加点数・軽傷）",
   "violation.label.phone": "携帯電話使用等（保持）",
@@ -619,6 +625,18 @@ export const ja = {
     "スマホを見ながらの運転は事故に直結します。通知は運転が終わるまで見ないようにしましょう。",
   "tips.sidePassing":
     "車道の自転車の横を通るときは、十分な間隔を空けましょう。空けられないときは、間隔に応じて速度を落として通ります（警察庁の目安は 1 m 程度、取れなければ時速 20〜30 km 程度。目安で、法令の数値ではありません）。",
+  "tips.pedestrianCrossing":
+    "横断歩道に歩行者がいたら、手前で止まって先に渡ってもらいましょう。止まっている車の横を通るときも、一度止まって確かめます。",
+  "tips.boxBlocked": "信号が青でも、交差点や横断歩道の先に自分の車が入る空きが無ければ、手前で待ちましょう。",
+  "tips.tailgating":
+    "前の車が急に止まっても追突しない距離を空けましょう。前の車が通った目印を 2 秒以上あとに通るのが目安です。",
+  "tips.xwTailgating":
+    "高速道路では速度に見合う車間距離を空けましょう。割り込まれても、もう一度空け直せば十分です。",
+  "tips.turnObstruct":
+    "右折は、対向の直進車と左折車が通り過ぎてから始めましょう。信号の無い同じ幅の交差点では、左から来る車が先です。",
+  "tips.priorityObstruct": "細い道から広い道へ出るときは徐行し、広い道の車が途切れるのを待ちましょう。",
+  "tips.sidewalkDriving":
+    "車は車道を通りましょう。歩道を横切れるのは道路の外の施設に出入りするときだけで、その手前で一時停止します。",
   "tips.safeDriving":
     "前の車との車間距離を十分にとり、交差点や横断歩道の手前ではいつでも止まれる速度にしましょう。",
   "tips.injury":
@@ -1058,6 +1076,22 @@ export const ja = {
   "violationDetail.laneDirection": "{allowed}の車線（左から {n} 番目）から{turn}",
   "violationDetail.phoneCrash": "スマホを操作しながら事故を起こした",
   "violationDetail.sidePassing": "同じ向きに走る自転車の右側を、間隔 {gap} m・{kmh} km/h で通過した",
+  "violationDetail.crosswalkCrossing": "横断歩道を渡っている歩行者の前で止まらなかった",
+  "violationDetail.crosswalkWaiting": "横断歩道を渡ろうとしている歩行者がいるのに止まらなかった",
+  "violationDetail.crosswalkPassStopped": "横断歩道の手前で止まっている車の横を、一時停止しないで通過した",
+  "violationDetail.crosswalkPass": "横断歩道の手前 30 m 以内で、前を走る車の側方を追い抜いた",
+  "violationDetail.crossingUnmarked": "横断歩道の無い交差点を渡っている歩行者の前を横切った",
+  "violationDetail.boxBlockedJunction": "先が詰まっているのに交差点に入り、中で止まった",
+  "violationDetail.boxBlockedCrosswalk": "先が詰まっているのに横断歩道に入り、その上で止まった",
+  "violationDetail.tailgating": "{kmh} km/h で前の車との間隔が {gap} m しかないまま走り続けた",
+  "violationDetail.sidewalkDriving": "歩道を車道のように走った",
+  "violationDetail.turnObstruct": "右折で、向かってくる車の進行を妨げた",
+  "violationDetail.leftObstruct": "信号の無い交差点で、左から来る車の進行を妨げた",
+  "violationDetail.priorityObstruct": "信号の無い交差点で、広い道を走る車の進行を妨げた",
+  "violationDetail.stopSignObstruct": "一時停止の交差点で、交差する道路の車の進行を妨げた",
+  "violationDetail.overtakeCrosswalk": "横断歩道の手前 30 m 以内で前の車を追い越した",
+  "violationDetail.overtakeJunction": "交差点の手前 30 m 以内で前の車を追い越した",
+  "violationDetail.overtakeTunnel": "トンネルの中で前の車を追い越した",
   "violationDetail.fled": "無免許運転を見とがめられ、停止の求めに従わず逃走",
   // 記録の詳細の中の語
   "violationWord.pedestrianRoad": "歩行者用道路",
