@@ -6,7 +6,7 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T02:52:00Z }
+updated: { by: claude, at: 2026-12-22T02:51:00Z }
 verified:
   - { by: "process:session-settings-captures-graphics", at: 2026-12-22T02:50:20Z }
   - { by: "process:smoke-first-drawable-1080p-graphics", at: 2026-12-22T02:45:15Z }
