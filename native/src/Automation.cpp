@@ -8,6 +8,7 @@
 #include "Platform.hpp"
 #include "PolePosters.hpp"
 #include "Toolbar.hpp"
+#include "Townscape.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -1745,6 +1746,10 @@ Json Automation::execute(const Json& request) {
             result["entranceAudit"] = auditEntrances(*city, g.position());
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
+        // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
+        if (audit)
+            result["townscape"] = townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                                                 request.value("limit", 30u));
         if (!audit && !trees)
             return result;
         if (!scene) {

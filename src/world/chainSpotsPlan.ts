@@ -117,14 +117,95 @@ const FORECOURT = 2.5;
 const PALE = 0xe8eaec;
 const GREY = 0x8a8f94;
 const DARK = 0x2b2e31;
+/** A pump island's concrete. */
+const ISLAND = 0xc9ccd0;
+/** A shop or a station is ours only this far from the kerb of its street (m). */
+const FAR_FROM_KERB = 35;
+/** Two streets found round a station are one when this parallel (|cos|), this alike in half width and this near across (m). */
+const SAME_STREET = { parallel: 0.98, half: 0.25, across: 1 } as const;
+/** A street is seen from a point no nearer than this share of its half width, nor this (m). */
+const SEEN_FROM = { halfShare: 0.5, least: 0.5 } as const;
+/** Another street's 幅員 is looked for between a kerb and a point from this past the kerb to this short of the point, this apart (m). */
+const OPEN_TO = { from: 1, short: 1, step: 2 } as const;
+/** Directions looked round a station for its streets. */
+const LOOK_DIRECTIONS = 8;
+/**
+ * A store's wall: looked for from this inside the kerb, this past the point, at this height over the
+ * ground (m); a wall facing the street by more than `facing` (−cos); the ground read this in front of it
+ * and, for a station's building, this far past the kerb (m).
+ */
+const STORE_PROBE = { inKerb: 1.5, past: 12, eye: 1.6, facing: 0.7, ground: 0.6, lot: 3 } as const;
+/** sameWall looks back at a wall from this far in front of it (m). */
+const PLANE_BACK = 3;
+/**
+ * The glass front: this far off the wall and over the ground, this much narrower than the band, its top
+ * this under the band, this thick, lit this at night; the skirt under it from this deep in the ground,
+ * this tall (m).
+ */
+const GLASS = {
+  out: 0.03,
+  foot: 0.12,
+  inset: 0.5,
+  underBand: 0.22,
+  depth: 0.04,
+  glow: 0.85,
+  sunk: 0.8,
+  skirt: 0.92,
+} as const;
+/** A kerb pole sign stands this far in from the kerb, the place's own distance past the kerb between (m). */
+const KERB_INSET = { least: 0.4, most: 0.8 } as const;
+/**
+ * A pole sign's checks: the kerb read this far in from the 幅員's edge; a wall between kerb and pole
+ * looked for at this height, this past the pole; a roof over the pole above this (m).
+ */
+const POLE_CHECK = { inKerb: 1, wall: 1.2, past: 0.5, roof: 0.5 } as const;
+/** A pole sign's pole (square), the face's and the panel's thickness and the gap over the panel (m). */
+const POLE_PARTS = { pole: 0.22, face: 0.32, panel: 0.28, gap: 0.08 } as const;
+/** The price or "空" panel's light at night. */
+const PANEL_GLOW = 1;
+/** A car park's pay machine: its size and how far along the street beside the pole (m). */
+const PAY_MACHINE = { w: 0.55, h: 1.45, d: 0.45, aside: 1.2 } as const;
+/** A lot's edge is read at this many steps an edge; the sign stands this far in from it towards the middle at most (m). */
+const LOT_EDGE = { steps: 4, inward: 0.7 } as const;
+/**
+ * A station: a canopy that does not fit is tried once this much smaller; its roof must clear a
+ * building's this over the ground (m); the price sign tried this and this past an end of the canopy
+ * or band (m), this in from the kerb (m).
+ */
+const STATION = { shrink: 0.7, clear: 1.5, nearEnd: 1.5, farEnd: 4, inset: 0.8 } as const;
+/** A station band's light at night, before artGlow. */
+const BAND_GLOW = 0.9;
+/**
+ * The canopy's parts: two rows of pillars along it from this long, across from this deep (m), at these
+ * shares of its length and depth; a pillar's side (m); islands at these shares of its length; an island's
+ * and a pump's size (m).
+ */
+const CANOPY_PARTS = {
+  long: 12,
+  deep: 8,
+  pillarAlong: 0.32,
+  pillarAcross: 0.3,
+  pillar: 0.45,
+  islandAt: 0.18,
+  islandW: 1.0,
+  islandH: 0.2,
+  islandD: 3.2,
+  pumpW: 0.9,
+  pumpH: 1.65,
+  pumpD: 0.6,
+} as const;
+/** Rec. 709 luma of a ground colour. */
+const LUMA = { r: 0.2126, g: 0.7152, b: 0.0722 } as const;
+/** A ground of this luma and more is white: its art is lit at this share. */
+const WHITE_ART = { luma: 0.85, glow: 0.45 } as const;
 
 const hex = (s: string) => Number.parseInt(s.slice(1), 16);
 
 /** A face's light at night: a white ground lit full drowns its lettering in bloom, so it gets less. */
 export function artGlow(chain: ChainId): number {
   const v = hex(CHAINS[chain].ground);
-  const luma = (0.2126 * ((v >> 16) & 255) + 0.7152 * ((v >> 8) & 255) + 0.0722 * (v & 255)) / 255;
-  return luma > 0.85 ? 0.45 : 1;
+  const luma = (LUMA.r * ((v >> 16) & 255) + LUMA.g * ((v >> 8) & 255) + LUMA.b * (v & 255)) / 255;
+  return luma > WHITE_ART.luma ? WHITE_ART.glow : 1;
 }
 /** The canopy's under side at night: lamps, but not a white sheet brighter than the lit forecourt. */
 export const CANOPY_UNDER_GLOW = 0.35;
@@ -175,8 +256,8 @@ export function stationStreets(
 ): StreetNear[] {
   const seeds: Array<readonly [number, number]> = [...(ring ?? [])];
   for (const r of STATION_LOOK)
-    for (let k = 0; k < 8; k++) {
-      const a = (k * Math.PI) / 4;
+    for (let k = 0; k < LOOK_DIRECTIONS; k++) {
+      const a = (k * 2 * Math.PI) / LOOK_DIRECTIONS;
       seeds.push([ox + Math.cos(a) * r, oz + Math.sin(a) * r]);
     }
   const found: StreetNear[] = [nearest];
@@ -184,12 +265,12 @@ export function stationStreets(
     const s = probe.street(x, z, STREET_REACH);
     if (!s) continue;
     const seen = seenFrom(ox, oz, s);
-    if (!seen || seen.dist - seen.half > STREET_REACH - 10) continue;
+    if (!seen || seen.dist - seen.half > FAR_FROM_KERB) continue;
     const isSame = found.some(
       (f) =>
-        Math.abs(f.tx * seen.tx + f.tz * seen.tz) > 0.98 &&
-        Math.abs(f.half - seen.half) < 0.25 &&
-        Math.abs((seen.x - f.x) * -f.tz + (seen.z - f.z) * f.tx) < 1,
+        Math.abs(f.tx * seen.tx + f.tz * seen.tz) > SAME_STREET.parallel &&
+        Math.abs(f.half - seen.half) < SAME_STREET.half &&
+        Math.abs((seen.x - f.x) * -f.tz + (seen.z - f.z) * f.tx) < SAME_STREET.across,
     );
     if (isSame || !isOpenTo(seen, probe)) continue;
     found.push(seen);
@@ -204,13 +285,13 @@ function seenFrom(ox: number, oz: number, s: StreetNear): StreetNear | null {
   const x = s.x + s.tx * a;
   const z = s.z + s.tz * a;
   const dist = Math.hypot(ox - x, oz - z);
-  if (dist < s.half * 0.5 || dist < 0.5) return null;
+  if (dist < s.half * SEEN_FROM.halfShare || dist < SEEN_FROM.least) return null;
   return { ...s, x, z, nx: (ox - x) / dist, nz: (oz - z) / dist, dist };
 }
 
 /** No other street's 幅員 between s's kerb and the point. */
 function isOpenTo(s: StreetNear, probe: ChainProbe): boolean {
-  for (let d = s.half + 1; d < s.dist - 1; d += 2)
+  for (let d = s.half + OPEN_TO.from; d < s.dist - OPEN_TO.short; d += OPEN_TO.step)
     if (probe.isRoad(s.x + s.nx * d, s.z + s.nz * d)) return false;
   return true;
 }
@@ -219,17 +300,17 @@ function planStore(chain: ChainId, ox: number, oz: number, s: StreetNear, probe:
   const g0 = probe.groundAt(ox, oz);
   if (g0 === null) return { built: null, reason: "no-ground" };
   // From just inside the kerb, out towards the store.
-  const start = Math.max(0, s.half - 1.5);
+  const start = Math.max(0, s.half - STORE_PROBE.inKerb);
   const sx = s.x + s.nx * start;
   const sz = s.z + s.nz * start;
-  const reach = Math.max(WALL_REACH, s.dist - start + 12);
-  const hit = probe.wall(sx, g0 + 1.6, sz, s.nx, s.nz, reach);
+  const reach = Math.max(WALL_REACH, s.dist - start + STORE_PROBE.past);
+  const hit = probe.wall(sx, g0 + STORE_PROBE.eye, sz, s.nx, s.nz, reach);
   if (hit === "reading") return "wait";
-  const front = hit && hit.nx * s.nx + hit.nz * s.nz < -0.7 ? hit : null;
+  const front = hit && hit.nx * s.nx + hit.nz * s.nz < -STORE_PROBE.facing ? hit : null;
   if (front) {
     const wx = sx + s.nx * front.d;
     const wz = sz + s.nz * front.d;
-    const g = probe.groundAt(wx + front.nx * 0.6, wz + front.nz * 0.6) ?? g0;
+    const g = probe.groundAt(wx + front.nx * STORE_PROBE.ground, wz + front.nz * STORE_PROBE.ground) ?? g0;
     const width = frontWidth(probe, wx, wz, g, front);
     const isTallEnough = sameWall(probe, wx, wz, g + BAND.bottom + BAND.height, front, 0);
     if (width !== null && isTallEnough)
@@ -245,7 +326,7 @@ function frontWidth(
   wz: number,
   g: number,
   wall: { nx: number; nz: number },
-  y = g + 1.6,
+  y = g + STORE_PROBE.eye,
 ): number | null {
   for (const w of FRONT_WIDTHS) {
     const isFlat = [-w / 2 + END_IN, w / 2 - END_IN].every((off) => sameWall(probe, wx, wz, y, wall, off));
@@ -266,7 +347,7 @@ function sameWall(
   // Along the wall: right of the outward normal.
   const rx = n.nz;
   const rz = -n.nx;
-  const back = 3;
+  const back = PLANE_BACK;
   const hit = probe.wall(
     wx + rx * off + n.nx * back,
     y,
@@ -304,26 +385,26 @@ function storeFront(
     },
     // The glass front: the lit shop seen through it, a hand's breadth off the wall.
     {
-      x: wx + nx * 0.03,
-      y: g + 0.12,
-      z: wz + nz * 0.03,
-      w: width - 0.5,
-      h: BAND.bottom - 0.22,
-      d: 0.04,
+      x: wx + nx * GLASS.out,
+      y: g + GLASS.foot,
+      z: wz + nz * GLASS.out,
+      w: width - GLASS.inset,
+      h: BAND.bottom - GLASS.underBand,
+      d: GLASS.depth,
       fx: nx,
       fz: nz,
       colour: GREY,
       front: "strip",
-      glow: 0.85,
+      glow: GLASS.glow,
     },
     // Under the glass, down into the ground: on a slope the ground falls away from the middle.
     {
-      x: wx + nx * 0.03,
-      y: g - 0.8,
-      z: wz + nz * 0.03,
-      w: width - 0.5,
-      h: 0.92,
-      d: 0.04,
+      x: wx + nx * GLASS.out,
+      y: g - GLASS.sunk,
+      z: wz + nz * GLASS.out,
+      w: width - GLASS.inset,
+      h: GLASS.skirt,
+      d: GLASS.depth,
       fx: nx,
       fz: nz,
       colour: DARK,
@@ -341,8 +422,8 @@ function poleAtKerb(
   probe: ChainProbe,
   kind: "conv" | "park" | "fuel",
 ): SpotPlan {
-  if (s.dist - s.half > STREET_REACH - 10 && kind !== "park") return { built: null, reason: "far" };
-  const inset = Math.min(0.8, Math.max(0.4, s.dist - s.half));
+  if (s.dist - s.half > FAR_FROM_KERB && kind !== "park") return { built: null, reason: "far" };
+  const inset = Math.min(KERB_INSET.most, Math.max(KERB_INSET.least, s.dist - s.half));
   // Level with the place, else a little along the street either way (a lamp or a post in the way).
   for (const along of KERB_SLIDE) {
     const px = s.x + s.tx * along + s.nx * (s.half + inset);
@@ -365,17 +446,17 @@ function poleAt(
   if (g === null) return { built: null, reason: "no-ground" };
   if (probe.isRoad(px, pz) || probe.isCrowded(px, pz)) return null;
   // Nothing built between the kerb and the pole (a wall flush with the street), level with the pole.
-  const out = (px - s.x) * s.nx + (pz - s.z) * s.nz - Math.max(0, s.half - 1);
+  const out = (px - s.x) * s.nx + (pz - s.z) * s.nz - Math.max(0, s.half - POLE_CHECK.inKerb);
   const kx = px - s.nx * out;
   const kz = pz - s.nz * out;
   // The street really runs there (a street seen from afar is taken as straight: it may bend or end).
   if (!probe.isRoad(kx, kz)) return null;
   const toPole = Math.hypot(px - kx, pz - kz);
-  const between = probe.wall(kx, g + 1.2, kz, s.nx, s.nz, toPole + 0.5);
+  const between = probe.wall(kx, g + POLE_CHECK.wall, kz, s.nx, s.nz, toPole + POLE_CHECK.past);
   if (between === "reading") return "wait";
   if (between) return null;
   // Not inside a building (a wall right at the kerb: the ray above starts inside it and sees no face).
-  if (probe.roofOver(px, pz, g + 0.5)) return null;
+  if (probe.roofOver(px, pz, g + POLE_CHECK.roof)) return null;
   // The face spans across the street (towards the building behind): clear of any wall there.
   const size = POLE_SIZE[kind];
   const faceY = g + size.pole - size.face / 2;
@@ -401,14 +482,25 @@ export function poleParts(
   const size = POLE_SIZE[kind];
   const top = size.pole;
   const parts: BoxPart[] = [
-    { x, y: g, z, w: 0.22, h: top - size.face / 2, d: 0.22, fx: tx, fz: tz, colour: GREY, solid: true },
+    {
+      x,
+      y: g,
+      z,
+      w: POLE_PARTS.pole,
+      h: top - size.face / 2,
+      d: POLE_PARTS.pole,
+      fx: tx,
+      fz: tz,
+      colour: GREY,
+      solid: true,
+    },
     {
       x,
       y: g + top - size.face,
       z,
       w: size.face,
       h: size.face,
-      d: 0.32,
+      d: POLE_PARTS.face,
       fx: tx,
       fz: tz,
       colour: hex(c.ground),
@@ -418,28 +510,28 @@ export function poleParts(
     },
     {
       x,
-      y: g + top - size.face - size.panel - 0.08,
+      y: g + top - size.face - size.panel - POLE_PARTS.gap,
       z,
       w: size.face,
       h: size.panel,
-      d: 0.28,
+      d: POLE_PARTS.panel,
       fx: tx,
       fz: tz,
       colour: DARK,
       front: "panel",
       back: "panel",
-      glow: 1,
+      glow: PANEL_GLOW,
     },
   ];
   if (kind === "park") {
     // The pay machine beside the pole, its face to the street side.
     parts.push({
-      x: x + tx * 1.2,
+      x: x + tx * PAY_MACHINE.aside,
       y: g,
-      z: z + tz * 1.2,
-      w: 0.55,
-      h: 1.45,
-      d: 0.45,
+      z: z + tz * PAY_MACHINE.aside,
+      w: PAY_MACHINE.w,
+      h: PAY_MACHINE.h,
+      d: PAY_MACHINE.d,
       fx: -tz,
       fz: tx,
       colour: hex(c.ground),
@@ -459,8 +551,11 @@ function planPark(chain: ChainId, ring: Ring | null, s: StreetNear, probe: Chain
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i];
     const b = ring[(i + 1) % ring.length];
-    for (let k = 0; k <= 4; k++) {
-      const p = [a[0] + ((b[0] - a[0]) * k) / 4, a[1] + ((b[1] - a[1]) * k) / 4] as const;
+    for (let k = 0; k <= LOT_EDGE.steps; k++) {
+      const p = [
+        a[0] + ((b[0] - a[0]) * k) / LOT_EDGE.steps,
+        a[1] + ((b[1] - a[1]) * k) / LOT_EDGE.steps,
+      ] as const;
       const near = probe.street(p[0], p[1], STREET_REACH);
       if (near && near.dist < bestD) [best, bestD] = [p, near.dist];
     }
@@ -470,7 +565,7 @@ function planPark(chain: ChainId, ring: Ring | null, s: StreetNear, probe: Chain
   if (!near) return { built: null, reason: "far" };
   const [cx, cz] = ringMiddle(ring);
   const len = Math.hypot(cx - best[0], cz - best[1]) || 1;
-  const step = Math.min(0.7, len / 2);
+  const step = Math.min(LOT_EDGE.inward, len / 2);
   const px = best[0] + ((cx - best[0]) / len) * step;
   const pz = best[1] + ((cz - best[1]) / len) * step;
   return poleAt(chain, px, pz, near, probe, "park") ?? poleAtKerb(chain, s, probe, "park");
@@ -546,15 +641,15 @@ function planStation(
   s: StreetNear,
   probe: ChainProbe,
 ): SpotPlan {
-  if (s.dist - s.half > STREET_REACH - 10) return { built: null, reason: "far" };
+  if (s.dist - s.half > FAR_FROM_KERB) return { built: null, reason: "far" };
   let rect = canopyRect(ox, oz, ring, s);
   const g = rect ? probe.groundAt(rect.x, rect.z) : null;
   if (rect && g !== null) {
     const isClear = (r: CanopyRect) =>
-      canopyPoints(r).every(([x, z]) => !probe.isRoad(x, z) && !probe.roofOver(x, z, g + 1.5));
+      canopyPoints(r).every(([x, z]) => !probe.isRoad(x, z) && !probe.roofOver(x, z, g + STATION.clear));
     if (!isClear(rect)) {
       // Once smaller, round the same middle.
-      const smaller = { ...rect, length: rect.length * 0.7, depth: rect.depth * 0.7 };
+      const smaller = { ...rect, length: rect.length * STATION.shrink, depth: rect.depth * STATION.shrink };
       rect =
         smaller.length >= CANOPY.least[0] && smaller.depth >= CANOPY.least[1] && isClear(smaller)
           ? smaller
@@ -566,10 +661,10 @@ function planStation(
   if (front === "wait") return "wait";
   // The price sign at the kerb past the canopy's or the band's ends (not hiding the name), else round the point.
   const ends = (mid: number, half: number) => [
-    mid + half + 1.5,
-    mid - half - 1.5,
-    mid + half + 4,
-    mid - half - 4,
+    mid + half + STATION.nearEnd,
+    mid - half - STATION.nearEnd,
+    mid + half + STATION.farEnd,
+    mid - half - STATION.farEnd,
   ];
   const here = (ox - s.x) * s.tx + (oz - s.z) * s.tz;
   const alongs =
@@ -578,7 +673,7 @@ function planStation(
       : front
         ? [...ends(front.along, front.width / 2), ...SIGN_SLIDE.map((d) => here + d)]
         : SIGN_SLIDE.map((d) => here + d);
-  const inset = 0.8;
+  const inset = STATION.inset;
   let pole: SpotPlan | null = null;
   for (const along of alongs) {
     const px = s.x + s.tx * along + s.nx * (s.half + inset);
@@ -616,17 +711,17 @@ function stationFront(
   probe: ChainProbe,
 ): { parts: BoxPart[]; along: number; width: number } | "wait" | null {
   const along = (ox - s.x) * s.tx + (oz - s.z) * s.tz;
-  const start = Math.max(0, s.half - 1.5);
+  const start = Math.max(0, s.half - STORE_PROBE.inKerb);
   const sx = s.x + s.tx * along + s.nx * start;
   const sz = s.z + s.tz * along + s.nz * start;
-  const g0 = probe.groundAt(sx + s.nx * 3, sz + s.nz * 3);
+  const g0 = probe.groundAt(sx + s.nx * STORE_PROBE.lot, sz + s.nz * STORE_PROBE.lot);
   if (g0 === null) return null;
-  const hit = probe.wall(sx, g0 + 1.6, sz, s.nx, s.nz, STATION_WALL_REACH);
+  const hit = probe.wall(sx, g0 + STORE_PROBE.eye, sz, s.nx, s.nz, STATION_WALL_REACH);
   if (hit === "reading") return "wait";
-  if (!hit || hit.nx * s.nx + hit.nz * s.nz > -0.7) return null;
+  if (!hit || hit.nx * s.nx + hit.nz * s.nz > -STORE_PROBE.facing) return null;
   const wx = sx + s.nx * hit.d;
   const wz = sz + s.nz * hit.d;
-  const g = probe.groundAt(wx + hit.nx * 0.6, wz + hit.nz * 0.6) ?? g0;
+  const g = probe.groundAt(wx + hit.nx * STORE_PROBE.ground, wz + hit.nz * STORE_PROBE.ground) ?? g0;
   // The wall's top: the last height the same plane is still there.
   let top = 0;
   for (let y = STATION_TOP.least - STEP_UP; y <= STATION_TOP.most + STEP_UP; y += STEP_UP) {
@@ -649,7 +744,7 @@ function stationFront(
       fz: hit.nz,
       colour: hex(CHAINS[chain].ground),
       front: "band",
-      glow: 0.9 * artGlow(chain),
+      glow: BAND_GLOW * artGlow(chain),
     },
   ];
   return { parts, along: (wx - s.x) * s.tx + (wz - s.z) * s.tz, width };
@@ -675,28 +770,30 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
       front: "band",
       back: "band",
       sides: "band",
-      glow: 0.9 * artGlow(chain),
+      glow: BAND_GLOW * artGlow(chain),
       underGlow: CANOPY_UNDER_GLOW,
     },
   ];
-  const pillarsA = r.length >= 12 ? [-0.32, 0.32] : [0];
-  const pillarsN = r.depth >= 8 ? [-0.3, 0.3] : [0];
+  const pillarsA =
+    r.length >= CANOPY_PARTS.long ? [-CANOPY_PARTS.pillarAlong, CANOPY_PARTS.pillarAlong] : [0];
+  const pillarsN =
+    r.depth >= CANOPY_PARTS.deep ? [-CANOPY_PARTS.pillarAcross, CANOPY_PARTS.pillarAcross] : [0];
   for (const fa of pillarsA)
     for (const fn of pillarsN)
       parts.push({
         x: r.x + r.tx * fa * r.length + nx * fn * r.depth,
         y: g,
         z: r.z + r.tz * fa * r.length + nz * fn * r.depth,
-        w: 0.45,
+        w: CANOPY_PARTS.pillar,
         h: CANOPY.under,
-        d: 0.45,
+        d: CANOPY_PARTS.pillar,
         fx: r.tx,
         fz: r.tz,
         colour: PALE,
         solid: true,
       });
   // Islands along the street between the pillars' rows, a pump on each.
-  const islands = r.length >= 12 ? [-0.18, 0.18] : [0];
+  const islands = r.length >= CANOPY_PARTS.long ? [-CANOPY_PARTS.islandAt, CANOPY_PARTS.islandAt] : [0];
   for (const fa of islands) {
     const ix = r.x + r.tx * fa * r.length;
     const iz = r.z + r.tz * fa * r.length;
@@ -704,21 +801,21 @@ export function canopyParts(chain: ChainId, r: CanopyRect, g: number): BoxPart[]
       x: ix,
       y: g,
       z: iz,
-      w: 1.0,
-      h: 0.2,
-      d: 3.2,
+      w: CANOPY_PARTS.islandW,
+      h: CANOPY_PARTS.islandH,
+      d: CANOPY_PARTS.islandD,
       fx: r.tx,
       fz: r.tz,
-      colour: 0xc9ccd0,
+      colour: ISLAND,
       solid: true,
     });
     parts.push({
       x: ix,
-      y: g + 0.2,
+      y: g + CANOPY_PARTS.islandH,
       z: iz,
-      w: 0.9,
-      h: 1.65,
-      d: 0.6,
+      w: CANOPY_PARTS.pumpW,
+      h: CANOPY_PARTS.pumpH,
+      d: CANOPY_PARTS.pumpD,
       fx: nx,
       fz: nz,
       colour: hex(c.ground),

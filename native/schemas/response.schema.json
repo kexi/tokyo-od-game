@@ -53,6 +53,9 @@
         "streetAudit": {
           "$ref": "#/definitions/streetAudit"
         },
+        "townscape": {
+          "$ref": "#/definitions/townscape"
+        },
         "trees": {
           "$ref": "#/definitions/treeAudit"
         },
@@ -186,6 +189,195 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "townscape": {
+      "type": "object",
+      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies",
+      "properties": {
+        "chainSpots": {
+          "$ref": "#/definitions/chainSpotAudit"
+        }
+      },
+      "required": ["chainSpots"],
+      "additionalProperties": false
+    },
+    "chainSpotAudit": {
+      "type": "object",
+      "description": "The made-up chains' places within the radius, what stands there, and the solid parts' feet on the lanes, the carriageway, the water, a building, a kerb cut or a post, the free-standing signs and canopies reaching into a drawn building, and the shopfronts hung over a store front (all 0 when right)",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "built": {
+          "type": "object",
+          "properties": {
+            "front": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pole": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "canopy": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["front", "pole", "canopy"],
+          "additionalProperties": false
+        },
+        "skipped": {
+          "type": "object",
+          "properties": {
+            "no-street": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no-ground": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "far": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no-room": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "covered": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["no-street", "no-ground", "far", "no-room", "covered"],
+          "additionalProperties": false
+        },
+        "poleSigns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Places where a pole sign stands (a store's, a car park's or a station's price sign)"
+        },
+        "guardMoved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot"
+        },
+        "guardDropped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Web's rules let stand that the Mac's foot guard left with no place"
+        },
+        "solids": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inLanes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onRoad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inWater": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Solid parts whose foot stands in the water (a river or the bay)"
+        },
+        "signsInBuilding": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs' faces and panels and canopies' roofs that reach into a drawn building (its faces, not its walls' outline)"
+        },
+        "inMouth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frontClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/chainSpotItem"
+          }
+        }
+      },
+      "required": [
+        "total",
+        "built",
+        "skipped",
+        "poleSigns",
+        "guardMoved",
+        "guardDropped",
+        "solids",
+        "inLanes",
+        "onRoad",
+        "inWater",
+        "inBuilding",
+        "signsInBuilding",
+        "inMouth",
+        "postClashes",
+        "frontClashes",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "chainSpotItem": {
+      "type": "object",
+      "properties": {
+        "siteId": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place's row in data/chainspots.json"
+        },
+        "kind": {
+          "enum": ["conv", "park", "fuel"]
+        },
+        "built": {
+          "enum": ["none", "front", "pole", "canopy"]
+        },
+        "skip": {
+          "enum": ["none", "no-street", "no-ground", "far", "no-room", "covered"]
+        },
+        "guard": {
+          "enum": ["none", "moved", "dropped"],
+          "description": "What the Mac's foot guard did to a pole sign the Web's rules let stand: nothing, moved it farther off the street or into the lot, or left none"
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "widthM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": ["siteId", "kind", "built", "skip", "guard", "distanceM", "position", "widthM", "bearing"],
+      "additionalProperties": false
+    },
     "blur": {
       "type": "object",
       "description": "画質 › ブラー on this view (motionBlur.ts update): radial and swing as the shader gets them, 0 when inactive",

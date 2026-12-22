@@ -1114,6 +1114,35 @@ void checkShortFacades() {
     require(building.covers({2, .047f}) && !building.covers({3.5f, .047f}) && building.covers({3.5f, .15f}),
             "a narrow facade step keeps the interior and the kerb on opposite sides");
 }
+void checkLeaningFacades() {
+    // A 20 × 12 m block 7 m high whose walls lean 4 cm out at the top (台東区's PLATEAU), under a gable
+    // roof whose ridge runs along x 3 m over the eaves.
+    Building building;
+    const Ring base{{0, 0}, {20, 0}, {20, 12}, {0, 12}};
+    const Ring eaves{{-.04f, -.04f}, {20.04f, -.04f}, {20.04f, 12.04f}, {-.04f, 12.04f}};
+    for (size_t i = 0; i < base.size(); ++i) {
+        const size_t j = (i + 1) % base.size();
+        building.box.add(eaves[i]);
+        addPlateauFace(building, {{base[i], base[j], eaves[j]}, {0, 0, 7}});
+        addPlateauFace(building, {{eaves[j], eaves[i], base[i]}, {7, 7, 0}});
+    }
+    const Point ridgeA{-.04f, 6}, ridgeB{20.04f, 6};
+    addPlateauFace(building, {{eaves[0], eaves[1], ridgeB}, {7, 7, 10}});
+    addPlateauFace(building, {{ridgeB, ridgeA, eaves[0]}, {10, 10, 7}});
+    addPlateauFace(building, {{eaves[2], eaves[3], ridgeA}, {7, 7, 10}});
+    addPlateauFace(building, {{ridgeA, ridgeB, eaves[2]}, {10, 10, 7}});
+    require(building.walls.size() == base.size(),
+            "a PLATEAU wall that leans a few cm keeps its lower edge, and a pitched roof's eave none");
+    require(building.covers({10, 6}) && !building.covers({10, -.5f}),
+            "a block of leaning walls holds its inside and leaves the pavement out");
+    const auto ridge = building.roofAt({10, 6}), eave = building.roofAt({10, 1.5f});
+    require(ridge && std::abs(*ridge - 10) < .01f && eave &&
+                std::abs(*eave - (7 + 3 * 1.54f / 6.04f)) < .01f && !building.roofAt({10, -.5f}),
+            "the roof over a point is the height of the face drawn over it, none off the block");
+    building.walls.clear();
+    require(building.roofAt({10, 6}).has_value() && !building.covers({10, 6}),
+            "the roof over a point is read from the faces, with no walls to read an outline from");
+}
 void checkOpenStructures() {
     Road street;
     street.a = {43, -20};
@@ -4888,11 +4917,13 @@ int main(int argc, char** argv) try {
     checkPassingClearance();
     checkDistrictRules();
     checkShortFacades();
+    checkLeaningFacades();
     checkBlankTerrain();
     checkJunctions();
     checkSidewalkPlan();
     checkPoles();
     checkPoleCity(catalog);
+    checkChainSpots(catalog, assets);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);

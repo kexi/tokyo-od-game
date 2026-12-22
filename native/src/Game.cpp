@@ -159,6 +159,9 @@ vector<string> creditLines(const Catalog& catalog) {
         "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
         "LOD2　https://www.mlit.go.jp/plateau/",
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
+        chain::credit,
+        chain::creditSource,
+        chain::creditFiction,
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
         tide::credit,
