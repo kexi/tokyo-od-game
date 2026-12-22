@@ -2712,8 +2712,11 @@ void checkLaneFallbackReplan(const Catalog& catalog) {
     const float width = 3 * 7 + .55f;
     auto banned = street({-250, 200}, {-400, 200}, width, 3, 50);
     banned.noChange = true;
+    // The street west begins with a piece 1.5 m long, as the bundled streets are cut at a junction, which
+    // the car is on for under one look at the route.
     auto city = network({street({0, -400}, {0, 200}, width, 3, 50), street({0, 200}, {200, 200}, 7, 1),
-                         street({0, 200}, {-250, 200}, width, 3, 50), banned,
+                         street({0, 200}, {-1.5f, 200}, width, 3, 50),
+                         street({-1.5f, 200}, {-250, 200}, width, 3, 50), banned,
                          street({-400, 200}, {-600, 200}, width, 3, 50),
                          street({-400, 200}, {-400, -100}, 7, 1), street({-400, 200}, {-400, 400}, 7, 1)});
     const auto& road = roadAt(city, {0, -100});

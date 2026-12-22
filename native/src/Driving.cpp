@@ -1195,10 +1195,14 @@ void Game::tick(float dt) {
             const bool needsMore = guide.remaining() < 12 && extend;
             // Past the turn after a wall the planned lanes met (Guidance::planDrive's fallback in the
             // leftmost lanes): the lanes are planned again, so a turn to the right further on is taken from
-            // the right lane, not from the kerb lane across a yellow lane line.
-            const auto& fallbackEnd = guide.route.leftmostEnd;
-            const bool pastFallback = automatic && fallbackEnd && !guide.route.empty() &&
-                                      guide.route.stepAt(guide.along) == fallbackEnd;
+            // the right lane, not from the kerb lane across a yellow lane line. Why at or past where that
+            // step begins, not while on it: a piece of a junction a few metres long is passed between two
+            // looks at the route.
+            const auto& route = guide.route;
+            const auto fallbackEnd = std::find(route.source.begin(), route.source.end(), route.leftmostEnd);
+            const bool hasFallback = automatic && route.leftmostEnd && fallbackEnd != route.source.end();
+            const bool pastFallback =
+                hasFallback && guide.along >= route.at[size_t(fallbackEnd - route.source.begin())];
             if (leftRoute || needsMore || pastFallback)
                 replan();
         }
