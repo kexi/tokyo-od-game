@@ -9,9 +9,10 @@ import {
 } from "../src/gpu";
 import { GRAPHICS } from "../src/device";
 import { ATMOSPHERE } from "../src/world/atmosphere";
-import { STREET_LIGHT_UNIFORMS } from "../src/world/streetLights";
+import { litLens, STREET_LIGHT_UNIFORMS } from "../src/world/streetLights";
 import {
   sampleOffset,
+  SHADE_TAKEN,
   SHAFT_FADE_FROM,
   SHAFT_REACH,
   shaftFade,
@@ -22,8 +23,8 @@ import {
 } from "../src/world/streetAir";
 
 describe("the sunlight of the streets' air", () => {
-  it("takes the haze's sunlight back in the shade, and adds the streets' own haze in the sun", () => {
-    expect(shaftWeight(0, 4, 1)).toBe(-1);
+  it("takes a share of the haze's sunlight back in the shade, and adds the streets' own haze in the sun", () => {
+    expect(shaftWeight(0, 4, 1)).toBe(-SHADE_TAKEN);
     expect(shaftWeight(1, 4, 1)).toBe(4);
     // Past the shadow map everything is lit and nothing is added: no edge shows where the march ends.
     expect(shaftWeight(1, 4, shaftFade(SHAFT_REACH))).toBeCloseTo(0, 9);
@@ -33,6 +34,20 @@ describe("the sunlight of the streets' air", () => {
   it("adds no haze once the weather's own is thicker", () => {
     expect(streetHaze(3.912 / 25_000, STREET_VISIBILITY)).toBeCloseTo(25_000 / STREET_VISIBILITY - 1, 6);
     expect(streetHaze(3.912 / 1000, STREET_VISIBILITY)).toBe(0);
+  });
+});
+
+describe("where a signal head shines from", () => {
+  it("is the lit lens: red to the approaching driver's right, green to the left, whatever way it faces", () => {
+    // Facing south (+z): the driver comes from there going north, with east (+x) on the right.
+    const red = litLens("red", 0, 1);
+    expect(red.x).toBeGreaterThan(0.2);
+    expect(red.z).toBeCloseTo(0, 9);
+    expect(litLens("green", 0, 1).x).toBeCloseTo(-red.x, 9);
+    expect(litLens("yellow", 0, 1).x).toBeCloseTo(0, 9);
+    expect(litLens("flashingRed", 0, 1)).toEqual(red);
+    // Facing east (+x): the driver goes west, with north (−z) on the right.
+    expect(litLens("red", 1, 0).z).toBeCloseTo(-red.x, 9);
   });
 });
 

@@ -86,9 +86,17 @@ export const SHAFT_FADE_FROM = 80;
  * the moisture off the road make it hazier than the airport's. **Look value**, by eye: at the
  * 25 km of a clear day 140 m of air scatter 2 % of what the horizon does, and no shaft shows.
  */
-export const STREET_VISIBILITY = 3000;
+export const STREET_VISIBILITY = 4000;
 /** The same at night, for the lamps' glow. **Look value**. */
 export const NIGHT_VISIBILITY = 9000;
+/**
+ * How much of the haze's sunlight the shade takes back. **Look value**: all of it is right for light
+ * scattered once, but a street in the shade also gets what the lit air over it scatters on; with all
+ * of it gone, an evening street lost its gold and only looked darker (丸の内 and 銀座, on the Mac).
+ */
+export const SHADE_TAKEN = 0.4;
+/** The lamps' glow over the physical light. **Look value**. */
+const GLOW_GAIN = 1.5;
 /** The phase function's even share, beside the haze's forward peak: what lights a shaft seen from the side. */
 export const EVEN_SHARE = 0.35;
 /** The headlamps' beams over the physical light of the scene's spotlights. **Look value**. */
@@ -124,11 +132,11 @@ export function shaftFade(x: number): number {
 
 /**
  * What the air at a point adds to the haze already drawn, as a share of the haze's own sunlight there: `extra` is
- * the streets' haze over the weather's (streetHaze), `lit` the sun's visibility. −1 in the shade of
- * clear air (the haze's sunlight taken back), `extra` in the sun.
+ * the streets' haze over the weather's (streetHaze), `lit` the sun's visibility: `extra` in the
+ * sun, −SHADE_TAKEN in the shade (the haze's sunlight, taken back).
  */
 export function shaftWeight(lit: number, extra: number, fade: number): number {
-  return (1 + extra * fade) * lit - 1;
+  return extra * fade * lit - SHADE_TAKEN * (1 - lit);
 }
 
 /** The streets' haze over the weather's, as a multiple of the latter: 0 once the weather's own is thicker. */
@@ -239,7 +247,7 @@ export class StreetAir implements StreetPass {
     this.hasBeams = lights.headlamps.some((l) => l.intensity > 0);
   }
 
-  /** Nothing under an overcast sky by day, nor with 画質 なし: the street's depth is not kept then. */
+  /** Nothing under a dry overcast sky by day (in the rain the cars' lamps are lit), nor with 画質 なし: the street's depth is not kept then. */
   isActive(): boolean {
     if (GRAPHICS.settings.streetAir === "off" || !this.camera) return false;
     return this.hasSun || this.hasLamps || this.hasBeams;
@@ -333,9 +341,12 @@ export class StreetAir implements StreetPass {
           .level(float(0));
         const near = (dx ? part.x : part.x.oneMinus()).mul(dy ? part.y : part.y.oneMinus());
         const air = texel.toVar();
+        // A twig thinner than the march's pixels has only the sky beside it: of the light along that
+        // longer way it gets its own share.
+        const share = min(min(here, SHAFT_REACH).div(max(min(air.w, SHAFT_REACH), 0.1)), 1);
         // The floor: with sky here and walls all round, the four's own average, not none.
         const weight = near.add(1e-3).mul(this.alike(air.w, here).add(1e-4));
-        sum.addAssign(vec4(air.rgb, 1).mul(weight));
+        sum.addAssign(vec4(air.rgb.mul(share), 1).mul(weight));
       }
       const light = sum.rgb.div(max(sum.w, 1e-6));
       return vec4(min(max(base.rgb.add(light), vec3(0)), vec3(HALF_MAX)), base.a);
@@ -426,7 +437,7 @@ export class StreetAir implements StreetPass {
       const x = i.toFloat().add(offset).mul(step).toVar();
       const lit = sunVisibility(this.eye.add(direction.mul(x)));
       const fade = smoothstep(SHAFT_FADE_FROM, SHAFT_REACH, x).oneMinus();
-      const weight = extra.mul(fade).add(1).mul(lit).sub(1);
+      const weight = extra.mul(fade).mul(lit).sub(lit.oneMinus().mul(SHADE_TAKEN));
       sum.addAssign(weight.mul(exp(thickness.mul(x).negate())));
     });
     const phase = phaseNode(dot(direction, FOG_UNIFORMS.sun));
@@ -472,7 +483,7 @@ export class StreetAir implements StreetPass {
         total.addAssign(colour.xyz.mul(source.w.div(aside).mul(span).mul(sum.div(count)).mul(whole)));
       });
     });
-    return total.mul(haze);
+    return total.mul(haze.mul(GLOW_GAIN));
   }
 
   /** The player's headlamps in the air ahead, sampled closer together near the eye. */
