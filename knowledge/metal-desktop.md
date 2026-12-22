@@ -6,8 +6,9 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T10:40:00Z }
+updated: { by: claude, at: 2026-12-22T11:30:00Z }
 verified:
+  - { by: "process:traffic-density-api-tick-timing-and-benchmark", at: 2026-12-22T11:20:00Z }
   - { by: "process:shopfront-lit-flat-day-night-luma-fail-first-and-rooms-cmp", at: 2026-12-22T09:45:00Z }
   - { by: "process:replay-current-graphics-unit-mutation-and-capture", at: 2026-12-22T09:00:00Z }
   - { by: "process:flat-shopfront-hue-capture-eyeball", at: 2026-12-22T08:50:00Z }
@@ -239,6 +240,22 @@ Web の `src/world/environment.ts`（updateReflections と REFLECTIONS）、`src
 確かめたこと（G4 のレビューの 4 回目、2026-12-22）: `graphics.jsonl` に晴れの昼の lit・flat（`day-lit`・`day-flat`）と晴れの夜の lit・flat（`night-lit`・`night-flat`）を、`day-high`・`night-high` と同じ場所・同じ矩形（leftShop・rightShop・upper）で足し、`CheckGraphics.cmake` で店先の矩形が 高 の昼は 0.7〜1.1 倍、夜は 0.9〜1.1 倍にあることを求めた（`night-high` に矩形を足しても絵は変わらない）。先に検査を足し、直す前のシェーダー（885e97d8）で撮った結果で「昼の leftShop が lit で 1 割より明るい」（382351 対 321116）で止まることを確かめてから直した。昼の割合だけを入れた途中の版（近くも 0.45 のまま）は、昼 0.85 / 0.83 倍で通るが、夜は 1.31 / 1.23 倍のままで夜の上限に掛かる。直した後の値は Metal 4 と直接描画で同じ（昼 lit・flat 0.2463 / 0.1997 対 高 0.3211 / 0.2681、夜 lit 0.2815 / 0.2734、flat 0.2806 / 0.2732 対 高 0.2673 / 0.2703。昼は lit と flat が同じ輝度: flat の色相は夜の項にだけ掛かる）。高（rooms）の画素は変わらない: 直す前と後のビルドで同じ `graphics.jsonl` を Metal 4 と直接描画で流し（直す前のビルドと、origin/main を取り込んだ後に昼の割合をどの距離にも掛ける前と後のビルドで 2 回）、rooms の撮影すべて（晴れの昼・最高・1024・影なし・夜・ブルームなし・雨の夜・映り込みなし / 低・路面なし / 簡易・夕方の雨の運転席 2 枚・俯瞰 2 枚・リプレイ 高）が `cmp` でバイト一致した。違ったのは lit・flat・低 を含む撮影だけ。上の 3 回目の段落の「lit の画素は変わらない」は 3 回目の変更についての記録で、4 回目で lit の近くの店先は意図して変わった。下限が効くこと: lit・flat の近くの店先の明かりを 0 にした変異では、昼の店先が 高 の 0.58 倍 / 0.57 倍（leftShop / rightShop）、夜が 0.27 倍 / 0.39 倍で、昼 0.7・夜 0.9 の下限で止まる。撮影は目で見た: 昼の lit・flat の店先は近くも遠くも暗いガラス（黄土色の板は消えた）、夜の lit は 高 と同じ明るさの平らな店先、雨の夜の flat は上の階と同じ色相。撮影は確認後に消した。
 
 映り込みの描き直し（Apple M2 Max、Metal 4、`--benchmark --tiles .qa/mac/tiles --preset drive --mode stages --frames 2400 --reflections …`）: キューブを描いたフレームは `icbExecutions` の平均（キューブの無いフレームは 2、あるフレームは 8）から 高 5.5 %（約 131 回）、低 2.0 %（約 47 回）、なし 0 で、低は 高 の 36 %（距離の比 3 にほぼ合う。走行は 600 フレームの 55.6 m を 4 周）。`passIntervalsMs.reflection` の平均は 高 0.043 ms、低 0.029 ms、なし 0.023 ms（別の回では 0.037 / 0.024 / 0.009）で、描かないフレームにも前後のパスの時刻の差が出るため、生の平均の比は 65 % 前後になり、計画の「平均が 高 の半分以下」は生の平均では満たさない。描き直しの回数は 3 分の 1 になるので、間隔は Web の比のまま（3 倍）にした。CPU（`--mode throughput --frames 2400`、2 回）: 変更前 0.168 / 0.184 ms、変更後 0.129 / 0.161 ms（平均、ほかのワークツリーのビルドと同時に計測）で悪化なし。
+
+### 車と歩行者の数（G5）
+
+Web の 画質 › 車と歩行者の数（`src/graphics.ts` の traffic 行、`src/device.ts` の TRAFFIC: 少 crowdScale 0.5・maxAiCars 10、普通 1・22、多 1.4・34）。`GraphicsRules.cmake` が TRAFFIC を読み（`trafficSteps[]`・`trafficBase`）、`Graphics.cpp` の `trafficDensity` が普通に対する比 `{cars, people}` を返す。Web と違う所と理由:
+
+- **Web の絶対値ではなく比で使う。** Mac の交通は 358 m の範囲に湧かせる独自の上限（車はリセットで 62 台・補充で 60 台、歩行者は横断 52・全体 95・補充の閾値 65 人、`Traffic.cpp`）で動いており、Web の 22 台に合わせると 高 の街が薄くなり、録った台本（drive.jsonl・ginza.jsonl・再生の一致）がすべて変わる。普通を Mac の上限そのもの（比がちょうど 1.0）とし、少・多はその比を掛けて切り捨てる（車 28 / 62 / 95、補充 27 / 60 / 92、歩行者 全体 47 / 95 / 133）。cmake は 高 プリセットの traffic が普通でないと構成を止める。⑬（交通量）が Web の上限そのものへ移すときは、この比の写像を置き換える。
+- **即時に張り直す（Web は再読み込み）。** `Traffic::reset` が街の交通を一度に作り直せるので、`Game::setGraphics` で比が変わり交通が ON なら `resetTraffic()`（設定の 車・歩行者 の ON と同じ手順）を呼ぶ。行に「＊」は付かない（`liveOnMac`）。保存の 少・多 は `restore` の最後に張り直す（コンストラクタが既定の 普通 で湧かせた後なので）。張り直しはログ `traffic_spawned`（比・台数・人数・`durationUs`）に残る。
+- **比は `Traffic::density` に持ち、`reset` が受け取る。** `reset` の冒頭で `*this = Traffic{}` とするので、引数で渡して消した直後に入れ直す。`tick` の補充（60 台・65 人）もこの値で縮める（`reset` だけを縮めると、最初の補充で 少 が 60 台へ戻る）。
+- **多 は遠くの歩道も多めに使う。** 歩道の人は 75 m より先の道の 1/3 にしか置かないため、普通 でも 95 人に届く前に候補が尽き（実測 92 人）、上限を上げるだけでは 多 が増えなかった（試作で 80 人。乱数の並びがずれて普通より少ない）。多 のときだけ 2 本目の乱数で残りの道も (比 − 1)/2 の割合で使い、使う割合を 1.4/3 にした（実測 111 人）。普通・少 では 2 本目を引かないので、乱数の消費順は変わらない。
+- **道の両側の歩道は一緒に埋まる。** 上限の判定は道ごとなので、最後の道の 2 本目の歩道で 1 人超えうる（少 で 48 人）。普通 の動き（95 → 96 になりうる）を変えないため、判定はそのままにした。
+- Web の crowdScale はベビーカー・歩道の自転車の上限にも掛かるが、Mac にはまだその人がいないので掛けていない。
+- `--benchmark` と `--compare-renderers` に `--traffic many|normal|few` を足した。Game はコンストラクタで交通を湧かせるので、画質は代入ではなく `setGraphics` で渡す（既定では何も変わらずログも出ない）。
+
+負荷（Apple M2 Max、2026-12-22、`.qa/mac/tiles`、昼晴れで停車、交通の tick は 1/30 秒ごと）: API で交通なしの 3600 tick（30 秒）と、交通ありで 600 tick 慣らした後の 3600 tick の `api_response` の `durationUs` の差を、900 回の交通の tick で割った。2 回ずつ測り、普通 219.9 / 219.2 us（車 60・人 66）、多 407.2 / 420.4 us（92・133）、少 58.3 / 59.4 us（27・48）。多 は普通の約 1.9 倍で、増分の約 0.19 ms は 60 fps の 1 フレーム（16.7 ms）の約 1%。描画は `--benchmark --renderer metal4 --preset drive --tiles .qa/mac/tiles --frames 1200 --traffic normal|many` を交互に 2 回: GPU の平均 普通 6.714 / 6.737 ms、多 6.911 / 6.304 ms（2 回目は別のビルドと重なった）、fps 423.0 / 423.1 → 411.9 / 412.9（約 −2.5%）、`instanceBytes` 169,444 → 204,189。CPU・GPU とも 10% の目安を下回るので、Mac 用の上限は設けていない。普通 の `visible` 433.933・`instanceBytes` 169,444 は変更前の同じ計測と一致した（既定の台数は変わらない）。
+
+確かめたこと（G5）: `just test-mac`（checkGraphics に追加: 普通 は高・中ともちょうど {1, 1}、各段が TRAFFIC の maxAiCars・crowdScale の比、低 は薄く最高は濃い、直線の街で同じ乱数の並びから 少 ≤ 普通 ≤ 多 の車・各上限以下、行を変えるとその場で張り直し、交通 OFF では湧かせず ON にした時に選んだ数で湧く、保存の 少 が起動の交通に効く。toJson と changedRows に traffic、次回起動の行はアンチエイリアスだけ。`api-settings`: settings.jsonl に start → 交通 ON → 普通 で 29 台以上 → 少 で 28 台以下・48 人以下・`restartRequired` false を追記、graphics_changed 11 件）。既存の台本（drive・ginza・再生の一致を含む ctest 18 本）は無変更で通った。撮影: 俯瞰で 少（車 28・人 48）と 多（95・133）を同じ地点で撮り、多 で車と歩道の人が増えていること、画質画面に 10 セル（プリセット＋9 行、「車と歩行者の数 多」、＊ はアンチエイリアスだけ）が 2 列 5 段で収まることを目で見た。
 
 ## 描画の比較
 

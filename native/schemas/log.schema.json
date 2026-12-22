@@ -76,6 +76,21 @@
         "type": "string"
       }
     },
+    "trafficDensity": {
+      "type": "string",
+      "minLength": 1,
+      "description": "画質 › 車と歩行者の数 the traffic was spawned at (graphics.ts's traffic row: many, normal, few; traffic_spawned)"
+    },
+    "carShare": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "The share of the Mac's car caps (62 at a reset, 60 kept) the spawn used: device.ts TRAFFIC maxAiCars over normal's (traffic_spawned)"
+    },
+    "peopleShare": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The share of the Mac's pedestrian caps (52 on the crossings, 95 filled, 65 kept) the spawn used: device.ts TRAFFIC crowdScale over normal's (traffic_spawned)"
+    },
     "changed": {
       "type": "string",
       "description": "The 画質 rows that changed, comma-separated (graphics_changed)"
@@ -1087,6 +1102,10 @@
           "enum": ["full", "simple", "off"],
           "description": "画質 › 雨の路面 during the run (--wet-roads; the 高 preset's full when omitted)"
         },
+        "traffic": {
+          "enum": ["many", "normal", "few"],
+          "description": "画質 › 車と歩行者の数 the trip was recorded with (--traffic; the 高 preset's normal when omitted)"
+        },
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"
@@ -1871,6 +1890,17 @@
         }
       },
       "required": ["graphics", "changed", "restart"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["traffic_spawned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["trafficDensity", "carShare", "peopleShare", "cars", "pedestrians", "durationUs"]
     },
     {
       "properties": {

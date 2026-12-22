@@ -433,7 +433,11 @@ struct Game {
     void setQuery(const string& search);
     void action(Action action, int parameter = 0);
     // 画質 changed from the 設定 row or the API: logged (graphics_changed) when a row differs.
+    // Changing 車と歩行者の数 with the traffic on spawns it again at once (resetTraffic).
     void setGraphics(const GraphicsSettings& next);
+    // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
+    // traffic_spawned.
+    void resetTraffic();
     void setScreen(Screen next);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
     // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).

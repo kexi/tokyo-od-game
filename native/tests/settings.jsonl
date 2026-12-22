@@ -61,3 +61,13 @@
 {"op":"expect","path":"/screen","eq":"graphics"}
 {"op":"action","name":"back","requestId":"back-to-title"}
 {"op":"expect","path":"/screen","eq":"title"}
+{"op":"start","requestId":"traffic-start"}
+{"op":"configure","traffic":true,"requestId":"traffic-on"}
+{"op":"expect","path":"/options/graphics/traffic","eq":"normal"}
+{"op":"step","ticks":60,"requestId":"traffic-normal"}
+{"op":"expect","path":"/traffic/cars","gte":29}
+{"op":"configure","graphics":{"traffic":"few"},"requestId":"traffic-few"}
+{"op":"step","ticks":60,"requestId":"traffic-few-step"}
+{"op":"expect","path":"/traffic/cars","lte":28}
+{"op":"expect","path":"/traffic/pedestrians","lte":48}
+{"op":"expect","path":"/options/graphics/restartRequired","eq":false}

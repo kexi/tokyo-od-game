@@ -22,6 +22,65 @@ GraphicsSettings restored(const Catalog& catalog, const City& city, const fs::pa
     require(game.graphicsLoaded == game.prefs.graphics, "the launch's settings are the ones restored");
     return game.prefs.graphics;
 }
+// 車と歩行者の数 (G5): device.ts TRAFFIC as shares of the Mac's own caps, applied at once.
+void checkTrafficDensity(const Catalog& catalog, const GraphicsSettings& standard) {
+    const auto& base = graphics::trafficSteps[graphics::trafficBase];
+    require(std::string_view(base.value) == standard.value("traffic"),
+            "高 spawns at the step the Mac's caps stand for");
+    // Exactly 1, not near it: a cap times 1.0f is the cap, so the recorded scenarios spawn as before.
+    require(trafficDensity(standard) == TrafficDensity{1, 1} &&
+                trafficDensity(preset("medium")) == TrafficDensity{1, 1},
+            "普通 (高 and 中) keeps the Mac's caps unchanged, so every recorded replay still matches");
+    for (const auto& step : graphics::trafficSteps) {
+        const auto density = trafficDensity(withItem(standard, "traffic", step.value));
+        require(
+            density == TrafficDensity{float(step.maxAiCars) / float(base.maxAiCars),
+                                      step.crowdScale / base.crowdScale},
+            "each step scales the cars by TRAFFIC's maxAiCars and the people by its crowdScale over 普通's");
+    }
+    const auto few = trafficDensity(preset("low")), many = trafficDensity(preset("ultra"));
+    require(few.cars < 1 && few.people < 1 && many.cars > 1 && many.people > 1,
+            "低 (少) thins the town and 最高 (多) fills it");
+
+    // The same draws at each density: 少 stops sooner on the same sequence, 多 draws on past 普通's.
+    const City city = straightRoad();
+    const Pose car{{0, 0}, 0, pi / 2};
+    auto spawned = [&](TrafficDensity density) {
+        Traffic traffic;
+        traffic.reset(city, {car, 0}, {}, density);
+        require(traffic.density == density, "the pool keeps the density it was spawned at for its top-ups");
+        return traffic;
+    };
+    const auto thin = spawned(few), standardPool = spawned({}), full = spawned(many);
+    require(thin.cars.size() <= size_t(62 * few.cars) && full.cars.size() <= size_t(62 * many.cars) &&
+                standardPool.cars.size() <= 62,
+            "a reset spawns no more cars than the Mac's 62 at the density's share");
+    // Cars only: a person drawn or not shifts the pavements' draws after it, so the people of two
+    // densities are no prefix of each other.
+    require(thin.cars.size() <= standardPool.cars.size() && standardPool.cars.size() <= full.cars.size(),
+            "more traffic never spawns fewer cars than less");
+    // + 1: a road's two pavements are filled together after the cap is checked, as before the row.
+    require(thin.people.size() <= size_t(95 * few.people) + 1 && standardPool.people.size() <= 95 + 1,
+            "少 fills the pavements to half the people the Mac's 95 allows");
+
+    Game game(catalog, city);
+    game.setScreen(Screen::Road);
+    game.prefs.traffic = true;
+    game.resetTraffic();
+    game.setGraphics(withItem(standard, "traffic", "few"));
+    require(game.traffic.density == few, "changing 車と歩行者の数 spawns the traffic again at once");
+    game.setGraphics(withItem(standard, "shadows", "1024"));
+    require(game.traffic.density == TrafficDensity{1, 1} && game.prefs.graphics.preset() == -1,
+            "a row change that also moves 車と歩行者の数 back (to 高's 普通) spawns again too");
+    game.action(Action::Traffic);
+    require(!game.prefs.traffic && game.traffic.cars.empty(), "設定's 車・歩行者 switch empties the town");
+    game.setGraphics(withItem(standard, "traffic", "many"));
+    require(game.traffic.cars.empty() && game.traffic.people.empty(),
+            "with the traffic off a new 車と歩行者の数 spawns nothing");
+    game.action(Action::Traffic);
+    require(game.prefs.traffic && game.traffic.density == many,
+            "switching the traffic on spawns it at the 車と歩行者の数 chosen meanwhile");
+}
 } // namespace
 
 void checkGraphics(const Catalog& catalog) {
@@ -42,6 +101,7 @@ void checkGraphics(const Catalog& catalog) {
                                           {"windows", "flat"},
                                           {"wetRoads", "simple"},
                                           {"rainGlass", "off"},
+                                          {"traffic", "few"},
                                           {"antialias", "off"}},
             "the settings write as the Web's tod.graphics does");
 
@@ -95,6 +155,7 @@ void checkGraphics(const Catalog& catalog) {
                 surfaceLevel(withItem(standard, "wetRoads", "full"), "wetRoads") == 2 &&
                 surfaceLevel(standard, "shadows") == -1,
             "the levels run from the plainest option to the fullest; another row has none");
+    checkTrafficDensity(catalog, standard);
     for (int i = 0; i < graphics::itemCount; ++i)
         require(graphics::items[i].restart == (std::string_view(graphics::items[i].key) == "antialias"),
                 "アンチエイリアス alone waits for the next launch; the Mac applies every other row at once");
@@ -117,7 +178,7 @@ void checkGraphics(const Catalog& catalog) {
             "the resolution applies at once; only the rows that differ are named");
     require(needsRestart(standard, low) && !needsRestart(standard, preset("medium")) &&
                 changedRows(standard, low) ==
-                    "resolution,shadows,reflections,bloom,windows,wetRoads,rainGlass,antialias",
+                    "resolution,shadows,reflections,bloom,windows,wetRoads,rainGlass,traffic,antialias",
             "低 turns the antialiasing off, which waits for the next launch; 中 keeps it on");
 
     require(parseGraphics(Json()) == standard && parseGraphics(Json::object()) == standard,
@@ -158,6 +219,15 @@ void checkGraphics(const Catalog& catalog) {
     require(restored(catalog, city, path, R"({"version": 1, "quality": 0, "graphics": {"preset": "low"}})") ==
                 preset("low"),
             "the settings object wins over a quality left beside it");
+    {
+        std::ofstream(path)
+            << R"({"version": 1, "traffic": true, "graphics": {"preset": "high", "traffic": "few"}})";
+        Game launched(catalog, city);
+        launched.restore(path);
+        require(launched.prefs.traffic &&
+                    launched.traffic.density == trafficDensity(withItem(standard, "traffic", "few")),
+                "a saved 少 spawns the launch's traffic at 少, not at the default the game was made with");
+    }
     fs::remove_all(folder);
     {
         Game drawn(catalog, city);
