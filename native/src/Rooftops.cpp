@@ -118,6 +118,10 @@ vector<Corner> bends(std::span<const Corner> wall) {
 }
 vector<Side> ringSides(const vector<Corner>& ring) {
     const size_t n = ring.size();
+    // roofSides passes closed rings of three corners and more; a shorter one has no side to stand along.
+    const bool isRing = n >= 3;
+    if (!isRing)
+        return {};
     vector<size_t> ends;
     for (size_t i = 0; i < n; ++i)
         if (std::abs(turnAt(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n])) >= STRAIGHT)
