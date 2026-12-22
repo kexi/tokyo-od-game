@@ -554,20 +554,16 @@ void checkToolbar(const Catalog& catalog) {
 
     // Where the buttons go: on the screen, apart, and clear of the rest of the HUD.
     const auto fullHdSize = logicalSize(1920, 1080), fourThree = logicalSize(1440, 1080),
-               sixteenTen = logicalSize(1728, 1080);
-    // 16:10 (a MacBook's full screen) is 1376 wide in the HUD's units, under the Web's 1400: 15 buttons.
-    require(!toolbarLayout(sixteenTen.w, sixteenTen.h).wide,
-            "16:10 shows the 15 buttons, as the Web under 1400");
-    for (const auto [w, h] : {std::pair{fullHdSize.w, fullHdSize.h}, std::pair{1100.f, 860.f},
-                              std::pair{fourThree.w, fourThree.h}, std::pair{sixteenTen.w, sixteenTen.h},
-                              std::pair{2560.f / 1080 * 860, 860.f}}) {
+               sixteenTen = logicalSize(1728, 1080), smallWindow = logicalSize(1312, 738);
+    // The HUD scales as a whole, so each of these is at least 1100 × 860 in its units and has room for
+    // the wide columns: every button shows on a MacBook's 16:10 full screen and in a small window alike.
+    for (const auto [w, h] :
+         {std::pair{fullHdSize.w, fullHdSize.h}, std::pair{1100.f, 860.f},
+          std::pair{fourThree.w, fourThree.h}, std::pair{sixteenTen.w, sixteenTen.h},
+          std::pair{smallWindow.w, smallWindow.h}, std::pair{2560.f / 1080 * 860, 860.f}}) {
         const auto layout = toolbarLayout(w, h);
-        const bool wide = w >= toolbar::wideWidth;
-        require(layout.wide == wide, "every button shows from the Web's wide width on");
-        const auto shown =
-            std::count_if(tools().begin(), tools().end(), [&](const Tool& t) { return wide || !t.wide; });
-        require(layout.cells.size() == size_t(shown) && (wide || layout.cells.size() == 15),
-                "a narrower screen shows the 15 buttons the Web shows everywhere, a wide one all 29");
+        require(layout.wide && layout.cells.size() == tools().size(),
+                "every screen shape shows all 29 buttons, as the HUD always leaves room for them");
         for (size_t i = 0; i < layout.cells.size(); ++i) {
             const auto& a = layout.cells[i].bounds;
             require(a.x >= 0 && a.y >= 0 && a.x + a.w <= w && a.y + a.h <= h,
@@ -579,6 +575,12 @@ void checkToolbar(const Catalog& catalog) {
                         "no button covers the speedometer, the plates, the guidance, a notice or the status");
         }
     }
+    // Where the wide columns would reach the speedometer, the Web's two columns of the 15 main buttons.
+    const auto narrow = toolbarLayout(1100, 500);
+    require(!narrow.wide && narrow.cells.size() == 15 &&
+                narrow.cells[1].bounds.x - narrow.cells[0].bounds.x == toolbar::buttonWidth + toolbar::gap &&
+                narrow.cells[2].bounds.x == narrow.cells[0].bounds.x,
+            "where the wide columns do not fit, the 15 main buttons in two columns");
     // The click of tests/toolbar.jsonl lands on 天気: change both together.
     const auto fullHd = toolbarLayout(fullHdSize.w, fullHdSize.h);
     const auto weather = std::find_if(fullHd.cells.begin(), fullHd.cells.end(),
@@ -588,8 +590,13 @@ void checkToolbar(const Catalog& catalog) {
                 std::abs(weather->bounds.midY() / fullHdSize.h - .3221f) < 2e-4f,
             "天気 is the 7th button, where toolbar.jsonl clicks at 1920 × 1080");
     const auto onFoot = toolbarLayout(fullHdSize.w, fullHdSize.h, true);
-    require(onFoot.cells[1].tool.action == Action::Door && fullHd.cells[1].tool.action == Action::Pilot,
-            "on foot 自動運転's button is 乗降, as the bottom buttons had it");
+    require(onFoot.cells[1].tool.action == Action::Pilot && fullHd.cells[1].tool.action == Action::Pilot &&
+                std::count_if(onFoot.cells.begin(), onFoot.cells.end(),
+                              [](const ToolCell& c) { return c.tool.action == Action::Door; }) == 1,
+            "on foot with every button 自動運転 stays, as the Web's, and 乗降 shows once");
+    const auto narrowOnFoot = toolbarLayout(1100, 500, true);
+    require(narrowOnFoot.cells[1].tool.action == Action::Door,
+            "on foot without 乗降's own button 自動運転's cell is 乗降, as the bottom buttons had it");
 
     // When it shows, and which switches it lights.
     const City city = straightRoad();
@@ -607,6 +614,11 @@ void checkToolbar(const Catalog& catalog) {
     game.prefs.hud = false;
     require(!toolbarVisible(game), "hidden with the HUD");
     game.prefs.hud = true;
+    game.environment.arrival.emplace();
+    require(
+        game.covered() && !toolbarVisible(game),
+        "hidden under an opaque loading screen, which the HUD draws alone and where nothing takes a click");
+    game.environment.arrival.reset();
     const auto lit = [&](std::initializer_list<Action> expected) {
         for (const auto& tool : tools()) {
             const bool wanted = std::find(expected.begin(), expected.end(), tool.action) != expected.end();
@@ -649,6 +661,35 @@ void checkToolbar(const Catalog& catalog) {
                 toolTip(tools()[6], false) == "天気 (Y)" &&
                 toolTip(tools()[12], false) == "設定（開いている間は一時停止）",
             "the tooltip is the title with its key, as the Web's, and takes no click from the street");
+    // The kept picture of the buttons: copied while nothing changes, drawn anew when a switch is pressed
+    // with the pointer still on its button, and then as a fresh Overlay draws the same state.
+    const auto hazard = std::find_if(fullHd.cells.begin(), fullHd.cells.end(),
+                                     [](const ToolCell& c) { return c.tool.action == Action::Hazard; });
+    require(hazard != fullHd.cells.end(), "ハザード is among the buttons");
+    const float hazardU = hazard->bounds.midX() / fullHdSize.w,
+                hazardV = hazard->bounds.midY() / fullHdSize.h;
+    const size_t pitch = 1920 * 4;
+    vector<uint8_t> kept(pitch * 1080), fresh(pitch * 1080), before(pitch * 1080);
+    const auto drawFresh = [&] {
+        Overlay other;
+        other.hover(hazardU, hazardV);
+        other.draw(game, 1920, 1080, false, fresh.data(), pitch);
+    };
+    ui.hover(hazardU, hazardV);
+    ui.draw(game, 1920, 1080, false, before.data(), pitch);
+    const int drawn = ui.toolbarDrawn();
+    ui.draw(game, 1920, 1080, false, kept.data(), pitch);
+    drawFresh();
+    require(ui.toolbarDrawn() == drawn && kept == before && kept == fresh,
+            "with nothing changed the HUD copies the kept picture, the same as one drawn anew");
+    for (const auto action : {Action::Hazard, Action::Belt, Action::MiniMap, Action::Hazard}) {
+        game.action(action);
+        ui.draw(game, 1920, 1080, false, kept.data(), pitch);
+        drawFresh();
+        require(ui.toolbarDrawn() > drawn && kept == fresh && kept != before,
+                "a switch pressed with the pointer on a button shows at once, not when the pointer leaves");
+        before = kept;
+    }
     ui.hover(-1, -1);
     game.action(Action::Toolbar);
     ui.draw(game, 1920, 1080);

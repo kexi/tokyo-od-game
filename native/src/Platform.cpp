@@ -862,8 +862,9 @@ struct Input {
                 const float u = location.x / std::max(1., size.width),
                             v = 1 - location.y / std::max(1., size.height);
                 const bool inside = !game.covered() && u >= 0 && v >= 0 && u < 1 && v < 1;
-                if (inside)
-                    ui.hover(u, v);
+                // Off the window the pointer is on nothing: the toolbar by the right edge kept a button lit
+                // and its tooltip up after the pointer left over it.
+                ui.hover(inside ? u : -1, inside ? v : -1);
                 if (kind == 2 || kind == 4)
                     dragging = false;
                 const bool onField = ui.textField().contains(u, v);
@@ -916,6 +917,10 @@ struct Input {
         const bool pollController = interactive && desk.active();
         if (pollController)
             gamepad(game);
+        // Nor while another window has the pointer's events (AppKit sends this one no more moves).
+        const bool elsewhere = interactive && !desk.active();
+        if (elsewhere)
+            ui.hover(-1, -1);
         send<void>(desk.app, "updateWindows");
         return acted;
     }
