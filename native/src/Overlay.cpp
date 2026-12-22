@@ -1,7 +1,10 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
+#include "Keys.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "Toolbar.hpp"
+#include "ToolbarRules.hpp"
 #include <unordered_set>
 
 namespace tokyo {
@@ -420,7 +423,9 @@ struct Overlay::Painter {
             paint.circle(centerX - 68, row - 31, 4.5f, colour);
             paint.text(text, centerX + 6, row - 25, 15, colour, Font::Strong, Middle, 133);
         }
-        if (!seat || game.walking) {
+        // The toolbar has these four among its buttons, so it takes their place rather than doubling them.
+        const bool bottomButtons = !game.prefs.toolbar && (!seat || game.walking);
+        if (bottomButtons) {
             button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, "M");
             button({centerX - unit, row, unit - 6, 38}, game.walking ? "乗車" : "自動",
                    game.walking ? Action::Door : Action::Pilot,
@@ -438,6 +443,51 @@ struct Overlay::Painter {
         }
         if (game.environment.loading)
             loaded({left + 12, 96, 275, 2.5f});
+        if (toolbarVisible(game))
+            toolbar();
+    }
+    // The toolbar (toolbar.ts): a button per action with its key on a keycap, as #hud-toolbar draws it.
+    // Why not Painter::button: its margins leave a 120-wide button three characters of label.
+    void toolbar() {
+        namespace style = tokyo::toolbar;
+        const auto layout = toolbarLayout(w, h, game.walking);
+        const ToolCell* tip = nullptr;
+        for (const auto& cell : layout.cells) {
+            const auto& r = cell.bounds;
+            const auto action = cell.tool.action;
+            const bool hot = region(r, action);
+            const bool lit = toolbarActive(game, action);
+            const auto fg = lit ? ink : hot ? accent : white;
+            const auto bg = lit ? accent : hot ? 0x265260 : ink;
+            paint.rect(r, bg, lit ? 1 : .87f, 7);
+            paint.border(r, hot ? accent : white, hot ? .68f : .18f, 1, 7);
+            const auto key = string(keyCap(action, game.prefs.ccd));
+            float labelRight = r.x + r.w - style::padding;
+            if (!key.empty()) {
+                const float capW = std::max(style::keySize * 1.6f + 8,
+                                            Canvas::textWidth(key, style::keySize, Font::Mono) + 8);
+                const Rect cap = {labelRight - capW, r.midY() - 9, capW, 18};
+                paint.border(cap, fg, .3f, 1, 4);
+                paint.rect({cap.x, cap.y + cap.h - 2, cap.w, 2}, fg, .3f, 1);
+                paint.text(key, cap.midX(), cap.midY() + style::keySize * .35f, style::keySize, fg,
+                           Font::Mono, Middle, 0, .8f);
+                labelRight = cap.x - 6;
+            }
+            paint.text(cell.tool.label, r.x + style::padding, r.midY() + style::textSize * .36f,
+                       style::textSize, fg, Font::Strong, Start, labelRight - r.x - style::padding);
+            if (hot)
+                tip = &cell;
+        }
+        if (!tip)
+            return;
+        // The button's title (the Web's tooltip) on a plate to its left, as the pointer rests on it.
+        const auto text = toolTip(tip->tool, game.prefs.ccd);
+        const float width =
+            std::min(Canvas::textWidth(text, 13, Font::Strong) + 24, layout.cells.front().bounds.x - 40);
+        const auto& r = tip->bounds;
+        const float left = layout.cells.front().bounds.x - 10 - width;
+        plate({left, r.y, width, r.h}, 8, .94f);
+        paint.text(text, left + 12, r.midY() + 13 * .36f, 13, white, Font::Strong, Start, width - 24);
     }
     void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
@@ -552,6 +602,7 @@ struct Overlay::Painter {
             {"音量", num(prefs.volume * 10) + " %", Action::Volume},
             {"ナビ音声", on(prefs.speech), Action::Speech},
             {"ミニマップ", on(prefs.map), Action::MiniMap},
+            {"ツールバー", on(prefs.toolbar), Action::Toolbar},
         };
         // Two cells a row; the box grows with the rows until it would touch the edges of the virtual
         // canvas (860 high), and from there the rows move closer. Why not a fixed pitch: the ninth row

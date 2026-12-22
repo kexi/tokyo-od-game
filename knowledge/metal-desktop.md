@@ -1,13 +1,15 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、フロントガラスの雨粒のシミュレーションと描画、ログ破損時の検出を同じ入力で確かめる手順と限界。
-tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、フロントガラスの雨粒のシミュレーションと描画、ツールバーとキー表、ログ破損時の検出を同じ入力で確かめる手順と限界。
+tags: [rendering, roads, testing, logging, plateau, physics, traffic-law, input]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T11:50:00Z }
+updated: { by: claude, at: 2026-12-22T13:30:00Z }
 verified:
+  - { by: "process:drive-tests-key-table-against-old-switch-and-toolbar-layout", at: 2026-12-22T12:40:00Z }
+  - { by: "process:api-toolbar-click-and-toolbar-captures-eyeball", at: 2026-12-22T12:50:00Z }
   - { by: "process:traffic-spawned-durationus-warp-normal-many-and-top-up-fill", at: 2026-12-22T11:35:00Z }
   - { by: "process:traffic-many-autopilot-cars-per-second-and-arrival", at: 2026-12-22T11:45:00Z }
   - { by: "process:traffic-density-api-tick-timing-and-benchmark", at: 2026-12-22T11:20:00Z }
@@ -265,6 +267,26 @@ Web の 画質 › 車と歩行者の数（`src/graphics.ts` の traffic 行、`
 既定（普通）の湧き方が変わらないことの根拠は、比がちょうど {1, 1} になる単体テスト（`Settings.cpp`）と、比 1 では上限が元の値そのもの・リセットの試行 480 回・歩道の 2 本目の乱数を引かないので乱数の消費順が変わらないコードにある。ctest の再生の一致（pilot-ginza・pilot-trace・schema-api）は同じバイナリで録って再生する決定性の確認で、G5 の前後の一致を比べるものではない。
 
 確かめたこと（G5）: `just test-mac`（checkGraphics に追加: 普通 は高・中ともちょうど {1, 1}、各段が TRAFFIC の maxAiCars・crowdScale の比、低 は薄く最高は濃い、直線の街で同じ乱数の並びから 少 ≤ 普通 = 多 の車（多 のリセットは 普通 と同じ台数）・各上限以下（上限は `Traffic::carsAtReset` などを参照）、行を変えるとその場で張り直し、交通 OFF では湧かせず ON にした時に選んだ数で湧く、保存の 少 が起動の交通に効く。toJson と changedRows に traffic、次回起動の行はアンチエイリアスだけ。`api-settings`: settings.jsonl に start → 交通 ON → 普通 で 29 台以上 → 少 で 28 台以下・48 人以下・`restartRequired` false → 多 にした直後は 62 台以下、600 tick 後に 63 台以上・93 人以上（その街の 普通 は 62 台・92 人、多 は直後 62 台・98 人、600 tick 後 69 台）を追記、graphics_changed 12 件）。`--benchmark --traffic` の報告は `--check-schema benchmark` を通る。既存の台本（drive・ginza・再生の一致を含む ctest 18 本）は無変更で通った。撮影（最初の版、多 がリセットで 95 台を湧かせていた時）: 俯瞰で 少（車 28・人 48）と 多（95・133）を同じ地点で撮り、多 で車と歩道の人が増えていること、画質画面に 10 セル（プリセット＋9 行、「車と歩行者の数 多」、＊ はアンチエイリアスだけ）が 2 列 5 段で収まることを目で見た。
+
+## ツールバー（⑳ T1、2026-12-22）
+
+Web の右下のボタン列（`src/game/toolbar.ts` の ITEMS、33 個）を HUD に足した。`ToolbarRules.cmake` が ITEMS の順・id・ラベルとツールチップのキー（ja.ts から日本語）・wide を読み、`style.css` の `#hud-toolbar` からボタンの幅 120・高さ 34・間隔 6・文字 13 / キーキャップ 10・余白 8・列数 2 と、広い画面の条件（`min-width: 1400px` かつ `min-height: 760px`）と列数 3 を読む（`ToolbarRules.hpp`）。HUD の論理座標（1100 × 860 が収まる倍率）を CSS px と同じに扱う。どの Mac の Action を呼ぶかは `Toolbar.cpp` の表で、名前では写さない。Web と違う所と理由:
+
+- **置き場所は右下ではなく右端、得点のプレートの下（y = 180）から。** Mac の右下は速度計で、クリック域が下から 250 まで届く。免許停止の警告プレートの下端 168 に 12 空けて並べ、16:9（論理 1529 × 860）の 3 列 10 段で下端 574、4:3（1146 × 860）の 2 列 8 段で 494。右端は天気・得点のプレートと同じく画面端から 28。並びは Web と同じ行優先で、列数と wide の出し分けも CSS と同じ（16:9 は 29 個、4:3 と 1100 幅は wide 以外の 15 個）。
+- **運転席視点では隠す（Web は常時）。** オーナー決定（既定 ON、運転席では隠す）。徒歩では出す。設定 › ツールバー（Mac だけの行、ja.ts に文言が無いので C++ の文字列）で消せ、`drive.json` の `toolbar` に保存する（無い古い保存は ON）。ON のときは下部中央の 4 ボタン（ナビ・自動・視点・操作）を出さない（全部ツールバーにあるので二重になる）。OFF なら 4 ボタンが戻る。
+- **出さない 4 個:** phoneZoom（Mac のスマホに拡大が無い）、nav（Web の M はナビ表示の切替。Mac の M は目的地の検索で、それは mission のボタンが持つ）、tv・tvChannel（Mac にテレビが無い）。計画では wideMap も外す予定だったが、広域地図（⇧O、`Action::WideMap`）が先に入ったので出す。ITEMS にボタンが増えると単体テスト（出さない id はこの 4 つだけ）が落ち、表に足すか外すかの判断を促す。
+- **mission は `Action::Nav`（目的地を検索、キー M）。** `Action::Mission` は即ミッション開始なので使わない。ツールチップは Mac の画面に合わせて「目的地を検索（駅名・スポット・地図・ミッション）」に上書きした。
+- **ground のラベルは「標高」。** Mac の Ground（2 / F2）は標高表示の切替で、Web の地面写真の切替ではない。⑪（航空写真）が入ったら、オーナー決定どおり写真の切替へ移し、上書きを外す。
+- **キーキャップは Mac のキー表から引く（Web の keyFor ではない）。** 設定は Esc ではなくキーなし（Mac の Esc は一時停止）。自動運転は WASD で J、矢印配置で A。数字キーを F キーより前に並べ、1・2・5・8・0 と出す（Web の Mac 表示と同じ）。
+- **点いているスイッチを明るく塗る（Web には無い）。** 自動運転・ハザード・合図・ライト点灯（オートで点いた時も）・ハイビーム・ワイパー・ベルト・消音・ミニマップ・標高。置き換えた下部の「自動」ボタンが自動運転中に明るくなっていたのを、ほかのスイッチにも広げた。
+- **徒歩中は自動運転のセルが乗降（Q）になる。** 置き換えた下部ボタンと同じ。広い画面では wide の乗降と 2 つ並ぶが、Web の位置の自動運転を押しても何も起きないより良いとしてそのままにした。
+- ツールチップは、ポインタが乗ったボタンの左に「title (キー)」（Web の `labelToolbar` の title と同じ書式）をプレートで出す。API の撮影はポインタを持たないので、絵では確かめていない。
+
+キー表: いままでの `keyAction`（Platform.cpp の switch）を `Keys.hpp` の `keyBindings[]`（キーコード・キーキャップ・Action・配置・Shift）にし、`keyAction` と `keyCap` を同じ表から引く（Keys.cpp）。Shift は O の広域地図だけが見る（それ以外は Shift の有無を問わない、元の switch と同じ）。`Settings.cpp` に元の switch を写して残し、キーコード 0〜255 × 配置 2 × Shift 2 のすべてで同じ Action を返すことを確かめている。
+
+API: `state.toolbar`（`visible`、`wide`、表示中のボタンの `id`（Web の名前）・`key`・`active`・中心の `x`・`y`（click の 0〜1、最後の capture の大きさで計算））、`state.options.toolbar`、`configure` の `toolbar`、`action` の `toolbar`。隠れている間 `buttons` は空（押せる所が無い）。
+
+確かめたこと（T1）: `just test-mac`（drive-tests の `checkToolbar`: 元の switch との全組一致、keyCap が keyAction の逆引き、出さない id、1920 × 1080・1100 × 860・1440 × 1080・2560 × 1080 の論理サイズでボタンが画面内・互いに・速度計のクリック域・天気と得点と警告のプレート・案内・通知の最大幅・状態表示と重ならない、天気のセル中心が toolbar.jsonl のクリック位置、表示条件、スイッチごとの明るさ、描画したクリック域と OFF で下部 4 ボタンが戻る、保存と古い保存。`api-toolbar`: start → 表示・wide・7 番目が天気でキー Y・自動運転のキー J → 天気のセルを click で小雨 → 運転席で隠れる → `toolbar:false`。既存の drive.jsonl・ginza.jsonl などは無変更で通った）。撮影: 昼・夜雨（ハザード・ライト・ワイパー・消音・地図が点灯）・1440 × 1080（15 個 2 列）・運転席（出ない）を `.qa/mac/tiles` の東京駅前で撮って目で見た。
 
 ## 描画の比較
 

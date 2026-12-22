@@ -1,0 +1,15 @@
+{"op":"start","requestId":"drive"}
+{"op":"expect","path":"/toolbar/visible","eq":true}
+{"op":"expect","path":"/toolbar/wide","eq":true}
+{"op":"expect","path":"/options/toolbar","eq":true}
+{"op":"expect","path":"/toolbar/buttons/6/id","eq":"weather"}
+{"op":"expect","path":"/toolbar/buttons/6/key","eq":"Y"}
+{"op":"expect","path":"/toolbar/buttons/1/key","eq":"J"}
+{"op":"expect","path":"/weather","eq":"clear"}
+{"op":"click","x":0.7776,"y":0.3221,"requestId":"weather-button"}
+{"op":"expect","path":"/weather","eq":"drizzle"}
+{"op":"configure","camera":"cockpit","requestId":"driver-seat"}
+{"op":"expect","path":"/toolbar/visible","eq":false}
+{"op":"configure","camera":"chase","toolbar":false,"requestId":"toolbar-off"}
+{"op":"expect","path":"/toolbar/visible","eq":false}
+{"op":"expect","path":"/options/toolbar","eq":false}

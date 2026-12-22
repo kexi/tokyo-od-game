@@ -4812,6 +4812,7 @@ int main(int argc, char** argv) try {
     checkGeoid(root);
     checkSizes();
     checkGraphics(catalog);
+    checkToolbar(catalog);
     checkOptics(root);
     checkBlur();
     checkFlare();
