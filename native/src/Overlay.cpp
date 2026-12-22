@@ -3,6 +3,7 @@
 #include "Keys.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "StampArt.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
 #include <chrono>
@@ -59,6 +60,23 @@ struct ToolbarPicture {
     string key;
     string settled; // the key without the pointer
     std::shared_ptr<CGImage> image;
+};
+// The seals' pictures, each with the seal it shows and the HUD's width and scale it was drawn for.
+// Why not the seal's number alone: the API's reset puts a new Game under the same Overlay, and its first
+// seal is number 0 again with other words, so the number would hand it the old game's picture.
+struct StampPictures {
+    struct Entry {
+        int index = 0;
+        string main, sub;
+        float born = 0;
+        bool severe = false;
+        float w = 0, ratio = 0;
+        StampPicture picture;
+        bool shows(const Stamp& s) const {
+            return index == s.index && main == s.main && sub == s.sub && born == s.born && severe == s.severe;
+        }
+    };
+    vector<Entry> entries;
 };
 struct Overlay::Painter {
     Overlay& ui;
@@ -1031,19 +1049,70 @@ struct Overlay::Painter {
     }
     void render() {
         const auto& arrival = game.environment.arrival;
-        if (!arrival) {
-            page();
-            return;
-        }
         // Not the page under it: its buttons would still take clicks.
-        if (arrival->opaque()) {
+        const bool covered = arrival && arrival->opaque();
+        if (covered) {
             cover(*arrival);
             return;
         }
-        page();
+        shakenPage();
+        stamps();
+        if (!arrival)
+            return;
         paint.beginLayer(arrival->opacity());
         cover(*arrival);
         paint.endLayer();
+    }
+    // The seals over the page (the Web's #stamps covers it), oldest first, each from its picture.
+    void stamps() {
+        if (!ui.stampPictures)
+            ui.stampPictures = std::make_shared<StampPictures>();
+        auto& kept = ui.stampPictures->entries;
+        // A seal gone is dropped with its picture.
+        std::erase_if(kept, [&](const StampPictures::Entry& e) {
+            return std::none_of(game.stamps.begin(), game.stamps.end(),
+                                [&](const Stamp& s) { return e.shows(s); });
+        });
+        for (const auto& s : game.stamps) {
+            auto it = std::find_if(kept.begin(), kept.end(),
+                                   [&](const StampPictures::Entry& e) { return e.shows(s); });
+            const bool missing = it == kept.end();
+            if (missing) {
+                const auto began = std::chrono::steady_clock::now();
+                kept.push_back(
+                    {s.index, s.main, s.sub, s.born, s.severe, w, ratio, drawStampPicture(s, w, ratio)});
+                it = std::prev(kept.end());
+                // Once a seal: a new size of the HUD draws its picture again below, unlogged.
+                log("stamp_drawn", {{"seal", s.main},
+                                    {"severe", s.severe},
+                                    {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                       std::chrono::steady_clock::now() - began)
+                                                       .count()}});
+            }
+            const bool resized = it->w != w || it->ratio != ratio;
+            if (resized) {
+                it->picture = drawStampPicture(s, w, ratio);
+                it->w = w;
+                it->ratio = ratio;
+            }
+            paintStamp(paint, s, it->picture, game.menuTime - s.born, w, h, ui.still);
+        }
+    }
+    // The page jolted as a seal lands, the seals themselves held still (the Web shakes #scene under
+    // #stamps). Why the HUD and not the 3D view the Web shakes: the view is the Metal frame, and moving
+    // it would take an offset through the frame, the optics uniforms and the resolve pass for 0.22 s
+    // of 3 px (knowledge/mac-stamp.md). The buttons' regions stay put: they are logical rectangles.
+    void shakenPage() {
+        const Point shake = stampViewShake(game.stamps, game.menuTime, ui.still);
+        const bool shaking = shake.x != 0 || shake.z != 0;
+        if (!shaking) {
+            page();
+            return;
+        }
+        paint.save();
+        paint.translate(shake.x, shake.z);
+        page();
+        paint.restore();
     }
     void page() {
         switch (game.screen) {

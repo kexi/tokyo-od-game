@@ -981,6 +981,14 @@
       "type": "boolean",
       "description": "Whether the toolbar shows every button in the wide columns (toolbar_drawn)."
     },
+    "seal": {
+      "type": "string",
+      "description": "The 判子's large word (stamp_drawn)."
+    },
+    "severe": {
+      "type": "boolean",
+      "description": "Whether the 判子 is the severe one, larger and longer on screen (stamp_drawn)."
+    },
     "slots": {
       "type": "integer",
       "minimum": 0,
@@ -2015,6 +2023,10 @@
     {
       "properties": { "event": { "enum": ["toolbar_drawn"] }, "level": { "const": "info" } },
       "required": ["buttons", "wide", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["stamp_drawn"] }, "level": { "const": "info" } },
+      "required": ["seal", "severe", "durationUs"]
     },
     {
       "properties": {

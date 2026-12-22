@@ -23,6 +23,7 @@ struct AtlasLayout {
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
 struct ToolbarPicture;
+struct StampPictures;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -45,6 +46,11 @@ class Overlay {
     std::pair<float, float> atlasSize() const { return {atlas.w, atlas.h}; }
     // The 標準地図 tiles the map screens draw; none draws the play area alone.
     AtlasTiles* tiles = nullptr;
+    // macOS's 視差効果を減らす (the Web's prefers-reduced-motion): the seals neither slam nor shake.
+    bool still = false;
+    // A new Game under this Overlay (the API's reset): its seals are drawn and logged anew, even one
+    // that repeats the old game's to the moment.
+    void forgetStamps() { stampPictures.reset(); }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
@@ -61,6 +67,8 @@ class Overlay {
     float scale = 1;
     // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
     std::shared_ptr<ToolbarPicture> toolbarPicture;
+    // The seals drawn once each (Overlay.cpp); stamp_drawn is logged as a seal is first drawn.
+    std::shared_ptr<StampPictures> stampPictures;
     int toolbarRedraws = 0;
     struct Painter;
 };

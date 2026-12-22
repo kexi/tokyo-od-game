@@ -26,6 +26,7 @@
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "Seasons.hpp"
+#include "StampRules.hpp"
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
@@ -4739,6 +4740,116 @@ void checkGeoid(const fs::path& root) {
     require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
             "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
 }
+// 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
+// the face it is set in, and that it is drawn over the page.
+void checkStamps(const Catalog& catalog, const City& city) {
+    require(
+        shortLabel("信号無視（赤色等）") == "信号無視" && shortLabel("右折禁止違反") == "右折禁止違反" &&
+            shortLabel(" 通行区分（左側）違反（逆走） ") == "通行区分違反" &&
+            shortLabel("免許（仮") == "免許（仮",
+        "shortLabel drops each bracketed qualifier and trims, an unclosed bracket kept as /（.*?）/g does");
+    require(grouped(12000) == "12,000" && grouped(900) == "900" && grouped(1234567) == "1,234,567",
+            "the 放置違反金's sum is written with thousands separators, as toLocaleString");
+    const auto place = [](int n, float dx, float dy, float angle) {
+        const auto p = stampPlace(n);
+        return p.dx == dx && p.dy == dy && p.angleDeg == angle;
+    };
+    require(place(0, -110, -60, -14) && place(1, 27, 29, -13) && place(2, -56, -2, -12),
+            "successive seals land where the Web's land (stamp.ts stampPlace)");
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    const auto at = [](float age, bool severe = false) { return stampPose(age, severe); };
+    require(near(at(0).scale, 2.6f) && near(at(0).opacity, 0),
+            "a seal starts large and unseen (stamp-slam 0 %)");
+    require(near(at(.112f).scale, .94f) && near(at(.112f).opacity, 1),
+            "it reaches the paper at 35 % of the 0.32 s slam, a little small and whole");
+    require(near(at(.32f).scale, 1) && near(at(.32f).opacity, .92f), "it rests at its size and at 0.92");
+    require(near(at(2.2f).opacity, .92f) && at(2.6f).opacity < .92f && at(2.6f).opacity > 0 &&
+                at(3).opacity == 0 && at(2.99f).opacity < .05f,
+            "a seal fades from 2.2 s and is gone at 3 s");
+    require(near(at(3.6f, true).opacity, .92f) && at(4, true).opacity < .92f && at(4.4f, true).opacity == 0,
+            "a severe seal stays to 3.6 s and is gone at 4.4 s");
+    require(stampPose(0, false, true).scale == 1 && stampPose(0, false, true).opacity == 1 &&
+                stampPose(2.6f, false, true).opacity < 1,
+            "with reduced motion a seal appears at once and still fades");
+    require(stampShake(-.01f) == Point{} && stampShake(.22f) == Point{} && near(stampShake(.055f).x, 3) &&
+                near(stampShake(.055f).z, 4) && near(stampShake(.11f).x, -3),
+            "the view shakes through the stamp-shake keyframes for 0.22 s after the landing");
+    float loud = 0, loudSevere = 0;
+    bool finite = true;
+    for (int i = 0; i < 12000; ++i) {
+        const float t = float(i) / 48000, normal = stampThud(t, false, 0), severe = stampThud(t, true, 0);
+        finite =
+            finite && std::isfinite(normal) && std::isfinite(severe) && std::isfinite(stampThud(t, true, 1));
+        loud = std::max(loud, std::abs(normal));
+        loudSevere = std::max(loudSevere, std::abs(severe));
+    }
+    require(finite && loudSevere > loud && loud > .3f && loud <= .6f,
+            "the thud is finite and a severe one strikes harder (gain 0.9 against 0.6)");
+    require(stampThud(.25f, true, 1) == 0 && stampThud(.3f, false, 1) == 0 && stampThud(-.01f, false, 1) == 0,
+            "the thud is silent from the oscillator's stop at 0.25 s");
+
+    Game game(catalog, city);
+    game.screen = Screen::Paused;
+    game.stamp(stampRules::violationWord, "信号無視");
+    game.stamp(stampRules::parkingTagWord, stampRules::noParkingWord);
+    require(game.stamps.size() == 2 && game.stampCount == 2 && game.stamps[0].main == "信号無視" &&
+                game.stamps[0].sub.empty() && game.stamps[1].main == "確認標章" &&
+                game.stamps[1].sub == "駐車禁止場所" && game.stamps[1].index == 1,
+            "a violation is stamped with its own name alone; any other seal keeps its small line");
+    for (int i = 0; i < 29; ++i)
+        game.update(.1f);
+    require(game.stamps.size() == 2, "the seals stay until their 3 s are up");
+    for (int i = 0; i < 2; ++i)
+        game.update(.1f);
+    require(game.stamps.empty() && game.stampCount == 2,
+            "paused, the menu clock still carries the seals to their end and removes them");
+
+    require(sealFontName() == "HiraMinProN-W6", "the seal is set in ヒラギノ明朝 W6");
+    require(
+        !resolvedFontName("TokyoOpenDrive-NoSuchFace").empty() &&
+            resolvedFontName("TokyoOpenDrive-NoSuchFace") != "TokyoOpenDrive-NoSuchFace",
+        "CoreText substitutes a face it does not have, so the resolved name is what tells the seal's face");
+
+    // Drawn over the page: a road with the HUD off draws nothing else in red.
+    game.screen = Screen::Road;
+    game.prefs.hud = false;
+    constexpr int width = 1100, height = 860;
+    vector<uint8_t> pixels(size_t(width) * height * 4);
+    const auto reds = [&] {
+        Overlay ui;
+        ui.draw(game, width, height, false, pixels.data(), size_t(width) * 4);
+        int count = 0;
+        for (int y = height / 2 - 250; y < height / 2 + 250; ++y)
+            for (int x = width / 2 - 350; x < width / 2 + 350; ++x) {
+                const auto* p = &pixels[(size_t(y) * width + x) * 4];
+                count += p[3] > 100 && p[0] > 120 && p[1] < 60 && p[2] < 60;
+            }
+        return count;
+    };
+    require(reds() == 0, "without a seal no red is drawn there");
+    game.stamp(stampRules::violationWord, "信号無視");
+    game.stamps.back().born -= 1;
+    require(reds() > 1500, "a resting seal draws its red frame and word around the centre");
+
+    // Another game's seal under the same number, drawn by the same Overlay (the API's reset makes a new
+    // Game and keeps the Overlay): it shows its own words, as an Overlay that never saw the first.
+    Game other(catalog, city);
+    other.screen = Screen::Road;
+    other.prefs.hud = false;
+    other.stamp(stampRules::violationWord, "携帯電話使用等");
+    other.stamps.back().born = game.stamps.back().born;
+    other.stamps.back().index = game.stamps.back().index;
+    other.menuTime = game.menuTime;
+    const size_t pitch = size_t(width) * 4;
+    vector<uint8_t> first(pixels.size()), kept(pixels.size()), fresh(pixels.size());
+    Overlay shared;
+    shared.draw(game, width, height, false, first.data(), pitch);
+    shared.draw(other, width, height, false, kept.data(), pitch);
+    Overlay unseen;
+    unseen.draw(other, width, height, false, fresh.data(), pitch);
+    require(kept == fresh && kept != first,
+            "a seal is drawn from its own picture, not one kept for another seal of the same number");
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -4765,6 +4876,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkFarGround(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
+    checkStamps(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);

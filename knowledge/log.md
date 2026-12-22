@@ -2,6 +2,11 @@
 
 ## 2026-12-23
 
+- **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
+- **Creation**: [Mac 版の違反の判子](mac-stamp.md)（② 02-1）。stamp.ts の値を名前付きの表に出し、style.css と合わせて StampRules.cmake で読む。押す 3 か所、計画と違った所（角度 -13°、確認標章は監視員が貼った時、放置違反金の二重押しを避ける enter）、Web と違う所（HUD を揺らす、乗算なし、消音を守る、外枠）と理由、検査と撮影、`stamp_drawn` の描画時間
+
+## 2026-12-23
+
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
 - **Update**: [袖看板](signboards.md) に「Mac 版（計画まで）」を足した（⑨ 09-C）。Web の規則と掛け方を一手ずつ移し、Web の結果と fixture で全件一致を確かめた。電線・高架の理由、隣の建物を避ける Mac の守り、監査とログ、6 地点の数と計画の時間（1〜32 ms）、240 m の組み直しで看板が変わらないこと
 - **Update**: [Mac 版の描画](metal-desktop.md) のツールバー（⑳ T1）の徒歩中の扱いを決めた（訂正）。いつも自動運転のセルを乗降に差し替えると、29 個が常時の今は乗降が 2 つ並び、API の id も重複したので、差し替えは乗降のボタンが出ない 2 列 15 個の時だけにした。`toolbar_drawn` はホバーだけの描き直しでは出さないようにした。4:3 で覆う割合と、タイトルのボタンが確認を出さない理由を書き足した。

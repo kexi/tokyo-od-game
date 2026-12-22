@@ -13,6 +13,7 @@
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
 #include "SectionLaw.hpp"
+#include "Stamp.hpp"
 #include "StreetLaw.hpp"
 #include "Tide.hpp"
 #include "Traffic.hpp"
@@ -349,6 +350,8 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
+    vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, spoken, subtitle;
@@ -380,6 +383,8 @@ struct Game {
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
+    int stampCount = 0;
     // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
     // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
     ground::Style groundStyle = ground::Style::Photo;
@@ -450,6 +455,9 @@ struct Game {
     // traffic_spawned.
     void resetTraffic();
     void setScreen(Screen next);
+    // stamp.ts Stamps.stamp: a seal slammed on the screen at menuTime. A violation (main 違反 with a
+    // detail) is stamped with its own name as the large word and no small line.
+    void stamp(const string& main, const string& detail = {}, bool severe = false);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
     // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).
     bool pilotHornSounding() const { return pilotHorn > 0; }
@@ -630,7 +638,11 @@ struct Game {
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).
     void checkStopLines(std::optional<Point> before, const Match& m);
+    // Books a violation and stamps its name (main.ts book).
     void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt);
+    // book without the stamp; whether the ticket was entered (not refused by the rules, the taxi or the
+    // cooldown). The 放置違反金 enters its ticket so and stamps its own seal (main.ts chargeOwner).
+    bool enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
     float footHeight(Point p) const;
