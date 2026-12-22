@@ -17,6 +17,7 @@
 {"op":"capture","name":"akihabara-conv-night","requestId":"akihabara-conv-night","width":1280,"height":720,"view":{"eye":{"h":4.780074119567871,"lat":35.69809827685386,"lon":139.775146192904,"ref":"tp"},"fov":49,"lookAt":{"h":6.3304901123046875,"lat":35.69802804455898,"lon":139.77521543563356,"ref":"tp"},"showCar":false}}
 {"op":"capture","name":"akihabara-pole-night","requestId":"akihabara-pole-night","width":1280,"height":720,"view":{"eye":{"h":3.931701898574829,"lat":35.699138454638124,"lon":139.77541880309133,"ref":"tp"},"fov":49,"lookAt":{"h":7.041861057281494,"lat":35.699077717654454,"lon":139.77533715572497,"ref":"tp"},"showCar":false}}
 {"op":"capture","name":"akihabara-park-night","requestId":"akihabara-park-night","width":1280,"height":720,"view":{"eye":{"h":6.099999904632568,"lat":35.69653938221142,"lon":139.7743791415627,"ref":"tp"},"fov":49,"lookAt":{"h":7.542961597442627,"lat":35.69647187748045,"lon":139.77445234587213,"ref":"tp"},"showCar":false}}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"akihabara-night","limit":60}
 {"op":"configure","time":"day"}
 {"op":"warp","start":8}
 {"op":"inspect","radius":400,"streetAudit":true,"requestId":"shiba","limit":60}
@@ -28,4 +29,12 @@
 {"op":"capture","name":"okachimachi-band-day","requestId":"okachimachi-band-day","width":1280,"height":720,"view":{"eye":{"h":3.467886209487915,"lat":35.70082627426152,"lon":139.78069387829075,"ref":"tp"},"fov":49,"lookAt":{"h":7.840451717376709,"lat":35.70081211161427,"lon":139.78081417185592,"ref":"tp"},"showCar":false}}
 {"op":"configure","time":"night"}
 {"op":"capture","name":"okachimachi-fuel-night","requestId":"okachimachi-fuel-night","width":1280,"height":720,"view":{"eye":{"h":3.466348886489868,"lat":35.70059535885561,"lon":139.7806377322063,"ref":"tp"},"fov":49,"lookAt":{"h":7.000707149505615,"lat":35.70058036880695,"lon":139.78075787419078,"ref":"tp"},"showCar":false}}
+{"op":"warp","start":5}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"shinjuku-night","limit":60}
+{"op":"configure","time":"day"}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"shinjuku","limit":60}
+{"op":"warp","start":4}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"shibuya","limit":60}
+{"op":"configure","time":"night"}
+{"op":"inspect","radius":400,"streetAudit":true,"requestId":"shibuya-night","limit":60}
 {"op":"shutdown"}

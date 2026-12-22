@@ -4,10 +4,13 @@
 
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「デスクトップの切替と出典（11-C）」を足した。裏の取得（Loader、作業スレッド 1 本、中心に近い順、手放す要求の扱い）、2 / F2 の写真の切替とトースト、標高表示を 6 / F6・API の elevation へ移したこと、出典画面と走行 HUD の出典（index.html #attribution を cmake で読む）。[Mac 版の描画](metal-desktop.md) のツールバーの ground を「地面」に訂正した。
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
+- **Update**: [袖看板](signboards.md) に「Mac 版（計画まで）」を足した（⑨ 09-C）。Web の規則と掛け方を一手ずつ移し、Web の結果と fixture で全件一致を確かめた。電線・高架の理由、隣の建物を避ける Mac の守り、監査とログ、6 地点の数と計画の時間（1〜32 ms）、240 m の組み直しで看板が変わらないこと
 - **Update**: [Mac 版の描画](metal-desktop.md) のツールバー（⑳ T1）の徒歩中の扱いを決めた（訂正）。いつも自動運転のセルを乗降に差し替えると、29 個が常時の今は乗降が 2 つ並び、API の id も重複したので、差し替えは乗降のボタンが出ない 2 列 15 個の時だけにした。`toolbar_drawn` はホバーだけの描き直しでは出さないようにした。4:3 で覆う割合と、タイトルのボタンが確認を出さない理由を書き足した。
 
 ## 2026-12-22
 
+- **Update**: [ランドマークのモデリング](landmarks-blender.md) に「傷みは材質の名前で決める」を足した。モデルと絵は変えず、材質の名前から素材を選んで街の位置で汚れ・錆を重ねる（src/world/landmarkWear.ts）。
+- **Update**: [物の置き方のルール](sign-clash-rules.md) に X6（車道の中に立たない）・X7（柱と街路樹が鉄道の高架を貫通しない）・X8（板と腕が鉄道の高架に入らない）を足し、見る物に電柱・街路樹・道端の物を加えた。車道の中に残っていた車両用の信号柱は、角の周り 12 m までで車道の外のいちばん近い所へ動かす（`spotAround`）。9 地点で測り、幅員の中の柱は 92 本から 59 本、描いた車道の上の柱は 178 本から 98 本になった。標識・電柱・街灯にも車道の中に立つ物が見つかり、まだ直していない。
 - **Update**: [道ばたの物・電柱・信号・標識・屋上の設備のモデル](street-things-models.md) に「街での速さ」を足した。街灯を軽くし、傘を手に持たせた。[車のモデルと使い込んだ表面](vehicle-models.md) に、ボンネットの下の隔壁を足した。
 - **Update**: [架空のチェーンの場所](chain-spots.md) の描き方に、近くの店・駐車場・給油所をモデルで書く仕組み（chainParts.ts、chain_parts.glb）と、ガラスの奥の売り場などの絵を足した。[道ばたの物のモデル](street-things-models.md) に「街灯・踏切・消火栓・傘・駐車監視員の持ち物」（street_gear.glb、streetGear.ts）と線路の砕石の絵、[踏切](level-crossings.md) に部品の形の変更を書いた。コードの箱と円柱で描いていた物をモデルに替えた。事故のときに来るパトカーも箱のままだったので、作り直したパトカー（police_patrol.glb）にした（src/game/emergency.ts）。
 - **Update**: [車内のモデリング](cockpit-blender.md) に「使い込んだ車内」を足した。シート・ハンドル・肘掛けを作り直し、手や靴が当たる場所だけを擦れさせた（src/game/cabinWear.ts）。下を向いていて見えなかった床も直した。[オービス](orbis.md)・[警察ヘリと検問の資材](police-vehicles-blender.md) も作り直し、[道ばたの物のモデル](street-things-models.md) に看板の色あせと、人が使う物の傷み（src/world/handledWear.ts）を書いた。

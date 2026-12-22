@@ -1789,8 +1789,9 @@ Json Automation::execute(const Json& request) {
         const bool trees = request.value("trees", false);
         // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
         if (audit)
-            result["townscape"] = townscapeAudit(*city, g.position(), request.value("radius", 80.f),
-                                                 request.value("limit", 30u));
+            result["townscape"] =
+                townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                               request.value("limit", 30u), request.value("signSites", false));
         if (!audit && !trees)
             return result;
         if (!scene) {

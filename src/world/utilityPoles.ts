@@ -41,6 +41,8 @@ import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { postPart } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import { POSTER_REACH, PolePosters } from "./polePosters";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import {
@@ -863,6 +865,24 @@ export class UtilityPoles {
       ground: p.ground,
       transformer: p.transformer,
     }));
+  }
+
+  /** The poles standing now as the clash rules' boxes (src/world/signClash, family "utility"). */
+  debugClashParts(): ClashPart[] {
+    return this.poles.flatMap((p, i) =>
+      p.hidden || p.ground === null
+        ? []
+        : [
+            postPart(
+              "utility",
+              String(i),
+              "pole",
+              { x: p.x, y: p.ground, z: p.z },
+              POLE_SPEC.radiusGround,
+              POLE_SPEC.height,
+            ),
+          ],
+    );
   }
 
   /** The wires in plan, for what hangs over the street (signboards.ts). */
