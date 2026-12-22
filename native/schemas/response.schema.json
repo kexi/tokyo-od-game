@@ -191,7 +191,7 @@
   "definitions": {
     "townscape": {
       "type": "object",
-      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies",
+      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies, and the 屋上の設備",
       "properties": {
         "chainSpots": {
           "$ref": "#/definitions/chainSpotAudit"
