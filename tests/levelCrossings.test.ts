@@ -330,6 +330,8 @@ function drive(
       route: null,
       routeAt: 0,
       others: s.others ?? [],
+      walkers: [],
+      onPavement: false,
       hornAt: -Infinity,
     } satisfies RuleContext;
     rule.step(ctx, out);
