@@ -45,6 +45,9 @@ void checkChainSpots(const tokyo::Catalog& catalog, const tokyo::Assets& assets)
 // The 屋上の設備: the Web's rules and plans from tests/fixtures/rooftops.json, the roof read from a
 // building, the decks they keep out of, the models and a City's Scene (Rooftops.cpp).
 void checkRooftops(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
+// The 袖看板: the Web's rules and plans from tests/fixtures/signboards.json, the walls turned outwards, the
+// decks, the shops and a City's plan (Signboards.cpp).
+void checkSignboards(const tokyo::Catalog& catalog);
 void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).
 void checkExpresswaySpots(const tokyo::Catalog& catalog);

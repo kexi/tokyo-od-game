@@ -151,6 +151,73 @@
       "minimum": 0,
       "description": "Of them, the parts that would stand in or under an expressway deck or a railway and are not drawn (rooftops_planned)."
     },
+    "signedBuildings": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the 袖看板 rule gave signs that hang at least one column (signboards_placed)."
+    },
+    "signColumns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 hung round the City's centre (signboards_placed)."
+    },
+    "signPanels": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 hung round the City's centre, one a storey (signboards_placed)."
+    },
+    "signPanelsLit": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs whose shop is open at the City's hour, lit from inside at night (signboards_placed)."
+    },
+    "signSkipped": {
+      "type": "object",
+      "properties": {
+        "no-street": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "furniture": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wires": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["no-street", "narrow", "carriageway", "furniture", "wires", "deck"],
+      "additionalProperties": false,
+      "description": "Buildings that got fewer columns of 袖看板 than their rule asked for, by the last reason met (signboardPlan.ts SignSkip; signboards_placed)."
+    },
+    "signHidden": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 left out because a neighbouring building stands where the sign reaches (the Mac's own guard; signboards_placed)."
+    },
+    "signTwins": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (signboards_placed)."
+    },
+    "signOpenWalls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the rule gave 袖看板 left out because their walls do not close into rings turned outwards (signWalls isClosed; the Mac's walls are the vertical faces' feet; signboards_placed)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -2719,7 +2786,8 @@
             "link_rejected",
             "link_listener_failed",
             "map_tile_skipped",
-            "chain_spot_skipped"
+            "chain_spot_skipped",
+            "signboard_shops_skipped"
           ]
         },
         "level": {
@@ -3058,6 +3126,28 @@
         "roofTwins",
         "roofParts",
         "roofPartsHidden",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "buildings",
+        "signedBuildings",
+        "signColumns",
+        "signPanels",
+        "signPanelsLit",
+        "signSkipped",
+        "signHidden",
+        "signTwins",
+        "signOpenWalls",
         "durationUs"
       ]
     }

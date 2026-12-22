@@ -56,6 +56,7 @@ import {
 } from "../src/world/signboardShops";
 import { SIGNBOARD_LOD, Signboards } from "../src/world/signboards";
 import type { SignWalls } from "../src/world/signWalls";
+import { SIGNBOARD_FIXTURE_PATH, signboardFixture } from "./signboardFixture";
 
 const ROOT = join(import.meta.dirname, "..");
 const LAT0 = 35.694;
@@ -653,6 +654,37 @@ describe("what they say", () => {
       SIGNBOARD_SHEET.columns * SIGNBOARD_SHEET.face[0],
       SIGNBOARD_SHEET.rows * SIGNBOARD_SHEET.face[1],
     ]);
+  });
+});
+
+describe("the Mac edition's fixture (scripts/signboardFixture.ts)", () => {
+  it("holds what the rules and the planner give now", () => {
+    const text = readFileSync(join(ROOT, SIGNBOARD_FIXTURE_PATH), "utf8");
+    expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(signboardFixture())));
+  });
+
+  it("covers buildings with signs, every reason a wall is passed over but the deck's, and both hours", () => {
+    const { rules, plans, panels, hours } = signboardFixture();
+    expect(rules.filter((r) => r.rule.columns > 0).length).toBeGreaterThan(40);
+    expect(rules.some((r) => r.rule.columns === 2)).toBe(true);
+    const skips = new Set(plans.flatMap((p) => p.buildings.map((b) => b.skip)));
+    for (const why of ["no-street", "narrow", "carriageway", "furniture", "wires"])
+      expect(skips, why).toContain(why);
+    expect(panels.filter((p) => p.signs.length > 0).length).toBeGreaterThan(30);
+    expect(new Set(hours.map((h) => h.open)).size).toBe(2);
+  });
+
+  it("keeps the corner's sign out of a side street marked a bridge or a tunnel, as out of a plain one", () => {
+    const { plans } = signboardFixture();
+    const plan = (name: string) => plans.find((p) => p.name === name);
+    const plain = plan("sideways");
+    for (const name of ["bridgeSide", "tunnelSide"]) {
+      const marked = plan(name);
+      expect(marked?.buildings, name).toEqual(plain?.buildings);
+      expect(marked?.buildings[0]?.skip, name).toBe("carriageway");
+      const side = marked?.streets.find((s) => !s.front);
+      expect(side?.carriageway, name).toBe(true);
+    }
   });
 });
 

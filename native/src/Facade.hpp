@@ -1,5 +1,6 @@
 #pragma once
 #include "Data.hpp"
+#include <optional>
 #include <string_view>
 
 namespace tokyo {
@@ -46,5 +47,10 @@ std::array<float, 3> wallTone(uint32_t seed);
 inline constexpr unsigned roofColour = 0x969690;
 inline constexpr float roofSlope = .55f;
 Illumination lighting(float hour, bool dayOff);
+// Whether a shop of `kind` (an index into FacadeRules.hpp shopKinds, the Web's SHOP_KINDS) is open at
+// `hour` (JST, 0–24) with its hours shifted by `shift` (−0.5…0.5 h): districtRules.ts isShopOpen.
+bool isShopOpen(size_t kind, double hour, bool dayOff, double shift);
+// The index of a kind in shopKinds by its name, none for a name it does not have.
+std::optional<size_t> shopKind(std::string_view name);
 } // namespace district
 } // namespace tokyo
