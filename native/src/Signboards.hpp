@@ -17,6 +17,7 @@ namespace tokyo {
 struct City;
 struct Catalog;
 struct Building;
+struct Road;
 namespace signboard {
 // The columns and signs a building carries (districtRules.ts SignboardRule).
 struct Rule {
@@ -64,6 +65,17 @@ struct WireLine {
 enum class Skip { none, noStreet, narrow, carriageway, furniture, wires, deck, Count };
 const char* name(Skip why);
 
+// Which streets the planner asks for. `front`: those a building's walls may face (signboardPlan.ts
+// isSignStreet: on the ground with a roadside, not marked a bridge or a tunnel). `carriageway`: every street
+// whose carriageway a sign's tip keeps out of (RoadGraph.carriagewaysAt, usesGroundSurface): a ground street
+// marked a bridge or a tunnel is one, as GSI's 橋・トンネル codes leave a line on the ground (roadClass.ts
+// structureOf), and a sign over its 幅員 hangs over its cars all the same.
+enum class StreetUse { front, carriageway };
+// The City's roads each use reads: a street of GSI's level 0 off the expressway, and for `front` one not
+// marked a bridge, a tunnel or under the ground either.
+bool isFrontStreet(const Road& road);
+bool isCarriageway(const Road& road);
+
 // What the planner reads round a building (SignSurroundings): the streets, the posts and wires to keep
 // clear of, the paving drawn and the decks overhead. The City's reads its roads and posts (Signboards.cpp);
 // the checks pass a stand-in.
@@ -71,9 +83,9 @@ class Surroundings {
   public:
     Surroundings(vector<Obstacle> obstacles, vector<WireLine> wires);
     virtual ~Surroundings() = default;
-    // The ground streets whose 幅員 plus `margin` covers `p` (RoadGraph.carriagewaysAt), each with its
-    // nearest point to `p`, in the order of their numbers.
-    virtual vector<Street> streets(Point p, float margin) const = 0;
+    // The ground streets of `use` whose 幅員 plus `margin` covers `p` (RoadGraph.carriagewaysAt), each with
+    // its nearest point to `p`, in the order of their numbers.
+    virtual vector<Street> streets(Point p, float margin, StreetUse use) const = 0;
     // On paving drawn (KerbLine.isPaving).
     virtual bool isPaving(Point) const { return false; }
     // A deck over `p` (DeckOverhead.surfacesOver within DECK_REACH).
@@ -166,7 +178,9 @@ struct Panel {
 };
 // The buildings are planned within this of the City's centre (m): the drawing reach (SIGNBOARD_LOD.full)
 // round a camera up to the City's move away (recentreDistance and the 84 m look ahead, Platform.cpp), as
-// the rooftops'. Inside furnitureRadius, so the posts and the 電柱 they keep off are planned there too.
+// the rooftops'. The 電柱 and their wires are planned out to furnitureRadius, past it; the signals', signs'
+// and lamps' posts only out to 490–510 m (StreetPlan.cpp), so a sign in the ring past them keeps off no
+// post and may move or go when the City is built again round another centre (knowledge/signboards.md).
 inline constexpr float PLAN_RADIUS = float(DRAW_REACH) + recentreDistance + 92;
 // Plans every building in reach: city.signSites and city.signboards; logs signboards_placed. Offline
 // (no record seeds) none carries any, as the Web's.

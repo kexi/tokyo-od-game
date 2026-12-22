@@ -213,6 +213,11 @@
       "minimum": 0,
       "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (signboards_placed)."
     },
+    "signOpenWalls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the rule gave 袖看板 left out because their walls do not close into rings turned outwards (signWalls isClosed; the Mac's walls are the vertical faces' feet; signboards_placed)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -3036,6 +3041,7 @@
         "signSkipped",
         "signHidden",
         "signTwins",
+        "signOpenWalls",
         "durationUs"
       ]
     }

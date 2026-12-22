@@ -245,8 +245,8 @@ vector<StreetWall> streetWalls(std::span<const Wall> walls, const Surroundings& 
         // The streets within maxSetback of the 幅員's edge first: a wall that faces one keeps it. Only a
         // wall that faces none looks across a 歩道 drawn.
         std::optional<StreetWall> best, paved;
-        for (const auto& street :
-             around.streets(probe, float(SIGNBOARD_WALL_maxSetback + SIGNBOARD_WALL_pavedReach))) {
+        for (const auto& street : around.streets(
+                 probe, float(SIGNBOARD_WALL_maxSetback + SIGNBOARD_WALL_pavedReach), StreetUse::front)) {
             const double toRoad = std::max(double(street.dist), 1e-6);
             const double facing =
                 ((double(street.on.x) - probe.x) * ox + (double(street.on.z) - probe.z) * oz) / toRoad;
@@ -307,7 +307,7 @@ Columns planColumns(uint32_t seed, int wanted, std::span<const Wall> walls, cons
     const bool startsAtB = district::draw(seed, SIGN_DRAWS_corner) < .5;
     const auto whyNot = [&](Point p, Point tip) {
         // Any street's edge, not only the one the wall faces (a corner, a side street meeting it).
-        for (const auto& street : around.streets(tip, 0))
+        for (const auto& street : around.streets(tip, 0, StreetUse::carriageway))
             if (double(street.width) / 2 - street.dist > PROJECTION_OVER_ROAD + 1e-3)
                 return Skip::carriageway;
         if (around.isCrowded(p, tip))
@@ -431,21 +431,29 @@ Point Panel::tip() const {
     return p + out * float(SIGNBOARD_SIZE_wallGap + width);
 }
 
+// Why not the deck's, the raised streets' (elevation, GSI's level over 0) or the ramps' connectors: the
+// Web's isOnGround and isStreet leave the expressway and every line off level 0 out of both. Why not
+// Kerbside's !closed() either: the closures follow the hour, and a City rebuilt at the next hour would move
+// a sign.
+bool isCarriageway(const Road& road) {
+    return !road.deck && road.elevation == 0;
+}
+// As the chains' (ChainSpots.cpp): no layer but the ground's (an underpass's cut is left out too), no bridge,
+// tunnel or street under the ground.
+bool isFrontStreet(const Road& road) {
+    return isCarriageway(road) && road.layer() == 0 && !road.bridge && !road.tunnel && !road.underground;
+}
+
 namespace {
 // The City's roads, posts, wires and decks round a building.
 class CitySurroundings final : public Surroundings {
     const City& city;
-    // A street on the ground (roadClass.ts usesGroundSurface, hasRoadside: no bridge, tunnel or deck), as
-    // the chains' (ChainSpots.cpp). Why not Kerbside's !closed() too: the closures follow the hour, and a
-    // City rebuilt at the next hour would move a sign.
-    static bool onGround(const Road& road) {
-        return road.layer() == 0 && !road.deck && !road.bridge && !road.tunnel && !road.underground;
-    }
 
   public:
     CitySurroundings(const City& c, vector<Obstacle> obstacles, vector<WireLine> wires)
         : Surroundings(std::move(obstacles), std::move(wires)), city(c) {}
-    vector<Street> streets(Point p, float margin) const override {
+    vector<Street> streets(Point p, float margin, StreetUse use) const override {
+        const auto counts = use == StreetUse::front ? isFrontStreet : isCarriageway;
         struct Found {
             const Road* road = nullptr;
             Point q;
@@ -456,7 +464,7 @@ class CitySurroundings final : public Surroundings {
         constexpr float widest = 50;
         city.graph.edges.visit(p, margin + widest, [&](int i) {
             const auto& road = city.graph.roads[size_t(i)];
-            if (!onGround(road))
+            if (!counts(road))
                 return;
             const Point q = nearest(p, road.a, road.b);
             const float d = distance(p, q);
@@ -563,7 +571,7 @@ void plan(City& city, const Shops& shops, float radius) {
     const double hour = city.graph.rulesAt.minutes / 60.;
     std::unordered_set<uint32_t> seen;
     std::array<int, size_t(Skip::Count)> skipped{};
-    int placed = 0, columns = 0, panels = 0, lit = 0, hidden = 0, twins = 0;
+    int placed = 0, columns = 0, panels = 0, lit = 0, hidden = 0, twins = 0, openWalls = 0;
     const bool hasShops = !shops.kinds.empty();
     for (size_t index = 0; index < city.buildings.size() && hasShops; ++index) {
         const auto& b = city.buildings[index];
@@ -577,9 +585,13 @@ void plan(City& city, const Shops& shops, float radius) {
         const auto carried = rule(b);
         if (carried.columns == 0)
             continue;
+        // Counted, as the Mac's walls are not the Web's (the vertical faces' feet, Tiles.cpp), and a lean
+        // wall lost may leave a building that should carry signs with walls that do not close.
         const auto walls = outwardWalls(b);
-        if (!walls)
+        if (!walls) {
+            ++openWalls;
             continue;
+        }
         // The same building from two tiles: the Web hangs by one copy, so does the Mac (the first).
         const auto seed = b.record.seed;
         if (!seen.insert(seed).second) {
@@ -641,6 +653,7 @@ void plan(City& city, const Shops& shops, float radius) {
                               {"signSkipped", skips},
                               {"signHidden", hidden},
                               {"signTwins", twins},
+                              {"signOpenWalls", openWalls},
                               {"durationUs", microsecondsSince(began)}});
 }
 } // namespace tokyo::signboard

@@ -2,7 +2,7 @@ import { LocalFrame } from "../src/geo/frame";
 import { isShopOpen, SHOP_KINDS, signboardRule, USAGES, ZONES, zoneCode } from "../src/world/districtRules";
 import { hash, SIGNBOARD_DRAWS } from "../src/world/facadeData";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
-import { isOnGround } from "../src/world/roadClass";
+import { hasRoadside, usesGroundSurface } from "../src/world/roadClass";
 import { SIGNBOARD_CLEARANCE } from "../src/world/signboardAssumptions";
 import {
   faceOf,
@@ -197,6 +197,49 @@ const SCENES: Record<string, Scene> = {
     ],
     buildings: [{ seed: 6116, columns: 2, zone: SHOPPING, walls: box(4, 20, -22, -6) }],
   },
+  // The same side street marked a bridge (GSI's 橋 on the ground): no wall faces it, but its carriageway
+  // still keeps the corner's sign out.
+  bridgeSide: {
+    lines: [
+      street(
+        [
+          [-120, 0],
+          [120, 0],
+        ],
+        10,
+      ),
+      street(
+        [
+          [6, -40],
+          [6, -5],
+        ],
+        6,
+        { bridge: true },
+      ),
+    ],
+    buildings: [{ seed: 6116, columns: 2, zone: SHOPPING, walls: box(4, 20, -22, -6) }],
+  },
+  // And marked a tunnel: its carriageway keeps the sign out all the same (carriagewaysAt).
+  tunnelSide: {
+    lines: [
+      street(
+        [
+          [-120, 0],
+          [120, 0],
+        ],
+        10,
+      ),
+      street(
+        [
+          [6, -40],
+          [6, -5],
+        ],
+        6,
+        { tunnel: true },
+      ),
+    ],
+    buildings: [{ seed: 6116, columns: 2, zone: SHOPPING, walls: box(4, 20, -22, -6) }],
+  },
   // A front cut in three, and a bridge and a tunnel no sign hangs over.
   pieces: {
     lines: [
@@ -299,7 +342,10 @@ export function signboardFixture() {
       streets: graph.segments.map((seg) => ({
         points: seg.pts.map((p) => [round(p.x), round(p.z)]),
         width: seg.line.width,
-        ground: isOnGround(seg.line) && seg.line.bridge !== true && seg.line.tunnel !== true,
+        // A wall may face it (signboardPlan.ts isSignStreet), and a sign's tip keeps out of its carriageway
+        // (carriagewaysAt): a ground street marked a bridge or a tunnel is the second and not the first.
+        front: hasRoadside(seg.line) && seg.line.bridge !== true && seg.line.tunnel !== true,
+        carriageway: usesGroundSurface(seg.line),
       })),
       obstacles: scene.obstacles ?? [],
       wires: scene.wires ?? [],

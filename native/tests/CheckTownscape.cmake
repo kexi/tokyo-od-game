@@ -16,8 +16,10 @@ cmake_minimum_required(VERSION 3.24)
 # once (knowledge/rooftops.md).
 # The 袖看板 at the same sites, 西新宿 and 渋谷駅前 by day and at 21:15 (秋葉原, 西新宿 and 渋谷 both): no sign lower
 # than 4.5 m over the ground under its tip, over its wall's top or the 条例's height, farther out than the 条例
-# allows, in a drawn building, beside a post or under a deck, and no building showing a shop twice; at night
-# the three hang signs and light some; by day and at night the same sites hang nearly the same signs (the
+# allows, in a drawn building, beside a post or a chain's pole sign, within the wires' clearance or under a
+# deck, and no building showing a shop twice; each site hangs at least SIGN_FLOOR_<site> signs and, where the
+# 電柱 stand (秋葉原, 御徒町), some building is short of a column for the wires; at night the three hang signs
+# and light some; by day and at night the same sites hang nearly the same signs (the
 # posts they keep off follow the hour: at most SIGN_DRIFT % apart) and light another number; every City
 # built logs signboards_placed once (knowledge/signboards.md).
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
@@ -25,6 +27,16 @@ execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FA
 # A share, not a count (the places are made again from OpenStreetMap). Measured over the three sites'
 # 400 m: 3 of 24 (12 %); with the Web's places alone the guard left 9 of 24 (37 %).
 set(MAX_DROPPED 20)
+# Half of what the saved tiles hang within 400 m (2026-12-23: 銀座 1,019, 秋葉原 919, 芝公園 137, 御徒町 876,
+# 西新宿 10, 渋谷 1,101), so a link to the City broken at one site (its streets, walls, posts or shops) shows up
+# even while the others still hang. Why not the counts themselves: the posts follow the hour, and a fix to the
+# fit or the walls moves a few.
+set(SIGN_FLOOR_ginza 500)
+set(SIGN_FLOOR_akihabara 450)
+set(SIGN_FLOOR_shiba 65)
+set(SIGN_FLOOR_okachimachi 430)
+set(SIGN_FLOOR_shinjuku 5)
+set(SIGN_FLOOR_shibuya 550)
 file(STRINGS "${RESULTS}" rows ENCODING UTF-8)
 set(seen "")
 set(signs 0)
@@ -124,12 +136,25 @@ foreach(row IN LISTS rows)
     string(JSON signLit GET "${signAudit}" lit)
     string(JSON signSkipped GET "${signAudit}" skipped)
     message(STATUS "${site}  signboards: panels=${signPanels}  lit=${signLit}  skipped=${signSkipped}")
-    foreach(field lowEdges overTop tooFarOut inBuilding postClashes underDeck sameShopTwice)
+    foreach(field lowEdges overTop tooFarOut inBuilding postClashes wireClashes underDeck sameShopTwice)
         string(JSON conflicts GET "${signAudit}" "${field}")
         if(conflicts)
             message(FATAL_ERROR "The 袖看板 near ${site} violate ${field} (${conflicts})")
         endif()
     endforeach()
+    string(REGEX REPLACE "-night$" "" place "${site}")
+    if(NOT DEFINED SIGN_FLOOR_${place})
+        message(FATAL_ERROR "No floor of 袖看板 for ${place}")
+    endif()
+    if(signPanels LESS SIGN_FLOOR_${place})
+        message(FATAL_ERROR "The 袖看板 near ${site} are ${signPanels}, fewer than ${SIGN_FLOOR_${place}}")
+    endif()
+    if(place STREQUAL "akihabara" OR place STREQUAL "okachimachi")
+        string(JSON wired GET "${signSkipped}" wires)
+        if(wired LESS 1)
+            message(FATAL_ERROR "No building near ${site} is short of a column for the 電柱's wires")
+        endif()
+    endif()
     set(panels_${site} ${signPanels})
     set(lit_${site} ${signLit})
     if(site MATCHES "-night$")

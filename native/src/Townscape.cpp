@@ -393,10 +393,11 @@ std::optional<Json> signView(const City& city, const signboard::Panel& panel) {
 }
 // The 袖看板 round the point: the buildings the rule gave them and what they got, and the signs lower than
 // 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m
-// from the wall or 1 m over any street's edge, in a drawn building, beside a post, under a deck, and the
-// buildings showing a shop twice (all 0 when right), each measured afresh and not by the plan's own probes:
-// the roads' own pieces, the buildings' faces, the posts' feet and the decks', raised streets' and railways'
-// widths (a raised street over the sign's lower edge).
+// from the wall or 1 m over any street's edge, in a drawn building, beside a post or a chain's pole sign,
+// within the wires' clearance, under a deck, and the buildings showing a shop twice (all 0 when right), each
+// measured afresh and not by the plan's own probes: the roads' own pieces, the buildings' faces, the posts'
+// feet and the chains' parts, the 電柱's wire runs and the guide signs' boards, and the decks', raised
+// streets' and railways' widths (a raised street over the sign's lower edge).
 Json signboards(const City& city, Point center, float radius, size_t limit, bool allSites) {
     std::map<string, int> skipped;
     for (size_t i = 1; i < size_t(signboard::Skip::Count); ++i)
@@ -413,7 +414,18 @@ Json signboards(const City& city, Point center, float radius, size_t limit, bool
             ++skipped[signboard::name(site.skip)];
     }
     int panels = 0, lit = 0, lowEdges = 0, overTop = 0, tooFarOut = 0, inBuilding = 0, postClashes = 0,
-        underDeck = 0;
+        wireClashes = 0, underDeck = 0;
+    // The wires over the street, read afresh from the 電柱's runs and the guide signs' boards and not from
+    // the planner's own list: every wire between two poles, and each guide sign's pole to its board's far
+    // edge.
+    vector<std::pair<Point, Point>> wires;
+    for (const auto& run : poles::wireRuns(city.street.utility))
+        wires.emplace_back(run.a, run.b);
+    for (const auto& board : city.street.guides)
+        wires.emplace_back(board.pole, board.center() - left(board.travel) * (GuideBoard::width * .5f));
+    Grid wireLines(16);
+    for (size_t j = 0; j < wires.size(); ++j)
+        wireLines.add(int(j), wires[j].first, wires[j].second);
     std::map<uint32_t, vector<int>> faces;
     vector<std::pair<float, size_t>> nearby;
     const auto residential = [](int zone) {
@@ -441,8 +453,8 @@ Json signboards(const City& city, Point center, float radius, size_t limit, bool
         bool far = distance(panel.p, tip) > float(signboard::PROJECTION_FROM_BUILDING) + 1e-3f;
         city.graph.edges.visit(tip, 50, [&](int r) {
             const auto& road = city.graph.roads[size_t(r)];
-            const bool street =
-                road.layer() == 0 && !road.deck && !road.bridge && !road.tunnel && !road.underground;
+            // Any street's carriageway, a bridge's or a tunnel's on the ground too (as the planner's whyNot).
+            const bool street = signboard::isCarriageway(road);
             const float over = road.envelope() * .5f - distance(tip, nearest(tip, road.a, road.b));
             far = far || (street && over > float(signboard::PROJECTION_OVER_ROAD) + 1e-3f);
         });
@@ -462,7 +474,23 @@ Json signboards(const City& city, Point center, float radius, size_t limit, bool
                 isSignal ? signboard::SIGNBOARD_CLEARANCE_signal : signboard::SIGNBOARD_CLEARANCE_furniture;
             clash = clash || signboard::distanceToSegment(post.p, panel.p, tip) < clear - 1e-3;
         });
+        // The made-up chains' pole signs and the parts cars hit, which a sign keeps off as a post.
+        for (const auto& spot : city.chainSpots)
+            for (const auto& part : spot.parts) {
+                const bool stands =
+                    part.solid || part.face == chain::Cell::pole || part.face == chain::Cell::panel;
+                const bool near = stands && distance(part.p, tip) < 8;
+                clash = clash || (near && signboard::distanceToSegment(part.p, panel.p, tip) <
+                                              signboard::SIGNBOARD_CLEARANCE_furniture - 1e-3);
+            }
         postClashes += int(clash);
+        bool wired = false;
+        wireLines.visit(tip, 5, [&](int j) {
+            const auto& [a, b] = wires[size_t(j)];
+            wired = wired ||
+                    signboard::segmentsApart(panel.p, tip, a, b) < signboard::SIGNBOARD_CLEARANCE_wire - 1e-3;
+        });
+        wireClashes += int(wired);
         bool deck = false;
         city.viaducts.visit(tip, 30, [&](int r) {
             const auto& road = city.graph.roads[size_t(r)];
@@ -521,6 +549,7 @@ Json signboards(const City& city, Point center, float radius, size_t limit, bool
                 {"tooFarOut", tooFarOut},
                 {"inBuilding", inBuilding},
                 {"postClashes", postClashes},
+                {"wireClashes", wireClashes},
                 {"underDeck", underDeck},
                 {"sameShopTwice", twice},
                 {"items", std::move(items)}};

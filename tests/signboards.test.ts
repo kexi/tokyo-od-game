@@ -673,6 +673,19 @@ describe("the Mac edition's fixture (scripts/signboardFixture.ts)", () => {
     expect(panels.filter((p) => p.signs.length > 0).length).toBeGreaterThan(30);
     expect(new Set(hours.map((h) => h.open)).size).toBe(2);
   });
+
+  it("keeps the corner's sign out of a side street marked a bridge or a tunnel, as out of a plain one", () => {
+    const { plans } = signboardFixture();
+    const plan = (name: string) => plans.find((p) => p.name === name);
+    const plain = plan("sideways");
+    for (const name of ["bridgeSide", "tunnelSide"]) {
+      const marked = plan(name);
+      expect(marked?.buildings, name).toEqual(plain?.buildings);
+      expect(marked?.buildings[0]?.skip, name).toBe("carriageway");
+      const side = marked?.streets.find((s) => !s.front);
+      expect(side?.carriageway, name).toBe(true);
+    }
+  });
 });
 
 describe("assumptions and statutes are kept apart", () => {

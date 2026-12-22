@@ -42,6 +42,7 @@ class Stand final : public Surroundings {
     struct Line {
         vector<Point> points;
         float width = 0;
+        bool front = false;
     };
     vector<Line> lines;
     struct Rect {
@@ -54,9 +55,9 @@ class Stand final : public Surroundings {
     Stand(const Json& scene, vector<Obstacle> obstacles, vector<WireLine> wires)
         : Surroundings(std::move(obstacles), std::move(wires)) {
         for (const auto& s : scene.at("streets")) {
-            if (!s.at("ground").get<bool>())
+            if (!s.at("carriageway").get<bool>())
                 continue;
-            Line line{{}, s.at("width").get<float>()};
+            Line line{{}, s.at("width").get<float>(), s.at("front").get<bool>()};
             for (const auto& p : s.at("points"))
                 line.points.push_back({p.at(0).get<float>(), p.at(1).get<float>()});
             lines.push_back(std::move(line));
@@ -64,9 +65,12 @@ class Stand final : public Surroundings {
         for (const auto& r : scene.at("paving"))
             paving.push_back({r.at("x0"), r.at("x1"), r.at("z0"), r.at("z1")});
     }
-    vector<Street> streets(Point p, float margin) const override {
+    vector<Street> streets(Point p, float margin, StreetUse use) const override {
         vector<Street> out;
         for (const auto& line : lines) {
+            const bool isAsked = use == StreetUse::carriageway || line.front;
+            if (!isAsked)
+                continue;
             double best = 1e30;
             Point at;
             for (size_t i = 1; i < line.points.size(); ++i) {
@@ -161,6 +165,18 @@ void checkPlans(const Json& scenes) {
     for (const char* why : {"none", "no-street", "narrow", "carriageway", "furniture", "wires"})
         require(reasons.contains(why), "the fixture's plans meet every reason but the decks'");
     require(columns >= 15, "the fixture's plans hang 15 columns and more");
+    // A ground street marked a bridge or a tunnel: no wall faces it, but a sign keeps out of its carriageway.
+    int marked = 0;
+    for (const auto& scene : scenes) {
+        bool hasMarked = false;
+        for (const auto& s : scene.at("streets"))
+            hasMarked = hasMarked || (s.at("carriageway").get<bool>() && !s.at("front").get<bool>());
+        bool keptOut = false;
+        for (const auto& b : scene.at("buildings"))
+            keptOut = keptOut || b.at("skip") == "carriageway";
+        marked += int(hasMarked && keptOut);
+    }
+    require(marked >= 2, "a side street marked a bridge or a tunnel keeps a sign out of its carriageway");
 }
 // 7–9. The signs of a column, their shops and hours: the Web's panelsOf, faceOf and hoursShift.
 void checkPanels(const Json& cases, std::span<const int> kinds) {
@@ -287,6 +303,35 @@ void checkDecks(const Json& scenes) {
     const auto under = planColumns(seed, 1, walls, around);
     require(under.columns.empty() && under.skip == Skip::deck, "no sign hangs under a deck");
 }
+// The City's two readings of a road: a ground street marked a bridge or a tunnel, an underpass's cut and a
+// street under the ground keep a sign out of their carriageway, though no wall faces them; the expressway's
+// decks and a raised street (GSI's level over 0) are neither, as the Web's isOnGround leaves them out.
+void checkStreetUses() {
+    const auto road = [](auto set) {
+        Road r;
+        r.a = {0, 0};
+        r.b = {10, 0};
+        r.width = 8;
+        set(r);
+        return r;
+    };
+    const Road plain = road([](Road&) {});
+    require(isFrontStreet(plain) && isCarriageway(plain), "a plain street is faced and kept out of");
+    const std::array marked{road([](Road& r) { r.bridge = true; }), road([](Road& r) { r.tunnel = true; }),
+                            road([](Road& r) { r.tunnel = r.underground = r.underpass = true; }),
+                            road([](Road& r) { r.underpass = true; })};
+    for (const auto& r : marked)
+        require(
+            isCarriageway(r) && !isFrontStreet(r),
+            "a ground street marked a bridge or a tunnel, or cut under the ground, is a carriageway no wall "
+            "faces");
+    const std::array off{road([](Road& r) { r.deck = true; }), road([](Road& r) {
+                             r.elevation = 1;
+                             r.bridge = true;
+                         })};
+    for (const auto& r : off)
+        require(!isCarriageway(r) && !isFrontStreet(r), "the expressway and a raised street are neither");
+}
 // 10 and the Mac's own guard: a City's plan, the same when made again, every sign lit by the City's hour,
 // and a neighbour standing where a sign reaches leaves its column out.
 void checkCity(const Catalog& catalog) {
@@ -331,6 +376,43 @@ void checkCity(const Catalog& catalog) {
         same = first[i].p == city.signboards[i].p && first[i].face == city.signboards[i].face &&
                first[i].bottom == city.signboards[i].bottom && first[i].lit == city.signboards[i].lit;
     require(same, "the same City hangs the same signs again");
+    // The City's wires (wiresOf): a guide sign's pole to its board's far edge across the first sign leaves
+    // its column out for the wires.
+    const auto& front = first.front();
+    const Point middle = (front.p + front.tip()) * .5f;
+    GuideBoard board{};
+    board.travel = {1, 0};
+    board.pole = middle - Point{0, 2};
+    const Point far = board.center() - left(board.travel) * (GuideBoard::width * .5f);
+    require(signboard::segmentsApart(board.pole, far, front.p, front.tip()) == 0,
+            "the guide sign's line crosses the first sign");
+    city.street.guides.push_back(board);
+    plan(city, catalog.signShops);
+    const bool isWiredOut = std::none_of(city.signboards.begin(), city.signboards.end(),
+                                         [&](const Panel& p) { return p.p == front.p; });
+    require(isWiredOut && city.signSites.front().skip == Skip::wires,
+            "a guide sign's board across a sign leaves its column out for the wires");
+    city.street.guides.pop_back();
+    // A raised street over the first sign's tip, higher than its lowest edge (streetDecks): the column goes.
+    {
+        Road raised;
+        raised.a = front.tip() - Point{10, 0};
+        raised.b = front.tip() + Point{10, 0};
+        raised.width = 6;
+        raised.elevation = 1;
+        raised.bridge = true;
+        raised.y0 = raised.y1 = city.terrainHeight(front.tip()) + 8;
+        auto decked = straightRoad();
+        decked.buildingGrid.add(0, b.box.lo, b.box.hi);
+        decked.buildings.push_back(b);
+        decked.streetDecks.add(int(decked.graph.roads.size()), raised.a, raised.b);
+        decked.graph.roads.push_back(raised);
+        plan(decked, catalog.signShops);
+        const bool isDeckedOut = std::none_of(decked.signboards.begin(), decked.signboards.end(),
+                                              [&](const Panel& p) { return p.p == front.p; });
+        require(isDeckedOut && decked.signSites.front().skip == Skip::deck,
+                "no sign hangs under a raised street higher than its lowest edge");
+    }
     // A neighbour over the first column's tip: that column is left out.
     const Point tip = first.front().tip();
     auto neighbour = block(tip.x - .5f, tip.z - .5f, tip.x + .2f, tip.z + .5f, 30);
@@ -355,6 +437,7 @@ void checkSignboards(const Catalog& catalog) {
     checkHours(data.at("hours"));
     checkShops(catalog, data);
     checkOutward();
+    checkStreetUses();
     checkDecks(data.at("plans"));
     checkCity(catalog);
 }

@@ -208,7 +208,7 @@
     },
     "signboardAudit": {
       "type": "object",
-      "description": "The 袖看板 within the radius (Signboards.cpp): the buildings the rule gave them, those hanging a column, the columns, the signs and the lit ones, the columns a neighbour leaves out, the buildings short of their rule by the reason, and the signs lower than 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m from the wall or 1 m over a street's edge, in a drawn building, beside a post or under a deck, and the buildings showing a shop twice (the last eight 0 when right)",
+      "description": "The 袖看板 within the radius (Signboards.cpp): the buildings the rule gave them, those hanging a column, the columns, the signs and the lit ones, the columns a neighbour leaves out, the buildings short of their rule by the reason, and the signs lower than 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m from the wall or 1 m over a street's edge, in a drawn building, beside a post (the chains' pole signs and solid parts included), within the wires' clearance (the 電柱's runs and the guide signs' boards) or under a deck, and the buildings showing a shop twice (the last nine 0 when right)",
       "properties": {
         "buildings": {
           "type": "integer",
@@ -285,6 +285,10 @@
           "type": "integer",
           "minimum": 0
         },
+        "wireClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
         "underDeck": {
           "type": "integer",
           "minimum": 0
@@ -325,6 +329,7 @@
         "tooFarOut",
         "inBuilding",
         "postClashes",
+        "wireClashes",
         "underDeck",
         "sameShopTwice",
         "items"
