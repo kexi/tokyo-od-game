@@ -1,5 +1,6 @@
 #include "Cabin.hpp"
 #include "FrameView.hpp"
+#include "GroundRules.hpp"
 #include "KerbsideRules.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
@@ -341,6 +342,10 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // "horizon" cases are the same view south-east over the ground to the horizon, by day, at night and in
     // the rain, in a scene of its own: the thin haze and the ground's mesh, photos, sea and glow. The
     // "skyline" cases look north-west over the far skyline's towers in that scene, by day and at night.
+    // The "ground" cases look south-east from 150 m over the city's own scene with the aerial photo's
+    // pattern on its ground (each renderer its own textures): every slot's chunk is sampled across its
+    // edges. "ground-swap" swaps the eye's chunk for a coarser one between frames still in flight.
+    // "ground-cabin" is the driver's seat with the pattern on: the mirrors' and reflections' surroundings.
     const Shot cases[] = {{"day", 0, 1, 0, true},
                           {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},
@@ -360,8 +365,14 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                           {"horizon-night", 0, 3, 0, false},
                           {"horizon-rain", 0, 1, 2, false},
                           {"skyline-day", 0, 1, 0, false},
-                          {"skyline-night", 0, 3, 0, false}};
+                          {"skyline-night", 0, 3, 0, false},
+                          {"ground", 0, 1, 0, false},
+                          {"ground-swap", 0, 1, 0, false},
+                          {"ground-cabin", 1, 1, 0, false}};
     std::optional<Scene> wide;
+    // The ground cases' photos: a layer for each renderer, whose textures are its own.
+    ground::Layer directGround, metalGround;
+    bool plainAgain = false;
     size_t index = 0;
     for (const auto& shot : cases) {
         const TraceSpan scope("compare");
@@ -419,6 +430,37 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             direct.setScene(*wide);
             metal.setScene(*wide);
         }
+        const bool photographed = shot.name.starts_with("ground");
+        // Back on the city's own scene after the horizon's.
+        if (photographed && wide && !plainAgain) {
+            direct.setScene(scene);
+            metal.setScene(scene);
+            plainAgain = true;
+        }
+        const bool aerial = photographed && shot.name != "ground-cabin";
+        if (aerial) {
+            // 150 m up as the horizon's: from higher the direct path's chunk test (its eye's ground
+            // distance and heading) leaves out chunks under the view's edges that Metal 4's frustum keeps.
+            const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
+            const Point toward = frame.car.p + Point{1200, 1200};
+            frameView(frame, city, width, height,
+                      {{"view",
+                        {{"eye", geodetic(eye)},
+                         {"lookAt", geodetic(xyz(toward, city.surfaceHeight(toward)))},
+                         {"fov", 60}}}});
+        }
+        if (photographed) {
+            const Point from{frame.camera.eye.x, frame.camera.eye.z};
+            const int sharpest = rules::ground::maxZoom[ground::drawnView];
+            for (auto [renderer, layer] :
+                 {std::pair{&direct, &directGround}, std::pair{&metal, &metalGround}}) {
+                const auto shown =
+                    settleGround(*renderer, *layer, nullptr, from, ground::Style::Pattern, sharpest, 0);
+                if (shown.chunks != ground::slots)
+                    throw std::runtime_error("The ground case's pattern left a chunk out");
+            }
+        }
+        const bool swapping = shot.name == "ground-swap";
         const Scene& drawn = overGround ? *wide : scene;
         const bool overFar = shot.name == "farlights" || overGround;
         if (overFar) {
@@ -480,6 +522,17 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             for (int i = 0; i < 4; ++i) {
                 auto pending = renderer.hud(ui, game, width, height);
                 renderer.draw(drawn, city, frame, width, height, &pending);
+                if (!swapping || i != 1)
+                    continue;
+                // The eye's chunk at z16 in place of z18, while the frames just drawn may still read the old.
+                auto& layer = &renderer == &direct ? directGround : metalGround;
+                auto swapped = layer.snapshot();
+                const auto middle = layer.window().centre();
+                swapped.handles[size_t(layer.window().slot(middle))] = renderer.prepareGround(
+                    ground::loadPattern({middle, rules::ground::terrainZoom + 1, ground::Style::Pattern})
+                        .levels);
+                ++swapped.revision;
+                renderer.setGround(swapped);
             }
             Hud overlay;
             if (shot.hud)

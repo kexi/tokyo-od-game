@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-23
+
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
+
 ## 2026-12-22
 
 - **Update**: [ランドマークのモデリング](landmarks-blender.md) に「傷みは材質の名前で決める」を足した。モデルと絵は変えず、材質の名前から素材を選んで街の位置で汚れ・錆を重ねる（src/world/landmarkWear.ts）。

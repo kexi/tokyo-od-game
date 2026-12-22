@@ -222,6 +222,20 @@ check-mac-tide tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/tide-capture.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/tide-capture-logs >.qa/mac/tide-capture.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/tide-capture.jsonl -DLOG=.qa/mac/tide-capture-logs/latest.jsonl -P native/tests/CheckTideCapture.cmake
 
+# 東京駅と日比谷公園を俯瞰・ボンネット・運転席（夜・雨）で撮り、地面の航空写真（地理院 全国最新写真・PLATEAU オルソ・模様・なし）に必要なタイルを取得して保存する
+record-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/ground-live >.qa/mac/ground-live.jsonl
+    @out/drive --check-schema response .qa/mac/ground-live.jsonl
+    @out/drive --check-schema log .qa/mac/ground-live/latest.jsonl
+
+# 保存したタイルだけで同じ撮影を再生し、地面の航空写真のチャンク数・タイル数・欠けを検査する（撮影は .qa/mac/api に残る）
+check-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/ground >.qa/mac/ground.jsonl
+    @out/drive --check-schema response .qa/mac/ground.jsonl
+    @out/drive --check-schema log .qa/mac/ground/latest.jsonl
+
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
     ctest --test-dir .cache/mac/build --output-on-failure -R '^schema-'

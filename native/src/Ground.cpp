@@ -272,6 +272,10 @@ Snapshot Layer::snapshot() const {
         if (!slot.handle)
             continue;
         shot.handles[size_t(i)] = slot.handle;
+        // Drawn until the new style's comes, but not counted: the counts say what of the style asked for
+        // came, so a switch whose fetches all fail does not read as loaded.
+        if (slot.style != current)
+            continue;
         ++shot.chunks;
         shot.tiles += slot.tiles;
         shot.missing += slot.missing;

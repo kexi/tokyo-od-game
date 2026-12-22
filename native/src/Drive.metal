@@ -5,7 +5,7 @@ enum Surface : uint {
     Matte, Asphalt, PaintLine, Concrete, Wall, Glass, BodyPaint, HeadLight, TailLight, Water,
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
-    Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall,
+    Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall, Terrain,
     Wire, LitSign, Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
@@ -33,6 +33,9 @@ struct Globals {
     float2 display;
     uchar2 windows[4]; // share and whole-floor correlation, in district::Use order
     float4 car, travel, controls, cityGrid;
+    // The aerial photo's window (ground::Mapping, Render.cpp): groundU k0, k1, lon0, invDlon; groundV zc, a,
+    // b, c; groundMix.x 1 with a photo drawn.
+    float4 groundU, groundV, groundMix;
 };
 struct Vertex {
     float3 point, normal;
@@ -60,6 +63,35 @@ constexpr sampler tileSampler(coord::normalized,address::repeat,filter::linear,m
 constexpr sampler screenSampler(coord::normalized,address::clamp_to_edge,filter::linear);
 constexpr sampler glossSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
 constexpr sampler compareSampler(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+// The aerial photo over the city's ground (terrain.ts loadImagery, Ground.hpp): GROUND_SPAN × GROUND_SPAN
+// chunks round the eye, one texture each, and GROUND_ANISOTROPY as the Web's photo. Render.cpp defines all
+// three from Ground.hpp and GroundRules.hpp before the source. Why clamped: a chunk's edge texel meets the
+// next chunk's own, and repeat would bleed the far edge across it.
+constexpr sampler groundSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,
+                                max_anisotropy(GROUND_ANISOTROPY));
+#define GROUND_SLOTS (GROUND_SPAN*GROUND_SPAN)
+// Where a world position falls on the window, in chunks from its north-west corner: ground::locate's own
+// arithmetic (the world is project()'s, not Mercator, so x divides by the metres a degree at that z).
+float2 groundCoord(float3 p,constant Globals& g) {
+    const float dz=p.z-g.groundV.x;
+    return float2((p.x/(g.groundU.x+g.groundU.y*dz)-g.groundU.z)*g.groundU.w,g.groundV.y+dz*(g.groundV.z+g.groundV.w*dz));
+}
+// The slot of a window coordinate, or GROUND_SLOTS outside the window or with no photo drawn.
+uint groundSlot(float2 c,constant Globals& g) {
+    const float2 cell=floor(c);
+    const bool outside=g.groundMix.x<.5||any(cell<0.)||any(cell>=float(GROUND_SPAN));
+    return outside?uint(GROUND_SLOTS):uint(cell.y)*uint(GROUND_SPAN)+uint(cell.x);
+}
+// The photo's colour (alpha 0 where none: an empty slot's 1 × 1 clear texture, the Web's WHITE_MAP) on the
+// city's ground at window coordinate c. The gradients are the caller's, taken before any discard: c's own
+// would jump by a chunk at a slot's edge, and the mip level with them.
+#if GPU_DRIVEN
+#define GROUND_PHOTOS tex.ground
+#else
+#define GROUND_PHOTOS photos
+#endif
+#define GROUND_PHOTO(c,cdx,cdy,g) (groundSlot(c,g)<uint(GROUND_SLOTS)? \
+    GROUND_PHOTOS[groundSlot(c,g)].sample(groundSampler,(c)-floor(c),gradient2d(cdx,cdy)):float4(0))
 
 float hash(float2 p) {
     float3 q=fract(p.xyx*float3(.1031,.103,.0973));
@@ -241,6 +273,7 @@ struct CityTextures {
     depth2d<float> shadowMap;
     texturecube<float> city;
     texture2d<float> rear,coverage;
+    array<texture2d<float>,GROUND_SLOTS> ground;
 };
 fragment void mask(ShadowVertex v [[stage_in]],constant CityTextures& tex [[buffer(6)]]) {
     auto images=tex.images;
@@ -515,11 +548,17 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
                               constant CityTextures& tex [[buffer(6)]]) {
     auto images=tex.images;
 #else
-                              texture2d_array<float> images [[texture(0)]]) {
+                              texture2d_array<float> images [[texture(0)]],
+                              array<texture2d<float>,GROUND_SLOTS> photos [[texture(5)]]) {
 #endif
     // The reflections and the mirrors: a wire pushed out to a pixel of their small views would show
     // thick, and nothing thins it here (no sample mask on one sample).
     if(v.kind==Wire)discard_fragment();
+    // The photo on the ground, as the main pass lays it, so the cube's and the mirror's ground agree with
+    // the street seen through the windscreen.
+    const bool terrain=v.kind==Terrain;
+    const float2 groundAt=groundCoord(v.point,g);
+    const float2 groundDx=dfdx(groundAt),groundDy=dfdy(groundAt);
     float3 albedo=v.color.rgb;
     float mask=0.;
     float2 reach=0.;
@@ -531,6 +570,10 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
         if(sample.a<.46&&!facadeSurface(v.kind))discard_fragment();
         mask=sample.a;
         albedo*=sample.rgb;
+    }
+    if(terrain){
+        const float4 photo=GROUND_PHOTO(groundAt,groundDx,groundDy,g);
+        albedo=mix(albedo,photo.rgb,photo.a);
     }
     float3 light=float3(.036,.053,.09)+float3(.57,.64,.73)*g.sun.w;
     if(v.color.w<-1.&&(v.kind==Asphalt||v.kind==PaintLine||v.kind==Concrete))
@@ -651,6 +694,7 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 #else
                     texture2d_array<float> images [[texture(0)]],depth2d<float> shadowMap [[texture(1)]],
                     texturecube<float> city [[texture(2)]],texture2d<float> rear [[texture(3)]],texture2d<float> coverage [[texture(4)]],
+                    array<texture2d<float>,GROUND_SLOTS> photos [[texture(5)]],
 #endif
                     constant float4* lamps [[buffer(3)]],
                     constant float4* contacts [[buffer(4)]],uint covered [[sample_mask]]) {
@@ -678,7 +722,12 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     float facing=saturate(dot(n,view));
     const float f2=(1.-facing)*(1.-facing);
     float grazing=f2*f2;
-    const uint k=v.kind;
+    // The city's ground is paving as before (its noise, the coverage's shade, the car's shadow, the wet),
+    // with the aerial photo over it (terrain.ts). Its place and derivatives before the paint's discard.
+    const bool terrain=v.kind==Terrain;
+    const uint k=terrain?uint(Pavement):v.kind;
+    const float2 groundAt=groundCoord(p,g);
+    const float2 groundDx=dfdx(groundAt),groundDy=dfdy(groundAt);
     const bool bore=v.color.w<-1.&&(k==Asphalt||k==PaintLine||k==Concrete||k==RoadLight);
     if(bore)rain=0.;
     const bool tactile=k==TactileDots||k==TactileBars;
@@ -771,6 +820,10 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             albedo*=.91+.065*hash(floor(panel))-.28*max(gap.x,gap.y)-.42*holes;
             ao=.56+.44*smoothstep(.05,1.27,v.uv.y);
         }
+    }
+    if(terrain){
+        const float4 photo=GROUND_PHOTO(groundAt,groundDx,groundDy,g);
+        albedo=mix(albedo,photo.rgb,photo.a);
     }
     if(k==Kerbstone) {
         const float du=max(.0005,fwidth(v.uv.x));

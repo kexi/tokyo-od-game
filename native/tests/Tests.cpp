@@ -4866,6 +4866,7 @@ int main(int argc, char** argv) try {
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
     checkTreeModels(assets);
+    checkGroundSurface(catalog, assets.textures);
     {
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {

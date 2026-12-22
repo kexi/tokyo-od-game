@@ -5,6 +5,7 @@
 #include "DeckHold.hpp"
 #include "ExpresswayWarp.hpp"
 #include "Graphics.hpp"
+#include "Ground.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "Overtake.hpp"
@@ -375,6 +376,9 @@ struct Game {
     int pilotSignal = 0;
     // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
     int laneChangesWaived = 0;
+    // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
+    // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
+    ground::Style groundStyle = ground::Style::Photo;
     // How long each street rule's condition has held at this look (checkRules).
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
