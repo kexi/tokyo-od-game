@@ -307,7 +307,16 @@ def material(
     if img:
         node = nt.nodes.new("ShaderNodeTexImage")
         node.image = img
-        if glow_tex != "only":
+        if glow_tex != "only" and color != 0xFFFFFF:
+            # Exported as baseColorTexture × baseColorFactor: one worn picture serves trims of several greys.
+            mul = nt.nodes.new("ShaderNodeMix")
+            mul.data_type = "RGBA"
+            mul.blend_type = "MULTIPLY"
+            mul.inputs["Factor"].default_value = 1.0
+            nt.links.new(node.outputs["Color"], mul.inputs["A"])
+            mul.inputs["B"].default_value = lin(color)
+            nt.links.new(mul.outputs["Result"], b.inputs["Base Color"])
+        elif glow_tex != "only":
             nt.links.new(node.outputs["Color"], b.inputs["Base Color"])
         if glow_tex:
             nt.links.new(node.outputs["Color"], b.inputs["Emission Color"])
@@ -322,25 +331,36 @@ def material(
     return m
 
 
-material("Dash", tex="plastic_grain.png", roughness=0.78)
-TILE["Dash"] = 0.22
-material("DashTrim", 0x3B3E44, roughness=0.55)
+# The tiles are wide (0.4–0.5 m) and hold patches, stains and scratches, so that a repeat is not
+# seen as a pattern; what use does to each place is laid over them in the game (cabinWear.ts).
+material("Dash", tex="plastic_grain.jpg", roughness=0.78)
+TILE["Dash"] = 0.45
+material("DashTrim", 0x44474E, roughness=0.55, tex="trim_plastic.jpg")
+TILE["DashTrim"] = 0.5
 material("Gloss", 0x0A0B0D, roughness=0.12)
 material("Satin", 0x9A9EA5, metallic=0.85, roughness=0.32)
 material("Chrome", 0xC9CDD3, metallic=1.0, roughness=0.18)
 material("Vent", 0x0C0D0F, roughness=0.85)
-material("Seat", tex="fabric_seat.png", roughness=0.95)
-TILE["Seat"] = 0.16
-material("SeatTrim", 0x2B2D31, roughness=0.6)
-material("Headliner", tex="fabric_headliner.png", roughness=0.95)
-TILE["Headliner"] = 0.25
-material("Pillar", 0xB5B2AA, roughness=0.62)
-material("DoorTrim", 0x34363B, roughness=0.6)
-material("DoorFabric", tex="fabric_seat.png", roughness=0.95)
-TILE["DoorFabric"] = 0.16
-material("Carpet", 0x232427, roughness=1.0)
+material("Seat", tex="fabric_seat.jpg", roughness=0.95)
+TILE["Seat"] = 0.5
+material("SeatSide", tex="leather_side.jpg", roughness=0.62)
+TILE["SeatSide"] = 0.4
+material("SeatTrim", 0x32343A, roughness=0.6, tex="trim_plastic.jpg")
+TILE["SeatTrim"] = 0.5
+material("Headliner", tex="fabric_headliner.jpg", roughness=0.95)
+TILE["Headliner"] = 0.5
+material("Pillar", 0xC4C0B7, roughness=0.62, tex="trim_plastic.jpg")
+TILE["Pillar"] = 0.5
+material("DoorTrim", 0x3C3E44, roughness=0.6, tex="trim_plastic.jpg")
+TILE["DoorTrim"] = 0.5
+material("DoorFabric", tex="fabric_seat.jpg", roughness=0.95)
+TILE["DoorFabric"] = 0.5
+material("Carpet", tex="carpet.jpg", roughness=1.0)
+TILE["Carpet"] = 0.5
 material("Seal", 0x111214, roughness=0.7, cull=False)
-material("Grip", 0x1A1B1D, roughness=0.55)
+material("Grip", 0x212326, roughness=0.55, tex="trim_plastic.jpg")
+TILE["Grip"] = 0.31
+material("RimLeather", tex="leather_side.jpg", roughness=0.5)
 material("WiperMetal", 0x141518, metallic=0.3, roughness=0.5)
 material("WiperRubber", 0x08090A, roughness=0.85)
 material("ClusterBack", 0x060708, roughness=0.45)
@@ -535,6 +555,75 @@ class Part:
         if not closed:
             self.poly(list(reversed(rings[0])), mat)
             self.poly(rings[-1], mat)
+        return faces
+
+    def cushion(self, M, width, long, thick, mat, side_mat=None, seam=0.6, bolster=0.0, channels=(), shape=None):
+        """A stuffed cushion, sewn from a middle panel and two sides: `width` (local X) × `long`
+        (local Y, from 0), its seat face toward +Z and its back `thick` below. `seam` = where the
+        sides are sewn on (share of the half width; 0 = one panel), `bolster` = how far they stand
+        up (m), `channels` = sewn lines across the middle (shares of the length), `shape(v)` =
+        (share of the width, share of the thickness, shift along Z in m) at v = 0…1.
+
+        Every section is a rounded box (superellipse), and both ends close down like one, so no
+        edge of it is straight: a bevelled box reads as a box however round its edges are."""
+        half = width / 2
+        # Across: denser at the seams. Values are x as a share of the half width, over the top.
+        cuts = [0.0, 0.18, 0.36, 0.5] if seam else [0.0, 0.2, 0.4, 0.6]
+        if seam:
+            cuts += [seam - 0.035, seam, seam + 0.035, (seam + 1) / 2 - 0.04]
+        cuts += [0.86, 0.94, 0.985, 1.0]
+        across = [-c for c in reversed(cuts)] + cuts[1:]
+        lines = sorted({round(c + d, 4) for c in channels for d in (-0.022, 0.0, 0.022)})
+        ends = [0.0, 0.012, 0.04, 0.09, 0.16]
+        along = ends + [1 - e for e in ends]
+        along += [i / 12 for i in range(3, 10)]
+        along = sorted({v for v in along if not any(0 < abs(v - q) < 0.03 for q in lines)} | set(lines))
+        rows = []
+        for v in along:
+            share, deep, shift = shape(v) if shape else (1.0, 1.0, 0.0)
+            # How closed the end is: a quarter superellipse over the first and last 16 cm or less.
+            reach = min(0.16, 0.5 * thick / long + 0.03)
+            t = max(0.0, 1 - min(v, 1 - v) / reach)
+            close = max(0.0, 1 - t**2.6) ** (1 / 2.6)
+            w = half * share * (0.86 + 0.14 * close)
+            top, bottom = [], []
+            for x in across:
+                round_off = max(0.0, 1 - abs(x) ** 5) ** (1 / 5)
+                h = 0.5 * thick * deep * round_off * close
+                # Up over the middle, then the side panels' own swell; pulled in along the thread.
+                z = h + 0.012 * (1 - (x / max(seam, 0.6)) ** 2) * close * (abs(x) < max(seam, 0.6))
+                if seam:
+                    swell = (
+                        max(0.0, 1 - ((abs(x) - (seam + 0.16)) / (0.99 - seam)) ** 2) if abs(x) > seam - 0.1 else 0.0
+                    )
+                    z += bolster * swell * round_off * close
+                    z -= 0.011 * close * max(0.0, 1 - abs(abs(x) - seam) / 0.034)
+                for q in channels:
+                    if abs(x) < (seam or 0.9):
+                        z -= 0.009 * close * max(0.0, 1 - abs(v - q) / 0.021)
+                top.append(Vector((x * w, v * long, z + shift)))
+                bottom.append(Vector((x * w, v * long, -h + shift)))
+            rows.append(top + list(reversed(bottom[1:-1])))
+        verts, faces = self.grid(rows, side_mat or mat, closed=True, flip=M.to_3x3().determinant() < 0, M=M)
+        for ends_row, back in ((verts[0], False), (verts[-1], True)):
+            n = len(across)
+            ring = ends_row[:n], [ends_row[0], *reversed(ends_row[n:]), ends_row[n - 1]]
+            for k in range(n - 1):
+                quad = [ring[0][k], ring[0][k + 1], ring[1][k + 1], ring[1][k]]
+                quad = list(dict.fromkeys(quad))
+                if len(quad) < 3:
+                    continue
+                try:
+                    f = self.bm.faces.new(quad if back else list(reversed(quad)))
+                except ValueError:
+                    continue
+                f.material_index = self.mi(side_mat or mat)
+        if side_mat and seam:
+            m = self.mi(mat)
+            inner = {id(vert) for row in verts for vert, x in zip(row, across, strict=False) if abs(x) <= seam + 1e-6}
+            for f in faces:
+                if all(id(vert) in inner for vert in f.verts):
+                    f.material_index = m
         return faces
 
     def finish(self, name, parent=None, basis=None, sharp=50.0):
@@ -1141,32 +1230,92 @@ for name, (c, cell) in LAMPS.items():
 # ---------------------------------------------------------------------------- steering wheel
 
 
+def rounded(a, n):
+    """Unit superellipse of power n at angle a."""
+    c, s = math.cos(a), math.sin(a)
+    r = (abs(c) ** n + abs(s) ** n) ** (-1 / n)
+    return r * c, r * s
+
+
 def build_wheel():
+    """Leather rim with rests for the thumbs, an airbag pad and three swept spokes; plain, no badge."""
     p = Part()
-    ident = Matrix.Identity(4)
-    # Rim: torus in the local XY plane, slightly oval grip section.
-    nu, nv = 56, 12
-    rows = []
+    # Rim: the leather's picture runs along it (u) and round it (v), so the hide does not smear on
+    # the inside as a box projection would. A ridge at 10 and 2 o'clock is where the thumbs lie.
+    nu, nv = 72, 14
+    rows, us = [], []
     for i in range(nu + 1):
         a = 2 * math.pi * i / nu
+        rest = sum(math.exp(-(((a - math.radians(c)) / 0.16) ** 2)) for c in (28, 152))
         ring = []
         for k in range(nv):
             b = 2 * math.pi * k / nv
-            rr = WHEEL_R + RIM_R * math.cos(b)
-            ring.append(Vector((rr * math.cos(a), rr * math.sin(a), RIM_R * 1.12 * math.sin(b))))
+            thick = RIM_R * (1 + 0.16 * rest * max(0.0, math.cos(b - math.pi + 0.7)))
+            # Sewn together on the inside: the thread pulls a groove into the hide.
+            thick -= 0.0016 if k == nv // 2 else 0.0
+            rr = WHEEL_R + thick * math.cos(b)
+            ring.append(Vector((rr * math.cos(a), rr * math.sin(a), thick * 1.12 * math.sin(b))))
         rows.append(ring)
-    p.grid(rows, "Grip", closed=True, flip=True)
-    # Hub / horn pad toward the driver (local −Z); plain, no badge.
-    # Lathe faces point outward when the profile runs toward +Z, so list it front → back.
-    pad = [(0.0, -0.064), (0.05, -0.062), (0.072, -0.052), (0.078, -0.03), (0.074, -0.002), (0.0, -0.002)]
-    p.lathe(ident, pad, 32, "Grip", sx=1.12, sy=0.95)
-    # Spokes at 3 and 9 o'clock with switch blocks, and a lower spoke at 6 o'clock.
+        us.append(a * WHEEL_R / 0.29)  # 4 repeats to a turn, so that the ends meet
+    p.grid(rows, "RimLeather", closed=True, flip=True, uv=lambda i, k: (us[i], k / nv * 0.26))
+
+    # Airbag pad toward the driver (local −Z): a rounded shield, wider at the top.
+    nh = 40
+    pad = []
+    for scale, z in ((0.30, -0.0655), (0.62, -0.063), (0.84, -0.057), (0.95, -0.048), (1.0, -0.036), (1.0, -0.012)):
+        ring = []
+        for k in range(nh):
+            x, y = rounded(2 * math.pi * k / nh, 2.7)
+            wide = 0.088 + 0.012 * y - 0.016 * max(0.0, -y) ** 2
+            ring.append(Vector((x * wide * scale, (y * 0.064 - 0.004) * scale, z)))
+        pad.append(ring)
+    p.grid(pad, "Grip", closed=True)
+    p.poly(list(reversed(pad[0])), "Grip")
+    # The boss behind it, narrower, down to the column.
+    boss = []
+    for scale, z in ((0.93, -0.016), (0.9, 0.0), (0.62, 0.022), (0.5, 0.05)):
+        boss.append([Vector((q.x * scale, q.y * scale, z)) for q in pad[-1]])
+    p.grid(boss, "SeatTrim", closed=True)
+
+    def spoke(deg, w0, w1, mat, lift=0.0, reach=(0.07, WHEEL_R - 0.006), thick=0.013):
+        """A flattened arm from the boss out into the rim, broad at the boss, dipping toward the driver."""
+        axis = Vector((math.cos(math.radians(deg)), math.sin(math.radians(deg)), 0))
+        across = Vector((-axis.y, axis.x, 0))
+        arm = []
+        for i in range(9):
+            t = i / 8
+            r = reach[0] + (reach[1] - reach[0]) * t
+            w = w0 + (w1 - w0) * math.sin(t * math.pi / 2) + 0.012 * max(0.0, t - 0.8) / 0.2
+            z = -0.026 * (1 - t) ** 1.5 - 0.004 + lift
+            ring = []
+            for k in range(12):
+                x, y = rounded(2 * math.pi * k / 12, 3)
+                ring.append(axis * r + across * (x * w / 2) + Vector((0, 0, z + y * thick / 2)))
+            arm.append(ring)
+        p.grid(arm, mat, closed=True)
+        p.poly(list(reversed(arm[0])), mat)
+        p.poly(arm[-1], mat)
+
     for s in (1, -1):
-        p.box(ident, (0.10, 0.05, 0.016), "Grip", bevel=0.007, center=(s * 0.125, -0.012, -0.01))
-        p.box(ident, (0.045, 0.034, 0.008), "Gloss", bevel=0.003, center=(s * 0.112, -0.004, -0.02))
-        for k in range(3):
-            p.box(ident, (0.01, 0.008, 0.004), "Satin", bevel=0.0015, center=(s * (0.098 + 0.012 * k), 0.003, -0.025))
-    p.box(ident, (0.05, 0.12, 0.016), "Grip", bevel=0.007, center=(0, -0.115, -0.008))
+        side = 0 if s > 0 else 180
+        spoke(side - s * 4, 0.062, 0.034, "Grip")
+        # Switch pod on the spoke: a gloss plate with a rocker, a round pad and a small key.
+        tilt = Matrix.Rotation(s * 0.16, 4, "Y") @ Matrix.Rotation(-s * 0.07, 4, "Z")
+        pod = Matrix.Translation((s * 0.121, -0.006, -0.0225)) @ tilt
+        p.cushion(
+            pod @ Matrix.Translation((0, -0.018, 0)) @ Matrix.Rotation(math.pi, 4, "Y"),
+            0.05,
+            0.036,
+            0.012,
+            "Gloss",
+            seam=0,
+        )
+        p.cyl(pod @ Matrix.Translation((s * -0.009, 0, -0.012)), 0.0115, 0.0, 0.006, 20, "SeatTrim")
+        p.cyl(pod @ Matrix.Translation((s * -0.009, 0, -0.0135)), 0.0045, 0.0, 0.006, 12, "Satin")
+        for dy in (-0.0085, 0.0085):
+            p.box(pod, (0.012, 0.011, 0.005), "SeatTrim", bevel=0.0018, center=(s * 0.013, dy, -0.012))
+    spoke(270, 0.05, 0.036, "Grip")
+    spoke(270, 0.02, 0.013, "Satin", lift=-0.0045, reach=(0.076, WHEEL_R - 0.03), thick=0.008)
     return p.finish("SteeringWheel", ROOT_NODE, basis=COLUMN_M)
 
 
@@ -1458,6 +1607,22 @@ def on_wall(side, y, z, size, mat, proud=0.0, bevel=0.004, roll=0.0, part=doors)
     return M
 
 
+def armrest(side, y, z, long, out, thick):
+    """A padded rest along the door: its foot in the trim, its top toward the elbow."""
+    w = wall(y, z, side)
+    if not w:
+        return
+    p, n = w
+    along = Vector((0, 0, 1)) - n * n.z
+    along.normalize()
+    up = along.cross(n) * (1 if along.cross(n).y > 0 else -1)
+    x = along.cross(up)  # out of the wall or into it: the cushion is even in x
+    M = Matrix.Translation(p + n * (out / 2 - 0.014) - along * long / 2) @ Matrix(
+        ((x.x, along.x, up.x, 0), (x.y, along.y, up.y, 0), (x.z, along.z, up.z, 0), (0, 0, 0, 1))
+    )
+    doors.cushion(M, out + 0.02, long, thick, "SeatSide", seam=0)
+
+
 for side in (1, -1):
     # Shut lines: front door (rear edge), B-pillar trim edges, rear door rear edge, door bottoms.
     for z in (-0.30, -0.42, -0.95):
@@ -1473,7 +1638,7 @@ for side in (1, -1):
         if len(pts) > 2:
             doors.tube(pts, 0.016, 10, "DoorTrim")
     # Front door furniture.
-    on_wall(side, -0.115, 0.17, (0.50, 0.05, 0.085), "DoorTrim", bevel=0.018)  # armrest
+    armrest(side, -0.115, 0.17, 0.50, 0.095, 0.056)
     on_wall(side, -0.02, 0.24, (0.60, 0.15, 0.012), "DoorFabric", bevel=0.005)  # fabric insert
     on_wall(side, -0.43, 0.30, (0.52, 0.11, 0.06), "DoorTrim", bevel=0.012)  # door pocket
     on_wall(side, 0.035, 0.56, (0.15, 0.05, 0.012), "Gloss", bevel=0.004)  # handle recess
@@ -1498,7 +1663,7 @@ for side in (1, -1):
                     bevel=0.003,
                 )
     # Rear door furniture.
-    on_wall(side, -0.10, -0.70, (0.34, 0.045, 0.07), "DoorTrim", bevel=0.016)
+    armrest(side, -0.10, -0.70, 0.34, 0.08, 0.05)
     on_wall(side, -0.02, -0.66, (0.40, 0.13, 0.012), "DoorFabric", bevel=0.005)
     on_wall(side, 0.03, -0.50, (0.10, 0.02, 0.024), "Chrome", bevel=0.005)
 
@@ -1517,13 +1682,13 @@ rows = []
 for z in fz:
     xw = floor_x(FLOOR_Y + 0.01, z)
     rows.append([Vector((xw, FLOOR_Y, z)), Vector((-xw, FLOOR_Y, z))])
-floor.grid(rows, "Carpet", flip=False)
+floor.grid(rows, "Carpet", flip=True)
 # Toe board up to the firewall under the dash.
 toe = []
 for y, z in ((FLOOR_Y, 0.80), (-0.42, 0.93), (-0.30, 1.02)):  # 14 cm forward with the pedals
     xw = floor_x(y, z)
     toe.append([Vector((xw, y, z)), Vector((-xw, y, z))])
-floor.grid(toe, "Carpet", flip=True)
+floor.grid(toe, "Carpet", flip=False)
 floor.box(
     Matrix.Identity(4), (0.26, 0.17, 1.50), "Carpet", bevel=0.05, segs=3, center=(0, FLOOR_Y + 0.07, 0.05)
 )  # tunnel
@@ -1532,7 +1697,7 @@ kick = []
 for y, z in ((FLOOR_Y, -0.62), (-0.52, -0.66)):
     xw = floor_x(y, z)
     kick.append([Vector((xw, y, z)), Vector((-xw, y, z))])
-floor.grid(kick, "Carpet", flip=False)
+floor.grid(kick, "Carpet", flip=True)
 # Luggage floor and parcel shelf (hide the rear axle's boolean tunnel in car.glb).
 for y, mat in ((-0.06, "Carpet"), (0.235, "DashTrim")):
     rows = []
@@ -1548,21 +1713,52 @@ seats = Part()
 
 
 def front_seat(x, outboard):
+    """The outsides (and so the space for the legs, the door and the console) are those of the box
+    seat of 2026-10-05, whose places come from the driver package at the top."""
     H = Vector((x, H_POINT.y, H_POINT.z))
-    cushion = rot_x(-12, H + Vector((0, -0.135, 0.13)))
-    seats.box(cushion, (0.44, 0.11, 0.50), "Seat", bevel=0.035, segs=3)
-    for s in (1, -1):
-        seats.box(cushion, (0.075, 0.13, 0.47), "Seat", bevel=0.032, segs=3, center=(s * 0.225, 0.02, 0.0))
+    base = rot_x(-12, H + Vector((0, -0.135, 0.13)))
+    # Seat face up, from the back edge forward; the front edge rolls down under the knees.
+    cushion = (
+        base @ Matrix.Translation((0, 0, -0.255)) @ Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
+    )
+    seats.cushion(
+        cushion,
+        0.53,
+        0.51,
+        0.12,
+        "Seat",
+        "SeatSide",
+        seam=0.62,
+        bolster=0.026,
+        channels=(0.34, 0.62),
+        shape=lambda v: (0.97 + 0.03 * math.sin(math.pi * v), 1.0, -0.018 * max(0.0, (v - 0.72) / 0.28) ** 2),
+    )
     seats.box(Matrix.Translation((x, FLOOR_Y + 0.06, H.z + 0.12)), (0.42, 0.12, 0.46), "SeatTrim", bevel=0.02)
     for s in (1, -1):
         seats.box(
             Matrix.Translation((x + s * 0.17, FLOOR_Y + 0.012, H.z + 0.12)), (0.025, 0.03, 0.66), "Satin", bevel=0.004
         )
-    seats.box(cushion, (0.02, 0.10, 0.30), "SeatTrim", bevel=0.008, center=(outboard * 0.27, -0.06, -0.08))
+    # Side cover with the lever for the back's angle, on the door side.
+    seats.box(base, (0.024, 0.085, 0.42), "SeatTrim", bevel=0.01, segs=3, center=(outboard * 0.268, -0.045, -0.04))
+    seats.box(base, (0.016, 0.022, 0.15), "Grip", bevel=0.007, segs=3, center=(outboard * 0.286, -0.035, -0.12))
     back = rot_x(-25, H + Vector((0, -0.10, -0.11)))
-    seats.box(back, (0.44, 0.60, 0.11), "Seat", bevel=0.04, segs=3, center=(0, 0.31, -0.055))
-    for s in (1, -1):
-        seats.box(back, (0.08, 0.56, 0.15), "Seat", bevel=0.035, segs=3, center=(s * 0.225, 0.29, -0.04))
+    seats.cushion(
+        back @ Matrix.Translation((0, 0.0, -0.05)),
+        0.53,
+        0.62,
+        0.125,
+        "Seat",
+        "SeatSide",
+        seam=0.6,
+        bolster=0.038,
+        channels=(0.3, 0.52, 0.74),
+        # Narrower at the shoulders, thinner toward the top, hollowed for the small of the back.
+        shape=lambda v: (
+            1.0 - 0.17 * max(0.0, (v - 0.55) / 0.45) ** 1.6,
+            1.0 - 0.22 * v,
+            0.014 * math.sin(math.pi * min(1.0, v / 0.55)) - 0.01 * v,
+        ),
+    )
     for s in (1, -1):
         seats.cyl(
             back @ Matrix.Translation((s * 0.07, 0.6, -0.07)) @ Matrix.Rotation(math.radians(-90), 4, "X"),
@@ -1572,20 +1768,57 @@ def front_seat(x, outboard):
             10,
             "Satin",
         )
-    seats.box(back, (0.25, 0.18, 0.10), "Seat", bevel=0.035, segs=4, center=(0, 0.74, -0.05))
+        seats.cyl(
+            back @ Matrix.Translation((s * 0.07, 0.605, -0.07)) @ Matrix.Rotation(math.radians(-90), 4, "X"),
+            0.0125,
+            0.0,
+            0.02,
+            12,
+            "SeatTrim",
+        )
+    seats.cushion(
+        back @ Matrix.Translation((0, 0.652, -0.05)),
+        0.255,
+        0.178,
+        0.1,
+        "SeatSide",
+        seam=0,
+        shape=lambda v: (0.9 + 0.1 * math.sin(math.pi * min(1.0, 0.25 + v * 0.6)), 1.0, 0.012 * v),
+    )
 
 
 front_seat(DRIVER_X, -1)
 front_seat(-DRIVER_X, 1)
-# Rear bench: solid from the kick-up to the cushion; back reclined 25°.
+# Rear bench: solid from the kick-up to the cushion; back reclined 25°. Two places with a flatter
+# middle one, each sewn as its own cushion.
 bench_w = min(wall_x(-0.25, -0.85, 1, 0.0), wall_x(-0.25, -0.85, -1, 0.0)) * 2
-seats.box(rot_x(-6, (0, -0.33, -0.83)), (bench_w, 0.20, 0.44), "Seat", bevel=0.04, segs=3)
 seats.box(Matrix.Translation((0, -0.47, -0.88)), (bench_w - 0.04, 0.14, 0.40), "SeatTrim", bevel=0.02)
 rear_back = rot_x(-25, (0, -0.24, -1.02))
 back_w = min(wall_x(0.15, -1.15, 1, 0.0), wall_x(0.15, -1.15, -1, 0.0)) * 2
-seats.box(rear_back, (back_w, 0.60, 0.14), "Seat", bevel=0.045, segs=3, center=(0, 0.29, -0.07))
+rear_seat = rot_x(-6, (0, -0.33, -0.83)) @ Matrix(((-1, 0, 0, 0), (0, 0, 1, 0), (0, 1, 0, -0.23), (0, 0, 0, 1)))
+MIDDLE = 0.26
+for s in (1, 0, -1):
+    for frame_m, total, long, thick, sewn in (
+        (rear_seat, bench_w, 0.46, 0.19, (0.4, 0.7)),
+        (rear_back @ Matrix.Translation((0, -0.07, -0.07)), back_w, 0.67, 0.15, (0.3, 0.52, 0.74)),
+    ):
+        w = (total - MIDDLE) / 2 if s else MIDDLE
+        toward = -1 if frame_m is rear_seat else 1
+        seats.cushion(
+            frame_m @ Matrix.Translation((toward * s * (MIDDLE + w) / 2, 0, 0 if s else -0.006)),
+            w + 0.006,
+            long,
+            thick,
+            "Seat",
+            "SeatSide",
+            seam=0.66 if s else 0,
+            bolster=0.014 if s else 0.0,
+            channels=sewn if s else (),
+        )
 for hx in (-0.42, 0.0, 0.42):
-    seats.box(rear_back, (0.22 if hx else 0.18, 0.13, 0.09), "Seat", bevel=0.03, segs=4, center=(hx, 0.66, -0.06))
+    seats.cushion(
+        rear_back @ Matrix.Translation((hx, 0.60, -0.06)), 0.22 if hx else 0.18, 0.13, 0.09, "SeatSide", seam=0
+    )
 seats_ob = seats.finish("Seats", ROOT_NODE)
 
 console = Part()

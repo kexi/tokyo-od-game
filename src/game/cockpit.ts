@@ -21,6 +21,7 @@ import { warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
 import { SignedBasicMaterial } from "../render/untonemapped";
 import { withSceneMatrices } from "../render/sceneMatrices";
+import { wearCabin } from "./cabinWear";
 import { RainGlass, WIPER_BLADES } from "./rainGlass";
 import { sharedDraco } from "../render/draco";
 import { MirrorUpdates } from "./mirrorUpdates";
@@ -121,6 +122,7 @@ export class Cockpit {
         if (!(o instanceof Mesh)) return;
         o.material = Array.isArray(o.material) ? o.material.map(seeThrough) : seeThrough(o.material);
       });
+      wearCabin(this.root);
       // A column tilt, if any, takes the stalks with it.
       for (const name of ["SteeringWheel", "Stalk_Indicator", "Stalk_Wiper"]) {
         const part = this.root.getObjectByName(name);
