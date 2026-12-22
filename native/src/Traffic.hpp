@@ -13,6 +13,11 @@ struct RightTurn {
     Point node, approach;
     float at, waitAt, halfWidth;
 };
+// A junction (a node of three or more roads) on the route: where along it the node falls, and half the
+// box (autoTraffic.ts junctionsAhead's `half`).
+struct JunctionBox {
+    float at, half;
+};
 struct RoadEntry {
     Point node, approach, exit;
     float waitAt, edge;
@@ -25,6 +30,7 @@ struct Guidance {
     vector<Approach> lines;
     vector<RightTurn> turns;
     vector<RoadEntry> entries;
+    vector<JunctionBox> boxes;
     // Where the player's autopilot signals on this route (Game::replan, previewSignals).
     vector<SignalSpan> signals;
     float along = 0, held = 0;
@@ -34,7 +40,9 @@ struct Guidance {
     // The moment the 規制 along the route are read at: the player's game clock (Game::ruleClock), none
     // for a car of the traffic, which reads them at the graph's (Graph::rulesAt).
     std::optional<RuleClock> rulesAt;
-    void install(const City& city, Route path, VehicleBody body = playerBody);
+    // listTurns: list the junctions of the route (Route::turns), which only the player's 通行帯違反 check
+    // reads (Game::checkLaneUse); the cars of the traffic go without.
+    void install(const City& city, Route path, VehicleBody body = playerBody, bool listTurns = true);
     Step checkBarriers(const City& city, VehicleBody body, const Pose* parked = nullptr);
     void planDrive(const City& city, const Pose& car, int layer, std::optional<RouteGoal> goal,
                    const Pose* parked = nullptr);
@@ -103,6 +111,7 @@ struct Traffic {
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;
     float junctionSpeed(const Graph& graph, const Driver& driver, const Pose& player, float speed) const;
+    float boxSpeed(const Driver& driver, const Player& user) const;
     struct Contact {
         int id;
         bool person;

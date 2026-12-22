@@ -1210,6 +1210,65 @@ void checkStoppedPlayer(const City& city) {
 }
 } // namespace
 
+// 第50条 (Traffic::boxSpeed): a car of the traffic does not enter a junction box where a slow vehicle past
+// it, a car of the traffic or the player's, leaves it no room beyond.
+void checkJunctionBox() {
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 7;
+        r.forward = r.backward = 1;
+        r.limit = 40;
+        return r;
+    };
+    City city;
+    city.graph.build({street({0, -200}, {0, 0}), street({0, 0}, {0, 200}), street({-200, 0}, {0, 0}),
+                      street({0, 0}, {200, 0})});
+    city.indexRoadSurfaces();
+    // The box is ± half the crossing street (3.5 m) from the node. The car north from z = -60, behind a car
+    // of the traffic or the player standing in its lane with its centre at `standing` z; where its front
+    // is after 25 s.
+    const auto front = [&](float standing, bool player) {
+        Traffic traffic;
+        traffic.replenish = 60;
+        Traffic::Driver car;
+        car.id = 1;
+        car.pose.model = "traffic";
+        car.limit = 1;
+        car.guide.install(city, city.graph.plan({1.75f, -60}, {0, 1}, {1.75f, 190}), car.dimensions(), false);
+        car.pose.p = car.guide.route.sample(0);
+        car.pose.yaw = yawOf(car.guide.direction());
+        const auto& route = car.guide.route;
+        const float at = route.project({0, standing});
+        Pose stander;
+        stander.p = route.sample(at);
+        stander.yaw = yawOf(route.tangent(at));
+        Pose observer;
+        observer.p = {100, -100};
+        if (!player) {
+            Traffic::Driver stopped;
+            stopped.id = 2;
+            stopped.pose = stander;
+            stopped.pose.model = "traffic";
+            traffic.cars.push_back(stopped);
+        }
+        traffic.cars.push_back(std::move(car));
+        const Pose& user = player ? stander : observer;
+        for (int tick = 0; tick < 25 * 30; ++tick)
+            traffic.tick(city, {user, 0}, float(tick) / 30, 1.f / 30);
+        const auto& moved = traffic.cars.back();
+        return moved.pose.p.z + moved.dimensions().halfLength;
+    };
+    for (const bool player : {false, true}) {
+        require(front(6.7f, player) < -3.5f,
+                "a car stops short of the junction box where the vehicle standing past it leaves no room "
+                "beyond (a car of the traffic and the player's)");
+        require(front(15, player) > 3.5f,
+                "and goes through it where the room beyond holds it, stopping behind that vehicle");
+    }
+}
+
 void checkCollisions(const Catalog& catalog, City& city) {
     checkWalls(catalog, city);
     checkImpulses();
@@ -1236,6 +1295,7 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkPlayerSpace();
     checkMergingTraffic(city);
     checkYieldingVehicle();
+    checkJunctionBox();
     checkTurningClearance();
     checkBarriers(catalog);
     checkPedestrianTurn();

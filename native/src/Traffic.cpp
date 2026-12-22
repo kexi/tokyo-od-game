@@ -65,7 +65,7 @@ void addRoadEntry(Guidance& guide, const Graph& graph, size_t index) {
 }
 } // namespace
 
-void Guidance::install(const City& city, Route path, VehicleBody body) {
+void Guidance::install(const City& city, Route path, VehicleBody body, bool listTurns) {
     *this = Guidance{};
     fitLaneClearance(city, path, body);
     route = std::move(path);
@@ -89,6 +89,19 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
             const auto approach = in.direction(previous.sign);
             const bool right = in.layer() == 0 && out.endNode(-step.sign) == node &&
                                g.nodes[node].junction() && cross(approach, out.direction(step.sign)) > .32f;
+            // The box is at ± half the widest other road from the node (autoTraffic.ts junctionsAhead).
+            const bool box = in.layer() == 0 && g.nodes[node].junction();
+            if (box) {
+                const auto& junction = g.nodes[node];
+                float widest = body::BOX_HALF_MIN_M;
+                for (const auto other : junction.out) {
+                    const bool own = other.edge == previous.edge || other.edge == step.edge;
+                    if (!own)
+                        widest = std::max(widest, g.roads[other.edge].width * .5f);
+                }
+                const auto at = route.project(junction.p, route.at[j - 1] - 16, route.at[j] + 16);
+                boxes.push_back({at, widest});
+            }
             if (right) {
                 const auto& junction = g.nodes[node];
                 const auto at = route.project(junction.p, route.at[j - 1] - 16, route.at[j] + 16);
@@ -129,7 +142,8 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
     std::sort(lines.begin(), lines.end(), [](auto a, auto b) { return a.at < b.at; });
     // On the route as it is driven, after the moves aside and the joins above: the 通行帯違反 check reads
     // how far ahead the next turn is from where the car is along it (Game::checkLaneUse).
-    route.turns = routeTurns(g, route);
+    if (listTurns)
+        route.turns = routeTurns(g, route);
 }
 Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);
@@ -260,7 +274,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, const Player& user, co
     auto path = city.graph.follow(start, front, 450, h, true);
     if (path.length() < 48 || distance(path.path.front(), start) > 2.6f)
         return false;
-    driver.guide.install(city, std::move(path), dimensions);
+    driver.guide.install(city, std::move(path), dimensions, false);
     auto& pose = driver.pose;
     pose.p = driver.guide.route.path.front();
     pose.height = r.height(pose.p) + r.pavementLift();
@@ -441,6 +455,72 @@ float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pos
     return limit;
 }
 
+// 第50条 for the cars of the traffic: not into a junction box where the first slow vehicle in the lane
+// beyond its start, the player's car included, leaves no room for the car past its end (autoDriver.ts
+// junctions, its zones, which the Web holds the autopilot to; its traffic-ai.ts has no such rule). Why the
+// traffic here: its cars yield to each other's and the player's paths (turnConflict, crossingSpeed, the
+// player's body ahead), and a car that went on into the box behind a standing one closed a ring there:
+// the autopilot, waiting mid-turn to turn right, on an oncoming car stopped in the box; that car on one
+// crossing in front of it; and that one on the autopilot or on the car behind it (秋葉原 → 東京駅 and
+// 銀座 → 芝公園, check-mac-routes, b9). Why not the autopilot only: both times it was already in the box
+// when the ring closed (left there by a re-plan at a survey swap, or by its right-turn wait). Why not the
+// junction's crosswalks too (the Web's zones take them): no ring through one was seen. The stop is this
+// build's braking for the traffic (stoppingSpeed), not the Web's sqrt(2·BRAKE·0.7·d).
+float Traffic::boxSpeed(const Driver& driver, const Player& user) const {
+    const auto& guide = driver.guide;
+    const auto& route = guide.route;
+    const float nose = driver.dimensions().halfLength;
+    const float front = guide.along + nose;
+    float limit = 100;
+    for (const auto& box : guide.boxes) {
+        const bool behind = box.at < guide.along - body::boxBehindM;
+        if (behind)
+            continue;
+        const bool beyond = box.at > guide.along + body::boxAheadM;
+        if (beyond)
+            break;
+        const float start = box.at - box.half, end = box.at + box.half;
+        const bool inside = front > start + body::BOX_INSIDE_M;
+        if (inside)
+            continue;
+        // The nearest slow vehicle in the lane whose back is past the box's start. One whose centre is
+        // farther than the room the car needs plus the longest body (a truck's) leaves that room.
+        const float reach =
+            std::min(route.length(), end + 2 * nose + body::BOX_ROOM_M + body::truck10tHalfLength);
+        const float radius = reach - guide.along + 2 * body::IN_LANE;
+        float nearest = std::numeric_limits<float>::max(), nearestHalf = 0;
+        const auto consider = [&](const Pose& pose, float speed, VehicleBody shape) {
+            const bool level = std::abs(pose.height - driver.pose.height) < 2.25f;
+            if (!level || squared(pose.p - driver.pose.p) > radius * radius)
+                return;
+            const float s = route.project(pose.p, guide.along, reach);
+            const Point path = route.tangent(s), facing = heading(pose.yaw);
+            const bool slow = speed * dot(facing, path) < body::BOX_SLOW_MPS;
+            const bool inLane =
+                distance(pose.p, route.sample(s)) < body::IN_LANE + shape.widthBeyond(facing, path);
+            const float half = shape.reach(facing, path);
+            const bool past = s > guide.along && s + half > start;
+            const bool nearer = slow && inLane && past && s < nearest;
+            if (!nearer)
+                return;
+            nearest = s;
+            nearestHalf = half;
+        };
+        for (const auto& other : cars)
+            if (&other != &driver && !other.parked)
+                consider(other.pose, other.speed, other.dimensions());
+        consider(user.car, user.speed, playerBody);
+        const bool none = nearest == std::numeric_limits<float>::max();
+        if (none)
+            continue;
+        const float room = nearest - nearestHalf - end;
+        const bool stuck = room < 2 * nose + body::BOX_ROOM_M;
+        if (stuck)
+            limit = std::min(limit, stoppingSpeed(start - body::BOX_SHORT_M - front, 3.25f));
+    }
+    return limit;
+}
+
 void Traffic::tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot,
                    float rain) {
     // Decide from a common set of positions and speeds. In particular,
@@ -454,7 +534,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
             guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
         const float player = yieldToPlayer(agent, user, pilot);
         const float ahead = safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent);
-        const float junction = junctionSpeed(city.graph, agent, user.car, user.speed);
+        const float junction =
+            std::min(junctionSpeed(city.graph, agent, user.car, user.speed), boxSpeed(agent, user));
         const float target = std::min({cruising, player, ahead, junction});
         agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
                            : target == player ? "player"
@@ -555,7 +636,7 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
                                distance(route.path.front(), pose.p) < .65f &&
                                dot(route.tangent(0), dir) > .9f;
         if (continues) {
-            guide.install(city, std::move(route), agent.dimensions());
+            guide.install(city, std::move(route), agent.dimensions(), false);
             guide.checkBarriers(city, agent.dimensions());
             guide.along = guide.route.project(pose.p, 0, 3);
             agent.routeOffset = pose.p - guide.route.sample(guide.along);
