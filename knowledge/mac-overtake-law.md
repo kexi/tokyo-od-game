@@ -10,6 +10,7 @@ verified:
   - { by: "process:drive-tests-b8", at: 2026-12-22T00:46:00Z }
   - { by: "process:overtake-mutations-b8", at: 2026-12-22T00:46:00Z }
   - { by: "process:check-mac-routes-b8", at: 2026-12-22T00:48:00Z }
+  - { by: "process:check-mac-weather-b8", at: 2026-12-22T01:20:00Z }
 sources:
   - { resource: src/rules/street/overtake.ts }
   - { resource: src/rules/street/keepLeft.ts }
@@ -69,4 +70,4 @@ sources:
   - はみ出し禁止（黄色の線の 2 車線ずつの対面の道）: 中心を中央線の 0.3 m 右に出して抜くと centreLine 1 件・keepLeft 0 件。中心が左 1.0 m のまま抜くと 0 件。右 1.6 m に 2 秒を超えていたら keepLeft の 1 件だけ。
   - 自動運転: 黄色の線の 1 車線ずつの道で 40 m 前を 20 km/h で走る車に、BEHIND_M より近くまで追いつき、一度も並ばずに後ろに付き、記録 0 件。
 - 変異（1 つずつ入れて drive-tests が落ちることを確かめ、戻した）: 右側通行の重なりの除外を外す（右 1.6 m のテスト）、15 秒の窓を 20 秒にする（16 秒前のテスト）、動いていない車も数える（止まった車のテスト）、半幅を -0.5 m にする（0.3 m 右のテスト）、横 6 m を 8 m にする（7 m のテスト）、符号 53 を見ない（追越し禁止の 1 件のテスト）。
-- 走行: check-mac-routes（交通 62 台、違反 0・到着 8）。
+- 走行: check-mac-routes（交通 62 台、違反 0・到着 8）、check-mac-weather（小雨・雨の銀座と city-routes、交通あり、4 本とも違反 0）。
