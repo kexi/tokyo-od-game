@@ -1,5 +1,6 @@
 #pragma once
 #include "City.hpp"
+#include "Resolution.hpp"
 namespace tokyo {
 // Load: the streets go on loading and the screen shows it, but the game does not advance.
 enum class DesktopFrame { Idle, PaintOnly, Load, Animate };
@@ -29,7 +30,8 @@ class TestWindow {
     explicit TestWindow(Renderer& renderer);
     ~TestWindow();
     bool poll();
-    std::pair<int, int> size() const;
+    // The drawable for the window at the 画質 pixel budget `target`, as the desktop sizes its own.
+    std::pair<int, int> size(Resolution target) const;
 };
 int desktop(const Catalog& catalog, bool smoke, bool offline);
 } // namespace tokyo

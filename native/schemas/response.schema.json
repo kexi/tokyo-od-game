@@ -775,6 +775,37 @@
             },
             "farLights": {
               "enum": ["full", "simple", "off"]
+            },
+            "graphics": {
+              "type": "object",
+              "description": "画質: preset (custom when no preset matches every row) and the Mac's rows as strings (configure graphics), the drawable's pixel budget, and whether a row that applies on the next launch changed since this launch",
+              "properties": {
+                "preset": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "object",
+                  "properties": {
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "required": ["width", "height"],
+                  "additionalProperties": false
+                },
+                "restartRequired": {
+                  "type": "boolean"
+                }
+              },
+              "required": ["preset", "target", "restartRequired"],
+              "additionalProperties": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -786,7 +817,8 @@
             "bloom",
             "motionBlur",
             "lensFlare",
-            "farLights"
+            "farLights",
+            "graphics"
           ],
           "additionalProperties": false
         },

@@ -138,6 +138,7 @@
             "traffic",
             "rules",
             "layout",
+            "quality",
             "bloom",
             "blur",
             "flare",
@@ -347,6 +348,13 @@
         "farLights": {
           "enum": ["full", "simple", "off"],
           "description": "画質 › 遠くの車の光（夜） (the Web's graphics.ts row): out to 8 km, to 3.5 km, or none. The desktop default is the Web's high preset"
+        },
+        "graphics": {
+          "type": "object",
+          "description": "画質: preset (ultra, high, medium, low) first, then each row named (resolution: 2.25, 2, 1.5, 1, 0.75 of 1280 × 720). The values come from graphics.ts at build time, so an unknown key or value fails at run time with unknown_graphics",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": ["op"],
