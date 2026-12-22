@@ -242,6 +242,7 @@ export const ja = {
   "graphics.shadows": "影",
   "graphics.reflections": "空の映り込み",
   "graphics.bloom": "光のにじみ（ブルーム）",
+  "graphics.streetAir": "光の筋と灯りのにじみ",
   "graphics.lensFlare": "レンズフレア",
   "graphics.grading": "色調整（カラーグレーディング）",
   "graphics.motionBlur": "ブラー（速度と旋回）",

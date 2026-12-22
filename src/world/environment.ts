@@ -417,7 +417,7 @@ export class Environment {
 
     // In a tunnel (P9) neither the sun nor the sky reaches the road: they fade with the shelter
     // and the lamps' light takes over, by day and by night. No rain falls there either.
-    const open = 1 - SHELTER_SKY_CUT * this.shelter;
+    const open = this.openness;
     this.sun.intensity *= open;
     this.hemi.intensity *= open;
     this.scene.environmentIntensity *= open;
@@ -475,6 +475,11 @@ export class Environment {
     const held = Math.min(1, SKY_MAX / Math.max(1, disc * Math.max(...atEye)));
     this.look.uSunDisc.value.set(...atEye).multiplyScalar(disc * held);
     this.look.uSunOnCloud.value.set(...sunThrough(air, CLOUD_HEIGHT, muSun)).multiplyScalar(shown);
+  }
+
+  /** The share of the sun and the sky a tunnel leaves at the camera: 1 outside. */
+  get openness(): number {
+    return 1 - SHELTER_SKY_CUT * this.shelter;
   }
 
   /**

@@ -297,6 +297,7 @@ import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
 import { LensFlare } from "./world/lensFlare";
+import { StreetAir } from "./world/streetAir";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
@@ -902,13 +903,21 @@ async function main(): Promise<void> {
   const bloom = new Bloom(renderer, () => bloomSettings(env.nightFactor, env.overcast));
   // レンズフレア: the sun's ghosts when the frame shows the sun (its probe reads the finished frame).
   const lensFlare = new LensFlare(renderer, scene, bloom);
+  // 光の筋と灯りのにじみ: the sun and the lamps in the air of the street.
+  const streetAir = new StreetAir(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(bloom, lensFlare, blur);
+  // air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
   const sunDir = new Vector3();
-  /** The sun for the lens flare, this frame (call before the frame is drawn). */
-  const placeFlare = () =>
+  /** The lights the street passes show, this frame (call before the frame is drawn). */
+  const placeLights = () => {
+    streetAir.update(camera, {
+      sun: env.sun,
+      hasShadows: renderer.shadowMap.enabled,
+      openness: env.openness,
+      headlamps: vehicle.headlights,
+    });
     lensFlare.update(camera, {
       direction: sunDir.copy(env.sun.position).sub(env.sun.target.position).normalize(),
       elevation: env.sunElevation,
@@ -916,6 +925,7 @@ async function main(): Promise<void> {
       color: env.sun.color,
       night: env.nightFactor,
     });
+  };
   const viewDir = new Vector3();
   let lastViewYaw = 0;
   cockpit.showOnDisplay(carNavi.canvas);
@@ -4827,7 +4837,7 @@ async function main(): Promise<void> {
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
     blur.stop();
-    placeFlare();
+    placeLights();
     composer.begin();
     composer.drawWorld(scene, camera, true);
     composer.street(true);
@@ -4931,7 +4941,7 @@ async function main(): Promise<void> {
     if (paused) {
       // Through the cockpit as in play: a plain render would leave the interior (its own layer) out.
       blur.stop();
-      placeFlare();
+      placeLights();
       cockpit.render(composer, renderer, scene, camera, false);
       composer.present();
       return;
@@ -6057,7 +6067,7 @@ async function main(): Promise<void> {
       size.y,
     );
     if (isDrawn) {
-      placeFlare();
+      placeLights();
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
