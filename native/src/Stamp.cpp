@@ -169,12 +169,6 @@ namespace {
 // The page's font size, which the seal's em (padding, min-width) are of: the browser's default 16 px,
 // as neither body nor #stamps sets one.
 constexpr float pageEm = 16;
-// The share of a CSS line box above the baseline's middle for the seal's 明朝: the glyphs' centre sits
-// this far (in em) above the baseline. Why not the font's ascent and descent: CSS centres the em box,
-// and Hiragino's ascent and descent are not symmetric about it.
-constexpr float baselineDrop = .36f;
-// line-height: normal for the small line (.stamp-sub sets none).
-constexpr float normalLine = 1.25f;
 size_t characters(const string& text) {
     return size_t(std::count_if(text.begin(), text.end(), [](char c) { return (c & 0xc0) != 0x80; }));
 }
@@ -202,7 +196,10 @@ StampPicture drawStampPicture(const Stamp& s, float w, float ratio) {
     const float subTracking = sr::subTrackingEm * sub;
     const float subW =
         hasSub ? std::min(Canvas::textWidth(s.sub, sub, Font::Seal, subTracking), sr::subMaxEm * sub) : 0;
-    const float subH = sr::subRule + sr::subPad + sub * normalLine;
+    // .stamp-sub sets no line-height: normal, the face's own ascent, descent and leading.
+    const auto subFace = Canvas::lineMetrics(Font::Seal, sub);
+    const float subLine = subFace.ascent + subFace.descent + subFace.leading;
+    const float subH = sr::subRule + sr::subPad + subLine;
     const float frame = s.severe ? sr::severeBorder : sr::border;
     const float outline = s.severe ? sr::severeOutline : sr::outline;
     const float offset = s.severe ? sr::severeOutlineOffset : sr::outlineOffset;
@@ -229,14 +226,16 @@ StampPicture drawStampPicture(const Stamp& s, float w, float ratio) {
     paint.border({box.x - out, box.y - out, box.w + 2 * out, box.h + 2 * out}, sr::colour, 1, outline,
                  sr::radius + out);
     const float top = box.y + frame + sr::padTopEm * pageEm;
-    paint.text(s.main, 0, top + wordH / 2 + baselineDrop * word, word, sr::colour, Font::Seal, Middle, 0, 1,
-               wordTracking);
+    // CSS splits a line's leading evenly above the ascent and below the descent.
+    const auto wordFace = Canvas::lineMetrics(Font::Seal, word);
+    const float wordBaseline = top + (wordH - wordFace.ascent - wordFace.descent) / 2 + wordFace.ascent;
+    paint.text(s.main, 0, wordBaseline, word, sr::colour, Font::Seal, Middle, 0, 1, wordTracking);
     if (hasSub) {
         const float rule = top + wordH + sr::gap + sr::subRule / 2;
         paint.line({-subW / 2, rule}, {subW / 2, rule}, sr::colour, sr::subRule);
         const float line = rule + sr::subRule / 2 + sr::subPad;
-        paint.text(s.sub, 0, line + sub * normalLine / 2 + baselineDrop * sub, sub, sr::colour, Font::Seal,
-                   Middle, sr::subMaxEm * sub, 1, subTracking);
+        paint.text(s.sub, 0, line + subFace.leading / 2 + subFace.ascent, sub, sr::colour, Font::Seal, Middle,
+                   sr::subMaxEm * sub, 1, subTracking);
     }
     // The ink's unevenness: mask-image's radial-gradient(circle at x% y%, …), whose circle reaches the
     // box's farthest corner. The picture holds the seal alone, so the mask needs no layer of its own.

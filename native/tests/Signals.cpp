@@ -1546,6 +1546,9 @@ void checkParkedCar(const Catalog& catalog) {
         require(g->penalty == law::Kind::parking && g->notice == law::parkingTicketedToast &&
                     g->tickets.empty(),
                 "the sticker alone records nothing yet");
+        require(g->stampCount == 1 && g->stamps.size() == 1 && g->stamps.back().main == "確認標章" &&
+                    g->stamps.back().sub == "駐車禁止場所",
+                "the 確認標章 is stamped as the 監視員 put it on the car (main.ts patrolEvent ticketed)");
         g->foot = {2, 4};
         g->action(Action::Door);
         require(g->screen == Screen::Parking, "back at the car the driver is asked how to answer it");
@@ -1561,6 +1564,14 @@ void checkParkedCar(const Catalog& catalog) {
             "coming forward books the 放置駐車違反 with its points and 反則金");
     require(paid->tickets.size() == 1 && paid->record.points == 0 && paid->record.fines == spec.fine,
             "the 放置違反金 costs the same and no points");
+    // One seal each after the 確認標章: the 放置違反金 its sum alone (main.ts chargeOwner, not book), the
+    // appearance the violation's short name.
+    require(paid->stampCount == 2 && paid->stamps.back().main == "放置違反金" &&
+                paid->stamps.back().sub == grouped(spec.fine) + "円",
+            "paying stamps the 放置違反金 with its sum, once");
+    require(appeared->stampCount == 2 && appeared->stamps.back().main == shortLabel(spec.label) &&
+                appeared->stamps.back().sub.empty(),
+            "coming forward stamps the violation's own name, once");
     {
         auto g = leftAt(catalog, city, car, {2, 30});
         g->prefs.rules = false;

@@ -34,7 +34,7 @@ stamp.ts の式の中にあった数と文言を、値を変えずに名前付�
 
 見た目と動きは style.css の `.stamp`・`.stamp-main`・`.stamp-sub`・`.stamp.severe`・`.stamp.fade` と `@keyframes stamp-slam`・`stamp-shake` を native/StampRules.cmake が正規表現で読む（色、枠と外枠の太さ・間隔、角丸、余白、最小幅、字の大きさの式、字間、行の高さ、小字の罫線、slam の時間と cubic-bezier、3 つのキーフレーム、揺れの 3 点、フェード 0.8 秒、インクのむらの放射グラデーション）。どれか読めなければ FATAL_ERROR。
 
-Mac 側に持つ値は 3 つだけ（Stamp.cpp）: ページの字の大きさ 16 px（ブラウザの既定。CSS のどこにも無い）、明朝の字の中心を行の中央に置くための下げ 0.36 em、小字の `line-height: normal` を 1.25 とした値。
+Mac 側に持つ値は 1 つだけ（Stamp.cpp）: ページの字の大きさ 16 px（ブラウザの既定。body にも #stamps にも font-size が無い）。行の組み方は CSS と同じく書体の値から決める: ヒラギノ明朝 ProN W6 の ascent 0.88・descent 0.12・leading 0.5 em（CoreText で確認）。大字は line-height 1.1 の行に半分ずつの余白で置き（ベースラインは行の上から 0.93 em）、小字は `line-height: normal` = 1.5 em。そのため小字のある印（確認標章・放置違反金）は小字の下に descent と leading の半分ぶんの空きができるが、Web の CSS でも同じになる。
 
 ## 計画（item-02.json）と違った所
 

@@ -300,6 +300,15 @@ class Canvas {
     }
     // What has been drawn, as an image for the caller to release.
     CGImageRef snapshot() const { return CGBitmapContextCreateImage(ctx); }
+    // A face's vertical metrics at `size`: what CSS lays a line out with (line-height: normal is their
+    // sum, and a line's half-leading is split above the ascent and below the descent).
+    struct LineMetrics {
+        float ascent = 0, descent = 0, leading = 0;
+    };
+    static LineMetrics lineMetrics(Font font, float size) {
+        const auto f = face(font, size);
+        return {float(CTFontGetAscent(f)), float(CTFontGetDescent(f)), float(CTFontGetLeading(f))};
+    }
     // How wide `value` is drawn at `size`.
     static float textWidth(const string& value, float size, Font font, float tracking = 0) {
         const auto line = typeset(value, size, font, tracking);
