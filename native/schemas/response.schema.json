@@ -202,7 +202,7 @@
     },
     "chainSpotAudit": {
       "type": "object",
-      "description": "The made-up chains' places within the radius, what stands there, and the solid parts' feet on the lanes, the carriageway, a building, a kerb cut or a post, and the shopfronts hung over a store front (all 0 when right)",
+      "description": "The made-up chains' places within the radius, what stands there, and the solid parts' feet on the lanes, the carriageway, the water, a building, a kerb cut or a post, the free-standing signs and canopies reaching into a drawn building, and the shopfronts hung over a store front (all 0 when right)",
       "properties": {
         "total": {
           "type": "integer",
@@ -270,6 +270,16 @@
           "type": "integer",
           "minimum": 0
         },
+        "inWater": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Solid parts whose foot stands in the water (a river or the bay)"
+        },
+        "signsInBuilding": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs' faces and panels and canopies' roofs that reach into a drawn building (its faces, not its walls' outline)"
+        },
         "inMouth": {
           "type": "integer",
           "minimum": 0
@@ -296,7 +306,9 @@
         "solids",
         "inLanes",
         "onRoad",
+        "inWater",
         "inBuilding",
+        "signsInBuilding",
         "inMouth",
         "postClashes",
         "frontClashes",

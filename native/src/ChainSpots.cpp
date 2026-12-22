@@ -565,17 +565,37 @@ class CityProbe final : public Probe {
             return std::nullopt;
         const Point t = found.road->direction();
         // Towards the point; on the centreline itself, the left side (the Web's lateral ≥ 0).
-        const Point n = found.dist > .01f ? (p - found.q) / found.dist : Point{t.z, -t.x};
+        const Point n = found.dist > ON_CENTRELINE ? (p - found.q) / found.dist : Point{t.z, -t.x};
         return Near{found.q, t, n, found.road->envelope() * .5f, found.dist};
     }
     bool isRoad(Point p) const override {
-        const auto found = nearestStreet(p, 30);
+        const auto found = nearestStreet(p, ROAD_REACH);
         return found.road && found.dist < found.road->envelope() * .5f;
     }
     std::optional<float> groundAt(Point p) const override { return city.surfaceHeight(p); }
     bool isCrowded(Point p) const override { return !city.street.free(p, FURNITURE_CLEAR); }
     std::optional<WallHit> wall(Point from, float y, Point dir, float reach) const override {
         std::optional<WallHit> best;
+        const auto consider = [&](float t, Point n) {
+            const bool hits = t >= 0 && t <= reach && (!best || t < best->d);
+            if (!hits)
+                return;
+            if (dot(n, dir) > 0)
+                n = -n;
+            best = WallHit{t, n};
+        };
+        // Where the ray meets the plan segment a..c, along it.
+        const auto meet = [&](Point a, Point c) -> std::optional<float> {
+            const Point edge = c - a;
+            const float denominator = cross(dir, edge);
+            if (std::abs(denominator) < 1e-9f)
+                return std::nullopt;
+            const Point offset = a - from;
+            const float u = cross(offset, dir) / denominator;
+            if (u < 0 || u > 1)
+                return std::nullopt;
+            return cross(offset, edge) / denominator;
+        };
         vector<int> seen;
         city.buildingGrid.visit(from + dir * (reach * .5f), reach * .5f + 1, [&](int index) {
             if (std::find(seen.begin(), seen.end(), index) != seen.end())
@@ -587,23 +607,45 @@ class CityProbe final : public Probe {
             // solid block in both editions, the station canopy PLATEAU has whose top the band hangs on.
             const bool walled = b.bottom - 1 <= y && y <= b.top;
             // A ray from inside a building sees none of its faces, as the Web's collider ray.
-            if (!walled || b.covers(from))
+            const auto roof = b.roofAt(from);
+            const bool isInside = roof && *roof >= y;
+            if (!walled || isInside)
                 return;
-            for (const auto& [a, c] : b.walls) {
-                const Point edge = c - a;
-                const float denominator = cross(dir, edge);
-                if (std::abs(denominator) < 1e-9f)
+            if (b.faces.empty()) {
+                for (const auto& [a, c] : b.walls)
+                    if (const auto t = meet(a, c))
+                        consider(*t, unit(Point{(c - a).z, -(c - a).x}));
+                return;
+            }
+            // The faces cut level with the ray, as the Web's collider ray meets the drawn mesh. Why not the
+            // walls' outline: Tiles.cpp keeps only the faces it reads as upright, and PLATEAU leans some a
+            // few cm (台東区), which left the store with no wall to hang its band on. A foot a little over
+            // the ray (up to the 1 m `walled` lets in) is cut just over it.
+            const float level = std::max(y, b.bottom + .01f);
+            for (const auto& tri : b.faces) {
+                std::array<Point, 2> cut;
+                int ends = 0;
+                for (int k = 0; k < 3 && ends < 2; ++k) {
+                    const int j = (k + 1) % 3;
+                    const bool spans = (tri.y[k] > level) != (tri.y[j] > level);
+                    if (!spans)
+                        continue;
+                    const float f = (level - tri.y[k]) / (tri.y[j] - tri.y[k]);
+                    cut[size_t(ends++)] = tri.p[k] + (tri.p[j] - tri.p[k]) * f;
+                }
+                if (ends < 2)
                     continue;
-                const Point offset = a - from;
-                const float t = cross(offset, edge) / denominator;
-                const float u = cross(offset, dir) / denominator;
-                const bool hits = t >= 0 && t <= reach && u >= 0 && u <= 1;
-                if (!hits || (best && t >= best->d))
+                const auto t = meet(cut[0], cut[1]);
+                if (!t)
                     continue;
-                Point n = unit(Point{edge.z, -edge.x});
-                if (dot(n, dir) > 0)
-                    n = -n;
-                best = WallHit{t, n};
+                // The face's own slant, as the Web's hit normal: its plan part.
+                const Point u = tri.p[1] - tri.p[0], v = tri.p[2] - tri.p[0];
+                const float uy = tri.y[1] - tri.y[0], vy = tri.y[2] - tri.y[0];
+                const float nx = uy * v.z - u.z * vy, ny = u.z * v.x - u.x * v.z, nz = u.x * vy - uy * v.x;
+                const float size = std::sqrt(nx * nx + ny * ny + nz * nz);
+                if (size < 1e-9f)
+                    continue;
+                consider(*t, Point{nx, nz} / size);
             }
         });
         return best;
@@ -611,34 +653,70 @@ class CityProbe final : public Probe {
     bool roofOver(Point p, float above) const override {
         bool hit = false;
         city.buildingGrid.visit(p, 0, [&](int index) {
-            const auto& b = city.buildings[size_t(index)];
-            hit = hit || (b.top > above && b.covers(p));
+            const auto roof = city.buildings[size_t(index)].roofAt(p);
+            hit = hit || (roof && *roof > above);
         });
         return hit;
     }
-    // The foot of a part cars hit: off the surveyed carriageway and junctions, the lanes, the kerb cuts
-    // and the cuts' edges, out of buildings and clear of the posts, as Kerbside.cpp Layout::fits keeps
-    // the kerbside's. Why here and not in the Web: it has no surveyed carriageway or 歩道 to ask, and
-    // judges a sign on the GSI 幅員 alone, which the PLATEAU fit narrows here.
+    // Whether a part's foot (its rectangle) reaches into a building: the building's foot under the part's
+    // top, one of its faces over the rectangle (a separating axis or none) higher than the part's foot.
+    // Why the rectangle and not its middle and corners: a building's corner reaches between them.
+    bool reachesInto(const Part& part) const {
+        constexpr float margin = .01f;
+        const Point f = unit(part.front), r = rightOf(f);
+        const auto overlaps = [&](const std::array<Point, 3>& tri) {
+            const std::array<Point, 5> axes{f, r, left(unit(tri[1] - tri[0])), left(unit(tri[2] - tri[1])),
+                                            left(unit(tri[0] - tri[2]))};
+            return std::all_of(axes.begin(), axes.end(), [&](Point axis) {
+                const float middle = dot(part.p, axis);
+                const float half =
+                    std::abs(dot(f, axis)) * part.d * .5f + std::abs(dot(r, axis)) * part.w * .5f;
+                const float lo = std::min({dot(tri[0], axis), dot(tri[1], axis), dot(tri[2], axis)});
+                const float hi = std::max({dot(tri[0], axis), dot(tri[1], axis), dot(tri[2], axis)});
+                return hi > middle - half + margin && lo < middle + half - margin;
+            });
+        };
+        const auto corners = part.corners();
+        bool hit = false;
+        const float reach = .5f * std::hypot(part.w, part.d);
+        city.buildingGrid.visit(part.p, reach, [&](int index) {
+            const auto& b = city.buildings[size_t(index)];
+            const bool level = b.bottom < part.y + part.h - margin && b.top > part.y + margin;
+            if (hit || !level)
+                return;
+            if (b.faces.empty()) {
+                hit = b.covers(part.p) ||
+                      std::any_of(corners.begin(), corners.end(), [&](Point p) { return b.covers(p); });
+                return;
+            }
+            hit = std::any_of(b.faces.begin(), b.faces.end(), [&](const Triangle& tri) {
+                const bool edgeOn = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0])) < 1e-4f;
+                const bool over = std::max({tri.y[0], tri.y[1], tri.y[2]}) > part.y + margin;
+                return !edgeOn && over && overlaps(tri.p);
+            });
+        });
+        return hit;
+    }
+    // The foot of a part cars hit: off the surveyed carriageway and junctions, the water, the lanes, the
+    // kerb cuts and the cuts' edges, out of buildings and clear of the posts, as Kerbside.cpp
+    // Layout::fits keeps the kerbside's and UtilityPoles.cpp the 電柱 off the water. Why here and not in
+    // the Web: it has no surveyed carriageway or 歩道 to ask, and judges a sign on the GSI 幅員 alone,
+    // which the PLATEAU fit narrows here; nor does it ask the water, which stood a canopy's pillars in
+    // 古川 under the expressway at 一の橋 (siteId 4977).
     bool fits(const Part& part) const override {
         const auto corners = part.corners();
         const auto clear = [&](Point p) {
             const auto surface = city.surfaceAt(p);
             const bool roadway = surface == Feature::Carriageway || surface == Feature::Junction;
-            return !roadway && city.roadGap(p) >= kerbside::FRONTAGE_GAP_road && city.kerbs.clear(p, 0) &&
-                   !city.nearCut(p) && !city.inBuilding(p, part.y);
+            const bool water = surface == Feature::Water;
+            return !roadway && !water && city.roadGap(p) >= kerbside::FRONTAGE_GAP_road &&
+                   city.kerbs.clear(p, 0) && !city.nearCut(p);
         };
         const float radius = .5f * std::hypot(part.w, part.d);
-        return clear(part.p) && std::all_of(corners.begin(), corners.end(), clear) &&
+        return clear(part.p) && std::all_of(corners.begin(), corners.end(), clear) && !reachesInto(part) &&
                city.street.free(part.p, radius + rules::POST_FOOT_M);
     }
-    bool inBuilding(const Part& part) const override {
-        const auto corners = part.corners();
-        const auto inside = [&](Point p) {
-            return city.inBuilding(p, part.y) || city.inBuilding(p, part.y + part.h);
-        };
-        return inside(part.p) || std::any_of(corners.begin(), corners.end(), inside);
-    }
+    bool inBuilding(const Part& part) const override { return reachesInto(part); }
 };
 } // namespace
 

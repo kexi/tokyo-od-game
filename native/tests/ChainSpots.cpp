@@ -463,6 +463,44 @@ void checkCity(const Catalog& catalog, const Assets& assets) {
         }
     require(faces == 2, "the scene draws the band's and the glass front's lit faces");
 }
+// A block as PLATEAU draws it: walls leaning 4 cm out at the top and a flat roof, and no walls' outline
+// (Building::walls), as Tiles.cpp read 台東区's before it took leaning walls for walls.
+Building drawnBlock(float x0, float z0, float x1, float z1, float top) {
+    Building b;
+    const Ring base = rectangle(x0, z0, x1, z1);
+    const Ring eaves = rectangle(x0 - .04f, z0 - .04f, x1 + .04f, z1 + .04f);
+    for (size_t i = 0; i < base.size(); ++i) {
+        const size_t j = (i + 1) % base.size();
+        b.box.add(eaves[i]);
+        b.faces.push_back({{base[i], base[j], eaves[j]}, {0, 0, top}});
+        b.faces.push_back({{eaves[j], eaves[i], base[i]}, {top, top, 0}});
+    }
+    b.faces.push_back({{eaves[0], eaves[1], eaves[2]}, {top, top, top}});
+    b.faces.push_back({{eaves[0], eaves[2], eaves[3]}, {top, top, top}});
+    b.top = top;
+    return b;
+}
+void checkDrawnBuildings(const Catalog& catalog) {
+    // The store's block of storeCity with no walls' outline, and a car park's lot whose kerb a block
+    // fills from the street's edge (x = 6) in.
+    auto city = straightRoad();
+    for (auto b : {drawnBlock(9, -10, 25, 10, 8), drawnBlock(6, 50, 20, 70, 8)}) {
+        city.buildingGrid.add(int(city.buildings.size()), b.box.lo, b.box.hi);
+        city.buildings.push_back(std::move(b));
+    }
+    const vector<chain::Site> sites{{catalog.chains.find("conv_green"), {12, 0}, {}},
+                                    {catalog.chains.find("park_yellow"), {8, 60}, {}}};
+    chain::place(city, sites, catalog.chains, chain::PLAN_RADIUS);
+    require(city.chainSpots.size() == 2 && city.chainSpots[0].built == chain::Built::front,
+            "a store finds its block's front on the faces drawn, with no walls' outline to read");
+    bool inside = false;
+    for (const auto& part : city.chainSpots[1].parts) {
+        const auto corners = part.corners();
+        for (const auto p : {part.p, corners[0], corners[1], corners[2], corners[3]})
+            inside |= p.x > 6 && p.x < 20 && p.z > 50 && p.z < 70 && part.y < 8;
+    }
+    require(!inside, "no pole sign nor pay machine stands in a block drawn with no walls' outline");
+}
 } // namespace
 
 void checkChainSpots(const Catalog& catalog, const Assets& assets) {
@@ -470,4 +508,5 @@ void checkChainSpots(const Catalog& catalog, const Assets& assets) {
     checkSites(catalog);
     checkPages(catalog, assets);
     checkCity(catalog, assets);
+    checkDrawnBuildings(catalog);
 }

@@ -107,9 +107,10 @@ foreach(kind park fuel conv)
     string(APPEND header "inline constexpr PoleSize POLE_SIZE_${kind}{${joined}};\n")
 endforeach()
 # chainSpots.ts: how far the fronts are drawn on a PC, how near a front keeps others' shopfronts, the
-# poles' clearance, the art's light at night and the cells' inset on the sheet.
+# poles' clearance, the art's light at night, the cells' inset on the sheet, and how its probe reads the
+# streets (how far isRoad looks, how near the centreline a point is on it).
 chain_table(DRAW_REACH chainDraw)
-foreach(key FRONT_REACH FURNITURE_CLEAR NIGHT_LIGHT UV_INSET)
+foreach(key FRONT_REACH FURNITURE_CLEAR NIGHT_LIGHT UV_INSET ROAD_REACH ON_CENTRELINE)
     chain_number(${key} chainDraw)
 endforeach()
 # The credit as the Web's credits page gives it (credits.ts): the heading with the ODbL notice the

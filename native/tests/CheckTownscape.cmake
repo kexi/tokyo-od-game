@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 # The made-up chains' fronts at 秋葉原, 芝公園 and 御徒町 (townscape.jsonl): the responses and the log
-# match their schemas; no part a car hits stands on the lanes, the carriageway, a kerb cut, in a
-# building or on a post, and no shutter or awning hangs over a store front; over the three sites a
-# store front, a pole sign, a car park's sign and a station's canopy or band stand; every City built
-# logs chain_spots_placed once; the captures were drawn.
+# match their schemas; no part a car hits stands on the lanes, the carriageway, the water, a kerb cut,
+# in a building or on a post, no pole sign's face or panel nor canopy reaches into a drawn building
+# (御徒町: 台東区's PLATEAU leans its walls), and no shutter or awning hangs over a store front; over the
+# three sites a store front, a pole sign, a car park's sign and a station's band stand; every City
+# built logs chain_spots_placed once; the captures were drawn. A station's canopy is counted apart and
+# not required: each of the 14 stations the saved maps hold and of 8 more recorded to look for one
+# took a band on the building PLATEAU has there, a price sign alone or nothing (knowledge/chain-spots.md);
+# the canopy's plan is held by the unit checks (native/tests/ChainSpots.cpp).
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${RESULTS}" rows ENCODING UTF-8)
@@ -11,7 +15,8 @@ set(seen "")
 set(fronts 0)
 set(poles 0)
 set(parks 0)
-set(stations 0)
+set(bands 0)
+set(canopies 0)
 set(captures 0)
 foreach(row IN LISTS rows)
     string(JSON ok GET "${row}" ok)
@@ -33,7 +38,7 @@ foreach(row IN LISTS rows)
     string(JSON built GET "${audit}" built)
     string(JSON skipped GET "${audit}" skipped)
     message(STATUS "${site}  places=${total}  solids=${solids}  built=${built}  skipped=${skipped}")
-    foreach(field inLanes onRoad inBuilding inMouth postClashes frontClashes)
+    foreach(field inLanes onRoad inWater inBuilding signsInBuilding inMouth postClashes frontClashes)
         string(JSON conflicts GET "${audit}" "${field}")
         if(conflicts)
             message(FATAL_ERROR "The made-up chains near ${site} violate ${field} (${conflicts})")
@@ -54,8 +59,10 @@ foreach(row IN LISTS rows)
                 math(EXPR poles "${poles} + 1")
             elseif(kind STREQUAL "park" AND what STREQUAL "pole")
                 math(EXPR parks "${parks} + 1")
-            elseif(kind STREQUAL "fuel" AND (what STREQUAL "canopy" OR what STREQUAL "front"))
-                math(EXPR stations "${stations} + 1")
+            elseif(kind STREQUAL "fuel" AND what STREQUAL "front")
+                math(EXPR bands "${bands} + 1")
+            elseif(kind STREQUAL "fuel" AND what STREQUAL "canopy")
+                math(EXPR canopies "${canopies} + 1")
             endif()
         endforeach()
     endif()
@@ -67,8 +74,8 @@ foreach(site akihabara shiba okachimachi)
     endif()
 endforeach()
 # Counts are not pinned: the places come from OpenStreetMap and the file is made again.
-message(STATUS "store fronts=${fronts}  store poles=${poles}  car parks=${parks}  stations=${stations}")
-foreach(pair "fronts;store front" "poles;store pole sign" "parks;car park sign" "stations;station canopy or band")
+message(STATUS "store fronts=${fronts}  store poles=${poles}  car parks=${parks}  station bands=${bands}  station canopies=${canopies}")
+foreach(pair "fronts;store front" "poles;store pole sign" "parks;car park sign" "bands;station band")
     list(GET pair 0 count)
     list(GET pair 1 what)
     if(${count} LESS 1)

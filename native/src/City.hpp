@@ -139,6 +139,11 @@ struct Building {
     // outer walls keep the look of the whole building, as the Web's, which chooses them before the cut.
     float surveyedHeight = 0;
     bool covers(Point point) const;
+    // The height of its roof over `point` (the highest of its faces whose plan holds it), none outside.
+    // A building with no faces (a footprint's block) answers its top within its walls' outline. Why
+    // not the outline alone, as covers: a building whose walls Tiles.cpp could not read (PLATEAU leans
+    // some a few cm) has none, while its roof is drawn all the same.
+    std::optional<float> roofAt(Point point) const;
 };
 struct Feature {
     enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction, RoadEdge };

@@ -7,6 +7,33 @@ namespace {
 double tidy(double value) {
     return std::round(value * 1000) / 1000;
 }
+// Whether a part reaches into a drawn building: a 15 × 15 grid over its foot, each point under a roof
+// (Building::roofAt, its faces) higher than the part's foot in a building whose foot is under the
+// part's top. Why not City::inBuilding or Building::covers: those ask the outline of the walls Tiles.cpp
+// kept, which an audit asking the same outline as the plan once did passed in every building that lost
+// its walls (台東区's PLATEAU leans them a few cm). Why a grid of points and not the plan's overlap of
+// the part's rectangle with the faces: counted another way, a slip in either shows.
+bool inDrawnBuilding(const City& city, const chain::Part& part) {
+    constexpr int steps = 15;
+    constexpr float tolerance = .05f;
+    const Point f = unit(part.front), r{f.z, -f.x};
+    for (int i = 0; i < steps; ++i)
+        for (int j = 0; j < steps; ++j) {
+            const float along = (float(i) + .5f) / steps - .5f, across = (float(j) + .5f) / steps - .5f;
+            const Point p = part.p + f * (along * part.d) + r * (across * part.w);
+            bool inside = false;
+            city.buildingGrid.visit(p, 0, [&](int index) {
+                const auto& b = city.buildings[size_t(index)];
+                if (inside || b.bottom >= part.y + part.h - tolerance)
+                    return;
+                const auto roof = b.roofAt(p);
+                inside = roof && *roof > part.y + tolerance;
+            });
+            if (inside)
+                return true;
+        }
+    return false;
+}
 // What a spot shows from the street: its band, its pole's face or its canopy's front, and how wide.
 struct Sight {
     F3 aim;
@@ -70,7 +97,8 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
     std::map<string, int> built{{"front", 0}, {"pole", 0}, {"canopy", 0}};
     std::map<string, int> skipped{
         {"no-street", 0}, {"no-ground", 0}, {"far", 0}, {"no-room", 0}, {"covered", 0}};
-    int solids = 0, inLanes = 0, onRoad = 0, inBuilding = 0, inMouth = 0, byPost = 0;
+    int solids = 0, inLanes = 0, onRoad = 0, inWater = 0, inBuilding = 0, inMouth = 0, byPost = 0,
+        signsInBuilding = 0;
     for (size_t i = 0; i < city.chainSpots.size(); ++i) {
         const auto& spot = city.chainSpots[i];
         const float gap = distance(center, spot.p);
@@ -81,16 +109,22 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
             ++built[chain::name(spot.built)];
         if (spot.skip != chain::Skip::none)
             ++skipped[chain::name(spot.skip)];
+        // A store front and a station's band hang on a wall, their backs on it: only what stands free
+        // is asked whether it reaches into a building.
+        const bool standsFree = spot.built == chain::Built::pole || spot.built == chain::Built::canopy;
         for (const auto& part : spot.parts) {
-            if (!part.solid)
+            const bool indoors = standsFree && inDrawnBuilding(city, part);
+            if (!part.solid) {
+                signsInBuilding += int(indoors);
                 continue;
+            }
             ++solids;
-            bool lane = false, road = false, indoors = false, mouth = false;
+            bool lane = false, road = false, water = false, mouth = false;
             const auto check = [&](Point p) {
                 const auto kind = city.surfaceAt(p);
                 lane |= city.roadGap(p) < 0;
                 road |= kind == Feature::Carriageway || kind == Feature::Junction;
-                indoors |= city.inBuilding(p, part.y);
+                water |= kind == Feature::Water;
                 mouth |= !city.kerbs.clear(p, 0);
             };
             check(part.p);
@@ -98,6 +132,7 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
                 check(corner);
             inLanes += int(lane);
             onRoad += int(road);
+            inWater += int(water);
             inBuilding += int(indoors);
             inMouth += int(mouth);
             // A post's foot inside the part (the street audit's postClashes for the kerbside).
@@ -137,11 +172,10 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
         if (const auto view = viewOf(city, spot))
             row["view"] = *view;
     }
-    return {{"total", nearby.size()},   {"built", built},
-            {"skipped", skipped},       {"solids", solids},
-            {"inLanes", inLanes},       {"onRoad", onRoad},
-            {"inBuilding", inBuilding}, {"inMouth", inMouth},
-            {"postClashes", byPost},    {"frontClashes", frontClashes},
+    return {{"total", nearby.size()},   {"built", built},           {"skipped", skipped},
+            {"solids", solids},         {"inLanes", inLanes},       {"onRoad", onRoad},
+            {"inWater", inWater},       {"inBuilding", inBuilding}, {"signsInBuilding", signsInBuilding},
+            {"inMouth", inMouth},       {"postClashes", byPost},    {"frontClashes", frontClashes},
             {"items", std::move(items)}};
 }
 } // namespace

@@ -49,6 +49,10 @@ const DRAW_RADIUS = QUALITY.isMobile ? DRAW_REACH.phone : DRAW_REACH.pc;
 const FRONT_REACH = 25;
 /** The mesh is filled again when the camera has moved this far (m). */
 const REFILL_STEP = 60;
+/** isRoad looks for the nearest street within this (m). */
+const ROAD_REACH = 30;
+/** A point nearer than this to a street's centreline is on it: it is taken as the left side (m). */
+const ON_CENTRELINE = 0.01;
 
 type Built = "front" | "pole" | "canopy";
 type Place = {
@@ -253,11 +257,12 @@ export class ChainSpots {
         const tl = Math.hypot(tx, tz) || 1;
         // Towards the point; on the centreline itself, the left side.
         const side = hit.lateral >= 0 ? 1 : -1;
-        const [nx, nz] = dist > 0.01 ? [dx / dist, dz / dist] : [(tz / tl) * side, (-tx / tl) * side];
+        const [nx, nz] =
+          dist > ON_CENTRELINE ? [dx / dist, dz / dist] : [(tz / tl) * side, (-tx / tl) * side];
         return { x: pos.x, z: pos.z, tx: tx / tl, tz: tz / tl, nx, nz, half: hit.seg.line.width / 2, dist };
       },
       isRoad: (x, z) => {
-        const hit = graph.nearest(p.set(x, 0, z), 30);
+        const hit = graph.nearest(p.set(x, 0, z), ROAD_REACH);
         return hit !== null && Math.abs(hit.lateral) < hit.seg.line.width / 2;
       },
       groundAt: (x, z) => this.deps.groundAt(x, z),
