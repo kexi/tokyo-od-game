@@ -16,6 +16,8 @@ import { sharedDraco } from "../render/draco";
 /** Arm angles of the push pose (rotation.x of UpperArm and Forearm; negative is forward). */
 export const PUSH_UPPER_ARM = -0.3;
 export const PUSH_FOREARM = -0.8;
+/** The arms turned out at the shoulders (x 0.185) so the hands hold the handle at its ends (x 0.235). */
+export const PUSH_ROLL = 0.105;
 /** human.py: the shoulder's height, the elbow below it and the hand's centre below the elbow (m). */
 export const SHOULDER_Y = 1.4;
 export const UPPER_ARM = 0.27;

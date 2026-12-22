@@ -28,6 +28,7 @@ import {
   type HumanColors,
   type HumanModel,
 } from "./human";
+import { isFemaleId } from "./humanLook";
 import type { Segment } from "./roads";
 import { isRiderComing, riderComingReach, type SidewalkNetwork, type Walk } from "./sidewalks";
 import {
@@ -55,6 +56,7 @@ import {
   FRONT_WHEEL_RADIUS,
   hasStrollerModel,
   PUSH_FOREARM,
+  PUSH_ROLL,
   PUSH_UPPER_ARM,
   REAR_WHEEL_RADIUS,
   STROLLER_BOX,
@@ -443,8 +445,7 @@ export function pedestrianKg(id: number, heightScale: number): number {
 
 /** Whether the person with this id has a girl's given name (GIVEN alternates girls' and boys'). */
 export function isFemalePedestrian(id: number): boolean {
-  const given = Math.abs(Math.imul(id + 1, 2654435761 + 2 * 97) >>> 0) % GIVEN.length;
-  return given % 2 === 0;
+  return isFemaleId(id);
 }
 
 /** Deterministic profile from an id so the same NPC always has the same name and personality. */
@@ -972,7 +973,7 @@ export class Pedestrians {
   addCasualty(c: Casualty): Pedestrian {
     const profile = profileFor(c.profileId);
     // Height 1: a roadway rider's (the riding pose's skeleton, bicycleModel.ts mountRider).
-    const model = c.human ?? createHuman(c.colors, 1, c.profileId);
+    const model = c.human ?? createHuman(c.colors, 1, c.profileId, { rides: true });
     const object = new Group();
     object.position.copy(c.at);
     object.add(model.root);
@@ -1385,7 +1386,7 @@ export class Pedestrians {
    */
   private pushStroller(p: Pedestrian, ride: StrollerRide, moved: number, dt: number): void {
     for (const k of [0, 1] as const) {
-      p.model.arms[k].rotation.set(PUSH_UPPER_ARM, 0, 0);
+      p.model.arms[k].rotation.set(PUSH_UPPER_ARM, 0, (k === 0 ? -1 : 1) * PUSH_ROLL);
       p.model.forearms[k].rotation.set(PUSH_FOREARM, 0, 0);
     }
     const { model } = ride;
@@ -1645,7 +1646,7 @@ export class Pedestrians {
     // The bike's riding pose was solved for the skeleton at height 1 (bicycleModel.ts mountRider).
     const height = isRider ? 1 : 0.92 + (profile.id % 7) * 0.025;
     const kg = pedestrianKg(profile.id, height);
-    const model = createHuman(colors, height, profile.id);
+    const model = createHuman(colors, height, profile.id, { rides: isRider });
     // How to build them again for a saved violation's replay (replayClip.ts).
     model.root.userData.replay = {
       type: "human",

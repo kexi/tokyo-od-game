@@ -20,8 +20,8 @@ function fakeHuman(): HumanModel {
     body.add(upper);
     return [upper, lower] as const;
   };
-  const [armR, foreR] = limb(-0.235, 1.4, 0.27);
-  const [armL, foreL] = limb(0.235, 1.4, 0.27);
+  const [armR, foreR] = limb(-0.185, 1.4, 0.27);
+  const [armL, foreL] = limb(0.185, 1.4, 0.27);
   const [legR, shinR] = limb(-0.095, 0.86, 0.42);
   const [legL, shinL] = limb(0.095, 0.86, 0.42);
   return {

@@ -35,6 +35,7 @@ export const PART_NAMES: ReadonlySet<string> = new Set([
   "CapCover",
   "Vest",
   "Tie",
+  "OpenNeck",
   "UpperArmL",
   "UpperArmR",
   "UpperArmShortL",
