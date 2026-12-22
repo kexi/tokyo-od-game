@@ -847,11 +847,14 @@ struct Overlay::Painter {
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
         }
+        // As the HUD's plate: the days left while suspended, else what the points stand at.
         const auto standing = decideSanction(game.record.points, game.record.prior);
-        const string note = standing.kind == Sanction::Kind::Revocation   ? "免許取消"
+        const bool suspended = game.record.suspendedDays > 0;
+        const string note = suspended ? "免許停止中　あと " + daysText(game.record.suspendedDays)
+                            : standing.kind == Sanction::Kind::Revocation ? "免許取消"
                             : standing.kind == Sanction::Kind::Suspension ? "免許停止"
                                                                           : "安全運転を続けましょう";
-        paint.text(note, x, y + 547, 18, standing.any() ? red : accent, Font::Strong);
+        paint.text(note, x, y + 547, 18, suspended || standing.any() ? red : accent, Font::Strong);
         button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
     }
     // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record and the 行政処分, then
