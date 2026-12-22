@@ -41,6 +41,8 @@ sources:
 
 # 何を変えたか
 
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-shadow-cache`（shadow-parity.mjs と shadow-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。
+
 three r186 の影のパスは、影を落とす物を、ライトごとに 1 つの上書きの材質（isShadowPassMaterial）で描く。描く前に、元の材質の alphaTest・side・positionNode などを上書きに写すので、切り抜きの物と不透明の物が交互に描かれると上書きの version が毎回変わり、影の描画物ごとに getMaterialCacheKey を計算し直していた。
 
 2026-12-13 の時点では履歴: ネイティブ WebGPU への移行（[ネイティブ WebGPU](native-webgpu.md)）で three の影の材質が無くなり、`src/render/stableShadow.ts` は削除した。以下は three 時代の記録。

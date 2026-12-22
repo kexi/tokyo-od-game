@@ -66,6 +66,8 @@ sources:
 
 # 何を変えたか
 
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-terrain-imagery`（perf-terrain-imagery.mjs と terrain-imagery-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。
+
 `src/world/terrain.ts` の地形チャンクは、最初は map も maskNode も無い灰色（0x8a8f86）の材質で描き、写真が届くと `loadImagery` が map・白の色・共有の水域マスク（`bindTerrainMask`）を付けて `needsUpdate` を立てていた。three の材質のキーは map の有無で変わるので、写真が届いたチャンクを最初に描くフレームで、写真用のプログラムを同期で作っていた。灰色のチャンクが全部写真に替わると灰色のプログラムを使う物が無くなり、ワープの先で新しい灰色のチャンクを描くときにまた作る。[^code] [^native]
 
 `src/world/terrainMaterial.ts` に次を足した。[^code]

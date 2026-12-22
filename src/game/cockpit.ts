@@ -14,7 +14,7 @@ import {
   SRGBColorSpace,
   Vector3,
 } from "../gpu";
-import type { WebGPURenderer } from "../gpu";
+import { KEEP_PICTURE, KEEP_SAMPLES, type WebGPURenderer } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { GRAPHICS, QUALITY } from "../device";
 import { warn } from "../log";
@@ -373,8 +373,8 @@ export class Cockpit {
     const isCockpitActive = this.active && root !== null;
     if (!isCockpitActive) {
       composer.begin();
-      composer.drawWorld(scene, camera);
-      composer.street();
+      composer.drawWorld(scene, camera, true);
+      composer.street(true);
       return;
     }
     this.lightInterior(scene);
@@ -394,12 +394,20 @@ export class Cockpit {
       composer.begin();
       composer.drawWorld(scene, camera);
       composer.street();
+      if (!isGlassWet) {
+        // One view, one pass: the arms are behind the interior by their depth.
+        near.layers.set(INTERIOR_LAYER);
+        near.layers.enable(OUTSIDE_LAYER);
+        composer.drawOver(scene, near, false, KEEP_PICTURE);
+        near.layers.set(INTERIOR_LAYER);
+        return;
+      }
       near.layers.set(OUTSIDE_LAYER);
-      composer.drawOver(scene, near);
+      composer.drawOver(scene, near, false, KEEP_SAMPLES);
       near.layers.set(INTERIOR_LAYER);
-      const glassFrame = isGlassWet ? composer.copyForGlass() : null;
+      const glassFrame = composer.copyForGlass();
       composer.drawOver(scene, near);
-      if (glassFrame) this.rain.drawPanes(composer, glassFrame, camera, root, near);
+      this.rain.drawPanes(composer, glassFrame, camera, root, near);
     });
   }
 
@@ -479,7 +487,7 @@ export class Cockpit {
     const before = renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(m.target);
-      holdShadows(() => renderer.render(scene, m.camera));
+      holdShadows(() => renderer.render(scene, m.camera, KEEP_PICTURE));
     } finally {
       renderer.setRenderTarget(before);
       if (this.root) this.root.visible = wasVisible;

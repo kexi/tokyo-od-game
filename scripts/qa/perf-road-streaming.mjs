@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { COUNT_PIPELINES } from "./pipelineCount.ts";
 
 const out = join(
   import.meta.dirname,
@@ -151,32 +152,9 @@ try {
     [__game.transit,'update','transit'], [__game.control,'update','control'],
     [__game.guideSigns,'update','guideSigns'], [__game.orbis,'update','orbis'],
   ]) __qaWrap(object,method,phase);`);
-  // Each node material build: the synchronous ones stall the frame that draws the object first;
-  // the asynchronous ones (compileAsync, before a tile is shown) yield between their stages.
-  await browser.evaluate(`window.__qaShaders=[];window.__qaAsyncShaders=[];
-    const original=__game.renderer.debug.onNodeBuilderCreated;
-    __game.renderer.debug.onNodeBuilderCreated=(builder,renderObject)=>{
-      original?.(builder,renderObject);
-      const build=builder.build;
-      builder.build=function(...args){
-        const start=performance.now();
-        try{return build.apply(this,args);}
-        finally{
-          const m=this.material,g=this.object?.geometry;
-          __qaShaders.push({at:start,ms:performance.now()-start,name:m?.name,type:m?.type,
-            constructor:m?.constructor.name,windows:m?.windows,shadow:m?.isShadowPassMaterial===true,
-            objectName:this.object?.name,world:this.scene===__game.scene,
-            attributes:Object.keys(g?.attributes??{}),vertices:g?.attributes.position?.count,indexed:!!g?.index});
-        }
-      };
-      const buildAsync=builder.buildAsync;
-      if(buildAsync)builder.buildAsync=async function(...args){
-        const start=performance.now(),m=this.material;
-        try{return await buildAsync.apply(this,args);}
-        finally{__qaAsyncShaders.push({at:start,durationMs:performance.now()-start,name:m?.name,
-          constructor:m?.constructor.name,windows:m?.windows,objectName:this.object?.name});}
-      };
-    };`);
+  // Each render pipeline made: one a draw had to make stalls its frame, one made ahead (compileAsync,
+  // before a tile is shown) does not.
+  await browser.evaluate(COUNT_PIPELINES);
   const modes = process.env.QA_MODES?.split(",") ?? [
     "baseline",
     "update",
@@ -212,8 +190,7 @@ try {
       const beforeFrame = G.getFrame(), beforeGeo = beforeFrame.toGeodetic(G.vehicle.position());
       const start = performance.now();
       __qaCpu = [];
-      __qaShaders = [];
-      __qaAsyncShaders = [];
+      const pipelinesBefore = __pipelines.n;
       let heldUntilReady = null, landed = null;
       if (${JSON.stringify(mode)} === 'baseline') await new Promise(r => setTimeout(r, 6000));
       else if (${JSON.stringify(mode)} === 'update') {
@@ -266,8 +243,8 @@ try {
         routes:G.debug.logs.query({event:/route_plan_prepared|route_plan_applied|route_plan_discarded/}).filter(e=>e.ts>=sceneStartTs),
         terrainPreparation:G.debug.logs.query({event:'terrain_chunk_prepared'}).filter(e=>e.ts>=sceneStartTs),
         buildingPreparation:G.debug.logs.query({event:'building_facade_prepared'}).filter(e=>e.ts>=sceneStartTs),
-        shaders:__qaShaders,
-        asyncShaders:__qaAsyncShaders,
+        pipelines:__pipelines.at.map((at,i)=>({at,ms:__pipelines.ms[i],label:__pipelines.labels[i],
+          kind:__pipelines.kinds[i],sync:__pipelines.sync[i]})).slice(pipelinesBefore),
         buildingShaders:G.debug.logs.query({event:'building_shader_prepared'}).filter(e=>e.ts>=sceneStartTs),
         errors:G.debug.logs.query({event:/uncaught_error|road_network_failed|pavements_failed|road_worker_failed|route_worker_failed|water_worker_failed|water_tile_failed|terrain_worker_failed|terrain_build_failed|building_worker_failed|building_shader_failed|log_schema_invalid/})};
     })()`);

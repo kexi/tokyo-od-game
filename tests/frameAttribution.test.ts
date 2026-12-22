@@ -23,7 +23,8 @@ const STEP = frame("step", "http://localhost/tokyo-od-game/src/main.ts", 2685);
 const NEAREST = frame("nearestWhere", "http://localhost/tokyo-od-game/src/world/roads.ts?t=1", 486);
 const GC = frame("(garbage collector)");
 const MARKER = frame("__qaMarker", "");
-const THREE_BUILD = frame("build", "http://localhost/node_modules/.vite/deps/three.js", 10);
+const LIBRARY = frame("readFields", "http://localhost/node_modules/.vite/deps/pbf.js", 10);
+const SHADER_BUILD = frame("program", "http://localhost/tokyo-od-game/src/gpu/program.ts", 176);
 
 /** A profile from stacks (root last), one sample each `everyMs` from page time `fromMs`. */
 function profileOf(stacks: CallFrame[][], fromMs: number, everyMs = 10): CpuProfile {
@@ -74,15 +75,15 @@ describe("measure-frame-attribution's analysis (scripts/qa/frame-attribution.ts)
   it("counts a candidate when any frame of the stack matches, not only the leaf", () => {
     const stacks = [
       [GC, NEAREST, STEP],
-      [THREE_BUILD, STEP],
+      [SHADER_BUILD, STEP],
     ];
     const r = attribute(profileOf(stacks, 0), [{ start: 0, end: 20, ms: 20 }], NAV_US);
     const by = Object.fromEntries(r.candidates.map((c) => [c.id, c.ms]));
-    expect(by).toMatchObject({ roadNearest: 10, gc: 10, nodeBuild: 10 });
+    expect(by).toMatchObject({ roadNearest: 10, gc: 10, shaderBuild: 10 });
   });
 
   it("names the game's file nearest the leaf, and library code as library or native", () => {
-    const stacks = [[GC, NEAREST, STEP], [THREE_BUILD, STEP], [frame("(program)")]];
+    const stacks = [[GC, NEAREST, STEP], [LIBRARY, STEP], [frame("(program)")]];
     const r = attribute(profileOf(stacks, 0), [{ start: 0, end: 30, ms: 30 }], NAV_US);
     expect(r.files).toEqual([
       { name: "world/roads.ts", ms: 10 },
@@ -155,15 +156,12 @@ describe("measure-frame-attribution's analysis (scripts/qa/frame-attribution.ts)
     });
   });
 
-  it("hits the candidates on the URLs the dev server serves (three and the libraries pre-bundled under .vite/deps)", () => {
+  it("hits the candidates on the URLs the dev server serves (the libraries pre-bundled under .vite/deps)", () => {
     const base = "http://localhost:5191/tokyo-od-game";
     const hit = (f: CallFrame) => CANDIDATES.filter((c) => c.match(f)).map((c) => c.id);
-    expect(hit(frame("build", `${base}/node_modules/.vite/deps/three_webgpu.js?v=6568a4eb`, 1583))).toContain(
-      "nodeBuild",
-    );
-    expect(
-      hit(frame("updateMatrixWorld", `${base}/node_modules/.vite/deps/three.core-B-yWLuEf.js?v=1`, 10057)),
-    ).toContain("matrixWorld");
+    expect(hit(frame("program", `${base}/src/gpu/program.ts?t=1795`, 176))).toContain("shaderBuild");
+    expect(hit(frame("collect", `${base}/src/gpu/device.ts`, 403))).toContain("drawList");
+    expect(hit(frame("updateMatrixWorld", `${base}/src/gpu/scene.ts`, 200))).toContain("matrixWorld");
     expect(hit(frame("nearestWhere", `${base}/src/world/roads.ts?t=1795`, 353))).toContain("roadNearest");
     // The water masks before #8 (synchronous, waterGeometry.ts) and after it (the fallback's generators).
     expect(hit(frame("coverage", `${base}/src/world/waterGeometry.ts`, 70))).toContain("waterMasks");
