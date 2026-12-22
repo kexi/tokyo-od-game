@@ -84,6 +84,7 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     corrected.steps = route.steps;
     corrected.laneBlocked = route.laneBlocked;
     corrected.leftmostEnd = route.leftmostEnd;
+    corrected.laneBlockedInto = route.laneBlockedInto;
     corrected.append(route.path.front(), route.source.front());
     size_t first = 0;
     for (size_t i = 1; i < route.path.size(); ++i) {
@@ -205,6 +206,7 @@ void finishTurn(const City& city, Route& path, const Guidance& prior, const Pose
         joined.steps = std::move(path.steps);
         joined.laneBlocked = path.laneBlocked;
         joined.leftmostEnd = path.leftmostEnd;
+        joined.laneBlockedInto = path.laneBlockedInto;
         const auto next = std::upper_bound(path.at.begin(), path.at.end(), t);
         for (size_t j = next - path.at.begin(); j < path.at.size(); ++j)
             joined.append(path.path[j], path.source[j]);

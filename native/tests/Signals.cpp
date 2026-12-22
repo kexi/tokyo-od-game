@@ -2678,6 +2678,14 @@ void checkLaneBlockedReplan(const Catalog& catalog) {
         require(kept.laneBlocked && distance(kept.path.back(), westbound(-150)) < Route::arrivalRadius,
                 "with no way round, the route still takes the turn its lane cannot reach, marked laneBlocked "
                 "(navigation.ts keeps the last route of its re-plans)");
+        Game alone(catalog, noWayRound);
+        prepare(alone);
+        const auto across = pilotTo(alone, start, {0, 1}, westbound(-150), 150);
+        const bool reached = distance(across.at.back(), westbound(-150)) < Route::arrivalRadius;
+        require(
+            reached && alone.tickets.empty() && alone.laneChangesWaived >= 1,
+            "and the autopilot driving it across the yellow lane line in that turn's curve is not booked for "
+            "進路変更禁止: the crossing is counted (Game::laneChangesWaived)");
     }
     {
         // Lines from z = 120: the plan's rightmost lane, moved into before them, is walled at z = 170, and
@@ -2702,7 +2710,7 @@ void checkLaneBlockedReplan(const Catalog& catalog) {
     }
 }
 
-// Game::update: past the turn after a wall the planned lanes met, the autopilot's route in the leftmost lanes
+// Game::tick: past the turn after a wall the planned lanes met, the autopilot's route in the leftmost lanes
 // (Guidance::planDrive's fallback) is planned again in the planned lanes, so a right turn further on off
 // yellow lane lines is taken from the right lane.
 void checkLaneFallbackReplan(const Catalog& catalog) {
@@ -2735,6 +2743,138 @@ void checkLaneFallbackReplan(const Catalog& catalog) {
         arrived && g.tickets.empty(),
         "the autopilot that keeps the leftmost lanes past a walled right lane plans its lanes again after "
         "that turn and takes the next right turn, off yellow lane lines, from the right lane unbooked");
+    {
+        // The street west marked 進路変更禁止 from the avenue all the way to x = -400, with no way round the
+        // right turn there: turned into from the kerb lane, the fallback is planned again inside the lines
+        // and would turn right across them (the b9 review's built road).
+        vector<Road> west{street({0, 200}, {-1.5f, 200}, width, 3, 50),
+                          street({-1.5f, 200}, {-250, 200}, width, 3, 50),
+                          street({-250, 200}, {-400, 200}, width, 3, 50)};
+        for (auto& piece : west)
+            piece.noChange = true;
+        vector<Road> roads{street({0, -400}, {0, 200}, width, 3, 50), street({0, 200}, {200, 200}, 7, 1),
+                           street({-400, 200}, {-600, 200}, width, 3, 50),
+                           street({-400, 200}, {-400, -100}, 7, 1), street({-400, 200}, {-400, 400}, 7, 1)};
+        roads.insert(roads.end(), west.begin(), west.end());
+        auto lined = network(roads);
+        lined.addWall({rightmost - half + .05f, 170}, {rightmost + half - .05f, 170}, -1, 3, Struck::Post);
+        Pose car;
+        car.p = {road.laneOffset(north, 0), -100};
+        car.yaw = yawOf({0, 1});
+        Guidance guide;
+        guide.planDrive(lined, car, 0, goal);
+        require(
+            !guide.route.leftmostEnd && guide.blockedAt,
+            "where the street the fallback turns into is lined yellow up to the next right turn with no way "
+            "round it, the fallback is not taken: the route stops short of the wall rather than cross the "
+            "line "
+            "after the turn");
+    }
+}
+
+// A yellow-lined avenue of three lanes each way (z -350 to 100) before a right turn at z = 200, its rightmost
+// lane walled at z = 50: set off inside the lines in the rightmost lane, the leftmost lanes' fallback
+// (RouteLanes:: leftmostTo) would have the car move across them at once (LanePlan::crossesAtStart), so it is
+// not taken.
+void checkLaneFallbackStart() {
+    const float width = 3 * 7 + .55f;
+    auto banned = street({0, -350}, {0, 100}, width, 3, 50);
+    banned.noChange = true;
+    auto city = network({street({0, -400}, {0, -350}, width, 3, 50), banned,
+                         street({0, 100}, {0, 200}, width, 3, 50), street({0, 200}, {0, 400}, width, 3, 50),
+                         street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)});
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float leftmost = road.laneOffset(north, 0), rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    const Step lined = city.graph.locate({0, -100}, 5, {0, 1}).step;
+    const auto fallback = [&](float x) {
+        return city.graph.plan({x, -100}, {0, 1}, westbound(-150), 0, 0, {}, RouteLanes{true, lined});
+    };
+    require(
+        fallback(rightmost).laneBlocked && !fallback(leftmost).laneBlocked,
+        "the leftmost lanes' route from the rightmost lane inside yellow lane lines is marked laneBlocked, "
+        "from the kerb lane it is not");
+    city.addWall({rightmost - half + .05f, 50}, {rightmost + half - .05f, 50}, -1, 3, Struck::Post);
+    Pose car;
+    car.p = {rightmost, -100};
+    car.yaw = yawOf({0, 1});
+    Guidance guide;
+    guide.planDrive(city, car, 0, westbound(-150));
+    require(
+        !guide.route.leftmostEnd && guide.blockedAt,
+        "with that lane walled ahead, the fallback is not taken: the route keeps the lane and stops short of "
+        "the wall rather than cross the yellow line");
+}
+
+// A one-way street of five lanes with yellow lane lines (z 0 to 150) going on as a one-way alley of one lane
+// in line with its middle lane (岩本町), set off in the kerb lane 30 m before the lines (秋葉原, edge 5455
+// into 5473): the 70 m a move to the middle lane takes do not fit, so the kerb lane is held to the joint,
+// which it does not go on over (LanePlan::blocked). With a street east at the joint going round to the alley
+// at z = 300, Graph::plan takes it. Without, the autopilot's crossing in the joint's curve is counted, not
+// booked; off such a route it is booked (checkLaneChangeBan).
+City alleyAfterLines(bool wayRound) {
+    const float width = 5 * 3.5f + .55f;
+    auto plain = street({0, -400}, {0, 0}, width, 5, 50);
+    plain.backward = 0;
+    auto banned = street({0, 0}, {0, 150}, width, 5, 50);
+    banned.backward = 0;
+    banned.noChange = true;
+    auto alley = street({0, 150}, {0, 300}, 3.5f + .55f, 1, 30);
+    alley.backward = 0;
+    auto alleyOn = street({0, 300}, {0, 400}, 3.5f + .55f, 1, 30);
+    alleyOn.backward = 0;
+    vector<Road> roads{plain, banned, alley, alleyOn};
+    if (wayRound) {
+        // Left is +x going north.
+        roads.push_back(street({0, 150}, {100, 150}, 7, 1));
+        roads.push_back(street({100, 150}, {100, 300}, 7, 1));
+        roads.push_back(street({100, 300}, {0, 300}, 7, 1));
+    }
+    return network(roads);
+}
+void checkLaneJointReplan(const Catalog& catalog) {
+    constexpr Point goal{0, 350};
+    const auto city = alleyAfterLines(true);
+    const auto& road = roadAt(city, {0, -100});
+    const Point start{road.laneOffset(1, 0), -30};
+    // Whether the route runs into the alley at the joint (straight on past the lines), not round by the east.
+    const auto throughJoint = [](const Route& route) {
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool inAlley = p.z > 160 && p.z < 290 && std::abs(p.x) < 5;
+            if (inAlley)
+                return true;
+        }
+        return false;
+    };
+    const auto round = city.graph.plan(start, {0, 1}, goal);
+    require(!round.laneBlocked && !throughJoint(round) &&
+                distance(round.path.back(), goal) < Route::arrivalRadius,
+            "a route held in the kerb lane up to yellow lane lines' end, where the street goes on as an "
+            "alley in line "
+            "with its middle lane, is planned again round the joint");
+    {
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty() && g.laneChangesWaived == 0,
+                "and the autopilot drives the way round booked for nothing, crossing no yellow lane line");
+    }
+    const auto alone = alleyAfterLines(false);
+    const auto kept = alone.graph.plan(start, {0, 1}, goal);
+    require(kept.laneBlocked && throughJoint(kept) && distance(kept.path.back(), goal) < Route::arrivalRadius,
+            "with no way round, the route still runs into the alley across the lines, marked laneBlocked");
+    {
+        Game g(catalog, alone);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(
+            arrived && g.tickets.empty() && g.laneChangesWaived >= 1,
+            "the autopilot driving it is not booked for the crossing in the joint's curve, which is counted");
+    }
 }
 
 // Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
@@ -2935,6 +3075,8 @@ void checkSignals(const Catalog& catalog) {
     checkLanePlanWall();
     checkLaneBlockedReplan(catalog);
     checkLaneFallbackReplan(catalog);
+    checkLaneFallbackStart();
+    checkLaneJointReplan(catalog);
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);

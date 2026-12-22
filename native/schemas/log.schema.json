@@ -1549,6 +1549,24 @@
       "type": "number",
       "minimum": 0
     },
+    "laneBlocked": {
+      "type": "boolean",
+      "description": "The route takes a turn or a joint its lanes cannot reach without crossing a yellow lane line, with no way round found (Route::laneBlocked; route_planned)."
+    },
+    "laneFallback": {
+      "type": "boolean",
+      "description": "The route is drawn in the leftmost lanes past a wall the planned lanes met, planned again past the turn after it (Route::leftmostEnd; route_planned)."
+    },
+    "routeEdge": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The graph road the car was on (lane_change_waived)."
+    },
+    "routeAlongM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "How far along its route the car was (lane_change_waived)."
+    },
     "crosswalkGapM": {
       "type": "number",
       "maximum": 100
@@ -1962,7 +1980,18 @@
           "const": "info"
         }
       },
-      "required": ["length", "steps", "pilot", "stops"]
+      "required": ["length", "steps", "pilot", "stops", "laneBlocked", "laneFallback"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["lane_change_waived"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["routeEdge", "routeAlongM", "gameTime"]
     },
     {
       "properties": {

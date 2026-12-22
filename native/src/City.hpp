@@ -474,12 +474,15 @@ struct Route {
     vector<float> at;
     // The junctions it goes through, in order (Guidance::install fills them for the installed route).
     vector<RouteTurn> turns;
-    // Graph::plan found no way round a turn its lanes cannot reach without crossing a yellow lane line
-    // (LanePlan::blocked): the route still takes it.
+    // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
+    // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one
+    // (LanePlan::crossesAtStart): the route still takes it.
     bool laneBlocked = false;
     // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo): the step after the first
-    // turn past the walled one, where the route is planned again in the planned lanes (Game::update).
+    // turn past the walled one, where the route is planned again in the planned lanes (Game::tick).
     Step leftmostEnd{};
+    // With laneBlocked, the steps the moves its lanes cannot reach go into (Game::checkSegments).
+    vector<Step> laneBlockedInto;
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     Point sample(float s, size_t& next) const;

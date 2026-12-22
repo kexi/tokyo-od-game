@@ -232,45 +232,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
                 return true;
         return false;
     };
-    // Guidance::planDrive's fallback, drawn in the leftmost lane of every road: the turns up to and through
-    // the first past the walled step that a yellow lane line running up to them leaves out of reach of the
-    // kerb lane (the curve sets off across the line). Why not those further on: the route is planned again
-    // in the planned lanes once past that turn (Game::update, Route::leftmostEnd), and a turn far past the
-    // wall counted as out of reach gave the route up for a detour though the plan reaches it from the right
-    // lane (measure-offline-routes 2-1: the wall 840 m on, that turn 2,392 m on). Why not the plan after
-    // the turn in this route, the leftmost lanes before: the plan's right lanes met walls again further on
-    // (2-1, five times), each blocking a step for a detour, and the car was handed back against a wall.
-    if (leftmostTo) {
-        plan.leftmostEnd = steps.size();
-        for (const auto& m : maneuvers) {
-            const bool past = m.step >= *leftmostTo;
-            if (!past)
-                continue;
-            plan.leftmostEnd = m.step + 1;
-            break;
-        }
-        for (size_t node = 1; node < n; ++node) {
-            const size_t j = node - 1;
-            const bool isWithin = samples[node].step < plan.leftmostEnd;
-            const bool isWrong = isWithin && turnAt[node] && want[j] != 0 && yellowInBend(node);
-            if (isWrong)
-                plan.blocked.push_back(turnAt[node]->step);
-        }
-        return plan;
-    }
-    // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
-    vector<int> forced(n, -1);
-    vector<char> held(n, 0);
-    const int firstLane = int(std::lround(clamp(startLane, 0.f, float(samples[0].lanes - 1))));
-    forced[0] = firstLane;
-    const auto laneAt = [&](size_t j) {
-        const int lane = forced[j] >= 0 ? forced[j] : want[j];
-        return std::clamp(lane, 0, samples[j].lanes - 1);
-    };
-    // The metres a change of `lanes` lanes takes on the street of sample j.
-    const auto changeM = [&](size_t j, int lanes) {
-        return float(std::abs(lanes)) * samples[j].width / law::laneSlope;
-    };
+    // The stretches of 進路変更禁止 along the route, each up to the turn it ends at or the end of its line.
     struct Hold {
         size_t a, b;
     };
@@ -313,20 +275,109 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const int onto = laneOf(out, outSign, dot(p - out.start(outSign), left(out.direction(outSign))));
         return onto >= 0 && onto < out.lanes(outSign);
     };
-    // The lane of the approach that the lane planned on the next road starts in, where it starts over
-    // one of the approach's lanes. A one-way street of five lanes that goes on as an alley of one in
-    // line with its middle lane (岩本町, check-mac-trips) is left from that lane: from the kerb lane the
+    // The lane of the approach that the lane planned on the next road (or `onto` of it) starts in, where it
+    // starts over one of the approach's lanes. A one-way street of five lanes that goes on as an alley of one
+    // in line with its middle lane (岩本町, check-mac-trips) is left from that lane: from the kerb lane the
     // path moved across the yellow lines at the joint.
-    const auto landing = [&](size_t j) -> std::optional<int> {
+    const auto landing = [&](size_t j, std::optional<int> onto = {}) -> std::optional<int> {
         const auto joint = jointAt(j);
         if (!joint)
             return std::nullopt;
         const auto& [in, inSign, out, outSign] = *joint;
-        const float offset = laneOffsetAt(out, outSign, float(want[j + 1]), drivingOffset(out, outSign));
+        const int outLane = onto ? *onto : want[j + 1];
+        const float offset = laneOffsetAt(out, outSign, float(outLane), drivingOffset(out, outSign));
         const Point start = out.start(outSign) + left(out.direction(outSign)) * offset;
         const int lane = laneOf(in, inSign, dot(start - in.start(inSign), left(in.direction(inSign))));
         const bool over = lane >= 0 && lane < in.lanes(inSign);
         return over ? std::optional(lane) : std::nullopt;
+    };
+    const int firstLane = int(std::lround(clamp(startLane, 0.f, float(samples[0].lanes - 1))));
+    // The metres a change of `lanes` lanes takes on the street of sample j.
+    const auto changeM = [&](size_t j, int lanes) {
+        return float(std::abs(lanes)) * samples[j].width / law::laneSlope;
+    };
+    // A step's end the lanes cannot pass is listed once.
+    const auto block = [&](size_t step) {
+        const bool listed = std::find(plan.blocked.begin(), plan.blocked.end(), step) != plan.blocked.end();
+        if (!listed)
+            plan.blocked.push_back(step);
+    };
+    // Whether the stretch ending at sample b, held in `lane` up to its end, ends at a joint that lane does
+    // not go on over (the road after is narrower) and it is not the lane that lands on the next road's
+    // planned lane: the joint's curve, drawn from that lane into the next road, sets off across the yellow
+    // line (秋葉原, edge 5455 into 5473: five lanes going on as one in line with lane 2, set off in the kerb
+    // lane 31.7 m before the lines' end). Why not where no lane of the approach lies under that lane: the
+    // roads meet off each other's lanes, and which line the curve crosses, if any, is not known.
+    const auto isCut = [&](size_t b, int lane) {
+        const auto landed = landing(b);
+        return !goesOnIn(b, lane) && landed && *landed != lane;
+    };
+    // Guidance::planDrive's fallback, drawn in the leftmost lane of every road: the turns up to and through
+    // the first past the walled step that a yellow lane line running up to them leaves out of reach of the
+    // kerb lane (the curve sets off across the line), and the ends of the stretches there the kerb lane does
+    // not go on from. Where that turn leads into a stretch with no room to move across before it, the turn at
+    // the stretch's end too: the route is planned again from the kerb lane past the first turn (Game::tick,
+    // Route::leftmostEnd), held in it along the yellow lines, so it could not reach a turn to the right at
+    // their end either. Why not those further on: a turn far past the wall counted as out of reach gave the
+    // route up for a detour though the plan reaches it from the right lane (measure-offline-routes 2-1: the
+    // wall 840 m on, that turn 2,392 m on). Why not the plan after the turn in this route, the leftmost lanes
+    // before: the plan's right lanes met walls again further on (2-1, five times), each blocking a step for a
+    // detour, and the car was handed back against a wall.
+    if (leftmostTo) {
+        plan.leftmostEnd = steps.size();
+        const Turning* first = nullptr;
+        for (const auto& m : maneuvers) {
+            const bool past = m.step >= *leftmostTo;
+            if (!past)
+                continue;
+            first = &m;
+            plan.leftmostEnd = m.step + 1;
+            break;
+        }
+        size_t judgedEnd = plan.leftmostEnd;
+        const auto* after = first ? turnFrom(first->step + 1) : nullptr;
+        for (const auto& [a, b] : holds) {
+            const bool between =
+                first && samples[a].step > first->step && (!after || after->step >= samples[a].step);
+            // Within the room the widest move takes before the line, the route planned again past the turn
+            // cannot leave the kerb lane before it (LanePlan's own `isRoomBefore`); with room, it moves
+            // across first (checkLaneFallbackReplan: the line 250 m past the turn).
+            const bool entered =
+                between && samples[a].s - first->s < changeM(a, samples[a].lanes - 1) + law::banLeadM;
+            if (!entered)
+                continue;
+            judgedEnd = after ? after->step + 1 : steps.size();
+            break;
+        }
+        for (size_t node = 1; node < n; ++node) {
+            const size_t j = node - 1;
+            const bool isWithin = samples[node].step < judgedEnd;
+            const bool isWrong = isWithin && turnAt[node] && want[j] != 0 && yellowInBend(node);
+            if (isWrong)
+                block(turnAt[node]->step);
+        }
+        // The kerb lane drawn into the next road's kerb lane, which starts over another lane of the stretch.
+        for (const auto& [a, b] : holds) {
+            const bool isWithin = samples[b].step < judgedEnd;
+            const auto landed = landing(b, 0);
+            const bool isCutKerb = landed && *landed != 0;
+            if (isWithin && isCutKerb)
+                block(samples[b].step);
+        }
+        // Set off in another lane within the room a move to the kerb lane takes before a yellow lane line (or
+        // inside one), the route drawn from the kerb lane has the car move across the line at once.
+        const float reach = changeM(0, firstLane) + law::banLeadM;
+        for (size_t j = 0; j < n && samples[j].s - samples[0].s <= reach; ++j)
+            plan.crossesAtStart |= firstLane != 0 && samples[j].banned;
+        return plan;
+    }
+    // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
+    vector<int> forced(n, -1);
+    vector<char> held(n, 0);
+    forced[0] = firstLane;
+    const auto laneAt = [&](size_t j) {
+        const int lane = forced[j] >= 0 ? forced[j] : want[j];
+        return std::clamp(lane, 0, samples[j].lanes - 1);
     };
     // The route distance before which the lanes are settled (the last stretch's end).
     float anchor = 0;
@@ -369,6 +420,8 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const bool isKept = exitWant == arrive || (!lands && roomAfter >= need);
         const int lane = isKept || !isRoomBefore ? arrive : exitWant;
         const bool isStuck = !isKept && !isRoomBefore;
+        if (isCut(b, lane))
+            block(samples[b].step);
         if (isStuck) {
             // Kept up to the next turn: no change between the yellow line and the junction either.
             const float until = nextTurn ? nextTurn->s : total;
@@ -404,7 +457,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const bool isWrongLane = held[j] && lane != want[j];
         const bool isLanded = landing(node) == std::optional(lane);
         if (isWrongLane && !isLanded && yellowInBend(node))
-            plan.blocked.push_back(turnAt[node]->step);
+            block(turnAt[node]->step);
     }
     // Within the painted lines of the lane a point is held in (drivePath.ts laneBand), in lanes.
     const auto inBand = [&](size_t j, float value) {

@@ -25,13 +25,18 @@ struct LanePlan {
     };
     // One list for each step traced, empty for a step trace leaves out (no length).
     vector<vector<Knot>> steps;
-    // The steps whose turn at their end the lanes cannot reach (drivePath.ts planLanes' `blocked`):
-    // approached in a lane a yellow lane line holds the car in, other than the lane that turn is taken
-    // from, so its curve would cross the line. The move is from that step to the next.
+    // The steps whose end the lanes cannot pass (drivePath.ts planLanes' `blocked`): a turn approached in a
+    // lane a yellow lane line holds the car in, other than the lane that turn is taken from, so its curve
+    // would cross the line; or a joint at the end of the line that lane does not go on over, the next road
+    // starting over another lane of it. The move is from that step to the next.
     vector<size_t> blocked;
     // With planLanes' `leftmostTo`, the index of the first step past the stretch whose turns `blocked` is
     // worked out for (the step after the first turn past the walled one; the steps' count if none).
     size_t leftmostEnd = 0;
+    // With `leftmostTo`: the car sets off in a lane other than the kerb lane inside a yellow lane line, or
+    // within the room a move to the kerb lane takes before one, so the route drawn from the kerb lane has it
+    // cross the line at once.
+    bool crossesAtStart = false;
     // Some lane is other than the leftmost somewhere: without, trace draws the route as before.
     bool moves = false;
     float laneAt(size_t step, float s) const;
@@ -40,8 +45,9 @@ struct LanePlan {
 // them out, given the junctions the route turns at (routeTurns on the route traced without a plan)
 // and the lane the car is in where it starts (fractional across a lane line). With `leftmostTo` (an index
 // into `steps`), the route is drawn in the leftmost lane of every road (Guidance::planDrive's fallback where
-// the planned lanes meet a wall on that step) and only `blocked` is worked out, for the turns up to and
-// through the first at or past the end of that step.
+// the planned lanes meet a wall on that step) and only `blocked` and `crossesAtStart` are worked out,
+// `blocked` for the turns up to and through the first at or past the end of that step (and the turn at the
+// end of a yellow lane line that turn leads into).
 LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, float end,
                    std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo = {});
 // The offset (left of the road's centre line along `sign`) trace() drives the leftmost lane at

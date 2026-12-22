@@ -378,6 +378,9 @@ struct Game {
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
+    // The 進路変更禁止 crossings the autopilot made in the curve of a move its route's lanes cannot reach
+    // with no way round (Route::laneBlocked), not booked (checkSegments).
+    int laneChangesWaived = 0;
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
