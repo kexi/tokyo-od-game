@@ -2419,6 +2419,11 @@ void checkLanePlan() {
         const auto city = network({plain, banned, alley});
         const auto& road = roadAt(city, {0, -100});
         const auto route = city.graph.plan({road.laneOffset(1, 0), -300}, {0, 1}, {0, 350});
+        // Within the painted lines of the middle lane less the band's margin (drivePath.ts laneBand), in
+        // lanes.
+        const float laneM = road.laneWidth(1);
+        const float band =
+            (laneM * .5f - std::min(law::laneBandMarginM, laneM * law::laneBandMaxShare)) / laneM;
         bool middle = true, any = false;
         for (int metre = 0; float(metre) < route.length(); ++metre) {
             const Point p = route.sample(float(metre));
@@ -2427,7 +2432,7 @@ void checkLanePlan() {
                 continue;
             any = true;
             const auto m = city.graph.locate(p, 15, {0, 1});
-            middle &= std::abs(laneAtSide(city.graph.roads[m.step.edge], 1, m.side) - 2) < .5f;
+            middle &= std::abs(laneAtSide(city.graph.roads[m.step.edge], 1, m.side) - 2) < band;
         }
         require(
             any && middle,
