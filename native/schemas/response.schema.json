@@ -1088,6 +1088,30 @@
         "weather": {
           "type": "string"
         },
+        "ground": {
+          "type": "object",
+          "description": "The aerial photo on the city's ground: the style (configure ground) and what the last picture drew of it, settled before that capture (0 before any, and after a switch until the next)",
+          "properties": {
+            "style": { "enum": ["none", "photo", "plateau", "pattern"] },
+            "chunks": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Chunks (z15 tiles) of the 5 × 5 round the eye drawn with a photo of the style"
+            },
+            "tiles": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Their photo tiles (z16 to z18)"
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Of those, the tiles that could not be had (the backing grey #5d6b6e)"
+            }
+          },
+          "required": ["style", "chunks", "tiles", "missing"],
+          "additionalProperties": false
+        },
         "rainMmH": {
           "type": "number",
           "minimum": 0,
@@ -1580,6 +1604,7 @@
         "traffic",
         "online",
         "weather",
+        "ground",
         "rainMmH",
         "expressway",
         "glass",

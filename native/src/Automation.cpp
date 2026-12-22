@@ -2,6 +2,7 @@
 #include "Apple.hpp"
 #include "Collision.hpp"
 #include "FrameView.hpp"
+#include "GroundRules.hpp"
 #include "Kerbs.hpp"
 #include "Keys.hpp"
 #include "Optics.hpp"
@@ -1321,6 +1322,11 @@ Json Automation::state() const {
             {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"ground",
+             {{"style", ground::name(g.groundStyle)},
+              {"chunks", groundShown.chunks},
+              {"tiles", groundShown.tiles},
+              {"missing", groundShown.missing}}},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"water",
@@ -1433,6 +1439,11 @@ void Automation::reset() {
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
     initial->prefs.speech = false;
+    // No photo unless asked for (configure ground): the saved recordings and the view tables were made
+    // without one, and they keep drawing as they did.
+    initial->groundStyle = ground::Style::None;
+    groundLayer = {};
+    groundShown = {};
     scene.reset();
     game = std::move(initial);
     city = std::move(next);
@@ -1484,9 +1495,12 @@ void Automation::prepareRenderer() {
     const bool relaunch = renderer && !window && antialiasOn(rendererGraphics) != antialiasOn(wanted);
     if (relaunch) {
         renderer->wait();
-        // The scene's buffers were made for the old renderer's device and materials.
+        // The scene's buffers were made for the old renderer's device and materials, and so were the
+        // photos' textures: the layer asks for every chunk again.
         scene.reset();
         renderer.reset();
+        groundLayer = {};
+        groundShown = {};
     }
     const bool upload = !renderer || !scene || scene->coverage.empty();
     if (!renderer) {
@@ -1525,9 +1539,18 @@ void Automation::display() {
     width = w;
     height = h;
     prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
     const auto hud = renderer->hud(ui, *game, w, h);
-    renderer->draw(*scene, *city, game->frame(), w, h, &hud);
+    renderer->draw(*scene, *city, frame, w, h, &hud);
     dirty = false;
+}
+void Automation::syncGround(F3 eye) {
+    // The game's clock, not the wall's: a chunk that came without a tile is asked for again a minute of
+    // the game later, in a replay as in the recording.
+    const double now = double(game->ticks) / Game::frequency;
+    groundShown = settleGround(*renderer, groundLayer, stream.get(), {eye.x, eye.z}, game->groundStyle,
+                               rules::ground::maxZoom[ground::drawnView], now);
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
@@ -1540,6 +1563,8 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // Round the eye of this picture (its view's, when it has one), not the car.
+    syncGround(frame.camera.eye);
     // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
     // replay draws what the recording drew.
     layMap(w, h);
@@ -1671,6 +1696,17 @@ void Automation::configure(const Json& request) {
         // null hands the tide back to the tables, which the API never downloads: the mean level.
         const auto& tide = request.at("tideM");
         g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
+    }
+    if (request.contains("ground")) {
+        const auto name = request.at("ground").get<string>();
+        const auto style = ground::styleNamed(name);
+        if (!style)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        // The counts are those of the next picture's style: none until it is drawn.
+        const bool switched = *style != g.groundStyle;
+        if (switched)
+            groundShown = {};
+        g.groundStyle = *style;
     }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());

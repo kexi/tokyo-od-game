@@ -99,6 +99,9 @@ struct Result {
     Handle handle;
     bool failed() const { return levels.empty() || missing >= tiles; }
 };
+// The 描画距離 whose most detailed photo (rules::ground::maxZoom) the Mac takes: 中, the one the far ground
+// and skyline are drawn at (FarLightRules.cmake). Why not a row of 画質: the Mac has no 描画距離 row yet.
+inline constexpr int drawnView = 1;
 // Fetches a chunk's tiles through the stream (Stream::photos), composes them and makes the levels, and logs
 // imagery_loaded, or imagery_failed when not a tile came. Pattern fetches nothing. Throws once the stream
 // is cancelled.
@@ -110,7 +113,8 @@ Result loadPattern(const Request& request);
 struct Snapshot {
     Tile origin;
     std::array<Handle, slots> handles;
-    // Chunks with a photo, their tiles and of those the ones that could not be had.
+    // Chunks with a photo of the current style, their tiles and of those the ones that could not be had. A
+    // chunk still showing the style switched from is drawn (its handle) but not counted.
     int chunks = 0, tiles = 0, missing = 0;
     // Grows with each change, so a renderer can tell a new one.
     uint64_t revision = 0;

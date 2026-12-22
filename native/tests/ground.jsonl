@@ -1,0 +1,17 @@
+{"op":"start","requestId":"ground-start"}
+{"op":"expect","path":"/ground/style","eq":"none"}
+{"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"expect","path":"/ground/tiles","eq":0}
+{"op":"configure","ground":"pattern","requestId":"ground-pattern"}
+{"op":"expect","path":"/ground/style","eq":"pattern"}
+{"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"configure","ground":"photo","requestId":"ground-photo"}
+{"op":"expect","path":"/ground/style","eq":"photo"}
+{"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"configure","ground":"plateau","requestId":"ground-plateau"}
+{"op":"expect","path":"/ground/style","eq":"plateau"}
+{"op":"expect","path":"/ground/missing","eq":0}
+{"op":"reset","requestId":"ground-reset"}
+{"op":"expect","path":"/ground/style","eq":"none"}
+{"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"shutdown"}

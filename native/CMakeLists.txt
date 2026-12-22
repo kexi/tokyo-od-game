@@ -287,6 +287,11 @@ add_test(NAME cabin-rain COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE
 add_test(NAME api-settings COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSettings.cmake")
 
+# The aerial photo through the API (no GPU, no network): none at the start, a style switched by configure
+# counting nothing until a picture is drawn, photo without a stream not failing, reset back to none.
+add_test(NAME ground-api COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ground.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/ground-api-logs")
+
 # 広域地図 without tiles (offline): not from the title, the remembered zoom, a tower as the destination,
 # the sea refused, ここへ移動 to 銀座 keeping the guidance, a police station found, ◎ back to the car.
 add_test(NAME map-wide COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/wide-map.jsonl"

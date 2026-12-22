@@ -3,9 +3,11 @@
 // and the stream's photo fetch.
 #include "Ground.hpp"
 #include "Checks.hpp"
+#include "City.hpp"
 #include "Data.hpp"
 #include "FarGround.hpp"
 #include "Fetch.hpp"
+#include "Geometry.hpp"
 #include "GroundRules.hpp"
 #include "Tiles.hpp"
 
@@ -274,6 +276,8 @@ void checkLayer() {
         "ground: switched, a chunk drawn is asked for in the new style; those loading wait for their load");
     require(layer.snapshot().handles[12] == held,
             "ground: the old style's photo is drawn until the new one comes");
+    require(layer.snapshot().chunks == 0 && layer.snapshot().tiles == 0,
+            "ground: a chunk still showing the old style is not counted as the new style's");
     const auto below = middle.offset(0, 1);
     require(!layer.accept(fetched({below, 17, Style::Pattern}), 1) && !layer.snapshot().handles[17],
             "ground: a chunk of the style switched from is dropped");
@@ -354,6 +358,33 @@ void checkPhotoStream(const Catalog& catalog, const fs::path& folder) {
     require(threw, "ground: a cancelled stream throws rather than give empty photos");
 }
 } // namespace
+
+// The photo goes on the city's ground alone: its top is Terrain, paved and laid out as before (the paving's
+// texture and colour, up, uv the world over 3.8 m as the sidewalks'), so with no photo it looks as it did,
+// and none of that ground is left Pavement. Offline there are no sidewalks, retaining walls or slopes behind
+// a sidewalk (the survey's), which stay Pavement: ground-views.jsonl shows those with the pattern on.
+void checkGroundSurface(const Catalog& catalog, const Materials& materials) {
+    const City city(catalog, {});
+    const Scene scene(city, catalog, materials, Scene::Usage::Inspect);
+    const auto paving = uint32_t(materials.find("paving"));
+    const F4 ground = rgb(0xb6b2a7);
+    const F3 up{0, 1, 0};
+    size_t terrain = 0, misplaced = 0, leftPaved = 0;
+    for (const auto& chunk : scene.chunks)
+        for (const auto& v : chunk.mesh.vertices) {
+            const bool groundLike = simd_equal(v.color, ground) && simd_equal(v.normal, up);
+            leftPaved += v.kind == Pavement && groundLike ? 1 : 0;
+            if (v.kind != Terrain)
+                continue;
+            ++terrain;
+            const bool paved = v.texture == paving && groundLike && std::abs(v.uv.x - v.p.x / 3.8f) < 1e-3f &&
+                               std::abs(v.uv.y - v.p.z / 3.8f) < 1e-3f;
+            misplaced += paved ? 0 : 1;
+        }
+    require(terrain > 0 && misplaced == 0,
+            "ground: the city's ground is Terrain, paved, up and laid out as the paving was");
+    require(leftPaved == 0, "ground: none of the city's ground is left Pavement");
+}
 
 void checkGround(const Catalog& catalog) {
     const auto folder = fs::temp_directory_path() / ("ground-" + Trace::id());
