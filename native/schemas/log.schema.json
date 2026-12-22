@@ -72,6 +72,85 @@
       "minimum": 0,
       "description": "Made-up chains' pole signs the Web's rules let stand that the Mac's foot guard left with no place (chain_spots_placed)."
     },
+    "roofsRead": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Roofs whose outline the rooftops read from their faces (rooftops_planned)."
+    },
+    "roofsPlanned": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Roofs that carry anything, a パラペット at least (rooftops_planned)."
+    },
+    "roofTwins": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (rooftops_planned)."
+    },
+    "roofParts": {
+      "type": "object",
+      "properties": {
+        "stair": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "machine": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tank": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cubicle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acLarge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acSmall": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cooling": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "billboard": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parapet": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "stair",
+        "machine",
+        "tank",
+        "cubicle",
+        "acLarge",
+        "acSmall",
+        "cooling",
+        "billboard",
+        "rail",
+        "parapet"
+      ],
+      "additionalProperties": false,
+      "description": "The 屋上の設備 planned within each part's reach of the City's centre and its move on, by part (rooftops_planned)."
+    },
+    "roofPartsHidden": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the parts that would stand in or under an expressway deck or a railway and are not drawn (rooftops_planned)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -810,6 +889,15 @@
     },
     "durationUs": {
       "type": "integer"
+    },
+    "buttons": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Toolbar buttons drawn anew (toolbar_drawn)."
+    },
+    "wide": {
+      "type": "boolean",
+      "description": "Whether the toolbar shows every button in the wide columns (toolbar_drawn)."
     },
     "slots": {
       "type": "integer",
@@ -1805,6 +1893,10 @@
     {
       "properties": { "event": { "enum": ["map_tiles_ready"] }, "level": { "const": "info" } },
       "required": ["visible", "loaded", "failed", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["toolbar_drawn"] }, "level": { "const": "info" } },
+      "required": ["buttons", "wide", "durationUs"]
     },
     {
       "properties": {
@@ -2854,6 +2946,25 @@
         "solids",
         "guardMoved",
         "guardDropped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["rooftops_planned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "buildings",
+        "roofsRead",
+        "roofsPlanned",
+        "roofTwins",
+        "roofParts",
+        "roofPartsHidden",
         "durationUs"
       ]
     }
