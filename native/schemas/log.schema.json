@@ -1018,12 +1018,39 @@
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
-      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed)."
+      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed, ground_settled)."
     },
     "missing": {
       "type": "integer",
       "minimum": 0,
       "description": "An aerial photo chunk's tiles that could not be had: the backing grey shows there (imagery_loaded)."
+    },
+    "eastRed": {
+      "type": "number",
+      "description": "Mean red of the aerial pattern's east part of a chunk seen from above (ground_verified)"
+    },
+    "westRed": { "type": "number", "description": "The same of its west part" },
+    "southGreen": { "type": "number", "description": "Mean green of its south part" },
+    "northGreen": { "type": "number", "description": "The same of its north part" },
+    "plainWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "A frame's executions and draws without the aerial photo (ground_verified)"
+    },
+    "laidWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same on the next frame with its pattern: more, the reflections' cube drawn again"
+    },
+    "plainLuma": {
+      "type": "number",
+      "description": "Mean luma of the view without the aerial photo (ground_verified)"
+    },
+    "laidLuma": { "type": "number", "description": "The same with its pattern" },
+    "asked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Aerial photo chunks the layer asked for while settling before a picture (ground_settled)."
     },
     "photosFailed": {
       "type": "integer",
@@ -2287,6 +2314,41 @@
         }
       },
       "required": ["reason", "style", "zoom", "x", "y", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_settled"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "chunks",
+        "samples",
+        "eastRed",
+        "westRed",
+        "southGreen",
+        "northGreen",
+        "plainLuma",
+        "laidLuma",
+        "plainWork",
+        "laidWork",
+        "backend",
+        "durationUs"
+      ]
     },
     {
       "properties": {

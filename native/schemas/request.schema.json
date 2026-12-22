@@ -279,6 +279,10 @@
         "weather": {
           "enum": ["clear", "drizzle", "rain"]
         },
+        "ground": {
+          "enum": ["none", "photo", "plateau", "pattern"],
+          "description": "The aerial photo on the city's ground (地面: the Web's F2 / 2): none (the API's default: the paving alone), GSI's 全国最新写真 (photo) or PLATEAU's オルソ画像 2023 (plateau), fetched through the session's stream (--live or --tiles; without one nothing is fetched), or a made-up pattern for checks without the network. Fetched before each capture, round its eye"
+        },
         "time": {
           "enum": ["morning", "day", "dusk", "night"],
           "description": "Preset hour: 7:00, 13:00, 17:27 or 21:15. Replaces an earlier hour; not with hour in one request"

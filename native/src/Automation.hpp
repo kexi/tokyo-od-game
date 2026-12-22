@@ -32,11 +32,16 @@ class Automation {
     // are the launch's settings of every game this run starts. After the flags: a byte a row, so beside
     // the pointers each row added cost padding.
     GraphicsSettings rendererGraphics = defaultGraphics();
+    // The aerial photo's chunks and what the last picture drew of them (state /ground): settled before each
+    // picture (syncGround), so a capture or a replay never waits on a fetch.
+    ground::Layer groundLayer;
+    ground::Snapshot groundShown;
     Json execute(const Json& request);
     Json state() const;
     Json mapState() const;
     Json capture(const Json& request);
     void prepareRenderer();
+    void syncGround(F3 eye);
     void matchLaunch();
     void layMap(int w, int h);
     void mapCommand(const Json& request);

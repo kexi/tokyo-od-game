@@ -30,12 +30,14 @@ F2 coords(F3 p, uint32_t kind, F3 n) {
         const Point u = unit({n.z, -n.x});
         return {(p.x * u.x + p.z * u.z) / 12.8f, -p.y / 14.f};
     }
-    const float spacing = kind == Asphalt ? 5.6f : (kind == Pavement ? 3.8f : 8.f);
+    // The city's ground (Terrain) is paved as the sidewalks are, under its aerial photo.
+    const bool paved = kind == Pavement || kind == Terrain;
+    const float spacing = kind == Asphalt ? 5.6f : (paved ? 3.8f : 8.f);
     return {p.x / spacing, p.z / spacing};
 }
 bool planar(uint32_t kind) {
-    return kind == Asphalt || kind == Pavement || kind == Grass || kind == Roof || kind == Water ||
-           facadeSurface(kind);
+    return kind == Asphalt || kind == Pavement || kind == Terrain || kind == Grass || kind == Roof ||
+           kind == Water || facadeSurface(kind);
 }
 auto flattened(const vector<Ring>& rings) {
     vector<vector<std::array<float, 2>>> data;
@@ -529,8 +531,11 @@ class Builder {
                     for (int i = 0; i <= cuts; i++) {
                         const auto p = origin + Point{step * i, step * j};
                         const auto v = xyz(p, vertexHeight(i, j, p));
+                        // Terrain, not Pavement: the aerial photo goes on the ground's top alone
+                        // (terrain.ts), not on the sidewalks, the retaining walls' tops or the slopes behind
+                        // a sidewalk.
                         mesh.vertices.push_back(
-                            {v, up, rgb(0xb6b2a7), coords(v, Pavement, up), Pavement, uint32_t(paving)});
+                            {v, up, rgb(0xb6b2a7), coords(v, Terrain, up), Terrain, uint32_t(paving)});
                     }
                 // Clipping appends extra vertices, so finish the regular grid before
                 // deriving its indices from (i,j).
@@ -547,10 +552,10 @@ class Builder {
                         }
                         const auto corner = p - Point{step, step};
                         if (!emitGroundCuts(mesh, city, corner, p - Point{0, step}, p, ground, rgb(0xb6b2a7),
-                                            Pavement, paving, true))
+                                            Terrain, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {a, a + 1, c});
                         if (!emitGroundCuts(mesh, city, p, p - Point{step, 0}, corner, ground, rgb(0xb6b2a7),
-                                            Pavement, paving, true))
+                                            Terrain, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {c, c - 1, a});
                     }
             }
