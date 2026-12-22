@@ -176,6 +176,27 @@ const SCENES: Record<string, Scene> = {
       { seed: 9003, columns: 1, zone: SHOPPING, walls: box(60, 70, -14, -9.5) },
     ],
   },
+  // A side street ending at the main street through a building's corner: the corner's sign would reach 1 m
+  // and more into its carriageway, the building's walls face only the main street.
+  sideways: {
+    lines: [
+      street(
+        [
+          [-120, 0],
+          [120, 0],
+        ],
+        10,
+      ),
+      street(
+        [
+          [6, -40],
+          [6, -5],
+        ],
+        6,
+      ),
+    ],
+    buildings: [{ seed: 6116, columns: 2, zone: SHOPPING, walls: box(4, 20, -22, -6) }],
+  },
   // A front cut in three, and a bridge and a tunnel no sign hangs over.
   pieces: {
     lines: [

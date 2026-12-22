@@ -38,7 +38,9 @@ set(canopies 0)
 set(captures 0)
 set(nightPanels 0)
 set(nightLit 0)
-# Measured at 秋葉原: 919 signs by day, 926 at night (a signal's post of the hour moved a column).
+# Measured at 秋葉原: 919 signs by day, 926 at night. One column: the 歩行者用信号's post at its corner stands
+# within 3 m of it in the City of 13:00 and 3.7 m off in that of 21:15 (the posts follow the hour's rules,
+# StreetPlan.cpp), and a sign keeps off the posts that stand.
 set(SIGN_DRIFT 2)
 foreach(row IN LISTS rows)
     string(JSON ok GET "${row}" ok)

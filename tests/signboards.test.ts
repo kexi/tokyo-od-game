@@ -663,12 +663,13 @@ describe("the Mac edition's fixture (scripts/signboardFixture.ts)", () => {
     expect(JSON.parse(text)).toEqual(JSON.parse(JSON.stringify(signboardFixture())));
   });
 
-  it("covers buildings with signs, every reason a wall is passed over but wires and deck, and both hours", () => {
+  it("covers buildings with signs, every reason a wall is passed over but the deck's, and both hours", () => {
     const { rules, plans, panels, hours } = signboardFixture();
     expect(rules.filter((r) => r.rule.columns > 0).length).toBeGreaterThan(40);
     expect(rules.some((r) => r.rule.columns === 2)).toBe(true);
     const skips = new Set(plans.flatMap((p) => p.buildings.map((b) => b.skip)));
-    for (const why of ["no-street", "narrow", "furniture", "wires"]) expect(skips, why).toContain(why);
+    for (const why of ["no-street", "narrow", "carriageway", "furniture", "wires"])
+      expect(skips, why).toContain(why);
     expect(panels.filter((p) => p.signs.length > 0).length).toBeGreaterThan(30);
     expect(new Set(hours.map((h) => h.open)).size).toBe(2);
   });

@@ -395,7 +395,8 @@ std::optional<Json> signView(const City& city, const signboard::Panel& panel) {
 // 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m
 // from the wall or 1 m over any street's edge, in a drawn building, beside a post, under a deck, and the
 // buildings showing a shop twice (all 0 when right), each measured afresh and not by the plan's own probes:
-// the roads' own pieces, the buildings' faces, the posts' feet and the decks' and railways' widths.
+// the roads' own pieces, the buildings' faces, the posts' feet and the decks', raised streets' and railways'
+// widths (a raised street over the sign's lower edge).
 Json signboards(const City& city, Point center, float radius, size_t limit, bool allSites) {
     std::map<string, int> skipped;
     for (size_t i = 1; i < size_t(signboard::Skip::Count); ++i)
@@ -467,6 +468,11 @@ Json signboards(const City& city, Point center, float radius, size_t limit, bool
             const auto& road = city.graph.roads[size_t(r)];
             deck =
                 deck || distance(tip, nearest(tip, road.a, road.b)) < road.width * .5f + rules::PARAPET_WIDTH;
+        });
+        city.streetDecks.visit(tip, 2, [&](int r) {
+            const auto& road = city.graph.roads[size_t(r)];
+            const Point q = nearest(tip, road.a, road.b);
+            deck = deck || (distance(tip, q) < road.deckSpan() * .5f && road.height(q) > panel.bottom);
         });
         city.spans.visit(tip, RailSpan::halfWidth, [&](int r) {
             const auto& rail = city.rails[size_t(r)];

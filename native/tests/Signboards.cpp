@@ -158,7 +158,7 @@ void checkPlans(const Json& scenes) {
                         "a sign is 0.5–1.1 m wide and reaches no more than 1.5 m from its wall");
         }
     }
-    for (const char* why : {"none", "no-street", "narrow", "furniture", "wires"})
+    for (const char* why : {"none", "no-street", "narrow", "carriageway", "furniture", "wires"})
         require(reasons.contains(why), "the fixture's plans meet every reason but the decks'");
     require(columns >= 15, "the fixture's plans hang 15 columns and more");
 }

@@ -482,6 +482,15 @@ class CitySurroundings final : public Surroundings {
             const auto& road = city.graph.roads[size_t(i)];
             under = under || distance(tip, nearest(tip, road.a, road.b)) < road.width * .5f + reach;
         });
+        // A raised street (an overpass or a bridge, Road::raisedStreet) higher than a sign's lowest edge over
+        // the ground: the Web's decks are every road off the ground. Why not one only just over the ground
+        // (a bridge's approach): a sign over it hangs over the street as over any other.
+        city.streetDecks.visit(tip, reach, [&](int i) {
+            const auto& road = city.graph.roads[size_t(i)];
+            const Point q = nearest(tip, road.a, road.b);
+            const bool over = distance(tip, q) < road.deckSpan() * .5f + reach;
+            under = under || (over && road.height(q) > city.terrainHeight(tip) + float(LOWEST_EDGE_shared));
+        });
         // A railway's viaduct too: the Web's decks are the road graph's alone, but a sign under a girder
         // would stand in the train's way all the same.
         city.spans.visit(tip, RailSpan::halfWidth + reach, [&](int i) {
