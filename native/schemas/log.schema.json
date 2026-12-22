@@ -877,6 +877,42 @@
       "type": "number",
       "description": "skylinePanedLight over skylineStoreyedLight: about 1 where the panes average to their share"
     },
+    "skylineNearWholeLight": {
+      "type": "number",
+      "description": "Exposed linear light a made-up tower's windows add per pixel as the city's own building, 21:15 against 3:30, 1.2 km off in a 2.9° view at 960 × 600 (a pane some 32 pixels, the window mask's 2nd mip level)"
+    },
+    "skylineNearQuarterLight": {
+      "type": "number",
+      "description": "The same at 240 × 150 (a pane 8 pixels, the window mask's 4th mip level)"
+    },
+    "skylineNearSmallLight": {
+      "type": "number",
+      "description": "The same at 60 × 38 (a pane 2 pixels, the window mask's 6th mip level)"
+    },
+    "skylineFarWholeLight": {
+      "type": "number",
+      "description": "skylineNearWholeLight's, with the tower on the far skyline instead"
+    },
+    "skylineFarSmallLight": {
+      "type": "number",
+      "description": "skylineNearSmallLight's, with the tower on the far skyline instead"
+    },
+    "skylineNearQuarterKept": {
+      "type": "number",
+      "description": "skylineNearQuarterLight over skylineNearWholeLight"
+    },
+    "skylineNearKept": {
+      "type": "number",
+      "description": "skylineNearSmallLight over skylineNearWholeLight: about 1 where the city's walls keep their light per pixel as they shrink"
+    },
+    "skylineNearToFarWhole": {
+      "type": "number",
+      "description": "skylineNearWholeLight over skylineFarWholeLight: about 1 where the far copy is as lit as the near one"
+    },
+    "skylineNearToFarSmall": {
+      "type": "number",
+      "description": "skylineNearSmallLight over skylineFarSmallLight"
+    },
     "farLightSlots": {
       "type": "integer",
       "minimum": 0,
@@ -1942,6 +1978,15 @@
         "skylinePanedLight",
         "skylineStoreyedLight",
         "skylinePaneToShare",
+        "skylineNearWholeLight",
+        "skylineNearQuarterLight",
+        "skylineNearSmallLight",
+        "skylineFarWholeLight",
+        "skylineFarSmallLight",
+        "skylineNearQuarterKept",
+        "skylineNearKept",
+        "skylineNearToFarWhole",
+        "skylineNearToFarSmall",
         "backend",
         "durationUs"
       ]

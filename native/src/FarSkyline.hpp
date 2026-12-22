@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 
 // The far skyline (buildings.ts's second TilesRenderer): the same PLATEAU LOD1 tileset as the town's, read
 // only to its coarse levels (each municipality's largest buildings) out to SKYLINE_RADIUS, as walls and
@@ -129,4 +130,9 @@ vector<uint32_t> shownIndices(const FarSkyline& skyline, const std::function<boo
 // A made-up skyline for the renderers' checks, which run without the network: towers 3 to 7 km north-west
 // of `centre` (away from patternGround's bay), 120 to 420 m tall, offices and homes, on its hills.
 std::shared_ptr<const FarSkyline> patternSkyline(Point centre);
+// The made-up skyline's tower `i` (0 to 8), on its own place or standing at `at` instead, its shape, record
+// and the hills' height under its own place kept: the checks draw it as the city's own building as well.
+Building patternTower(Point centre, int i, std::optional<Point> at = std::nullopt);
+// A skyline of the given buildings as one tile (as patternSkyline's), round `centre`.
+std::shared_ptr<const FarSkyline> skylineOf(Point centre, const vector<Building>& buildings);
 } // namespace tokyo::far

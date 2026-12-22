@@ -244,20 +244,6 @@ constant float PANE_blindReach=.66,PANE_blindPass=.4;
 float2 paneTone(bool home) {
     return home?PANE_homeTone:PANE_otherTone;
 }
-float3 windowLight(Varying v,float mask,float2 rate,float day,float dusk) {
-    const float2 cell=floor(v.uv*4.);
-    const float seed=floor(v.color.r*241.)+floor(v.color.g*521.);
-    const float2 pane=cell+seed;
-    const float floorSeed=hash(float2(cell.y,seed));
-    const float variation=hash(pane.yx+6.27);
-    const float choice=variation<rate.y?floorSeed:hash(pane);
-    const float on=smoothstep(choice-.014,choice+.014,rate.x)*smoothstep(.42,.87,mask);
-    const float2 span=paneTone(uint(v.color.w)==1);
-    const float tone=hash(pane+12.47);
-    const float3 temperature=mix(PANE_warm,PANE_cool,span.x+tone*span.y);
-    const float blind=mix(1.,PANE_blindPass,smoothstep(0.,.014,tone*PANE_blindReach-fract(v.uv.y*4.)));
-    return temperature*on*blind*(1.-day+dusk*.32)*(PANE_level.x+variation*PANE_level.y);
-}
 // windowLight's lit pane on average, its tone, blind and draw each even over 0 to 1: the colour, linear in
 // the tone, times the blind's 1 - (1 - pass) * reach * tone, integrated; times the draw's mean level.
 float3 paneMean(bool home) {
@@ -265,6 +251,52 @@ float3 paneMean(bool home) {
     const float shade=(1.-PANE_blindPass)*PANE_blindReach;
     const float3 colour=mix(PANE_warm,PANE_cool,span.x)*(1.-shade*.5)+(PANE_cool-PANE_warm)*span.y*(.5-shade/3.);
     return colour*(PANE_level.x+PANE_level.y*.5);
+}
+// A building's own draw for its windows' share (facade.ts `building`: busier and quieter buildings round
+// the hour's share, by FAR_WINDOWS spread and most), of its wall tone: the city's walls and the far
+// skyline's take the same one, so a tower is as lit near as far. Why not of the tone floored, as the city's
+// pane seeds are: the hash is smooth in the tone between its rare wraps, so the city's interpolated tone
+// moves a share by some 1e-3 at most (the far skyline's tone is flat, and its pane seeds come of this).
+float buildingDraw(float3 tone) {
+    return hash(tone.rg*float2(241.,521.));
+}
+float buildingShare(float3 tone,float hourShare) {
+    return clamp(hourShare*(buildingDraw(tone)+WINDOWS_spread),0.,WINDOWS_most);
+}
+// How far a façade's windows have gone over to their average, at a texel of it (uv, its image's units):
+// x, the window mask's level of detail through PANE_glassLod, for the glass; y, a tile's width or a storey
+// against a pixel through NEAR_WINDOWS (facade.ts fFar), for the panes' choice and lamp.
+// Why not the panes' fade alone for the glass, as the Web's: the mask's mip levels blur each opening into
+// the wall, and smoothstep(.42,.87) of them drops the glass to nothing from the 5th level (a pane still 4
+// pixels wide), while the fade starts at a pane a pixel wide; the walls 1 to 1.6 km off went dark under
+// the far skyline's towers, which take their style's whole mean (knowledge/far-skyline.md).
+constant float2 PANE_glassLod=float2(2.,4.);
+float2 windowReach(texture2d_array<float> images,float2 uv) {
+    const float2 fw=fwidth(uv*float2(1.,4.));
+    return float2(smoothstep(PANE_glassLod.x,PANE_glassLod.y,images.calculate_clamped_lod(tileSampler,uv)),
+                  smoothstep(NEAR_WINDOWS_fadeFrom,NEAR_WINDOWS_fadeTo,max(fw.x,fw.y)));
+}
+// A façade's windows at a texel: pane by pane (its lamp's tone, blind and draw; lit by the building's share
+// of the hour and the floor's), the glass where the mask is open; going over to their average as `reach` grows: the
+// mask's own level for the glass (its mean in the end, as the far skyline's), the share and paneMean for
+// the panes, so a wall adds the same light per pixel near and far.
+float3 windowLight(Varying v,float mask,float2 reach,float2 rate,float day,float dusk) {
+    const float2 cell=floor(v.uv*4.);
+    const float seed=floor(v.color.r*241.)+floor(v.color.g*521.);
+    const float2 pane=cell+seed;
+    const float floorSeed=hash(float2(cell.y,seed));
+    const float variation=hash(pane.yx+6.27);
+    const float choice=variation<rate.y?floorSeed:hash(pane);
+    const float share=buildingShare(v.color.rgb,rate.x);
+    const float on=mix(smoothstep(choice-.014,choice+.014,share),share,reach.y);
+    const float glass=mix(smoothstep(.42,.87,mask),mask,reach.x);
+    const bool home=uint(v.color.w)==1;
+    const float2 span=paneTone(home);
+    const float tone=hash(pane+12.47);
+    const float3 temperature=mix(PANE_warm,PANE_cool,span.x+tone*span.y);
+    const float blind=mix(1.,PANE_blindPass,smoothstep(0.,.014,tone*PANE_blindReach-fract(v.uv.y*4.)));
+    const float3 lamp=mix(temperature*blind*(PANE_level.x+variation*PANE_level.y),paneMean(home),reach.y);
+    return lamp*on*glass*(1.-day+dusk*.32);
 }
 float band(float x,float mid,float halfSpan,float aa) {
     return 1.-smoothstep(halfSpan-aa,halfSpan+aa,abs(x-mid));
@@ -390,8 +422,11 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
 #endif
     float3 albedo=v.color.rgb;
     float mask=0.;
+    float2 reach=0.;
     if(v.tex>0){
         float4 sample=images.sample(tileSampler,v.uv,v.tex);
+        // Before the discard, while the quad's derivatives are whole.
+        reach=windowReach(images,v.uv);
         if(sample.a<.46&&!facadeSurface(v.kind))discard_fragment();
         mask=sample.a;
         albedo*=sample.rgb;
@@ -402,7 +437,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     float3 col=pow(max(albedo,.001),2.2)*light;
     if(facadeSurface(v.kind)) {
         const float2 rate=windowRate(g,v);
-        col+=windowLight(v,mask,rate,g.sun.w,g.sky.x);
+        col+=windowLight(v,mask,reach,rate,g.sun.w,g.sky.x);
         col+=float3(.04,.046,.06)*mask;
         if(v.kind!=ResidentialWall && -v.uv.y*14.<3.4) {
             const float strip=smoothstep(.022,.055,abs(fract(v.uv.x*2.14)-.5));
@@ -513,8 +548,11 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     const bool tactile=k==TactileDots||k==TactileBars;
     const bool pavement=k==Asphalt||k==PaintLine||k==Pavement||tactile||k==Kerbstone;
     float mask=0.;
+    float2 reach=0.;
     if(v.tex!=0) {
         float4 paint=images.sample(tileSampler,v.uv,v.tex);
+        // Before the discard, while the quad's derivatives are whole.
+        reach=windowReach(images,v.uv);
         if(paint.a<.46&&!facadeSurface(k))discard_fragment();
         mask=paint.a;
         albedo*=paint.rgb;
@@ -549,7 +587,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         env=skyline*reflectionRate;
         albedo*=1.-.22*open;
         const float2 rate=windowRate(g,v);
-        emission+=windowLight(v,mask,rate,day,dusk);
+        emission+=windowLight(v,mask,reach,rate,day,dusk);
         ao=.58+.42*smoothstep(0.,8.,height);
         if(k==ResidentialWall){
             const float plinth=1.-smoothstep(.23,.29,height);
@@ -972,16 +1010,21 @@ struct FarFacadeVertex {
 };
 struct FarFacade {
     float4 position [[position]];
-    float3 point, normal, tone; // the building's place, without the Earth's curve
+    float3 point, normal; // the building's place, without the Earth's curve
+    // Flat as the building's seed comes of it: a ulp's wobble across the wall would draw its storeys and
+    // panes again pixel by pixel (the city's windows floor theirs, windowLight).
+    float3 tone [[flat]];
     float storey;
     float layer [[flat]], code [[flat]];
 };
-// The Mac's far windows take the city's own lit pane on average (paneMean), as the Web's take its near
-// façade's lamp (lampColour by USE_K_MEAN, USE_POWER, through FAR_WINDOWS.glass): the far skyline is the
-// near town seen from afar on both, and its level carries on where the near town hands over. Why not the
-// Web's lamps under one scale: the Mac's near panes have no USE_POWER, so no one scale met the near walls
-// for every use (0.30 for offices to 0.44 for homes), and the 0.5 once taken lit the towers 1.6 times
-// as bright as the walls before them (knowledge/far-skyline.md).
+// The Mac's far windows take the city's own lit pane on average (paneMean) over their style's window share
+// (the façade image's last level), as the Web's take its near façade's lamp (lampColour by USE_K_MEAN,
+// USE_POWER, through FAR_WINDOWS.glass): the far skyline is the near town seen from afar on both. The
+// city's walls go over to the same mean as their panes and openings shrink (windowReach), so the two meet
+// at one level per pixel where the town hands over. Why not the Web's lamps under one scale: the Mac's
+// near panes have no USE_POWER, so no one scale met the near walls for every use (0.30 for offices to 0.44
+// for homes), and the 0.5 once taken lit the towers 1.6 times as bright as the walls before them
+// (knowledge/far-skyline.md).
 // As the far ground: the Earth's curve from the eye and FAR_DEPTH_PUSH along the ray, so a tower stands
 // on the ground it is drawn over, and the city's own copy of a building wins wherever both are drawn.
 vertex FarFacade farSkyline(uint id [[vertex_id]],const device FarFacadeVertex* mesh [[buffer(0)]],
@@ -1019,8 +1062,8 @@ fragment float4 farFacade(FarFacade v [[stage_in]],constant Globals& g [[buffer(
         const uint use=min(uint(v.code),3u);
         // The hour's share and whole-floor correlation for the use (windowRate).
         const float2 rate=float2(g.windows[use])*(1./255.);
-        const float seed=hash(v.tone.rg*float2(241.,521.));
-        const float most=clamp(rate.x*(seed+WINDOWS_spread),0.,WINDOWS_most);
+        const float seed=buildingDraw(v.tone);
+        const float most=buildingShare(v.tone,rate.x);
         const float pick=hash(float2(floor(v.storey)+.5,seed*313.));
         // Pane by pane while a pane is over a pixel, as the city's windows choose theirs (windowLight): the
         // correlated share of them follows the storey's draw, the rest their own. The near façade's panes

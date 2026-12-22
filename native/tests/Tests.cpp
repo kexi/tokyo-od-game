@@ -2748,7 +2748,6 @@ void checkFarGround(const Catalog& catalog, const City& city) {
                 "far ground: with it the city closes on it and draws every building loaded");
     }
 }
-// A recording made before the far ground still loads its city, and is drawn without it.
 // A tile of a tileset as the Web's farCity.test.ts writes one: its error, children and a model or none.
 Json skylineNode(float error, vector<Json> children = {}, const char* uri = "data/x.b3dm") {
     Json t = {{"geometricError", error}, {"children", Json::array()}};
@@ -3048,6 +3047,7 @@ void checkSkylineMemory() {
     require(far::skylineTile("t", {tower}, [](Point) { return true; }).buildings.empty(),
             "far skyline: a landmark's site is left out");
 }
+// A recording made before the far ground still loads its city, and is drawn without it.
 void checkFarStreamReplay(const Catalog& catalog) {
     const auto folder = fs::temp_directory_path() / ("far-ground-" + Trace::id());
     fs::create_directories(folder);

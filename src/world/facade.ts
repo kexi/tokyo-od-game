@@ -122,6 +122,29 @@ const TILE_W = 12.8;
 const TILE_H = 14.0;
 /** Bays (one window each) in PERIOD: window ids wrap with it so re-anchoring keeps the lights. */
 const BAYS_PER_PERIOD = (PERIOD / TILE_W) * 4;
+/**
+ * The far skyline's windows at night: a building's share of lit storeys is the hour's share for its use
+ * times its own draw plus `spread`, at most `most` (the near façade's spread and most as well); storeys are
+ * drawn lit or not until they shrink from `fadeFrom` to `fadeTo` of a pixel, then the share itself; and
+ * `glass` of the lamp comes through (the near façade's far glow). Named, plain numbers: the Mac edition
+ * reads all but `glass`, as its far windows take its near panes' mean (native/FarLightRules.cmake).
+ */
+export const FAR_WINDOWS = {
+  spread: 0.45,
+  most: 0.97,
+  fadeFrom: 0.3,
+  fadeTo: 0.8,
+  glass: 0.4,
+} as const;
+/**
+ * The near façade's windows go over to their average (one lamp, the share lit) while a façade tile
+ * shrinks from `fadeFrom` to `fadeTo` of a pixel across, or a storey as high: a pane is a quarter of the
+ * tile, so they start once a pane is a pixel. The Mac edition reads them (native/FarLightRules.cmake).
+ */
+export const NEAR_WINDOWS = {
+  fadeFrom: 0.25,
+  fadeTo: 0.8,
+} as const;
 
 export type { WindowUse } from "./districtRules";
 
@@ -886,10 +909,10 @@ function surface(isLit: boolean): Node<"vec4"> {
       const kind = select(isLitBand.or(isPlazaFloor), float(SHOP), use).toVar();
       const isKind = (name: WindowUse) => kind.equal(USES.indexOf(name));
       // Busier and quieter buildings around the hour's share; a tenant lights a whole floor at once.
-      const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
+      const share = clamp(litShareOf(kind).mul(building.add(FAR_WINDOWS.spread)), 0, FAR_WINDOWS.most);
       const isFloorWide = hash12(wid.add(vec2(41.7, 5.3))).lessThan(byIndex(kind, CORRELATION));
       const pick = select(isFloorWide, hash12(vec2(cell.y.add(0.5), tint.mul(313).add(face))), hash12(wid));
-      fFar.assign(smoothstep(0.25, 0.8, max(fw.x, fw.y)));
+      fFar.assign(smoothstep(NEAR_WINDOWS.fadeFrom, NEAR_WINDOWS.fadeTo, max(fw.x, fw.y)));
       // A shop is lit while it is open (its unit spans two bays: no sparkle to average away).
       fLit.assign(
         select(isLitBand, fShopOpen, select(isPlazaFloor, float(1), mix(step(pick, share), share, fFar))),
@@ -1203,20 +1226,6 @@ export function facadeMaterial(): MeshStandardNodeMaterial {
 export const FAR_DEPTH_PUSH = 1.001;
 /** Metres per storey on the far skyline (the façade's 3.5 m storeys). */
 const FAR_STOREY = TILE_H / 4;
-/**
- * The far skyline's windows at night: a building's share of lit storeys is the hour's share for its use
- * times its own draw plus `spread`, at most `most`; storeys are drawn lit or not until they shrink from
- * `fadeFrom` to `fadeTo` of a pixel, then the share itself; and `glass` of the lamp comes through (the
- * near façade's far glow). Named, plain numbers: the Mac edition reads them (native/FarLightRules.cmake).
- */
-export const FAR_WINDOWS = {
-  spread: 0.45,
-  most: 0.97,
-  fadeFrom: 0.3,
-  fadeTo: 0.8,
-  glass: 0.4,
-} as const;
-
 let farMaterial: MeshStandardNodeMaterial | null = null;
 
 /**

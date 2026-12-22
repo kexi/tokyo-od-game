@@ -355,37 +355,45 @@ vector<uint32_t> shownIndices(const FarSkyline& skyline, const std::function<boo
     return out;
 }
 
-std::shared_ptr<const FarSkyline> patternSkyline(Point centre) {
+Building patternTower(Point centre, int i, std::optional<Point> at) {
+    const float away = 3000 + 500 * float(i), across = 260 * float(i % 3 - 1);
+    // North-west: −x is west, −z north.
+    const Point own = centre + Point{-away * .7f - across * .7f, -away * .7f + across * .7f};
+    const Point p = at.value_or(own);
+    const float half = 22 + 6 * float(i % 4), height = 120 + 300 * random01(uint32_t(i) * 977u + 5u);
+    // patternGround's hills under it.
+    const float foot = 6 + 5 * std::sin((own - centre).x / 1700) * std::cos((own - centre).z / 2300);
+    Building b;
+    b.bottom = foot;
+    b.top = foot + height;
+    b.record.seed = uint32_t(i) * 7919u + 13u;
+    b.record.storeys = uint8_t(std::min(height / 4, 250.f));
+    const std::array<Point, 4> c{p + Point{-half, -half}, p + Point{half, -half}, p + Point{half, half},
+                                 p + Point{-half, half}};
+    for (auto q : c)
+        b.box.add(q);
+    for (size_t k = 0; k < 4; ++k) {
+        const auto a = c[k], d = c[(k + 1) % 4];
+        b.faces.push_back({{a, d, d}, {b.bottom, b.bottom, b.top}});
+        b.faces.push_back({{a, d, a}, {b.bottom, b.top, b.top}});
+        b.walls.emplace_back(a, d);
+    }
+    b.faces.push_back({{c[0], c[1], c[2]}, {b.top, b.top, b.top}});
+    b.faces.push_back({{c[0], c[2], c[3]}, {b.top, b.top, b.top}});
+    return b;
+}
+std::shared_ptr<const FarSkyline> skylineOf(Point centre, const vector<Building>& buildings) {
     auto skyline = std::make_shared<FarSkyline>();
     skyline->centre = centre;
-    vector<Building> towers;
-    for (int i = 0; i < 9; ++i) {
-        const float away = 3000 + 500 * float(i), across = 260 * float(i % 3 - 1);
-        // North-west: −x is west, −z north.
-        const Point p = centre + Point{-away * .7f - across * .7f, -away * .7f + across * .7f};
-        const float half = 22 + 6 * float(i % 4), height = 120 + 300 * random01(uint32_t(i) * 977u + 5u);
-        // patternGround's hills under it.
-        const float foot = 6 + 5 * std::sin((p - centre).x / 1700) * std::cos((p - centre).z / 2300);
-        Building b;
-        b.bottom = foot;
-        b.top = foot + height;
-        b.record.seed = uint32_t(i) * 7919u + 13u;
-        b.record.storeys = uint8_t(std::min(height / 4, 250.f));
-        const std::array<Point, 4> c{p + Point{-half, -half}, p + Point{half, -half}, p + Point{half, half},
-                                     p + Point{-half, half}};
-        for (auto q : c)
-            b.box.add(q);
-        for (size_t k = 0; k < 4; ++k) {
-            const auto a = c[k], d = c[(k + 1) % 4];
-            b.faces.push_back({{a, d, d}, {b.bottom, b.bottom, b.top}});
-            b.faces.push_back({{a, d, a}, {b.bottom, b.top, b.top}});
-            b.walls.emplace_back(a, d);
-        }
-        b.faces.push_back({{c[0], c[1], c[2]}, {b.top, b.top, b.top}});
-        b.faces.push_back({{c[0], c[2], c[3]}, {b.top, b.top, b.top}});
-        towers.push_back(std::move(b));
-    }
-    skyline->tiles.push_back(std::make_shared<SkylineTile>(skylineTile("pattern", towers, nullptr)));
+    skyline->tiles.push_back(std::make_shared<SkylineTile>(skylineTile("pattern", buildings, nullptr)));
     return skyline;
+}
+std::shared_ptr<const FarSkyline> patternSkyline(Point centre) {
+    constexpr int count = 9;
+    vector<Building> towers;
+    towers.reserve(count);
+    for (int i = 0; i < count; ++i)
+        towers.push_back(patternTower(centre, i));
+    return skylineOf(centre, towers);
 }
 } // namespace tokyo::far
