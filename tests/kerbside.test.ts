@@ -1,3 +1,4 @@
+import { texturedParts } from "../src/world/modelParts";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -35,14 +36,7 @@ import { CONE_HEIGHT, CONE_PITCH, ROADWORKS_STANDARDS, WORKS_SIGN } from "../src
 import { ALWAYS } from "../src/time/ruleTime";
 import { packFacade } from "../src/world/facadeData";
 import { S, USES } from "../src/world/districtRules";
-import {
-  Kerbside,
-  SOLID,
-  frontOf,
-  spotTexture,
-  texturedParts,
-  type KerbsideDeps,
-} from "../src/world/kerbside";
+import { Kerbside, SOLID, frontOf, spotTexture, type KerbsideDeps } from "../src/world/kerbside";
 import {
   BIKE_RACK,
   FENCE,

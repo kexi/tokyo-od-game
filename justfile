@@ -404,6 +404,10 @@ make-vehicle-wear-textures preview="":
 make-wear-tile:
     uv run scripts/textures/wear_tile.py
 
+# 電柱・信号・標識・屋上の設備が使う、使い込んだ材料の見本（assets/posts/textures）を手続き生成し直す
+make-post-wear:
+    uv run scripts/textures/post_wear.py
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
@@ -529,6 +533,7 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
     uv run scripts/textures/building_textures.py

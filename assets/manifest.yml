@@ -90,20 +90,25 @@ assets:
       GirderHanger）。図柄は実行時に sign-textures を貼り、部材は src/signs/mount.ts の resolveMount が伸ばす・並べる。
     kind: model
     files: [public/models/signs.glb]
-    generator: { script: scripts/blender/signs.py, recipe: make-sign-model }
+    generator: { script: [scripts/blender/signs.py, scripts/blender/post_common.py], recipe: make-sign-model }
     made_by: blender-cli
     source: >-
       自作（bpy で手続きモデリング。板の種類・形・寸法は sign-registry の plates（src/signs/plates.ts）を読む。
       寸法は道路標識、区画線及び道路標示に関する命令 別表第二と警察庁「交通規制基準」による）
     license: repo
     used_by: [src/world/signs.ts]
-    inputs: [sign-registry]
-    docs: [knowledge/sign-system.md, knowledge/car-model-blender.md, knowledge/road-markings-and-signs.md]
+    inputs: [post-parts, sign-registry]
+    docs:
+      [
+        knowledge/street-things-models.md,
+        knowledge/sign-system.md,
+        knowledge/car-model-blender.md,
+        knowledge/road-markings-and-signs.md,
+      ]
     notes: >-
       G2 から板を src/signs/plates.ts の宣言から作る（それまでは signs.py に寸法を直書き）。移したあとの出力が
       移す前の signs.glb とバイト一致することを確かめた（knowledge/sign-system.md）。ノード名は互換のため固定。
-      G4 で単位部材のノードを末尾に足した。既存のノード（板・Post・Bracket）は符号化済みの頂点までバイト一致のまま
-      （Post・Bracket はゲームでは使わなくなったが互換のため残す）。部材の径は仮定（mount.ts の MEMBER_SIZES、
+      G4 で単位部材のノードを末尾に足した。Post・Bracket はゲームでは使わなくなったが互換のため残す。2026-12-22 に裏板・支柱・金具を作り直した（板の輪郭と表の UV は同じ）。部材の径は仮定（mount.ts の MEMBER_SIZES、
       tests/signMount.test.ts が signs.py の定数と照合）。
 
   - id: human
@@ -127,13 +132,14 @@ assets:
     purpose: 交差点と単路の横断歩道の車両用 LED 3 灯横型・歩行者用 2 灯縦型の灯器、信号柱・アーム、単路の押ボタン式の柱に付ける歩行者用押ボタン箱（おまちください灯つき）。点灯はゲームがレンズの色で切り替える。右折矢印段付きは右折専用車線のある交差点に出す。縦型 3 灯と左折・直進・右折の矢印段付きの灯器も入っているが、ゲームではまだ出さない。
     kind: model
     files: [public/models/signals.glb]
-    generator: { script: scripts/blender/signals.py, recipe: make-signal-model }
+    generator:
+      { script: [scripts/blender/signals.py, scripts/blender/post_common.py], recipe: make-signal-model }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。外部の 3D 素材は使っていない）
     license: repo
     used_by: [src/world/signalModels.ts]
-    inputs: [signal-heads, signal-textures]
-    docs: [knowledge/signal-system.md, knowledge/car-model-blender.md]
+    inputs: [post-parts, signal-heads, signal-textures]
+    docs: [knowledge/street-things-models.md, knowledge/signal-system.md, knowledge/car-model-blender.md]
 
   - id: signal-heads
     name: 信号灯器の型と灯の配置
@@ -632,13 +638,17 @@ assets:
       屋上広告の骨組み・手すり・パラペット。ゲームが部品ごとにインスタンス描画する。
     kind: model
     files: [public/models/rooftop_parts.glb]
-    generator: { script: scripts/blender/rooftop_parts.py, recipe: make-rooftop-models }
+    generator:
+      {
+        script: [scripts/blender/rooftop_parts.py, scripts/blender/post_common.py],
+        recipe: make-rooftop-models,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は一般的な大きさの仮定。外部の 3D 素材・写真は使わず、メーカー名・ロゴ・文字は入れていない。屋上広告は骨組みだけで面が無い）
     license: repo
     used_by: [src/world/rooftops.ts]
-    inputs: [rooftop-parts-spec]
-    docs: [knowledge/rooftops.md]
+    inputs: [post-parts, rooftop-parts-spec]
+    docs: [knowledge/street-things-models.md, knowledge/rooftops.md]
     notes: 寸法は assets/rooftops/parts.json（src/world/rooftopSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。どの建物に何を置くかは src/world/rooftopRules.ts、置き場所は rooftopPlan.ts が決める。
 
   - id: rooftop-parts-spec
@@ -660,13 +670,17 @@ assets:
       一部の柱にだけ付く柱上変圧器と通信線の接続箱、遠景の単純な柱。ゲームが部品ごとにインスタンス描画し、柱の間に電線を張る。
     kind: model
     files: [public/models/utility_pole.glb]
-    generator: { script: scripts/blender/utility_pole.py, recipe: make-utility-pole-model }
+    generator:
+      {
+        script: [scripts/blender/utility_pole.py, scripts/blender/post_common.py],
+        recipe: make-utility-pole-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は JIS A 5373 の 14 m 柱の末口・テーパーと、総務省の資料の共用柱の図の装柱の高さ。外部の 3D 素材・写真は使わず、電力会社・通信会社の名前・ロゴ・柱番号札の文字は入れていない）
     license: repo
     used_by: [src/world/utilityPoles.ts]
-    inputs: [utility-pole-spec]
-    docs: [knowledge/utility-poles.md]
+    inputs: [post-parts, utility-pole-spec]
+    docs: [knowledge/street-things-models.md, knowledge/utility-poles.md]
     notes: 寸法は assets/poles/pole.json（src/world/utilityPoleSpec.ts から生成）から読み、glb の extras の specSha256 にその SHA-256 を書く。置き場所は src/world/utilityPoles.ts が道路網から決める。
 
   - id: utility-pole-spec
@@ -821,16 +835,21 @@ assets:
       （GantryLeg・GantryFoot）と梁の 1 m の節（GantryTruss）。ゲームが標識ごとに伸縮・反復してインスタンス描画する。
     kind: model
     files: [public/models/guide_signs.glb]
-    generator: { script: scripts/blender/guide_signs.py, recipe: make-guide-sign-model }
+    generator:
+      {
+        script: [scripts/blender/guide_signs.py, scripts/blender/post_common.py],
+        recipe: make-guide-sign-model,
+      }
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は道路標識設置基準の設置高さと一般的な F 形柱の鋼管径。外部の 3D 素材・写真は使っていない）
     license: repo
     used_by: [src/world/guideSigns.ts]
-    docs: [knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
+    inputs: [post-parts]
+    docs: [knowledge/street-things-models.md, knowledge/road-markings-and-signs.md, knowledge/sign-system.md]
     notes: >-
       板の面（GuideFace）は実行時に src/world/guideArt.ts が標識ごとに描く。腕（GuideArm）と板は長さ 1 で、ゲームが伸ばす。
       配置は G4 から src/signs/mount.ts の resolveMount（片持式 cantilever-f・路側式 double-post）。門型の部材は G6（都市高速）
-      まで使わない。既存のノードは G4 の前とバイト一致。
+      まで使わない。2026-12-22 に作り直した（寸法は同じ）。
 
   - id: mirror-charms
     name: ミラーの飾り（ぬいぐるみ・お守り）
@@ -989,6 +1008,22 @@ assets:
     source: 自作（手続き生成、シード固定）
     license: repo
     used_by: [src/world/streetWear.ts]
+    docs: [knowledge/street-things-models.md]
+
+  - id: post-parts
+    name: 電柱・信号・標識・屋上の設備の材料の見本
+    purpose: 打ち放しの柱・亜鉛めっきの鋼管・黄黒の巻き・磁器・塗った鉄・コンクリートの壁・FRP・室外機のフィンなど 19 種類の見本を、錆・雨の筋・苔・はがれ・傷を入れて 1 枚に並べた画像と、粗さ・金属の画像。5 つのモデルが同じ 1 枚を使う。
+    kind: texture
+    files: [assets/posts/textures/post_parts.jpg, assets/posts/textures/post_parts_rough.jpg]
+    generator:
+      {
+        script: [scripts/textures/post_wear.py, scripts/textures/post_cells.py, scripts/textures/fields.py],
+        recipe: make-post-wear,
+      }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真は使っていない）
+    license: repo
+    used_by: [src/world/postLook.ts]
     docs: [knowledge/street-things-models.md]
 
   - id: sign-textures

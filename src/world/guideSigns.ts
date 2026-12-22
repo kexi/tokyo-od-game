@@ -6,7 +6,6 @@ import {
   Euler,
   InstancedMesh,
   Matrix4,
-  Mesh,
   Quaternion,
   Vector3,
   type BufferGeometry,
@@ -41,6 +40,7 @@ import {
 import type { AppliedRegulations } from "./regulations";
 import type { RoadGraph } from "./roads";
 import type { Approach } from "./trafficControl";
+import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { MEMBER_NODES, resolveMount, type MemberRole } from "../signs/mount";
 import { GUIDE_POLE_KERB } from "../signs/mountAssumptions";
@@ -189,21 +189,11 @@ export class GuideSigns {
     const part = (name: string): Part[] => {
       const o = gltf.scene.getObjectByName(name);
       if (!o) throw new Error(`guide_signs.glb has no ${name}`);
-      const out: Part[] = [];
-      o.traverse((m) => {
-        const mesh = m as Mesh;
-        if (!mesh.isMesh) return;
-        // The parts are modelled at the origin; bake their node transform (the root's identity).
-        out.push({
-          geometry: mesh.geometry.clone().applyMatrix4(mesh.matrixWorld),
-          material: mesh.material as Material,
-        });
-      });
-      return out;
+      return postParts(o);
     };
     const board = part("GuideBoard");
     const face = board.find((p) => p.material.name === "GuideFace");
-    const back = board.find((p) => p.material.name === "GuideBack");
+    const back = board.find((p) => p.material.name !== "GuideFace");
     if (!face || !back) throw new Error("guide_signs.glb: GuideBoard lacks its face or back");
     // The part sizes the layout uses are src/signs/mountAssumptions.ts MEMBER_SIZES (checked against
     // guide_signs.py by tests/signMount.test.ts), not the glb's extras.

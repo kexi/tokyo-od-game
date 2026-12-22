@@ -1,8 +1,9 @@
-import { RepeatWrapping, type MeshStandardMaterial, TextureLoader } from "../gpu";
+import { type Node, RepeatWrapping, type MeshStandardMaterial, TextureLoader } from "../gpu";
 import {
   abs,
   clamp,
   exp,
+  float,
   max,
   mix,
   materialColor,
@@ -11,6 +12,7 @@ import {
   positionWorld,
   select,
   smoothstep,
+  step,
   texture,
   varying,
   vec2,
@@ -34,37 +36,50 @@ tile.anisotropy = 4;
 export type StreetWear = {
   /** How much dirt settles and runs on it: 1 for what nobody washes. */
   dirt: number;
-  /** How much of it rusts: 0 for what is no iron, 1 for bare or badly painted iron. */
-  rust: number;
+  /** How much of it rusts: 0 for what is no iron, 1 for bare or badly painted iron. A node, where one mesh holds both. */
+  rust: number | Node<"float">;
+  /** Whether mud splashes up its foot (yes, unless said): not on what hangs, nor where the mesh is stretched. */
+  splash?: boolean;
 };
 
-/**
- * Lets the city's weather lie over a material: patches of dust, runs of rain, rust, and mud splashed up
- * from the ground. They are laid by where the thing stands, so that each copy of a model is dirty in its
- * own places: a model's picture alone gives a street of machines with one and the same rust spot.
- * For things that stand still, and whose mesh begins at the ground (y = 0). Keeps the material's own
- * colour node, if it has one.
- */
-export function weathered(m: MeshStandardMaterial, { dirt, rust }: StreetWear): void {
+/** `own` (a linear colour) as the city's weather leaves it where the fragment stands: see `weathered`. */
+export function weatheredColour(own: Node<"vec3">, { dirt, rust, splash = true }: StreetWear): Node<"vec3"> {
   const at = positionWorld.add(facadeUniforms.uOrigin);
   const n = abs(normalWorldGeometry);
   const isFlat = n.y.greaterThan(0.7);
   const wall = vec2(select(n.x.greaterThan(n.z), at.z, at.x), at.y);
   const here = texture(tile, select(isFlat, at.xz, wall).div(TILE)).rgb;
-  const age = texture(tile, at.xz.div(AGE_TILE)).r.mul(0.9).add(0.45);
+  const age = ageOfPlace();
 
-  const own = m.colorNode ? vec3(m.colorNode) : materialColor.rgb;
-  const splash = exp(varying(positionGeometry).y.mul(-5));
-  // The splash is ragged: it takes the dust's patches with it.
-  const dust = here.r.mul(select(isFlat, 0.5, 0.26)).add(splash.mul(here.r.mul(0.5).add(0.22)));
+  let dust = here.r.mul(select(isFlat, 0.5, 0.26));
+  if (splash) {
+    // The splash is ragged: it takes the dust's patches with it.
+    const mud = exp(varying(positionGeometry).y.mul(-5));
+    dust = dust.add(mud.mul(here.r.mul(0.5).add(0.22)));
+  }
   const runs = select(isFlat, 0, here.g.mul(0.5));
   let colour = mix(own, vec3(...SOOT), clamp(runs.mul(age).mul(dirt), 0, 0.7));
   colour = mix(colour, vec3(...DUST), clamp(dust.mul(age).mul(dirt), 0, 0.75));
-  if (rust > 0) {
-    // An old place rusts further down the tile's scale: its patches are wider, not only darker.
-    const from = max(age.mul(-0.5 * rust).add(1.02), 0.2);
-    const eaten = smoothstep(from, from.add(0.16), here.b);
-    colour = mix(colour, vec3(...RUST).mul(here.r.mul(0.6).add(0.7)), eaten.mul(0.85));
-  }
-  m.colorNode = colour;
+  if (rust === 0) return colour;
+  // An old place rusts further down the tile's scale: its patches are wider, not only darker.
+  const share = float(rust);
+  const from = max(age.mul(share).mul(-0.5).add(1.02), 0.2);
+  const eaten = smoothstep(from, from.add(0.16), here.b).mul(step(0.01, share));
+  return mix(colour, vec3(...RUST).mul(here.r.mul(0.6).add(0.7)), eaten.mul(0.85));
+}
+
+/** How old things look where the fragment stands: 0.45 (new) … 1.35, the same over a few metres. */
+export function ageOfPlace(): Node<"float"> {
+  return texture(tile, positionWorld.add(facadeUniforms.uOrigin).xz.div(AGE_TILE)).r.mul(0.9).add(0.45);
+}
+
+/**
+ * Lets the city's weather lie over a material: patches of dust, runs of rain, rust, and mud splashed up
+ * from the ground. They are laid by where the thing stands, so that each copy of a model is dirty in its
+ * own places: a model's picture alone gives a street of machines with one and the same rust spot.
+ * For things that stand still, and whose mesh begins at the ground (y = 0) if it is splashed. Keeps the
+ * material's own colour node, if it has one.
+ */
+export function weathered(m: MeshStandardMaterial, wear: StreetWear): void {
+  m.colorNode = weatheredColour(m.colorNode ? vec3(m.colorNode) : materialColor.rgb, wear);
 }
