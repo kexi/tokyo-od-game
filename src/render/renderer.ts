@@ -18,7 +18,7 @@ export async function createRenderer(
   }
   renderer.setPixelRatio(quality.pixelRatio);
   renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.toneMapping = TONE_MAPS[TONE_MAP].three;
+  renderer.toneMapping = TONE_MAPS[TONE_MAP].curve;
   renderer.shadowMap.enabled = quality.shadows;
   const info = { backend: "webgpu", depth: "reversed", label: "graphics.runningWebgpu" } as const;
   log("renderer_ready", {

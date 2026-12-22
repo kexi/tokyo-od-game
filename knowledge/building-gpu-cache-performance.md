@@ -46,6 +46,8 @@ sources:
 
 # 何を変えたか
 
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-building-gpu`（perf-building-gpu.mjs と building-gpu-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。隠れたタイルの材質を残す理由は、今は夜の窓の通知から外さないこと。
+
 近景の建物（`Buildings.createTiles`）は `UnloadTilesPlugin` を付けていた。タイルが視野から外れると、ライブラリの `unloadTileFromGPU` が材質・その texture・geometry を dispose する。CPU の頂点データと Mesh は LRU に残り、再表示で頂点を上げ直せる。しかし three r186 は材質の dispose で、その材質の render object を捨てる（`RenderObject.onMaterialDispose`）。最後の render object が消えると、共有のシェーダーの状態（`nodeBuilderCache` の `nodeBuilderState`）も消える。太陽の影の写し（`StableShadowNode`、#147）も元の材質の dispose で捨てられる。そのため、キャッシュに残る建物が見え直すたびに、外壁の色のシェーダーと影の写しのシェーダーを組み立て直していた。geometry の dispose は頂点バッファを外し、render object の属性を外すだけ。[^dependencies] [^code]
 
 `src/world/buildingGpuUnload.ts` の `BuildingGpuUnloadPlugin` は `UnloadTilesPlugin` を継承し、`unloadTileFromGPU` で geometry だけを dispose する。表示イベント・遅延・GPU の LRU は親のまま。外壁の材質は、すでにある dispose-model の処理（CPU のタイルの破棄）で dispose する。元の glTF の材質は外壁に替えたとき（`adaptMaterial`）に捨てる。遠景（`createFarTiles`）は前から `UnloadTilesPlugin` を使わず、変えていない。[^code]

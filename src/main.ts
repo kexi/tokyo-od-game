@@ -4823,8 +4823,8 @@ async function main(): Promise<void> {
     blur.stop();
     placeFlare();
     composer.begin();
-    composer.drawWorld(scene, camera);
-    composer.street();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
     composer.present();
   };
 

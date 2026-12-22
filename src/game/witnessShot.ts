@@ -9,6 +9,7 @@ import {
   type RenderTarget,
   type Scene,
   type WebGPURenderer,
+  KEEP_PICTURE,
 } from "../gpu";
 import { log, warn } from "../log";
 import { holdShadows, sceneTarget, type FrameComposer } from "../render/frame";
@@ -588,7 +589,7 @@ export class WitnessShot {
   private draw(rw: number, rh: number): Promise<Uint8Array> {
     const target = this.target(rw, rh);
     this.renderer.setRenderTarget(target);
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.camera, KEEP_PICTURE);
     const shown = this.composer.toDisplay(target.texture, rw, rh);
     return readPixels(this.renderer, shown, rw, rh);
   }
