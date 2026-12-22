@@ -340,8 +340,8 @@ void verifyFarGround(Renderer& renderer, const City& city, const Scene& scene, c
 // The far skyline (buildings.ts's coarse tiles under facade.ts's farFacadeMaterial) on the made-up towers 3
 // to 7 km north-west, over the made-up ring, against the same ring without them, from 150 m above the car.
 // By day the towers stand out of the haze, more at their tops than at their feet, where the haze is
-// thicker; at night their windows light them above the air behind; and they are drawn with the ring and
-// not at all without it. Without the lights, the bloom and the flare.
+// thicker; at night their windows light them, at the level of the same tower drawn as the city's own; and
+// they are drawn with the ring and not at all without it. Without the lights, the bloom and the flare.
 void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, const Catalog& catalog,
                       Game& game) {
     const auto began = std::chrono::steady_clock::now();
@@ -378,6 +378,8 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const auto nightWith = shot(with, night);
     const auto dayWithout = shot(without, day);
     const auto nightWithout = shot(without, night);
+    constexpr float late = 3.5f;
+    const auto lateWith = shot(with, late), lateWithout = shot(without, late);
     shot(bare, day);
     const auto bareTiles = tiles;
     const auto luma = [](const Picture& image, size_t i) {
@@ -432,11 +434,11 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
         return c;
     };
     const auto byDay = changed(dayWith, dayWithout), atNight = changed(nightWith, nightWithout);
-    // The light the towers add at night, per pixel of the picture, back through the gamma and the film curve
-    // (Drive.metal film): close in (8°, 960 × 600: a pane some 4 pixels, lit pane by pane) and the same view
-    // at an eighth of the size (a storey under a pixel, lit as its share). As the panes average to their
-    // storey's share and the storeys to the building's, both add the same light; the towers' edges, whole
-    // pixels at the one and parts at the other, count in it by their area.
+    // The light the towers' windows add at night, per pixel of the picture, back through the gamma and the
+    // film curve (Drive.metal film): close in (8°, 960 × 600: a pane some 4 pixels, lit pane by pane) and the
+    // same view at an eighth of the size (a storey under a pixel, lit as its share). As the panes average to
+    // their storey's share and the storeys to the building's, both add the same light; the towers' edges,
+    // whole pixels at the one and parts at the other, count in it by their area.
     const auto exposed = [](int value) {
         const double y = std::min(std::pow(value / 255., 2.2), .999);
         const double a = 2.51 - 2.43 * y, b = .03 - .59 * y, c = -.14 * y;
@@ -457,20 +459,30 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     // point half way, as a view's lookAt is to lie within the loaded region (frameView).
     const tokyo::Point tower = city.center + tokyo::Point{-2450, -2450};
     const F3 towerAt = eye + (xyz(tower, 150) - eye) * .5f;
-    const auto closeIn = [&](const Scene& drawn, int width, int height) {
-        return shotAt(drawn, night, eye, towerAt, 8, width, height);
+    // The light a scene's windows add in a view: the change it makes from 3:30 to 21:15 against the same view
+    // without it. Why not its change at 21:15 alone: a quiet building's dark wall in the haze takes off more
+    // than its few lit windows add, and that is its draw, not its windows.
+    const auto windowsOf = [&](const Scene& drawn, F3 to, float fov, int width, int height) {
+        const auto view = [&](const Scene& s, float hour) {
+            return shotAt(s, hour, eye, to, fov, width, height);
+        };
+        return added(view(drawn, night), view(without, night)) -
+               added(view(drawn, late), view(without, late));
     };
-    const auto paned = added(closeIn(with, 960, 600), closeIn(without, 960, 600));
-    const auto storeyed = added(closeIn(with, 120, 75), closeIn(without, 120, 75));
+    const auto paned = windowsOf(with, towerAt, 8, 960, 600);
+    const auto storeyed = windowsOf(with, towerAt, 8, 120, 75);
     const double paneToShare = paned / std::max(storeyed, 1e-9);
-    // The same made-up tower (patternSkyline's second) 1.2 km north-west, once as the city's own building
-    // and once on the far skyline, filling a narrow view (2.9°, 960 × 600: a pane some 32 pixels, the window
-    // mask's 2nd mip level), at a quarter (a pane 8 pixels, the mask's 4th level) and at a sixteenth of the
-    // size (a pane 2 pixels, the mask's 6th level, where it was lost): the light its windows add, as the
-    // change it makes from 3:30 to 21:15 (the rest of the light on it is the city's lamps and sky, which the
-    // far skyline has not). The city's walls keep their light per pixel as they shrink, and the far copy adds
-    // as much as the near one at either size.
-    constexpr float late = 3.5f;
+    // The same over the 50° view, per pixel the towers change.
+    const double nightAdded = (added(nightWith, nightWithout) - added(lateWith, lateWithout)) *
+                              double(nightWith.width * nightWith.height) / std::max(atNight.pixels, 1);
+    // The same made-up tower (patternSkyline's second) 1.2 km north-west, as the city's own building and on
+    // the far skyline, the light its windows add as above. (1) As the city's, filling a narrow view (2.9°,
+    // 960 × 600: a pane some 32 pixels, the window mask's 2nd mip level), at a quarter of the size (a pane 8
+    // pixels, the mask's 4th level) and a sixteenth (a pane 2 pixels, its 6th level, where it was lost):
+    // the same panes lit, so the same light. (2) Whole in a 120 × 75 view, a storey and a pane under a pixel,
+    // each copy at its share: near and far alike. Why not near against far at 960 × 600: their panes are
+    // lit by draws of their own, the city's by the pane and the far skyline's by the storey (as the Web's),
+    // and on 17 storeys the draws alone set the two 1.4 times apart.
     const tokyo::Point place = car + tokyo::Point{-850, -850};
     const auto copy = far::patternTower(city.center, 1, place);
     City twin = city;
@@ -478,21 +490,18 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const Scene nearOne(twin, catalog, renderer.materials(), Scene::Usage::Render, ring);
     const Scene farOne(city, catalog, renderer.materials(), Scene::Usage::Render, ring,
                        far::skylineOf(city.center, {copy}));
-    const F3 copyAt = eye + (xyz(place, copy.bottom + 60) - eye) * .5f;
-    const auto windowsOf = [&](const Scene& drawn, int width, int height) {
-        const auto view = [&](const Scene& s, float hour) {
-            return shotAt(s, hour, eye, copyAt, 2.9f, width, height);
-        };
-        return added(view(drawn, night), view(without, night)) -
-               added(view(drawn, late), view(without, late));
-    };
-    const double nearWhole = windowsOf(nearOne, 960, 600), nearQuarter = windowsOf(nearOne, 240, 150),
-                 nearSmall = windowsOf(nearOne, 60, 38), farWhole = windowsOf(farOne, 960, 600),
-                 farSmall = windowsOf(farOne, 60, 38);
+    const F3 middleAt = eye + (xyz(place, copy.bottom + 60) - eye) * .5f;
+    const double nearWhole = windowsOf(nearOne, middleAt, 2.9f, 960, 600),
+                 nearQuarter = windowsOf(nearOne, middleAt, 2.9f, 240, 150),
+                 nearSmall = windowsOf(nearOne, middleAt, 2.9f, 60, 38);
     const double quarterKept = nearQuarter / std::max(nearWhole, 1e-9),
                  nearKept = nearSmall / std::max(nearWhole, 1e-9);
-    const double nearToFarWhole = nearWhole / std::max(farWhole, 1e-9),
-                 nearToFarSmall = nearSmall / std::max(farSmall, 1e-9);
+    const float tall = copy.top - copy.bottom;
+    const F3 wholeAt = eye + (xyz(place, copy.bottom + tall * .5f) - eye) * .5f;
+    const float wholeFov = 2 * std::atan(.65f * tall / distance(place, car)) * 180 / float(M_PI);
+    const double nearAll = windowsOf(nearOne, wholeAt, wholeFov, 120, 75),
+                 farAll = windowsOf(farOne, wholeAt, wholeFov, 120, 75);
+    const double nearToFar = nearAll / std::max(farAll, 1e-9);
     const double warmth = atNight.red / std::max(atNight.blue, 1.);
     game.prefs = prefs;
     renderer.setScene(scene);
@@ -510,15 +519,15 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
          {"skylinePanedLight", paned},
          {"skylineStoreyedLight", storeyed},
          {"skylinePaneToShare", paneToShare},
+         {"skylineNightAdded", nightAdded},
          {"skylineNearWholeLight", nearWhole},
          {"skylineNearQuarterLight", nearQuarter},
          {"skylineNearSmallLight", nearSmall},
-         {"skylineFarWholeLight", farWhole},
-         {"skylineFarSmallLight", farSmall},
          {"skylineNearQuarterKept", quarterKept},
          {"skylineNearKept", nearKept},
-         {"skylineNearToFarWhole", nearToFarWhole},
-         {"skylineNearToFarSmall", nearToFarSmall},
+         {"skylineNearAllLight", nearAll},
+         {"skylineFarAllLight", farAll},
+         {"skylineNearToFar", nearToFar},
          {"backend", renderer.backend()},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     const bool drawn = drawnTiles == uint64_t(towers->tiles.size()) && bareTiles == 0;
@@ -529,11 +538,12 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const bool sinks = byDay.lower < byDay.upper;
     if (!outlined || !sinks)
         throw std::runtime_error("The far skyline is lost in the haze by day, or its feet stand out of it");
-    // A dark wall in the haze is never brighter than the air behind it: only its windows make it so. This
-    // asks only whether they are lit, at half the 0.029 measured (0.347 over the sky's 0.318); their level is
-    // asked of the near copy below. Why not the 0.04 once asked: it was cut to the Web's lamps under the
-    // Mac's 0.5 (0.085), which lit the towers 1.6 times as bright as the walls before them.
-    const bool lit = atNight.pixels >= 100 && atNight.litLuma - atNight.darkLuma >= .015;
+    // Their windows light the towers: half the 0.021 measured per pixel they change. This asks only whether
+    // they are lit; their level is asked of the near copy below. Why not whether the towers stand above the
+    // air behind them (0.015 asked till their draws were floored): a quiet tower's dark wall in the haze
+    // takes off more than its few lit windows add, and the made-up towers' draws fell so (0.316 against
+    // the air's 0.319).
+    const bool lit = atNight.pixels >= 100 && nightAdded >= .01;
     if (!lit)
         throw std::runtime_error("The far skyline's windows are not lit at night");
     const bool even = storeyed > 0 && paneToShare > .8 && paneToShare < 1.25;
@@ -547,8 +557,7 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
         nearWhole > 0 && quarterKept > .8 && quarterKept < 1.25 && nearKept > .8 && nearKept < 1.25;
     if (!kept)
         throw std::runtime_error("The city's windows add other light as their wall shrinks on the screen");
-    const bool meets = farWhole > 0 && farSmall > 0 && nearToFarWhole > .8 && nearToFarWhole < 1.25 &&
-                       nearToFarSmall > .8 && nearToFarSmall < 1.25;
+    const bool meets = farAll > 0 && nearToFar > .85 && nearToFar < 1.15;
     if (!meets)
         throw std::runtime_error("A tower's windows add other light on the far skyline than in the city");
 }

@@ -253,12 +253,13 @@ float3 paneMean(bool home) {
     return colour*(PANE_level.x+PANE_level.y*.5);
 }
 // A building's own draw for its windows' share (facade.ts `building`: busier and quieter buildings round
-// the hour's share, by FAR_WINDOWS spread and most), of its wall tone: the city's walls and the far
-// skyline's take the same one, so a tower is as lit near as far. Why not of the tone floored, as the city's
-// pane seeds are: the hash is smooth in the tone between its rare wraps, so the city's interpolated tone
-// moves a share by some 1e-3 at most (the far skyline's tone is flat, and its pane seeds come of this).
+// the hour's share, by FAR_WINDOWS spread and most), of its wall tone floored as the city's pane seeds are:
+// the city's walls and the far skyline's take the same one, so a tower is as lit near as far. Why not of
+// the tone itself: the city's tone comes interpolated, a ulp off here and there along a wall, and the
+// hash wraps; a ulp moved 0.06 % of the draws by more than 0.1 (knowledge/far-skyline.md), each such
+// building's panes then lit pixel by pixel by one share or the other.
 float buildingDraw(float3 tone) {
-    return hash(tone.rg*float2(241.,521.));
+    return hash(floor(tone.rg*float2(241.,521.)));
 }
 float buildingShare(float3 tone,float hourShare) {
     return clamp(hourShare*(buildingDraw(tone)+WINDOWS_spread),0.,WINDOWS_most);
@@ -425,8 +426,9 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     float2 reach=0.;
     if(v.tex>0){
         float4 sample=images.sample(tileSampler,v.uv,v.tex);
-        // Before the discard, while the quad's derivatives are whole.
-        reach=windowReach(images,v.uv);
+        // Façades only (a surface's kind is flat, so its quads agree), before the discard while the quad's
+        // derivatives are whole: the ground and the leaves need no level of detail.
+        if(facadeSurface(v.kind))reach=windowReach(images,v.uv);
         if(sample.a<.46&&!facadeSurface(v.kind))discard_fragment();
         mask=sample.a;
         albedo*=sample.rgb;
@@ -551,8 +553,9 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     float2 reach=0.;
     if(v.tex!=0) {
         float4 paint=images.sample(tileSampler,v.uv,v.tex);
-        // Before the discard, while the quad's derivatives are whole.
-        reach=windowReach(images,v.uv);
+        // Façades only (a surface's kind is flat, so its quads agree), before the discard while the quad's
+        // derivatives are whole: the ground and the leaves need no level of detail.
+        if(facadeSurface(k))reach=windowReach(images,v.uv);
         if(paint.a<.46&&!facadeSurface(k))discard_fragment();
         mask=paint.a;
         albedo*=paint.rgb;
