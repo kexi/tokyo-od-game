@@ -226,26 +226,77 @@ void checkRuleBounds() {
 
 // A deck's soffit over a part, or a road under it within the clearance, leaves it out; a tank on a
 // hidden 塔屋 goes with it. Here a railway's viaduct over one building and none over the other.
+// An elevated deck's chunk along x over (0..length, z = 0), its road at `road` (tests/DeckCuts.cpp chunkOf).
+Json deckOver(float length, float road) {
+    Json st = Json::array();
+    for (const float x : {0.f, length}) {
+        const auto geo = unproject({x, 0});
+        for (int i = 0; i < rules::STATION_STRIDE; ++i)
+            st.push_back(i == rules::ST_s     ? double(x)
+                         : i == rules::ST_lon ? geo.lon
+                         : i == rules::ST_lat ? geo.lat
+                         : i == rules::ST_z   ? double(road)
+                                              : 0.);
+    }
+    return {{"structure", "viaduct"}, {"lanes", 2},  {"laneWidth", 3.25}, {"shoulderL", 1.25},
+            {"shoulderR", .75},       {"girder", 2}, {"st", st}};
+}
+// One office's roof of 30 × 10 m at 36 m under a deck whose road is at `road`, planned with `seed`.
+City underDeck(float road, uint32_t seed) {
+    City city;
+    auto b = block(rectangle(5, -5, 35, 5), 36);
+    b.record.storeys = 10;
+    b.record.seed = seed;
+    city.buildings.push_back(std::move(b));
+    city.center = {20, 0};
+    DeckCuts cuts;
+    cuts.add(deckOver(40, road), [](Point) { return true; });
+    plan(city, cuts);
+    return city;
+}
+
 void checkDecks() {
     require(standsIntoDeck(40, 41.2f, 30, 39.6f) && !standsIntoDeck(40, 41.2f, 30, 39.4f) &&
                 standsIntoDeck(40, 41.2f, 45.6f, 50) && !standsIntoDeck(40, 41.2f, 45.8f, 50),
             "a part reaching the soffit, or standing on the deck's clearance, is in the deck");
+    // The deck's soffit 0.3 m over the roof (as DeckCuts.cpp leaves a building cut under it): nothing on
+    // the roof is drawn, a tank on its 塔屋 with it.
+    int tanksOnRooms = 0, parts = 0;
+    for (uint32_t seed = 1; seed < 60; ++seed) {
+        const auto city = underDeck(36 + .3f + 2, seed);
+        for (const auto& item : city.rooftops) {
+            require(item.hidden, "a part under the deck's soffit is not drawn");
+            tanksOnRooms += int(item.part == Part::tank && item.y > 36.01f);
+            ++parts;
+        }
+    }
+    require(parts > 0 && tanksOnRooms > 0,
+            "the roofs under the deck carried parts, tanks on 塔屋 among them");
+    // A deck under the roof: within the clearance (4.5 m) of its road the parts stand in its way, past it
+    // the roof spans the deck.
+    const auto within = underDeck(36 - 4, 7), past = underDeck(36 - 5, 7);
+    require(!within.rooftops.empty() && std::all_of(within.rooftops.begin(), within.rooftops.end(),
+                                                    [](const Item& item) { return item.hidden; }),
+            "a roof within 4.5 m over a deck's road carries nothing drawn");
+    require(!past.rooftops.empty() && std::none_of(past.rooftops.begin(), past.rooftops.end(),
+                                                   [](const Item& item) { return item.hidden; }),
+            "a roof 5 m over a deck's road keeps its parts");
+
+    // A railway's viaduct across the middle of one roof, its girder's foot 0.34 m over it: the パラペット
+    // of the two sides it crosses reach into it; the other roof is left alone.
     City city;
     for (const float x : {0.f, 100.f}) {
         auto b = block(rectangle(x, 0, x + 30, 24), 36);
         b.record.storeys = 10;
         city.buildings.push_back(std::move(b));
     }
-    // A railway's viaduct across the middle of the first roof, its girder's foot 0.34 m over it: the
-    // パラペット of the two sides it crosses reach into it.
     constexpr float deck = 37.5f, line = 12;
     const RailSpan rail{{-10, line}, {40, line}, deck, deck};
     city.spans.add(0, rail.a, rail.b);
     city.rails.push_back(rail);
     city.center = {50, line};
     plan(city, DeckCuts{});
-    int under = 0, clear = 0;
-    bool isRoomHidden = false;
+    int reaching = 0, clear = 0;
     for (const auto& item : city.rooftops) {
         if (item.building != 0) {
             clear += int(!item.hidden);
@@ -255,19 +306,18 @@ void checkDecks() {
         const float top = item.y + float(part.y) * item.scale.y;
         const bool reaches = top > deck - RailSpan::depth - float(ROOFTOP_DECK_GAP_under) &&
                              std::abs(item.p.z - line) < RailSpan::halfWidth - .5f;
-        if (reaches)
-            require(item.hidden, "a part under the viaduct's girder is not drawn");
-        under += int(item.hidden);
-        const bool isRoom = item.part == Part::stair || item.part == Part::machine;
-        isRoomHidden = isRoomHidden || (isRoom && item.hidden);
-        const bool isOnRoom = item.part == Part::tank && item.y > 36.01f;
-        if (isOnRoom && isRoomHidden)
-            require(item.hidden, "a tank on a hidden 塔屋 goes with it");
+        if (!reaches)
+            continue;
+        require(item.hidden, "a part under the viaduct's girder is not drawn");
+        ++reaching;
     }
-    require(under > 0 && clear > 0, "the viaduct hides parts of the roof under it and none of the other");
+    require(reaching > 0 && clear > 0, "the viaduct hides parts of the roof under it and none of the other");
 }
 
 void checkModels(const Assets& assets) {
+    require(shadowless("roof:acSmall") && shadowless("roof:rail") && shadowless("roof:parapet") &&
+                !shadowless("roof:machine") && !shadowless("roof:billboard") && !shadowless("Parapet"),
+            "the small 室外機, the 手すり and the パラペット cast no shadow, as the Web's ROOFTOP_LOD says");
     for (const auto& part : PARTS) {
         const auto& mesh = assets.models.at(modelOf(part));
         F3 lo{1e9, 1e9, 1e9}, hi = -lo;

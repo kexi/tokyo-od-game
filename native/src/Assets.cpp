@@ -570,18 +570,27 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         }
         group->push_back(prop.object);
     }
-    // The rooftop parts within their reach (rooftops.ts ROOFTOP_LOD at the full setting), a cell's batch
-    // passed over whole when it is out of reach.
+    // The rooftop parts within their reach (rooftops.ts ROOFTOP_LOD at the full setting): a cell's batch
+    // passed over whole when it is out of reach and taken whole when it is in, each part's group looked
+    // up once.
+    std::array<std::pmr::vector<Object>*, rooftop::partCount> roofGroups{};
     for (const auto& batch : scene.rooftops) {
-        const float within = batch.reach + batch.radius;
-        if (squared(eye - batch.center) > within * within)
+        const float gap = distance(eye, batch.center);
+        if (gap > batch.reach + batch.radius)
             continue;
-        auto& group = objects[batch.model];
+        auto*& group = roofGroups[size_t(batch.part)];
+        if (!group)
+            group = &objects[batch.model];
+        const bool isWhole = gap + batch.radius < batch.reach;
+        if (isWhole) {
+            group->insert(group->end(), batch.objects.begin(), batch.objects.end());
+            continue;
+        }
         const float reach = batch.reach * batch.reach;
         for (const auto& object : batch.objects) {
             const Point at{object.transform.columns[3].x, object.transform.columns[3].z};
             if (squared(eye - at) < reach)
-                group.push_back(object);
+                group->push_back(object);
         }
     }
     if (frame.showCar)

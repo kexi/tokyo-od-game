@@ -708,7 +708,8 @@ class Builder {
             const int x = int(std::floor(item.p.x / 144)), z = int(std::floor(item.p.z / 144));
             const auto [it, added] = batches.try_emplace({x, z, int(item.part)}, scene.rooftops.size());
             if (added)
-                scene.rooftops.push_back({rooftop::modelOf(part),
+                scene.rooftops.push_back({item.part,
+                                          rooftop::modelOf(part),
                                           Point{x * 144.f + 72, z * 144.f + 72},
                                           0,
                                           float(part.reach),

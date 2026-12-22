@@ -27,6 +27,17 @@ inline const PartSpec& spec(Part part) {
 inline string modelOf(const PartSpec& part) {
     return "roof:" + string(part.name);
 }
+// Whether a model of Assets::models is a rooftop part that casts no shadow (rooftops.ts ROOFTOP_LOD: the
+// small 室外機, the 手すり and the パラペット). Why not the Web's second, shadowless mesh beyond 220 m as
+// well: the Mac's shadow passes cull by the sun's map themselves.
+inline bool shadowless(std::string_view model) {
+    constexpr std::string_view prefix = "roof:";
+    if (!model.starts_with(prefix))
+        return false;
+    const auto name = model.substr(prefix.size());
+    return std::any_of(std::begin(PARTS), std::end(PARTS),
+                       [&](const PartSpec& part) { return part.name == name && !part.shadow; });
+}
 
 // What stands on a roof (rooftopRules.ts RooftopRule).
 struct Rule {

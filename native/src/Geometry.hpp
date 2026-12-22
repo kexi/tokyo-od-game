@@ -107,6 +107,7 @@ struct Chunk {
 // Why not baked into the chunks as the buildings are: 24 to 280 triangles a part, some 440,000 over
 // 銀座, at 64 bytes a vertex (knowledge/rooftops.md).
 struct RoofBatch {
+    rooftop::Part part;
     string model;
     Point center;
     float radius = 0, reach = 0;
