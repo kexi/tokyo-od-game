@@ -349,9 +349,7 @@ export function program(
     f.line("return result;");
   }
   const readsModel = f.lines.some((line) => line !== MODEL && /\bmodel\b/.test(line));
-  const blockPerMesh = ownBlock || readsModel;
   const own = "let model=mat4x4f(params[0],params[1],params[2],params[3]);";
-  const vertexModel = blockPerMesh ? own : "let model=models[drawIndex];";
   const varyings = [
     "@builtin(position) clip:vec4f",
     "@location(0) world:vec3f",
@@ -377,6 +375,11 @@ export function program(
     return `@group(1) @binding(${i * 2}) var tex${i}:texture_${dimension}<f32>;
  @group(1) @binding(${i * 2 + 1}) var smp${i}:sampler;`;
   });
+  // Values that differ from mesh to mesh (a person's pose, body.ts) need a block for each. Known only
+  // here: the varyings above are the last to name one.
+  const posed = inputs.uniforms.some(({ source }) => source.objectUpdate);
+  const blockPerMesh = ownBlock || readsModel || posed;
+  const vertexModel = blockPerMesh ? own : "let model=models[drawIndex];";
   const vertexCode = v.lines.map((line) => (line === MODEL ? vertexModel : line)).join("\n");
   const fragmentCode = f.lines.map((line) => (line === MODEL ? (readsModel ? own : "") : line)).join("\n");
   const code = `${common}
