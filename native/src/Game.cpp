@@ -290,7 +290,8 @@ void Game::setGraphics(const GraphicsSettings& next) {
     log("graphics_changed",
         {{"graphics", toJson(next)}, {"changed", changed}, {"restart", needsRestart(graphicsLoaded, next)}});
     // 車と歩行者の数 applies at once, as 設定's 車・歩行者 switch spawns the town again. Why not wait for
-    // the next launch as the Web's reload does: the Mac's reset spawns the whole pool in one call.
+    // the next launch as the Web's reload does: the Mac's reset spawns the pool again in one call (多's cars
+    // past 普通's follow from tick's top-ups).
     const bool isRespawned = isDensityChanged && prefs.traffic;
     if (!isRespawned)
         return;

@@ -52,16 +52,21 @@ void checkTrafficDensity(const Catalog& catalog, const GraphicsSettings& standar
         return traffic;
     };
     const auto thin = spawned(few), standardPool = spawned({}), full = spawned(many);
-    require(thin.cars.size() <= size_t(62 * few.cars) && full.cars.size() <= size_t(62 * many.cars) &&
-                standardPool.cars.size() <= 62,
-            "a reset spawns no more cars than the Mac's 62 at the density's share");
+    const auto share = [](int cap, float by) { return size_t(float(cap) * by); };
+    const size_t carsAtReset = Traffic::carsAtReset;
+    require(thin.cars.size() <= share(carsAtReset, few.cars) && standardPool.cars.size() <= carsAtReset,
+            "a reset spawns no more cars than the Mac's cap at the density's share");
+    require(full.cars.size() == standardPool.cars.size(),
+            "多 spawns the same cars at a reset as 普通 (tick tops it up), so changeCity costs no more");
     // Cars only: a person drawn or not shifts the pavements' draws after it, so the people of two
     // densities are no prefix of each other.
     require(thin.cars.size() <= standardPool.cars.size() && standardPool.cars.size() <= full.cars.size(),
             "more traffic never spawns fewer cars than less");
     // + 1: a road's two pavements are filled together after the cap is checked, as before the row.
-    require(thin.people.size() <= size_t(95 * few.people) + 1 && standardPool.people.size() <= 95 + 1,
-            "少 fills the pavements to half the people the Mac's 95 allows");
+    const size_t peopleFilled = Traffic::peopleFilled;
+    require(thin.people.size() <= share(peopleFilled, few.people) + 1 &&
+                standardPool.people.size() <= peopleFilled + 1,
+            "少 fills the pavements to half the people the Mac's cap allows");
 
     Game game(catalog, city);
     game.setScreen(Screen::Road);

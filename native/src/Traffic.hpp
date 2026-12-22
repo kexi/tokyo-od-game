@@ -47,6 +47,12 @@ struct Guidance {
                    bool judged = false);
 };
 struct Traffic {
+    // The Mac's caps at 車と歩行者の数 普通 (GraphicsRules.cmake macTrafficBase), this build's own values:
+    // the cars a reset spawns up to and tick tops up to, the people on the crossings a populate fills first,
+    // all the people a populate fills to, and the count under which tick populates again.
+    static constexpr int carsAtReset = 62, carsKept = 60, crossersNear = 52, peopleFilled = 95,
+                         peopleKept = 65;
+    static constexpr int resetTries = 480;
     struct Player {
         const Pose& car;
         float speed;

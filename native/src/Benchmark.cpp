@@ -132,6 +132,8 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     Game game(catalog, city);
     // Through setGraphics rather than assigned: the game spawned its traffic when it was made, and a
     // --traffic other than 普通 spawns it again (on the default nothing changes and nothing is logged).
+    // The renderer above was made with these rows, so a row other than the default is no restart.
+    game.graphicsLoaded = opt.graphics;
     game.setGraphics(opt.graphics);
     game.action(Action::Start);
     const bool cabin = opt.preset == "cabin", moving = opt.preset != "parked";
@@ -309,7 +311,8 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     Renderer direct(catalog, RenderMode::Direct, antialias), metal(catalog, RenderMode::Metal4, antialias);
     Scene scene(city, catalog, metal.materials());
     Game game(catalog, city);
-    // As the benchmark: --traffic spawns the town's traffic again.
+    // As the benchmark: --traffic spawns the town's traffic again, and the renderers have these rows.
+    game.graphicsLoaded = opt.graphics;
     game.setGraphics(opt.graphics);
     game.action(Action::Start);
     game.guideTo(catalog.starts.at(opt.start == 0 ? 1 : 0));

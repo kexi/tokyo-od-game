@@ -5,8 +5,9 @@ cmake_minimum_required(VERSION 3.24)
 # configure's top level and the bloom action setting the 画質's rows, the Mac's 1620p reading カスタム, the
 # 画質 screen opened from 設定 and the title, its preset and row cells stepping, 戻る returning to where it
 # was opened, 車と歩行者の数 少 thinning a 普通 town at once to at most 28 cars and 48 people (47 and the
-# second pavement of the last road) without a restart, and 多 spawning more cars and people than that town's
-# 普通 (62 and 92)), each change is logged once as graphics_changed, and both streams follow their schemas.
+# second pavement of the last road) without a restart, and 多 spawning no more cars at once than 普通's 62
+# (so changeCity's reset costs no more) and then topping up past that town's 普通 cars and people (62 and
+# 92)), each change is logged once as graphics_changed, and both streams follow their schemas.
 # settings-refused.jsonl: an unknown row, value or preset, or a graphicsItem index past the rows or left out,
 # is refused with unknown_graphics, and a refused request changes nothing, not even its valid preset.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/api-settings")

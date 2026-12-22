@@ -12,13 +12,8 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
-// The Mac's caps at 車と歩行者の数 普通 (GraphicsRules.cmake macTrafficBase), this build's own values: the
-// cars a reset spawns up to and tick tops up to, the people on the crossings a populate fills first, all
-// the people a populate fills to, and the count under which tick populates again.
-constexpr int carsAtReset = 62, carsKept = 60, crossersNear = 52, peopleFilled = 95, peopleKept = 65;
-constexpr int resetTries = 480;
 // A cap at the 画質's share, truncated: a share of exactly 1 is the cap itself (the recorded scenarios
-// replay on it), and 多's 62 × 34 / 22 = 95.8 stays within the Web's share rather than above it.
+// replay on it), and 多's 60 × 34 / 22 = 92.7 stays within the Web's share rather than above it.
 size_t capped(int cap, float share) {
     return size_t(float(cap) * share);
 }
@@ -384,12 +379,12 @@ void Traffic::reset(const City& city, const Player& user, std::span<const BusLoc
     spawn(city, center + d * 31, -d, user, "traffic", 18);
     spawn(city, center + d * 49, d, user, "taxi", 25);
     spawn(city, center - d * 26, d, user, "traffic", 15);
-    // More tries for more cars: the draws land on a road and clear of the others less often as the
-    // town fills. Why never fewer: at 1 the loop must draw the same 480 as before, and below 1 the cap
-    // ends it sooner anyway.
-    const int tries = int(float(resetTries) * std::max(1.f, density.cars));
-    const size_t carCap = capped(carsAtReset, density.cars);
-    for (int i = 0; i < tries && cars.size() < carCap; ++i) {
+    // 多 spawns no more cars here than 普通 and leaves the rest to tick's top-ups (carsKept at its share, 6
+    // tries a tick). Why not all 95 at once with more tries: a reset runs on the main thread at every
+    // changeCity (each recentreDistance of driving), and 95 routed cars made that one frame about twice
+    // 普通's (median 54 ms against 25 ms, knowledge/metal-desktop.md). 少 still stops at its own share.
+    const size_t carCap = capped(carsAtReset, std::min(1.f, density.cars));
+    for (int i = 0; i < resetTries && cars.size() < carCap; ++i) {
         const auto seed = hash32(++sequence);
         const Point p = center + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
         const auto facing = heading(random01(seed + 2) * 2 * pi);
