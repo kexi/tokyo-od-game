@@ -1,21 +1,14 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
-  BoxGeometry,
-  CanvasTexture,
   Color,
-  CylinderGeometry,
   type InstancedMesh,
   type Material,
   Matrix4,
-  MeshStandardMaterial,
   Object3D,
   Quaternion,
-  SRGBColorSpace,
   Vector3,
-  type BufferGeometry,
   type Scene,
 } from "../gpu";
-import { positionGeometry, varying, vec3 } from "../gpu/shader";
 import { log } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
 import { reanchorBody } from "../physics/reanchor";
@@ -25,7 +18,7 @@ import type { CrossingState } from "./levelCrossingCycle";
 import { pointOn, type PlaceCounts, type PlacedCrossing } from "./levelCrossingPlace";
 import { RoadInstances } from "./roadInstances";
 import type { RoadGraph } from "./roads";
-import { weathered } from "./streetWear";
+import { type GearName, gearParts } from "./streetGear";
 
 /**
  * The 踏切's gear and the track either side of the street (the rails in the street itself are the
@@ -59,133 +52,19 @@ const LAMP_ON = new Color(3.2, 0.06, 0.03);
 const LAMP_OFF = new Color(0.12, 0.02, 0.02);
 /** Each lamp of the pair lights this long (s) in turn while the alarm sounds. */
 const LAMP_HALF_S = 0.5;
-const GAUGE_DEFAULT = 1.067;
 
-/**
- * Yellow and black bands on a canvas `w` × `h`: `count` pairs along its length (the longer side),
- * slanted when `diagonal`. Why a canvas and not a texture's repeat: the game's textures have none.
- */
-function stripes(
-  colours: [string, string],
-  w: number,
-  h: number,
-  count: number,
-  diagonal: boolean,
-): CanvasTexture {
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const g = canvas.getContext("2d");
-  if (g) {
-    g.fillStyle = colours[0];
-    g.fillRect(0, 0, w, h);
-    g.fillStyle = colours[1];
-    const isTall = h > w;
-    const long = isTall ? h : w;
-    const short = isTall ? w : h;
-    const band = long / count / 2;
-    const slant = diagonal ? short : 0;
-    for (let k = -short; k < long + short; k += band * 2) {
-      g.beginPath();
-      const quad: Array<[number, number]> = [
-        [k, 0],
-        [k + band, 0],
-        [k + band + slant, short],
-        [k + slant, short],
-      ];
-      quad.forEach(([a, b], n) => {
-        const [x, y] = isTall ? [b, a] : [a, b];
-        if (n === 0) g.moveTo(x, y);
-        else g.lineTo(x, y);
-      });
-      g.fill();
-    }
-  }
-  const t = new CanvasTexture(canvas);
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
-
-/** The shared parts (made on first use: the canvases need a document). */
-type Kit = {
-  post: BufferGeometry;
-  board: BufferGeometry;
-  lampBox: BufferGeometry;
-  lens: BufferGeometry;
-  gateBox: BufferGeometry;
-  arm: BufferGeometry;
-  ballast: BufferGeometry;
-  sleeper: BufferGeometry;
-  rail: BufferGeometry;
-  striped: MeshStandardMaterial;
-  crossbuck: MeshStandardMaterial;
-  black: MeshStandardMaterial;
-  armPaint: MeshStandardMaterial;
-  lensMaterial: UntonemappedBasicMaterial;
-  stone: MeshStandardMaterial;
-  wood: MeshStandardMaterial;
-  steel: MeshStandardMaterial;
-};
-
-let kit: Kit | null = null;
-function kitOf(): Kit {
-  if (kit) return kit;
-  const g = CROSSING_GEAR.value;
-  const post = new CylinderGeometry(0.08, 0.08, g.postHeight, 10);
-  post.translate(0, g.postHeight / 2, 0);
-  const board = new BoxGeometry(g.crossbuckArm, 0.2, 0.03);
-  const lampBox = new BoxGeometry(g.lampSpacing + 0.45, 0.42, 0.18);
-  const lens = new CylinderGeometry(0.15, 0.15, 0.02, 16);
-  lens.rotateX(Math.PI / 2);
-  const gateBox = new BoxGeometry(0.4, 1.1, 0.35);
-  gateBox.translate(0, 0.55, 0);
-  // The arm: 1 m long from its pivot along +X (scaled to its length), round-ish.
-  const arm = new BoxGeometry(1, 0.08, 0.06);
-  arm.translate(0.5, 0, 0);
-  const ballast = new BoxGeometry(1, 0.3, 1);
-  ballast.translate(0, -0.05, 0);
-  const sleeper = new BoxGeometry(2.0, 0.14, 0.22);
-  sleeper.translate(0, 0.12, 0);
-  const rail = new BoxGeometry(0.065, 0.15, 1);
-  rail.translate(0, 0.26, 0);
-  const tiger = stripes(["#f2c200", "#111111"], 16, 256, 9, true);
-  const armStripes = stripes(["#f2c200", "#111111"], 512, 8, 8, false);
-  kit = {
-    post,
-    board,
-    lampBox,
-    lens,
-    gateBox,
-    arm,
-    ballast,
-    sleeper,
-    rail,
-    striped: new MeshStandardMaterial({ map: tiger, roughness: 0.6 }),
-    crossbuck: new MeshStandardMaterial({
-      map: stripes(["#f5c400", "#141414"], 128, 32, 3, true),
-      roughness: 0.5,
-      emissive: new Color(0.08, 0.06, 0),
-    }),
-    black: new MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.6 }),
-    armPaint: new MeshStandardMaterial({ map: armStripes, roughness: 0.5 }),
-    lensMaterial: new UntonemappedBasicMaterial(),
-    stone: new MeshStandardMaterial({ color: 0x77736c, roughness: 1 }),
-    wood: new MeshStandardMaterial({ color: 0x8a8580, roughness: 0.9 }),
-    steel: new MeshStandardMaterial({ color: 0x9c9a96, roughness: 0.35, metalness: 0.7 }),
-  };
-  // Iron and timber that trains shake and nobody washes.
-  for (const m of [kit.striped, kit.crossbuck, kit.black]) weathered(m, { dirt: 1, rust: 0.55 });
-  weathered(kit.steel, { dirt: 0.6, rust: 0.9, splash: false });
-  for (const m of [kit.stone, kit.wood]) weathered(m, { dirt: 1.4, rust: 0.4, splash: false });
-  // The arm swings: its dirt is its own.
-  weathered(kit.armPaint, {
-    dirt: 0.9,
-    rust: 0.4,
-    splash: false,
-    on: varying(positionGeometry).mul(vec3(4, 1, 1)),
-  });
-  return kit;
-}
+const STILL_PARTS = [
+  "CrossingPost",
+  "CrossingPostShort",
+  "CrossingBoard",
+  "CrossingLamps",
+  "CrossingGate",
+  "CrossingTrack",
+] as const satisfies readonly GearName[];
+type CrossingPart = (typeof STILL_PARTS)[number] | "CrossingArm" | "CrossingLens";
+/** m of track in the model CrossingTrack. */
+const TRACK_BAY = 0.6;
+const lensMaterial = new UntonemappedBasicMaterial();
 
 export class LevelCrossings {
   private readonly instances = new RoadInstances();
@@ -210,21 +89,19 @@ export class LevelCrossings {
     counts: Pick<PlaceCounts, "noStreet" | "noTrack" | "noStop"> = { noStreet: 0, noTrack: 0, noStop: 0 },
   ): void {
     this.clear(true);
-    const k = kitOf();
     const g = CROSSING_GEAR.value;
     const { trackBeyondRoad } = CROSSING_LAYOUT.value;
     const ground = (p: Vector3) => this.groundAt(p.x, p.z) ?? 0;
     const up = new Vector3(0, 1, 0);
-    const lists = {
-      post: [] as Matrix4[],
-      board: [] as Matrix4[],
-      lampBox: [] as Matrix4[],
-      lens: [] as Matrix4[],
-      gateBox: [] as Matrix4[],
-      arm: [] as Matrix4[],
-      ballast: [] as Matrix4[],
-      sleeper: [] as Matrix4[],
-      rail: [] as Matrix4[],
+    const lists: Record<CrossingPart, Matrix4[]> = {
+      CrossingPost: [],
+      CrossingPostShort: [],
+      CrossingBoard: [],
+      CrossingLamps: [],
+      CrossingLens: [],
+      CrossingGate: [],
+      CrossingArm: [],
+      CrossingTrack: [],
     };
     /** X across (right of the facing), Y up, Z toward the viewer the part faces. */
     const facing = (toward: Vector3, at: Vector3) => {
@@ -241,20 +118,11 @@ export class LevelCrossings {
         const centre = pointOn(graph, seg, t.s, 0);
         const inStreet = half / t.sin + 0.3;
         for (const side of [1, -1]) {
-          for (let d = inStreet; d < inStreet + trackBeyondRoad; d += 0.6) {
-            const p = centre.clone().addScaledVector(t.dir, side * d);
+          for (let bay = 0; bay < Math.round(trackBeyondRoad / TRACK_BAY); bay++) {
+            const p = centre.clone().addScaledVector(t.dir, side * (inStreet + (bay + 0.5) * TRACK_BAY));
             p.y = ground(p);
-            const m = facing(t.dir, p);
-            lists.sleeper.push(m);
-          }
-          const mid = centre.clone().addScaledVector(t.dir, side * (inStreet + trackBeyondRoad / 2));
-          mid.y = ground(mid);
-          const basis = facing(t.dir, mid);
-          lists.ballast.push(basis.clone().multiply(new Matrix4().makeScale(3, 1, trackBeyondRoad)));
-          const across = new Vector3().crossVectors(up, t.dir).normalize();
-          for (const r of [1, -1]) {
-            const at = mid.clone().addScaledVector(across, (r * GAUGE_DEFAULT) / 2);
-            lists.rail.push(facing(t.dir, at).multiply(new Matrix4().makeScale(1, 1, trackBeyondRoad)));
+            // Every other bay the other way round: the same stones do not come back at each sleeper.
+            lists.CrossingTrack.push(facing(bay % 2 ? t.dir : t.dir.clone().negate(), p));
           }
         }
       }
@@ -278,74 +146,71 @@ export class LevelCrossings {
         foot.y = ground(foot);
         feet.push(foot);
         const toDriver = along.clone().negate();
-        if (c.gear.hasAlarm) lists.post.push(facing(toDriver, foot));
+        lists[c.gear.hasAlarm ? "CrossingPost" : "CrossingPostShort"].push(facing(toDriver, foot));
         // The X: two boards at ±35° (a 4th-class crossing: on a short post of the same).
         const xAt = foot.clone().setY(foot.y + (c.gear.hasAlarm ? g.crossbuckHeight : 2.2));
-        if (!c.gear.hasAlarm)
-          lists.post.push(facing(toDriver, foot).multiply(new Matrix4().makeScale(1, 2.3 / g.postHeight, 1)));
         for (const angle of [0.61, -0.61]) {
           const m = facing(toDriver, xAt.clone().addScaledVector(toDriver, 0.1)).multiply(
             new Matrix4().makeRotationZ(angle),
           );
-          lists.board.push(m);
+          lists.CrossingBoard.push(m);
         }
         if (c.gear.hasAlarm) {
           const lampAt = foot
             .clone()
             .setY(foot.y + g.lampHeight)
             .addScaledVector(toDriver, 0.12);
-          lists.lampBox.push(facing(toDriver, lampAt));
+          lists.CrossingLamps.push(facing(toDriver, lampAt));
           const right = new Vector3().crossVectors(up, toDriver).normalize();
           for (const side of [-1, 1]) {
             const lensAt = lampAt
               .clone()
               .addScaledVector(right, (side * g.lampSpacing) / 2)
               .addScaledVector(toDriver, 0.1);
-            gear.lamps.push(lists.lens.length);
-            lists.lens.push(facing(toDriver, lensAt));
+            gear.lamps.push(lists.CrossingLens.length);
+            lists.CrossingLens.push(facing(toDriver, lensAt));
           }
         }
         if (c.gear.hasArms) {
           const box = foot.clone().addScaledVector(along, -0.4);
-          lists.gateBox.push(facing(toDriver, box));
+          lists.CrossingGate.push(facing(toDriver, box));
           const width = seg.line.width;
           const length = width - 0.6 <= g.armMaxLength ? width - 0.6 : Math.min(g.armMaxLength, width / 2);
           const across = leftOfTravel(along).negate(); // from the left post toward the right
           const pivot = box.clone().setY(box.y + g.armHeight);
-          gear.arms.push({ index: lists.arm.length, pivot, across, along, length });
-          lists.arm.push(armMatrix(pivot, across, along, length, 0));
+          gear.arms.push({ index: lists.CrossingArm.length, pivot, across, along, length });
+          lists.CrossingArm.push(armMatrix(pivot, across, along, length, 0));
         }
       }
       this.gear.push(gear);
     }
-    const one = (geometry: BufferGeometry, material: Material, list: Matrix4[], shadow = true) => {
+    const place = (name: CrossingPart, as?: Material): InstancedMesh | null => {
+      const list = lists[name];
       if (list.length === 0) return null;
-      const mesh = this.instances.take(geometry, material, list.length);
-      list.forEach((m, i) => mesh.setMatrixAt(i, m));
-      mesh.frustumCulled = false;
-      mesh.castShadow = shadow;
-      this.scene.add(mesh);
-      this.meshes.push(mesh);
-      return mesh;
+      const [first] = gearParts(name).map(({ geometry, material }) => {
+        const mesh = this.instances.take(geometry, as ?? material, list.length);
+        list.forEach((m, i) => mesh.setMatrixAt(i, m));
+        mesh.frustumCulled = false;
+        mesh.castShadow = name !== "CrossingTrack" && name !== "CrossingLens";
+        this.scene.add(mesh);
+        this.meshes.push(mesh);
+        return mesh;
+      });
+      return first;
     };
-    one(k.post, k.striped, lists.post);
-    one(k.board, k.crossbuck, lists.board);
-    one(k.lampBox, k.black, lists.lampBox);
-    one(k.gateBox, k.black, lists.gateBox);
-    this.armMesh = one(k.arm, k.armPaint, lists.arm);
-    one(k.ballast, k.stone, lists.ballast, false);
-    one(k.sleeper, k.wood, lists.sleeper, false);
-    one(k.rail, k.steel, lists.rail, false);
-    this.lensMesh = one(k.lens, k.lensMaterial, lists.lens, false);
-    if (this.lensMesh) for (let i = 0; i < lists.lens.length; i++) this.lensMesh.setColorAt(i, LAMP_OFF);
+    for (const name of STILL_PARTS) place(name);
+    this.armMesh = place("CrossingArm");
+    this.lensMesh = place("CrossingLens", lensMaterial);
+    if (this.lensMesh)
+      for (let i = 0; i < lists.CrossingLens.length; i++) this.lensMesh.setColorAt(i, LAMP_OFF);
     this.instances.end();
     this.feet = feet;
     this.addColliders(feet);
     log("level_crossings_built", {
       crossings: crossings.length,
       signalled: crossings.filter((c) => c.signalled).length,
-      posts: lists.post.length,
-      arms: lists.arm.length,
+      posts: lists.CrossingPost.length + lists.CrossingPostShort.length,
+      arms: lists.CrossingArm.length,
       tracks: crossings.reduce((n, c) => n + c.tracks.length, 0),
       noStreet: counts.noStreet,
       noTrack: counts.noTrack,

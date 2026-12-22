@@ -1,6 +1,5 @@
 import {
-  ConeGeometry,
-  CylinderGeometry,
+  Euler,
   Group,
   Mesh,
   MeshStandardMaterial,
@@ -14,6 +13,7 @@ import { sharedDraco } from "../render/draco";
 import { BodyPose, prepareBody, wearBody } from "./body";
 import { type Foot, footAt, HIP_HEIGHT, hipRise, type Leg, runShare, solveLeg, strideLength } from "./gait";
 import { lookFor, PLAIN_LOOK, type HumanLook } from "./humanLook";
+import { canopyCloth, gearParts } from "./streetGear";
 
 export type HumanColors = { shirt: number; pants: number; skin: number; hair: number; umbrella: number };
 
@@ -107,17 +107,6 @@ function tint(m: Material, colors: HumanColors, look: Readonly<HumanLook>): Mate
   return t;
 }
 
-const umbrellaMaterials = new Map<number, MeshStandardMaterial>();
-const umbrellaMaterial = (color: number) => {
-  let m = umbrellaMaterials.get(color);
-  if (!m) {
-    m = new MeshStandardMaterial({ color, roughness: 0.6 });
-    umbrellaMaterials.set(color, m);
-  }
-  return m;
-};
-const shaftMaterial = new MeshStandardMaterial({ color: 0x222222, roughness: 0.5 });
-
 const ARM_SPLAY = 0.06;
 
 /** The pivots of figure.py's figure, right (−X) first; body.py's ankles. */
@@ -128,6 +117,24 @@ const PIVOTS = {
   knee: [0, -0.42, 0.012],
   ankle: [0, -0.355, -0.016],
 } as const;
+
+/**
+ * How an umbrella is held: the right elbow by the ribs, the hand up in front of the shoulder, and the shaft
+ * leaning back and in from there so that the canopy is over the head, not beside it. `at` puts the grip of
+ * street_gear.glb's Umbrella (its shaft on x = z = 0) in the curl of the hand, which is 0.315 m below the elbow.
+ */
+export const UMBRELLA = (() => {
+  const [arm, forearm] = [-0.2, -2.1];
+  const lean = new Euler(-0.27, 0, -0.12);
+  const turned = (x: number, y: number, z: number, by: Euler) =>
+    new Vector3(x, y, z).applyQuaternion(new Quaternion().setFromEuler(by));
+  const [x, y, z] = PIVOTS.shoulder;
+  const hand = turned(0.028, -0.315, 0, new Euler(forearm, 0, 0)).add(new Vector3(...PIVOTS.elbow));
+  const at = turned(hand.x, hand.y, hand.z, new Euler(arm, 0, -ARM_SPLAY))
+    .add(new Vector3(-x, y, z))
+    .sub(turned(0, 1.43, 0, lean));
+  return { arm, forearm, lean, at };
+})();
 
 /** A person's joints, hanging from one another: what every pose turns, and what the body bends by. */
 export function createJoints() {
@@ -182,14 +189,17 @@ export function createHuman(
   body.scale.x = look.width;
 
   const umbrella = new Group();
-  const canopy = new Mesh(new ConeGeometry(0.55, 0.25, 12, 1, true), umbrellaMaterial(colors.umbrella));
-  canopy.position.y = 2.05;
-  const shaft = new Mesh(new CylinderGeometry(0.01, 0.01, 0.7), shaftMaterial);
-  shaft.position.y = 1.75;
-  umbrella.add(canopy, shaft);
-  umbrella.position.x = -0.2; // held in the right hand (−X)
+  for (const { geometry, material } of gearParts("Umbrella")) {
+    const isCloth = material.name === "Canopy";
+    const part = new Mesh(geometry, isCloth ? canopyCloth(colors.umbrella) : material);
+    part.castShadow = isCloth;
+    part.userData.shared = true;
+    umbrella.add(part);
+  }
+  umbrella.position.copy(UMBRELLA.at);
+  umbrella.rotation.copy(UMBRELLA.lean);
   umbrella.visible = false;
-  root.add(umbrella);
+  body.add(umbrella); // the arm that holds it is the body's: they sway together
 
   root.scale.setScalar(height);
   return { root, body, legs, shins, arms, forearms, feet, umbrella, skirt, splay: ARM_SPLAY };
@@ -247,8 +257,8 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
     h.skirt.scale.z = Math.max(1, reach / 0.205);
   }
   if (holdingUmbrella) {
-    h.arms[0].rotation.x = -0.45;
-    h.forearms[0].rotation.x = -1.35;
+    h.arms[0].rotation.x = UMBRELLA.arm;
+    h.forearms[0].rotation.x = UMBRELLA.forearm;
   }
   const turns = phase / (2 * Math.PI) - 0.25;
   // Leaning into a run about the hips, which stay over the feet.

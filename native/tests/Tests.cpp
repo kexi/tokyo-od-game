@@ -503,7 +503,7 @@ void checkCabinLayout(const fs::path& root) {
                 std::abs(physics::rideHeight + cabin.eye.y - ground) < .002f,
             "the driver's eye is cockpit.glb's DriverEye, 1.211 m above the road at the ride height");
     const auto& glass = cabin.glass;
-    require(std::abs(glass.size.x - 1.4719f) < 1e-4f && std::abs(glass.size.y - .837f) < 1e-4f &&
+    require(std::abs(glass.size.x - 1.472f) < 1e-4f && std::abs(glass.size.y - .8371f) < 1e-4f &&
                 std::abs(simd_length(glass.normal) - 1) < .001f &&
                 std::abs(simd_dot(glass.u, glass.v)) < .001f,
             "the windshield's frame comes from its extras");
@@ -514,7 +514,7 @@ void checkCabinLayout(const fs::path& root) {
                 simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
             "the windshield's corner and axes match the glass the rain shader draws on");
     const auto& right = cabin.blades[0];
-    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.53f) < 1e-4f &&
+    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.52f) < 1e-4f &&
                 std::abs(right.rIn - .145f) < 1e-4f && std::abs(right.rOut - .795f) < 1e-4f &&
                 cabin.blades[1].sweepDeg == 84,
             "the wiper blades are read right then left, as rainGlass.ts lists them");

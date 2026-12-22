@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   GLASS_H,
@@ -26,6 +27,37 @@ const onBlade = (b: number, r: number, phi: number): [number, number] => {
   const [ox, oy] = WIPER_BLADES[b].pivot;
   return [ox - Math.cos(phi) * r, oy + Math.sin(phi) * r];
 };
+
+/** The numbers cockpit.py wrote beside the windscreen and the wipers, from the glb's JSON chunk. */
+const cockpitExtras = (): Record<string, Record<string, number[] & number>> => {
+  const glb = readFileSync("public/models/cockpit.glb");
+  const { nodes } = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12)));
+  return Object.fromEntries(nodes.map((n: { name: string; extras?: object }) => [n.name, n.extras ?? {}]));
+};
+
+// The Mac app reads both sides and holds them to 1e-4, so a rebuilt cabin has to bring its numbers here.
+describe("rain on the windscreen: the glass it falls on", () => {
+  const model = cockpitExtras();
+
+  it("is the size of the windscreen in cockpit.glb", () => {
+    const [w, h] = model.Windshield.size_m;
+    expect(GLASS_W).toBeCloseTo(w, 5);
+    expect(GLASS_H).toBeCloseTo(h, 5);
+  });
+
+  it.each([
+    ["WiperArm_R", 0],
+    ["WiperArm_L", 1],
+  ] as const)("wipes where %s of cockpit.glb does", (name, i) => {
+    const arm = model[name];
+    const blade = WIPER_BLADES[i];
+    expect(blade.pivot[0]).toBeCloseTo(arm.pivot_uv[0] * GLASS_W, 5);
+    expect(blade.pivot[1]).toBeCloseTo(arm.pivot_uv[1] * GLASS_H, 5);
+    expect(blade.park).toBeCloseTo((arm.park_dir_deg * Math.PI) / 180, 5);
+    expect(blade.sweep).toBeCloseTo((arm.sweep_deg * Math.PI) / 180, 5);
+    expect([blade.rIn, blade.rOut]).toEqual(arm.blade_r_m);
+  });
+});
 
 describe("rain on the windscreen: drop physics", () => {
   it("merges touching drops into one with the summed volume", () => {

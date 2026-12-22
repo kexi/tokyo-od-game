@@ -64,7 +64,7 @@ root = empty("PortableOrbis")
 def finish(m, name, smooth=False):
     ob = m.obj(name, smooth=smooth)
     ob.parent = root
-    pc.mark_sharp(ob, 40)
+    pc.mark_sharp(ob, 32)
     return ob
 
 
@@ -84,17 +84,47 @@ for k in range(3):
     a = math.radians(90 + 120 * k)
     foot = Vector((FOOT_R * math.cos(a), 0.03, FOOT_R * math.sin(a)))
     top = Vector((0.05 * math.cos(a), HUB_Y, 0.05 * math.sin(a)))
-    m.tube(foot, top, LEG_R, LEG_R * 1.25, "TripodMetal", segs=6)
-    m.tube(foot - Vector((0, 0.03, 0)), foot + Vector((0, 0.03, 0)), 0.026, 0.024, "Rubber", segs=6)
-m.tube((0, HUB_Y - 0.04, 0), (0, HUB_Y + 0.03, 0), 0.075, 0.075, "TripodMetal", segs=10)  # hub casting
-m.tube((0, HUB_Y - 0.32, 0), (0, COLUMN_TOP, 0), 0.022, 0.022, "TripodMetal", segs=8)  # centre column
-m.box((0, COLUMN_TOP + 0.025, 0), (0.16, 0.05, 0.14), "TripodMetal")  # pan plate
+    # Two sections: the lower one slides in the upper, held by a clamp with a wing screw.
+    knee = foot.lerp(top, 0.52)
+    m.tube(foot, knee, LEG_R * 0.8, LEG_R * 0.8, "CaseAlu", segs=10)
+    m.tube(foot.lerp(top, 0.47), top, LEG_R * 1.15, LEG_R * 1.3, "TripodMetal", segs=10)
+    m.tube(foot.lerp(top, 0.455), foot.lerp(top, 0.515), LEG_R * 1.75, LEG_R * 1.75, "HousingDark", segs=10)
+    side = (top - foot).cross(Vector((0, 1, 0))).normalized()
+    m.tube(knee, knee + side * 0.05, 0.007, 0.007, "CaseAlu", segs=6)
+    m.box(knee + side * 0.052, (0.03, 0.03, 0.03), "HousingDark", bevel=0.01)
+    # Spreader to the centre column, so the feet do not slide.
+    m.tube(foot.lerp(top, 0.6), Vector((0, HUB_Y - 0.3, 0)), 0.006, 0.006, "CaseAlu", segs=6)
+    m.tube(foot - Vector((0, 0.03, 0)), foot + Vector((0, 0.03, 0)), 0.03, 0.022, "Rubber", segs=12)
+m.tube((0, HUB_Y - 0.04, 0), (0, HUB_Y + 0.03, 0), 0.075, 0.068, "TripodMetal", segs=20)  # hub casting
+m.tube((0, HUB_Y + 0.03, 0), (0, HUB_Y + 0.045, 0), 0.05, 0.05, "CaseAlu", segs=20)  # pan ring
+m.tube((0.06, HUB_Y, 0.03), (0.12, HUB_Y - 0.01, 0.06), 0.008, 0.006, "TripodMetal", segs=8)  # pan lock
+m.ellipsoid((0.125, HUB_Y - 0.01, 0.0625), (0.014, 0.014, 0.014), "Rubber", segs=10, rows=6)
+m.tube((0, HUB_Y - 0.32, 0), (0, COLUMN_TOP, 0), 0.022, 0.022, "TripodMetal", segs=14)  # centre column
+m.box((0, COLUMN_TOP + 0.025, 0), (0.16, 0.05, 0.14), "TripodMetal", bevel=0.01)  # pan plate
 
 # ---------------------------------------------------------------------------- head
-m.box((0, HEAD_Y, 0), (HEAD_W, HEAD_H, HEAD_D), "Housing", rot=yaw)
+m.box((0, HEAD_Y, 0), (HEAD_W, HEAD_H, HEAD_D), "Housing", rot=yaw, bevel=0.022, segs=3)
+# Where the cast front is screwed onto the body: a gasket line all round.
+m.box(head((0, 0, HEAD_D / 2 - 0.055)), (HEAD_W + 0.003, HEAD_H + 0.003, 0.006), "HousingDark", rot=yaw, bevel=0.002)
+for sx in (-1, 1):
+    for sy in (-1, 1):
+        at = (sx * (HEAD_W / 2 - 0.022), sy * (HEAD_H / 2 - 0.022))
+        m.tube(head((*at, HEAD_D / 2 - 0.002)), head((*at, HEAD_D / 2 + 0.004)), 0.007, 0.006, "CaseAlu", segs=8)
+# Cooling louvres and the connector panel on the back.
+for k in range(5):
+    m.box(head((0.1, 0.06 - k * 0.022, -HEAD_D / 2)), (0.15, 0.008, 0.012), "HousingDark", rot=yaw, bevel=0.003)
+for k in range(3):
+    m.tube(
+        head((-0.14 + k * 0.05, -0.07, -HEAD_D / 2 + 0.004)),
+        head((-0.14 + k * 0.05, -0.07, -HEAD_D / 2 - 0.022)),
+        0.014,
+        0.014,
+        "CaseAlu",
+        segs=12,
+    )
 zf = HEAD_D / 2 + 0.004
 # Camera window (left of the front, kerb side) with a dark bezel, under a sun hood.
-m.box(head((-0.11, 0.02, HEAD_D / 2)), (0.2, 0.17, 0.012), "HousingDark", rot=yaw)
+m.box(head((-0.11, 0.02, HEAD_D / 2)), (0.2, 0.17, 0.012), "HousingDark", rot=yaw, bevel=0.004)
 m.face(
     [
         head((-0.2, -0.055, zf + 0.004)),
@@ -105,18 +135,29 @@ m.face(
     "CameraGlass",
     facing=yaw @ Vector((0, 0, 1)),
 )
-m.box(head((-0.11, 0.125, HEAD_D / 2 + 0.06)), (0.24, 0.012, 0.13), "Housing", rot=yaw)  # sun hood
+m.box(head((-0.11, 0.125, HEAD_D / 2 + 0.06)), (0.24, 0.01, 0.13), "Housing", rot=yaw, bevel=0.004)  # sun hood
+for x in (-0.228, 0.008):
+    m.box(head((x, 0.095, HEAD_D / 2 + 0.045)), (0.006, 0.06, 0.1), "Housing", rot=yaw, bevel=0.002)
 # The radar's flat face (right of the front, road side).
-m.box(head((0.12, -0.005, HEAD_D / 2 + 0.006)), (0.18, 0.2, 0.012), "RadarFace", rot=yaw)
+m.box(head((0.12, -0.005, HEAD_D / 2 + 0.006)), (0.18, 0.2, 0.014), "RadarFace", rot=yaw, bevel=0.006)
 # Carry handles on the sides.
 for x in (-HEAD_W / 2 - 0.02, HEAD_W / 2 + 0.02):
-    m.box(head((x, 0.0, 0.0)), (0.025, 0.05, 0.2), "HousingDark", rot=yaw)
+    grip = math.copysign(0.012, x)
+    m.tube(head((x + grip, 0.0, -0.085)), head((x + grip, 0.0, 0.085)), 0.011, 0.011, "Rubber", segs=10)
+    for z in (-0.085, 0.085):
+        m.box(head((x - grip * 0.2, 0.0, z)), (0.045, 0.024, 0.016), "HousingDark", rot=yaw, bevel=0.005)
 
 # ---------------------------------------------------------------------------- strobe housing
-m.box((0, HEAD_Y + HEAD_H / 2 + 0.015, 0), (0.12, 0.03, 0.12), "TripodMetal", rot=yaw)  # mount
-m.box(head((0.04, STROBE_Y - HEAD_Y, -0.01)), (STROBE_W, STROBE_H, STROBE_D), "Housing", rot=yaw)
+m.box((0, HEAD_Y + HEAD_H / 2 + 0.015, 0), (0.12, 0.03, 0.12), "TripodMetal", rot=yaw, bevel=0.006)  # mount
+m.box(head((0.04, STROBE_Y - HEAD_Y, -0.01)), (STROBE_W, STROBE_H, STROBE_D), "Housing", rot=yaw, bevel=0.018, segs=3)
 zs = -0.01 + STROBE_D / 2
-m.box(head((0.04, STROBE_Y - HEAD_Y, zs + 0.006)), (STROBE_W - 0.02, STROBE_H - 0.02, 0.012), "HousingDark", rot=yaw)
+m.box(
+    head((0.04, STROBE_Y - HEAD_Y, zs + 0.006)),
+    (STROBE_W - 0.02, STROBE_H - 0.02, 0.012),
+    "HousingDark",
+    rot=yaw,
+    bevel=0.005,
+)
 lens = Mesh(["Strobe"])
 lw, lh = STROBE_W / 2 - 0.025, STROBE_H / 2 - 0.022
 ly = STROBE_Y - HEAD_Y
@@ -134,7 +175,14 @@ lens.face(
 
 # ---------------------------------------------------------------------------- ground case and cable
 cx, cy, cz = CASE_AT
-m.box(CASE_AT, CASE, "CaseAlu")
+m.box(CASE_AT, CASE, "CaseAlu", bevel=0.012)
+# Pressed ribs in its sides, and two latches with their keepers.
+for k in range(5):
+    y = cy - 0.11 + k * 0.045
+    m.box((cx, y, cz), (CASE[0] + 0.007, 0.01, CASE[2] - 0.05), "CaseAlu", bevel=0.004)
+    m.box((cx, y, cz), (CASE[0] - 0.07, 0.01, CASE[2] + 0.007), "CaseAlu", bevel=0.004)
+for dx in (-0.12, 0.12):
+    m.box((cx + dx, CASE[1] - 0.045, cz + CASE[2] / 2 + 0.008), (0.03, 0.055, 0.012), "TripodMetal", bevel=0.004)
 for dx in (-1, 1):
     for dz in (-1, 1):
         # Corner guards.
@@ -142,8 +190,11 @@ for dx in (-1, 1):
             (cx + dx * (CASE[0] / 2 - 0.012), cy, cz + dz * (CASE[2] / 2 - 0.012)),
             (0.03, CASE[1] + 0.006, 0.03),
             "TripodMetal",
+            bevel=0.006,
         )
-m.box((cx, CASE[1] + 0.03, cz), (0.16, 0.025, 0.03), "Rubber")  # handle
+m.tube((cx - 0.075, CASE[1] + 0.035, cz), (cx + 0.075, CASE[1] + 0.035, cz), 0.012, 0.012, "Rubber", segs=10)
+for dx in (-0.075, 0.075):
+    m.box((cx + dx, CASE[1] + 0.02, cz), (0.014, 0.045, 0.022), "TripodMetal", bevel=0.004)  # handle
 m.box((cx, CASE[1] - 0.04, cz + CASE[2] / 2 + 0.004), (CASE[0] - 0.06, 0.012, 0.008), "TripodMetal")  # lid seam
 # Cable: from the case's top up the back leg to the head's underside.
 back = math.radians(90 + 120 * 2)
@@ -154,10 +205,21 @@ pts = [
     Vector((0.08 * math.cos(back), 0.95, 0.08 * math.sin(back))),
     Vector((0.0, HEAD_Y - HEAD_H / 2 - 0.01, -0.08)),
 ]
-for a, b in zip(pts, pts[1:], strict=False):
-    m.tube(a, b, 0.008, 0.008, "Rubber", segs=5)
+# A curve through the points (Catmull-Rom): a cable hangs, it does not break at corners.
+curve = []
+padded = [pts[0], *pts, pts[-1]]
+for i in range(1, len(padded) - 2):
+    p0, p1, p2, p3 = padded[i - 1 : i + 3]
+    for k in range(6):
+        t = k / 6
+        curve.append(
+            0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t**2 + (3 * p1 - p0 - 3 * p2 + p3) * t**3)
+        )
+curve.append(pts[-1])
+for a, b in zip(curve, curve[1:], strict=False):
+    m.tube(a, b, 0.008, 0.008, "Rubber", segs=6, caps=False)
 
-finish(m, "PortableUnit")
+finish(m, "PortableUnit", smooth=True)
 lens_ob = lens.obj("PortableLens")
 lens_ob.parent = root
 
