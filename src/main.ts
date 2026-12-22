@@ -124,6 +124,8 @@ import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
+import { loadChainParts } from "./world/chainParts";
+import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
@@ -764,6 +766,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStreetGear(),
     loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
@@ -1967,7 +1970,10 @@ async function main(): Promise<void> {
     onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
-  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  if (!isChainSpotsOff) {
+    void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+    void loadChainParts().then((parts) => chainSpots.setModels(parts));
+  }
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);

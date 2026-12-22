@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildRows, chainOf, outlineOf } from "../scripts/chain-spots";
-import { cellUv, GeometryWriter } from "../src/world/chainSpots";
+import { cellUv, GeometryWriter } from "../src/world/chainGeometry";
 import {
   CHAIN_ART,
   CHAIN_ART_PATH,

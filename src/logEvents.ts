@@ -178,6 +178,10 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   /** src/world/kerbside.ts could not load public/models/kerbside.glb: the kerbsides stay empty. */
   kerbside_model_failed: failedWith(),
+  /** src/world/streetGear.ts could not load public/models/street_gear.glb: plain boxes stand in for the lamps, crossings and umbrellas. */
+  street_gear_model_failed: failedWith(),
+  /** src/world/chainParts.ts could not load public/models/chain_parts.glb: the chains' places stay plain boxes. */
+  chain_parts_model_failed: failedWith(),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */

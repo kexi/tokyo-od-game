@@ -1,15 +1,7 @@
-import {
-  CylinderGeometry,
-  Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  PointLight,
-  SphereGeometry,
-  Vector3,
-  type Scene,
-} from "../gpu";
+import { Mesh, MeshBasicMaterial, PointLight, SphereGeometry, Vector3, type Scene } from "../gpu";
 import { animateHuman, createHuman, disposeHuman, type HumanModel } from "../world/human";
 import { phasePerMetre } from "../world/gait";
+import { gearParts } from "../world/streetGear";
 import { retireObject } from "../render/retire";
 
 /**
@@ -38,8 +30,6 @@ const LEAVE_M = 45;
 const GONE_M = 1;
 
 const UNIFORM = 0x9be3c4; // peppermint green
-const capMaterial = new MeshStandardMaterial({ color: 0x7fd0ae, roughness: 0.7 });
-const terminalMaterial = new MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.5 });
 
 export class ParkingPatrol {
   private officers: Officer[] = [];
@@ -166,20 +156,16 @@ export class ParkingPatrol {
         },
         0.98,
       );
-      // Cap (with the uniform's colour) and the handheld terminal.
-      // The hair reaches y 1.785 (human.glb); the crown sits down over it.
-      const cap = new Mesh(new CylinderGeometry(0.1, 0.106, 0.088, 16), capMaterial);
-      cap.position.set(0, 1.752, -0.008);
-      cap.scale.z = 1.12;
-      const brim = new Mesh(
-        new CylinderGeometry(0.105, 0.105, 0.01, 14, 1, false, -Math.PI / 2, Math.PI),
-        capMaterial,
-      );
-      brim.position.set(0, 1.714, 0.058);
-      const terminal = new Mesh(new CylinderGeometry(0.035, 0.035, 0.16, 6), terminalMaterial);
-      terminal.position.set(0, -0.26, 0.05);
-      model.forearms[0].add(terminal);
-      model.root.add(cap, brim);
+      for (const [name, on] of [
+        ["WardenCap", model.root],
+        ["WardenTerminal", model.forearms[0]],
+      ] as const)
+        for (const { geometry, material } of gearParts(name)) {
+          const part = new Mesh(geometry, material);
+          part.castShadow = true;
+          part.userData.shared = true;
+          on.add(part);
+        }
       model.root.position.copy(start).addScaledVector(along, -side * k * 1.2);
       this.scene.add(model.root);
       this.officers.push({ model, phase: k * 1.7 });
