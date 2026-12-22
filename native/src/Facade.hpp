@@ -31,6 +31,12 @@ struct Illumination {
 void readRecord(Building& building, const Json& batch, size_t id);
 Facade select(const Record& record, float height, double styleDraw, double shopDraw);
 Facade facade(const Building& building);
+// A building's walls' tone (sRGB multipliers of its façade image) from its place's seed, its roof's colour
+// and how far a face may lean from flat and still be roof (|normal.y| above it): the town's
+// (Geometry.cpp building) and the far skyline's alike, so a tower reads the same near and far.
+std::array<float, 3> wallTone(uint32_t seed);
+inline constexpr unsigned roofColour = 0x969690;
+inline constexpr float roofSlope = .55f;
 Illumination lighting(float hour, bool dayOff);
 } // namespace district
 } // namespace tokyo

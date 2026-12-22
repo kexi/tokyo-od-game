@@ -16,6 +16,7 @@
 #include "KerbsideRules.hpp"
 #include "LaneClearance.hpp"
 #include "Link.hpp"
+#include "LogCapture.hpp"
 #include "Models.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
@@ -27,6 +28,7 @@
 #include "Seasons.hpp"
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
+#include "Tileset.hpp"
 #include <fstream>
 #include <unistd.h>
 
@@ -105,9 +107,10 @@ void checkSizes() {
             "desktop and test windows start in full HD independently of their point size");
     require(fitWindow(1440, 900) == Resolution{1728, 1080} && fitWindow(1200, 500) == Resolution{1920, 800},
             "full screen and window resizing preserve aspect ratio");
-    require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
-                fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
-            "the quality setting can override the default pixel budget");
+    require(fitWindow(1280, 720, resolutionFor(100)) == Resolution{1280, 720} &&
+                fitWindow(1280, 720, resolutionFor(225)) == Resolution{2880, 1620} &&
+                fitWindow(1440, 900, resolutionFor(75)) == Resolution{864, 540},
+            "the quality setting can override the default pixel budget, keeping the window's aspect");
 }
 void checkOptics(const fs::path& root) {
     using namespace optics;
@@ -2746,6 +2749,305 @@ void checkFarGround(const Catalog& catalog, const City& city) {
                 "far ground: with it the city closes on it and draws every building loaded");
     }
 }
+// A tile of a tileset as the Web's farCity.test.ts writes one: its error, children and a model or none.
+Json skylineNode(float error, vector<Json> children = {}, const char* uri = "data/x.b3dm") {
+    Json t = {{"geometricError", error}, {"children", Json::array()}};
+    if (uri)
+        t["content"] = {{"uri", uri}};
+    for (auto& c : children)
+        t["children"].push_back(std::move(c));
+    return t;
+}
+vector<float> skylineContents(const Json& t) {
+    vector<float> out;
+    const bool model = t.contains("content") && t.at("content").value("uri", "").ends_with(".b3dm");
+    if (model)
+        out.push_back(t.at("geometricError").get<float>());
+    for (const auto& c : arrayOf(t, "children")) {
+        const auto below = skylineContents(c);
+        out.insert(out.end(), below.begin(), below.end());
+    }
+    return out;
+}
+// The far skyline keeps each municipality to its coarse levels (buildings.ts pruneTree, the Web's own cases
+// from farCity.test.ts): 港区's root and its coarser children, nothing finer than the minimum error, and
+// none of 台東区, whose first content is already the full detail. The walk follows the Web's TilesRenderer
+// (traverseFunctions.js): it refines past the screen error, passes through a tile as coarse as the nearest
+// ancestor it may stop at (港区's root and a child share 453.677 m) without drawing it, and reads nothing
+// beyond the radius.
+void checkSkylinePrune() {
+    const auto minato = [] {
+        return skylineNode(
+            454, {skylineNode(408, {skylineNode(250, {skylineNode(0)}), skylineNode(120, {skylineNode(0)})}),
+                  skylineNode(247, {skylineNode(160, {skylineNode(0)}), skylineNode(170, {skylineNode(0)})}),
+                  skylineNode(236, {skylineNode(67, {skylineNode(0)})}),
+                  skylineNode(454, {skylineNode(222, {skylineNode(0)})})});
+    };
+    auto kept = minato();
+    far::pruneTree(kept, 150);
+    auto errors = skylineContents(kept);
+    std::sort(errors.rbegin(), errors.rend());
+    require(errors == vector<float>{454, 454, 408, 247, 236, 222, 170, 160},
+            "far skyline: 港区 keeps its root and the children no finer than 150 m");
+    auto coarsest = minato();
+    far::pruneTree(coarsest, 200);
+    const auto least = skylineContents(coarsest);
+    require(*std::min_element(least.begin(), least.end()) >= 200, "far skyline: 200 m keeps nothing finer");
+    auto taito = skylineNode(
+        1e30f,
+        {skylineNode(1e30f, {skylineNode(64, {skylineNode(16)}), skylineNode(32, {skylineNode(16)})},
+                     nullptr)},
+        nullptr);
+    far::pruneTree(taito);
+    require(skylineContents(taito).empty(), "far skyline: 台東区's full detail is left out");
+    // A region round a place `metres` east of the origin, 200 m across.
+    const auto region = [](float east) {
+        const auto lo = unproject({east - 100, 100}), hi = unproject({east + 100, -100});
+        return Json{{"region", {lo.lon * rad, lo.lat * rad, hi.lon * rad, hi.lat * rad, 0, 100}}};
+    };
+    const std::function<Json(Json, float)> placed = [&](Json tile, float east) {
+        tile["boundingVolume"] = region(east);
+        for (auto& c : tile["children"])
+            c = placed(c, east);
+        return tile;
+    };
+    const auto walked = [](const Json& root) {
+        vector<far::SkylineFile> files;
+        far::coarseFiles(root, "https://example.invalid/", {}, files);
+        vector<float> out(files.size());
+        std::transform(files.begin(), files.end(), out.begin(), [](const auto& f) { return f.error; });
+        return out;
+    };
+    // 15 km off a 454 m tile is 31 px, under the 40 px target: it stops there, a child as coarse or not, as
+    // the Web's TilesRenderer stops (traverseFunctions.js canTraverse looks at the tile's own error only).
+    const auto far15 = 15000.f;
+    require(walked(placed(skylineNode(454, {skylineNode(300)}), far15)) == vector<float>{454},
+            "far skyline: a tile under the screen error stops the walk");
+    require(walked(placed(skylineNode(454, {skylineNode(454), skylineNode(300)}), far15)) ==
+                vector<float>{454},
+            "far skyline: a child as coarse as its parent does not refine a parent under the screen error");
+    require(walked(placed(skylineNode(454, {skylineNode(300)}), 0)) == vector<float>{300},
+            "far skyline: round the place the finer level replaces the coarser");
+    // Round the place a child as coarse as its parent is passed through (unconditionallyRefine): as a leaf it
+    // is not drawn, and its own children are refined past it whatever their distance.
+    require(walked(placed(skylineNode(454, {skylineNode(454), skylineNode(300)}), 0)) == vector<float>{300},
+            "far skyline: an as-coarse leaf is passed through and not drawn");
+    require(walked(placed(skylineNode(454, {skylineNode(454, {skylineNode(222)}), skylineNode(300)}), 0)) ==
+                vector<float>{222, 300},
+            "far skyline: under an as-coarse tile the finer level is drawn");
+    // A group without content stops under the target as a model does, so 15 km off it draws nothing.
+    require(walked(placed(skylineNode(454, {skylineNode(300)}, nullptr), far15)).empty(),
+            "far skyline: a group under the screen error draws nothing");
+    // A ward's root answers to the joined root (planSkyline's `conditional`): as coarse as it, it is passed.
+    {
+        vector<far::SkylineFile> files;
+        far::coarseFiles(placed(skylineNode(454, {skylineNode(300)}), far15), "https://example.invalid/", {},
+                         files, {.conditional = 454});
+        require(files.size() == 1 && files[0].error == 300,
+                "far skyline: a root as coarse as the joined root is passed through");
+    }
+    // Under an ADD parent (a ward's root under its pointer, 500 m) the tile is left where the parent already
+    // meets the target there: 15 km off 500 m is 34 px (traverseFunctions.js markUsedTiles), 5 km off 101 px.
+    // A ward's root says REPLACE itself, as PLATEAU's do: it would inherit the pointer's ADD otherwise.
+    auto ward = skylineNode(454, {skylineNode(300)});
+    ward["refine"] = "REPLACE";
+    const auto underPointer = [&](float east) {
+        vector<far::SkylineFile> files;
+        far::coarseFiles(placed(ward, east), "https://example.invalid/", {}, files,
+                         {.parentAdds = true, .parentError = 500});
+        return files.size();
+    };
+    require(underPointer(far15) == 0 && underPointer(5000) == 1,
+            "far skyline: a ward's root is left where its ADD pointer meets the screen error");
+    require(walked(placed(skylineNode(454, {skylineNode(300)}), rules::far::SKYLINE_RADIUS + 1000)).empty(),
+            "far skyline: nothing beyond the radius");
+    // planSkyline over PLATEAU's shape: the joined root (50 km, ADD), a prefecture's root (50 km, no refine)
+    // and its pointers to the wards' tilesets (500 m, no refine), each ward's root saying REPLACE but one.
+    // The prefecture's root is passed for the joined root, the pointers inherit its ADD, and their 500 m is
+    // the parent a ward's root answers to: the ward at 5 km is drawn, the one at 15 km read and not drawn.
+    // The ADD ward at 3 km draws its root and the tile under it that inherits its ADD on the way down.
+    {
+        const string host = "https://example.invalid/";
+        const auto pointer = [&](float east, const string& name) {
+            return Json{{"boundingVolume", region(east)},
+                        {"geometricError", 500},
+                        {"content", {{"uri", host + name + "/tileset.json"}}}};
+        };
+        Json prefecture = {{"root",
+                            {{"geometricError", 50000},
+                             {"children",
+                              {pointer(5000, "five"), pointer(15000, "fifteen"), pointer(3000, "three"),
+                               pointer(16000, "absent"), pointer(4000, "missing")}}}}};
+        auto replaced = skylineNode(454, {skylineNode(300, {}, "five.b3dm")}, "five-root.b3dm");
+        replaced["refine"] = "REPLACE";
+        auto beyond = skylineNode(454, {skylineNode(300, {}, "fifteen.b3dm")}, "fifteen-root.b3dm");
+        beyond["refine"] = "REPLACE";
+        auto added =
+            skylineNode(454, {skylineNode(300, {skylineNode(200, {}, "three-leaf.b3dm")}, "three-mid.b3dm")},
+                        "three-root.b3dm");
+        added["refine"] = "ADD";
+        const std::map<string, Json> trees = {
+            {host + "tokyo.json", prefecture},
+            {host + "five/tileset.json", Json{{"root", placed(replaced, 5000)}}},
+            {host + "fifteen/tileset.json", Json{{"root", placed(beyond, 15000)}}},
+            {host + "three/tileset.json", Json{{"root", placed(added, 3000)}}}};
+        vector<string> asked;
+        const far::TreeOf tree = [&](const string& url) -> std::shared_ptr<const Json> {
+            asked.push_back(url);
+            const auto found = trees.find(url);
+            return found == trees.end() ? nullptr : std::make_shared<const Json>(found->second);
+        };
+        const auto plan = far::planSkyline({}, {host + "tokyo.json"}, tree, 50000, true);
+        vector<string> drawn(plan.files.size());
+        std::transform(plan.files.begin(), plan.files.end(), drawn.begin(),
+                       [](const far::SkylineFile& f) { return f.url.substr(f.url.rfind('/') + 1); });
+        require(
+            drawn == vector<string>{"three-leaf.b3dm", "three-mid.b3dm", "three-root.b3dm", "five.b3dm"},
+            "far skyline: the near wards drawn nearest first, an ADD ward's tiles on the way down too, and "
+            "none of the ward whose pointer already meets the screen error");
+        const bool readBeyond =
+            std::find(asked.begin(), asked.end(), host + "fifteen/tileset.json") != asked.end();
+        require(readBeyond, "far skyline: a ward's tileset is read where its pointer is used, as the Web's");
+        // Of the two wards not to be had, the one 4 km off would draw; the one 16 km off would draw nothing.
+        require(plan.wards == 5 && plan.wardsMissing == 1 && plan.rootsMissing == 0,
+                "far skyline: only a missing ward that would draw counts as missing");
+    }
+}
+// A recording made before the far skyline (without a municipality's tileset) has none, says so once and is
+// not asked again round the same place; one whose tiles are missing passes them over and counts them.
+void checkSkylineReplay(const Catalog& catalog) {
+    const auto folder = fs::temp_directory_path() / ("far-skyline-" + Trace::id());
+    fs::create_directories(folder);
+    const auto tokyo =
+        tileset::link(readJson(catalog.root / "data/plateau/tileset.json").at("root").at("children").at(0));
+    const string ward = "https://assets.cms.plateau.reearth.io/assets/test/13101/tileset.json";
+    const auto lo = unproject({-300, 300}), hi = unproject({300, -300});
+    const Json box = {{"region", {lo.lon * rad, lo.lat * rad, hi.lon * rad, hi.lat * rad, 0, 100}}};
+    const Json root = {
+        {"root",
+         {{"geometricError", 1e5},
+          {"children", {{{"boundingVolume", box}, {"geometricError", 1e4}, {"content", {{"uri", ward}}}}}}}}};
+    Json municipality = {
+        {"root",
+         skylineNode(400, {skylineNode(300, {}, "a.b3dm"), skylineNode(300, {}, "b.b3dm")}, nullptr)}};
+    municipality["root"]["boundingVolume"] = box;
+    for (auto& c : municipality["root"]["children"])
+        c["boundingVolume"] = box;
+    const auto save = [&](const string& url, const Json& json) {
+        const Fetch names(folder);
+        std::ofstream(names.snapshot(url), std::ios::binary) << json.dump();
+    };
+    save(tokyo, root);
+    {
+        LogCapture logs;
+        Stream replay(catalog, folder, true);
+        require(!replay.skyline({}) && replay.skylineCurrent({}) && !replay.skyline({}) &&
+                    !replay.skylineHeld({}),
+                "far skyline: none from a recording without its municipalities, not asked again there");
+        const auto skipped = logs.rows("far_skyline_skipped");
+        require(skipped.size() == 1 && skipped[0].at("reason") == "not_recorded" &&
+                    skipped[0].at("wardsSkipped") == 1,
+                "far skyline: a recording without it says so once");
+    }
+    save(ward, municipality);
+    {
+        LogCapture logs;
+        Stream replay(catalog, folder, true);
+        require(!replay.skyline({}) && !replay.skylineCurrent({}), "far skyline: none without a tile of it");
+        const auto skipped = logs.rows("far_skyline_skipped");
+        require(skipped.size() == 1 && skipped[0].at("reason") == "fetch_failed" &&
+                    skipped[0].at("tilesSkipped") == 2 && skipped[0].at("wards") == 1,
+                "far skyline: tiles a recording lacks are passed over and counted");
+    }
+    fs::remove_all(folder);
+}
+// The far skyline's tiles stay within the cache's bytes however long the player stands or drives to and
+// fro: standing, nothing is built again; driving between two places, the least recently used go first and
+// neither the tiles kept nor their bytes grow (buildings.ts FAR_CACHE, farMemory.test.ts). A skyline keeps
+// the tiles it holds even once the cache let them go. Its scene leaves out the buildings the city has a
+// copy of, and the tile leaves out a landmark's site and stands the walls on each roof's outline.
+void checkSkylineMemory() {
+    const auto tileAt = [](const string& url) {
+        Building b;
+        b.bottom = 0;
+        b.top = 60;
+        const std::array<Point, 3> c{Point{0, 0}, Point{30, 0}, Point{0, 30}};
+        for (auto p : c)
+            b.box.add(p);
+        for (int i = 0; i < 40; ++i)
+            b.faces.push_back({c, {0, float(i), 60}});
+        return std::make_shared<const far::SkylineTile>(far::skylineTile(url, {b}, nullptr));
+    };
+    // The longest name's: a tile's bytes count its name.
+    const size_t each = tileAt("tile-00")->bytes();
+    far::SkylineCache cache(each * 10);
+    int built = 0;
+    const auto gather = [&](int first) {
+        vector<std::shared_ptr<const far::SkylineTile>> held;
+        for (int i = first; i < first + 6; ++i) {
+            const auto url = "tile-" + std::to_string(i);
+            auto tile = cache.find(url);
+            if (!tile) {
+                tile = tileAt(url);
+                cache.put(tile);
+                ++built;
+            }
+            held.push_back(tile);
+        }
+        return held;
+    };
+    for (int f = 0; f < 3000; ++f)
+        gather(0);
+    require(built == 6 && cache.size() == 6 && cache.bytes() <= 6 * each,
+            "far skyline: standing, its tiles are built once");
+    size_t most = 0, mostTiles = 0;
+    vector<std::shared_ptr<const far::SkylineTile>> last;
+    for (int f = 0; f < 6000; ++f) {
+        last = gather(f / 300 % 2 ? 4 : 0);
+        most = std::max(most, cache.bytes());
+        mostTiles = std::max(mostTiles, cache.size());
+    }
+    require(most <= each * 10 && mostTiles <= 10,
+            "far skyline: driving to and fro, the cache stays within its bytes");
+    require(std::all_of(last.begin(), last.end(), [](const auto& t) { return t && !t->vertices.empty(); }),
+            "far skyline: a skyline keeps its tiles");
+    far::FarSkyline skyline;
+    skyline.tiles = {tileAt("a"), tileAt("b")};
+    const auto all = far::shownIndices(skyline, nullptr);
+    const auto some = far::shownIndices(skyline, [](Point) { return false; });
+    require(all.size() == skyline.triangles() * 3 && some == all && all.back() < skyline.vertices(),
+            "far skyline: every building is drawn where the city has none");
+    require(far::shownIndices(skyline, [](Point) { return true; }).empty(),
+            "far skyline: a building the city draws is not drawn again far");
+    // A tower's coarse copy as PLATEAU has some: its roof and one wall of four.
+    Building tower;
+    tower.top = 100;
+    tower.box.add({0, 0});
+    tower.box.add({10, 10});
+    tower.faces.push_back({{Point{0, 0}, Point{10, 0}, Point{10, 10}}, {100, 100, 100}});
+    tower.faces.push_back({{Point{0, 0}, Point{10, 10}, Point{0, 10}}, {100, 100, 100}});
+    tower.faces.push_back({{Point{0, 0}, Point{10, 0}, Point{10, 0}}, {0, 0, 100}});
+    const auto drawn = far::skylineTile("t", {tower}, nullptr);
+    const bool roofFirst =
+        drawn.vertices.size() == 30 && drawn.vertices[0].code < 0 && drawn.vertices[0].ny > .99f;
+    int walls = 0, outward = 0;
+    for (size_t i = 6; i < drawn.vertices.size(); i += 3) {
+        const auto& v = drawn.vertices[i];
+        walls += v.code >= 0 && std::abs(v.ny) < 1e-3f ? 1 : 0;
+        outward += v.nx * (v.x - 5) + v.nz * (v.z - 5) > 0 ? 1 : 0;
+    }
+    require(
+        roofFirst && walls == 8 && outward == 8,
+        "far skyline: the walls stand on the roof's outline, all four facing out, whatever the tile gave");
+    // The same with a floor under it, as some tiles have: the floor neither draws nor hides the walls.
+    auto floored = tower;
+    floored.faces.push_back({{Point{0, 0}, Point{10, 10}, Point{10, 0}}, {0, 0, 0}});
+    floored.faces.push_back({{Point{0, 0}, Point{0, 10}, Point{10, 10}}, {0, 0, 0}});
+    require(far::skylineTile("t", {floored}, nullptr).vertices.size() == 30,
+            "far skyline: a floor at the foot leaves the walls standing and is not drawn");
+    require(far::skylineTile("t", {tower}, [](Point) { return true; }).buildings.empty(),
+            "far skyline: a landmark's site is left out");
+}
 // A recording made before the far ground still loads its city, and is drawn without it.
 void checkFarStreamReplay(const Catalog& catalog) {
     const auto folder = fs::temp_directory_path() / ("far-ground-" + Trace::id());
@@ -4502,12 +4804,16 @@ int main(int argc, char** argv) try {
     checkTreeKinds(catalog);
     checkGeoid(root);
     checkSizes();
+    checkGraphics(catalog);
     checkOptics(root);
     checkBlur();
     checkFlare();
     checkFarLights(catalog);
     checkFarStreamReplay(catalog);
     checkFarStreamRing(catalog);
+    checkSkylinePrune();
+    checkSkylineReplay(catalog);
+    checkSkylineMemory();
     checkFarHaze();
     checkProjection();
     checkClosures();

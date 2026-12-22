@@ -6,8 +6,12 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-21T12:00:00Z }
+updated: { by: claude, at: 2026-12-22T02:51:00Z }
 verified:
+  - { by: "process:session-settings-captures-graphics", at: 2026-12-22T02:50:20Z }
+  - { by: "process:smoke-first-drawable-1080p-graphics", at: 2026-12-22T02:45:15Z }
+  - { by: "process:drive-tests-api-settings-graphics", at: 2026-12-22T02:44:00Z }
+  - { by: "process:graphics-rules-cmake-mutations", at: 2026-12-22T02:42:00Z }
   - { by: "process:desktop-bring-forward-posted-events", at: 2026-12-21T12:00:00Z }
   - { by: "process:desktop-loading-screens", at: 2026-12-21T00:57:00Z }
   - { by: "process:check-mac-optics-rain-glass", at: 2026-12-20T10:09:00Z }
@@ -141,6 +145,23 @@ sources:
 
 修正後は Return の投函から 0.2 秒後に前面になり、約 4 秒で 469 tick 進んだ。投函したイベントはウインドウサーバーを通らない。実際のマウスのクリックでは確かめていないので、`sendEvent:` の結果は本物のクリックに当てはまるとは限らない。
 
+## 画質（解像度とプリセット、2026-12-22）
+
+設定の「画質」は Web 版の `src/graphics.ts`（GRAPHICS_ITEMS・PRESETS・PRESET_LABEL）と `src/i18n/ja.ts` のラベルを構成時に `native/GraphicsRules.cmake` で読み、`GraphicsRules.hpp` に出す。C++ 側（`native/src/Graphics.cpp`）は Web の純関数（withPreset・withItem・needsReload・parseGraphics・matchingPreset）と同じ意味の関数だけを持ち、値の表は持たない。
+
+- **Mac が持つのは描画に効く行だけ**（cmake の `nativeGraphics`、いまは `resolution` のみ）。描かない行まで持つと、画面が何も変わらない選択でプリセットが カスタム に変わるため。行を描画に配線する変更でこの一覧に足す。光のにじみ・ブラー・レンズフレア・遠くの車の光・フロントガラスの雨粒は先に別の行として入っていて、まだプリセットでは動かない（⑳ の後続でプリセットに結ぶ）。
+- **プリセットは保存せず毎回求める。** 解像度がどの 2 つのプリセットでも違うので、行の値から一意に決まる（Web は preset を保存し、一致の先頭を取る。結果は同じ）。
+- **解像度は 1280 × 720 の倍率**（`resolutionFor`、0.75・1・1.5・2 = 540p・720p・1080p・1440p）。Web はウインドウの画素の倍率だが、Mac の描画先はウインドウの pt に依らない画素数（`fitWindow`、Retina を二重に掛けない）なので、固定の 720p に掛ける。
+- **Mac だけの段 2.25（2880 × 1620）を残す。** 旧設定の「高精細 1620p」を選んでいた保存の画素を保つため（オーナーの決定）。どのプリセットにも当たらず カスタム と表示する。ラベル「高精細」は Web に無いので cmake の `macOptions_resolution` に置いた。
+- **既定は 高**（1080p）。Web の PC の既定（最高、`defaultGraphics`）は読まない。高が移植前と同じ出力で、`--smoke` が初回ドローアブル 1920 × 1080 を要求し、QA の基準画像もそのまま使えるため。
+- **保存の移行**: 保存は Web の `tod.graphics` と同じ形の `"graphics": {"preset":"high","resolution":"1.5"}` を書き、旧 `"quality"` は書かない（version は 1 のまま）。`graphics` が無い古い保存は `quality` の 0・1・2 を 720p・1080p・1620p の解像度に移す（同じ画素数）。
+- **設定画面の行**は「高 1080p」（プリセット名と描画先の行数、どれにも一致しなければ カスタム）。クリックは詳細画面ができるまで、プリセットではなく解像度の選択肢を順に回す（プリセットを回すと 1620p に戻れない）。
+- **API の窓**（`--serve --window`）もデスクトップと同じく画質の画素数で描く。`capture` の大きさは要求の `width`・`height` のまま変わらない。
+- **graphics.ts の形が変わったら構成で止める。** `GraphicsRules.cmake` には G2 以降も行を足していくので、読めなかった所を黙って落とさない。選択肢は 1 行の形と oxfmt が折り返した形の両方を読み、行の中の `value:` の数と読めた数が違えば止める。onReload は options の後ろに書かれても読む（行の範囲は次の `key:` まで）。PRESETS と PRESET_LABEL（custom を除く）は 2 字下げの行をすべて id として読み、読めない行があるか両者の id が違えば止める。Mac の既定 `macDefaultPreset`（high）が PRESETS に無ければ止め、その添字を `defaultPreset` として出す（C++ で名前を引くと、無いときに -1 から先頭の 1620p になるため）。解像度の値が数でなければ止める（`Graphics.cpp` は倍率として読む）。`nativeGraphics` が GRAPHICS_ITEMS と違う順なら止める（設定画面の行の順を Web と揃える）。
+- 次回起動で反映する行（Web の onReload から、Mac が即時に張り直す traffic を除いたもの）は `Game::graphicsLoaded`（起動時の設定）と比べて `restartRequired` を出す。いまの行（解像度）は即時なので常に false。
+
+確かめたこと: `just test-mac` の `drive-tests`（checkGraphics: 既定=高=1920 × 1080、各プリセットの解像度、withItem の未知の値・行、1620p が カスタム、parseGraphics の空・preset のみ・不正値・旧 quality、save→restore の往復と旧保存の移行、設定の行の巡回）と `api-settings`（settings.jsonl の期待値、graphics_changed が 5 件、settings-refused.jsonl の 4 要求が unknown_graphics で断られ状態が 高 のまま）。`out/drive --smoke` の初回 `drawable_resized` が 1920 × 1080。`--serve --window` のセッションで 低 にすると窓の `drawable_resized` が 960 × 540、2.25 で 2880 × 1620 になり、設定画面の行が「低 540p」「カスタム 1620p」「高 1080p」と出ることを撮影で見た（構成の検査を足した後にも 低・1620p を撮り直し、同じ表示と drawable_resized を確かめた）。構成の検査は、graphics.ts の写しを変えて `cmake -P` で読ませて確かめた。選択肢を引用符の違う形で足す・PRESETS の id だけを変える・high を消す・解像度に "auto" を足す・id を引用符で囲む・`nativeGraphics` を逆順にする、の 6 通りすべてで止まった。折り返した選択肢と options の後ろの onReload は正しく読み、元の graphics.ts からは前と同じヘッダー（`defaultPreset` の行が増えただけ）が出た。描画の中身（影・ブルームなど）がプリセットで変わることはまだ確かめていない（未配線）。
+
 ## 描画の比較
 
 Apple の metal-cpp は `native/Dependencies.cmake` でコミットと SHA-256 を固定する。アプリ側の C++ とシェーダー側の MSL で材質番号がずれないよう、構成時に `Drive.metal` の列挙型を読む。Metal 4 の経路は共有メモリにフレームごとのインスタンスを書き、Compute で可視判定し、Indirect Command Buffer の範囲を GPU が決める。シェーダー検証を有効にした実機で範囲指定の実行が空になり、空と HUD だけが残った。検証中は未使用の命令をリセットし範囲を明示する。`just check-renderers` が両方の実行方法を直接描画と照合する。
@@ -168,6 +189,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 - `just check-renderers` の 10 ケース（10b で speed、10c で flare を足して 12）は、夜（1001 × 607）を 低、歩道の地図を なし、他を 高 で描き、どの分岐も 2 経路で画素一致（2026-12-19、API とシェーダーの検証あり、平均誤差 0、最大 1/255）。比較の述語に「postPasses が両経路で等しく、画質から決まる数（optics::postPasses）にも等しい」を足した。描いた数を数えるので、片方の経路がパスを落とすと落ちる。
 - 10e で遠くの車の光を街のパスの最後に足した（[夜に遠くを流れる車の光](far-lights.md) の「Mac 版」）。`farlights` を足して 15 ケースになり、夜のケースはどれも灯りが入る。比較の述語に「farLightSlots が両経路で等しく、`far::drawnSlots` とも等しい」を足した。`--benchmark` は `--far-lights full|simple|off`。
 - 10f で街と遠くの車の光の間に地平までの地面を 1 回描く（[遠景](far-skyline.md) の「Mac 版」）。`horizon-day`・`horizon-night`・`horizon-rain` を足して 18 ケースになり、比較の述語に「farGroundTiles が両経路で等しく、地面のある場面だけ 25」を足した。Metal 4 は灯りと同じく専用の表に持ち替え、ICB は使わない（executions の上限 9 は変わらない）。`--benchmark --tiles` は記録に遠い地面があれば描く。
+- 10g で地平までの地面の次に遠くの街並みを 1 回描く（[遠景](far-skyline.md) の「Mac 版の遠くの街並み」）。`skyline-day`・`skyline-night` を足して 20 ケースになり、比較の述語に「farSkylineTiles が両経路で等しく、塔の場面では 0 でない」を足した。Metal 4 は専用の表（頂点・main view の globals・地面の place、外壁の atlas）で、ICB は使わない（executions の上限 9 は変わらない）。直接描画との画素差は 0。
 - `--benchmark` に `--bloom high|low|off` を足した（report の `bloom`）。測った費用は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」。
 - capture の `measure`（矩形ごとの平均輝度・最大輝度・平均 RGB・隣の画素との差 `detail`・表示値のしきい値以上の割合 `shareAbove`）は 8 bit の画像を CPU で数える。GPU のフレーム内では測らないので、後段の HUD も含む（測るときは `hud: false`）。
 

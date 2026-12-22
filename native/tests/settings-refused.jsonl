@@ -1,0 +1,6 @@
+{"op":"reset","requestId":"fresh"}
+{"op":"configure","graphics":{"shadows":"off"},"requestId":"refused-row"}
+{"op":"configure","graphics":{"resolution":"3"},"requestId":"refused-value"}
+{"op":"configure","graphics":{"preset":"max","resolution":"1"},"requestId":"refused-preset"}
+{"op":"configure","graphics":{"preset":"low","resolution":"3"},"requestId":"refused-whole"}
+{"op":"state","requestId":"unchanged"}

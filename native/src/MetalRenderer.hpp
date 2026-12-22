@@ -41,6 +41,18 @@ struct FarGroundBuffers {
     Ref<MTL::Texture> photo;
     size_t count = 0, bytes = 0;
 };
+// The far skyline's walls and roofs on the GPU, kept by its CPU side (a region swapped in every few hundred
+// metres stands on the same skyline for a kilometre), and the triangles one scene draws of them.
+struct FarSkylineBuffers {
+    std::shared_ptr<const far::FarSkyline> source;
+    Ref<MTL::Buffer> vertices;
+    size_t bytes = 0;
+};
+struct FarSkylineDraw {
+    std::shared_ptr<const FarSkylineBuffers> mesh;
+    Ref<MTL::Buffer> indices;
+    size_t count = 0;
+};
 struct Resources {
     Ref<MTL::Device> device = take(MTL::CreateSystemDefaultDevice(), "が利用できません");
     Ref<CA::MetalLayer> layer;
@@ -58,6 +70,11 @@ struct Resources {
     // shadow.
     Ref<MTL::RenderPipelineState> farLand;
     std::shared_ptr<const FarGroundBuffers> farGround; // null without one
+    // The far skyline (buildings.ts's coarse tiles, facade.ts farFacadeMaterial), after the far ground in the
+    // same pass. Why not the city's chunks: those go into the shadows, mirrors and reflections and are
+    // cut into 144 m cells, some thousands over 20 km.
+    Ref<MTL::RenderPipelineState> farFacade;
+    FarSkylineDraw farSkyline; // no indices without one
     // The scene's slots for them (far::Layout), one element at least; swapped with the scene.
     Ref<MTL::Buffer> farSlots;
     // behindDepth tests as nearDepth does and writes nothing: the lights do not hide one another.

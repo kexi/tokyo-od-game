@@ -343,6 +343,11 @@ export const SessionSchema = z.strictObject({
    * it: the page fetches its own.
    */
   farGround: z.boolean().optional(),
+  /**
+   * And the far skyline (PLATEAU's coarse tiles to 20 km) over that ground: a capture drawn without a tile
+   * of it fails. Likewise ignored by the Web's runner.
+   */
+  farSkyline: z.boolean().optional(),
   views: z.array(ViewSchema).min(1),
 });
 export type Session = z.infer<typeof SessionSchema>;
