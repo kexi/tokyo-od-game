@@ -16,6 +16,8 @@ import { sharedDraco } from "../render/draco";
 /** Arm angles of the push pose (rotation.x of UpperArm and Forearm; negative is forward). */
 export const PUSH_UPPER_ARM = -0.3;
 export const PUSH_FOREARM = -0.8;
+/** The arms turned out at the shoulders (x 0.185) so the hands hold the handle at its ends (x 0.235). */
+export const PUSH_ROLL = 0.105;
 /** human.py: the shoulder's height, the elbow below it and the hand's centre below the elbow (m). */
 export const SHOULDER_Y = 1.4;
 export const UPPER_ARM = 0.27;
@@ -42,6 +44,9 @@ export function pushHand(upper = PUSH_UPPER_ARM, fore = PUSH_FOREARM): { y: numb
   const a = upper + fore;
   return { y: elbowY - FOREARM_REACH * Math.cos(a), z: elbowZ - FOREARM_REACH * Math.sin(a) };
 }
+
+/** How far each hand is from the middle in the push pose (the arms PUSH_ROLL out from the shoulders). */
+export const PUSH_HAND_X = 0.185 + (UPPER_ARM + FOREARM_REACH * Math.cos(PUSH_FOREARM)) * Math.sin(PUSH_ROLL);
 
 /**
  * How far in front of a person's feet the stroller's origin is (m, world), for a height scale: the

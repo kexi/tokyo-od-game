@@ -67,6 +67,7 @@ sources:
 - パトカーのライトバーは `LightBar` ノード（原点はルーフの昇降機ハウジングの上面）。**昇降式**: `LightBar.position.y += extras.lightBarLift`（1.2 m）。支柱は最初からバーの下に 1.2 m 伸びていて、下げている間はハウジングと車室（不透明のガラス）の中に隠れる。拡声器はバー中央の `Speaker` 材質、音源用の空ノード `Siren` はバーの子。
 - 覆面の**反転式警光灯**は `HiddenBeacon` ノード: 原点はルーフ中央（z −0.50、ルーフ面の 4 mm 上）、回転軸はローカル X（車の左右方向）。`rotation.x = 0` で塗装面が上の蓋（警光灯は蓋の裏でルーフの中）、`π` で 180° 反転して流線形の赤色灯が屋根に出る（extras `hiddenBeaconAxis: "x"`, `hiddenBeaconRaised: π`）。音源用の `Siren` はグリルの裏。
 - 白バイの `Siren` は右のトランペット（サイレン）の位置。左は拡声器。
+- 隊員は 2026-12-22 に作り直した（[人のモデル](people-models.md)）。このページの隊員の三角形数・容量・体の作り方は前のもの。
 - 隊員の部品名と関節位置は human.glb と同一（`UpperArmL/R` 肩、`ForearmL/R` 肘、`ThighL/R` 股関節、`ShinL/R` 膝。スクリプトが human.glb のノード位置と照合し、ずれていたら止まる）。立ち姿の `police_rider.glb` は human.glb と同じく平置き（`Torso` と `Head` の原点は足元）。白バイの `Rider` は motorbike.glb と同じ階層（`Torso` が腰、`Head` が首 y 1.50）で、乗車姿勢は手をグリップ、足首をステップに合わせた数値 IK で解き、角度を `Rider` の extras `pose`（X 回転、負が前）と `poseZ`（Z 回転、肩と股を外に開く）に残した。
 - 材質名: 白黒は `PaintWhite` / `PaintBlack`、覆面は複製して塗り替えられる `Paint`（濃いガンメタ 0x2B2F36）。灯火は car.glb と同じ名前。隊員の肌は human.glb と同じ `Skin`（face.png × 肌色）、服は全色テクスチャの `Jacket` / `Breeches`。
 

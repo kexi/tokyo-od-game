@@ -3,12 +3,12 @@ import { BackSide } from "../src/gpu";
 import { bloomSettings, bloomShare, CAP, KNEE } from "../src/world/bloom";
 import { isEnvStale } from "../src/world/skyEnvMap";
 import { TokyoSky } from "../src/world/skyShader";
+import { SkyView } from "../src/world/skyView";
 
 describe("Tokyo's sky (WebGPU)", () => {
-  it("drives like three's SkyMesh: the same uniforms, which the environment map's sky copies", () => {
+  it("is a box behind everything, which no haze covers", () => {
     const sky = new TokyoSky();
-    for (const name of ["turbidity", "rayleigh", "mieCoefficient", "cloudCoverage", "sunPosition"] as const)
-      expect(sky[name].isUniformNode).toBe(true);
+    expect(sky.cloudCoverage.isUniformNode).toBe(true);
     // A box drawn from inside at the far plane, behind everything, without fog of its own.
     expect(sky.material.side).toBe(BackSide);
     expect(sky.material.depthWrite).toBe(false);
@@ -19,20 +19,20 @@ describe("Tokyo's sky (WebGPU)", () => {
 
   it("starts with the additions off (no glow, stars, deck, ground or haze until Environment sets them)", () => {
     const look = new TokyoSky().look;
-    expect(look.uSkyGain.value).toBe(1);
     expect(look.uStars.value).toBe(0);
     expect(look.uDeck.value.w).toBe(0);
     expect(look.uGround.value.w).toBe(0);
-    expect(look.uHaze.value.w).toBe(0);
+    expect(look.uHaze.value).toBe(0);
     expect(look.uGlow.value.getHex()).toBe(0);
   });
 
-  it("gives each sky its own uniforms (the environment map's sky has the ground, the screen's the haze)", () => {
-    const a = new TokyoSky();
-    const b = new TokyoSky();
+  it("gives each sky its own look over the one picture of the air (the environment map's has the ground)", () => {
+    const view = new SkyView();
+    const a = new TokyoSky(view);
+    const b = new TokyoSky(view);
     a.look.uGround.value.w = 1;
     expect(b.look.uGround.value.w).toBe(0);
-    expect(a.turbidity).not.toBe(b.turbidity);
+    expect(a.cloudCoverage).not.toBe(b.cloudCoverage);
   });
 });
 

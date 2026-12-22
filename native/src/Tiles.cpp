@@ -476,8 +476,18 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix, const Geoid& geoi
 
 void addPlateauFace(Building& bldg, const Triangle& tri) {
     bldg.faces.push_back(tri);
-    const float area = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]));
-    if (area > 0.05f)
+    const Point u = tri.p[1] - tri.p[0], v = tri.p[2] - tri.p[0];
+    const float uy = tri.y[1] - tri.y[0], vy = tri.y[2] - tri.y[0];
+    // The face's area seen from above, and its whole area: their ratio is how far its normal tips up.
+    const float plan = std::abs(cross(u, v));
+    const float sx = uy * v.z - u.z * vy, sz = u.x * vy - uy * v.x;
+    const float whole = std::sqrt(sx * sx + plan * plan + sz * sz);
+    // Why not the plan area alone, as before: 台東区's PLATEAU leans its walls 2–6 cm over a storey, a
+    // wall 20 m wide shows 0.06–0.7 m² from above, and every such building lost the walls its outline
+    // (Building::covers), its collision and the kerbside read. Why the area too: a facade's 9 cm
+    // return, its tilt unknown, shows almost none.
+    const bool upright = plan <= 0.05f || plan <= PLATEAU_UPRIGHT * whole;
+    if (!upright)
         return;
     for (int k = 0; k < 3; ++k) {
         const int j = (k + 1) % 3;

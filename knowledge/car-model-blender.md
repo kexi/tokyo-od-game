@@ -66,6 +66,8 @@ sources:
 
 # 構成
 
+**2026-12-22 に car.py を作り直した**。車体の鼻先と尾部・灯火とグリルの付け方・車輪・画像は [車のモデルと使い込んだ表面](vehicle-models.md) が今の説明で、この節の「格子を沿わせる」「画像 9 枚」「三角形の数」は前の版のもの。ガラスの形と寸法は変えていない。
+
 - `just make-car-model` → `nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb`。Blender は 1.6GB あるので既定の devShell には入れず、別シェルにした。[^blender]
 - ゲーム座標（+Y 上、+Z 前、+X が車の左）のままモデリングし、`export_yup=False` で書き出す。軸変換を一切挟まないので、物理（車輪 x ±0.82・z ±1.35、ハブ y −0.50）と寸法を直接合わせられる。
 - 車体はロフト（断面 31 か所 × 片側 17 区間）→ Catmull-Clark 2 段 → 車軸ごとの円柱でブーリアン差分（切断面がそのままホイールハウスの黒い内張りになる）。窓・ピラーは断面の区間と前後位置でマテリアルを割り当てる。
