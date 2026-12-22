@@ -6,13 +6,13 @@ tags: [plateau, rendering, assets]
 status: draft
 stale_after: 2027-06-22T00:00:00Z
 generated: { by: claude-code, at: 2026-12-12T17:00:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T14:30:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T16:10:00Z }
 verified:
   - { by: process:vitest, at: "2026-12-12T17:00:00Z" }
   - { by: process:headless-chrome, at: "2026-12-12T16:55:00Z" }
-  - { by: process:drive-tests-check-rooftops, at: "2026-12-22T13:45:00Z" }
-  - { by: process:check-mac-townscape, at: "2026-12-22T13:40:00Z" }
-  - { by: process:check-renderers, at: "2026-12-22T13:55:00Z" }
+  - { by: process:drive-tests-check-rooftops, at: "2026-12-22T15:50:00Z" }
+  - { by: process:check-mac-townscape, at: "2026-12-22T15:58:00Z" }
+  - { by: process:check-renderers, at: "2026-12-22T15:57:00Z" }
   - { by: process:drive-script-captures-before-after, at: "2026-12-22T13:35:00Z" }
 sources:
   - id: order
@@ -193,11 +193,13 @@ sources:
 
 # Mac 版（native/）
 
-Web 版の `rooftopRules.ts`・`rooftopPlan.ts` を一手ずつ移した（`native/src/Rooftops.cpp`）。同じ種・同じ天面なら、Web と同じ物が同じ場所に同じ向きで載る。規則の表・しきい値・部品の寸法・描く距離・塗装色は `native/RooftopRules.cmake` がビルド時に TS と `assets/rooftops/parts.json` から読む。式の中にあった数値（5°、基準の向き 0.31 rad、塔屋の伸び縮み 0.88 + 0.12、置き方の小さな寸法 `PLACING`、摩耗 `WORN`、屋上広告の地域 `SIGN_ZONES`）は TS で名前付きの定数に括り出した（値は不変、vitest で確認）。[^mac]
+Web 版の `rooftopRules.ts`・`rooftopPlan.ts` を一手ずつ移した（`native/src/Rooftops.cpp`）。同じ種・同じ天面なら、Web と同じ物が同じ場所に同じ向きで載る。規則の表・しきい値・部品の寸法・描く距離・塗装色は `native/RooftopRules.cmake` がビルド時に TS と `assets/rooftops/parts.json` から読む。式の中にあった数値（5°、基準の向き 0.31 rad、塔屋の伸び縮み 0.88 + 0.12、置き方の小さな寸法 `PLACING`、摩耗 `WORN`、色と摩耗の乱数の番号 `SHADE_DRAW`・`WEAR_DRAW`、屋上広告の地域 `SIGN_ZONES`）は TS で名前付きの定数に括り出した（値は不変、vitest で確認）。床版の切り抜き点を部品のまわりで探す幅 `DECK_POINT_GAP`（2.6 m）も cmake で読む。[^mac]
 
 ## Web と同じになることの確かめ方
 
-`scripts/rooftopFixture.ts` が Web のコードで 240 件の規則（用途・用途地域・階数・高さ・天面積・種を決まった乱数で選ぶ）と、7 つの天面（長方形・時計回り・広い屋根・小さい屋根・L 字・中庭・台形）に用途と種を変えた 27 件の配置を `tests/fixtures/rooftops.json` に書き出す。`tests/rooftops.test.ts` がこのファイルを今の TS の結果と比べ（Web の規則が変われば落ちる）、`native/tests/Rooftops.cpp` が C++ の規則と配置（部品・位置・向き・拡大、1 mm 以内）の全件一致を確かめる。[^mac]
+`scripts/rooftopFixture.ts` が Web のコードで 240 件の規則（用途・用途地域・階数・高さ・天面積・種を決まった乱数で選ぶ）と、7 つの天面（長方形・時計回り・広い屋根・小さい屋根・L 字・中庭・台形）に用途と種を変えた 29 件の配置を `tests/fixtures/rooftops.json` に書き出す。`tests/rooftops.test.ts` がこのファイルを今の TS の結果と比べ（Web の規則が変われば落ちる）、`native/tests/Rooftops.cpp` が C++ の規則と配置（部品・位置・向き・拡大、1 mm 以内）の全件一致を確かめる。[^mac]
+
+決まった 3 つの種だけでは、高置水槽が塔屋の上に載る枝（機械室の上では長さの 1/5 ずらし、向きを横に回す）を一度も通らなかった（27 件で 0 件。銀座の近い 150 個では水槽 3 個のうち 2 個がこの枝）。回した長方形の上で階段室の上・機械室の上に水槽が載り、屋上広告も立つ 2 件を種つきで足した。両方の検査に「階段室の上と機械室の上の水槽、屋上広告が fixture に 1 件以上ある」を入れ、Web の規則が変わってこの枝が fixture から消えたら落ちるようにした（古い fixture に戻すと `drive-tests --check-rooftops` が落ちることを確かめた）。[^mac]
 
 一致させるために合わせた所:
 
@@ -225,7 +227,7 @@ Web 版の `rooftopRules.ts`・`rooftopPlan.ts` を一手ずつ移した（`nati
 - 屋上の部品はすべて `StreetPaint`（頂点色 × インスタンスの tint）。夜に光る部品は無い（Web と同じ）。
 - 影を落とさない部品（`ROOFTOP_LOD` の `shadow: false`）は `rooftop::shadowless` で両方の描画の影のパスから外す。
 - 決め打ちの代用（590 m 内・14 m 以上・平面 14〜80 m の建物の中心に箱・笠・アンテナ棒）は削除した。
-- 直接描画の間引き（`Render.cpp`）: 画面外で影の中心から 185 m より遠いインスタンスは影のパスからも落としていた。高い屋根の屋上広告は 185 m より先からでも塔の壁に影を落とし、影の地図で間引く Metal 4 と画が分かれた（`check-renderers` の bonnet で 0.023 % の画素が 8 段以上違った）。影の地図の範囲（光に直交する ±118 m の正方形 + 13 m）に入る物は残すようにした。
+- 直接描画の間引き（`Render.cpp`）: 画面外で影の中心から 185 m より遠いインスタンスは影のパスからも落としていた。高い屋根の屋上広告は 185 m より先からでも塔の壁に影を落とし、影の地図で間引く Metal 4 と画が分かれた（`check-renderers` の bonnet で 0.023 % の画素が 8 段以上違った）。影の地図の範囲（光に直交する ±118 m の正方形 + 13 m）に入る物は残すようにした。その後、Metal 4 の影のパス（`Cull.metal`）と同じく光の向きの奥行き（`lightPosition` の 0〜1 に入る 37.2 ± 310 m、+ 13 m）も見るようにし、影を落とさない群ではこの判定をしないようにした。太陽が低いと影の地図は地面で長い帯になり、帯に沿った遠くの小物（屋上に限らず街路樹・電柱・店先）まで残って本番のパスでも描かれるため。昼の出発地点の `check-renderers` は全視点で差 0 のまま。朝夕の負荷は測っていない（`--benchmark` に時刻の指定が無い）。
 - 長いパラペット: Metal 4 はモデルの外接箱を行列で広げて間引くが、直接描画は中心から半径 13 m で見る。185 m より遠く影の地図の外で、中心が画面外の長い辺は直接描画で消えることがある（撮影では見つけていない）。
 
 ## 測った数（Mac）
@@ -242,6 +244,7 @@ Web 版の `rooftopRules.ts`・`rooftopPlan.ts` を一手ずつ移した（`nati
 - 計画の時間（`rooftops_planned` の `durationUs`、並列、同時に動くビルドで揺れる）: 東京駅 873 棟 7〜12 ms、銀座 3,439 棟 22〜170 ms、秋葉原 6,562 棟 42〜109 ms、芝公園 2,956 棟 23〜106 ms、御徒町 7,780 棟 39〜63 ms（重いビルドと重なった回が長い）。どれも計画の目安の 300 ms を下回る。
 - 描画（東京駅の出発、`--benchmark --tiles`、600 フレーム）: Metal 4 のインスタンスは 1 フレーム 16.9 万 → 24.3 万バイト（約 770 個増）、三角形は 171 万 → 174 万（+1.8 %）。直接描画の三角形は 268 万 → 277 万（+3.1 %）。通信なし（`just measure-renderer`、足元の輪郭だけの代用建物）では Metal 4 が 126 万 → 135 万（+7 %）、直接描画が 204 万 → 226 万（+11 %）。代用建物は用途が分からないので高さで店舗併用住宅か業務とみなされ、20 m 以上は室外機の列が載る。CPU・GPU の時間は同じビルドどうしでも 2 倍近く揺れ（ほかの worktree のビルドと同時、ロードアベレージ 17〜32）、差は揺れの中で読めない。束の選び方は 1 フレームに数千の距離の比較だけ。
 - 描画（秋葉原の出発、`--benchmark --tiles --start 6`、600 フレーム。同じビルドで屋上の束だけを外す一時的な切り替えと交互に 3 回、値は p50）: 三角形は直接描画 315 万 → 348 万（+10 %）、Metal 4 168 万 → 182 万（+8 %）。インスタンスは直接描画で約 2,800 個、Metal 4 で約 4,800 個増える。直接描画の CPU ははじめ +0.3〜0.5 ms（+10〜23 %）だったので、群を部品ごとに 1 回だけ引き、升が丸ごと届く束はまとめて足し、影の地図に入るかの判定を最後に回して、+0.30・+0.10・−0.32 ms と揺れの中に下げた。Metal 4 の CPU は 0.28〜0.50 → 0.39〜0.96 ms。GPU は直接描画が −5〜+9 % で揺れの中、Metal 4 は 8.9 → 10.1・8.1 → 9.1・8.5 → 9.3 ms と 3 回とも 9〜13 % 増えた（Web でも屋上で場面の三角形が 12 % 増える。いちばん密な所の値で、間引きは入れていない）。
+- 描画（東京駅の出発、`just measure-renderer direct` / `metal4`、600 フレーム、p50。直接描画の影の間引きを絞り main（a4293bf2）を取り込んだ後、ロードアベレージ 3.5）: direct は CPU 1.19 ms・GPU 4.03 ms・三角形 296 万、metal4 は CPU 0.64 ms・GPU 5.37 ms・三角形 169 万。負荷の軽い時に測ったので、上の 17〜32 の時の値とは並べられない。
 - 前後の画（09-A の先端のビルドと同じ視点）: 銀座の 1 棟を 30 m から見ると、宙に浮いた箱とアンテナ棒が消え、機械室・室外機の列・キュービクル・パラペットと、隣の屋上広告の骨組みに替わった。夜に光る部品は無い。
 
 ## 確かめ方（Mac）
