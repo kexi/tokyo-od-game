@@ -31,6 +31,8 @@ constexpr double startLat = 35.68075, startLon = 139.76345;
 // The City is rebuilt round a point ahead of the car once the car is this far from its centre (m,
 // Platform.cpp), so whatever is drawn round the centre must reach this much past what it plans.
 constexpr float recentreDistance = 238;
+// The new centre is put this far ahead of the car at most (m, three seconds at its speed, Platform.cpp).
+constexpr float recentreLead = 84;
 // How far round the City's centre street furniture is planned (m): the street trees and the 電柱.
 constexpr float furnitureRadius = 710;
 

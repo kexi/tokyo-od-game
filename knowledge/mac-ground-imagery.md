@@ -5,21 +5,21 @@ description: Web の src/world/terrain.ts loadImagery（地理院 全国最新�
 tags: [terrain, rendering, licensing, logging, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-23T02:00:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-22T17:30:00Z }
 verified:
-  - { by: "process:drive-tests checkGround（native/tests/Ground.cpp）", at: 2026-12-23T01:40:00Z }
-  - { by: "process:ctest 全 18 件（just test-mac）と just lint-schema", at: 2026-12-23T01:45:00Z }
+  - { by: "process:drive-tests checkGround（native/tests/Ground.cpp）", at: 2026-12-22T17:25:00Z }
+  - { by: "process:ctest 全 18 件（just test-mac）と just lint-schema", at: 2026-12-22T17:25:00Z }
   - {
       by: "process:check-mac-route .qa/mac/tiles（写真の入口を足しても記録の再生が落ちない）",
-      at: 2026-12-23T01:47:00Z,
+      at: 2026-12-22T17:25:00Z,
     }
   - {
       by: "process:record-mac-route を使い捨てのフォルダーに --live で録った（curl の handle を使い回して 152 件を取得、tile_skipped 0、経路の検査は合格）",
-      at: 2026-12-23T01:48:00Z,
+      at: 2026-12-22T16:48:21Z,
     }
   - {
       by: "process:vitest tests/terrainImagery.test.ts・tests/groundSource.test.ts と just check-types（terrain.ts の名前付け）",
-      at: 2026-12-23T01:38:00Z,
+      at: 2026-12-22T17:10:00Z,
     }
 sources:
   - id: web
@@ -40,7 +40,7 @@ sources:
 Web はチャンク（z15 タイル 1 枚、東京で約 990 m）ごとに、子タイルを灰色 #5d6b6e のキャンバスに並べて 1 枚の写真にし、地形に貼る。[^web] 11-A はそのうち GPU と Game に触れない部分だけを入れた。画面はまだ変わらない。[^code]
 
 - **値は TS から読む**。`native/GroundRules.cmake` が `GroundRules.hpp`（`tokyo::rules::ground`）を作る。式の中にあった 3 / 2 / 1（リング別の zoom）、`zoom + 1`、`#5d6b6e`、8 は、terrain.ts に `IMAGERY_RING_ZOOM`・`IMAGERY_KEEP_SHARPER`・`IMAGERY_BACKING`・`IMAGERY_ANISOTROPY` として名前を付けて出した。値と振る舞いは変えていない。地理院写真の URL と `TERRAIN_ZOOM` は遠景の地面（FarLightRules.cmake）がすでに読んでいるので、そちらを参照する。オルソの URL は config.ts の `PLATEAU_ORTHO`、上限 zoom は device.ts `VIEW` の低・中・高の `maxImageryZoom`（17 / 18 / 18）から読む。トーストは ja.ts の `toast.ground` の `{name}` に 2 つの名前を入れて作る。
-- **窓は 5×5**（`ground::span`）。目のいるチャンクを中心に、リング 0 / 1 / 2 で z18 / z17 / z16 にする（上限は描画距離の `maxImageryZoom`）。5 にした理由は、Mac の地形が街の中心から 1540 m まであり、中心は車から最大 238 m 遅れ、84 m 先に置かれるため。合わせて 1862 m で、窓が目のチャンクの外へ届く 2 チャンク（約 1986 m）に収まる。23 区の四隅と中央で、チャンクの角に目を置いても収まることを検査している。
+- **窓は 5×5**（`ground::span`）。目のいるチャンクを中心に、リング 0 / 1 / 2 で z18 / z17 / z16 にする（上限は描画距離の `maxImageryZoom`）。5 にした理由は次のとおり。Mac の地形は、北西の角が街の中心から 1540 m 以内にある 144 m のセルを描く（`far::NearGround`）。そのため x・z 方向には中心から 1584 m（`ground::groundHalf`）まで届く。中心は車から最大 238 m 離れ、作り直すときは 84 m 先に置かれる（`centreDrift` = 322 m）。合わせて軸方向に 1906 m で、窓が目のチャンクの外へ届く 2 チャンク（23 区の北端で約 1983 m）に収まる。最初の計画は、セルの角ではなく半径 1540 m で 1862 m と見積もっていた。窓は軸に沿った正方形なので、比べるのは軸方向の広がりになる（対角のセルの角は中心から 1734 m あるが、各軸では 1584 m を超えない）。検査では、23 区の四隅と中央で目をチャンクの角に置き、中心を 8 方向にずらしても、地形の正方形の縁がすべて窓に入ることを確かめている。
 - **写像**。Mac の世界座標は `project()` の独自の投影で、Mercator ではない。そのためチャンクは世界座標でわずかに台形になり、頂点の UV では貼れない（地形の格子は z15 タイルに揃っていない）。シェーダーが位置から窓の中の座標を求められるよう、`ground::mapping` は次の係数を double で求める。x は経度 1 度あたりの m を z の 1 次式で近似して経度に戻す。y は窓の北端・中央・南端を通る Mercator のタイル行の 2 次式。`ground::locate` はシェーダーと同じ float の式で、5 か所（東京駅、練馬・江戸川・足立・大田の端）の各チャンクの格子点で、z18 の 1/4 画素（約 12 cm）未満に収まる。
 - **合成**は `tileMosaic`（Images.cpp、CoreGraphics）。灰色で塗ってから、タイル i + j·n を i 列 j 行（北が上）に source-over で描く。Web の canvas と同じく、空のバイト列と復号できないタイルは灰色のまま残し、missing に数える。
 - **mip** は `far::halved`（線形光で 2×2 平均）を 1×1 まで重ねる。Web は sRGB のテクスチャを GPU で mip にし、線形で平均される。それに合わせ、遠景の地面とも揃えた。GPU の generateMipmaps を使わない理由は、直接描画と Metal 4 の両方にエンコーダーが要り、両経路の画素比較（Benchmark.cpp）に差が出るため。

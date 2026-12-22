@@ -305,7 +305,7 @@ struct Journey {
         const bool needStream = wantsStreets();
         const bool newHorizon = (horizonArrived || skylineArrived) && game.streaming();
         if (game.relocation || game.refresh || moving || needStream || changeTime || newHorizon) {
-            const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, 84.f);
+            const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, recentreLead);
             const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
             start(p, game.streaming());
         }

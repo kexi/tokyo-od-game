@@ -101,9 +101,12 @@ void checkPlan() {
             "ground: a chunk's tiles run row by row from the north-west");
 }
 
-// Wherever the eye is over a chunk, at the four corners and the middle of the 23 wards, all the ground the
-// city may draw round it (ground::groundReach) is on the window.
+// Wherever the eye is over a chunk (its corners and middle), at the four corners and the middle of the 23
+// wards, and wherever the city's centre has drifted from it (centreDrift, any of eight ways), all the ground
+// the city draws round that centre (groundHalf along x and z) is on the window.
 void checkReach() {
+    require(ground::groundHalf == 1584 && ground::groundHalf + ground::centreDrift < 1983,
+            "ground: the city's ground and the centre's drift stay inside two chunks");
     const std::array<std::array<double, 2>, 5> places{
         {{35.82, 139.56}, {35.82, 139.92}, {35.52, 139.56}, {35.52, 139.92}, {35.68, 139.76}}};
     for (const auto& [lat, lon] : places) {
@@ -112,10 +115,20 @@ void checkReach() {
                  {{.001, .001}, {.999, .001}, {.001, .999}, {.999, .999}, {.5, .5}}}) {
             const Point eye = chunk.point(u, v);
             const auto window = ground::plan(eye, 18);
-            for (int k = 0; k < 72; ++k) {
-                const float angle = float(k) * 2 * pi / 72;
-                const Point p = eye + heading(angle) * ground::groundReach;
-                require(window.slot(Tile::at(p, z15)) >= 0, "ground: the city's ground lies on the window");
+            for (int k = 0; k < 8; ++k) {
+                const auto drift = heading(float(k) * pi / 4);
+                // The drift's own length along each axis, so the eight ways reach centreDrift along x or z.
+                const float scale = ground::centreDrift / std::max(std::abs(drift.x), std::abs(drift.z));
+                const Point centre = eye + drift * scale;
+                // The square's edges every 99 m, its corners included (2 · 1584 is 32 steps).
+                for (int step = 0; step <= 32; ++step) {
+                    const float t = -ground::groundHalf + float(step) * ground::groundHalf / 16;
+                    for (const Point p :
+                         {centre + Point{t, -ground::groundHalf}, centre + Point{t, ground::groundHalf},
+                          centre + Point{-ground::groundHalf, t}, centre + Point{ground::groundHalf, t}})
+                        require(window.slot(Tile::at(p, z15)) >= 0,
+                                "ground: the city's ground lies on the window");
+                }
             }
         }
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Core.hpp"
+#include "FarGround.hpp"
 #include <memory>
 #include <string_view>
 
@@ -15,13 +16,15 @@ enum class Style { None, Photo, Plateau, Pattern };
 std::string_view name(Style style);
 std::optional<Style> styleNamed(std::string_view name);
 
-// Chunks a side. Why five, the Web's 中 (TERRAIN_RENDER_RADIUS 2): the city's ground reaches 1540 m round
-// its centre (Geometry.cpp terrain), the centre trails the car by up to recentreDistance and is put 84 m
-// ahead of it (Platform.cpp), 1862 m in all, short of the two chunks (some 1986 m) the window reaches past
-// the eye's own on every side.
+// Chunks a side. Why five, the Web's 中 (TERRAIN_RENDER_RADIUS 2): along x or z the city's ground reaches
+// groundHalf past its centre (Geometry.cpp terrain: the cells whose north-west corner lies within
+// far::NearGround::reach, the last a whole cell on), and the centre is up to centreDrift from the car
+// (recentred once the car is recentreDistance off, recentreLead ahead of it), 1906 m in all, short of the
+// two chunks (some 1983 m at the wards' north end) the window reaches past the eye's own on every side.
 inline constexpr int span = 5, reach = span / 2, slots = span * span;
-// The ground the window must hold round the eye (m).
-inline constexpr float groundReach = 1540 + recentreDistance + 84;
+inline constexpr float groundHalf =
+    float(int(far::NearGround::reach / far::NearGround::cell) + 1) * far::NearGround::cell;
+inline constexpr float centreDrift = recentreDistance + recentreLead;
 
 // One chunk of the window: its z15 tile, its ring round the eye's (Chebyshev) and the zoom it wants.
 struct Want {
