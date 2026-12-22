@@ -377,10 +377,13 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
     // A street divided into two one-way carriageways: a car in the right lane of its own (the lane plan
     // puts it there before a right turn) can be nearer the centre line of the other, which it faces
     // against, and was booked for 逆走 there (富久町, measure-offline-routes: 4 lanes each, 4.2 m from the
-    // other's centre line and 5.0 m from its own). Where the
-    // car's centre lies on a road that goes its way as well, that is the road under it. Why not prefer the
-    // car's way everywhere: a car that does go the wrong way down a one-way street with no road of its
-    // way under it is still found on that street.
+    // other's centre line and 5.0 m from its own). Where the car's centre lies in a lane of a road that goes
+    // its way as well, at most half that lane's width further from its centre line than from the other's,
+    // that is the road under it. Why not prefer the car's way wherever its road is under it: the surveyed
+    // carriageways overlap by metres, and a car that does go the wrong way down one, in its lanes 2–3 m from
+    // its centre line, lay inside the other's lanes too and went unbooked. Why not a lane of the other alone:
+    // such a car is 5.5 m from the other's centre line, inside its right lane as well. Half a lane is a
+    // choice of this build's survey, not a threshold of the rule, so it is not read from TS.
     const auto permitted = [&](const Road& r) { return r.direction(r.forward ? 1 : -1); };
     const auto isOneWay = [](const Road& r) { return (r.forward > 0) != (r.backward > 0); };
     const bool against =
@@ -395,12 +398,19 @@ Match Graph::locate(Point p, float reach, Point facing, float y, bool preferGrou
             const float level = std::abs(r.height(q) - y);
             const int sign = r.lanes(1) && dot(facing, r.direction()) >= 0 ? 1 : r.lanes(-1) ? -1 : 1;
             const bool goesOurWay = r.lanes(sign) > 0 && dot(facing, r.direction(sign)) > .5f;
-            const bool under =
-                d <= r.width * .5f && d < nearestOwn && (preferGround ? r.layer() == 0 : level < 1.6f);
-            if (!goesOurWay || !under || i == best.step.edge)
+            if (!goesOurWay || i == best.step.edge)
+                return;
+            const float side = dot(p - q, left(r.direction(sign)));
+            const int lane = laneOf(r, sign, side);
+            const bool inItsLanes = lane >= 0 && lane < r.lanes(sign);
+            const bool nearlyAsNear = d - best.gap <= r.laneWidth(sign) * .5f;
+            const bool onLevel = (!supported || supports(r, p, q, level, layer)) &&
+                                 (preferGround ? r.layer() == 0 : level < 1.6f);
+            const bool under = inItsLanes && nearlyAsNear && onLevel && d < nearestOwn;
+            if (!under)
                 return;
             nearestOwn = d;
-            own = {{i, sign}, q, d, distance(q, r.start(sign)), dot(p - q, left(r.direction(sign)))};
+            own = {{i, sign}, q, d, distance(q, r.start(sign)), side};
         });
         if (own)
             return own;
@@ -764,8 +774,17 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
             const bool reverse = step.edge == incoming.edge ||
                                  (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
                                                         road.inForce(rules::noUturnCode, rulesAt)));
+            // Turned round onto a street marked 転回禁止 through a link a few metres long (between the two
+            // one-way carriageways of a divided street, a right turn at each end of it): the car comes
+            // round onto it still facing back, and the U-turn check reads the flip of its heading on it
+            // (駒形, measure-offline-routes, from the right lane the lane plan takes). Why not leave it to
+            // `reverse`: that sees the turn at one node, and each of the two is under 141°. Why the turn
+            // over TURN_WATCH_M and not the whole way: going round a block is no U-turn.
+            const float turned = turnedIn(k) + turnDegrees(forward, r.direction(step.sign));
+            const bool turnsRound =
+                std::abs(turned) > law::uturnDegrees && r.inForce(rules::noUturnCode, rulesAt);
             const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
-            if (reverse || !r.lanes(step.sign) || r.closed() || obstructed)
+            if (reverse || turnsRound || !r.lanes(step.sign) || r.closed() || obstructed)
                 continue;
             const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
             visit(step, k, 0, cost + turn + sharpTurns(k, step));

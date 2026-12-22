@@ -429,6 +429,11 @@ law_number(lanePrepareM drivePathRules LANE_PREPARE)
 law_number(laneSlope drivePathRules LANE_SLOPE)
 law_number(banLeadM drivePathRules BAN_LEAD)
 law_number(turnRoomM drivePathRules TURN_ROOM)
+# A lane a stretch holds is kept inside its painted lines by laneBand's margin (src/world/laneChange.ts), a
+# share of a narrow lane's width at most.
+read_rules(laneBandRules world/laneChange)
+law_number(laneBandMarginM laneBandRules LANE_BAND_MARGIN)
+law_number(laneBandMaxShare laneBandRules LANE_BAND_MAX_SHARE)
 string(REGEX MATCH "const isRightward = [(]turn: Turn[)] => (turn === \"[a-zA-Z]+\"( [|][|] turn === \"[a-zA-Z]+\")*);" found "${drivePathRules}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read isRightward from src/game/drivePath.ts")

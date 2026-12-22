@@ -84,9 +84,6 @@ namespace {
 constexpr float sampleM = 1;
 // A lane value this close to its neighbours' line adds no knot.
 constexpr float knotTolerance = 1e-4f;
-// planLanes keeps a lane inside the painted lines this far (drivePath.ts laneBand's margin), a quarter
-// of a narrow lane at most.
-constexpr float bandMarginM = .5f;
 
 struct Sample {
     size_t step;
@@ -171,12 +168,61 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     }
     // laneFor: the leftmost lane, or the rightmost LANE_PREPARE before a turn to the right.
     vector<int> want(n, 0);
+    vector<char> preparing(n, 0);
     for (size_t j = 0; j < n; ++j) {
         const auto& sample = samples[j];
         const auto* next = turnFrom(sample.step);
         const bool prepares = next && rightward(next->turn) && !next->expressway && !sample.deck &&
                               sample.lanes >= 2 && next->s - sample.s < law::lanePrepareM;
         want[j] = prepares ? sample.lanes - 1 : 0;
+        preparing[j] = prepares;
+    }
+    // The offset (left of the road's axis) of a fractional lane at sample j, and the lane of an offset.
+    const auto offsetOf = [&](size_t j, float laneValue) {
+        const Step step = steps[samples[j].step];
+        const auto& road = graph.roads[step.edge];
+        return laneOffsetAt(road, step.sign, laneValue, drivingOffset(road, step.sign));
+    };
+    const auto laneOfOffset = [&](size_t j, float offset) {
+        const Step step = steps[samples[j].step];
+        return laneAtSide(graph.roads[step.edge], step.sign, offset);
+    };
+    // Whether sample j ends its step at a node the route goes on about straight over (within the slight
+    // turns' bound of classifyTurn, as trace() draws it), whatever the junction is judged as: a right turn
+    // 18 m past a junction is judged at that junction too, 25 m on.
+    static const float straightOnCos = std::cos(law::slightDegrees * float(rad));
+    const auto straightJoint = [&](size_t j) {
+        const bool joint = j + 1 < n && samples[j + 1].step != samples[j].step;
+        if (!joint)
+            return false;
+        const Step in = steps[samples[j].step], out = steps[samples[j + 1].step];
+        return dot(graph.roads[in.edge].direction(in.sign), graph.roads[out.edge].direction(out.sign)) >
+               straightOnCos;
+    };
+    // Getting ready for a turn beyond a straight joint, the right lane is the one that goes on into the
+    // right lane after it, by where it lies. Why not the rightmost of each road: where a one-way
+    // carriageway of four lanes goes on as the two of a divided avenue whose right lane lies over its
+    // leftmost (check-mac-trips 83 from the first departure), the path moved into its rightmost and back
+    // across all four with the right indicator on, booked as 進路変更の合図なし. drivePath.ts keeps the
+    // rightmost of each segment; its segments do not meet off their lanes like this build's surveyed
+    // carriageways.
+    for (size_t j = n; j-- > 0;) {
+        const bool carries = preparing[j] && straightJoint(j) && preparing[j + 1];
+        if (!carries)
+            continue;
+        const Step in = steps[samples[j].step], out = steps[samples[j + 1].step];
+        const auto& inRoad = graph.roads[in.edge];
+        const auto& outRoad = graph.roads[out.edge];
+        const Point start =
+            outRoad.start(out.sign) + left(outRoad.direction(out.sign)) * offsetOf(j + 1, float(want[j + 1]));
+        const int lane =
+            laneOf(inRoad, in.sign, dot(start - inRoad.start(in.sign), left(inRoad.direction(in.sign))));
+        const bool over = lane >= 0 && lane < samples[j].lanes;
+        if (!over)
+            continue;
+        for (size_t k = j + 1; k-- > 0 && samples[k].step == samples[j].step;)
+            if (preparing[k])
+                want[k] = lane;
     }
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
@@ -314,40 +360,60 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         if (!held[j])
             return value;
         const float lane = float(laneAt(j));
-        const float margin = std::min(bandMarginM, samples[j].width * .25f) / samples[j].width;
+        const float margin =
+            std::min(law::laneBandMarginM, samples[j].width * law::laneBandMaxShare) / samples[j].width;
         return clamp(value, std::max(0.f, lane - .5f + margin), std::min(top, lane + .5f - margin));
     };
     // drivePath: eased at LANE_SLOPE forward from where the plan changes (a turn's curve ends in the
-    // lane planned after it), then backward so the car is in the lane each turn starts from.
-    const auto slope = [&](size_t j) { return law::laneSlope / std::max(.5f, samples[j].width); };
+    // lane planned after it), then backward so the car is in the lane each turn starts from. The offset is
+    // eased in metres, as drivePath eases it. Across a joint where the route gets ready for a turn to the
+    // right on both sides, a lane goes on by where it lies. Why not by its number there: where a
+    // right-turn lane is added at a joint, the right lane of two (1.75 m left of the axis) is lane 1 of
+    // three 5.25 m left, and the path swung 3 m left before the turn and back. Elsewhere, and into or out
+    // of a stretch a lane is held in, it goes on by its number, kerb lane to kerb lane. Why not by where it
+    // lies everywhere, as drivePath carries its offset: this build's surveyed roads meet off each other's
+    // lanes. Where a 進路変更禁止 avenue of six lanes goes on 17 m after its yellow lines as a street of
+    // two in line with its lane 2 (晴海, measure-offline-routes), the move across two lanes was pulled
+    // back into the stretch and its joint's curve carried it over the yellow line; where one goes on from
+    // a divided carriageway to an undivided one, its kerb lane lies over the next's lane 1.
+    const auto byNumber = [&](size_t j) {
+        const bool joint = samples[j].step != samples[j - 1].step;
+        const bool getsReady = preparing[j - 1] && preparing[j] && !held[j - 1] && !held[j];
+        return joint && !getsReady;
+    };
     vector<float> lane(n);
-    float value = clamp(startLane, 0.f, float(samples[0].lanes - 1));
+    float offset = offsetOf(0, clamp(startLane, 0.f, float(samples[0].lanes - 1)));
     for (size_t j = 0; j < n; ++j) {
-        const float target = float(laneAt(j));
+        const float target = offsetOf(j, float(laneAt(j)));
         const bool throughTurn = j > 0 && turnAt[j - 1];
         if (throughTurn)
-            value = target;
+            offset = target;
         else if (j > 0) {
-            const float ease = slope(j) * (samples[j].s - samples[j - 1].s);
-            value = clamp(target, value - ease, value + ease);
+            if (byNumber(j))
+                offset = offsetOf(j, lane[j - 1]);
+            const float ease = law::laneSlope * (samples[j].s - samples[j - 1].s);
+            offset = clamp(target, offset - ease, offset + ease);
         }
-        value = inBand(j, value);
-        lane[j] = value;
+        lane[j] = inBand(j, laneOfOffset(j, offset));
+        offset = offsetOf(j, lane[j]);
     }
     std::optional<float> next;
     float nextS = 0;
     for (size_t k = n; k-- > 0;) {
         if (turnAt[k]) {
-            next = float(laneAt(k));
+            next = offsetOf(k, float(laneAt(k)));
             nextS = samples[k].s;
         }
         float v = lane[k];
+        const bool numbered = next && !turnAt[k] && k + 1 < n && byNumber(k + 1);
+        if (numbered)
+            next = offsetOf(k, lane[k + 1]);
         if (next) {
-            const float ease = slope(k) * (nextS - samples[k].s);
-            v = inBand(k, clamp(v, *next - ease, *next + ease));
+            const float ease = law::laneSlope * (nextS - samples[k].s);
+            v = inBand(k, laneOfOffset(k, clamp(offsetOf(k, v), *next - ease, *next + ease)));
         }
         lane[k] = v;
-        next = v;
+        next = offsetOf(k, v);
         nextS = samples[k].s;
     }
     // The knots of each step, leaving out a point on the line between its neighbours.
