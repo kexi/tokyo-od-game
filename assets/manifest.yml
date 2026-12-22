@@ -671,20 +671,20 @@ assets:
     made_by: procedural
     source: 自作（Pillow で描画。店名はこのゲームのために作った架空の名前で、実在のチェーンからは帯の色の組み合わせだけを借りた。実在の名称・ロゴ・マークは描かず、照合は tests/chainSpots.test.ts。価格・料金も架空。文字は Noto Sans JP を画像に描いたもの）
     license: repo
-    used_by: [src/world/chainSpots.ts]
+    used_by: [src/world/chainSpots.ts, native/src/Assets.cpp]
     inputs: [chain-spot-chains, noto-sans-jp]
     docs: [knowledge/chain-spots.md]
 
   - id: chain-spot-chains
     name: 架空のチェーンの一覧（図柄の入力）
-    purpose: src/world/chainSpotsData.ts から書き出した、架空のチェーンの名前・色と図柄の割り付け。図柄のスクリプトが読む（ゲームは同じ一覧を TS から読む）。
+    purpose: src/world/chainSpotsData.ts から書き出した、架空のチェーンの名前・色と図柄の割り付け。図柄のスクリプトと Mac 版（チェーンの並び・種類・地色・図柄の割り付け）が読む（Web 版は同じ一覧を TS から読む）。
     kind: data
     files: [assets/chainspots/chains.json]
     generator: { script: scripts/chainSpotArt.ts, recipe: make-chain-spot-textures }
     made_by: procedural
     source: 自作（src/world/chainSpotsData.ts から生成。名前はすべて架空）
     license: repo
-    used_by: []
+    used_by: [native/src/ChainSpots.cpp]
     docs: [knowledge/chain-spots.md]
 
   - id: street-trees
