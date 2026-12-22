@@ -29,10 +29,13 @@ std::optional<Near> seenFrom(Point o, const Near& s) {
 }
 // No other street's 幅員 between s's kerb and the point.
 bool isOpenTo(const Near& s, const Probe& probe) {
-    for (float d = s.half + OPEN_TO_from; d < s.dist - OPEN_TO_short; d += OPEN_TO_step)
+    for (int k = 0;; ++k) {
+        const float d = s.half + OPEN_TO_from + float(k) * OPEN_TO_step;
+        if (d >= s.dist - OPEN_TO_short)
+            return true;
         if (probe.isRoad(s.p + s.n * d))
             return false;
-    return true;
+    }
 }
 // Whether the wall through `w` with outward normal `n` is there `off` along it at height `y`.
 bool sameWall(const Probe& probe, Point w, float y, Point n, float off) {
@@ -226,12 +229,10 @@ std::optional<Front> stationFront(const Brand& brand, Point o, const Near& s, co
     // The wall's top: the last height the same plane is still there. Why the heights summed in double
     // as the Web's loop does: the sum overshoots most + STEP_UP before reaching it, so the Web's last
     // height is most itself plus its rounding, and a wall reaching it is a tall building's (too high).
-    double top = 0;
-    for (double y = double(STATION_TOP_least) - STEP_UP; y <= double(STATION_TOP_most) + STEP_UP;
-         y += STEP_UP) {
-        if (!sameWall(probe, w, g + float(y), hit->n, 0))
-            break;
+    double top = 0, y = double(STATION_TOP_least) - STEP_UP;
+    while (y <= double(STATION_TOP_most) + STEP_UP && sameWall(probe, w, g + float(y), hit->n, 0)) {
         top = y;
+        y += STEP_UP;
     }
     if (top < STATION_TOP_least || top > STATION_TOP_most)
         return std::nullopt;
