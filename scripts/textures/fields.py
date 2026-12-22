@@ -282,3 +282,15 @@ def grime(rng: np.random.Generator, w: int, h: int, low: float = 0.3) -> Field:
     film = np.clip(1 - v / np.maximum(edge, 1e-3), 0, 1) ** 1.3
     splash = patches(fbm(rng, w, h, 24, 24, 3), 0.10, 0.06) * np.clip(1 - v / (low * 1.6), 0, 1)
     return np.clip(film * (0.75 + 0.35 * fbm(rng, w, h, 12, 8, 3)) + 0.5 * splash, 0, 1)
+
+
+def specks(rng: np.random.Generator, w: int, h: int, share: float, sizes: tuple[float, ...] = (0.6, 1.1, 2.0)) -> Field:
+    """Thrown dirt: round spots, many small and few large, about `share` of the picture; `sizes` in texels.
+    Why not patches() of a fine noise: its outlines are all of one size and read as camouflage."""
+    out = np.zeros((h, w))
+    for s in sizes:
+        count = max(1, int(share / len(sizes) * w * h / (2 * np.pi * s * s)))
+        dots = np.zeros((h, w))
+        dots[rng.integers(0, h, count), rng.integers(0, w, count)] = rng.uniform(0.35, 1.0, count)
+        out = np.maximum(out, np.clip(blur(dots, s) * 2 * np.pi * s * s * 1.5, 0, 1))
+    return out
