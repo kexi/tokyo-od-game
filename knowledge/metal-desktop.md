@@ -1,13 +1,18 @@
 ---
 type: Reference
 title: Mac 版の描画、走行テスト、トレースの再生
-description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、フロントガラスの雨粒のシミュレーションと描画、ログ破損時の検出を同じ入力で確かめる手順と限界。
-tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
+description: C++20 と Metal で動かす Mac 版の検証記録。M2 Max の 1080p 描画、地図の差し替え、Core ML、定点画像、右折待ち、合図（第53条）の判定と自動運転の合図、運転席視点の傾き、ワイパーと雨量、フロントガラスの雨粒のシミュレーションと描画、ツールバーとキー表、ログ破損時の検出を同じ入力で確かめる手順と限界。
+tags: [rendering, roads, testing, logging, plateau, physics, traffic-law, input]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T12:00:00Z }
+updated: { by: claude, at: 2026-12-22T15:55:00Z }
 verified:
+  - { by: "process:toolbar-on-foot-unique-ids-fail-first-and-api-walk", at: 2026-12-22T15:50:00Z }
+  - { by: "process:drive-tests-toolbar-picture-hover-press-pixels-and-fail-first", at: 2026-12-22T14:46:00Z }
+  - { by: "process:toolbar-wide-everywhere-captures-4x3-16x10-1100-16x9-eyeball", at: 2026-12-22T14:47:00Z }
+  - { by: "process:drive-tests-key-table-against-old-switch-and-toolbar-layout", at: 2026-12-22T12:40:00Z }
+  - { by: "process:api-toolbar-click-and-toolbar-captures-eyeball", at: 2026-12-22T12:50:00Z }
   - { by: "process:traffic-spawned-durationus-warp-normal-many-and-top-up-fill", at: 2026-12-22T11:35:00Z }
   - { by: "process:traffic-many-autopilot-cars-per-second-and-arrival", at: 2026-12-22T11:45:00Z }
   - { by: "process:traffic-density-api-tick-timing-and-benchmark", at: 2026-12-22T11:20:00Z }
@@ -266,6 +271,36 @@ Web の 画質 › 車と歩行者の数（`src/graphics.ts` の traffic 行、`
 
 確かめたこと（G5）: `just test-mac`（checkGraphics に追加: 普通 は高・中ともちょうど {1, 1}、各段が TRAFFIC の maxAiCars・crowdScale の比、低 は薄く最高は濃い、直線の街で同じ乱数の並びから 少 ≤ 普通 = 多 の車（多 のリセットは 普通 と同じ台数）・各上限以下（上限は `Traffic::carsAtReset` などを参照）、行を変えるとその場で張り直し、交通 OFF では湧かせず ON にした時に選んだ数で湧く、保存の 少 が起動の交通に効く。toJson と changedRows に traffic、次回起動の行はアンチエイリアスだけ。`api-settings`: settings.jsonl に start → 交通 ON → 普通 で 29 台以上 → 少 で 28 台以下・48 人以下・`restartRequired` false → 多 にした直後は 62 台以下、600 tick 後に 63 台以上・93 人以上（その街の 普通 は 62 台・92 人、多 は直後 62 台・98 人、600 tick 後 69 台）を追記、graphics_changed 12 件）。`--benchmark --traffic` の報告は `--check-schema benchmark` を通る。既存の台本（drive・ginza・再生の一致を含む ctest 18 本）は無変更で通った。撮影（最初の版、多 がリセットで 95 台を湧かせていた時）: 俯瞰で 少（車 28・人 48）と 多（95・133）を同じ地点で撮り、多 で車と歩道の人が増えていること、画質画面に 10 セル（プリセット＋9 行、「車と歩行者の数 多」、＊ はアンチエイリアスだけ）が 2 列 5 段で収まることを目で見た。
 
+## ツールバー（⑳ T1、2026-12-22）
+
+Web の右下のボタン列（`src/game/toolbar.ts` の ITEMS、33 個）を HUD に足した。`ToolbarRules.cmake` が ITEMS の順・id・ラベルとツールチップのキー（ja.ts から日本語）・wide を読み、`style.css` の `#hud-toolbar` からボタンの幅 120・高さ 34・間隔 6・文字 13 / キーキャップ 10・余白 8・列数 2 と、広い画面の列数 3、キーキャップ（`#hud-toolbar kbd` の min-width 1.6em・padding 1px 4px・枠 1px と白の不透明度 0.3・下辺 2px・角 4px・opacity 0.8、ラベルとの間隔はボタンの gap 6）を読む（`ToolbarRules.hpp`）。ボタンの大きさは HUD の論理座標（1100 × 860 が収まる倍率）で CSS px と同じ数にする。広い画面の条件（`min-width: 1400px` かつ `min-height: 760px`）は読まない（下の理由）。どの Mac の Action を呼ぶかは `Toolbar.cpp` の表で、名前では写さない。Web と違う所と理由:
+
+- **置き場所は右下ではなく右端、得点のプレートの下（y = 180）から。** Mac の右下は速度計で、文字盤（h − 143 の半径 108、影 4）が下から 255 まで届く。免許停止の警告プレートの下端 168 に 12 空けて並べ、3 列 10 段で下端 574（h = 860 で速度計まで 30 余る）。右端は天気・得点のプレートと同じく画面端から 28。並びは Web と同じ行優先。
+- **全ボタン（3 列 29 個）を出す条件は、Web の `min-width: 1400px` / `min-height: 760px` ではなく「3 列がプレートと速度計の間に入り、右半分に収まるか」。** Web の条件は窓が広がっても HUD の大きさが変わらないページの CSS px で、「ボタンを足す余白があるか」を表す。Mac の HUD は 1100 × 860 が収まるように全体を拡縮する（`logicalSize`）ので、論理座標では高さは常に 860、幅は縦横比だけで決まり、Web の条件をそのまま当てると単位が合わない。最初の版はそうしていて、レビューで次の食い違いが分かった（訂正）: MacBook の全画面（16:10、論理 1376）は 1400 に届かず 15 個（Web なら 1512〜1728 CSS px で 33 個）、既定の窓（16:9、最大 1312 × 738 pt で Web なら 15 個の大きさ）は 29 個、既定の窓から全画面にするとボタンが 14 個減った。論理 1100 × 860 以上なら 3 列 10 段が必ず入るので、Mac では実質いつも 29 個になる（16:9・16:10・4:3・1100 × 860・21:9 を単体テストで確かめる。入らない大きさでは Web と同じ 2 列 15 個、単体テストでは 1100 × 500 で確かめる）。案として窓の大きさを pt で Overlay に渡し Web の条件を pt で比べる方法もあったが、窓の無い API の撮影は画素数しか持たず、同じ capture の絵が画面の倍率で変わってしまうので採らなかった。
+- **運転席視点では隠す（Web は常時）。** オーナー決定（既定 ON、運転席では隠す）。徒歩では出す。設定 › ツールバー（Mac だけの行、ja.ts に文言が無いので C++ の文字列）で消せ、`drive.json` の `toolbar` に保存する（無い古い保存は ON）。ON のときは下部中央の 4 ボタン（ナビ・自動・視点・操作）を出さない（全部ツールバーにあるので二重になる）。OFF なら 4 ボタンが戻る。
+- **出さない 4 個:** phoneZoom（Mac のスマホに拡大が無い）、nav（Web の M はナビ表示の切替。Mac の M は目的地の検索で、それは mission のボタンが持つ）、tv・tvChannel（Mac にテレビが無い）。計画では wideMap も外す予定だったが、広域地図（⇧O、`Action::WideMap`）が先に入ったので出す。ITEMS にボタンが増えると単体テスト（出さない id はこの 4 つだけ）が落ち、表に足すか外すかの判断を促す。
+- **mission は `Action::Nav`（目的地を検索、キー M）。** `Action::Mission` は即ミッション開始なので使わない。ツールチップは Mac の画面に合わせて「目的地を検索（駅名・スポット・地図・ミッション）」に上書きした。
+- **ground のラベルは「標高」。** Mac の Ground（2 / F2）は標高表示の切替で、Web の地面写真の切替ではない。⑪（航空写真）が入ったら、オーナー決定どおり写真の切替へ移し、上書きを外す。
+- **キーキャップは Mac のキー表から引く（Web の keyFor ではない）。** 設定は Esc ではなくキーなし（Mac の Esc は一時停止）。自動運転は WASD で J、矢印配置で A。数字キーを F キーより前に並べ、1・2・5・8・0 と出す（Web の Mac 表示と同じ）。
+- **点いているスイッチを明るく塗る（Web には無い）。** 自動運転・ハザード・合図・ライト点灯（オートで点いた時も）・ハイビーム・ワイパー・ベルト・消音・ミニマップ・標高。置き換えた下部の「自動」ボタンが自動運転中に明るくなっていたのを、ほかのスイッチにも広げた。
+- **徒歩中に自動運転のセルを乗降（Q）にするのは、乗降のボタンが出ていない（2 列 15 個の）時だけ（決定）。** 置き換えた下部ボタンと同じ扱い。3 列 29 個（実際の画面ではいつも）では、Web と同じく自動運転のまま残す（徒歩中に押しても何もしないのは Web も Mac も同じ、`Game::action` の Pilot）。計画の既定は「いつも差し替える」で、一度その形に戻したが、29 個が常時になった今は徒歩中にいつも乗降が 2 つ並び、自動運転が消え、`state.toolbar.buttons` に id `door` が 2 つ出て `autopilot` を id で引けなくなった（レビューで important として指摘、訂正）。計画が差し替えを決めた前提（狭い画面では乗降のボタンが出ない）は 2 列 15 個の時にしか成り立たないので、そこだけに限った。単体テストが 3 列（徒歩）で cells[1] が自動運転・乗降が 1 つ、2 列 15 個（徒歩）で cells[1] が乗降、どの配置でも id が重複しないことを確かめる。
+- **音のボタンは消音中に明るく塗る。** 計画どおり（地図・標高は表示中に明るい）。消音は普段と違う状態なので目立たせる。API のセッションは消音で始まるので、撮影では 音 が点いている。
+- **ボタンは別の絵に描いて取っておき、HUD の描き直しではそれを写す。** 29 個のラベルとキーキャップを HUD の描き直し（30 回/秒）ごとに描くと、1920 × 1080 の HUD 1 回が約 2.4 ms から約 4.1 ms に増えた（drive-tests の中で `Overlay::draw` を 300 回ずつ交互に測った一時的な計測、load average 約 12）。どれかのボタンの点灯・ポインタの乗ったボタン・大きさ・キー配置・徒歩が変わった時だけ描き直す（キーの文字列で比べる、`Painter::toolbar`）。直した後（同じ計測を 100 回 × 15 組の最小、load average 約 10）: ツールバーあり 1.66 ms、なし（下部の 4 ボタン）1.79 ms、毎回描き直させた場合 3.51 ms。合図の点滅では描き直さない（点灯は合図の向きで決め、点滅は見ない）。
+  - 描き直すかのキーには、セルごとに「ポインタが乗っているか」と「点いているか」を別の文字で書く。最初の版は 1 文字（乗っていれば h、でなければ点灯で l か .）にまとめていて、ポインタを乗せたままスイッチを押すとキーが変わらず、ポインタを外すまで古い絵が残った（レビューで指摘、訂正）。drive-tests の `checkToolbar` が、ハザードにポインタを乗せたまま ハザード・ベルト・地図・ハザード を切り替え、毎回描き直すこと、使い回した Overlay の画素が新しい Overlay で同じ状態を描いた画素と一致すること、何も変えなければ描き直さず同じ画素になることを確かめる（`Overlay::toolbarDrawn()`）。キーを元の 1 文字に戻すとこの検査で落ちることを確かめた。
+  - 描き直しの所要時間はログ `toolbar_drawn`（`buttons`・`wide`・`durationUs`）に出す。出すのは点灯・大きさ・キー配置・徒歩が変わった描き直しだけで、ポインタが別のボタンへ移っただけの描き直しでは出さない（最初の版は出していて、ポインタをツールバーの上で動かすと HUD の描き直しの上限 30 回/秒近くまで行が増えた。レビューの nit で直した。所要時間はホバーの描き直しも同じなので、計測は失わない）。2026-12-22、load average 約 17 の中で: drive-tests の 1920 × 1080 で 2.6 ms、API の撮影で 1440 × 1080 は 12.2 ms（最初の描画、文字の準備を含む）、1728 × 1080 は 17.3 ms、1100 × 860 は 5.4 ms、1920 × 1080 は 3.6 ms。毎フレームではないので 30 回/秒の予算には効かないが、大きさが変わった直後の 1 回は長い。
+- ツールチップは、ポインタが乗ったボタンの左に「title (キー)」（Web の `labelToolbar` の title と同じ書式）をプレートで出す。API の撮影はポインタを持たないので、絵では確かめていない。ポインタが窓の外に出た時と、窓が前面でなくなった時はポインタを無しにする（Platform.cpp。最初の版は最後の位置が残り、右端のボタンの上を通って窓の外へ抜けると、ホバーの色とツールチップが出たままになりえた）。
+- **4:3 などの幅の狭い画面でも 3 列 29 個を出す。** 1100 × 860（4:3 に近い）ではツールバー（372 × 394）が画面幅の約 34%・高さの約 46% を覆い、右側（対向車線）の車がボタンの裏に隠れることがある（レビューの撮影で、自動運転中に右前のタクシーがほぼ隠れた）。16:9 では幅の約 24% で、重なりはわずか。同じ論理幅なら Web は 2 列 15 個（幅 246）になる。オーナー決定の範囲（既定 ON）で変えておらず、気になる時は 設定 › ツールバー で消せる。抑えるなら「3 列が画面幅の一定割合以内」を全ボタンの条件に足す案がある（未決、オーナー判断）。
+- **タイトルのボタンは確認なしでタイトル画面へ移る（Web は確認のダイアログを出し、取り締まり中は断る、main.ts の `#title-dialog` と `enforcing()`）。** Mac のタイトルは画面の切替だけで（`Game::action` の Title は `setScreen(Screen::Title)`）、日を終えず走行の状態も失わない。タイトルから開始すると続きから走れる（レビューで `action title` → `action start` の後も tick と道路の画面が続くことを確かめた）ので、確認を出す理由が無い。
+- 不透明な読み込み画面の間は出さない（`toolbarVisible` が `Game::covered()` を見る）。その間 HUD は読み込み画面だけを描き、ボタンも押せないので、`state.toolbar.visible` も false にする。
+- 下部の 4 ボタン（ツールバー OFF の時）のキーもキー表（`keyCap`）から引く。操作方法の画面（`help()`）とスマホの画面（`phone()`）のキーの文字はまだ C++ に直書きで、キー表を変えても追従しない（未了）。
+- 重なりの単体テストは、HUD の部品の矩形を `Overlay` の `driving()` から手で写した `hudParts`（tests/Settings.cpp）と比べる。プレートや速度計を動かしてもこの検査は落ちない（未了。`ui.regions()` と、クリック域を持たないプレートの矩形を返す関数から作るのが本筋）。
+
+キー表: いままでの `keyAction`（Platform.cpp の switch）を `Keys.hpp` の `keyBindings[]`（キーコード・キーキャップ・Action・配置・Shift）にし、`keyAction` と `keyCap` を同じ表から引く（Keys.cpp）。Shift は O の広域地図だけが見る（それ以外は Shift の有無を問わない、元の switch と同じ）。`Settings.cpp` に元の switch を写して残し、キーコード 0〜255 × 配置 2 × Shift 2 のすべてで同じ Action を返すことを確かめている。
+
+API: `state.toolbar`（`visible`、`wide`、表示中のボタンの `id`（Web の名前）・`key`・`active`・中心の `x`・`y`（click の 0〜1、最後の capture の大きさで計算））、`state.options.toolbar`、`configure` の `toolbar`、`action` の `toolbar`。隠れている間 `buttons` は空（押せる所が無い）。
+
+確かめたこと（T1）: `just test-mac`（drive-tests の `checkToolbar`: 元の switch との全組一致、keyCap が keyAction の逆引き、出さない id、1920 × 1080・1100 × 860・1440 × 1080・1728 × 1080・2560 × 1080 の論理サイズでボタンが画面内・互いに・速度計のクリック域・天気と得点と警告のプレート・案内・通知の最大幅・状態表示と重ならない、天気のセル中心が toolbar.jsonl のクリック位置、表示条件、スイッチごとの明るさ、天気にポインタを乗せた描画とツールチップの文、描画したクリック域と OFF で下部 4 ボタンが戻る、保存と古い保存。`api-toolbar`: start → 表示・wide・7 番目が天気でキー Y・自動運転のキー J → 天気のセルを click で小雨 → 運転席で隠れる → `toolbar:false` → `action` の `toolbar` で戻る。既存の drive.jsonl・ginza.jsonl などは無変更で通った）。撮影: 昼・夜雨（ハザード・ライト・ワイパー・消音・地図が点灯）・運転席（出ない）を `.qa/mac/tiles` の東京駅前で撮って目で見た。レビュー後（全ボタンの条件を直した後）、雨でハザード・ワイパー・消音・地図が点いた状態を 1440 × 1080・1728 × 1080・1100 × 860・1920 × 1080 で撮り、どれも 29 個 3 列で、速度計・プレート・通知と重ならず、キーキャップが読めることを目で見た。
+
 ## 描画の比較
 
 Apple の metal-cpp は `native/Dependencies.cmake` でコミットと SHA-256 を固定する。アプリ側の C++ とシェーダー側の MSL で材質番号がずれないよう、構成時に `Drive.metal` の列挙型を読む。Metal 4 の経路は共有メモリにフレームごとのインスタンスを書き、Compute で可視判定し、Indirect Command Buffer の範囲を GPU が決める。シェーダー検証を有効にした実機で範囲指定の実行が空になり、空と HUD だけが残った。検証中は未使用の命令をリセットし範囲を明示する。`just check-renderers` が両方の実行方法を直接描画と照合する。
@@ -286,7 +321,7 @@ ICB は複数の描画をまとめる。Metal 4 側が実際に描いた indexed
 街のパス（MSAA の「Atmosphere and city」）と resolve の間に、ブルームの全画面パスを描く（Web の bloom.ts の移植。値と校正は [空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版」）。
 
 - 順番は prefilter → down（1/32 まで）→ up（加算）→ compose → resolve。直接描画（Render.cpp）と Metal 4（GpuDriven.cpp）で同じ順。resolve の入力は常に compose の出力 `lit`。
-- `Uniforms`（224 バイト）と `CullView`（256 バイト）は Cull.metal も同じ並びで読むので増やさない。ブルーム・ブラー・レンズフレアの値は別の `OpticsUniforms`（512 バイト、レンズフレアの表を含む。[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
+- `Uniforms` と `CullView` は Cull.metal も同じ並びで読む。（訂正 2026-12-23）航空写真の窓（⑪ 11-B）で `Uniforms` を 224 → 272、`CullView` を 256 → 304 バイトに広げた。256 バイト間隔は要らなかった。304 は 16 の倍数で、Metal 4 の Apple GPU ではシェーダー検証でも違反は出ない（[Mac 版の地面の航空写真](mac-ground-imagery.md)）。ブルーム・ブラー・レンズフレアの値は別の `OpticsUniforms`（512 バイト、レンズフレアの表を含む。[Optics.hpp](../native/src/Optics.hpp) で static_assert）。Metal 4 は slot ごとの共有バッファに直接書く（`copiedBytes` は 0 のまま）。直接描画は `setFragmentBytes` で、その分を `copiedBytes` に数える。
 - Metal 4 の argument table は、連鎖を確保し直したとき（resize）にだけ書く。prefilter 用 1 つ、読む段ごとに 1 つ（down と up が共有）、compose 用に始まりの段ごとに 1 つ。どれもフレームごとには書き換えない。Metal 4 は表から読む描画先の依存を追わないので、各パスの先頭で `barrierAfterQueueStages(Fragment → Fragment)` を置く。連鎖の 5 段と `lit` は bind の作り直しで residency set に足す（抜けると `MTL_DEBUG_LAYER` 付きの check-renderers が落ちる）。
 - 10c で連鎖の前に太陽の探り（1 × 1）、up の後に夜の灯りのゴーストの isolate を足した（[空・光・ブルーム](sky-light-and-bloom.md) の「Mac 版のレンズフレア」）。
 - 統計: `FrameStats.postPasses`（探り・連鎖・isolate・compose の数。高 11、低 9、なし 2、夜に灯りのゴーストがあると +1）。画質から計算した値ではなく、各経路が全画面パスを描くところで数えた値（直接描画は全画面パスの関数の中、Metal 4 は primary の中。resolve は含めない）。draws と executions には数えない（空と resolve も数えていない）。Metal 4 の `bindings` には表を設定した回数として足す。タイムスタンプは既存の「post」区間に全部入り、数は変えていない。
@@ -321,6 +356,8 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 - 2026-12-21 に遠くの車の光の 3 視点（レインボーブリッジ・東京タワーの展望台の高さ・京葉道路、夜の晴れと雨の 6 枚）を足して 46 枚にした。6 枚は同じ手順（`metalPlan` の命令を `out/drive --script --live`）で撮って見たが、46 枚の周と収束判定はまだ回していない。
 - `just check-mac-routes` は 8 行程、計約 22.34 km。記録した地図で全行程が接触・違反なく停止して到着し、横断歩道との最小の離れは 11.415 m。`just check-mac-route` は別に丸の内と銀座の往復を検査する。`just check-mac-streets` の 5 地点、橋、地下道と、麻布台を通る `just check-mac-expressway` も個別に確認する。
 - 架空のチェーンの店先（コンビニの帯・柱の看板・駐車場の精算機・給油所の屋根）は `just record-mac-townscape`（初回、ネットワークあり。秋葉原・芝公園・御徒町を `.qa/mac/tiles` に足す）と `just check-mac-townscape` で調べる。`inspect` の `"streetAudit": true` の応答の `townscape.chainSpots` で、当たりのある部品の足元が走行車線・PLATEAU の車道部・水部・渡り口・建物・柱に重ならず、柱の看板の面と板・屋根の板が描いた建物に入らないこと（すべて 0）、足元の守りが落としたままの柱の看板が 20 % 以下であることを確かめ、昼と夜を 10 枚撮る。面の新しい種類 `LitSign` を `Drive.metal` に足したので `just check-renderers` も回す。規則と Web との違いは [チェーン](chain-spots.md)。
+- 屋上の設備（塔屋・室外機・水槽・キュービクル・冷却塔・屋上広告の骨組み・手すり・パラペット）も `just check-mac-townscape` で調べる（銀座四丁目を加えた 4 か所の `townscape.rooftops` で天面からのはみ出し・重なり・床版や高架の線路に入る数がすべて 0、屋上を見下ろす 5 枚）。部品はチャンクに焼かずインスタンスの束（`Scene::rooftops`）で描くので `just check-renderers` も回す。直接描画が影の地図に入る遠い高い屋根の部品を落としていた差を直した。規則と Web との違いは [屋上の設備](rooftops.md)。
+- 袖看板は計画（`townscape.signboards` の違反がすべて 0）に加えて、描いた形を `just check-mac-townscape` の `*-signs-*` の 9 枚で目で確かめる: 字が左右どちらから見ても読める、夜は営業中の店だけ光り白地が白飛びしない、腕が壁に届き宙に浮かない、車道へ 1 m より深く出ず信号・標識を隠さず隣の建物に刺さらない、300 m 先でページ内の隣の店の色がにじまない、深夜 3 時は全部消える（図柄に 24 時間の業種が無いため）。単体検査（`--check-signboards`）は図柄のページの画素・UV と、合成の街から組んだ場面の面の向き・範囲・光、21:15 と 03:00 で光だけが変わることを見る。看板はチャンクに焼き、面の種類は既存の `LitSign` なので `just check-renderers` も回す。描き方と測った数は [袖看板](signboards.md)。
 - 三原橋のバスと右折に関する #328・#329 は、相手の幅と向き、対向車以外の横切りを C++ 側でも判定する。右折の予測範囲は 4.5 秒。相手の初期距離を 14、16、18 m に変えた検証で、3 件とも右折前に止まり、相手が通った後に発進。これは同じ条件の再現試験で、現実の運転判断に使うものではない。
 - #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。

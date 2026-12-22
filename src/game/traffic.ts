@@ -43,6 +43,12 @@ export type ViolationKind =
   | "xwRampMethod" // 本線車道出入方法違反
   | "pedestrianCrossing" // 横断歩行者等妨害等
   | "sidePassing" // 歩行者等側方安全通過義務違反（自転車の横）
+  | "boxBlocked" // 交差点等進入禁止違反（第50条、踏切は railNoRoom）
+  | "tailgating" // 車間距離不保持
+  | "xwTailgating" // 高速自動車国道等車間距離不保持
+  | "turnObstruct" // 交差点優先車妨害（右折の対向車・左方の車）
+  | "priorityObstruct" // 優先道路通行車妨害等
+  | "sidewalkDriving" // 通行区分違反（歩道通行）
   | "safeDriving" // 安全運転義務違反
   | "injury" // 人身事故の付加点数（軽傷・不注意の程度が重い場合の最小）
   | "hitAndRun" // 救護義務違反（ひき逃げ）
@@ -395,6 +401,54 @@ export const VIOLATIONS: Record<Exclude<ViolationKind, "speed">, Violation> = {
     article: "道路交通法 第18条第3項",
     points: 2,
     fine: 7000,
+  },
+  // 先が詰まっている交差点・横断歩道に入って、その中で止まった（判定は boxBlocked.ts）。点数・反則金は
+  // 警視庁の点数一覧・反則金一覧（令和8年4月1日更新）の普通車。以下 sidewalkDriving まで同じ。
+  boxBlocked: {
+    kind: "boxBlocked",
+    label: "交差点等進入禁止違反",
+    article: "道路交通法 第50条",
+    points: 1,
+    fine: 6000,
+  },
+  // 前の車が急に止まったら避けられない間隔で走り続けた（tailgating.ts）。
+  tailgating: {
+    kind: "tailgating",
+    label: "車間距離不保持",
+    article: "道路交通法 第26条",
+    points: 1,
+    fine: 6000,
+  },
+  xwTailgating: {
+    kind: "xwTailgating",
+    label: "高速自動車国道等車間距離不保持",
+    article: "道路交通法 第26条",
+    points: 2,
+    fine: 9000,
+  },
+  // 右折で対向の直進・左折車を（第37条）、信号の無い交差点で左方の車を（第36条第1項）妨げた（junctionYield.ts）。
+  turnObstruct: {
+    kind: "turnObstruct",
+    label: "交差点優先車妨害",
+    article: "道路交通法 第36条第1項・第37条",
+    points: 1,
+    fine: 6000,
+  },
+  // 信号の無い交差点で、明らかに広い道路の車を妨げた。
+  priorityObstruct: {
+    kind: "priorityObstruct",
+    label: "優先道路通行車妨害等",
+    article: "道路交通法 第36条第2項",
+    points: 2,
+    fine: 7000,
+  },
+  // 歩道を縦に走った（sidewalkDriving.ts）。
+  sidewalkDriving: {
+    kind: "sidewalkDriving",
+    label: "通行区分違反（歩道通行）",
+    article: "道路交通法 第17条第1項",
+    points: 2,
+    fine: 9000,
   },
   safeDriving: {
     kind: "safeDriving",

@@ -1,6 +1,7 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "Optics.hpp"
+#include "StampRules.hpp"
 #include "TreeRules.hpp"
 #include <chrono>
 #include <ctime>
@@ -80,7 +81,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"setDestination", Action::SetDestination},
                                           {"warpHere", Action::WarpHere},
                                           {"expressway", Action::Expressway},
-                                          {"rainGlass", Action::RainGlass}};
+                                          {"rainGlass", Action::RainGlass},
+                                          {"toolbar", Action::Toolbar}};
 
 namespace {
 string describeAction(Action action) {
@@ -966,6 +968,9 @@ void Game::action(Action a, int n) {
     case MiniMap:
         prefs.map = !prefs.map;
         break;
+    case Toolbar:
+        prefs.toolbar = !prefs.toolbar;
+        break;
     case Ground:
         showGround = !showGround;
         say(showGround ? "標高を表示" : "標高を非表示");
@@ -1090,8 +1095,11 @@ void Game::action(Action a, int n) {
                 ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
-        }
-        book(ticket, 0);
+            // main.ts chargeOwner: the order's own seal with its sum, not the violation's name.
+            if (enter(ticket, 0))
+                stamp(stampRules::parkingFineWord, grouped(ticket.fine) + stampRules::yenWord);
+        } else
+            book(ticket, 0);
         penalty.reset();
         walking = false;
         driver.occupants = 1;
@@ -1385,6 +1393,7 @@ void Game::save(const fs::path& path) const {
                  {"farLights", far::mode(prefs.farLights).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
+                 {"toolbar", prefs.toolbar},
                  {"rules", prefs.rules},
                  {"traffic", prefs.traffic},
                  {"streaming", prefs.streaming},
@@ -1438,6 +1447,7 @@ void Game::restore(const fs::path& path) {
         p.farLights = knownFar ? far::modeIndex(farLights) : far::rule::defaultMode;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
+        p.toolbar = dict.value("toolbar", true);
         p.rules = dict.value("rules", true);
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);

@@ -253,7 +253,7 @@ void checkShaderConstants() {
     const std::string_view prefix = rain::glassShaderPrefix;
     for (const char* line :
          {"#define N_WATER 1.333\n", "#define CONTACT_DEG 60\n", "#define MICRO_CELL 3.2e-3\n",
-          "#define GLASS_W 1.4719\n", "#define GLASS_H 0.837\n"})
+          "#define GLASS_W 1.472\n", "#define GLASS_H 0.8371\n"})
         require(prefix.find(line) != std::string_view::npos,
                 "the glass shader is given rainGlass.ts's refractive index, contact angle, fine-droplet cell "
                 "and glass size");

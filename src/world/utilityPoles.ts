@@ -37,9 +37,12 @@ import { log, warn } from "../log";
 import { FrameWork } from "../game/frameWork";
 import { PROP_GROUPS } from "../physics/groups";
 import { reanchorCollider } from "../physics/reanchor";
+import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
+import { postPart } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import { POSTER_REACH, PolePosters } from "./polePosters";
 import { GIRDER_DEPTH } from "../expressway/assumptions";
 import {
@@ -817,12 +820,7 @@ export class UtilityPoles {
     const part = (name: string): Part => {
       const o = gltf.scene.getObjectByName(name);
       if (!o) throw new Error(`utility_pole.glb has no ${name}`);
-      const parts: Part = [];
-      o.traverse((m) => {
-        if (m instanceof Mesh)
-          parts.push({ geometry: m.geometry as BufferGeometry, material: m.material as Material });
-      });
-      return parts;
+      return postParts(o);
     };
     this.kit = {
       body: part("PoleBody"),
@@ -867,6 +865,24 @@ export class UtilityPoles {
       ground: p.ground,
       transformer: p.transformer,
     }));
+  }
+
+  /** The poles standing now as the clash rules' boxes (src/world/signClash, family "utility"). */
+  debugClashParts(): ClashPart[] {
+    return this.poles.flatMap((p, i) =>
+      p.hidden || p.ground === null
+        ? []
+        : [
+            postPart(
+              "utility",
+              String(i),
+              "pole",
+              { x: p.x, y: p.ground, z: p.z },
+              POLE_SPEC.radiusGround,
+              POLE_SPEC.height,
+            ),
+          ],
+    );
   }
 
   /** The wires in plan, for what hangs over the street (signboards.ts). */

@@ -442,6 +442,9 @@ export function facadeRule(facts: BuildingFacts, rStyle: number, rShop: number):
   return { style, use: USES.indexOf(rule.use), shopFront, storeyM };
 }
 
+/** The storeys of a building: its height over its storey's, rounded up from three quarters. */
+export const STOREY_ROUND = 0.25;
+
 /** The 袖看板 a building carries: columns of signs, each up to `panels` storeys from the second. */
 export type SignboardRule = { columns: 0 | 1 | 2; panels: number };
 const NO_SIGNBOARDS: SignboardRule = { columns: 0, panels: 0 };
@@ -461,7 +464,7 @@ export function signboardRule(
   const isQuietZone = QUIET_ZONES.has(facts.zone);
   if (!facade.shopFront || isQuietZone) return NO_SIGNBOARDS;
   const usage = USAGES[facts.usage] ?? "";
-  const storeys = Math.floor(facts.tallM / facade.storeyM + 0.25);
+  const storeys = Math.floor(facts.tallM / facade.storeyM + STOREY_ROUND);
   const isOffice = usage === "業務施設";
   const limit = isOffice ? SIGNBOARD_MAX_HEIGHT.value.office : SIGNBOARD_MAX_HEIGHT.value.any;
   const isOutOfRange = storeys < SIGNBOARD_MIN_STOREYS.value || facts.tallM > limit;

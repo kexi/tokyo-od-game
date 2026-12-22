@@ -178,6 +178,10 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   /** src/world/kerbside.ts could not load public/models/kerbside.glb: the kerbsides stay empty. */
   kerbside_model_failed: failedWith(),
+  /** src/world/streetGear.ts could not load public/models/street_gear.glb: plain boxes stand in for the lamps, crossings and umbrellas. */
+  street_gear_model_failed: failedWith(),
+  /** src/world/chainParts.ts could not load public/models/chain_parts.glb: the chains' places stay plain boxes. */
+  chain_parts_model_failed: failedWith(),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
@@ -2196,6 +2200,10 @@ export const LOG_EVENTS = {
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
   rooftop_spec_written: info({ file: z.string() }),
+  /** scripts/rooftopFixture.ts wrote what the Web's rooftop rules give, for the Mac edition's checks. */
+  rooftop_fixture_written: info({ file: z.string() }),
+  /** scripts/signboardFixture.ts wrote what the Web's 袖看板 rules give, for the Mac edition's checks. */
+  signboard_fixture_written: info({ file: z.string() }),
   grade_lut_written: info({ file: z.string(), size: count }),
   /**
    * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`
@@ -2430,7 +2438,7 @@ export const LOG_EVENTS = {
   sign_clash_rule: info({
     label: z.string(),
     place: z.string(),
-    rule: z.enum(["X1", "X2", "X3", "X4", "X5"]),
+    rule: z.enum(["X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8"]),
     title: z.string(),
     count,
     limit: z.number(),

@@ -1,7 +1,7 @@
 #include <metal_command_buffer>
 
-// Layout matches the C++ records in GpuDriven.cpp. Views are 256 bytes apart,
-// so the same addresses are valid as both constant and device inputs.
+// Layout matches the C++ records in GpuDriven.cpp. Views are sizeof(CullView) (304 bytes) apart, a
+// multiple of 16, so the same addresses are valid as both constant and device inputs on Apple GPUs.
 struct CullView {
     Globals g;
     uint4 config; // pass mask, static count, batch count, instance stride

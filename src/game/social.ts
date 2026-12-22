@@ -255,6 +255,12 @@ const SEVERITY: Record<string, number> = {
   pedestrianCrossing: 0.7,
   // A car brushing past a cyclist: frightening to see, but over in a second (below a crossing's 0.7).
   sidePassing: 0.45,
+  boxBlocked: 0.25,
+  tailgating: 0.3,
+  xwTailgating: 0.4,
+  turnObstruct: 0.4,
+  priorityObstruct: 0.4,
+  sidewalkDriving: 0.75,
   signal: 0.6,
   noEntry: 0.6,
   phoneDanger: 0.7,

@@ -1,4 +1,5 @@
 import { Color, Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
+import { wearFittings } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -78,6 +79,7 @@ export async function loadVehicleModels(): Promise<void> {
           // Lettering on a side is read at a slant (PATROL on the doors): without this it is a smear.
           for (const m of [o.material].flat()) {
             if (m instanceof MeshStandardMaterial && m.map) m.map.anisotropy = 4;
+            wearFittings(m);
           }
         });
         templates.set(kind, { scene: gltf.scene, size });
@@ -113,6 +115,12 @@ const COLOURS: Partial<Record<VehicleKind, readonly number[]>> = {
   // An unmarked car has to pass for anybody's.
   unmarked: [0x2b2f36, 0xe8e8e4, 0x101114, 0x8d9399, 0x1c2a44],
 };
+/** What the riders wear (their pictures are multipliers); of coprime counts, so that few pairs repeat. */
+const WORN: Readonly<Record<string, readonly number[]>> = {
+  RiderJacket: [0x3c4654, 0x1c1d20, 0x5a2a26, 0x4a4f45, 0x6b6f75, 0x2a3f5c, 0x7a6a4f],
+  RiderPants: [0x343c4c, 0x1b1c1f, 0x4d5a70, 0x4a463c],
+  Helmet: [0xe8e8e6, 0x17181a, 0xa3a8ad, 0x8e1f1c, 0x1f3f78],
+};
 /** What the years leave of a skin that carries its own colours: washed yesterday, dusty, long unwashed. */
 const AGES = [0xffffff, 0xeae5da, 0xd2cbbd] as const;
 /** The looks of one kind; a few and shared, so that vehicles alike still share their materials. */
@@ -120,9 +128,22 @@ export const VEHICLE_LOOKS = 30;
 
 const worn = new Map<string, MeshStandardMaterial>();
 
+function tinted(name: string, m: MeshStandardMaterial, colour: number): MeshStandardMaterial {
+  const key = `${name}:${colour}`;
+  let c = worn.get(key);
+  if (!c) {
+    c = m.clone();
+    c.color.setHex(colour);
+    worn.set(key, c);
+  }
+  return c;
+}
+
 /** The material of vehicle number `look`: its paint's colour, how dirty it is, how aged its skin. */
 function wornMaterial(kind: VehicleKind, m: Material, look: number): Material {
   if (!(m instanceof MeshStandardMaterial)) return m;
+  const clothes = kind === "motorbike" ? WORN[m.name] : undefined;
+  if (clothes) return tinted(`${kind}:${m.name}`, m, clothes[look % clothes.length] ?? 0xffffff);
   const colours = COLOURS[kind];
   const isPainted = m.name === "Paint" && colours !== undefined;
   const isSkin = m.name === "Box" || m.name === "Aluminium" || (m.name === "Paint" && kind === "bus");

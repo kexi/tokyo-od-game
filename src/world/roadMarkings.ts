@@ -146,6 +146,21 @@ export function junctionClearance(graph: RoadGraph, node: number, seg?: Segment)
   return widest / 2 + 1.5;
 }
 
+/**
+ * The streets that cross `seg` at its end on `node` or turn off there: those of the node's other
+ * streets not within 30° of its own line, either way. None at a node where a street's lines are only
+ * cut or drawn twice (at 銀座 123 of 693 nodes with three or more streets had all in one line,
+ * 2026-12-22): no 交差点, though three or more meet.
+ */
+export function crossingArms(graph: RoadGraph, node: number, seg: Segment): Segment[] {
+  const into = endDirection(seg, node, true);
+  return [...new Set(graph.nodes.get(node) ?? [])]
+    .map((id) => graph.segments[id])
+    .filter(
+      (o) => o !== seg && o.pts.length > 1 && Math.abs(endDirection(o, node, false).dot(into)) <= THROUGH_COS,
+    );
+}
+
 /** Bends sharper than this (the angle between the two streets at the node, rad) trim their lines. */
 const BEND_TRIM_ANGLE = (150 * Math.PI) / 180;
 /**

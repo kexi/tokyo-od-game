@@ -14,7 +14,6 @@ import {
   LinearMipmapLinearFilter,
   RepeatWrapping,
   SRGBColorSpace,
-  Vector3,
   type BufferGeometry,
   MeshStandardNodeMaterial,
   PhysicalLightingModel,
@@ -72,6 +71,8 @@ import { jstHour } from "../geo/sun";
 import type { GraphicsSettings } from "../graphics";
 import { byIndex, hash12 } from "../render/shaderMath";
 import { gameClock, tokyoDate } from "./ruleTime";
+import { cityOrigin } from "./cityOrigin";
+import { weatheredColour } from "./streetWear";
 import { lampLight, lampSpill, wallNightLuxNode } from "./nightSpill";
 import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 import {
@@ -262,7 +263,7 @@ export function windowPick(
   return isFloorWide ? facadeHash(cellY + 0.5, fround(tint * 313) + face) : facadeHash(wx, wy);
 }
 
-const IMAGES = import.meta.glob<string>("../../assets/buildings/textures/facade_*.png", {
+const IMAGES = import.meta.glob<string>("../../assets/buildings/textures/facade_*.{jpg,png}", {
   eager: true,
   query: "?url",
   import: "default",
@@ -274,7 +275,7 @@ const IMAGES = import.meta.glob<string>("../../assets/buildings/textures/facade_
  */
 export const facadeUniforms = {
   uNight: uniform(0).setGroup(renderGroup),
-  uOrigin: uniform(new Vector3()).setGroup(renderGroup),
+  uOrigin: cityOrigin,
   uFacadeTex: { value: null as DataArrayTexture | null },
   /** Lit share per window use (USES order). */
   uLitShare: { value: Array.from({ length: USES.length }, () => 0) },
@@ -326,8 +327,8 @@ const loadImage = (url: string) =>
 
 /** Packs every style's colour (RGB) and window mask (A) into one texture array. */
 export async function loadFacadeTextures(): Promise<void> {
-  // Phones get half resolution (2.3 MB of texture memory instead of 9 MB).
-  const scale = QUALITY.isMobile ? 0.5 : 1;
+  // The colours are drawn at 1024 × 1120 (49 MB with mipmaps); phones get a quarter of that each way (3 MB).
+  const scale = QUALITY.isMobile ? 0.5 : 2;
   const width = 512 * scale;
   const height = 560 * scale;
   const data = new Uint8Array(width * height * 4 * STYLES.length);
@@ -337,14 +338,14 @@ export async function loadFacadeTextures(): Promise<void> {
   const g = canvas.getContext("2d", { willReadFrequently: true });
   if (!g) throw new Error("2D canvas unavailable");
   const pixels = async (file: string) => {
-    const url = IMAGES[`../../assets/buildings/textures/${file}.png`];
+    const url = IMAGES[`../../assets/buildings/textures/${file}`];
     if (!url) throw new Error(`missing façade texture ${file}`);
     g.clearRect(0, 0, width, height);
     g.drawImage(await loadImage(url), 0, 0, width, height);
     return g.getImageData(0, 0, width, height).data;
   };
   for (const [layer, style] of STYLES.entries()) {
-    const [color, mask] = [await pixels(`facade_${style}`), await pixels(`facade_${style}_mask`)];
+    const [color, mask] = [await pixels(`facade_${style}.jpg`), await pixels(`facade_${style}_mask.png`)];
     const base = layer * width * height * 4;
     for (let y = 0; y < height; y++) {
       // Canvas rows run top-down; texture rows bottom-up (v = 0 is the building's base).
@@ -829,6 +830,29 @@ function interior(
 }
 
 /**
+ * A wall or roof as the years left it (streetWear.ts): the pictures' own wear comes back every four storeys, this
+ * goes by where the wall stands, and each building has been cleaned longer or shorter ago.
+ * How: two texture reads. Not on phones.
+ */
+function aged(
+  built: Node<"vec3">,
+  tint: Node<"float">,
+  layer: Node<"float">,
+  isShop: Node<"bool">,
+  isStation: Node<"bool">,
+): Node<"vec3"> {
+  // Why not a hash of the tint: it is interpolated over the wall, and a hash takes its last bits for noise.
+  const neglect = fract(tint.mul(7.3)).mul(1.1).add(0.6);
+  // Curtain walls and stations are cleaned; so is a shop's front, most days.
+  const isKept = layer.equal(S.office_glass).or(isStation).or(isShop);
+  const dirt = select(fWall.greaterThan(0.5), neglect.mul(select(isKept, float(0.35), float(1))), float(1.7));
+  const isIron = layer.equal(S.metal_panel).and(isStation.not()).and(fWall.greaterThan(0.5));
+  // A shop's shutters rust at their slats, whatever the wall over them is.
+  const rust = select(isIron, neglect.mul(0.45), select(isShop, float(0.25), float(0)));
+  return weatheredColour(built, { dirt, rust, splash: aFacade.y });
+}
+
+/**
  * Wall colour, which window this is and how it is lit, ground contact and rain: the colour stage,
  * which also fills the façade variables for the later stages.
  */
@@ -1033,7 +1057,10 @@ function surface(isLit: boolean): Node<"vec4"> {
     // The building's brightness tint on its walls (not on its shops' glass, shutters and signs).
     // A station's panels carry the tint already (stationFront).
     const tinted = select(isBand.or(isStationWall), float(1), tint.mul(0.24).add(0.88));
-    const colour = select(isWall, wallRgb.mul(tinted), roof).toVar();
+    const built = select(isWall, wallRgb.mul(tinted), roof).toVar();
+    const colour = (
+      QUALITY.isMobile ? built : mix(aged(built, tint, layer, isBand, isStationWall), built, fWindow)
+    ).toVar();
     // Clear glass is dark by day (the room behind); its brightness comes from the reflection.
     colour.mulAssign(fWindow.mul(fClear).mul(0.45).oneMinus());
 

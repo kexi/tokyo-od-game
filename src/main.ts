@@ -95,7 +95,7 @@ import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
-import { Stamps, shortLabel } from "./game/stamp";
+import { STAMP_WORDS, Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
@@ -124,6 +124,8 @@ import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
+import { loadChainParts } from "./world/chainParts";
+import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
@@ -765,6 +767,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStreetGear(),
     loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
@@ -1977,7 +1980,10 @@ async function main(): Promise<void> {
     onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
-  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  if (!isChainSpotsOff) {
+    void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+    void loadChainParts().then((parts) => chainSpots.setModels(parts));
+  }
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);
@@ -4568,6 +4574,8 @@ async function main(): Promise<void> {
   // A move this far in a frame is a jump (a warp, a respawn, a re-placing, the origin moved), not
   // driving: the checks that span frames start again.
   const LAW_JUMP_M = 30;
+  /** People at a crossing within this far (m) of the car are the rules' and the self-driving cars' (第38条). */
+  const RULE_WALKERS_M = 80;
   // The street rules (src/rules/engine.ts): each keeps its own memory between law-check steps.
   const rules = new RuleEngine(streetRules(control));
   let lastClockSync = 0;
@@ -5443,6 +5451,7 @@ async function main(): Promise<void> {
           forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
           speed: mps,
           kind,
+          half: halfLengthOf(kind),
         });
       });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
@@ -5574,6 +5583,11 @@ async function main(): Promise<void> {
           route: nav.route,
           routeAt: nav.lastAt,
           others: ruleVehicles,
+          walkers: pedestrians.crosswalkWalkers(carPos, RULE_WALKERS_M),
+          onPavement:
+            !carOnDeck &&
+            pavements.contains(carPos.x, carPos.z) &&
+            roadGraph.carriagewaysAt(carPos, 0).length === 0,
           hornAt: lastHornAt,
         }),
         now,
@@ -5605,7 +5619,12 @@ async function main(): Promise<void> {
         if (record) law.notice(record, isPortable ? "orbisPortable" : "orbis");
         // The photo is a violation on record (book() stamps the others): its seal too.
         if (committed)
-          stamps.stamp("違反", shortLabel(committed.label), false, stampReading(committed.label));
+          stamps.stamp(
+            STAMP_WORDS.violation,
+            shortLabel(committed.label),
+            false,
+            stampReading(committed.label),
+          );
         flashScreen();
         social.note("orbis", env.now().getTime());
         log(
@@ -5694,8 +5713,8 @@ async function main(): Promise<void> {
       pendingParking = place === "noStopping" ? VIOLATIONS.parkingNoStop : VIOLATIONS.parking;
       const isNoStopping = place === "noStopping";
       stamps.stamp(
-        "確認標章",
-        isNoStopping ? "駐停車禁止場所" : "駐車禁止場所",
+        STAMP_WORDS.parkingTag,
+        isNoStopping ? STAMP_WORDS.noStopping : STAMP_WORDS.noParking,
         false,
         inPlayersWords(isNoStopping ? "stamp.reading.noStopping" : "stamp.reading.noParking"),
       );
@@ -6207,7 +6226,7 @@ async function main(): Promise<void> {
     const carPos = vehicle.position();
     // Every violation is stamped as it happens, caught or not: the seal says what the driver did;
     // whether anyone saw it is the notice's line (and the ticket's, later).
-    stamps.stamp("違反", shortLabel(booked.label), false, stampReading(booked.label));
+    stamps.stamp(STAMP_WORDS.violation, shortLabel(booked.label), false, stampReading(booked.label));
     input.pad.rumble("stamp");
     perf.time("violation.pursuit", () => pursuitDirector.onViolation(booked));
     perf.time("violation.police", () => {
@@ -6655,7 +6674,7 @@ async function main(): Promise<void> {
         );
         if (fled) {
           p.seen.push(fled);
-          stamps.stamp("違反", shortLabel(fled.label), false, stampReading(fled.label));
+          stamps.stamp(STAMP_WORDS.violation, shortLabel(fled.label), false, stampReading(fled.label));
         }
       }
       for (const r of p.seen) law.notice(r, "patrol");
@@ -6904,8 +6923,8 @@ async function main(): Promise<void> {
     if (pendingParking) {
       const order = law.chargeOwner(pendingParking, gameNow());
       stamps.stamp(
-        "放置違反金",
-        `${(order.fine ?? 0).toLocaleString()}円`,
+        STAMP_WORDS.parkingFine,
+        `${(order.fine ?? 0).toLocaleString()}${STAMP_WORDS.yen}`,
         false,
         inPlayersWords("stamp.reading.parkingFine", { fine: formatNumber(order.fine ?? 0) }),
       );
@@ -7385,6 +7404,7 @@ async function main(): Promise<void> {
           clock: gameClockNow(),
           // People's feet and the strollers they push (0.8 m ahead of them).
           obstacles: pedestrians.obstaclePoints(),
+          walkersNear: (p: Vector3) => pedestrians.crosswalkWalkers(p, RULE_WALKERS_M),
           vehicles: driveVehicles(),
           isPavement: (x: number, z: number) => pavements.contains(x, z),
           laneUse: roadApplied?.laneUse ?? [],
@@ -8858,7 +8878,7 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
-          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // 標識の貫通のルール X1–X8 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
           // standing now: the decks everywhere, the buildings within `radius` of the car (their
           // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
           signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
@@ -8870,9 +8890,14 @@ async function main(): Promise<void> {
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
+                ...utilityPoles.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
+                ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,
+              streets: roadGraph ? { graph: roadGraph, kerb: control.kerb } : null,
+              railSlabsAt: (x, z) => railViaducts.slabsAt(x, z),
               world,
               colliders: buildings.tileColliders(),
               frame,

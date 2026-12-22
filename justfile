@@ -144,17 +144,17 @@ check-mac-poles tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
     @for renderer in direct metal4; do env TOKYO_RENDERER=$renderer MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --script native/tests/poles-shaders.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles-shaders >.qa/mac/poles-shaders.jsonl 2>.qa/mac/poles-shaders.err || { grep -A3 'Invalid' .qa/mac/poles-shaders.err; tail -5 .qa/mac/poles-shaders.err; exit 1; }; out/drive --check-schema response .qa/mac/poles-shaders.jsonl || exit 1; grep -q '"event":"utility_poles_placed".*"spans":[1-9]' .qa/mac/poles-shaders/latest.jsonl || { echo "No wires hung for the shader check ($renderer)"; exit 1; }; echo "Shader validation drew the wires at 高円寺 ($renderer)"; done
 
-# 架空のチェーンの店先の検査（秋葉原・芝公園・御徒町）に必要な公開地図を取得し、配置結果と撮影を記録する
+# 架空のチェーンの店先・屋上の設備・袖看板の検査（銀座・秋葉原・芝公園・御徒町・西新宿・渋谷）に必要な公開地図を取得し、配置結果と撮影を記録する
 record-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/townscape-live >.qa/mac/townscape-live.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=10 -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
 
-# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないことを検査して昼と夜を撮影する
+# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないこと、屋上の設備が天面からはみ出さず重ならず床版に入らないこと、袖看板が低すぎず高すぎず出すぎず建物・柱・高架に当たらないことを検査して、袖看板を含む昼・夜・雨・深夜を撮影する
 check-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/townscape >.qa/mac/townscape.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=10 -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
 
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac
@@ -221,6 +221,20 @@ check-mac-tide tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DSCRIPT=native/tests/tide.jsonl -DTILES={{ quote(tiles) }} -DREQUIRE_WATER=ON -DDIR=.qa/mac/tide -P native/tests/CheckTide.cmake
     @out/drive --script native/tests/tide-capture.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/tide-capture-logs >.qa/mac/tide-capture.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/tide-capture.jsonl -DLOG=.qa/mac/tide-capture-logs/latest.jsonl -P native/tests/CheckTideCapture.cmake
+
+# 東京駅と日比谷公園を俯瞰・ボンネット・運転席（夜・雨）で撮り、地面の航空写真（地理院 全国最新写真・PLATEAU オルソ・模様・なし）に必要なタイルを取得して保存する
+record-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/ground-live >.qa/mac/ground-live.jsonl
+    @out/drive --check-schema response .qa/mac/ground-live.jsonl
+    @out/drive --check-schema log .qa/mac/ground-live/latest.jsonl
+
+# 保存したタイルだけで同じ撮影を再生し、地面の航空写真のチャンク数・タイル数・欠けを検査する（撮影は .qa/mac/api に残る）
+check-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/ground >.qa/mac/ground.jsonl
+    @out/drive --check-schema response .qa/mac/ground.jsonl
+    @out/drive --check-schema log .qa/mac/ground/latest.jsonl
 
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
@@ -400,6 +414,18 @@ make-car-textures:
 make-vehicle-wear-textures preview="":
     uv run scripts/textures/vehicle_wear.py {{ preview }}
 
+# 街の物に世界の位置で重ねる汚れと錆のタイル（assets/wear/textures/wear_tile.png）を手続き生成し直す
+make-wear-tile:
+    uv run scripts/textures/wear_tile.py
+
+# 道路と地面に街の位置で重ねるひび・補修跡・油じみのタイル（assets/wear/textures/ground_wear.png）を手続き生成し直す
+make-ground-wear:
+    uv run scripts/textures/ground_wear.py
+
+# 電柱・信号・標識・屋上の設備が使う、使い込んだ材料の見本（assets/posts/textures）を手続き生成し直す
+make-post-wear:
+    uv run scripts/textures/post_wear.py
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
@@ -469,7 +495,7 @@ shoot-mac-views tiles=".qa/mac/tiles": build-mac
 check-convergence name:
     pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
 
-# 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）を 8 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
+# 物の置き方のルール（X1〜X8: 標識・信号・街灯・電柱・街路樹・道端の物が、高速の床版・建物・横断歩道の渡り口・車道・鉄道の高架に入らない）を 9 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
 check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/signClashes.ts --label {{ label }} --base {{ base }} {{ if only != "" { "--only " + only } else { "" } }}
 
@@ -525,6 +551,8 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/ballast_textures.py
+    uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
     uv run scripts/textures/building_textures.py
@@ -543,6 +571,9 @@ make-textures:
     uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
     uv run scripts/textures/police_wear.py
+    uv run scripts/textures/bike_wear.py
+    uv run scripts/textures/wear_tile.py
+    uv run scripts/textures/ground_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
@@ -636,6 +667,10 @@ make-police-bike-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- shirobai public/models/police_shirobai.glb
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- rider public/models/police_rider.glb
 
+# 警察ヘリの使い込んだ塗装（assets/police_vehicles/textures/police_heli.jpg）を手続き生成し直す（このあと make-pursuit-models）
+make-heli-wear:
+    uv run scripts/textures/heli_wear.py
+
 # 逃走車を追う警察ヘリ（汎用の中型双発機）と検問の資材（パイロン・コーンバー・誘導灯・立て看板・赤色灯）を Blender CLI でモデリングし public/models/police_heli.glb・checkpoint.glb を書き出す
 make-pursuit-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_heli.py -- public/models/police_heli.glb
@@ -661,6 +696,7 @@ make-kerbside-models:
     pnpm exec oxfmt assets/kerbside/parts.json
     uv run scripts/textures/vending_textures.py
     uv run scripts/textures/streetside_textures.py
+    uv run scripts/textures/street_wear.py
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）
@@ -679,6 +715,18 @@ make-pole-poster-textures:
     pnpm exec tsx scripts/polePosterArt.ts
     pnpm exec oxfmt assets/poles/posters.json
     uv run scripts/textures/pole_poster_textures.py
+
+# 架空のコンビニ・コインパーキング・ガソリンスタンドの部品を Blender CLI でモデリングし public/models/chain_parts.glb を書き出す
+make-chain-parts-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/chain_parts.py -- public/models/chain_parts.glb
+
+# 街灯・踏切・消火栓・傘・駐車監視員の帽子と端末を Blender CLI でモデリングし public/models/street_gear.glb を書き出す
+make-street-gear-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_gear.py -- public/models/street_gear.glb
+
+# 踏切の先の線路の砕石（assets/ground/textures/ground_ballast.jpg）を手続き生成し直す
+make-ballast-textures:
+    uv run scripts/textures/ballast_textures.py
 
 # 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄を描き assets/chainspots/textures/chainspots.png を書き出す（一覧 assets/chainspots/chains.json を src/world/chainSpotsData.ts から作り直してから）
 make-chain-spot-textures:

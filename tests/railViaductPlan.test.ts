@@ -13,6 +13,7 @@ import {
   coverIndex,
   inQuad,
   planViaducts,
+  slabsOver,
   type LocalLevel,
   type LocalLine,
   type PlanDeps,
@@ -237,5 +238,23 @@ describe("a street near a viaduct's ground end (V2)", () => {
     const t = planViaducts(lines, [], beside).tracks[0];
     const i = t.x.findIndex((x) => Math.abs(x - 40) < 3);
     expect(t.soffit[i] - t.ground[i]).toBeGreaterThanOrEqual(CLEARANCE_HEIGHT.value - 0.01);
+  });
+});
+
+describe("slabsOver (the clash rules X7 and X8)", () => {
+  const lines = [along(-300, 0, 0, "ground"), along(0, 1000, 0, "viaduct"), along(1000, 1300, 0, "ground")];
+  const { tracks } = planViaducts(lines, [], flat(3));
+
+  it("gives the deck over a point, rail level to underside, and none beside it", () => {
+    const [slab, ...rest] = slabsOver(tracks, 501, 0.5);
+    expect(rest).toEqual([]);
+    expect(slab.top).toBeCloseTo(3 + RAIL_LEVEL.value, 3);
+    expect(slab.bottom).toBeLessThan(slab.top);
+    expect(slab.bottom).toBeGreaterThan(3 + CLEARANCE_HEIGHT.value - 0.01);
+    expect(slabsOver(tracks, 501, 30)).toEqual([]);
+  });
+
+  it("gives none where the deck is solid to the ground", () => {
+    expect(slabsOver(tracks, 2, 0)).toEqual([]);
   });
 });

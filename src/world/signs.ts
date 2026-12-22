@@ -3,7 +3,6 @@ import {
   Euler,
   type InstancedMesh,
   Matrix4,
-  Mesh,
   Quaternion,
   Vector3,
   type BufferGeometry,
@@ -36,6 +35,7 @@ import { log, warn } from "../log";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { KerbLine } from "./kerbLine";
 import type { Approach, SignalPole } from "./trafficControl";
+import { type LookPart, postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { FaceLayerPool } from "./signFaces";
 import { attachFaceLayers, SignFaceMaterial } from "./signFaceMaterial";
@@ -102,29 +102,24 @@ function reportUnrenderedLanes(lanes: readonly LaneDirection[][]): void {
 type Part = { face: BufferGeometry; back: BufferGeometry; backMaterial: Material };
 /** The member roles drawn from signs.glb (src/signs/mount.ts MEMBER_NODES); the rest are guide_signs.glb's. */
 const SIGN_ROLES = MEMBER_ROLES.filter((r) => MEMBER_NODES[r].glb === "signs");
-type Kit = { plate: (shape: Shape) => Part | null; members: Partial<Record<MemberRole, Mesh>> };
+type Kit = { plate: (shape: Shape) => Part | null; members: Partial<Record<MemberRole, LookPart>> };
 let kit: Kit | null = null;
 
 /** Loads signs.glb (plates and the unit members) once; TrafficSigns needs it to have resolved. */
 export async function loadSignModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/signs.glb`);
-  const meshOf = (name: string, material?: string): Mesh => {
-    const found: Mesh[] = [];
-    gltf.scene.getObjectByName(name)?.traverse((o) => {
-      const isMatch = o instanceof Mesh && (!material || (o.material as Material).name === material);
-      if (isMatch) found.push(o);
-    });
-    if (!found[0]) throw new Error(`signs.glb has no ${name}/${material ?? "*"}`);
-    return found[0];
+  const partsOf = (name: string): LookPart[] => {
+    const o = gltf.scene.getObjectByName(name);
+    if (!o) throw new Error(`signs.glb has no ${name}`);
+    return postParts(o);
   };
   const part = (name: Shape): Part => {
-    const back = meshOf(name, "SignBack");
-    return {
-      face: meshOf(name, "SignFace").geometry,
-      back: back.geometry,
-      backMaterial: back.material as Material,
-    };
+    const parts = partsOf(name);
+    const face = parts.find((p) => p.material.name === "SignFace");
+    const back = parts.find((p) => p.material.name !== "SignFace");
+    if (!face || !back) throw new Error(`signs.glb: ${name} lacks its face or back`);
+    return { face: face.geometry, back: back.geometry, backMaterial: back.material };
   };
   const plates = new Map<Shape, Part | null>();
   kit = {
@@ -139,7 +134,7 @@ export async function loadSignModels(): Promise<void> {
       }
       return plates.get(shape) ?? null;
     },
-    members: Object.fromEntries(SIGN_ROLES.map((r) => [r, meshOf(MEMBER_NODES[r].node)])),
+    members: Object.fromEntries(SIGN_ROLES.map((r) => [r, partsOf(MEMBER_NODES[r].node)[0]])),
   };
 }
 
@@ -1006,11 +1001,11 @@ export class TrafficSigns {
       yield true;
     }
     for (const [role, items] of byRole) {
-      const mesh = k.members[role];
-      if (!mesh) continue;
+      const member = k.members[role];
+      if (!member) continue;
       // Small fittings cast no shadow worth its cost; the posts do.
       const isPost = role === "post";
-      tagClashRole(this.instanced(mesh.geometry, mesh.material as Material, items, isPost), role);
+      tagClashRole(this.instanced(member.geometry, member.material, items, isPost), role);
       yield true;
     }
     this.posts = posts;

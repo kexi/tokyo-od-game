@@ -1,6 +1,7 @@
 #include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
+#include "StampRules.hpp"
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -85,12 +86,22 @@ string lawSpecKey(law::Kind kind) {
     return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
 }
 } // namespace
+void Game::stamp(const string& main, const string& detail, bool severe) {
+    const bool isViolation = main == stampRules::violationWord && !detail.empty();
+    stamps.push_back(
+        {isViolation ? detail : main, isViolation ? "" : detail, menuTime, stampCount++, severe});
+}
 void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
+    // Every violation is stamped as it happens (main.ts book); the notice below stays as well.
+    if (enter(ticket, cooldown, incidentMps))
+        stamp(stampRules::violationWord, shortLabel(ticket.name));
+}
+bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
-        return;
+        return false;
     const string key = lawSpecKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
-        return;
+        return false;
     violations[key] = seconds;
     record.points += ticket.points;
     record.fines += ticket.fine;
@@ -125,6 +136,7 @@ void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incid
                          {"sideM", record.sideM}};
     }
     log("violation", std::move(row));
+    return true;
 }
 SignalRecord Game::signalRecord(const SignalSample& sample) const {
     SignalRecord record;
@@ -320,6 +332,9 @@ void Game::checkParked() {
         return;
     case ParkingPatrol::Event::Ticketed:
         penalty = leftCar.ban;
+        // main.ts stamps the 確認標章 as the patrol puts it on the car, before the driver is back.
+        stamp(stampRules::parkingTagWord,
+              penalty == law::Kind::parkingNoStop ? stampRules::noStoppingWord : stampRules::noParkingWord);
         say(law::parkingTicketedToast, true, 6);
         return;
     }
@@ -1137,6 +1152,9 @@ void Game::tick(float dt) {
 }
 void Game::update(float elapsed) {
     menuTime += elapsed;
+    // On menuTime, which runs on every screen: the phone pauses the game right after it books, and
+    // `seconds` would hold its seal on the screen.
+    std::erase_if(stamps, [this](const Stamp& s) { return menuTime - s.born >= stampGone(s.severe); });
     if (screen == Screen::Replay) {
         replayTime += elapsed;
         if (replayTime * 10 >= replay.size())

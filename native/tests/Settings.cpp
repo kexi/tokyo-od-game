@@ -3,9 +3,13 @@
 #include "Data.hpp"
 #include "Game.hpp"
 #include "Graphics.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
+#include "Toolbar.hpp"
+#include "ToolbarRules.hpp"
 #include <fstream>
+#include <set>
 #include <unistd.h>
 
 using namespace tokyo;
@@ -390,4 +394,334 @@ void checkGraphics(const Catalog& catalog) {
         require(count(Action::Graphics) == 1, "設定 offers one 画質 cell");
         laidOut("every cell of 設定 fits the virtual canvas", "no two cells of 設定 overlap");
     }
+}
+
+namespace {
+// The key handler as it was before the table (Platform.cpp's switch), word for word: the table must
+// give every key what this gave it, so moving the keys into Keys.hpp changed no key.
+Action switchedKey(int key, bool ccd, bool shifted) {
+    using enum Action;
+    switch (key) {
+    case 36:
+    case 76:
+        return Accept;
+    case 53:
+        return Back;
+    case 123:
+        return Left;
+    case 124:
+        return Right;
+    case 125:
+        return Down;
+    case 126:
+        return Up;
+    case 0:
+        return ccd ? Pilot : None;
+    case 38:
+        return ccd ? None : Pilot;
+    case 15:
+        return Reset;
+    case 8:
+        return Camera;
+    case 9:
+        return PreviousCamera;
+    case 17:
+        return Time;
+    case 16:
+        return Weather;
+    case 45:
+        return Mission;
+    case 34:
+        return Credits;
+    case 14:
+        return Talk;
+    case 12:
+        return Door;
+    case 3:
+        return Phone;
+    case 43:
+        return IndicatorsL;
+    case 47:
+        return IndicatorsR;
+    case 5:
+        return Hazard;
+    case 37:
+        return Lights;
+    case 40:
+        return Beam;
+    case 48:
+        return Wipers;
+    case 11:
+        return Belt;
+    case 35:
+        return Pause;
+    case 46:
+        return Nav;
+    case 31:
+        return shifted ? WideMap : MiniMap;
+    case 7:
+        return Warp;
+    case 32:
+        return Taxi;
+    case 18:
+    case 122:
+        return Help;
+    case 19:
+    case 120:
+        return Ground;
+    case 23:
+    case 96:
+        return Replay;
+    case 28:
+    case 100:
+        return Sound;
+    case 25:
+    case 115:
+        return Home;
+    case 29:
+    case 111:
+        return Capture;
+    case 4:
+        return None;
+    case 50:
+        return Hud;
+    default:
+        return None;
+    }
+}
+bool overlaps(const Rect& a, const Rect& b) {
+    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+// The parts of the driving HUD on the right and at the top on a logical w × h (Overlay driving()), with
+// the widest notice and a mission's plate.
+vector<Rect> hudParts(float w, float h) {
+    const float navW = std::min(436.f, w - 620), centre = w * .5f + 15;
+    const float notice = std::min(w - 430.f, 650.f);
+    return {
+        {w - 240, h - 250, 206, 215},              // the speedometer's click region (gauge())
+        {w - 245, 26, 217, 46},                    // weather, time and pause
+        {w - 245, 82, 217, 36},                    // the score
+        {w - 245, 129, 217, 39},                   // 免許停止の対象
+        {centre - navW / 2, 26, navW, 85},         // the mission's guidance
+        {w * .5f - notice / 2, 125, notice, 43},   // a notice under the mission
+        {w * .5f - 91, h - 28 - 38 - 49, 182, 37}, // 自動運転 / ベルト未着用
+    };
+}
+} // namespace
+
+void checkToolbar(const Catalog& catalog) {
+    // The keys: every code, both layouts, with and without Shift.
+    for (int code = 0; code < 256; ++code)
+        for (const bool ccd : {false, true})
+            for (const bool shifted : {false, true})
+                require(
+                    keyAction(code, ccd, shifted) == switchedKey(code, ccd, shifted),
+                    "every key does what it did before the key table, in both layouts, with Shift or not");
+    // Each keycap names a key that runs its action.
+    for (const auto& binding : keyBindings)
+        for (const bool ccd : {false, true}) {
+            const auto cap = keyCap(binding.action, ccd);
+            if (cap.empty())
+                continue;
+            const auto key =
+                std::find_if(std::begin(keyBindings), std::end(keyBindings), [&](const KeyBinding& k) {
+                    const bool inLayout =
+                        k.layout == KeyBinding::Layout::Both || (k.layout == KeyBinding::Layout::Ccd) == ccd;
+                    return inLayout && cap == k.cap;
+                });
+            require(key != std::end(keyBindings) &&
+                        keyAction(key->code, ccd, key->shift == KeyBinding::Shift::With) == binding.action,
+                    "a keycap names a key that runs the button's action (keyCap is keyAction backwards)");
+        }
+    require(keyCap(Action::Pilot, false) == "J" && keyCap(Action::Pilot, true) == "A",
+            "自動運転 reads J with WASD and A with City Car Driving's keys");
+    require(keyCap(Action::Help, false) == "1" && keyCap(Action::Replay, false) == "5" &&
+                keyCap(Action::Capture, false) == "0" && keyCap(Action::Ground, false) == "2",
+            "a keycap names the number key, not its F-key twin, as the Web's on a Mac");
+    require(keyCap(Action::WideMap, false) == "⇧O" && keyCap(Action::MiniMap, false) == "O",
+            "広域地図 reads Shift and O, the small map O alone");
+    require(keyCap(Action::Settings, false).empty() && keyCap(Action::Title, true).empty(),
+            "設定 and タイトル have no key, so their buttons have no keycap");
+
+    // The Web's buttons: the Mac leaves out only those it has nothing to run for. A button added to
+    // toolbar.ts stops here, to be given an action in Toolbar.cpp or added to this list.
+    const vector<std::string_view> left = {"phoneZoom", "nav", "tv", "tvChannel"};
+    require(toolsWithoutAction() == left,
+            "the toolbar leaves out スマホ拡大, ナビ, テレビ and チャンネル only (no action on the Mac)");
+    require(tools().size() + left.size() == std::size(toolbar::webTools),
+            "every other button of toolbar.ts shows");
+    require(std::string_view(tools()[0].id) == "mission" && tools()[0].action == Action::Nav,
+            "the Web's 目的地 opens the Mac's 目的地を検索 (Nav), not a mission at once");
+
+    // Where the buttons go: on the screen, apart, and clear of the rest of the HUD.
+    const auto fullHdSize = logicalSize(1920, 1080), fourThree = logicalSize(1440, 1080),
+               sixteenTen = logicalSize(1728, 1080), smallWindow = logicalSize(1312, 738);
+    // The HUD scales as a whole, so each of these is at least 1100 × 860 in its units and has room for
+    // the wide columns: every button shows on a MacBook's 16:10 full screen and in a small window alike.
+    for (const auto [w, h] :
+         {std::pair{fullHdSize.w, fullHdSize.h}, std::pair{1100.f, 860.f},
+          std::pair{fourThree.w, fourThree.h}, std::pair{sixteenTen.w, sixteenTen.h},
+          std::pair{smallWindow.w, smallWindow.h}, std::pair{2560.f / 1080 * 860, 860.f}}) {
+        const auto layout = toolbarLayout(w, h);
+        require(layout.wide && layout.cells.size() == tools().size(),
+                "every screen shape shows all 29 buttons, as the HUD always leaves room for them");
+        for (size_t i = 0; i < layout.cells.size(); ++i) {
+            const auto& a = layout.cells[i].bounds;
+            require(a.x >= 0 && a.y >= 0 && a.x + a.w <= w && a.y + a.h <= h,
+                    "every button is on the screen");
+            for (size_t j = i + 1; j < layout.cells.size(); ++j)
+                require(!overlaps(a, layout.cells[j].bounds), "no two buttons overlap");
+            for (const auto& part : hudParts(w, h))
+                require(!overlaps(a, part),
+                        "no button covers the speedometer, the plates, the guidance, a notice or the status");
+        }
+    }
+    // Where the wide columns would reach the speedometer, the Web's two columns of the 15 main buttons.
+    const auto narrow = toolbarLayout(1100, 500);
+    require(!narrow.wide && narrow.cells.size() == 15 &&
+                narrow.cells[1].bounds.x - narrow.cells[0].bounds.x == toolbar::buttonWidth + toolbar::gap &&
+                narrow.cells[2].bounds.x == narrow.cells[0].bounds.x,
+            "where the wide columns do not fit, the 15 main buttons in two columns");
+    // The click of tests/toolbar.jsonl lands on 天気: change both together.
+    const auto fullHd = toolbarLayout(fullHdSize.w, fullHdSize.h);
+    const auto weather = std::find_if(fullHd.cells.begin(), fullHd.cells.end(),
+                                      [](const ToolCell& c) { return c.tool.action == Action::Weather; });
+    require(weather != fullHd.cells.end() && weather - fullHd.cells.begin() == 6 &&
+                std::abs(weather->bounds.midX() / fullHdSize.w - .7776f) < 2e-4f &&
+                std::abs(weather->bounds.midY() / fullHdSize.h - .3221f) < 2e-4f,
+            "天気 is the 7th button, where toolbar.jsonl clicks at 1920 × 1080");
+    const auto onFoot = toolbarLayout(fullHdSize.w, fullHdSize.h, true);
+    const auto narrowOnFoot = toolbarLayout(1100, 500, true);
+    const auto doors = [](const ToolbarLayout& layout) {
+        return std::count_if(layout.cells.begin(), layout.cells.end(),
+                             [](const ToolCell& c) { return c.tool.action == Action::Door; });
+    };
+    const auto uniqueIds = [](const ToolbarLayout& layout) {
+        std::set<std::string_view> ids;
+        for (const auto& cell : layout.cells)
+            ids.insert(cell.tool.id);
+        return ids.size() == layout.cells.size();
+    };
+    require(onFoot.wide && onFoot.cells[1].tool.action == Action::Pilot && doors(onFoot) == 1 &&
+                uniqueIds(onFoot),
+            "on foot with every button 自動運転 stays, as the Web's, and 乗降 shows once");
+    require(!narrowOnFoot.wide && narrowOnFoot.cells[1].tool.action == Action::Door &&
+                doors(narrowOnFoot) == 1 && uniqueIds(narrowOnFoot),
+            "on foot without 乗降's own button 自動運転's cell is 乗降, as the bottom buttons had it");
+    require(uniqueIds(fullHd) && uniqueIds(narrow), "no id twice, so state.toolbar finds every button by id");
+
+    // When it shows, and which switches it lights.
+    const City city = straightRoad();
+    Game game(catalog, city);
+    require(game.prefs.toolbar && !toolbarVisible(game), "on by default, but not drawn over the title");
+    game.setScreen(Screen::Road);
+    game.camera = 0;
+    require(toolbarVisible(game), "drawn on the road");
+    game.camera = 1;
+    require(!toolbarVisible(game), "hidden from the driver's seat");
+    game.walking = true;
+    require(toolbarVisible(game), "but drawn on foot, where there is no seat");
+    game.walking = false;
+    game.camera = 0;
+    game.prefs.hud = false;
+    require(!toolbarVisible(game), "hidden with the HUD");
+    game.prefs.hud = true;
+    game.environment.arrival.emplace();
+    require(
+        game.covered() && !toolbarVisible(game),
+        "hidden under an opaque loading screen, which the HUD draws alone and where nothing takes a click");
+    game.environment.arrival.reset();
+    const auto lit = [&](std::initializer_list<Action> expected) {
+        for (const auto& tool : tools()) {
+            const bool wanted = std::find(expected.begin(), expected.end(), tool.action) != expected.end();
+            if (toolbarActive(game, tool.action) != wanted)
+                return false;
+        }
+        return true;
+    };
+    game.prefs.map = false;
+    require(lit({}), "nothing is lit with every switch off");
+    game.action(Action::Hazard);
+    require(lit({Action::Hazard}), "with the hazards on only ハザード is lit, not the indicators");
+    game.action(Action::IndicatorsL);
+    require(lit({Action::IndicatorsL}), "a left signal lights ◀ 合図 and puts the hazards out");
+    game.action(Action::Belt);
+    game.action(Action::Beam);
+    game.action(Action::Sound);
+    game.action(Action::MiniMap);
+    game.action(Action::Ground);
+    game.driver.updateLights(0, 12, 0, false, false);
+    require(
+        lit({Action::IndicatorsL, Action::Belt, Action::Beam, Action::Lights, Action::Sound, Action::MiniMap,
+             Action::Ground}),
+        "the belt, the high beam (which lights the lamps), 消音, the small map and 標高 light their buttons");
+
+    // Drawn: a click region per button, and the four bottom buttons only with the toolbar off.
+    Overlay ui;
+    const auto count = [&](Action action) {
+        const auto& buttons = ui.regions();
+        return std::count_if(buttons.begin(), buttons.end(),
+                             [&](const Button& b) { return b.action == action; });
+    };
+    ui.draw(game, 1920, 1080);
+    require(count(Action::Reset) == 1 && count(Action::Title) == 1 && count(Action::Help) == 1,
+            "every button of the toolbar is a click region, the bottom 操作 button gone");
+    // The pointer on 天気: the tooltip is drawn beside the toolbar, not over a button.
+    ui.hover(.7776f, .3221f);
+    ui.draw(game, 1920, 1080);
+    require(ui.hit(.7776f, .3221f).action == Action::Weather && ui.hit(.7f, .3221f).action == Action::None &&
+                toolTip(tools()[6], false) == "天気 (Y)" &&
+                toolTip(tools()[12], false) == "設定（開いている間は一時停止）",
+            "the tooltip is the title with its key, as the Web's, and takes no click from the street");
+    // The kept picture of the buttons: copied while nothing changes, drawn anew when a switch is pressed
+    // with the pointer still on its button, and then as a fresh Overlay draws the same state.
+    const auto hazard = std::find_if(fullHd.cells.begin(), fullHd.cells.end(),
+                                     [](const ToolCell& c) { return c.tool.action == Action::Hazard; });
+    require(hazard != fullHd.cells.end(), "ハザード is among the buttons");
+    const float hazardU = hazard->bounds.midX() / fullHdSize.w,
+                hazardV = hazard->bounds.midY() / fullHdSize.h;
+    const size_t pitch = 1920 * 4;
+    vector<uint8_t> kept(pitch * 1080), fresh(pitch * 1080), before(pitch * 1080);
+    const auto drawFresh = [&] {
+        Overlay other;
+        other.hover(hazardU, hazardV);
+        other.draw(game, 1920, 1080, false, fresh.data(), pitch);
+    };
+    ui.hover(hazardU, hazardV);
+    ui.draw(game, 1920, 1080, false, before.data(), pitch);
+    const int drawn = ui.toolbarDrawn();
+    ui.draw(game, 1920, 1080, false, kept.data(), pitch);
+    drawFresh();
+    require(ui.toolbarDrawn() == drawn && kept == before && kept == fresh,
+            "with nothing changed the HUD copies the kept picture, the same as one drawn anew");
+    for (const auto action : {Action::Hazard, Action::Belt, Action::MiniMap, Action::Hazard}) {
+        game.action(action);
+        ui.draw(game, 1920, 1080, false, kept.data(), pitch);
+        drawFresh();
+        require(ui.toolbarDrawn() > drawn && kept == fresh && kept != before,
+                "a switch pressed with the pointer on a button shows at once, not when the pointer leaves");
+        before = kept;
+    }
+    ui.hover(-1, -1);
+    game.action(Action::Toolbar);
+    ui.draw(game, 1920, 1080);
+    require(!game.prefs.toolbar && count(Action::Reset) == 0 && count(Action::Help) == 1 &&
+                count(Action::Pilot) == 1,
+            "with the toolbar off the HUD has its four bottom buttons back");
+
+    // Saved with the other settings; a save from before it shows the toolbar.
+    const auto folder = fs::temp_directory_path() / ("tod-toolbar-" + std::to_string(::getpid()));
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const auto path = folder / "drive.json";
+    game.save(path);
+    Game after(catalog, city);
+    after.restore(path);
+    require(!after.prefs.toolbar, "the toolbar's switch is saved");
+    std::ofstream(path) << R"({"version": 1})";
+    Game older(catalog, city);
+    older.prefs.toolbar = false;
+    older.restore(path);
+    require(older.prefs.toolbar, "a save from before the switch shows the toolbar");
+    fs::remove_all(folder);
 }

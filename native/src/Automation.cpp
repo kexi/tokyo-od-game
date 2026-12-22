@@ -2,10 +2,13 @@
 #include "Apple.hpp"
 #include "Collision.hpp"
 #include "FrameView.hpp"
+#include "GroundRules.hpp"
 #include "Kerbs.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
 #include "Platform.hpp"
 #include "PolePosters.hpp"
+#include "Toolbar.hpp"
 #include "Townscape.hpp"
 #include <cctype>
 #include <chrono>
@@ -142,6 +145,23 @@ Json describePlace(const Place& item, int id, Point p) {
             {"distanceM", rounded(distance(p, item.p))},
             {"lat", geo.lat},
             {"lon", geo.lon}};
+}
+// The toolbar for state.toolbar: whether the HUD draws it, whether every button shows (a wide
+// screen), and the buttons shown with their keycap, whether lit, and their centre in the window's 0–1
+// (as click takes it) for a window of `width` × `height`. None while it is hidden: a click there would
+// land on the street, not on a button.
+Json toolbarState(const Game& game, int width, int height) {
+    const auto size = logicalSize(width, height);
+    const auto layout = toolbarLayout(size.w, size.h, game.walking);
+    const bool visible = toolbarVisible(game);
+    auto buttons = Json::array();
+    for (const auto& cell : visible ? std::span(layout.cells) : std::span<const ToolCell>{})
+        buttons.push_back({{"id", cell.tool.id},
+                           {"key", keyCap(cell.tool.action, game.prefs.ccd)},
+                           {"active", toolbarActive(game, cell.tool.action)},
+                           {"x", rounded(cell.bounds.midX() / size.w, 10000)},
+                           {"y", rounded(cell.bounds.midY() / size.h, 10000)}});
+    return {{"visible", visible}, {"wide", layout.wide}, {"buttons", std::move(buttons)}};
 }
 // The windshield's water for state.glass: drop count and volume, how much of the glass the fine
 // droplets cover on average, the strongest wiper film, and whether nothing is on it at all.
@@ -1185,6 +1205,25 @@ string token(const Json& row, const char* key, const string& fallback) {
     return valid ? value : fallback;
 }
 } // namespace
+namespace {
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+Json stampState(const Game& g) {
+    Json last = nullptr;
+    const bool shown = !g.stamps.empty();
+    if (shown) {
+        const auto& s = g.stamps.back();
+        const auto place = stampPlace(s.index);
+        last = {{"text", s.main},
+                {"sub", s.sub},
+                {"severe", s.severe},
+                {"ageS", rounded(g.menuTime - s.born)},
+                {"dx", place.dx},
+                {"dy", place.dy},
+                {"angleDeg", place.angleDeg}};
+    }
+    return {{"count", g.stampCount}, {"live", g.stamps.size()}, {"last", std::move(last)}};
+}
+} // namespace
 Json Automation::state() const {
     const auto& g = *game;
     const auto& d = g.driver;
@@ -1283,6 +1322,11 @@ Json Automation::state() const {
             {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"ground",
+             {{"style", ground::name(g.groundStyle)},
+              {"chunks", groundShown.chunks},
+              {"tiles", groundShown.tiles},
+              {"missing", groundShown.missing}}},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"water",
@@ -1305,7 +1349,9 @@ Json Automation::state() const {
               {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
               {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
               {"farLights", far::mode(g.prefs.farLights).name},
+              {"toolbar", g.prefs.toolbar},
               {"graphics", graphicsState(g)}}},
+            {"toolbar", toolbarState(g, width, height)},
             {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"optics", opticsState(g)},
@@ -1326,6 +1372,7 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"stamp", stampState(g)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},
@@ -1392,7 +1439,13 @@ void Automation::reset() {
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
     initial->prefs.speech = false;
+    // No photo unless asked for (configure ground): the saved recordings and the view tables were made
+    // without one, and they keep drawing as they did.
+    initial->groundStyle = ground::Style::None;
+    groundLayer = {};
+    groundShown = {};
     scene.reset();
+    ui.forgetStamps();
     game = std::move(initial);
     city = std::move(next);
     matchLaunch();
@@ -1443,9 +1496,12 @@ void Automation::prepareRenderer() {
     const bool relaunch = renderer && !window && antialiasOn(rendererGraphics) != antialiasOn(wanted);
     if (relaunch) {
         renderer->wait();
-        // The scene's buffers were made for the old renderer's device and materials.
+        // The scene's buffers were made for the old renderer's device and materials, and so were the
+        // photos' textures: the layer asks for every chunk again.
         scene.reset();
         renderer.reset();
+        groundLayer = {};
+        groundShown = {};
     }
     const bool upload = !renderer || !scene || scene->coverage.empty();
     if (!renderer) {
@@ -1484,9 +1540,18 @@ void Automation::display() {
     width = w;
     height = h;
     prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
     const auto hud = renderer->hud(ui, *game, w, h);
-    renderer->draw(*scene, *city, game->frame(), w, h, &hud);
+    renderer->draw(*scene, *city, frame, w, h, &hud);
     dirty = false;
+}
+void Automation::syncGround(F3 eye) {
+    // The game's clock, not the wall's: a chunk that came without a tile is asked for again a minute of
+    // the game later, in a replay as in the recording.
+    const double now = double(game->ticks) / Game::frequency;
+    groundShown = settleGround(*renderer, groundLayer, stream.get(), {eye.x, eye.z}, game->groundStyle,
+                               rules::ground::maxZoom[ground::drawnView], now);
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
@@ -1499,6 +1564,8 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // Round the eye of this picture (its view's, when it has one), not the car.
+    syncGround(frame.camera.eye);
     // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
     // replay draws what the recording drew.
     layMap(w, h);
@@ -1631,6 +1698,17 @@ void Automation::configure(const Json& request) {
         const auto& tide = request.at("tideM");
         g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
     }
+    if (request.contains("ground")) {
+        const auto name = request.at("ground").get<string>();
+        const auto style = ground::styleNamed(name);
+        if (!style)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        // The counts are those of the next picture's style: none until it is drawn.
+        const bool switched = *style != g.groundStyle;
+        if (switched)
+            groundShown = {};
+        g.groundStyle = *style;
+    }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
@@ -1638,6 +1716,7 @@ void Automation::configure(const Json& request) {
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
     prefs.hud = request.value("hud", prefs.hud);
+    prefs.toolbar = request.value("toolbar", prefs.toolbar);
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);
@@ -1726,8 +1805,9 @@ Json Automation::execute(const Json& request) {
         const bool trees = request.value("trees", false);
         // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
         if (audit)
-            result["townscape"] = townscapeAudit(*city, g.position(), request.value("radius", 80.f),
-                                                 request.value("limit", 30u));
+            result["townscape"] =
+                townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                               request.value("limit", 30u), request.value("signSites", false));
         if (!audit && !trees)
             return result;
         if (!scene) {

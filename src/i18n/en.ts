@@ -482,6 +482,12 @@ export const en: Messages = {
   "violation.label.noCrossing": "Crossing the road where prohibited",
   "violation.label.pedestrianCrossing": "Failing to yield to pedestrians crossing",
   "violation.label.sidePassing": "Passing a cyclist without a safe gap or speed",
+  "violation.label.boxBlocked": "Entering a blocked junction or crosswalk",
+  "violation.label.tailgating": "Following too close",
+  "violation.label.xwTailgating": "Following too close on an expressway",
+  "violation.label.turnObstruct": "Obstructing a vehicle with priority at a junction",
+  "violation.label.priorityObstruct": "Obstructing traffic on the priority road",
+  "violation.label.sidewalkDriving": "Driving on the sidewalk",
   "violation.label.safeDriving": "Careless driving",
   "violation.label.injury": "Injury accident (additional points, minor injury)",
   "violation.label.phone": "Holding a phone while driving",
@@ -613,6 +619,20 @@ export const en: Messages = {
     "Looking at your phone while driving leads straight to crashes. Leave the notifications until you've finished driving.",
   "tips.sidePassing":
     "Give a cyclist on the carriageway room when you pass. Where you cannot, slow down to suit the gap (the National Police Agency suggests about 1 m, or about 20–30 km/h when you cannot keep it: a guide, not a figure in the law).",
+  "tips.pedestrianCrossing":
+    "If anyone is at a crosswalk, stop before it and let them cross first. When passing a vehicle stopped there, stop and check too.",
+  "tips.boxBlocked":
+    "Even on a green light, wait before the junction or crosswalk until there is room for your car beyond it.",
+  "tips.tailgating":
+    "Keep far enough back not to hit the car ahead if it stops suddenly. As a guide, pass a landmark at least 2 seconds after it does.",
+  "tips.xwTailgating":
+    "On an expressway, leave a gap to suit your speed. If someone cuts in, just open it again.",
+  "tips.turnObstruct":
+    "Start a right turn only after oncoming traffic going straight or left has passed. At a junction of equal roads without signals, the vehicle from your left goes first.",
+  "tips.priorityObstruct":
+    "Coming out of a narrow road onto a wider one, slow right down and wait for a gap in its traffic.",
+  "tips.sidewalkDriving":
+    "Drive on the carriageway. You may cross a sidewalk only to enter or leave a place off the road, and you must stop before it.",
   "tips.safeDriving":
     "Leave plenty of room to the car ahead, and before junctions and crosswalks, drive at a speed you can stop from at any moment.",
   "tips.injury":
@@ -1064,6 +1084,23 @@ export const en: Messages = {
   "violationDetail.phoneCrash": "Caused an accident while using a phone",
   "violationDetail.sidePassing":
     "Passed a cyclist going the same way on its right, {gap} m from it at {kmh} km/h",
+  "violationDetail.crosswalkCrossing": "Did not stop for a pedestrian crossing at a crosswalk",
+  "violationDetail.crosswalkWaiting": "Did not stop for a pedestrian waiting to cross at a crosswalk",
+  "violationDetail.crosswalkPassStopped": "Passed a vehicle stopped at a crosswalk without stopping first",
+  "violationDetail.crosswalkPass": "Passed a moving vehicle within 30 m before a crosswalk",
+  "violationDetail.crossingUnmarked":
+    "Cut in front of a pedestrian crossing at a junction without a crosswalk",
+  "violationDetail.boxBlockedJunction": "Entered a junction with no room beyond it and stopped inside",
+  "violationDetail.boxBlockedCrosswalk": "Drove onto a crosswalk with no room beyond it and stopped on it",
+  "violationDetail.tailgating": "Kept driving at {kmh} km/h only {gap} m behind the vehicle ahead",
+  "violationDetail.sidewalkDriving": "Drove along the sidewalk as if it were the road",
+  "violationDetail.turnObstruct": "Turned right across the path of an oncoming vehicle",
+  "violationDetail.leftObstruct": "Cut off a vehicle coming from the left at a junction without signals",
+  "violationDetail.priorityObstruct": "Cut off a vehicle on the wider road at a junction without signals",
+  "violationDetail.stopSignObstruct": "Cut off a vehicle on the crossing road at a junction with a stop sign",
+  "violationDetail.overtakeCrosswalk": "Overtook within 30 m before a crosswalk",
+  "violationDetail.overtakeJunction": "Overtook within 30 m before a junction",
+  "violationDetail.overtakeTunnel": "Overtook in a tunnel",
   "violationDetail.fled": "Caught driving without a valid license, ignored the order to stop and fled",
   // violationWord.*: Japanese words inside those details (closures, lanes, turns), translated in place
   "violationWord.pedestrianRoad": "Pedestrians only",

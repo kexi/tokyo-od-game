@@ -694,6 +694,7 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     chains = chain::readChains(root / "assets/chainspots/chains.json");
     chainSites = chain::readSites(data / "chainspots.json", chains);
+    signShops = signboard::readShops(root / "assets/signboards/shops.json");
     const auto guide = readJson(data / "guide-places.json");
     for (const auto& a : guide.at("places"))
         guidePlaces.push_back(
@@ -1113,6 +1114,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         plannedSidewalks = planSidewalks(*this, area);
     }
     buildRailway();
+    rooftop::plan(*this, source.cuts);
     // Signals, painted crossings and waiting pedestrians must all see the
     // same alignment after the pavement fit, before any stop lines are set.
     const auto measured = crossings.size();
@@ -1141,6 +1143,8 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     // After the posts and the 電柱 (a pole sign keeps off them), before the kerbside, which keeps off
     // the signs' walls and the store fronts (Kerbside.cpp mount).
     chain::place(*this, catalog);
+    // After the chains' pole signs and the posts and wires they keep off; the kerbside stands under them.
+    signboard::plan(*this, catalog);
     kerbside::furnish(*this, catalog);
     // Last: a ramp's walls are cut back by the surfaces round its foot, the signals' islands among them,
     // and the boards hang on the walls as they are drawn.

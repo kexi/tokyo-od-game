@@ -13,6 +13,8 @@ constexpr uint32_t cityPass = 1, sunPass = 2, rearPass = 4, cubePass = 8;
 constexpr size_t lightGridSide = 32;
 constexpr size_t mainView = 0, shadowView = 1, rearView = 2, firstFace = 3, viewCount = firstFace + 6;
 constexpr size_t encodeCull = 0, encodeAux = 1, encodeColor = 2;
+// CityTextures' textures before the aerial photo's slots.
+constexpr size_t cityTextures = 5;
 const auto renderStages = RenderStageVertex | RenderStageFragment;
 
 struct CullView {
@@ -31,7 +33,7 @@ struct InstanceBatch {
 struct DrawStats {
     uint32_t location = 0, visible = 0, triangles = 0, instances = 0;
 };
-static_assert(sizeof(CullView) == 256 && sizeof(MeshRange) == 64 && sizeof(InstanceBatch) == 80);
+static_assert(sizeof(CullView) == 304 && sizeof(MeshRange) == 64 && sizeof(InstanceBatch) == 80);
 static_assert(offsetof(DrawStats, triangles) == sizeof(IndirectCommandBufferExecutionRange));
 static_assert(sizeof(DrawStats) == 16 && sizeof(ResourceID) == 8);
 
@@ -309,7 +311,9 @@ struct FrameSlot {
         optics = shared(device, sizeof(OpticsUniforms), "Optics parameters");
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
-        textures = shared(device, 5 * sizeof(ResourceID), "City texture handles");
+        // Drive.metal CityTextures: the atlas, shadow map, cube, mirror and coverage, then the photo's slots.
+        textures =
+            shared(device, (cityTextures + ground::slots) * sizeof(ResourceID), "City texture handles");
         globals = shared(device, viewCount * sizeof(CullView), "View parameters");
         glass = shared(device, sizeof(GlassUniforms), "Windshield and wipers");
         lights = shared(device, sizeof(Lighting), "Lights and contacts");
@@ -437,7 +441,7 @@ struct GpuDriven::Impl {
                                                 [&](const Joint& part) { return key == part.name; });
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
-            const bool shadowless = faceCamera || lens || key == poles::farModel;
+            const bool shadowless = faceCamera || lens || key == poles::farModel || rooftop::shadowless(key);
             const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (shadowless ? 0 : sunPass);
             meshTable.emplace(key, models.append(mesh, mask));
         }
@@ -526,11 +530,18 @@ struct GpuDriven::Impl {
                 set->addAllocation(level.get());
         set->addAllocation(r.sunSeen.get());
         set->addAllocation(r.output.get());
+        // The photos in the set and in the handles alike: setScene empties the set, and a handle whose
+        // texture is not resident reads nothing.
+        for (auto* photo : r.groundTextures)
+            set->addAllocation(photo);
 
         auto* textures = mapped<ResourceID>(slot.textures.get());
-        for (auto* texture :
-             {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get()})
+        const std::array<MTL::Texture*, cityTextures> cityImages{
+            r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get()};
+        for (auto* texture : cityImages)
             *textures++ = texture->gpuResourceID();
+        for (auto* photo : r.groundTextures)
+            *textures++ = photo->gpuResourceID();
         auto* compute = slot.culling.get();
         compute->setAddress(slot.streams->gpuAddress(), 0);
         compute->setAddress(slot.globals->gpuAddress(), 1);

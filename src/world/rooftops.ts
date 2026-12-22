@@ -1,24 +1,19 @@
 import {
-  BufferAttribute,
-  type BufferGeometry,
   type Camera,
   Color,
   DynamicDrawUsage,
   InstancedMesh,
   Matrix4,
-  Mesh,
-  type MeshStandardMaterial,
   type Object3D,
   type Scene,
   Vector3,
 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
-import { mergeGeometries } from "../gpu";
-import { MeshStandardNodeMaterial } from "../gpu";
 import { GRAPHICS, QUALITY } from "../device";
 import type { LocalFrame } from "../geo/frame";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
+import { type LookPart, postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import type { LocalCutPoint } from "./buildingCut";
 import type { BuildingFacts } from "./districtRules";
@@ -35,7 +30,7 @@ import { ROOFTOP_PARTS, ROOFTOP_PART_NAMES, type RooftopPart } from "./rooftopSp
  *
  * How: the near tiles in reach are read a little a frame (Buildings.roofsOf: after the decks' and the
  * landmarks' cuts) and planned once; each part of public/models/rooftop_parts.glb is one InstancedMesh
- * (two for those that cast a shadow: near and beyond the shadow map), refilled with the items near the
+ * (up to three by distance: with its fittings, plain, and plain without a shadow), refilled with the items near the
  * camera when it has moved, so the draw calls do not grow with the roofs. Why not a BatchedMesh of them all: three's WebGPU backend draws a batch one item at
  * a time. No colliders: nothing drives on a roof.
  */
@@ -65,6 +60,8 @@ export const ROOFTOP_LOD: Record<RooftopPart, PartLod> = {
  * covers ±140 m round the car (environment.ts), and the shadow pass would still take every instance.
  */
 const SHADOW_REACH = 220;
+/** Within this (m) a part is drawn with its fans, louvres and bolts; beyond, as `<Node>Far` of the glb. */
+const DETAIL_REACH = 80;
 /** The 近い setting: this share of the reach, and no 手すり. */
 const SIMPLE_REACH = 0.45;
 
@@ -180,16 +177,17 @@ export class Rooftops {
 
   private async load(): Promise<void> {
     const parts = await (this.deps.loadParts ?? loadPartsModel)();
-    const material = new MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.75, metalness: 0 });
     const meshes: PartMesh[] = [];
     for (const part of ROOFTOP_PART_NAMES) {
       const { node } = ROOFTOP_PARTS[part];
       const source = parts.getObjectByName(node);
       if (!source) throw new Error(`rooftop_parts.glb has no ${node}`);
       const { most, shadow } = ROOFTOP_LOD[part];
-      const geometry = paintedGeometry(source);
+      const near = postParts(source, { stands: true })[0];
+      const simple = parts.getObjectByName(`${node}Far`);
+      const far = simple ? postParts(simple, { stands: true })[0] : near;
       const isCasting = shadow && !QUALITY.isMobile;
-      const add = (from: number, to: number, castShadow: boolean) => {
+      const add = ({ geometry, material }: LookPart, from: number, to: number, castShadow: boolean) => {
         const mesh = new InstancedMesh(geometry, material, most);
         mesh.name = `rooftop-${part}`;
         mesh.instanceMatrix.setUsage(DynamicDrawUsage);
@@ -204,8 +202,10 @@ export class Rooftops {
         this.scene.add(mesh);
         meshes.push({ part, mesh, from, to });
       };
-      if (isCasting) add(0, SHADOW_REACH, true);
-      add(isCasting ? SHADOW_REACH : 0, Infinity, false);
+      const start = simple ? DETAIL_REACH : 0;
+      if (simple) add(near, 0, DETAIL_REACH, isCasting);
+      if (isCasting) add(far, start, SHADOW_REACH, true);
+      add(far, isCasting ? SHADOW_REACH : start, Infinity, false);
     }
     this.meshes = meshes;
     this.isDirty = true;
@@ -637,29 +637,16 @@ export function itemMatrix(item: RoofItem, into: Matrix4): Matrix4 {
 /** Painted walls differ from building to building; the makers' cabinets hardly do. */
 const SHADES = [0xffffff, 0xf2e6d2, 0xd9dde0, 0xc9b9a6, 0xe9e4da, 0xb9bcbe].map((hex) => new Color(hex));
 const PAINTED = new Set<RooftopPart>(["stair", "machine", "parapet"]);
+/** Every part is dimmed by a building's own wear: least + range × its draw. */
+const WORN = { least: 0.82, range: 0.18 } as const;
+/** The building's draws (roofRandom's k) that pick a painted part's shade and every part's wear. */
+const SHADE_DRAW = 20;
+const WEAR_DRAW = 21;
 
 function shadeOf(part: RooftopPart, seed: number, into: Color): Color {
-  const worn = 0.82 + 0.18 * roofRandom(seed, 21);
+  const worn = WORN.least + WORN.range * roofRandom(seed, WEAR_DRAW);
   const isPainted = PAINTED.has(part);
-  if (isPainted) into.copy(SHADES[Math.floor(roofRandom(seed, 20) * SHADES.length)]);
+  if (isPainted) into.copy(SHADES[Math.floor(roofRandom(seed, SHADE_DRAW) * SHADES.length)]);
   else into.copy(WHITE);
   return into.multiplyScalar(worn);
-}
-
-/** A part's meshes as one geometry, each material's colour on its vertices (one draw call a part). */
-function paintedGeometry(source: Object3D): BufferGeometry {
-  const pieces: BufferGeometry[] = [];
-  source.traverse((o) => {
-    if (!(o instanceof Mesh)) return;
-    const geometry = (o.geometry as BufferGeometry).clone();
-    for (const name of Object.keys(geometry.attributes))
-      if (name !== "position" && name !== "normal") geometry.deleteAttribute(name);
-    const { color } = o.material as MeshStandardMaterial;
-    const n = geometry.getAttribute("position").count;
-    const colours = new Float32Array(n * 3);
-    for (let i = 0; i < n; i++) color.toArray(colours, i * 3);
-    geometry.setAttribute("color", new BufferAttribute(colours, 3));
-    pieces.push(geometry);
-  });
-  return mergeGeometries(pieces);
 }

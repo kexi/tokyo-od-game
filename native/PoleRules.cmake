@@ -243,7 +243,7 @@ endif()
 string(APPEND header "inline constexpr int PAPER_SEGMENTS = ${CMAKE_MATCH_1};\n")
 # The plate's bare metal, a linear colour as the Web's node material takes it (PolePosters.cpp brings it
 # to the stored colour the Mac's shader squares back).
-string(REGEX MATCH "m[.]colorNode = mix[(]vec3[(]([0-9.]+), ([0-9.]+), ([0-9.]+)[)], shown, isFace[)];" found "${posterCode}")
+string(REGEX MATCH "const metal = mix[(]vec3[(]([0-9.]+), ([0-9.]+), ([0-9.]+)[)], bleached[(]shown, [0-9.]+[)], isFace[)];" found "${posterCode}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read the plate's metal from polePosters")
 endif()
