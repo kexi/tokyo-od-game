@@ -137,9 +137,9 @@ export const FAR_WINDOWS = {
   glass: 0.4,
 } as const;
 /**
- * The near façade's windows go over to their average (one lamp, the share lit) while a façade tile
- * shrinks from `fadeFrom` to `fadeTo` of a pixel across, or a storey as high: a pane is a quarter of the
- * tile, so they start once a pane is a pixel. The Mac edition reads them (native/FarLightRules.cmake).
+ * The near façade's windows go over to their average (one lamp, the share lit) while from `fadeFrom` to
+ * `fadeTo` windows (a quarter of the façade tile across) or storeys come to a pixel: from a window or a
+ * storey 4 pixels wide to one 1.25. The Mac edition reads them (native/FarLightRules.cmake).
  */
 export const NEAR_WINDOWS = {
   fadeFrom: 0.25,

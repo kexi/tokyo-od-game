@@ -478,11 +478,13 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     // The same made-up tower (patternSkyline's second) 1.2 km north-west, as the city's own building and on
     // the far skyline, the light its windows add as above. (1) As the city's, filling a narrow view (2.9°,
     // 960 × 600: a pane some 32 pixels, the window mask's 2nd mip level), at a quarter of the size (a pane 8
-    // pixels, the mask's 4th level) and a sixteenth (a pane 2 pixels, its 6th level, where it was lost):
-    // the same panes lit, so the same light. (2) Whole in a 120 × 75 view, a storey and a pane under a pixel,
-    // each copy at its share: near and far alike. Why not near against far at 960 × 600: their panes are
-    // lit by draws of their own, the city's by the pane and the far skyline's by the storey (as the Web's),
-    // and on 17 storeys the draws alone set the two 1.4 times apart.
+    // pixels, the mask's 4th level) and an eighth (a pane 4 pixels, its 5th level, where it was being lost):
+    // the same panes lit, the panes' fade not yet begun (NEAR_WINDOWS), so the same light. Why not smaller:
+    // there the panes go over to their share, and this tower's draws light more of them than its share. (2)
+    // Whole in a 120 × 75 view, a storey and a pane under a pixel, each copy at its share: near and far
+    // alike. Why not near against far at 960 × 600: their panes are lit by draws of their own, the city's by
+    // the pane and the far skyline's by the storey (as the Web's), and on 17 storeys the draws alone set the
+    // two 1.4 times apart.
     const tokyo::Point place = car + tokyo::Point{-850, -850};
     const auto copy = far::patternTower(city.center, 1, place);
     City twin = city;
@@ -493,7 +495,7 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const F3 middleAt = eye + (xyz(place, copy.bottom + 60) - eye) * .5f;
     const double nearWhole = windowsOf(nearOne, middleAt, 2.9f, 960, 600),
                  nearQuarter = windowsOf(nearOne, middleAt, 2.9f, 240, 150),
-                 nearSmall = windowsOf(nearOne, middleAt, 2.9f, 60, 38);
+                 nearSmall = windowsOf(nearOne, middleAt, 2.9f, 120, 75);
     const double quarterKept = nearQuarter / std::max(nearWhole, 1e-9),
                  nearKept = nearSmall / std::max(nearWhole, 1e-9);
     const float tall = copy.top - copy.bottom;
@@ -550,7 +552,7 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     if (!even)
         throw std::runtime_error(
             "The far skyline's windows add other light pane by pane than as their share");
-    // Why: the city's windows once went dark with the mask's mip levels (to 5 % of their light at a sixteenth
+    // Why: the city's windows once went dark with the mask's mip levels (to 3 % of their light at an eighth
     // of the size) while the far ones kept their mean, and the far towers stood twice as bright as the walls
     // before them (knowledge/far-skyline.md).
     const bool kept =

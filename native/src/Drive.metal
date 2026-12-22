@@ -265,15 +265,16 @@ float buildingShare(float3 tone,float hourShare) {
     return clamp(hourShare*(buildingDraw(tone)+WINDOWS_spread),0.,WINDOWS_most);
 }
 // How far a façade's windows have gone over to their average, at a texel of it (uv, its image's units):
-// x, the window mask's level of detail through PANE_glassLod, for the glass; y, a tile's width or a storey
-// against a pixel through NEAR_WINDOWS (facade.ts fFar), for the panes' choice and lamp.
+// x, the window mask's level of detail through PANE_glassLod, for the glass; y, the windows (a quarter of
+// the image across) or storeys to a pixel through NEAR_WINDOWS (facade.ts fFar), for the panes' choice
+// and lamp.
 // Why not the panes' fade alone for the glass, as the Web's: the mask's mip levels blur each opening into
-// the wall, and smoothstep(.42,.87) of them drops the glass to nothing from the 5th level (a pane still 4
-// pixels wide), while the fade starts at a pane a pixel wide; the walls 1 to 1.6 km off went dark under
-// the far skyline's towers, which take their style's whole mean (knowledge/far-skyline.md).
+// the wall, and smoothstep(.42,.87) of them drops the glass to nothing over the 5th and 6th levels (a
+// window 4 pixels wide to 2), where the fade is not yet half way; the walls 1 to 1.6 km off went dark
+// under the far skyline's towers, which take their style's whole mean (knowledge/far-skyline.md).
 constant float2 PANE_glassLod=float2(2.,4.);
 float2 windowReach(texture2d_array<float> images,float2 uv) {
-    const float2 fw=fwidth(uv*float2(1.,4.));
+    const float2 fw=fwidth(uv*4.);
     return float2(smoothstep(PANE_glassLod.x,PANE_glassLod.y,images.calculate_clamped_lod(tileSampler,uv)),
                   smoothstep(NEAR_WINDOWS_fadeFrom,NEAR_WINDOWS_fadeTo,max(fw.x,fw.y)));
 }

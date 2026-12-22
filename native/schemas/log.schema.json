@@ -903,7 +903,7 @@
     },
     "skylineNearSmallLight": {
       "type": "number",
-      "description": "The same at 60 × 38 (a pane 2 pixels, the window mask's 6th mip level)"
+      "description": "The same at 120 × 75 (a pane 4 pixels, the window mask's 5th mip level, the panes' fade not yet begun)"
     },
     "skylineNearQuarterKept": {
       "type": "number",
