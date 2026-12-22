@@ -2861,6 +2861,57 @@ void checkSkylinePrune() {
             "far skyline: a ward's root is left where its ADD pointer meets the screen error");
     require(walked(placed(skylineNode(454, {skylineNode(300)}), rules::far::SKYLINE_RADIUS + 1000)).empty(),
             "far skyline: nothing beyond the radius");
+    // planSkyline over PLATEAU's shape: the joined root (50 km, ADD), a prefecture's root (50 km, no refine)
+    // and its pointers to the wards' tilesets (500 m, no refine), each ward's root saying REPLACE but one.
+    // The prefecture's root is passed for the joined root, the pointers inherit its ADD, and their 500 m is
+    // the parent a ward's root answers to: the ward at 5 km is drawn, the one at 15 km read and not drawn.
+    // The ADD ward at 3 km draws its root and the tile under it that inherits its ADD on the way down.
+    {
+        const string host = "https://example.invalid/";
+        const auto pointer = [&](float east, const string& name) {
+            return Json{{"boundingVolume", region(east)},
+                        {"geometricError", 500},
+                        {"content", {{"uri", host + name + "/tileset.json"}}}};
+        };
+        Json prefecture = {{"root",
+                            {{"geometricError", 50000},
+                             {"children",
+                              {pointer(5000, "five"), pointer(15000, "fifteen"), pointer(3000, "three"),
+                               pointer(16000, "absent"), pointer(4000, "missing")}}}}};
+        auto replaced = skylineNode(454, {skylineNode(300, {}, "five.b3dm")}, "five-root.b3dm");
+        replaced["refine"] = "REPLACE";
+        auto beyond = skylineNode(454, {skylineNode(300, {}, "fifteen.b3dm")}, "fifteen-root.b3dm");
+        beyond["refine"] = "REPLACE";
+        auto added =
+            skylineNode(454, {skylineNode(300, {skylineNode(200, {}, "three-leaf.b3dm")}, "three-mid.b3dm")},
+                        "three-root.b3dm");
+        added["refine"] = "ADD";
+        const std::map<string, Json> trees = {
+            {host + "tokyo.json", prefecture},
+            {host + "five/tileset.json", Json{{"root", placed(replaced, 5000)}}},
+            {host + "fifteen/tileset.json", Json{{"root", placed(beyond, 15000)}}},
+            {host + "three/tileset.json", Json{{"root", placed(added, 3000)}}}};
+        vector<string> asked;
+        const far::TreeOf tree = [&](const string& url) -> std::shared_ptr<const Json> {
+            asked.push_back(url);
+            const auto found = trees.find(url);
+            return found == trees.end() ? nullptr : std::make_shared<const Json>(found->second);
+        };
+        const auto plan = far::planSkyline({}, {host + "tokyo.json"}, tree, 50000, true);
+        vector<string> drawn(plan.files.size());
+        std::transform(plan.files.begin(), plan.files.end(), drawn.begin(),
+                       [](const far::SkylineFile& f) { return f.url.substr(f.url.rfind('/') + 1); });
+        require(
+            drawn == vector<string>{"three-leaf.b3dm", "three-mid.b3dm", "three-root.b3dm", "five.b3dm"},
+            "far skyline: the near wards drawn nearest first, an ADD ward's tiles on the way down too, and "
+            "none of the ward whose pointer already meets the screen error");
+        const bool readBeyond =
+            std::find(asked.begin(), asked.end(), host + "fifteen/tileset.json") != asked.end();
+        require(readBeyond, "far skyline: a ward's tileset is read where its pointer is used, as the Web's");
+        // Of the two wards not to be had, the one 4 km off would draw; the one 16 km off would draw nothing.
+        require(plan.wards == 5 && plan.wardsMissing == 1 && plan.rootsMissing == 0,
+                "far skyline: only a missing ward that would draw counts as missing");
+    }
 }
 // A recording made before the far skyline (without a municipality's tileset) has none, says so once and is
 // not asked again round the same place; one whose tiles are missing passes them over and counts them.

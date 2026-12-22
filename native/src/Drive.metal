@@ -236,6 +236,14 @@ float3 cityReflection(texturecube<float> city,float3 ray,float roughness,float d
 float2 windowRate(constant Globals& g,Varying v) {
     return float2(g.windows[min(uint(v.color.w),3u)])*(1./255.);
 }
+// A lit pane's lamp: warm to cool by its tone over its use's span (from, span; homes the warmer), a blind
+// let down over up to `blindReach` of it passing `blindPass`, and its own draw's level (least, spread).
+constant float3 PANE_warm=float3(1,.51,.21),PANE_cool=float3(.78,.91,1);
+constant float2 PANE_homeTone=float2(0.,.61),PANE_otherTone=float2(.24,.76),PANE_level=float2(.12,.61);
+constant float PANE_blindReach=.66,PANE_blindPass=.4;
+float2 paneTone(bool home) {
+    return home?PANE_homeTone:PANE_otherTone;
+}
 float3 windowLight(Varying v,float mask,float2 rate,float day,float dusk) {
     const float2 cell=floor(v.uv*4.);
     const float seed=floor(v.color.r*241.)+floor(v.color.g*521.);
@@ -244,11 +252,19 @@ float3 windowLight(Varying v,float mask,float2 rate,float day,float dusk) {
     const float variation=hash(pane.yx+6.27);
     const float choice=variation<rate.y?floorSeed:hash(pane);
     const float on=smoothstep(choice-.014,choice+.014,rate.x)*smoothstep(.42,.87,mask);
-    const bool home=uint(v.color.w)==1;
+    const float2 span=paneTone(uint(v.color.w)==1);
     const float tone=hash(pane+12.47);
-    const float3 temperature=mix(float3(1,.51,.21),float3(.78,.91,1),home?tone*.61:.24+tone*.76);
-    const float blind=mix(1.,.4,smoothstep(0.,.014,tone*.66-fract(v.uv.y*4.)));
-    return temperature*on*blind*(1.-day+dusk*.32)*(.12+variation*.61);
+    const float3 temperature=mix(PANE_warm,PANE_cool,span.x+tone*span.y);
+    const float blind=mix(1.,PANE_blindPass,smoothstep(0.,.014,tone*PANE_blindReach-fract(v.uv.y*4.)));
+    return temperature*on*blind*(1.-day+dusk*.32)*(PANE_level.x+variation*PANE_level.y);
+}
+// windowLight's lit pane on average, its tone, blind and draw each even over 0 to 1: the colour, linear in
+// the tone, times the blind's 1 - (1 - pass) * reach * tone, integrated; times the draw's mean level.
+float3 paneMean(bool home) {
+    const float2 span=paneTone(home);
+    const float shade=(1.-PANE_blindPass)*PANE_blindReach;
+    const float3 colour=mix(PANE_warm,PANE_cool,span.x)*(1.-shade*.5)+(PANE_cool-PANE_warm)*span.y*(.5-shade/3.);
+    return colour*(PANE_level.x+PANE_level.y*.5);
 }
 float band(float x,float mid,float halfSpan,float aa) {
     return 1.-smoothstep(halfSpan-aa,halfSpan+aa,abs(x-mid));
@@ -960,20 +976,12 @@ struct FarFacade {
     float storey;
     float layer [[flat]], code [[flat]];
 };
-// The far windows' lamps as the Web's (facade.ts lampColour, USE_K_MEAN, USE_POWER), by the Mac's use.
-constant float useK[4]=FAR_USE_K_MEAN,usePower[4]=FAR_USE_POWER;
-float3 lampColour(float k) {
-    const float s=k*4.;
-    float3 c=mix(RAMP_0,RAMP_1,saturate(s));
-    c=mix(c,RAMP_2,saturate(s-1.));
-    c=mix(c,RAMP_3,saturate(s-2.));
-    return mix(c,RAMP_4,saturate(s-3.));
-}
-// The Mac's one scale on them: the Web's night exposure over the Mac's (0.8 against .91 + .68 in
-// exposureAt), as the far ground's glow takes its photoGain and glowGain. Why not the city's own windows'
-// level (windowLight, some 0.34 of a lamp on a lit pane): averaged over a wall 5 km off that put the
-// towers out in the haze, where the Web's lamps, above 1, keep them lit.
-constant float windowGain=.5;
+// The Mac's far windows take the city's own lit pane on average (paneMean), as the Web's take its near
+// façade's lamp (lampColour by USE_K_MEAN, USE_POWER, through FAR_WINDOWS.glass): the far skyline is the
+// near town seen from afar on both, and its level carries on where the near town hands over. Why not the
+// Web's lamps under one scale: the Mac's near panes have no USE_POWER, so no one scale met the near walls
+// for every use (0.30 for offices to 0.44 for homes), and the 0.5 once taken lit the towers 1.6 times
+// as bright as the walls before them (knowledge/far-skyline.md).
 // As the far ground: the Earth's curve from the eye and FAR_DEPTH_PUSH along the ray, so a tower stands
 // on the ground it is drawn over, and the city's own copy of a building wins wherever both are drawn.
 vertex FarFacade farSkyline(uint id [[vertex_id]],const device FarFacadeVertex* mesh [[buffer(0)]],
@@ -1033,9 +1041,8 @@ fragment float4 farFacade(FarFacade v [[stage_in]],constant Globals& g [[buffer(
         // A shop front's first storey takes the shops' share of the hour (Globals.controls.x), as near.
         const bool shopStorey=fract(v.code)>.25&&v.storey>=0.&&v.storey<1.&&under<.5;
         if(shopStorey)on=g.controls.x;
-        const float3 lamp=lampColour(useK[use])*usePower[use];
         // The city's windows' fall from day to night (windowLight), for the Web's uNight.
-        col+=lamp*share*on*WINDOWS_glass*windowGain*(1.-day+dusk*.32);
+        col+=paneMean(use==1u)*share*on*(1.-day+dusk*.32);
     }
     return float4(max(hazed(col,ray,airlight(-view,g),g),float3(0)),1.);
 }

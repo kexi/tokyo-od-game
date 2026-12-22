@@ -865,6 +865,18 @@
       "type": "number",
       "description": "Red over blue of them at night (the offices' lamps are near white)"
     },
+    "skylinePanedLight": {
+      "type": "number",
+      "description": "Exposed linear light the made-up towers add per pixel at night, close in (8°, 960 × 600) where their panes are lit one by one"
+    },
+    "skylineStoreyedLight": {
+      "type": "number",
+      "description": "The same view's at 120 × 75, where a storey is under a pixel and lit as its share"
+    },
+    "skylinePaneToShare": {
+      "type": "number",
+      "description": "skylinePanedLight over skylineStoreyedLight: about 1 where the panes average to their share"
+    },
     "farLightSlots": {
       "type": "integer",
       "minimum": 0,
@@ -1927,6 +1939,9 @@
         "skylineNightLuma",
         "skylineNightSkyLuma",
         "skylineNightWarmth",
+        "skylinePanedLight",
+        "skylineStoreyedLight",
+        "skylinePaneToShare",
         "backend",
         "durationUs"
       ]

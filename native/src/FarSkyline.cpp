@@ -285,6 +285,7 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
         float gap;
         string url;
         Ancestry above;
+        bool pointerSuffices; // its pointer meets the target at the pointer's place: its root draws nothing
     };
     vector<Ward> wards;
     for (const auto& url : roots) {
@@ -309,17 +310,24 @@ SkylinePlan planSkyline(Point centre, const vector<string>& roots, const TreeOf&
             const bool rootSuffices =
                 prefectureAdds && pointerError > 0 && screenError(own, gap) <= rule::SKYLINE_ERROR_TARGET;
             const bool within = path.ends_with(".json") && gap <= rule::SKYLINE_RADIUS && !rootSuffices;
+            const bool pointerAdds = refinesAdd(ward, prefectureAdds);
+            const bool pointerSuffices =
+                pointerAdds && screenError(pointerError, gap) <= rule::SKYLINE_ERROR_TARGET;
             if (within)
-                wards.push_back({gap, path, {conditional, refinesAdd(ward, prefectureAdds), pointerError}});
+                wards.push_back({gap, path, {conditional, pointerAdds, pointerError}, pointerSuffices});
         }
     }
     std::sort(wards.begin(), wards.end(),
               [](const Ward& a, const Ward& b) { return std::tie(a.gap, a.url) < std::tie(b.gap, b.url); });
     plan.wards = int(wards.size());
     for (const auto& ward : wards) {
+        // Still asked for where its pointer suffices, as the Web's TilesRenderer reads a used pointer's
+        // tileset before it leaves the root (markUsedTiles). Why not count it missing there: walk leaves the
+        // root, and all under it, where the pointer's error meets the target (its parentSuffices, taken at
+        // the pointer's place as the root's is not known), so a recording without it draws the same.
         const auto root = tree(ward.url);
         if (!root) {
-            ++plan.wardsMissing;
+            plan.wardsMissing += ward.pointerSuffices ? 0 : 1;
             continue;
         }
         const auto base = ward.url.substr(0, ward.url.rfind('/') + 1);

@@ -448,8 +448,8 @@ const STATION = USES.indexOf("station");
  * order): above 1 so the bloom picks up lit windows, shops brightest. A station's floors: the mall's
  * and offices' white light, a little under a shop's show window.
  */
-export const USE_K_MEAN = [0.81, 0.45, 0.55, 0.82, 0.9, 0.8];
-export const USE_POWER = [2.4, 1.7, 2.0, 3.6, 2.0, 1.4];
+const USE_K_MEAN = [0.81, 0.45, 0.55, 0.82, 0.9, 0.8];
+const USE_POWER = [2.4, 1.7, 2.0, 3.6, 2.0, 1.4];
 
 /** Bays (3.2 m) a shop unit spans: 6.4 m frontages, a pillar between neighbours. */
 const SHOP_BAYS = 2;
@@ -715,27 +715,16 @@ function stationFront(
 }
 
 /**
- * lampColour's stops (linear sRGB) at k = 0, .25, .5, .75 and 1. Named, plain numbers: the Mac edition
- * reads them for its far skyline (native/FarLightRules.cmake).
- */
-export const LAMP_RAMP = [
-  [1.0, 0.49, 0.14],
-  [1.0, 0.668, 0.365],
-  [1.0, 0.763, 0.532],
-  [1.0, 0.92, 0.885],
-  [0.72, 0.78, 1.0],
-] as const;
-/**
  * Lamp colour by colour temperature, k: 0 = 2700 K, .25 = 3500 K, .5 = 4000 K, .75 = 5000 K,
  * 1 = 6500 K. Blackbody in linear sRGB, white-balanced a third of the way to 4000 K (as the eye
  * or a camera at night sees it, so 電球色 reads amber, not orange).
  */
 function lampColour(k: Node<"float">): Node<"vec3"> {
   const s = k.mul(4);
-  let c = mix(vec3(...LAMP_RAMP[0]), vec3(...LAMP_RAMP[1]), clamp(s, 0, 1));
-  c = mix(c, vec3(...LAMP_RAMP[2]), clamp(s.sub(1), 0, 1));
-  c = mix(c, vec3(...LAMP_RAMP[3]), clamp(s.sub(2), 0, 1));
-  return mix(c, vec3(...LAMP_RAMP[4]), clamp(s.sub(3), 0, 1));
+  let c = mix(vec3(1.0, 0.49, 0.14), vec3(1.0, 0.668, 0.365), clamp(s, 0, 1));
+  c = mix(c, vec3(1.0, 0.763, 0.532), clamp(s.sub(1), 0, 1));
+  c = mix(c, vec3(1.0, 0.92, 0.885), clamp(s.sub(2), 0, 1));
+  return mix(c, vec3(0.72, 0.78, 1.0), clamp(s.sub(3), 0, 1));
 }
 
 /**

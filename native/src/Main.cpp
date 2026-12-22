@@ -357,16 +357,20 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const tokyo::Point car = game.driver.car.p, aim = car + tokyo::Point{-1400, -1400};
     const F3 eye = xyz(car, city.surfaceHeight(car) + 150), at = xyz(aim, city.surfaceHeight(aim));
     uint64_t tiles = 0;
-    auto shot = [&](const Scene& drawn, float hour) {
+    const auto shotAt = [&](const Scene& drawn, float hour, F3 from, F3 to, float fov, int width,
+                            int height) {
         renderer.setScene(drawn);
         game.prefs.clock = hour;
         game.prefs.weather = 0;
         auto frame = game.frame();
-        frameView(frame, city, 960, 600,
-                  {{"view", {{"eye", geodetic(eye)}, {"lookAt", geodetic(at)}, {"fov", 50}}}});
-        auto image = renderer.draw(drawn, city, frame, 960, 600, nullptr, true);
+        frameView(frame, city, width, height,
+                  {{"view", {{"eye", geodetic(from)}, {"lookAt", geodetic(to)}, {"fov", fov}}}});
+        auto image = renderer.draw(drawn, city, frame, width, height, nullptr, true);
         tiles = renderer.captureStats().farSkylineTiles;
         return image;
+    };
+    const auto shot = [&](const Scene& drawn, float hour) {
+        return shotAt(drawn, hour, eye, at, 50, 960, 600);
     };
     constexpr float night = 21.25f, day = 13;
     const auto dayWith = shot(with, day);
@@ -428,6 +432,37 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
         return c;
     };
     const auto byDay = changed(dayWith, dayWithout), atNight = changed(nightWith, nightWithout);
+    // The light the towers add at night, per pixel of the picture, back through the gamma and the film curve
+    // (Drive.metal film): close in (8°, 960 × 600: a pane some 4 pixels, lit pane by pane) and the same view
+    // at an eighth of the size (a storey under a pixel, lit as its share). As the panes average to their
+    // storey's share and the storeys to the building's, both add the same light; the towers' edges, whole
+    // pixels at the one and parts at the other, count in it by their area.
+    const auto exposed = [](int value) {
+        const double y = std::min(std::pow(value / 255., 2.2), .999);
+        const double a = 2.51 - 2.43 * y, b = .03 - .59 * y, c = -.14 * y;
+        return (-b + std::sqrt(b * b - 4 * a * c)) / (2 * a);
+    };
+    const auto added = [&](const Picture& with, const Picture& without) {
+        double sum = 0;
+        for (size_t i = 0; i + 3 < with.rgba.size(); i += 4) {
+            const auto light = [&](const Picture& p) {
+                return .2126 * exposed(p.rgba[i]) + .7152 * exposed(p.rgba[i + 1]) +
+                       .0722 * exposed(p.rgba[i + 2]);
+            };
+            sum += light(with) - light(without);
+        }
+        return sum / double(with.width * with.height);
+    };
+    // patternSkyline's second tower (3.5 km north-west, 120 m tall at least), aimed at 150 m T.P. through a
+    // point half way, as a view's lookAt is to lie within the loaded region (frameView).
+    const tokyo::Point tower = city.center + tokyo::Point{-2450, -2450};
+    const F3 towerAt = eye + (xyz(tower, 150) - eye) * .5f;
+    const auto closeIn = [&](const Scene& drawn, int width, int height) {
+        return shotAt(drawn, night, eye, towerAt, 8, width, height);
+    };
+    const auto paned = added(closeIn(with, 960, 600), closeIn(without, 960, 600));
+    const auto storeyed = added(closeIn(with, 120, 75), closeIn(without, 120, 75));
+    const double paneToShare = paned / std::max(storeyed, 1e-9);
     const double warmth = atNight.red / std::max(atNight.blue, 1.);
     game.prefs = prefs;
     renderer.setScene(scene);
@@ -442,6 +477,9 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
          {"skylineNightLuma", atNight.litLuma},
          {"skylineNightSkyLuma", atNight.darkLuma},
          {"skylineNightWarmth", warmth},
+         {"skylinePanedLight", paned},
+         {"skylineStoreyedLight", storeyed},
+         {"skylinePaneToShare", paneToShare},
          {"backend", renderer.backend()},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     const bool drawn = drawnTiles == uint64_t(towers->tiles.size()) && bareTiles == 0;
@@ -452,11 +490,17 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
     const bool sinks = byDay.lower < byDay.upper;
     if (!outlined || !sinks)
         throw std::runtime_error("The far skyline is lost in the haze by day, or its feet stand out of it");
-    // A dark wall in the haze is never brighter than the air behind it: only its windows make it so. Round
-    // the 0.085 measured on the made-up towers (0.40 over the sky's 0.32).
-    const bool lit = atNight.pixels >= 100 && atNight.litLuma - atNight.darkLuma >= .04;
+    // A dark wall in the haze is never brighter than the air behind it: only its windows make it so. Half the
+    // 0.029 measured on the made-up towers (0.347 over the sky's 0.318) since their panes take the city's
+    // own level (Drive.metal paneMean). Why not the 0.04 once asked: it was cut to the Web's lamps under the
+    // Mac's 0.5 (0.085), which lit the towers 1.6 times as bright as the walls before them.
+    const bool lit = atNight.pixels >= 100 && atNight.litLuma - atNight.darkLuma >= .015;
     if (!lit)
         throw std::runtime_error("The far skyline's windows are not lit at night");
+    const bool even = storeyed > 0 && paneToShare > .8 && paneToShare < 1.25;
+    if (!even)
+        throw std::runtime_error(
+            "The far skyline's windows add other light pane by pane than as their share");
 }
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);

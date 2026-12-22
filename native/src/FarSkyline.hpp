@@ -111,7 +111,8 @@ class SkylineCache {
 using TreeOf = std::function<std::shared_ptr<const Json>(const string& url)>;
 struct SkylinePlan {
     vector<SkylineFile> files;
-    // The municipalities within reach, and those of them not to be had.
+    // The municipalities within reach, and those of them not to be had that would draw: one whose pointer
+    // already meets the screen error where it lies (its root left under the ADD pointer) is not counted.
     int wards = 0, wardsMissing = 0, rootsMissing = 0;
 };
 // The coarse tiles round `centre`: each root's (prefecture's) municipalities within SKYLINE_RADIUS, nearest
