@@ -104,6 +104,8 @@ sources:
 
 # パイプラインを材質の種類ごとに（just measure-shader-prebuild、on、1 本）
 
+2026-12-22 から `pipelineCount.ts` は自前のレンダラーの GPUDevice を数える。種類はパイプラインの名前で分け（外壁・遠景の外壁・路面と地面・インスタンス・そのほか、影は前に shadow:）、下の表の three.js 時代の分け方とは比べられない。`frame-attribution.ts` の候補 materialCacheKey・shadowRender・nodeBuild も、drawList（描く物の並べ）と shaderBuild（WGSL の組み立て）に替えた。
+
 `pipelineCount.ts` が、作ったパイプラインを、描く物で分ける: 近景の外壁（近景のタイルの group の下）・遠景の外壁・地形のチャンク・道路の路面・そのほかの InstancedMesh・そのほか。影のパスは、three が影を 1 つの上書きの材質（isShadowPassMaterial）で描くので、その材質で見分け、`shadow:` を前に付ける。[^tests]
 
 昼晴れ・東京駅・事前作成 on: 読み込み画面が閉じたのは 8.19 s、precompile 1,900 ms、読み込み中に 112 本。
