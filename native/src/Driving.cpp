@@ -208,6 +208,7 @@ void Game::forgetSignals() {
     segmentLaw.reset();
     noCrossingLaw.reset();
     hornLaw.reset();
+    overtakeLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -252,6 +253,15 @@ void Game::checkSections(const Match& m, bool jumped) {
         book(charge(law::Kind::noCrossing, law::noCrossingDetail), law::noCrossingCooldownMs / 1000);
     if (hornLaw.step(graph, sample))
         book(charge(law::Kind::hornRequired, law::hornRequiredDetail), law::hornRequiredCooldownMs / 1000);
+}
+void Game::checkOvertaking(const Match& m, bool jumped) {
+    const OvertakeSample sample{m,       driver.car.p, direction(), driver.car.height,
+                                seconds, ruleClock(),  jumped};
+    const auto events = overtakeLaw.step(city->graph, sample, traffic.cars);
+    if (events.overtake)
+        book(charge(law::Kind::overtake, law::overtakeDetail), law::overtakeCooldownMs / 1000);
+    if (events.centreLine)
+        book(charge(law::Kind::centreLine, law::centreLineDetail), law::overtakeCooldownMs / 1000);
 }
 void Game::pilotHornAhead() {
     // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off
@@ -357,6 +367,7 @@ void Game::checkRules() {
         // And no stop line is crossed by the way from there (main.ts: lawPrevPos null while not driving).
         lawPrevious.reset();
         noCrossingLaw.reset();
+        overtakeLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -382,6 +393,7 @@ void Game::checkRules() {
     // Before the cabin: the 警笛鳴らせ rule says where the horn is the law's, which checkHorn reads in
     // the same look (main.ts runs the rules before its 警音器 check).
     checkSections(lawMatch, jumped);
+    checkOvertaking(lawMatch, jumped);
     checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);

@@ -7,6 +7,7 @@
 #include "Graphics.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
+#include "Overtake.hpp"
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
@@ -525,6 +526,9 @@ struct Game {
     // 車両横断禁止・警笛鳴らせ: the left half and the street entered (SectionLaw.hpp).
     NoCrossingLaw noCrossingLaw;
     HornLaw hornLaw;
+    // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
+    // (Overtake.hpp).
+    OvertakeLaw overtakeLaw;
     std::optional<Point> lawPrevious;
     // 放置駐車 (ParkingLaw.hpp): the 駐車監視員, and what the car left behind stands on. Why judged once
     // and kept, not every tick as main.ts does: the car does not move while its driver is away, and once
@@ -564,6 +568,8 @@ struct Game {
     void checkHorn();
     // 車両横断禁止 and 警笛鳴らせ on the road `m` (lawRoad), before the horn is judged (checkHorn).
     void checkSections(const Match& m, bool jumped);
+    // 追越し禁止 and はみ出し禁止 against the traffic's cars, on the road `m` (lawRoad).
+    void checkOvertaking(const Match& m, bool jumped);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
