@@ -113,6 +113,8 @@ export function widthBeyond(o: DriveObstacle, half: number, dir: Vector3): numbe
 export const SIDE_GAP = 0.6;
 /** In our lane: closer to the path than our half width + theirs (and a little). */
 export const IN_LANE = 1.7;
+/** A junction box reaches at least this far either side of its node (m); wider crossing roads widen it. */
+export const BOX_HALF_MIN_M = 3;
 /** 停止時の車間 behind a car in a queue, and behind one that may have to be passed (room to pull out). */
 export const QUEUE_GAP = 2.5;
 export const PASS_GAP = 6;
@@ -387,7 +389,7 @@ export function junctionsAhead(
     const others = ids
       .map((id) => graph.segments[id])
       .filter((s) => s !== prev.seg && s !== route.steps[k].seg);
-    const half = Math.max(3, ...others.map((s) => s.line.width / 2));
+    const half = Math.max(BOX_HALF_MIN_M, ...others.map((s) => s.line.width / 2));
     const pos = prev.dir === 1 ? prev.seg.pts[prev.seg.pts.length - 1] : prev.seg.pts[0];
     const before = prev.dir === 1 ? prev.seg.pts[prev.seg.pts.length - 2] : prev.seg.pts[1];
     const inDir = pos.clone().sub(before).setY(0).normalize();

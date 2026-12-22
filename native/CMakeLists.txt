@@ -53,18 +53,14 @@ endforeach()
 # 第50条 (autoDriver.ts junctions): the junctions looked at, behind and ahead of the car; how far over
 # the box's start counts as inside it; how slow a vehicle beyond is standing; the room past the box
 # beyond the car's own length; how far short of the box it stops. The box's least half (autoTraffic.ts
-# junctionsAhead). Inline numbers in TS, so read from their lines: a change of shape stops the build.
-string(REGEX MATCH "streetJunctionsAhead[(]route, world, this[.]at - ([0-9]+), this[.]at [+] ([0-9]+)[)]" box
-             "${pilot}")
-if(NOT box)
-    message(FATAL_ERROR "Missing the junctions looked at in autoDriver junctions")
-endif()
-string(APPEND header "inline constexpr float boxBehindM = float(${CMAKE_MATCH_1}), boxAheadM = float(${CMAKE_MATCH_2});\n")
-decimal(BOX_INSIDE_M pilot "const isInside = front > z[.]start [+] ([0-9]+[.][0-9]+);")
-extract(BOX_SLOW_MPS pilot "s[.]at [+] s[.]half > z[.]start && s[.]along < ([0-9]+);")
-decimal(BOX_ROOM_M pilot "if [(]room < 2 [*] OWN_HALF [+] ([0-9]+[.][0-9]+)[)] stopBefore")
-extract(BOX_SHORT_M pilot "const d = at - ([0-9]+) - front;")
-extract(BOX_HALF_MIN_M driving "const half = Math[.]max[(]([0-9]+), [.][.][.]others[.]map")
+# junctionsAhead).
+foreach(key BOX_BEHIND_M BOX_AHEAD_M BOX_SLOW_MPS BOX_SHORT_M)
+    extract(${key} pilot "export const ${key} = ([0-9]+);")
+endforeach()
+foreach(key BOX_INSIDE_M BOX_ROOM_M)
+    decimal(${key} pilot "export const ${key} = ([0-9]+[.][0-9]+);")
+endforeach()
+extract(BOX_HALF_MIN_M driving "export const BOX_HALF_MIN_M = ([0-9]+);")
 string(REGEX MATCH "value: [{] clearM: ([0-9]+), marginS: ([0-9.]+), reachM: ([0-9]+), cars: (true|false) [}]" turn "${traffic}")
 if(NOT turn)
     message(FATAL_ERROR "Missing RIGHT_TURN_YIELD in traffic-ai")

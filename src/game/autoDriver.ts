@@ -205,6 +205,17 @@ const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has t
 const TURN_EXIT_M = 20;
 /** Traffic this far outside the junction box (m) is weighed for crossing the right turn. */
 const TURN_LOOK_M = 8;
+/** 第50条 (junctions): the junction boxes looked at, this far behind the car and ahead of it (m). */
+export const BOX_BEHIND_M = 30;
+export const BOX_AHEAD_M = 70;
+/** How far past a box's start the front bumper counts as inside it (m). */
+export const BOX_INSIDE_M = 0.5;
+/** A vehicle beyond the box slower than this along the route is standing (m/s). */
+export const BOX_SLOW_MPS = 2;
+/** The room past the box that the car needs beyond its own length (m). */
+export const BOX_ROOM_M = 1.5;
+/** How far short of a box (or other stop) the front bumper stops (m). */
+export const BOX_SHORT_M = 1;
 const SIGHT = 60; // m: how far off a stopped vehicle is watched (to tell it has stalled)
 const PLAN_MS = 4; // ms of manoeuvre search per look
 /** A pass is weighed only this close behind the blockage (m, bumper to bumper). */
@@ -1832,25 +1843,25 @@ export class AutoDriver {
     const front = this.at + OWN_HALF;
     // Front bumper a metre short of route distance `at`.
     const stopBefore = (at: number) => {
-      const d = at - 1 - front;
+      const d = at - BOX_SHORT_M - front;
       cap = Math.min(cap, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, d)));
     };
     const zones: Array<{ start: number; end: number }> = [];
-    const list = streetJunctionsAhead(route, world, this.at - 30, this.at + 70);
+    const list = streetJunctionsAhead(route, world, this.at - BOX_BEHIND_M, this.at + BOX_AHEAD_M);
     for (const j of list) zones.push({ start: j.at - j.half, end: j.at + j.half });
     for (const c of crossingsAhead(route, world.crossings ?? [], this.at - 10, this.at + 70))
       zones.push({ start: c - 2, end: c + 2 });
     for (const z of zones) {
-      const isInside = front > z.start + 0.5;
+      const isInside = front > z.start + BOX_INSIDE_M;
       if (isInside) continue;
       // The first slow car in our lane past the start of the zone: room for us beyond it?
-      const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < 2;
+      const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < BOX_SLOW_MPS;
       const inLane = vehicles.find((s) => isSlowPast(s) && Math.abs(s.lateral) < IN_LANE + s.wide);
       const isRiderNearer = followed !== null && isSlowPast(followed) && (!inLane || followed.at < inLane.at);
       const beyond = isRiderNearer ? followed : inLane;
       if (!beyond) continue;
       const room = beyond.at - beyond.half - z.end;
-      if (room < 2 * OWN_HALF + 1.5) stopBefore(z.start);
+      if (room < 2 * OWN_HALF + BOX_ROOM_M) stopBefore(z.start);
     }
     for (const j of list) {
       const isPast = front > j.at + j.half;

@@ -473,10 +473,10 @@ float Traffic::boxSpeed(const Driver& driver, const Player& user) const {
     const float front = guide.along + nose;
     float limit = 100;
     for (const auto& box : guide.boxes) {
-        const bool behind = box.at < guide.along - body::boxBehindM;
+        const bool behind = box.at < guide.along - body::BOX_BEHIND_M;
         if (behind)
             continue;
-        const bool beyond = box.at > guide.along + body::boxAheadM;
+        const bool beyond = box.at > guide.along + body::BOX_AHEAD_M;
         if (beyond)
             break;
         const float start = box.at - box.half, end = box.at + box.half;
