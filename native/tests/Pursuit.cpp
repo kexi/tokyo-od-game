@@ -1,0 +1,507 @@
+#include "Pursuit.hpp"
+#include "Checks.hpp"
+#include "Game.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <vector>
+
+// The guarantees of tests/pursuit.test.ts, group by group (the ledger's two cases move with B2; the
+// translations and Y have no Mac side). Numbers are built from the generated rules, so a value changed
+// in the TS moves both builds' tests together instead of failing here.
+using namespace tokyo;
+using namespace tokyo::pursuit;
+using namespace tokyo::pursuit::rules;
+using text::Key;
+
+namespace {
+// tokyo::Event is the log's.
+using PursuitEvent = pursuit::Event;
+CaseRecord caseOf(const Ticket& ticket) {
+    return {ticket.kind, ticket.points, ticket.fine, ticket.criminal};
+}
+const StopSite safeSite{false, false, false, 0.4f, false};
+
+bool has(const std::vector<Issue>& issues, Issue issue) {
+    return std::find(issues.begin(), issues.end(), issue) != issues.end();
+}
+
+// pull-over judgement (trafficStop.ts)
+void checkPullOver() {
+    const auto perfect = judgePullOver({safeSite, true, true, PROMPT_S - 6, End::pulledOver});
+    require(perfect.safe && perfect.issues.empty() && perfect.prompt && perfect.courtesy == 3,
+            "a prompt, signalled stop at the kerb with hazards is safe and fully courteous");
+    require(pullOverRemark(perfect, false) == Key::stop_remark_perfect, "the officer praises a perfect stop");
+    require(politeAtWindow(perfect, true, false) && !politeAtWindow(perfect, false, false),
+            "politeness at the window needs the window opened");
+
+    // 第44条's places are named before anything else.
+    StopSite junction = safeSite;
+    junction.junction = true;
+    const auto atJunction = judgePullOver({junction, true, true, 5, End::pulledOver});
+    require(!atJunction.safe && pullOverRemark(atJunction, false) == Key::stop_remark_junction,
+            "a stop in a junction is unsafe and named so");
+    StopSite crossing = safeSite;
+    crossing.crossing = true;
+    crossing.kerbGap = KERB_GAP_M + 1.8f;
+    const auto atCrossing = judgePullOver({crossing, true, true, 5, End::pulledOver});
+    require(atCrossing.issues == std::vector{Issue::crossing, Issue::notAtKerb},
+            "a crossing away from the kerb lists both, crossing first");
+    require(pullOverRemark(atCrossing, false) == Key::stop_remark_crossing,
+            "the crossing is named before the kerb");
+    StopSite posted = safeSite;
+    posted.noStopping = true;
+    require(pullOverRemark(judgePullOver({posted, true, true, 5, End::pulledOver}), false) ==
+                Key::stop_remark_noStopping,
+            "a 駐停車禁止 section is named");
+    StopSite right = safeSite;
+    right.kerbGap = KERB_GAP_M + 2.8f;
+    right.rightLane = true;
+    require(judgePullOver({right, true, true, 5, End::pulledOver}).issues == std::vector{Issue::rightLane},
+            "a right lane is the issue, not the kerb it cannot reach");
+
+    StopSite wide = safeSite;
+    wide.kerbGap = KERB_GAP_M + 1.3f;
+    require(pullOverRemark(judgePullOver({wide, true, false, 8, End::pulledOver}), false) ==
+                Key::stop_remark_notAtKerb,
+            "the kerb is asked for kindly");
+    require(pullOverRemark(judgePullOver({safeSite, false, true, 8, End::pulledOver}), false) ==
+                Key::stop_remark_noSignal,
+            "the signal is asked for kindly");
+
+    const auto fled = judgePullOver({safeSite, true, true, PROMPT_S + 25, End::gaveUp});
+    require(!fled.prompt, "never prompt after fleeing");
+    require(pullOverRemark(fled, true) == Key::stop_remark_fled, "the officer says the driver fled");
+    require(!politeAtWindow(fled, true, true), "never polite after fleeing");
+
+    const auto easy = guideSteps({true, false, false, true, false, false});
+    std::vector<Key> automatic;
+    for (const auto& step : easy)
+        if (step.automatic)
+            automatic.push_back(step.key);
+    require(automatic == std::vector{Key::stop_guide_signal, Key::stop_guide_hazards},
+            "簡単操作 does the signal and the hazards, and the guide says so");
+    const auto real = guideSteps({false, true, true, true, true, true});
+    require(std::all_of(real.begin(), real.end(), [](const GuideStep& s) { return s.done && !s.automatic; }),
+            "the keys' guide marks every done step and does none itself");
+}
+
+// Feeds the escalation `seconds` of the same frame, 10 a second, as the vitest's run().
+std::vector<PursuitEvent> run(Escalation& escalation, double seconds, Input frame) {
+    frame.dt = 0.1;
+    std::vector<PursuitEvent> events;
+    const long steps = std::lround(seconds * 10);
+    for (long i = 0; i < steps; ++i)
+        for (const auto& event : escalation.update(frame))
+            events.push_back(event);
+    return events;
+}
+Input going() {
+    Input input;
+    input.speedKmh = FLEE_KMH + 15;
+    input.throttle = 0.6f;
+    input.nearestUnit = STOP_GAP_M + 18;
+    return input;
+}
+bool ends(const std::vector<PursuitEvent>& events, End end) {
+    return std::find(events.begin(), events.end(), PursuitEvent{PursuitEvent::Type::end, 0, end}) !=
+           events.end();
+}
+
+// escalation timing (pursuitEscalation.ts)
+void checkEscalation() {
+    require(!isFleeing(GRACE_S - 1, FLEE_KMH + 35, 30), "not fleeing within the grace");
+    require(isFleeing(GRACE_S, FLEE_KMH + 15, 30), "going on after the grace is fleeing");
+    require(!isFleeing(GRACE_S, FLEE_KMH - 10, 30), "slowing down is pulling over");
+    require(isFleeing(GRACE_S * STILL_MOVING_GRACES, STILL_MOVING_KMH + 5, 30),
+            "still moving at twice the grace is fleeing");
+    require(isFleeing(3, FLEE_KMH - 5, PULL_AWAY_M + 10), "pulling away is fleeing at once");
+
+    Escalation chase;
+    std::vector<std::string> order;
+    for (const auto& event : run(chase, STAGE_AT_3 + 5, going())) {
+        if (event.type == PursuitEvent::Type::fleeing)
+            order.emplace_back("fleeing");
+        if (event.type == PursuitEvent::Type::stage)
+            order.push_back("stage" + std::to_string(event.stage));
+        if (event.type == PursuitEvent::Type::end)
+            order.emplace_back("end");
+    }
+    require(order == std::vector<std::string>{"fleeing", "stage2", "stage3"},
+            "緊急配備 at STAGE_AT[2], the helicopter and 検問 at STAGE_AT[3]");
+    require(stageAt(STAGE_AT_2 - 0.1) == 1 && stageAt(STAGE_AT_2) == 2 && stageAt(STAGE_AT_3) == 3,
+            "the stage boundaries");
+
+    Escalation slowing;
+    Input slow = going();
+    slow.speedKmh = FLEE_KMH - 13;
+    slow.nearestUnit = STOP_GAP_M + 8;
+    require(run(slowing, GRACE_S - 2, slow).empty() && slowing.stage == 1,
+            "a driver pulling over never escalates");
+
+    Escalation pulled;
+    Input moving = going();
+    moving.speedKmh = FLEE_KMH - 5;
+    run(pulled, 4, moving);
+    Input standing = going();
+    standing.speedKmh = 0;
+    standing.nearestUnit = STOP_GAP_M / 2;
+    standing.throttle = 0;
+    require(ends(run(pulled, STOP_HOLD_S + 0.5, standing), End::pulledOver) && !pulled.fleeing,
+            "standing near the unit long enough before fleeing is pulled over");
+
+    const StopFacts base{true, false, none, false, 2};
+    StopFacts pushed = base;
+    pushed.pushed = true;
+    StopFacts crashed = base;
+    crashed.sinceCrash = CRASH_RECENT_S / 3;
+    StopFacts atCheckpoint = base;
+    atCheckpoint.atCheckpoint = true;
+    StopFacts complied = pushed;
+    complied.fleeing = false;
+    require(stopKind(base) == End::gaveUp && stopKind(pushed) == End::boxedIn &&
+                stopKind(crashed) == End::crashed && stopKind(atCheckpoint) == End::checkpoint &&
+                stopKind(complied) == End::pulledOver,
+            "giving up, boxed in, a crash, the 検問 and pulling over told apart");
+    require(isCaught(End::boxedIn) && isCaught(End::crashed) && isCaught(End::checkpoint) &&
+                !isCaught(End::gaveUp),
+            "caught only when boxed in, crashed or at the 検問");
+
+    Escalation boxed;
+    run(boxed, GRACE_S + 3, going());
+    Input against = going();
+    against.speedKmh = 0;
+    against.nearestUnit = BOXED_RANGE_M / 2;
+    against.unitsClose = 2;
+    against.throttle = 1;
+    require(ends(run(boxed, STOP_HOLD_S + 0.5, against), End::boxedIn),
+            "the accelerator pressed against the units is boxed in");
+
+    Escalation one;
+    Input far = going();
+    far.nearestUnit = LOST_M + 50;
+    require(ends(run(one, 0.1, far), End::escaped), "one car loses the driver at once");
+    Escalation covered;
+    run(covered, STAGE_AT_2 + 1, going());
+    require(covered.stage == 2, "stage 2 after STAGE_AT[2]");
+    far.nearestUnit = LOST_M + 150;
+    require(!ends(run(covered, ESCAPE_HOLD_S_2 - 1, far), End::escaped),
+            "the area is held for ESCAPE_HOLD_S[2]");
+    require(ends(run(covered, 2, far), End::escaped), "and then the driver is away");
+
+    Escalation watched;
+    run(watched, STAGE_AT_3 + 1, going());
+    require(watched.stage == 3, "stage 3 after STAGE_AT[3]");
+    Input seen = going();
+    seen.nearestUnit = LOST_M * 2;
+    seen.heliSees = true;
+    require(run(watched, 120, seen).empty(), "the helicopter keeps the car however far the units are");
+
+    Escalation held;
+    held.holdStop(5);
+    require(run(held, STOP_HOLD_S + 1, standing).empty(), "a held stop is not judged");
+    require(ends(run(held, 5, standing), End::pulledOver), "and is judged once the hold is over");
+
+    require(calloutKey(0, false, 1) == Key::police_callStop &&
+                calloutKey(1, false, 1) == Key::police_callStopShort &&
+                calloutKey(2, true, 1) == Key::police_callStopFirm &&
+                calloutKey(3, true, 2) == Key::police_callTraffic &&
+                calloutKey(4, true, 3) == Key::police_callStopDanger,
+            "politely, then firmly, then to the other traffic");
+}
+
+// outcome by offence (pursuitLaw.ts)
+void checkLaw() {
+    const CaseRecord signal = caseOf(charge(law::Kind::signal));
+    const CaseRecord belt = caseOf(charge(law::Kind::seatBelt));
+    const CaseRecord fast = caseOf(speedTicket(law::nonPenaltyFrom + 5, false));
+    require(signal.fine > 0 && !signal.criminal && belt.fine == 0 && !belt.criminal && fast.criminal,
+            "the fixtures: a 反則行為, a points-only record and a 非反則 one");
+    const auto disposal = [](std::initializer_list<CaseRecord> records, bool fled, bool caught) {
+        return decideDisposal(std::vector<CaseRecord>(records), fled, caught);
+    };
+    require(disposal({signal, belt}, false, false) == Disposal::blue,
+            "a blue ticket for 反則行為 stopped for");
+    require(disposal({fast}, false, false) == Disposal::red, "a red one outside the 反則 system");
+    require(disposal({signal}, true, false) == Disposal::red, "a red one after fleeing");
+    require(disposal({belt}, true, true) == Disposal::blue,
+            "points-only records are never criminal, fled or not");
+    require(disposal({caseOf(charge(law::Kind::unlicensed))}, false, false) == Disposal::voluntary,
+            "a suspended driver goes to the station");
+    for (const auto kind : {law::Kind::hitAndRun, law::Kind::obstruction, law::Kind::ignoredStop,
+                            law::Kind::dangerousInjury, law::Kind::propertyDamage})
+        require(disposal({caseOf(charge(kind))}, false, false) == Disposal::arrest,
+                "the grave charges are an arrest");
+    require(disposal({signal}, true, true) == Disposal::arrest, "a caught fleer is arrested");
+
+    const std::vector<CaseRecord> plain{signal, fast};
+    require(laterDisposal(plain) == Later::laterVisit, "after a getaway, a request to appear for the rest");
+    const std::vector<CaseRecord> unlicensed{caseOf(charge(law::Kind::unlicensed))};
+    const std::vector<CaseRecord> obstruction{caseOf(charge(law::Kind::obstruction))};
+    require(laterDisposal(unlicensed) == Later::laterArrest &&
+                laterDisposal(obstruction) == Later::laterArrest,
+            "a warrant for the grave cases");
+    const std::vector<CaseRecord> mixed{signal, belt, fast};
+    const auto taken = fledRecords(mixed);
+    require(taken.size() == 1 && taken[0].kind == law::Kind::signal,
+            "the flight takes the 反則金 off 反則行為 only");
+
+    const float slowRoad = DANGEROUS_SPEED_SPLIT_KMH - 20;
+    const float fastRoad = DANGEROUS_SPEED_SPLIT_KMH + 20;
+    require(dangerousSpeedOver(slowRoad) == DANGEROUS_OVER_LOW_KMH &&
+                dangerousSpeedOver(DANGEROUS_SPEED_SPLIT_KMH) == DANGEROUS_OVER_LOW_KMH &&
+                dangerousSpeedOver(fastRoad) == DANGEROUS_OVER_HIGH_KMH,
+            "第4号's margin by the road's limit");
+    const float numeric = slowRoad + DANGEROUS_OVER_LOW_KMH;
+    require(chaseInjuryCharge({true, numeric, slowRoad, std::nullopt}) == InjuryCharge{true, 4},
+            "the numeric high speed is 第4号");
+    require(chaseInjuryCharge({true, numeric - 1, slowRoad, std::nullopt}) == InjuryCharge{},
+            "just under it is 過失運転致傷");
+    require(
+        !chaseInjuryCharge({true, fastRoad + DANGEROUS_OVER_HIGH_KMH - 1, fastRoad, std::nullopt}).dangerous,
+        "the faster road's margin is the higher one");
+    const float redKmh = SERIOUS_DANGER_KMH + 5;
+    const float recent = RED_LINK_MS / 2;
+    require(chaseInjuryCharge({true, redKmh, slowRoad, recent}) == InjuryCharge{true, 10},
+            "a red run 殊更に while fleeing is 第10号");
+    require(!chaseInjuryCharge({false, redKmh, slowRoad, recent}).dangerous, "not fleeing: not 殊更に");
+    require(!chaseInjuryCharge({true, SERIOUS_DANGER_KMH - 5, slowRoad, recent}).dangerous,
+            "too slow for 第10号");
+    require(!chaseInjuryCharge({true, redKmh, slowRoad, RED_LINK_MS * 1.5f}).dangerous,
+            "a red long before the crash is not the one that led to it");
+
+    const UnitImpact at{true, RAM_straightKmh + 15, 0, RAM_straightDeg / 3, 0.9f, 0};
+    require(isDeliberateRam(at), "straight at a unit, accelerator down, closing fast is on purpose");
+    UnitImpact off = at;
+    off.engaged = false;
+    UnitImpact lifted = at;
+    lifted.throttle = RAM_straightThrottle / 5;
+    UnitImpact glancing = at;
+    glancing.angleDeg = RAM_againDeg + 15;
+    UnitImpact rammedBy = at;
+    rammedBy.unitKmh = at.playerKmh + 5;
+    require(!isDeliberateRam(off) && !isDeliberateRam(lifted) && !isDeliberateRam(glancing) &&
+                !isDeliberateRam(rammedBy),
+            "not with no officers on duty, the foot off, at an angle, or the unit running into the player");
+    const UnitImpact again{true, RAM_againKmh + 2, 0, RAM_againDeg - 5, RAM_againThrottle + 0.1f, 1};
+    require(isDeliberateRam(again), "hitting again counts on looser terms");
+    require(isDrivingAtOfficer({true, AT_OFFICER_kmh + 15, 0.97f, AT_OFFICER_reachM - 1}),
+            "fast and straight at an officer within reach");
+    require(!isDrivingAtOfficer({true, AT_OFFICER_kmh + 15, 0.6f, AT_OFFICER_reachM - 1}),
+            "not when swerving");
+    require(!isDrivingAtOfficer({true, AT_OFFICER_kmh - 10, 0.99f, 1}), "not when slow");
+
+    const float reckless = slowRoad + RECKLESS_OVER_KMH + 15;
+    ChaseConduct speeding;
+    const long almost = std::lround(RECKLESS_SECONDS * 10) - 1;
+    for (long i = 0; i < almost; ++i)
+        speeding.observe(0.1, {true, reckless, slowRoad, 2});
+    require(!speeding.take(), "not yet short of RECKLESS_SECONDS");
+    speeding.observe(0.2, {true, reckless, slowRoad, 2});
+    require(speeding.take() && !speeding.take(), "安全運転義務違反 once for sustained reckless driving");
+    ChaseConduct alone;
+    for (int i = 0; i < 200; ++i)
+        alone.observe(0.1, {true, reckless, slowRoad, 0});
+    require(!alone.take(), "speed with nobody near is not endangering");
+    const long needed = std::lround(RECKLESS_KINDS);
+    for (long i = 0; i < needed; ++i) {
+        alone.onViolation(DANGEROUS_KINDS[i], true);
+        alone.onViolation(DANGEROUS_KINDS[i], true);
+    }
+    require(alone.take(), "RECKLESS_KINDS different dangerous kinds while fleeing are reckless");
+    ChaseConduct calm;
+    for (long i = 0; i < needed; ++i)
+        calm.onViolation(DANGEROUS_KINDS[i], false);
+    require(!calm.take(), "violations before fleeing do not count");
+}
+
+StoryFacts facts() {
+    return {};
+}
+std::vector<Art> arts(const std::vector<Panel>& panels) {
+    std::vector<Art> out;
+    out.reserve(panels.size());
+    for (const auto& p : panels)
+        out.push_back(p.art);
+    return out;
+}
+bool captions(const std::vector<Panel>& panels, Key key) {
+    return std::any_of(panels.begin(), panels.end(), [key](const Panel& p) { return p.caption == key; });
+}
+
+// story panels (arrestStory.ts) and the 行政処分 (sanctions.ts)
+void checkStory() {
+    using enum Art;
+    require(arts(storyPanels(StoryKind::redSummons, facts())) ==
+                std::vector{patrolSeat, redTicket, court, fine, licence},
+            "a red ticket: the patrol car, the ticket, the court, the fine and the points");
+    StoryFacts grave = facts();
+    grave.grave = true;
+    grave.stage = 3;
+    grave.posted = true;
+    require(arts(storyPanels(StoryKind::arrest, grave)) == std::vector{arrested, patrolSeat, station,
+                                                                       interview, transfer, detention, tvNews,
+                                                                       yFeed, licence},
+            "a grave arrest stays in custody and makes the news");
+    StoryFacts light = facts();
+    light.stage = 1;
+    const auto lighter = arts(storyPanels(StoryKind::arrest, light));
+    const auto hasArt = [&lighter](Art a) {
+        return std::find(lighter.begin(), lighter.end(), a) != lighter.end();
+    };
+    require(hasArt(release) && !hasArt(detention) && !hasArt(tvNews), "a lighter one is released, no news");
+    StoryFacts posted = facts();
+    posted.posted = true;
+    require(captions(storyPanels(StoryKind::laterVisit, posted), Key::story_later_trend) &&
+                !captions(storyPanels(StoryKind::laterVisit, facts()), Key::story_later_trend),
+            "the trend only when it was posted");
+    const auto later = arts(storyPanels(StoryKind::laterArrest, grave));
+    require(later.size() > 3 &&
+                std::vector(later.begin(), later.begin() + 3) == std::vector{plate, warrant, home},
+            "a getaway's arrest starts with the identification and the warrant");
+    StoryFacts revoked = facts();
+    revoked.sanction = {Sanction::Kind::revocation, 0, 0, 1};
+    for (const auto kind : {StoryKind::redSummons, StoryKind::voluntary, StoryKind::arrest,
+                            StoryKind::laterVisit, StoryKind::laterArrest})
+        require(storyPanels(kind, revoked).back().caption == Key::story_end_revocation,
+                "every story ends on what the points come to");
+
+    StoryPlayer player(storyPanels(StoryKind::redSummons, facts()));
+    require(!player.update(0) && !player.update(PANEL_MS / 1000 - 0.01) && player.index == 0,
+            "a panel holds until its time");
+    require(player.update(0.02) == StoryEvent::panel && player.index == 1, "then the next panel");
+    require(player.next() == StoryEvent::panel && player.index == 2, "次へ goes on at once");
+    StoryPlayer skipped(storyPanels(StoryKind::arrest, facts()));
+    require(skipped.skip() == StoryEvent::done && skipped.done, "スキップ ends the story");
+    require(!skipped.skip() && !skipped.next() && !skipped.update(100), "and reports done once");
+    StoryPlayer running(storyPanels(StoryKind::redSummons, facts()));
+    int done = 0;
+    for (int i = 0; i < 100; ++i)
+        done += running.update(1) == StoryEvent::done ? 1 : 0;
+    require(done == 1, "running out reports done once");
+
+    // decideSanction: the first tier's steps, a revocation and the shortening, from the read table.
+    const auto& first = SUSPENSION_STEPS[0];
+    require(decideSanction(first[0].from - 1, 0).kind == Sanction::Kind::none, "under the first step: none");
+    const auto suspended = decideSanction(first[0].from, 0);
+    require(suspended.kind == Sanction::Kind::suspension && suspended.days == first[0].days &&
+                suspended.shortened > 0,
+            "the first step suspends, with its 講習 shortening");
+    require(decideSanction(SUSPENSION_REVOKE[0], 0).kind == Sanction::Kind::revocation &&
+                decideSanction(SUSPENSION_REVOKE[0], 0).years == REVOCATION_YEARS[0],
+            "the revocation threshold");
+    require(decideSanction(SUSPENSION_REVOKE[3], 9).kind == Sanction::Kind::revocation &&
+                decideSanction(SUSPENSION_REVOKE[3], 9).years == REVOCATION_YEARS[2],
+            "a longer 前歴 takes the last tier and the longest 欠格期間");
+    const auto stamp = stampOf(suspended, first[0].from);
+    require(stamp.stamp.find('{') == std::string::npos &&
+                stamp.sub.find(std::to_string(first[0].from)) != std::string::npos,
+            "the stamp fills its days and points");
+}
+
+// the roadside conversation (trafficStop.ts)
+void checkDialogue() {
+    const auto ids = [](const std::vector<DialogueStep>& steps) {
+        std::vector<StepId> out;
+        out.reserve(steps.size());
+        for (const auto& s : steps)
+            out.push_back(s.id);
+        return out;
+    };
+    using enum StepId;
+    require(ids(dialogueSteps(Disposal::blue, true, false)) ==
+                std::vector{knock, licence, offence, confirm, dispose, StepId::farewell},
+            "a blue ticket is confirmed and sent off");
+    const auto arrest = dialogueSteps(Disposal::arrest, false, false);
+    require(ids(arrest) == std::vector{knock, licence, offence, dispose} &&
+                arrest[2].choices == std::vector{Choice::seen},
+            "an arrest has nothing to argue");
+    require(dialogueSteps(Disposal::voluntary, false, true)[2].line == Key::stop_line_offenceUnlicensed,
+            "the licence check shows the suspension");
+    require(dialogueSteps(Disposal::red, true, false)[2].choices == std::vector{Choice::watch, Choice::seen},
+            "the moment's replay is offered when there is one");
+    const auto steps = dialogueSteps(Disposal::blue, false, false);
+    const auto confirmAt = std::size_t(
+        std::find_if(steps.begin(), steps.end(), [](const DialogueStep& s) { return s.id == confirm; }) -
+        steps.begin());
+    const auto first = afterChoice(steps, confirmAt, Choice::disagree);
+    require(first.steps[first.at].id == objection, "an objection is heard");
+    const auto again = afterChoice(first.steps, first.at, Choice::understood);
+    require(again.steps[again.at].id == dispose, "then the conversation goes on");
+    const auto twice = afterChoice(again.steps, confirmAt, Choice::disagree);
+    require(std::count_if(twice.steps.begin(), twice.steps.end(),
+                          [](const DialogueStep& s) { return s.id == objection; }) == 1,
+            "once only");
+    require(arrivalPhase(0) == Phase::patrolShot && arrivalPhase(SHOT_PATROL_S + 0.5f) == Phase::walk &&
+                arrivalPhase(60) == Phase::window,
+            "the patrol car first, then the officer walking up");
+    require(toneOf(true, true) == Tone::stern && toneOf(false, true) == Tone::kind &&
+                toneOf(false, false) == Tone::plain,
+            "the officer's tone");
+
+    const EnforcementState idle;
+    require(!isEnforcing(idle), "nothing blocks when the police are not busy");
+    for (bool EnforcementState::* field :
+         {&EnforcementState::unitEngaged, &EnforcementState::pursuitBusy, &EnforcementState::ticketOpen,
+          &EnforcementState::arrestShown, &EnforcementState::hitAndRunChase}) {
+        EnforcementState busy;
+        busy.*field = true;
+        require(isEnforcing(busy), "every phase blocks 移動, 復帰 and the rest");
+    }
+}
+
+// The patrol's sight and the helicopter (no vitest on the Web: added with the port).
+void checkSightAndHeli() {
+    const Point patrol{0, 0};
+    require(sees(patrol, 0, {0, SIGHT - 1}, false), "ahead within SIGHT is seen");
+    require(!sees(patrol, 0, {0, SIGHT + 1}, false), "beyond SIGHT is not");
+    require(sees(patrol, 0, {0, -(SIGHT_NEAR - 1)}, false), "anything close is seen, behind too");
+    require(!sees(patrol, 0, {0, -(SIGHT - 5)}, false), "far behind is not");
+    require(!sees(patrol, 0, {0, 5}, true), "an officer writing a ticket sees nothing");
+
+    for (const float kmh : {0.0f, 50.0f}) {
+        Point car{0, 0};
+        const Point forward{0, 1};
+        const Air start = heliStation(car, forward, 0, 0);
+        Air position{start.x, start.y, start.z + HELI_from};
+        Air velocity;
+        const float dt = 1.0f / 60;
+        float left = 1e9f;
+        int frames = 0;
+        while (frames < 30 * 60 && left >= HELI_arrive) {
+            car = car + forward * (kmh / 3.6f * dt);
+            left = stepHeli(position, velocity, heliStation(car, forward, 0, frames * dt), dt);
+            ++frames;
+        }
+        require(left < HELI_arrive, "the helicopter reaches its station within 30 s");
+    }
+    const Air still = heliStation({10, 20}, {0, 0}, 5, 0);
+    require(still.x == 10 && still.z == 20 + HELI_ahead && still.y == 5 + HELI_alt,
+            "a car with no heading has the helicopter ahead along +z");
+}
+
+void checkTexts() {
+    require(text::fill(text::radio_dispatch, {{"place", "銀座四丁目"}}).find("{place}") == std::string::npos,
+            "fill puts the place into the dispatch");
+    const std::string revoked = text::fill(text::story_art_revokedSub, {{"points", "15"}, {"years", "7"}});
+    require(revoked.find('{') == std::string::npos && revoked.find("15") != std::string::npos &&
+                revoked.find('7') != std::string::npos,
+            "fill fills every slot");
+    require(text::fill("{a}{b}", {{"a", "{b}"}}) == "{b}{b}", "a filled value is not filled again");
+    require(text::fill("{{n}}", {{"n", "3"}}) == "{3}", "a brace before a slot is text");
+    require(text::of(Key::police_callStop) == std::string_view(text::police_callStop),
+            "a key names its sentence");
+    require(!text::of(Key::radio_title).starts_with("\xf0"), "the radio's title lost its emoji");
+}
+} // namespace
+
+void checkPursuit() {
+    checkPullOver();
+    checkEscalation();
+    checkLaw();
+    checkStory();
+    checkDialogue();
+    checkSightAndHeli();
+    checkTexts();
+}

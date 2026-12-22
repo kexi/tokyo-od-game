@@ -55,6 +55,8 @@ export const HELI = {
   speed: 50, // m/s at most
   from: 650, // m further ahead (and up) when it is called in
   arrive: 40, // m from its station: on station
+  approach: 0.6, // 1/s: the speed it wants per metre still to go
+  ease: 1.5, // 1/s: how fast its velocity turns toward that
 } as const;
 const ROTOR_HZ = 4.6; // main rotor revolutions a second (the tail turns 5× as fast)
 const SPOT_RADIUS = 7; // m: the searchlight's pool on the street
@@ -203,9 +205,9 @@ export function heliStation(
  */
 export function stepHeli(pos: Vector3, velocity: Vector3, desired: Vector3, dt: number): number {
   const toGo = desired.clone().sub(pos);
-  const want = toGo.clone().multiplyScalar(0.6);
+  const want = toGo.clone().multiplyScalar(HELI.approach);
   if (want.length() > HELI.speed) want.setLength(HELI.speed);
-  velocity.lerp(want, Math.min(1, dt * 1.5));
+  velocity.lerp(want, Math.min(1, dt * HELI.ease));
   pos.addScaledVector(velocity, dt);
   return desired.distanceTo(pos);
 }

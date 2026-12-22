@@ -39,7 +39,8 @@ export type PatrolEvent = "pursuit" | "callout" | "ticket" | "lost" | null;
 
 const SIGHT = 70; // m: how far an officer in the car notices a violation ahead
 const SIGHT_NEAR = 25; // m: noticed in any direction (mirrors, side windows)
-const FIELD = Math.cos((75 * Math.PI) / 180);
+const FIELD_DEG = 75; // half the field of view ahead the officers watch beyond SIGHT_NEAR
+const FIELD = Math.cos((FIELD_DEG * Math.PI) / 180);
 const LOST = 450; // m: the car got away (the plate was read, so a notice follows)
 const STOPPED = 2.5; // s the pursued car must stand still near the patrol
 const CALLOUT_EVERY = 9000; // ms between loudspeaker calls

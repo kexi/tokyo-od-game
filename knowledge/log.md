@@ -2,6 +2,10 @@
 
 ## 2026-12-23
 
+- **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
+
+## 2026-12-23
+
 - **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
 - **Creation**: [Mac 版の違反の判子](mac-stamp.md)（② 02-1）。stamp.ts の値を名前付きの表に出し、style.css と合わせて StampRules.cmake で読む。押す 3 か所、計画と違った所（角度 -13°、確認標章は監視員が貼った時、放置違反金の二重押しを避ける enter）、Web と違う所（HUD を揺らす、乗算なし、消音を守る、外枠）と理由、検査と撮影、`stamp_drawn` の描画時間
 

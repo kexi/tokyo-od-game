@@ -1,0 +1,262 @@
+# 警察: the pursuit's stages and ends (game/pursuitEscalation.ts), what the law makes of it
+# (game/pursuitLaw.ts), the roadside stop (game/trafficStop.ts), the patrol's sight (game/policePatrol.ts),
+# the director's spacing (game/pursuitDirector.ts), the helicopter (game/pursuitScene.ts), the story
+# panels (game/arrestStory.ts) and the 行政処分 table (game/sanctions.ts), with their sentences from
+# i18n/ja.ts. After AtlasRules.cmake (atlas_text) and LawRules.cmake (law::Kind). Read at configure time
+# like the other rules: lint-mac only configures, and clang-tidy needs the headers to exist.
+read_rules(escalationTs game/pursuitEscalation)
+read_rules(pursuitLawTs game/pursuitLaw)
+read_rules(trafficStopTs game/trafficStop)
+read_rules(patrolTs game/policePatrol)
+read_rules(directorTs game/pursuitDirector)
+read_rules(pursuitSceneTs game/pursuitScene)
+read_rules(storyTs game/arrestStory)
+read_rules(sanctionsTs game/sanctions)
+
+set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\nnamespace tokyo::pursuit::rules {\n")
+# `const KEY = 12;` (or 2.5, 6_000) of a source, as a C++ float.
+function(pursuit_number source key)
+    string(REGEX MATCH "const ${key} = (-?[0-9_]+([.][0-9]+)?);" found "${${source}}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from ${source}")
+    endif()
+    string(REPLACE "_" "" value "${CMAKE_MATCH_1}")
+    set(pursuitHeader "${pursuitHeader}inline constexpr float ${key} = float(${value});\n" PARENT_SCOPE)
+endfunction()
+# The body of `const NAME… = { … }` (or `[ … ]`) up to the first line that closes it, with the
+# comments taken out. Why the closing line: one greedy regex ran on past the table into the next.
+function(pursuit_block out source name open close)
+    string(REGEX MATCH "const ${name}(: [^=]+)? = (new Set[(])?[${open}]" found "${${source}}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot find ${name} in ${source}")
+    endif()
+    string(FIND "${${source}}" "${found}" at)
+    string(LENGTH "${found}" skip)
+    math(EXPR at "${at} + ${skip}")
+    string(SUBSTRING "${${source}}" ${at} -1 block)
+    # The comments first: a `}` or `]` in one would end the block early.
+    string(REGEX REPLACE "//[^\n]*" "" block "${block}")
+    string(FIND "${block}" "${close}" end)
+    if(end LESS 0)
+        message(FATAL_ERROR "Cannot find the end of ${name} in ${source}")
+    endif()
+    string(SUBSTRING "${block}" 0 ${end} block)
+    set(${out} "${block}" PARENT_SCOPE)
+endfunction()
+# Every `key: number` of an object as PREFIX_KEY floats; anything else left in it stops the build, so a
+# key the Web adds (or writes another way) is never dropped unseen.
+function(pursuit_object source name prefix)
+    pursuit_block(block ${source} ${name} "{" "}")
+    set(rest "${block}")
+    string(REGEX MATCHALL "[a-zA-Z0-9]+: -?[0-9_]+([.][0-9]+)?" pairs "${block}")
+    if(NOT pairs)
+        message(FATAL_ERROR "Cannot read the keys of ${name} in ${source}")
+    endif()
+    foreach(pair IN LISTS pairs)
+        string(REGEX MATCH "^([a-zA-Z0-9]+): (-?[0-9_]+([.][0-9]+)?)$" found "${pair}")
+        string(REPLACE "_" "" value "${CMAKE_MATCH_2}")
+        string(APPEND pursuitHeader "inline constexpr float ${prefix}_${CMAKE_MATCH_1} = float(${value});\n")
+        string(REPLACE "${pair}" "" rest "${rest}")
+    endforeach()
+    if(NOT rest MATCHES "^[ \r\n,]*$")
+        message(FATAL_ERROR "Cannot read all of ${name} in ${source}, left: ${rest}")
+    endif()
+    set(pursuitHeader "${pursuitHeader}" PARENT_SCOPE)
+endfunction()
+# A Set of ViolationKind as law::Kind (a kind LawRules.cmake did not read fails the compile).
+function(pursuit_kinds source name)
+    pursuit_block(block ${source} ${name} "[" "]")
+    set(rest "${block}")
+    string(REGEX MATCHALL "\"[a-zA-Z]+\"" names "${block}")
+    if(NOT names)
+        message(FATAL_ERROR "Cannot read the kinds of ${name} in ${source}")
+    endif()
+    set(kinds "")
+    foreach(kind IN LISTS names)
+        string(REPLACE "${kind}" "" rest "${rest}")
+        string(REPLACE "\"" "" kind "${kind}")
+        string(APPEND kinds "law::Kind::${kind}, ")
+    endforeach()
+    if(NOT rest MATCHES "^[ \r\n,]*$")
+        message(FATAL_ERROR "Cannot read all of ${name} in ${source}, left: ${rest}")
+    endif()
+    set(pursuitHeader "${pursuitHeader}inline constexpr law::Kind ${name}[] = {${kinds}};\n" PARENT_SCOPE)
+endfunction()
+# A list of numbers `[a, b, c]` as a float array.
+function(pursuit_numbers source name)
+    pursuit_block(block ${source} ${name} "[" "]")
+    if(NOT block MATCHES "^[ \r\n]*(-?[0-9.]+,[ \r\n]*)*-?[0-9.]+,?[ \r\n]*$")
+        message(FATAL_ERROR "Cannot read ${name} in ${source} as a list of numbers: ${block}")
+    endif()
+    string(REGEX REPLACE "[ \r\n]+" "" block "${block}")
+    string(REGEX REPLACE ",$" "" block "${block}")
+    string(REPLACE "," ", " block "${block}")
+    set(pursuitHeader "${pursuitHeader}inline constexpr float ${name}[] = {${block}};\n" PARENT_SCOPE)
+endfunction()
+
+# ---- pursuitEscalation.ts
+foreach(key GRACE_S FLEE_KMH STILL_MOVING_KMH STILL_MOVING_GRACES PULL_AWAY_M STOP_GAP_M STOP_HOLD_S
+        STOPPED_KMH LOST_M CRASH_RECENT_S BOXED_THROTTLE BOXED_RANGE_M)
+    pursuit_number(escalationTs ${key})
+endforeach()
+pursuit_object(escalationTs STAGE_AT STAGE_AT)
+pursuit_object(escalationTs ESCAPE_HOLD_S ESCAPE_HOLD_S)
+
+# ---- pursuitLaw.ts
+foreach(key DANGEROUS_SPEED_SPLIT_KMH DANGEROUS_OVER_LOW_KMH DANGEROUS_OVER_HIGH_KMH SERIOUS_DANGER_KMH
+        RED_LINK_MS RECKLESS_SECONDS RECKLESS_OVER_KMH RECKLESS_KINDS)
+    pursuit_number(pursuitLawTs ${key})
+endforeach()
+pursuit_object(pursuitLawTs RAM RAM)
+pursuit_object(pursuitLawTs AT_OFFICER AT_OFFICER)
+pursuit_kinds(pursuitLawTs DANGEROUS_KINDS)
+pursuit_kinds(pursuitLawTs ARREST_KINDS)
+
+# ---- trafficStop.ts
+foreach(key PROMPT_S KERB_GAP_M SHOT_PATROL_S OFFICER_WALK_SPEED WALK_M WALK_SETTLE_S FAREWELL_S)
+    pursuit_number(trafficStopTs ${key})
+endforeach()
+string(APPEND pursuitHeader "inline constexpr float SHOT_WALK_S = WALK_M / OFFICER_WALK_SPEED + WALK_SETTLE_S;\n")
+if(NOT trafficStopTs MATCHES "const SHOT_WALK_S = WALK_M / OFFICER_WALK_SPEED [+] WALK_SETTLE_S;")
+    message(FATAL_ERROR "SHOT_WALK_S in trafficStop.ts is no longer WALK_M / OFFICER_WALK_SPEED + WALK_SETTLE_S")
+endif()
+
+# ---- policePatrol.ts
+foreach(key UNMARKED_TAIL_MS SIGHT SIGHT_NEAR FIELD_DEG LOST STOPPED CALLOUT_EVERY)
+    pursuit_number(patrolTs ${key})
+endforeach()
+
+# ---- pursuitDirector.ts
+foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S)
+    pursuit_number(directorTs ${key})
+endforeach()
+pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
+pursuit_object(directorTs CHECKPOINT_AHEAD CHECKPOINT_AHEAD)
+pursuit_numbers(directorTs BEHIND_M)
+# DOOR: the officer's door in the patrol car's frame (x right, z forward, as three.js's Vector3).
+# One group per number: cmake keeps CMAKE_MATCH_1 to CMAKE_MATCH_9 only.
+set(number "(-?[0-9]+[.]?[0-9]*)")
+string(REGEX MATCH "const DOOR = [{] car: new Vector3[(]${number}, ${number}, ${number}[)], bike: new Vector3[(]${number}, ${number}, ${number}[)] [}] as const;"
+    found "${directorTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read DOOR from pursuitDirector.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DOOR_CAR[] = {${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}};\n"
+    "inline constexpr float DOOR_BIKE[] = {${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}, ${CMAKE_MATCH_6}};\n")
+
+# ---- pursuitScene.ts
+pursuit_object(pursuitSceneTs HELI HELI)
+foreach(key ROTOR_HZ SPOT_RADIUS)
+    pursuit_number(pursuitSceneTs ${key})
+endforeach()
+
+# ---- arrestStory.ts
+foreach(key PANEL_MS LONG_MS)
+    pursuit_number(storyTs ${key})
+endforeach()
+
+# ---- sanctions.ts: SUSPENSION per 前歴 (0, 1, 2, 3+), SHORTENED, REVOCATION_YEARS. `[` and `]` read as
+# `{` and `}` first: an unclosed `[` in a cmake list element joins it with the next.
+string(FIND "${sanctionsTs}" "const SUSPENSION" at)
+string(SUBSTRING "${sanctionsTs}" ${at} -1 suspension)
+string(FIND "${suspension}" "\n];" end)
+if(end LESS 0)
+    message(FATAL_ERROR "Cannot find the end of SUSPENSION in sanctions.ts")
+endif()
+string(SUBSTRING "${suspension}" 0 ${end} suspension)
+string(REGEX REPLACE "^[^=]*= [[]" "" suspension "${suspension}")
+string(REGEX REPLACE "//[^\n]*" "" suspension "${suspension}")
+string(REGEX REPLACE "[ \r\n]+" "" suspension "${suspension}")
+string(REPLACE "[" "{" suspension "${suspension}")
+string(REPLACE "]" "}" suspension "${suspension}")
+string(REGEX MATCHALL "[{]steps:[{]([{][0-9]+,[0-9]+[}],?)+[}],revoke:[0-9]+,?[}]" tiers "${suspension}")
+set(rest "${suspension}")
+set(steps "")
+set(revokes "")
+set(stepCount "")
+foreach(tier IN LISTS tiers)
+    string(REPLACE "${tier}" "" rest "${rest}")
+    string(REGEX MATCH "revoke:([0-9]+)" found "${tier}")
+    string(APPEND revokes "${CMAKE_MATCH_1}, ")
+    string(REGEX MATCHALL "[{][0-9]+,[0-9]+[}]" pairs "${tier}")
+    list(LENGTH pairs count)
+    if(stepCount STREQUAL "")
+        set(stepCount ${count})
+    elseif(NOT count EQUAL stepCount)
+        message(FATAL_ERROR "SUSPENSION in sanctions.ts: a tier has ${count} steps, another ${stepCount}")
+    endif()
+    string(REPLACE ";" ", " pairs "${pairs}")
+    string(APPEND steps "{${pairs}}, ")
+endforeach()
+list(LENGTH tiers tierCount)
+if(tierCount LESS 1 OR NOT rest MATCHES "^,*$")
+    message(FATAL_ERROR "Cannot read all of SUSPENSION in sanctions.ts, left: ${rest}")
+endif()
+string(APPEND pursuitHeader "struct SuspensionStep {\n    int from, days;\n};\n"
+    "inline constexpr SuspensionStep SUSPENSION_STEPS[${tierCount}][${stepCount}] = {${steps}};\n"
+    "inline constexpr int SUSPENSION_REVOKE[${tierCount}] = {${revokes}};\n")
+pursuit_block(shortened sanctionsTs SHORTENED "{" "}")
+set(rest "${shortened}")
+string(REGEX MATCHALL "[0-9]+: [0-9]+" pairs "${shortened}")
+set(rows "")
+foreach(pair IN LISTS pairs)
+    string(REPLACE "${pair}" "" rest "${rest}")
+    string(REGEX REPLACE "([0-9]+): ([0-9]+)" "{\\1, \\2}, " row "${pair}")
+    string(APPEND rows "${row}")
+endforeach()
+if(NOT pairs OR NOT rest MATCHES "^[ \r\n,]*$")
+    message(FATAL_ERROR "Cannot read all of SHORTENED in sanctions.ts, left: ${rest}")
+endif()
+string(APPEND pursuitHeader "inline constexpr int SHORTENED[][2] = {${rows}};\n")
+pursuit_block(years sanctionsTs REVOCATION_YEARS "[" "]")
+if(NOT years MATCHES "^[0-9, ]+$")
+    message(FATAL_ERROR "Cannot read REVOCATION_YEARS in sanctions.ts: ${years}")
+endif()
+string(APPEND pursuitHeader "inline constexpr int REVOCATION_YEARS[] = {${years}};\n")
+if(NOT sanctionsTs MATCHES "SUSPENSION[[]Math[.]min[(]prior, SUSPENSION[.]length - 1[)][]]"
+   OR NOT sanctionsTs MATCHES "REVOCATION_YEARS[[]Math[.]min[(]prior, REVOCATION_YEARS[.]length - 1[)][]]")
+    message(FATAL_ERROR "decideSanction in sanctions.ts no longer takes the last row for a longer 前歴")
+endif()
+string(APPEND pursuitHeader "}\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)
+
+# ---- The sentences (i18n/ja.ts), one constant per key with "." as "_", and a Key for each so the pure
+# functions can return which sentence (two keys may say the same thing).
+set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
+    notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy hud.pursuit
+    ticket.intro ticket.noteRed ticket.noteBlue violationDetail.fled violationDetail.unlicensed
+    violationDetail.chaseInjury violationDetail.dangerousSpeed violationDetail.dangerousRed
+    violationDetail.chaseReckless violationDetail.rammed violationDetail.droveAtOfficer)
+# Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
+foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] notify[.]seenBy[.] notify[.]escaped[.]
+        arrest[.]hitAndRun)
+    string(REGEX MATCHALL "\"${group}[^\";]+\":" found "${words}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read the ${group} texts from i18n/ja")
+    endif()
+    foreach(key IN LISTS found)
+        string(REGEX REPLACE "^\"(.+)\":$" "\\1" key "${key}")
+        if(NOT key MATCHES "^[a-zA-Z][a-zA-Z0-9_.]*$")
+            message(FATAL_ERROR "The key ${key} in i18n/ja cannot be named in C++")
+        endif()
+        # police.said wraps any line in an emoji the HUD font does not draw; the caller quotes instead.
+        if(NOT key STREQUAL "police.said")
+            list(APPEND policeKeys "${key}")
+        endif()
+    endforeach()
+endforeach()
+list(REMOVE_DUPLICATES policeKeys)
+set(textHeader "#pragma once\n#include <string_view>\nnamespace tokyo::pursuit::text {\n")
+set(keyNames "")
+set(keyTexts "")
+foreach(key IN LISTS policeKeys)
+    atlas_text(sentence "${key}")
+    string(REPLACE "." "_" name "${key}")
+    string(APPEND textHeader "inline constexpr char ${name}[] = R\"t(${sentence})t\";\n")
+    string(APPEND keyNames "    ${name},\n")
+    string(APPEND keyTexts "    ${name},\n")
+endforeach()
+string(APPEND textHeader "enum class Key {\n${keyNames}};\n"
+    "inline constexpr std::string_view sentences[] = {\n${keyTexts}};\n"
+    "constexpr std::string_view of(Key key) {\n    return sentences[static_cast<int>(key)];\n}\n}\n")
+file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PoliceTexts.hpp" CONTENT "${textHeader}" @ONLY)
