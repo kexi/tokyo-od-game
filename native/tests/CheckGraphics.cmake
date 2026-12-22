@@ -9,18 +9,23 @@ cmake_minimum_required(VERSION 3.24)
 #   byte for byte, as 高 on a fresh renderer, so the remade map is the one the frame draws into and reads.
 # - Without shadows the day's picture is brighter, without the bloom the night's darker (the bloom only
 #   adds light), each against 高 with that row alone changed: 低 also changes the reflections and the
-#   windows, whose sky-lit glass can brighten the night.
+#   windows.
 # - フロントガラスの雨粒 off lends the frame no drops and draws no glass pass in the rain from the seat.
 # - On a rainy night 空の映り込み なし, 夜の窓 flat and lit and 雨の路面 なし and 簡易 each change the picture where
 #   they act: the car without the city's cube, the windows' light, lit unlike both rooms and flat (the shop
 #   fronts without their rooms), the road darkest dry, then 簡易 without the puddles, then full. 低 draws
 #   the same cube as 高 where it draws, and 高 after なし and 低 is the same picture as before, byte for
-#   byte: neither leaves 高's cube changed where nothing moved. Why not also that 高 draws the cube again
-#   on its return: in this run nothing moves while なし lasts, so the old cube would pass as well. Each
-#   capture reports its levels.
+#   byte: neither leaves 高's cube changed where nothing moved. Each capture reports its levels.
+# - The cube holds the windows of the level it was drawn with: flat turned on while parked draws the same
+#   picture, byte for byte, as flat after なし made the cube afresh (not 高's rooms in a flat street).
+# - On Metal 4, where each face of the cube is one execution: the first frame that reflects after なし
+#   draws the cube (six executions over なし's), and so does the first frame after 夜の窓 changes. Why
+#   not the pictures alone: nothing moves while なし lasts, so the old cube would draw the same 高.
 # - 空の映り込み なし lights the glass no brighter than 高's cube by more than a tenth on a clear day
 #   (the shop fronts, the upper floors' glass, the whole frame from overhead): its studio is darker
-#   level and downward, where the cube holds streets and walls, than the sky's horizon.
+#   level and downward, where the cube holds streets and walls, than the sky's horizon. Nor darker than
+#   six tenths of 高 on the car (0.216 against 0.268 when measured): a studio gone black would pass the
+#   upper bounds alone.
 # - With SHELTER (studio-underpass.jsonl, on the saved map): in the underpass by day, なし lights the car
 #   no brighter than 高, whose cube holds the underpass: the studio is cut there as the sky is (car
 #   0.163 against 高's 0.176; 0.189 with the cut taken out, 0.238 with the sky's colour as before).
@@ -49,7 +54,7 @@ foreach(row IN LISTS rows)
     endif()
     string(JSON id GET "${row}" requestId)
     list(APPEND captures "${id}")
-    foreach(field msaa shadowMap bloom rainGlass reflections windows wetRoads glassPasses)
+    foreach(field backend msaa shadowMap bloom rainGlass reflections windows wetRoads glassPasses icbExecutions)
         string(JSON ${field}_${id} GET "${row}" result render ${field})
     endforeach()
     string(JSON path GET "${row}" result path)
@@ -70,7 +75,7 @@ foreach(row IN LISTS rows)
 endforeach()
 foreach(id day-high day-low day-ultra day-high-again day-1024 day-shadowless day-high-back night-high night-low
         night-bloomless rain-high no-reflection low-reflection flat-windows lit-windows dry simple-wet rain-high-again
-        glass-on glass-off day-reflectionless overhead-high overhead-reflectionless)
+        glass-on glass-off day-reflectionless overhead-high overhead-reflectionless flat-reflectionless flat-windows-fresh)
     if(NOT id IN_LIST captures)
         message(FATAL_ERROR "graphics.jsonl did not capture ${id}")
     endif()
@@ -102,6 +107,8 @@ expect_render(rain-high 4 2048 high ON)
 expect_render(no-reflection 4 2048 high ON "off rooms full")
 expect_render(low-reflection 4 2048 high ON "low rooms full")
 expect_render(flat-windows 4 2048 high ON "high flat full")
+expect_render(flat-reflectionless 4 2048 high ON "off flat full")
+expect_render(flat-windows-fresh 4 2048 high ON "high flat full")
 expect_render(lit-windows 4 2048 high ON "high lit full")
 expect_render(dry 4 2048 high ON "high rooms off")
 expect_render(simple-wet 4 2048 high ON "high rooms simple")
@@ -144,6 +151,20 @@ endif()
 if(luma_flat-windows_windows EQUAL luma_rain-high_windows)
     message(FATAL_ERROR "The flat windows (${luma_flat-windows_windows}) read as the lit ones with rooms (${luma_rain-high_windows})")
 endif()
+if(NOT hash_flat-windows STREQUAL hash_flat-windows-fresh)
+    message(FATAL_ERROR "夜の窓 flat turned on while parked (flat-windows) differs from flat with the cube drawn afresh (flat-windows-fresh): the cube kept the old level's windows")
+endif()
+# Each pair: a capture that must draw the cube, and the one before it with the same camera that drew none.
+if(backend_rain-high STREQUAL "metal4")
+    foreach(pair "low-reflection;no-reflection" "flat-windows;no-reflection" "flat-windows-fresh;flat-reflectionless")
+        list(GET pair 0 drawn)
+        list(GET pair 1 bare)
+        math(EXPR cube "${icbExecutions_${drawn}} - ${icbExecutions_${bare}}")
+        if(NOT cube EQUAL 6)
+            message(FATAL_ERROR "${drawn} should draw the cube's six faces over ${bare}: ${icbExecutions_${drawn}} against ${icbExecutions_${bare}} executions")
+        endif()
+    endforeach()
+endif()
 if(hash_lit-windows STREQUAL hash_flat-windows)
     message(FATAL_ERROR "夜の窓 lit drew the same picture as flat: the panes' variety did not reach the frame")
 endif()
@@ -162,6 +183,11 @@ foreach(rect leftShop rightShop upper)
     expect_studio_within("${luma_day-reflectionless_${rect}}" "${luma_day-high_${rect}}" "The clear day's ${rect}")
 endforeach()
 expect_studio_within("${luma_overhead-reflectionless}" "${luma_overhead-high}" "The clear day from overhead")
+math(EXPR carOffTen "10 * ${luma_day-reflectionless_car}")
+math(EXPR carHighSix "6 * ${luma_day-high_car}")
+if(carOffTen LESS carHighSix)
+    message(FATAL_ERROR "The clear day's car without the city's reflection (${luma_day-reflectionless_car}) is darker than six tenths of 高's (${luma_day-high_car}) in millionths of luma: the studio went dark")
+endif()
 if(SHELTER)
     execute_process(COMMAND "${APP}" --check-schema response "${SHELTER}" COMMAND_ERROR_IS_FATAL ANY)
     file(STRINGS "${SHELTER}" shelterRows ENCODING UTF-8)

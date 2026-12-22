@@ -220,6 +220,9 @@ struct Renderer::Impl : gpu::Resources {
     size_t chunkCount = 0;
     F3 probePosition{};
     float probeHour = -1, probeRain = -1;
+    // 夜の窓 the cube was drawn with: its walls light their windows at that level (surroundings in
+    // Drive.metal).
+    int probeWindows = -1;
     // The direct path's street trees of the day (the GPU-driven slots keep their own).
     TreeDresses dresses;
     bool probeDayOff = false;
@@ -696,8 +699,9 @@ struct Renderer::Impl : gpu::Resources {
             chunks = std::move(upload.chunks);
     }
     bool updateProbe(const Frame& frame, bool capture) {
-        // 画質 › 空の映り込み なし: no city is drawn into the cube and Drive.metal reads the sky instead. The
-        // next frame with reflections draws it afresh, wherever the car is by then.
+        // 画質 › 空の映り込み なし: no city is drawn into the cube and Drive.metal reads the Web's studio
+        // (the grey room dimmed by the hour, the clouds and a roof) instead. The next frame with
+        // reflections draws it afresh, wherever the car is by then.
         const bool reflectionsOff = frame.effects.reflections <= 0;
         if (reflectionsOff) {
             probeHour = -1;
@@ -713,13 +717,17 @@ struct Renderer::Impl : gpu::Resources {
         const float reuseDistance = (freeView && capture) ? .001f : 1.65f * stretch;
         const bool reusable = simd_distance(p, probePosition) < reuseDistance &&
                               std::abs(frame.hour - probeHour) < .025f * stretch && frame.rain == probeRain &&
-                              frame.dayOff == probeDayOff;
+                              frame.dayOff == probeDayOff && frame.effects.windows == probeWindows;
         if (reusable)
             return false;
         probePosition = p;
         probeHour = frame.hour;
         probeRain = frame.rain;
         probeDayOff = frame.dayOff;
+        // Why not only flat against the rest, though lit and rooms draw the same cube: the level as a
+        // whole keeps "the same settings, the same cube" without knowing which levels the cube tells
+        // apart, at the price of one cube when lit and rooms trade places.
+        probeWindows = frame.effects.windows;
         return true;
     }
     void reflectCity(CommandBuffer* command, const Scene& scene, const Uniforms& main, Buffer* instances) {

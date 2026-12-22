@@ -77,7 +77,7 @@ void checkGraphics(const Catalog& catalog) {
     require(levels(preset("medium")) == std::array{1, 1, 1},
             "中 redraws the reflections less often, lights the windows without rooms, wets the roads simply");
     require(levels(low) == std::array{0, 0, 1},
-            "低 reflects the sky alone and lights the windows flat, its roads wet simply");
+            "低 reflects the Web's studio alone and lights the windows flat, its roads wet simply");
     require(Frame{}.effects.reflections == 2 && Frame{}.effects.windows == 2 && Frame{}.effects.wetRoads == 2,
             "a frame made without a game draws 高's surfaces");
     for (const char* key : {"reflections", "windows", "wetRoads"}) {

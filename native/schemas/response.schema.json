@@ -1016,7 +1016,7 @@
         },
         "reflections": {
           "enum": ["high", "low", "off"],
-          "description": "画質 › 空の映り込み the frame was drawn with: high redraws the city's cube every 1.65 m, low as much further as the Web's sky map waits (REFLECTIONS), off reads the sky instead"
+          "description": "画質 › 空の映り込み the frame was drawn with: high redraws the city's cube every 1.65 m, low as much further as the Web's sky map waits (REFLECTIONS), off reads the Web's studio instead (a grey room dimmed by the hour, the clouds and a roof)"
         },
         "windows": {
           "enum": ["rooms", "lit", "flat"],
