@@ -3,6 +3,7 @@
 #include "Data.hpp"
 #include "Game.hpp"
 #include "Graphics.hpp"
+#include "Overlay.hpp"
 #include <fstream>
 #include <unistd.h>
 
@@ -146,4 +147,70 @@ void checkGraphics(const Catalog& catalog) {
             "the title's 画質 row opens the screen over it");
     game.action(Action::Accept);
     require(game.screen == Screen::Title, "完了 on the screen opened from the title goes back to the title");
+
+    // What the player can press, as the overlay lays it out: the 画質 screen's cells grow with
+    // nativeGraphics and Overlay.cpp is not touched when they do, so the layout is checked here.
+    Game shown(catalog, city);
+    Overlay ui;
+    const auto count = [&](Action action) {
+        const auto& buttons = ui.regions();
+        return std::count_if(buttons.begin(), buttons.end(),
+                             [&](const Button& b) { return b.action == action; });
+    };
+    const auto centre = [&](Action action, int option = 0) {
+        for (const auto& b : ui.regions())
+            if (b.action == action && b.option == option)
+                return std::pair{(b.bounds.x + b.bounds.w / 2) / ui.canvas().w,
+                                 (b.bounds.y + b.bounds.h / 2) / ui.canvas().h};
+        require(false, "a screen has the region the check presses");
+        return std::pair{0.f, 0.f};
+    };
+    const auto laidOut = [&](const char* fitsMessage, const char* overlapMessage) {
+        const auto& buttons = ui.regions();
+        const auto canvas = ui.canvas();
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            const auto& a = buttons[i].bounds;
+            const bool fits = a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h;
+            require(fits, fitsMessage);
+            for (size_t j = i + 1; j < buttons.size(); ++j) {
+                const auto& b = buttons[j].bounds;
+                const bool overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+                require(!overlap, overlapMessage);
+            }
+        }
+    };
+    for (const auto& [width, height] : {std::pair{1920, 1080}, std::pair{1100, 860}, std::pair{2560, 1080}}) {
+        shown.setScreen(Screen::Title);
+        ui.draw(shown, width, height);
+        require(count(Action::Graphics) == 1, "the title offers one 画質 row");
+        laidOut("every region of the title fits the virtual canvas", "no two regions of the title overlap");
+        const auto [titleU, titleV] = centre(Action::Graphics);
+        require(ui.activate(shown, titleU, titleV) && shown.screen == Screen::Graphics,
+                "pressing the title's 画質 row opens the 画質 screen");
+
+        ui.draw(shown, width, height);
+        require(count(Action::GraphicsPreset) == 1, "the 画質 screen has one プリセット cell");
+        require(count(Action::GraphicsItem) == graphics::itemCount,
+                "the 画質 screen has a cell for every row the Mac draws with");
+        for (int i = 0; i < graphics::itemCount; ++i) {
+            const auto& buttons = ui.regions();
+            const bool listed = std::any_of(buttons.begin(), buttons.end(), [&](const Button& b) {
+                return b.action == Action::GraphicsItem && b.option == i;
+            });
+            require(listed, "each row's cell presses its own row of graphics.ts");
+        }
+        require(count(Action::Back) >= 1, "the 画質 screen can be left");
+        laidOut("every cell of the 画質 screen fits the virtual canvas",
+                "no two cells of the 画質 screen overlap");
+        const auto before = shown.prefs.graphics;
+        const auto [presetU, presetV] = centre(Action::GraphicsPreset);
+        require(ui.activate(shown, presetU, presetV) && shown.prefs.graphics == nextPreset(before),
+                "pressing the プリセット cell steps the preset");
+        shown.prefs.graphics = before;
+
+        shown.setScreen(Screen::Settings);
+        ui.draw(shown, width, height);
+        require(count(Action::Graphics) == 1, "設定 offers one 画質 cell");
+        laidOut("every cell of 設定 fits the virtual canvas", "no two cells of 設定 overlap");
+    }
 }

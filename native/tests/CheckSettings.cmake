@@ -4,8 +4,8 @@ cmake_minimum_required(VERSION 3.24)
 # 画質 screen opened from 設定 and the title, its preset and row cells stepping, and 戻る returning to
 # where it was opened), each change is logged once as graphics_changed, and both streams follow their
 # schemas.
-# settings-refused.jsonl: an unknown row, value or preset, or a graphicsItem index past the rows, is refused
-# with unknown_graphics, and a refused request changes nothing, not even its valid preset.
+# settings-refused.jsonl: an unknown row, value or preset, or a graphicsItem index past the rows or left out,
+# is refused with unknown_graphics, and a refused request changes nothing, not even its valid preset.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/api-settings")
 file(REMOVE_RECURSE "${dir}")
 file(MAKE_DIRECTORY "${dir}")
@@ -49,8 +49,8 @@ endforeach()
 if(NOT readUnchanged)
     message(FATAL_ERROR "settings-refused.jsonl ended before its unchanged state")
 endif()
-if(NOT refused EQUAL 5)
-    message(FATAL_ERROR "Expected 5 refused requests, read ${refused}")
+if(NOT refused EQUAL 6)
+    message(FATAL_ERROR "Expected 6 refused requests, read ${refused}")
 endif()
 file(STRINGS "${dir}/refused-logs/latest.jsonl" changes REGEX "\"event\":\"graphics_changed\"" ENCODING UTF-8)
 if(changes)

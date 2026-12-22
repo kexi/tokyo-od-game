@@ -4,4 +4,5 @@
 {"op":"configure","graphics":{"preset":"max","resolution":"1"},"requestId":"refused-preset"}
 {"op":"configure","graphics":{"preset":"low","resolution":"3"},"requestId":"refused-whole"}
 {"op":"action","name":"graphicsItem","index":99,"requestId":"refused-item"}
+{"op":"action","name":"graphicsItem","requestId":"refused-no-index"}
 {"op":"state","requestId":"unchanged"}

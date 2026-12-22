@@ -215,7 +215,13 @@ graphics_label(runningName "graphics.running")
 if(NOT runningName MATCHES "[{]backend[}]")
     message(FATAL_ERROR "graphics.running in ja.ts lost its {backend}: ${runningName}")
 endif()
+# 画質 as the title's row (index.html's title.graphics) and as 設定's cell and the screen's heading
+# (settings.graphics, the heading of 設定's 画質 section).
+graphics_label(titleName "title.graphics")
+graphics_label(settingsName "settings.graphics")
 string(APPEND header "inline constexpr char customLabel[] = \"${customName}\";\n")
+string(APPEND header "inline constexpr char titleLabel[] = \"${titleName}\";\n")
+string(APPEND header "inline constexpr char settingsLabel[] = \"${settingsName}\";\n")
 string(APPEND header "inline constexpr char presetLabel[] = \"${presetName}\";\n")
 string(APPEND header "inline constexpr char runningLabel[] = \"${runningName}\";\n")
 string(APPEND header "} // namespace tokyo::graphics\n")

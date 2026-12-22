@@ -1710,11 +1710,13 @@ Json Automation::execute(const Json& request) {
             g.onAtlas() ? index >= int(g.mapScreen.results.size()) : !g.typing() || index >= g.rows();
         if (name == "select" && rowMissing)
             throw Failure("unknown_row", "No such menu item");
-        // Why refuse rather than let Game ignore it: a scenario stepping a row the Mac does not have yet
-        // would go on to test 画質 as it did not ask for.
-        const bool graphicsRowMissing = name == "graphicsItem" && index >= graphics::itemCount;
+        // Why refuse rather than let Game ignore it, or step row 0 when index is left out: a scenario
+        // stepping a row the Mac does not have yet would go on to test 画質 as it did not ask for.
+        const bool isGraphicsItem = name == "graphicsItem";
+        const bool graphicsRowMissing =
+            isGraphicsItem && (!request.contains("index") || index < 0 || index >= graphics::itemCount);
         if (graphicsRowMissing)
-            throw Failure("unknown_graphics", "graphicsItem index must be below " +
+            throw Failure("unknown_graphics", "graphicsItem needs an index from 0 to below " +
                                                   std::to_string(graphics::itemCount) +
                                                   " (the 画質 rows in GRAPHICS_ITEMS' order)");
         g.action(actions.at(name), index);

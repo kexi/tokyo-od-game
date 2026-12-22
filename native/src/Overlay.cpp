@@ -158,7 +158,7 @@ struct Overlay::Painter {
         const bool qualityHot = region(quality, Action::Graphics);
         paint.rect(quality, qualityHot ? 0x194250 : muted, .93f, 9);
         paint.border(quality, qualityHot ? accent : white, qualityHot ? .68f : .12f, 1, 9);
-        paint.text("画質", quality.x + 15, quality.midY() + 5, 14, dim, Font::Strong);
+        paint.text(graphics::titleLabel, quality.x + 15, quality.midY() + 5, 14, dim, Font::Strong);
         paint.text(presetName(game.prefs.graphics), quality.x + 66, quality.midY() + 5.5f, 15, white,
                    Font::Strong, Start, span - 170);
         paint.text("変更  ›", quality.x + quality.w - 15, quality.midY() + 5, 14, qualityHot ? white : accent,
@@ -535,7 +535,7 @@ struct Overlay::Painter {
         };
         const auto& prefs = game.prefs;
         const vector<Cell> cells = {
-            {"画質", graphicsSummary(prefs.graphics), Action::Graphics},
+            {graphics::settingsLabel, graphicsSummary(prefs.graphics), Action::Graphics},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
@@ -610,7 +610,8 @@ struct Overlay::Painter {
         const float rows = float((cells.size() + 1) / 2);
         const float cellsEnd = above + rows * pitch;
         const auto r = box(723, cellsEnd + note + 94);
-        panel(r, "画質", filled(graphics::runningLabel, "{backend}", game.environment.hardware));
+        panel(r, graphics::settingsLabel,
+              filled(graphics::runningLabel, "{backend}", game.environment.hardware));
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& cell = cells[i];
             const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + above + float(i / 2) * pitch, 321,
