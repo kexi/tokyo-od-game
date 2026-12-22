@@ -122,6 +122,29 @@ const TILE_W = 12.8;
 const TILE_H = 14.0;
 /** Bays (one window each) in PERIOD: window ids wrap with it so re-anchoring keeps the lights. */
 const BAYS_PER_PERIOD = (PERIOD / TILE_W) * 4;
+/**
+ * The far skyline's windows at night: a building's share of lit storeys is the hour's share for its use
+ * times its own draw plus `spread`, at most `most` (the near façade's spread and most as well); storeys are
+ * drawn lit or not until they shrink from `fadeFrom` to `fadeTo` of a pixel, then the share itself; and
+ * `glass` of the lamp comes through (the near façade's far glow). Named, plain numbers: the Mac edition
+ * reads all but `glass`, as its far windows take its near panes' mean (native/FarLightRules.cmake).
+ */
+export const FAR_WINDOWS = {
+  spread: 0.45,
+  most: 0.97,
+  fadeFrom: 0.3,
+  fadeTo: 0.8,
+  glass: 0.4,
+} as const;
+/**
+ * The near façade's windows go over to their average (one lamp, the share lit) while from `fadeFrom` to
+ * `fadeTo` windows (a quarter of the façade tile across) or storeys come to a pixel: from a window or a
+ * storey 4 pixels wide to one 1.25. The Mac edition reads them (native/FarLightRules.cmake).
+ */
+export const NEAR_WINDOWS = {
+  fadeFrom: 0.25,
+  fadeTo: 0.8,
+} as const;
 
 export type { WindowUse } from "./districtRules";
 
@@ -886,10 +909,10 @@ function surface(isLit: boolean): Node<"vec4"> {
       const kind = select(isLitBand.or(isPlazaFloor), float(SHOP), use).toVar();
       const isKind = (name: WindowUse) => kind.equal(USES.indexOf(name));
       // Busier and quieter buildings around the hour's share; a tenant lights a whole floor at once.
-      const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
+      const share = clamp(litShareOf(kind).mul(building.add(FAR_WINDOWS.spread)), 0, FAR_WINDOWS.most);
       const isFloorWide = hash12(wid.add(vec2(41.7, 5.3))).lessThan(byIndex(kind, CORRELATION));
       const pick = select(isFloorWide, hash12(vec2(cell.y.add(0.5), tint.mul(313).add(face))), hash12(wid));
-      fFar.assign(smoothstep(0.25, 0.8, max(fw.x, fw.y)));
+      fFar.assign(smoothstep(NEAR_WINDOWS.fadeFrom, NEAR_WINDOWS.fadeTo, max(fw.x, fw.y)));
       // A shop is lit while it is open (its unit spans two bays: no sparkle to average away).
       fLit.assign(
         select(isLitBand, fShopOpen, select(isPlazaFloor, float(1), mix(step(pick, share), share, fFar))),
@@ -1203,7 +1226,6 @@ export function facadeMaterial(): MeshStandardNodeMaterial {
 export const FAR_DEPTH_PUSH = 1.001;
 /** Metres per storey on the far skyline (the façade's 3.5 m storeys). */
 const FAR_STOREY = TILE_H / 4;
-
 let farMaterial: MeshStandardNodeMaterial | null = null;
 
 /**
@@ -1239,10 +1261,10 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   m.colorNode = mix(roof, wallMean, isWall);
   const storey = aFacade.y.div(FAR_STOREY);
   const building = hash12(vec2(tint.mul(531), layer.add(7)));
-  const share = clamp(litShareOf(kind).mul(building.add(0.45)), 0, 0.97);
+  const share = clamp(litShareOf(kind).mul(building.add(FAR_WINDOWS.spread)), 0, FAR_WINDOWS.most);
   const pick = hash12(vec2(floor(storey).add(0.5), tint.mul(313)));
   // Storeys under a pixel: the share itself (no sparkle on towers 10 km off).
-  const isFar = smoothstep(0.3, 0.8, fwidth(storey));
+  const isFar = smoothstep(FAR_WINDOWS.fadeFrom, FAR_WINDOWS.fadeTo, fwidth(storey));
   const lit = mix(step(pick, share), share, isFar);
   const lamp = lampColour(byIndex(kind, USE_K_MEAN)).mul(byIndex(kind, USE_POWER));
   // A shop front's first storey: the shops' share of the hour, through glass on most of it (the
@@ -1266,7 +1288,7 @@ export function farFacadeMaterial(): MeshStandardNodeMaterial {
   // albedo, as the far skyline has no lighting model of its own (diffuse is declared before it).
   const shopsOpen = step(FACADE_SHOP_BIT - 0.5, code).mul(litShareNode.element(int(SHOP)));
   const spill = lampSpill(wallNightLuxNode(aFacade.y, shopsOpen)).mul(isWall);
-  m.emissiveNode = windows.mul(0.4).mul(isWall).mul(facadeUniforms.uNight).add(spill);
+  m.emissiveNode = windows.mul(FAR_WINDOWS.glass).mul(isWall).mul(facadeUniforms.uNight).add(spill);
   m.vertexNode = cameraProjectionMatrix.mul(
     vec4(modelViewMatrix.mul(vec4(positionLocal, 1)).xyz.mul(FAR_DEPTH_PUSH), 1),
   );

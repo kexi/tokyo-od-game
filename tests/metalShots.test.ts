@@ -16,7 +16,7 @@ const observation = {
     fov: first.fov,
     probes: [{ id: "center", inFrame: true, depthM: 9, pixel: [960, 540] }],
   },
-  render: { visible: 241, farGroundTiles: 0 },
+  render: { visible: 241, farGroundTiles: 0, farSkylineTiles: 0 },
 };
 const state = { online: true, tick: 0, weather: "clear", weekday: 1, traffic: { cars: 0, pedestrians: 0 } };
 
@@ -74,10 +74,32 @@ describe("the Mac review contract", () => {
     aimed.view.fov = horizon.fov;
     for (const tiles of [0, 24])
       expect(() =>
-        measureExposure(horizon, state, { ...aimed, render: { visible: 241, farGroundTiles: tiles } }),
+        measureExposure(horizon, state, {
+          ...aimed,
+          render: { visible: 241, farGroundTiles: tiles, farSkylineTiles: 0 },
+        }),
       ).toThrow("far ground");
-    const drawn = { ...aimed, render: { visible: 241, farGroundTiles: FAR_GROUND_TILES } };
+    const drawn = {
+      ...aimed,
+      render: { visible: 241, farGroundTiles: FAR_GROUND_TILES, farSkylineTiles: 0 },
+    };
     expect(measureExposure(horizon, state, drawn).visible).toBe(241);
     expect(measureExposure(first, state, observation).visible).toBe(241);
+  });
+  it("fails a far-skyline shot drawn without a tile of it, and asks nothing of the others", () => {
+    const towers = plan.frames.get("far-skyline.night--tower-east")!;
+    const horizon = plan.frames.get("far-horizon.day--tower-side")!;
+    expect(towers.farSkyline).toBe(true);
+    expect(towers.farGround).toBe(true);
+    expect(horizon.farSkyline).toBe(false);
+    const aimed = structuredClone(observation);
+    aimed.view.fov = towers.fov;
+    const shot = (farSkylineTiles: number) => ({
+      ...aimed,
+      render: { visible: 241, farGroundTiles: FAR_GROUND_TILES, farSkylineTiles },
+    });
+    const night = { ...state, weather: towers.look.weather };
+    expect(() => measureExposure(towers, night, shot(0))).toThrow("far skyline");
+    expect(measureExposure(towers, night, shot(40)).visible).toBe(241);
   });
 });

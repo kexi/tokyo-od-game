@@ -3,6 +3,7 @@
 #define CA_PRIVATE_IMPLEMENTATION
 #include "Cabin.hpp"
 #include "CabinRules.hpp"
+#include "FacadeRules.hpp"
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
 #include "Projection.hpp"
@@ -195,6 +196,7 @@ struct Renderer::Upload::Data {
     vector<ModelBuffer> chunks;
     Ref<MTL::Buffer> farSlots;
     std::shared_ptr<const FarGroundBuffers> farGround;
+    FarSkylineDraw farSkyline;
 };
 Renderer::Upload::Upload() : data(std::make_unique<Data>()) {
 }
@@ -268,6 +270,7 @@ struct Renderer::Impl : gpu::Resources {
         sky = pipeline("fullscreen", "atmosphere", colorFormat, true, samples);
         farGlow = pipeline("farLight", "farGlow", colorFormat, true, samples, Blend::glow);
         farLand = pipeline("farGround", "farLand", colorFormat, true, samples);
+        farFacade = pipeline("farSkyline", "farFacade", colorFormat, true, samples);
         world = pipeline("geometry", "lit", colorFormat, true, samples);
         probe = pipeline("geometry", "surroundings", colorFormat, true, 1);
         probeSky = pipeline("fullscreen", "atmosphere", colorFormat, true, 1);
@@ -606,6 +609,37 @@ struct Renderer::Impl : gpu::Resources {
         }
         return next;
     }
+    // The skyline last uploaded, shared as the ring is (groundFor).
+    std::mutex skylineGate;
+    std::shared_ptr<const FarSkylineBuffers> lastSkyline;
+    std::shared_ptr<const FarSkylineBuffers>
+    skylineFor(const std::shared_ptr<const far::FarSkyline>& source) {
+        if (!source)
+            return nullptr;
+        const std::lock_guard guard(skylineGate);
+        if (!lastSkyline || lastSkyline->source != source)
+            lastSkyline = uploadSkyline(source);
+        return lastSkyline;
+    }
+    std::shared_ptr<const FarSkylineBuffers>
+    uploadSkyline(const std::shared_ptr<const far::FarSkyline>& source) const {
+        auto next = std::make_shared<FarSkylineBuffers>();
+        next->source = source;
+        next->bytes = std::max<size_t>(1, source->vertices()) * sizeof(far::SkylineVertex);
+        next->vertices = take(device->newBuffer(next->bytes, ResourceStorageModeShared), "far skyline");
+        next->vertices->setLabel(str("Far skyline"));
+        // The style's atlas layer in place of the style: the stream that built the tiles has no atlas.
+        std::array<float, std::size(district::textures)> layers{};
+        for (size_t i = 0; i < layers.size(); ++i)
+            layers[i] = float(materials.find(district::textures[i]));
+        auto* out = static_cast<far::SkylineVertex*>(next->vertices->contents());
+        for (const auto& tile : source->tiles)
+            for (auto v : tile->vertices) {
+                v.layer = layers[std::min(size_t(v.layer), layers.size() - 1)];
+                *out++ = v;
+            }
+        return next;
+    }
     void setScene(const Scene& scene, Upload::Data& upload) {
         wait();
         probeHour = -1;
@@ -643,6 +677,7 @@ struct Renderer::Impl : gpu::Resources {
         chunkCount = scene.chunks.size();
         farSlots = std::move(upload.farSlots);
         farGround = std::move(upload.farGround);
+        farSkyline = std::move(upload.farSkyline);
         if (driven)
             driven->setScene(std::move(upload.buffers));
         else
@@ -946,6 +981,15 @@ struct Renderer::Impl : gpu::Resources {
                     counters.bindings += 4;
                     counters.copiedBytes += 2 * sizeof(place);
                     counters.farGroundTiles = uint64_t(farGround->source->tiles());
+                    if (farSkyline.count) {
+                        enc->setRenderPipelineState(farFacade.get());
+                        enc->setVertexBuffer(farSkyline.mesh->vertices.get(), 0, 0);
+                        enc->setFragmentTexture(atlas.get(), 0);
+                        enc->drawIndexedPrimitives(PrimitiveTypeTriangle, farSkyline.count, IndexTypeUInt32,
+                                                   farSkyline.indices.get(), 0);
+                        counters.bindings += 2;
+                        counters.farSkylineTiles = uint64_t(farSkyline.mesh->source->tiles.size());
+                    }
                 }
                 const int lights = far::drawnSlots(scene.farLights, frame.far);
                 if (lights > 0) {
@@ -1180,6 +1224,17 @@ Renderer::Upload Renderer::prepareScene(const Scene& scene) const {
     std::memcpy(next.farSlots->contents(), lights.data(), lightBytes);
     next.farGround = impl->groundFor(scene.farGround);
     next.bytes += next.farGround ? next.farGround->bytes : 0;
+    const auto& shown = scene.farSkylineShown;
+    const bool skyline = next.farGround && scene.farSkyline && !shown.empty();
+    if (skyline) {
+        next.farSkyline.mesh = impl->skylineFor(scene.farSkyline);
+        next.farSkyline.count = shown.size();
+        next.farSkyline.indices =
+            take(device->newBuffer(shown.data(), shown.size() * sizeof(uint32_t), ResourceStorageModeShared),
+                 "far skyline's triangles");
+        next.farSkyline.indices->setLabel(str("Far skyline's triangles"));
+        next.bytes += next.farSkyline.mesh->bytes + shown.size() * sizeof(uint32_t);
+    }
     next.prepareUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - begin).count();
     return pending;
 }
@@ -1268,6 +1323,7 @@ Json Renderer::captureReport() const {
             {"glassPasses", stats.glassPasses},
             {"farLightSlots", stats.farLightSlots},
             {"farGroundTiles", stats.farGroundTiles},
+            {"farSkylineTiles", stats.farSkylineTiles},
             {"candidates", stats.candidates},
             {"visible", stats.visible},
             {"triangles", stats.triangles},

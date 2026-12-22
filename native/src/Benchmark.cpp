@@ -117,14 +117,16 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     const Point center = catalog.starts.at(opt.start).p;
     Survey survey;
     std::shared_ptr<const far::FarGround> ground;
+    std::shared_ptr<const far::FarSkyline> skyline;
     if (!opt.tiles.empty()) {
         Stream stream(catalog, opt.tiles, true);
         survey = stream.load(center);
         ground = stream.far(center);
+        skyline = ground ? stream.skyline(center) : nullptr;
     }
     const City city(catalog, center, std::move(survey), 780, 1);
     Renderer renderer(catalog, opt.mode, antialiasOn(opt.graphics));
-    const Scene scene(city, catalog, renderer.materials(), Scene::Usage::Render, ground);
+    const Scene scene(city, catalog, renderer.materials(), Scene::Usage::Render, ground, skyline);
     renderer.setScene(scene);
     Game game(catalog, city);
     game.action(Action::Start);
@@ -195,7 +197,8 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                             {"instanceBytes", histogram(results, &FrameStats::instanceBytes)},
                             {"glassPasses", histogram(results, &FrameStats::glassPasses)},
                             {"farLightSlots", histogram(results, &FrameStats::farLightSlots)},
-                            {"farGroundTiles", histogram(results, &FrameStats::farGroundTiles)}};
+                            {"farGroundTiles", histogram(results, &FrameStats::farGroundTiles)},
+                            {"farSkylineTiles", histogram(results, &FrameStats::farSkylineTiles)}};
     Json result = {{"traceId", Trace::id()},
                    {"build", Trace::build()},
                    {"preset", opt.preset},
@@ -280,13 +283,18 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     Survey survey;
     // The horizon's cases stand on the made-up ring where no saved one is given, so they run offline too.
     std::shared_ptr<const far::FarGround> ground;
+    std::shared_ptr<const far::FarSkyline> skyline;
     if (!opt.tiles.empty()) {
         Stream stream(catalog, opt.tiles, true);
         survey = stream.load(center);
         ground = stream.far(center);
+        skyline = ground ? stream.skyline(center) : nullptr;
     }
-    if (!ground)
+    // The made-up towers stand on the made-up ring's hills: with a saved ring only a saved skyline.
+    if (!ground) {
         ground = far::patternGround(center);
+        skyline = far::patternSkyline(center);
+    }
     const City city(catalog, center, std::move(survey), 780, 1);
     // --antialias off and --shadows off compare the two paths as the 低 preset draws them.
     const bool antialias = antialiasOn(opt.graphics);
@@ -319,7 +327,8 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
     // sizes and the scene swap (by index) stay where they were; "high-tide" follows "flare". "farlights"
     // looks north from 150 m above the car at night, over the city to the far traffic's lights. The
     // "horizon" cases are the same view south-east over the ground to the horizon, by day, at night and in
-    // the rain, in a scene of its own: the thin haze and the ground's mesh, photos, sea and glow.
+    // the rain, in a scene of its own: the thin haze and the ground's mesh, photos, sea and glow. The
+    // "skyline" cases look north-west over the far skyline's towers in that scene, by day and at night.
     const Shot cases[] = {{"day", 0, 1, 0, true},
                           {"night", 0, 3, 0, false, "low"},
                           {"cabin", 1, 3, 2, true},
@@ -337,7 +346,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                           {"farlights", 0, 3, 0, false},
                           {"horizon-day", 0, 1, 0, false},
                           {"horizon-night", 0, 3, 0, false},
-                          {"horizon-rain", 0, 1, 2, false}};
+                          {"horizon-rain", 0, 1, 2, false},
+                          {"skyline-day", 0, 1, 0, false},
+                          {"skyline-night", 0, 3, 0, false}};
     std::optional<Scene> wide;
     size_t index = 0;
     for (const auto& shot : cases) {
@@ -389,9 +400,10 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {{"view",
                         {{"eye", geodetic(eye)}, {"lookAt", geodetic(eye + look * 1000.f)}, {"fov", fov}}}});
         }
-        const bool overGround = shot.name.starts_with("horizon");
+        const bool towards = shot.name.starts_with("skyline");
+        const bool overGround = shot.name.starts_with("horizon") || towards;
         if (overGround && !wide) {
-            wide.emplace(city, catalog, metal.materials(), Scene::Usage::Render, ground);
+            wide.emplace(city, catalog, metal.materials(), Scene::Usage::Render, ground, skyline);
             direct.setScene(*wide);
             metal.setScene(*wide);
         }
@@ -401,7 +413,11 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
             const F3 eye = xyz(frame.car.p, city.surfaceHeight(frame.car.p) + 150);
             // North, away from the bay: the most of the lit roads. South-east for the ground, where land
             // and sea meet.
-            const Point north = frame.car.p + (overGround ? Point{1400, 1400} : Point{0, -2000});
+            // North-west for the skyline, where patternSkyline puts its towers.
+            const Point aim = towards      ? Point{-1400, -1400}
+                              : overGround ? Point{1400, 1400}
+                                           : Point{0, -2000};
+            const Point north = frame.car.p + aim;
             frameView(frame, city, width, height,
                       {{"view",
                         {{"eye", geodetic(eye)},
@@ -472,8 +488,12 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                                (!overFar || !lampsUp || farSlots > 0);
         const auto groundTiles = overGround ? uint64_t(ground->tiles()) : 0;
         const bool farGround = gpu.farGroundTiles == groundTiles && cpu.farGroundTiles == groundTiles;
+        const bool towersShown = overGround && skyline && !wide->farSkylineShown.empty();
+        const auto skylineTiles = towersShown ? uint64_t(skyline->tiles.size()) : 0;
+        const bool farSkyline = gpu.farSkylineTiles == skylineTiles && cpu.farSkylineTiles == skylineTiles &&
+                                (!towards || !skyline || skylineTiles > 0);
         const bool pipeline =
-            farLights && farGround && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 &&
+            farLights && farGround && farSkyline && cpu.draws > 0 && gpu.draws == 0 && gpu.workers >= 2 &&
             gpu.copiedBytes == 0 && gpu.executions > 0 && gpu.executions <= 9 && gpu.visible > 0 &&
             gpu.visible <= gpu.candidates && gpu.indexedDraws >= gpu.visible && gpu.bindings < cpu.bindings &&
             gpu.triangles > 0 && gpu.postPasses == cpu.postPasses && gpu.postPasses == expectedPasses &&
@@ -510,7 +530,9 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
                       {"farLightSlots", gpu.farLightSlots},
                       {"directFarLightSlots", cpu.farLightSlots},
                       {"farGroundTiles", gpu.farGroundTiles},
-                      {"directFarGroundTiles", cpu.farGroundTiles}};
+                      {"directFarGroundTiles", cpu.farGroundTiles},
+                      {"farSkylineTiles", gpu.farSkylineTiles},
+                      {"directFarSkylineTiles", cpu.farSkylineTiles}};
         log("renderer_comparison", entry);
         entry["traceId"] = Trace::id();
         entry["ok"] = pipeline && !visibleChange && blurred && sunAgrees;

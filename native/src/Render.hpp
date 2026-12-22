@@ -34,6 +34,8 @@ struct FrameStats {
     uint64_t farLightSlots = 0;
     // The far ground's tiles, drawn in one draw of the main pass: 0 without one (the old fog then).
     uint64_t farGroundTiles = 0;
+    // The far skyline's tiles drawn in the main pass (0 without it or without the far ground).
+    uint64_t farSkylineTiles = 0;
 };
 class Renderer {
   public:
