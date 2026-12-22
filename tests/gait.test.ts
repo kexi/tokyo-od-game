@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Group, Vector3 } from "../src/gpu";
 import { phasePerMetre, runShare, strideLength } from "../src/world/gait";
-import { animateHuman, createJoints, type HumanModel } from "../src/world/human";
+import { animateHuman, createJoints, type HumanModel, UMBRELLA } from "../src/world/human";
 
 /** A person's joints without the clothes (no glb loader in Node). */
 function figure(height = 1): HumanModel {
@@ -105,5 +105,24 @@ describe("walking and running (world/gait.ts)", () => {
     expect(Math.abs(first)).toBeGreaterThan(Math.abs(walking) * 0.8);
     expect(Math.abs(h.legs[0].rotation.x)).toBeLessThan(1e-9);
     expect(h.body.position.length()).toBeLessThan(1e-9);
+  });
+});
+
+describe("an umbrella (world/human.ts)", () => {
+  it("stays in the hand, its canopy over the head, through a stride", () => {
+    const h = { ...figure(), splay: 0.06 };
+    h.umbrella.position.copy(UMBRELLA.at);
+    h.umbrella.rotation.copy(UMBRELLA.lean);
+    h.body.add(h.umbrella);
+    for (let phase = 0; phase < 6.3; phase += 0.7) {
+      animateHuman(h, phase, 1.3, true);
+      h.root.updateMatrixWorld(true);
+      const hand = new Vector3(0, -0.315, 0).applyMatrix4(h.forearms[0].matrixWorld);
+      const grip = new Vector3(0, 1.43, 0).applyMatrix4(h.umbrella.matrixWorld);
+      expect(hand.distanceTo(grip)).toBeLessThan(0.035);
+      const hub = new Vector3(0, 2.1, 0).applyMatrix4(h.umbrella.matrixWorld);
+      expect(Math.hypot(hub.x, hub.z)).toBeLessThan(0.2);
+      expect(hub.y).toBeGreaterThan(1.9);
+    }
   });
 });

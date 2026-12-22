@@ -153,9 +153,10 @@ class Bike(hc.Mesh):
         self.count += 1
         super().lathe(profile, center, mat, segs=segs, axis=axis, smooth=smooth)
 
-    def loft(self, stations, mat, n=2.4, segs=20, steps=3, shape=None, x=0.0, ends=0.35):
+    def loft(self, stations, mat, n=2.4, segs=20, steps=3, shape=None, x=0.0, ends=0.35, turns=(35, 65, 85)):
         """A rounded shell along z through stations (z, half-width, bottom, top), smooth between them, its
-        section a superellipse of exponent n; `shape(point, turn)` dents it; `ends`: how round it closes."""
+        section a superellipse of exponent n; `shape(point, turn)` dents it; `ends`: how round it closes, in rings
+        at `turns` degrees."""
         self.count += 1
         rows = sorted(stations)
         full = []
@@ -167,7 +168,7 @@ class Bike(hc.Mesh):
             z, w, y0, y1 = full[at]
             deep = ends * min(w, (y1 - y0) / 2)
             caps = []
-            for t in (35, 65, 85):
+            for t in turns:
                 a = math.radians(t)
                 shrink, mid = math.cos(a), (y0 + y1) / 2
                 half = (y1 - y0) / 2 * shrink

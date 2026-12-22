@@ -7,6 +7,7 @@
 # and exported with export_yup=False, so the glTF needs no axis conversion. Dimensions follow
 # src/physics/vehicle.ts: 4.30 × 1.84 × 1.45 m, wheels at x ±0.82, z ±1.35, hub y −0.50,
 # tyre radius 0.36, ground at y −0.86. Textures come from assets/car/textures (see README there).
+import itertools
 import json
 import math
 import os
@@ -660,6 +661,18 @@ def build_body(name, levels, parent):
             f.normal_update()
             if f.normal.x * side < 0:
                 f.normal_flip()
+    if levels:
+        # A bulkhead under the bonnet's rear edge. From the driver's eye a thin strip under the glass looks in
+        # below the bonnet, and one saw the backs of the head lamps there. Its top follows the skin.
+        z, ends = 1.05, []
+        for i in range(17):
+            x = -0.80 + 0.1 * i
+            ok, top, _, _ = ob.ray_cast(Vector((x, 1.0, z)), Vector((0, -1, 0)))
+            if ok:
+                ends.append([bm.verts.new((x, y, z)) for y in (top.y - 0.004, -0.10)])
+        for (a, b), (c, d) in itertools.pairwise(ends):
+            f = bm.faces.new((a, b, d, c))
+            f.material_index = M["Trim"]
     front_and_rear(bm, fine=levels > 0)
     skin_uv(bm, HATCHBACK, {M["Paint"], M["Glass"], M["Blackout"]})
     if levels:

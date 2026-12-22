@@ -1,4 +1,13 @@
-import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D, Quaternion, Vector3 } from "../gpu";
+import {
+  Euler,
+  Group,
+  Mesh,
+  MeshStandardMaterial,
+  type Material,
+  type Object3D,
+  Quaternion,
+  Vector3,
+} from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
 import { BodyPose, prepareBody, wearBody } from "./body";
@@ -109,6 +118,24 @@ const PIVOTS = {
   ankle: [0, -0.355, -0.016],
 } as const;
 
+/**
+ * How an umbrella is held: the right elbow by the ribs, the hand up in front of the shoulder, and the shaft
+ * leaning back and in from there so that the canopy is over the head, not beside it. `at` puts the grip of
+ * street_gear.glb's Umbrella (its shaft on x = z = 0) in the curl of the hand, which is 0.315 m below the elbow.
+ */
+export const UMBRELLA = (() => {
+  const [arm, forearm] = [-0.2, -2.1];
+  const lean = new Euler(-0.27, 0, -0.12);
+  const turned = (x: number, y: number, z: number, by: Euler) =>
+    new Vector3(x, y, z).applyQuaternion(new Quaternion().setFromEuler(by));
+  const [x, y, z] = PIVOTS.shoulder;
+  const hand = turned(0.028, -0.315, 0, new Euler(forearm, 0, 0)).add(new Vector3(...PIVOTS.elbow));
+  const at = turned(hand.x, hand.y, hand.z, new Euler(arm, 0, -ARM_SPLAY))
+    .add(new Vector3(-x, y, z))
+    .sub(turned(0, 1.43, 0, lean));
+  return { arm, forearm, lean, at };
+})();
+
 /** A person's joints, hanging from one another: what every pose turns, and what the body bends by. */
 export function createJoints() {
   const body = new Group();
@@ -169,9 +196,10 @@ export function createHuman(
     part.userData.shared = true;
     umbrella.add(part);
   }
-  umbrella.position.x = -0.2; // held in the right hand (−X)
+  umbrella.position.copy(UMBRELLA.at);
+  umbrella.rotation.copy(UMBRELLA.lean);
   umbrella.visible = false;
-  root.add(umbrella);
+  body.add(umbrella); // the arm that holds it is the body's: they sway together
 
   root.scale.setScalar(height);
   return { root, body, legs, shins, arms, forearms, feet, umbrella, skirt, splay: ARM_SPLAY };
@@ -229,8 +257,8 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
     h.skirt.scale.z = Math.max(1, reach / 0.205);
   }
   if (holdingUmbrella) {
-    h.arms[0].rotation.x = -0.45;
-    h.forearms[0].rotation.x = -1.35;
+    h.arms[0].rotation.x = UMBRELLA.arm;
+    h.forearms[0].rotation.x = UMBRELLA.forearm;
   }
   const turns = phase / (2 * Math.PI) - 0.25;
   // Leaning into a run about the hips, which stay over the feet.

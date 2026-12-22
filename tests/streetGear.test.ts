@@ -73,7 +73,7 @@ describe("the street gear's models", () => {
 
   it("stay light where a street has many", () => {
     // A thousand lamps stand in a district, and twenty bays lie at each track.
-    expect(triangles("Lamp")).toBeLessThan(700);
+    expect(triangles("Lamp")).toBeLessThan(400);
     expect(triangles("CrossingTrack")).toBeLessThan(500);
     expect(triangles("Umbrella")).toBeLessThan(1300);
   });

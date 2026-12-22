@@ -90,7 +90,8 @@ class Gear(Post):
 
 # ---------------------------------------------------------------- the street lamp
 
-# A district has a thousand of these at once: some 500 triangles, no edge rounded that is not seen from the kerb.
+# A district has 1,700 of these at once, all drawn as this one model: 656 triangles each was a fifth of the frame at
+# Ginza. Some 350 now: what is spent is spent on outlines seen from the kerb, not on bolts and seams.
 H, REACH, RISE = 10.0, 1.8, 0.35
 m = Gear(1)
 TOP = H - 0.3 - RISE  # where the arm leaves the pole
@@ -98,29 +99,29 @@ m.wrap((0, 0.02, 0), (0, TOP + 0.05, 0), 0.11, 0.075, "post", segs=10)
 m.box((0, 0.012, 0), (0.42, 0.024, 0.42), "iron")
 for k in range(4):
     a = math.pi / 4 + math.pi / 2 * k
-    m.bolt_at((0.24 * math.cos(a), 0.024, 0.24 * math.sin(a)), (0, 1, 0), r=0.018)
-    c, s = round(math.cos(math.pi / 2 * k)), round(math.sin(math.pi / 2 * k))
-    m.box((c * 0.13, 0.08, s * 0.13), (0.06 if c else 0.01, 0.12, 0.06 if s else 0.01), "iron")
+    m.box((0.24 * math.cos(a), 0.031, 0.24 * math.sin(a)), (0.03, 0.016, 0.03), "iron")
+for size in ((0.32, 0.12, 0.01), (0.01, 0.12, 0.32)):  # its gussets: two plates crossing in the pole
+    m.box((0, 0.08, 0), size, "iron")
 m.lid(TOP + 0.05, 0.076, "steel", segs=10)
 # The door of its fuses, and the band with its number.
 m.box((0, 0.85, 0.098), (0.115, 0.36, 0.022), "steel")
-m.strap(0.107, 1.62, 0.055, cell="sheet", segs=10, thick=0.003)
+m.wrap((0, 1.565, 0), (0, 1.675, 0), 0.11, 0.11, "sheet", segs=10)
 # The arm: out of a sleeve on the pole, up in a curve and level at the lamp's head.
 m.box((0, TOP - 0.1, 0.06), (0.17, 0.26, 0.1), "steel")
 way = []
-for k in range(7):
-    t = k / 6
+for k in range(5):
+    t = k / 4
     way.append((0, TOP - 0.1 + (RISE + 0.38) * math.sin(t * math.pi / 2) ** 1.15, 0.06 + (REACH - 0.02) * t))
-for part in (way[:4], way[3:]):
-    m.tube(part, 0.042, "steel", segs=7, closed=False)
+for part in (way[:3], way[2:]):
+    m.tube(part, 0.042, "steel", segs=6, closed=False)
 # The head: a flat casting, its ribs on top to lose the heat, a bracket at its neck.
 Z0, Z1 = REACH - 0.19, REACH + 0.59
 m.box((0, H + 0.005, Z0 - 0.02), (0.11, 0.1, 0.12), "iron")
-stations = [(Z0, 0.075, H - 0.03, H + 0.05), (Z0 + 0.14, 0.155, H - 0.034, H + 0.062)]
-stations += [(Z1 - 0.1, 0.17, H - 0.034, H + 0.066), (Z1, 0.13, H - 0.03, H + 0.03)]
-m.loft(stations, "sheet", n=4.5, segs=12, steps=1, ends=0.2)
-for k in range(5):
-    m.box((-0.1 + 0.05 * k, H + 0.07, REACH + 0.24), (0.008, 0.032, 0.44), "sheet")
+stations = [(Z0, 0.075, H - 0.03, H + 0.05), (Z0 + 0.14, 0.18, H - 0.034, H + 0.062)]
+stations += [(Z1 - 0.1, 0.195, H - 0.034, H + 0.066), (Z1, 0.13, H - 0.03, H + 0.03)]
+m.loft(stations, "sheet", n=4.5, segs=8, steps=1, ends=0.2, turns=(60,))
+for k in range(3):
+    m.box((-0.09 + 0.09 * k, H + 0.07, REACH + 0.24), (0.008, 0.032, 0.44), "sheet")
 m.box((0, H + 0.075, REACH - 0.04), (0.07, 0.03, 0.07), "black")  # the eye that knows the dusk
 m.obj("Lamp")
 m = Gear(2)
