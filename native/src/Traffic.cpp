@@ -469,20 +469,49 @@ float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pos
 float Traffic::boxSpeed(const Driver& driver, const Player& user) const {
     const auto& guide = driver.guide;
     const auto& route = guide.route;
+    const auto& boxes = guide.boxes;
     const float nose = driver.dimensions().halfLength;
     const float front = guide.along + nose;
+    // Boxes closer than the car stopped short of the next one (its body and the metre before the line)
+    // are one stretch: the bundled roads break a junction into nodes metres apart, and a car held at the
+    // next box's start stood with its back in the box before it (z 0.10 … 4.50 in a box of ±3.5 m, two
+    // junctions 9 m apart), across the street there and the player's turn (measure-offline-routes 8-2,
+    // 芝公園 → 銀座四丁目, b9). Why not the Web's box by box (autoDriver.ts junctions): there one car, the
+    // autopilot, is held to it; here every car of the traffic is, and each one left in the box before
+    // holds up that street.
+    const float link = 2 * nose + body::BOX_SHORT_M;
     float limit = 100;
-    for (const auto& box : guide.boxes) {
-        const bool behind = box.at < guide.along - body::BOX_BEHIND_M;
-        if (behind)
-            continue;
-        const bool beyond = box.at > guide.along + body::BOX_AHEAD_M;
+    size_t next = 0;
+    while (next < boxes.size()) {
+        const size_t first = next;
+        size_t last = first;
+        while (last + 1 < boxes.size()) {
+            const auto& following = boxes[last + 1];
+            const bool seen = following.at <= guide.along + body::BOX_AHEAD_M;
+            const bool joined = following.at - following.half - (boxes[last].at + boxes[last].half) < link;
+            if (!seen || !joined)
+                break;
+            ++last;
+        }
+        next = last + 1;
+        const bool beyond = boxes[first].at > guide.along + body::BOX_AHEAD_M;
         if (beyond)
             break;
-        const float start = box.at - box.half, end = box.at + box.half;
-        const bool inside = front > start + body::BOX_INSIDE_M;
-        if (inside)
+        // The first box of the stretch the car is not in yet: its start is where the car stops. Inside
+        // one already, it still stops short of the next (box by box, as the Web).
+        size_t entry = first;
+        while (entry <= last) {
+            const auto& box = boxes[entry];
+            const bool behind = box.at < guide.along - body::BOX_BEHIND_M;
+            const bool inside = front > box.at - box.half + body::BOX_INSIDE_M;
+            if (!behind && !inside)
+                break;
+            ++entry;
+        }
+        const bool entered = entry > last;
+        if (entered)
             continue;
+        const float start = boxes[entry].at - boxes[entry].half, end = boxes[last].at + boxes[last].half;
         // The nearest slow vehicle in the lane whose back is past the box's start. One whose centre is
         // farther than the room the car needs plus the longest body (a truck's) leaves that room.
         const float reach =

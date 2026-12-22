@@ -1211,7 +1211,8 @@ void checkStoppedPlayer(const City& city) {
 } // namespace
 
 // 第50条 (Traffic::boxSpeed): a car of the traffic does not enter a junction box where a slow vehicle past
-// it, a car of the traffic or the player's, leaves it no room beyond.
+// it, a car of the traffic or the player's, leaves it no room beyond; boxes too close for the car to stand
+// between are one.
 void checkJunctionBox() {
     const auto street = [](Point a, Point b) {
         Road r;
@@ -1222,14 +1223,28 @@ void checkJunctionBox() {
         r.limit = 40;
         return r;
     };
-    City city;
-    city.graph.build({street({0, -200}, {0, 0}), street({0, 0}, {0, 200}), street({-200, 0}, {0, 0}),
-                      street({0, 0}, {200, 0})});
-    city.indexRoadSurfaces();
-    // The box is ± half the crossing street (3.5 m) from the node. The car north from z = -60, behind a car
-    // of the traffic or the player standing in its lane with its centre at `standing` z; where its front
-    // is after 25 s.
-    const auto front = [&](float standing, bool player) {
+    // A street north crossed at z = 0 and, with `second`, again at that z.
+    const auto town = [&](std::optional<float> second) {
+        auto city = std::make_unique<City>();
+        vector<Road> roads{street({0, -200}, {0, 0}), street({-200, 0}, {0, 0}), street({0, 0}, {200, 0})};
+        if (second) {
+            const float z = *second;
+            roads.insert(roads.end(), {street({0, 0}, {0, z}), street({0, z}, {0, 200}),
+                                       street({-200, z}, {0, z}), street({0, z}, {200, z})});
+        } else {
+            roads.push_back(street({0, 0}, {0, 200}));
+        }
+        city->graph.build(roads);
+        city->indexRoadSurfaces();
+        return city;
+    };
+    // Each box is ± half the crossing street (3.5 m) from its node. The car north from z = -60, behind a car
+    // of the traffic or the player standing in its lane with its centre at `standing` z; where its back
+    // and front are after 25 s.
+    struct Span {
+        float back, front;
+    };
+    const auto run = [&](const City& city, float standing, bool player) {
         Traffic traffic;
         traffic.replenish = 60;
         Traffic::Driver car;
@@ -1258,15 +1273,35 @@ void checkJunctionBox() {
         for (int tick = 0; tick < 25 * 30; ++tick)
             traffic.tick(city, {user, 0}, float(tick) / 30, 1.f / 30);
         const auto& moved = traffic.cars.back();
-        return moved.pose.p.z + moved.dimensions().halfLength;
+        const float half = moved.dimensions().halfLength;
+        return Span{moved.pose.p.z - half, moved.pose.p.z + half};
     };
+    const auto single = town(std::nullopt);
     for (const bool player : {false, true}) {
-        require(front(6.7f, player) < -3.5f,
+        require(run(*single, 6.7f, player).front < -3.5f,
                 "a car stops short of the junction box where the vehicle standing past it leaves no room "
                 "beyond (a car of the traffic and the player's)");
-        require(front(15, player) > 3.5f,
+        require(run(*single, 15, player).front > 3.5f,
                 "and goes through it where the room beyond holds it, stopping behind that vehicle");
     }
+    // Two junctions whose boxes leave less than the car and the metre before the line between them: a car
+    // standing a metre past the second leaves no room, and the car stops short of the first, not with its
+    // back in it (it stopped at z 0.10 … 4.50 and 3.10 … 7.50 when the boxes were judged one by one).
+    for (const float second : {9.f, 12.f}) {
+        const auto twice = town(second);
+        const float past = second + 3.5f + 1 + 2.25f;
+        for (const bool player : {false, true})
+            require(run(*twice, past, player).front < -3.5f,
+                    "a car stops short of the first of two junction boxes too close to stand between, where "
+                    "the vehicle past the second leaves no room beyond");
+    }
+    // Far enough apart to stand between, it goes through the first and stops short of the second.
+    const auto apart = town(30);
+    const auto between = run(*apart, 30 + 3.5f + 1 + 2.25f, false);
+    require(
+        between.back > 3.5f && between.front < 30 - 3.5f,
+        "a car goes through a junction box and stops between it and the next, where the room between holds "
+        "it");
 }
 
 // Traffic::yieldToPlayer (convergingSpeed): a car of the traffic behind and beside the player's car, whose
