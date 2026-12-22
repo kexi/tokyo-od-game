@@ -453,12 +453,15 @@ export class StreetTrees {
   }
 
   /**
-   * The trunks standing now as the clash rules' boxes (src/world/signClash, family "tree"), up to where
-   * each tree is cut to: its crown over a street is where a crown hangs, so only the trunk is judged.
+   * The trunks standing near `at` as the clash rules' boxes (src/world/signClash, family "tree"), up to
+   * where each tree is cut to: its crown over a street is where a crown hangs, so only the trunk is
+   * judged. Not those further off: they stand where the plan has them until the camera comes near
+   * (settleSome), which moves or hides them (580 of 585 in a carriageway were such, Mac 2026-12-22).
    */
-  debugClashParts(): ClashPart[] {
+  debugClashParts(at: { x: number; z: number }): ClashPart[] {
+    const isSettled = (t: Tree) => Math.hypot(t.x - at.x, t.z - at.z) < SETTLE_RADIUS - 60;
     return this.all().flatMap((t, i) =>
-      this.isStanding(t)
+      this.isStanding(t) && isSettled(t)
         ? [
             postPart(
               "tree",

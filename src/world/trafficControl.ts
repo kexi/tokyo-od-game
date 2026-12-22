@@ -367,14 +367,15 @@ const POLE_STEPS_M = [-1, 1, -2, 2, -3, 3, 4, 5, 6, 7, 8];
  */
 const ARM_MOST = 12;
 /** How far round its corner (m) a 車両用 pole looks for a clear spot when none along its street is, and in how many directions. */
-const AROUND_M = 8;
+const AROUND_M = 12;
 const AROUND_WAYS = 16;
 
 /**
  * The nearest clear spot (clearSpot) round `at`, a metre further out at a time, among those `isFit`
  * allows (the arm's reach); null when every one is in a carriageway. Why a second look: 39 poles stood
  * in the carriageway at 丸の内 (14) and 銀座 (25), where the spots along the street and out from it
- * all fell in the box's other streets (the clash rule X6).
+ * all fell in the box's other streets (the clash rule X6). On a ring the paving drawn comes first, and
+ * a spot on PLATEAU's carriageway drawn (past the 幅員, in the middle of a junction to the eye) last.
  */
 export function spotAround(
   graph: RoadGraph,
@@ -389,11 +390,14 @@ export function spotAround(
     const ring = Array.from({ length: AROUND_WAYS }, (_, i) => {
       const a = (i * 2 * Math.PI) / AROUND_WAYS;
       return at.clone().add(new Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
-    }).filter(isFit);
+    })
+      .filter(isFit)
+      .toSorted((a, b) => Number(kerb.isPaving(b.x, b.z)) - Number(kerb.isPaving(a.x, a.z)));
     const spot = clearSpot(graph, ring, mouths, kerb, isInBuilding);
     if (!spot) continue;
-    // One in a mouth or a building waits: a ring further out may do better.
-    const isGood = mouths.isClear(spot.x, spot.z, POLE_RADIUS) && !isInBuilding(spot);
+    // One in a mouth, in a building or on the asphalt drawn waits: a ring further out may do better.
+    const isGood =
+      mouths.isClear(spot.x, spot.z, POLE_RADIUS) && !isInBuilding(spot) && !kerb.isOnAsphalt(spot.x, spot.z);
     if (isGood) return spot;
     second ??= spot;
   }
@@ -1577,26 +1581,30 @@ export class TrafficControl {
         // crosswalk is often right at the corner): then just past it, or back toward the corner.
         // Never into a building (of those standing near the car): then it stays where it was.
         // With none of these clear (a wide box of several streets), the nearest clear spot all round.
-        const base =
-          clearSpot(
-            graph,
-            [
-              corner,
-              ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
-              ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
-              ...[1, 2, 3].map((k) =>
-                corner
-                  .clone()
-                  .addScaledVector(ap.travel, k * 2)
-                  .add(leftOf(ap.travel, k)),
-              ),
-            ],
-            mouths,
-            by,
-            isInBuilding,
-          ) ??
-          spotAround(graph, corner, (p) => armOf(p) <= ARM_MOST, mouths, by, isInBuilding) ??
-          corner;
+        const along = clearSpot(
+          graph,
+          [
+            corner,
+            ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
+            ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
+            ...[1, 2, 3].map((k) =>
+              corner
+                .clone()
+                .addScaledVector(ap.travel, k * 2)
+                .add(leftOf(ap.travel, k)),
+            ),
+          ],
+          mouths,
+          by,
+          isInBuilding,
+        );
+        const isWell = along !== null && !by.isOnAsphalt(along.x, along.z);
+        const around = isWell
+          ? null
+          : spotAround(graph, corner, (p) => armOf(p) <= ARM_MOST, mouths, by, isInBuilding);
+        // Off the asphalt drawn only onto paving: other land may be a building's not loaded yet.
+        const isBetter = around !== null && (along === null || by.isPaving(around.x, around.z));
+        const base = isBetter ? around : (along ?? corner);
         return { base, kerbM };
       };
       let { base, kerbM } = place(kerb, true);

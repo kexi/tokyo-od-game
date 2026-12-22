@@ -282,6 +282,33 @@ describe("X6: the carriageways", () => {
   });
 });
 
+describe("X6 on PLATEAU's carriageway drawn", () => {
+  const street = streetsOf(streetAlong(0, 10));
+
+  it("counts a post on the asphalt drawn past the 幅員, by how far it is from the edge", () => {
+    const wide = new KerbLine(
+      (_x, z) => Math.abs(z) > 8,
+      (_x, z) => Math.abs(z) <= 8,
+    );
+    const depth = carriagewayDepth(street, wide);
+    expect(depth(0, 6)).toBeCloseTo(2, 0);
+    expect(depth(0, 9)).toBe(0);
+  });
+
+  it("does not count a post on an island in the asphalt, though the 幅員 covers it", () => {
+    // A 中央分離帯 2 m wide along the middle of the street.
+    const divided = new KerbLine(
+      () => false,
+      (_x, z) => Math.abs(z) > 1 && Math.abs(z) <= 5,
+    );
+    const depth = carriagewayDepth(street, divided);
+    expect(depth(0, 0)).toBe(0);
+    expect(depth(0, 3)).toBeCloseTo(2, 0);
+    // With none drawn there, the 幅員 says it is in the carriageway.
+    expect(carriagewayDepth(street, KerbLine.none)(0, 0)).toBeCloseTo(5);
+  });
+});
+
 describe("X7 and X8: the railway's viaducts", () => {
   it("finds a tree and a 電柱 through the deck, and a plate in it", () => {
     const parts = [
@@ -520,6 +547,22 @@ describe("spotAround (signal poles with no clear spot along their street)", () =
     // Every clear spot in a building: still off the lanes.
     const walled = spotAround(graph, corner, anywhere, CrosswalkMouths.none, KerbLine.none, () => true);
     expect(walled!.z).toBeGreaterThanOrEqual(6);
+  });
+
+  it("goes past the asphalt drawn beyond the 幅員, and onto the paving first", () => {
+    const kerb = new KerbLine(
+      (x, z) => z > 9 && x > 20,
+      (_x, z) => z <= 9,
+    );
+    const spot = spotAround(graph, corner, anywhere, CrosswalkMouths.none, kerb);
+    expect(spot!.z).toBeGreaterThan(9);
+    expect(spot!.x).toBeGreaterThan(20);
+    // Asphalt as far as it looks: still off the 幅員.
+    const paved = new KerbLine(
+      () => false,
+      () => true,
+    );
+    expect(spotAround(graph, corner, anywhere, CrosswalkMouths.none, paved)!.z).toBeGreaterThanOrEqual(6);
   });
 
   it("keeps to the arm's reach, and gives up (null) with every spot on the lanes", () => {

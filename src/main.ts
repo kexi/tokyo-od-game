@@ -8861,7 +8861,7 @@ async function main(): Promise<void> {
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
                 ...utilityPoles.debugClashParts(),
-                ...streetTrees.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
                 ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
