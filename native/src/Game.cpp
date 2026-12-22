@@ -63,6 +63,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
+                                          {"quality", Action::Quality},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
                                           {"flare", Action::Flare},
@@ -275,6 +276,14 @@ void Game::setQuery(const string& search) {
     if (query.empty())
         for (int i = int(catalog.starts.size()); i > 0; --i)
             choices.insert(choices.begin(), -i);
+}
+void Game::setGraphics(const GraphicsSettings& next) {
+    const auto changed = changedRows(prefs.graphics, next);
+    prefs.graphics = next;
+    if (changed.empty())
+        return;
+    log("graphics_changed",
+        {{"graphics", toJson(next)}, {"changed", changed}, {"restart", needsRestart(graphicsLoaded, next)}});
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
@@ -960,7 +969,9 @@ void Game::action(Action a, int n) {
         refresh = true;
         break;
     case Quality:
-        prefs.quality = (prefs.quality + 1) % 3;
+        // The resolution's own options rather than the four presets, until the 画質 screen has a row for
+        // each: the presets would leave the Mac's 1620p out of reach.
+        setGraphics(nextOption(prefs.graphics, "resolution"));
         break;
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
@@ -1318,7 +1329,7 @@ void Game::save(const fs::path& path) const {
     Json dict = {{"version", 1},
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
-                 {"quality", prefs.quality},
+                 {"graphics", toJson(prefs.graphics)},
                  {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"lensFlare", optics::flareMode(prefs.lensFlare).name},
@@ -1366,7 +1377,11 @@ void Game::restore(const fs::path& path) {
         Preferences p;
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
-        p.quality = number("quality", 2, 1);
+        // Before the presets a save had "quality" (0–2) for the resolution alone.
+        const auto legacy = dict.find("quality");
+        const bool hasLegacy = legacy != dict.end() && legacy->is_number_integer();
+        p.graphics = parseGraphics(dict.value("graphics", Json()),
+                                   hasLegacy ? std::optional{legacy->get<int>()} : std::nullopt);
         // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
         const auto bloom = dict.value("bloom", string());
         const bool knownBloom = optics::bloomIndex(bloom) >= 0;
@@ -1401,6 +1416,7 @@ void Game::restore(const fs::path& path) {
                 stats.visited.insert(i);
         start = number("start", int(catalog.starts.size() - 1));
         prefs = p;
+        graphicsLoaded = p.graphics;
         record = std::move(stats);
         home = catalog.starts[start];
         driver.car.tint = prefs.color();

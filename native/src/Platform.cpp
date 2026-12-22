@@ -1080,9 +1080,9 @@ bool TestWindow::poll() {
     send<void>(impl->app, "updateWindows");
     return impl->open();
 }
-std::pair<int, int> TestWindow::size() const {
+std::pair<int, int> TestWindow::size(Resolution target) const {
     const auto size = impl->bounds().size;
-    const auto [w, h] = fitWindow(size.width, size.height);
+    const auto [w, h] = fitWindow(size.width, size.height, target);
     return {w, h};
 }
 
@@ -1235,7 +1235,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             std::this_thread::sleep_for(40ms);
             continue;
         }
-        const auto [width, height] = fitWindow(size.width, size.height, resolutions.at(game.prefs.quality));
+        const auto [width, height] = fitWindow(size.width, size.height, renderTarget(game.prefs.graphics));
         const bool unexpected = smoke && frame == 0 && Resolution{width, height} != fullHD;
         if (unexpected)
             throw std::runtime_error("Initial desktop drawable must be 1920 x 1080");

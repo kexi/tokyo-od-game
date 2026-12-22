@@ -1,0 +1,157 @@
+#include "Graphics.hpp"
+
+namespace tokyo {
+namespace {
+using graphics::items;
+using graphics::presets;
+
+int optionOf(int item, std::string_view value) {
+    const auto& options = items[item].options;
+    for (size_t i = 0; i < options.size(); ++i)
+        if (options[i].value == value)
+            return int(i);
+    return -1;
+}
+// "1.5" → 150: the resolution row's factor in hundredths, read by hand.
+// Why not std::stod: it reads the decimal point of the C locale the process happens to run in.
+int hundredths(std::string_view text) {
+    int whole = 0, fraction = 0, digits = 0;
+    bool afterPoint = false;
+    for (const char c : text) {
+        if (c == '.') {
+            afterPoint = true;
+            continue;
+        }
+        const bool isDigit = c >= '0' && c <= '9';
+        if (!isDigit)
+            return 100;
+        if (!afterPoint)
+            whole = whole * 10 + (c - '0');
+        else if (digits < 2) {
+            fraction = fraction * 10 + (c - '0');
+            ++digits;
+        }
+    }
+    for (; digits < 2; ++digits)
+        fraction *= 10;
+    return whole * 100 + fraction;
+}
+} // namespace
+
+int graphicsItem(std::string_view key) {
+    for (int i = 0; i < graphics::itemCount; ++i)
+        if (items[i].key == key)
+            return i;
+    return -1;
+}
+int graphicsPreset(std::string_view id) {
+    for (int i = 0; i < graphics::presetCount; ++i)
+        if (presets[i].id == id)
+            return i;
+    return -1;
+}
+int GraphicsSettings::preset() const {
+    for (int p = 0; p < graphics::presetCount; ++p) {
+        bool matches = true;
+        for (int i = 0; i < graphics::itemCount; ++i)
+            matches = matches && items[i].options[choice[i]].value == std::string_view(presets[p].values[i]);
+        if (matches)
+            return p;
+    }
+    return -1;
+}
+std::string_view GraphicsSettings::value(std::string_view key) const {
+    const int i = graphicsItem(key);
+    if (i < 0)
+        return {};
+    return items[i].options[choice[i]].value;
+}
+GraphicsSettings withPreset(int preset) {
+    GraphicsSettings s;
+    const bool isPreset = preset >= 0 && preset < graphics::presetCount;
+    if (!isPreset)
+        return s;
+    // GraphicsRules.cmake stops the configure when a preset's value is not an option of its row.
+    for (int i = 0; i < graphics::itemCount; ++i)
+        s.choice[i] = uint8_t(optionOf(i, presets[preset].values[i]));
+    return s;
+}
+GraphicsSettings defaultGraphics() {
+    // 高 rather than graphics.ts defaultGraphics' 最高 for a computer: 高 draws what the Mac drew before
+    // the presets (1920 × 1080, which --smoke requires of the first drawable), and 最高's 1440p would
+    // change every saved QA picture.
+    return withPreset(graphicsPreset("high"));
+}
+GraphicsSettings withItem(GraphicsSettings s, std::string_view key, std::string_view value) {
+    const int item = graphicsItem(key);
+    if (item < 0)
+        return s;
+    const int option = optionOf(item, value);
+    if (option < 0)
+        return s;
+    s.choice[item] = uint8_t(option);
+    return s;
+}
+GraphicsSettings nextOption(GraphicsSettings s, std::string_view key) {
+    const int item = graphicsItem(key);
+    if (item < 0)
+        return s;
+    s.choice[item] = uint8_t((s.choice[item] + 1) % items[item].options.size());
+    return s;
+}
+bool needsRestart(const GraphicsSettings& loaded, const GraphicsSettings& now) {
+    for (int i = 0; i < graphics::itemCount; ++i)
+        if (items[i].restart && loaded.choice[i] != now.choice[i])
+            return true;
+    return false;
+}
+GraphicsSettings parseGraphics(const Json& raw, std::optional<int> legacyQuality) {
+    auto s = defaultGraphics();
+    if (!raw.is_object()) {
+        // The Mac's three steps before the presets, each kept at its pixels: 1620p is the Mac's own row.
+        constexpr const char* legacy[] = {"1", "1.5", "2.25"};
+        const bool isLegacy = legacyQuality && *legacyQuality >= 0 && *legacyQuality < int(std::size(legacy));
+        return isLegacy ? withItem(s, "resolution", legacy[*legacyQuality]) : s;
+    }
+    // A row added since these were stored takes the stored preset's value, as graphics.ts does: from
+    // the default, a Mac on 低 would get the new row at 高's and read カスタム.
+    const auto preset = raw.find("preset");
+    const bool hasPreset = preset != raw.end() && preset->is_string();
+    const int stored = hasPreset ? graphicsPreset(preset->get<string>()) : -1;
+    if (stored >= 0)
+        s = withPreset(stored);
+    for (const auto& item : items) {
+        const auto value = raw.find(item.key);
+        const bool isText = value != raw.end() && value->is_string();
+        if (isText)
+            s = withItem(s, item.key, value->get<string>());
+    }
+    return s;
+}
+Json toJson(const GraphicsSettings& s) {
+    const int preset = s.preset();
+    Json out = {{"preset", preset < 0 ? "custom" : presets[preset].id}};
+    for (int i = 0; i < graphics::itemCount; ++i)
+        out[items[i].key] = items[i].options[s.choice[i]].value;
+    return out;
+}
+std::string changedRows(const GraphicsSettings& before, const GraphicsSettings& after) {
+    std::string rows;
+    for (int i = 0; i < graphics::itemCount; ++i) {
+        if (before.choice[i] == after.choice[i])
+            continue;
+        if (!rows.empty())
+            rows += ',';
+        rows += items[i].key;
+    }
+    return rows;
+}
+Resolution renderTarget(const GraphicsSettings& s) {
+    return resolutionFor(hundredths(s.value("resolution")));
+}
+std::string graphicsSummary(const GraphicsSettings& s) {
+    const int preset = s.preset();
+    const std::string name = preset < 0 ? graphics::customLabel : presets[preset].label;
+    return name + "  " + std::to_string(renderTarget(s).height) + "p";
+}
+} // namespace tokyo

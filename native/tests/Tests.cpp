@@ -105,9 +105,10 @@ void checkSizes() {
             "desktop and test windows start in full HD independently of their point size");
     require(fitWindow(1440, 900) == Resolution{1728, 1080} && fitWindow(1200, 500) == Resolution{1920, 800},
             "full screen and window resizing preserve aspect ratio");
-    require(fitWindow(1280, 720, resolutions.front()) == Resolution{1280, 720} &&
-                fitWindow(1280, 720, resolutions.back()) == Resolution{2880, 1620},
-            "the quality setting can override the default pixel budget");
+    require(fitWindow(1280, 720, resolutionFor(100)) == Resolution{1280, 720} &&
+                fitWindow(1280, 720, resolutionFor(225)) == Resolution{2880, 1620} &&
+                fitWindow(1440, 900, resolutionFor(75)) == Resolution{864, 540},
+            "the quality setting can override the default pixel budget, keeping the window's aspect");
 }
 void checkOptics(const fs::path& root) {
     using namespace optics;
@@ -4502,6 +4503,7 @@ int main(int argc, char** argv) try {
     checkTreeKinds(catalog);
     checkGeoid(root);
     checkSizes();
+    checkGraphics(catalog);
     checkOptics(root);
     checkBlur();
     checkFlare();

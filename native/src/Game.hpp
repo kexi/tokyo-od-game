@@ -4,6 +4,7 @@
 #include "Clock.hpp"
 #include "DeckHold.hpp"
 #include "ExpresswayWarp.hpp"
+#include "Graphics.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "ParkingLaw.hpp"
@@ -128,9 +129,12 @@ struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
     // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
-    // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
+    // windshield. Its own switch for now: the presets drive only the rows of GraphicsRules.cmake.
     bool rainGlass = true;
-    int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
+    // 画質: the preset and the rows the Mac draws with (Graphics.hpp). After the bools, where its byte
+    // takes the padding before the ints.
+    GraphicsSettings graphics = defaultGraphics();
+    int paint = 0, weather = 0, moment = 1, volume = 6;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     int lensFlare =
@@ -279,9 +283,12 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
+    // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
+    // differs from it there (needsRestart). Beside prefs, whose 52 bytes it brings to 56.
+    GraphicsSettings graphicsLoaded = defaultGraphics();
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also starts
-    // each visit on today's date. Both before record: the 12 and 4 bytes bring Preferences' 56 to the 8
+    // each visit on today's date. Both before record: the 12 and 4 bytes bring the 56 above to the 8
     // that record aligns to.
     Date firstDay = fixedDate;
     int days = 0;
@@ -417,6 +424,8 @@ struct Game {
     int selectionStart() const;
     void setQuery(const string& search);
     void action(Action action, int parameter = 0);
+    // 画質 changed from the 設定 row or the API: logged (graphics_changed) when a row differs.
+    void setGraphics(const GraphicsSettings& next);
     void setScreen(Screen next);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
     // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).

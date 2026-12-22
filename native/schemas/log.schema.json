@@ -69,6 +69,21 @@
     "gameTime": {
       "type": "number"
     },
+    "graphics": {
+      "type": "object",
+      "description": "画質 after the change, as configure graphics and state.options.graphics write it: preset (or custom) and the Mac's rows",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "changed": {
+      "type": "string",
+      "description": "The 画質 rows that changed, comma-separated (graphics_changed)"
+    },
+    "restart": {
+      "type": "boolean",
+      "description": "Whether a row that applies on the next launch now differs from the launch's (graphics_changed)"
+    },
     "from": {
       "type": "number"
     },
@@ -1685,6 +1700,17 @@
         }
       },
       "required": ["date", "weekday", "hour", "reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["graphics_changed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["graphics", "changed", "restart"]
     },
     {
       "properties": {
