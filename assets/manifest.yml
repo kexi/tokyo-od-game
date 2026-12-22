@@ -109,13 +109,16 @@ assets:
     purpose: 歩道を歩く人・違反を撮影する通行人の体。肩・肘・股・膝で曲がり、服と肌の色は人ごとに材質で変える。
     kind: model
     files: [public/models/human.glb]
-    generator: { script: scripts/blender/human.py, recipe: make-human-model }
+    generator:
+      script: [scripts/blender/human.py, scripts/blender/figure.py]
+      recipe: make-human-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。外部の 3D 素材は使っていない）
     license: repo
     used_by: [src/world/human.ts]
     inputs: [human-textures]
-    docs: [knowledge/car-model-blender.md]
+    docs: [knowledge/people-models.md]
+    notes: 上着 3 種・ズボン 2 種・スカート・髪型 5 種・リュックをノードで持ち、src/world/humanLook.ts が人の番号から選ぶ。
 
   - id: signals
     name: 信号機
@@ -229,14 +232,17 @@ assets:
     purpose: 交通整理・取締りに立つ制服警察官（活動服・夏服・夜光チョッキ・帽子覆いをノードで切り替える）。
     kind: model
     files: [public/models/police.glb]
-    generator: { script: scripts/blender/police.py, recipe: make-police-model }
+    generator:
+      script: [scripts/blender/police.py, scripts/blender/figure.py]
+      recipe: make-police-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。服制は警察官の服制に関する規則 別表による。旭日章・組織名は入れていない）
     license: repo
     used_by: [src/world/officer.ts]
-    inputs: [police-officer-textures, human-textures, human]
-    docs: [knowledge/street-characters-blender.md, knowledge/pursuit-and-aftermath.md]
-    notes: human.glb と同じ骨格（書き出し前に human.glb の関節位置と照合する）。路肩での停止で窓まで歩く警察官と、検問で誘導灯を振る警察官に使う（world/officer.ts が服装の変種のノードを切り替える）。
+    inputs: [police-officer-textures, human-textures]
+    docs:
+      [knowledge/street-characters-blender.md, knowledge/people-models.md, knowledge/pursuit-and-aftermath.md]
+    notes: human.glb と同じ体（figure.py）。路肩での停止で窓まで歩く警察官と、検問で誘導灯を振る警察官に使う（world/officer.ts が服装の変種のノードを切り替える）。
 
   - id: stroller
     name: ベビーカー（A 形）
@@ -314,13 +320,13 @@ assets:
     kind: model
     files: [public/models/police_shirobai.glb]
     generator:
-      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py]
+      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py, scripts/blender/figure.py]
       recipe: make-police-bike-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [police-vehicle-textures, human-textures, human]
+    inputs: [police-vehicle-textures, police-officer-textures, human-textures]
     docs: [knowledge/police-vehicles-blender.md]
 
   - id: police-rider
@@ -329,13 +335,13 @@ assets:
     kind: model
     files: [public/models/police_rider.glb]
     generator:
-      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py]
+      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py, scripts/blender/figure.py]
       recipe: make-police-bike-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）
     license: repo
     used_by: [src/world/officer.ts]
-    inputs: [police-vehicle-textures, human-textures, human]
+    inputs: [police-vehicle-textures, police-officer-textures, human-textures]
     docs: [knowledge/police-vehicles-blender.md, knowledge/pursuit-and-aftermath.md]
     notes: 白バイで止めたとき、窓まで歩いてくる隊員に使う（world/officer.ts。vehicleModels.ts が読むのは乗車姿）。
 
@@ -872,16 +878,18 @@ assets:
 
   - id: human-textures
     name: 歩行者のテクスチャ
-    purpose: 歩行者の顔・シャツ・ズボン・髪・靴。白基調のグレースケールで、色はゲームが材質で乗算して人ごとに変える。
+    purpose: 歩行者の顔・上着 3 種・ズボン・髪・靴・かばんと、その凹凸（法線）。白基調で、色はゲームが材質で乗算して人ごとに変える。
     kind: texture
-    files: [assets/human/textures/*.png]
-    generator: { script: scripts/textures/human_textures.py, recipe: make-textures }
-    made_by: agy
+    files: [assets/human/textures/*.jpg]
+    generator:
+      script: [scripts/textures/human_textures.py, scripts/textures/fields.py]
+      recipe: make-textures
+    made_by: procedural
     source: 自作（手続き生成、シード固定。外部の画像・フォントは使っていない）
     license: repo
     used_by: []
-    docs: [assets/human/textures/README.md, knowledge/car-model-blender.md]
-    notes: 顔と髪は警察官・白バイ隊員のモデルも使う。
+    docs: [assets/human/textures/README.md, knowledge/people-models.md]
+    notes: 顔・髪・ズボン・靴は警察官・白バイ隊員のモデルも使う。色あせ・毛玉・擦れ・裾の汚れを場所ごとに変えて入れてある。
 
   - id: building-textures
     name: 建物の外壁
@@ -961,20 +969,22 @@ assets:
 
   - id: police-officer-textures
     name: 警察官の制服
-    purpose: 制服警察官の活動服・ズボン（白基調で色は材質）、装備のアトラス、夜光チョッキの網。
+    purpose: 制服警察官の活動服（白基調で色は材質）、装備のアトラス、夜光チョッキの網、白バイ隊員の乗車服・長靴・ヘルメット。
     kind: texture
-    files: [assets/police/textures/*.png]
-    generator: { script: scripts/textures/police_textures.py, recipe: make-textures }
+    files: [assets/police/textures/*.jpg]
+    generator:
+      script: [scripts/textures/police_textures.py, scripts/textures/fields.py]
+      recipe: make-textures
     made_by: procedural
     source: 自作（手続き生成、シード固定。旭日章・組織名・文字なし）
     license: repo
     used_by: []
     docs: [knowledge/street-characters-blender.md]
-    notes: police-officer モデル（police.glb）に埋め込まれていて、ゲームはそのモデル経由で使う（world/officer.ts）。
+    notes: police-officer・police-rider・police-shirobai のモデルに埋め込まれていて、ゲームはそのモデル経由で使う（world/officer.ts）。
 
   - id: police-vehicle-textures
     name: 警察車両のテクスチャ
-    purpose: パトカー・覆面・白バイの塗装デカール、警光灯のレンズ、ナンバー、白バイ隊員の制服。
+    purpose: パトカー・覆面・白バイの塗装デカール、警光灯のレンズ、ナンバー。
     kind: texture
     files: [assets/police_vehicles/textures/*.png]
     generator: { script: scripts/textures/police_vehicle_textures.py, recipe: make-textures }
@@ -984,7 +994,7 @@ assets:
     used_by: []
     inputs: [noto-sans-jp]
     docs: [knowledge/police-vehicles-blender.md]
-    notes: agy への委譲ジョブ agy-1f84c7 で作った。再実行で 19 枚の MD5 が一致することを確かめてある。
+    notes: agy への委譲ジョブ agy-1f84c7 で作った。白バイ隊員の制服は police-officer-textures へ移した。
 
   - id: stroller-textures
     name: ベビーカーのテクスチャ

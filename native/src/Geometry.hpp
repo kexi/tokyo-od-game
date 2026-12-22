@@ -192,13 +192,18 @@ struct Camera {
     // with the car. Projection squares it to the line of sight, so it need not be exact.
     F3 up{0, 1, 0};
 };
-// 画質 rows the drawing reads per frame, so a replay keeps the ones it was recorded with.
+// 画質 rows the drawing reads per frame. A replay sets them anew from the settings of now (Game::frame).
 struct Effects {
     int bloom = rules::optics::defaultBloom;     // index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // index into rules::optics::blurModes
     int lensFlare = rules::optics::defaultFlare; // index into rules::optics::flareModes
     // 影: the sun's shadow map in texels, 0 for none (shadowMapSize of the 画質).
     int shadowMap = graphics::defaultShadowMap;
+    // 空の映り込み, 夜の窓 and 雨の路面 as levels, 0 the plainest to 2 the fullest (surfaceLevel of the
+    // 画質).
+    int reflections = graphics::default_reflections;
+    int windows = graphics::default_windows;
+    int wetRoads = graphics::default_wetRoads;
 };
 struct Frame {
     Camera camera;
@@ -213,7 +218,8 @@ struct Frame {
     float rainMmH = 0;
     // The windshield's drops while フロントガラスの雨粒 is on, borrowed from the Game: a Frame is
     // copied into the replay's 240 frames, and 1000 drops and a 320 × 180 field each would not fit.
-    // A replayed frame therefore shows the glass as it is now, which the replay does not step.
+    // A replayed frame therefore shows the glass as it is now, which the replay does not step, and only
+    // while the row is on now (Game::frame).
     const RainSim* glass = nullptr;
     // The tide in metres above the mean water level (Game::tideNow), for the tidal water.
     float tide = 0;
