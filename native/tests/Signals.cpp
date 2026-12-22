@@ -1989,6 +1989,103 @@ void checkCentreLine(const Catalog& catalog) {
             "1.6 m right of the line for more than 2 s is booked as 右側通行 alone, not again as はみ出し");
 }
 
+void checkCentreLineAsymmetric(const Catalog& catalog) {
+    // A yellow-lined street of `forward` lanes north and `backward` south, the line where it is painted
+    // (Road::centreLine, off the axis), a car at 20 km/h north `lead` m left of the line.
+    const auto passes = [&](int forward, int backward, float lead, float out) {
+        auto roads = pieces({0, -300}, {0, 300}, 14, 1, 19.5f, 60);
+        for (auto& road : roads) {
+            road.forward = forward;
+            road.backward = backward;
+            road.noOvertake = true;
+        }
+        const auto city = network(roads);
+        const auto& first = roadAt(city, {0, -100});
+        const float lineX = (left(first.direction()) * first.centreLine()).x;
+        require(std::abs(lineX) > 1, "the test street's centre line is off its axis");
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, overtaking(lineX + lead, lineX + out), northbound(1, lineX + lead, -200, 20), 8);
+        require(!g.accident, "the car passed by touches nothing");
+        return std::pair{countKind(g, law::Kind::centreLine), countKind(g, law::Kind::keepLeft)};
+    };
+    require(passes(2, 1, 5.25f, 1.75f) == std::pair{0, 0},
+            "out of the outer lane into the inner lane of the two-lane side (the centre on the axis, 1.75 m "
+            "left of the painted line) to pass is no はみ出し");
+    require(passes(1, 2, 3.15f, .65f) == std::pair{1, 0},
+            "on the one-lane side, past it with the centre 0.65 m left of the painted line (the body over "
+            "it, though 2.4 m left of the axis) is one はみ出し");
+}
+
+void checkCentreLineSettles(const Catalog& catalog) {
+    // A two-way street of two lanes each way with a yellow centre line; level with a car at 20 km/h at
+    // 2.7 s with the centre 0.3 m right of the line, and held there.
+    auto roads = pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto city = network(roads);
+    const auto heldOut = [](float t) {
+        return Point{keyed({{0, 4, 0}, {1, 4, 0}, {2, -.3f, 0}}, t).x, -215 + 40 / 3.6f * t};
+    };
+    const auto booked = [&](float seconds) {
+        Game g(catalog, city);
+        prepare(g);
+        passBy(g, heldOut, northbound(1, 4, -200, 20), seconds);
+        return countKind(g, law::Kind::centreLine);
+    };
+    const float level = 15 / (20 / 3.6f), settle = law::keepLeftHeldS + law::overtakeSettleAfterMs / 1000;
+    require(booked(level + settle - .1f) == 0,
+            "a pass over the line not back on its own half is not booked before HELD_MS + SETTLE_AFTER_MS");
+    require(booked(level + settle + .1f) == 1,
+            "and is booked as one はみ出し once HELD_MS + SETTLE_AFTER_MS is past, still over the line");
+}
+
+void checkOvertakeMemory() {
+    // OvertakeLaw alone on a street of two lanes each way: right behind a car (10 m ahead in its line),
+    // then level with it in the next lane, under 追越し禁止 or at a yellow centre line.
+    const auto look = [](const City& city, float t, Point p, bool jumped = false) {
+        OvertakeSample s;
+        s.p = p;
+        s.facing = {0, 1};
+        // Reach past the outer lane's 5.25 m off the axis, as the game's lawRoad does.
+        s.road = city.graph.locate(p, 10, s.facing);
+        s.seconds = t;
+        s.jumped = jumped;
+        return s;
+    };
+    const vector<Traffic::Driver> ahead{northbound(7, 5.25f, -205, 20)},
+        beside{northbound(7, 5.25f, -201, 20)};
+    const auto banned = network(under(pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60), rules::noOvertakeCode));
+    const auto banPass = [&](bool forget) {
+        OvertakeLaw law;
+        law.step(banned.graph, look(banned, 0, {5.25f, -215}), ahead);
+        if (forget)
+            law.forgetCars();
+        return law.step(banned.graph, look(banned, 1, {1.75f, -200}), beside).overtake;
+    };
+    require(banPass(false), "level with a car it was right behind is a 追越し under 追越し禁止");
+    require(!banPass(true), "after forgetCars (the traffic numbered afresh) the same number is no car it was "
+                            "behind, and drawing level with it is no 追越し");
+    auto roads = pieces({0, -300}, {0, 300}, 14, 2, 19.5f, 60);
+    for (auto& road : roads)
+        road.noOvertake = true;
+    const auto yellow = network(roads);
+    const auto linePass = [&](bool jumpBack) {
+        OvertakeLaw law;
+        law.step(yellow.graph, look(yellow, 0, {5.25f, -215}), ahead);
+        const bool atPass = law.step(yellow.graph, look(yellow, 1, {-.3f, -200}), beside).centreLine;
+        const vector<Traffic::Driver> behind{northbound(7, 5.25f, -198, 20)};
+        const bool back =
+            law.step(yellow.graph, look(yellow, 1.5f, {5.25f, -190}, jumpBack), behind).centreLine;
+        return std::pair{atPass, back};
+    };
+    require(
+        linePass(false) == std::pair{false, true},
+        "a pass with the centre 0.3 m right of the yellow line is settled as はみ出し once back on its half");
+    require(linePass(true) == std::pair{false, false},
+            "a jump while the pass waits forgets it and the sideways positions: nothing is settled");
+}
+
 void checkPilotFollows(const Catalog& catalog) {
     // A two-way street of one lane each way with a yellow centre line, a car at 20 km/h 40 m ahead.
     auto roads = pieces({0, -300}, {0, 300}, 7, 1, 19.5f, 60);
@@ -2066,5 +2163,8 @@ void checkSignals(const Catalog& catalog) {
     checkPilotHorn(catalog);
     checkOvertakeBan(catalog);
     checkCentreLine(catalog);
+    checkCentreLineAsymmetric(catalog);
+    checkCentreLineSettles(catalog);
+    checkOvertakeMemory();
     checkPilotFollows(catalog);
 }

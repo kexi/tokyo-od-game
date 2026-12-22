@@ -246,7 +246,7 @@ law_number(hornRequiredCooldownMs hornRule HORN_REQUIRED_COOLDOWN_MS)
 # per key; every key is read, and a key added there (or written another way) stops the build.
 read_rules(overtakeRule rules/street/overtake)
 string(REGEX MATCH "export const OVERTAKE = [{][^}]*[}]" overtakeTable "${overtakeRule}")
-string(REGEX MATCHALL "\n  [A-Z_]+: " overtakeKeys "${overtakeTable}")
+string(REGEX MATCHALL "\n  [A-Za-z0-9_]+: " overtakeKeys "${overtakeTable}")
 set(overtakeNames overtakeBehindM overtakeInLineM overtakeBesideM overtakeWindowMs overtakeMovingMps)
 set(overtakeBehindM BEHIND_M)
 set(overtakeInLineM IN_LINE_M)

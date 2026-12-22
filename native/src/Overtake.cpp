@@ -8,7 +8,9 @@ constexpr float never = -std::numeric_limits<float>::infinity();
 // A car on a deck above the street or on the street below a deck is no car passed. Why not flat, as the
 // Web compares them (overtake.ts setY(0)): this build's traffic also runs on the expressway decks, right
 // over the street's lanes, and the autopilot below can draw level with one. 2.25 m is the
-// level the traffic's own spacing tells cars apart by (Traffic::safeSpeed).
+// level the traffic's own spacing tells cars apart by (Traffic::safeSpeed: more than it is another level,
+// as here). Why not a name shared with Traffic: its copies of the number (TrafficSpacing.cpp, Traffic.cpp,
+// Driving.cpp) do not agree on the boundary (<, <= and >), and settling that is the traffic's own change.
 constexpr float sameLevelM = 2.25f;
 } // namespace
 
@@ -23,11 +25,12 @@ OvertakeEvents OvertakeLaw::step(const Graph& graph, const OvertakeSample& s,
         const bool twoWay = road.forward > 0 && road.backward > 0;
         // Against the road's own direction, as the Web build's align is against the segment's.
         const float align = dot(s.facing, road.direction());
-        // m.side is left of the located step; the car goes along that step or against it.
+        // Left of the centre line along the located step; the car goes along that step or against it.
+        const float side = leftOfCentreLine(road, s.road);
         const float travel = dot(s.facing, road.direction(s.road.step.sign));
         const bool isAlong = twoWay && std::abs(align) > law::overtakeAlign;
         if (isAlong)
-            offsets.push_back({now, travel < 0 ? -s.road.side : s.road.side});
+            offsets.push_back({now, travel < 0 ? -side : side});
     }
     std::erase_if(offsets, [&](const Offset& o) { return now - o.at > law::overtakeWindowMs / 1000; });
     events.centreLine = settle(now);
@@ -38,7 +41,7 @@ OvertakeEvents OvertakeLaw::step(const Graph& graph, const OvertakeSample& s,
         const bool isLight = other.pose.model == "bicycle";
         const bool isSameWay = dot(forward, s.facing) > law::overtakeAlign;
         const bool isMoving = other.speed > law::overtakeMovingMps;
-        const bool isSameLevel = std::abs(other.pose.height - s.height) < sameLevelM;
+        const bool isSameLevel = std::abs(other.pose.height - s.height) <= sameLevelM;
         // Left out of `kept`: a car that stops counting is forgotten (overtake.ts seen.delete).
         if (isLight || !isSameWay || !isMoving || !isSameLevel)
             continue;
