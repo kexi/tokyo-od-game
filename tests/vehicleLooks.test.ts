@@ -27,7 +27,7 @@ vi.mock("../src/gpu/gltf", () => ({
   },
 }));
 
-function materials(kind: "truck10t" | "bus", look?: number): Map<string, Material> {
+function materials(kind: "truck10t" | "bus" | "unmarked" | "patrol", look?: number): Map<string, Material> {
   const found = new Map<string, Material>();
   createVehicle(kind, look)?.object.traverse((o) => {
     if (o instanceof Mesh) found.set((o.material as Material).name, o.material as Material);
@@ -65,6 +65,14 @@ describe("the looks of lorries and buses", () => {
     const old = materials("bus", 2);
     expect(hex(old.get("Paint"))).not.toBe(hex(clean.get("Paint")));
     expect(old.get("Chassis")).toBe(clean.get("Chassis"));
+  });
+
+  it("paints unmarked cars in several colours, and never the black and white one", () => {
+    const cars = new Set(
+      Array.from({ length: 5 }, (_, look) => hex(materials("unmarked", look).get("Paint"))),
+    );
+    expect(cars.size).toBe(5);
+    expect(materials("patrol", 1).get("Paint")).toBe(materials("patrol", 2).get("Paint"));
   });
 
   it("keeps the model's own materials when no look is asked for", () => {

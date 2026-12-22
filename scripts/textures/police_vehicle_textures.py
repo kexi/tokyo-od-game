@@ -10,12 +10,11 @@
 # ///
 """Procedural texture generator for Tokyo Open Drive police vehicle models.
 
-Generates 17 police vehicle and motorcycle textures with reproducible procedural
+Generates the police vehicles' lamps, plates, badge and lettering with reproducible procedural
 techniques, fixed random seeds, and open-source licensed font (Noto Sans JP, SIL OFL 1.1).
 
 Usage:
     uv run scripts/textures/police_vehicle_textures.py
-    uv run scripts/textures/police_vehicle_textures.py <contact_sheet_preview.png>
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ import math
 import random
 import sys
 from pathlib import Path
-from typing import Dict
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -99,326 +97,9 @@ def find_font_for_height(
 
 
 # ----------------------------------------------------------------------
-# 1: Sedan Headlamp (512x128) - Opaque RGB
-# ----------------------------------------------------------------------
-def generate_sedan_headlamp(width: int = 512, height: int = 128) -> Image.Image:
-    """Generate sleek LED headlamp: dark chrome housing, top DRL strip, 3 square projectors.
-
-    u=0 is outer (fender side), u=1 is inner (grille side).
-    """
-    img = Image.new("RGBA", (width, height), (16, 18, 22, 255))
-    draw = ImageDraw.Draw(img)
-
-    # Dark chrome housing background with subtle horizontal reflector facets
-    for y in range(height):
-        for x in range(width):
-            # Subtle gradient: slightly darker towards fender (outer, x=0) and bottom
-            grad_x = 0.85 + 0.3 * (x / width)
-            grad_y = 0.8 + 0.4 * math.sin((y / height) * math.pi)
-            rib = 1.0 + 0.08 * math.sin(y * 0.45)
-            shade = int(22 * grad_x * grad_y * rib)
-            img.putpixel((x, y), (shade, shade + 2, shade + 6, 255))
-
-    # Reflector horizontal chrome ribs behind projector area
-    for y in range(24, height - 20, 8):
-        draw.line([(15, y), (width - 15, y)], fill=(48, 54, 64, 255), width=2)
-        draw.line([(15, y + 1), (width - 15, y + 1)], fill=(12, 14, 18, 255), width=1)
-
-    # 3 Projector units (square crystal LED projectors)
-    # Positions distributed horizontally across u=0.25 to u=0.75
-    proj_centers_x = [140, 256, 372]
-    proj_cy = 72
-    pw, ph = 64, 48
-
-    for cx in proj_centers_x:
-        # Outer metal mounting bezel
-        draw.rounded_rectangle(
-            [cx - pw // 2 - 4, proj_cy - ph // 2 - 4, cx + pw // 2 + 4, proj_cy + ph // 2 + 4],
-            radius=6,
-            fill=(38, 42, 50, 255),
-            outline=(120, 130, 145, 255),
-            width=2,
-        )
-        # Inner dark chamber
-        draw.rounded_rectangle(
-            [cx - pw // 2, proj_cy - ph // 2, cx + pw // 2, proj_cy + ph // 2],
-            radius=4,
-            fill=(14, 16, 20, 255),
-            outline=(60, 68, 80, 255),
-            width=1,
-        )
-        # Concentric glass lens shading
-        for r_step in range(16, 2, -2):
-            t = r_step / 16.0
-            cr = int(35 + 110 * (1.0 - t))
-            cg = int(55 + 150 * (1.0 - t))
-            cb = int(95 + 160 * (1.0 - t))
-            draw.rounded_rectangle(
-                [cx - r_step * 1.5, proj_cy - r_step * 1.1, cx + r_step * 1.5, proj_cy + r_step * 1.1],
-                radius=3,
-                fill=(cr, cg, cb, 255),
-            )
-        # White-hot LED core highlight
-        draw.rounded_rectangle(
-            [cx - 8, proj_cy - 5, cx + 8, proj_cy + 5],
-            radius=2,
-            fill=(240, 250, 255, 255),
-        )
-
-    # White LED Daytime Running Light (DRL) strip along the top edge
-    # Outer (x=20) to Inner (x=495) with a sharp modern kink at the outer corner
-    ss = 4
-    drl_layer = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
-    ddraw = ImageDraw.Draw(drl_layer)
-
-    drl_pts = [
-        (22 * ss, 70 * ss),
-        (35 * ss, 24 * ss),
-        (488 * ss, 22 * ss),
-    ]
-    ddraw.line(drl_pts, fill=(255, 255, 255, 255), width=7 * ss, joint="curve")
-    ddraw.line(drl_pts, fill=(255, 255, 255, 255), width=4 * ss, joint="curve")
-
-    drl_small = drl_layer.resize((width, height), resample=Image.Resampling.LANCZOS)
-    drl_glow = drl_small.filter(ImageFilter.GaussianBlur(radius=3.0))
-
-    img = Image.alpha_composite(img, drl_glow)
-    img = Image.alpha_composite(img, drl_small)
-
-    # Dark outer border
-    fdraw = ImageDraw.Draw(img)
-    fdraw.rectangle([0, 0, width - 1, height - 1], outline=(25, 28, 32, 255), width=3)
-
-    return img.convert("RGB")
-
-
-# ----------------------------------------------------------------------
-# 2: Sedan Taillamp (512x128) - Opaque RGB
-# ----------------------------------------------------------------------
-def generate_sedan_taillamp(width: int = 512, height: int = 128) -> Image.Image:
-    """Generate sleek horizontal LED taillamp: ruby red lens, 2-3 LED light guides, smoked inner.
-
-    u=0 is outer (fender side), u=1 is inner (trunk/grille side).
-    """
-    img = Image.new("RGBA", (width, height), (40, 8, 12, 255))
-
-    # Base red reflector background with horizontal prism fluting and inner smoke gradient
-    for y in range(height):
-        for x in range(width):
-            # u=0 outer is vivid ruby red, u=1 inner becomes smoked dark red
-            smoke_factor = 1.0 - 0.45 * max(0.0, (x / width - 0.4) / 0.6)
-            grid_x = (x // 6) % 2
-            grid_y = (y // 6) % 2
-            flute = 18 if grid_x == grid_y else 0
-            vert_curve = math.sin((y / height) * math.pi) ** 0.8
-            r_val = int(min(255, (85 + flute + int(40 * vert_curve)) * smoke_factor))
-            g_val = int(min(255, (10 + flute * 0.15) * smoke_factor))
-            b_val = int(min(255, (14 + flute * 0.2) * smoke_factor))
-            img.putpixel((x, y), (r_val, g_val, b_val, 255))
-
-    draw = ImageDraw.Draw(img)
-    # Reflector grid lines
-    for y in range(10, height - 10, 8):
-        draw.line([(10, y), (width - 10, y)], fill=(120, 16, 22, 180), width=1)
-
-    # 3 Horizontal LED light guides (neon tube style)
-    ss = 4
-    tube_layer = Image.new("RGBA", (width * ss, height * ss), (0, 0, 0, 0))
-    tdraw = ImageDraw.Draw(tube_layer)
-
-    guide_ys = [34, 64, 94]
-    for gy in guide_ys:
-        pts = [
-            (24 * ss, gy * ss),
-            (488 * ss, gy * ss),
-        ]
-        # Main intense red light
-        tdraw.line(pts, fill=(255, 36, 48, 255), width=6 * ss)
-        # Hot central core
-        tdraw.line(pts, fill=(255, 180, 180, 255), width=2 * ss)
-
-    # Side return at outer edge (u=0 fender wrap)
-    c_pts = [
-        (36 * ss, 34 * ss),
-        (20 * ss, 64 * ss),
-        (36 * ss, 94 * ss),
-    ]
-    tdraw.line(c_pts, fill=(255, 40, 50, 255), width=6 * ss, joint="curve")
-    tdraw.line(c_pts, fill=(255, 190, 190, 255), width=2 * ss, joint="curve")
-
-    tube_small = tube_layer.resize((width, height), resample=Image.Resampling.LANCZOS)
-    tube_glow = tube_small.filter(ImageFilter.GaussianBlur(radius=3.2))
-
-    img = Image.alpha_composite(img, tube_glow)
-    img = Image.alpha_composite(img, tube_small)
-
-    # Outer border
-    fdraw = ImageDraw.Draw(img)
-    fdraw.rectangle([0, 0, width - 1, height - 1], outline=(30, 8, 12, 255), width=3)
-
-    return img.convert("RGB")
-
-
-# ----------------------------------------------------------------------
-# 3: Sedan Grille (256x128) - Opaque RGB
-# ----------------------------------------------------------------------
-def generate_sedan_grille(width: int = 256, height: int = 128) -> Image.Image:
-    """Generate glossy black hexagonal honeycomb mesh with 4px chrome outer border."""
-    img = Image.new("RGBA", (width, height), (16, 18, 20, 255))
-    draw = ImageDraw.Draw(img)
-
-    # Hexagonal honeycomb pattern
-    hex_r = 10.0
-    dx = hex_r * math.sqrt(3)
-    dy = hex_r * 1.5
-    cols = int(width / dx) + 3
-    rows = int(height / dy) + 3
-
-    for r in range(-1, rows):
-        for c in range(-1, cols):
-            offset_x = (dx / 2.0) if (r % 2 != 0) else 0.0
-            cx = c * dx + offset_x
-            cy = r * dy
-
-            pts = []
-            for i in range(6):
-                ang = math.radians(60 * i + 30)
-                px = cx + hex_r * math.cos(ang)
-                py = cy + hex_r * math.sin(ang)
-                pts.append((px, py))
-
-            # Dark cell interior
-            draw.polygon(pts, fill=(10, 11, 13, 255), outline=(28, 30, 34, 255), width=2)
-            # Top-edge glossy highlights
-            high_pts = [pts[3], pts[4], pts[5]]
-            draw.line(high_pts, fill=(68, 74, 84, 255), width=1)
-
-    # 4px Chrome border
-    chrome_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    cdraw = ImageDraw.Draw(chrome_layer)
-
-    # Outer chrome frame
-    cdraw.rectangle([0, 0, width - 1, height - 1], outline=(140, 146, 156, 255), width=4)
-    # Bright inner bevel
-    cdraw.rectangle([1, 1, width - 2, height - 2], outline=(210, 216, 226, 255), width=1)
-    cdraw.rectangle([3, 3, width - 4, height - 4], outline=(80, 85, 95, 255), width=1)
-
-    img = Image.alpha_composite(img, chrome_layer)
-    return img.convert("RGB")
-
-
-# ----------------------------------------------------------------------
-# 4: Sedan Wheel (256x256) - Opaque RGB
-# ----------------------------------------------------------------------
-def generate_sedan_wheel(width: int = 256, height: int = 256) -> Image.Image:
-    """Generate 10-spoke silver alloy wheel: dark grey background, silver center cap, 5 lug nuts."""
-    img = Image.new("RGBA", (width, height), (24, 26, 30, 255))
-    draw = ImageDraw.Draw(img)
-
-    cx, cy = width // 2, height // 2
-    r_outer = width // 2 - 1  # 127 px (incircle rim outer)
-    r_rim_inner = 112
-
-    # Dark background behind spokes (brake disc / shadow)
-    for y in range(height):
-        for x in range(width):
-            dist = math.hypot(x - cx, y - cy)
-            if dist <= r_outer:
-                # Radial brushed metal effect for dark brake rotor area
-                shade = int(28 + 6 * math.sin(dist * 0.8) + random.uniform(-2, 2))
-                img.putpixel((x, y), (shade, shade + 2, shade + 4, 255))
-
-    # Outer silver rim band
-    for r in range(r_rim_inner, r_outer):
-        t = (r - r_rim_inner) / float(r_outer - r_rim_inner)
-        shade = int(140 + 80 * t)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(shade, shade + 3, shade + 8, 255), width=1)
-
-    # 10 Spokes (silver alloy)
-    num_spokes = 10
-    spoke_w = 9.0
-
-    spoke_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    sdraw = ImageDraw.Draw(spoke_layer)
-
-    for i in range(num_spokes):
-        ang_rad = 2 * math.pi * i / num_spokes
-        cos_a = math.cos(ang_rad)
-        sin_a = math.sin(ang_rad)
-        norm_x = -sin_a
-        norm_y = cos_a
-
-        p_hub1 = (cx + norm_x * (spoke_w * 0.7), cy + norm_y * (spoke_w * 0.7))
-        p_hub2 = (cx - norm_x * (spoke_w * 0.7), cy - norm_y * (spoke_w * 0.7))
-        p_rim1 = (
-            cx + cos_a * r_rim_inner + norm_x * (spoke_w * 1.1),
-            cy + sin_a * r_rim_inner + norm_y * (spoke_w * 1.1),
-        )
-        p_rim2 = (
-            cx + cos_a * r_rim_inner - norm_x * (spoke_w * 1.1),
-            cy + sin_a * r_rim_inner - norm_y * (spoke_w * 1.1),
-        )
-
-        sdraw.polygon([p_hub1, p_rim1, p_rim2, p_hub2], fill=(185, 190, 198, 255))
-        # Spoke center highlight ridge
-        sdraw.line(
-            [(cx + cos_a * 36, cy + sin_a * 36), (cx + cos_a * r_rim_inner, cy + sin_a * r_rim_inner)],
-            fill=(225, 230, 238, 255),
-            width=2,
-        )
-        # Spoke shadow edge
-        sdraw.line([p_hub2, p_rim2], fill=(110, 115, 124, 255), width=1)
-
-    img = Image.alpha_composite(img, spoke_layer)
-    draw = ImageDraw.Draw(img)
-
-    # Center Hub
-    hub_r = 38
-    draw.ellipse(
-        [cx - hub_r, cy - hub_r, cx + hub_r, cy + hub_r],
-        fill=(160, 165, 172, 255),
-        outline=(100, 105, 112, 255),
-        width=2,
-    )
-
-    # 5 Lug Nuts
-    num_nuts = 5
-    nut_dist = 24
-    for i in range(num_nuts):
-        ang = 2 * math.pi * i / num_nuts - math.pi / 2
-        nx = cx + nut_dist * math.cos(ang)
-        ny = cy + nut_dist * math.sin(ang)
-        # Hex lug nut recess
-        draw.ellipse([nx - 6, ny - 6, nx + 6, ny + 6], fill=(45, 48, 54, 255))
-        draw.ellipse(
-            [nx - 4, ny - 4, nx + 4, ny + 4],
-            fill=(195, 200, 208, 255),
-            outline=(130, 135, 142, 255),
-            width=1,
-        )
-        draw.point([(nx - 1, ny - 1), (nx, ny - 1)], fill=(240, 245, 255, 255))
-
-    # Center Cap (Plain silver, no logo)
-    cap_r = 16
-    draw.ellipse(
-        [cx - cap_r, cy - cap_r, cx + cap_r, cy + cap_r],
-        fill=(190, 195, 202, 255),
-        outline=(120, 125, 132, 255),
-        width=2,
-    )
-    draw.ellipse(
-        [cx - (cap_r - 2), cy - (cap_r - 2), cx + (cap_r - 2), cy + (cap_r - 2)],
-        outline=(220, 225, 235, 255),
-        width=1,
-    )
-
-    return img.convert("RGB")
-
-
-# ----------------------------------------------------------------------
 # 5: Patrol Door Decal (1024x256) - RGBA Transparent
 # ----------------------------------------------------------------------
-def generate_patrol_door(width: int = 1024, height: int = 256) -> Image.Image:
+def patrol_door(width: int = 1024, height: int = 256) -> Image.Image:
     """Generate 'PATROL' side door decal in black (#111111), height ~60%, centered, wide tracking."""
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -442,7 +123,7 @@ def generate_patrol_door(width: int = 1024, height: int = 256) -> Image.Image:
 # ----------------------------------------------------------------------
 # 6: Patrol Rear Decal (512x128) - RGBA Transparent
 # ----------------------------------------------------------------------
-def generate_patrol_rear(width: int = 512, height: int = 128) -> Image.Image:
+def patrol_rear(width: int = 512, height: int = 128) -> Image.Image:
     """Generate 'PATROL' rear bumper decal in white (#F4F4F0), height ~65%, centered."""
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -466,7 +147,7 @@ def generate_patrol_rear(width: int = 512, height: int = 128) -> Image.Image:
 # ----------------------------------------------------------------------
 # 7: Patrol Roof Decal (512x256) - RGBA Transparent
 # ----------------------------------------------------------------------
-def generate_patrol_roof(width: int = 512, height: int = 256) -> Image.Image:
+def patrol_roof(width: int = 512, height: int = 256) -> Image.Image:
     """Generate rooftop patrol number '27' in black (#111111), height ~85%, centered."""
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -947,105 +628,6 @@ def generate_shirobai_wheel(width: int = 512, height: int = 256) -> Image.Image:
 
 
 # ----------------------------------------------------------------------
-# Contact Sheet Generator
-# ----------------------------------------------------------------------
-def generate_contact_sheet(textures: Dict[str, Image.Image], output_path: Path) -> None:
-    """Generate a clean contact sheet preview for all 17 police vehicle textures."""
-    sheet_w, sheet_h = 1600, 1700
-    sheet = Image.new("RGBA", (sheet_w, sheet_h), (24, 26, 30, 255))
-    draw = ImageDraw.Draw(sheet)
-
-    title_font = get_noto_font(30, bold=True)
-    section_font = get_noto_font(18, bold=True)
-    label_font = get_noto_font(13, bold=True)
-    sub_font = get_noto_font(11, bold=False)
-
-    # Header
-    draw.text(
-        (40, 24),
-        "TOKYO OPEN DRIVE — Police Vehicle Texture Sheet",
-        font=title_font,
-        fill=(240, 245, 252, 255),
-    )
-    draw.text(
-        (40, 64),
-        "Procedural textures for Patrol Car, Unmarked Cruiser, Shirobai Motorcycle",
-        font=sub_font,
-        fill=(155, 168, 182, 255),
-    )
-    draw.line([(40, 88), (sheet_w - 40, 88)], fill=(55, 60, 70, 255), width=2)
-
-    # Section Headers
-    draw.text((40, 100), "A. Sedan (Patrol & Unmarked Common)", font=section_font, fill=(180, 210, 245, 255))
-    draw.text((40, 310), "B. Patrol Car (Decals & Equipment)", font=section_font, fill=(180, 210, 245, 255))
-    draw.text((40, 750), "C. Unmarked Cruiser & Beacon", font=section_font, fill=(180, 210, 245, 255))
-    draw.text((40, 960), "D. Shirobai Motorcycle", font=section_font, fill=(180, 210, 245, 255))
-
-    # Layout entries: (filename, x, y, max_w, max_h, title)
-    items = [
-        # Sedan (Common)
-        ("sedan_headlamp.png", 40, 130, 360, 90, "1. sedan_headlamp.png (512x128)"),
-        ("sedan_taillamp.png", 430, 130, 360, 90, "2. sedan_taillamp.png (512x128)"),
-        ("sedan_grille.png", 820, 130, 220, 110, "3. sedan_grille.png (256x128)"),
-        ("sedan_wheel.png", 1070, 100, 180, 180, "4. sedan_wheel.png (256x256)"),
-        # Patrol Car
-        ("patrol_door.png", 40, 340, 600, 150, "5. patrol_door.png (1024x256)"),
-        ("patrol_rear.png", 670, 340, 300, 75, "6. patrol_rear.png (512x128)"),
-        ("patrol_roof.png", 1000, 340, 260, 130, "7. patrol_roof.png (512x256)"),
-        ("patrol_badge.png", 1290, 340, 110, 110, "8. patrol_badge.png (128x128)"),
-        ("patrol_lightbar.png", 40, 550, 480, 120, "9. patrol_lightbar.png (512x128)"),
-        ("patrol_speaker.png", 550, 550, 220, 110, "10. patrol_speaker.png (256x128)"),
-        ("patrol_plate.png", 800, 550, 240, 120, "11. patrol_plate.png (512x256)"),
-        ("red_lens.png", 1070, 550, 110, 110, "12. red_lens.png (128x128)"),
-        # Unmarked Cruiser
-        ("unmarked_plate.png", 40, 780, 260, 130, "13. unmarked_plate.png (512x256)"),
-        # Shirobai
-        ("shirobai_plate.png", 40, 990, 250, 135, "14. shirobai_plate.png (460x250)"),
-        ("shirobai_box_side.png", 320, 990, 260, 130, "15. shirobai_box_side.png (512x256)"),
-        ("shirobai_box_top.png", 610, 990, 130, 130, "16. shirobai_box_top.png (256x256)"),
-        ("shirobai_wheel.png", 770, 990, 280, 140, "17. shirobai_wheel.png (512x256)"),
-    ]
-
-    for name, x, y, max_dw, max_dh, caption in items:
-        if name not in textures:
-            continue
-        img_item = textures[name]
-
-        # Checkerboard background for transparent textures
-        checker = Image.new("RGBA", (max_dw, max_dh), (36, 38, 44, 255))
-        cdraw = ImageDraw.Draw(checker)
-        sq = 12
-        for cy in range(0, max_dh, sq):
-            for cx in range(0, max_dw, sq):
-                if (cx // sq + cy // sq) % 2 == 0:
-                    cdraw.rectangle([cx, cy, cx + sq - 1, cy + sq - 1], fill=(48, 52, 60, 255))
-
-        iw, ih = img_item.size
-        scale = min(max_dw / iw, max_dh / ih)
-        target_w = max(1, int(iw * scale))
-        target_h = max(1, int(ih * scale))
-        resized = img_item.resize((target_w, target_h), resample=Image.Resampling.LANCZOS)
-
-        paste_x = (max_dw - target_w) // 2
-        paste_y = (max_dh - target_h) // 2
-        checker.paste(resized, (paste_x, paste_y), mask=resized if resized.mode == "RGBA" else None)
-        cdraw.rectangle([0, 0, max_dw - 1, max_dh - 1], outline=(65, 72, 84, 255), width=1)
-
-        sheet.paste(checker, (x, y))
-        draw.text((x, y + max_dh + 4), caption, font=label_font, fill=(225, 235, 245, 255))
-        draw.text(
-            (x, y + max_dh + 20),
-            f"{iw}x{ih} px | {img_item.mode}",
-            font=sub_font,
-            fill=(145, 155, 170, 255),
-        )
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet.save(str(output_path), "PNG", optimize=True)
-    print(f"[OK] Saved contact sheet: {output_path}")
-
-
-# ----------------------------------------------------------------------
 # Main Execution Entry Point
 # ----------------------------------------------------------------------
 def main() -> None:
@@ -1054,15 +636,7 @@ def main() -> None:
     print("Generating police vehicle textures for Tokyo Open Drive...")
 
     generators = {
-        # Sedan (Common)
-        "sedan_headlamp.png": generate_sedan_headlamp,
-        "sedan_taillamp.png": generate_sedan_taillamp,
-        "sedan_grille.png": generate_sedan_grille,
-        "sedan_wheel.png": generate_sedan_wheel,
         # Patrol Car
-        "patrol_door.png": generate_patrol_door,
-        "patrol_rear.png": generate_patrol_rear,
-        "patrol_roof.png": generate_patrol_roof,
         "patrol_badge.png": generate_patrol_badge,
         "patrol_lightbar.png": generate_patrol_lightbar,
         "patrol_speaker.png": generate_patrol_speaker,
@@ -1077,22 +651,14 @@ def main() -> None:
         "shirobai_wheel.png": generate_shirobai_wheel,
     }
 
-    textures: Dict[str, Image.Image] = {}
-
     for filename, gen_fn in generators.items():
         img = gen_fn()
-        textures[filename] = img
         out_path = OUTPUT_DIR / filename
         img.save(str(out_path), "PNG", optimize=True)
         file_size_kb = out_path.stat().st_size / 1024
         print(f"  -> Saved {out_path.name} ({img.width}x{img.height}, {img.mode}, {file_size_kb:.1f} KB)")
 
-    if len(sys.argv) > 1:
-        contact_sheet_path = Path(sys.argv[1])
-        print(f"\nGenerating contact sheet preview at {contact_sheet_path}...")
-        generate_contact_sheet(textures, contact_sheet_path)
-
-    print("\nAll 17 police vehicle textures generated successfully!")
+    print("\nAll police vehicle textures generated successfully!")
 
 
 if __name__ == "__main__":
