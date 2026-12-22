@@ -400,6 +400,10 @@ make-car-textures:
 make-vehicle-wear-textures preview="":
     uv run scripts/textures/vehicle_wear.py {{ preview }}
 
+# 街の物に世界の位置で重ねる汚れと錆のタイル（assets/wear/textures/wear_tile.png）を手続き生成し直す
+make-wear-tile:
+    uv run scripts/textures/wear_tile.py
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
@@ -544,6 +548,7 @@ make-textures:
     uv run scripts/textures/police_vehicle_textures.py
     uv run scripts/textures/police_wear.py
     uv run scripts/textures/bike_wear.py
+    uv run scripts/textures/wear_tile.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
@@ -662,6 +667,7 @@ make-kerbside-models:
     pnpm exec oxfmt assets/kerbside/parts.json
     uv run scripts/textures/vending_textures.py
     uv run scripts/textures/streetside_textures.py
+    uv run scripts/textures/street_wear.py
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）

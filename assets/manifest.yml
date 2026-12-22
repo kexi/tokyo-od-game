@@ -902,13 +902,16 @@ assets:
       狭い交差点のカーブミラー（支柱と鏡 1 枚）。ゲームが部品ごとにインスタンス描画し、色を 1 つずつ変える。
     kind: model
     files: [public/models/kerbside.glb]
-    generator: { script: scripts/blender/kerbside_parts.py, recipe: make-kerbside-models }
+    generator:
+      script:
+        [scripts/blender/kerbside_parts.py, scripts/blender/street_common.py, scripts/blender/bike_common.py]
+      recipe: make-kerbside-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。寸法は普通自転車・軽自動車の規格の内側と、自販機・室外機・ゴミ集積ボックス・ポスト・カーブミラーの一般的な大きさの仮定。外部の 3D 素材・写真は使わず、飲料メーカー・自動車メーカー・家電メーカーの名前・ロゴ・車種の形、郵便の印は入れていない。ナンバープレートは無地）
     license: repo
     used_by: [src/world/kerbside.ts, native/src/Assets.cpp]
-    inputs: [kerbside-parts-spec, vending-display, streetside-signs]
-    docs: [knowledge/kerbside.md]
+    inputs: [kerbside-parts-spec, vending-display, streetside-signs, street-parts-wear]
+    docs: [knowledge/kerbside.md, knowledge/street-things-models.md]
     notes: 寸法は assets/kerbside/parts.json（src/world/kerbsideSpec.ts から生成）から読み、はみ出す部品があればスクリプトが止まる。glb の extras の specSha256 にその SHA-256 を書く。普通車は car.glb の CarLow を使う。
 
   - id: kerbside-parts-spec
@@ -940,14 +943,53 @@ assets:
     name: 道端の物の図柄（のぼり・立て看板・日よけ・シャッター・商品の札）
     purpose: 店先ののぼり 2 種（赤地に「営業中」、黄地に「大売出し」）、A 型の立て看板の黒板（本日のおすすめ・品書き 3 行・営業中）、日よけの布 3 種、シャッターの板と「定休日」の紙、商品の札（特売・100円）、木箱の側面、工事中の標示板とコーンバーの縞、タクシーのりばの板、架空の町の周辺案内図、無地の色見本。kerbside-parts に埋め込む（1 枚の 2048×1024、マスの位置は scripts/textures/streetside_cells.py）。
     kind: texture
-    files: [assets/kerbside/textures/streetside_signs.png]
-    generator: { script: scripts/textures/streetside_textures.py, recipe: make-kerbside-models }
+    files: [assets/kerbside/textures/streetside_signs.jpg]
+    generator:
+      script: [scripts/textures/streetside_textures.py, scripts/textures/streetside_cells.py]
+      recipe: make-kerbside-models
     made_by: procedural
     source: 自作（Pillow で描画。文字は一般名詞の「営業中」「大売出し」「本日のおすすめ」「ランチ」「日替わり定食」「コーヒー」「定休日」「特売」「工事中」「タクシーのりば」「周辺案内図」「駅」「現在地」と値段だけで、店・メーカーの名前・ロゴは無い。文字は Noto Sans JP を画像に描いたもの）
     license: repo
     used_by: []
     inputs: [noto-sans-jp]
     docs: [knowledge/kerbside.md]
+
+  - id: street-parts-wear
+    name: 道端の物の使い込んだ表面
+    purpose: 塗った鉄板・亜鉛めっき・樹脂・素焼き・木・葉・網などの見本を並べた 1 枚と粗さ、軽ワゴンの車体を 5 方向から見た塗装とガラスと粗さ。錆・色あせ・雨の筋・擦り傷つき。kerbside-parts に埋め込み、部品はそれぞれ見本の別の場所を使う。
+    kind: texture
+    files:
+      - assets/kerbside/textures/street_parts.jpg
+      - assets/kerbside/textures/street_parts_rough.jpg
+      - assets/kerbside/textures/kei_skin.jpg
+      - assets/kerbside/textures/kei_rough.jpg
+    generator:
+      script:
+        [
+          scripts/textures/street_wear.py,
+          scripts/textures/streetside_cells.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-kerbside-models
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。写真・実在のロゴは使っていない）
+    license: repo
+    used_by: []
+    docs: [knowledge/street-things-models.md]
+
+  - id: wear-tile
+    name: 街の物に重ねる汚れと錆のタイル
+    purpose: 赤にほこりのむら、緑に雨だれ、青に錆びやすさを入れた 4.8 m 四方の継ぎ目のない絵。世界の位置で貼るので、同じモデルでも立つ場所ごとに汚れ方が違う。
+    kind: texture
+    files: [assets/wear/textures/wear_tile.png]
+    generator: { script: scripts/textures/wear_tile.py, recipe: make-wear-tile }
+    made_by: procedural
+    source: 自作（手続き生成、シード固定）
+    license: repo
+    used_by: [src/world/streetWear.ts]
+    docs: [knowledge/street-things-models.md]
 
   - id: sign-textures
     name: 道路標識の図柄

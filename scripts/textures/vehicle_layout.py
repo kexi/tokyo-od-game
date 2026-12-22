@@ -161,6 +161,32 @@ SALOON = Layout(
     wide=2048,
 )
 
+# scripts/blender/kerbside_parts.py: the 軽ワゴン that stands by the road, y from the ground.
+KEI = Layout(
+    name="kei",
+    z0=-1.70,
+    z1=1.70,
+    y0=0.16,
+    y1=1.75,
+    half=0.72,
+    wheels=(1.08, -1.14),
+    hub_y=0.28,
+    arch=0.325,
+    belt=((-1.7, 0.99), (1.7, 0.96)),
+    shuts=(0.86, 0.02, -0.80),
+    handles=((0.12, 0.86), (-0.10, 0.86)),
+    fuel=(-1.32, 0.80),
+    tailgate=(0.52, 0.55),
+    bonnet=(1.60, 0.54),
+    roof=(-1.5, 0.75),
+    exhaust=(0.42, 0.20),
+    bow=(0.09, 0.03),
+    cowl=1.22,
+    screen=(-1.62, -1.5),
+    seats=(0.0, -0.8),
+    wide=1024,
+)
+
 # scripts/blender/truck.py: y from the ground (the trucks', the bus's and the ambulance's origin).
 WING_VAN = Layout(
     name="truck10t",

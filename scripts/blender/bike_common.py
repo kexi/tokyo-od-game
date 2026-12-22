@@ -19,7 +19,6 @@ from vehicle_layout import CELLS, PARTS, PARTS_PER_M, WHEEL, WHEEL_CELLS  # noqa
 
 BIKE = os.path.join(hc.ROOT, "assets", "motorbike", "textures")
 RIM_R = 0.216  # 17 inches
-NAMES = list(CELLS)
 MARGIN = 5  # texels kept free at a cell's edge
 
 
@@ -58,15 +57,21 @@ def curve(points, steps=5):
 def cell_uv(cells, size, name, a, b):
     """The uv of a share (a, b; b up) of a cell."""
     x0, y0, x1, y1 = cells[name]
-    return (x0 + a * (x1 - x0)) / size, 1 - (y1 - b * (y1 - y0)) / size
+    wide, tall = size if isinstance(size, tuple) else (size, size)
+    return (x0 + a * (x1 - x0)) / wide, 1 - (y1 - b * (y1 - y0)) / tall
 
 
 class Bike(hc.Mesh):
     """A hc.Mesh that also takes the name of a cell of the parts' picture for a material. Every part (one
     call) lies at a place of its own in its cell, so that no two of them are worn alike."""
 
+    # Its picture (street_common.py has another): the cells, the texels across and up, how many to a metre, and the
+    # material that shows it.
+    cells, sheet, per_m, stuff = CELLS, (PARTS, PARTS), PARTS_PER_M, "Parts"
+
     def __init__(self, seed=1):
         super().__init__()
+        self.names = list(self.cells)
         self.cell = self.bm.faces.layers.int.new("cell")
         self.part = self.bm.faces.layers.int.new("part")
         self.metric = self.bm.faces.layers.int.new("metric")  # its uv is in metres already
@@ -74,12 +79,12 @@ class Bike(hc.Mesh):
         self.rng = random.Random(seed)
 
     def slot(self, mat):
-        return super().slot("Parts" if mat in CELLS else mat)
+        return super().slot(self.stuff if mat in self.cells else mat)
 
     def face(self, verts, mat, uvs=None, facing=None, smooth=False, metric=False):
         f = super().face(verts, mat, uvs=uvs, facing=facing, smooth=smooth)
-        if mat in CELLS:
-            f[self.cell] = NAMES.index(mat) + 1
+        if mat in self.cells:
+            f[self.cell] = self.names.index(mat) + 1
             f[self.part] = self.count
             f[self.metric] = int(metric)
         return f
@@ -124,7 +129,7 @@ class Bike(hc.Mesh):
                 if whole:
                     u0, u1 = along[i] / along[-1], along[i + 1] / along[-1]
                     uvs = [
-                        cell_uv(CELLS, PARTS, mat, 0.01 + 0.98 * u, 0.02 + 0.96 * v)
+                        cell_uv(self.cells, self.sheet, mat, 0.01 + 0.98 * u, 0.02 + 0.96 * v)
                         for u, v in ((u0, k / segs), (u0, (k + 1) / segs), (u1, (k + 1) / segs), (u1, k / segs))
                     ]
                 else:
@@ -230,7 +235,7 @@ class Bike(hc.Mesh):
         self.count += 1
         for f in self.bm.faces:
             if f.material_index == slot and not f[self.cell] and not f[self.placed]:
-                f[self.cell], f[self.part] = NAMES.index(mat) + 1, self.count
+                f[self.cell], f[self.part] = self.names.index(mat) + 1, self.count
 
     def lay(self):
         """Lays the parts' picture: each part within its own cell, shrunk only if it is larger."""
@@ -240,7 +245,7 @@ class Bike(hc.Mesh):
             if f[self.cell]:
                 groups.setdefault((f[self.cell], f[self.part]), []).append(f)
         for (cell, _), faces in groups.items():
-            x0, y0, x1, y1 = CELLS[NAMES[cell - 1]]
+            x0, y0, x1, y1 = self.cells[self.names[cell - 1]]
             wide, tall = x1 - x0 - 2 * MARGIN, y1 - y0 - 2 * MARGIN
             spots = []
             for f in faces:
@@ -251,14 +256,14 @@ class Bike(hc.Mesh):
                         spots.append((loop, *vc.flat_of(f.normal, loop.vert.co)))
             a0, a1 = min(s[1] for s in spots), max(s[1] for s in spots)
             b0, b1 = min(s[2] for s in spots), max(s[2] for s in spots)
-            ka = min(PARTS_PER_M, wide / max(1e-6, a1 - a0))
-            kb = min(PARTS_PER_M, tall / max(1e-6, b1 - b0))
+            ka = min(self.per_m, wide / max(1e-6, a1 - a0))
+            kb = min(self.per_m, tall / max(1e-6, b1 - b0))
             da = self.rng.random() * (wide - (a1 - a0) * ka)
             db = self.rng.random() * (tall - (b1 - b0) * kb)
             for loop, a, b in spots:
                 x = x0 + MARGIN + da + (a - a0) * ka
                 y = y1 - MARGIN - db - (b - b0) * kb
-                loop[self.uv].uv = (x / PARTS, 1 - y / PARTS)
+                loop[self.uv].uv = (x / self.sheet[0], 1 - y / self.sheet[1])
             for f in faces:
                 f[self.placed] = 1
 
