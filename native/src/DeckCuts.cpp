@@ -69,6 +69,15 @@ void DeckCuts::add(const Json& chunk, const std::function<bool(Point)>& within) 
     spent += std::chrono::steady_clock::now() - began;
 }
 
+vector<DeckCut> DeckCuts::near(Point p, float reach) const {
+    vector<DeckCut> found;
+    cells.visit(p, reach, [&](int id) {
+        const auto& cut = points[size_t(id)];
+        if (distance(cut.p, p) <= reach)
+            found.push_back(cut);
+    });
+    return found;
+}
 bool DeckCuts::lower(Building& building) const {
     const auto& box = building.box;
     const auto size = box.hi - box.lo;

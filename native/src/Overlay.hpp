@@ -22,6 +22,7 @@ struct AtlasLayout {
 };
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
+struct ToolbarPicture;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -47,6 +48,9 @@ class Overlay {
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
+    // How many times the toolbar's buttons were drawn anew rather than copied (the tests check the kept
+    // picture is used, and redrawn when a button changes).
+    int toolbarDrawn() const { return toolbarRedraws; }
 
   private:
     float w = fullHD.width, h = fullHD.height;
@@ -55,6 +59,9 @@ class Overlay {
     Rect field{}, map{}, atlas{};
     Point center{};
     float scale = 1;
+    // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
+    std::shared_ptr<ToolbarPicture> toolbarPicture;
+    int toolbarRedraws = 0;
     struct Painter;
 };
 } // namespace tokyo

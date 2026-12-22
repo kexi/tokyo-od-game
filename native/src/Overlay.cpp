@@ -1,7 +1,11 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
+#include "Keys.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "Toolbar.hpp"
+#include "ToolbarRules.hpp"
+#include <chrono>
 #include <unordered_set>
 
 namespace tokyo {
@@ -50,12 +54,20 @@ AtlasLayout atlasLayout(float w, float h, bool wide) {
     out.credit = {m.x + m.w - 340, m.y + m.h - 30, 330, 22};
     return out;
 }
+// The toolbar as last drawn (Painter::toolbar) and what it showed.
+struct ToolbarPicture {
+    string key;
+    string settled; // the key without the pointer
+    std::shared_ptr<CGImage> image;
+};
 struct Overlay::Painter {
     Overlay& ui;
     const Game& game;
     Canvas& paint;
     float w, h;
     bool editing;
+    // Bitmap pixels per HUD unit (logicalSize's ratio).
+    float ratio;
     bool region(Rect r, Action action, int parameter = 0) {
         ui.buttons.push_back({r, action, parameter});
         return r.contains(ui.mouse.x * w, ui.mouse.z * h);
@@ -420,16 +432,17 @@ struct Overlay::Painter {
             paint.circle(centerX - 68, row - 31, 4.5f, colour);
             paint.text(text, centerX + 6, row - 25, 15, colour, Font::Strong, Middle, 133);
         }
-        if (!seat || game.walking) {
-            button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, "M");
-            button({centerX - unit, row, unit - 6, 38}, game.walking ? "乗車" : "自動",
-                   game.walking ? Action::Door : Action::Pilot,
-                   game.walking     ? "Q"
-                   : game.prefs.ccd ? "A"
-                                    : "J",
+        // The toolbar has these four among its buttons, so it takes their place rather than doubling them.
+        const bool bottomButtons = !game.prefs.toolbar && (!seat || game.walking);
+        if (bottomButtons) {
+            // Their keys from the key table, as the toolbar's keycaps.
+            const auto cap = [&](Action action) { return string(keyCap(action, game.prefs.ccd)); };
+            const auto ride = game.walking ? Action::Door : Action::Pilot;
+            button({centerX - 2 * unit, row, unit - 6, 38}, "ナビ", Action::Nav, cap(Action::Nav));
+            button({centerX - unit, row, unit - 6, 38}, game.walking ? "乗車" : "自動", ride, cap(ride),
                    pilot);
-            button({centerX, row, unit - 6, 38}, "視点", Action::Camera, "C");
-            button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, "1");
+            button({centerX, row, unit - 6, 38}, "視点", Action::Camera, cap(Action::Camera));
+            button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, cap(Action::Help));
         }
         if (game.record.points >= 6) {
             plate({w - 245, 129, 217, 39}, 11);
@@ -438,6 +451,107 @@ struct Overlay::Painter {
         }
         if (game.environment.loading)
             loaded({left + 12, 96, 275, 2.5f});
+        if (toolbarVisible(game))
+            toolbar();
+    }
+    // The toolbar (toolbar.ts): a button per action with its key on a keycap, as #hud-toolbar draws it.
+    // Why not Painter::button: its margins leave a 120-wide button three characters of label.
+    // The buttons are drawn into a picture of their own, kept until a button lights, the pointer moves
+    // onto another one or the size changes, and the HUD copies that picture in. Why not draw them on
+    // every HUD redraw: 29 buttons' labels and keycaps took the HUD's 30 redraws a second from about
+    // 2.4 ms to 4.1 ms each at 1920 × 1080 (knowledge/metal-desktop.md).
+    void toolbar() {
+        const auto layout = toolbarLayout(w, h, game.walking);
+        const ToolCell* tip = nullptr;
+        string key = std::to_string(w) + "x" + std::to_string(h) + "@" + std::to_string(ratio) +
+                     (game.prefs.ccd ? "c" : "w") + (game.walking ? "f" : "d");
+        string settled = key;
+        Rect area = layout.cells.front().bounds;
+        for (const auto& cell : layout.cells) {
+            const bool hot = region(cell.bounds, cell.tool.action);
+            // Both, as toolButton colours a lit button under the pointer apart from an unlit one. Why not
+            // one letter for the pointer and the light together: a switch pressed with the pointer still
+            // on it kept its old picture until the pointer left.
+            key += hot ? 'h' : '.';
+            const char lit = toolbarActive(game, cell.tool.action) ? 'l' : '.';
+            key += lit;
+            settled += lit;
+            if (hot)
+                tip = &cell;
+            const auto& r = cell.bounds;
+            const float right = std::max(area.x + area.w, r.x + r.w),
+                        bottom = std::max(area.y + area.h, r.y + r.h);
+            area.x = std::min(area.x, r.x);
+            area.y = std::min(area.y, r.y);
+            area.w = right - area.x;
+            area.h = bottom - area.y;
+        }
+        // On whole pixels, so the picture is copied 1:1 rather than resampled.
+        const float left = std::floor((area.x - 1) * ratio) / ratio,
+                    top = std::floor((area.y - 1) * ratio) / ratio;
+        const int pixelsW = int(std::ceil((area.x + area.w + 1 - left) * ratio)),
+                  pixelsH = int(std::ceil((area.y + area.h + 1 - top) * ratio));
+        const Rect shown = {left, top, float(pixelsW) / ratio, float(pixelsH) / ratio};
+        const bool stale = !ui.toolbarPicture || ui.toolbarPicture->key != key;
+        if (stale) {
+            const auto began = std::chrono::steady_clock::now();
+            Canvas picture(pixelsW, pixelsH, ratio, nullptr, 0);
+            picture.translate(-left, -top);
+            for (const auto& cell : layout.cells)
+                toolButton(picture, cell, &cell == tip);
+            const bool settledChanged = !ui.toolbarPicture || ui.toolbarPicture->settled != settled;
+            ui.toolbarPicture = std::make_shared<ToolbarPicture>(
+                ToolbarPicture{key, settled, std::shared_ptr<CGImage>(picture.snapshot(), CGImageRelease)});
+            ++ui.toolbarRedraws;
+            // Only when a button lights, the size, the keys or walking change. Why not on every redraw
+            // here: the pointer crossing the buttons redraws on nearly each of the HUD's 30 redraws a
+            // second, and a line per redraw would bury the log; a hover redraw costs the same as these.
+            if (settledChanged)
+                log("toolbar_drawn", {{"buttons", layout.cells.size()},
+                                      {"wide", layout.wide},
+                                      {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                         std::chrono::steady_clock::now() - began)
+                                                         .count()}});
+        }
+        paint.image(ui.toolbarPicture->image.get(), {0, 0, float(pixelsW), float(pixelsH)}, shown);
+        if (!tip)
+            return;
+        // The button's title (the Web's tooltip) on a plate to its left, as the pointer rests on it.
+        const auto text = toolTip(tip->tool, game.prefs.ccd);
+        const float width = std::min(Canvas::textWidth(text, 13, Font::Strong) + 24, area.x - 40);
+        const auto& r = tip->bounds;
+        const float plateX = area.x - 10 - width;
+        plate({plateX, r.y, width, r.h}, 8, .94f);
+        paint.text(text, plateX + 12, r.midY() + 13 * .36f, 13, white, Font::Strong, Start, width - 24);
+    }
+    void toolButton(Canvas& canvas, const ToolCell& cell, bool hot) const {
+        namespace style = tokyo::toolbar;
+        const auto& r = cell.bounds;
+        const auto action = cell.tool.action;
+        const bool lit = toolbarActive(game, action);
+        const auto fg = lit ? ink : hot ? accent : white;
+        const auto bg = lit ? accent : hot ? 0x265260 : ink;
+        canvas.rect(r, bg, lit ? 1 : .87f, 7);
+        canvas.border(r, hot ? accent : white, hot ? .68f : .18f, 1, 7);
+        const auto key = string(keyCap(action, game.prefs.ccd));
+        float labelRight = r.x + r.w - style::padding;
+        if (!key.empty()) {
+            // The kbd's box as CSS lays it (content-box): min-width or the key, then padding and border;
+            // its height from the text's line (CSS normal, about 1.2 em).
+            const float content = std::max(style::keySize * style::keyMinEm,
+                                           Canvas::textWidth(key, style::keySize, Font::Mono));
+            const float capW = content + 2 * (style::keyPadX + style::keyBorder);
+            const float capH = style::keySize * 1.2f + 2 * style::keyPadY + style::keyBorder + style::keyEdge;
+            const Rect cap = {labelRight - capW, r.midY() - capH / 2, capW, capH};
+            canvas.border(cap, fg, style::keyBorderAlpha, style::keyBorder, style::keyRadius);
+            canvas.rect({cap.x, cap.y + cap.h - style::keyEdge, cap.w, style::keyEdge}, fg,
+                        style::keyBorderAlpha, 1);
+            canvas.text(key, cap.midX(), cap.midY() + style::keySize * .35f, style::keySize, fg, Font::Mono,
+                        Middle, 0, style::keyOpacity);
+            labelRight = cap.x - style::labelGap;
+        }
+        canvas.text(cell.tool.label, r.x + style::padding, r.midY() + style::textSize * .36f, style::textSize,
+                    fg, Font::Strong, Start, labelRight - r.x - style::padding);
     }
     void panel(Rect box, const string& title, const string& subtitle = "", bool back = true) {
         paint.rect({0, 0, w, h}, 0x020a13, .52f);
@@ -552,6 +666,7 @@ struct Overlay::Painter {
             {"音量", num(prefs.volume * 10) + " %", Action::Volume},
             {"ナビ音声", on(prefs.speech), Action::Speech},
             {"ミニマップ", on(prefs.map), Action::MiniMap},
+            {"ツールバー", on(prefs.toolbar), Action::Toolbar},
         };
         // Two cells a row; the box grows with the rows until it would touch the edges of the virtual
         // canvas (860 high), and from there the rows move closer. Why not a fixed pitch: the ninth row
@@ -995,7 +1110,7 @@ void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_
     w = size.w;
     h = size.h;
     Canvas paint(width, height, size.ratio, pixels, pitch);
-    Painter context{*this, game, paint, w, h, editing};
+    Painter context{*this, game, paint, w, h, editing, size.ratio};
     context.render();
 }
 bool Overlay::activate(Game& game, float u, float v) const {
