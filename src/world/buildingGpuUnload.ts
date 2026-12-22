@@ -6,12 +6,8 @@ import type { BufferGeometry, Object3D } from "../gpu";
  * materials stay until the tile leaves the CPU cache (the dispose-model handler in buildings.ts
  * disposes them then). The parent plugin's visibility events, deferral and GPU LRU are kept as they are.
  *
- * Why not the library's own unloadTileFromGPU: it disposes the material too. three (0.186) drops a
- * material's render objects on its dispose event (RenderObject.onMaterialDispose), and with the last
- * of them the shared node-builder state (NodeManager.delete), so every cached building shown again
- * rebuilt its façade shader; the sun's shadow copy of the material (src/render/stableShadow.ts) goes
- * on the same event, and its shadow-pass shader was rebuilt too. A geometry's dispose only clears
- * the render objects' attributes.
+ * Why not the library's own unloadTileFromGPU: it disposes the material too, and a disposed façade
+ * material no longer hears of 夜の窓 (facade.ts), so a building shown again would keep its old windows.
  */
 export class BuildingGpuUnloadPlugin extends UnloadTilesPlugin {
   unloadTileFromGPU(scene: Object3D | null): boolean {

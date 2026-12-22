@@ -346,8 +346,7 @@ export class BuildingFacadePlugin {
       // the façade attribute uncounted. Counted, it added ~27 % and the LRU trimmed the cached town
       // to its minimum after a warp, so a warp back reloaded it. attach() puts the same attribute
       // back on load-model; the GPU buffer the compile made for it stays the renderer's, which lets
-      // go of it with the geometry (three's Geometries reads the render object's attribute list
-      // too, not only the geometry's).
+      // go of it with the geometry.
       else for (const mesh of meshes) mesh.geometry.deleteAttribute("facade");
       const isCurrent = this.pending.get(tile) === controller;
       if (isCurrent) this.pending.delete(tile);

@@ -7,7 +7,7 @@ type Compiler = {
 /**
  * Prepare the actual tile's shaders before the tile loader exposes its ECEF scene: drawn for the
  * first time inside a frame while no other tile held them, the façade's node material build stalled
- * that frame (11–27 ms for the 8 buildings of scripts/qa/building-shader-parity.html).
+ * that frame (11–27 ms for 8 buildings, knowledge/building-shader-performance.md).
  * Why the tile itself, in the real scene with the real camera, not a stand-in mesh as the far
  * skyline's compileFar: the pipeline depends on the tile's own attribute layout (the id attribute's
  * name, interleaving) and the scene's lights and shadows, and a stand-in that differs builds a cache
