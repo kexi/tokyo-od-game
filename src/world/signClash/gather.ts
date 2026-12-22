@@ -3,12 +3,15 @@ import { Box3, Matrix3, Matrix4, Vector3, type InstancedMesh } from "../../gpu";
 import type { LocalFrame } from "../../geo/frame";
 import type { CrosswalkMouths } from "../crosswalkMouths";
 import type { DeckOverhead } from "../deckOverhead";
-import { buildingProbe, deckSlabs } from "./probes";
+import type { KerbLine } from "../kerbLine";
+import type { RoadGraph } from "../roads";
+import { buildingProbe, carriagewayDepth, deckSlabs } from "./probes";
 import {
   checkSignClashes,
   countByRule,
   partClass,
   SIGN_CLASH_RULES,
+  SIGN_FAMILIES,
   type ClashPart,
   type ClashRuleId,
   type ClashWorld,
@@ -116,6 +119,10 @@ export type SignClashOptions = {
   decks: DeckOverhead | null;
   /** The crosswalks' mouths (TrafficControl.crosswalkMouths), null without them: X5 finds nothing. */
   mouths: CrosswalkMouths | null;
+  /** The streets and the kerb drawn along them, null without a network: X6 finds nothing. */
+  streets: { graph: RoadGraph; kerb: KerbLine } | null;
+  /** The railway viaducts' decks (RailViaducts.slabsAt). */
+  railSlabsAt: NonNullable<ClashWorld["railSlabsAt"]>;
   world: RAPIER.World;
   /** The building tiles' colliders standing now (Buildings.tileColliders). */
   colliders: readonly RAPIER.Collider[];
@@ -128,7 +135,7 @@ export type SignClashOptions = {
 
 export type SignClashReport = {
   rules: Array<{ id: ClashRuleId; title: string; unit: string; limit: number; count: number }>;
-  /** Parts and signs looked at: all of them for X1・X2・X5, those within `radius` for X3・X4. */
+  /** Parts and signs looked at: all of them but for X3・X4, those within `radius` for X3・X4. */
   checked: {
     parts: number;
     signs: Record<SignFamily, number>;
@@ -141,26 +148,40 @@ export type SignClashReport = {
 };
 
 const signsOf = (parts: readonly ClashPart[]): Record<SignFamily, number> => {
-  const seen: Record<SignFamily, Set<string>> = {
-    plate: new Set(),
-    guide: new Set(),
-    deck: new Set(),
-    signal: new Set(),
-    lamp: new Set(),
-  };
-  for (const p of parts) seen[p.family].add(p.sign);
-  return {
-    plate: seen.plate.size,
-    guide: seen.guide.size,
-    deck: seen.deck.size,
-    signal: seen.signal.size,
-    lamp: seen.lamp.size,
-  };
+  const seen = new Map<SignFamily, Set<string>>(SIGN_FAMILIES.map((f) => [f, new Set()]));
+  for (const p of parts) seen.get(p.family)?.add(p.sign);
+  return Object.fromEntries(SIGN_FAMILIES.map((f) => [f, seen.get(f)?.size ?? 0])) as Record<
+    SignFamily,
+    number
+  >;
 };
 
+/** An upright post's box (a pole, a trunk): its foot, its radius and height. */
+export function postPart(
+  family: SignFamily,
+  sign: string,
+  role: string,
+  foot: { x: number; y: number; z: number },
+  radius: number,
+  height: number,
+): ClashPart {
+  return {
+    sign,
+    family,
+    role,
+    cls: partClass(role),
+    centre: { x: foot.x, y: foot.y + height / 2, z: foot.z },
+    half: [
+      { x: radius, y: 0, z: 0 },
+      { x: 0, y: height / 2, z: 0 },
+      { x: 0, y: 0, z: radius },
+    ],
+  };
+}
+
 /**
- * The rules over the signs standing now: the decks and the crosswalks' mouths everywhere, the
- * buildings near the player.
+ * The rules over the signs standing now: the decks, the crosswalks' mouths, the carriageways and the
+ * railway's viaducts everywhere, the buildings near the player.
  */
 export function signClashReport(o: SignClashOptions): SignClashReport {
   const near = o.parts.filter((p) => Math.hypot(p.centre.x - o.focus.x, p.centre.z - o.focus.z) <= o.radius);
@@ -176,7 +197,14 @@ export function signClashReport(o: SignClashOptions): SignClashReport {
   const inMouths = mouths
     ? checkSignClashes({ parts: o.parts, world: { mouthDepth: (x, z) => mouths.into(x, z).depth } })
     : [];
-  const violations = [...onDecks, ...inBuildings, ...inMouths];
+  const inRoads = o.streets
+    ? checkSignClashes({
+        parts: o.parts,
+        world: { roadDepth: carriagewayDepth(o.streets.graph, o.streets.kerb) },
+      })
+    : [];
+  const inRail = checkSignClashes({ parts: o.parts, world: { railSlabsAt: o.railSlabsAt } });
+  const violations = [...onDecks, ...inBuildings, ...inMouths, ...inRoads, ...inRail];
   const counts = countByRule(violations);
   return {
     rules: SIGN_CLASH_RULES.map((r) => ({

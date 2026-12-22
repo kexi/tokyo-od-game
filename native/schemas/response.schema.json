@@ -1110,6 +1110,53 @@
           "required": ["gates", "open"],
           "additionalProperties": false
         },
+        "toolbar": {
+          "type": "object",
+          "description": "The toolbar (toolbar.ts): whether the HUD draws it (the road with the HUD and options.toolbar on, not from the driver's seat nor under an opaque loading screen), whether every button shows in the wide columns (wherever they fit between the plates and the speedometer, which the HUD's 1100 × 860 or more always leaves room for), and the buttons drawn, in order, none while hidden",
+          "properties": {
+            "visible": {
+              "type": "boolean"
+            },
+            "wide": {
+              "type": "boolean"
+            },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "The Web's action name (toolbar.ts ITEMS)"
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "What the keycap reads in the current key layout, empty for none"
+                  },
+                  "active": {
+                    "type": "boolean",
+                    "description": "The button's switch is on (drawn lit)"
+                  },
+                  "x": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "The button's centre across the last capture's size, as click takes it"
+                  },
+                  "y": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
+                },
+                "required": ["id", "key", "active", "x", "y"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["visible", "wide", "buttons"],
+          "additionalProperties": false
+        },
         "glass": {
           "type": "object",
           "description": "Water on the windshield (rainGlass.ts's RainSim), stepped each tick from the driver's seat while options.rainGlass is on, as the Web steps it in its cockpit only; other views leave it as it was",
@@ -1312,6 +1359,10 @@
             "farLights": {
               "enum": ["full", "simple", "off"]
             },
+            "toolbar": {
+              "type": "boolean",
+              "description": "設定 › ツールバー (configure toolbar)"
+            },
             "graphics": {
               "type": "object",
               "description": "画質: preset (custom when no preset matches every row) and the Mac's rows as strings (configure graphics), the drawable's pixel budget, and whether a row that applies on the next launch changed since this launch",
@@ -1354,6 +1405,7 @@
             "motionBlur",
             "lensFlare",
             "farLights",
+            "toolbar",
             "graphics"
           ],
           "additionalProperties": false
@@ -1513,6 +1565,7 @@
         "options",
         "optics",
         "farLights",
+        "toolbar",
         "accident",
         "tripCount",
         "weekday",

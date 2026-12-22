@@ -1,7 +1,8 @@
-import { Mesh, type Object3D } from "../gpu";
+import { type Material, Mesh, MeshStandardMaterial, type Object3D } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
+import { wearStroller } from "./propWear";
 
 /**
  * The stroller (A 形) pushed by some of the street crowd: public/models/stroller.glb from
@@ -67,7 +68,30 @@ export type StrollerModel = {
   rearWheels: [Object3D, Object3D];
 };
 
-let template: Object3D | null = null;
+/** Looks a stroller can have: one is scraped on this side, the next on that. */
+const LOOKS = 5;
+let looks: Object3D[] = [];
+let made = 0;
+
+/** The template with its own copies of the materials, worn in the places of look `turn`. */
+function lookOf(template: Object3D, turn: number): Object3D {
+  const look = template.clone(true);
+  const own = new Map<Material, Material>();
+  const worn = (m: Material): Material => {
+    if (!(m instanceof MeshStandardMaterial)) return m;
+    let copy = own.get(m);
+    if (!copy) {
+      const c = m.clone();
+      wearStroller(c, turn);
+      own.set(m, (copy = c));
+    }
+    return copy;
+  };
+  look.traverse((o) => {
+    if (o instanceof Mesh) o.material = Array.isArray(o.material) ? o.material.map(worn) : worn(o.material);
+  });
+  return look;
+}
 
 /**
  * Loads stroller.glb once. A failure is logged and leaves strollers out (hasStrollerModel false): the
@@ -87,7 +111,7 @@ export async function loadStrollerModel(): Promise<void> {
       // the retiring of a stroller left standing must never dispose it.
       o.userData.shared = true;
     });
-    template = stroller;
+    looks = Array.from({ length: LOOKS }, (_, turn) => lookOf(stroller, turn));
   } catch (error) {
     warn("stroller_load_failed", { error: String(error) });
   }
@@ -95,13 +119,13 @@ export async function loadStrollerModel(): Promise<void> {
 
 /** Whether stroller.glb has loaded (createStroller works). */
 export function hasStrollerModel(): boolean {
-  return template !== null;
+  return looks.length > 0;
 }
 
-/** A stroller of its own (sharing the template's geometry and materials). */
+/** A stroller of its own (sharing its look's geometry and materials). */
 export function createStroller(): StrollerModel {
-  if (!template) throw new Error("loadStrollerModel() has not loaded stroller.glb");
-  const object = template.clone(true);
+  if (looks.length === 0) throw new Error("loadStrollerModel() has not loaded stroller.glb");
+  const object = looks[made++ % looks.length].clone(true);
   const part = (name: string) => {
     const o = object.getObjectByName(name);
     if (!o) throw new Error(`stroller.glb has no ${name}`);

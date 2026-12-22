@@ -77,6 +77,8 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   pipelines_compiled: { durationMs: 1840 },
   pipelines_skipped: { setting: "off" },
   kerbside_model_failed: { error: "Error: x" },
+  chain_parts_model_failed: { error: "Error: x" },
+  street_gear_model_failed: { error: "Error: x" },
   precompile_failed: { error: "Error: x" },
   rooftop_model_failed: { error: "Error: x" },
   monorail_model_failed: { error: "Error: x" },

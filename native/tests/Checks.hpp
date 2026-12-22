@@ -26,6 +26,8 @@ void measureOfflineRoutes(const tokyo::Catalog& catalog);
 void checkRainGlass();
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).
 void checkGraphics(const tokyo::Catalog& catalog);
+// The toolbar and the key table it reads its keycaps from (Settings.cpp).
+void checkToolbar(const tokyo::Catalog& catalog);
 void checkArrival(const tokyo::Catalog& catalog, const tokyo::City& city);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).

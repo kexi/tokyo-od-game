@@ -957,6 +957,15 @@
     "durationUs": {
       "type": "integer"
     },
+    "buttons": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Toolbar buttons drawn anew (toolbar_drawn)."
+    },
+    "wide": {
+      "type": "boolean",
+      "description": "Whether the toolbar shows every button in the wide columns (toolbar_drawn)."
+    },
     "slots": {
       "type": "integer",
       "minimum": 0,
@@ -1951,6 +1960,10 @@
     {
       "properties": { "event": { "enum": ["map_tiles_ready"] }, "level": { "const": "info" } },
       "required": ["visible", "loaded", "failed", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["toolbar_drawn"] }, "level": { "const": "info" } },
+      "required": ["buttons", "wide", "durationUs"]
     },
     {
       "properties": {

@@ -1,4 +1,5 @@
 import { Color, Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
+import { wearFittings } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
@@ -78,6 +79,7 @@ export async function loadVehicleModels(): Promise<void> {
           // Lettering on a side is read at a slant (PATROL on the doors): without this it is a smear.
           for (const m of [o.material].flat()) {
             if (m instanceof MeshStandardMaterial && m.map) m.map.anisotropy = 4;
+            wearFittings(m);
           }
         });
         templates.set(kind, { scene: gltf.scene, size });

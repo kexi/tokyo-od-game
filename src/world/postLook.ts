@@ -8,7 +8,7 @@ import {
   SRGBColorSpace,
   TextureLoader,
 } from "../gpu";
-import { attribute, varying } from "../gpu/shader";
+import { attribute, positionGeometry, varying, vec3 } from "../gpu/shader";
 import colourUrl from "../../assets/posts/textures/post_parts.jpg?url";
 import roughUrl from "../../assets/posts/textures/post_parts_rough.jpg?url";
 import { texturedParts } from "./modelParts";
@@ -47,28 +47,50 @@ const load = (url: string) => {
   return t;
 };
 
-/** `stands`: the mesh's y is metres over what it stands on, so that mud splashes its foot. */
-function wornMaterial(stands: boolean): MeshStandardNodeMaterial {
+/**
+ * Standing: the mesh's y is metres over what it stands on, so that mud splashes its foot. Swinging: it moves (a
+ * crossing's arm, 1 m of it stretched to about 5), so its dirt is laid by its own coordinates.
+ */
+type Hold = "standing" | "hung" | "swinging";
+const LOOK_NAMES: Record<Hold, string> = {
+  standing: "WornStanding",
+  hung: "WornHung",
+  swinging: "WornSwinging",
+};
+
+function wornMaterial(hold: Hold): MeshStandardNodeMaterial {
   const map = load(colourUrl);
   map.colorSpace = SRGBColorSpace;
   const rough = load(roughUrl);
   const m = new MeshStandardNodeMaterial({ map, roughness: 1, metalness: 1 });
   m.roughnessMap = m.metalnessMap = rough;
-  m.name = stands ? "WornStanding" : "WornHung";
-  weathered(m, { dirt: DIRT, rust: varying(attribute(RUST, "float")), splash: stands });
+  m.name = LOOK_NAMES[hold];
+  weathered(m, {
+    dirt: DIRT,
+    rust: varying(attribute(RUST, "float")),
+    splash: hold === "standing",
+    ...(hold === "swinging" ? { on: varying(positionGeometry).mul(vec3(5, 1, 1)) } : {}),
+  });
   return m;
 }
-const materials = new Map<boolean, MeshStandardNodeMaterial>();
+const materials = new Map<Hold, MeshStandardNodeMaterial>();
 /** Made on first use, and once: every model shares it. */
-function sharedMaterial(stands: boolean): MeshStandardNodeMaterial {
-  const known = materials.get(stands);
+function sharedMaterial(hold: Hold): MeshStandardNodeMaterial {
+  const known = materials.get(hold);
   if (known) return known;
-  const made = wornMaterial(stands);
-  materials.set(stands, made);
+  const made = wornMaterial(hold);
+  materials.set(hold, made);
   return made;
 }
 
-const isWorn = (name: string) => name.startsWith("Worn");
+/** For who writes the worn parts of many things into one mesh: the material, and what it reads at each vertex. */
+export const wornStuff = {
+  material: () => sharedMaterial("hung"),
+  attribute: RUST,
+  rustOf: (materialName: string): number => RUSTS[materialName] ?? 0,
+} as const;
+
+export const isWorn = (name: string) => name.startsWith("Worn");
 
 export type LookPart = { geometry: BufferGeometry; material: Material };
 
@@ -76,7 +98,7 @@ export type LookPart = { geometry: BufferGeometry; material: Material };
  * The meshes of a node of one of these models, in the node's own frame: its worn stuff as one part, first,
  * and each other material (a sign's face, a lens) as a part of its own, as the glb has it.
  */
-export function postParts(root: Object3D, { stands = false } = {}): LookPart[] {
+export function postParts(root: Object3D, { stands = false, swings = false } = {}): LookPart[] {
   const parts = texturedParts(root);
   const worn = parts.filter(({ material }) => isWorn(material.name));
   if (worn.length === 0) return parts;
@@ -87,7 +109,7 @@ export function postParts(root: Object3D, { stands = false } = {}): LookPart[] {
   }
   const geometry = worn.length > 1 ? mergeGeometries(worn.map((p) => p.geometry))! : worn[0].geometry;
   return [
-    { geometry, material: sharedMaterial(stands) },
+    { geometry, material: sharedMaterial(swings ? "swinging" : stands ? "standing" : "hung") },
     ...parts.filter(({ material }) => !isWorn(material.name)),
   ];
 }

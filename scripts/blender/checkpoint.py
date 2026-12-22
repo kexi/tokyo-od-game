@@ -82,16 +82,25 @@ def cone_radius(y):
 
 def build_cone():
     m = Mesh(["ConeRed", "ConeReflective", "ConeBase"])
-    m.box((0.0, 0.02, 0.0), (0.38, 0.04, 0.38), "ConeBase")
-    heights = [0.04, BANDS[0][0], BANDS[0][1], BANDS[1][0], BANDS[1][1], 0.66]
-    reflective = {1, 3}  # ring intervals that are bands
+    m.box((0.0, 0.02, 0.0), (0.38, 0.04, 0.38), "ConeBase", bevel=0.014, segs=3)
+    for x in (-1, 1):
+        for z in (-1, 1):
+            m.box((x * 0.15, 0.006, z * 0.15), (0.06, 0.012, 0.06), "ConeBase", bevel=0.004)  # feet
+    m.tube((0, 0.036, 0), (0, 0.052, 0), 0.158, 0.146, "ConeBase", segs=32)  # collar that holds the cone
+    # The sleeves are slipped over the cone: a step at each edge, 2 mm proud.
+    steps = [0.04]
+    for low, high in BANDS:
+        steps += [low, low + 0.001, high - 0.001, high]
+    heights = [*steps, 0.66]
+    reflective = {2, 6}  # ring intervals that are bands
 
     def mat_of(_theta, k):
         return "ConeReflective" if k in reflective else "ConeRed"
 
-    spec = [(y, cone_radius(y), cone_radius(y), 0.0, 0.0) for y in heights]
-    spec.append((0.70, 0.032, 0.032, 0.0, 0.0))  # rolled lip at the top
-    m.loft(spec, 20, "ConeRed", mat_of=mat_of, cap_bottom=False, cap_top=True)
+    proud = {k: 0.002 for i in reflective for k in (i, i + 1)}
+    spec = [(y, *(cone_radius(y) + proud.get(k, 0.0),) * 2, 0.0, 0.0) for k, y in enumerate(heights)]
+    spec += [(y, r, r, 0.0, 0.0) for y, r in ((0.668, 0.032), (0.69, 0.0335), (0.70, 0.03))]  # rolled lip
+    m.loft(spec, 32, "ConeRed", mat_of=mat_of, cap_bottom=False, cap_top=True)
     shift(m, "Cone")
     return m.obj("Cone", None, at("Cone"), smooth=True)
 
@@ -106,7 +115,10 @@ def build_cone_bar():
     for i in range(pieces):
         x0 = -length / 2 + i * step
         mat = "BarYellow" if i % 2 == 0 else "BarBlack"
-        m.tube((x0, 0.0, 0.0), (x0 + step, 0.0, 0.0), r, r, mat, segs=10, caps=i in (0, pieces - 1))
+        m.tube((x0, 0.0, 0.0), (x0 + step, 0.0, 0.0), r, r, mat, segs=16, caps=i in (0, pieces - 1))
+    for s in (-1, 1):
+        # The loops that drop over the cones.
+        m.tube((s * 0.86, 0.004, 0), (s * 0.9, 0.004, 0), 0.03, 0.03, "BarBlack", segs=16)
     shift(m, "ConeBar")
     return m.obj("ConeBar", None, at("ConeBar"), smooth=True)
 
@@ -116,10 +128,14 @@ def build_cone_bar():
 
 def build_baton():
     m = Mesh(["BatonGrip", "BatonLight"])
-    m.tube((0.0, 0.0, 0.0), (0.0, 0.14, 0.0), 0.02, 0.021, "BatonGrip", segs=12)
-    m.tube((0.0, 0.14, 0.0), (0.0, 0.16, 0.0), 0.024, 0.024, "BatonGrip", segs=12)  # collar
-    m.tube((0.0, 0.16, 0.0), (0.0, 0.53, 0.0), 0.018, 0.018, "BatonLight", segs=12, caps=False)
-    m.ellipsoid((0.0, 0.53, 0.0), (0.018, 0.02, 0.018), "BatonLight", segs=12, rows=4)
+    m.tube((0.0, 0.0, 0.0), (0.0, 0.14, 0.0), 0.02, 0.021, "BatonGrip", segs=20)
+    for k in range(6):
+        y = 0.025 + k * 0.017
+        m.tube((0, y, 0), (0, y + 0.007, 0), 0.0225, 0.0225, "BatonGrip", segs=20)  # ribs
+    m.box((0, 0.125, 0.021), (0.012, 0.018, 0.008), "BatonLight", bevel=0.003)  # switch
+    m.tube((0.0, 0.14, 0.0), (0.0, 0.16, 0.0), 0.024, 0.024, "BatonGrip", segs=20)  # collar
+    m.tube((0.0, 0.16, 0.0), (0.0, 0.53, 0.0), 0.018, 0.018, "BatonLight", segs=20, caps=False)
+    m.ellipsoid((0.0, 0.53, 0.0), (0.018, 0.02, 0.018), "BatonLight", segs=20, rows=8)
     shift(m, "Baton")
     return m.obj("Baton", None, at("Baton"), smooth=True)
 
@@ -155,9 +171,25 @@ def build_sign():
             mid = (outer[k] + outer[j]) / 2
             centre = sum(outer, Vector()) / 4
             m.face([o[k], o[j], i[j], i[k]], "SignFrame", facing=mid - centre)
-    m.box((0.0, height + 0.005, 0.0), (SIGN_W + 0.02, 0.03, 0.06), "SignFrame")  # hinge rail
+    m.box((0.0, height + 0.005, 0.0), (SIGN_W + 0.02, 0.03, 0.06), "SignFrame", bevel=0.008)  # hinge rail
+    for side in (1, -1):
+        # Stiles and rails round each board, rubber feet, and the chain that stops it from opening.
+        lean = Matrix.Rotation(-side * slope, 3, "X")
+        for x in (-SIGN_W / 2, SIGN_W / 2):
+            mid = Vector((x, height / 2, side * (FOOT_Z + TOP_Z) / 2))
+            m.box(mid, (0.022, SIGN_H, 0.026), "SignFrame", rot=lean, bevel=0.006)
+            m.box((x, 0.012, side * FOOT_Z), (0.034, 0.024, 0.04), "SignFrame", bevel=0.007)
+        for t in (0.012, 0.985):
+            at_z = side * (FOOT_Z + (TOP_Z - FOOT_Z) * t)
+            m.box((0, height * t, at_z), (SIGN_W, 0.022, 0.026), "SignFrame", rot=lean, bevel=0.006)
+    for x in (-SIGN_W / 2 + 0.03, SIGN_W / 2 - 0.03):
+        z = FOOT_Z - (FOOT_Z - TOP_Z) * 0.3
+        m.tube((x, height * 0.3, z - 0.01), (x, height * 0.27, 0), 0.004, 0.004, "SignFrame", segs=6)
+        m.tube((x, height * 0.27, 0), (x, height * 0.3, 0.01 - z), 0.004, 0.004, "SignFrame", segs=6)
     shift(m, "Sign")
-    return m.obj("Sign", None, at("Sign"), smooth=False)
+    ob = m.obj("Sign", None, at("Sign"), smooth=True)
+    pc.mark_sharp(ob, 35)
+    return ob
 
 
 # ---------------------------------------------------------------------------- Lamp
@@ -165,12 +197,18 @@ def build_sign():
 
 def build_lamp():
     m = Mesh(["LampStand", "LampRed"])
-    m.loft([(0.0, 0.17, 0.17, 0.0, 0.0), (0.05, 0.16, 0.16, 0.0, 0.0)], 16, "LampStand")  # weighted base
-    m.tube((0.0, 0.05, 0.0), (0.0, 0.88, 0.0), 0.016, 0.016, "LampStand", segs=10)
-    m.tube((0.0, 0.88, 0.0), (0.0, 0.905, 0.0), 0.075, 0.075, "LampStand", segs=16)
+    base = ((0.0, 0.17), (0.03, 0.172), (0.045, 0.165), (0.055, 0.14), (0.062, 0.04), (0.08, 0.026))
+    m.loft([(y, r, r, 0.0, 0.0) for y, r in base], 32, "LampStand")  # weighted base
+    m.tube((0.0, 0.05, 0.0), (0.0, 0.88, 0.0), 0.016, 0.016, "LampStand", segs=16)
+    m.tube((0, 0.45, 0), (0, 0.52, 0), 0.021, 0.021, "LampStand", segs=16)  # telescopic lock
+    m.tube((0, 0.485, 0), (0.045, 0.485, 0), 0.006, 0.006, "LampStand", segs=8)
+    m.tube((0.0, 0.88, 0.0), (0.0, 0.905, 0.0), 0.075, 0.075, "LampStand", segs=28)
     m.loft(
-        [(0.905, 0.07, 0.07, 0.0, 0.0), (0.99, 0.068, 0.068, 0.0, 0.0), (1.02, 0.045, 0.045, 0.0, 0.0)],
-        16,
+        [
+            (y, r, r, 0.0, 0.0)
+            for y, r in ((0.905, 0.07), (0.92, 0.066), (0.985, 0.064), (1.005, 0.057), (1.018, 0.042), (1.024, 0.02))
+        ],
+        28,
         "LampRed",
         cap_bottom=False,
     )
