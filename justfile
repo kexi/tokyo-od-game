@@ -400,6 +400,18 @@ make-car-textures:
 make-vehicle-wear-textures preview="":
     uv run scripts/textures/vehicle_wear.py {{ preview }}
 
+# 街の物に世界の位置で重ねる汚れと錆のタイル（assets/wear/textures/wear_tile.png）を手続き生成し直す
+make-wear-tile:
+    uv run scripts/textures/wear_tile.py
+
+# 道路と地面に街の位置で重ねるひび・補修跡・油じみのタイル（assets/wear/textures/ground_wear.png）を手続き生成し直す
+make-ground-wear:
+    uv run scripts/textures/ground_wear.py
+
+# 電柱・信号・標識・屋上の設備が使う、使い込んだ材料の見本（assets/posts/textures）を手続き生成し直す
+make-post-wear:
+    uv run scripts/textures/post_wear.py
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
@@ -525,6 +537,7 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
     uv run scripts/textures/building_textures.py
@@ -543,6 +556,9 @@ make-textures:
     uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
     uv run scripts/textures/police_wear.py
+    uv run scripts/textures/bike_wear.py
+    uv run scripts/textures/wear_tile.py
+    uv run scripts/textures/ground_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
@@ -661,6 +677,7 @@ make-kerbside-models:
     pnpm exec oxfmt assets/kerbside/parts.json
     uv run scripts/textures/vending_textures.py
     uv run scripts/textures/streetside_textures.py
+    uv run scripts/textures/street_wear.py
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）

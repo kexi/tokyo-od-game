@@ -6,7 +6,6 @@ import {
   type InstancedMesh,
   type Material,
   Matrix4,
-  Mesh,
   Quaternion,
   type Scene,
   Vector3,
@@ -17,6 +16,7 @@ import { frameAt } from "../expressway/profile";
 import { carriagewayWidth } from "../expressway/section";
 
 import { log, warn } from "../log";
+import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import type { BoardLayout } from "../signs/board/boxes";
 import { boardKey, boardNames, type BoardContent } from "../signs/board/content";
@@ -113,23 +113,13 @@ export class ExpresswaySigns {
       loader.loadAsync(`${base}models/guide_signs.glb`),
       loader.loadAsync(`${base}models/signs.glb`),
     ]);
-    guide.scene.updateMatrixWorld(true);
-    signs.scene.updateMatrixWorld(true);
     const parts = (root: typeof guide.scene, name: string): Part[] => {
-      const out: Part[] = [];
-      root.getObjectByName(name)?.traverse((o) => {
-        const mesh = o as Mesh;
-        if (!mesh.isMesh) return;
-        out.push({
-          geometry: mesh.geometry.clone().applyMatrix4(mesh.matrixWorld),
-          material: mesh.material as Material,
-        });
-      });
-      return out;
+      const o = root.getObjectByName(name);
+      return o ? postParts(o) : [];
     };
     const board = parts(guide.scene, "GuideBoard");
     const face = board.find((p) => p.material.name === "GuideFace");
-    const back = board.find((p) => p.material.name === "GuideBack");
+    const back = board.find((p) => p.material.name !== "GuideFace");
     if (!face || !back) throw new Error("guide_signs.glb: GuideBoard lacks its face or back");
     const roles: MemberRole[] = [
       "gantryLeg",

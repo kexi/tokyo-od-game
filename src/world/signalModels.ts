@@ -1,13 +1,7 @@
-import {
-  type BufferGeometry,
-  type Material,
-  Mesh,
-  SRGBColorSpace,
-  TextureLoader,
-  type Texture,
-} from "../gpu";
+import { type BufferGeometry, type Material, SRGBColorSpace, TextureLoader, type Texture } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { UntonemappedBasicMaterial } from "../render/untonemapped";
+import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { PED_HEAD, PUSH_BUTTON_BOX, SIGNAL_HEADS, VEHICLE_HEAD } from "../signals/heads";
 
@@ -59,12 +53,7 @@ export async function loadSignalModels(): Promise<void> {
   const part = (name: string): Part => {
     const o = gltf.scene.getObjectByName(name);
     if (!o) throw new Error(`signals.glb has no ${name}`);
-    const out: Part = [];
-    o.traverse((m) => {
-      if (m instanceof Mesh)
-        out.push({ geometry: m.geometry as BufferGeometry, material: m.material as Material });
-    });
-    return out;
+    return postParts(o);
   };
   const textures = new TextureLoader();
   const art = async (name: string): Promise<Texture | null> => {

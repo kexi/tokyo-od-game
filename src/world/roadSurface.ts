@@ -40,6 +40,7 @@ import asphaltNormalUrl from "../../assets/road/textures/asphalt_normal.jpg?url"
 import asphaltRoughnessUrl from "../../assets/road/textures/asphalt_roughness.png?url";
 import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
 import { valueNoise } from "../render/shaderMath";
+import { QUALITY } from "../device";
 import { FrameWork } from "../game/frameWork";
 import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
@@ -63,6 +64,8 @@ import {
   lineBase,
   type RibbonRow,
 } from "./ribbon";
+import { groundWear, wornGround, type GroundWear } from "./groundWear";
+import { streetsOfPlace } from "./streetWear";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
 import { pointOn, type PlacedCrossing } from "./levelCrossingPlace";
@@ -125,12 +128,38 @@ function wheelPaths(): Node<"float"> {
   return select(aStreet.y.greaterThan(0.5), band, float(0));
 }
 
+/** m a mended trench is wide, and how far its near edge lies from the kerb. */
+const TRENCH = 0.9;
+const TRENCH_FROM_KERB = 1.5;
+
+/**
+ * The trench of a gas or water pipe along the street, filled with newer asphalt: `fill` 1 on it, `seam` 1 on the
+ * bitumen along its two cuts. It begins and ends every few tens of metres. On the left of the centreline alone, as
+ * pipes lie on one side; not on narrow streets, nor where there is no cross-section, nor on phones (a texture read).
+ */
+function trench(): { fill: Node<"float">; seam: Node<"float"> } {
+  if (QUALITY.isMobile) return { fill: float(0), seam: float(0) };
+  const inward = aStreet.y.sub(aStreet.x).sub(TRENCH_FROM_KERB);
+  const isMended = smoothstep(0.5, 0.515, streetsOfPlace()).mul(smoothstep(3, 3.2, aStreet.y));
+  const fill = smoothstep(0, 0.015, inward).mul(smoothstep(TRENCH, TRENCH - 0.015, inward));
+  const fromCut = abs(abs(inward.sub(TRENCH / 2)).sub(TRENCH / 2));
+  return { fill: fill.mul(isMended), seam: smoothstep(0.045, 0.025, fromCut).mul(isMended) };
+}
+
+/** The line of oil that engines drip along the middle of each lane, between the wheel paths. */
+function oilLine(): Node<"float"> {
+  const laneWidth = max(aStreet.z, 1);
+  const fromCentre = abs(fract(aStreet.x.sub(aStreet.w).div(laneWidth)).sub(0.5)).mul(laneWidth);
+  return select(aStreet.y.greaterThan(0.5), smoothstep(0.5, 0.05, fromCentre), float(0));
+}
+
 /**
  * The asphalt's colour with what does not repeat every 4 m: a 30–250 m variation, the wheel paths
- * darker (rubber, polished stones) and the last 0.6 m by the kerb (路肩) lighter with dust, as
- * seen on Tokyo's streets. Shared by the asphalt and the worn paint over it.
+ * darker (rubber, polished stones), the last 0.6 m by the kerb (路肩) lighter with dust, as seen on
+ * Tokyo's streets, and its cracks, oil and mended places (groundWear.ts). Shared by the asphalt and the
+ * worn paint over it.
  */
-function asphaltColour(): Node<"vec3"> {
+function asphaltColour(wear: GroundWear): Node<"vec3"> {
   const macro = valueNoise(positionWorld.xz.mul(0.033))
     .mul(0.6)
     .add(valueNoise(positionWorld.xz.mul(0.0041).add(7)).mul(0.4))
@@ -142,8 +171,15 @@ function asphaltColour(): Node<"vec3"> {
     smoothstep(aStreet.y.sub(0.6), aStreet.y.sub(0.1), abs(aStreet.x)),
     float(0),
   );
-  const shade = macro.mul(wheelPaths().mul(-0.07).add(1)).mul(kerb.mul(0.08).add(1));
-  return texture(asphaltAlbedo, worldUv).rgb.mul(shade);
+  const mended = trench();
+  const oil = oilLine().mul(wear.age.mul(0.16).add(0.04));
+  const shade = macro
+    .mul(wheelPaths().mul(-0.07).add(1))
+    .mul(kerb.mul(0.08).add(1))
+    .mul(oil.oneMinus())
+    .mul(mended.fill.mul(-0.3).add(1));
+  const worn = wornGround(texture(asphaltAlbedo, worldUv).rgb.mul(shade), wear);
+  return mix(worn, vec3(0.014), mended.seam.mul(0.75));
 }
 
 /**
@@ -157,11 +193,15 @@ function asphaltBase(): StreetBase {
   const t = normalize(east.sub(n.mul(dot(n, east))));
   const b = cross(t, n);
   const bump = texture(asphaltBumps, worldUv).xyz.mul(2).sub(1);
+  const wear = groundWear();
   return {
     // The colour (no map on this material, so a vec3) times the albedo map, as map_fragment did.
-    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(), 1)),
-    // Tyres polish the wheel paths a little.
-    roughness: materialRoughness.mul(texture(asphaltRough, worldUv).g).mul(wheelPaths().mul(-0.08).add(1)),
+    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(wear), 1)),
+    // Tyres polish the wheel paths a little; bitumen and oil are smooth.
+    roughness: materialRoughness
+      .mul(texture(asphaltRough, worldUv).g)
+      .mul(wheelPaths().mul(-0.08).add(1))
+      .mul(wear.tar.mul(-0.35).add(1)),
     normal: normalize(t.mul(bump.x).add(b.mul(bump.y)).add(n.mul(bump.z))),
   };
 }
@@ -174,10 +214,18 @@ function asphaltBase(): StreetBase {
  */
 function paintBase(): StreetBase {
   const mask = texture(markingWear, worldUv);
-  const wear = clamp(mask.r.mul(wheelPaths().mul(2).add(0.35)), 0, 0.85);
-  const paint = vec3(materialColor as unknown as Node<"vec3">).mul(mask.g.mul(-0.12).add(1.04));
+  const ground = groundWear();
+  // Lines painted long ago are half gone, lines painted last year are not; and paint breaks where its ground does.
+  const rubbed = clamp(mask.r.mul(wheelPaths().mul(1.8).add(0.55)).mul(ground.age.mul(1.3).add(0.6)), 0, 0.9);
+  const wear = max(rubbed, ground.crack);
+  const grime = mask.g
+    .mul(-0.12)
+    .add(1.04)
+    .mul(mix(1, ground.tone, 0.6))
+    .mul(ground.tar.mul(-0.5).add(1));
+  const paint = vec3(materialColor as unknown as Node<"vec3">).mul(grime);
   return {
-    color: vec4(mix(paint, asphaltColour(), wear), 1),
+    color: vec4(mix(paint, asphaltColour(ground), wear), 1),
     roughness: mix(materialRoughness, texture(asphaltRough, worldUv).g, wear),
   };
 }
