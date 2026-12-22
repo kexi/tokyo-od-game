@@ -289,7 +289,8 @@
             "replay",
             "startMap",
             "wideMap",
-            "notes"
+            "notes",
+            "graphics"
           ]
         },
         "speedKmh": {

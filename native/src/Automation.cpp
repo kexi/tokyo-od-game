@@ -17,9 +17,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",    "locations",
-                                   "phone",  "help",     "credits", "parking",  "report", "record",
-                                   "replay", "startMap", "wideMap", "notes"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",     "locations",
+                                   "phone",  "help",     "credits", "parking",  "report",  "record",
+                                   "replay", "startMap", "wideMap", "notes",    "graphics"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1710,6 +1710,13 @@ Json Automation::execute(const Json& request) {
             g.onAtlas() ? index >= int(g.mapScreen.results.size()) : !g.typing() || index >= g.rows();
         if (name == "select" && rowMissing)
             throw Failure("unknown_row", "No such menu item");
+        // Why refuse rather than let Game ignore it: a scenario stepping a row the Mac does not have yet
+        // would go on to test 画質 as it did not ask for.
+        const bool graphicsRowMissing = name == "graphicsItem" && index >= graphics::itemCount;
+        if (graphicsRowMissing)
+            throw Failure("unknown_graphics", "graphicsItem index must be below " +
+                                                  std::to_string(graphics::itemCount) +
+                                                  " (the 画質 rows in GRAPHICS_ITEMS' order)");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())

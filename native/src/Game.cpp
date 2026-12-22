@@ -63,7 +63,9 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
-                                          {"quality", Action::Quality},
+                                          {"graphics", Action::Graphics},
+                                          {"graphicsPreset", Action::GraphicsPreset},
+                                          {"graphicsItem", Action::GraphicsItem},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
                                           {"flare", Action::Flare},
@@ -90,8 +92,6 @@ string describeAction(Action action) {
         return "online";
     case Action::Sound:
         return "sound";
-    case Action::Quality:
-        return "quality";
     case Action::Volume:
         return "volume";
     case Action::Speech:
@@ -676,6 +676,7 @@ void Game::action(Action a, int n) {
         case Screen::Paused:
         case Screen::Help:
         case Screen::Settings:
+        case Screen::Graphics:
         case Screen::Credits:
         case Screen::Notes:
         case Screen::Record:
@@ -710,6 +711,8 @@ void Game::action(Action a, int n) {
             setScreen(Screen::Paused);
         } else if (screen == Screen::Paused || screen == Screen::Replay)
             setScreen(Screen::Road);
+        else if (screen == Screen::Graphics && graphicsFromSettings)
+            setScreen(Screen::Settings);
         else if (screen != Screen::Title)
             setScreen(previous);
         return;
@@ -968,11 +971,26 @@ void Game::action(Action a, int n) {
         prefs.streaming = !prefs.streaming;
         refresh = true;
         break;
-    case Quality:
-        // The resolution's own options rather than the four presets, until the 画質 screen has a row for
-        // each: the presets would leave the Mac's 1620p out of reach.
-        setGraphics(nextOption(prefs.graphics, "resolution"));
+    case Graphics: {
+        const bool isOpen = screen == Screen::Graphics;
+        if (isOpen) {
+            action(Back);
+            return;
+        }
+        graphicsFromSettings = screen == Screen::Settings;
+        pauseAt(Screen::Graphics);
         break;
+    }
+    case GraphicsPreset:
+        setGraphics(nextPreset(prefs.graphics));
+        break;
+    case GraphicsItem: {
+        // The API passes its index through as it is; a row that is not there changes nothing.
+        const bool isItem = n >= 0 && n < graphics::itemCount;
+        if (isItem)
+            setGraphics(nextOption(prefs.graphics, graphics::items[n].key));
+        break;
+    }
     case Bloom:
         // The row's own order: 高 → 低 → なし → 高.
         prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;

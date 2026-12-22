@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **Update**: [Mac 版の描画](metal-desktop.md) の「画質」に画質画面とタイトルの画質行（⑳ G2）を足した。行を GraphicsRules の items[] から作ること、クリックで巡回するセル・「＊」・再読み込みボタンを作らない・タイトルの行が画面を開く・戻るが開いた画面に戻る、という Web との違いと理由、確かめたこと。
 - **Update**: [Mac 版の描画](metal-desktop.md) に「画質（解像度とプリセット）」を足した（⑳ G1）。graphics.ts の GRAPHICS_ITEMS・PRESETS・PRESET_LABEL を cmake で読み、解像度を 1280 × 720 の倍率 5 段（Mac だけの 1620p を残す）にして既定を 高 にしたこと、旧 quality の移行、設定画面の行、graphics.ts の形が変わったときに構成で止める検査（折り返した選択肢、options の後ろの onReload、プリセットの id、既定の 高、数でない解像度、行の順）と、それを graphics.ts の写しで確かめた結果。
 - [Mac 版の区間の規制の時刻と側（車両横断禁止・警笛鳴らせ）](mac-section-law.md) を追加（b7）。区間の規制を時間帯と向きごと道に持たせて判定の時刻で答える形にし、車両横断禁止と警笛鳴らせを移した。[街路の規則](mac-street-law.md)・[同じ道の上で比べる規則](mac-segment-law.md)・[放置駐車](mac-parking-law.md) の「時間帯は読み込み時」の行と、[運転席の規則](mac-cabin-law.md) の「警笛鳴らせの免除はまだ無い」を直した。
 - **Update**: [Mac 版の放置駐車](mac-parking-law.md) に、区間の規制を道に付ける点と符号を TS から cmake で読むようにしたことと止める検査、同梱の街の地下道では降りられず地下道の分岐が遊び手から届かないこと、出頭・放置違反金が選択の画面の外でも通る前からの穴、車の立つ道の選び方が Web（roadGraph.nearest）と違う所を足した。

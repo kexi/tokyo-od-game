@@ -150,6 +150,19 @@ struct Overlay::Painter {
         button({x, by + 68, span, 60}, "ドライブを始める", Action::Start, "ENTER", true);
         button({x, by + 141, span * .5f - 6, 43}, "操作方法", Action::Help, "1");
         button({x + span * .5f + 6, by + 141, span * .5f - 6, 43}, "設定", Action::Settings);
+        // 画質 under the two buttons, as the Web's title has its preset select (buildTitlePreset). Why a row
+        // that opens the 画質 screen rather than a cycling preset: a click that steps 最高 → 高 → 中 → 低
+        // would pass through presets the player did not want, and a resolution changed on the title
+        // resizes the window's drawable at once.
+        const Rect quality = {x, by + 196, span, 40};
+        const bool qualityHot = region(quality, Action::Graphics);
+        paint.rect(quality, qualityHot ? 0x194250 : muted, .93f, 9);
+        paint.border(quality, qualityHot ? accent : white, qualityHot ? .68f : .12f, 1, 9);
+        paint.text("画質", quality.x + 15, quality.midY() + 5, 14, dim, Font::Strong);
+        paint.text(presetName(game.prefs.graphics), quality.x + 66, quality.midY() + 5.5f, 15, white,
+                   Font::Strong, Start, span - 170);
+        paint.text("変更  ›", quality.x + quality.w - 15, quality.midY() + 5, 14, qualityHot ? white : accent,
+                   Font::Strong, End);
         const string status = game.environment.loading     ? "周辺データを読み込み中  " + percent()
                               : game.city->survey.online() ? "地理院タイル  /  PLATEAU"
                                                            : "オフライン道路";
@@ -522,7 +535,7 @@ struct Overlay::Painter {
         };
         const auto& prefs = game.prefs;
         const vector<Cell> cells = {
-            {"画質", graphicsSummary(prefs.graphics), Action::Quality},
+            {"画質", graphicsSummary(prefs.graphics), Action::Graphics},
             {rules::optics::bloomLabel, optics::bloomMode(prefs.bloom).label, Action::Bloom},
             {rules::optics::blurLabel, optics::blurMode(prefs.motionBlur).label, Action::Blur},
             {rules::optics::flareLabel, optics::flareMode(prefs.lensFlare).label, Action::Flare},
@@ -565,6 +578,56 @@ struct Overlay::Painter {
         paint.text("通信中は、走行地点周辺の地形や建物、東京の気象・バス情報を取得します。", r.x + 32,
                    r.y + cellsEnd + 39, 13, dim);
         button({r.x + 32, r.y + cellsEnd + 68, r.w - 64, 48}, "完了", Action::Back, "", true);
+    }
+
+    // 設定 › 画質 (graphicsPanel.ts buildGraphicsPanel): the preset, then a cell per row of
+    // GraphicsRules.cmake in GRAPHICS_ITEMS' order, so a row wired to the renderer appears here alone.
+    // A click steps a cell to its next option. Why not the Web's selects: the overlay has no pop-up
+    // menus, and every other 設定 cell already steps on a click.
+    void graphics() {
+        struct Cell {
+            string name, value;
+            Action action;
+            int parameter;
+        };
+        const auto& settings = game.prefs.graphics;
+        vector<Cell> cells = {{graphics::presetLabel, presetName(settings), Action::GraphicsPreset, 0}};
+        bool anyRestart = false;
+        for (int i = 0; i < graphics::itemCount; ++i) {
+            const auto& item = graphics::items[i];
+            // Why ＊ rather than the Web's 「（再読み込みで反映）」 after the name: the cell is 321 wide, and
+            // the Mac restarts the app rather than reloading a page.
+            cells.push_back({string(item.label) + (item.restart ? "＊" : ""), optionName(settings, i),
+                             Action::GraphicsItem, i});
+            anyRestart = anyRestart || item.restart;
+        }
+        // The note's line is left out while no row waits for the next launch: there is nothing for it to
+        // say, and 完了 moves up to the cells.
+        const bool isRestartNeeded = needsRestart(game.graphicsLoaded, settings);
+        const bool hasNote = isRestartNeeded || anyRestart;
+        constexpr float above = 122, pitch = 67;
+        const float note = hasNote ? 34 : 0;
+        const float rows = float((cells.size() + 1) / 2);
+        const float cellsEnd = above + rows * pitch;
+        const auto r = box(723, cellsEnd + note + 94);
+        panel(r, "画質", filled(graphics::runningLabel, "{backend}", game.environment.hardware));
+        for (size_t i = 0; i < cells.size(); ++i) {
+            const auto& cell = cells[i];
+            const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + above + float(i / 2) * pitch, 321,
+                            pitch - 12};
+            const bool hot = region(b, cell.action, cell.parameter);
+            paint.rect(b, hot ? 0x194250 : muted, 1, 10);
+            paint.text(cell.name, b.x + 17, b.midY() + 6, 15, white, Font::Strong, Start, 160);
+            paint.text(cell.value, b.x + b.w - 17, b.midY() + 6, 14, accent, Font::Strong, End, 136);
+        }
+        // Why no 再読み込み button as the Web's: a row that waits for the next launch waits for the app
+        // to be started again, which the overlay cannot do for the player.
+        if (isRestartNeeded)
+            paint.text("アプリを再起動すると反映されます", r.x + 32, r.y + cellsEnd + 22, 13, yellow,
+                       Font::Strong);
+        else if (anyRestart)
+            paint.text("＊ の項目は次回の起動で反映されます", r.x + 32, r.y + cellsEnd + 22, 13, dim);
+        button({r.x + 32, r.y + cellsEnd + note + 14, r.w - 64, 48}, "完了", Action::Back, "", true);
     }
 
     void help() {
@@ -887,6 +950,9 @@ struct Overlay::Painter {
             break;
         case Screen::Settings:
             settings();
+            break;
+        case Screen::Graphics:
+            graphics();
             break;
         case Screen::Phone:
             phone();

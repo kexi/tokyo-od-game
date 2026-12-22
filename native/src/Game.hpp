@@ -67,7 +67,9 @@ enum class Action {
     ResetView,
     Paint,
     Online,
-    Quality,
+    Graphics,
+    GraphicsPreset,
+    GraphicsItem,
     Volume,
     Rules,
     Speech,
@@ -118,7 +120,8 @@ enum class Screen {
     Replay,
     StartMap,
     WideMap,
-    Notes
+    Notes,
+    Graphics
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -389,6 +392,9 @@ struct Game {
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
+    // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
+    bool graphicsFromSettings = false;
     // Among the flags rather than beside prefs: there its two bytes cost eight of padding.
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }

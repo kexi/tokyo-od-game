@@ -98,6 +98,10 @@ GraphicsSettings nextOption(GraphicsSettings s, std::string_view key) {
     s.choice[item] = uint8_t((s.choice[item] + 1) % items[item].options.size());
     return s;
 }
+GraphicsSettings nextPreset(const GraphicsSettings& s) {
+    const int now = s.preset();
+    return withPreset(now < 0 ? 0 : (now + 1) % graphics::presetCount);
+}
 bool needsRestart(const GraphicsSettings& loaded, const GraphicsSettings& now) {
     for (int i = 0; i < graphics::itemCount; ++i)
         if (items[i].restart && loaded.choice[i] != now.choice[i])
@@ -148,9 +152,21 @@ std::string changedRows(const GraphicsSettings& before, const GraphicsSettings& 
 Resolution renderTarget(const GraphicsSettings& s) {
     return resolutionFor(hundredths(s.value("resolution")));
 }
-std::string graphicsSummary(const GraphicsSettings& s) {
+std::string presetName(const GraphicsSettings& s) {
     const int preset = s.preset();
-    const std::string name = preset < 0 ? graphics::customLabel : presets[preset].label;
+    return preset < 0 ? graphics::customLabel : presets[preset].label;
+}
+std::string optionName(const GraphicsSettings& s, int item) {
+    const bool isItem = item >= 0 && item < graphics::itemCount;
+    if (!isItem)
+        return {};
+    const std::string name = items[item].options[s.choice[item]].label;
+    const bool isResolution = std::string_view(items[item].key) == "resolution";
+    if (!isResolution)
+        return name;
     return name + "  " + std::to_string(renderTarget(s).height) + "p";
+}
+std::string graphicsSummary(const GraphicsSettings& s) {
+    return presetName(s) + "  " + std::to_string(renderTarget(s).height) + "p";
 }
 } // namespace tokyo
