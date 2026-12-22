@@ -93,7 +93,7 @@ root = empty("Orbis")
 def finish(m, name, smooth=False):
     ob = m.obj(name, smooth=smooth)
     ob.parent = root
-    pc.mark_sharp(ob, 40)
+    pc.mark_sharp(ob, 32)
     return ob
 
 
@@ -102,42 +102,72 @@ def rx(angle):
 
 
 # ---------------------------------------------------------------------------- gantry pole
-m = Mesh(["Galvanized"])
-m.tube((0, 0, 0), (0, POLE_H, 0), POLE_R0, POLE_R1, "Galvanized", segs=16)
-m.box((0, 0.015, 0), (0.62, 0.03, 0.62), "Galvanized")  # base plate on the foundation
+m = Mesh(["Galvanized", "Housing", "HousingDark"])
+m.tube((0, 0, 0), (0, POLE_H, 0), POLE_R0, POLE_R1, "Galvanized", segs=24)
+m.box((0, 0.015, 0), (0.62, 0.03, 0.62), "Galvanized", bevel=0.006)  # base plate on the foundation
+m.bolts((0, 0.03, 0), (0.25, 0.25), "Galvanized", r=0.024, h=0.05)
+for k in range(8):
+    # Gussets round the foot.
+    turn = Matrix.Rotation(math.pi * k / 4, 3, "Y")
+    a, b, c = (turn @ Vector(p) for p in ((0.17, 0.03, 0.0), (0.30, 0.03, 0.0), (0.185, 0.26, 0.0)))
+    side = turn @ Vector((0, 0, 0.006))
+    for s in (1, -1):
+        m.face([a + side * s, b + side * s, c + side * s], "Galvanized", facing=side * s)
+    m.face([b + side, b - side, c - side, c + side], "Galvanized", facing=turn @ Vector((0.9, 0.45, 0)))
+# Hand hole with its cover, and the weld where the upper length begins.
+m.box((0, 0.75, POLE_R0 - 0.008), (0.12, 0.26, 0.03), "Galvanized", bevel=0.008)
+m.tube((0, POLE_H * 0.5 - 0.02, 0), (0, POLE_H * 0.5 + 0.02, 0), 0.187, 0.187, "Galvanized", segs=24)
+m.tube((0, POLE_H, 0), (0, POLE_H + 0.03, 0), POLE_R1 + 0.012, POLE_R1 * 0.7, "Galvanized", segs=24)  # cap
 for y in (BEAM_Y, BEAM_Y + CHORD_GAP):
     # Flange clamp where each chord meets the pole.
-    m.box((0.12, y, 0), (0.24, 0.32, 0.36), "Galvanized")
+    m.box((0.12, y, 0), (0.24, 0.32, 0.36), "Galvanized", bevel=0.01)
+    m.box((0.25, y, 0), (0.03, 0.4, 0.44), "Galvanized", bevel=0.006)
+    m.bolts((0.265, y, 0), (0.165, 0.185), "Galvanized", r=0.018, h=0.022, axis="X")
 # Cable conduit down the back of the pole to the cabinet.
 m.tube((-0.19, 0.4, 0), (-0.19, BEAM_Y, 0), 0.03, 0.03, "Galvanized", segs=8)
 # Control cabinet (制御器) at the foot, on the pavement side.
-m.box((-0.62, 0.15, 0), (0.62, 0.3, 0.5), "Galvanized")
-m.box((-0.62, 0.3 + 0.65, 0), (0.56, 1.3, 0.44), "Housing")
-m.box((-0.62, 1.63, 0), (0.62, 0.06, 0.5), "Housing")  # rain cap
-finish(m, "GantryPole", smooth=False)
+for y in (0.9, 2.2, 3.5, 4.8):
+    m.box((-0.185, y, 0), (0.06, 0.03, 0.1), "Galvanized", bevel=0.006)  # its clips
+m.box((-0.62, 0.15, 0), (0.62, 0.3, 0.5), "Galvanized", bevel=0.015)
+m.box((-0.62, 0.3 + 0.65, 0), (0.56, 1.3, 0.44), "Housing", bevel=0.014)
+m.box((-0.62, 1.63, 0), (0.62, 0.06, 0.5), "Housing", bevel=0.02)  # rain cap
+# Its door toward the road: a shadow gap, hinges, a handle with a lock, louvres high and low.
+m.box((-0.62, 0.95, 0.219), (0.50, 1.18, 0.008), "HousingDark")
+m.box((-0.62, 0.95, 0.226), (0.485, 1.165, 0.012), "Housing", bevel=0.005)
+for y in (0.52, 0.95, 1.38):
+    m.tube((-0.872, y - 0.04, 0.23), (-0.872, y + 0.04, 0.23), 0.011, 0.011, "Galvanized", segs=8)
+m.box((-0.42, 0.97, 0.238), (0.035, 0.15, 0.018), "HousingDark", bevel=0.006)
+m.tube((-0.42, 0.93, 0.243), (-0.42, 0.93, 0.252), 0.009, 0.009, "Galvanized", segs=10)
+for y0 in (0.46, 1.33):
+    for k in range(5):
+        m.box((-0.66, y0 + k * 0.024, 0.234), (0.2, 0.009, 0.012), "HousingDark", bevel=0.003)
+finish(m, "GantryPole", smooth=True)
 
 # ---------------------------------------------------------------------------- gantry beam (unit length)
 m = Mesh(["Galvanized", "Grating"])
-m.tube((0, 0, 0), (1, 0, 0), CHORD_R, CHORD_R, "Galvanized", segs=12)
-m.tube((0, CHORD_GAP, -0.18), (1, CHORD_GAP, -0.18), UPPER_R, UPPER_R, "Galvanized", segs=10)
+m.tube((0, 0, 0), (1, 0, 0), CHORD_R, CHORD_R, "Galvanized", segs=20)
+m.tube((0, CHORD_GAP, -0.18), (1, CHORD_GAP, -0.18), UPPER_R, UPPER_R, "Galvanized", segs=16)
 # Walkway grating on the lower chord.
 m.box((0.5, CHORD_R + DECK_T / 2, 0), (1.0, DECK_T, DECK_W), "Grating")
 # Handrails (top and knee) front and back, and a toe board along the front edge.
 for z in (DECK_W / 2 - 0.02, -(DECK_W / 2 - 0.02)):
     for y in (DECK_TOP + RAIL_H, DECK_TOP + 0.5):
-        m.tube((0, y, z), (1, y, z), 0.024, 0.024, "Galvanized", segs=6)
+        m.tube((0, y, z), (1, y, z), 0.024, 0.024, "Galvanized", segs=10)
 m.box((0.5, DECK_TOP + 0.05, DECK_W / 2 - 0.01), (1.0, 0.1, 0.008), "Galvanized")
 finish(m, "GantryBeam", smooth=True)
 
 # ---------------------------------------------------------------------------- gantry post (repeated)
 m = Mesh(["Galvanized"])
 # Tie between the chords, at the back.
-m.tube((0, 0, -0.1), (0, CHORD_GAP, -0.18), 0.045, 0.045, "Galvanized", segs=8)
+m.tube((0, 0, -0.1), (0, CHORD_GAP, -0.18), 0.045, 0.045, "Galvanized", segs=12)
+for y, z, r in ((0, 0, CHORD_R), (CHORD_GAP, -0.18, UPPER_R)):
+    m.tube((-0.035, y, z), (0.035, y, z), r + 0.012, r + 0.012, "Galvanized", segs=20)  # clamp bands
 # Handrail posts, front and back.
 for z in (DECK_W / 2 - 0.02, -(DECK_W / 2 - 0.02)):
-    m.tube((0, DECK_TOP, z), (0, DECK_TOP + RAIL_H + 0.02, z), 0.025, 0.025, "Galvanized", segs=6)
+    m.tube((0, DECK_TOP, z), (0, DECK_TOP + RAIL_H + 0.02, z), 0.025, 0.025, "Galvanized", segs=10)
+    m.box((0, DECK_TOP + 0.008, z * 0.97), (0.12, 0.016, 0.07), "Galvanized", bevel=0.004)  # foot plates
 # Cross-bar under the deck.
-m.box((0, CHORD_R - 0.02, 0), (0.08, 0.06, DECK_W + 0.04), "Galvanized")
+m.box((0, CHORD_R - 0.02, 0), (0.08, 0.06, DECK_W + 0.04), "Galvanized", bevel=0.008)
 finish(m, "GantryPost", smooth=True)
 
 
@@ -146,9 +176,11 @@ def lane_unit(m, strobe_lens):
     """Camera (x −0.27) and strobe (x +0.30) on a stand; strobe_lens gets the flash window."""
     cx, sx = -0.27, 0.30
     # Stand: a plate on the deck and two legs.
-    m.box((0.0, 0.015, 0.0), (1.05, 0.03, 0.5), "Galvanized")
+    m.box((0.0, 0.015, 0.0), (1.05, 0.03, 0.5), "Galvanized", bevel=0.006)
     for x in (cx, sx):
-        m.box((x, STAND_H / 2, 0.0), (0.12, STAND_H, 0.12), "Galvanized")
+        m.box((x, STAND_H / 2, 0.0), (0.12, STAND_H, 0.12), "Galvanized", bevel=0.012)
+        m.box((x, 0.036, 0.0), (0.24, 0.014, 0.24), "Galvanized", bevel=0.004)
+        m.bolts((x, 0.043, 0.0), (0.09, 0.09), "Galvanized", r=0.012, h=0.014)
     # Camera housing, tilted toward the photo point up the road.
     pivot = Vector((cx, STAND_H + CAM_H / 2, 0.0))
     r = rx(TILT)
@@ -156,7 +188,16 @@ def lane_unit(m, strobe_lens):
     def at(p):
         return pivot + r @ Vector(p)
 
-    m.box(pivot, (CAM_W, CAM_H, CAM_D), "Housing", rot=r)
+    m.box(pivot, (CAM_W, CAM_H, CAM_D), "Housing", rot=r, bevel=0.025, segs=3)
+    # The lid's seam all round with its toggles, and the cable gland behind.
+    m.box(at((0, 0.09, 0)), (CAM_W + 0.004, 0.008, CAM_D + 0.004), "HousingDark", rot=r, bevel=0.003)
+    for x in (-CAM_W / 2, CAM_W / 2):
+        for z in (-0.18, 0.18):
+            m.box(at((x, 0.085, z)), (0.018, 0.07, 0.035), "Galvanized", rot=r, bevel=0.005)
+    m.tube(at((0.1, -0.1, -CAM_D / 2 + 0.01)), at((0.1, -0.1, -CAM_D / 2 - 0.05)), 0.03, 0.022, "HousingDark", segs=12)
+    m.tube(
+        at((0.1, -0.1, -CAM_D / 2 - 0.05)), (cx + 0.12, 0.03, -CAM_D / 2 - 0.02), 0.014, 0.014, "HousingDark", segs=8
+    )
     # Sun hood over the front, open below.
     hood = [
         ((-CAM_W / 2 - 0.02, CAM_H / 2 + 0.02, CAM_D / 2), (CAM_W / 2 + 0.02, CAM_H / 2 + 0.02, CAM_D / 2 + 0.16)),
@@ -183,12 +224,24 @@ def lane_unit(m, strobe_lens):
         "CameraGlass",
         facing=r @ Vector((0, 0, 1)),
     )
+    # The lens stands behind the glass: its barrel shows as a ring in the dark.
+    m.tube(at((0, 0.01, zf + 0.001)), at((0, 0.01, zf + 0.004)), 0.085, 0.078, "HousingDark", segs=24)
+    m.tube(at((0, 0.01, zf + 0.004)), at((0, 0.01, zf + 0.0055)), 0.062, 0.058, "CameraGlass", segs=24)
+    for x, y, w, h in (
+        (0, 0.147, 0.37, 0.016),
+        (0, -0.127, 0.37, 0.016),
+        (0.178, 0.01, 0.016, 0.29),
+        (-0.178, 0.01, 0.016, 0.29),
+    ):
+        m.box(at((x, y, zf + 0.002)), (w, h, 0.014), "HousingDark", rot=r, bevel=0.004)
     # Strobe housing (level), and its window as a separate mesh in the same frame.
     sy = STAND_H + STROBE_H / 2
-    m.box((sx, sy, -0.03), (STROBE_W, STROBE_H, STROBE_D), "Housing")
-    m.box((sx, sy + STROBE_H / 2 + 0.015, 0.02), (STROBE_W + 0.04, 0.03, STROBE_D + 0.1), "Housing")  # rain cap
+    m.box((sx, sy, -0.03), (STROBE_W, STROBE_H, STROBE_D), "Housing", bevel=0.02, segs=3)
+    m.box(
+        (sx, sy + STROBE_H / 2 + 0.015, 0.02), (STROBE_W + 0.04, 0.03, STROBE_D + 0.1), "Housing", bevel=0.01
+    )  # rain cap
     zs = -0.03 + STROBE_D / 2
-    m.box((sx, sy, zs + 0.01), (STROBE_W - 0.02, STROBE_H - 0.02, 0.02), "HousingDark")  # bezel
+    m.box((sx, sy, zs + 0.01), (STROBE_W - 0.03, STROBE_H - 0.03, 0.022), "HousingDark", bevel=0.007)  # bezel
     strobe_lens.face(
         [
             (sx - 0.13, sy - 0.13, zs + 0.022),
@@ -205,28 +258,41 @@ def lane_unit(m, strobe_lens):
 m = Mesh(["Housing", "HousingDark", "CameraGlass", "Galvanized"])
 lens = Mesh(["Strobe"])
 lane_unit(m, lens)
-finish(m, "LaneUnit")
+finish(m, "LaneUnit", smooth=True)
 lens_ob = lens.obj("StrobeLens")
 lens_ob.parent = root
 
 # ---------------------------------------------------------------------------- narrow-road pole
 POLE_UNIT = (P_ARM_L - 0.3, P_ARM_Y + 0.06, 0.0)
-m = Mesh(["Galvanized", "Housing"])
-m.tube((0, 0, 0), (0, PPOLE_H, 0), PPOLE_R, PPOLE_R * 0.85, "Galvanized", segs=14)
-m.box((0, 0.012, 0), (0.42, 0.024, 0.42), "Galvanized")
-m.tube((0, P_ARM_Y, 0), (P_ARM_L, P_ARM_Y, 0), 0.06, 0.06, "Galvanized", segs=10)
-m.tube((0, P_ARM_Y - 0.55, 0), (0.7, P_ARM_Y - 0.02, 0), 0.03, 0.03, "Galvanized", segs=6)  # brace
-m.box((P_ARM_L - 0.3, P_ARM_Y + 0.045, 0), (1.15, 0.03, 0.55), "Galvanized")  # platform for the unit
-m.box((-0.2, 1.35, 0), (0.24, 0.6, 0.4), "Housing")  # control box on the pole
+m = Mesh(["Galvanized", "Housing", "HousingDark"])
+m.tube((0, 0, 0), (0, PPOLE_H, 0), PPOLE_R, PPOLE_R * 0.85, "Galvanized", segs=20)
+m.tube((0, PPOLE_H, 0), (0, PPOLE_H + 0.025, 0), PPOLE_R * 0.92, PPOLE_R * 0.5, "Galvanized", segs=20)
+m.box((0, 0.012, 0), (0.42, 0.024, 0.42), "Galvanized", bevel=0.005)
+m.bolts((0, 0.024, 0), (0.17, 0.17), "Galvanized", r=0.018, h=0.035)
+m.box((0.02, P_ARM_Y, 0), (0.26, 0.2, 0.24), "Galvanized", bevel=0.02)  # arm clamp
+m.tube((0, P_ARM_Y, 0), (P_ARM_L, P_ARM_Y, 0), 0.06, 0.06, "Galvanized", segs=16)
+m.tube((0, P_ARM_Y - 0.55, 0), (0.7, P_ARM_Y - 0.02, 0), 0.03, 0.03, "Galvanized", segs=10)  # brace
+m.box((P_ARM_L - 0.3, P_ARM_Y + 0.045, 0), (1.15, 0.03, 0.55), "Galvanized", bevel=0.006)  # platform for the unit
+m.box((-0.2, 1.35, 0), (0.24, 0.6, 0.4), "Housing", bevel=0.014)  # control box on the pole
+m.box((-0.322, 1.35, 0), (0.012, 0.54, 0.34), "Housing", bevel=0.004)  # its door
+m.box((-0.332, 1.35, 0.13), (0.014, 0.09, 0.025), "HousingDark", bevel=0.004)
+for y in (1.12, 1.58):
+    m.box((-0.03, y, 0), (0.24, 0.035, 0.225), "Galvanized", bevel=0.008)  # bands round the pole
+m.tube((-0.06, 1.65, 0.09), (-0.05, P_ARM_Y - 0.1, 0.085), 0.018, 0.018, "Galvanized", segs=8)  # conduit
 finish(m, "PolePost", smooth=True)
 
 # ---------------------------------------------------------------------------- 予告看板
 m = Mesh(["Galvanized", "SignBack", "SignFace"])
-m.tube((0, 0, 0), (0, SIGN_POLE_H, 0), 0.08, 0.07, "Galvanized", segs=12)
-m.box((0, 0.012, 0), (0.36, 0.024, 0.36), "Galvanized")
-m.tube((0, SIGN_ARM_Y, -0.06), (SIGN_ARM_L, SIGN_ARM_Y, -0.06), 0.045, 0.045, "Galvanized", segs=8)
+m.tube((0, 0, 0), (0, SIGN_POLE_H, 0), 0.08, 0.07, "Galvanized", segs=20)
+m.tube((0, SIGN_POLE_H, 0), (0, SIGN_POLE_H + 0.02, 0), 0.078, 0.04, "Galvanized", segs=20)
+m.box((0, 0.012, 0), (0.36, 0.024, 0.36), "Galvanized", bevel=0.005)
+m.bolts((0, 0.024, 0), (0.14, 0.14), "Galvanized", r=0.016, h=0.032)
+m.box((0.01, SIGN_ARM_Y, -0.03), (0.2, 0.17, 0.2), "Galvanized", bevel=0.02)
+m.tube((0, SIGN_ARM_Y, -0.06), (SIGN_ARM_L, SIGN_ARM_Y, -0.06), 0.045, 0.045, "Galvanized", segs=14)
+m.ellipsoid((SIGN_ARM_L, SIGN_ARM_Y, -0.06), (0.012, 0.045, 0.045), "Galvanized", segs=14, rows=6)
 for x in (BOARD_X - 0.6, BOARD_X + 0.6):
-    m.box((x, SIGN_ARM_Y - 0.06, -0.04), (0.08, 0.2, 0.06), "Galvanized")  # clamps
+    m.box((x, SIGN_ARM_Y - 0.06, -0.04), (0.08, 0.2, 0.06), "Galvanized", bevel=0.008)  # clamps
+    m.box((x, BOARD_Y, -0.03), (0.04, BOARD_H - 0.06, 0.03), "Galvanized", bevel=0.005)  # ribs behind the board
 # Board: aluminium plate with the face on +Z and the grey back on −Z.
 x0, x1 = BOARD_X - BOARD_W / 2, BOARD_X + BOARD_W / 2
 y0, y1 = BOARD_Y - BOARD_H / 2, BOARD_Y + BOARD_H / 2
@@ -246,7 +312,7 @@ for a, b, n in (
     ((x0, y1), (x0, y0), (-1, 0, 0)),
 ):
     m.face([(a[0], a[1], zb), (b[0], b[1], zb), (b[0], b[1], zf), (a[0], a[1], zf)], "SignBack", facing=n)
-finish(m, "WarningSign")
+finish(m, "WarningSign", smooth=True)
 
 # ---------------------------------------------------------------------------- extras & export
 root["beamY"] = BEAM_Y

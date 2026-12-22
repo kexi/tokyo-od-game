@@ -652,6 +652,10 @@ make-police-bike-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- shirobai public/models/police_shirobai.glb
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- rider public/models/police_rider.glb
 
+# 警察ヘリの使い込んだ塗装（assets/police_vehicles/textures/police_heli.jpg）を手続き生成し直す（このあと make-pursuit-models）
+make-heli-wear:
+    uv run scripts/textures/heli_wear.py
+
 # 逃走車を追う警察ヘリ（汎用の中型双発機）と検問の資材（パイロン・コーンバー・誘導灯・立て看板・赤色灯）を Blender CLI でモデリングし public/models/police_heli.glb・checkpoint.glb を書き出す
 make-pursuit-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_heli.py -- public/models/police_heli.glb

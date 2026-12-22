@@ -50,17 +50,20 @@ SCENE = bpy.context.scene
 
 # ---------------------------------------------------------------------------- materials
 
-material("Paint", 0xF2F3F1, metallic=0.1, roughness=0.3, coat=0.7)
-material("Band", 0x1C2F6B, metallic=0.2, roughness=0.3, coat=0.7)
+SKIN = "police_heli.jpg"  # scripts/textures/heli_wear.py: joints, rivets, soot, oil, chips
+material("Paint", 0xF2F3F1, metallic=0.1, roughness=0.38, coat=0.4, tex=SKIN, tint=0xF6F7F5)
+material("Band", 0x1C2F6B, metallic=0.2, roughness=0.38, coat=0.4, tex=SKIN, tint=0x223880)
 material("Glass", 0x0F161E, metallic=0.4, roughness=0.08)  # opaque: no cabin inside
 material("Trim", 0x17191C, roughness=0.6)
 material("Rotor", 0x2A2C30, metallic=0.3, roughness=0.45)
 material("Skid", 0x8C9096, metallic=0.8, roughness=0.35)
+material("Exhaust", 0x6A5A4C, metallic=0.8, roughness=0.55)
 material("Sensor", 0x22262B, metallic=0.5, roughness=0.25)
 material("AntiCollision", 0xC8141A, roughness=0.2, emissive=0xFF2020)
 material("NavRed", 0xC8141A, roughness=0.2, emissive=0xFF2A1A)
 material("NavGreen", 0x16A040, roughness=0.2, emissive=0x20FF60)
 material("Strobe", 0xE8ECF0, roughness=0.15, emissive=0xFFFFFF)
+material("BladeTip", 0xE0B21C, roughness=0.55)
 material("SearchBody", 0x30343A, metallic=0.6, roughness=0.35)
 material("SearchLens", 0xF4F6F8, roughness=0.05, emissive=0xFFFFFF)
 
@@ -152,7 +155,7 @@ def build_fuselage():
 
 def build_cowling():
     """Engine cowling on the cabin roof, the mast fairing, intakes and exhausts."""
-    m = Mesh(["Paint", "Trim", "AntiCollision"])
+    m = Mesh(["Paint", "Trim", "AntiCollision", "Skid", "Exhaust"])
     m.loft_z(
         [
             (0.85, 0.30, 2.18, 2.30),
@@ -164,14 +167,44 @@ def build_cowling():
         ],
         "Paint",
         n=2.4,
-        segs=16,
+        segs=28,
     )
     for x in (0.55, -0.55):
-        m.box((x * 1.0, 2.55, 0.35), (0.08, 0.22, 0.42), "Trim")  # intakes
-        m.tube((x * 0.9, 2.55, -1.85), (x * 1.05, 2.62, -2.35), 0.11, 0.12, "Trim", segs=10)  # exhausts
-    m.tube((0.0, 2.80, 0.0), (0.0, 3.50, 0.0), 0.2, 0.15, "Trim", segs=12)  # mast
+        side = math.copysign(1, x)
+        m.box((x, 2.55, 0.35), (0.09, 0.24, 0.44), "Trim", bevel=0.03, segs=3)  # intakes
+        for k in range(4):
+            m.box((x + side * 0.045, 2.47 + k * 0.05, 0.35), (0.02, 0.012, 0.36), "Skid", bevel=0.004)
+        for k in range(6):  # cooling louvres of the engine doors
+            m.box((side * 0.70, 2.5, -0.62 - k * 0.075), (0.03, 0.16, 0.022), "Trim", bevel=0.006)
+        pipe = Vector((x * 0.9, 2.55, -1.85)), Vector((x * 1.05, 2.62, -2.35))
+        m.tube(*pipe, 0.11, 0.125, "Exhaust", segs=20, caps=False)
+        m.tube(pipe[1], pipe[0].lerp(pipe[1], 0.3), 0.112, 0.095, "Trim", segs=20)  # the dark inside
+        m.tube(pipe[0].lerp(pipe[1], 0.93), pipe[1], 0.132, 0.132, "Exhaust", segs=20, caps=False)
+    m.tube((0.0, 2.80, 0.0), (0.0, 3.50, 0.0), 0.2, 0.15, "Trim", segs=20)  # mast
+    # Swashplate and the pitch links up to the hub.
+    m.tube((0.0, 3.12, 0.0), (0.0, 3.19, 0.0), 0.27, 0.27, "Skid", segs=20)
     m.ellipsoid((0.0, 2.90, -1.75), (0.06, 0.07, 0.06), "AntiCollision", segs=10, rows=5)
     m.ellipsoid((0.0, 0.53, -0.6), (0.06, 0.06, 0.06), "AntiCollision", segs=10, rows=5)
+    # Handles and hinges of the four doors, the step under them, the pitot tubes on the nose, the
+    # wire cutters over and under it, the wipers, and the blade aerials on the belly and the boom.
+    for s in (1, -1):
+        for z in (1.5, 0.12):
+            x = s * (half_x(1.15, -0.1) + 0.012)
+            m.box((x, 1.36, z + 0.03), (0.03, 0.035, 0.15), "Trim", bevel=0.01)
+        for z in (2.52, 1.2):
+            for y in (1.0, 1.85):
+                m.tube((s * 1.135, y - 0.05, z), (s * 1.135, y + 0.05, z), 0.014, 0.014, "Skid", segs=8)
+        m.box((s * 1.2, 0.42, 0.85), (0.16, 0.03, 1.5), "Skid", bevel=0.012)
+        for z in (0.2, 1.5):
+            m.tube((s * 0.95, 0.62, z), (s * 1.18, 0.43, z), 0.018, 0.018, "Skid", segs=8)
+        m.tube((s * 0.34, 0.86, 4.22), (s * 0.36, 0.82, 4.36), 0.016, 0.016, "Skid", segs=8)
+        m.tube((s * 0.36, 0.82, 4.36), (s * 0.36, 0.82, 4.62), 0.013, 0.009, "Skid", segs=8)
+        m.tube((s * 0.1, 1.68, 4.27), (s * 0.42, 1.98, 3.86), 0.012, 0.012, "Trim", segs=6)
+    for y0, y1, z0, z1 in ((2.24, 2.62, 2.75, 2.95), (0.58, 0.2, 3.35, 3.5)):
+        m.box((0, (y0 + y1) / 2, (z0 + z1) / 2), (0.02, abs(y1 - y0), 0.14), "Trim", bevel=0.006)
+        m.tube((0, y0, z0 - 0.35), (0, y1, z0 + 0.02), 0.014, 0.014, "Trim", segs=6)
+    for x, y, z, up in ((0.0, 0.52, 0.5, -1), (0.0, 0.54, -1.2, -1), (0.0, 2.03, -4.3, 1), (0.0, 2.0, -5.7, 1)):
+        m.box((x, y + up * 0.09, z), (0.018, 0.2, 0.11), "Trim", bevel=0.008)
     return m.obj("Cowling", smooth=True)
 
 
@@ -196,80 +229,112 @@ def build_tail():
     slab(m, [(-7.85, 1.92), (-8.70, 3.95), (-9.18, 4.05), (-9.05, 1.70)], 0.06, "Paint")
     slab(m, [(-8.55, 1.64), (-8.95, 1.15), (-9.12, 1.15), (-9.0, 1.66)], 0.04, "Band")  # ventral fin
     # Horizontal stabiliser mid-boom, with end plates and the navigation lights at the tips.
-    m.box((0.0, 1.86, -6.7), (2.6, 0.06, 0.55), "Paint")
+    m.box((0.0, 1.86, -6.7), (2.6, 0.06, 0.55), "Paint", bevel=0.025, segs=3)
     for sign, lamp in ((1, "NavRed"), (-1, "NavGreen")):
-        m.box((sign * 1.30, 1.90, -6.75), (0.04, 0.42, 0.50), "Band")
+        m.box((sign * 1.30, 1.90, -6.75), (0.04, 0.42, 0.50), "Band", bevel=0.016, segs=3)
         m.ellipsoid((sign * 1.34, 1.90, -6.55), (0.04, 0.04, 0.05), lamp, segs=8, rows=4)
     m.ellipsoid((0.0, 4.07, -9.10), (0.045, 0.045, 0.05), "Strobe", segs=8, rows=4)
     m.ellipsoid((0.0, 1.80, -8.82), (0.04, 0.04, 0.04), "Strobe", segs=8, rows=4)
     # Tail-rotor gearbox and shaft stub on the fin's left.
-    m.tube((0.0, TAIL_HUB.y, TAIL_HUB.z), (TAIL_HUB.x - 0.04, TAIL_HUB.y, TAIL_HUB.z), 0.09, 0.07, "Skid", segs=10)
-    return m.obj("Tail", smooth=False)
+    m.tube((0.0, TAIL_HUB.y, TAIL_HUB.z), (TAIL_HUB.x - 0.04, TAIL_HUB.y, TAIL_HUB.z), 0.09, 0.07, "Skid", segs=16)
+    # Drive-shaft cover along the boom's back and the tail skid under the fin.
+    m.loft_z([(-2.9, 0.07, 1.98, 2.12), (-5.0, 0.065, 1.95, 2.06), (-7.9, 0.06, 1.90, 2.0)], "Paint", n=2.4, segs=14)
+    m.tube((0.0, 1.62, -8.6), (0.0, 1.02, -9.05), 0.018, 0.018, "Skid", segs=8)
+    ob = m.obj("Tail", smooth=True)
+    pc.mark_sharp(ob, 35)
+    return ob
 
 
 def build_skids():
     m = Mesh(["Skid", "Trim"])
     r = 0.045
     for x in (1.22, -1.22):
-        m.tube((x, 0.05, -1.75), (x, 0.05, 1.90), r, r, "Skid", segs=8)
-        m.tube((x, 0.05, 1.90), (x, 0.30, 2.28), r, r, "Skid", segs=8)  # upturned toe
+        m.tube((x, 0.05, -1.75), (x, 0.05, 1.90), r, r, "Skid", segs=14)
+        toe = [Vector((x, 0.05 + 0.27 * (k / 5) ** 2, 1.90 + 0.42 * k / 5)) for k in range(6)]
+        for p0, p1 in zip(toe, toe[1:], strict=False):
+            m.tube(p0, p1, r, r, "Skid", segs=14, caps=False)
+        m.ellipsoid(toe[-1], (r, r, r), "Skid", segs=14, rows=6)
+        m.ellipsoid((x, 0.05, -1.75), (r, r, r), "Skid", segs=14, rows=6)
+        for z in (-1.5, -0.6, 0.4, 1.4):
+            m.box((x, 0.02, z), (0.06, 0.03, 0.34), "Trim", bevel=0.01)  # wear shoes
         for z in (1.05, -1.05):
-            m.tube((x, 0.05, z), (x * 0.78, 0.62, z), 0.04, 0.04, "Skid", segs=8)
+            m.tube((x, 0.05, z), (x * 0.78, 0.62, z), 0.04, 0.04, "Skid", segs=14)
+            m.tube((x, 0.05, z - 0.07), (x, 0.05, z + 0.07), 0.058, 0.058, "Skid", segs=14)  # saddle
     for z in (1.05, -1.05):
-        m.tube((0.96, 0.60, z), (-0.96, 0.60, z), 0.04, 0.04, "Skid", segs=8)
+        m.tube((0.96, 0.60, z), (-0.96, 0.60, z), 0.04, 0.04, "Skid", segs=14)
     # Sensor turret under the nose (left) and the searchlight's yoke mount (right).
     m.tube((0.60, 0.55, 3.05), (0.60, 0.48, 3.05), 0.05, 0.05, "Trim", segs=8)
-    m.ellipsoid((0.60, 0.36, 3.05), (0.17, 0.17, 0.17), "Trim", segs=12, rows=6)
+    m.ellipsoid((0.60, 0.36, 3.05), (0.17, 0.17, 0.17), "Trim", segs=24, rows=14)
+    m.tube((0.60, 0.37, 3.19), (0.60, 0.37, 3.225), 0.075, 0.07, "Sensor", segs=20)  # its windows
+    m.tube((0.53, 0.28, 3.17), (0.53, 0.275, 3.2), 0.035, 0.032, "Sensor", segs=14)
     m.tube((LAMP.x, 0.56, LAMP.z), (LAMP.x, LAMP.y + 0.17, LAMP.z), 0.04, 0.04, "Trim", segs=8)
     m.box((LAMP.x, LAMP.y + 0.17, LAMP.z), (0.42, 0.03, 0.08), "Trim")
     for side in (1, -1):
         m.box((LAMP.x + side * 0.2, LAMP.y + 0.08, LAMP.z), (0.03, 0.18, 0.06), "Trim")
-    return m.obj("Skids", smooth=False)
+    ob = m.obj("Skids", smooth=True)
+    pc.mark_sharp(ob, 40)
+    return ob
 
 
 # ---------------------------------------------------------------------------- moving parts
 
 
+# An airfoil's outline: (share of the chord from the leading edge, share of the thickness).
+FOIL = [(0.0, 0.0), (0.05, 0.55), (0.2, 1.0), (0.5, 0.8), (1.0, 0.06)]
+
+
+def blade(m, place, stations, tip):
+    """A blade through stations (radius, chord, thickness) in the dark of its skin, and its `tip` in
+    the warning colour; place(across, up, radius) gives a point in the model."""
+    outline = [(x - 0.3, t / 2) for x, t in FOIL] + [(x - 0.3, -t / 2) for x, t in reversed(FOIL[1:])]
+    for part, mat in ((stations, "Rotor"), (tip, "BladeTip")):
+        rings = [[m.bm.verts.new(place(x * c, t * th, r)) for x, t in outline] for r, c, th in part]
+        n = len(outline)
+        for a, b in zip(rings, rings[1:], strict=False):
+            for k in range(n):
+                j = (k + 1) % n
+                m.face([a[k], a[j], b[j], b[k]], mat)
+        m.face(list(reversed(rings[0])), mat)
+        m.face(rings[-1], mat)
+
+
 def build_main_rotor(parent):
     """Five blades and the hub, built at the hub (world coordinates) and parented there."""
-    m = Mesh(["Rotor", "Trim"])
-    m.tube((HUB.x, HUB.y - 0.12, HUB.z), (HUB.x, HUB.y + 0.12, HUB.z), 0.30, 0.26, "Trim", segs=14)
-    m.ellipsoid((HUB.x, HUB.y + 0.13, HUB.z), (0.22, 0.10, 0.22), "Trim", segs=12, rows=5)
+    m = Mesh(["Rotor", "Trim", "Skid", "BladeTip"])
+    m.tube((HUB.x, HUB.y - 0.12, HUB.z), (HUB.x, HUB.y + 0.12, HUB.z), 0.30, 0.26, "Trim", segs=24)
+    m.ellipsoid((HUB.x, HUB.y + 0.13, HUB.z), (0.22, 0.10, 0.22), "Trim", segs=20, rows=8)
     for i in range(ROTOR_BLADES):
         rot = Matrix.Rotation(2 * math.pi * i / ROTOR_BLADES, 3, "Y")
         # Grip, then the blade: chord 0.53 m at the root to 0.45 m at the tip, 50 mm thick.
-        m.box(HUB + rot @ Vector((0.0, 0.0, 0.42)), (0.18, 0.08, 0.36), "Trim", rot=rot)
-        inner, outer = 0.55, ROTOR_R
-        verts = []
-        for r, c in ((inner, 0.53), (outer, 0.45)):
-            for dx, dy in ((-c / 2, -0.025), (c / 2, -0.025), (c / 2, 0.025), (-c / 2, 0.025)):
-                verts.append(m.bm.verts.new(HUB + rot @ Vector((dx, dy, r))))
-        a, b = verts[:4], verts[4:]
-        for k in range(4):
-            j = (k + 1) % 4
-            m.face([a[k], a[j], b[j], b[k]], "Rotor")
-        m.face(list(reversed(a)), "Rotor")
-        m.face(b, "Rotor")
-    return m.obj("MainRotor", parent, Matrix.Translation(HUB))
+        m.box(HUB + rot @ Vector((0.0, 0.0, 0.42)), (0.18, 0.08, 0.36), "Trim", rot=rot, bevel=0.02)
+        m.tube(HUB + rot @ Vector((0.14, -0.42, 0.24)), HUB + rot @ Vector((0.14, -0.02, 0.36)), 0.014, 0.014, "Skid")
+        # The root is a cuff, then the full chord; the last hand's breadth is painted to be seen.
+        blade(
+            m,
+            lambda x, y, r, rot=rot: HUB + rot @ Vector((x, y, r)),
+            [(0.55, 0.16, 0.05), (0.8, 0.3, 0.05), (1.15, 0.53, 0.05), (6.45, 0.46, 0.05), (6.72, 0.45, 0.045)],
+            [(6.72, 0.45, 0.045), (ROTOR_R, 0.36, 0.03)],
+        )
+    ob = m.obj("MainRotor", parent, Matrix.Translation(HUB), smooth=True)
+    pc.mark_sharp(ob, 40)
+    return ob
 
 
 def build_tail_rotor(parent):
     """Four blades in the YZ plane on the fin's left, spinning about X."""
-    m = Mesh(["Rotor", "Trim"])
+    m = Mesh(["Rotor", "Trim", "BladeTip"])
     m.tube(TAIL_HUB + Vector((-0.06, 0, 0)), TAIL_HUB + Vector((0.08, 0, 0)), 0.11, 0.09, "Trim", segs=10)
     for i in range(TAIL_BLADES):
         rot = Matrix.Rotation(2 * math.pi * i / TAIL_BLADES, 3, "X")
-        verts = []
-        for r, c in ((0.12, 0.21), (TAIL_R, 0.18)):
-            for dz, dx in ((-c / 2, -0.015), (c / 2, -0.015), (c / 2, 0.015), (-c / 2, 0.015)):
-                verts.append(m.bm.verts.new(TAIL_HUB + rot @ Vector((dx, r, dz))))
-        a, b = verts[:4], verts[4:]
-        for k in range(4):
-            j = (k + 1) % 4
-            m.face([a[k], a[j], b[j], b[k]], "Rotor")
-        m.face(list(reversed(a)), "Rotor")
-        m.face(b, "Rotor")
-    return m.obj("TailRotor", parent, Matrix.Translation(TAIL_HUB))
+        blade(
+            m,
+            lambda z, x, r, rot=rot: TAIL_HUB + rot @ Vector((x, r, z)),
+            [(0.12, 0.1, 0.03), (0.28, 0.2, 0.03), (1.12, 0.19, 0.028)],
+            [(1.12, 0.19, 0.028), (TAIL_R, 0.15, 0.02)],
+        )
+    ob = m.obj("TailRotor", parent, Matrix.Translation(TAIL_HUB), smooth=True)
+    pc.mark_sharp(ob, 40)
+    return ob
 
 
 def build_searchlight(parent):
@@ -298,6 +363,28 @@ root = empty("PoliceHeli")
 body = build_fuselage()
 join_into(body, [build_cowling(), build_tail(), build_skids()])
 body.parent = root
+
+
+def lay_skin(ob):
+    """UVs by which way a face looks, onto the sheet's four views (heli_wear.py: heights and widths)."""
+    z0, z1 = -9.3, 4.5
+    px = 1536 / (z1 - z0)
+    total = 2 * 424 + 2 * 304
+    views = {"left": (0, 424, 0.4), "right": (424, 424, 0.4), "top": (848, 304, -1.35), "belly": (1152, 304, -1.35)}
+    layer = ob.data.uv_layers["UVMap"].data
+    for p in ob.data.polygons:
+        if ob.data.materials[p.material_index].name not in ("Paint", "Band"):
+            continue
+        n = p.normal
+        flat = abs(n.y) > 0.8
+        start, height, low = views[("top" if n.y > 0 else "belly") if flat else ("left" if n.x > 0 else "right")]
+        for i in p.loop_indices:
+            co = ob.data.vertices[ob.data.loops[i].vertex_index].co
+            up = min(max(((co.x if flat else co.y) - low) * px, 1.0), height - 1.0)
+            layer[i].uv = ((co.z - z0) / (z1 - z0), 1 - (start + height - up) / total)
+
+
+lay_skin(body)
 rotor = build_main_rotor(root)
 tail_rotor = build_tail_rotor(root)
 lamp = build_searchlight(root)

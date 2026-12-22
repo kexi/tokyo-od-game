@@ -33,6 +33,7 @@ import {
   POSTER_SIZE,
   REMNANT_SHARE,
 } from "./posterAssumptions";
+import { bleached, weatheredColour } from "./streetWear";
 import { POLE_SPEC } from "./utilityPoleSpec";
 
 /**
@@ -350,7 +351,9 @@ function paperMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
   // The layers hold premultiplied colour (posterTextures): dividing the filtered colour by the filtered
   // alpha gives the paper's own colour at a torn edge, not one darkened by the empty texels beside it.
   const t = texture(art, uv()).depth(layer.add(0.5).toInt());
-  m.colorNode = vec4(t.rgb.div(max(t.a, 0.01)), t.a);
+  // Paper in the rain: bleached by the sun, stained where the water ran under it.
+  const print = bleached(t.rgb.div(max(t.a, 0.01)), 0.65);
+  m.colorNode = vec4(weatheredColour(print, { dirt: 1.1, rust: 0, splash: false }), t.a);
   m.alphaTest = 0.5;
   return m;
 }
@@ -364,7 +367,8 @@ function plateMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
   // control flow (knowledge/webgpu-migration.md 落とし穴).
   const isFace = step(part, 0.5);
   const shown = texture(art, uv()).depth(layer.add(0.5).toInt()).rgb;
-  m.colorNode = mix(vec3(0.42, 0.43, 0.44), shown, isFace);
+  const metal = mix(vec3(0.42, 0.43, 0.44), bleached(shown, 0.5), isFace);
+  m.colorNode = weatheredColour(metal, { dirt: 0.9, rust: 0.4, splash: false });
   return m;
 }
 

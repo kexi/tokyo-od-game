@@ -244,8 +244,10 @@ class Mesh:
             f.tag = True  # oriented here: obj() leaves it alone when it recalculates normals
         return f
 
-    def box(self, center, size, mat, rot=None, uv_box=None):
-        """Box; uv_box = (u0, v0, u1, v1) maps every face onto that rectangle."""
+    def box(self, center, size, mat, rot=None, uv_box=None, bevel=0.0, segs=2):
+        """Box; uv_box = (u0, v0, u1, v1) maps every face onto that rectangle. `bevel` rounds its
+        edges (m, in `segs` steps): folded sheet and cast housings have no knife edges, and the
+        light on the rounding is what tells the box from a drawing of one."""
         cx, cy, cz = center
         sx, sy, sz = (s / 2 for s in size)
         vs = []
@@ -270,7 +272,30 @@ class Mesh:
                 u0, v0, u1, v1 = uv_box
                 uvs = [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]
             faces.append(self.face([vs[i] for i in quad], mat, uvs=uvs))
+        if bevel > 0:
+            bmesh.ops.bevel(
+                self.bm,
+                geom=list({e for f in faces for e in f.edges}),
+                offset=min(bevel, min(size) * 0.45),
+                offset_type="OFFSET",
+                segments=segs,
+                profile=0.5,
+                affect="EDGES",
+                clamp_overlap=True,
+                material=-1,  # the default, 0, paints the rounding in the first material of the mesh
+            )
         return faces
+
+    def bolts(self, center, spread, mat, r=0.016, h=0.02, axis="Y"):
+        """Four bolt heads (hexagons) round a centre: spread = (half pitch, half pitch) on the
+        plane across `axis`."""
+        c = Vector(center)
+        up = Vector({"X": (1, 0, 0), "Y": (0, 1, 0), "Z": (0, 0, 1)}[axis])
+        a = Vector((0, 1, 0)) if axis == "X" else Vector((1, 0, 0))
+        b = up.cross(a)
+        for i, j in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            p = c + a * spread[0] * i + b * spread[1] * j
+            self.tube(p, p + up * h, r, r, mat, segs=6)
 
     def beam(self, p0, p1, thickness, mat):
         p0, p1 = Vector(p0), Vector(p1)
