@@ -8,7 +8,7 @@
 //
 // How: a page-side script, installed before the page's own, keeps every frame's time (rAF) from
 // navigation, wraps console for the pipelines_compiled / pipelines_skipped lines (src/log.ts writes
-// one JSON line a console call) and wraps the backend's createRenderPipeline (pipelineCount.ts) as
+// one JSON line a console call) and wraps the device's createRenderPipeline (pipelineCount.ts) as
 // soon as the renderer is there, so the loading screen's own pipelines are counted too. The drive is
 // the game's 自動運転 (KeyJ, as drive.mjs), from 東京駅 by day; the cars and people that come into
 // view on it are what an "off" load builds in play. The moments come after the drive's window, one

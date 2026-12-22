@@ -22,6 +22,8 @@ sources:
 
 # 何を変えたか
 
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-terrain-mask`（terrain-mask-parity.mjs と terrain-mask-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。
+
 `src/world/terrain.ts` は、写真が載ったチャンクの `maskNode` に、そのチャンクの水域マスク（`chunk.water`、チャンクごとの TextureNode）を読む式を入れていた。three はノードの組み立てでプログラムのキーを作るので、式が同じでも TextureNode が違えばキーが違い、チャンクの数だけシェーダーを同期で作っていた。
 
 `src/world/terrainMaterial.ts` の `bindTerrainMask` は、全チャンクで同じ式（`materialReference("terrainWaterMap", "texture")` を `context` の `getUV` で南北を返して読む）を `maskNode` に入れ、チャンクのテクスチャを材質のプロパティ `terrainWaterMap` に置く。マスクを差し替えたとき（`applyWater`）も、写真が載った後なら（当時は `hasMaskShader`。今は `chunk.imageryZoom > 0` で、[地形の写真が届いてもシェーダーを作り直さない](terrain-imagery-performance.md) を参照）置き直す。[^tests]
