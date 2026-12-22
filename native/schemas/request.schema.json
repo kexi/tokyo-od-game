@@ -577,6 +577,10 @@
           "type": "boolean",
           "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
         },
+        "signSites": {
+          "type": "boolean",
+          "description": "Add every 袖看板 within radius to townscape.signboards.sites, to compare two Cities sign by sign."
+        },
         "trees": {
           "type": "boolean",
           "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."

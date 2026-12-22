@@ -743,7 +743,7 @@ assets:
     made_by: procedural
     source: 自作（src/world/signboardShops.ts から生成。店名はすべて架空）
     license: repo
-    used_by: []
+    used_by: [native/src/Signboards.cpp]
     docs: [knowledge/signboards.md]
 
   - id: chain-spot-sheet
