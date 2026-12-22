@@ -771,7 +771,17 @@ struct Renderer::Impl : gpu::Resources {
         }
         groundHeld = shot.handles;
         groundPlace = ground::mapping(shot.origin);
-        groundShown = shot.chunks > 0;
+        // Any photo held is drawn, of the style switched from too until the new one comes. Why not the count
+        // (shot.chunks): it holds the current style's alone, and the old photos would go back to paving at
+        // each switch until a chunk of the new style came.
+        const bool shown = std::any_of(shot.handles.begin(), shot.handles.end(),
+                                       [](const ground::Handle& h) { return bool(h); });
+        changed |= shown != groundShown;
+        groundShown = shown;
+        // The reflections' cube and the mirrors' ground show the photo too: a cube drawn with the old one is
+        // drawn again (updateProbe), as for 夜の窓.
+        if (changed)
+            probeHour = -1;
         // Each Metal 4 slot writes its handles and residency afresh before its next frame; a frame in flight
         // keeps its own (FrameSlot), and the textures it reads stay alive in Slot::ground.
         if (changed && driven)

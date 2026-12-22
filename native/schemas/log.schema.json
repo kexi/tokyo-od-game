@@ -950,6 +950,16 @@
     "westRed": { "type": "number", "description": "The same of its west part" },
     "southGreen": { "type": "number", "description": "Mean green of its south part" },
     "northGreen": { "type": "number", "description": "The same of its north part" },
+    "plainWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "A frame's executions and draws without the aerial photo (ground_verified)"
+    },
+    "laidWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same on the next frame with its pattern: more, the reflections' cube drawn again"
+    },
     "plainLuma": {
       "type": "number",
       "description": "Mean luma of the view without the aerial photo (ground_verified)"
@@ -2252,6 +2262,8 @@
         "northGreen",
         "plainLuma",
         "laidLuma",
+        "plainWork",
+        "laidWork",
         "backend",
         "durationUs"
       ]

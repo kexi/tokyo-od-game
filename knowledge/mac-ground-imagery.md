@@ -5,19 +5,19 @@ description: Web の src/world/terrain.ts loadImagery（地理院 全国最新�
 tags: [terrain, rendering, licensing, logging, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-23T03:40:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-22T19:17:00Z }
 verified:
   - {
-      by: "process:out/drive --check（ground_verified、Metal 4 と TOKYO_RENDERER=direct）",
-      at: 2026-12-22T18:29:00Z,
+      by: "process:out/drive --check（ground_verified、Metal 4 と TOKYO_RENDERER=direct。映り込みの描き直しを外す変異で止まる）",
+      at: 2026-12-22T19:09:00Z,
     }
   - {
       by: "process:just check-renderers（模様の ground・ground-swap・ground-cabin を含む 23 ケース、シェーダー検証つきでも一致）",
-      at: 2026-12-22T19:05:00Z,
+      at: 2026-12-22T19:10:00Z,
     }
   - {
       by: "process:just record-mac-ground を 3 回（PLATEAU の取得の一時的な失敗が 13 → 6 → 0 枚）、撮影 11 枚を目で見た",
-      at: 2026-12-22T18:50:00Z,
+      at: 2026-12-22T19:11:00Z,
     }
   - { by: "process:drive-tests checkGround（native/tests/Ground.cpp）", at: 2026-12-22T17:30:03Z }
   - { by: "process:ctest 全 18 件（just test-mac）と just lint-schema", at: 2026-12-22T17:30:30Z }
@@ -78,6 +78,8 @@ Web はチャンク（z15 タイル 1 枚、東京で約 990 m）ごとに、子
 - **写像と 25 枠**。Uniforms に `groundU`・`groundV`・`groundMix` の 3 つを足した（224 → 272 バイト、`CullView` は 256 → 304）。以前は「`CullView` を 256 バイト間隔に保つ」ために広げなかった。304 は 16 の倍数で、Apple の GPU は constant の束ねにこれで足りる（Metal 4 は Apple GPU だけで動く）。シェーダー検証つきの `check-renderers` でも違反は出なかった。シェーダーは位置から `ground::locate` と同じ式で窓の座標を求め、窓の外か `groundMix.x` が 0 なら引かない。勾配は破棄の前に窓の座標から取り、`gradient2d` で渡す（チャンクの境目で mip の段が飛ばないように）。`array<texture2d<float>,25>` を、直接描画では `[[texture(5)]]` から 29 まで、Metal 4 では `CityTextures` の末尾に置き、添字で引く。計画では「実機では未確認、だめなら zoom ごとの texture2d_array に替える」としていたが、M2 Max の両方の経路で動き、シェーダー検証も通った。写真の無い枠は 1×1 の透明テクスチャ（Web の WHITE_MAP にあたる）。全パスに常に 25 枠を束ねるので、未束縛にはならない。画素形式は `RGBA8Unorm` にした。`_sRGB` にしないのは、シェーダーが albedo を自前で pow 2.2 するため。
 - **寿命**。`Renderer::prepareGround` は levels から Shared の 2D テクスチャを作る（どのスレッドからでも呼べる）。`setGround` は 25 枠を差し替え、Metal 4 では各 slot に作り直しの印を付ける（`retarget`）。ハンドルの表と residency set は、その slot の次のフレームの前に書き直される。差し替えた古いテクスチャは、それを描いたフレームの `Slot::ground` が、そのフレームが終わる（`collect`）まで持つ。`check-renderers` の `ground-swap` は、処理中のフレームが残っている間に中心の枠を差し替えて確かめる。
 - **API**。`configure` の `ground`（`none`・`photo`・`plateau`・`pattern`）と `state.ground`（`style`・`chunks`・`tiles`・`missing`）を足した。API セッションの既定は `none`（既存の記録と視点表の撮影を変えないため）。`capture` の直前（窓つきセッションでは描く前）に、撮影の視点の周りで `settleGround` が要求が無くなるまで同期に取る。非同期にしないのは、撮影と `--replay` を取得の早さに依らせないため。60 秒の待ちはゲームの時計で数える。ストリームの無いセッションでは `photo`・`plateau` を要求せず（失敗にもしない）、`pattern` だけが載る。レンダラーを作り直したとき（アンチエイリアスの切替）は、層ごと捨てて取り直す。
+- **映り込みの描き直し**。写真を差し替えると、映り込みのキューブを次のフレームで描き直す（`setGround` が `probeHour` を戻す。夜の窓の `probeWindows` と同じ扱い）。止まったまま様式を切り替えたとき、キューブとミラーの地面が古い写真のまま残らないように。`out/drive --check` は、模様を載せた次のフレームの仕事（Metal 4 の実行数・直接描画の描画数）が増えることで確かめる。この描き直しを外す変異では 2 → 2 のままで止まる。
+- **描く・数えるの分け方**。シェーダーに写真を描かせる印（`groundMix.x`）は、ハンドルが 1 つでもあれば立てる。古い様式の写真も、新しい様式が来るまで描くため（数で決めると、切り替えのたびに舗装へ戻ってしまう）。
 - **数え方の変更（11-A の Layer）**。`Snapshot` の `chunks`・`tiles`・`missing` は、今の様式の写真を持つチャンクだけを数えるようにした。切り替えた後も新しい写真が来るまで古い様式の写真を描き続けるのは Web と同じ。ただ前の数え方だと、新しい様式の取得が全部失敗しても「25 チャンク・0 欠け」と読めてしまった。
 - **画質との対応**。Mac にはまだ描画距離の行が無いので、遠景の地面・街並みと同じ 中（`ground::drawnView`）の `maxImageryZoom`（18）を使う。
 

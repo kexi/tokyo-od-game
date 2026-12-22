@@ -587,9 +587,17 @@ void verifyGround(Renderer& renderer, const City& city, const Scene& scene, Game
         return settleGround(renderer, layer, nullptr, middle, style, sharpest, 0);
     };
     settle(ground::Style::None);
+    renderer.draw(scene, city, frame, width, height, nullptr, true);
+    // The work of a frame: Metal 4's executions, the direct path's draws; the reflections' cube adds its six
+    // faces' to a frame that draws it again.
+    const auto work = [&] { return renderer.captureStats().executions + renderer.captureStats().draws; };
     const auto plain = renderer.draw(scene, city, frame, width, height, nullptr, true);
+    const auto plainWork = work();
     const auto shown = settle(ground::Style::Pattern);
     const auto laid = renderer.draw(scene, city, frame, width, height, nullptr, true);
+    const auto laidWork = work();
+    // Photo without a stream asks for nothing and counts nothing, the pattern still drawn until it comes.
+    const auto unfetched = settle(ground::Style::Photo);
     settle(ground::Style::None);
     const Projection lens(frame.camera, width, height);
     struct Side {
@@ -636,14 +644,21 @@ void verifyGround(Renderer& renderer, const City& city, const Scene& scene, Game
          {"northGreen", north.mean()},
          {"plainLuma", plainLuma},
          {"laidLuma", laidLuma},
+         {"plainWork", plainWork},
+         {"laidWork", laidWork},
          {"backend", renderer.backend()},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
     const bool enough = shown.chunks == ground::slots && east.count >= 20 && west.count >= 20 &&
                         south.count >= 20 && north.count >= 20;
     const bool oriented = east.mean() > west.mean() + 20 && south.mean() > north.mean() + 20;
     const bool drawn = std::abs(laidLuma - plainLuma) > .002;
-    if (!enough || !oriented || !drawn)
-        throw std::runtime_error("The aerial photo's pattern is missing, flipped or turned on the ground");
+    // The cube drawn with the paving is drawn again with the pattern, though nothing else changed.
+    const bool reflected = laidWork > plainWork;
+    const bool idle = unfetched.chunks == 0 && unfetched.tiles == 0;
+    if (!enough || !oriented || !drawn || !reflected || !idle)
+        throw std::runtime_error(
+            "The aerial photo's pattern is missing, flipped or turned on the ground, its "
+            "reflections stale, or a photo counted without a stream");
 }
 int verify(const Catalog& catalog) {
     Renderer renderer(catalog);
