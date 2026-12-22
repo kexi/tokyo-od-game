@@ -476,7 +476,7 @@ float Traffic::boxSpeed(const Driver& driver, const Player& user) const {
     // are one stretch: the bundled roads break a junction into nodes metres apart, and a car held at the
     // next box's start stood with its back in the box before it (z 0.10 … 4.50 in a box of ±3.5 m, two
     // junctions 9 m apart), across the street there and the player's turn (measure-offline-routes 8-2,
-    // 芝公園 → 銀座四丁目, b9). Why not the Web's box by box (autoDriver.ts junctions): there one car, the
+    // 芝公園 → 東京タワー, b9). Why not the Web's box by box (autoDriver.ts junctions): there one car, the
     // autopilot, is held to it; here every car of the traffic is, and each one left in the box before
     // holds up that street.
     const float link = 2 * nose + body::BOX_SHORT_M;
