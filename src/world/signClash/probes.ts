@@ -27,6 +27,12 @@ export function deckSlabs(decks: DeckOverhead): (x: number, z: number) => DeckSl
 const DRAWN_REACH_M = 10;
 const DRAWN_STEP_M = 0.25;
 const DRAWN_WAYS = 8;
+/**
+ * Past the 幅員, the carriageway drawn counts only this far (m) in from its edge. A street without a 歩道
+ * is drawn to its walls, 路側帯 and all, where poles, lamps and signs rightly stand: counting from the
+ * edge gave 582–1,777 a place, four in five of them under 2 m (Mac, 2026-12-22).
+ */
+const DRAWN_LEAST_M = 2;
 
 /**
  * From a point to where `isAsphalt` changes, each way round (m; Infinity past the reach). On the
@@ -58,7 +64,8 @@ export function carriagewayDepth(
     const isOnPaving = kerb.isPaving(x, z);
     const isOnAsphalt = kerb.isOnAsphalt(x, z);
     const isOnAsphaltAt = (px: number, pz: number) => kerb.isOnAsphalt(px, pz);
-    let deepest = isOnAsphalt ? Math.min(DRAWN_REACH_M, ...changesRound(isOnAsphaltAt, x, z)) : 0;
+    const drawn = isOnAsphalt ? Math.min(DRAWN_REACH_M, ...changesRound(isOnAsphaltAt, x, z)) : 0;
+    let deepest = drawn >= DRAWN_LEAST_M ? drawn : 0;
     for (const { seg } of graph.carriagewaysAt(p)) {
       if (seg.line.tunnel) continue;
       const half = (isOnPaving ? carriagewayWidth(seg) : seg.line.width) / 2;

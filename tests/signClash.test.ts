@@ -287,12 +287,22 @@ describe("X6 on PLATEAU's carriageway drawn", () => {
 
   it("counts a post on the asphalt drawn past the 幅員, by how far it is from the edge", () => {
     const wide = new KerbLine(
-      (_x, z) => Math.abs(z) > 8,
-      (_x, z) => Math.abs(z) <= 8,
+      (_x, z) => Math.abs(z) > 9,
+      (_x, z) => Math.abs(z) <= 9,
     );
     const depth = carriagewayDepth(street, wide);
-    expect(depth(0, 6)).toBeCloseTo(2, 0);
-    expect(depth(0, 9)).toBe(0);
+    expect(depth(0, 6)).toBeCloseTo(3, 0);
+    expect(depth(0, 9.5)).toBe(0);
+  });
+
+  it("leaves a 電柱 in the 路側帯 drawn as asphalt alone (a street with no 歩道)", () => {
+    const toTheWalls = new KerbLine(
+      () => false,
+      (_x, z) => Math.abs(z) <= 6.5,
+    );
+    const depth = carriagewayDepth(street, toTheWalls);
+    expect(depth(0, 5.6)).toBe(0);
+    expect(depth(0, 4)).toBeGreaterThan(0);
   });
 
   it("does not count a post on an island in the asphalt, though the 幅員 covers it", () => {
