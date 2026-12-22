@@ -28,7 +28,7 @@ sources:
     resource: ../node_modules/three/src/renderers/common/RenderObject.js（getGeometryCacheKey・getCacheKey・getDynamicCacheKey）, ../node_modules/three/src/renderers/common/nodes/NodeManager.js（getForRender・delete）, ../node_modules/three/src/renderers/common/Renderer.js（compileAsync・needsFrameBufferTarget）, ../node_modules/three/src/renderers/common/RenderContexts.js（get）
     title: three 0.186.1 のキーの作り方と、最後の render object とともに組み立てを捨てる処理
   - id: tests
-    resource: tests/facadeShaderLayouts.test.ts（3 構成の three の geometry キー、頂点の解放と材質の保持、材質の version と again での組み立て直し、組み立て中の共有と破棄、失敗の再試行）、tests/buildingsFacadeLayouts.test.ts（本物の Buildings で、生成時は組み立てず load-tileset で 1 回、タイルの準備の前は夜の窓の変更の後だけ組み立て直し、precompile で再び。代役とタイルの組み立てが重ならない。失敗はログに書いて reject せず、タイルの準備は続く）、tests/deckCutWiring.test.ts（タイルの組み立ての途中で床版が来ても切る。代役の組み立てが先に来るので、止める組み立てをタイルの物に絞った）、tests/facadeLayoutsQa.test.ts（QA の集計と代役のメッシュ名が src と同じこと）、tests/log.test.ts（facade_layouts_failed の見本）
+    resource: tests/facadeShaderLayouts.test.ts（3 構成の three の geometry キー、頂点の解放と材質の保持、材質の version と again での組み立て直し、組み立て中の共有と破棄、失敗の再試行）、tests/buildingsFacadeLayouts.test.ts（本物の Buildings で、生成時は組み立てず load-tileset で 1 回、タイルの準備の前は夜の窓の変更の後だけ組み立て直し、precompile で再び。代役とタイルの組み立てが重ならない。失敗はログに書いて reject せず、タイルの準備は続く）、tests/deckCutWiring.test.ts（タイルの組み立ての途中で床版が来ても切る。代役の組み立てが先に来るので、止める組み立てをタイルの物に絞った）、facadeLayoutsQa のテスト（git:9501f48、2026-12-22 に削除）（QA の集計と代役のメッシュ名が src と同じこと）、tests/log.test.ts（facade_layouts_failed の見本）
     title: 代役と配線と QA の集計のテスト
     author: claude-opus-5-5
   - id: survey
@@ -63,6 +63,8 @@ sources:
 ---
 
 # 何を変えたか
+
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-facade-layouts`（facade-layouts.ts）と `just measure-facade-layouts-parity`（perf-facade-layouts.mjs と facade-layouts-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。今のレンダラーはパイプラインをシェーダーの文と固定の状態で持ち、タイルが消えても捨てない。代役は、最初のタイルが来る前と夜の窓を変えた直後に外壁のパイプラインを先に作る役だけが残っている。
 
 three 0.186 の WebGPU の描画（WebGL2 の代わりも同じ仕組み）は、render object のキーごとに外壁のノードの組み立て（`nodeBuilderState`）を `nodeBuilderCache` に持つ。同じキーの render object がすべて消えると、その組み立ても捨てる（`NodeManager.delete`）。キーに入るのは次のもの。[^installed]
 

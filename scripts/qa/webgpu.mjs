@@ -129,7 +129,7 @@ async function checkSky() {
       usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
     });
     const encoder = r.device.createCommandEncoder();
-    const source = { texture: r.backend.get(view.target.texture).texture };
+    const source = { texture: r.gpuTexture(view.target.texture) };
     encoder.copyTextureToBuffer(source, { buffer, bytesPerRow }, [width, height]);
     r.device.queue.submit([encoder.finish()]);
     await buffer.mapAsync(GPUMapMode.READ);

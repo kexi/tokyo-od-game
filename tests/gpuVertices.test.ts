@@ -33,7 +33,7 @@ it("distinguishes mirrored wheels and screen-size pins when reusing a pipeline",
   };
   const mesh = new Mesh(new PlaneGeometry(), new MeshBasicMaterial());
   const draw = () =>
-    pipelines.state(mesh, mesh.material, surface).pipeline as unknown as GPURenderPipelineDescriptor;
+    pipelines.state(mesh, mesh.material, surface).compiled.pipeline as unknown as GPURenderPipelineDescriptor;
   const left = draw();
   expect(left.primitive?.frontFace).toBe("ccw");
   mesh.matrixWorld.makeScale(-1, 1, 1);
@@ -43,7 +43,7 @@ it("distinguishes mirrored wheels and screen-size pins when reusing a pipeline",
 
   const pin = new Sprite(new SpriteMaterial());
   const program = () =>
-    pipelines.state(pin, pin.material, surface).pipeline as unknown as GPURenderPipelineDescriptor;
+    pipelines.state(pin, pin.material, surface).compiled.pipeline as unknown as GPURenderPipelineDescriptor;
   const worldSize = program().vertex.module;
   pin.material.sizeAttenuation = false;
   expect(program().vertex.module).not.toBe(worldSize);

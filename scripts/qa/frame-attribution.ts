@@ -72,13 +72,10 @@ const fn = (name: RegExp, url?: RegExp) => (f: CallFrame) =>
  * ground query inside a road build counts for both).
  */
 export const CANDIDATES: Candidate[] = [
-  { id: "materialCacheKey", prs: "#5", match: fn(/^getMaterialCacheKey$/) },
-  { id: "shadowRender", prs: "#5 #9", match: fn(/^(renderShadow|updateShadow)$/) },
-  {
-    id: "nodeBuild",
-    prs: "#9 #11 #19 #20 #24",
-    match: fn(/^(build|buildCode|buildFlow|setup|generate|generateNodeType)$/, /three/),
-  },
+  // The renderer (src/gpu, since 2026-12-13): a frame's draw lists, and a material's shader text.
+  // What #5 changed (three.js's getMaterialCacheKey) went with three.js.
+  { id: "drawList", prs: "", match: fn(/^collect$/, /gpu\/device\.ts/) },
+  { id: "shaderBuild", prs: "#9 #11 #19 #20 #24", match: fn(/^program$/, /gpu\/program\.ts/) },
   { id: "pipelineCreate", prs: "#19 #24", match: fn(/^createRenderPipeline$/) },
   { id: "matrixWorld", prs: "#7", match: fn(/^updateMatrixWorld$/) },
   { id: "roadNearest", prs: "#6 #12b", match: fn(/^(nearestWhere|nearestOnSurface|locate)$/, /roads\.ts/) },
