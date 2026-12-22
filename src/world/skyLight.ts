@@ -35,6 +35,8 @@ export type LightBalance = {
   deck: Rgb;
   /** Environment map: tint of the ground and the blocks, times the horizon's own brightness. */
   ground: Rgb;
+  /** Environment map: the ground's own radiance under the clear sun, on top of that (in the map's units). */
+  sunlitGround: Rgb;
 };
 
 const DEG = Math.PI / 180;
@@ -198,6 +200,13 @@ export const skyLeft = (elevation: number): number => 1 - smoothstep(-elevation,
  * The clear sky's colours are shown this much purer: AgX pales everything it shows, and the blue most.
  */
 export const SKY_SATURATION = 1.3;
+/**
+ * A low sun's colours in the air: that much purer, and their ratios to this power. A look between the
+ * air's own (1.3 and 1: the haze before the sun a salmon red under a yellow sky, in 丸の内 at 3°) and the
+ * full adaptation of the street's sun (ADAPTATION: the evening's orange gone).
+ */
+export const WARM_SATURATION = 1.15;
+export const WARM_POWER = 0.8;
 
 // Palette (sRGB hex as Color stores it, so the noon values are exactly the old ones).
 const SKY_NOON = hex(0xbfd9ff);
@@ -209,6 +218,9 @@ const GROUND_DAY = hex(0x4a4036);
 const GROUND_NIGHT = hex(0x2e2824);
 const GROUND_RAIN = hex(0x45484c);
 const RAIN_TINT = { r: 0.86, g: 0.92, b: 1 }; // the sun's patch through the deck: cool, colourless
+
+/** The share of the sun's light the city's ground sends back up (streets and roofs, a part in shade). */
+const GROUND_BOUNCE = 0.2;
 
 /**
  * The haze's radiance under a raining deck by day. The clear day's is the air's own (airModel.ts), where
@@ -227,7 +239,7 @@ export const GLOW_CLOUD: Rgb = { r: 0.095, g: 0.076, b: 0.062 };
 /**
  * The whole balance for a sun elevation (degrees) and a cloud cover, 0 (clear) – 1 (raining deck).
  * At noon on a clear day: sun 4.8, hemisphere 0.75 of 0xbfd9ff over 0x4a4036, environment map
- * 0.21, exposure 1.15 (the old 2.8 / 1.5 / 0.42 / 1 rebalanced by DAYLIGHT_BALANCE).
+ * 0.81, exposure 1.15 (the old 2.8 / 1.5 / – / 1 rebalanced by DAYLIGHT_BALANCE).
  */
 export function lightBalance(elevation: number, overcast: number): LightBalance {
   const night = nightFactorAt(elevation);
@@ -261,18 +273,30 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
   const fogRain = mixRgb(scale(FOG_RAIN, Math.max(0.25, sky)), glowFog, night);
   const fog = mixRgb(scale(glowFog, night), fogRain, cloud);
 
+  // The clear day's share times DAYLIGHT_BALANCE.sky; the deck's and the night's are left, whose
+  // reflections are the sky's own brightness at ~1. Why it grows with the sun's height: the light in
+  // the shade is held to what it was with Preetham's sky, on which that share was decided, and that
+  // sky grew about as sin(h) where the shown one (skyShown) stays the same. Still the map's true
+  // brightness at most (knowledge/atmosphere.md).
+  const sun = sunIntensity(elevation, cloud);
+  const sinSun = Math.sin((Math.max(0, elevation) * Math.PI) / 180);
+  const highEnv = Math.max(0.8, 1.05 * (1 + 2.1 * (sinSun - 0.51)));
+  const envIntensity = mix(mix(mix(highEnv, 0.7, low) * DAYLIGHT_BALANCE.sky, 0.9, cloud), 1, night);
+  const sunlit = ((GROUND_BOUNCE * sinSun * sun) / Math.PI / envIntensity) * (1 - cloud);
+  const groundTint = mixRgb(
+    mixRgb({ r: 1, g: 0.93, b: 0.85 }, { r: 1, g: 0.8, b: 0.62 }, low),
+    { r: 1, g: 0.85, b: 0.7 },
+    night,
+  );
+
   return {
     sunColor,
-    sunIntensity: sunIntensity(elevation, cloud),
+    sunIntensity: sun,
     moonIntensity: 0.3 * smoothstep(-elevation, 4, 9) * mix(1, 0.35, cloud),
     hemiSky,
     hemiGround,
     hemiIntensity,
-    // The clear day's share times DAYLIGHT_BALANCE.sky; the deck's and the night's are left, whose
-    // reflections are the sky's own brightness at ~1. The high sun's 1.05 was 0.42 with Preetham's
-    // sky, 2.5 times as bright: the light in the shade at noon is the same as then
-    // (knowledge/sky-light-and-bloom.md).
-    envIntensity: mix(mix(mix(1.05, 0.7, low) * DAYLIGHT_BALANCE.sky, 0.9, cloud), 1, night),
+    envIntensity,
     exposure,
     fog,
     glow: scale(glow, night),
@@ -280,15 +304,10 @@ export function lightBalance(elevation: number, overcast: number): LightBalance 
     // The deck's zenith radiance by day (display ~0.6 grey); at night only the city lights it.
     deck: scale(mixRgb({ r: 0.26, g: 0.27, b: 0.295 }, { r: 0, g: 0, b: 0 }, night), Math.max(0.05, sky)),
     // Concrete and asphalt (~0.4 of the horizon's light), warmer under a low sun or the city's lamps.
-    // Under a high clear sun they are lit by it more than by the horizon: 0.72 keeps the light on the
-    // walls in the shade as it was with Preetham's bright horizon.
-    ground: scale(
-      mixRgb(
-        mixRgb({ r: 1, g: 0.93, b: 0.85 }, { r: 1, g: 0.8, b: 0.62 }, low),
-        { r: 1, g: 0.85, b: 0.7 },
-        night,
-      ),
-      mix(mix(0.72, 0.4, low), 0.4, Math.max(cloud, night)),
+    ground: scale(groundTint, 0.4),
+    sunlitGround: scale(
+      { r: groundTint.r * sunColor.r, g: groundTint.g * sunColor.g, b: groundTint.b * sunColor.b },
+      sunlit,
     ),
   };
 }

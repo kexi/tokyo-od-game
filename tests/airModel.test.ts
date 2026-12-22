@@ -16,6 +16,7 @@ import {
   RAYLEIGH_HEIGHT,
   rayleighPhase,
   rayLength,
+  shownColour,
   skyAdaptation,
   skyIrradiance,
   skyRadiance,
@@ -159,6 +160,18 @@ describe("the sky", () => {
     for (let row = 0; row < MULTI.rows; row++) rows.set(multiRow(clear, row), row * MULTI.columns * 3);
     expect(rows).toEqual(table);
     expect(table.every((v) => Number.isFinite(v) && v >= 0)).toBe(true);
+  });
+});
+
+describe("the colours as shown", () => {
+  it("keep their luminance: blues purer, a low sun's red nearer to yellow, grey as it is", () => {
+    const blue = { r: 0.1, g: 0.2, b: 0.4 };
+    const red = { r: 0.12, g: 0.03, b: 0.005 };
+    for (const c of [blue, red]) expect(luma(shownColour(c))).toBeCloseTo(luma(c), 6);
+    expect(shownColour(blue).b / shownColour(blue).r).toBeGreaterThan(4);
+    expect(shownColour(red).r / shownColour(red).g).toBeLessThan(red.r / red.g);
+    expect(shownColour({ r: 0.2, g: 0.2, b: 0.2 }).b).toBeCloseTo(0.2, 6);
+    expect(shownColour({ r: 0, g: 0, b: 0 })).toEqual({ r: 0, g: 0, b: 0 });
   });
 });
 

@@ -515,6 +515,7 @@ export class Environment {
     envLook.uGlow.value.copy(look.uGlow.value);
     envLook.uDeck.value.copy(look.uDeck.value);
     envLook.uGround.value.set(light.ground.r, light.ground.g, light.ground.b, 1);
+    envLook.uSunlit.value.set(light.sunlitGround.r, light.sunlitGround.g, light.sunlitGround.b);
   }
 
   private animateRain(dt: number, camera: Vector3): void {

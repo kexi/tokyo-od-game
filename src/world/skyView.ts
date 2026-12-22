@@ -56,8 +56,9 @@ import {
   RAYLEIGH,
   RAYLEIGH_HEIGHT,
   SKY_STEPS,
+  WARM,
 } from "./airModel";
-import { type Rgb, SKY_SATURATION } from "./skyLight";
+import { type Rgb, SKY_SATURATION, WARM_POWER, WARM_SATURATION } from "./skyLight";
 
 /**
  * The clear sky's picture: the air of airModel.ts marched on the GPU into a small texture by azimuth
@@ -122,6 +123,23 @@ function ozoneColumn(r: F, h: F, mu: F): F {
   const low = max(r.mul(sqrt(max(float(1).sub(mu.mul(mu)), 0))).sub(EARTH_RADIUS), 0);
   const above = ozoneAbove(h, abs(mu));
   return select(mu.greaterThanEqual(0), above, ozoneAbove(low, float(0)).mul(2).sub(above));
+}
+
+/** airModel.ts shownColour. */
+function shownColour(c: V3): V3 {
+  const luma = vec3(0.2126, 0.7152, 0.0722);
+  const grey = max(dot(c, luma), 1e-9);
+  const warm = smoothstep(WARM.from, WARM.to, c.r.sub(c.b).div(max(c.r.add(c.b), 1e-9)));
+  const saturated = max(
+    c
+      .div(grey)
+      .sub(1)
+      .mul(mix(SKY_SATURATION, WARM_SATURATION, warm))
+      .add(1),
+    vec3(0),
+  );
+  const shown = pow(saturated, vec3(mix(1, WARM_POWER, warm))).toVar();
+  return shown.mul(grey.div(max(dot(shown, luma), 1e-9)));
 }
 
 /** The state the table was drawn for. */
@@ -327,9 +345,7 @@ export class SkyView {
         light.addAssign(through.mul(source).mul(float(1).sub(kept)).div(extinction));
         through.mulAssign(kept);
       });
-      const grey = vec3(dot(light, vec3(0.2126, 0.7152, 0.0722)));
-      const shown = max(mix(grey, light, SKY_SATURATION), vec3(0));
-      return vec4(shown.mul(this.light), through.y);
+      return vec4(shownColour(light).mul(this.light), through.y);
     })();
   }
 

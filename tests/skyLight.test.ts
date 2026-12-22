@@ -91,20 +91,35 @@ describe("skylight and night", () => {
 });
 
 describe("the light balance", () => {
-  it("rebalances noon on a clear day as decided (2026-12-20): sun 2.8 × 1.7, sky 1.5 and 1.05 × 0.5, exposure × 1.15", () => {
+  it("rebalances noon on a clear day as decided (2026-12-20): sun 2.8 × 1.7, sky 1.5 and 1.61 × 0.5, exposure × 1.15", () => {
     expect(DAYLIGHT_BALANCE).toMatchObject({ sun: 1.7, sky: 0.5, exposure: 1.15, decidedAt: "2026-12-20" });
     expect(DAYLIGHT_BALANCE.decidedBy).toContain("けいさん");
     const noon = lightBalance(50, 0);
     expect(noon.sunIntensity).toBeCloseTo(4.76, 1);
     expect(noon.hemiIntensity).toBeCloseTo(0.75, 2);
-    // 0.21 with Preetham's sky, 2.5 times as bright as the air's own (2026-12-22): the same shade.
-    expect(noon.envIntensity).toBeCloseTo(0.525, 3);
+    // 0.21 with Preetham's sky, far brighter than the air's own (2026-12-22): the same shade.
+    expect(noon.envIntensity).toBeCloseTo(0.807, 2);
     const old = hex(0xbfd9ff);
     expect(noon.hemiSky.r).toBeCloseTo(old.r, 2);
     expect(noon.hemiSky.b).toBeCloseTo(old.b, 2);
     expect(noon.exposure).toBeCloseTo(1.15, 2);
     expect(noon.glow.r).toBe(0);
     expect(noon.stars).toBe(0);
+  });
+
+  it("lights the shade more under a higher sun, the map never above its true brightness", () => {
+    const at = [31, 45, 60, 78].map((h) => lightBalance(h, 0));
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i]!.envIntensity).toBeGreaterThan(at[i - 1]!.envIntensity);
+      // The ground's own radiance, in the scene's units.
+      const bounce = (l: (typeof at)[number]) => l.sunlitGround.g * l.envIntensity;
+      expect(bounce(at[i]!)).toBeGreaterThan(bounce(at[i - 1]!));
+    }
+    expect(at[0]!.envIntensity).toBeCloseTo(0.53, 1);
+    expect(at[3]!.envIntensity).toBeLessThan(1.05);
+    // Rain has no sunlit ground, nor has the night.
+    expect(luma(lightBalance(50, 1).sunlitGround)).toBe(0);
+    expect(luma(lightBalance(-20, 0).sunlitGround)).toBe(0);
   });
 
   it("leaves the night and the raining deck as they were before the rebalance", () => {

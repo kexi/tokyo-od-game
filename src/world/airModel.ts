@@ -1,4 +1,4 @@
-import { type Rgb, SKY_SATURATION, skyShown } from "./skyLight";
+import { type Rgb, SKY_SATURATION, skyShown, WARM_POWER, WARM_SATURATION } from "./skyLight";
 
 /**
  * The air over Tokyo as a scattering medium, in numbers (no renderer), after Hillaire 2020 ("A
@@ -358,11 +358,24 @@ const NOON = 50;
 /** Below this the sun lights no air worth drawing (and the ratio of two tiny numbers is no gain). */
 const LAST_LIGHT = -9;
 
-/** A clear-sky colour as it is shown: SKY_SATURATION times as far from grey (the shader's too). */
+/** How warm a colour is, 0 (white or blue) – 1 (a low sun's red). */
+export const WARM = { from: 0.2, to: 0.9 } as const;
+
+/**
+ * A clear-sky colour as it is shown, its luminance kept (the shader's too): a blue one SKY_SATURATION
+ * times as far from grey; a low sun's by WARM_SATURATION and WARM_POWER, as the eye adapts to it.
+ */
 export function shownColour(c: Rgb): Rgb {
   const grey = luminance(c);
-  const at = (v: number) => Math.max(0, grey + (v - grey) * SKY_SATURATION);
-  return { r: at(c.r), g: at(c.g), b: at(c.b) };
+  if (grey <= 0) return { r: 0, g: 0, b: 0 };
+  const share = Math.min(1, Math.max(0, ((c.r - c.b) / (c.r + c.b) - WARM.from) / (WARM.to - WARM.from)));
+  const warm = share * share * (3 - 2 * share);
+  const saturation = SKY_SATURATION + (WARM_SATURATION - SKY_SATURATION) * warm;
+  const power = 1 + (WARM_POWER - 1) * warm;
+  const at = (v: number) => Math.pow(Math.max(0, 1 + (v / grey - 1) * saturation), power);
+  const shown = { r: at(c.r), g: at(c.g), b: at(c.b) };
+  const scale = grey / luminance(shown);
+  return { r: shown.r * scale, g: shown.g * scale, b: shown.b * scale };
 }
 
 const luminance = (c: Rgb) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;

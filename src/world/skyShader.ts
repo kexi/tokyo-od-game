@@ -76,6 +76,8 @@ export type SkyLook = {
    * them (the environment map's sky only).
    */
   uGround: UniformNode<"vec4", Vector4>;
+  /** What the sun lights of them, on top of the horizon's share (radiance). */
+  uSunlit: UniformNode<"vec3", Vector3>;
   /** Strength of the haze before the night's glow and the rain deck, 0 in the environment map. */
   uHaze: UniformNode<"float", number>;
 };
@@ -98,6 +100,7 @@ export function createSkyLook(): SkyLook {
     uStars: uniform(0),
     uDeck: uniform(new Vector4(0, 0, 0, 0)),
     uGround: uniform(new Vector4(0, 0, 0, 0)),
+    uSunlit: uniform(new Vector3()),
     uHaze: uniform(0),
   };
 }
@@ -272,7 +275,7 @@ export class TokyoSky extends Mesh<BoxGeometry, NodeMaterial> {
         const blockRnd = skyHash3(vec3(floor(skyAz.mul(18)), 7, 3));
         const skyline = blockRnd.x.mul(0.09).add(0.05);
         const windowRnd = skyHash3(vec3(floor(skyAz.mul(260)), floor(direction.y.mul(260)), 11));
-        const ground = look.uGround.xyz.mul(skyLuma);
+        const ground = look.uGround.xyz.mul(skyLuma).add(look.uSunlit);
         const facade = ground
           .mul(mix(1.3, 2, blockRnd.y))
           .add(look.uGlow.mul(6).mul(step(0.82, windowRnd.x)));
