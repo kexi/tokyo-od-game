@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 import { servedBuild as readServed, servedRecord, warnIfNotSame } from "./servedBuild.ts";
 
 // The synchronous terrain the Worker must match, frozen from git: main as the port started from.
@@ -48,17 +49,9 @@ for (const file of ["src/world/terrain.ts", "src/world/dem.ts", "src/geo/geoid.t
           centerEcef:centerEcef.toArray(),box:{min:geometry.boundingBox.min.toArray(),max:geometry.boundingBox.max.toArray()},
           sphere:{center:geometry.boundingSphere.center.toArray(),radius:geometry.boundingSphere.radius}};
       }`;
-    module = module.replace(
-      /from 'three'/g,
-      `from '${new URL("node_modules/.vite/deps/three.js", url).href}'`,
-    );
-    module = module.replaceAll("../../src/", new URL("src/", url).href);
+    module = servedReference(module, ".qa/reference/terrain.ts", url);
   } else {
-    const directory = file.slice(0, file.lastIndexOf("/") + 1);
-    module = module.replace(
-      /from (["'])(\.[^"']+)\1/g,
-      (_match, _quote, specifier) => `from "${new URL(directory + specifier, url).href}"`,
-    );
+    module = servedReference(module, file, url);
   }
   writeFileSync(join(refDir, file.split("/").at(-1)), module);
 }

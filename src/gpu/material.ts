@@ -119,18 +119,10 @@ export class DataTexture extends Texture {
 }
 export class DataArrayTexture extends DataTexture {
   readonly isDataArrayTexture = true;
-  /** The layers written since the last upload (three's addLayerUpdate); the renderer uploads all. */
-  readonly layerUpdates = new Set<number>();
   declare image: Pixels & { depth: number; data: Uint8Array };
   constructor(data: Uint8Array, width: number, height: number, depth: number) {
     super(data, width, height);
     this.image = { data, width, height, depth };
-  }
-  addLayerUpdate(layer: number) {
-    this.layerUpdates.add(layer);
-  }
-  clearLayerUpdates() {
-    this.layerUpdates.clear();
   }
 }
 /** A 3D texture of RGBA texels: half floats in a Uint16Array (type HalfFloatType) or bytes. */
@@ -290,8 +282,6 @@ export class Material extends Resource {
   opacityNode: Node | null = null;
   /** Where the shadow pass places the vertex (null: positionNode). */
   castShadowPositionNode: Node | null = null;
-  /** three draws a transparent two-sided material in two passes unless set; here always one. */
-  forceSinglePass = false;
   /** false: the surface takes no specular light (direct or reflected), only diffuse. */
   specularLit = true;
   constructor(opts: MeshStandardNodeMaterialParameters = {}) {

@@ -1,5 +1,6 @@
 import {
   type Camera,
+  type Keep,
   FramebufferTexture,
   HalfFloatType,
   LinearFilter,
@@ -17,6 +18,9 @@ import {
   type TextureNode,
   type ToneMapping,
   type WebGPURenderer,
+  KEEP_ALL,
+  KEEP_PICTURE,
+  KEEP_SAMPLES,
 } from "../gpu";
 import { renderOutput, screenUV, texture, vec4 } from "../gpu/shader";
 import { graded, loadGrade } from "./grade";
@@ -87,7 +91,7 @@ export function holdShadows<T>(fn: () => T): T {
  *   world (main camera, near 0.5 m)
  *   → street passes, on the street only: bloom → lens flare → motion blur
  *   → drawn over it with the near camera (2 cm): the wiper arms
- *   → a copy for the windscreen water (street + wipers)
+ *   → a copy for the windscreen water (street + wipers), with water on the glass
  *   → the interior (near camera, depth cleared), then the glass refracting the copy
  *   → frame readers (the lens flare's sun probe reads the finished frame)
  *   → present: tone mapping (render/toneMap.ts, the exposure the environment sets), sRGB and the
@@ -135,13 +139,24 @@ export class FrameComposer {
     this.renderer.setRenderTarget(this.target);
   }
 
-  /** The world from the main camera, over a cleared target. */
-  drawWorld(scene: Object3D, camera: Camera): void {
+  /** The active street passes, in order. */
+  private activePasses(): StreetPass[] {
+    return this.streetPasses.filter((p) => p.isActive());
+  }
+
+  /**
+   * The world from the main camera, over a cleared target. Its depth is not kept: whatever is drawn
+   * over it starts on a cleared depth buffer (drawOver), and the street passes read colour only.
+   * `isLast`: nothing is drawn over the street after its passes (any view but the driver's seat).
+   */
+  drawWorld(scene: Object3D, camera: Camera, isLast = false): void {
     const r = this.renderer;
     r.setRenderTarget(this.target);
     const autoClear = r.autoClear;
     r.autoClear = true;
-    r.render(scene, camera);
+    // The last street pass covers the target: the world's own samples are read by no one then.
+    const isCovered = isLast || this.activePasses().length > 0;
+    r.render(scene, camera, isCovered ? KEEP_PICTURE : KEEP_SAMPLES);
     r.autoClear = autoClear;
   }
 
@@ -149,8 +164,10 @@ export class FrameComposer {
    * Draw `scene` from `camera` over what is there, on a cleared depth buffer (what is close to the
    * eye, drawn with a near plane of a few centimetres, never clipped by the street's depth).
    * `keepDepth`: test against the depth the last draw left (the glass behind the interior).
+   * `keep`: what is drawn over this in turn needs (KEEP_ALL before a draw with keepDepth,
+   * KEEP_PICTURE for the frame's last).
    */
-  drawOver(scene: Object3D, camera: Camera, keepDepth = false): void {
+  drawOver(scene: Object3D, camera: Camera, keepDepth = false, keep: Keep = KEEP_ALL): void {
     const r = this.renderer;
     r.setRenderTarget(this.target);
     const { autoClear, autoClearColor, autoClearDepth } = r;
@@ -159,13 +176,13 @@ export class FrameComposer {
     r.autoClear = !keepDepth;
     r.autoClearColor = false;
     r.autoClearDepth = true;
-    holdShadows(() => r.render(scene, camera));
+    holdShadows(() => r.render(scene, camera, keep));
     Object.assign(r, { autoClear, autoClearColor, autoClearDepth });
   }
 
-  /** Only a single active effect needs a separate copy to avoid feedback. */
-  street(): void {
-    const active = this.streetPasses.filter((p) => p.isActive());
+  /** Only a single active effect needs a separate copy to avoid feedback. `isLast`: as drawWorld's. */
+  street(isLast = false): void {
+    const active = this.activePasses();
     if (active.length === 0) return;
     const r = this.renderer;
     const single = active.length === 1;
@@ -174,13 +191,13 @@ export class FrameComposer {
     const autoClear = r.autoClear;
     r.autoClear = false;
     active.forEach((pass, i) => {
-      const isLast = i === active.length - 1;
-      const into = isLast ? this.target : this.between[i % 2];
+      const isFinal = i === active.length - 1;
+      const into = isFinal ? this.target : this.between[i % 2];
       const { quad, input } = this.streetQuad(pass);
       pass.prepare?.(source);
       input.value = source;
       r.setRenderTarget(into);
-      quad.render(r);
+      quad.render(r, isLast || !isFinal ? KEEP_PICTURE : KEEP_SAMPLES);
       source = into.texture;
     });
     r.autoClear = autoClear;
@@ -225,10 +242,11 @@ export class FrameComposer {
   /** Build the street passes' pipelines before they first run (into the frame's target). */
   async precompile(): Promise<void> {
     const r = this.renderer;
-    const pending = this.streetPasses.map((pass) => {
+    // Each may be the frame's last street pass, under the interior or not, or one before it.
+    const pending = this.streetPasses.flatMap((pass) => {
       const { quad } = this.streetQuad(pass);
       r.setRenderTarget(this.target);
-      return r.compileAsync(quad, quad.camera);
+      return [KEEP_PICTURE, KEEP_SAMPLES].map((keep) => r.compileAsync(quad, quad.camera, quad, keep));
     });
     r.setRenderTarget(null);
     await Promise.all(pending);

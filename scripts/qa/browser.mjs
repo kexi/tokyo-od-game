@@ -379,7 +379,7 @@ export async function launch(
     // crashed, or a script sent Browser.close) fires none, and close() waited for good with its
     // profile left behind.
     await exited;
-    rmSync(profile, { recursive: true, force: true });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
   return { evaluate, screenshot, sleep, logs, close, send };
 }

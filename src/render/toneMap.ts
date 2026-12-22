@@ -4,7 +4,7 @@ import type { GraphicsSettings } from "../graphics";
 
 /**
  * The curve that takes the frame's radiance to the screen (knowledge/tone-mapping.md):
- * - `aces`: three's ACES fit, what the game was first lit for. Contrasty; bright orange turns yellow.
+ * - `aces`: the ACES fit, what the game was first lit for. Contrasty; bright orange turns yellow.
  * - `agx`: AgX, softer in the highlights and steady in hue. Flat on its own: a grade follows it
  *   (render/grade.ts).
  * - `neutral`: Khronos PBR Neutral, true to the materials' colours up to 0.76 and then a hard
@@ -13,7 +13,7 @@ import type { GraphicsSettings } from "../graphics";
 export type ToneMapId = "aces" | "agx" | "neutral";
 
 export type ToneMapSpec = {
-  three: ToneMapping;
+  curve: ToneMapping;
   /**
    * What the scene's exposure (skyLight.ts) is multiplied by, so that an 18 % grey shows as ACES shows
    * it (display 128): the lights are balanced once, for every curve. AgX gives the same grey with no gain.
@@ -24,9 +24,9 @@ export type ToneMapSpec = {
 };
 
 export const TONE_MAPS: Readonly<Record<ToneMapId, ToneMapSpec>> = {
-  aces: { three: ACESFilmicToneMapping, gain: 1, grade: 0 },
-  agx: { three: AgXToneMapping, gain: 1, grade: 1 },
-  neutral: { three: NeutralToneMapping, gain: 1.41, grade: 0 },
+  aces: { curve: ACESFilmicToneMapping, gain: 1, grade: 0 },
+  agx: { curve: AgXToneMapping, gain: 1, grade: 1 },
+  neutral: { curve: NeutralToneMapping, gain: 1.41, grade: 0 },
 };
 
 /**
