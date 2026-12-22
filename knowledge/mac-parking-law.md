@@ -70,7 +70,7 @@ regulations.ts と同じ形に直した: 符号ごとに別々に、道の 20・
 regulations.ts と形は同じだが、次の所はまだ違う（別の項目で直す）:
 
 - **票を取る単位**: native は道の線の頂点から頂点までの直線 1 本ごとに 20・50・80% を見る。Web は節点から節点までの Segment ごと。規制の行が区間の途中で終わる所では、付く範囲が変わる。
-- **時間帯**: Web は一番近い行の時間帯で判断する（regulations.ts の nearest）。native は、その時刻に有効な行が 1 本でも過半数を取れば付く。時間帯の違う行が重なる所で差が出る。
+- **時間帯**: Web は最初の票の行の時間帯 1 つで判断する（regulations.ts の nearest）。native は、その時刻に有効な行の見つけた点が過半数に届けば有効とする（b7 から道が時間帯ごとに持つ、[区間の規制の時刻と側](mac-section-law.md)）。時間帯の違う行が重なる所で差が出る。
 
 値の出どころ（2026-12-22 に直した。値は変えていない）: 20 m・20/50/80%・中央 1 点・「幅の半分 + 2 m」に regulations.ts で名前を付け（`SHORT_SEGMENT_M`・`SEGMENT_FRACTIONS`・`SHORT_SEGMENT_FRACTIONS`・`HALF_WIDTH_REACH_M`）、符号 65・115 を `src/rules/sections.ts` の `JARTIC`（`noStopping`・`noParking`。51・61 は前からある `noUturn`・`slow`）に足して main.ts もそれを読むようにした。`native/StreetRules.cmake` がこれらを `rules::` に読み、`matchSections` と、同じ点で票を取る `laneEvidence` の両方が使う。それまでは City.cpp に写していた。平行の角度も、`matchSections` は regulations.ts の PARALLEL（`REGULATION_DEGREES`）を読むようにした（前は plateauRoads の PARALLEL_COS。どちらも 25°）。`laneEvidence` の角度は plateauRoads のまま。
 
@@ -92,7 +92,7 @@ regulations.ts と形は同じだが、次の所はまだ違う（別の項目�
 - **来るまでの時間は乱数ではなく車の位置から決める**（`ParkingPatrol::delay`、0.25 m 刻みの位置の種）。**Why not** `Math.random`: 記録した走行を再生した時に同じ時刻に来なくなる。同じ場所に置き直すと毎回同じ時間になる。
 - **消火栓から 5 m の駐車禁止（第45条第1項第5号）は無い**。native に消火栓が無い（law-decisions の 13。街路の備品を移す時に入れる）。
 - **車道の幅は描いている幅**（`road.width`、PLATEAU に合わせた後）。Web は `line.width`。見えている車道の外に置いた車を数えないため。
-- **規制の時間帯は街を読み込んだ時刻で決まる**（b2 と同じ）。
+- **規制の時間帯**: b6 までは街を読み込んだ時刻で決まっていた。b7 から車を置いて離れた時のゲームの時刻で読む（[区間の規制の時刻と側](mac-section-law.md)）。
 - **道なりの距離は Web の Segment の端を越える**ことがある（出入り 2 本の節点でつながる辺を同じ道とみなす。[同じ道の上で比べる規則](mac-segment-law.md)）。Web では Segment の端が交差点でないと、その先の交差点を見ない。
 - **車から離れた距離は平面で測る**。Web は高さも含む。
 - **車の立つ道の選び方**。native は `Graph::locate`（`parkedRoad`）で、15 m 以内のうち、運転者の層にあって車を支える道（高さの差 1.6 m 未満で、道の線から車道の幅の半分 + 0.4 m 以内）を先に、その中で「横の距離 + 高さの差 × 2.6」が一番小さい道を取る。高架や接続路も候補に入り、取れたら `parkingBan` が対象外にする。Web（main.ts）は、車が高架の上なら探さず、そうでなければ `roadGraph.nearest` で地上（レベル 0・構造 ground）の街路だけから水平の距離で一番近い Segment を取り、高さは見ない。地下道と地上の道が並ぶ所や、高架の取り付けの坂の脇では、取る道が違い得る（違う所を数えてはいない）。

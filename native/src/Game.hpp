@@ -9,6 +9,7 @@
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
+#include "SectionLaw.hpp"
 #include "StreetLaw.hpp"
 #include "Tide.hpp"
 #include "Traffic.hpp"
@@ -287,6 +288,9 @@ struct Game {
     Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
+    // The moment the law and the autopilot read the 規制 of the roads at: the game's minute, and the
+    // weekday the City was built for (a new day builds a new City).
+    RuleClock ruleClock() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
     // (configure tideM) over them.
     tide::Tides tides;
@@ -415,6 +419,10 @@ struct Game {
     void action(Action action, int parameter = 0);
     void setScreen(Screen next);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
+    // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).
+    bool pilotHornSounding() const { return pilotHorn > 0; }
+    // When the horn last sounded (game seconds).
+    float lastHornAt() const { return hornAt; }
     void reset(Point p, Point dir = {1, 0});
     void update(float elapsed);
     void guideTo(const Place& place, bool timed = false, bool returning = false);
@@ -505,6 +513,9 @@ struct Game {
     SignalLaw signalLaw;
     // 進路変更禁止・転回禁止: the lane and the heading last read on the street (SignalLaw.hpp).
     SegmentLaw segmentLaw;
+    // 車両横断禁止・警笛鳴らせ: the left half and the street entered (SectionLaw.hpp).
+    NoCrossingLaw noCrossingLaw;
+    HornLaw hornLaw;
     std::optional<Point> lawPrevious;
     // 放置駐車 (ParkingLaw.hpp): the 駐車監視員, and what the car left behind stands on. Why judged once
     // and kept, not every tick as main.ts does: the car does not move while its driver is away, and once
@@ -518,6 +529,9 @@ struct Game {
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;
     float hornHeld = 0;
+    // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
+    // the autopilot's tap before a 警笛鳴らせ goes on sounding.
+    float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
     Match lawRoad(Point p, Point d) const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
@@ -539,6 +553,10 @@ struct Game {
     // How long the horn has sounded at the wheel, every tick; checkHorn judges it.
     void timeHorn(float dt);
     void checkHorn();
+    // 車両横断禁止 and 警笛鳴らせ on the road `m` (lawRoad), before the horn is judged (checkHorn).
+    void checkSections(const Match& m, bool jumped);
+    // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
+    void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
     void checkParked();
     // 無灯火, 座席ベルト and 警音器: what the driver does in the seat, on whatever road.

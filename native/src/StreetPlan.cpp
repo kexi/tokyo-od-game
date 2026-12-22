@@ -305,8 +305,9 @@ class Planner {
             const uint32_t seed = seedAt(p + dir);
             if (r.posted && seed % 12 == 0)
                 sign(p, dir, half, edge, "speed" + std::to_string(r.limit));
-            else if (r.parking && seed % 14 == 1)
-                sign(p, dir, half, edge, r.stopping ? "noStopping" : "noParking");
+            else if (const bool stopping = r.inForce(rules::noStoppingCode, graph.rulesAt);
+                     (stopping || r.inForce(rules::noParkingCode, graph.rulesAt)) && seed % 14 == 1)
+                sign(p, dir, half, edge, stopping ? "noStopping" : "noParking");
             if (!r.lanes(-side) && graph.nodes[r.endNode(side)].junction())
                 sign(r.end(side) - dir * (half + .5f), -dir, half, edge, "noEntry");
             if (r.width < 7 || seed % 5 != 0 || gapA + gapB > len)

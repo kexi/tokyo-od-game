@@ -12,8 +12,8 @@ Match parkedRoad(const Graph& graph, const Pose& car, int layer);
 // parkingPlace (src/main.ts): 駐停車禁止 (第44条: within NO_STOPPING_M of a junction's side edge or of a
 // crosswalk, or a 規制 of 符号 65), 駐車禁止 (符号 115), or none where a car may be left or `m` is no
 // carriageway of a street (a deck or a connector of the expressway is none; an underpass is one).
-// Not the 5 m round a hydrant (第45条第1項第5号): this build has none.
-std::optional<law::Kind> parkingBan(const City& city, const Match& m);
+// Not the 5 m round a hydrant (第45条第1項第5号): this build has none. The 規制 are read at `at`.
+std::optional<law::Kind> parkingBan(const City& city, const Match& m, RuleClock at);
 
 // 駐車監視員 (src/game/parkingPatrol.ts), by their times alone: the pair is not drawn here. They pass a
 // while after the car is left, walk up to it and stick the 確認標章 on at the end of their check.

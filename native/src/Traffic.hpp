@@ -31,6 +31,9 @@ struct Guidance {
     float clearedAt = -1;
     std::optional<float> blockedAt;
     int stoppingFor = -1;
+    // The moment the 規制 along the route are read at: the player's game clock (Game::ruleClock), none
+    // for a car of the traffic, which reads them at the graph's (Graph::rulesAt).
+    std::optional<RuleClock> rulesAt;
     void install(const City& city, Route path, VehicleBody body = playerBody);
     Step checkBarriers(const City& city, VehicleBody body, const Pose* parked = nullptr);
     void planDrive(const City& city, const Pose& car, int layer, std::optional<RouteGoal> goal,

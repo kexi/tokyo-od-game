@@ -194,6 +194,7 @@ void linkThroughRoads(Graph& graph) {
 // leave out a street of 0.5 m or less, and every road needs a number for the rules to compare.
 void linkChains(Graph& graph) {
     graph.chainLinks.assign(graph.roads.size(), {});
+    graph.chainSpans.clear();
     const auto every = [](const Road&) { return true; };
     const auto joined = [](const Road&, const Road&) { return true; };
     int count = 0;
@@ -201,17 +202,44 @@ void linkChains(Graph& graph) {
         for (size_t k = 0; k < chain.roads.size(); ++k) {
             const int road = chain.roads[k];
             const bool alongChain = graph.roads[size_t(road)].from == chain.nodes[k];
-            graph.chainLinks[size_t(road)] = {count, alongChain ? 1 : -1};
+            graph.chainLinks[size_t(road)] = {count, alongChain ? 1 : -1, chain.at[k]};
         }
+        graph.chainSpans.push_back({chain.roads, chain.first, chain.last, chain.length()});
         ++count;
     }
-    for (auto& link : graph.chainLinks) {
+    for (size_t road = 0; road < graph.chainLinks.size(); ++road) {
+        auto& link = graph.chainLinks[road];
         const bool unlinked = link.chain < 0;
-        if (unlinked)
-            link.chain = count++;
+        if (!unlinked)
+            continue;
+        link.chain = count++;
+        const auto& r = graph.roads[road];
+        graph.chainSpans.push_back({{int(road)}, r.from, r.to, r.length()});
     }
 }
 } // namespace
+
+std::optional<Graph::OnChain> Graph::onChain(int chain, Point p) const {
+    const bool known = chain >= 0 && size_t(chain) < chainSpans.size();
+    if (!known)
+        return std::nullopt;
+    std::optional<OnChain> best;
+    float gap = std::numeric_limits<float>::infinity();
+    for (const int id : chainSpans[size_t(chain)].roads) {
+        const auto& road = roads[size_t(id)];
+        const auto q = nearest(p, road.a, road.b);
+        const float d = distance(p, q);
+        if (d >= gap)
+            continue;
+        gap = d;
+        const auto link = chainOf(id);
+        const float into = distance(road.a, q);
+        const float along = link.start + (link.sign > 0 ? into : road.length() - into);
+        const float side = dot(p - q, left(road.direction(link.sign)));
+        best = OnChain{along, side, road.envelope()};
+    }
+    return best;
+}
 
 void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     *this = Graph{};
@@ -651,8 +679,9 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         for (auto step : node.out) {
             const auto& r = roads[step.edge];
             const float alignment = dot(forward, r.direction(step.sign));
-            const bool reverse =
-                step.edge == incoming.edge || (alignment < -.78f && (r.noUturn || road.noUturn));
+            const bool reverse = step.edge == incoming.edge ||
+                                 (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
+                                                        road.inForce(rules::noUturnCode, rulesAt)));
             const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
             if (reverse || !r.lanes(step.sign) || r.closed() || obstructed)
                 continue;

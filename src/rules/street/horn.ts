@@ -20,6 +20,12 @@ const AFTER_MS = 3000;
  * car was on was the cross street, it was booked as 警音器使用制限違反.)
  */
 const APPROACH_M = 30;
+/** The car is on a 警笛鳴らせ segment only with |align| above this (running along it) ... */
+export const HORN_ALIGN = 0.5;
+/** It enters one (the horn is judged from then) only faster than this (km/h). */
+export const HORN_MIN_KMH = 3;
+/** One 警音器吹鳴義務違反 is booked at most once in this long (game ms). */
+export const HORN_REQUIRED_COOLDOWN_MS = 15000;
 
 /**
  * 警音器吹鳴義務違反 (JARTIC 77 警笛鳴らせ, 第54条第1項): each segment under the sign entered without the
@@ -41,14 +47,14 @@ export class HornRule implements Rule {
 
   step(ctx: RuleContext, out: RuleEvent[]): void {
     const { road, now, car } = ctx;
-    const isHornPlace = road !== null && Math.abs(ctx.align) > 0.5 && ruleInForce(ctx, JARTIC.horn);
+    const isHornPlace = road !== null && Math.abs(ctx.align) > HORN_ALIGN && ruleInForce(ctx, JARTIC.horn);
     if (isHornPlace || isNearHornPlace(ctx)) this.requiredUntil = now + AFTER_MS;
     const e = this.entry;
     if (e && (!road || road.seg !== e.seg)) {
       if (e.travelled >= MIN_M) this.judge(ctx, out);
       this.entry = null;
     }
-    if (!this.entry && isHornPlace && ctx.kmh > 3)
+    if (!this.entry && isHornPlace && ctx.kmh > HORN_MIN_KMH)
       this.entry = { seg: road.seg, at: now, travelled: 0, last: car.clone(), judged: false };
     const cur = this.entry;
     if (!cur) return;
@@ -66,7 +72,13 @@ export class HornRule implements Rule {
     if (!e || e.judged) return;
     e.judged = true;
     if (ctx.hornAt >= e.at - BEFORE_MS) return;
-    out.push(violation(VIOLATIONS.hornRequired, 15000, inJapanese("violationDetail.hornRequired")));
+    out.push(
+      violation(
+        VIOLATIONS.hornRequired,
+        HORN_REQUIRED_COOLDOWN_MS,
+        inJapanese("violationDetail.hornRequired"),
+      ),
+    );
   }
 }
 

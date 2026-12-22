@@ -210,6 +210,9 @@ Game::Game(const Catalog& source, const City& initial)
     : catalog(source), city(&initial), cabin(readCabin(source.root)), home(catalog.starts.front()) {
     reset(initial.center);
 }
+RuleClock Game::ruleClock() const {
+    return {moment().minutes(), city->graph.rulesAt.weekday};
+}
 Moment Game::moment() const {
     const bool live = prefs.moment == 4 && !prefs.clock;
     if (!live)
@@ -413,8 +416,11 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
-    // And its chains afresh: the lane and the heading were read on a chain of the old one.
+    // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
+    // the left half of a 車両横断禁止 street and the 警笛鳴らせ street entered.
     segmentLaw.reset();
+    noCrossingLaw.reset();
+    hornLaw.renumbered();
     // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
     // built again would else see it drop and rise.
     std::erase_if(gateBars, [&](const entrance::Bar& bar) {

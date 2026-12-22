@@ -120,7 +120,7 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     const auto& source = game.guide.route.source;
     result.slowRoad = std::any_of(source.begin(), source.end(), [&](Step step) {
         return step.edge >= 0 && size_t(step.edge) < city.graph.roads.size() &&
-               city.graph.roads[step.edge].slow;
+               city.graph.roads[step.edge].inForce(rules::slowCode, game.ruleClock());
     });
     size_t seen = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
