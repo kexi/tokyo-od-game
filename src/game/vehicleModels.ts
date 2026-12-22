@@ -73,7 +73,12 @@ export async function loadVehicleModels(): Promise<void> {
           extras.height ?? SIZE[kind][2],
         ];
         gltf.scene.traverse((o) => {
-          if (o instanceof Mesh) o.castShadow = true;
+          if (!(o instanceof Mesh)) return;
+          o.castShadow = true;
+          // Lettering on a side is read at a slant (PATROL on the doors): without this it is a smear.
+          for (const m of [o.material].flat()) {
+            if (m instanceof MeshStandardMaterial && m.map) m.map.anisotropy = 4;
+          }
         });
         templates.set(kind, { scene: gltf.scene, size });
       } catch (error) {
@@ -100,11 +105,13 @@ export type VehicleInstance = {
   lamps: Map<string, MeshStandardMaterial>;
 };
 
-/** What the cabs and the bikes are painted (the models' own colour first). */
+/** What the cabs, the bikes and the unmarked cars are painted (the models' own colour first). */
 const COLOURS: Partial<Record<VehicleKind, readonly number[]>> = {
   truck10t: [0xf2f2ef, 0x2f5f9e, 0xd9d6c8, 0x3f7a5a, 0xa8322c, 0xb9bec4],
   truck8t: [0xa9c4dc, 0xf2f2ef, 0xd8cfae, 0x3d6f8f, 0x4d7a4a],
   motorbike: [0x1f4e8c, 0x17181b, 0x9c1f1c, 0xdadcdd, 0x4b5a3a],
+  // An unmarked car has to pass for anybody's.
+  unmarked: [0x2b2f36, 0xe8e8e4, 0x101114, 0x8d9399, 0x1c2a44],
 };
 /** What the years leave of a skin that carries its own colours: washed yesterday, dusty, long unwashed. */
 const AGES = [0xffffff, 0xeae5da, 0xd2cbbd] as const;

@@ -37,7 +37,12 @@ class Layout:
     bonnet: tuple[float, float] | None = None  # (z of the leading edge, half width)
     roof: tuple[float, float] = (0.0, 0.0)  # z of the roof's rear and front ends
     exhaust: tuple[float, float] | None = None  # (x, y)
+    boot: tuple[float, float] | None = None  # a saloon's lid from above: (z of its front edge, half width)
     bow: tuple[float, float] = (0.0, 0.0)  # how far the corners stand back from the middle: nose, tail
+    ground: float = 0.0  # the road's y
+    cowl: float = 0.95  # z of the windscreen's foot
+    screen: tuple[float, float] = (-1.85, -1.3)  # the rear screen's foot and top (z)
+    seats: tuple[float, ...] = (-0.45, -1.22)  # the seats' backs (z), drawn in opaque glass
     wide: int = 1536  # texels across
     extra: dict[str, float] = field(default_factory=dict)
 
@@ -126,6 +131,34 @@ HATCHBACK = Layout(
     roof=(-1.3, 0.2),
     exhaust=(0.42, -0.60),
     bow=(0.17, 0.10),
+    ground=-0.86,
+)
+
+# scripts/blender/police_car.py: the saloon of the patrol car and of the unmarked one, y from the ground.
+SALOON = Layout(
+    name="saloon",
+    z0=-2.50,
+    z1=2.50,
+    y0=0.15,
+    y1=1.50,
+    half=0.93,
+    wheels=(1.50, -1.42),
+    hub_y=0.334,
+    arch=0.385,
+    belt=((-2.5, 0.96), (-1.5, 1.01), (-0.5, 0.985), (0.5, 0.965), (0.9, 0.94), (2.5, 0.82)),
+    shuts=(0.86, -0.37, -1.16),
+    handles=((-0.25, 0.875), (-1.03, 0.895)),
+    fuel=(-1.72, 0.87),
+    tailgate=(0.60, 0.60),
+    bonnet=(2.30, 0.66),
+    roof=(-1.15, 0.0),
+    exhaust=(0.50, 0.27),
+    boot=(-1.86, 0.64),
+    bow=(0.20, 0.12),
+    cowl=0.86,
+    screen=(-1.80, -1.14),
+    seats=(-0.42, -1.10),
+    wide=2048,
 )
 
 # scripts/blender/truck.py: y from the ground (the trucks', the bus's and the ambulance's origin).

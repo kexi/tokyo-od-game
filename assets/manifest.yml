@@ -311,14 +311,20 @@ assets:
     kind: model
     files: [public/models/police_patrol.glb]
     generator:
-      script: [scripts/blender/police_car.py, scripts/blender/police_common.py]
+      script:
+        [
+          scripts/blender/police_car.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/textures/vehicle_layout.py,
+        ]
       recipe: make-police-car-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使わず、汎用の盾と PATROL、架空の番号にした）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [police-vehicle-textures, car-textures]
-    docs: [knowledge/police-vehicles-blender.md]
+    inputs: [police-vehicle-textures, police-saloon-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
   - id: police-unmarked
     name: 覆面パトカー
@@ -326,14 +332,20 @@ assets:
     kind: model
     files: [public/models/police_unmarked.glb]
     generator:
-      script: [scripts/blender/police_car.py, scripts/blender/police_common.py]
+      script:
+        [
+          scripts/blender/police_car.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/textures/vehicle_layout.py,
+        ]
       recipe: make-police-car-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。架空の番号）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [police-vehicle-textures, car-textures]
-    docs: [knowledge/police-vehicles-blender.md]
+    inputs: [police-vehicle-textures, police-saloon-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
   - id: police-shirobai
     name: 白バイ（隊員乗車）
@@ -1064,7 +1076,7 @@ assets:
 
   - id: police-vehicle-textures
     name: 警察車両のテクスチャ
-    purpose: パトカー・覆面・白バイの塗装デカール、警光灯のレンズ、ナンバー。
+    purpose: 白バイのホイールと箱の文字、警光灯のレンズ、盾形、ナンバー。
     kind: texture
     files: [assets/police_vehicles/textures/*.png]
     generator: { script: scripts/textures/police_vehicle_textures.py, recipe: make-textures }
@@ -1075,6 +1087,29 @@ assets:
     inputs: [noto-sans-jp]
     docs: [knowledge/police-vehicles-blender.md]
     notes: agy への委譲ジョブ agy-1f84c7 で作った。白バイ隊員の制服は police-officer-textures へ移した。
+
+  - id: police-saloon-textures
+    name: パトカー・覆面パトカーの使い込んだ表面
+    purpose: 白黒の塗り分け・PATROL・機番と汚れを 5 方向から描いた車体、覆面の塗装の汚れ、窓の中、アルミホイールとタイヤ。
+    kind: texture
+    files: [assets/police_vehicles/textures/*.jpg]
+    generator:
+      script:
+        [
+          scripts/textures/police_wear.py,
+          scripts/textures/police_vehicle_textures.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-textures
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。実在の標章・組織名なし）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
+    notes: 汚れの描き方は vehicle_wear.py と同じ。白黒の車はよく洗われる想定で弱め、黒い面にはほこりも載せる。
 
   - id: stroller-textures
     name: ベビーカーのテクスチャ
