@@ -1,7 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
   AdditiveBlending,
-  BufferAttribute,
   BufferGeometry,
   type Camera,
   Color,
@@ -10,7 +9,6 @@ import {
   LinearFilter,
   type Material,
   Matrix4,
-  Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
@@ -21,10 +19,11 @@ import {
   Vector3,
 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
-import { mergeGeometries } from "../gpu";
 import { GRAPHICS } from "../device";
 import { lowCarTemplate } from "../game/carModel";
 import { CAR_DIRT, dirtyPaint } from "../game/carPaint";
+import { texturedParts } from "./modelParts";
+import { type StreetWear, weathered } from "./streetWear";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
@@ -190,6 +189,26 @@ const ONE_GROUP: ReadonlySet<KerbKind> = new Set([
   "taxiSign",
   "mapBoard",
 ]);
+/**
+ * The kinds with a finer model for what stands this near the camera (m): bicycles stand in rows of hundreds before a
+ * station, so only the few that fill the screen are drawn with every spoke.
+ */
+const CLOSE_WITHIN: Partial<Record<KerbKind, number>> = { bike: 16, kei: 28 };
+/**
+ * What the street has done to each of the glb's materials (streetWear.ts). The Tint* ones all show the same picture of
+ * samples, so those with the same weather are drawn with one material.
+ */
+const IRON: StreetWear = { dirt: 1, rust: 0.8 };
+const NO_IRON: StreetWear = { dirt: 1, rust: 0 };
+const WEAR: Record<string, StreetWear> = {
+  TintVending: IRON,
+  TintBike: IRON,
+  TintAircon: IRON,
+  TintPot: NO_IRON,
+  TintNet: NO_IRON,
+  StreetParts: NO_IRON, // leaves, plastic and glass are among them: their rust is in the picture
+  StreetsideSigns: NO_IRON,
+};
 /** The kinds that lean with the ground: what stands on wheels, and what is long. The rest stand level whatever it is. */
 const LEANING: ReadonlySet<KerbKind> = new Set(["bike", "kei", "sedan", "fence", "roadworks"]);
 /** Places further apart than this (m) have no things that meet: each reaches FRONTAGE_REACH back and half a row aside. */
@@ -288,7 +307,12 @@ type Place = {
 };
 
 type Part = { geometry: BufferGeometry; material: Material; tinted: boolean };
-type Kit = Record<KerbKind, Part[]> & { displays: [Part, Part]; glow: Part };
+type Kit = Record<KerbKind, Part[]> & {
+  displays: [Part, Part];
+  glow: Part;
+  /** The finer models of CLOSE_WITHIN. */
+  close: Partial<Record<KerbKind, Part[]>>;
+};
 type Slotted = { mesh: InstancedMesh; tinted: boolean };
 /** The instanced parts of one distance group. */
 type Group = Record<KerbKind, Slotted[]> & { displays: [Slotted, Slotted] };
@@ -324,83 +348,6 @@ const KINDS: readonly KerbKind[] = [
 /** Room for instances to begin with (roomFor grows it). */
 const CAPACITY = 128;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
-
-/** Every mesh under `root` in root's frame, sorted into the tinted ones and the rest with their colours on the vertices. */
-export function mergedParts(
-  root: Object3D,
-  isTint: (material: string) => boolean,
-  lift = 0,
-): { tinted: BufferGeometry | null; rest: BufferGeometry | null } {
-  root.updateWorldMatrix(true, true);
-  const toRoot = root.matrixWorld.clone().invert();
-  const tinted: BufferGeometry[] = [];
-  const rest: BufferGeometry[] = [];
-  const m = new Matrix4();
-  root.traverse((o) => {
-    if (!(o instanceof Mesh)) return;
-    const material = o.material as MeshStandardMaterial;
-    const from = o.geometry as BufferGeometry;
-    const geometry = new BufferGeometry();
-    // Plain floats: Draco leaves some parts quantized, and mergeGeometries wants one kind.
-    for (const name of ["position", "normal"] as const) {
-      const a = from.getAttribute(name);
-      const out = new Float32Array(a.count * 3);
-      for (let i = 0; i < a.count; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
-      geometry.setAttribute(name, new BufferAttribute(out, 3));
-    }
-    const count = from.getAttribute("position").count;
-    geometry.setIndex(from.index ? Array.from(from.index.array) : Array.from({ length: count }, (_, i) => i));
-    geometry.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld)).translate(0, lift, 0);
-    if (isTint(material.name)) {
-      tinted.push(geometry);
-      return;
-    }
-    const colours = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) material.color.toArray(colours, i * 3);
-    geometry.setAttribute("color", new BufferAttribute(colours, 3));
-    rest.push(geometry);
-  });
-  return {
-    tinted: tinted.length > 0 ? mergeGeometries(tinted) : null,
-    rest: rest.length > 0 ? mergeGeometries(rest) : null,
-  };
-}
-
-/**
- * A model's meshes one by one, each with the material and the picture coordinates it was made with
- * (plain floats, `lift` m up).
- */
-function texturedParts(
-  root: Object3D,
-  lift: number,
-): { geometry: BufferGeometry; material: MeshStandardMaterial }[] {
-  root.updateWorldMatrix(true, true);
-  const toRoot = root.matrixWorld.clone().invert();
-  const out: { geometry: BufferGeometry; material: MeshStandardMaterial }[] = [];
-  const m = new Matrix4();
-  root.traverse((o) => {
-    if (!(o instanceof Mesh)) return;
-    const from = o.geometry as BufferGeometry;
-    const geometry = new BufferGeometry();
-    for (const name of ["position", "normal", "uv"] as const) {
-      const a = from.getAttribute(name);
-      if (!a) continue;
-      const size = name === "uv" ? 2 : 3;
-      const values = new Float32Array(a.count * size);
-      for (let i = 0; i < a.count; i++) {
-        values[i * size] = a.getX(i);
-        values[i * size + 1] = a.getY(i);
-        if (size === 3) values[i * size + 2] = a.getZ(i);
-      }
-      geometry.setAttribute(name, new BufferAttribute(values, size));
-    }
-    const count = from.getAttribute("position").count;
-    geometry.setIndex(from.index ? Array.from(from.index.array) : Array.from({ length: count }, (_, i) => i));
-    geometry.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld)).translate(0, lift, 0);
-    out.push({ geometry, material: o.material as MeshStandardMaterial });
-  });
-  return out;
-}
 
 /** A soft round spot, white in the middle: the light a machine's window throws on the ground. */
 export function spotTexture(): DataTexture {
@@ -452,6 +399,7 @@ export class Kerbside {
   private tally = { judged: 0, cpuMs: 0, maxSliceMs: 0, isLogged: true };
   private near: Group | null = null;
   private far: Group | null = null;
+  private close: Partial<Record<KerbKind, Slotted[]>> = {};
   private glow: InstancedMesh | null = null;
   private readonly body: RAPIER.RigidBody;
   private isPrewarming = false;
@@ -482,35 +430,36 @@ export class Kerbside {
       if (!o) throw new Error(`kerbside.glb has no ${name}`);
       return o;
     };
-    const paint = new MeshStandardMaterial({ roughness: 0.4 });
-    const carPaint = new MeshStandardMaterial({ roughness: 0.3, metalness: 0.1 });
-    const rest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
-    const carRest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.25 });
-    const parts = (o: Object3D, tint: string, body: Material, other: Material, lift = 0): Part[] => {
-      const { tinted, rest: plain } = mergedParts(o, (name) => name === tint, lift);
-      return [
-        ...(tinted ? [{ geometry: tinted, material: body, tinted: true }] : []),
-        ...(plain ? [{ geometry: plain, material: other, tinted: false }] : []),
-      ];
+    const looks = new Map<string, MeshStandardMaterial>();
+    /** The glb's material with the street's weather on it, one for all those that look the same. */
+    const lookOf = (material: MeshStandardMaterial): MeshStandardMaterial => {
+      const wear = WEAR[material.name];
+      const key = wear && material.name.startsWith("Tint") ? `Tint ${wear.rust}` : material.name;
+      const known = key ? looks.get(key) : undefined;
+      if (known) return known;
+      looks.set(key, material);
+      for (const map of [material.map, material.roughnessMap]) if (map) map.anisotropy = 4;
+      if (material.name === "TintCar") dirtyPaint(material, CAR_DIRT[2]); // it stands in the street, rained on and dusted
+      if (wear) weathered(material, wear);
+      return material;
     };
-    /** A mesh drawn as the glb has it, with its own (textured or mirror) material. */
-    const display = (name: string, tinted = false): Part => {
-      const mesh = find(name) as Mesh;
-      return {
-        geometry: mesh.geometry as BufferGeometry,
-        material: mesh.material as Material,
-        tinted,
-      };
-    };
-    const plain = (name: string, tint = "") => parts(find(name), tint, paint, rest);
+    /** `isTinted`: the whole part takes the instance's colour, whatever its material is called. */
+    const parts = (name: string, isTinted = false): Part[] =>
+      texturedParts(find(name)).map(({ geometry, material }) => ({
+        geometry,
+        material: lookOf(material),
+        tinted: isTinted || material.name.startsWith("Tint"),
+      }));
+    const only = (name: string): Part => parts(name)[0];
     const low = models.lowCar;
     if (!low) throw new Error("car.glb's BodyLow is not loaded");
     const glow = new PlaneGeometry(2.6, 2.2).rotateX(-Math.PI / 2);
     this.kit = {
-      vending: parts(find("Vending"), "TintVending", paint, rest),
-      bin: parts(find("RecycleBin"), "", paint, rest),
-      bike: parts(find("ParkedBike"), "TintBike", paint, rest),
-      kei: parts(find("KeiWagon"), "TintCar", carPaint, carRest),
+      vending: parts("Vending"),
+      bin: parts("RecycleBin"),
+      bike: parts("ParkedBikeFar"),
+      kei: parts("KeiWagonFar"),
+      close: { bike: parts("ParkedBike"), kei: parts("KeiWagon") },
       // CarLow's origin is its body's, 0.86 m over the road (traffic-ai.ts).
       sedan: texturedParts(low, 0.86).map(({ geometry, material }) => {
         const own = material.clone();
@@ -522,31 +471,31 @@ export class Kerbside {
         own.emissiveIntensity = 0; // nobody left the lamps on
         return { geometry, material: own, tinted };
       }),
-      pot: plain("PotPlant", "TintPot"),
-      planter: plain("Planter", "TintPot"),
-      aircon: plain("AirCon", "TintAircon"),
-      garbageNet: plain("GarbageNet", "TintNet"),
-      garbageBox: plain("GarbageBox", "TintNet"),
+      pot: parts("PotPlant"),
+      planter: parts("Planter"),
+      aircon: parts("AirCon"),
+      garbageNet: parts("GarbageNet"),
+      garbageBox: parts("GarbageBox"),
       // The two のぼり share their pole; each has its own cloth.
-      noboriA: [...plain("NoboriPole"), display("NoboriFlagA")],
-      noboriB: [...plain("NoboriPole"), display("NoboriFlagB")],
-      standBoard: [...plain("StandBoard"), display("StandBoardFace")],
-      postbox: plain("PostBox"),
+      noboriA: [...parts("NoboriPole"), ...parts("NoboriFlagA")],
+      noboriB: [...parts("NoboriPole"), ...parts("NoboriFlagB")],
+      standBoard: [...parts("StandBoard"), ...parts("StandBoardFace")],
+      postbox: parts("PostBox"),
       // One mesh each on the printed sheet's material, whose plain colours serve for their frames: one draw call.
-      awningRed: [display("AwningRed")],
-      awningGreen: [display("AwningGreen")],
-      awningPlain: [display("AwningPlain", true)],
-      shutter: [display("Shutter", true)],
-      goodsFruit: [display("GoodsFruit")],
-      goodsWagon: [display("GoodsWagon")],
-      fence: [display("Fence")],
-      roadworks: [display("Roadworks")],
-      bikeRack: [display("BikeRack")],
-      taxiSign: [display("TaxiSign")],
-      mapBoard: [display("MapBoard")],
-      mirrorPole: plain("MirrorPole"),
-      mirrorFace: [...plain("MirrorHead"), display("MirrorGlass")],
-      displays: [display("VendingDisplayA"), display("VendingDisplayB")],
+      awningRed: parts("AwningRed"),
+      awningGreen: parts("AwningGreen"),
+      awningPlain: parts("AwningPlain", true),
+      shutter: parts("Shutter", true),
+      goodsFruit: parts("GoodsFruit"),
+      goodsWagon: parts("GoodsWagon"),
+      fence: parts("Fence"),
+      roadworks: parts("Roadworks"),
+      bikeRack: parts("BikeRack"),
+      taxiSign: parts("TaxiSign"),
+      mapBoard: parts("MapBoard"),
+      mirrorPole: parts("MirrorPole"),
+      mirrorFace: [...parts("MirrorHead"), ...parts("MirrorGlass")],
+      displays: [only("VendingDisplayA"), only("VendingDisplayB")],
       glow: {
         geometry: glow,
         material: new MeshBasicMaterial({
@@ -561,9 +510,6 @@ export class Kerbside {
         tinted: false,
       },
     };
-    // Both windows share one material of the glb: its light follows the night.
-    const [a, b] = this.kit.displays;
-    b.material = a.material;
     this.makeMeshes();
   }
 
@@ -587,6 +533,9 @@ export class Kerbside {
     };
     this.near = group(true);
     this.far = group(false);
+    this.close = {};
+    for (const kind of KINDS)
+      if (kit.close[kind]) this.close[kind] = kit.close[kind].map((part) => take(part, true));
     this.glow = take(kit.glow, false).mesh;
     this.glow.receiveShadow = false;
     this.glow.renderOrder = 1;
@@ -1052,7 +1001,12 @@ export class Kerbside {
     this.filledAt.copy(eye);
     const lod = this.quality === "off" ? null : KERBSIDE_LOD[this.quality];
     const hasShadows = this.quality === "full";
-    const picked: Record<"near" | "far", Map<KerbKind, Thing[]>> = { near: new Map(), far: new Map() };
+    type Lists = Map<KerbKind, Thing[]>;
+    const picked: Record<"close" | "near" | "far", Lists> = {
+      close: new Map(),
+      near: new Map(),
+      far: new Map(),
+    };
     const lit: Thing[] = [];
     this.cars = [];
     if (lod)
@@ -1063,7 +1017,8 @@ export class Kerbside {
           if (isCarOnRoad) this.cars.push(...carsFor(thing));
           if (d > lod[thing.kind]) continue;
           const isNear = hasShadows && (d < SHADOW_WITHIN || ONE_GROUP.has(thing.kind));
-          const group = picked[isNear ? "near" : "far"];
+          const isClose = d < (CLOSE_WITHIN[thing.kind] ?? 0);
+          const group = picked[isClose ? "close" : isNear ? "near" : "far"];
           const list = group.get(thing.kind);
           if (list) list.push(thing);
           else group.set(thing.kind, [thing]);
@@ -1093,6 +1048,8 @@ export class Kerbside {
         ),
       );
     }
+    for (const kind of KINDS)
+      for (const slot of this.close[kind] ?? []) write(slot, picked.close.get(kind) ?? []);
     const spot = { mesh: glow, tinted: false };
     const mesh = this.roomFor(spot, lit.length);
     this.glow = mesh;
@@ -1179,6 +1136,12 @@ export class Kerbside {
         instances[kind] = (instances[kind] ?? 0) + (shown.visible ? shown.count : 0);
       }
       group.displays.forEach(({ mesh }) => count(mesh));
+    }
+    for (const kind of KINDS) {
+      const shown = this.close[kind];
+      if (!shown) continue;
+      shown.forEach(({ mesh }) => count(mesh));
+      instances[kind] = (instances[kind] ?? 0) + (shown[0].mesh.visible ? shown[0].mesh.count : 0);
     }
     if (this.glow) count(this.glow);
     return { drawCalls, triangles, instances };

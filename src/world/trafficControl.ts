@@ -84,6 +84,7 @@ import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { CrosswalkMouths, crosswalkMouthsOf } from "./crosswalkMouths";
 import { KerbLine } from "./kerbLine";
+import { weathered } from "./streetWear";
 import { buildingProbe } from "./signClash/probes";
 import type { ClashPart } from "./signClash/rules";
 
@@ -1989,6 +1990,7 @@ export function segmentsIntersect(p: Vector3, q: Vector3, a: Vector3, b: Vector3
 // One texture per junction name, kept across rebuilds (names repeat as the player drives about).
 const plateTextures = new Map<string, { texture: CanvasTexture; aspect: number }>();
 const plateBack = new MeshStandardMaterial({ color: 0x8c9196, roughness: 0.6, metalness: 0.4 });
+weathered(plateBack, { dirt: 0.8, rust: 0.2, splash: false });
 
 function namePlate(name: string, en: string): Mesh {
   const key = `${name}\n${en}`;
