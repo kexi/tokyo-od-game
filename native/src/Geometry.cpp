@@ -5,6 +5,7 @@
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <atomic>
@@ -222,6 +223,23 @@ void Mesh::pole(F3 a, F3 b, float radius, F4 tint, uint32_t kind, int sides) {
 void Mesh::strip(Point a, Point b, float ya, float yb, float w, F4 tint, uint32_t type, uint32_t texture) {
     const auto l = left(unit(b - a)) * (w * .5f);
     quad(xyz(a + l, ya), xyz(a - l, ya), xyz(b - l, yb), xyz(b + l, yb), tint, type, up, texture);
+}
+
+void Mesh::wire(F3 a, F3 b, float radius, float sag, F4 tint, int pieces) {
+    const auto base = uint32_t(vertices.size());
+    const F3 d = b - a;
+    for (int k = 0; k <= pieces; ++k) {
+        const float t = float(k) / float(pieces);
+        const F3 p = a + d * t - F3{0, 4 * sag * t * (1 - t), 0};
+        // The chord plus the slope of the sag.
+        const F3 tangent = simd_normalize(F3{d.x, d.y - 4 * sag * (1 - 2 * t), d.z});
+        for (const float side : {-1.f, 1.f})
+            vertices.push_back({p, tangent, tint, F2{side * radius, 0}, Wire, 0});
+    }
+    for (int k = 0; k < pieces; ++k) {
+        const uint32_t i = base + uint32_t(k) * 2;
+        indices.insert(indices.end(), {i, i + 1, i + 2, i + 1, i + 3, i + 2});
+    }
 }
 
 namespace {
@@ -782,6 +800,73 @@ class Builder {
         each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
         each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
     }
+    // The 貼り紙 and はり札 (polePosters.ts): baked into the chunks of their poles, drawn within
+    // POSTER_REACH, as the guide boards' faces. Why not the Web's instances refilled round the camera:
+    // a pole carries at most five, and the chunks need no attribute of their own. A chunk shows while
+    // the eye is within its range and radius of its centre, so a poster can show up to some 250 m off,
+    // where its mipmap is a dot (knowledge/pole-posters.md). Only the poles within that reach of a
+    // centre the City may still be drawn round: no eye comes nearer the others before the next City.
+    void polePosters() {
+        using namespace poles;
+        const auto began = std::chrono::steady_clock::now();
+        std::array<uint32_t, paperFaces> paper{};
+        std::array<uint32_t, plateFaces> plate{};
+        for (int i = 0; i < paperFaces; ++i)
+            paper[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Paper, i)));
+        for (int i = 0; i < plateFaces; ++i)
+            plate[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Plate, i)));
+        int carrying = 0, papers = 0, plates = 0;
+        for (const auto& site : city.street.utility.poles) {
+            const bool beyond = distance(site.p, city.center) > POSTER_REACH_full + recentreDistance;
+            if (beyond)
+                continue;
+            const auto slots = posterSlots(site.seed, site.band != Band::None);
+            if (slots.empty())
+                continue;
+            ++carrying;
+            auto& mesh = cell(site.p, int(POSTER_REACH_full));
+            for (const auto& slot : slots) {
+                const bool isPaper = slot.form == PosterForm::Paper;
+                papers += int(isPaper);
+                plates += int(!isPaper);
+                const auto texture = isPaper ? paper[size_t(slot.layer)] : plate[size_t(slot.layer)];
+                addPoster(mesh, pose(site.p, site.foot + slot.bottom, yawOf(site.toRoad) + slot.yaw), slot,
+                          texture);
+            }
+        }
+        log("pole_posters_drawn", {{"poles", carrying},
+                                   {"papers", papers},
+                                   {"plates", plates},
+                                   {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                      std::chrono::steady_clock::now() - began)
+                                                      .count()}});
+    }
+    // The wires (utilityPoles.ts buildTile): every span's into the chunk of its middle, drawn within
+    // LOD_wires, and the 引込線 into their pole's, within LOD_drops. Why not the spans and lines farther
+    // from the City's centre than those reaches and the recentring: no eye sees them before the City
+    // is rebuilt round a nearer centre.
+    void wires() {
+        using namespace poles;
+        const auto& plan = city.street.utility;
+        const auto colour = rgb(WIRE_COLOUR);
+        const auto draw = [&](Mesh& mesh, const poles::Wire& w) {
+            mesh.wire(xyz(w.a, w.ya), xyz(w.b, w.yb), w.radius, w.sag, colour, WIRE_PIECES);
+        };
+        for (const auto& span : plan.spans) {
+            const Point mid = (plan.poles[size_t(span.a)].p + plan.poles[size_t(span.b)].p) * .5f;
+            if (distance(mid, city.center) > LOD_wires + recentreDistance + MAX_SPAN)
+                continue;
+            auto& mesh = cell(mid, int(LOD_wires));
+            for (const auto& w : wiresOf(plan, span))
+                draw(mesh, w);
+        }
+        for (const auto& drop : plan.drops) {
+            const Point at = plan.poles[size_t(drop.pole)].p;
+            if (distance(at, city.center) > LOD_drops + recentreDistance)
+                continue;
+            draw(cell(at, int(LOD_drops)), wireOf(plan, drop));
+        }
+    }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
         const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
@@ -1071,6 +1156,54 @@ class Builder {
                          tex.firstGuide + uint32_t(index));
         }
     }
+    // One face of a chain's part: centre `c`, normal `n`, its right `a` (unit, square to n), half sizes
+    // along a and along n × a (up on the sides). An art face shows its cell of the chain's page, lit at
+    // night by `glow` (LitSign); a plain one the part's colour.
+    void chainFace(Mesh& mesh, F3 c, F3 n, F3 a, float ha, float hb, chain::Cell cell, uint32_t page,
+                   F4 plain, float glow) const {
+        const F3 b = simd_cross(n, a);
+        const F3 bl = c - a * ha - b * hb, br = c + a * ha - b * hb, tr = c + a * ha + b * hb,
+                 tl = c - a * ha + b * hb;
+        const bool art = cell != chain::Cell::none && page != 0;
+        const bool lit = art || glow > 0;
+        const F4 tint = lit ? F4{1, 1, 1, glow * chain::NIGHT_LIGHT} : plain;
+        mesh.quad(bl, br, tr, tl, tint, lit ? LitSign : Matte, n, art ? page : 0);
+        if (!art)
+            return;
+        // The page's v runs down: the cell's bottom row at the face's bottom, its left at the face's left
+        // seen from the front, so the lettering reads left to right (chainSpots.ts cellUv, v up).
+        const auto [u0, v0, u1, v1] = chain::cellUv(cell);
+        const std::array<F2, 4> uv{{{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
+    }
+    // The made-up chains' fronts, signs and canopies, each part a box of six faces (chainSpots.ts box).
+    void chainSpots() {
+        for (const auto& spot : city.chainSpots) {
+            const auto page = uint32_t(tex.find("chain:" + std::to_string(spot.chain)));
+            for (const auto& part : spot.parts) {
+                auto& mesh = cell(part.p, int(chain::DRAW_REACH_pc));
+                // Right of a face looking at it: up × front.
+                const F3 f = xyz(unit(part.front)), r{f.z, 0, -f.x};
+                const F3 centre = xyz(part.p, part.y + part.h * .5f);
+                const F4 plain = rgb(part.colour);
+                const auto face = [&](F3 c, F3 n, F3 a, float ha, float hb, chain::Cell art) {
+                    const bool drawn = art != chain::Cell::none && page != 0;
+                    chainFace(mesh, c, n, a, ha, hb, drawn ? art : chain::Cell::none, page, plain,
+                              drawn ? part.glow : 0.f);
+                };
+                const float w = part.w * .5f, h = part.h * .5f, d = part.d * .5f;
+                // Front and back (the back's right is the front's left), then the right and left sides.
+                face(centre + f * d, f, r, w, h, part.face);
+                face(centre - f * d, -f, -r, w, h, part.back);
+                face(centre + r * w, r, -f, d, h, part.sides);
+                face(centre - r * w, -r, f, d, h, part.sides);
+                // The top, and the under side: a canopy's lamps.
+                chainFace(mesh, centre + up * h, up, r, w, d, chain::Cell::none, 0, plain, 0);
+                chainFace(mesh, centre - up * h, -up, r, w, d, chain::Cell::none, 0, plain, part.underGlow);
+            }
+        }
+    }
     void trees() {
         Grid seen(10);
         Ring planted;
@@ -1183,11 +1316,14 @@ class Builder {
             building(b);
         streetFixtures();
         utilityPoles();
+        polePosters();
+        wires();
         for (const auto& r : city.graph.roads)
             roadway(r);
         entranceMarks();
         junctions();
         kerbItems();
+        chainSpots();
         trees();
         for (const auto& l : catalog.landmarks) {
             const auto p = l.location.p;

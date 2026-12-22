@@ -1,15 +1,15 @@
 import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
-import type { HumanModel } from "./human";
+import { BodyPose, prepareBody, wearBody } from "./body";
+import { createJoints, type HumanModel } from "./human";
 import { sharedDraco } from "../render/draco";
 
 /**
  * Uniformed officers on foot for the roadside stop and the 検問: the 制服警察官 of
  * scripts/blender/police.py (public/models/police.glb) and the standing 白バイ隊員 of
- * scripts/blender/police_bike.py (police_rider.glb). Both share human.glb's skeleton (the parts'
- * origins are the joints), so they are built into the same HumanModel rig and animateHuman walks
- * them. No real emblem or organisation name is on either model.
+ * scripts/blender/police_bike.py (police_rider.glb). Both have the pedestrians' joints and bend by
+ * them (body.ts), so they are built into the same HumanModel rig and animateHuman walks them. No real emblem or organisation name is on either model.
  *
  * police.glb carries its dress variants as separate nodes (glTF cannot hide one), listed in the
  * scene's extras: 地域 (patrol), 交通整理 (traffic: the reflective vest and the white cap cover)
@@ -17,36 +17,27 @@ import { sharedDraco } from "../render/draco";
  * for the chosen variant stays out.
  *
  * Parts are found by their glTF node names. GLTFLoader turns a node whose mesh has several
- * primitives (several materials: the torso's shirt, trousers, belt and skin) into a Group of that
+ * primitives (several materials: the shirt, its gloves and patch) into a Group of that
  * name holding Meshes named `<name>_1`, `<name>_2`…; a single-primitive node is the Mesh itself.
- * Why not collect the Meshes by name: the multi-material parts (the torso, the right arm, the
- * forearms, the shins, the rider's head) would be missed — the torso was, and the car showed
- * through the officer.
+ * Why not collect the Meshes by name: the multi-material parts (the bodies, the rider's head) would
+ * be missed — the torso was, and the car showed through the officer.
  */
 export type OfficerKind = "foot" | "rider";
 export type OfficerDress = "patrol" | "traffic" | "summer";
 
-/** Every node name the two models use for a body part (human.glb's, plus the dress variants). */
+/** The bodies: one skin each, bent by the joints. The rest sits still on the trunk or the head. */
+const BODIES: ReadonlySet<string> = new Set(["Upper", "UpperSummer", "Lower"]);
+/** Every node name the two models use. */
 export const PART_NAMES: ReadonlySet<string> = new Set([
-  "Torso",
+  ...BODIES,
+  "Gear",
   "Head",
   "HairShort",
   "Cap",
   "CapCover",
   "Vest",
   "Tie",
-  "UpperArmL",
-  "UpperArmR",
-  "UpperArmShortL",
-  "UpperArmShortR",
-  "ForearmL",
-  "ForearmR",
-  "ForearmBareL",
-  "ForearmBareR",
-  "ThighL",
-  "ThighR",
-  "ShinL",
-  "ShinR",
+  "OpenNeck",
 ]);
 
 type Variants = Partial<Record<OfficerDress, string[]>>;
@@ -65,21 +56,8 @@ type Template = {
 const templates: Partial<Record<OfficerKind, Template>> = {};
 const FILES: Record<OfficerKind, string> = { foot: "models/police.glb", rider: "models/police_rider.glb" };
 /** Always shown on the foot officer whatever the dress (the rest are in the variants' lists). */
-const BASE_FOOT = ["Torso", "Head", "HairShort", "ThighL", "ThighR", "ShinL", "ShinR"];
-const BASE_RIDER = [
-  "Torso",
-  "Head",
-  "UpperArmL",
-  "UpperArmR",
-  "ForearmL",
-  "ForearmR",
-  "ThighL",
-  "ThighR",
-  "ShinL",
-  "ShinR",
-];
-/** The joints' parts (their origin is the pivot): the rest hang on the body as they are. */
-const JOINTED = new Set(["UpperArm", "UpperArmShort", "Forearm", "ForearmBare", "Thigh", "Shin"]);
+const BASE_FOOT = ["Lower", "Gear", "Head", "HairShort"];
+const BASE_RIDER = ["Upper", "Lower", "Head"];
 
 /** The parts of a loaded model by node name (the Group of a multi-material part, else the Mesh). */
 export function collectParts(root: Object3D): Map<string, Object3D> {
@@ -92,6 +70,7 @@ export function collectParts(root: Object3D): Map<string, Object3D> {
     const isPart = PART_NAMES.has(o.name) && !parts.has(o.name);
     if (isPart) parts.set(o.name, o);
   });
+  for (const [name, part] of parts) if (BODIES.has(name)) prepareBody(part);
   return parts;
 }
 
@@ -145,7 +124,7 @@ function dressColour(t: Template, dress: OfficerDress, material: string): string
 function dressed(t: Template, dress: OfficerDress, m: Material): Material {
   const colour = dressColour(t, dress, m.name);
   if (!colour || !(m instanceof MeshStandardMaterial)) return m;
-  const key = `${dress}:${m.name}`;
+  const key = `${dress}:${m.name}:${m.positionNode ? "bends" : "rigid"}`;
   let c = t.dressed.get(key);
   if (!c) {
     const copy = m.clone();
@@ -163,51 +142,26 @@ function dressed(t: Template, dress: OfficerDress, m: Material): Material {
 export function createOfficer(kind: OfficerKind, dress: OfficerDress = "patrol"): HumanModel | null {
   const t = templates[kind];
   if (!t) return null;
-  const shown = shownParts(kind, dress, t.variants);
-  // The summer arms take the long sleeves' place on the same joints.
-  const upperName = (side: "L" | "R") =>
-    shown.has(`UpperArmShort${side}`) ? `UpperArmShort${side}` : `UpperArm${side}`;
-  const foreName = (side: "L" | "R") =>
-    shown.has(`ForearmBare${side}`) ? `ForearmBare${side}` : `Forearm${side}`;
-  const clone = (name: string): Object3D => {
+  const { body, arms, forearms, legs, shins, feet } = createJoints();
+  const wear = (m: Material) => (kind === "foot" ? dressed(t, dress, m) : m);
+  const pose = new BodyPose({ arms, forearms, legs, shins, feet });
+  for (const name of shownParts(kind, dress, t.variants)) {
     const part = t.parts.get(name);
-    if (!part) return new Group();
+    if (!part) continue;
+    if (BODIES.has(name)) {
+      wearBody(part, body, pose, wear);
+      continue;
+    }
     const copy = part.clone(true);
-    if (kind === "foot")
-      copy.traverse((o) => {
-        if (!(o instanceof Mesh)) return;
-        const list = [o.material].flat() as Material[];
-        const mapped = list.map((m) => dressed(t, dress, m));
-        o.material = Array.isArray(o.material) ? mapped : mapped[0];
-      });
-    return copy;
-  };
-  const root = new Group();
-  const body = new Group();
-  root.add(body);
-  for (const name of shown) {
-    const isJoint = JOINTED.has(name.replace(/[LR]$/, ""));
-    if (!isJoint) body.add(clone(name));
+    copy.traverse((o) => {
+      if (o instanceof Mesh) o.material = wear(o.material as Material);
+    });
+    body.add(copy);
   }
-  const joint = (name: string, parent: Group, parentPivot: Group | null) => {
-    const o = clone(name);
-    const pivot = new Group();
-    pivot.position.copy(o.position);
-    if (parentPivot) pivot.position.sub(parentPivot.position);
-    o.position.set(0, 0, 0);
-    pivot.add(o);
-    parent.add(pivot);
-    return pivot;
-  };
-  const arms: [Group, Group] = [joint(upperName("R"), body, null), joint(upperName("L"), body, null)];
-  const legs: [Group, Group] = [joint("ThighR", body, null), joint("ThighL", body, null)];
-  const forearms: [Group, Group] = [
-    joint(foreName("R"), arms[0], arms[0]),
-    joint(foreName("L"), arms[1], arms[1]),
-  ];
-  const shins: [Group, Group] = [joint("ShinR", legs[0], legs[0]), joint("ShinL", legs[1], legs[1])];
+  const root = new Group();
+  root.add(body);
   const umbrella = new Group();
   umbrella.visible = false;
   root.add(umbrella);
-  return { root, body, legs, shins, arms, forearms, umbrella };
+  return { root, body, legs, shins, arms, forearms, feet, umbrella };
 }

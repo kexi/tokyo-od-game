@@ -1,5 +1,6 @@
 #pragma once
 #include "Atlas.hpp"
+#include "ChainSpots.hpp"
 #include "Collision.hpp"
 #include "Core.hpp"
 #include "Entrance.hpp"
@@ -73,6 +74,10 @@ struct Catalog {
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
     // a species with no model (palms, bamboo).
     vector<std::optional<season::TreeKind>> treeKinds;
+    // The made-up chains (assets/chainspots/chains.json) and the places of the real ones they stand at
+    // (data/chainspots.json), whose fronts each City judges round its centre (ChainSpots.cpp).
+    chain::Chains chains;
+    vector<chain::Site> chainSites;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
     // リリースノート's lines, newest version first (ReleaseNotes.hpp); empty without release-notes/.
@@ -134,6 +139,11 @@ struct Building {
     // outer walls keep the look of the whole building, as the Web's, which chooses them before the cut.
     float surveyedHeight = 0;
     bool covers(Point point) const;
+    // The height of its roof over `point` (the highest of its faces whose plan holds it), none outside.
+    // A building with no faces (a footprint's block) answers its top within its walls' outline. Why
+    // not the outline alone, as covers: a building whose walls Tiles.cpp could not read (PLATEAU leans
+    // some a few cm) has none, while its roof is drawn all the same.
+    std::optional<float> roofAt(Point point) const;
 };
 struct Feature {
     enum Kind { Road, Water, Footprint, Walk, Island, Park, Track, Carriageway, Junction, RoadEdge };
@@ -597,6 +607,12 @@ struct City {
     bool sidewalkBack(Point a, Point b) const;
     StreetPlan street;
     vector<kerbside::Item> furniture;
+    // The made-up chains' fronts, signs and canopies round the centre, judged before the kerbside, which
+    // keeps off them (chain::place).
+    vector<chain::Spot> chainSpots;
+    // Whether a chain's store front comes within `reach` of `p` (chainSpots.ts hasFrontNear): no other
+    // shop's shutter or awning hangs there.
+    bool chainFront(Point p, float reach) const;
     Grid aprons{8};
     Kerbs kerbs;
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,

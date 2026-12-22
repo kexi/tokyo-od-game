@@ -31,7 +31,6 @@
 import json
 import math
 import os
-import struct
 import sys
 
 import bmesh
@@ -40,6 +39,8 @@ from mathutils import Euler, Matrix, Vector
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the scripts
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import body as skin  # noqa: E402
+import figure as fig  # noqa: E402
 import police_common as pc  # noqa: E402
 from police_common import Mesh, empty, log, material  # noqa: E402
 
@@ -49,18 +50,15 @@ if VARIANT not in ("shirobai", "rider"):
     raise SystemExit(f"unknown variant {VARIANT!r} (shirobai | rider)")
 OUT = os.path.abspath(ARGS[1]) if len(ARGS) > 1 else os.path.join(pc.ROOT, "public", "models", f"police_{VARIANT}.glb")
 PREVIEW = os.path.abspath(ARGS[2]) if len(ARGS) > 2 else None
-HUMAN_GLB = os.path.join(pc.ROOT, "public", "models", "human.glb")
+OFFICER_TEX = os.path.join(pc.ROOT, "assets", "police", "textures")
 
-# ---------------------------------------------------------------------------- skeleton (human.py)
+# ---------------------------------------------------------------------------- skeleton (figure.py)
 
-SHOULDER = (0.235, 1.40)
-HIP = (0.095, 0.86)
+SHOULDER, HIP = fig.SHOULDER, fig.HIP
+ELBOW_DROP, KNEE_DROP = fig.ELBOW_DROP, fig.KNEE_DROP
+HAND = fig.HAND_DROP  # elbow → palm centre
 HEAD_C = 1.665
-HEAD_R = (0.105, 0.125, 0.115)
-ELBOW_DROP = 0.27
-KNEE_DROP = 0.42
 NECK_Y = 1.50  # Head pivot on the bike (human.glb's Head has its origin at the feet)
-HAND = 0.315  # elbow → palm centre
 ANKLE = (0.08, 0.02)  # (y, z) of the ankle when standing
 PIVOTS = {
     "UpperArmL": (SHOULDER[0], SHOULDER[1], 0.0),
@@ -69,32 +67,10 @@ PIVOTS = {
     "ForearmR": (-SHOULDER[0], SHOULDER[1] - ELBOW_DROP, 0.0),
     "ThighL": (HIP[0], HIP[1], 0.0),
     "ThighR": (-HIP[0], HIP[1], 0.0),
-    "ShinL": (HIP[0], HIP[1] - KNEE_DROP, 0.012),
-    "ShinR": (-HIP[0], HIP[1] - KNEE_DROP, 0.012),
+    "ShinL": (HIP[0], HIP[1] - KNEE_DROP, fig.KNEE_Z),
+    "ShinR": (-HIP[0], HIP[1] - KNEE_DROP, fig.KNEE_Z),
 }
 
-
-def check_skeleton():
-    """The pivots must match the pedestrian model, or human.ts would bend the joints elsewhere."""
-    if not os.path.exists(HUMAN_GLB):
-        log("skeleton_unchecked", reason="human.glb missing")
-        return
-    with open(HUMAN_GLB, "rb") as f:
-        data = f.read()
-    length = struct.unpack("<I", data[12:16])[0]
-    nodes = {n.get("name"): n for n in json.loads(data[20 : 20 + length])["nodes"]}
-    bad = {}
-    for name, pivot in PIVOTS.items():
-        t = nodes.get(name, {}).get("translation", [0, 0, 0])
-        if any(abs(a - b) > 1e-4 for a, b in zip(t, pivot, strict=True)):
-            bad[name] = {"human": t, "rider": pivot}
-    if bad:
-        log("skeleton_mismatch", **bad)
-        sys.exit(1)
-    log("skeleton_ok", parts=len(PIVOTS))
-
-
-check_skeleton()
 pc.reset()
 SCENE = bpy.context.scene
 
@@ -103,12 +79,12 @@ SCENE = bpy.context.scene
 # Rider (乗車服: blue riding jacket and breeches with the yellow side stripe, pale vest with
 # reflective edging and a white belt in the jacket texture, white gloves, black boots, white
 # open-face helmet with a raised shield).
-material("Skin", tex="face.png", tex_dir=pc.HUMAN_TEX, tint=0xE6C2A4, roughness=0.6)
-material("Jacket", 0x1F4FA0, tex="rider_jacket.png", roughness=0.8)
-material("Breeches", 0x1F4FA0, tex="rider_breeches.png", roughness=0.8)
-material("Gloves", 0xF4F4F0, roughness=0.7)
-material("Boots", 0x0C0C0E, roughness=0.22, coat=0.6)
-material("Helmet", 0xF3F3F1, roughness=0.18, coat=1.0)
+material("Skin", tex="face.jpg", tex_dir=pc.HUMAN_TEX, tint=0xE6C2A4, roughness=0.55)
+material("Jacket", tex="rider_jacket.jpg", normal="rider_jacket_normal.jpg", tex_dir=OFFICER_TEX, roughness=0.8)
+material("Breeches", tex="rider_breeches.jpg", normal="rider_breeches_normal.jpg", tex_dir=OFFICER_TEX, roughness=0.8)
+material("Gloves", tex="kit.jpg", tex_dir=OFFICER_TEX, roughness=0.7)
+material("Boots", tex="boots.jpg", tex_dir=OFFICER_TEX, roughness=0.34, coat=0.3)
+material("Helmet", tex="helmet.jpg", tex_dir=OFFICER_TEX, roughness=0.24, coat=0.8)
 material("HelmetLiner", 0x1A1B1E, roughness=0.9)
 material("Shield", 0x5A6876, metallic=0.2, roughness=0.05, alpha=0.55)
 material("Badge", 0xC9A23A, tex="patrol_badge.png", metallic=0.8, roughness=0.3, clip=True)
@@ -135,76 +111,54 @@ if VARIANT == "shirobai":
 
 
 # ---------------------------------------------------------------------------- rider meshes
-# Built standing, in human.py's coordinates; each part is (mesh builder, pivot).
+# figure.py's body in the riding clothes, built standing; every part's origin is its joint.
+
+GLOVE_UV = (0.875, 0.62)  # kit.jpg's white cloth
 
 
-def torso_uv(theta, row, mid):
-    # rider_jacket.png: front centre u = 0.25, the left side 0.5, back 0.75, the seam on the
-    # right side (θ = 3π/2); faces past the seam take θ − 2π so no face wraps the texture.
-    t = theta - 2 * math.pi if mid > 1.5 * math.pi else theta
-    return (0.25 + t / (2 * math.pi), 0.125 + 0.875 * (TORSO[row][0] - TORSO[0][0]) / (TORSO[-1][0] - TORSO[0][0]))
+def add_throat(part):
+    """A stand-up collar closed at the throat."""
+    y, w, f, b, cz = fig.RIDING[-1]
+    rings = [
+        fig.trunk_ring((y - 0.012 + lift, w + out, f + out, b + out, cz)) for lift, out in ((0, 0.004), (0.036, -0.002))
+    ]
+    part.skin([*rings, fig.trunk_ring((y + 0.022, w - 0.007, f - 0.007, b - 0.007, cz))], lambda i, k: (0.52, 0.985), 0)
 
 
-SKIN_UV = (0.5, 0.92)
-TORSO = [
-    (0.84, 0.172, 0.112, 0, 0.0),
-    (0.96, 0.168, 0.108, 0, 0.0),
-    (1.06, 0.160, 0.104, 0, 0.006),
-    (1.18, 0.178, 0.118, 0, 0.014),
-    (1.30, 0.198, 0.122, 0, 0.012),
-    (1.40, 0.208, 0.106, 0, 0.0),
-    (1.47, 0.118, 0.082, 0, 0.0),
-]
+def build_torso(name):
+    part = fig.Part()
+    fig.add_trunk(part, fig.RIDING, 0)
+    fig.add_pelvis(part, 1, full=0.012)
+    add_throat(part)
+    return part.finish(name, [pc.MAT["Jacket"], pc.MAT["Breeches"]])
 
 
-def build_torso():
-    m = Mesh(["Jacket", "Skin"])
-    m.loft(TORSO, 16, "Jacket", uv_of=torso_uv)
-    m.loft(
-        [(1.44, 0.074, 0.068, 0, 0.0), (1.50, 0.070, 0.064, 0, 0.0)],
-        12,
-        "Jacket",
-        uv_of=lambda t, r, mid: (0.25 + 0.04 * math.sin(t), 0.99),
-        cap_bottom=False,
-        cap_top=False,
-    )  # stand-up collar
-    m.loft(
-        [(1.44, 0.050, 0.047, 0, 0.0), (1.60, 0.046, 0.044, 0, 0.0)],
-        10,
-        "Skin",
-        uv_of=lambda t, r, mid: SKIN_UV,
-        cap_bottom=False,
-        cap_top=False,
-    )
-    return m
-
-
-def build_head():
-    m = Mesh(["Skin", "Helmet", "HelmetLiner", "Shield", "Badge"])
-
-    def head_uv(local, mid):
-        if mid.z < -0.01:
-            return SKIN_UV
-        return (0.5 + 0.5 * local.x / HEAD_R[0], 0.5 + 0.5 * local.y / HEAD_R[1])
-
-    m.ellipsoid((0.0, HEAD_C, 0.0), HEAD_R, "Skin", segs=16, rows=10, uv_of=head_uv)
-    nose = [(-0.011, HEAD_C - 0.018, 0.108), (0.011, HEAD_C - 0.018, 0.108), (0.0, HEAD_C - 0.030, 0.121)]
-    nose = [m.bm.verts.new(p) for p in [*nose, (0.0, HEAD_C + 0.008, 0.113)]]
-    for tri in ((0, 1, 2), (1, 3, 2), (3, 0, 2)):
-        m.face([nose[i] for i in tri], "Skin", uvs=[(0.5, 0.42)] * 3)
+def build_head(name):
+    head = fig.head_part()
+    ob = head.finish(name, [pc.MAT["Skin"]])
+    m = Mesh(["Helmet", "HelmetLiner", "Shield", "Badge"])
     # Open-face helmet: a shell round the skull, open from the brow down at the front and from the
     # jaw down at the sides; a dark liner shows inside the opening.
-    hc = Vector((0.0, HEAD_C + 0.025, -0.008))
-    hr = (0.138, 0.150, 0.152)
+    hc = Vector((0.0, HEAD_C + 0.010, -0.012))
+    hr = (0.118, 0.137, 0.138)
 
     def is_open(p):
         rel = p - hc
-        is_face = rel.z > 0.02 and rel.y < 0.035
-        is_neck = rel.y < -0.085 - 0.04 * max(0.0, -rel.z / hr[2])
+        is_face = rel.z > 0.030 and rel.y < 0.034
+        is_neck = rel.y < -0.085 - 0.03 * max(0.0, -rel.z / hr[2])
         return is_face or is_neck
 
-    for mat, scale, flip in (("Helmet", 1.0, False), ("HelmetLiner", 0.965, True)):
-        faces = m.ellipsoid(tuple(hc), tuple(r * scale for r in hr), mat, segs=18, rows=10)
+    def shell_uv(local, mid):
+        # The seam behind; a face across it keeps to one side.
+        turn = 0.5 + math.atan2(local.x, local.z) / (2 * math.pi)
+        middle = 0.5 + math.atan2(mid.x, mid.z) / (2 * math.pi)
+        if abs(local.x) < 1e-5 and abs(local.z) < 1e-5:
+            turn = middle
+        turn += round(middle - turn)
+        return turn, 0.10 + 0.90 * min(1.0, max(0.0, (local.y / hr[1] + 0.72) / 1.72))
+
+    for mat, scale, flip in (("Helmet", 1.0, False), ("HelmetLiner", 0.955, True)):
+        faces = m.ellipsoid(tuple(hc), tuple(r * scale for r in hr), mat, segs=30, rows=18, uv_of=shell_uv)
         for f in faces:
             if is_open(f.calc_center_median()):
                 m.bm.faces.remove(f)
@@ -217,128 +171,79 @@ def build_head():
             f.tag = True
     for v in [v for v in m.bm.verts if not v.link_faces]:
         m.bm.verts.remove(v)
-    # Raised shield over the brow, the badge above it, a chin strap.
+    # The opening's ragged edge pulled straight and joined to the liner by a rubber beading.
+    rim = [e for e in m.bm.edges if len(e.link_faces) == 1]
+    for v in {v for e in rim for v in e.verts}:
+        rel = v.co - hc
+        if rel.z > 0.045 and rel.y > 0.0:
+            v.co.y = hc.y + 0.038
+        elif rel.z > 0.0 and -0.075 < rel.y < 0.034:
+            v.co.z = hc.z + 0.036
+    outer = [e for e in rim if e.link_faces[0].material_index == m.mat("Helmet")]
+    for e in outer:
+        a, b = (v.co.copy() for v in e.verts)
+        inner = [hc + (p - hc) * 0.94 for p in (a, b)]
+        proud = [hc + (p - hc) * 1.012 for p in (a, b)]
+        m.face([proud[0], proud[1], inner[1], inner[0]], "HelmetLiner")
+    # Shield raised over the brow, the badge above it, a chin strap.
     rows = []
-    for y in (0.035, 0.075, 0.105):
+    for y in (0.036, 0.062, 0.088, 0.108):
         row = []
-        for k in range(9):
-            a = math.radians(-62 + 124 * k / 8)
+        for k in range(13):
+            a = math.radians(-66 + 132 * k / 12)
             t = y / hr[1]
-            sc = math.sqrt(max(0.0, 1 - t * t)) + 0.06
+            sc = math.sqrt(max(0.0, 1 - t * t)) + 0.045
             row.append(m.bm.verts.new(tuple(hc + Vector((hr[0] * sc * math.sin(a), y, hr[2] * sc * math.cos(a))))))
         rows.append(row)
     for lo, hi in zip(rows, rows[1:], strict=False):
-        for k in range(8):
+        for k in range(12):
             m.face([lo[k], lo[k + 1], hi[k + 1], hi[k]], "Shield", facing=(0, 0.3, 1))
-    by = 0.118
-    bz = hc.z + hr[2] * math.sqrt(1 - (by / hr[1]) ** 2) + 0.012
-    s = 0.024
+    by, s = 0.112, 0.019
+    lean = hr[1] / hr[2] * by / hr[1] / math.sqrt(1 - (by / hr[1]) ** 2)
+    bz = hc.z + hr[2] * math.sqrt(1 - (by / hr[1]) ** 2) + 0.007
+    tilt = min(1.0, lean) * s
     m.face(
         [
-            (-s, hc.y + by - s, bz),
-            (s, hc.y + by - s, bz),
-            (s, hc.y + by + s, bz - 0.012),
-            (-s, hc.y + by + s, bz - 0.012),
+            (-s, hc.y + by - s, bz + tilt),
+            (s, hc.y + by - s, bz + tilt),
+            (s, hc.y + by + s, bz - tilt),
+            (-s, hc.y + by + s, bz - tilt),
         ],
         "Badge",
         uvs=[(0, 0), (1, 0), (1, 1), (0, 1)],
         facing=(0, 0.4, 1),
     )
-    for sx in (1, -1):
-        m.beam((sx * 0.112, HEAD_C - 0.045, 0.0), (sx * 0.05, HEAD_C - 0.115, 0.055), 0.012, "HelmetLiner")
-    m.beam((0.05, HEAD_C - 0.115, 0.055), (-0.05, HEAD_C - 0.115, 0.055), 0.012, "HelmetLiner")
-    return m
+    path = [(0.088, HEAD_C - 0.030, 0.012), (0.066, HEAD_C - 0.108, 0.030), (0.030, HEAD_C - 0.146, 0.062)]
+    path += [(-x, y, z) for x, y, z in reversed(path)]
+    for p, q in zip(path, path[1:], strict=False):
+        m.beam(p, q, 0.010, "HelmetLiner")
+    pc.join_into(ob, [m.obj("Shell", smooth=True)])
+    pc.mark_sharp(ob, 50)
+    return ob
 
 
-def build_arm(side):
-    x0, y0 = side * SHOULDER[0], SHOULDER[1]
-    ye = y0 - ELBOW_DROP
-    top, wrist = y0 + 0.02, y0 - 0.52
-
-    def ring_uv(rings):
-        # rider_jacket.png's bottom band: plain fabric with the cuff at v = 0 (wrist).
-        return lambda theta, row, mid: (theta / (2 * math.pi), 0.09 * (rings[row][0] - wrist) / (top - wrist))
-
-    up = Mesh(["Jacket"])
-    upper = [(top, 0.058, 0.056, x0, 0.0), (ye + 0.02, 0.050, 0.049, x0, 0.0), (ye - 0.02, 0.047, 0.046, x0, 0.0)]
-    up.loft(upper, 10, "Jacket", uv_of=ring_uv(upper))
-    up.ellipsoid(
-        (x0 - side * 0.004, y0 - 0.005, 0.0),
-        (0.062, 0.058, 0.060),
-        "Jacket",
-        segs=10,
-        rows=5,
-        uv_of=lambda p, mid: (0.5, 0.085),
-    )
-    lo = Mesh(["Jacket", "Gloves"])
-    fore = [(ye + 0.01, 0.048, 0.047, x0, 0.0), (wrist + 0.03, 0.041, 0.040, x0, 0.0)]
-    lo.loft(fore, 10, "Jacket", uv_of=ring_uv(fore), cap_top=False)
-    lo.ellipsoid((x0, ye, 0.0), (0.049, 0.049, 0.048), "Jacket", segs=10, rows=4, uv_of=lambda p, mid: (0.5, 0.05))
-    # White riding glove: flared gauntlet over the cuff, then the hand.
-    lo.loft([(wrist + 0.05, 0.050, 0.049, x0, 0.0), (wrist - 0.03, 0.040, 0.044, x0, 0.0)], 10, "Gloves")
-    lo.ellipsoid((x0, y0 - 0.585, 0.0), (0.032, 0.065, 0.046), "Gloves", segs=10, rows=5)
-    return up, lo
-
-
-def build_leg(side):
-    x0, y0 = side * HIP[0], HIP[1]
-    yk = y0 - KNEE_DROP
-    top, hem = y0 + 0.02, y0 - 0.78
-
-    def pants_uv(rings):
-        # rider_breeches.png: u = 0.25 is the outer side (the stripe); mirrored on the right leg.
-        def uv(theta, row, mid):
-            u = theta / (2 * math.pi)
-            return (u if side > 0 else 1.0 - u, (rings[row][0] - hem) / (top - hem))
-
-        return uv
-
-    th = Mesh(["Breeches"])
-    thigh = [
-        (top, 0.084, 0.090, x0, 0.0),
-        (y0 - 0.16, 0.084, 0.088, x0 + side * 0.006, 0.006),  # riding breeches: full at the thigh
-        (y0 - 0.30, 0.070, 0.072, x0, 0.008),
-        (yk - 0.02, 0.058, 0.060, x0, 0.012),
-    ]
-    th.loft(thigh, 12, "Breeches", uv_of=pants_uv(thigh))
-    sh = Mesh(["Breeches", "Boots"])
-    v_knee = (yk - hem) / (top - hem)
-    sh.ellipsoid(
-        (x0, yk, 0.012), (0.060, 0.060, 0.062), "Breeches", segs=12, rows=4, uv_of=lambda p, mid: (0.6, v_knee)
-    )
-    # Long black riding boot from just under the knee to the foot.
-    boot = [
-        (yk - 0.03, 0.064, 0.068, x0, 0.016),
-        (yk - 0.12, 0.060, 0.064, x0, 0.012),
-        (y0 - 0.68, 0.050, 0.054, x0, 0.004),
-        (0.10, 0.050, 0.056, x0, 0.004),
-    ]
-    sh.loft(boot, 12, "Boots", cap_bottom=False)
-    sh.loft(
-        [(0.0, 0.052, 0.066, x0, 0.03), (0.04, 0.055, 0.118, x0, 0.05), (0.085, 0.050, 0.095, x0, 0.025)],
-        12,
-        "Boots",
-    )
-    return th, sh
-
-
-RIDER_PARTS = {}  # name -> (Mesh, standing pivot)
-RIDER_PARTS["Torso"] = (build_torso(), (0.0, 0.0, 0.0))
-RIDER_PARTS["Head"] = (build_head(), (0.0, 0.0, 0.0))
-for s, tag in ((1, "L"), (-1, "R")):
-    up_m, lo_m = build_arm(s)
-    RIDER_PARTS[f"UpperArm{tag}"] = (up_m, PIVOTS[f"UpperArm{tag}"])
-    RIDER_PARTS[f"Forearm{tag}"] = (lo_m, PIVOTS[f"Forearm{tag}"])
-    th_m, sh_m = build_leg(s)
-    RIDER_PARTS[f"Thigh{tag}"] = (th_m, PIVOTS[f"Thigh{tag}"])
-    RIDER_PARTS[f"Shin{tag}"] = (sh_m, PIVOTS[f"Shin{tag}"])
+def build_part(name):
+    """One part as an object, its origin at the joint."""
+    side = 1 if name.endswith("L") else -1
+    cloth, legs = pc.MAT["Jacket"], pc.MAT["Breeches"]
+    if name == "Torso":
+        return build_torso(name)
+    if name == "Head":
+        return build_head(name)
+    if name.startswith("UpperArm"):
+        return fig.upper_arm(side, name, [cloth], 1.10)
+    if name.startswith("Forearm"):
+        return fig.forearm(side, name, [cloth, pc.MAT["Gloves"]], GLOVE_UV, 1.08, gauntlet=True)
+    if name.startswith("Thigh"):
+        return fig.thigh(side, name, [legs])
+    return fig.boot_shin(side, name, [legs, pc.MAT["Boots"]])
 
 
 def part_object(name, pivot, parent=None, location=None, rotation=(0.0, 0.0, 0.0)):
     """Object for a rider part with its origin at `pivot` (standing coordinates)."""
-    m, _ = RIDER_PARTS[name]
-    bmesh.ops.translate(m.bm, verts=m.bm.verts, vec=-Vector(pivot))
-    ob = m.obj(name, smooth=True)
+    ob = build_part(name)
+    # Head and torso are built about the feet: move the origin where this pose turns them.
+    ob.data.transform(Matrix.Translation(ob.location - Vector(pivot)))
     if parent is not None:
         ob.parent = parent
     ob.location = location if location is not None else pivot
@@ -371,14 +276,35 @@ def solve(fk, target, guess, limits):
     return q, (target - fk(q)).length
 
 
+def build_standing(root):
+    """The rider on foot: the clothes in one skin each, bent by the joints (body.py)."""
+    mat = pc.MAT
+    upper = skin.Body()
+    skin.add_upper(upper, fig.RIDING, 0, thick=1.10)
+    add_throat(upper)
+    for side in (1, -1):
+        skin.add_gauntlet(upper, side, 1, GLOVE_UV, 1.08)
+        skin.add_hand(upper, side, 1, GLOVE_UV)
+    lower = skin.Body()
+    skin.add_legs(lower, 0, skin.BREECHES_ROWS, full=0.006)
+    for side in (1, -1):
+        skin.add_boot(lower, side, 1)
+    parts = [
+        upper.finish("Upper", [mat["Jacket"], mat["Gloves"]]),
+        lower.finish("Lower", [mat["Breeches"], mat["Boots"]]),
+        build_head("Head"),
+    ]
+    for part in parts:
+        part.parent = root
+
+
 # ---------------------------------------------------------------------------- variant: standing rider
 
 if VARIANT == "rider":
     root = empty("ShirobaiRider")
-    for name, (_, pivot) in list(RIDER_PARTS.items()):
-        part_object(name, pivot, parent=root)
+    build_standing(root)
     root["height"] = round(HEAD_C + 0.175, 3)
-    root["skeleton"] = "human.glb"  # same part names and pivots as the pedestrians
+    root["skeleton"] = "human.glb"  # the joints of the pedestrians
     pc.export_glb(OUT)
     log(
         "exported",

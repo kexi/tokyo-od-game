@@ -24,6 +24,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import { mergeGeometries } from "../gpu";
 import { GRAPHICS } from "../device";
 import { lowCarTemplate } from "../game/carModel";
+import { CAR_DIRT, dirtyPaint } from "../game/carPaint";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
@@ -365,6 +366,42 @@ export function mergedParts(
   };
 }
 
+/**
+ * A model's meshes one by one, each with the material and the picture coordinates it was made with
+ * (plain floats, `lift` m up).
+ */
+function texturedParts(
+  root: Object3D,
+  lift: number,
+): { geometry: BufferGeometry; material: MeshStandardMaterial }[] {
+  root.updateWorldMatrix(true, true);
+  const toRoot = root.matrixWorld.clone().invert();
+  const out: { geometry: BufferGeometry; material: MeshStandardMaterial }[] = [];
+  const m = new Matrix4();
+  root.traverse((o) => {
+    if (!(o instanceof Mesh)) return;
+    const from = o.geometry as BufferGeometry;
+    const geometry = new BufferGeometry();
+    for (const name of ["position", "normal", "uv"] as const) {
+      const a = from.getAttribute(name);
+      if (!a) continue;
+      const size = name === "uv" ? 2 : 3;
+      const values = new Float32Array(a.count * size);
+      for (let i = 0; i < a.count; i++) {
+        values[i * size] = a.getX(i);
+        values[i * size + 1] = a.getY(i);
+        if (size === 3) values[i * size + 2] = a.getZ(i);
+      }
+      geometry.setAttribute(name, new BufferAttribute(values, size));
+    }
+    const count = from.getAttribute("position").count;
+    geometry.setIndex(from.index ? Array.from(from.index.array) : Array.from({ length: count }, (_, i) => i));
+    geometry.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld)).translate(0, lift, 0);
+    out.push({ geometry, material: o.material as MeshStandardMaterial });
+  });
+  return out;
+}
+
 /** A soft round spot, white in the middle: the light a machine's window throws on the ground. */
 export function spotTexture(): DataTexture {
   const n = 64;
@@ -377,10 +414,7 @@ export function spotTexture(): DataTexture {
     }
   const t = new DataTexture(data, n, n);
   t.colorSpace = SRGBColorSpace;
-  // Filtered, as every other map is (a DataTexture is not by default). Why it matters beyond its own
-  // look: three's materials share one texture node for `map`, and compileAsync yields between writing
-  // a shader's code and its bindings. With this spot drawn in that gap, the other material's shader
-  // lost its sampler and did not compile (the driver's gauges, a number plate: not drawn).
+  // Filtered, as every other map is (a DataTexture is not by default).
   t.magFilter = LinearFilter;
   t.minFilter = LinearFilter;
   t.needsUpdate = true;
@@ -478,7 +512,16 @@ export class Kerbside {
       bike: parts(find("ParkedBike"), "TintBike", paint, rest),
       kei: parts(find("KeiWagon"), "TintCar", carPaint, carRest),
       // CarLow's origin is its body's, 0.86 m over the road (traffic-ai.ts).
-      sedan: parts(low, "Paint", carPaint, carRest, 0.86),
+      sedan: texturedParts(low, 0.86).map(({ geometry, material }) => {
+        const own = material.clone();
+        const tinted = material.name === "Paint";
+        if (tinted) {
+          own.color.setHex(0xffffff);
+          dirtyPaint(own, CAR_DIRT[2]); // it stands in the street, rained on and dusted
+        }
+        own.emissiveIntensity = 0; // nobody left the lamps on
+        return { geometry, material: own, tinted };
+      }),
       pot: plain("PotPlant", "TintPot"),
       planter: plain("Planter", "TintPot"),
       aircon: plain("AirCon", "TintAircon"),

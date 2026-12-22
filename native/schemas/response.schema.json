@@ -53,6 +53,9 @@
         "streetAudit": {
           "$ref": "#/definitions/streetAudit"
         },
+        "townscape": {
+          "$ref": "#/definitions/townscape"
+        },
         "trees": {
           "$ref": "#/definitions/treeAudit"
         },
@@ -186,6 +189,195 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "townscape": {
+      "type": "object",
+      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies",
+      "properties": {
+        "chainSpots": {
+          "$ref": "#/definitions/chainSpotAudit"
+        }
+      },
+      "required": ["chainSpots"],
+      "additionalProperties": false
+    },
+    "chainSpotAudit": {
+      "type": "object",
+      "description": "The made-up chains' places within the radius, what stands there, and the solid parts' feet on the lanes, the carriageway, the water, a building, a kerb cut or a post, the free-standing signs and canopies reaching into a drawn building, and the shopfronts hung over a store front (all 0 when right)",
+      "properties": {
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "built": {
+          "type": "object",
+          "properties": {
+            "front": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "pole": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "canopy": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["front", "pole", "canopy"],
+          "additionalProperties": false
+        },
+        "skipped": {
+          "type": "object",
+          "properties": {
+            "no-street": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no-ground": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "far": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no-room": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "covered": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["no-street", "no-ground", "far", "no-room", "covered"],
+          "additionalProperties": false
+        },
+        "poleSigns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Places where a pole sign stands (a store's, a car park's or a station's price sign)"
+        },
+        "guardMoved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot"
+        },
+        "guardDropped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Web's rules let stand that the Mac's foot guard left with no place"
+        },
+        "solids": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inLanes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "onRoad": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inWater": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Solid parts whose foot stands in the water (a river or the bay)"
+        },
+        "signsInBuilding": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs' faces and panels and canopies' roofs that reach into a drawn building (its faces, not its walls' outline)"
+        },
+        "inMouth": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frontClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/chainSpotItem"
+          }
+        }
+      },
+      "required": [
+        "total",
+        "built",
+        "skipped",
+        "poleSigns",
+        "guardMoved",
+        "guardDropped",
+        "solids",
+        "inLanes",
+        "onRoad",
+        "inWater",
+        "inBuilding",
+        "signsInBuilding",
+        "inMouth",
+        "postClashes",
+        "frontClashes",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "chainSpotItem": {
+      "type": "object",
+      "properties": {
+        "siteId": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The place's row in data/chainspots.json"
+        },
+        "kind": {
+          "enum": ["conv", "park", "fuel"]
+        },
+        "built": {
+          "enum": ["none", "front", "pole", "canopy"]
+        },
+        "skip": {
+          "enum": ["none", "no-street", "no-ground", "far", "no-room", "covered"]
+        },
+        "guard": {
+          "enum": ["none", "moved", "dropped"],
+          "description": "What the Mac's foot guard did to a pole sign the Web's rules let stand: nothing, moved it farther off the street or into the lot, or left none"
+        },
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position": {
+          "$ref": "#/definitions/tpPoint"
+        },
+        "widthM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": ["siteId", "kind", "built", "skip", "guard", "distanceM", "position", "widthM", "bearing"],
+      "additionalProperties": false
+    },
     "blur": {
       "type": "object",
       "description": "画質 › ブラー on this view (motionBlur.ts update): radial and swing as the shader gets them, 0 when inactive",
@@ -1014,6 +1206,18 @@
           "type": "boolean",
           "description": "Whether 画質 › フロントガラスの雨粒 lent the frame the windshield's drops"
         },
+        "reflections": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 空の映り込み the frame was drawn with: high redraws the city's cube every 1.65 m, low as much further as the Web's sky map waits (REFLECTIONS), off reads the Web's studio instead (a grey room dimmed by the hour, the clouds and a roof)"
+        },
+        "windows": {
+          "enum": ["rooms", "lit", "flat"],
+          "description": "画質 › 夜の窓 the frame was drawn with: rooms with the room behind the shop fronts, lit without it, flat in one colour"
+        },
+        "wetRoads": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 雨の路面 the frame was drawn with: full with puddles and rings, simple the wet colour and gloss alone, off dry"
+        },
         "unifiedMemory": {
           "type": "boolean"
         },
@@ -1144,6 +1348,9 @@
         "shadowMap",
         "bloom",
         "rainGlass",
+        "reflections",
+        "windows",
+        "wetRoads",
         "unifiedMemory",
         "cpuMs",
         "gpuMs",
@@ -2064,6 +2271,68 @@
           "type": "integer",
           "minimum": 0
         },
+        "spans": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Spans of wires with a pole within the radius."
+        },
+        "crossings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of spans, those whose two poles stand on opposite sides of a carriageway the span passes over."
+        },
+        "unwired": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Poles within the radius that no span reaches."
+        },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "引込線 from the poles within the radius."
+        },
+        "lowestWireM": {
+          "type": ["number", "null"],
+          "description": "The least height of a span's wires over the ground under them (m), null without a span. The 引込線 are left out."
+        },
+        "lowestWireAt": {
+          "type": ["array", "null"],
+          "description": "Where lowestWireM was met, as [x cm, z cm] on the frame of sites, null without a span.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "lowestCrossingM": {
+          "type": ["number", "null"],
+          "description": "The same over the spans across a carriageway (m), null without one."
+        },
+        "wireVertices": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wire vertices in the whole scene's chunks (2 per point of a wire's centreline)."
+        },
+        "papers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a whole flyer (貼り紙)."
+        },
+        "remnants": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying what is left of a torn-off flyer."
+        },
+        "plates": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a plate (はり札)."
+        },
+        "unpostered": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying no poster at all. Why not `bare`: that names the stations that took no pole."
+        },
         "items": {
           "type": "array",
           "maxItems": 150,
@@ -2088,6 +2357,19 @@
             "maxItems": 5,
             "items": {
               "type": "integer"
+            }
+          }
+        },
+        "spanSeeds": {
+          "type": "array",
+          "description": "Every span of the plan as the seeds of its two poles, the smaller first.",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         },
@@ -2131,6 +2413,17 @@
         "inDistrict",
         "onArterial",
         "onWalkLeg",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "lowestWireM",
+        "lowestCrossingM",
+        "wireVertices",
+        "papers",
+        "remnants",
+        "plates",
+        "unpostered",
         "items",
         "center"
       ],
@@ -2188,6 +2481,19 @@
         "closure": {
           "type": "boolean"
         },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "引込線 from the pole to a wall behind it or across the street."
+        },
+        "posters": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/definitions/posterItem"
+          }
+        },
         "view": {
           "$ref": "#/definitions/targetView"
         }
@@ -2205,8 +2511,45 @@
         "bearing",
         "band",
         "transformer",
-        "closure"
+        "closure",
+        "drops",
+        "posters"
       ],
+      "additionalProperties": false
+    },
+    "posterItem": {
+      "type": "object",
+      "description": "A 貼り紙 or はり札 on a pole (PolePosters.cpp posterSlots).",
+      "properties": {
+        "form": {
+          "enum": ["paper", "plate"]
+        },
+        "layer": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The face: the index of its design in assets/poles/posters.json's paper or plate list."
+        },
+        "kind": {
+          "enum": ["ad", "notice", "remnant", "scripture"]
+        },
+        "bottomM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Height of its lower edge over the pole's foot (m)."
+        },
+        "yawDeg": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180,
+          "description": "Turn about the pole from the side facing the carriageway (the arm's bearing), counted as the bearing is subtracted: the face looks out at bearing - yawDeg."
+        },
+        "radiusM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The face's distance from the pole's axis (m): the paper's radius, the plate's back."
+        }
+      },
+      "required": ["form", "layer", "kind", "bottomM", "yawDeg", "radiusM"],
       "additionalProperties": false
     },
     "furnitureAudit": {

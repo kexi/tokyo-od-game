@@ -38,7 +38,8 @@ HUMAN = os.path.join(ROOT, "public", "models", "human.glb")
 
 # The jointed human (scripts/blender/human.py) in its body frame: joint positions and the
 # rest-pose vectors (dy, dz) from each joint to the next. Its limbs only rotate about X.
-SHOULDER = (0.235, 1.40)  # x, y of the arm pivots
+SHOULDER_Y = 1.40  # height of the arm pivots
+GRIP_X = 0.235  # where the hands hold the grips: wider than the shoulders, the arms turned out to it
 HIP = (0.095, 0.86)  # x, y of the leg pivots
 UPPER_ARM = (-0.27, 0.0)  # shoulder → elbow
 FOREARM = (-0.315, 0.0)  # elbow → centre of the hand
@@ -453,7 +454,7 @@ def solve_rider(v):
     lean, hip = v["lean"], v["hip"]
     root = (hip[0] - HIP[1] * math.cos(lean), hip[1] - HIP[1] * math.sin(lean))
     grip_b = to_body((v["grip"][1], v["grip"][2]), root, lean)
-    ua, fa, arm_d, elbow = ik2((SHOULDER[1], 0.0), grip_b, UPPER_ARM, FOREARM, -1)
+    ua, fa, arm_d, elbow = ik2((SHOULDER_Y, 0.0), grip_b, UPPER_ARM, FOREARM, -1)
     bb, lc = v["bb"], v["crank"]
 
     def legs(phi):
@@ -482,7 +483,7 @@ def solve_rider(v):
         "bodyLean": lean,
         "UpperArm": round(ua, 5),
         "Forearm": round(fa, 5),
-        "grip": [SHOULDER[0], v["grip"][1], v["grip"][2]],
+        "grip": [GRIP_X, v["grip"][1], v["grip"][2]],
         "hip": [0.0, hip[0], hip[1]],
         "pedalTreadAboveSpindle": PEDAL_TOP,
         "pedalCycle": table,
@@ -512,8 +513,8 @@ def build_city():
     t_crown, t_head = 0.41, 0.57
     hip = (0.899, bb.z - 0.21)  # rider's hip pivot (y, z): see solve_rider
     grip_a, grip_b = Vector((0.205, 1.03, 0.135)), Vector((0.262, 1.03, 0.045))
-    gk = (SHOULDER[0] - grip_a.x) / (grip_b.x - grip_a.x)
-    grip = grip_a.lerp(grip_b, gk)  # grip point at x = shoulder width
+    gk = (GRIP_X - grip_a.x) / (grip_b.x - grip_a.x)
+    grip = grip_a.lerp(grip_b, gk)  # grip point at the hands' width
 
     # Frame, saddle, rear fender, carrier, chain case.
     part = Part()
@@ -818,7 +819,7 @@ def build_sport():
         "teeth": (38, 17),
         "lean": 0.45,
         "hip": hip,
-        "grip": (SHOULDER[0], grip_y, grip_z),
+        "grip": (GRIP_X, grip_y, grip_z),
         "steer": ax,
         "stand_up": None,
         "stand_down_lift": None,

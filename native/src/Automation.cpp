@@ -5,6 +5,8 @@
 #include "Kerbs.hpp"
 #include "Optics.hpp"
 #include "Platform.hpp"
+#include "PolePosters.hpp"
+#include "Townscape.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -455,16 +457,69 @@ std::optional<Json> poleView(const City& city, const poles::Site& site) {
     }
     return std::nullopt;
 }
+// The wires round `center` (the spans with a pole within `radius`): how many spans and of them across a
+// carriageway, the poles no span reaches, the 引込線, and the least height of a span's wires over the
+// ground under them, along the streets and across them (Web: 5 m 道路上, 6 m and 5 m crossing a road),
+// and the wire vertices of the whole scene. Why not the 引込線 in the least height: one is fixed 4.5 m
+// up a wall behind the pole.
+Json auditWires(const Scene& scene, const City& city, Point center, float radius) {
+    const auto& plan = city.street.utility;
+    const auto near = [&](int pole) { return distance(plan.poles[size_t(pole)].p, center) <= radius; };
+    int spans = 0, crossings = 0, drops = 0, poles = 0, unwired = 0;
+    float lowest = 1e6f, lowestCrossing = 1e6f;
+    Point lowestAt{};
+    vector<char> wired(plan.poles.size(), 0);
+    for (const auto& span : plan.spans) {
+        wired[size_t(span.a)] = wired[size_t(span.b)] = 1;
+        if (!near(span.a) && !near(span.b))
+            continue;
+        ++spans;
+        crossings += int(span.crossing);
+        const auto clear = poles::clearanceOf(city, poles::wiresOf(plan, span), poles::AUDIT_CLEARANCE_STEPS);
+        if (clear.lowest < lowest) {
+            lowest = clear.lowest;
+            lowestAt = clear.at;
+        }
+        if (span.crossing)
+            lowestCrossing = std::min(lowestCrossing, clear.lowest);
+    }
+    for (size_t i = 0; i < plan.poles.size(); ++i) {
+        if (!near(int(i)))
+            continue;
+        ++poles;
+        unwired += int(!wired[i]);
+    }
+    for (const auto& drop : plan.drops)
+        drops += int(near(drop.pole));
+    size_t vertices = 0;
+    for (const auto& chunk : scene.chunks)
+        vertices += size_t(std::count_if(chunk.mesh.vertices.begin(), chunk.mesh.vertices.end(),
+                                         [](const Vertex& v) { return v.kind == Wire; }));
+    const auto least = [](float v) { return v < 1e5f ? Json(rounded(v)) : Json(nullptr); };
+    return {{"spans", spans},
+            {"crossings", crossings},
+            {"unwired", unwired},
+            {"drops", drops},
+            {"lowestWireM", least(lowest)},
+            {"lowestWireAt", lowest < 1e5f
+                                 ? Json{std::lround(lowestAt.x * 100), std::lround(lowestAt.z * 100)}
+                                 : Json(nullptr)},
+            {"lowestCrossingM", least(lowestCrossing)},
+            {"wireVertices", vertices}};
+}
 // The 電柱 round `center`: how many, their bands and equipment, the reasons the plan left stations
 // bare (over the whole plan), and three counts the Web rules keep at zero (a pole in a district whose
 // wires went underground, beside an arterial, on a signalled crossing's walking line). With `withSites`,
 // `sites` lists every planned pole and `bare` every station left without one on the earth's fixed
 // frame, so two Cities built round different centres can be compared pole by pole round their
-// `center`s (cm, as the sites). Why not always: 1,800 rows at 高円寺 that only that comparison reads.
-Json auditPoles(const City& city, Point center, float radius, size_t limit, bool withSites) {
+// `center`s (cm, as the sites), and `spanSeeds` every span by its poles' seeds. Why not always: 1,800
+// rows at 高円寺 that only that comparison reads.
+Json auditPoles(const Scene& scene, const City& city, Point center, float radius, size_t limit,
+                bool withSites) {
     const auto& street = city.street;
     const auto& plan = street.utility;
     int total = 0, transformers = 0, closures = 0, inDistrict = 0, onArterial = 0, onWalkLeg = 0;
+    int papers = 0, remnants = 0, plates = 0, unpostered = 0;
     std::array<int, 5> bands{};
     vector<std::pair<float, size_t>> nearby;
     const float walker = poles::radiusGround + pedestrianRadius;
@@ -477,6 +532,15 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
         ++bands[size_t(site.band)];
         transformers += int(site.transformer);
         closures += int(site.closure);
+        const auto posters = poles::posterSlots(site.seed, site.band != poles::Band::None);
+        const auto carries = [&](auto pick) {
+            return int(std::any_of(posters.begin(), posters.end(), pick));
+        };
+        papers +=
+            carries([](const auto& p) { return p.form == poles::PosterForm::Paper && !poles::isRemnant(p); });
+        remnants += carries([](const auto& p) { return poles::isRemnant(p); });
+        plates += carries([](const auto& p) { return p.form == poles::PosterForm::Plate; });
+        unpostered += int(posters.empty());
         inDistrict += int(poles::inDistrict(site.p));
         // The street whose edge the pole stands nearest is the one it stands beside.
         float edge = 1e6f;
@@ -505,20 +569,30 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
             break;
         const auto& site = plan.poles[i];
         const auto geo = unproject(site.p);
-        auto& row =
-            items.emplace_back(Json{{"poleId", i},
-                                    {"postId", street.utilityFrom + i},
-                                    {"distanceM", rounded(gap)},
-                                    {"lat", geo.lat},
-                                    {"lon", geo.lon},
-                                    {"x", rounded(site.p.x)},
-                                    {"z", rounded(site.p.z)},
-                                    {"baseM", rounded(site.foot)},
-                                    {"side", site.side},
-                                    {"bearing", std::fmod(rounded(540. - yawOf(site.toRoad) / rad), 360.)},
-                                    {"band", poles::name(site.band)},
-                                    {"transformer", site.transformer},
-                                    {"closure", site.closure}});
+        auto& row = items.emplace_back(
+            Json{{"poleId", i},
+                 {"postId", street.utilityFrom + i},
+                 {"distanceM", rounded(gap)},
+                 {"lat", geo.lat},
+                 {"lon", geo.lon},
+                 {"x", rounded(site.p.x)},
+                 {"z", rounded(site.p.z)},
+                 {"baseM", rounded(site.foot)},
+                 {"side", site.side},
+                 {"bearing", std::fmod(rounded(540. - yawOf(site.toRoad) / rad), 360.)},
+                 {"band", poles::name(site.band)},
+                 {"transformer", site.transformer},
+                 {"closure", site.closure},
+                 {"drops", std::count_if(plan.drops.begin(), plan.drops.end(),
+                                         [&](const poles::Drop& d) { return d.pole == int(i); })}});
+        auto& posters = row["posters"] = Json::array();
+        for (const auto& slot : poles::posterSlots(site.seed, site.band != poles::Band::None))
+            posters.push_back({{"form", poles::name(slot.form)},
+                               {"layer", slot.layer},
+                               {"kind", poles::kindOf(slot)},
+                               {"bottomM", rounded(slot.bottom)},
+                               {"yawDeg", rounded(slot.yaw / rad, 10)},
+                               {"radiusM", rounded(slot.radius, 10000)}});
         if (auto view = poleView(city, site))
             row["view"] = std::move(*view);
     }
@@ -538,8 +612,13 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
              {"inDistrict", inDistrict},
              {"onArterial", onArterial},
              {"onWalkLeg", onWalkLeg},
+             {"papers", papers},
+             {"remnants", remnants},
+             {"plates", plates},
+             {"unpostered", unpostered},
              {"items", std::move(items)},
              {"center", {cm(city.center.x), cm(city.center.z)}}};
+    out.update(auditWires(scene, city, center, radius));
     if (!withSites)
         return out;
     auto sites = Json::array(), bare = Json::array();
@@ -548,8 +627,15 @@ Json auditPoles(const City& city, Point center, float radius, size_t limit, bool
     for (const auto& station : plan.bare)
         bare.push_back(
             {cm(station.p.x), cm(station.p.z), station.seed, poles::name(station.why), cm(station.pushed)});
+    // Each span by its poles' seeds, the smaller first: two Cities number their poles otherwise.
+    auto spanSeeds = Json::array();
+    for (const auto& span : plan.spans) {
+        const auto a = plan.poles[size_t(span.a)].seed, b = plan.poles[size_t(span.b)].seed;
+        spanSeeds.push_back({std::min(a, b), std::max(a, b)});
+    }
     out["sites"] = std::move(sites);
     out["bare"] = std::move(bare);
+    out["spanSeeds"] = std::move(spanSeeds);
     return out;
 }
 // The street trees within `radius` and their leaves on `day`, by the way they go through the year.
@@ -674,7 +760,7 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
             {"entranceBoards", auditEntranceBoards(city, center, radius)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
-            {"poles", auditPoles(city, center, radius, limit, poleSites)},
+            {"poles", auditPoles(scene, city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
@@ -1638,6 +1724,10 @@ Json Automation::execute(const Json& request) {
             result["entranceAudit"] = auditEntrances(*city, g.position());
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
+        // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
+        if (audit)
+            result["townscape"] = townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                                                 request.value("limit", 30u));
         if (!audit && !trees)
             return result;
         if (!scene) {

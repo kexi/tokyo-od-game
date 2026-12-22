@@ -1,6 +1,7 @@
 #pragma once
 #include "Collision.hpp"
 #include "Geometry.hpp"
+#include "Graphics.hpp"
 #include "SignalLaw.hpp"
 #include "Tiles.hpp"
 
@@ -54,6 +55,12 @@ struct Guidance {
                    bool judged = false);
 };
 struct Traffic {
+    // The Mac's caps at 車と歩行者の数 普通 (GraphicsRules.cmake macTrafficBase), this build's own values:
+    // the cars a reset spawns up to and tick tops up to, the people on the crossings a populate fills first,
+    // all the people a populate fills to, and the count under which tick populates again.
+    static constexpr int carsAtReset = 62, carsKept = 60, crossersNear = 52, peopleFilled = 95,
+                         peopleKept = 65;
+    static constexpr int resetTries = 480;
     struct Player {
         const Pose& car;
         float speed;
@@ -98,12 +105,19 @@ struct Traffic {
         int id = 0;
         float blockedFor = 0;
     };
+    // 車と歩行者の数 (device.ts TRAFFIC as shares of the Mac's caps, Graphics.hpp).
+    using Density = TrafficDensity;
     vector<Driver> cars;
     vector<Pedestrian> people;
     uint32_t sequence = 0;
     int nextId = 0;
     float replenish = 0;
-    void reset(const City& city, const Player& user, std::span<const BusLocation> buses = {});
+    // The shares reset was given, kept for tick's top-ups. Why a member set by reset rather than read
+    // from the 画質 each tick: reset wipes the pool (*this = Traffic{}) and the density decides what it
+    // spawns again, so the two must change together; a change in between waits for the next reset.
+    Density density{};
+    void reset(const City& city, const Player& user, std::span<const BusLocation> buses = {},
+               Density density = {});
     void addBuses(const City& city, const Player& user, std::span<const BusLocation> buses);
     void tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot = nullptr,
               float rain = 0);

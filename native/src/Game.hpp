@@ -289,9 +289,6 @@ struct Game {
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
-    // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
-    // differs from it there (needsRestart). Beside prefs, whose 52 bytes it brings to 56.
-    GraphicsSettings graphicsLoaded = defaultGraphics();
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also starts
     // each visit on today's date. Both before record: the 12 and 4 bytes bring the 56 above to the 8
@@ -305,9 +302,8 @@ struct Game {
     // weekday the City was built for (a new day builds a new City).
     RuleClock ruleClock() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
-    // (configure tideM) over them.
+    // (tideOverride below) over them.
     tide::Tides tides;
-    std::optional<float> tideOverride;
     // The tide at moment(), in metres above the mean level the water is built at.
     float tideNow() const;
     Driver driver;
@@ -315,6 +311,9 @@ struct Game {
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
+    // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
+    // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
+    std::optional<float> tideOverride;
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
@@ -397,6 +396,10 @@ struct Game {
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
+    // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
+    // differs from it there (needsRestart). Among the flags: a byte a row, its size moves with
+    // nativeGraphics, and beside prefs each row added cost padding.
+    GraphicsSettings graphicsLoaded = defaultGraphics();
     // Among the flags rather than beside prefs: there its two bytes cost eight of padding.
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }
@@ -433,7 +436,11 @@ struct Game {
     void setQuery(const string& search);
     void action(Action action, int parameter = 0);
     // 画質 changed from the 設定 row or the API: logged (graphics_changed) when a row differs.
+    // Changing 車と歩行者の数 with the traffic on spawns it again at once (resetTraffic).
     void setGraphics(const GraphicsSettings& next);
+    // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
+    // traffic_spawned.
+    void resetTraffic();
     void setScreen(Screen next);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
     // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).
@@ -496,6 +503,8 @@ struct Game {
     // The road under `p` facing `d` as the rules locate it (Graph::locate), or the autopilot's route's
     // where that is a one-way carriageway it faces against. Public for the tests.
     Match lawLocate(Point p, Point d) const;
+    // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
+    Effects effects() const;
 
   private:
     void resetOnRoad(const Match& spawn);

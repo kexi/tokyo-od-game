@@ -12,9 +12,8 @@
 
 Writes to assets/bus/textures/:
   bus_dest.png    1024x256  LED destination displays (front / side / rear) as one atlas
-  bus_decals.png  2048x512  livery (side band, front and rear skirts), stickers, engine louvres
+  bus_decals.png   256x128  stickers (入口, 出口, ワンマン)
   bus_plate.png    512x256  緑ナンバー 大板 (440x220 mm, 事業用: green ground, white characters)
-  bus_wheel.png    512x256  steel disc wheel face (left half) and tyre rubber (right half)
 
 The atlas rectangles are pixel boxes (x0, y0, x1, y1) from the top-left; scripts/blender/bus.py
 keeps an identical table. Generic livery only (no operator name, emblem or real route code), the
@@ -44,18 +43,8 @@ OUTPUT_DIR = PROJECT_ROOT / "assets" / "bus" / "textures"
 
 # Atlas layout shared with scripts/blender/bus.py (pixels, origin top-left).
 DEST = {"front": (0, 0, 1024, 160), "side": (0, 160, 512, 256), "rear": (512, 160, 896, 256)}
-DECALS = {
-    "side": (0, 0, 2048, 320),  # left edge = front of the bus, bottom edge = 0.25 m above ground
-    "front": (0, 320, 768, 512),
-    "rear": (768, 320, 1536, 512),
-    "nonstep": (1536, 320, 2048, 384),
-    "entry": (1536, 384, 1664, 448),
-    "exit": (1664, 384, 1792, 448),
-    "oneman": (1792, 384, 2048, 448),
-    "louvre": (1536, 448, 2048, 512),
-}
-# Livery geometry in metres, shared with bus.py: the decal band covers y = 0.25 → 1.25 m.
-BAND_Y0, BAND_Y1 = 0.25, 1.25
+DECALS = {"entry": (0, 0, 128, 64), "exit": (128, 0, 256, 64), "oneman": (0, 64, 256, 128)}
+# The livery, drawn on the skin by heavy_wear.py: a teal skirt under a coral line.
 TEAL = (22, 124, 128, 255)
 CORAL = (229, 96, 63, 255)
 AMBER = (255, 150, 30)
@@ -138,86 +127,26 @@ def generate_dest() -> Image.Image:
     return atlas
 
 
-# ---------------------------------------------------------------------------- livery and stickers
+# ---------------------------------------------------------------------------- stickers
 
 
 def generate_decals() -> Image.Image:
-    img = Image.new("RGBA", (2048, 512), (0, 0, 0, 0))
+    img = Image.new("RGBA", (256, 128), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-
-    def band(box, t0, t1):
-        """Teal skirt + coral pin line for the stretch t0 → t1 of the length, across box."""
-        x0, y0, x1, y1 = box
-        h = y1 - y0
-        for x in range(x0, x1):
-            t = t0 + (t1 - t0) * (x - x0 + 0.5) / (x1 - x0)
-            top = wave_top(t)
-            to_px = lambda m: y1 - (m - BAND_Y0) / (BAND_Y1 - BAND_Y0) * h  # noqa: E731
-            d.line([(x, to_px(top)), (x, y1 - 1)], fill=TEAL)
-            d.line([(x, to_px(top + 0.10)), (x, to_px(top + 0.07))], fill=CORAL)
-
-    band(DECALS["side"], 0.0, 1.0)
-    # Front and rear skirts: the band at its front (t = 0) / rear (t = 1) height across the face.
-    band(DECALS["front"], 0.0, 0.0)
-    band(DECALS["rear"], 1.0, 1.0)
-
-    def sticker(key, text, colour, size, bold=True):
-        x0, y0, x1, y1 = DECALS[key]
-        font = get_noto_font(size, bold=bold)
-        d.text(((x0 + x1) / 2, (y0 + y1) / 2), text, font=font, fill=colour, anchor="mm")
-
-    sticker("nonstep", "ノンステップバス", TEAL, 44)
-    for key, text in (("entry", "入口"), ("exit", "出口")):
+    for key, text in (("entry", "入口"), ("exit", "出口"), ("oneman", "ワンマン")):
         x0, y0, x1, y1 = DECALS[key]
         d.rounded_rectangle([x0 + 6, y0 + 6, x1 - 6, y1 - 6], radius=8, fill=(250, 250, 248, 255))
-        sticker(key, text, (30, 34, 40, 255), 40)
-    sticker("oneman", "ワンマン", (30, 34, 40, 255), 40)
-    x0, y0, x1, y1 = DECALS["louvre"]
-    d.rectangle([x0, y0, x1 - 1, y1 - 1], fill=(40, 42, 46, 255))
-    for x in range(x0 + 4, x1 - 4, 12):
-        d.rectangle([x, y0 + 4, x + 6, y1 - 5], fill=(12, 13, 15, 255))
-        d.line([(x + 7, y0 + 4), (x + 7, y1 - 5)], fill=(78, 82, 88, 255))
+        font = get_noto_font(40, bold=True)
+        d.text(((x0 + x1) / 2, (y0 + y1) / 2), text, font=font, fill=(30, 34, 40, 255), anchor="mm")
     return img
 
 
-# ---------------------------------------------------------------------------- plate and wheel
+# ---------------------------------------------------------------------------- plate
 
 
 def generate_plate() -> Image.Image:
     # 大型自動車の大板 (440x220 mm) has the same 2:1 layout as the 中板 drawn by car_textures.
     return draw_license_plate("commercial", "品川", "200", "か", "37-15")
-
-
-def draw_wheel(face_colour=(214, 217, 220), holes=8, nuts=10, cap=(150, 154, 160)) -> Image.Image:
-    """Left 256x256: steel disc wheel seen face-on (rim lip, hand holes, nut ring, hub cap).
-    Right 256x256: tyre rubber with circumferential grooves (u across the tread)."""
-    img = Image.new("RGBA", (512, 256), (24, 25, 28, 255))
-    d = ImageDraw.Draw(img)
-    c, R = 128, 127
-    d.ellipse([c - R, c - R, c + R, c + R], fill=(150, 154, 158, 255))  # rim lip
-    d.ellipse([c - R + 10, c - R + 10, c + R - 10, c + R - 10], fill=(96, 99, 104, 255))  # well shadow
-    d.ellipse([c - R + 18, c - R + 18, c + R - 18, c + R - 18], fill=face_colour + (255,))
-    for k in range(holes):
-        a = 2 * math.pi * (k + 0.5) / holes
-        hx, hy = c + 72 * math.cos(a), c + 72 * math.sin(a)
-        d.ellipse([hx - 17, hy - 12, hx + 17, hy + 12], fill=(30, 31, 34, 255))
-    d.ellipse([c - 52, c - 52, c + 52, c + 52], fill=tuple(int(v * 0.9) for v in face_colour) + (255,))
-    for k in range(nuts):
-        a = 2 * math.pi * k / nuts
-        nx, ny = c + 40 * math.cos(a), c + 40 * math.sin(a)
-        d.regular_polygon((nx, ny, 7), 6, fill=(120, 124, 128, 255), outline=(70, 72, 76, 255))
-    d.ellipse([c - 26, c - 26, c + 26, c + 26], fill=cap + (255,), outline=(90, 94, 98, 255), width=3)
-    d.ellipse([c - 10, c - 10, c + 10, c + 10], fill=tuple(int(v * 1.15) for v in cap) + (255,))
-    # Tyre: dark rubber, four grooves running round the tyre (vertical in the atlas).
-    for x in (300, 345, 423, 468):
-        d.rectangle([x, 0, x + 7, 255], fill=(12, 12, 14, 255))
-    d.rectangle([256, 0, 268, 255], fill=(30, 31, 34, 255))
-    d.rectangle([500, 0, 511, 255], fill=(30, 31, 34, 255))
-    return img
-
-
-def generate_wheel() -> Image.Image:
-    return draw_wheel()
 
 
 # ---------------------------------------------------------------------------- contact sheet / main
@@ -253,7 +182,6 @@ def main() -> None:
         "bus_dest.png": generate_dest(),
         "bus_decals.png": generate_decals(),
         "bus_plate.png": generate_plate(),
-        "bus_wheel.png": generate_wheel(),
     }
     for name, img in textures.items():
         out = OUTPUT_DIR / name

@@ -20,7 +20,8 @@ struct Options {
     string preset = "drive", modeName = "throughput";
     RenderMode mode = RenderMode::Auto;
     // 画質 during the run: 光のにじみ, フロントガラスの雨粒 (so the cabin preset can be measured with and
-    // without the windshield's water on one build), 影 and アンチエイリアス, the 高 preset's when omitted.
+    // without the windshield's water on one build), 影, アンチエイリアス, 空の映り込み, 夜の窓, 雨の路面 and
+    // 車と歩行者の数, the 高 preset's when omitted.
     GraphicsSettings graphics = defaultGraphics();
     int blur = rules::optics::defaultBlur;
     int farLights = far::rule::defaultMode;
@@ -35,10 +36,10 @@ int number(std::string_view text, int lower, int upper) {
     return result;
 }
 // The 画質 rows the command line sets, by flag.
-constexpr std::pair<std::string_view, std::string_view> rowFlags[] = {{"--bloom", "bloom"},
-                                                                      {"--rain-glass", "rainGlass"},
-                                                                      {"--shadows", "shadows"},
-                                                                      {"--antialias", "antialias"}};
+constexpr std::pair<std::string_view, std::string_view> rowFlags[] = {
+    {"--bloom", "bloom"},         {"--rain-glass", "rainGlass"},    {"--shadows", "shadows"},
+    {"--antialias", "antialias"}, {"--reflections", "reflections"}, {"--windows", "windows"},
+    {"--wet-roads", "wetRoads"},  {"--traffic", "traffic"}};
 // One 画質 row from the command line; false for a value the row does not have.
 bool setRow(GraphicsSettings& s, std::string_view key, std::string_view value) {
     const auto next = withItem(s, key, value);
@@ -129,13 +130,17 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
     const Scene scene(city, catalog, renderer.materials(), Scene::Usage::Render, ground, skyline);
     renderer.setScene(scene);
     Game game(catalog, city);
+    // Through setGraphics rather than assigned: the game spawned its traffic when it was made, and a
+    // --traffic other than 普通 spawns it again (on the default nothing changes and nothing is logged).
+    // The renderer above was made with these rows, so a row other than the default is no restart.
+    game.graphicsLoaded = opt.graphics;
+    game.setGraphics(opt.graphics);
     game.action(Action::Start);
     const bool cabin = opt.preset == "cabin", moving = opt.preset != "parked";
     game.camera = cabin ? 1 : 0;
     game.prefs.moment = cabin ? 3 : 1;
     game.prefs.weather = cabin ? 2 : 0;
     game.driver.wipers = cabin ? Driver::wiperLow : 0;
-    game.prefs.graphics = opt.graphics;
     game.prefs.motionBlur = opt.blur;
     game.prefs.farLights = opt.farLights;
     // Precompute a traffic-aware trip once. Replaying it excludes routing and physics
@@ -205,6 +210,10 @@ int benchmark(const Catalog& catalog, std::span<char*> args) {
                    {"bloom", opt.graphics.value("bloom")},
                    {"rainGlass", rainGlassOn(opt.graphics)},
                    {"shadows", opt.graphics.value("shadows")},
+                   {"reflections", opt.graphics.value("reflections")},
+                   {"windows", opt.graphics.value("windows")},
+                   {"wetRoads", opt.graphics.value("wetRoads")},
+                   {"traffic", opt.graphics.value("traffic")},
                    {"blur", optics::blurMode(opt.blur).name},
                    {"farLights", far::mode(opt.farLights).name},
                    {"backend", renderer.backend()},
@@ -296,12 +305,15 @@ int compareRenderers(const Catalog& catalog, std::span<char*> args) {
         skyline = far::patternSkyline(center);
     }
     const City city(catalog, center, std::move(survey), 780, 1);
-    // --antialias off and --shadows off compare the two paths as the 低 preset draws them.
+    // --antialias off, --shadows off, --reflections off and --windows flat compare the two paths as the 低
+    // preset draws them.
     const bool antialias = antialiasOn(opt.graphics);
     Renderer direct(catalog, RenderMode::Direct, antialias), metal(catalog, RenderMode::Metal4, antialias);
     Scene scene(city, catalog, metal.materials());
     Game game(catalog, city);
-    game.prefs.graphics = opt.graphics;
+    // As the benchmark: --traffic spawns the town's traffic again, and the renderers have these rows.
+    game.graphicsLoaded = opt.graphics;
+    game.setGraphics(opt.graphics);
     game.action(Action::Start);
     game.guideTo(catalog.starts.at(opt.start == 0 ? 1 : 0));
     game.action(Action::Pilot);

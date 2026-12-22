@@ -1,0 +1,10 @@
+{"op":"start"}
+{"op":"configure","traffic":false,"time":"day","weather":"clear"}
+{"op":"warp","lat":35.6566482,"lon":139.7469955,"layer":"underpass","bearing":96,"requestId":"east"}
+{"op":"action","name":"pilot"}
+{"op":"step","seconds":7.5}
+{"op":"expect","path":"/road/underpass","eq":true}
+{"op":"capture","name":"underpass-high","requestId":"underpass-high","hud":false,"measure":[{"id":"car","rect":[0.42,0.58,0.58,0.82]}]}
+{"op":"configure","graphics":{"reflections":"off"}}
+{"op":"capture","name":"underpass-reflectionless","requestId":"underpass-reflectionless","hud":false,"measure":[{"id":"car","rect":[0.42,0.58,0.58,0.82]}]}
+{"op":"shutdown"}

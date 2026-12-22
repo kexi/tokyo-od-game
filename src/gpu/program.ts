@@ -11,8 +11,15 @@ import {
   wgslType,
 } from "./shader";
 
-// Frame data is shared by every draw in a view. The second binding changes
-// offset per draw, including when one material is used by several objects.
+/**
+ * 画質 › 空の映り込み なし: the studio's light (environment below, when the scene has no environment map),
+ * a grey room lit from above: floor straight down, ceiling straight up, blended by the direction's height.
+ */
+export const STUDIO = { floor: 0.18, ceiling: [0.68, 0.72, 0.79] } as const;
+
+// Frame data is shared by every draw in a view. The second binding is a material's values: its
+// offset changes with the material, not with the mesh. A mesh's own matrix is in `models`, at the
+// draw's instance index, so meshes that share a geometry and a material are one instanced draw.
 const common = `
 struct Light{ pos:vec4f, color:vec4f, direction:vec4f, cone:vec4f }
 struct Frame{
@@ -26,6 +33,7 @@ struct Frame{
 @group(0) @binding(3) var depthSampler:sampler_comparison;
 @group(0) @binding(4) var skyMap:texture_2d<f32>;
 @group(0) @binding(5) var skySampler:sampler;
+@group(0) @binding(6) var<storage,read> models:array<mat4x4f>;
 fn encode(v:vec3f)->vec3f {
  let c=max(v,vec3f(0));
  return select(1.055*pow(c,vec3f(1./2.4))-0.055,12.92*c,c<=vec3f(0.0031308));
@@ -88,7 +96,7 @@ fn visibility(p:vec3f,n:vec3f)->f32{
 }
 fn environment(d:vec3f,roughness:f32)->vec3f{
  if(frame.screen.w<0){
-   return mix(vec3f(.18),vec3f(.68,.72,.79),d.y*.5+.5);
+   return mix(vec3f(${STUDIO.floor}),vec3f(${STUDIO.ceiling}),d.y*.5+.5);
  }
  let p=vec2f(atan2(d.z,d.x)/6.2831853+.5,acos(clamp(d.y,-1.,1.))/3.14159265);
  return textureSampleLevel(skyMap,skySampler,p,roughness*f32(textureNumLevels(skyMap)-1u)).rgb*frame.screen.w;
@@ -161,6 +169,8 @@ const lighting = (marked: boolean) => `
  }
 `;
 
+/** Stands for the line that names the mesh's matrix until the program knows where it is read from. */
+const MODEL = "/*model*/";
 export type PassKind = "mesh" | "shadow" | "quad" | "sky";
 const attributeType = (size: number) => (size === 1 ? "f32" : "vec" + size + "f");
 export function program(
@@ -210,7 +220,10 @@ export function program(
     }
     if (instanced) bind("instanceMatrix", 16, true);
   }
-  const model = "mat4x4f(params[0],params[1],params[2],params[3])";
+  // The matrix is with the material's values (slots 0–3, a block per mesh) where the instance index
+  // counts something else, and where the fragment stage reads it (it has no instance index).
+  const ownBlock =
+    quad || instanced || Object.values(a).some((attribute) => attribute?.isInstancedBufferAttribute);
   // As in three, an instance's matrix is applied to positionLocal before the material's
   // positionNode, and modelWorldMatrix is the mesh's own.
   const instance = instanced
@@ -221,7 +234,7 @@ export function program(
       "let p=vec2f(f32((idx<<1u)&2u),f32(idx&2u));io.uv=p;io.normal=vec3f(0,1,0);io.clip=vec4f(p*vec2f(2,-2)+vec2f(-1,1),0,1);",
     );
   } else {
-    v.line(`let model=${model};`);
+    v.line(MODEL);
     if (instance) v.line(`let instance=${instance};var local=(instance*vec4f(input.position,1)).xyz;`);
     else v.line("var local=input.position;");
     if (placement) v.line("local=" + v.emit(placement) + ";");
@@ -249,7 +262,7 @@ export function program(
   if (kind === "sky")
     f.line(`let theta=(io.uv.x-.5)*6.2831853;let phi=io.uv.y*3.14159265;
  io.world=vec3f(cos(theta)*sin(phi),cos(phi),sin(theta)*sin(phi));`);
-  f.line(`let model=${model};`);
+  f.line(MODEL);
   const reflectedLight = Object.fromEntries(
     ["directDiffuse", "directSpecular", "indirectDiffuse", "indirectSpecular"].map((key) => [
       key,
@@ -335,6 +348,8 @@ export function program(
     if (m.premultipliedAlpha) f.line("result=vec4f(result.rgb*result.a,result.a);");
     f.line("return result;");
   }
+  const readsModel = f.lines.some((line) => line !== MODEL && /\bmodel\b/.test(line));
+  const own = "let model=mat4x4f(params[0],params[1],params[2],params[3]);";
   const varyings = [
     "@builtin(position) clip:vec4f",
     "@location(0) world:vec3f",
@@ -360,19 +375,29 @@ export function program(
     return `@group(1) @binding(${i * 2}) var tex${i}:texture_${dimension}<f32>;
  @group(1) @binding(${i * 2 + 1}) var smp${i}:sampler;`;
   });
+  // Values that differ from mesh to mesh (a person's pose, body.ts) need a block for each. Known only
+  // here: the varyings above are the last to name one.
+  const posed = inputs.uniforms.some(({ source }) => source.objectUpdate);
+  const blockPerMesh = ownBlock || readsModel || posed;
+  const vertexModel = blockPerMesh ? own : "let model=models[drawIndex];";
+  const vertexCode = v.lines.map((line) => (line === MODEL ? vertexModel : line)).join("\n");
+  const fragmentCode = f.lines.map((line) => (line === MODEL ? (readsModel ? own : "") : line)).join("\n");
   const code = `${common}
  ${bindings.join("\n")}
  ${quad ? "" : "struct Vertex{" + fields.join(",") + "}"}
  struct Varyings{${varyings.join(",")}}
- @vertex fn vs(${quad ? "@builtin(vertex_index) idx:u32" : "input:Vertex"})->Varyings{
+ @vertex fn vs(${quad ? "@builtin(vertex_index) idx:u32" : "input:Vertex,@builtin(instance_index) drawIndex:u32"})->Varyings{
  var io:Varyings;
- ${v.lines.join("\n")}
+ ${vertexCode}
  return io;
  }
  @fragment fn fs(interpolated:Varyings,@builtin(front_facing) front:bool)->@location(0) vec4f{
  var io=interpolated;
  ${properties}
- ${shadow ? f.lines.join("\n") + "\nreturn vec4f(0);" : f.lines.join("\n")}
+ ${shadow ? fragmentCode + "\nreturn vec4f(0);" : fragmentCode}
  }`;
-  return { code, inputs, names, buffers };
+  // An opaque caster's shadow is its placement alone: with no value of its material's read there, all
+  // such casters draw alike.
+  const readsParams = shaded || vertexCode.includes("params[");
+  return { code, inputs, names, buffers, blockPerMesh, readsParams };
 }

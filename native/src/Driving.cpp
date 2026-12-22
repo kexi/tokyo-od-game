@@ -1270,22 +1270,44 @@ void Game::followView(float dt) {
     viewSwing = optics::followSwing(viewSwing, rate, dt);
     lastViewAngle = angle;
 }
+// How lit the far lights are under the 遠くの車の光 row of now, at an hour and a rain (farLights.ts update).
+static float farLitAt(int mode, float hour, float rain) {
+    const bool on = far::mode(mode).reach > 0;
+    return on ? far::litAt(daylightAt(hour).night, isRaining(rain)) : 0.f;
+}
 far::FarFrame Game::farLights() const {
     const float hour = moment().hour;
     const float rain = prefs.rain(environment.weather);
-    const float reach = far::mode(prefs.farLights).reach;
-    const bool on = reach > 0;
     return {far::phaseOf(farGone),
             {far::streamAt(far::Street, hour).fill, far::streamAt(far::Expressway, hour).fill},
-            on ? far::litAt(daylightAt(hour).night, isRaining(rain)) : 0.f,
-            reach,
+            farLitAt(prefs.farLights, hour, rain),
+            far::mode(prefs.farLights).reach,
             position()};
+}
+Effects Game::effects() const {
+    Effects result;
+    result.bloom = prefs.bloom();
+    result.shadowMap = shadowMapSize(prefs.graphics);
+    result.reflections = surfaceLevel(prefs.graphics, "reflections");
+    result.windows = surfaceLevel(prefs.graphics, "windows");
+    result.wetRoads = surfaceLevel(prefs.graphics, "wetRoads");
+    result.motionBlur = prefs.motionBlur;
+    result.lensFlare = prefs.lensFlare;
+    return result;
 }
 Frame Game::frame() const {
     if (screen == Screen::Replay && !replay.empty()) {
-        // As recorded, but still: the Web stops the blur in a replay.
+        // The poses as recorded, but still: the Web stops the blur in a replay. The 画質 rows are the
+        // ones of now, as the Web's replay (replay.ts records only the poses) draws with
+        // GRAPHICS.settings. Why not keep the recorded rows: lowering the 画質 to watch a replay
+        // would draw it at the old cost, and a recording across a change would switch the shadow
+        // map and the reflection cube half way through.
         Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
         recorded.blurOn = false;
+        recorded.effects = effects();
+        recorded.glass = prefs.rainGlass() ? &glassRain : nullptr;
+        recorded.far.reach = far::mode(prefs.farLights).reach;
+        recorded.far.lit = farLitAt(prefs.farLights, recorded.hour, recorded.rain);
         return recorded;
     }
     Frame result = view();
@@ -1338,10 +1360,7 @@ Frame Game::view() const {
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
-    result.effects.bloom = prefs.bloom();
-    result.effects.shadowMap = shadowMapSize(prefs.graphics);
-    result.effects.motionBlur = prefs.motionBlur;
-    result.effects.lensFlare = prefs.lensFlare;
+    result.effects = effects();
     result.far = farLights();
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();

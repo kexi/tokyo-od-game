@@ -137,11 +137,24 @@ record-mac-poles tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
 
-# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査し、撮影する
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査して撮影し、シェーダー検証付きで電線を両方の描画で描く
 check-mac-poles tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
+    @for renderer in direct metal4; do env TOKYO_RENDERER=$renderer MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --script native/tests/poles-shaders.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles-shaders >.qa/mac/poles-shaders.jsonl 2>.qa/mac/poles-shaders.err || { grep -A3 'Invalid' .qa/mac/poles-shaders.err; tail -5 .qa/mac/poles-shaders.err; exit 1; }; out/drive --check-schema response .qa/mac/poles-shaders.jsonl || exit 1; grep -q '"event":"utility_poles_placed".*"spans":[1-9]' .qa/mac/poles-shaders/latest.jsonl || { echo "No wires hung for the shader check ($renderer)"; exit 1; }; echo "Shader validation drew the wires at 高円寺 ($renderer)"; done
+
+# 架空のチェーンの店先の検査（秋葉原・芝公園・御徒町）に必要な公開地図を取得し、配置結果と撮影を記録する
+record-mac-townscape tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/townscape.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/townscape-live >.qa/mac/townscape-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=10 -P native/tests/CheckTownscape.cmake
+
+# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないことを検査して昼と夜を撮影する
+check-mac-townscape tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/townscape.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/townscape >.qa/mac/townscape.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=10 -P native/tests/CheckTownscape.cmake
 
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac
@@ -268,14 +281,21 @@ check-mac-farlights: build-mac
     @out/drive --script native/tests/farlights.jsonl --logs .qa/mac/farlights >.qa/mac/farlights.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/farlights.jsonl -DLOG=.qa/mac/farlights/latest.jsonl -P native/tests/CheckFarLights.cmake
 
-# 画質の高・低・最高と影の大きさの切り替えを Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒の実効値、作り直した影の地図で同じ絵になること、明るさの増減を検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する
-check-mac-graphics: build-mac
-    @mkdir -p .qa/mac
-    @out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -P native/tests/CheckGraphics.cmake
-    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -P native/tests/CheckGraphics.cmake
-    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --out .qa/mac/compare-low
+# 画質の高・低・最高と影の大きさ、雨の夜の空の映り込み・夜の窓・雨の路面の切り替え、晴れの昼と保存の地図のアンダーパスの映り込みなし、晴れの昼と夜の夜の窓 lit・flat の店先を Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒・各面の段の実効値、作り直した影の地図と映り込みで同じ絵になること、明るさの増減、リプレイが今の画質で描くことを検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する（撮影は通ったら消す）
+check-mac-graphics tiles=".qa/mac/tiles": build-mac
+    @rm -rf .qa/mac/graphics-shots
+    @mkdir -p .qa/mac/graphics-shots
+    @out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
+    @out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass >.qa/mac/studio-underpass.jsonl
+    @rm -rf .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
+    @for level in high low off; do out/drive --benchmark --renderer metal4 --preset drive --frames 600 --reflections $level --out .qa/mac/reflections-$level >/dev/null || exit 1; done
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -DSHELTER=.qa/mac/studio-underpass.jsonl -DREFLECT_HIGH=.qa/mac/reflections-high/benchmark.json -DREFLECT_LOW=.qa/mac/reflections-low/benchmark.json -DREFLECT_OFF=.qa/mac/reflections-off/benchmark.json -P native/tests/CheckGraphics.cmake
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass-direct >.qa/mac/studio-underpass-direct.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -DSHELTER=.qa/mac/studio-underpass-direct.jsonl -P native/tests/CheckGraphics.cmake
+    @rm -rf .qa/mac/graphics-shots .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
+    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --reflections off --windows flat --wet-roads simple --out .qa/mac/compare-low
+    @rm -rf .qa/mac/compare-low
     out/drive --check-schema log .qa/logs/latest.jsonl
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
@@ -375,6 +395,10 @@ check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
 # 車のテクスチャ（assets/car/textures）を手続き生成し直す（フォントはコミット固定の Noto Sans JP）
 make-car-textures:
     uv run scripts/textures/car_textures.py
+
+# 使い込んだ車の表面（塗装の汚れ・傷、ガラスのほこり、ホイールのブレーキ粉など、assets/car/textures）を手続き生成し直す（先に car-textures。preview に PNG のパスを渡すと一覧も書く）
+make-vehicle-wear-textures preview="":
+    uv run scripts/textures/vehicle_wear.py {{ preview }}
 
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
@@ -508,6 +532,7 @@ make-textures:
     uv run scripts/textures/ambulance_textures.py
     uv run scripts/textures/bus_textures.py
     uv run scripts/textures/truck_textures.py
+    uv run scripts/textures/heavy_wear.py
     uv run scripts/textures/motorbike_textures.py
     uv run scripts/textures/police_textures.py
     uv run scripts/textures/stroller_textures.py
@@ -517,6 +542,7 @@ make-textures:
     uv run scripts/textures/asphalt_textures.py
     uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
+    uv run scripts/textures/police_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
@@ -900,10 +926,6 @@ measure-tile-memory label="run" base="http://localhost:4174/tokyo-od-game/" *arg
 measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/" *args:
     pnpm exec tsx scripts/qa/frame-attribution.ts --label {{ label }} --base {{ base }} {{ args }}
 
-# 夜雨の東京駅の読み込み・走り出し・ワープで、近景の外壁のシェーダーの生成（同期・非同期、主・影、タイル・代役）と、代役の鍵がタイルの鍵を覆い three のキャッシュに残っているかを .qa/facade-layouts/<label>.json に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp,purge（purge は近景の全タイルを CPU のキャッシュから落として読み直す）・--webgl・--cdp）
-measure-facade-layouts label="run" base="http://localhost:5173/tokyo-od-game/" *args:
-    pnpm exec tsx scripts/qa/facade-layouts.ts --label {{ label }} --base {{ base }} {{ args }}
-
 # 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
 measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/traffic-hour.ts --time {{ time }} --seconds {{ seconds }} --base {{ base }} {{ if jump == "" { "" } else { "--jump " + jump } }}
@@ -976,22 +998,6 @@ measure-route-search:
 measure-signal-network:
     node scripts/qa/perf-signal-network.mjs
 
-# 不透明な外壁の影を旧処理と両backend・全窓設定で全画素比較し、生成CPUを計測する
-measure-facade-shadows:
-    pnpm exec tsx scripts/qa/facade-shadow-parity.mjs
-
-# 近景の建物のシェーダーを表示前に準備した初回描画と、準備しない初回描画を両backend・昼夜・全窓設定で全画素比較し、外壁の同期生成と準備中に捨てたタイルのGPU資源の解放を確かめる（開発サーバーが必要。QA_URL・QA_CDP_PORT）
-measure-building-shaders:
-    pnpm exec tsx scripts/qa/perf-building-shaders.mjs
-
-# 影の材質を元の材質ごとに持つ前後で、固定の場面の全画素を両 backend で比べる（QA_LIVE=1 で、夜雨の通常プレイの getMaterialCacheKey とフレームを同じページで交互に 4 往復測る。QA_ORDER=1 で旧と新の描く順を変えた走り、QA_COUNT=1 で 10 分の走りの写しの数と場面の材質の数。QA_URL で配る木、QA_PORT で Chrome の DevTools の番号を替える。開発サーバーが必要）
-measure-shadow-cache:
-    pnpm exec tsx scripts/qa/shadow-parity.mjs
-
-# 建物のGPU解放・再表示を旧処理と両backend・全窓設定で全画素比較し、シェーダー再生成を測る（開発サーバーが必要）
-measure-building-gpu:
-    pnpm exec tsx scripts/qa/perf-building-gpu.mjs
-
 # 実建物の座標・外壁属性を固定した旧処理とWorker・分割フォールバックで全値比較し、CPUを測る（開発サーバーが必要。QA_URL・QA_PORT）
 measure-building-worker:
     pnpm exec tsx scripts/qa/perf-building-worker.mjs
@@ -1000,17 +1006,9 @@ measure-building-worker:
 measure-building-footprints:
     pnpm exec tsx scripts/qa/perf-building-footprints.mjs
 
-# 近景の外壁の代役（facadeShaderLayouts.ts）を部品の場面で確かめる: 調査した 3 構成の 8 棟をタイルとして準備して描き、破棄して新しいタイルで描き直し、代役なし（main）・ありを両backend・昼夜・全窓設定と途中の設定変更で全画素比較し、タイルの準備の中とフレームの中の外壁の組み立て・準備の時間・代役の鍵を数える（開発サーバーが必要）
-measure-facade-layouts-parity:
-    pnpm exec tsx scripts/qa/perf-facade-layouts.mjs
-
-# 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
-measure-terrain-mask:
-    node scripts/qa/terrain-mask-parity.mjs
-
-# 地形の初期の灰色・写真の到着・解像度/スタイルの変更・水域・原点・タイル交換を、旧処理（写真が来たら needsUpdate）と両backend・昼夜で全画素比較し、写真の到着以後の地形のシェーダー生成が 0 回であることを確かめる（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号を替える。QA_LIVE=1 で夜雨のゲームの新地域・連続ワープの地形の生成とフレームを数える）
-measure-terrain-imagery:
-    pnpm exec tsx scripts/qa/perf-terrain-imagery.mjs
+# 描画だけを測る（街の代わりの箱 1,300 個・車 26 台の場面、車内視点 1 フレームの CPU 時間と WebGPU の呼び出しの数。QA_BASELINE に比べる版の開発サーバーを渡すと交互に 2 回ずつ測り、画素の一致も見る。街のデータは要らない。.qa/perf/ に書く。開発サーバーが必要。QA_URL・QA_FRAMES・QA_SIZE・QA_PORT・QA_PROFILE=1）
+measure-web-renderer:
+    node scripts/qa/perf-renderer.mjs
 
 # 車内の行列更新を旧処理と交互比較し、昼晴れ・夜雨の画素と行列の一致を確認する
 measure-scene-matrices:

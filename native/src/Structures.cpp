@@ -15,6 +15,29 @@ bool Building::covers(Point p) const {
     return inside;
 }
 
+std::optional<float> Building::roofAt(Point p) const {
+    if (!box.contains(p))
+        return std::nullopt;
+    if (faces.empty())
+        return covers(p) ? std::optional(top) : std::nullopt;
+    std::optional<float> roof;
+    for (const auto& tri : faces) {
+        const Point u = tri.p[1] - tri.p[0], v = tri.p[2] - tri.p[0], w = p - tri.p[0];
+        const float area = cross(u, v);
+        // A wall seen from above: no plan to hold a point.
+        const bool edgeOn = std::abs(area) < 1e-4f;
+        if (edgeOn)
+            continue;
+        const float s = cross(w, v) / area, t = cross(u, w) / area;
+        const bool holds = s >= 0 && t >= 0 && s + t <= 1;
+        if (!holds)
+            continue;
+        const float y = tri.y[0] + (tri.y[1] - tri.y[0]) * s + (tri.y[2] - tri.y[0]) * t;
+        roof = std::max(roof.value_or(y), y);
+    }
+    return roof;
+}
+
 bool openOverStreet(Building& building, const Graph& graph) {
     const bool eligible = building.canopy && !building.walls.empty() && !building.open &&
                           building.top - building.bottom >= rules::clearance + rules::OPEN_SLAB;

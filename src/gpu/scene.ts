@@ -527,7 +527,13 @@ export class SpotLight extends PointLight {
   }
 }
 
-type Hit = { object: Mesh; point: Vector3; distance: number };
+/** `face`: the numbers of the triangle's vertices in the geometry's attributes. */
+type Hit = {
+  object: Mesh;
+  point: Vector3;
+  distance: number;
+  face: { a: number; b: number; c: number };
+};
 
 /** Picking for the model inspector, and a geometric reference for pavement tests. */
 export class Raycaster {
@@ -561,8 +567,9 @@ export class Raycaster {
         hit = new Vector3();
       const { start, count } = geometry.drawRange;
       const end = Math.min(start + count, idx?.count ?? pos.count);
+      const numberOf = (at: number) => idx?.getX(at) ?? at;
       const vertex = (point: Vector3, at: number) =>
-        point.fromBufferAttribute(pos, idx?.getX(at) ?? at).applyMatrix4(matrixWorld);
+        point.fromBufferAttribute(pos, numberOf(at)).applyMatrix4(matrixWorld);
       const mirrored = matrixWorld.determinant() < 0;
       for (let i = start; i + 2 < end; i += 3) {
         const m = Array.isArray(material)
@@ -581,7 +588,13 @@ export class Raycaster {
           m.side !== DoubleSide,
           hit,
         );
-        if (result) hits.push({ object: obj, point: hit.clone(), distance: hit.distanceTo(this.ray.origin) });
+        if (result)
+          hits.push({
+            object: obj,
+            point: hit.clone(),
+            distance: hit.distanceTo(this.ray.origin),
+            face: { a: numberOf(i), b: numberOf(i + 1), c: numberOf(i + 2) },
+          });
       }
     };
     for (const root of roots) {

@@ -22,6 +22,70 @@ GraphicsSettings restored(const Catalog& catalog, const City& city, const fs::pa
     require(game.graphicsLoaded == game.prefs.graphics, "the launch's settings are the ones restored");
     return game.prefs.graphics;
 }
+// 車と歩行者の数 (G5): device.ts TRAFFIC as shares of the Mac's own caps, applied at once.
+void checkTrafficDensity(const Catalog& catalog, const GraphicsSettings& standard) {
+    const auto& base = graphics::trafficSteps[graphics::trafficBase];
+    require(std::string_view(base.value) == standard.value("traffic"),
+            "高 spawns at the step the Mac's caps stand for");
+    // Exactly 1, not near it: a cap times 1.0f is the cap, so the recorded scenarios spawn as before.
+    require(trafficDensity(standard) == TrafficDensity{1, 1} &&
+                trafficDensity(preset("medium")) == TrafficDensity{1, 1},
+            "普通 (高 and 中) keeps the Mac's caps unchanged, so every recorded replay still matches");
+    for (const auto& step : graphics::trafficSteps) {
+        const auto density = trafficDensity(withItem(standard, "traffic", step.value));
+        require(
+            density == TrafficDensity{float(step.maxAiCars) / float(base.maxAiCars),
+                                      step.crowdScale / base.crowdScale},
+            "each step scales the cars by TRAFFIC's maxAiCars and the people by its crowdScale over 普通's");
+    }
+    const auto few = trafficDensity(preset("low")), many = trafficDensity(preset("ultra"));
+    require(few.cars < 1 && few.people < 1 && many.cars > 1 && many.people > 1,
+            "低 (少) thins the town and 最高 (多) fills it");
+
+    // The same draws at each density: 少 stops sooner on the same sequence, 多 draws exactly 普通's.
+    const City city = straightRoad();
+    const Pose car{{0, 0}, 0, pi / 2};
+    auto spawned = [&](TrafficDensity density) {
+        Traffic traffic;
+        traffic.reset(city, {car, 0}, {}, density);
+        require(traffic.density == density, "the pool keeps the density it was spawned at for its top-ups");
+        return traffic;
+    };
+    const auto thin = spawned(few), standardPool = spawned({}), full = spawned(many);
+    const auto share = [](int cap, float by) { return size_t(float(cap) * by); };
+    const size_t carsAtReset = Traffic::carsAtReset;
+    require(thin.cars.size() <= share(carsAtReset, few.cars) && standardPool.cars.size() <= carsAtReset,
+            "a reset spawns no more cars than the Mac's cap at the density's share");
+    require(full.cars.size() == standardPool.cars.size(),
+            "多 spawns the same cars at a reset as 普通 (tick tops it up), so changeCity costs no more");
+    // Cars only: a person drawn or not shifts the pavements' draws after it, so the people of two
+    // densities are no prefix of each other.
+    require(thin.cars.size() <= standardPool.cars.size() && standardPool.cars.size() <= full.cars.size(),
+            "more traffic never spawns fewer cars than less");
+    // + 1: a road's two pavements are filled together after the cap is checked, as before the row.
+    const size_t peopleFilled = Traffic::peopleFilled;
+    require(thin.people.size() <= share(peopleFilled, few.people) + 1 &&
+                standardPool.people.size() <= peopleFilled + 1,
+            "少 fills the pavements to half the people the Mac's cap allows");
+
+    Game game(catalog, city);
+    game.setScreen(Screen::Road);
+    game.prefs.traffic = true;
+    game.resetTraffic();
+    game.setGraphics(withItem(standard, "traffic", "few"));
+    require(game.traffic.density == few, "changing 車と歩行者の数 spawns the traffic again at once");
+    game.setGraphics(withItem(standard, "shadows", "1024"));
+    require(game.traffic.density == TrafficDensity{1, 1} && game.prefs.graphics.preset() == -1,
+            "a row change that also moves 車と歩行者の数 back (to 高's 普通) spawns again too");
+    game.action(Action::Traffic);
+    require(!game.prefs.traffic && game.traffic.cars.empty(), "設定's 車・歩行者 switch empties the town");
+    game.setGraphics(withItem(standard, "traffic", "many"));
+    require(game.traffic.cars.empty() && game.traffic.people.empty(),
+            "with the traffic off a new 車と歩行者の数 spawns nothing");
+    game.action(Action::Traffic);
+    require(game.prefs.traffic && game.traffic.density == many,
+            "switching the traffic on spawns it at the 車と歩行者の数 chosen meanwhile");
+}
 } // namespace
 
 void checkGraphics(const Catalog& catalog) {
@@ -37,8 +101,12 @@ void checkGraphics(const Catalog& catalog) {
     require(toJson(preset("low")) == Json{{"preset", "low"},
                                           {"resolution", "0.75"},
                                           {"shadows", "off"},
+                                          {"reflections", "off"},
                                           {"bloom", "off"},
+                                          {"windows", "flat"},
+                                          {"wetRoads", "simple"},
                                           {"rainGlass", "off"},
+                                          {"traffic", "few"},
                                           {"antialias", "off"}},
             "the settings write as the Web's tod.graphics does");
 
@@ -63,6 +131,36 @@ void checkGraphics(const Catalog& catalog) {
     const auto low = preset("low");
     require(shadowMapSize(low) == 0 && low.value("bloom") == "off" && !rainGlassOn(low) && !antialiasOn(low),
             "低 draws without shadows, bloom, drops or antialiasing (graphics.ts PRESETS.low)");
+    // 空の映り込み, 夜の窓 and 雨の路面 (G4): 高 is the cube redrawn every 1.65 m, the rooms and the puddles
+    // the Mac drew before; 中 and 低 are graphics.ts's PRESETS as levels.
+    auto levels = [](const GraphicsSettings& s) {
+        return std::array{surfaceLevel(s, "reflections"), surfaceLevel(s, "windows"),
+                          surfaceLevel(s, "wetRoads")};
+    };
+    require(levels(standard) == std::array{2, 2, 2} && levels(preset("ultra")) == std::array{2, 2, 2},
+            "高 and 最高 draw the reflections, the rooms and the puddles the Mac drew before");
+    require(levels(preset("medium")) == std::array{1, 1, 1},
+            "中 redraws the reflections less often, lights the windows without rooms, wets the roads simply");
+    require(levels(low) == std::array{0, 0, 1},
+            "低 reflects the Web's studio alone and lights the windows flat, its roads wet simply");
+    require(Frame{}.effects.reflections == 2 && Frame{}.effects.windows == 2 && Frame{}.effects.wetRoads == 2,
+            "a frame made without a game draws 高's surfaces");
+    for (const char* key : {"reflections", "windows", "wetRoads"}) {
+        const auto& options = graphics::items[graphicsItem(key)].options;
+        std::array<bool, 3> seen{};
+        for (const auto& option : options) {
+            const int level = surfaceLevel(withItem(standard, key, option.value), key);
+            require(level >= 0 && level < 3 && !seen[size_t(level)],
+                    "each option of a surface row is its own level");
+            seen[size_t(level)] = true;
+        }
+    }
+    require(surfaceLevel(withItem(standard, "reflections", "off"), "reflections") == 0 &&
+                surfaceLevel(withItem(standard, "windows", "lit"), "windows") == 1 &&
+                surfaceLevel(withItem(standard, "wetRoads", "full"), "wetRoads") == 2 &&
+                surfaceLevel(standard, "shadows") == -1,
+            "the levels run from the plainest option to the fullest; another row has none");
+    checkTrafficDensity(catalog, standard);
     for (int i = 0; i < graphics::itemCount; ++i)
         require(graphics::items[i].restart == (std::string_view(graphics::items[i].key) == "antialias"),
                 "アンチエイリアス alone waits for the next launch; the Mac applies every other row at once");
@@ -84,7 +182,8 @@ void checkGraphics(const Catalog& catalog) {
                 changedRows(standard, standard).empty(),
             "the resolution applies at once; only the rows that differ are named");
     require(needsRestart(standard, low) && !needsRestart(standard, preset("medium")) &&
-                changedRows(standard, low) == "resolution,shadows,bloom,rainGlass,antialias",
+                changedRows(standard, low) ==
+                    "resolution,shadows,reflections,bloom,windows,wetRoads,rainGlass,traffic,antialias",
             "低 turns the antialiasing off, which waits for the next launch; 中 keeps it on");
 
     require(parseGraphics(Json()) == standard && parseGraphics(Json::object()) == standard,
@@ -125,6 +224,15 @@ void checkGraphics(const Catalog& catalog) {
     require(restored(catalog, city, path, R"({"version": 1, "quality": 0, "graphics": {"preset": "low"}})") ==
                 preset("low"),
             "the settings object wins over a quality left beside it");
+    {
+        std::ofstream(path)
+            << R"({"version": 1, "traffic": true, "graphics": {"preset": "high", "traffic": "few"}})";
+        Game launched(catalog, city);
+        launched.restore(path);
+        require(launched.prefs.traffic &&
+                    launched.traffic.density == trafficDensity(withItem(standard, "traffic", "few")),
+                "a saved 少 spawns the launch's traffic at 少, not at the default the game was made with");
+    }
     fs::remove_all(folder);
     {
         Game drawn(catalog, city);
@@ -133,8 +241,35 @@ void checkGraphics(const Catalog& catalog) {
         require(frame.effects.shadowMap == 4096 && frame.effects.bloom == optics::bloomIndex("low") &&
                     frame.glass == nullptr,
                 "the game hands the renderer the 画質's shadow map, bloom and (no) drops each frame");
+        require(frame.effects.reflections == 0 && frame.effects.windows == 0 && frame.effects.wetRoads == 1,
+                "the game hands the renderer the 画質's reflections, windows and wet roads each frame");
         drawn.prefs.graphics = standard;
         require(drawn.view().glass == &drawn.glassRain, "with the drops on the frame borrows the glass");
+    }
+    {
+        // Recorded on 高 at night with the far lights on, watched after lowering everything.
+        Game watched(catalog, city);
+        watched.setScreen(Screen::Road);
+        watched.prefs.traffic = false;
+        watched.prefs.clock = 22.f;
+        for (int i = 0; i < 40; ++i)
+            watched.update(.1f);
+        watched.action(Action::Replay);
+        const auto before = watched.frame();
+        require(
+            watched.screen == Screen::Replay && before.clock < watched.seconds &&
+                before.effects.shadowMap == 2048 && before.far.lit > 0,
+            "a replay opened on 高 at night shows a recorded frame with its shadow map and lit far lights");
+        // Lowered with the replay open: a frame recorded on 高 is then drawn on 低.
+        watched.prefs.graphics = low;
+        watched.prefs.farLights = far::modeIndex("off");
+        const auto replayed = watched.frame();
+        require(replayed.effects.shadowMap == 0 && replayed.effects.bloom == optics::bloomIndex("off") &&
+                    replayed.effects.reflections == 0 && replayed.effects.windows == 0 &&
+                    replayed.effects.wetRoads == 1 && replayed.glass == nullptr,
+                "a replay draws with the 画質 of now, as the Web's replay records only the poses");
+        require(replayed.far.reach == 0 && replayed.far.lit == 0,
+                "a replay draws the far lights as the 遠くの車の光 row of now says");
     }
 
     // The 画質 screen (graphicsPanel.ts buildGraphicsPanel) and the title's row (buildTitlePreset).

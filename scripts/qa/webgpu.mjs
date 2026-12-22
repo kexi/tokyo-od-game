@@ -96,6 +96,69 @@ async function checkRendering() {
   return { bottom, top, byteLength: bytes.length, shaders: scene.children.length };
 }
 
+/**
+ * The sky's table drawn on the GPU (src/world/skyView.ts) against the same march on the CPU
+ * (src/world/airModel.ts skyRadiance): the largest difference over a grid of texels, as a share of the
+ * brightest of the three channels there. The two are written twice, and nothing else would notice them
+ * drifting apart.
+ */
+async function checkSky() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { SkyView, SKY_VIEW } = await import("./src/world/skyView.ts");
+  const model = await import("./src/world/airModel.ts");
+  const { width, height } = SKY_VIEW;
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas") });
+  await r.init();
+  const view = new SkyView();
+  const eye = 200;
+  const worst = [];
+  for (const [elevation, visibility] of [
+    [50, 25_000],
+    [8, 10_000],
+    [-4, 25_000],
+  ]) {
+    const air = model.airFor(3.912 / visibility, 1100, 0);
+    const table = view.prepare(air);
+    const angle = (elevation * Math.PI) / 180;
+    const muSun = Math.sin(angle);
+    const light = model.SUN_ABOVE_AIR * model.skyAdaptation(elevation);
+    view.update(r, air, new gpu.Vector3(Math.cos(angle), muSun, 0), light, eye);
+    const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
+    const buffer = r.device.createBuffer({
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const encoder = r.device.createCommandEncoder();
+    const source = { texture: r.gpuTexture(view.target.texture) };
+    encoder.copyTextureToBuffer(source, { buffer, bytesPerRow }, [width, height]);
+    r.device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const halves = new Uint16Array(buffer.getMappedRange());
+    let most = 0;
+    for (let y = 2; y < height; y += 13) {
+      for (let x = 2; x < width; x += 17) {
+        const azimuth = ((x + 0.5) / width) * Math.PI;
+        // The texture's rows run from the top, as screenUV does.
+        const up = (((y + 0.5) / height) ** 2 * Math.PI) / 2;
+        const c = Math.sin(up) * muSun + Math.cos(up) * Math.cos(angle) * Math.cos(azimuth);
+        const sky = model.skyRadiance(air, table, eye, Math.sin(up), muSun, c).light;
+        const shown = model.shownColour(sky);
+        const wanted = [shown.r * light, shown.g * light, shown.b * light];
+        const at = (y * bytesPerRow) / 2 + x * 4;
+        for (let i = 0; i < 3; i++) {
+          const drawn = gpu.DataUtils.fromHalfFloat(halves[at + i]);
+          const off = Math.abs(drawn - wanted[i]) / Math.max(...wanted);
+          most = Number.isFinite(off) ? Math.max(most, off) : Infinity;
+        }
+      }
+    }
+    buffer.destroy();
+    worst.push({ elevation, most: Math.round(most * 1e4) / 1e4 });
+  }
+  view.dispose();
+  return worst;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -106,12 +169,15 @@ try {
   assert.ok(result, "browser context closed during WebGPU checks");
   assert.equal(result.byteLength, 37 * 19 * 4);
   assert.ok(result.top[0] > result.top[1] && result.bottom[1] > result.bottom[0], JSON.stringify(result));
+  const sky = await browser.evaluate(`(${checkSky.toString()})()`);
+  for (const { elevation, most } of sky)
+    assert.ok(most < 0.03, `the sky at ${elevation}°: GPU and CPU differ by ${most}`);
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify(result) + "\n");
+  process.stdout.write(JSON.stringify({ ...result, sky }) + "\n");
 } finally {
   await browser.close();
 }
