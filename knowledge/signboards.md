@@ -1,12 +1,12 @@
 ---
 type: Reference
 title: 袖看板（雑居ビル・商店の壁から道路へ突き出す縦長の看板）
-description: 地区ルール表で 1 階が店の建物を選び、外壁の Worker が壁の下辺を倍精度で取り出し、道路網から道路側の壁の角を選んで、都の屋外広告物条例の出幅・高さに収めて袖看板を掛けた方法。架空の店 48 軒の図柄、営業時間に合わせた内照、1 つの InstancedMesh での描画、出典・仮定・測った数と残る課題。Mac 版の計画の移植（街を組むときに 1 回、Web の結果と比べる単体検査、監査、Web との違い）と測った数。
+description: 地区ルール表で 1 階が店の建物を選び、外壁の Worker が壁の下辺を倍精度で取り出し、道路網から道路側の壁の角を選んで、都の屋外広告物条例の出幅・高さに収めて袖看板を掛けた方法。架空の店 48 軒の図柄、営業時間に合わせた内照、1 つの InstancedMesh での描画、出典・仮定・測った数と残る課題。Mac 版の計画の移植（街を組むときに 1 回、Web の結果と比べる単体検査、監査、Web との違い）と描画（静的チャンクへの焼き込み、4 面ずつのページ、焼き込みの点灯）、測った数。
 tags: [plateau, rendering, assets, roads]
 status: draft
 stale_after: 2027-06-12T00:00:00Z
 generated: { by: claude-code, at: 2026-12-12T15:00:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T18:50:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T19:55:00Z }
 verified:
   - { by: process:vitest, at: 2026-12-12T14:30:00Z }
   - { by: process:headless-chrome, at: 2026-12-12T14:50:00Z }
@@ -18,6 +18,8 @@ verified:
   - { by: process:check-mac-townscape, at: "2026-12-22T17:05:00Z" }
   - { by: process:drive-tests-check-signboards, at: "2026-12-22T18:22:00Z" }
   - { by: process:check-mac-townscape, at: "2026-12-22T18:45:00Z" }
+  - { by: process:drive-tests-check-signboards, at: "2026-12-22T19:37:00Z" }
+  - { by: process:check-mac-townscape, at: "2026-12-22T19:44:00Z" }
 sources:
   - id: jorei
     resource: "https://www.toshiseibi.metro.tokyo.lg.jp/documents/d/toshiseibi/kou-siori2026-p61-95_booklet （東京都都市整備局『屋外広告物のしおり』2026 年版 p.61-95、東京都屋外広告物条例施行規則〔昭和32年規則第123号、最終改正 令和7年3月25日 規則第11号〕別表第三「三 建築物から突出する形式の広告物等」）。2026-12-12 に PDF の本文を pdftotext で読んだ。令和3年規則第50号までの本文（同局の条例の PDF）とも同じ値"
@@ -53,6 +55,10 @@ sources:
   - id: mac-counts
     resource: "M2 Max で out/drive --script native/tests/townscape.jsonl（保存した地図 .qa/mac/tiles、平日、交通なし、昼 13:00 と夜 21:15）の inspect の townscape.signboards とログの signboards_placed。高円寺の 35.7068, 139.647 と 240 m 東の 2 つの街を signSites つきの inspect（半径 500 m）で看板ごとに突き合わせた（2026-12-23）"
     title: Mac 版の掛けた数・計画の時間・組み直しでの揺れ
+    author: claude-opus-5-5
+  - id: mac-draw
+    resource: "native/src/Geometry.cpp（Builder::signboards）・Signboards.cpp（page・faceUv）・Assets.cpp、native/tests/Signboards.cpp（checkPages・checkScene・checkHour）、native/tests/townscape.jsonl の *-signs-* の 9 枚と scripts/qa/views/metal.json の signs-* を M2 Max で撮って目で見た。三角形・形状のバイト数は同じ townscape.jsonl を 09-C のビルド（c399cf98）と並べて回した captured・scene_installed、負荷は --benchmark --start 4 --tiles .qa/mac/tiles を C と D で 2 回ずつ交互に（2026-12-23、ほかの worktree のビルドと同時）"
+    title: Mac 版の描画の実装・撮影・増分
     author: claude-opus-5-5
 ---
 
@@ -218,9 +224,9 @@ Worker の増分: 合成した 300 棟・18,000 頂点のタイル（新宿の�
 - 看板の割合・枚数・大きさは見た目の仮定。
 - 画面のフレーム時間は 60 fps で頭打ちなので、GPU の時間の差は測れていない。
 
-# Mac 版（native/、計画まで）
+# Mac 版（native/）
 
-Web 版の `signboardRule`・`signboardPlan.ts`（`wholeWalls`・`streetWalls`・`pavedSetback`・`wallRank`・`planColumns`・`panelsOf`・`faceOf`・`hoursShift`）と `isShopOpen` を一手ずつ移した（`native/src/Signboards.cpp`）。この段階では画面に何も増えない（描画は次の段）。街（City）を組むたびに、中心から 680 m（描く距離 350 m + 組み直しの 238 m と先読みの 84 m に余裕を足した 330 m）内の建物を 1 回だけ計画し、`City::signSites`（規則で看板を持つ建物と結果）と `City::signboards`（1 枚ずつ: 壁の点・外向き・幅・下端・上端・面・店の種類・営業中か）に持つ。営業中かは街を組んだ時刻で決める（時刻が変われば街が組み直される。シェーダーに時刻は足さない）。[^mac]
+Web 版の `signboardRule`・`signboardPlan.ts`（`wholeWalls`・`streetWalls`・`pavedSetback`・`wallRank`・`planColumns`・`panelsOf`・`faceOf`・`hoursShift`）と `isShopOpen` を一手ずつ移した（`native/src/Signboards.cpp`）。描き方は下の「描き方（Mac）」。街（City）を組むたびに、中心から 680 m（描く距離 350 m + 組み直しの 238 m と先読みの 84 m に余裕を足した 330 m）内の建物を 1 回だけ計画し、`City::signSites`（規則で看板を持つ建物と結果）と `City::signboards`（1 枚ずつ: 壁の点・外向き・幅・下端・上端・面・店の種類・営業中か）に持つ。営業中かは街を組んだ時刻で決める（時刻が変われば街が組み直される。シェーダーに時刻は足さない）。[^mac]
 
 規則の表・しきい値・乱数の番号は `native/SignboardRules.cmake`（と `FacadeRules.cmake` の `SHOP_KINDS` 6 行）がビルド時に TS から読む。式の中にあった数値（5°、壁の端をつなぐ 5 cm、乱数の塩 `SIGN_DRAWS`・`SIGNBOARD_DRAWS`、幅の 0.85 + 0.3、階の番号の 64、店を巡る歩幅 `FACE_STEPS`、階数の丸め 0.25 `STOREY_ROUND`）は TS で名前付きの定数に括り出した（値は不変）。`SIGNBOARD_SHARE` や `signboardRule` の用途名が外壁の `RULES` に無ければ、用途地域の名前が `ZONES` に無ければ、ビルドが止まる。店の一覧は実行時に `assets/signboards/shops.json` から読む（C++ に店名は書かない）。[^mac]
 
@@ -245,7 +251,7 @@ Web 版の `signboardRule`・`signboardPlan.ts`（`wholeWalls`・`streetWalls`�
 | 隣の建物       | 200 m 内で先端の地面に当たり判定の ray を落として隠す                                                                                                                                                                                      | 全部の建物の天面（`Building::roofAt`）を、看板の付け根・中ほど・先端で下端の最低（地面 + 4.5 m）の高さに当てて列を外す（`signHidden`）                                                                                                                                                                         | Mac は街の建物を全部持っている。壁の輪郭（`covers`）でなく天面で見るのは、台東区の傾いた壁を失った建物も見るため                                                                        |
 | 高さの基準     | 先端の地面（`groundAt`）                                                                                                                                                                                                                   | 先端の `City::surfaceHeight`                                                                                                                                                                                                                                                                                   | 同じ                                                                                                                                                                                    |
 | 同じ建物の写し | 壁の多い方、同数なら高い方                                                                                                                                                                                                                 | 同じ種の 2 棟目は飛ばす（`signTwins`）                                                                                                                                                                                                                                                                         | 決定。保存した地図の 14 の街で 0 件                                                                                                                                                     |
-| 画質・切り替え | 画質 › 袖看板、`?signboards=off`                                                                                                                                                                                                           | なし（描画は次の段）                                                                                                                                                                                                                                                                                           | Mac の画質は別項目                                                                                                                                                                      |
+| 画質・切り替え | 画質 › 袖看板、`?signboards=off`                                                                                                                                                                                                           | なし（いつも 350 m まで描く）                                                                                                                                                                                                                                                                                  | Mac の画質は解像度 1 項目だけ。前後の比べは 09-C のビルドとの撮り比べで足りた                                                                                                           |
 
 ## 監査とログ
 
@@ -271,6 +277,28 @@ Web 版の `signboardRule`・`signboardPlan.ts`（`wholeWalls`・`streetWalls`�
 - 計画の時間（`durationUs`）は 680 m 内で 1〜23 ms（渋谷 14 ms、秋葉原 15 ms、御徒町 20〜22 ms、2,400〜2,700 枚）。ほかの worktree のビルドと同時に回した最後の検査では 1〜32 ms。屋上の計画（並列で 40〜90 ms）より軽いので、並列にしていない。
 - 組み直しでの揺れ: 高円寺で 240 m 離れた 2 つの街の半径 500 m の看板を突き合わせると、両方の半径に入る範囲で看板のある 187 棟の看板（位置・階・面・点灯）はすべて同じで、片方にしか無い看板（6 枚と 47 枚）はどれももう一方の車から 500 m より外だった。柱は中心から 490〜510 m まで、建物は近い 24 ファイルまでしか立てないので、それより外では避ける物が減り、組み直しで変わりうる（描くのはカメラから 350 m まで）。
 - 位置の確かめ: 渋谷の監査の `items` から 5 枚の `view` を撮り、うち 3 枚で画の中心（看板の中心）が道に面した壁の角の 2 階以上に来ていることを見た（看板そのものはまだ描かない）。
+
+## 描き方（Mac）
+
+- **静的チャンクへ焼く**: 場面（Scene）を組むときに 1 枚ずつ、Web の `signGeometry` と同じ形を頂点にする。箱は壁から `wallGap` 0.15 m 離して幅の分だけ外へ、下端から上端まで、壁に沿って厚さ 0.22 m（`SIGNBOARD_SIZE`）。壁に沿う向きの 2 面が店の図柄（面の種類 `LitSign`、白、層はそのページ）で、道のどちらから見ても字が左から右に読めるよう、片方は壁から外へ、もう片方は外から壁へ u が進む。残りの 4 面は枠の灰色（Web の線形の色 0.32, 0.32, 0.33 を 1/2.2 乗した符号化の色。Mac の頂点色は符号化空間で、シェーダーが 2.2 乗で開く）。チャンクは `cell(p, 350)`（`SIGNBOARD_LOD.full`）。Web の 1 つの InstancedMesh をカメラの周りで詰め直すやり方にしなかったのは、Mac は街ごと場面を組み直し、時刻が変わっても街を組み直すので、組んだ後に看板が動くことが無いため。[^mac-draw]
+- **腕**: 高さの 12 % と 88 % に、断面が高さの 3 %（上下）× 0.08 m（壁沿い）の暗い棒（線形 0.08, 0.08, 0.085）。Web の 0.03 は単位箱の y で、看板の高さで伸びるので m ではない（計画の「0.03 × 0.08 m」はこの読み違い）。Web は 1 つの単位の形を全部の看板に伸ばすので、広い看板の腕は壁の奥まで続く。Mac は 1 枚ずつ焼くので、箱の中 `ARM.into`（幅の 2 %）から壁の面までで止める。腕は 1 枚の頂点の 2/3 を占め、数 cm の太さは 1,080 行の画面で約 100 m より先では 1 画素を切るので、Mac だけ 120 m（`ARM_REACH`）のチャンクに入れた。
+- **図柄のページ**: 1024 × 2304 の図柄（128 × 384 の面が 8 × 6）を原寸で読み、4 面ずつ横に並べた 512 角の層 12 枚（`signboard:0`〜`signboard:11`）にする（約 17 MB）。面の下の 128 行は面の最下行の繰り返し（mip で白が面の足元に入らないように）。UV は面の矩形から 1.5 texel 内側（チェーンの `UV_INSET` と同じ）。Mac のページは上の行が v = 0 で、Web のように上下を返さない。1 面 1 層（Web・電柱の貼り紙と同じ）にしなかったのは 48 層で約 67 MB になるため。図柄は不透明なので、隣の面の色が混じるのは面全体が数画素になった遠くの mip だけで、300 m 先の撮影で目立たなかった。
+- **点灯**: 営業中の面だけ `color.w` = `GLOW` 0.95（`signboards.ts`）、閉店中は 0（図柄は見えて光らない）。シェーダーはチェーンと同じ `LitSign` の式（放射 = 図柄² × w × 夜 × `LIT_SIGN_EXPOSURE` 1）で、チェーンの w = `chainGlow` × 1.1 と同じ露出に乗る。係数は変えていない: 夜の撮影で白地の看板の字が白飛びせず読めた。営業中かは街を組んだ時刻で焼き込み、時刻の変更（`configure` の `time`・`hour`、5 分ごとの時計）は街ごと組み直す。当たりは付けない（下端は 4.5 m 以上）。
+- **ログ**: 場面を組むたびに `signboards_drawn`（`signsDrawn`・`signsLitDrawn`・`signVertices`・`durationUs`）。
+
+## 撮影と増分（Mac の描画）
+
+`just check-mac-townscape` の `*-signs-*` の 9 枚と、視点表 `scripts/qa/views/metal.json` の `signs-akihabara`（路地・1 棟の近く、昼・夜・雨）・`signs-shibuya`（夜の白地・約 300 m 先、昼・夜）・`signs-shinjuku`（西新宿、昼・夜）を撮って見た。[^mac-draw]
+
+- 秋葉原の路地: 両側の角から 2 階より上に 1 階 1 枚ずつ並び、字は左右どちらの面からも読める。夜は居酒屋・飲食など営業中の店だけ光り、18 時に閉まる業種は図柄だけが見える。雨では濡れた路面に光が映る。車道へ深く出る・信号や標識を隠す・隣の建物に刺さる看板は見当たらなかった。
+- 秋葉原の 1 棟（12 m から）: 角から出た看板の下端は 2 階の高さ、腕は壁に届いて宙に浮かない。
+- 渋谷: 白地の看板（とんかつ・こむぎ等）が夜に白飛びせず読める。約 300 m 先まで通りを見下ろすと、遠くの看板は色の帯として並び、ページ内の隣の店の色のにじみは見分けられなかった。
+- 深夜 3 時（`configure` の `"hour": 3`）: 渋谷の 1,855 枚がすべて消えた。図柄 48 面に 24 時間の業種（コンビニ）が無く、いちばん遅いバーも 25 時 ± 30 分で閉まるので、Web と同じ結果。
+- 西新宿は規則で看板を持つ建物が少なく（680 m 内で 504 枚）、撮れたのは 1 列だけ。
+
+09-C のビルドと同じ 24 枚を並べると、`captured` の三角形は全部の画で増えた（+1.0 万〜+9.8 万、看板のある画で +1.9 万〜+9.8 万）。`scene_installed` の形状は 2.5〜13.5 MB（秋葉原 205.5 → 219.0 MB、渋谷 100.0 → 109.3 MB）、チャンクは 71〜152 増えた（看板の 350 m と腕の 120 m の升）。場面の看板は 504〜2,681 枚で、焼く時間は 0.4〜2.6 ms。`--benchmark --start 4 --tiles .qa/mac/tiles`（渋谷、600 フレーム）を交互に 2 回ずつ回すと、三角形 222.9 万 → 225.0 万（+0.9 %）、描画呼び出し 645 → 675、候補 1,873 → 2,000 で、CPU（0.22〜0.28 → 0.18〜0.28 ms）と GPU（7.8〜9.2 → 7.2〜8.1 ms）は揺れの中だった（ほかの worktree のビルドと同時）。`just measure-renderer` の既定（オフラインの銀座）は記録の種の無い建物しかなく看板が出ないので、C と D で三角形が同じになる。
+
+[^mac-draw]: Mac 版の描画の実装・撮影・増分
 
 [^mac]: Mac 版の計画の実装とテスト
 

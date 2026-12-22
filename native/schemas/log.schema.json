@@ -171,6 +171,21 @@
       "minimum": 0,
       "description": "Of them, the signs whose shop is open at the City's hour, lit from inside at night (signboards_placed)."
     },
+    "signsDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 baked into the scene's chunks, each with its shop's face (signboards_drawn)."
+    },
+    "signsLitDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs drawn lit from inside at night, their shop open at the City's hour (signboards_drawn)."
+    },
+    "signVertices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Vertices the 袖看板 and their arms add to the scene's chunks (signboards_drawn)."
+    },
     "signSkipped": {
       "type": "object",
       "properties": {
@@ -3044,6 +3059,17 @@
         "signOpenWalls",
         "durationUs"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["signsDrawn", "signsLitDrawn", "signVertices", "durationUs"]
     }
   ],
   "definitions": {

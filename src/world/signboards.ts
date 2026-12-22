@@ -81,6 +81,18 @@ const PLACE_BUDGET_MS = 1;
 /** Within this of the camera the colliders are there to tell whether a neighbour stands in the sign. */
 const OPEN_CHECK_M = 200;
 
+/**
+ * The two arms back to the wall: their heights up the sign and their section (`tall` a share of the sign's
+ * height, `deep` metres along the wall), and how far past the narrowest sign's gap they reach and into the
+ * box they start (shares of the sign's width). Named for the Mac edition, which reads them
+ * (native/SignboardRules.cmake).
+ */
+const ARM_HEIGHTS = [0.12, 0.88];
+const ARM = { tall: 0.03, deep: 0.08, past: 0.04, into: 0.02 };
+/** The casing's and the arms' colours (linear). */
+const CASING = { r: 0.32, g: 0.32, b: 0.33 };
+const ARM_COLOUR = { r: 0.08, g: 0.08, b: 0.085 };
+
 /** Vertex attribute: 0 the lit faces, 1 the casing, 2 the arms. Instance attribute: layer, lit. */
 const PART = "signPart";
 const FACE = "signFace";
@@ -695,9 +707,9 @@ function signGeometry(): BufferGeometry {
   const normals = box.getAttribute("normal");
   const sign = withPart(box, (i) => (Math.abs(normals.getZ(i)) > 0.5 ? 0 : 1));
   // Long enough for the narrowest sign; a wider one's arms go on into the wall, out of sight.
-  const arm = wallGap / minWidth + 0.04;
-  const arms = [0.12, 0.88].map((y) =>
-    withPart(new BoxGeometry(arm, 0.03, 0.08).translate(0.02 - arm / 2, y, 0), () => 2),
+  const arm = wallGap / minWidth + ARM.past;
+  const arms = ARM_HEIGHTS.map((y) =>
+    withPart(new BoxGeometry(arm, ARM.tall, ARM.deep).translate(ARM.into - arm / 2, y, 0), () => 2),
   );
   return mergeGeometries([sign, ...arms]);
 }
@@ -711,7 +723,11 @@ function signMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
   // LOD must be sampled in uniform control flow (knowledge/webgpu-migration.md 落とし穴).
   const isFace = step(part, 0.5);
   const shown = texture(art, uv()).depth(face.x.add(0.5).toInt()).rgb;
-  const frame = mix(vec3(0.32, 0.32, 0.33), vec3(0.08, 0.08, 0.085), part.sub(1).clamp(0, 1));
+  const frame = mix(
+    vec3(CASING.r, CASING.g, CASING.b),
+    vec3(ARM_COLOUR.r, ARM_COLOUR.g, ARM_COLOUR.b),
+    part.sub(1).clamp(0, 1),
+  );
   m.colorNode = mix(frame, shown, isFace);
   const night = facadeUniforms.uNight;
   m.emissiveNode = shown.mul(isFace).mul(face.y).mul(night).mul(GLOW);

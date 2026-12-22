@@ -148,13 +148,13 @@ check-mac-poles tiles=".qa/mac/tiles": build-mac
 record-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/townscape-live >.qa/mac/townscape-live.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=15 -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
 
-# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないこと、屋上の設備が天面からはみ出さず重ならず床版に入らないこと、袖看板が低すぎず高すぎず出すぎず建物・柱・高架に当たらないことを検査して昼と夜を撮影する
+# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないこと、屋上の設備が天面からはみ出さず重ならず床版に入らないこと、袖看板が低すぎず高すぎず出すぎず建物・柱・高架に当たらないことを検査して、袖看板を含む昼・夜・雨・深夜を撮影する
 check-mac-townscape tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/townscape.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/townscape >.qa/mac/townscape.jsonl
-    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=15 -P native/tests/CheckTownscape.cmake
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
 
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac

@@ -1197,11 +1197,14 @@ class Builder {
         const bool lit = art || glow > 0;
         const F4 tint = lit ? F4{1, 1, 1, glow * chain::NIGHT_LIGHT} : plain;
         mesh.quad(bl, br, tr, tl, tint, lit ? LitSign : Matte, n, art ? page : 0);
-        if (!art)
-            return;
-        // The page's v runs down: the cell's bottom row at the face's bottom, its left at the face's left
-        // seen from the front, so the lettering reads left to right (chainSpots.ts cellUv, v up).
-        const auto [u0, v0, u1, v1] = chain::cellUv(cell);
+        if (art)
+            mapFace(mesh, chain::cellUv(cell));
+    }
+    // The last quad shows the rectangle `uv` (u0, v0 at the top left, u1, v1 at the bottom right) of its
+    // page. The page's v runs down: the rectangle's bottom row at the face's bottom, its left at the face's
+    // left seen from the front, so the lettering reads left to right (chainSpots.ts cellUv, v up).
+    static void mapFace(Mesh& mesh, const std::array<float, 4>& rect) {
+        const auto [u0, v0, u1, v1] = rect;
         const std::array<F2, 4> uv{{{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}}};
         for (size_t i = 0; i < uv.size(); ++i)
             mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
@@ -1232,6 +1235,89 @@ class Builder {
                 chainFace(mesh, centre - up * h, -up, r, w, d, chain::Cell::none, 0, plain, part.underGlow);
             }
         }
+    }
+    // The 袖看板 (signboards.ts signGeometry): each a box out from the wall's gap, its two faces along the
+    // wall its shop's art, lit from inside at night while the shop is open at the City's hour, and a grey
+    // casing round them; two dark arms back to the wall. Baked into the static chunks, as the chains' art:
+    // the face's page is a vertex's. Why not the Web's one instanced mesh refilled round the camera: the Mac
+    // builds the whole scene with each City, and the hour with it (a change of hour builds the City again),
+    // so nothing in a sign moves between builds.
+    void signboards() {
+        using namespace signboard;
+        const auto began = std::chrono::steady_clock::now();
+        const auto& shops = catalog.signShops;
+        // The Web's colours are linear; the Mac's vertex colours are encoded and the shader opens them
+        // (knowledge/rooftops.md).
+        const auto encoded = [](float r, float g, float b) {
+            return F4{std::pow(r, 1 / 2.2f), std::pow(g, 1 / 2.2f), std::pow(b, 1 / 2.2f), 1};
+        };
+        const F4 casing = encoded(CASING_r, CASING_g, CASING_b);
+        const F4 armColour = encoded(ARM_COLOUR_r, ARM_COLOUR_g, ARM_COLOUR_b);
+        const float gap = float(SIGNBOARD_SIZE_wallGap), half = float(SIGNBOARD_SIZE_thickness) / 2;
+        // How far an arm reaches back from its start in the box, as a share of the sign's width: past the
+        // narrowest sign's gap (signGeometry's `arm`).
+        const float armShare = float(SIGNBOARD_SIZE_wallGap / SIGNBOARD_SIZE_minWidth) + ARM_past;
+        int drawn = 0, lit = 0;
+        size_t vertices = 0;
+        for (const auto& panel : city.signboards) {
+            const auto page = uint32_t(std::max(0, tex.find(pageName(pageOf(shops, panel.face)))));
+            if (page == 0)
+                continue;
+            const float w = panel.width, h = panel.top - panel.bottom;
+            const F3 o = xyz(panel.out), along{-o.z, 0, o.x};
+            const F3 centre = xyz(panel.p, panel.bottom + h / 2) + o * (gap + w / 2);
+            auto& mesh = cell({centre.x, centre.z}, int(DRAW_REACH));
+            const auto before = mesh.vertices.size();
+            const F4 light{1, 1, 1, panel.lit ? GLOW : 0.f};
+            const auto uv = faceUv(shops, panel.face);
+            // The faces along the wall, seen from either way along the street: out from the wall is to the
+            // right of the one and to the left of the other, so both read left to right.
+            mesh.quad(centre + along * half - o * (w / 2) - up * (h / 2),
+                      centre + along * half + o * (w / 2) - up * (h / 2),
+                      centre + along * half + o * (w / 2) + up * (h / 2),
+                      centre + along * half - o * (w / 2) + up * (h / 2), light, LitSign, along, page);
+            mapFace(mesh, uv);
+            mesh.quad(centre - along * half + o * (w / 2) - up * (h / 2),
+                      centre - along * half - o * (w / 2) - up * (h / 2),
+                      centre - along * half - o * (w / 2) + up * (h / 2),
+                      centre - along * half + o * (w / 2) + up * (h / 2), light, LitSign, -along, page);
+            mapFace(mesh, uv);
+            // The casing: the end over the street, the end at the wall, the top and the bottom.
+            for (const float s : {1.f, -1.f}) {
+                const F3 end = centre + o * (s * w / 2);
+                mesh.quad(end - along * half - up * (h / 2), end + along * half - up * (h / 2),
+                          end + along * half + up * (h / 2), end - along * half + up * (h / 2), casing, Matte,
+                          o * s);
+                const F3 cap = centre + up * (s * h / 2);
+                mesh.quad(cap - o * (w / 2) - along * half, cap + o * (w / 2) - along * half,
+                          cap + o * (w / 2) + along * half, cap - o * (w / 2) + along * half, casing, Matte,
+                          up * s);
+            }
+            // The arms, from ARM_into of the width inside the box back to the wall. Why not on into the wall
+            // as the Web's: one unit mesh is scaled to every sign there, so a wide sign's arm runs on out of
+            // sight; baked a sign at a time, each stops at its wall. Into the chunks of ARM_REACH: a few
+            // centimetres across, they are under a pixel past it, and they hold most of a sign's vertices.
+            auto& near = cell(panel.p, ARM_REACH);
+            const auto nearBefore = near.vertices.size();
+            const float from = std::max(0.f, gap + (ARM_into - armShare) * w), to = gap + ARM_into * w;
+            for (const float at : ARM_HEIGHTS) {
+                const float tall = ARM_tall * h;
+                const F3 base =
+                    xyz(panel.p + panel.out * ((from + to) / 2), panel.bottom + at * h - tall / 2);
+                near.box(base, panel.out, ARM_deep, tall, to - from, armColour, Matte);
+            }
+            vertices += mesh.vertices.size() - before + near.vertices.size() - nearBefore;
+            ++drawn;
+            lit += int(panel.lit);
+        }
+        if (city.signboards.empty())
+            return;
+        log("signboards_drawn", {{"signsDrawn", drawn},
+                                 {"signsLitDrawn", lit},
+                                 {"signVertices", vertices},
+                                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                    std::chrono::steady_clock::now() - began)
+                                                    .count()}});
     }
     void trees() {
         Grid seen(10);
@@ -1353,6 +1439,7 @@ class Builder {
         junctions();
         kerbItems();
         chainSpots();
+        signboards();
         rooftops();
         trees();
         for (const auto& l : catalog.landmarks) {
