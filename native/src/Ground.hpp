@@ -1,8 +1,13 @@
 #pragma once
 #include "Core.hpp"
+#include "Data.hpp"
 #include "FarGround.hpp"
+#include <condition_variable>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <string_view>
+#include <thread>
 
 // The aerial photo on the city's ground (src/world/terrain.ts loadImagery), without the GPU: which photo
 // each of the 5 × 5 chunks round the eye wants, its tiles' addresses, the one picture a chunk's tiles make,
@@ -95,9 +100,10 @@ struct Result {
     // The levels, north row first (empty when every tile failed).
     vector<Picture> levels;
     int tiles = 0, missing = 0;
-    // Set by the renderer from `levels`; without one the levels themselves are held.
+    // Set by the renderer from `levels`; without one the levels themselves are held. With one the levels
+    // may be let go (Loader), so a result with a handle and no levels is not a failure.
     Handle handle;
-    bool failed() const { return levels.empty() || missing >= tiles; }
+    bool failed() const { return missing >= tiles || (levels.empty() && !handle); }
 };
 // The 描画距離 whose most detailed photo (rules::ground::maxZoom) the Mac takes: 中, the one the far ground
 // and skyline are drawn at (FarLightRules.cmake). Why not a row of 画質: the Mac has no 描画距離 row yet.
@@ -157,6 +163,51 @@ class Layer {
     bool placed = false;
     uint64_t revision = 0;
     Slot* find(Tile chunk);
+};
+
+// The desktop's fetches in the background (the Web's loadImagery promises): requests queued from the main
+// thread, one worker that fetches a chunk (ground::load, itself four at once) and makes its texture, and the
+// results waiting for the main thread to hand them to the Layer. The worker never touches the Layer. Why
+// one worker: a chunk under the car is 64 tiles already fetched four at once, beside the survey's five.
+// Why not the API's settleGround: a frame would wait seconds on a chunk.
+class Loader {
+  public:
+    // Fetches and composes a chunk; throws once the stream is cancelled. Injected so a check can fake it.
+    using Fetch = std::function<Result(const Request&)>;
+    // Makes a chunk's texture from its levels (Renderer::prepareGround).
+    using Upload = std::function<Handle(std::span<const Picture>)>;
+    Loader(Fetch fetch, Upload upload);
+    // Stops without fetching what is still queued: only the request being fetched is waited for (the
+    // stream cancelled first ends it at once).
+    ~Loader();
+    Loader(const Loader&) = delete;
+    Loader& operator=(const Loader&) = delete;
+    // Queues the layer's requests (Layer::update).
+    void submit(std::span<const Request> requests);
+    // The chunk the window is round: the worker takes the queued request nearest it (Chebyshev) first, so
+    // a chunk the car has just reached jumps the ones queued before it further out.
+    void aim(Tile centre);
+    // Takes out of the queue every request not yet begun that `keep` refuses (another style, a chunk the
+    // window has left, the fetches turned off), for Layer::release.
+    vector<Request> drop(const std::function<bool(const Request&)>& keep);
+    // The results done since the last call, each for Layer::accept. A fetch or texture that threw comes
+    // back as a failure (no tiles), so its chunk waits Layer::retryAfter rather than stay loading.
+    vector<Result> take();
+    // Whether a request is queued or being fetched (not a chunk waiting to be asked again).
+    bool busy() const;
+
+  private:
+    void work(Trace origin);
+    Fetch fetch;
+    Upload upload;
+    mutable std::mutex lock;
+    std::condition_variable wake;
+    vector<Request> queue;
+    vector<Result> done;
+    Tile centre{};
+    bool stopping = false, working = false;
+    // Last, so it starts after every member it reads and is joined before they go.
+    std::thread worker;
 };
 } // namespace ground
 } // namespace tokyo

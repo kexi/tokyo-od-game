@@ -282,4 +282,97 @@ Snapshot Layer::snapshot() const {
     }
     return shot;
 }
+
+Loader::Loader(Fetch fetch, Upload upload)
+    : fetch(std::move(fetch)), upload(std::move(upload)),
+      worker([this, origin = Trace::current()] { work(origin); }) {
+}
+Loader::~Loader() {
+    {
+        const std::scoped_lock held(lock);
+        stopping = true;
+        queue.clear();
+    }
+    wake.notify_all();
+    worker.join();
+}
+void Loader::submit(std::span<const Request> requests) {
+    if (requests.empty())
+        return;
+    {
+        const std::scoped_lock held(lock);
+        queue.insert(queue.end(), requests.begin(), requests.end());
+    }
+    wake.notify_one();
+}
+void Loader::aim(Tile chunk) {
+    const std::scoped_lock held(lock);
+    centre = chunk;
+}
+vector<Request> Loader::drop(const std::function<bool(const Request&)>& keep) {
+    const std::scoped_lock held(lock);
+    vector<Request> dropped;
+    std::erase_if(queue, [&](const Request& request) {
+        const bool unwanted = !keep(request);
+        if (unwanted)
+            dropped.push_back(request);
+        return unwanted;
+    });
+    return dropped;
+}
+vector<Result> Loader::take() {
+    const std::scoped_lock held(lock);
+    return std::exchange(done, {});
+}
+bool Loader::busy() const {
+    const std::scoped_lock held(lock);
+    return working || !queue.empty();
+}
+void Loader::work(Trace origin) {
+    for (;;) {
+        Request next;
+        {
+            std::unique_lock held(lock);
+            wake.wait(held, [&] { return stopping || !queue.empty(); });
+            if (stopping)
+                return;
+            const auto rings = [&](const Request& r) {
+                return std::max(std::abs(r.chunk.x - centre.x), std::abs(r.chunk.y - centre.y));
+            };
+            const auto nearest =
+                std::min_element(queue.begin(), queue.end(),
+                                 [&](const Request& a, const Request& b) { return rings(a) < rings(b); });
+            next = *nearest;
+            queue.erase(nearest);
+            working = true;
+        }
+        const TraceSpan span("imagery", {}, origin);
+        Result result{next, {}, 0, 0, nullptr};
+        try {
+            result = fetch(next);
+            if (!result.failed()) {
+                result.handle = upload(result.levels);
+                // The texture holds them now: some 22 MB for a z18 chunk, not kept twice.
+                result.levels = {};
+            }
+        } catch (const std::exception& e) {
+            result = Result{next, {}, 0, 0, nullptr};
+            const bool cancelled = [&] {
+                const std::scoped_lock held(lock);
+                return stopping;
+            }();
+            if (!cancelled)
+                log("imagery_failed", {{"reason", e.what()},
+                                       {"style", name(next.style)},
+                                       {"zoom", next.zoom},
+                                       {"x", next.chunk.x},
+                                       {"y", next.chunk.y},
+                                       {"durationUs", 0}});
+        }
+        const std::scoped_lock held(lock);
+        working = false;
+        if (!stopping)
+            done.push_back(std::move(result));
+    }
+}
 } // namespace tokyo::ground

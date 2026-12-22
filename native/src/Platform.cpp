@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "GroundRules.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
@@ -87,6 +88,21 @@ struct Journey {
     bool online = false, warping = false, driven = false;
     // The moment the installed or pending region was built for: its timed regulations and weekday.
     Moment built{};
+    // The aerial photo on the ground: its 25 chunks round the eye and their fetches in the background. Apart
+    // from the region, which is built again every few hundred metres, and from game.refresh, which builds
+    // the traffic again too: a photo outlives both, and a switch of style rebuilds neither. After the
+    // stream: ~Journey cancels it, so the loader's fetch under way ends at once and the join is short.
+    ground::Layer groundLayer;
+    ground::Loader groundLoader{
+        [this](const ground::Request& request) {
+            const auto pool = autoreleasePool();
+            return request.style == ground::Style::Pattern ? ground::loadPattern(request)
+                                                           : ground::load(stream, request);
+        },
+        [this](std::span<const Picture> levels) { return renderer.prepareGround(levels); }};
+    uint64_t groundRevision = ~uint64_t{};
+    // The layer's clock (Layer::retryAfter): the wall's, as the other fetches' retries are.
+    Clock::time_point groundEpoch = Clock::now();
     Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first)
         : catalog(catalog), renderer(renderer), stream(catalog), region(std::move(first)),
           game(catalog, region->city) {
@@ -310,12 +326,47 @@ struct Journey {
             start(p, game.streaming());
         }
     }
+    // The photo round the eye (terrain.ts update, called every frame): hands the chunks fetched since to the
+    // layer, moves the window, queues what it asks for and gives the renderer what changed. Not in update():
+    // that returns early while a region is pending, every few hundred metres. With the fetches turned off
+    // nothing is queued (and what was queued is given up), but what is loaded stays drawn and a switch of
+    // style still shows the old photo.
+    void updateGround(F3 eye) {
+        const double now = std::chrono::duration<double>(Clock::now() - groundEpoch).count();
+        for (auto& result : groundLoader.take())
+            groundLayer.accept(std::move(result), now);
+        const auto style = game.groundStyle;
+        const bool fetching = game.streaming();
+        auto requests =
+            groundLayer.update({eye.x, eye.z}, style, rules::ground::maxZoom[ground::drawnView], now);
+        if (!fetching) {
+            for (const auto& request : requests)
+                groundLayer.release(request);
+            requests.clear();
+        }
+        const auto& window = groundLayer.window();
+        const auto unwanted = groundLoader.drop([&](const ground::Request& request) {
+            return fetching && request.style == style && window.slot(request.chunk) >= 0;
+        });
+        for (const auto& request : unwanted)
+            groundLayer.release(request);
+        groundLoader.aim(window.centre());
+        groundLoader.submit(requests);
+        const auto shot = groundLayer.snapshot();
+        game.environment.groundPhoto = std::any_of(shot.handles.begin(), shot.handles.end(),
+                                                   [](const ground::Handle& h) { return bool(h); });
+        const bool changed = shot.revision != groundRevision;
+        if (!changed)
+            return;
+        groundRevision = shot.revision;
+        renderer.setGround(shot);
+    }
     // Only the bundled roads are here, and the surveyed streets and buildings are still to come.
     bool wantsStreets() const { return game.streaming() && !game.city->survey.online() && retry <= 0; }
     // Something is loading or has to: the window keeps going for it even behind another one.
     bool busy() const {
         const bool ground = horizon.valid() || horizonArrived || wantsHorizon() || skyline.valid() ||
-                            skylineArrived || wantsSkyline();
+                            skylineArrived || wantsSkyline() || groundLoader.busy();
         return pending.valid() || game.relocation || wantsStreets() || ground || game.environment.arrival;
     }
     // The loading screen (Arrival.hpp) over a start whose town is not in, and over every warp. Why a
@@ -1236,6 +1287,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             redraw = 1.f / 30;
         }
         auto view = game.frame();
+        if (loads)
+            drive.updateGround(view.camera.eye);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;

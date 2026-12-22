@@ -1,5 +1,6 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
+#include "GroundRules.hpp"
 #include "Optics.hpp"
 #include "TreeRules.hpp"
 #include <chrono>
@@ -58,6 +59,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"select", Action::Click},
                                           {"hud", Action::Hud},
                                           {"ground", Action::Ground},
+                                          {"elevation", Action::Elevation},
                                           {"resetView", Action::ResetView},
                                           {"paint", Action::Paint},
                                           {"traffic", Action::Traffic},
@@ -156,8 +158,9 @@ vector<string> creditLines(const Catalog& catalog) {
         "国土地理院　地理院タイル（" + string(rules::far::PHOTO_NAME) +
             "・標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
             "https://maps.gsi.go.jp/development/ichiran.html",
-        "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
-        "LOD2　https://www.mlit.go.jp/plateau/",
+        "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 LOD2・" +
+            string(rules::ground::orthoName) + "（" + rules::ground::service +
+            "から取得）　https://www.mlit.go.jp/plateau/",
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
         chain::credit,
         chain::creditSource,
@@ -970,9 +973,17 @@ void Game::action(Action a, int n) {
     case Toolbar:
         prefs.toolbar = !prefs.toolbar;
         break;
-    case Ground:
-        showGround = !showGround;
-        say(showGround ? "標高を表示" : "標高を非表示");
+    case Ground: {
+        // main.ts input.on("ground"): the photo and the orthophoto in turn, any other style to the photo.
+        // Offline too: the toast says what is asked for, and what is loaded stays drawn.
+        const bool photo = groundStyle == ground::Style::Photo;
+        groundStyle = photo ? ground::Style::Plateau : ground::Style::Photo;
+        say(photo ? rules::ground::orthoToast : rules::ground::photoToast);
+        break;
+    }
+    case Elevation:
+        showElevation = !showElevation;
+        say(showElevation ? "標高を表示" : "標高を非表示");
         break;
     case Replay:
         if (screen == Screen::Replay) {

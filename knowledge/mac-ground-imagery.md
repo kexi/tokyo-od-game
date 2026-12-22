@@ -1,12 +1,24 @@
 ---
 type: Reference
-title: Mac 版の地面の航空写真（規則・取得・合成・チャンクの状態・描画と自動化 API、⑪ 11-A・11-B）
-description: Web の src/world/terrain.ts loadImagery（地理院 全国最新写真・PLATEAU オルソ 2023 を z15 チャンクごとに 1 枚の絵にして地形に貼る）の GPU を使わない層を Mac に移した。値は native/GroundRules.cmake でビルド時に TS から読む（terrain.ts に名前を付けて出した IMAGERY_* と device.ts VIEW の maxImageryZoom、トースト）。5×5 の窓とリング別の zoom、シェーダー用の写像（project() は Mercator でないため 2 次式）、CoreGraphics での合成、線形光の mip、Layer の状態機械、Stream::photos（記録に無いタイルは無いだけで load() を落とさない、RAM だけに持つ）。Web と違う所（全滅したチャンクは灰色にせず 60 秒後に取り直す、窓は 5×5 ちょうど）。11-B で地形の上面を Surface の Terrain にし、Uniforms に窓の写像を足し（272 バイト、CullView 304）、25 枠のテクスチャを直接描画と Metal 4 の両方で動的に引いて描く。API の configure ground と state.ground、撮影前に同期で確定する settleGround、--check の向きの検査、check-renderers の模様 3 ケース、record/check-mac-ground。切替・出典（11-C）はまだ。
-tags: [terrain, rendering, licensing, logging, testing]
+title: Mac 版の地面の航空写真（規則・取得・合成・チャンクの状態・描画と自動化 API・デスクトップの切替と出典、⑪ 11-A〜11-C）
+description: Web の src/world/terrain.ts loadImagery（地理院 全国最新写真・PLATEAU オルソ 2023 を z15 チャンクごとに 1 枚の絵にして地形に貼る）の GPU を使わない層を Mac に移した。値は native/GroundRules.cmake でビルド時に TS から読む（terrain.ts に名前を付けて出した IMAGERY_* と device.ts VIEW の maxImageryZoom、トースト）。5×5 の窓とリング別の zoom、シェーダー用の写像（project() は Mercator でないため 2 次式）、CoreGraphics での合成、線形光の mip、Layer の状態機械、Stream::photos（記録に無いタイルは無いだけで load() を落とさない、RAM だけに持つ）。Web と違う所（全滅したチャンクは灰色にせず 60 秒後に取り直す、窓は 5×5 ちょうど）。11-B で地形の上面を Surface の Terrain にし、Uniforms に窓の写像を足し（272 バイト、CullView 304）、25 枠のテクスチャを直接描画と Metal 4 の両方で動的に引いて描く。API の configure ground と state.ground、撮影前に同期で確定する settleGround、--check の向きの検査、check-renderers の模様 3 ケース、record/check-mac-ground。11-C でデスクトップの裏の取得（Loader、作業スレッド 1 本、目のチャンクに近い順）、2 / F2 の写真の切替とトースト（標高表示は 6 / F6・API の elevation へ移した）、ツールバーの「地面」、操作一覧・出典画面・走行 HUD の出典（index.html #attribution を cmake で読む）。
+tags: [terrain, rendering, licensing, logging, testing, input]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-22T19:17:00Z }
 verified:
+  - {
+      by: "process:just test-mac（drive-tests checkGround の checkLoader・checkGroundSwitch、checkToolbar、ctest ground-api の action ground / elevation）",
+      at: 2026-12-23T05:20:00Z,
+    }
+  - {
+      by: "process:API の撮影（.qa/mac/tiles の東京駅前、1920 × 1080 と 1100 × 860 の走行 HUD、ツールバー OFF の下部ボタン、操作一覧、出典）を目で見た",
+      at: 2026-12-23T05:28:00Z,
+    }
+  - {
+      by: "process:デスクトップ版を HOME を差し替えて 75 秒起動し、imagery_loaded が z18 × 1・z17 × 8・z16 × 16 で欠け 0 と確かめた（キーの 2 は送れなかった）",
+      at: 2026-12-23T05:33:00Z,
+    }
   - {
       by: "process:out/drive --check（ground_verified、Metal 4 と TOKYO_RENDERER=direct。映り込みの描き直しを外す変異で止まる）",
       at: 2026-12-22T19:09:00Z,
@@ -44,6 +56,10 @@ sources:
   - id: draw
     resource: native/src/Drive.metal（Terrain・groundCoord・GROUND_PHOTO）、native/src/Render.cpp（prepareGround・setGround・settleGround）、native/src/GpuDriven.cpp（CityTextures の 25 枠）、native/src/Automation.cpp（configure ground・state.ground・syncGround）、native/src/Main.cpp の verifyGround、native/src/Benchmark.cpp の ground ケース
     title: Mac 版の描画と自動化 API（11-B）
+    author: claude-opus-5-5
+  - id: desktop
+    resource: native/src/Ground.cpp の Loader、native/src/Platform.cpp の Journey::updateGround、native/src/Game.cpp の Action::Ground・Elevation、native/src/Keys.hpp、native/src/Toolbar.cpp、native/src/Overlay.cpp の help・sources、native/GroundRules.cmake の orthoName・service・hudCredit、src/main.ts の input.on("ground")、index.html の #attribution
+    title: デスクトップの切替と出典（11-C）
     author: claude-opus-5-5
   - id: tests
     resource: native/tests/Ground.cpp の checkGround
@@ -90,10 +106,24 @@ Web はチャンク（z15 タイル 1 枚、東京で約 990 m）ごとに、子
 - **低い視点のにじみ**。近景の素材混合（groundMaterials）を移していないので、低い視点では写真の車・影・屋根が地面に伸びて見える。日比谷のボンネットの撮影でも、地理院の道路の幅が実際より狭い所で、道の両脇に写真の路面がにじんで出る。Web の [道路以外の地面](ground-materials.md) の「前の形」と同じ見え方で、別の項目で直す。
 - **PLATEAU のオルソの一時的な失敗**。`record-mac-ground` の初回で、PLATEAU の 256 枚のうち 13 枚が取れなかった（同じタイルを curl で取り直すと 200 が返った）。2 回目は 6 枚、3 回目は 0 枚。取れなかったタイルは記録されないので、流し直すたびに減る。タイムアウトかエラーかは、タイルごとのログが無いので分からない。地理院の写真では起きなかった。初回の記録が `missing lte 8` で止まったら、記録をもう一度流す。
 
+# デスクトップの切替と出典（11-C）
+
+- **裏の取得（`ground::Loader`）**。要求の列と作業スレッド 1 本。作業スレッドは `ground::load`（中で 4 並列）からテクスチャ（`Renderer::prepareGround`）までを行い、結果を mutex つきの受け取り列に積む。Layer に触れるのは主スレッドだけ。取得とアップロードは `std::function` で渡すので、検査では偽物に差し替える。作業スレッドを 1 本にしたのは、z18 のチャンク 1 つがすでに 64 枚を 4 並列で取るから（地形・道路の 5 並列に上乗せする分を増やさない）。API の `settleGround` を使わないのは、フレームがチャンクの取得を数秒待つため。[^desktop]
+- **順番**。列から取るのは、窓の中心のチャンクに最も近い（Chebyshev）要求。Layer は 1 回の要求を近い順に返すが、車が進んで中心が変わると、前に積んだ外側の要求より新しい中心の要求を先にしたいので、取り出すときに並べる。
+- **手放す要求**。Layer が返した要求は loading になり、`accept` か `release` で戻らないと二度と要求されない。そこで、通信 OFF の間に返った要求はすぐ `release`、列に残った要求のうち様式が変わったもの・窓を出たもの・通信 OFF になったものは `Loader::drop` で取り出して `release`、取得かテクスチャ作りが例外を投げたら失敗（タイル 0）として返し、60 秒待ちにする。テクスチャを作ったら levels は捨てる（z18 で約 22 MB を二重に持たない）。そのため `Result::failed()` を「ハンドルも levels も無い」で判定するように変えた。
+- **Journey::updateGround**。毎フレーム（`loads` のフレーム）カメラの目で、受け取り列を Layer に渡し、窓を動かし、要求を積み、スナップショットの `revision` が変わったときだけ `setGround` を呼ぶ。`Journey::update` に入れないのは、街の読み込み中（約 238 m ごと）に早く return するから。Region と `game.refresh` からは独立させた。写真は Region より長生きで、様式の切替で交通まで作り直さないため。メンバーは stream の後に置き、~Journey が先に stream を cancel するので、取得中の要求はすぐ終わり、join は短い。取得中は `busy()` に数える（窓が後ろにあっても届いた写真を描く）。60 秒の待ちは数えない。
+- **切替**。`Action::Ground` は Web の `input.on("ground")` と同じく、photo なら plateau、それ以外なら photo にして、`rules::ground` のトーストを出す。通信 OFF でも切り替わり、トーストも出る（読み込み済みの写真は残る）。保存しない（terrain.ts も保存しない）ので、デスクトップは起動のたびに photo から始まる。API の `state.ground` の数は、直前の撮影の様式が今の様式と同じときだけ出す（`action ground` やツールバーの「地面」で切り替えた直後は 0）。
+- **標高表示を 6 / F6 へ**。Mac 独自の標高表示（住所の下の「標高 N m」）は 2 / F2 にあった。Web の 2 / F2 は地面の写真なので（オーナー決定）、`Action::Elevation`（キー 6・F6、API の `elevation`）へ移した。6 と F6 は Mac のキー表で空いていた。ツールバーの ground は Web と同じ「地面」になり、点灯は無くなった（[Mac 版の描画](metal-desktop.md)）。
+- **出典**。出典画面の地理院の行は、遠景の地面のときから「全国最新写真（シームレス）」を含んでいる。PLATEAU の行に「PLATEAU オルソ画像 2023（PLATEAU 配信サービス（試験運用）から取得）」を足した。名前は ja.ts の `toast.groundPlateau` と `credits.link.plateauService` を GroundRules.cmake で読む。行は長くなり、地理院の行と同じく横に縮めて 1 行に収まる。走行 HUD の下端中央には「地理院タイル ｜© OpenStreetMap contributors」を出す。文言は index.html の `#attribution` から「出典・ライセンス」のボタンの前までを cmake で読み、タグとコメントを取り除いたもの。出すのは街のデータ（地理院のベクトルタイル）か写真を描いている間で、幅はミニマップと速度計の間に収める。HUD を隠すキー（`）は Mac 独自の撮影用のキーなので、隠した絵には出典を出さない（視点表の HUD なしの撮影を変えないため。Web には HUD を隠すキーが無い）。HUD つきの API の撮影は、`--tiles` で街を読むとすべてこの 1 行が増える。
+
+確かめたこと（11-C）: drive-tests の `checkLoader` で次を確かめた。中心に近い要求が先に取られること。新しい様式が届くまで古い写真を描くこと。切り替えた後に届いた旧様式の結果は描かず、列の旧様式は手放すこと。例外は失敗として返ること。25 件を積んで破棄しても 1〜2 件しか取らず 500 ms 未満で止まること。`checkGroundSwitch` で次を確かめた。photo → plateau → photo とトーストが ja.ts どおりになること。通信 OFF でも切り替わること。保存と読み込みの後は photo に戻ること。Elevation と Ground が互いに触れないこと。キー 2・F2・6・F6 の割り当て。ctest の `ground-api` では `action ground` を 2 回と `elevation` の通知を見た。API の撮影では、HUD の出典がミニマップ・速度計・下部のボタン（ツールバー OFF）に重ならないこと（1920 × 1080 と 1100 × 860）、操作一覧の「8 2 6」の行と出典画面の PLATEAU の行が枠に収まることを目で見た。デスクトップ版は HOME を差し替えて起動し、起動直後のタイトル画面の目の周りで `imagery_loaded` が z18 の中心 1 枚から z17 の 8 枚、z16 の 16 枚の順に出て、欠けが 0 であることを見た（1 枚 37〜358 ms）。キーの 2 を送る手段（アクセシビリティの許可）が無かったので、デスクトップで切り替えて古い写真から置き換わる様子と、通信 OFF で新しい `imagery_loaded` が出ないことは見ていない。そのログは SIGTERM で止めたので `session_end` が無く、`--check-schema log` はそれ以外の 100 行を通した。
+
 # まだ無いもの
 
-デスクトップの非同期取得・F2 / 2 の切替・トースト・出典は 11-C。近景の素材混合（[道路以外の地面の素材](ground-materials.md)）と遠景の地面への写真の差し替えは別の項目にした。
+近景の素材混合（[道路以外の地面の素材](ground-materials.md)）と遠景の地面への写真の差し替えは別の項目にした。
 
 [^web]: Web 版の地面の写真
 
 [^code]: Mac 版の実装
+
+[^desktop]: デスクトップの切替と出典（11-C）
