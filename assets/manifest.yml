@@ -1068,13 +1068,21 @@ assets:
     name: 建物の外壁
     purpose: PLATEAU LOD1 の建物に貼る外壁 8 種（色と窓のマスク、1 枚 = 幅 12.8 m × 高さ 14 m で繰り返す）。
     kind: texture
-    files: [assets/buildings/textures/*.png]
-    generator: { script: scripts/textures/building_textures.py, recipe: make-textures }
+    files: [assets/buildings/textures/*.jpg, assets/buildings/textures/*.png]
+    generator:
+      script: [scripts/textures/building_textures.py, scripts/textures/building_wear.py]
+      recipe: make-textures
     made_by: agy
     source: 自作（手続き生成、シード固定。外部の画像は使っていない）
     license: repo
     used_by: [src/world/facade.ts]
-    docs: [assets/buildings/textures/README.md, knowledge/plateau-buildings.md]
+    docs:
+      [
+        assets/buildings/textures/README.md,
+        knowledge/plateau-buildings.md,
+        knowledge/building-facade-shader.md,
+      ]
+    notes: 色には、ひび・雨だれ・すす・カビ・錆・貼り替えたタイルなどの傷みを場所ごとに変えて入れてある（building_wear.py）。建物ごとの差は src/world/streetWear.ts が重ねる。
 
   - id: signal-textures
     name: 信号のレンズ

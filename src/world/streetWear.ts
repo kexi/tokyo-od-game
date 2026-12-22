@@ -19,9 +19,9 @@ import {
   vec3,
 } from "../gpu/shader";
 import wearUrl from "../../assets/wear/textures/wear_tile.png?url";
-import { facadeUniforms } from "./facade";
+import { cityOrigin } from "./cityOrigin";
 
-/** m the tile covers, and how much wider it is laid to say how old a place looks. Both go into the origin's period (facade.ts, 576 m). */
+/** m the tile covers, and how much wider it is laid to say how old a place looks. Both go into the origin's period (cityOrigin.ts, 576 m). */
 const TILE = 4.8;
 const AGE_TILE = 57.6;
 /** In the light they are seen in (linear). */
@@ -35,16 +35,19 @@ tile.anisotropy = 4;
 
 export type StreetWear = {
   /** How much dirt settles and runs on it: 1 for what nobody washes. */
-  dirt: number;
+  dirt: number | Node<"float">;
   /** How much of it rusts: 0 for what is no iron, 1 for bare or badly painted iron. A node, where one mesh holds both. */
   rust: number | Node<"float">;
-  /** Whether mud splashes up its foot (yes, unless said): not on what hangs, nor where the mesh is stretched. */
-  splash?: boolean;
+  /**
+   * Whether mud splashes up its foot (yes, unless said): not on what hangs, nor where the mesh is stretched. Or
+   * the height over the ground (m), where the mesh's own y is not it.
+   */
+  splash?: boolean | Node<"float">;
 };
 
 /** `own` (a linear colour) as the city's weather leaves it where the fragment stands: see `weathered`. */
 export function weatheredColour(own: Node<"vec3">, { dirt, rust, splash = true }: StreetWear): Node<"vec3"> {
-  const at = positionWorld.add(facadeUniforms.uOrigin);
+  const at = positionWorld.add(cityOrigin);
   const n = abs(normalWorldGeometry);
   const isFlat = n.y.greaterThan(0.7);
   const wall = vec2(select(n.x.greaterThan(n.z), at.z, at.x), at.y);
@@ -54,7 +57,8 @@ export function weatheredColour(own: Node<"vec3">, { dirt, rust, splash = true }
   let dust = here.r.mul(select(isFlat, 0.5, 0.26));
   if (splash) {
     // The splash is ragged: it takes the dust's patches with it.
-    const mud = exp(varying(positionGeometry).y.mul(-5));
+    const height = splash === true ? varying(positionGeometry).y : splash;
+    const mud = exp(max(height, 0).mul(-5));
     dust = dust.add(mud.mul(here.r.mul(0.5).add(0.22)));
   }
   const runs = select(isFlat, 0, here.g.mul(0.5));
@@ -70,7 +74,7 @@ export function weatheredColour(own: Node<"vec3">, { dirt, rust, splash = true }
 
 /** How old things look where the fragment stands: 0.45 (new) … 1.35, the same over a few metres. */
 export function ageOfPlace(): Node<"float"> {
-  return texture(tile, positionWorld.add(facadeUniforms.uOrigin).xz.div(AGE_TILE)).r.mul(0.9).add(0.45);
+  return texture(tile, positionWorld.add(cityOrigin).xz.div(AGE_TILE)).r.mul(0.9).add(0.45);
 }
 
 /**
