@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
+import { servedReference } from "./referenceModule.ts";
 
 // The synchronous AutoDriver to compare with: main before the route worker (#14's port) by default.
 const requestedReference = process.env.QA_REFERENCE ?? "bfedf8c0c07267769b1e24b2cca8eae3a9592f77";
@@ -20,17 +21,16 @@ const reference = execFileSync("git", ["rev-parse", "--verify", `${requestedRefe
 }).trim();
 const out = join(".qa/perf", new Date().toISOString().replace(/[:.]/g, "-") + "-driver-worker");
 mkdirSync(out, { recursive: true });
+const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 const sources = {};
 const currentSources = {};
 const workerRoutes = process.env.QA_WORKER === "1";
 for (const name of ["navigation", "autoDriver"]) {
   const source = execFileSync("git", ["show", `${reference}:src/game/${name}.ts`], { encoding: "utf8" });
   sources[name] = createHash("sha256").update(source).digest("hex");
-  let served = source
-    .replaceAll('from "../', 'from "../../../src/')
-    .replaceAll('from "./', 'from "../../../src/game/');
-  const isDriver = name === "autoDriver";
-  if (isDriver) served = served.replace('from "../../../src/game/navigation"', 'from "./navigation-before"');
+  // The old driver plans through the old planRoute.
+  const own = { "./navigation": "./navigation-before" };
+  const served = servedReference(source, `src/game/${name}.ts`, url, own);
   writeFileSync(join(out, `${name}-before.ts`), served);
   const current = readFileSync(`src/game/${name}.ts`, "utf8");
   currentSources[name] = createHash("sha256").update(current).digest("hex");
@@ -49,7 +49,6 @@ const PLACES = { Tokyo: [35.681236, 139.767125], Azuma: [35.7101, 139.8015], Shi
 const regions = (process.env.QA_REGIONS ?? "Tokyo,Azuma").split(",");
 const isKnownRegion = regions.every((region) => Object.hasOwn(PLACES, region));
 if (!isKnownRegion) throw new Error(`QA_REGIONS: one of ${Object.keys(PLACES).join(", ")}`);
-const url = new URL(process.env.QA_URL ?? "http://localhost:5173/tokyo-od-game/");
 for (const [key, value] of Object.entries({
   seed: "20261006",
   start: PLACES[regions[0]].join(","),

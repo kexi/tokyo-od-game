@@ -393,6 +393,8 @@ main の 7 コミット（案内標識・車と運転席の寸法・空と光と
 
 # three を上げるときに見ること
 
+2026-12-22 の時点では履歴: three.js はもう使っていない。`layerUpload.ts` の three の内部を見る確認と遅い経路、`sign_face_upload_fallback` の警告は削除した。
+
 - 標識の面の配列テクスチャ（`src/render/layerUpload.ts`）は three の内部に触る: `renderer.backend.isWebGPUBackend`・`.device`・`.get(texture).texture`（`initTexture` の後の GPUTexture）、その usage（COPY_DST・TEXTURE_BINDING・RENDER_ATTACHMENT）・層の数・mip 段、`needsUpdate` を立てなければ `image.data` を読み直さないこと。合わなければ `sign_face_upload_fallback` が警告し、`sign_face_pool_ready` の backend が `three-fallback` になる（描けるが更新のたびに全層の mip を作り直して 20〜57 ms）。上げたら夜の多視点レビュー（`just shoot-views signs`）でこの 2 つのログが出ないことを見る。
 - 面の照明モデル（`src/world/signFaceMaterial.ts` `SignFaceLightingModel`）は `PhysicalLightingModel.direct` の入力の `lightNode.light` を読む（自車の前照灯の印）。名前が変わると前照灯の鏡面が戻り、ハイビームで板が白く飛ぶ。
 - 面の観測点の uniform は `onRenderUpdate` の `frame.camera` を読む。

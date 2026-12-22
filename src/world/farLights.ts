@@ -340,9 +340,6 @@ export class FarLights {
       side: DoubleSide,
     });
     m.name = "far-lights";
-    // Both sides in one pass: three would draw a transparent two-sided material twice (the quads face
-    // the eye, but a mirror's camera turns them over).
-    m.forceSinglePass = true;
     // The haze takes its share of the light in the shader (lightThrough) and adds none of its own.
     m.fog = false;
     const { clip, radiance, corner } = this.lights();

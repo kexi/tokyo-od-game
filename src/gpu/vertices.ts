@@ -35,6 +35,9 @@ function lines(source: BufferAttribute, indexed: boolean): Uint32Array {
 export class Vertices {
   private readonly owners = new WeakMap<EventTarget, Slots>();
   private liveGeometries = 0;
+  /** What the pass being encoded has bound: neighbours in the draw order often share a geometry. */
+  private readonly bound: GPUBuffer[] = [];
+  private boundIndex: GPUBuffer | null = null;
   private readonly collected = new FinalizationRegistry(() => this.liveGeometries--);
 
   constructor(private readonly device: GPUDevice) {}
@@ -117,6 +120,12 @@ export class Vertices {
     return slot;
   }
 
+  /** A new pass has nothing bound. */
+  begin() {
+    this.bound.length = 0;
+    this.boundIndex = null;
+  }
+
   bind(pass: GPURenderPassEncoder, mesh: Mesh, names: readonly string[], wireframe: boolean) {
     const geometry = mesh.geometry;
     const slots = this.slots(geometry);
@@ -131,14 +140,20 @@ export class Vertices {
       const perInstance = attr.isInstancedBufferAttribute;
       if (perInstance) instances = Math.min(instances, attr.count);
       const target = instance ? this.slots(batch) : slots;
-      pass.setVertexBuffer(i, this.upload(target, name, attr).buffer);
+      const { buffer } = this.upload(target, name, attr);
+      if (this.bound[i] === buffer) continue;
+      pass.setVertexBuffer(i, buffer);
+      this.bound[i] = buffer;
     }
     const index = geometry.index;
     const indexed = wireframe || index !== null;
     if (!indexed) return { indexed, count: geometry.attributes.position.count, instances };
     const source = index ?? geometry.attributes.position;
     const slot = this.upload(slots, wireframe ? wireIndex : triangleIndex, source, index !== null);
-    pass.setIndexBuffer(slot.buffer, "uint32");
+    if (this.boundIndex !== slot.buffer) {
+      pass.setIndexBuffer(slot.buffer, "uint32");
+      this.boundIndex = slot.buffer;
+    }
     return { indexed, count: slot.count, instances };
   }
 }
