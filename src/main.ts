@@ -4564,6 +4564,8 @@ async function main(): Promise<void> {
   // A move this far in a frame is a jump (a warp, a respawn, a re-placing, the origin moved), not
   // driving: the checks that span frames start again.
   const LAW_JUMP_M = 30;
+  /** People at a crossing within this far (m) of the car are the rules' and the self-driving cars' (第38条). */
+  const RULE_WALKERS_M = 80;
   // The street rules (src/rules/engine.ts): each keeps its own memory between law-check steps.
   const rules = new RuleEngine(streetRules(control));
   let lastClockSync = 0;
@@ -5439,6 +5441,7 @@ async function main(): Promise<void> {
           forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
           speed: mps,
           kind,
+          half: halfLengthOf(kind),
         });
       });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
@@ -5570,6 +5573,11 @@ async function main(): Promise<void> {
           route: nav.route,
           routeAt: nav.lastAt,
           others: ruleVehicles,
+          walkers: pedestrians.crosswalkWalkers(carPos, RULE_WALKERS_M),
+          onPavement:
+            !carOnDeck &&
+            pavements.contains(carPos.x, carPos.z) &&
+            roadGraph.carriagewaysAt(carPos, 0).length === 0,
           hornAt: lastHornAt,
         }),
         now,
@@ -7381,6 +7389,7 @@ async function main(): Promise<void> {
           clock: gameClockNow(),
           // People's feet and the strollers they push (0.8 m ahead of them).
           obstacles: pedestrians.obstaclePoints(),
+          walkersNear: (p: Vector3) => pedestrians.crosswalkWalkers(p, RULE_WALKERS_M),
           vehicles: driveVehicles(),
           isPavement: (x: number, z: number) => pavements.contains(x, z),
           laneUse: roadApplied?.laneUse ?? [],

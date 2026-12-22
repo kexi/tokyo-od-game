@@ -1,16 +1,17 @@
 import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
-import { RuleEngine, streetRules } from "../src/rules/engine";
+import { RuleEngine, streetRules, type RuleControl } from "../src/rules/engine";
 import type { HornRule } from "../src/rules/street/horn";
 import { LaneChangeRule } from "../src/rules/street/laneChange";
 import { TURN_BIT } from "../src/rules/street/turnBan";
 import type { Rule, RuleContext, RuleEvent, RuleVehicle } from "../src/rules/types";
 import { CLOSURE } from "../src/world/closures";
+import type { CrosswalkWalker } from "../src/world/crosswalkYield";
 import type { AppliedRegulations, LaneUse, TurnRule } from "../src/world/regulations";
 import { RoadGraph, speedLimit, type RoadLine, type Segment } from "../src/world/roads";
 import { ALWAYS, gameClock } from "../src/world/ruleTime";
-import type { Approach, TrafficControl } from "../src/world/trafficControl";
+import type { Approach } from "../src/world/trafficControl";
 
 // Local frame: x east, z south. These helpers take x east, y north metres.
 const frame = new LocalFrame(35.68, 139.76, 40);
@@ -86,6 +87,8 @@ type Step = {
   isTurning?: boolean;
   /** The other vehicles at this step. */
   others?: RuleVehicle[];
+  walkers?: CrosswalkWalker[];
+  onPavement?: boolean;
   /** Whether the horn sounds at this step. */
   horn?: boolean;
 };
@@ -129,6 +132,8 @@ function drive(
       route: null,
       routeAt: 0,
       others: s.others ?? [],
+      walkers: s.walkers ?? [],
+      onPavement: s.onPavement ?? false,
       hornAt,
     };
     events.push(...engine.step(ctx));
@@ -150,7 +155,9 @@ const noSignals = {
   crossed: () => [],
   permits: () => "go",
   permitsBefore: () => "go",
-} as unknown as Pick<TrafficControl, "crossed" | "permits" | "permitsBefore">;
+  pedLight: () => null,
+  nextStop: () => null,
+} as unknown as RuleControl;
 const engine = (control = noSignals) => new RuleEngine(streetRules(control));
 /**
  * What was found, each kind once: a held condition is found at every step while it holds, and
@@ -370,8 +377,8 @@ describe("進路変更禁止違反 (第26条の2第3項)", () => {
 
 describe("指定場所一時不停止等 (第43条)", () => {
   /** A 止まれ line across the north-bound half at y = -10. */
-  const stopAt = (): Pick<TrafficControl, "crossed" | "permits" | "permitsBefore"> => {
-    const ap = { kind: "stop", a: at(-7, -10), b: at(0, -10), travel: NORTH } as unknown as Approach;
+  const stopAt = (travel = NORTH): RuleControl => {
+    const ap = { kind: "stop", a: at(-7, -10), b: at(0, -10), travel } as unknown as Approach;
     return {
       ...noSignals,
       crossed: (p: Vector3, c: Vector3) => {
@@ -385,6 +392,17 @@ describe("指定場所一時不停止等 (第43条)", () => {
   it("is booked for crossing the line without stopping", () => {
     const { graph } = town();
     expect(kinds(drive(graph, engine(stopAt()), north(-3.5, -40, -5, 20)))).toEqual(["stopSign"]);
+  });
+
+  it("is not booked on a wide road for the line of a side street that slants into it", () => {
+    const { graph } = town();
+    for (const deg of [35, 60]) {
+      const rad = (deg * Math.PI) / 180;
+      const slanted = NORTH.clone()
+        .multiplyScalar(Math.cos(rad))
+        .addScaledVector(at(1, 0).sub(at(0, 0)).normalize(), Math.sin(rad));
+      expect(drive(graph, engine(stopAt(slanted)), north(-3.5, -40, -5, 20))).toEqual([]);
+    }
   });
 
   it("praises a full stop just before the line", () => {
