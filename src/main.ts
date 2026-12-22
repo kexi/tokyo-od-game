@@ -95,7 +95,7 @@ import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
-import { Stamps, shortLabel } from "./game/stamp";
+import { STAMP_WORDS, Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
@@ -5609,7 +5609,12 @@ async function main(): Promise<void> {
         if (record) law.notice(record, isPortable ? "orbisPortable" : "orbis");
         // The photo is a violation on record (book() stamps the others): its seal too.
         if (committed)
-          stamps.stamp("違反", shortLabel(committed.label), false, stampReading(committed.label));
+          stamps.stamp(
+            STAMP_WORDS.violation,
+            shortLabel(committed.label),
+            false,
+            stampReading(committed.label),
+          );
         flashScreen();
         social.note("orbis", env.now().getTime());
         log(
@@ -5698,8 +5703,8 @@ async function main(): Promise<void> {
       pendingParking = place === "noStopping" ? VIOLATIONS.parkingNoStop : VIOLATIONS.parking;
       const isNoStopping = place === "noStopping";
       stamps.stamp(
-        "確認標章",
-        isNoStopping ? "駐停車禁止場所" : "駐車禁止場所",
+        STAMP_WORDS.parkingTag,
+        isNoStopping ? STAMP_WORDS.noStopping : STAMP_WORDS.noParking,
         false,
         inPlayersWords(isNoStopping ? "stamp.reading.noStopping" : "stamp.reading.noParking"),
       );
@@ -6211,7 +6216,7 @@ async function main(): Promise<void> {
     const carPos = vehicle.position();
     // Every violation is stamped as it happens, caught or not: the seal says what the driver did;
     // whether anyone saw it is the notice's line (and the ticket's, later).
-    stamps.stamp("違反", shortLabel(booked.label), false, stampReading(booked.label));
+    stamps.stamp(STAMP_WORDS.violation, shortLabel(booked.label), false, stampReading(booked.label));
     input.pad.rumble("stamp");
     perf.time("violation.pursuit", () => pursuitDirector.onViolation(booked));
     perf.time("violation.police", () => {
@@ -6659,7 +6664,7 @@ async function main(): Promise<void> {
         );
         if (fled) {
           p.seen.push(fled);
-          stamps.stamp("違反", shortLabel(fled.label), false, stampReading(fled.label));
+          stamps.stamp(STAMP_WORDS.violation, shortLabel(fled.label), false, stampReading(fled.label));
         }
       }
       for (const r of p.seen) law.notice(r, "patrol");
@@ -6908,8 +6913,8 @@ async function main(): Promise<void> {
     if (pendingParking) {
       const order = law.chargeOwner(pendingParking, gameNow());
       stamps.stamp(
-        "放置違反金",
-        `${(order.fine ?? 0).toLocaleString()}円`,
+        STAMP_WORDS.parkingFine,
+        `${(order.fine ?? 0).toLocaleString()}${STAMP_WORDS.yen}`,
         false,
         inPlayersWords("stamp.reading.parkingFine", { fine: formatNumber(order.fine ?? 0) }),
       );

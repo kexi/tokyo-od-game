@@ -1175,6 +1175,9 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     auto minute = game.moment().minutes();
     string shownLook;
     ui.tiles = &drive.tiles;
+    ui.still = still;
+    // Whether a seal was on the screen at the last HUD drawing, so a map draws once more as it goes.
+    bool stamped = false;
     while (!game.quit && window.open()) {
         const auto pool = autoreleasePool();
         const auto now = Clock::now();
@@ -1252,12 +1255,16 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         // play area's edge is not repeated 30 times a second for nothing.
         const auto look = game.onAtlas() ? mapLook(game, drive.tiles, ui) : string{};
         const bool mapChanged = game.onAtlas() && look != shownLook;
-        const bool due = game.onAtlas() ? mapChanged : redraw <= 0 || game.typing();
+        // A seal moves on every frame until it is gone, a map's own drawing waiting for a change or not.
+        const bool stamping = stamped || !game.stamps.empty();
+        const bool mapDue = mapChanged || (stamping && redraw <= 0);
+        const bool due = game.onAtlas() ? mapDue : redraw <= 0 || game.typing();
         if (due || changed) {
             screen = game.screen;
             minute = clock;
             shownLook = look;
             hud = renderer.hud(ui, game, ow, oh, true);
+            stamped = !game.stamps.empty();
             if (game.onAtlas()) {
                 const auto [mapW, mapH] = ui.atlasSize();
                 game.layMap(mapW, mapH);

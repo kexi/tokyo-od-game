@@ -2,6 +2,7 @@
 #include "CabinRules.hpp"
 #include "GroundRules.hpp"
 #include "Optics.hpp"
+#include "StampRules.hpp"
 #include "TreeRules.hpp"
 #include <chrono>
 #include <ctime>
@@ -1105,8 +1106,11 @@ void Game::action(Action a, int n) {
                 ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
-        }
-        book(ticket, 0);
+            // main.ts chargeOwner: the order's own seal with its sum, not the violation's name.
+            if (enter(ticket, 0))
+                stamp(stampRules::parkingFineWord, grouped(ticket.fine) + stampRules::yenWord);
+        } else
+            book(ticket, 0);
         penalty.reset();
         walking = false;
         driver.occupants = 1;

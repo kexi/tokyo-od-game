@@ -132,6 +132,8 @@ out/drive --cli --session demo shutdown
 
 違反の記録画面には発生時の速度も表示されます。API の `state.lastTicket` は違反前は `null`、違反後は直近の切符の `name`、`seconds`、`speedKmh`、`points`、`fine` を返します。接触による切符には、力積を加える直前の自車の対地速度を残します。接近速度 `closingMps` は相手の動きや接点での回転も含むので、切符の速度とは異なります。違反名だけを使う場合は引き続き `state.lastViolation` を参照できます。
 
+違反のたびに、Web 版と同じ赤い判子が画面の中央付近に押されます（叩きつけ・揺れ・音・3 秒でフェード。重い判子は 4.4 秒）。違反名は全角括弧の中を除いた大きな字になり、放置車両確認標章は「確認標章」と場所、放置違反金は「放置違反金」と金額を小さな字で添えます。位置・角度・時間・音・寸法は `src/game/stamp.ts` と `src/style.css` からビルド時に読みます（[StampRules.cmake](StampRules.cmake)）。Web 版は 3D の画面を揺らしますが、Mac 版は HUD を揺らします。macOS の「視差効果を減らす」が有効なら叩きつけと揺れを省きます。印の時間はメニューの時計で進むので、一時停止やスマートフォンの画面でも消えていきます。API の `state.stamp` には、この回に押した数 `count`、表示中の数 `live`、最も新しい表示中の判子 `last`（大きな字 `text`、小さな字 `sub`、`severe`、押してからの秒 `ageS`、中央からのずれ `dx`・`dy`（CSS px）と `angleDeg`。表示中が無ければ `null`）が入ります。初めて描いた時にログ `stamp_drawn`（`seal`・`severe`・`durationUs`）を 1 回出します。[stamp.jsonl](tests/stamp.jsonl) がベルトの違反で押して消えるまでを確かめます。
+
 `just measure-physics` で加速、80 km/h からの制動、連続カーブの追従誤差、壁への接触、合流、坂のすれ違い、歩行者の横断を再現し、JSON で比較できます。試験条件や急停止の数え方は [車の旋回、制動、接地と衝突](../knowledge/vehicle-physics.md) を参照してください。
 
 ## トレースと再現
