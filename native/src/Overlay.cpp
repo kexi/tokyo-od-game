@@ -57,6 +57,7 @@ AtlasLayout atlasLayout(float w, float h, bool wide) {
 // The toolbar as last drawn (Painter::toolbar) and what it showed.
 struct ToolbarPicture {
     string key;
+    string settled; // the key without the pointer
     std::shared_ptr<CGImage> image;
 };
 struct Overlay::Painter {
@@ -464,6 +465,7 @@ struct Overlay::Painter {
         const ToolCell* tip = nullptr;
         string key = std::to_string(w) + "x" + std::to_string(h) + "@" + std::to_string(ratio) +
                      (game.prefs.ccd ? "c" : "w") + (game.walking ? "f" : "d");
+        string settled = key;
         Rect area = layout.cells.front().bounds;
         for (const auto& cell : layout.cells) {
             const bool hot = region(cell.bounds, cell.tool.action);
@@ -471,7 +473,9 @@ struct Overlay::Painter {
             // one letter for the pointer and the light together: a switch pressed with the pointer still
             // on it kept its old picture until the pointer left.
             key += hot ? 'h' : '.';
-            key += toolbarActive(game, cell.tool.action) ? 'l' : '.';
+            const char lit = toolbarActive(game, cell.tool.action) ? 'l' : '.';
+            key += lit;
+            settled += lit;
             if (hot)
                 tip = &cell;
             const auto& r = cell.bounds;
@@ -495,16 +499,19 @@ struct Overlay::Painter {
             picture.translate(-left, -top);
             for (const auto& cell : layout.cells)
                 toolButton(picture, cell, &cell == tip);
+            const bool settledChanged = !ui.toolbarPicture || ui.toolbarPicture->settled != settled;
             ui.toolbarPicture = std::make_shared<ToolbarPicture>(
-                ToolbarPicture{key, std::shared_ptr<CGImage>(picture.snapshot(), CGImageRelease)});
+                ToolbarPicture{key, settled, std::shared_ptr<CGImage>(picture.snapshot(), CGImageRelease)});
             ++ui.toolbarRedraws;
-            // Only here, when a button lights, the pointer moves onto another one or the size changes:
-            // a line per HUD redraw (30 a second) would bury the log.
-            log("toolbar_drawn", {{"buttons", layout.cells.size()},
-                                  {"wide", layout.wide},
-                                  {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                     std::chrono::steady_clock::now() - began)
-                                                     .count()}});
+            // Only when a button lights, the size, the keys or walking change. Why not on every redraw
+            // here: the pointer crossing the buttons redraws on nearly each of the HUD's 30 redraws a
+            // second, and a line per redraw would bury the log; a hover redraw costs the same as these.
+            if (settledChanged)
+                log("toolbar_drawn", {{"buttons", layout.cells.size()},
+                                      {"wide", layout.wide},
+                                      {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                         std::chrono::steady_clock::now() - began)
+                                                         .count()}});
         }
         paint.image(ui.toolbarPicture->image.get(), {0, 0, float(pixelsW), float(pixelsH)}, shown);
         if (!tip)

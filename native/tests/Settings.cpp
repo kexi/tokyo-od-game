@@ -9,6 +9,7 @@
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
 #include <fstream>
+#include <set>
 #include <unistd.h>
 
 using namespace tokyo;
@@ -591,9 +592,23 @@ void checkToolbar(const Catalog& catalog) {
             "天気 is the 7th button, where toolbar.jsonl clicks at 1920 × 1080");
     const auto onFoot = toolbarLayout(fullHdSize.w, fullHdSize.h, true);
     const auto narrowOnFoot = toolbarLayout(1100, 500, true);
-    require(onFoot.cells[1].tool.action == Action::Door && fullHd.cells[1].tool.action == Action::Pilot &&
-                narrowOnFoot.cells[1].tool.action == Action::Door,
-            "on foot 自動運転's button is 乗降, as the bottom buttons had it");
+    const auto doors = [](const ToolbarLayout& layout) {
+        return std::count_if(layout.cells.begin(), layout.cells.end(),
+                             [](const ToolCell& c) { return c.tool.action == Action::Door; });
+    };
+    const auto uniqueIds = [](const ToolbarLayout& layout) {
+        std::set<std::string_view> ids;
+        for (const auto& cell : layout.cells)
+            ids.insert(cell.tool.id);
+        return ids.size() == layout.cells.size();
+    };
+    require(onFoot.wide && onFoot.cells[1].tool.action == Action::Pilot && doors(onFoot) == 1 &&
+                uniqueIds(onFoot),
+            "on foot with every button 自動運転 stays, as the Web's, and 乗降 shows once");
+    require(!narrowOnFoot.wide && narrowOnFoot.cells[1].tool.action == Action::Door &&
+                doors(narrowOnFoot) == 1 && uniqueIds(narrowOnFoot),
+            "on foot without 乗降's own button 自動運転's cell is 乗降, as the bottom buttons had it");
+    require(uniqueIds(fullHd) && uniqueIds(narrow), "no id twice, so state.toolbar finds every button by id");
 
     // When it shows, and which switches it lights.
     const City city = straightRoad();

@@ -26,8 +26,8 @@ struct ToolbarLayout {
 };
 // Where the buttons go on the HUD's logical w × h: down the right edge, between the score's plates and
 // the speedometer, in the Web's columns and order (row by row). Every button (wide) where the Web's wide
-// columns fit there, which the HUD's 1100 × 860 or more always leaves room for. On foot 自動運転's cell is
-// 乗降, as the bottom buttons the toolbar replaces had it.
+// columns fit there, which the HUD's 1100 × 860 or more always leaves room for. On foot without 乗降's own
+// button 自動運転's cell is 乗降, as the bottom buttons the toolbar replaces had it.
 ToolbarLayout toolbarLayout(float w, float h, bool walking = false);
 // Whether the HUD draws the toolbar now: on the road with the HUD and the toolbar on, hidden from the
 // driver's seat (the view keeps the windshield clear, as it does for the bottom buttons) and under an
