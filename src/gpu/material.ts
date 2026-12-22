@@ -158,12 +158,15 @@ type TargetOptions = {
   minFilter?: number;
   magFilter?: number;
   format?: number;
+  readsDepth?: boolean;
 };
 export class RenderTarget extends Resource {
   readonly texture: Texture;
 
   readonly samples: number;
   readonly depthBuffer: boolean;
+  /** Whether a shader may read its depth (shader.ts DepthNode). */
+  readonly readsDepth: boolean;
   constructor(
     public width: number,
     public height: number,
@@ -172,6 +175,7 @@ export class RenderTarget extends Resource {
     super();
     this.samples = opts.samples ?? 1;
     this.depthBuffer = opts.depthBuffer ?? true;
+    this.readsDepth = opts.readsDepth ?? false;
     this.texture = new FramebufferTexture(width, height);
     this.texture.target = this;
     this.texture.type = opts.type ?? UnsignedByteType;
