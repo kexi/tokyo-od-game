@@ -42,7 +42,7 @@ void checkTrafficDensity(const Catalog& catalog, const GraphicsSettings& standar
     require(few.cars < 1 && few.people < 1 && many.cars > 1 && many.people > 1,
             "低 (少) thins the town and 最高 (多) fills it");
 
-    // The same draws at each density: 少 stops sooner on the same sequence, 多 draws on past 普通's.
+    // The same draws at each density: 少 stops sooner on the same sequence, 多 draws exactly 普通's.
     const City city = straightRoad();
     const Pose car{{0, 0}, 0, pi / 2};
     auto spawned = [&](TrafficDensity density) {

@@ -14,7 +14,7 @@ set(nativeGraphics resolution shadows reflections bloom windows wetRoads rainGla
 # in one call (as 設定's 車・歩行者 switch does), so there is nothing to wait for.
 set(liveOnMac traffic)
 # 車と歩行者の数: the TRAFFIC step (device.ts) the Mac's own caps stand for. The Mac keeps its caps (62 cars,
-# 52 / 95 / 65 people, Traffic.cpp) at this step and scales them by the other steps' maxAiCars and
+# 52 / 95 / 65 people, Traffic.hpp) at this step and scales them by the other steps' maxAiCars and
 # crowdScale over this one's. Why not the Web's absolute numbers: the Mac spawns over 358 m rather than the
 # Web's view, so 22 cars would thin the Mac's streets on 高, and every recorded scenario (drive.jsonl,
 # ginza.jsonl, the replays' equality) was recorded on these caps.

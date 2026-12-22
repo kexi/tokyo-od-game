@@ -84,7 +84,7 @@
     "carShare": {
       "type": "number",
       "exclusiveMinimum": 0,
-      "description": "The share of the Mac's car caps (62 at a reset, 60 kept) the spawn used: device.ts TRAFFIC maxAiCars over normal's (traffic_spawned)"
+      "description": "The share of the Mac's car caps the spawn used: device.ts TRAFFIC maxAiCars over normal's. A reset spawns up to 62 at a share of at most 1 (many spawns normal's 62 and tick tops it up), tick keeps 60 at the full share (traffic_spawned)"
     },
     "peopleShare": {
       "type": "number",
