@@ -1156,6 +1156,54 @@ class Builder {
                          tex.firstGuide + uint32_t(index));
         }
     }
+    // One face of a chain's part: centre `c`, normal `n`, its right `a` (unit, square to n), half sizes
+    // along a and along n × a (up on the sides). An art face shows its cell of the chain's page, lit at
+    // night by `glow` (LitSign); a plain one the part's colour.
+    void chainFace(Mesh& mesh, F3 c, F3 n, F3 a, float ha, float hb, chain::Cell cell, uint32_t page,
+                   F4 plain, float glow) const {
+        const F3 b = simd_cross(n, a);
+        const F3 bl = c - a * ha - b * hb, br = c + a * ha - b * hb, tr = c + a * ha + b * hb,
+                 tl = c - a * ha + b * hb;
+        const bool art = cell != chain::Cell::none && page != 0;
+        const bool lit = art || glow > 0;
+        const F4 tint = lit ? F4{1, 1, 1, glow * chain::NIGHT_LIGHT} : plain;
+        mesh.quad(bl, br, tr, tl, tint, lit ? LitSign : Matte, n, art ? page : 0);
+        if (!art)
+            return;
+        // The page's v runs down: the cell's bottom row at the face's bottom, its left at the face's left
+        // seen from the front, so the lettering reads left to right (chainSpots.ts cellUv, v up).
+        const auto [u0, v0, u1, v1] = chain::cellUv(cell);
+        const std::array<F2, 4> uv{{{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
+    }
+    // The made-up chains' fronts, signs and canopies, each part a box of six faces (chainSpots.ts box).
+    void chainSpots() {
+        for (const auto& spot : city.chainSpots) {
+            const auto page = uint32_t(tex.find("chain:" + std::to_string(spot.chain)));
+            for (const auto& part : spot.parts) {
+                auto& mesh = cell(part.p, int(chain::DRAW_REACH_pc));
+                // Right of a face looking at it: up × front.
+                const F3 f = xyz(unit(part.front)), r{f.z, 0, -f.x};
+                const F3 centre = xyz(part.p, part.y + part.h * .5f);
+                const F4 plain = rgb(part.colour);
+                const auto face = [&](F3 c, F3 n, F3 a, float ha, float hb, chain::Cell art) {
+                    const bool drawn = art != chain::Cell::none && page != 0;
+                    chainFace(mesh, c, n, a, ha, hb, drawn ? art : chain::Cell::none, page, plain,
+                              drawn ? part.glow : 0.f);
+                };
+                const float w = part.w * .5f, h = part.h * .5f, d = part.d * .5f;
+                // Front and back (the back's right is the front's left), then the right and left sides.
+                face(centre + f * d, f, r, w, h, part.face);
+                face(centre - f * d, -f, -r, w, h, part.back);
+                face(centre + r * w, r, -f, d, h, part.sides);
+                face(centre - r * w, -r, f, d, h, part.sides);
+                // The top, and the under side: a canopy's lamps.
+                chainFace(mesh, centre + up * h, up, r, w, d, chain::Cell::none, 0, plain, 0);
+                chainFace(mesh, centre - up * h, -up, r, w, d, chain::Cell::none, 0, plain, part.underGlow);
+            }
+        }
+    }
     void trees() {
         Grid seen(10);
         Ring planted;
@@ -1275,6 +1323,7 @@ class Builder {
         entranceMarks();
         junctions();
         kerbItems();
+        chainSpots();
         trees();
         for (const auto& l : catalog.landmarks) {
             const auto p = l.location.p;
