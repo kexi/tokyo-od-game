@@ -29,10 +29,8 @@ import { markHeadlamp, setSignObserver, signGlow } from "./signFaceMaterial";
  * when more are wanted than fit, `sign_face_layers_short` says so (once per wanted set) and the
  * furthest faces show layer 0 and are not decoded at all.
  *
- * Upload: render/layerUpload.ts. On WebGPU the decoded ImageBitmap is copied to its layer on the
- * GPU and only that layer's mipmaps drawn; the CPU copy of the array is let go after the first
- * upload. On the WebGL 2 backend (or if three's internals changed) the pixels go into the array's
- * data and three uploads the layer (DataArrayTexture.addLayerUpdate).
+ * Upload: render/layerUpload.ts. The decoded ImageBitmap is copied to its layer on the GPU and only
+ * that layer's mipmaps drawn; the CPU copy of the array is let go after the first upload.
  * Why not an atlas (the fallback the design kept): the PoC showed layers update on r186's WebGPU,
  * and an atlas bleeds between cells in the mips and needs margins and new UVs.
  */
@@ -128,14 +126,11 @@ export class FaceLayerPool {
     if (!r || this.uploader) return;
     const uploader = layerUploader(r, this.texture);
     this.uploader = uploader;
-    if (uploader.kind === "webgpu") uploader.releaseCpuCopy();
-    if (uploader.kind === "three-fallback")
-      warn("sign_face_upload_fallback", { pool: this.options.name, reason: uploader.reason });
+    uploader.releaseCpuCopy();
     log("sign_face_pool_ready", {
       pool: this.options.name,
       size: this.options.size,
       layers: this.options.layers,
-      backend: uploader.kind,
       mb: Math.round(this.gpuBytes / 1e5) / 10,
     });
   }
@@ -189,7 +184,8 @@ export class FaceLayerPool {
       if (!next) break;
       const layer = this.slots.place(next.key);
       if (layer !== null) {
-        this.upload(uploader, layer, next.image);
+        uploader.write(layer, next.image);
+        this.uploads++;
         moved = true;
       }
       next.image.close();
@@ -224,23 +220,6 @@ export class FaceLayerPool {
         warn("sign_face_load_failed", { pool: this.options.name, key, error: String(error) });
       })
       .finally(() => this.decoding--);
-  }
-
-  private upload(uploader: LayerUploader, layer: number, image: ImageBitmap): void {
-    this.uploads++;
-    if (uploader.kind === "webgpu") {
-      uploader.write(layer, image);
-      return;
-    }
-    const { size } = this.options;
-    const canvas = new OffscreenCanvas(size, this.height);
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.drawImage(image, 0, 0);
-    const pixels = ctx.getImageData(0, 0, size, this.height).data;
-    (this.texture.image.data as Uint8Array).set(pixels, size * this.height * 4 * layer);
-    this.texture.addLayerUpdate(layer);
-    this.texture.needsUpdate = true;
   }
 }
 

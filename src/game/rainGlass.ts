@@ -25,6 +25,7 @@ import {
   type Node,
   type TextureNode,
   type WebGPURenderer,
+  KEEP_PICTURE,
 } from "../gpu";
 import {
   attribute,
@@ -1082,7 +1083,7 @@ export class RainGlass {
     for (const p of this.panes) p.proxy.matrixWorld.copy(p.source.matrixWorld);
     const layers = nearCamera.layers.mask;
     nearCamera.layers.enableAll();
-    composer.drawOver(this.paneScene, nearCamera, true);
+    composer.drawOver(this.paneScene, nearCamera, true, KEEP_PICTURE);
     nearCamera.layers.mask = layers;
   }
 

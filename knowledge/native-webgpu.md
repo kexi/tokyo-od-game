@@ -21,6 +21,9 @@ sources:
   - id: perf
     resource: scripts/qa/perf.mjs
     title: 実時間のフレーム間隔を測る QA スクリプト
+  - id: bench
+    resource: scripts/qa/perf-renderer.mjs（just measure-web-renderer、QA_BASELINE に変更前の開発サーバー）と tests/gpuRenderer.test.ts
+    title: 作り物の場面での描画のCPU時間・呼び出しの数・画素の一致と、まとめ描きの単体テスト
   - id: before
     resource: git:d72cd3f7705e6dceb7069c6bb476c42a3173809b
     title: 比較元の WebGPU 版
@@ -49,6 +52,33 @@ PR #254 を main（841 コミット先）へ載せたときの判断。
 - 同じ Mac の見比べで、さらに 3 点を直した。(1) 空からの環境光は空の画像の最後の mip（1 × 1）に `.32` を掛けていて、日陰が main の 0.4〜0.6 倍だった。`.32` を外すだけでは日陰の壁が 1.28 倍、向きを残す mip を 1 点読むだけでは上向きの面が正距円筒の極を読んで方位で 0.60〜1.16 倍に揺れた。そこで 16 × 8 の mip を法線と、そこから 45°（コサインの山の平均の角度）の 6 点で読み、コサインで重み付けして平均する（`irradiance`）。(2) 頂点色を使い、ノードからも `attribute("color")` を読む材質（首都高入口のゲート）で `color` を 2 回束ね、WGSL が「redefinition of 'color'」で拒否した。束ね済みの属性は飛ばす。(3) `normalViewGeometry`・`normalWorldGeometry` が両面材質の裏で反転し、街路樹の板が黒くなっていた。three と同じく反転しない。`check-webgpu` はゲートと同じ形の材質もコンパイルする。
 - glb の建物タイル（3D Tiles 1.1、台東区など）の属性表（EXT_structural_metadata・EXT_mesh_features）は、移植の初版（#262）で読まれず、用途・階数・無壁舎がすべて「属性なし」になった（浅草で属性つきの glb タイルが 427 → 0）。b3dm（高円寺など）のバッチテーブルは影響なし。ライブラリの属性表の読み取り（PropertyTableAccessor など）は three を import するため `src/tiles/metadata.ts` に移植し、`GLTFExtensionsPlugin` が glTF ローダーの拡張の口（`GLTFLoader.register`、three の `afterRoot` 相当）に登録する。プロパティテクスチャ・プロパティ属性は読まず、VEC・MAT の値は数の配列にする。`tests/glbTileMetadata.test.ts` が確かめる。
 - 開発サーバで src を書き換えたあとに `check-webgpu` を回すと、モジュールが `?t=` 付きで二重に読まれ、共有の uniform が倍になって「Too many shared WebGPU parameters」で落ちることがある。サーバを立ち上げ直してから測る。
+
+## 1 フレームの仕事を減らす（2026-12-22）
+
+描画のパスの順番と画は変えずに、メインスレッドの仕事と GPU のメモリ転送を減らした。
+
+- **材質の値を 1 回だけ書く。** 前は描く物ごとに材質の全部の値を書いていた。いまは同じ材質の続きで 1 ブロックを共有し、物ごとの行列だけを別のストレージバッファ（`models`、`instance_index` で引く）に置く。フラグメントが `model` を読む材質・インスタンスの属性がある物・四角形 1 枚の描画は、行列もブロックに入れる（`blockPerMesh`、`src/gpu/program.ts`）。
+- **同じ形の続きを 1 回で描く。** 不透明の物は、パイプラインと材質が同じ組の中で同じジオメトリを並べ、`firstInstance` つきの 1 回の描画にまとめる。影は、不透明の物なら材質が違ってもまとまる。組の中は近い順を保つ。透明の物の順番は変えない。
+- **状態の鍵を数にした。** 描く物ごとに長い文字列を組んで引いていたのを、1 つの整数にした（`Pipelines.state`）。同じパイプライン・バッファ・束ねはもう一度呼ばない。
+- **要らない中身を読み書きしない。** `Keep` は、パスの後で誰が何を読むかを言う（`KEEP_ALL`・`KEEP_SAMPLES`・`KEEP_PICTURE`）。後で読まない MSAA と深度は捨てる。Apple の GPU やスマホは、これをタイルのメモリから出し入れせずに済む。画面いっぱいの四角形は前の画を読まない。
+- **シェーダーをフレームの外で作る。** `compileAsync` が `createRenderPipelineAsync` を待つ。前は名前だけで、その場で同期に作っていた。
+- **行列の更新を止めた場面を尊重する。** `scene.matrixWorldAutoUpdate = false` を移植の初版（#262）が見ておらず、車内の 4 パスが毎回、街全体の行列を計算し直していた（[車内の行列更新](scene-matrix-performance.md) の対策が効いていなかった）。
+
+`just measure-web-renderer` が、この部分だけを測る。街のデータの要らない作り物の場面（箱 1,300 個・車 26 台）を、ゲームの車内視点と同じパスで描く。コンテナ（ソフトウェア GPU、160 × 100、60 フレーム、変更前 9501f48 と A B B A）の値。[^bench]
+
+| 1 フレームあたり               | 変更前 | 変更後 |
+| ------------------------------ | -----: | -----: |
+| メインスレッドの CPU 中央値 ms |  14.65 |   6.95 |
+| 同 p95 ms                      |   21.3 |   13.5 |
+| drawIndexed                    |  2,543 |    493 |
+| setVertexBuffer                |  6,792 |  1,343 |
+| setBindGroup                   |  2,852 |    139 |
+| createBindGroup                |     15 |      7 |
+| 色と深度の読み込み + 書き戻し  | 6 + 21 | 4 + 13 |
+
+3 フレーム × 64,000 値の画素は変更前と完全に一致した。
+
+作り物の場面は同じ形の箱が多く、まとめ描きに有利。実際の街の値ではない。GPU の時間はソフトウェア GPU では比べられない。
 
 ## 動作確認
 
@@ -80,6 +110,8 @@ PR #254 を main（841 コミット先）へ載せたときの判断。
 [^gpu]: [実 GPU で検査する手順](../scripts/qa/webgpu.mjs)
 
 [^tests]: [WebGPU の単体テスト](../tests/webgpu.test.ts)
+
+[^bench]: [描画だけのベンチ](../scripts/qa/perf-renderer.mjs) と [単体テスト](../tests/gpuRenderer.test.ts)
 
 [^before]: [比較元のコミット](https://github.com/kexi/tokyo-od-game/commit/d72cd3f7705e6dceb7069c6bb476c42a3173809b)
 

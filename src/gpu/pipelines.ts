@@ -6,6 +6,7 @@ import {
   NoBlending,
   type Material,
 } from "./material";
+import { InstancedBufferGeometry } from "./geometry";
 import { InstancedMesh, LineSegments, Sprite, type Mesh } from "./scene";
 import { program, type PassKind } from "./program";
 import { UniformLayout, type Node, type ShaderInputs } from "./shader";
@@ -18,14 +19,53 @@ export type Surface = {
   kind: PassKind;
   display: boolean;
   fog: Node | null;
+  /** Its number in Pipelines, filled in by the first draw. */
+  id?: number;
 };
-type Compiled = { pipeline: GPURenderPipeline; layout?: GPUBindGroupLayout };
-export type DrawState = Compiled & {
+/** One pipeline, shared by every material whose program and fixed state come out the same. */
+class Compiled {
+  private made?: GPURenderPipeline;
+  private pending?: Promise<void>;
+  constructor(
+    readonly id: number,
+    private readonly device: GPUDevice,
+    private readonly descriptor: GPURenderPipelineDescriptor,
+    readonly layout?: GPUBindGroupLayout,
+  ) {}
+  /** For a draw: made at once, on the GPU's own time, when nobody asked for it before. */
+  get pipeline() {
+    return (this.made ??= this.device.createRenderPipeline(this.descriptor));
+  }
+  /**
+   * Built off the frame's path (createRenderPipelineAsync), for compileAsync. A pipeline that a draw
+   * needs before this is done is made a second time there; both are the same to the GPU. A refused
+   * one resolves too: the draw then makes it again and its error reaches the log as any other.
+   */
+  ready(): Promise<void> {
+    if (this.made) return Promise.resolve();
+    this.pending ??= this.device.createRenderPipelineAsync(this.descriptor).then(
+      (pipeline) => void (this.made ??= pipeline),
+      () => void this.pipeline,
+    );
+    return this.pending;
+  }
+}
+export type DrawState = {
+  compiled: Compiled;
   names: string[];
   inputs: ShaderInputs;
   views: GPUTextureView[];
   group?: GPUBindGroup;
   fog: Node | null;
+  /** The parameters hold the mesh's matrix too: no two meshes share a block. */
+  blockPerMesh: boolean;
+  /** false: the program reads nothing of the material, whatever block is bound. */
+  readsParams: boolean;
+  /** Bytes of a draw's parameters, rounded up to a dynamic offset's alignment. */
+  stride: number;
+  /** The material as this was built for: another version or map needs another program. */
+  version: number;
+  map: number | undefined;
 };
 
 const factor = (value: number) => (value ? "one" : "zero");
@@ -46,9 +86,20 @@ function blendState(m: Material): GPUBlendState | undefined {
   };
 }
 
+/** Whether a transform turns the triangles over (a negative determinant of its 3 × 3 part). */
+function mirrors(e: ArrayLike<number>) {
+  return (
+    e[0] * (e[5] * e[10] - e[6] * e[9]) -
+      e[4] * (e[1] * e[10] - e[2] * e[9]) +
+      e[8] * (e[1] * e[6] - e[2] * e[5]) <
+    0
+  );
+}
+
 export class Pipelines {
   readonly shared = new UniformLayout();
-  private byMaterial = new WeakMap<Material, Map<string, DrawState>>();
+  private byMaterial = new WeakMap<Material, Map<number, DrawState>>();
+  private surfaces = new Map<string, number>();
   private compiled = new Map<string, Compiled>();
   private layouts = new Map<string, { pipeline: GPUPipelineLayout; textures?: GPUBindGroupLayout }>();
   private modules = new Map<string, GPUShaderModule>();
@@ -63,6 +114,7 @@ export class Pipelines {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: "comparison" } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: {} },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, sampler: {} },
+        { binding: 6, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } },
       ],
     });
   }
@@ -90,38 +142,62 @@ export class Pipelines {
     this.layouts.set(key, result);
     return result;
   }
+  /** A small number for what of a surface picks the pipeline (the fog is compared by itself). */
+  private surfaceId(s: Surface) {
+    const key = `${s.kind}/${s.format}/${s.samples}/${+s.depth}/${+s.display}/${+!!s.fog}`;
+    let id = this.surfaces.get(key);
+    if (id === undefined) {
+      id = this.surfaces.size;
+      this.surfaces.set(key, id);
+    }
+    return id;
+  }
+  /**
+   * The pipeline and inputs that draw this mesh with this material on this surface. Asked for every
+   * draw of every pass, so what decides is packed into one number instead of being spelled out.
+   */
   state(mesh: Mesh, m: Material, s: Surface): DrawState {
+    s.id ??= this.surfaceId(s);
     const instanced = mesh instanceof InstancedMesh;
+    const sprite = mesh instanceof Sprite;
     const lines = mesh instanceof LineSegments || m.wireframe;
     const a = mesh.geometry.attributes;
-    const features =
+    // The left and right wheels share both their material and geometry, but one is mirrored.
+    const mirrored = s.kind === "mesh" && !lines && !sprite && mirrors(mesh.matrixWorld.elements);
+    const fixedSprite = sprite && !m.sizeAttenuation;
+    const key =
       (a.normal ? 1 : 0) +
       (a.uv ? 2 : 0) +
       (instanced ? 4 : 0) +
       (instanced && mesh.instanceColor ? 8 : 0) +
-      (mesh instanceof Sprite ? 16 : 0) +
+      (sprite ? 16 : 0) +
       (lines ? 32 : 0) +
-      (m.vertexColors ? (a.color?.itemSize ?? 0) * 64 : 0);
-    // The left and right wheels share both their material and geometry, but one is mirrored.
-    const mirrored =
-      s.kind === "mesh" && !lines && !(mesh instanceof Sprite) && mesh.matrixWorld.determinant() < 0;
-    const fixedSprite = mesh instanceof Sprite && !m.sizeAttenuation;
-    const flags = `${s.kind}/${s.format}/${s.samples}/${+s.depth}/${+s.display}/${features}/${m.side}/${+m.transparent}/${m.blending}/${+m.depthWrite}/${+m.depthTest}/${+m.wireframe}/${+mirrored}/${+fixedSprite}`;
-    const key = `${flags}/${m.version}/${m.map?.id}/${+!!s.fog}`;
+      (m.vertexColors ? (a.color?.itemSize ?? 0) << 6 : 0) + // 3 bits
+      (mirrored ? 1 << 9 : 0) +
+      (fixedSprite ? 1 << 10 : 0) +
+      (mesh.geometry instanceof InstancedBufferGeometry ? 1 << 19 : 0) +
+      (m.transparent ? 1 << 11 : 0) +
+      (m.depthWrite ? 1 << 12 : 0) +
+      (m.depthTest ? 1 << 13 : 0) +
+      (m.wireframe ? 1 << 14 : 0) +
+      (m.side << 15) + // 2 bits
+      (m.blending << 17) + // 2 bits
+      s.id * (1 << 20);
     let states = this.byMaterial.get(m);
     if (!states) {
       states = new Map();
       this.byMaterial.set(m, states);
     }
     const found = states.get(key);
-    if (found && found.fog === s.fog) return found;
-    const { code, names, buffers, inputs } = program(mesh, m, s.kind, s.fog, s.display, this.shared);
+    if (found && found.fog === s.fog && found.version === m.version && found.map === m.map?.id) return found;
+    const built = program(mesh, m, s.kind, s.fog, s.display, this.shared);
+    const { code, names, buffers, inputs } = built;
     const shadow = s.kind === "shadow";
     const cutsShadow = shadow && (m.alphaTest > 0 || m.maskNode !== null);
     const blend = blendState(m);
     const slope = m.polygonOffset ? m.polygonOffsetFactor : 0;
     const bias = m.polygonOffset ? Math.round(m.polygonOffsetUnits) : 0;
-    const compiledKey = flags + JSON.stringify([blend, bias, slope, buffers, m.colorWrite]) + code;
+    const compiledKey = key + JSON.stringify([blend, bias, slope, buffers, m.colorWrite]) + code;
     let compiled = this.compiled.get(compiledKey);
     if (!compiled) {
       const layout = this.layout(inputs);
@@ -131,7 +207,7 @@ export class Pipelines {
         module = this.device.createShaderModule({ code, label });
         this.modules.set(code, module);
       }
-      const pipeline = this.device.createRenderPipeline({
+      const descriptor: GPURenderPipelineDescriptor = {
         label,
         layout: layout.pipeline,
         vertex: { module, buffers },
@@ -165,17 +241,28 @@ export class Pipelines {
               depthBiasSlopeScale: lines ? 0 : slope,
             }
           : undefined,
-      });
-      compiled = { pipeline, layout: layout.textures };
+      };
+      compiled = new Compiled(this.compiled.size, this.device, descriptor, layout.textures);
       this.compiled.set(compiledKey, compiled);
     }
-    const result = { ...compiled, names, inputs, views: [], fog: s.fog };
-    if (states.size >= 12) states.clear();
+    const result = {
+      compiled,
+      names,
+      inputs,
+      views: [],
+      fog: s.fog,
+      blockPerMesh: built.blockPerMesh,
+      readsParams: built.readsParams,
+      stride: Math.ceil((inputs.slots * 16) / 256) * 256,
+      version: m.version,
+      map: m.map?.id,
+    };
     states.set(key, result);
     return result;
   }
   bind(state: DrawState, images: Images, material: Material) {
-    if (!state.layout) return;
+    const { layout } = state.compiled;
+    if (!layout) return;
     const textures = state.inputs.textures;
     let changed = !state.group;
     for (let i = 0; i < textures.length; i++) {
@@ -194,7 +281,7 @@ export class Pipelines {
           { binding: entries.length + 1, resource: sampler },
         );
       }
-      state.group = this.device.createBindGroup({ layout: state.layout, entries });
+      state.group = this.device.createBindGroup({ layout, entries });
     }
     return state.group;
   }

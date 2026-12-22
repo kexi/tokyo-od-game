@@ -43,16 +43,20 @@ function set(a: Float32Array, o: number, value: number | Color | Vector2 | Vecto
   a[o + 2] = value.z;
   if (value instanceof Vector4) a[o + 3] = value.w;
 }
+/**
+ * A material's values, as the program reads them from `params`. Of the mesh it holds the matrix
+ * (read there only by a program with a block per mesh), whether it takes shadows and a sprite's centre.
+ */
 export function drawData(a: Float32Array, offset: number, mesh: Mesh, m: Material, inputs: ShaderInputs) {
-  mesh.matrixWorld.toArray(a, offset);
+  a.set(mesh.matrixWorld.elements, offset);
+  a[offset + 27] = Number(mesh.receiveShadow);
+  if (mesh instanceof Sprite) set(a, offset + 28, mesh.center);
   rgb(a, offset + 16, m.color);
   a[offset + 19] = m.opacity;
   rgb(a, offset + 20, m.emissive, m.emissiveIntensity);
   a[offset + 24] = m.roughness;
   a[offset + 25] = m.metalness;
   a[offset + 26] = m.alphaTest;
-  a[offset + 27] = Number(mesh.receiveShadow);
-  if (mesh instanceof Sprite) set(a, offset + 28, mesh.center);
   a[offset + 30] = m.normalScale.x;
   a[offset + 31] = m.normalScale.y;
   a[offset + 32] = m.clearcoat;

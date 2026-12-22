@@ -14,17 +14,6 @@ import { RoadGraph, type RoadLine } from "../src/world/roads";
  * car under the asphalt (2026-12-13, 737538573:0 near ?start=35.65978,139.73680).
  */
 
-// roadSurface.ts loads its asphalt maps at import; Node has no image to decode (as
-// tests/roadModelInvariance.test.ts stubs them), and the triangles do not depend on them.
-vi.mock("three", async (importOriginal) => {
-  const three = await importOriginal<typeof import("../src/gpu")>();
-  class StubLoader {
-    load() {
-      return new three.Texture();
-    }
-  }
-  return { ...three, TextureLoader: StubLoader };
-});
 vi.stubGlobal("document", {
   createElement: () => ({ width: 0, height: 0, getContext: () => null }),
 });

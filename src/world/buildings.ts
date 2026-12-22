@@ -500,8 +500,8 @@ export class Buildings {
 
   /**
    * Build the near façade's stand-ins again for the scene as play starts (the loading screen's
-   * precompile waits for it): its lights, fog and environment are in three's key, and the first
-   * build ran when the tileset arrived. Never rejects, as prepareFacades.
+   * precompile waits for it): its fog is in the shader, and the first build ran when the tileset
+   * arrived. Never rejects, as prepareFacades.
    */
   precompile(): Promise<void> {
     return this.shaderWork.run(() => this.prepareFacades(true));
@@ -510,8 +510,7 @@ export class Buildings {
   /**
    * Build the near façade's stand-ins (facadeShaderLayouts.ts) unless they are built for the
    * materials as they are (`again`: whatever they are). Every caller runs it on shaderWork, as the
-   * tiles' preparations: a tile compiled at the same time would build a stand-in's key itself, and
-   * three would drop the key from its cache when that tile goes (FacadeShaderLayouts). Never rejects:
+   * tiles' preparations, so a tile never builds what a stand-in is building. Never rejects:
    * a failure is logged, and the next tile's preparation tries again.
    */
   private prepareFacades(again = false): Promise<void> {
@@ -1150,9 +1149,8 @@ export class Buildings {
 
     // The stand-ins first when the tileset arrives, ahead of every tile's preparation on shaderWork:
     // its tiles' models are still to download, parse and get their façade in the worker, so the first
-    // tile finds its layout built and waits for none of it. Why not at construction: the scene's
-    // environment (in three's key) is set by the first frames, so the build would hold a key no tile
-    // uses. Also not only in precompile: a load with シェーダーの事前作成 off never runs that.
+    // tile finds its layout built and waits for none of it. Why not at construction: the scene's fog
+    // (in the shader) is set by then only if the environment came first. Also not only in precompile: a load with シェーダーの事前作成 off never runs that.
     tiles.addEventListener("load-tileset", () => void this.shaderWork.run(() => this.prepareFacades()));
     tiles.addEventListener("load-model", ({ scene, tile }) => {
       // Here, not in the preparation: the loader records `engineData.metadata` after it.
