@@ -1,4 +1,4 @@
-import { RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from "../gpu";
+import type { Texture } from "../gpu";
 import {
   clamp,
   length,
@@ -9,6 +9,7 @@ import {
   smoothstep,
   texture,
   uniform,
+  vec3,
 } from "../gpu/shader";
 import type { Node } from "../gpu";
 import pavingUrl from "../../assets/ground/textures/ground_paving.jpg?url";
@@ -17,6 +18,7 @@ import soilUrl from "../../assets/ground/textures/ground_soil.jpg?url";
 import gravelUrl from "../../assets/ground/textures/ground_gravel.jpg?url";
 import asphaltUrl from "../../assets/road/textures/asphalt_albedo.jpg?url";
 import { valueNoise } from "../render/shaderMath";
+import { groundTile, groundWear, wornGround } from "./groundWear";
 
 /**
  * The land off the road: near the camera the terrain draws a ground material (paving, lawn, school
@@ -36,19 +38,7 @@ export const GROUND_FAR_M = 520;
 /** 1 draws the materials, 0 the photo alone everywhere (main.ts ?ground=photo, for comparing). */
 export const groundDetail = uniform(1);
 
-/**
- * Why not load in Node: the tests build terrain materials without a DOM (or with a stub of one),
- * and TextureLoader needs one; an empty texture keeps the material's shape (and its program key) the same.
- */
-function tile(url: string): Texture {
-  // Some tests stub a partial `document`; the loader needs createElementNS.
-  const isBrowser = typeof document !== "undefined" && typeof document.createElementNS === "function";
-  const t = isBrowser ? new TextureLoader().load(url) : new Texture();
-  t.wrapS = t.wrapT = RepeatWrapping;
-  t.anisotropy = 8;
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
+const tile = (url: string) => groundTile(url, true);
 
 let tiles: Record<"paving" | "grass" | "soil" | "gravel" | "asphalt", Texture> | null = null;
 /** Loaded on the first terrain material, once, and shared by every chunk (one program). */
@@ -135,7 +125,7 @@ const share = (w: Node<"float">) => clamp(w, 0, 1);
  * The ground's colour: the material mix near the camera, the photo far away.
  * Repetition: each tile is drawn with a slow brightness variation (40–250 m value noise), and the
  * lawn and the paving with a second, larger sample of themselves, so the 4 m tile does not read as
- * a grid.
+ * a grid. Cracks, oil, damp and mended places lie over it by where the ground is (groundWear.ts).
  */
 export function groundColour(photo: Node<"vec3">, weights: GroundWeights): Node<"vec3"> {
   const t = groundTiles();
@@ -145,14 +135,18 @@ export function groundColour(photo: Node<"vec3">, weights: GroundWeights): Node<
   const twice = (tex: Texture, part: number) =>
     mix(sample(tex), texture(tex, uv.mul(0.23).add(0.37)).rgb, part);
   const grass = twice(t.grass, 0.4);
-  const paving = twice(t.paving, 0.35);
+  const paving = twice(t.paving, 0.2);
   // A weighted sum: the shares add up to 1 with paving taking what the others leave.
   const others = share(weights.asphalt)
     .add(share(weights.gravel))
     .add(share(weights.soil))
     .add(share(weights.grass));
+  const wear = groundWear();
+  const pavingShare = clamp(others.oneMinus(), 0, 1);
+  // Concrete goes green where it stays damp, most of all in old places.
+  const moss = smoothstep(0.93, 0.8, wear.tone).mul(wear.age).mul(0.35).mul(pavingShare);
   const ground = paving
-    .mul(clamp(others.oneMinus(), 0, 1))
+    .mul(pavingShare)
     .add(sample(t.asphalt).mul(share(weights.asphalt)))
     .add(sample(t.gravel).mul(share(weights.gravel)))
     .add(sample(t.soil).mul(share(weights.soil)))
@@ -164,5 +158,10 @@ export function groundColour(photo: Node<"vec3">, weights: GroundWeights): Node<
     .mul(0.18)
     .add(1);
   const near = smoothstep(GROUND_FAR_M, GROUND_NEAR_M, length(positionView)).mul(groundDetail);
-  return mix(photo, ground.mul(macro), near);
+  // Earth and lawn do not crack, nor does oil stay on them: there only the tone changes.
+  const hard = clamp(pavingShare.add(share(weights.asphalt)), 0, 1);
+  // Nor are they mended with asphalt: the tile's darkest places are left out.
+  const tone = mix(max(wear.tone, 0.86), wear.tone, hard);
+  const worn = wornGround(mix(ground, vec3(0.055, 0.075, 0.035), moss).mul(macro), { ...wear, tone }, hard);
+  return mix(photo, worn, near);
 }

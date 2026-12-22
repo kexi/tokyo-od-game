@@ -79,6 +79,7 @@ import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import { lampLight } from "./nightSpill";
+import { weathered } from "./streetWear";
 import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
@@ -1423,7 +1424,10 @@ export class StreetLights {
     private readonly scene: Scene,
     private readonly world: RAPIER.World,
     private readonly deps: StreetLightDeps,
-  ) {}
+  ) {
+    // Zinc that has stood in the traffic: grey runs, dirt at the foot, a little rust.
+    weathered(this.metalMaterial, { dirt: 0.8, rust: 0.3 });
+  }
 
   get count(): number {
     return this.lamps.length;
