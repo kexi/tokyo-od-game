@@ -1,6 +1,7 @@
 import type { Vector3 } from "../gpu";
 import type { Route } from "../game/navigation";
 import type { Violation, ViolationKind } from "../game/traffic";
+import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { AppliedRegulations } from "../world/regulations";
 import type { RoadGraph, RoadHit } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
@@ -43,6 +44,10 @@ export type RuleContext = {
   routeAt: number;
   /** The other vehicles the traffic drives (adopted buses and bicycles included). */
   others: readonly RuleVehicle[];
+  /** The people on foot on, or about to step onto, a crossing near the car (第38条). */
+  walkers: readonly CrosswalkWalker[];
+  /** The car's middle is on a 歩道 (PLATEAU's or the planned one) and on no street's carriageway. */
+  onPavement: boolean;
   /** When the horn last sounded (game ms; −Infinity: not yet). */
   hornAt: number;
 };
@@ -58,7 +63,13 @@ export type RuleVehicle = {
   speed: number;
   /** vehicleModels.ts kind (null: an ordinary car): "bus", "bicycle", … */
   kind: string | null;
+  /** Half its length (m); an ordinary car's where absent. */
+  half?: number;
 };
+
+/** Half an ordinary car's length (m), for a vehicle whose own is not given. */
+const OTHER_HALF_M = 2.25;
+export const halfOf = (o: RuleVehicle): number => o.half ?? OTHER_HALF_M;
 
 /** What a rule found at a step. */
 export type RuleEvent =
@@ -107,6 +118,11 @@ export const RULE_IDS = [
   "horn",
   "noCrossing",
   "railCrossing",
+  "crosswalk",
+  "boxBlocked",
+  "tailgating",
+  "junctionYield",
+  "sidewalkDriving",
 ] as const;
 export type RuleId = (typeof RULE_IDS)[number];
 
