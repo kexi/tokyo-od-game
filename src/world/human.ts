@@ -11,6 +11,7 @@ import {
 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
+import { lookFor, PLAIN_LOOK, type HumanLook } from "./humanLook";
 
 export type HumanColors = { shirt: number; pants: number; skin: number; hair: number; umbrella: number };
 
@@ -25,31 +26,37 @@ export type HumanModel = {
   arms: [Group, Group];
   forearms: [Group, Group];
   umbrella: Group;
+  /** A skirt, widened front and back with the step (its origin is the waist). */
+  skirt?: Object3D;
+  /** How far (rad) the arms hang out from the sides: the figure's shoulders are inside its hips' width. */
+  splay?: number;
 };
 
 /**
- * Pedestrians modelled in Blender by scripts/blender/human.py (public/models/human.glb): torso,
- * head and three hair styles, plus two-part arms and legs whose origins are the joint pivots
- * (shoulder, elbow, hip, knee).
- * Textures are white-based greyscale, so each person's colours are material tints.
+ * Pedestrians modelled in Blender by scripts/blender/human.py (public/models/human.glb): three
+ * tops, trousers in two cuts, a skirt, two heads, five heads of hair and a backpack; the arms and
+ * legs are in two parts whose origins are the joint pivots (shoulder, elbow, hip, knee). humanLook.ts
+ * says who wears what. Textures are white-based, so each person's colours are material tints.
  */
 const PARTS = [
-  "Torso",
+  ...(["", "Knit", "Jacket"] as const).flatMap(
+    (top) =>
+      [`Torso${top}`, `UpperArm${top}L`, `UpperArm${top}R`, `Forearm${top}L`, `Forearm${top}R`] as const,
+  ),
+  ...(["", "Slim"] as const).flatMap(
+    (cut) => [`Thigh${cut}L`, `Thigh${cut}R`, `Shin${cut}L`, `Shin${cut}R`] as const,
+  ),
+  "Skirt",
   "Head",
+  "HeadSoft",
   "HairShort",
+  "HairCrop",
+  "HairBob",
   "HairLong",
   "HairBun",
-  "UpperArmL",
-  "UpperArmR",
-  "ForearmL",
-  "ForearmR",
-  "ThighL",
-  "ThighR",
-  "ShinL",
-  "ShinR",
+  "Backpack",
 ] as const;
 type PartName = (typeof PARTS)[number];
-const HAIR: PartName[] = ["HairShort", "HairLong", "HairBun"];
 let parts: Record<PartName, Object3D> | null = null;
 
 /** Loads human.glb once; createHuman needs it to have resolved. */
@@ -74,9 +81,19 @@ export async function loadHumanModels(): Promise<void> {
 
 // Tinted copies of the template materials, shared by everyone wearing the same colour.
 const tinted = new Map<string, Material>();
-function tint(m: Material, colors: HumanColors): Material {
-  const color = { Skin: colors.skin, Shirt: colors.shirt, Pants: colors.pants, Hair: colors.hair }[m.name];
-  if (color === undefined) return m; // shoes keep their own colours
+function tint(m: Material, colors: HumanColors, look: Readonly<HumanLook>): Material {
+  const color = {
+    Skin: colors.skin,
+    Shirt: colors.shirt,
+    Knit: colors.shirt,
+    Jacket: look.suit ?? colors.shirt,
+    Pants: look.skirt ? look.tights : (look.suit ?? colors.pants),
+    Skirt: colors.pants,
+    Shoes: look.shoes,
+    Hair: colors.hair,
+    Bag: look.bag,
+  }[m.name];
+  if (color === undefined) return m; // the shirt and tie behind a jacket keep their own colours
   const key = `${m.name}:${color}`;
   let t = tinted.get(key);
   if (!t) {
@@ -99,20 +116,35 @@ const umbrellaMaterial = (color: number) => {
 };
 const shaftMaterial = new MeshStandardMaterial({ color: 0x222222, roughness: 0.5 });
 
-/** Person (~1.7 m × height) with pivoting limbs for a walk cycle. Feet at y = 0, facing +Z. */
-export function createHuman(colors: HumanColors, height = 1, variant = 0): HumanModel {
+const ARM_SPLAY = 0.06;
+
+/**
+ * Person (~1.76 m × height) with pivoting limbs for a walk cycle. Feet at y = 0, facing +Z. `variant` is
+ * whose look they have (humanLook.ts lookFor); without one, the plain figure in the given colours.
+ */
+export function createHuman(
+  colors: HumanColors,
+  height = 1,
+  variant?: number,
+  options: { rides?: boolean } = {},
+): HumanModel {
   if (!parts) throw new Error("loadHumanModels() has not finished");
+  const look = variant === undefined ? PLAIN_LOOK : lookFor(variant, options.rides);
   const root = new Group();
   const clone = (name: PartName) => {
     const o = parts?.[name].clone(true) as Object3D;
     o.traverse((m) => {
-      if (m instanceof Mesh) m.material = tint(m.material as Material, colors);
+      if (m instanceof Mesh) m.material = tint(m.material as Material, colors, look);
     });
     return o;
   };
   const body = new Group();
   root.add(body);
-  body.add(clone("Torso"), clone("Head"), clone(HAIR[Math.abs(variant) % HAIR.length]));
+  body.add(clone(`Torso${look.top}`), clone(look.head), clone(look.hair));
+  if (look.backpack) body.add(clone("Backpack"));
+  const skirt = look.skirt ? clone("Skirt") : undefined;
+  if (skirt) body.add(skirt);
+  body.scale.x = look.width;
   // Each part keeps its joint as the group origin, so rotation.x bends that joint; the lower
   // part hangs from the upper one at the offset between their pivots.
   const joint = (name: PartName, parent: Group, parentPivot: Group | null) => {
@@ -126,10 +158,16 @@ export function createHuman(colors: HumanColors, height = 1, variant = 0): Human
     return pivot;
   };
   const upper = (name: PartName) => joint(name, body, null);
-  const arms: [Group, Group] = [upper("UpperArmR"), upper("UpperArmL")];
-  const legs: [Group, Group] = [upper("ThighR"), upper("ThighL")];
-  const forearms: [Group, Group] = [joint("ForearmR", arms[0], arms[0]), joint("ForearmL", arms[1], arms[1])];
-  const shins: [Group, Group] = [joint("ShinR", legs[0], legs[0]), joint("ShinL", legs[1], legs[1])];
+  const arms: [Group, Group] = [upper(`UpperArm${look.top}R`), upper(`UpperArm${look.top}L`)];
+  const legs: [Group, Group] = [upper(`Thigh${look.legs}R`), upper(`Thigh${look.legs}L`)];
+  const forearms: [Group, Group] = [
+    joint(`Forearm${look.top}R`, arms[0], arms[0]),
+    joint(`Forearm${look.top}L`, arms[1], arms[1]),
+  ];
+  const shins: [Group, Group] = [
+    joint(`Shin${look.legs}R`, legs[0], legs[0]),
+    joint(`Shin${look.legs}L`, legs[1], legs[1]),
+  ];
 
   const umbrella = new Group();
   const canopy = new Mesh(new ConeGeometry(0.55, 0.25, 12, 1, true), umbrellaMaterial(colors.umbrella));
@@ -142,7 +180,7 @@ export function createHuman(colors: HumanColors, height = 1, variant = 0): Human
   root.add(umbrella);
 
   root.scale.setScalar(height);
-  return { root, body, legs, shins, arms, forearms, umbrella };
+  return { root, body, legs, shins, arms, forearms, umbrella, skirt, splay: ARM_SPLAY };
 }
 
 /**
@@ -166,13 +204,18 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
     h.shins[k].rotation.x = isMoving ? 0.08 + swing * (0.9 + run * 0.8) : 0.03;
     const armSwing = hipAmp * (0.7 + run * 0.3) * Math.sin(p);
     // Whole rotations, not just .x: poseFilming turns the arms about every axis.
-    h.arms[k].rotation.set(armSwing, 0, 0);
+    h.arms[k].rotation.set(armSwing, 0, (k === 0 ? -1 : 1) * (h.splay ?? 0));
     // Forearms bend forward (negative); more on the forward swing and when running.
     h.forearms[k].rotation.set(
       isMoving ? -(0.2 + 0.25 * Math.max(0, -Math.sin(p)) + run * 1.1) : -0.08,
       0,
       0,
     );
+  }
+  if (h.skirt) {
+    // As far out as the knee pushes it: the thigh is 0.42 m and 0.065 m thick, the hem 0.235 m deep.
+    const reach = 0.46 * Math.sin(Math.abs(h.legs[0].rotation.x)) + 0.065;
+    h.skirt.scale.z = Math.max(1, reach / 0.235);
   }
   if (holdingUmbrella) {
     h.arms[0].rotation.x = -0.45;
@@ -187,10 +230,10 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
 
 /**
  * Where a phone held up to film sits, in the body's frame (before the height scale): in front of
- * the face, about 30 cm out, at the chin (head centre 1.665), so the eyes look down onto it.
+ * the face, about 30 cm out, at the chin (1.527; the eyes are at 1.641), so the eyes look down onto it.
  */
 export const FILM_GRIP = new Vector3(0, 1.52, 0.32);
-// human.py: the hand's centre is 0.585 below the shoulder and the elbow 0.27, so 0.315 from elbow.
+// figure.py: the hand's centre is 0.585 below the shoulder and the elbow 0.27, so 0.315 from elbow.
 const HAND_REACH = 0.315;
 // Hand centres just beyond the phone's short ends (147 mm long in landscape), a little below and
 // on the camera side: fingers wrap round the edges and the back, so the screen stays in view.

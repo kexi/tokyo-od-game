@@ -72,6 +72,7 @@ def material(
     tint=None,
     double_sided=False,
     alpha=1.0,
+    normal=None,
 ):
     """Principled material. `emissive` = hex colour, or True to light it with the texture.
     `tint` multiplies the texture (glTF baseColorFactor), e.g. the face texture's skin tone.
@@ -111,6 +112,13 @@ def material(
             nt.links.new(rnd.outputs[0], b.inputs["Alpha"])
     elif tint is not None:
         b.inputs["Base Color"].default_value = lin(tint)
+    if normal:
+        relief = nt.nodes.new("ShaderNodeTexImage")
+        relief.image = image(normal, tex_dir)
+        relief.image.colorspace_settings.name = "Non-Color"
+        way = nt.nodes.new("ShaderNodeNormalMap")
+        nt.links.new(relief.outputs["Color"], way.inputs["Color"])
+        nt.links.new(way.outputs["Normal"], b.inputs["Normal"])
     if alpha < 1:
         b.inputs["Alpha"].default_value = alpha
         m.surface_render_method = "BLENDED"  # glTF alphaMode BLEND

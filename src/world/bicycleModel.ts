@@ -78,7 +78,7 @@ const CRANK_PARK_RATE = BICYCLE_CRANK_PARK_RATE.value;
  */
 export const RIDER_LIMBS = {
   hipY: 0.86,
-  shoulderX: 0.235,
+  shoulderX: 0.185,
   shoulderY: 1.4,
   thigh: [-0.42, 0.012],
   shin: [-0.44, 0.043],
