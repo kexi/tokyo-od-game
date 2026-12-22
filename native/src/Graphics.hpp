@@ -33,6 +33,9 @@ GraphicsSettings withPreset(int preset);
 GraphicsSettings withItem(GraphicsSettings s, std::string_view key, std::string_view value);
 // The row's next option, back to the first after the last: the 設定 row's click.
 GraphicsSettings nextOption(GraphicsSettings s, std::string_view key);
+// The next preset in graphics.ts's order (最高 → 高 → 中 → 低 → 最高), カスタム going to the first: the
+// 画質 screen's プリセット cell. カスタム is never chosen, as the Web's select has it disabled.
+GraphicsSettings nextPreset(const GraphicsSettings& s);
 // Whether going from `loaded` (the launch's settings) to `now` changed a row that only takes effect
 // on the next launch (graphics.ts needsReload).
 bool needsRestart(const GraphicsSettings& loaded, const GraphicsSettings& now);
@@ -46,6 +49,26 @@ Json toJson(const GraphicsSettings& s);
 std::string changedRows(const GraphicsSettings& before, const GraphicsSettings& after);
 // The drawable's pixel budget the resolution row gives (fitWindow keeps the window's aspect).
 Resolution renderTarget(const GraphicsSettings& s);
+// 影: the sun's shadow map in texels, 0 when off (device.ts: shadows !== "off", shadowMapSize).
+int shadowMapSize(const GraphicsSettings& s);
+// アンチエイリアス: whether the renderer draws with 4× MSAA (device.ts antialias: g.antialias === "on").
+// Read when the renderer is made, so a change waits for the next launch (the row's restart).
+bool antialiasOn(const GraphicsSettings& s);
+// フロントガラスの雨粒: whether the windshield's drops are simulated and drawn (cockpit.ts).
+bool rainGlassOn(const GraphicsSettings& s);
+// The 画質 of a whole drive.json: its graphics object (parseGraphics), and for a row that object does
+// not hold, the key an earlier Mac saved it under at the top level (bloom, rainGlass) before the row
+// joined the 画質, then the stored preset's value. Shared by the launch's restore and savedGraphics,
+// which reads the file before the renderer is made.
+GraphicsSettings storedGraphics(const Json& save);
+// The 画質 of the save at `path` (version 1, as Game::restore reads it), the default without a readable
+// one: the desktop makes its renderer, whose アンチエイリアス is fixed, before the save is restored.
+GraphicsSettings savedGraphics(const fs::path& path);
+// The preset's name, カスタム when none matches.
+std::string presetName(const GraphicsSettings& s);
+// The 画質 screen's value of a row (an index into graphics::items): the option's name, and for the
+// resolution the lines after it ("高  1080p", "高精細  1620p"), as the names say no pixels.
+std::string optionName(const GraphicsSettings& s, int item);
 // The 設定 row's value: the preset's name (or カスタム) and the lines of the resolution, "高  1080p".
 std::string graphicsSummary(const GraphicsSettings& s);
 } // namespace tokyo

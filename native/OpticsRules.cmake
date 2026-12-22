@@ -89,7 +89,6 @@ foreach(value label IN ZIP_LISTS bloomNames bloomLabels)
 endforeach()
 string(APPEND header "};\n")
 string(APPEND header "inline constexpr int defaultBloom = ${bloomDefault};\n")
-string(APPEND header "inline constexpr char bloomLabel[] = \"${bloomLabel}\";\n")
 
 # 画質 › ブラー: each option's strength from motionBlur.ts STRENGTH, and the blur's own values
 # (motionBlur.ts update and build, and the vanishing point main.ts places with them).

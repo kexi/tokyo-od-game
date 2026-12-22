@@ -8,7 +8,7 @@
 read_rules(graphicsTs graphics)
 read_rules(japanese i18n/ja)
 
-set(nativeGraphics resolution)
+set(nativeGraphics resolution shadows bloom rainGlass antialias)
 # Rows the Web applies on its next load (onReload) that the Mac applies at once.
 set(liveOnMac traffic)
 # The Mac's own step above 最高: 2880 × 1620 (2.25 × 1280 × 720), the 高精細 of the Mac's earlier
@@ -17,6 +17,9 @@ set(liveOnMac traffic)
 set(macOptions_resolution "2.25=高精細")
 # Rows whose values are numbers (解像度: a factor of 1280 × 720), each value checked to read as one.
 set(numericGraphics resolution)
+# Rows whose values are a size in texels or off (影: the sun's shadow map), read by Graphics.cpp's
+# shadowMapSize.
+set(sizeGraphics shadows)
 # 高 rather than graphics.ts defaultGraphics' 最高 for a computer: 高 draws what the Mac drew before
 # the presets (1920 × 1080, which --smoke requires of the first drawable), and 最高's 1440p would
 # change every saved QA picture.
@@ -154,6 +157,9 @@ foreach(key IN LISTS nativeGraphics)
         if(key IN_LIST numericGraphics AND NOT value MATCHES "^[0-9]+([.][0-9]+)?$")
             message(FATAL_ERROR "The ${key} row's option ${value} in graphics.ts is not a number")
         endif()
+        if(key IN_LIST sizeGraphics AND NOT value MATCHES "^([1-9][0-9]*|off)$")
+            message(FATAL_ERROR "The ${key} row's option ${value} in graphics.ts is neither a size nor off")
+        endif()
         if(value IN_LIST values)
             message(FATAL_ERROR "The ${key} row has ${value} twice (graphics.ts or macOptions_${key})")
         endif()
@@ -199,19 +205,40 @@ foreach(id IN LISTS presetIds)
             message(FATAL_ERROR "PRESETS.${id}.${key} ${CMAKE_MATCH_1} is not an option of the ${key} row")
         endif()
         string(APPEND chosen "\"${CMAKE_MATCH_1}\", ")
+        set(preset_${id}_${key} "${CMAKE_MATCH_1}")
     endforeach()
     string(APPEND header "    {\"${id}\", \"${presetName}\", {${chosen}}},\n")
 endforeach()
 string(APPEND header "};\ninline constexpr int presetCount = ${presetCount};\n")
 string(APPEND header "// A fresh Mac's preset (macDefaultPreset in GraphicsRules.cmake), an index into presets.\ninline constexpr int defaultPreset = ${defaultPreset};\n")
+# The default preset's shadow map, for the renderer's first texture and a Frame made without a Game
+# (the benchmark, verify, compare-renderers). Why not 2048 in Render.cpp as before: 高 in graphics.ts
+# decides what the Mac draws by default.
+set(defaultShadow "${preset_${macDefaultPreset}_shadows}")
+if(NOT defaultShadow MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "PRESETS.${macDefaultPreset}.shadows ${defaultShadow} is not a size: the Mac's default draws shadows")
+endif()
+string(APPEND header "// The default preset's 影 in texels (PRESETS.${macDefaultPreset}.shadows).\ninline constexpr int defaultShadowMap = ${defaultShadow};\n")
 string(REGEX MATCH "\n  custom: \"(graphics[.][A-Za-z0-9]+)\"" found "${presetLabelTs}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read PRESET_LABEL.custom from graphics.ts")
 endif()
 graphics_label(customName "${CMAKE_MATCH_1}")
 graphics_label(presetName "graphics.preset")
+# 画質's line naming the renderer the Mac draws with (the Web's WebGPU / WebGL), {backend} filled in.
+graphics_label(runningName "graphics.running")
+if(NOT runningName MATCHES "[{]backend[}]")
+    message(FATAL_ERROR "graphics.running in ja.ts lost its {backend}: ${runningName}")
+endif()
+# 画質 as the title's row (index.html's title.graphics) and as 設定's cell and the screen's heading
+# (settings.graphics, the heading of 設定's 画質 section).
+graphics_label(titleName "title.graphics")
+graphics_label(settingsName "settings.graphics")
 string(APPEND header "inline constexpr char customLabel[] = \"${customName}\";\n")
+string(APPEND header "inline constexpr char titleLabel[] = \"${titleName}\";\n")
+string(APPEND header "inline constexpr char settingsLabel[] = \"${settingsName}\";\n")
 string(APPEND header "inline constexpr char presetLabel[] = \"${presetName}\";\n")
+string(APPEND header "inline constexpr char runningLabel[] = \"${runningName}\";\n")
 string(APPEND header "} // namespace tokyo::graphics\n")
 file(WRITE "${CMAKE_BINARY_DIR}/GraphicsRules.in" "${header}")
 configure_file("${CMAKE_BINARY_DIR}/GraphicsRules.in" "${CMAKE_BINARY_DIR}/GraphicsRules.hpp" COPYONLY)

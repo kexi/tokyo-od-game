@@ -1,9 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 # What configure graphics guarantees without a GPU: settings.jsonl's expectations hold (高 at 1080p by
-# default, a preset, a row on its own taking the preset it matches, the Mac's 1620p reading カスタム, the
-# 設定 row's step), each change is logged once as graphics_changed, and both streams follow their schemas.
-# settings-refused.jsonl: an unknown row, value or preset is refused with unknown_graphics, and a refused
-# request changes nothing, not even its valid preset.
+# default with the shadows, bloom, drops and antialiasing on, 低 turning those off and asking for a
+# restart for the antialiasing, a row on its own taking the preset it matches, bloom and rainGlass at
+# configure's top level and the bloom action setting the 画質's rows, the Mac's 1620p reading カスタム, the
+# 画質 screen opened from 設定 and the title, its preset and row cells stepping, and 戻る returning to
+# where it was opened), each change is logged once as graphics_changed, and both streams follow their
+# schemas.
+# settings-refused.jsonl: an unknown row, value or preset, or a graphicsItem index past the rows or left out,
+# is refused with unknown_graphics, and a refused request changes nothing, not even its valid preset.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/api-settings")
 file(REMOVE_RECURSE "${dir}")
 file(MAKE_DIRECTORY "${dir}")
@@ -13,8 +17,8 @@ execute_process(COMMAND "${APP}" --check-schema response "${dir}/results.jsonl" 
 execute_process(COMMAND "${APP}" --check-schema log "${dir}/logs/latest.jsonl" COMMAND_ERROR_IS_FATAL ANY)
 file(STRINGS "${dir}/logs/latest.jsonl" changes REGEX "\"event\":\"graphics_changed\"" ENCODING UTF-8)
 list(LENGTH changes changeCount)
-if(NOT changeCount EQUAL 5)
-    message(FATAL_ERROR "Expected 5 graphics_changed events (four configures and the 設定 row), found ${changeCount}")
+if(NOT changeCount EQUAL 10)
+    message(FATAL_ERROR "Expected 10 graphics_changed events (seven configures, one of them by the old names bloom and rainGlass, the bloom action and the 画質 screen's preset and row), found ${changeCount}")
 endif()
 
 execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/settings-refused.jsonl" --logs "${dir}/refused-logs"
@@ -47,8 +51,8 @@ endforeach()
 if(NOT readUnchanged)
     message(FATAL_ERROR "settings-refused.jsonl ended before its unchanged state")
 endif()
-if(NOT refused EQUAL 4)
-    message(FATAL_ERROR "Expected 4 refused requests, read ${refused}")
+if(NOT refused EQUAL 6)
+    message(FATAL_ERROR "Expected 6 refused requests, read ${refused}")
 endif()
 file(STRINGS "${dir}/refused-logs/latest.jsonl" changes REGEX "\"event\":\"graphics_changed\"" ENCODING UTF-8)
 if(changes)

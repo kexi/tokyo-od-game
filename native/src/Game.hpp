@@ -69,7 +69,9 @@ enum class Action {
     ResetView,
     Paint,
     Online,
-    Quality,
+    Graphics,
+    GraphicsPreset,
+    GraphicsItem,
     Volume,
     Rules,
     Speech,
@@ -120,7 +122,8 @@ enum class Screen {
     Replay,
     StartMap,
     WideMap,
-    Notes
+    Notes,
+    Graphics
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -130,14 +133,11 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
-    // The Web's graphics setting フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the
-    // windshield. Its own switch for now: the presets drive only the rows of GraphicsRules.cmake.
-    bool rainGlass = true;
-    // 画質: the preset and the rows the Mac draws with (Graphics.hpp). After the bools, where its byte
-    // takes the padding before the ints.
+    // 画質: the preset and the rows the Mac draws with (Graphics.hpp). After the bools, where its bytes
+    // take the padding before the ints. 光のにじみ and フロントガラスの雨粒 are rows of it (bloom(),
+    // rainGlass()) rather than fields of their own, so a preset sets them as graphics.ts's does.
     GraphicsSettings graphics = defaultGraphics();
     int paint = 0, weather = 0, moment = 1, volume = 6;
-    int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     int lensFlare =
         rules::optics::defaultFlare;        // 画質 › レンズフレア, an index into rules::optics::flareModes
@@ -147,6 +147,10 @@ struct Preferences {
     std::optional<float> clock;
     // The hour of the clock or the preset, before Game::moment wraps it into the day.
     float hour() const;
+    // 画質 › 光のにじみ as an index into rules::optics::bloomModes (graphics.ts's bloom row).
+    int bloom() const;
+    // 画質 › フロントガラスの雨粒 (graphics.ts rainGlass): drops simulated on the windshield.
+    bool rainGlass() const { return rainGlassOn(graphics); }
     float rain(const Weather& live) const;
     // How hard it rains in mm/h for the windshield, as weatherSpells.ts's rainRateMmH gives it.
     float rainMmH(const Weather& live) const;
@@ -390,6 +394,9 @@ struct Game {
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
          walking = false, stations = false, showGround = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
+    // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
+    bool graphicsFromSettings = false;
     // Among the flags rather than beside prefs: there its two bytes cost eight of padding.
     std::optional<bool> streamingOverride;
     bool streaming() const { return streamingOverride.value_or(prefs.streaming); }

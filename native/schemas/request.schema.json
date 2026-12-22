@@ -138,7 +138,9 @@
             "traffic",
             "rules",
             "layout",
-            "quality",
+            "graphics",
+            "graphicsPreset",
+            "graphicsItem",
             "bloom",
             "blur",
             "flare",
@@ -305,7 +307,7 @@
         },
         "rainGlass": {
           "type": "boolean",
-          "description": "Raindrops on the windshield (the Web's フロントガラスの雨粒). Switching it off dries the glass on the next tick"
+          "description": "Raindrops on the windshield: the 画質 row rainGlass (graphics rainGlass on/off) under its earlier name. Switching it off dries the glass on the next tick"
         },
         "paint": {
           "type": "integer",
@@ -335,7 +337,7 @@
         },
         "bloom": {
           "enum": ["high", "low", "off"],
-          "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
+          "description": "画質 › 光のにじみ: the 画質 row bloom (graphics bloom) under its earlier name. The desktop default is the Web's high preset"
         },
         "motionBlur": {
           "enum": ["strong", "light", "off"],
@@ -351,7 +353,7 @@
         },
         "graphics": {
           "type": "object",
-          "description": "画質: preset (ultra, high, medium, low) first, then each row named (resolution: 2.25, 2, 1.5, 1, 0.75 of 1280 × 720). The values come from graphics.ts at build time, so an unknown key or value fails at run time with unknown_graphics",
+          "description": "画質: preset (ultra, high, medium, low) first, then each row named (resolution: 2.25, 2, 1.5, 1, 0.75 of 1280 × 720; shadows: 4096, 2048, 1024, off; bloom: high, low, off; rainGlass: on, off; antialias: on, off, applied by the next renderer made: the next capture without a window, the next launch with one). The values come from graphics.ts at build time, so an unknown key or value fails at run time with unknown_graphics",
           "additionalProperties": {
             "type": "string"
           }

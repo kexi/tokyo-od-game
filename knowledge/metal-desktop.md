@@ -6,8 +6,15 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T02:51:00Z }
+updated: { by: claude, at: 2026-12-22T05:31:00Z }
 verified:
+  - { by: "process:check-mac-graphics-presets-compare-low", at: 2026-12-22T05:30:00Z }
+  - { by: "process:shadow-map-remade-live-renderer-sha256", at: 2026-12-22T05:27:00Z }
+  - { by: "process:default-captures-cmp-before-after-g3", at: 2026-12-22T05:05:30Z }
+  - { by: "process:benchmark-gpu-ms-graphics-presets", at: 2026-12-22T05:16:00Z }
+  - { by: "process:drive-tests-graphics-overlay-layout-mutations", at: 2026-12-22T04:02:15Z }
+  - { by: "process:session-graphics-screen-title-captures", at: 2026-12-22T03:33:10Z }
+  - { by: "process:drive-tests-api-settings-graphics-screen", at: 2026-12-22T03:30:00Z }
   - { by: "process:session-settings-captures-graphics", at: 2026-12-22T02:50:20Z }
   - { by: "process:smoke-first-drawable-1080p-graphics", at: 2026-12-22T02:45:15Z }
   - { by: "process:drive-tests-api-settings-graphics", at: 2026-12-22T02:44:00Z }
@@ -149,18 +156,49 @@ sources:
 
 設定の「画質」は Web 版の `src/graphics.ts`（GRAPHICS_ITEMS・PRESETS・PRESET_LABEL）と `src/i18n/ja.ts` のラベルを構成時に `native/GraphicsRules.cmake` で読み、`GraphicsRules.hpp` に出す。C++ 側（`native/src/Graphics.cpp`）は Web の純関数（withPreset・withItem・needsReload・parseGraphics・matchingPreset）と同じ意味の関数だけを持ち、値の表は持たない。
 
-- **Mac が持つのは描画に効く行だけ**（cmake の `nativeGraphics`、いまは `resolution` のみ）。描かない行まで持つと、画面が何も変わらない選択でプリセットが カスタム に変わるため。行を描画に配線する変更でこの一覧に足す。光のにじみ・ブラー・レンズフレア・遠くの車の光・フロントガラスの雨粒は先に別の行として入っていて、まだプリセットでは動かない（⑳ の後続でプリセットに結ぶ）。
+- **Mac が持つのは描画に効く行だけ**（cmake の `nativeGraphics`、G3 で `resolution shadows bloom rainGlass antialias`）。描かない行まで持つと、画面が何も変わらない選択でプリセットが カスタム に変わるため。行を描画に配線する変更でこの一覧に足す。ブラー・レンズフレア・遠くの車の光は先に別の設定として入っていて、まだプリセットでは動かない（⑳ の後続でプリセットに結ぶ。光のにじみとフロントガラスの雨粒は G3 で結んだ、下の節）。
 - **プリセットは保存せず毎回求める。** 解像度がどの 2 つのプリセットでも違うので、行の値から一意に決まる（Web は preset を保存し、一致の先頭を取る。結果は同じ）。
 - **解像度は 1280 × 720 の倍率**（`resolutionFor`、0.75・1・1.5・2 = 540p・720p・1080p・1440p）。Web はウインドウの画素の倍率だが、Mac の描画先はウインドウの pt に依らない画素数（`fitWindow`、Retina を二重に掛けない）なので、固定の 720p に掛ける。
 - **Mac だけの段 2.25（2880 × 1620）を残す。** 旧設定の「高精細 1620p」を選んでいた保存の画素を保つため（オーナーの決定）。どのプリセットにも当たらず カスタム と表示する。ラベル「高精細」は Web に無いので cmake の `macOptions_resolution` に置いた。
 - **既定は 高**（1080p）。Web の PC の既定（最高、`defaultGraphics`）は読まない。高が移植前と同じ出力で、`--smoke` が初回ドローアブル 1920 × 1080 を要求し、QA の基準画像もそのまま使えるため。
 - **保存の移行**: 保存は Web の `tod.graphics` と同じ形の `"graphics": {"preset":"high","resolution":"1.5"}` を書き、旧 `"quality"` は書かない（version は 1 のまま）。`graphics` が無い古い保存は `quality` の 0・1・2 を 720p・1080p・1620p の解像度に移す（同じ画素数）。
-- **設定画面の行**は「高 1080p」（プリセット名と描画先の行数、どれにも一致しなければ カスタム）。クリックは詳細画面ができるまで、プリセットではなく解像度の選択肢を順に回す（プリセットを回すと 1620p に戻れない）。
+- **設定画面の行**は「高 1080p」（プリセット名と描画先の行数、どれにも一致しなければ カスタム）。クリックで画質画面（G2、下の節）を開く。
 - **API の窓**（`--serve --window`）もデスクトップと同じく画質の画素数で描く。`capture` の大きさは要求の `width`・`height` のまま変わらない。
 - **graphics.ts の形が変わったら構成で止める。** `GraphicsRules.cmake` には G2 以降も行を足していくので、読めなかった所を黙って落とさない。選択肢は 1 行の形と oxfmt が折り返した形の両方を読み、行の中の `value:` の数と読めた数が違えば止める。onReload は options の後ろに書かれても読む（行の範囲は次の `key:` まで）。PRESETS と PRESET_LABEL（custom を除く）は 2 字下げの行をすべて id として読み、読めない行があるか両者の id が違えば止める。Mac の既定 `macDefaultPreset`（high）が PRESETS に無ければ止め、その添字を `defaultPreset` として出す（C++ で名前を引くと、無いときに -1 から先頭の 1620p になるため）。解像度の値が数でなければ止める（`Graphics.cpp` は倍率として読む）。`nativeGraphics` が GRAPHICS_ITEMS と違う順なら止める（設定画面の行の順を Web と揃える）。
-- 次回起動で反映する行（Web の onReload から、Mac が即時に張り直す traffic を除いたもの）は `Game::graphicsLoaded`（起動時の設定）と比べて `restartRequired` を出す。いまの行（解像度）は即時なので常に false。
+- 次回起動で反映する行（Web の onReload から、Mac が即時に張り直す traffic を除いたもの）は `Game::graphicsLoaded`（起動時の設定）と比べて `restartRequired` を出す。G3 からアンチエイリアスがこの行になった（下の節）。
 
-確かめたこと: `just test-mac` の `drive-tests`（checkGraphics: 既定=高=1920 × 1080、各プリセットの解像度、withItem の未知の値・行、1620p が カスタム、parseGraphics の空・preset のみ・不正値・旧 quality、save→restore の往復と旧保存の移行、設定の行の巡回）と `api-settings`（settings.jsonl の期待値、graphics_changed が 5 件、settings-refused.jsonl の 4 要求が unknown_graphics で断られ状態が 高 のまま）。`out/drive --smoke` の初回 `drawable_resized` が 1920 × 1080。`--serve --window` のセッションで 低 にすると窓の `drawable_resized` が 960 × 540、2.25 で 2880 × 1620 になり、設定画面の行が「低 540p」「カスタム 1620p」「高 1080p」と出ることを撮影で見た（構成の検査を足した後にも 低・1620p を撮り直し、同じ表示と drawable_resized を確かめた）。構成の検査は、graphics.ts の写しを変えて `cmake -P` で読ませて確かめた。選択肢を引用符の違う形で足す・PRESETS の id だけを変える・high を消す・解像度に "auto" を足す・id を引用符で囲む・`nativeGraphics` を逆順にする、の 6 通りすべてで止まった。折り返した選択肢と options の後ろの onReload は正しく読み、元の graphics.ts からは前と同じヘッダー（`defaultPreset` の行が増えただけ）が出た。描画の中身（影・ブルームなど）がプリセットで変わることはまだ確かめていない（未配線）。
+### 画質画面とタイトルの画質行（G2）
+
+Web の 設定 › 画質（`src/game/graphicsPanel.ts` の buildGraphicsPanel）とタイトルのプリセット（buildTitlePreset）に当たる `Screen::Graphics`。行は `GraphicsRules.hpp` の `items[]` から作るので、`nativeGraphics` に行を足すと画面の行も増える。Web と違う所と理由:
+
+- **選択ではなくクリックで次へ進むセル。** オーバーレイにポップアップのメニューが無く、設定画面のほかのセルもクリックで巡回するため。プリセットのセルは 最高→高→中→低→最高 と回り、カスタム へは行かない（Web も select の カスタム は disabled）。カスタム からのクリックは先頭の 最高 にする。
+- **次回起動の行は名前の後ろに「＊」。** Web は「{label}（再読み込みで反映）」を付けるが、セルの幅（321）に入らず、Mac はページの再読み込みではなくアプリの再起動になるため。注記「＊ の項目は次回の起動で反映されます」と、起動時から変わったときの黄色の「アプリを再起動すると反映されます」は Mac 独自の文言なので Overlay に直書きした。いまの行（解像度）は即時なので、注記の行ごと出さない（G3 でアンチエイリアスが入ると出る）。
+- **再読み込みボタンは作らない。** オーバーレイからアプリを起動し直せないため。
+- **「いまの描画方式: {backend}」は ja.ts の `graphics.running` を cmake で読み**、{backend} に既存の表示値（GPU 名と Metal / Metal 4）を入れる。タイトルの行の「画質」は `title.graphics`、設定のセルと画面の題の「画質」は `settings.graphics`（index.html の 設定 › 画質 の見出し）を同じく cmake で読む。
+- **タイトルの行はプリセットを変えずに画質画面を開く。** Web はタイトルの select でプリセットを直接選ぶが、クリックで巡回すると欲しくないプリセットを通り、解像度が変わるたびに窓の描画先がすぐ作り直されるため。
+- **行のピッチは 67 で固定（設定画面のように詰めない）。** 箱の高さは注記ありで 250 + 67 × 行数なので、16:9 の窓（仮想キャンバス 860）に収まるのはセル 9 行（17 項目）まで。G3 以降で行が 9 行を超える変更では、`settings()` と同じく `860 - 2 × 24` を上限にピッチを詰めるか列を増やす。`checkGraphics` の配置の検査（下）が、超えたときに止める。
+- **戻るは開いた画面に戻る。** 設定から開いたときは設定へ（`Game::graphicsFromSettings`）、タイトルから開いたときはタイトルへ。`previous` は設定の下の画面（タイトル・一時停止・道路）を持つので使えない。
+- API: `action` の `graphics`（画面を開く）・`graphicsPreset`・`graphicsItem`（`index` の行。`index` が無いとき・負・行の外は `unknown_graphics` で断る。省くと 0 番の行が黙って進むのを避けるため）。G1 の暫定の `quality`（解像度の巡回）は、G1 が未マージのうちに改名した。
+
+確かめたこと（G2）: `just test-mac` の `drive-tests`（checkGraphics に追加: 各行の末尾の次が先頭、行を 1 つだけ変えたとき needsRestart がその行の restart と一致、プリセットの巡回が順に回って カスタム を通らず元に戻る、カスタム からは先頭、解像度のセルの値「高 1080p」「高精細 1620p」、設定→画質→戻る→設定→戻る→タイトル、タイトル→画質→完了→タイトル、範囲外の行の添字で変わらない。オーバーレイの配置: 1920 × 1080・1100 × 860・2560 × 1080 で描き、タイトルと設定に `Action::Graphics` の region が 1 つずつ、画質画面にプリセットのセルが 1 つ・`graphicsItem` が行ごとに 1 つで option が添字と一致・戻るがあり、3 画面とも全 region がキャンバスに収まって重ならない。タイトルの行とプリセットのセルの中心を `Overlay::activate` で押すと、画面が開きプリセットが進む）と `api-settings`（settings.jsonl に画面の開閉と 2 つのセルを追記、graphics_changed が 6 件、settings-refused.jsonl の範囲外と `index` なしの graphicsItem が unknown_graphics）。配置の検査は、タイトルの行の region を外す・画質画面のセルの option を 1 ずらす・タイトルの行を 16 上げて 操作方法 / 設定 に重ねる、の 3 通りで `drive-tests` が止まることを確かめた（行が 1 つのいまは、行どうしの option の取り違えまでは区別できない）。`--serve --window` のセッションで画質画面とタイトルを 1920 × 1080 で撮影し、行の並び・描画方式の行・完了の位置と、タイトルの画質行が既存のボタン・下部の状態表示と重ならないことを見た。「＊」と注記は、次回起動の行がまだ無いので撮影では確かめていない。
+
+確かめたこと（G1）: `just test-mac` の `drive-tests`（checkGraphics: 既定=高=1920 × 1080、各プリセットの解像度、withItem の未知の値・行、1620p が カスタム、parseGraphics の空・preset のみ・不正値・旧 quality、save→restore の往復と旧保存の移行、設定の行の巡回）と `api-settings`（settings.jsonl の期待値、graphics_changed が 5 件、settings-refused.jsonl の 4 要求が unknown_graphics で断られ状態が 高 のまま）。`out/drive --smoke` の初回 `drawable_resized` が 1920 × 1080。`--serve --window` のセッションで 低 にすると窓の `drawable_resized` が 960 × 540、2.25 で 2880 × 1620 になり、設定画面の行が「低 540p」「カスタム 1620p」「高 1080p」と出ることを撮影で見た（構成の検査を足した後にも 低・1620p を撮り直し、同じ表示と drawable_resized を確かめた）。構成の検査は、graphics.ts の写しを変えて `cmake -P` で読ませて確かめた。選択肢を引用符の違う形で足す・PRESETS の id だけを変える・high を消す・解像度に "auto" を足す・id を引用符で囲む・`nativeGraphics` を逆順にする、の 6 通りすべてで止まった。折り返した選択肢と options の後ろの onReload は正しく読み、元の graphics.ts からは前と同じヘッダー（`defaultPreset` の行が増えただけ）が出た。描画の中身（影・ブルームなど）がプリセットで変わることはまだ確かめていない（未配線）。
+
+### 影・アンチエイリアス・光のにじみ・フロントガラスの雨粒（G3、2026-12-22）
+
+Web の `src/device.ts`（`shadows: g.shadows !== "off"`・`shadowMapSize`・`antialias`）、`src/world/bloom.ts`（`GRAPHICS.settings.bloom`）、`src/game/cockpit.ts`（`rainGlass === "off"` で進めない）に当たる。`nativeGraphics` に 4 行を足し、Game から描画へは `Frame::effects`（`Effects`、リプレイが録った時の値を持つ既存の箱）で渡す。
+
+- **影**: `Effects::shadowMap`（`shadowMapSize`: off は 0、数はそのまま）。レンダラーは影テクスチャの一辺を `Resources::shadowSize` に持ち、フレームの先頭で違えば `wait()` の後に作り直す（`shadow_map_ready` に一辺と `durationUs`）。off のときは作り直さず古い地図を残し、直接描画は「Sun shadow」パスを飛ばし（投影する chunk も選ばない）、Metal 4 は影のビュー（`ActiveViews::shadow`）を立てない。シェーダーは `Uniforms.lightUp.w`（地図の 1 texel、off は 0）が 0 なら `shadowAt` で 1 を返す。作り直した地図は Metal 4 の引数表と residency set が古い方を持つので、`GpuDriven::retarget()` で全スロットを `dirty` にする（色の `colorKey` のような resource ID の比較にしないのは、解放したテクスチャの ID が新しい方に再利用されうるため）。既定 2048 は C++ に書かず、`GraphicsRules.cmake` が PRESETS.high.shadows を `graphics::defaultShadowMap` に出す（`Effects` の既定と最初のテクスチャ）。
+- **Uniforms を 224 → 256 バイトにしなかった（計画と違う）。** `CullView` は `Uniforms` + 32 バイトで、ビューを 256 バイト間隔に置いて同じアドレスを constant と device の両方で読む前提（`Cull.metal`・`GpuDriven.cpp`）。256 にすると `CullView` が 288 になり、間隔の作り直しが要る。影は既存の `lightUp.w` に載るので広げなかった。G4（空の映り込み・夜の窓・雨の路面）で値を足すときに、`CullView` の間隔ごと決める。
+- **アンチエイリアス（次回起動）**: `Renderer(catalog, mode, antialias)` で 4× MSAA か 1 サンプルかを決め、パイプラインもその数で作る。デスクトップは保存の読み込みより先にレンダラーを作るので、`savedGraphics(path)`（`storedGraphics` を共用）で画質だけ先に読んで渡し、`Game::graphicsLoaded` にも同じ値を入れる（`--smoke` は既定）。API は窓なしなら次の capture の前にレンダラーと Scene を作り直し（`Automation::prepareRenderer`。再起動に当たる）、作った時の画質の「次回起動の行」を `graphicsLoaded` に写す（`matchLaunch`）。窓あり（`--serve --window`）は `TestWindow` がレンダラーを持つので作り直さず、`restartRequired` のまま。`--benchmark` と `--compare-renderers` に `--antialias on|off`・`--shadows 4096|2048|1024|off` を足した。
+- **光のにじみ・フロントガラスの雨粒は画質の行へ一本化した。** 以前は `Preferences::bloom`・`Preferences::rainGlass` という別の設定で、プリセットが動かせなかった。いまは `prefs.graphics` だけが値を持ち、`Preferences::bloom()`（`optics::bloomIndex` の添字）と `rainGlass()` で読む。ブルームの描画（10a の連鎖、`bloom.ts` の MODES）は変えていない。旧来の入口は別名として残した: `configure` の最上位の `bloom`・`rainGlass`、`action` の `bloom`・`rainGlass`、`state.options.bloom`・`rainGlass`（optics.jsonl・cabin-rain.jsonl と録画ログが使うため）。いずれも `setGraphics` を通るので `graphics_changed` が出て、プリセットは カスタム になりうる。設定画面の 2 つのセルは外した（画質画面の行と二重になるため。Web も 画質 パネルにだけある）。生成していた `cabin::rainGlassLabel` と `optics::bloomLabel` は使い手が無くなったので消した。
+- **保存の移行**: 保存は `graphics` の中にだけ書き、最上位の `bloom`・`rainGlass` は書かない。読むときは `graphics` の行 → 最上位の旧キー → 保存したプリセットの値、の順（旧キーを見ないと、雨粒を切っていた人に 高 の ON が戻るため）。
+- **既定の画素は変わらない。** 高の 4 行は移植前の固定値（影 2048・MSAA 4×・ブルーム high・雨粒 ON）と同じ。変更前の HEAD（3c452bf5）で撮った夜の追従・昼・雨の運転席（`--script` の metal4、1920 × 1080）と、変更後の同じ 3 枚が `cmp` でバイト一致した（変更前どうしも 2 回撮って一致を確かめてから比べた）。
+- **影 off でも車の足元の暗がりは残る。** 自車の接地の影（`Drive.metal` の `cityGrid.w`）は太陽の影の地図ではない Mac 独自の近似なので、影の行では消さない。
+
+確かめたこと（G3）: `just test-mac`（`drive-tests` の checkGraphics に追加: 高=影 2048・ブルーム high・雨粒・AA、`Frame{}` の既定が高、最高 4096・中 1024・off 0、中のブルーム low、低は影・ブルーム・雨粒・AA なし、次回起動の行はアンチエイリアスだけ、`Game::view` が画質の影・ブルーム・雨粒を Frame に渡す、`savedGraphics`。checkSettings: ブルームの各値の往復と最上位キーを書かないこと、旧キーの移行、`graphics` の行が旧キーに勝つ、保存なし・低のプリセットだけの保存、`Action::Bloom` の巡回と カスタム、設定画面に 2 つのセルが無いこと。`api-settings`: settings.jsonl に既定の 4 行、低で影 off・AA off・`restartRequired` true、最高 4096、影だけ変えて カスタム→戻して 最高、プリセットの後に行、最上位の bloom・rainGlass、`action bloom`、graphics_changed 10 件）。`just check-mac-graphics`（graphics.jsonl を撮影し CheckGraphics.cmake: 高 msaa 4・shadowMap 2048・bloom high・rainGlass、低 1・0・off・false、最高 4096、`restartRequired` が低の後 true で capture 後 false、`metal_ready` の samples 1、`shadow_map_ready` が 4096→2048→1024→2048 の 4 件（昼に、描画済みのレンダラーの上で 最高→高→1024→off→2048 と変える）、作り直した 2048 の地図で撮った 2 枚が新しいレンダラーの 高 と SHA-256 で一致し、最高・1024・影なしは 高 と違う、昼の平均輝度 低 0.409 > 高 0.326（影が消える）、夜 高 0.224 > 低 0.219（ブルームが足す）、雨の運転席で雨粒 off なら glassPasses 0。同じシナリオを `TOKYO_RENDERER=direct` でも流して同じ検査を通し、続けて `--compare-renderers --antialias off --shadows off` を `MTL_SHADER_VALIDATION=1` で 20 ケースとも一致。Metal 4 のシナリオは `MTL_SHADER_VALIDATION=1` でも一度流して違反なし）。`just check-renderers`（既定、main を取り込んだ後に 40 行とも ok）。`out/drive --check` と `just check-mac-optics`（旧来の `configure` / `action` の bloom・rainGlass でブルームと雨粒の画素を見る）も通した。撮影は目で見た: 低で建物と街路樹の影が消え、夜のテールランプのにじみが消える。最高と高の昼は 1920 × 1080 のうち 20,594 画素（約 1%）が影の縁で 8 段より大きく違う。画質画面に 6 セル（プリセット・解像度・影・光のにじみ・フロントガラスの雨粒・アンチエイリアス＊）と注記「＊ の項目は次回の起動で反映されます」が出て、設定画面から 2 セルが消えた。
+
+gpuMs の実測（Apple M2 Max、Metal 4、`--benchmark --preset drive --frames 300`、平均 / p95）: 高 1920 × 1080 で 4.50 / 4.88 ms。低の 4 行（影 off・AA off・ブルーム off・雨粒 off）を 1920 × 1080 で 3.16 / 3.47 ms、低の解像度 960 × 540 で 1.77 / 2.05 ms。最高（影 4096）2560 × 1440 で 6.83 / 7.51 ms。
 
 ## 描画の比較
 
@@ -352,7 +390,7 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
   - レビューで、式の中の調整値がまだ約 20 個 C++ に写されていると指摘された（Web が調整し直すと Mac が黙ってずれ、性質のテストは境界が広くて落ちない）。同じやり方で名前を付けて読むようにした: しきい値の散らばり `THRESHOLD_MIN`・`THRESHOLD_SPAN`、上限での入れ替えの試行 `EVICT_TRIES`、飛沫の `SPLASH_STEP`・`SPLASH_PIECES_MAX`・`SPLASH_SPREAD`・`SPLASH_SHARE_MIN`、気流の分布 `AIR_BASE`・`AIR_GAIN`、保持力 `HOLD_BASE`・`HOLD_GAIN`、蛇行 `WANDER_SCALE`・`WANDER_OFFSET`、尾の粒 `TRAIL_SHARE_MIN`・`TRAIL_SHARE_SPAN`・`TRAIL_BACK`、分裂 `SPLIT_GAP`、押し上げ `DEPOSIT_LEAD_DEG`・`DEPOSIT_SIZE_MIN`・`DEPOSIT_SIZE_SPAN`・`DEPOSIT_MIST`、合体で残す量 `COARSEN_KEEP`、膜の打ち切り `FILM_CUTOFF`、乾いたとみなす量 `TRACE_DIVISOR`、蒸発で消える大きさ `DRIED_A2`、被覆の表 `COVER_STEPS`・`COVER_RANGE`。
   - 計算の形は変えていない（割り算は割り算のまま、`2 * DEG` は `DEPOSIT_LEAD_DEG * DEG`）。名前付けの前後で Web の `RainSim` を同じ入力（seed 20261005、30 mm/h の 30 秒で停車→30 m/s→8 m/s・ワイパーあり、その後 10 秒止む）で 4,800 step 回し、600 step ごとの粒数・体積と、x・a・`fieldBytes` の SHA-256 が一致した。native も `cabin-rain.jsonl` の `state.glass`（697 粒・2908.256 mm³・膜 0.953）が前と同じ。`tests/rainGlass.test.ts` の 13 件と `tsc --noEmit` も通した。
   - C++ に残る数は、式の一部で調整値でないものだけ: ½ρu² の 0.5、球の体積の π/6、分裂の ∛2、smoothstep の 3 と 2、ノイズの中心の 0.5、乱数の中心の 0.5、セルの中心の 0.5、掃いた幅の 2a、Λ を 1/mm から 1/m にする 1000、被覆のバイトの 255、蒸発の a² の 2、mulberry32 と hash2 の定数（node の値との一致を検査）、丸め誤差よけの 1e-9・1e-7・1e-6・1e-4・1e-3。C++ で計算するのは Web も式で作る値（球冠の体積係数 KAPPA、FRONTAL、格子の数とセルの寸法、被覆の表）。
-- 設定は `Preferences::rainGlass`（既定 ON、保存キー `rainGlass`）。Web の画質設定「フロントガラスの雨粒」に当たるが、Mac の画質は解像度だけなので独立の項目にした（設定画面の行は 15-D）。API は `configure` の `rainGlass`、状態は `state.options.rainGlass` と `state.glass`（`drops`・`dropVolumeMm3`・`wetShare`＝微小水滴の被覆の平均・`film`＝膜の最大・`dry`）。描画へは `Frame::glass`（非所有のポインタ、OFF なら null）で貸す。`Frame` はリプレイの 240 枚に複製されるので、1000 粒と 320 × 180 の場は持たせない。そのためリプレイの画面は今のガラスを見せる（リプレイ中はガラスを進めない）。粒の描画用の詰め替え `packDrops`（`DropInstance`）も置いた。使うのは 15-D。
+- 設定は当初 `Preferences::rainGlass`（既定 ON、保存キー `rainGlass`）の独立の項目だった。G3 で画質の行 `rainGlass` に一本化し、`Preferences::rainGlass()` が `prefs.graphics` から読む（上の「画質」の G3 の節。旧保存キーは移行で読む）。API は `configure` の `rainGlass`、状態は `state.options.rainGlass` と `state.glass`（`drops`・`dropVolumeMm3`・`wetShare`＝微小水滴の被覆の平均・`film`＝膜の最大・`dry`）。描画へは `Frame::glass`（非所有のポインタ、OFF なら null）で貸す。`Frame` はリプレイの 240 枚に複製されるので、1000 粒と 320 × 180 の場は持たせない。そのためリプレイの画面は今のガラスを見せる（リプレイ中はガラスを進めない）。粒の描画用の詰め替え `packDrops`（`DropInstance`）も置いた。使うのは 15-D。
 - Web と違うところ（理由）:
   - ワイパーが通るセルの角度順の表は、全シミュレーションで 1 つを共有して初回に作る（Web は RainSim ごとに作る）。テストが Game を何百も作り、そのたびに 115,200 回の atan2 と 2 回の並べ替えを払うため。値は同じ（安定ソートで同じ角度のセルの順も保つ）。
   - OFF にするとガラスを乾かす（計画の指示）。Web は唯一の `RainGlass` を進めないだけで作り直さない（`cockpit.ts` の `rain` は 1 個で、`graphics.ts` の rainGlass 項目に再読み込みも無い）ので、ON に戻すと前の粒がそのまま見える。Mac は OFF の間の古い粒を戻さない。作り直しは、設定を変える各所（configure、設定画面、保存の読み込み）ではなく `Game::tick` で行う（一度でも進めたガラスなら新しい `windshieldRain()` にする）。どの経路で OFF にしても同じ次の tick で乾く。
@@ -378,7 +416,7 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 - resolve（`Drive.metal` の `rainGlass`）: 画素の視線とガラス面の交点でガラス座標を求め、Web の `shade()` を行ごとに移した（錯乱円の 6 タップ＋中心、`microDrop`、`throughCap` の 3 回の反射の直線展開、`filmTilt` の膜の筋、`throughWindow`、ミップの段の選び方、夜の glow＝1 − `g.sun.w`、膜のもや）。15-B までのハッシュ格子の歪みとワイパーの扇形の近似は消した（拭き取りは RainSim がする）。画面全体の雨筋は Mac 独自の表現として残した。
 - 微分（`dfdx`・`fwidth`）は全画素で分岐の前に求める。画素ごとに抜けると同じ 2 × 2 の隣の微分が未定義になるので、ガラスに 1 画素も掛からない 2 × 2 だけを `quad_any` でまとめて抜ける（室内とピラーの分の負荷を払わない）。描くかどうか自体はフレーム単位の `GlassUniforms.size.z`（`glassWet`: 運転席で前を向き、設定 ON、ガラスに何かある）で決めるので、乾いた・OFF・運転席でないフレームは粒のパスもミップも場の更新もしない。
 - 定数: `N_WATER`・`CONTACT_DEG`・`MICRO_CELL`・`GLASS_W`・`GLASS_H` を [CabinRules.cmake](../native/CabinRules.cmake) が `rainGlass.ts` から読み、TypeScript のリテラルのまま `#define` の前置き `rain::glassShaderPrefix` にして、両経路の MSL の前に置く。接触角の sin と cot はシェーダーの中で求める（`std::sin` は C++26 まで constexpr でないため、文字列で渡す）。`DRAW_SCALE`・`MIN_DRAWN`・`RUNNING_SPEED` などは `packDrops`（C++）が掛けるので MSL には渡さない。Web 側は粒テクスチャの大きさ `[2048, 1152]` / `[1024, 576]` を `DROP_TEXELS` に名付けただけで値は変えていない（`tests/rainGlass.test.ts` 13 件と `tsc --noEmit` を通した）。
-- 設定画面に「フロントガラスの雨粒」（表記は `src/i18n/ja.ts` の `graphics.rainGlass` を cmake で読む）の ON/OFF の行と `Action::RainGlass`（API の `action` `rainGlass`）を足した。設定画面の枠は行数から高さを決める作りになっていたので、14 行目は 7 段目の空いた右に入り、枠の寸法は変えていない（計画の 12 行満杯の前提は main で既に解消されていた）。
+- 設定画面に「フロントガラスの雨粒」の ON/OFF の行と `Action::RainGlass`（API の `action` `rainGlass`）を足した。G3 で行は画質画面へ移り（表記は graphics.ts の行のラベルを `GraphicsRules.cmake` が読む）、`Action::RainGlass` は画質の行を巡回する別名として残した。
 
 Web と違うところ（理由）:
 

@@ -63,7 +63,9 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
-                                          {"quality", Action::Quality},
+                                          {"graphics", Action::Graphics},
+                                          {"graphicsPreset", Action::GraphicsPreset},
+                                          {"graphicsItem", Action::GraphicsItem},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
                                           {"flare", Action::Flare},
@@ -90,8 +92,6 @@ string describeAction(Action action) {
         return "online";
     case Action::Sound:
         return "sound";
-    case Action::Quality:
-        return "quality";
     case Action::Volume:
         return "volume";
     case Action::Speech:
@@ -188,6 +188,10 @@ float Preferences::hour() const {
     if (moment < 4)
         return times[moment];
     return tokyoHour(std::time(nullptr));
+}
+int Preferences::bloom() const {
+    // OpticsRules.cmake reads the bloom modes from the same row of graphics.ts, so every value has one.
+    return std::max(0, optics::bloomIndex(graphics.value("bloom")));
 }
 float Preferences::rain(const Weather& live) const {
     if (weather == 3)
@@ -678,6 +682,7 @@ void Game::action(Action a, int n) {
         case Screen::Paused:
         case Screen::Help:
         case Screen::Settings:
+        case Screen::Graphics:
         case Screen::Credits:
         case Screen::Notes:
         case Screen::Record:
@@ -712,6 +717,8 @@ void Game::action(Action a, int n) {
             setScreen(Screen::Paused);
         } else if (screen == Screen::Paused || screen == Screen::Replay)
             setScreen(Screen::Road);
+        else if (screen == Screen::Graphics && graphicsFromSettings)
+            setScreen(Screen::Settings);
         else if (screen != Screen::Title)
             setScreen(previous);
         return;
@@ -970,18 +977,33 @@ void Game::action(Action a, int n) {
         prefs.streaming = !prefs.streaming;
         refresh = true;
         break;
-    case Quality:
-        // The resolution's own options rather than the four presets, until the 画質 screen has a row for
-        // each: the presets would leave the Mac's 1620p out of reach.
-        setGraphics(nextOption(prefs.graphics, "resolution"));
+    case Graphics: {
+        const bool isOpen = screen == Screen::Graphics;
+        if (isOpen) {
+            action(Back);
+            return;
+        }
+        graphicsFromSettings = screen == Screen::Settings;
+        pauseAt(Screen::Graphics);
         break;
+    }
+    case GraphicsPreset:
+        setGraphics(nextPreset(prefs.graphics));
+        break;
+    case GraphicsItem: {
+        // The API passes its index through as it is; a row that is not there changes nothing.
+        const bool isItem = n >= 0 && n < graphics::itemCount;
+        if (isItem)
+            setGraphics(nextOption(prefs.graphics, graphics::items[n].key));
+        break;
+    }
     case Bloom:
-        // The row's own order: 高 → 低 → なし → 高.
-        prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        // The row's own order: 高 → 低 → なし → 高, as the 画質 screen's cell steps it.
+        setGraphics(nextOption(prefs.graphics, "bloom"));
         break;
     case RainGlass:
         // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
-        prefs.rainGlass = !prefs.rainGlass;
+        setGraphics(nextOption(prefs.graphics, "rainGlass"));
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
@@ -1333,7 +1355,6 @@ void Game::save(const fs::path& path) const {
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
                  {"graphics", toJson(prefs.graphics)},
-                 {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"farLights", far::mode(prefs.farLights).name},
@@ -1344,7 +1365,6 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
-                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1380,15 +1400,8 @@ void Game::restore(const fs::path& path) {
         Preferences p;
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
-        // Before the presets a save had "quality" (0–2) for the resolution alone.
-        const auto legacy = dict.find("quality");
-        const bool hasLegacy = legacy != dict.end() && legacy->is_number_integer();
-        p.graphics = parseGraphics(dict.value("graphics", Json()),
-                                   hasLegacy ? std::optional{legacy->get<int>()} : std::nullopt);
+        p.graphics = storedGraphics(dict);
         // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
-        const auto bloom = dict.value("bloom", string());
-        const bool knownBloom = optics::bloomIndex(bloom) >= 0;
-        p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
@@ -1404,7 +1417,6 @@ void Game::restore(const fs::path& path) {
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
-        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);

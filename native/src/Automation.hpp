@@ -21,6 +21,9 @@ class Automation {
     std::unique_ptr<City> city;
     std::unique_ptr<Game> game;
     std::unique_ptr<Renderer> renderer;
+    // The 画質 the renderer was made with: its rows that wait for the next launch (アンチエイリアス)
+    // are the launch's settings of every game this run starts.
+    GraphicsSettings rendererGraphics = defaultGraphics();
     std::unique_ptr<Scene> scene;
     std::optional<Materials> auditMaterials;
     std::unique_ptr<TestWindow> window;
@@ -33,6 +36,7 @@ class Automation {
     Json mapState() const;
     Json capture(const Json& request);
     void prepareRenderer();
+    void matchLaunch();
     void layMap(int w, int h);
     void mapCommand(const Json& request);
     void sync();

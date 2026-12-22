@@ -289,7 +289,8 @@
             "replay",
             "startMap",
             "wideMap",
-            "notes"
+            "notes",
+            "graphics"
           ]
         },
         "speedKmh": {
@@ -997,7 +998,21 @@
           "enum": ["metal4", "direct"]
         },
         "msaa": {
-          "enum": [1, 4]
+          "enum": [1, 4],
+          "description": "Samples per pixel: 4 with 画質 › アンチエイリアス on when the renderer was made, else 1"
+        },
+        "shadowMap": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The side of the sun's shadow map the frame was drawn with (画質 › 影), 0 without one"
+        },
+        "bloom": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 光のにじみ the frame was drawn with"
+        },
+        "rainGlass": {
+          "type": "boolean",
+          "description": "Whether 画質 › フロントガラスの雨粒 lent the frame the windshield's drops"
         },
         "unifiedMemory": {
           "type": "boolean"
@@ -1126,6 +1141,9 @@
         "serial",
         "backend",
         "msaa",
+        "shadowMap",
+        "bloom",
+        "rainGlass",
         "unifiedMemory",
         "cpuMs",
         "gpuMs",

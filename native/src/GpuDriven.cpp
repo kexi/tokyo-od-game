@@ -825,17 +825,23 @@ bool GpuDriven::boundedRange() const {
 void GpuDriven::setScene(CityBuffers buffers) {
     impl->setScene(std::move(buffers));
 }
+void GpuDriven::retarget() {
+    for (auto& slot : impl->slots)
+        slot.dirty = true;
+}
 void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const Frame& frame,
                        Uniforms globals, const OpticsUniforms& lens, const Destination& output, bool refresh,
                        F3 probeCenter, FrameStats& stats) {
     auto& p = *impl;
     auto& slot = p.slots.at(index);
     const auto& objects = slot.prepare(p.r, scene, city, frame);
+    // By day, with 画質 › 影 on (parameters writes the map's texel, 0 when off).
+    const bool sunShadow = globals.sun.w > .01f && globals.lightUp.w > 0;
     const ActiveViews active{scene.chunks.size(),
                              objects.size(),
                              frame.cockpit,
                              refresh,
-                             globals.sun.w > .01f,
+                             sunShadow,
                              p.pendingGuides,
                              size_t(far::drawnSlots(scene.farLights, frame.far))};
     size_t total = 1;
