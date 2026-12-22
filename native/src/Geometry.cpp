@@ -5,6 +5,7 @@
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <atomic>
@@ -799,6 +800,47 @@ class Builder {
         each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
         each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
     }
+    // The 貼り紙 and はり札 (polePosters.ts): baked into the chunks of their poles, drawn within
+    // POSTER_REACH, as the guide boards' faces. Why not the Web's instances refilled round the camera:
+    // a pole carries at most five, and the chunks need no attribute of their own. A chunk shows while
+    // the eye is within its range and radius of its centre, so a poster can show up to some 250 m off,
+    // where its mipmap is a dot (knowledge/pole-posters.md). Only the poles within that reach of a
+    // centre the City may still be drawn round: no eye comes nearer the others before the next City.
+    void polePosters() {
+        using namespace poles;
+        const auto began = std::chrono::steady_clock::now();
+        std::array<uint32_t, paperFaces> paper{};
+        std::array<uint32_t, plateFaces> plate{};
+        for (int i = 0; i < paperFaces; ++i)
+            paper[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Paper, i)));
+        for (int i = 0; i < plateFaces; ++i)
+            plate[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Plate, i)));
+        int carrying = 0, papers = 0, plates = 0;
+        for (const auto& site : city.street.utility.poles) {
+            const bool beyond = distance(site.p, city.center) > POSTER_REACH_full + recentreDistance;
+            if (beyond)
+                continue;
+            const auto slots = posterSlots(site.seed, site.band != Band::None);
+            if (slots.empty())
+                continue;
+            ++carrying;
+            auto& mesh = cell(site.p, int(POSTER_REACH_full));
+            for (const auto& slot : slots) {
+                const bool isPaper = slot.form == PosterForm::Paper;
+                papers += int(isPaper);
+                plates += int(!isPaper);
+                const auto texture = isPaper ? paper[size_t(slot.layer)] : plate[size_t(slot.layer)];
+                addPoster(mesh, pose(site.p, site.foot + slot.bottom, yawOf(site.toRoad) + slot.yaw), slot,
+                          texture);
+            }
+        }
+        log("pole_posters_drawn", {{"poles", carrying},
+                                   {"papers", papers},
+                                   {"plates", plates},
+                                   {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                      std::chrono::steady_clock::now() - began)
+                                                      .count()}});
+    }
     // The wires (utilityPoles.ts buildTile): every span's into the chunk of its middle, drawn within
     // LOD_wires, and the 引込線 into their pole's, within LOD_drops. Why not the spans and lines farther
     // from the City's centre than those reaches and the recentring: no eye sees them before the City
@@ -1226,6 +1268,7 @@ class Builder {
             building(b);
         streetFixtures();
         utilityPoles();
+        polePosters();
         wires();
         for (const auto& r : city.graph.roads)
             roadway(r);

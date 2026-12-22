@@ -3,6 +3,7 @@
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
 #include "KerbsideRules.hpp"
+#include "PolePosters.hpp"
 #include <functional>
 
 namespace tokyo {
@@ -337,6 +338,19 @@ Assets::Assets(const Catalog& catalog) {
     utility.part("utilityPoleTransformer", "PoleTransformer");
     utility.part("utilityPoleClosure", "PoleClosure");
     utility.part(poles::farModel, "PoleFar");
+    // The 貼り紙 and はり札 (PolePosters.cpp): every face of the sheet a layer, before the guide boards'
+    // pages, which overwrite the layers from firstGuide on. Why not two faces to a layer (the atlas is
+    // 512 px square, a flyer 256 × 384): the atlas repeats and mipmaps, and a face would take its
+    // neighbour's colours and see-through texels in along the edge they share. 24 layers, about 33 MB.
+    {
+        const auto sheet = decodeImage(readBytes(root / "assets/poles/textures/posters.png"));
+        for (int i = 0; i < poles::paperFaces; ++i)
+            addImage(poles::layerName(poles::PosterForm::Paper, i),
+                     poles::posterFace(sheet, poles::PosterForm::Paper, i));
+        for (int i = 0; i < poles::plateFaces; ++i)
+            addImage(poles::layerName(poles::PosterForm::Plate, i),
+                     poles::posterFace(sheet, poles::PosterForm::Plate, i));
+    }
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
