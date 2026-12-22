@@ -3,6 +3,7 @@
 #include "Data.hpp"
 #include "Game.hpp"
 #include "Graphics.hpp"
+#include "Overlay.hpp"
 #include <fstream>
 #include <unistd.h>
 
@@ -92,9 +93,124 @@ void checkGraphics(const Catalog& catalog) {
     require(restored(catalog, city, path, R"({"version": 1, "quality": 0, "graphics": {"preset": "low"}})") ==
                 preset("low"),
             "the settings object wins over a quality left beside it");
-    Game game(catalog, city);
-    game.action(Action::Quality);
-    require(game.prefs.graphics == nextOption(standard, "resolution"),
-            "画質 on the 設定 screen steps the resolution");
     fs::remove_all(folder);
+
+    // The 画質 screen (graphicsPanel.ts buildGraphicsPanel) and the title's row (buildTitlePreset).
+    for (int i = 0; i < graphics::itemCount; ++i) {
+        const auto& options = graphics::items[i].options;
+        auto last = standard;
+        last.choice[i] = uint8_t(options.size() - 1);
+        require(nextOption(last, graphics::items[i].key).choice[i] == 0,
+                "a row's cell goes back to its first option after its last");
+        auto changed = standard;
+        changed.choice[i] = uint8_t((standard.choice[i] + 1) % options.size());
+        require(needsRestart(standard, changed) == graphics::items[i].restart,
+                "only a row that waits for the next launch asks for a restart when it alone changes");
+    }
+    auto stepped = standard;
+    for (int p = 0; p < graphics::presetCount; ++p) {
+        const int before = stepped.preset();
+        stepped = nextPreset(stepped);
+        require(stepped.preset() == (before + 1) % graphics::presetCount,
+                "the プリセット cell steps through graphics.ts's presets in their order, never to カスタム");
+    }
+    require(stepped == standard, "the プリセット cell comes back to where it started after every preset");
+    require(nextPreset(mac) == withPreset(0),
+            "from カスタム the プリセット cell starts again at the first preset");
+    const int resolution = graphicsItem("resolution");
+    require(optionName(standard, resolution) == "高  1080p" &&
+                optionName(mac, resolution) == "高精細  1620p" &&
+                optionName(standard, graphics::itemCount).empty(),
+            "the resolution's cell names its option and its lines; a row past the table names nothing");
+    require(presetName(standard) == "高" && presetName(mac) == graphics::customLabel,
+            "the title's 画質 row names the preset, カスタム when none matches");
+
+    Game game(catalog, city);
+    game.action(Action::Settings);
+    game.action(Action::Graphics);
+    require(game.screen == Screen::Graphics, "設定's 画質 row opens the 画質 screen");
+    game.action(Action::GraphicsPreset);
+    require(game.prefs.graphics == nextPreset(standard), "the screen's プリセット cell steps the preset");
+    game.action(Action::GraphicsItem, resolution);
+    require(game.prefs.graphics == nextOption(nextPreset(standard), "resolution"),
+            "the screen's row cell steps its row");
+    const auto kept = game.prefs.graphics;
+    game.action(Action::GraphicsItem, graphics::itemCount);
+    game.action(Action::GraphicsItem, -1);
+    require(game.prefs.graphics == kept, "a row index past the table changes nothing");
+    game.action(Action::Back);
+    require(game.screen == Screen::Settings, "戻る on the 画質 screen goes back to 設定");
+    game.action(Action::Back);
+    require(game.screen == Screen::Title, "and 設定's own 戻る still goes back to the title under it");
+    game.action(Action::Graphics);
+    require(game.screen == Screen::Graphics && game.onTitle(),
+            "the title's 画質 row opens the screen over it");
+    game.action(Action::Accept);
+    require(game.screen == Screen::Title, "完了 on the screen opened from the title goes back to the title");
+
+    // What the player can press, as the overlay lays it out: the 画質 screen's cells grow with
+    // nativeGraphics and Overlay.cpp is not touched when they do, so the layout is checked here.
+    Game shown(catalog, city);
+    Overlay ui;
+    const auto count = [&](Action action) {
+        const auto& buttons = ui.regions();
+        return std::count_if(buttons.begin(), buttons.end(),
+                             [&](const Button& b) { return b.action == action; });
+    };
+    const auto centre = [&](Action action, int option = 0) {
+        for (const auto& b : ui.regions())
+            if (b.action == action && b.option == option)
+                return std::pair{(b.bounds.x + b.bounds.w / 2) / ui.canvas().w,
+                                 (b.bounds.y + b.bounds.h / 2) / ui.canvas().h};
+        require(false, "a screen has the region the check presses");
+        return std::pair{0.f, 0.f};
+    };
+    const auto laidOut = [&](const char* fitsMessage, const char* overlapMessage) {
+        const auto& buttons = ui.regions();
+        const auto canvas = ui.canvas();
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            const auto& a = buttons[i].bounds;
+            const bool fits = a.x >= 0 && a.y >= 0 && a.x + a.w <= canvas.w && a.y + a.h <= canvas.h;
+            require(fits, fitsMessage);
+            for (size_t j = i + 1; j < buttons.size(); ++j) {
+                const auto& b = buttons[j].bounds;
+                const bool overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+                require(!overlap, overlapMessage);
+            }
+        }
+    };
+    for (const auto& [width, height] : {std::pair{1920, 1080}, std::pair{1100, 860}, std::pair{2560, 1080}}) {
+        shown.setScreen(Screen::Title);
+        ui.draw(shown, width, height);
+        require(count(Action::Graphics) == 1, "the title offers one 画質 row");
+        laidOut("every region of the title fits the virtual canvas", "no two regions of the title overlap");
+        const auto [titleU, titleV] = centre(Action::Graphics);
+        require(ui.activate(shown, titleU, titleV) && shown.screen == Screen::Graphics,
+                "pressing the title's 画質 row opens the 画質 screen");
+
+        ui.draw(shown, width, height);
+        require(count(Action::GraphicsPreset) == 1, "the 画質 screen has one プリセット cell");
+        require(count(Action::GraphicsItem) == graphics::itemCount,
+                "the 画質 screen has a cell for every row the Mac draws with");
+        for (int i = 0; i < graphics::itemCount; ++i) {
+            const auto& buttons = ui.regions();
+            const bool listed = std::any_of(buttons.begin(), buttons.end(), [&](const Button& b) {
+                return b.action == Action::GraphicsItem && b.option == i;
+            });
+            require(listed, "each row's cell presses its own row of graphics.ts");
+        }
+        require(count(Action::Back) >= 1, "the 画質 screen can be left");
+        laidOut("every cell of the 画質 screen fits the virtual canvas",
+                "no two cells of the 画質 screen overlap");
+        const auto before = shown.prefs.graphics;
+        const auto [presetU, presetV] = centre(Action::GraphicsPreset);
+        require(ui.activate(shown, presetU, presetV) && shown.prefs.graphics == nextPreset(before),
+                "pressing the プリセット cell steps the preset");
+        shown.prefs.graphics = before;
+
+        shown.setScreen(Screen::Settings);
+        ui.draw(shown, width, height);
+        require(count(Action::Graphics) == 1, "設定 offers one 画質 cell");
+        laidOut("every cell of 設定 fits the virtual canvas", "no two cells of 設定 overlap");
+    }
 }
