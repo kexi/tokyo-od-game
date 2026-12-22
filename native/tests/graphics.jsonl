@@ -8,7 +8,15 @@
 {"op":"expect","path":"/options/graphics/restartRequired","eq":false}
 {"op":"configure","graphics":{"preset":"ultra"}}
 {"op":"capture","name":"day-ultra","requestId":"day-ultra","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
-{"op":"configure","graphics":{"preset":"high"},"time":"night"}
+{"op":"configure","graphics":{"preset":"high"}}
+{"op":"capture","name":"day-high-again","requestId":"day-high-again","hud":false}
+{"op":"configure","graphics":{"shadows":"1024"}}
+{"op":"capture","name":"day-1024","requestId":"day-1024","hud":false}
+{"op":"configure","graphics":{"shadows":"off"}}
+{"op":"capture","name":"day-shadowless","requestId":"day-shadowless","hud":false}
+{"op":"configure","graphics":{"shadows":"2048"}}
+{"op":"capture","name":"day-high-back","requestId":"day-high-back","hud":false}
+{"op":"configure","time":"night"}
 {"op":"step","ticks":2}
 {"op":"capture","name":"night-high","requestId":"night-high","hud":false,"measure":[{"id":"frame","rect":[0,0,1,1]}]}
 {"op":"configure","graphics":{"preset":"low"}}

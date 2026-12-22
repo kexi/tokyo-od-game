@@ -6,9 +6,10 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T05:20:00Z }
+updated: { by: claude, at: 2026-12-22T05:31:00Z }
 verified:
-  - { by: "process:check-mac-graphics-presets-compare-low", at: 2026-12-22T05:06:40Z }
+  - { by: "process:check-mac-graphics-presets-compare-low", at: 2026-12-22T05:30:00Z }
+  - { by: "process:shadow-map-remade-live-renderer-sha256", at: 2026-12-22T05:27:00Z }
   - { by: "process:default-captures-cmp-before-after-g3", at: 2026-12-22T05:05:30Z }
   - { by: "process:benchmark-gpu-ms-graphics-presets", at: 2026-12-22T05:16:00Z }
   - { by: "process:drive-tests-graphics-overlay-layout-mutations", at: 2026-12-22T04:02:15Z }
@@ -195,7 +196,7 @@ Web の `src/device.ts`（`shadows: g.shadows !== "off"`・`shadowMapSize`・`an
 - **既定の画素は変わらない。** 高の 4 行は移植前の固定値（影 2048・MSAA 4×・ブルーム high・雨粒 ON）と同じ。変更前の HEAD（3c452bf5）で撮った夜の追従・昼・雨の運転席（`--script` の metal4、1920 × 1080）と、変更後の同じ 3 枚が `cmp` でバイト一致した（変更前どうしも 2 回撮って一致を確かめてから比べた）。
 - **影 off でも車の足元の暗がりは残る。** 自車の接地の影（`Drive.metal` の `cityGrid.w`）は太陽の影の地図ではない Mac 独自の近似なので、影の行では消さない。
 
-確かめたこと（G3）: `just test-mac`（`drive-tests` の checkGraphics に追加: 高=影 2048・ブルーム high・雨粒・AA、`Frame{}` の既定が高、最高 4096・中 1024・off 0、中のブルーム low、低は影・ブルーム・雨粒・AA なし、次回起動の行はアンチエイリアスだけ、`Game::view` が画質の影・ブルーム・雨粒を Frame に渡す、`savedGraphics`。checkSettings: ブルームの各値の往復と最上位キーを書かないこと、旧キーの移行、`graphics` の行が旧キーに勝つ、保存なし・低のプリセットだけの保存、`Action::Bloom` の巡回と カスタム、設定画面に 2 つのセルが無いこと。`api-settings`: settings.jsonl に既定の 4 行、低で影 off・AA off・`restartRequired` true、最高 4096、影だけ変えて カスタム→戻して 最高、プリセットの後に行、最上位の bloom・rainGlass、`action bloom`、graphics_changed 10 件）。`just check-mac-graphics`（graphics.jsonl を撮影し CheckGraphics.cmake: 高 msaa 4・shadowMap 2048・bloom high・rainGlass、低 1・0・off・false、最高 4096、`restartRequired` が低の後 true で capture 後 false、`metal_ready` の samples 1、`shadow_map_ready` が 4096→2048 の 2 件、昼の平均輝度 低 0.409 > 高 0.326（影が消える）、夜 高 0.224 > 低 0.219（ブルームが足す）、雨の運転席で雨粒 off なら glassPasses 0。続けて `--compare-renderers --antialias off --shadows off` を `MTL_SHADER_VALIDATION=1` で 18 ケースとも一致）。`just check-renderers`（既定、36 行とも ok）。撮影は目で見た: 低で建物と街路樹の影が消え、夜のテールランプのにじみが消える。最高と高の昼は 1920 × 1080 のうち 20,594 画素（約 1%）が影の縁で 8 段より大きく違う。画質画面に 6 セル（プリセット・解像度・影・光のにじみ・フロントガラスの雨粒・アンチエイリアス＊）と注記「＊ の項目は次回の起動で反映されます」が出て、設定画面から 2 セルが消えた。
+確かめたこと（G3）: `just test-mac`（`drive-tests` の checkGraphics に追加: 高=影 2048・ブルーム high・雨粒・AA、`Frame{}` の既定が高、最高 4096・中 1024・off 0、中のブルーム low、低は影・ブルーム・雨粒・AA なし、次回起動の行はアンチエイリアスだけ、`Game::view` が画質の影・ブルーム・雨粒を Frame に渡す、`savedGraphics`。checkSettings: ブルームの各値の往復と最上位キーを書かないこと、旧キーの移行、`graphics` の行が旧キーに勝つ、保存なし・低のプリセットだけの保存、`Action::Bloom` の巡回と カスタム、設定画面に 2 つのセルが無いこと。`api-settings`: settings.jsonl に既定の 4 行、低で影 off・AA off・`restartRequired` true、最高 4096、影だけ変えて カスタム→戻して 最高、プリセットの後に行、最上位の bloom・rainGlass、`action bloom`、graphics_changed 10 件）。`just check-mac-graphics`（graphics.jsonl を撮影し CheckGraphics.cmake: 高 msaa 4・shadowMap 2048・bloom high・rainGlass、低 1・0・off・false、最高 4096、`restartRequired` が低の後 true で capture 後 false、`metal_ready` の samples 1、`shadow_map_ready` が 4096→2048→1024→2048 の 4 件（昼に、描画済みのレンダラーの上で 最高→高→1024→off→2048 と変える）、作り直した 2048 の地図で撮った 2 枚が新しいレンダラーの 高 と SHA-256 で一致し、最高・1024・影なしは 高 と違う、昼の平均輝度 低 0.409 > 高 0.326（影が消える）、夜 高 0.224 > 低 0.219（ブルームが足す）、雨の運転席で雨粒 off なら glassPasses 0。同じシナリオを `TOKYO_RENDERER=direct` でも流して同じ検査を通し、続けて `--compare-renderers --antialias off --shadows off` を `MTL_SHADER_VALIDATION=1` で 20 ケースとも一致。Metal 4 のシナリオは `MTL_SHADER_VALIDATION=1` でも一度流して違反なし）。`just check-renderers`（既定、main を取り込んだ後に 40 行とも ok）。`out/drive --check` と `just check-mac-optics`（旧来の `configure` / `action` の bloom・rainGlass でブルームと雨粒の画素を見る）も通した。撮影は目で見た: 低で建物と街路樹の影が消え、夜のテールランプのにじみが消える。最高と高の昼は 1920 × 1080 のうち 20,594 画素（約 1%）が影の縁で 8 段より大きく違う。画質画面に 6 セル（プリセット・解像度・影・光のにじみ・フロントガラスの雨粒・アンチエイリアス＊）と注記「＊ の項目は次回の起動で反映されます」が出て、設定画面から 2 セルが消えた。
 
 gpuMs の実測（Apple M2 Max、Metal 4、`--benchmark --preset drive --frames 300`、平均 / p95）: 高 1920 × 1080 で 4.50 / 4.88 ms。低の 4 行（影 off・AA off・ブルーム off・雨粒 off）を 1920 × 1080 で 3.16 / 3.47 ms、低の解像度 960 × 540 で 1.77 / 2.05 ms。最高（影 4096）2560 × 1440 で 6.83 / 7.51 ms。
 
