@@ -106,11 +106,12 @@ foreach(kind park fuel conv)
     list(JOIN size ", " joined)
     string(APPEND header "inline constexpr PoleSize POLE_SIZE_${kind}{${joined}};\n")
 endforeach()
-# chainSpots.ts: how far the fronts are drawn on a PC, how near a front keeps others' shopfronts, the
-# poles' clearance, the art's light at night, the cells' inset on the sheet, and how its probe reads the
-# streets (how far isRoad looks, how near the centreline a point is on it).
+# chainSpots.ts: how far the fronts are drawn on a PC, the poles' clearance, the art's light at night,
+# the cells' inset on the sheet, and how its probe reads the streets (how far isRoad looks, how near the
+# centreline a point is on it). Why not its FRONT_REACH: the Web asks the kerbside to look again within it
+# of a front that came late; the Mac plans the fronts before the kerbside of the same City.
 chain_table(DRAW_REACH chainDraw)
-foreach(key FRONT_REACH FURNITURE_CLEAR NIGHT_LIGHT UV_INSET ROAD_REACH ON_CENTRELINE)
+foreach(key FURNITURE_CLEAR NIGHT_LIGHT UV_INSET ROAD_REACH ON_CENTRELINE)
     chain_number(${key} chainDraw)
 endforeach()
 # The credit as the Web's credits page gives it (credits.ts): the heading with the ODbL notice the

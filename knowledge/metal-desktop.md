@@ -6,7 +6,7 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude, at: 2026-12-22T09:30:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T11:40:00Z }
 verified:
   - { by: "process:check-mac-graphics-presets-compare-low", at: 2026-12-22T05:30:00Z }
   - { by: "process:shadow-map-remade-live-renderer-sha256", at: 2026-12-22T05:27:00Z }
@@ -254,7 +254,7 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 - 1920 × 1080、4 倍 MSAA、Metal 4。40 視点の数値では投影誤差の最大は 0.000184 px 未満（上限 0.5 px）。複数のパスを含め ICB の実行は 7〜8 回。対象の範囲や画角は [視点表](../scripts/qa/views/metal.json) を参照。
 - 2026-12-21 に遠くの車の光の 3 視点（レインボーブリッジ・東京タワーの展望台の高さ・京葉道路、夜の晴れと雨の 6 枚）を足して 46 枚にした。6 枚は同じ手順（`metalPlan` の命令を `out/drive --script --live`）で撮って見たが、46 枚の周と収束判定はまだ回していない。
 - `just check-mac-routes` は 8 行程、計約 22.34 km。記録した地図で全行程が接触・違反なく停止して到着し、横断歩道との最小の離れは 11.415 m。`just check-mac-route` は別に丸の内と銀座の往復を検査する。`just check-mac-streets` の 5 地点、橋、地下道と、麻布台を通る `just check-mac-expressway` も個別に確認する。
-- 架空のチェーンの店先（コンビニの帯・柱の看板・駐車場の精算機・給油所の屋根）は `just record-mac-townscape`（初回、ネットワークあり。秋葉原・芝公園・御徒町を `.qa/mac/tiles` に足す）と `just check-mac-townscape` で調べる。`inspect` の `"streetAudit": true` の応答の `townscape.chainSpots` で、当たりのある部品の足元が走行車線・PLATEAU の車道部・渡り口・建物・柱に重ならないこと（すべて 0）を確かめ、昼と夜を 11 枚撮る。面の新しい種類 `LitSign` を `Drive.metal` に足したので `just check-renderers` も回す。規則と Web との違いは [チェーン](chain-spots.md)。
+- 架空のチェーンの店先（コンビニの帯・柱の看板・駐車場の精算機・給油所の屋根）は `just record-mac-townscape`（初回、ネットワークあり。秋葉原・芝公園・御徒町を `.qa/mac/tiles` に足す）と `just check-mac-townscape` で調べる。`inspect` の `"streetAudit": true` の応答の `townscape.chainSpots` で、当たりのある部品の足元が走行車線・PLATEAU の車道部・水部・渡り口・建物・柱に重ならず、柱の看板の面と板・屋根の板が描いた建物に入らないこと（すべて 0）、足元の守りが落としたままの柱の看板が 20 % 以下であることを確かめ、昼と夜を 10 枚撮る。面の新しい種類 `LitSign` を `Drive.metal` に足したので `just check-renderers` も回す。規則と Web との違いは [チェーン](chain-spots.md)。
 - 三原橋のバスと右折に関する #328・#329 は、相手の幅と向き、対向車以外の横切りを C++ 側でも判定する。右折の予測範囲は 4.5 秒。相手の初期距離を 14、16、18 m に変えた検証で、3 件とも右折前に止まり、相手が通った後に発進。これは同じ条件の再現試験で、現実の運転判断に使うものではない。
 - #330 の一時停止後と広い道路への進入待ちを交通車に反映。幅の比較には歩道を含む幅員、待つ位置には車道幅を使う。1.5 倍、余裕 3 秒、範囲 100 m は Web 版の `ROADWAY_ENTRY_YIELD` から読み取るゲームの仮定。C++ の `checkEntryYield` では幅員 32.5 m・車道幅 7.5 m に接続する最後の区間を 3 m とした。交差点中心の 3.75 m 手前が前の区間にあっても待ち、左折では合流先と同じ向きに来る車を待つことを確認。一時停止の試験は交差車がいる間の 2.5 秒は停止し、通過後に再発進する。信号のある交差点や別の高さの車は除く。
 - #331 の三原橋を模した `checkKerbAhead` では、直線の一方通行路で縁石と車線中心の距離が 24 m の間に 1.52 m から 0.46 m に縮まる。建物だけを見る旧処理では、時速 50 km で車体側面と縁石の間隔を 30 cm より大きく保つ試験に失敗した。経路を作る際に歩道と交通島も左右で探り、手前から走行位置を移すと通過した。単一車線の一方通行では車道幅、複数車線では自車線の幅で補正を制限する。

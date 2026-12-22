@@ -4,14 +4,22 @@ cmake_minimum_required(VERSION 3.24)
 # in a building or on a post, no pole sign's face or panel nor canopy reaches into a drawn building
 # (御徒町: 台東区's PLATEAU leans its walls), and no shutter or awning hangs over a store front; over the
 # three sites a store front, a pole sign, a car park's sign and a station's band stand; every City
-# built logs chain_spots_placed once; the captures were drawn. A station's canopy is counted apart and
+# built logs chain_spots_placed once; the captures were drawn; the Mac's foot guard leaves no more than
+# MAX_DROPPED % of the pole signs the Web's rules let stand without a place (the rest it moves off
+# PLATEAU's carriageway or into the lot, ChainSpots.cpp AWAY_MOST). A station's canopy is counted apart and
 # not required: each of the 14 stations the saved maps hold and of 8 more recorded to look for one
 # took a band on the building PLATEAU has there, a price sign alone or nothing (knowledge/chain-spots.md);
 # the canopy's plan is held by the unit checks (native/tests/ChainSpots.cpp).
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
+# A share, not a count (the places are made again from OpenStreetMap). Measured over the three sites'
+# 400 m: 3 of 24 (12 %); with the Web's places alone the guard left 9 of 24 (37 %).
+set(MAX_DROPPED 20)
 file(STRINGS "${RESULTS}" rows ENCODING UTF-8)
 set(seen "")
+set(signs 0)
+set(dropped 0)
+set(moved 0)
 set(fronts 0)
 set(poles 0)
 set(parks 0)
@@ -37,7 +45,14 @@ foreach(row IN LISTS rows)
     string(JSON solids GET "${audit}" solids)
     string(JSON built GET "${audit}" built)
     string(JSON skipped GET "${audit}" skipped)
+    string(JSON siteSigns GET "${audit}" poleSigns)
+    string(JSON siteMoved GET "${audit}" guardMoved)
+    string(JSON siteDropped GET "${audit}" guardDropped)
+    math(EXPR signs "${signs} + ${siteSigns}")
+    math(EXPR moved "${moved} + ${siteMoved}")
+    math(EXPR dropped "${dropped} + ${siteDropped}")
     message(STATUS "${site}  places=${total}  solids=${solids}  built=${built}  skipped=${skipped}")
+    message(STATUS "${site}  pole signs=${siteSigns}  moved by the guard=${siteMoved}  dropped by the guard=${siteDropped}")
     foreach(field inLanes onRoad inWater inBuilding signsInBuilding inMouth postClashes frontClashes)
         string(JSON conflicts GET "${audit}" "${field}")
         if(conflicts)
@@ -82,6 +97,14 @@ foreach(pair "fronts;store front" "poles;store pole sign" "parks;car park sign" 
         message(FATAL_ERROR "No ${what} stands at the three sites")
     endif()
 endforeach()
+math(EXPR wanted "${signs} + ${dropped}")
+if(wanted GREATER 0)
+    math(EXPR share "${dropped} * 100 / ${wanted}")
+    message(STATUS "The foot guard moved ${moved} pole signs and dropped ${dropped} of ${wanted} (${share} %)")
+    if(share GREATER MAX_DROPPED)
+        message(FATAL_ERROR "The foot guard leaves ${dropped} of the ${wanted} pole signs the Web's rules let stand without a place (${share} % > ${MAX_DROPPED} %)")
+    endif()
+endif()
 file(STRINGS "${LOG}" placed REGEX "\"event\":\"chain_spots_placed\"")
 file(STRINGS "${LOG}" cities REGEX "\"event\":\"city_ready\"")
 list(LENGTH placed placedCount)

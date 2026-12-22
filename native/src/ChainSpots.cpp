@@ -86,26 +86,39 @@ vector<Part> storeFront(const Brand& brand, Point w, float g, Point n, float wid
 Plan skipped(Skip why) {
     return {Built::none, why, {}, {}};
 }
-// A pole sign at `p` beside street `s` (poleAt): none where it may not stand, a skipped plan where the
-// ground is unknown.
-std::optional<Plan> poleAt(const Brand& brand, Point p, const Near& s, const Probe& probe, Kind kind) {
+// Why poleAt stood nothing: a Web rule that a place farther off the street may pass (a post near), one
+// it cannot (another street there, no street at the kerb, a wall or a roof between: farther off is in
+// the building), or the Mac's foot guard alone where the Web would have stood the sign.
+enum class Refused { rule, stop, guard };
+struct Tried {
+    // A pole sign, or a skipped plan where the ground is unknown; none where it may not stand.
+    std::optional<Plan> plan;
+    Refused why = Refused::rule;
+};
+Tried refused(Refused why) {
+    return {std::nullopt, why};
+}
+// A pole sign at `p` beside street `s` (poleAt).
+Tried poleAt(const Brand& brand, Point p, const Near& s, const Probe& probe, Kind kind) {
     const auto g = probe.groundAt(p);
     if (!g)
-        return skipped(Skip::noGround);
-    if (probe.isRoad(p) || probe.isCrowded(p))
-        return std::nullopt;
+        return {skipped(Skip::noGround)};
+    if (probe.isRoad(p))
+        return refused(Refused::stop);
+    if (probe.isCrowded(p))
+        return refused(Refused::rule);
     // Nothing built between the kerb and the pole (a wall flush with the street), level with the pole.
     const float out = dot(p - s.p, s.n) - std::max(0.f, s.half - POLE_CHECK_inKerb);
     const Point kerb = p - s.n * out;
     // The street really runs there (a street seen from afar is taken as straight: it may bend or end).
     if (!probe.isRoad(kerb))
-        return std::nullopt;
+        return refused(Refused::stop);
     const float toPole = distance(p, kerb);
     if (probe.wall(kerb, *g + POLE_CHECK_wall, s.n, toPole + POLE_CHECK_past))
-        return std::nullopt;
+        return refused(Refused::stop);
     // Not inside a building (a wall right at the kerb: the ray above starts inside it and sees no face).
     if (probe.roofOver(p, *g + POLE_CHECK_roof))
-        return std::nullopt;
+        return refused(Refused::stop);
     // The face spans across the street (towards the building behind): clear of any wall there.
     const auto& size = sizeOf(kind);
     const float faceY = *g + size.pole - size.face / 2;
@@ -113,28 +126,72 @@ std::optional<Plan> poleAt(const Brand& brand, Point p, const Near& s, const Pro
     const bool behind = probe.wall(p, faceY, s.n, reach) ||
                         probe.roofOver(p + s.n * reach, *g + size.pole - size.face - size.panel);
     if (behind)
-        return std::nullopt;
+        return refused(Refused::stop);
     auto parts = poleParts(brand, p, *g, s.t, kind);
     const bool fits = std::all_of(parts.begin(), parts.end(), [&](const Part& part) {
         return part.solid ? probe.fits(part) : !probe.inBuilding(part);
     });
     if (!fits)
-        return std::nullopt;
-    return Plan{Built::pole, Skip::none, std::move(parts), -s.n};
+        return refused(Refused::guard);
+    return {Plan{Built::pole, Skip::none, std::move(parts), -s.n}};
+}
+bool stands(const Tried& tried) {
+    return tried.plan && tried.plan->built != Built::none;
+}
+// Mac only, once the foot guard alone refused a place the Web's rules let a pole sign stand: how far
+// past the Web's place it is tried farther off the street (m). Why not the Web's places alone: the
+// guard keeps the foot off PLATEAU's carriageway, which runs wider than the GSI 幅員 the Web judges by,
+// and dropped about 4 in 10 of the pole signs at 秋葉原・芝公園・御徒町 (11 of 27 car parks) with a free
+// lot beside the asphalt. Why not farther: a sign this far back from the street is a lot's or a
+// forecourt's, past it the place is someone else's; a wall or a roof stops it nearer.
+constexpr float AWAY_MOST = 5;
+// The Web's places along the kerb `from` in, each farther off the street a KERB_INSET_least step at a
+// time, up to AWAY_MOST, until another street, a wall or a roof stops it (poleAt's own checks).
+std::optional<Plan> awayFromKerb(const Brand& brand, const Near& s, const Probe& probe, Kind kind, float from,
+                                 const vector<float>& alongs) {
+    const int steps = int(std::floor(AWAY_MOST / KERB_INSET_least + .5f));
+    for (const float along : alongs)
+        for (int k = 1; k <= steps; ++k) {
+            const Point p = s.p + s.t * along + s.n * (s.half + from + float(k) * KERB_INSET_least);
+            auto tried = poleAt(brand, p, s, probe, kind);
+            if (stands(tried)) {
+                tried.plan->guard = Guard::moved;
+                return std::move(tried.plan);
+            }
+            if (tried.why == Refused::stop)
+                break;
+        }
+    return std::nullopt;
+}
+// How far in from street s's 幅員 a kerb pole sign stands (poleAtKerb).
+float kerbInset(const Near& s) {
+    return std::min(KERB_INSET_most, std::max(KERB_INSET_least, s.dist - s.half));
 }
 // A pole sign just inside the kerb, square to the street, level with the place along the street.
-Plan poleAtKerb(const Brand& brand, const Near& s, const Probe& probe, Kind kind) {
+// `guarded`: the guard alone already refused a place the caller tried, which the Web would have taken;
+// `away`: whether to try the places farther off the street here (planPark tries its lot first).
+Plan poleAtKerb(const Brand& brand, const Near& s, const Probe& probe, Kind kind, bool guarded = false,
+                bool away = true) {
     const bool isFar = s.dist - s.half > FAR_FROM_KERB && kind != Kind::park;
     if (isFar)
         return skipped(Skip::far);
-    const float inset = std::min(KERB_INSET_most, std::max(KERB_INSET_least, s.dist - s.half));
+    const float inset = kerbInset(s);
     // Level with the place, else a little along the street either way (a lamp or a post in the way).
     for (const float along : KERB_SLIDE) {
         const Point p = s.p + s.t * along + s.n * (s.half + inset);
-        if (auto plan = poleAt(brand, p, s, probe, kind))
-            return std::move(*plan);
+        auto tried = poleAt(brand, p, s, probe, kind);
+        if (tried.plan)
+            return std::move(*tried.plan);
+        guarded |= tried.why == Refused::guard;
     }
-    return skipped(Skip::noRoom);
+    if (!guarded)
+        return skipped(Skip::noRoom);
+    const vector<float> alongs(std::begin(KERB_SLIDE), std::end(KERB_SLIDE));
+    if (auto moved = away ? awayFromKerb(brand, s, probe, kind, inset, alongs) : std::nullopt)
+        return std::move(*moved);
+    auto none = skipped(Skip::noRoom);
+    none.guard = Guard::dropped;
+    return none;
 }
 Plan planStore(const Brand& brand, Point o, const Near& s, const Probe& probe) {
     const auto g0 = probe.groundAt(o);
@@ -190,9 +247,32 @@ Plan planPark(const Brand& brand, const Ring& ring, const Near& s, const Probe& 
     const float len = d > 0 ? d : 1;
     const float step = std::min(LOT_EDGE_inward, len / 2);
     const Point p = *best + (c - *best) / len * step;
-    if (auto plan = poleAt(brand, p, *near, probe, Kind::park))
-        return std::move(*plan);
-    return poleAtKerb(brand, s, probe, Kind::park);
+    auto tried = poleAt(brand, p, *near, probe, Kind::park);
+    if (tried.plan)
+        return std::move(*tried.plan);
+    auto plan = poleAtKerb(brand, s, probe, Kind::park, tried.why == Refused::guard, false);
+    // Mac only (AWAY_MOST): once the guard alone refused the Web's places, the lot before the kerb's
+    // places farther off the street: farther in towards its middle a LOT_EDGE_inward step at a time,
+    // within the lot and no farther than its middle nor AWAY_MOST.
+    if (plan.guard != Guard::dropped)
+        return plan;
+    const float most = std::min(len, AWAY_MOST);
+    for (int k = 2; float(k) * LOT_EDGE_inward <= most; ++k) {
+        const Point q = *best + (c - *best) / len * (float(k) * LOT_EDGE_inward);
+        if (!inside(q, ring))
+            continue;
+        auto in = poleAt(brand, q, *near, probe, Kind::park);
+        if (stands(in)) {
+            in.plan->guard = Guard::moved;
+            return std::move(*in.plan);
+        }
+        if (in.why == Refused::stop)
+            break;
+    }
+    const vector<float> alongs(std::begin(KERB_SLIDE), std::end(KERB_SLIDE));
+    if (auto moved = awayFromKerb(brand, s, probe, Kind::park, kerbInset(s), alongs))
+        return std::move(*moved);
+    return plan;
 }
 // Points over a canopy no more than CANOPY_STEP apart, its edges included.
 vector<Point> canopyPoints(const CanopyRect& r) {
@@ -297,28 +377,41 @@ Plan planStation(const Brand& brand, Point o, const Ring& ring, const Near& s, c
         for (const float d : SIGN_SLIDE)
             alongs.push_back(here + d);
     }
-    std::optional<Plan> pole;
+    vector<Part> sign;
+    bool guarded = false;
     for (const float along : alongs) {
         const Point p = s.p + s.t * along + s.n * (s.half + STATION_inset);
-        pole = poleAt(brand, p, s, probe, Kind::fuel);
-        if (pole && pole->built != Built::none)
+        auto tried = poleAt(brand, p, s, probe, Kind::fuel);
+        if (stands(tried)) {
+            sign = std::move(tried.plan->parts);
             break;
+        }
+        guarded |= !tried.plan && tried.why == Refused::guard;
     }
-    const auto sign = pole && pole->built != Built::none ? pole->parts : vector<Part>{};
+    // Mac only (AWAY_MOST): the same places farther off the street once the guard alone refused one.
+    auto guard = Guard::none;
+    if (sign.empty() && guarded) {
+        auto moved = awayFromKerb(brand, s, probe, Kind::fuel, STATION_inset, alongs);
+        guard = moved ? Guard::moved : Guard::dropped;
+        if (moved)
+            sign = std::move(moved->parts);
+    }
     if (!hasCanopy) {
         if (front) {
             auto parts = front->parts;
             parts.insert(parts.end(), sign.begin(), sign.end());
-            return {Built::front, Skip::none, std::move(parts), -s.n};
+            return {Built::front, Skip::none, std::move(parts), -s.n, guard};
         }
         if (!sign.empty())
-            return {Built::pole, Skip::none, sign, -s.n};
+            return {Built::pole, Skip::none, std::move(sign), -s.n, guard};
         // The Web's "no-ground" here needs a canopy without ground, which it has already dropped.
-        return skipped(Skip::covered);
+        auto none = skipped(Skip::covered);
+        none.guard = guard;
+        return none;
     }
     auto parts = canopyParts(brand, *rect, *g);
     parts.insert(parts.end(), sign.begin(), sign.end());
-    return {Built::canopy, Skip::none, std::move(parts), -s.n};
+    return {Built::canopy, Skip::none, std::move(parts), -s.n, guard};
 }
 } // namespace
 
@@ -698,11 +791,13 @@ class CityProbe final : public Probe {
         return hit;
     }
     // The foot of a part cars hit: off the surveyed carriageway and junctions, the water, the lanes, the
-    // kerb cuts and the cuts' edges, out of buildings and clear of the posts, as Kerbside.cpp
-    // Layout::fits keeps the kerbside's and UtilityPoles.cpp the 電柱 off the water. Why here and not in
+    // kerb cuts and the cuts' edges, out of buildings and clear of the posts' feet. Why here and not in
     // the Web: it has no surveyed carriageway or 歩道 to ask, and judges a sign on the GSI 幅員 alone,
     // which the PLATEAU fit narrows here; nor does it ask the water, which stood a canopy's pillars in
-    // 古川 under the expressway at 一の橋 (siteId 4977).
+    // 古川 under the expressway at 一の橋 (siteId 4977), as UtilityPoles.cpp keeps the 電柱 off it.
+    // Why not all of Kerbside.cpp Layout::fits (the crossings' stripes, the waiting pedestrians' legs,
+    // the street trees, junctionGap): the Web's sign keeps off none of them but the posts (isCrowded),
+    // and this guard is only what keeps a car from meeting the parts on the Mac's wider carriageway.
     bool fits(const Part& part) const override {
         const auto corners = part.corners();
         const auto clear = [&](Point p) {
@@ -753,6 +848,9 @@ const char* name(Skip skip) {
 }
 const char* name(Kind kind) {
     return kind == Kind::park ? "park" : kind == Kind::fuel ? "fuel" : "conv";
+}
+const char* name(Guard guard) {
+    return guard == Guard::moved ? "moved" : guard == Guard::dropped ? "dropped" : "none";
 }
 
 Chains readChains(const fs::path& file) {
@@ -827,6 +925,7 @@ void place(City& city, const vector<Site>& sites, const Chains& chains, float ra
     const CityProbe probe(city);
     std::array<int, 4> built{};
     std::array<int, size_t(Skip::Count)> skips{};
+    std::array<int, 3> guards{};
     int judged = 0, solids = 0;
     for (size_t i = 0; i < sites.size(); ++i) {
         const auto& site = sites[i];
@@ -836,8 +935,9 @@ void place(City& city, const vector<Site>& sites, const Chains& chains, float ra
         ++judged;
         ++built[size_t(plan.built)];
         ++skips[size_t(plan.skip)];
+        guards[size_t(plan.guard)] += 1;
         city.chainSpots.push_back({int(i), site.chain, site.p, plan.built, plan.skip, std::move(plan.parts),
-                                   plan.toward, chains.brands[size_t(site.chain)].kind});
+                                   plan.toward, chains.brands[size_t(site.chain)].kind, plan.guard});
     }
     // Walls round the parts cars hit, as round the kerbside's (Kerbside.cpp furnish).
     for (const auto& spot : city.chainSpots)
@@ -861,6 +961,8 @@ void place(City& city, const vector<Site>& sites, const Chains& chains, float ra
                                {"built", builtCounts},
                                {"skippedSpots", skipCounts},
                                {"solids", solids},
+                               {"guardMoved", guards[size_t(Guard::moved)]},
+                               {"guardDropped", guards[size_t(Guard::dropped)]},
                                {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                   std::chrono::steady_clock::now() - began)
                                                   .count()}});

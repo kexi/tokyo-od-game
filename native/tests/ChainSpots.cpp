@@ -308,6 +308,72 @@ void checkPlans(const chain::Chains& chains) {
     }
 }
 
+// The stand-in world with the Mac's foot guard refusing a strip beside the kerb (z from the 幅員's edge
+// to `clearFrom`), as PLATEAU's carriageway wider than the GSI 幅員 does in a City.
+class Guarded final : public World {
+  public:
+    float clearFrom;
+    Guarded(float h, float clear, vector<Block> b = {}) : World(h, std::move(b)), clearFrom(clear) {}
+    bool fits(const chain::Part& part) const override {
+        const auto corners = part.corners();
+        return std::all_of(corners.begin(), corners.end(),
+                           [&](Point p) { return std::abs(p.z) >= clearFrom; });
+    }
+};
+bool solidsFrom(const chain::Plan& plan, float z) {
+    return std::all_of(plan.parts.begin(), plan.parts.end(), [&](const chain::Part& part) {
+        const auto corners = part.corners();
+        return !part.solid ||
+               std::all_of(corners.begin(), corners.end(), [&](Point p) { return std::abs(p.z) >= z; });
+    });
+}
+void checkGuard(const chain::Chains& chains) {
+    using chain::Built, chain::Guard, chain::Skip;
+    const auto stripe = brand(chains, "conv_stripe"), park = brand(chains, "park_yellow"),
+               red = brand(chains, "fuel_red");
+    {
+        // A store with no wall: the Web's kerb places (z 4.8) are on the guarded strip up to z 7.
+        const auto plan = chain::planSpot(stripe, {0, 12}, {}, Guarded(4, 7));
+        require(plan.built == Built::pole && plan.guard == Guard::moved && solidsFrom(plan, 7) &&
+                    plan.parts[0].p.z < 7.6f,
+                "a pole sign the guard refuses at the Web's places stands at the first place farther off the "
+                "street the guard lets it");
+        const auto open = chain::planSpot(stripe, {0, 12}, {}, World(4, {}));
+        require(open.built == Built::pole && open.guard == Guard::none && open.parts[0].p.z < 5,
+                "with nothing guarded the Web's place stands and nothing is moved");
+    }
+    {
+        // A garage too low for a band from z 6: the wall stops the sign before it leaves the strip.
+        const auto plan = chain::planSpot(stripe, {0, 12}, {}, Guarded(4, 7, {{-10, 10, 6, 20, 2.5f}}));
+        require(plan.built == Built::none && plan.skip == Skip::noRoom && plan.guard == Guard::dropped,
+                "a sign the guard refuses and a wall keeps from moving off the strip is dropped as no-room");
+    }
+    {
+        // Nothing free within reach: the strip runs 9 m past the kerb.
+        const auto plan = chain::planSpot(stripe, {0, 20}, {}, Guarded(4, 13));
+        require(plan.built == Built::none && plan.guard == Guard::dropped,
+                "the guard moves a sign no farther than its reach off the street");
+    }
+    {
+        // A car park's lot (x −6..6, z 4..14): the sign moves in towards the lot's middle.
+        const Ring lot = rectangle(-6, 4, 6, 14);
+        const auto plan = chain::planSpot(park, {0, 9}, lot, Guarded(3, 6.5f));
+        bool inLot = true;
+        for (const auto& part : plan.parts)
+            inLot &= !part.solid || inside(part.p, lot);
+        require(
+            plan.built == Built::pole && plan.guard == Guard::moved && solidsFrom(plan, 6.5f) && inLot,
+            "a car park's sign and pay machine the guard refuses at the lot's edge stand farther in the lot");
+    }
+    {
+        // A station's price sign at the kerb (z 5.8) on the strip up to z 6.5; its canopy behind it.
+        const auto plan = chain::planSpot(red, {0, 20}, {}, Guarded(5, 6.5f));
+        const auto* face = withFace(plan, chain::Cell::pole);
+        require(plan.built == Built::canopy && plan.guard == Guard::moved && face && solidsFrom(plan, 6.5f),
+                "a station's price sign the guard refuses at the kerb stands farther off the street");
+    }
+}
+
 void checkSites(const Catalog& catalog) {
     const auto& chains = catalog.chains;
     require(chains.brands.size() == 8 && chains.sheet.row == 256,
@@ -501,12 +567,75 @@ void checkDrawnBuildings(const Catalog& catalog) {
     }
     require(!inside, "no pole sign nor pay machine stands in a block drawn with no walls' outline");
 }
+// A City's foot guard and a station's canopy through City and Scene: a car park's kerb on PLATEAU's
+// carriageway wider than the GSI 幅員, another's beside a river, and a station with room for a canopy.
+void checkGuardCity(const Catalog& catalog, const Assets& assets) {
+    auto city = straightRoad();
+    const auto area = [&](Feature::Kind kind, Ring ring) {
+        const auto box = bounds(ring);
+        city.surfaces.add(int(city.polygons.size()), box.lo, box.hi);
+        city.polygons.push_back({kind, {std::move(ring)}});
+    };
+    // The 12 m street's carriageway as PLATEAU surveys it, 3 m wider each side, and a river.
+    area(Feature::Carriageway, rectangle(-9, 40, 9, 80));
+    area(Feature::Water, rectangle(6.2f, -75, 30, -45));
+    const vector<chain::Site> sites{{catalog.chains.find("park_yellow"), {8, 60}, {}},
+                                    {catalog.chains.find("park_yellow"), {8, -60}, {}},
+                                    {catalog.chains.find("fuel_red"), {20, 160}, {}}};
+    const auto walls = city.walls.size();
+    chain::place(city, sites, catalog.chains, chain::PLAN_RADIUS);
+    require(city.chainSpots.size() == 3, "a City judges every place within its plan");
+    const auto& kerb = city.chainSpots[0];
+    bool offRoadway = true;
+    for (const auto& part : kerb.parts)
+        for (const auto p : part.corners())
+            offRoadway &= !part.solid || (p.x >= 9 && city.surfaceAt(p) != Feature::Carriageway);
+    require(kerb.built == chain::Built::pole && kerb.guard == chain::Guard::moved && offRoadway,
+            "a car park's sign the Web's rules put on PLATEAU's carriageway stands past its edge instead");
+    const auto& river = city.chainSpots[1];
+    require(river.built == chain::Built::none && river.guard == chain::Guard::dropped && river.parts.empty(),
+            "no car park's sign nor pay machine stands in the water");
+    const auto& station = city.chainSpots[2];
+    int solids = 0;
+    for (const auto& spot : city.chainSpots)
+        for (const auto& part : spot.parts)
+            solids += int(part.solid);
+    const auto pillars =
+        std::count_if(station.parts.begin(), station.parts.end(),
+                      [](const chain::Part& part) { return part.solid && part.h == chain::CANOPY_under; });
+    const bool priced = std::any_of(station.parts.begin(), station.parts.end(),
+                                    [](const chain::Part& part) { return part.face == chain::Cell::pole; });
+    require(station.built == chain::Built::canopy && pillars >= 1 && priced,
+            "a station with room stands its canopy on pillars with its price sign at the kerb");
+    require(city.walls.size() == walls + size_t(4 * solids),
+            "the canopy's pillars, islands and pumps are walled");
+
+    // The canopy's under side lights the forecourt at night: a LitSign face looking down, untextured, as
+    // bright as CANOPY_UNDER_GLOW × NIGHT_LIGHT.
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    // Only the canopy's roof has a lit under side: a pole sign's face and panel are dark under.
+    int lamps = 0;
+    for (const auto& chunk : scene.chunks)
+        for (size_t i = 0; i + 3 < chunk.mesh.vertices.size(); ++i) {
+            const auto& v = chunk.mesh.vertices[i];
+            const bool down = v.kind == LitSign && v.normal.y < -.99f;
+            if (!down)
+                continue;
+            ++lamps;
+            i += 3;
+            require(v.texture == 0 && near(v.color.w, chain::CANOPY_UNDER_GLOW * chain::NIGHT_LIGHT),
+                    "the canopy's under side is plain and lit CANOPY_UNDER_GLOW × NIGHT_LIGHT at night");
+        }
+    require(lamps == 1, "the scene draws the canopy's lit under side once");
+}
 } // namespace
 
 void checkChainSpots(const Catalog& catalog, const Assets& assets) {
     checkPlans(catalog.chains);
+    checkGuard(catalog.chains);
     checkSites(catalog);
     checkPages(catalog, assets);
     checkCity(catalog, assets);
+    checkGuardCity(catalog, assets);
     checkDrawnBuildings(catalog);
 }

@@ -20,6 +20,9 @@ enum class Cell { none, band, strip, pole, panel };
 enum class Built { none, front, pole, canopy };
 // Why a place got nothing (chainSpotsPlan.ts SkipReason).
 enum class Skip { none, noStreet, noGround, far, noRoom, covered, Count };
+// What the Mac's foot guard (Probe::fits, Probe::inBuilding) did to a pole sign the Web's rules let
+// stand: nothing, moved it to a Mac-only place farther off the street or into the lot, or left none.
+enum class Guard { none, moved, dropped };
 
 // A rectangle of the sheet or of a page, in pixels from the top left.
 struct Rect {
@@ -100,6 +103,7 @@ struct Plan {
     vector<Part> parts;
     // From what stands towards its street (unit): where the checks and the street audit look from.
     Point toward;
+    Guard guard = Guard::none;
 };
 // The art's light at night for a ground colour: a white ground lit full drowns its lettering.
 float artGlow(unsigned ground);
@@ -126,12 +130,16 @@ struct Spot {
     vector<Part> parts;
     Point toward;
     Kind kind = Kind::conv;
+    Guard guard = Guard::none;
 };
 // The places are judged within this of the City's centre (m). Why not the Web's drawing reach plus the
 // City's move (700 + 330 m), as the plan first had it: the buildings round the centre come from its
 // nearest 24 PLATEAU files (Stream.cpp) and the 電柱 and the kerbside stop at furnitureRadius too, so a
 // store judged farther out would find no wall, stand a pole sign instead, and move to its wall when the
-// City is built again nearer. Drawn to DRAW_REACH_pc from the camera like the Web's.
+// City is built again nearer. Even so only the inner 470 m holds still: a City rebuilt 240 m off kept
+// every place within 470 m of both centres alike and changed 2 beyond (a front's width, a front to
+// no-room), as the 電柱 do past the inner road tiles and the nearest buildings (knowledge/chain-spots.md).
+// Drawn to DRAW_REACH_pc from the camera like the Web's.
 inline constexpr float PLAN_RADIUS = furnitureRadius;
 
 Chains readChains(const fs::path& file);
@@ -147,6 +155,7 @@ void place(City& city, const vector<Site>& sites, const Chains& chains, float ra
 const char* name(Built built);
 const char* name(Skip skip);
 const char* name(Kind kind);
+const char* name(Guard guard);
 
 // A chain's page of the image array (Assets.cpp): its band over its strip, each squeezed to half its
 // width, over its pole face and its panel side by side. Why not the sheet as it is, with the Web's UVs:

@@ -99,7 +99,7 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
     std::map<string, int> skipped{
         {"no-street", 0}, {"no-ground", 0}, {"far", 0}, {"no-room", 0}, {"covered", 0}};
     int solids = 0, inLanes = 0, onRoad = 0, inWater = 0, inBuilding = 0, inMouth = 0, byPost = 0,
-        signsInBuilding = 0;
+        signsInBuilding = 0, poleSigns = 0, guardMoved = 0, guardDropped = 0;
     for (size_t i = 0; i < city.chainSpots.size(); ++i) {
         const auto& spot = city.chainSpots[i];
         const float gap = distance(center, spot.p);
@@ -110,6 +110,10 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
             ++built[chain::name(spot.built)];
         if (spot.skip != chain::Skip::none)
             ++skipped[chain::name(spot.skip)];
+        guardMoved += int(spot.guard == chain::Guard::moved);
+        guardDropped += int(spot.guard == chain::Guard::dropped);
+        poleSigns += int(std::any_of(spot.parts.begin(), spot.parts.end(),
+                                     [](const chain::Part& part) { return part.face == chain::Cell::pole; }));
         for (const auto& part : spot.parts) {
             // A store front's band, glass and skirt and a station's band hang on a wall, their backs on it;
             // the price sign beside a station's band stands free like any pole sign.
@@ -167,6 +171,7 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
                                             {"kind", chain::name(spot.kind)},
                                             {"built", chain::name(spot.built)},
                                             {"skip", chain::name(spot.skip)},
+                                            {"guard", chain::name(spot.guard)},
                                             {"distanceM", tidy(gap)},
                                             {"position", geodetic(xyz(spot.p, city.surfaceHeight(spot.p)))},
                                             {"widthM", tidy(sight ? sight->width : 0)},
@@ -175,6 +180,7 @@ Json chainSpots(const City& city, Point center, float radius, size_t limit) {
             row["view"] = *view;
     }
     return {{"total", nearby.size()},   {"built", built},           {"skipped", skipped},
+            {"poleSigns", poleSigns},   {"guardMoved", guardMoved}, {"guardDropped", guardDropped},
             {"solids", solids},         {"inLanes", inLanes},       {"onRoad", onRoad},
             {"inWater", inWater},       {"inBuilding", inBuilding}, {"signsInBuilding", signsInBuilding},
             {"inMouth", inMouth},       {"postClashes", byPost},    {"frontClashes", frontClashes},

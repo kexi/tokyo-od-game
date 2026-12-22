@@ -254,6 +254,21 @@
           "required": ["no-street", "no-ground", "far", "no-room", "covered"],
           "additionalProperties": false
         },
+        "poleSigns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Places where a pole sign stands (a store's, a car park's or a station's price sign)"
+        },
+        "guardMoved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot"
+        },
+        "guardDropped": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Pole signs the Web's rules let stand that the Mac's foot guard left with no place"
+        },
         "solids": {
           "type": "integer",
           "minimum": 0
@@ -303,6 +318,9 @@
         "total",
         "built",
         "skipped",
+        "poleSigns",
+        "guardMoved",
+        "guardDropped",
         "solids",
         "inLanes",
         "onRoad",
@@ -333,6 +351,10 @@
         "skip": {
           "enum": ["none", "no-street", "no-ground", "far", "no-room", "covered"]
         },
+        "guard": {
+          "enum": ["none", "moved", "dropped"],
+          "description": "What the Mac's foot guard did to a pole sign the Web's rules let stand: nothing, moved it farther off the street or into the lot, or left none"
+        },
         "distanceM": {
           "type": "number",
           "minimum": 0
@@ -353,7 +375,7 @@
           "$ref": "#/definitions/targetView"
         }
       },
-      "required": ["siteId", "kind", "built", "skip", "distanceM", "position", "widthM", "bearing"],
+      "required": ["siteId", "kind", "built", "skip", "guard", "distanceM", "position", "widthM", "bearing"],
       "additionalProperties": false
     },
     "blur": {

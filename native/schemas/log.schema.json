@@ -62,6 +62,16 @@
       "minimum": 0,
       "description": "Parts of the made-up chains' fronts that cars hit, each walled."
     },
+    "guardMoved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot (chain_spots_placed)."
+    },
+    "guardDropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Web's rules let stand that the Mac's foot guard left with no place (chain_spots_placed)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -2794,7 +2804,16 @@
           "const": "info"
         }
       },
-      "required": ["spots", "judged", "built", "skippedSpots", "solids", "durationUs"]
+      "required": [
+        "spots",
+        "judged",
+        "built",
+        "skippedSpots",
+        "solids",
+        "guardMoved",
+        "guardDropped",
+        "durationUs"
+      ]
     }
   ],
   "definitions": {
