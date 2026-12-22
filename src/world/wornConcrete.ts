@@ -26,18 +26,17 @@ const MEAN = [0.2295, 0.2239, 0.2052] as const;
 
 let tile: Texture | null = null;
 
-/** `own` (a linear colour) as old concrete. `dirt` as in StreetWear. How: three texture reads. */
-export function wornConcreteColour(own: Node<"vec3">, dirt: number): Node<"vec3"> {
+/** `own` (a linear colour) with a cast face: panels, tie holes, pores, cracks. */
+export function castColour(own: Node<"vec3">): Node<"vec3"> {
   tile ??= groundTile(concreteUrl, true);
   const at = positionWorld.add(cityOrigin);
   const n = abs(normalWorldGeometry);
   const wall = vec2(select(n.x.greaterThan(n.z), at.z, at.x), at.y);
   const uv = select(n.y.greaterThan(max(n.x, n.z)), at.xz, wall).div(TILE);
-  const cast = texture(tile, uv).rgb.div(vec3(...MEAN));
-  return weatheredColour(own.mul(cast), { dirt, rust: 0, splash: false });
+  return own.mul(texture(tile, uv).rgb.div(vec3(...MEAN)));
 }
 
-/** Turns a flat material into old concrete of the same colour. */
+/** Turns a flat material into old concrete of the same colour. `dirt` as in StreetWear. How: three texture reads. */
 export function castInConcrete(m: MeshStandardMaterial, dirt = 1): void {
-  m.colorNode = wornConcreteColour(materialColor.rgb, dirt);
+  m.colorNode = weatheredColour(castColour(materialColor.rgb), { dirt, rust: 0, splash: false });
 }

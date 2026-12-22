@@ -625,96 +625,6 @@ struct Desktop {
 
 } // namespace
 
-Action keyAction(int key, bool ccd, bool shifted) {
-    using enum Action;
-    switch (key) {
-    case 36:
-    case 76:
-        return Accept;
-    case 53:
-        return Back;
-    case 123:
-        return Left;
-    case 124:
-        return Right;
-    case 125:
-        return Down;
-    case 126:
-        return Up;
-    case 0:
-        return ccd ? Pilot : None;
-    case 38:
-        return ccd ? None : Pilot;
-    case 15:
-        return Reset;
-    case 8:
-        return Camera;
-    case 9:
-        return PreviousCamera;
-    case 17:
-        return Time;
-    case 16:
-        return Weather;
-    case 45:
-        return Mission;
-    case 34:
-        return Credits;
-    case 14:
-        return Talk;
-    case 12:
-        return Door;
-    case 3:
-        return Phone;
-    case 43:
-        return IndicatorsL;
-    case 47:
-        return IndicatorsR;
-    case 5:
-        return Hazard;
-    case 37:
-        return Lights;
-    case 40:
-        return Beam;
-    case 48:
-        return Wipers;
-    case 11:
-        return Belt;
-    case 35:
-        return Pause;
-    case 46:
-        return Nav;
-    case 31:
-        return shifted ? WideMap : MiniMap;
-    case 7:
-        return Warp;
-    case 32:
-        return Taxi;
-    case 18:
-    case 122:
-        return Help;
-    case 19:
-    case 120:
-        return Ground;
-    case 23:
-    case 96:
-        return Replay;
-    case 28:
-    case 100:
-        return Sound;
-    case 25:
-    case 115:
-        return Home;
-    case 29:
-    case 111:
-        return Capture;
-    case 4:
-        return None;
-    case 50:
-        return Hud;
-    default:
-        return None;
-    }
-}
 bool keyPassed(const Game& game, Action act) {
     // On a map only its own keys and the ones that leave it: a letter must not open another page over it.
     const bool onMap = game.onAtlas() && !game.editing();
@@ -952,8 +862,9 @@ struct Input {
                 const float u = location.x / std::max(1., size.width),
                             v = 1 - location.y / std::max(1., size.height);
                 const bool inside = !game.covered() && u >= 0 && v >= 0 && u < 1 && v < 1;
-                if (inside)
-                    ui.hover(u, v);
+                // Off the window the pointer is on nothing: the toolbar by the right edge kept a button lit
+                // and its tooltip up after the pointer left over it.
+                ui.hover(inside ? u : -1, inside ? v : -1);
                 if (kind == 2 || kind == 4)
                     dragging = false;
                 const bool onField = ui.textField().contains(u, v);
@@ -1006,6 +917,10 @@ struct Input {
         const bool pollController = interactive && desk.active();
         if (pollController)
             gamepad(game);
+        // Nor while another window has the pointer's events (AppKit sends this one no more moves).
+        const bool elsewhere = interactive && !desk.active();
+        if (elsewhere)
+            ui.hover(-1, -1);
         send<void>(desk.app, "updateWindows");
         return acted;
     }

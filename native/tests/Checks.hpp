@@ -26,6 +26,8 @@ void measureOfflineRoutes(const tokyo::Catalog& catalog);
 void checkRainGlass();
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).
 void checkGraphics(const tokyo::Catalog& catalog);
+// The toolbar and the key table it reads its keycaps from (Settings.cpp).
+void checkToolbar(const tokyo::Catalog& catalog);
 void checkArrival(const tokyo::Catalog& catalog, const tokyo::City& city);
 // The aerial photo on the ground without the GPU: rules, window, mapping, pictures, state, fetch
 // (Ground.cpp).
@@ -38,6 +40,9 @@ void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path&
 void checkPoles();
 // The made-up chains' fronts, signs and canopies, their pages and a City's walls (ChainSpots.cpp).
 void checkChainSpots(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
+// The 屋上の設備: the Web's rules and plans from tests/fixtures/rooftops.json, the roof read from a
+// building, the decks they keep out of, the models and a City's Scene (Rooftops.cpp).
+void checkRooftops(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).
 void checkExpresswaySpots(const tokyo::Catalog& catalog);
