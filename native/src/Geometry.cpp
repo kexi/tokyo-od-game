@@ -5,6 +5,7 @@
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
 #include <atomic>
@@ -222,6 +223,23 @@ void Mesh::pole(F3 a, F3 b, float radius, F4 tint, uint32_t kind, int sides) {
 void Mesh::strip(Point a, Point b, float ya, float yb, float w, F4 tint, uint32_t type, uint32_t texture) {
     const auto l = left(unit(b - a)) * (w * .5f);
     quad(xyz(a + l, ya), xyz(a - l, ya), xyz(b - l, yb), xyz(b + l, yb), tint, type, up, texture);
+}
+
+void Mesh::wire(F3 a, F3 b, float radius, float sag, F4 tint, int pieces) {
+    const auto base = uint32_t(vertices.size());
+    const F3 d = b - a;
+    for (int k = 0; k <= pieces; ++k) {
+        const float t = float(k) / float(pieces);
+        const F3 p = a + d * t - F3{0, 4 * sag * t * (1 - t), 0};
+        // The chord plus the slope of the sag.
+        const F3 tangent = simd_normalize(F3{d.x, d.y - 4 * sag * (1 - 2 * t), d.z});
+        for (const float side : {-1.f, 1.f})
+            vertices.push_back({p, tangent, tint, F2{side * radius, 0}, Wire, 0});
+    }
+    for (int k = 0; k < pieces; ++k) {
+        const uint32_t i = base + uint32_t(k) * 2;
+        indices.insert(indices.end(), {i, i + 1, i + 2, i + 1, i + 3, i + 2});
+    }
 }
 
 namespace {
@@ -782,6 +800,73 @@ class Builder {
         each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
         each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
     }
+    // The 貼り紙 and はり札 (polePosters.ts): baked into the chunks of their poles, drawn within
+    // POSTER_REACH, as the guide boards' faces. Why not the Web's instances refilled round the camera:
+    // a pole carries at most five, and the chunks need no attribute of their own. A chunk shows while
+    // the eye is within its range and radius of its centre, so a poster can show up to some 250 m off,
+    // where its mipmap is a dot (knowledge/pole-posters.md). Only the poles within that reach of a
+    // centre the City may still be drawn round: no eye comes nearer the others before the next City.
+    void polePosters() {
+        using namespace poles;
+        const auto began = std::chrono::steady_clock::now();
+        std::array<uint32_t, paperFaces> paper{};
+        std::array<uint32_t, plateFaces> plate{};
+        for (int i = 0; i < paperFaces; ++i)
+            paper[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Paper, i)));
+        for (int i = 0; i < plateFaces; ++i)
+            plate[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Plate, i)));
+        int carrying = 0, papers = 0, plates = 0;
+        for (const auto& site : city.street.utility.poles) {
+            const bool beyond = distance(site.p, city.center) > POSTER_REACH_full + recentreDistance;
+            if (beyond)
+                continue;
+            const auto slots = posterSlots(site.seed, site.band != Band::None);
+            if (slots.empty())
+                continue;
+            ++carrying;
+            auto& mesh = cell(site.p, int(POSTER_REACH_full));
+            for (const auto& slot : slots) {
+                const bool isPaper = slot.form == PosterForm::Paper;
+                papers += int(isPaper);
+                plates += int(!isPaper);
+                const auto texture = isPaper ? paper[size_t(slot.layer)] : plate[size_t(slot.layer)];
+                addPoster(mesh, pose(site.p, site.foot + slot.bottom, yawOf(site.toRoad) + slot.yaw), slot,
+                          texture);
+            }
+        }
+        log("pole_posters_drawn", {{"poles", carrying},
+                                   {"papers", papers},
+                                   {"plates", plates},
+                                   {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                      std::chrono::steady_clock::now() - began)
+                                                      .count()}});
+    }
+    // The wires (utilityPoles.ts buildTile): every span's into the chunk of its middle, drawn within
+    // LOD_wires, and the 引込線 into their pole's, within LOD_drops. Why not the spans and lines farther
+    // from the City's centre than those reaches and the recentring: no eye sees them before the City
+    // is rebuilt round a nearer centre.
+    void wires() {
+        using namespace poles;
+        const auto& plan = city.street.utility;
+        const auto colour = rgb(WIRE_COLOUR);
+        const auto draw = [&](Mesh& mesh, const poles::Wire& w) {
+            mesh.wire(xyz(w.a, w.ya), xyz(w.b, w.yb), w.radius, w.sag, colour, WIRE_PIECES);
+        };
+        for (const auto& span : plan.spans) {
+            const Point mid = (plan.poles[size_t(span.a)].p + plan.poles[size_t(span.b)].p) * .5f;
+            if (distance(mid, city.center) > LOD_wires + recentreDistance + MAX_SPAN)
+                continue;
+            auto& mesh = cell(mid, int(LOD_wires));
+            for (const auto& w : wiresOf(plan, span))
+                draw(mesh, w);
+        }
+        for (const auto& drop : plan.drops) {
+            const Point at = plan.poles[size_t(drop.pole)].p;
+            if (distance(at, city.center) > LOD_drops + recentreDistance)
+                continue;
+            draw(cell(at, int(LOD_drops)), wireOf(plan, drop));
+        }
+    }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
         const auto steel = rgb(0x667480), stone = rgb(0xa4a49e);
@@ -1183,6 +1268,8 @@ class Builder {
             building(b);
         streetFixtures();
         utilityPoles();
+        polePosters();
+        wires();
         for (const auto& r : city.graph.roads)
             roadway(r);
         entranceMarks();

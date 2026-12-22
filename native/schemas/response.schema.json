@@ -2079,6 +2079,68 @@
           "type": "integer",
           "minimum": 0
         },
+        "spans": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Spans of wires with a pole within the radius."
+        },
+        "crossings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of spans, those whose two poles stand on opposite sides of a carriageway the span passes over."
+        },
+        "unwired": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Poles within the radius that no span reaches."
+        },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "引込線 from the poles within the radius."
+        },
+        "lowestWireM": {
+          "type": ["number", "null"],
+          "description": "The least height of a span's wires over the ground under them (m), null without a span. The 引込線 are left out."
+        },
+        "lowestWireAt": {
+          "type": ["array", "null"],
+          "description": "Where lowestWireM was met, as [x cm, z cm] on the frame of sites, null without a span.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "lowestCrossingM": {
+          "type": ["number", "null"],
+          "description": "The same over the spans across a carriageway (m), null without one."
+        },
+        "wireVertices": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wire vertices in the whole scene's chunks (2 per point of a wire's centreline)."
+        },
+        "papers": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a whole flyer (貼り紙)."
+        },
+        "remnants": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying what is left of a torn-off flyer."
+        },
+        "plates": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying a plate (はり札)."
+        },
+        "unpostered": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of the poles within the radius, those carrying no poster at all. Why not `bare`: that names the stations that took no pole."
+        },
         "items": {
           "type": "array",
           "maxItems": 150,
@@ -2103,6 +2165,19 @@
             "maxItems": 5,
             "items": {
               "type": "integer"
+            }
+          }
+        },
+        "spanSeeds": {
+          "type": "array",
+          "description": "Every span of the plan as the seeds of its two poles, the smaller first.",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         },
@@ -2146,6 +2221,17 @@
         "inDistrict",
         "onArterial",
         "onWalkLeg",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "lowestWireM",
+        "lowestCrossingM",
+        "wireVertices",
+        "papers",
+        "remnants",
+        "plates",
+        "unpostered",
         "items",
         "center"
       ],
@@ -2203,6 +2289,19 @@
         "closure": {
           "type": "boolean"
         },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "引込線 from the pole to a wall behind it or across the street."
+        },
+        "posters": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/definitions/posterItem"
+          }
+        },
         "view": {
           "$ref": "#/definitions/targetView"
         }
@@ -2220,8 +2319,45 @@
         "bearing",
         "band",
         "transformer",
-        "closure"
+        "closure",
+        "drops",
+        "posters"
       ],
+      "additionalProperties": false
+    },
+    "posterItem": {
+      "type": "object",
+      "description": "A 貼り紙 or はり札 on a pole (PolePosters.cpp posterSlots).",
+      "properties": {
+        "form": {
+          "enum": ["paper", "plate"]
+        },
+        "layer": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The face: the index of its design in assets/poles/posters.json's paper or plate list."
+        },
+        "kind": {
+          "enum": ["ad", "notice", "remnant", "scripture"]
+        },
+        "bottomM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Height of its lower edge over the pole's foot (m)."
+        },
+        "yawDeg": {
+          "type": "number",
+          "minimum": -180,
+          "maximum": 180,
+          "description": "Turn about the pole from the side facing the carriageway (the arm's bearing), counted as the bearing is subtracted: the face looks out at bearing - yawDeg."
+        },
+        "radiusM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The face's distance from the pole's axis (m): the paper's radius, the plate's back."
+        }
+      },
+      "required": ["form", "layer", "kind", "bottomM", "yawDeg", "radiusM"],
       "additionalProperties": false
     },
     "furnitureAudit": {

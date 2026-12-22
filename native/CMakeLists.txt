@@ -84,12 +84,28 @@ if(NOT surface_enum)
 endif()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
     CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
+# The wires' least drawn width and their coverage gain live in the shader, which the app also builds
+# from its bundle at runtime: stop the build when either differs from the Web's wireMaterial.
+foreach(pair "WIRE_PIXELS;dist[.]mul[(]pixelAtOneMetre[)][.]mul[(]([0-9.]+)[)]"
+             "WIRE_GAIN;varying[(]radius[.]div[(]half[)][)][.]mul[(]([0-9.]+)[)]")
+    list(GET pair 0 constant)
+    list(GET pair 1 pattern)
+    string(REGEX MATCH "${pattern}" found "${poleCode}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${constant} from utilityPoles")
+    endif()
+    set(web "${CMAKE_MATCH_1}")
+    string(REGEX MATCH "constant float ${constant}=([0-9.]+);" found "${msl}")
+    if(NOT found OR NOT CMAKE_MATCH_1 STREQUAL web)
+        message(FATAL_ERROR "Drive.metal's ${constant} (${CMAKE_MATCH_1}) is not utilityPoles' ${web}")
+    endif()
+endforeach()
 
 add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
-    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp)
+    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
 target_include_directories(drive PUBLIC src)

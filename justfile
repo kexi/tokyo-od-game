@@ -137,11 +137,12 @@ record-mac-poles tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
 
-# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査し、撮影する
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査して撮影し、シェーダー検証付きで電線を両方の描画で描く
 check-mac-poles tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
+    @for renderer in direct metal4; do env TOKYO_RENDERER=$renderer MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --script native/tests/poles-shaders.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles-shaders >.qa/mac/poles-shaders.jsonl 2>.qa/mac/poles-shaders.err || { grep -A3 'Invalid' .qa/mac/poles-shaders.err; tail -5 .qa/mac/poles-shaders.err; exit 1; }; out/drive --check-schema response .qa/mac/poles-shaders.jsonl || exit 1; grep -q '"event":"utility_poles_placed".*"spans":[1-9]' .qa/mac/poles-shaders/latest.jsonl || { echo "No wires hung for the shader check ($renderer)"; exit 1; }; echo "Shader validation drew the wires at 高円寺 ($renderer)"; done
 
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac

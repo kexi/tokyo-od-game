@@ -1500,9 +1500,34 @@
       "type": "integer",
       "minimum": 0
     },
+    "spans": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Spans the 電柱's wires hang in (UtilityPoles.cpp); crossings counts those across a carriageway."
+    },
+    "unwired": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 no span reaches."
+    },
+    "drops": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "引込線 from the 電柱 to the walls behind them or across the street."
+    },
     "closures": {
       "type": "integer",
       "minimum": 0
+    },
+    "papers": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "貼り紙 (whole flyers and torn-off remnants) drawn on the 電柱 (PolePosters.cpp)."
+    },
+    "plates": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "はり札 drawn on the 電柱 (PolePosters.cpp)."
     },
     "bands": {
       "type": "object",
@@ -2689,7 +2714,29 @@
           "const": "info"
         }
       },
-      "required": ["poles", "transformers", "closures", "bands", "skipped", "durationUs"]
+      "required": [
+        "poles",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "transformers",
+        "closures",
+        "bands",
+        "skipped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pole_posters_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["poles", "papers", "plates", "durationUs"]
     }
   ],
   "definitions": {
