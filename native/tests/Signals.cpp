@@ -1959,6 +1959,10 @@ void checkOvertakeBan(const Catalog& catalog) {
             "past it 14 s after it was last right behind it is a 追越し");
     require(passes(heldBack(16), slow, 20) == 0,
             "past it 16 s after (more than WINDOW_MS) it was last right behind it is no 追越し");
+    auto above = slow;
+    above.pose.height = 6;
+    require(passes(overtaking(5.25f, 1.75f), above) == 0,
+            "the same pass of a car 6 m above (on a deck over the street) is no 追越し");
     require(passes(overtaking(5.25f, 1.75f), northbound(1, 5.25f, -190, 0)) == 0,
             "going round a car standing still is no 追越し");
 }

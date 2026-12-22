@@ -7,7 +7,7 @@ namespace {
 constexpr float never = -std::numeric_limits<float>::infinity();
 // A car on a deck above the street or on the street below a deck is no car passed. Why not flat, as the
 // Web compares them (overtake.ts setY(0)): this build's traffic also runs on the expressway decks, right
-// over the street's lanes, and the autopilot below would draw level with one now and then. 2.25 m is the
+// over the street's lanes, and the autopilot below can draw level with one. 2.25 m is the
 // level the traffic's own spacing tells cars apart by (Traffic::safeSpeed).
 constexpr float sameLevelM = 2.25f;
 } // namespace
