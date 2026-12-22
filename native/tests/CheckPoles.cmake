@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 # 電柱 at 高円寺, 銀座 and 浅草 (residential streets) and 丸の内 (undergrounded): the responses and the
-# log match their schemas, the poles keep the street audit's zero conditions, a City rebuilt round the
-# same centre at another hour or weekday (other closures, one-way and stops) plans every pole where it
-# stood, and a City rebuilt 240 m east of 高円寺 (few PLATEAU roads) or of 銀座 (PLATEAU's roads all
+# log match their schemas, the poles keep the street audit's zero conditions, their wires hang high
+# enough and reach nearly every pole, a City rebuilt round the same centre at another hour or weekday
+# (other closures, one-way and stops) plans every pole where it stood and hangs the same spans, and a City rebuilt 240 m east of 高円寺 (few PLATEAU roads) or of 銀座 (PLATEAU's roads all
 # round) keeps the poles both plan.
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
@@ -67,12 +67,35 @@ foreach(row IN LISTS rows)
     if(DEFINED MIN_${site} AND total LESS_EQUAL MIN_${site})
         message(FATAL_ERROR "Too few utility poles near ${site}: ${total}")
     endif()
+    # The wires: at a residential site they hang, drawn, kept 5 m over the road along it and across it
+    # (道路法施行令 第11条の2, 解釈 第68条), and leave fewer than one pole in ten without a span (the
+    # Web edition measured 2 % odd, knowledge/utility-poles.md).
+    foreach(field spans crossings unwired drops lowestWireM lowestCrossingM wireVertices)
+        string(JSON ${field} GET "${poles}" ${field})
+    endforeach()
+    message(STATUS "${site}  spans=${spans}  crossings=${crossings}  unwired=${unwired}  drops=${drops}  lowest=${lowestWireM} m  crossing=${lowestCrossingM} m  wireVertices=${wireVertices}")
+    if(DEFINED MIN_${site})
+        math(EXPR tenfold "${unwired} * 10")
+        if(NOT spans OR NOT crossings OR NOT wireVertices OR NOT drops)
+            message(FATAL_ERROR "No wires drawn near ${site}: spans=${spans} crossings=${crossings} drops=${drops} vertices=${wireVertices}")
+        endif()
+        if(lowestWireM LESS 5 OR lowestCrossingM LESS 5)
+            message(FATAL_ERROR "Wires hang under 5 m near ${site}: ${lowestWireM} m, across ${lowestCrossingM} m")
+        endif()
+        if(tenfold GREATER_EQUAL total)
+            message(FATAL_ERROR "A tenth or more of the utility poles near ${site} hang no wire: ${unwired} of ${total}")
+        endif()
+    endif()
     string(JSON cx GET "${poles}" center 0)
     string(JSON cz GET "${poles}" center 1)
     string(JSON list GET "${poles}" sites)
     # CMake prints each site as "[ x, z, seed, pushed, shift ]": keep "x,z,seed".
     string(REGEX MATCHALL "-?[0-9]+, -?[0-9]+, [0-9]+, -?[0-9]+, [0-9]+" found "${list}")
     string(REGEX REPLACE "(-?[0-9]+), (-?[0-9]+), ([0-9]+), -?[0-9]+, [0-9]+" "\\1,\\2,\\3" sites_${site} "${found}")
+    # CMake prints each span as "[ seed, seed ]": keep "seed:seed".
+    string(JSON list GET "${poles}" spanSeeds)
+    string(REGEX MATCHALL "[0-9]+, [0-9]+" found "${list}")
+    string(REGEX REPLACE "([0-9]+), ([0-9]+)" "\\1:\\2" spans_${site} "${found}")
     set(center_${site} ${cx} ${cz})
     list(APPEND seen ${site})
 endforeach()
@@ -92,7 +115,11 @@ foreach(pair koenji:koenji-8 koenji:koenji-sun-22 koenji:koenji-13 ginza:ginza-t
     if(NOT sites_${first} STREQUAL sites_${second})
         message(FATAL_ERROR "A City rebuilt at ${first}'s centre at another hour (${second}) moves utility poles")
     endif()
-    message(STATUS "${second} against ${first}: all ${count} utility poles where they stood")
+    list(LENGTH spans_${first} spanCount)
+    if(NOT spans_${first} STREQUAL spans_${second})
+        message(FATAL_ERROR "A City rebuilt at ${first}'s centre at another hour (${second}) hangs other wires")
+    endif()
+    message(STATUS "${second} against ${first}: all ${count} utility poles where they stood, all ${spanCount} spans hung alike")
 endforeach()
 
 file(STRINGS "${LOG}" placed REGEX "\"event\":\"utility_poles_placed\"")

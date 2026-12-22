@@ -83,6 +83,22 @@ if(NOT surface_enum)
 endif()
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/Surface.hpp"
     CONTENT "#pragma once\n#include <cstdint>\nnamespace tokyo { enum Surface : std::uint32_t { ${CMAKE_MATCH_1} }; }\n" @ONLY)
+# The wires' least drawn width and their coverage gain live in the shader, which the app also builds
+# from its bundle at runtime: stop the build when either differs from the Web's wireMaterial.
+foreach(pair "WIRE_PIXELS;dist[.]mul[(]pixelAtOneMetre[)][.]mul[(]([0-9.]+)[)]"
+             "WIRE_GAIN;varying[(]radius[.]div[(]half[)][)][.]mul[(]([0-9.]+)[)]")
+    list(GET pair 0 constant)
+    list(GET pair 1 pattern)
+    string(REGEX MATCH "${pattern}" found "${poleCode}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${constant} from utilityPoles")
+    endif()
+    set(web "${CMAKE_MATCH_1}")
+    string(REGEX MATCH "constant float ${constant}=([0-9.]+);" found "${msl}")
+    if(NOT found OR NOT CMAKE_MATCH_1 STREQUAL web)
+        message(FATAL_ERROR "Drive.metal's ${constant} (${CMAKE_MATCH_1}) is not utilityPoles' ${web}")
+    endif()
+endforeach()
 
 add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp

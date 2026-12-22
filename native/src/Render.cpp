@@ -243,6 +243,13 @@ struct Renderer::Impl : gpu::Resources {
         // and the far ground's and its haze's from farGround.ts and atmosphere.ts (FarLightRules.cmake).
         const string constants = rain::glassShaderPrefix + far::shaderPrefix();
         code.insert(code.begin(), constants.begin(), constants.end());
+        // Known before the shader is built: the wires' coverage (Drive.metal wireSamples) counts the
+        // samples a pixel, and one sample leaves the pixels' dither alone to thin them.
+        samples = device->supportsTextureSampleCount(4) ? 4 : 1;
+        if (samples == 1) {
+            const string single = "#define WIRE_SAMPLES 1\n";
+            code.insert(code.begin(), single.begin(), single.end());
+        }
         if (metal4) {
             const string prefix = "#define GPU_DRIVEN 1\n";
             code.insert(code.begin(), prefix.begin(), prefix.end());
@@ -258,7 +265,6 @@ struct Renderer::Impl : gpu::Resources {
             check(error);
             throw std::runtime_error("Metal library");
         }
-        samples = device->supportsTextureSampleCount(4) ? 4 : 1;
         sky = pipeline("fullscreen", "atmosphere", colorFormat, true, samples);
         farGlow = pipeline("farLight", "farGlow", colorFormat, true, samples, Blend::glow);
         farLand = pipeline("farGround", "farLand", colorFormat, true, samples);

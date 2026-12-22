@@ -2008,6 +2008,48 @@
           "type": "integer",
           "minimum": 0
         },
+        "spans": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Spans of wires with a pole within the radius."
+        },
+        "crossings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Of spans, those whose two poles stand on opposite sides of a carriageway the span passes over."
+        },
+        "unwired": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Poles within the radius that no span reaches."
+        },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "引込線 from the poles within the radius."
+        },
+        "lowestWireM": {
+          "type": ["number", "null"],
+          "description": "The least height of a span's wires over the ground under them (m), null without a span. The 引込線 are left out."
+        },
+        "lowestWireAt": {
+          "type": ["array", "null"],
+          "description": "Where lowestWireM was met, as [x cm, z cm] on the frame of sites, null without a span.",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "integer"
+          }
+        },
+        "lowestCrossingM": {
+          "type": ["number", "null"],
+          "description": "The same over the spans across a carriageway (m), null without one."
+        },
+        "wireVertices": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Wire vertices in the whole scene's chunks (2 per point of a wire's centreline)."
+        },
         "items": {
           "type": "array",
           "maxItems": 150,
@@ -2032,6 +2074,19 @@
             "maxItems": 5,
             "items": {
               "type": "integer"
+            }
+          }
+        },
+        "spanSeeds": {
+          "type": "array",
+          "description": "Every span of the plan as the seeds of its two poles, the smaller first.",
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "integer",
+              "minimum": 0
             }
           }
         },
@@ -2075,6 +2130,13 @@
         "inDistrict",
         "onArterial",
         "onWalkLeg",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "lowestWireM",
+        "lowestCrossingM",
+        "wireVertices",
         "items",
         "center"
       ],
@@ -2132,6 +2194,12 @@
         "closure": {
           "type": "boolean"
         },
+        "drops": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2,
+          "description": "引込線 from the pole to a wall behind it or across the street."
+        },
         "view": {
           "$ref": "#/definitions/targetView"
         }
@@ -2149,7 +2217,8 @@
         "bearing",
         "band",
         "transformer",
-        "closure"
+        "closure",
+        "drops"
       ],
       "additionalProperties": false
     },

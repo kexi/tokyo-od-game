@@ -5,6 +5,7 @@
 #include "UtilityPoles.hpp"
 #include <memory>
 #include <numeric>
+#include <set>
 
 // The 電柱 planner (UtilityPoles.cpp) against the rules of the Web edition's tests/utilityPoles.test.ts,
 // and the Mac edition's own promise: a City rebuilt round another centre, at another hour or with
@@ -614,6 +615,18 @@ void checkRebuilds() {
     require(sameSites(shared, ownStreet(second)),
             "a City rebuilt 240 m on, at another hour and with another fit, keeps the poles of the streets "
             "both hold: place, seed, band and equipment");
+    const auto spansOf = [&](const poles::Plan& plan) {
+        std::set<std::pair<uint32_t, uint32_t>> found;
+        for (const auto& span : plan.spans) {
+            const auto &a = plan.poles[size_t(span.a)], &b = plan.poles[size_t(span.b)];
+            const bool own = std::abs(a.p.z - koenji.z) < 5 && std::abs(b.p.z - koenji.z) < 5;
+            if (own)
+                found.insert({std::min(a.seed, b.seed), std::max(a.seed, b.seed)});
+        }
+        return found;
+    };
+    require(spansOf(first).size() == shared.size() - 1 && spansOf(first) == spansOf(second),
+            "and hangs the same spans between them");
 
     auto fitted = cityOf(roads(false));
     auto& graph = fitted->graph;
@@ -653,6 +666,220 @@ void checkRebuilds() {
     require(kept,
             "a street PLATEAU's tiles reach keeps every pole, seed and equipment, moved out off its 車道部");
 }
+// A building `top` m high over the box lo–hi (City::inBuilding reads its walls, City::blocked its grid).
+void build(City& city, Point lo, Point hi, float top) {
+    Building block;
+    block.box.add(lo);
+    block.box.add(hi);
+    const Ring outline{lo, {hi.x, lo.z}, hi, {lo.x, hi.z}};
+    for (size_t i = 0; i < outline.size(); ++i)
+        block.walls.emplace_back(outline[i], outline[(i + 1) % outline.size()]);
+    block.top = top;
+    city.buildingGrid.add(int(city.buildings.size()), lo, hi);
+    city.buildings.push_back(block);
+}
+// The poles the spans join into one line of wires, counted.
+size_t groups(const poles::Plan& plan) {
+    vector<size_t> parent(plan.poles.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto find = [&](size_t i) {
+        while (parent[i] != i)
+            i = parent[i] = parent[parent[i]];
+        return i;
+    };
+    for (const auto& span : plan.spans)
+        parent[find(size_t(span.a))] = find(size_t(span.b));
+    size_t count = 0;
+    for (size_t i = 0; i < parent.size(); ++i)
+        count += size_t(find(i) == i);
+    return count;
+}
+// Whether the two segments cross in plan.
+bool intersect(Point a, Point b, Point c, Point d) {
+    const float d1 = cross(b - a, c - a), d2 = cross(b - a, d - a);
+    const float d3 = cross(d - c, a - c), d4 = cross(d - c, b - c);
+    return ((d1 > 0) != (d2 > 0)) && ((d3 > 0) != (d4 > 0));
+}
+
+// The wires (utilityPoles.ts spanSteps, wireHolds, WireBuilder, addDrops) against the Web edition's
+// tests/utilityPoles.test.ts "the wires" and its span rules.
+void checkWires() {
+    // The heights the law asks of the wires, at their lowest on the longest span.
+    const auto holds = poles::wireHolds();
+    require(holds.size() == 8, "three 高圧, three 低圧 and two 通信 wires");
+    for (const auto& hold : holds) {
+        const float low = poles::lowestOfSpan(hold.y, hold.y, poles::MAX_SPAN);
+        const bool comm = hold.cls == poles::WireClass::Comm;
+        require(low >= (comm ? poles::CROSSING_HEIGHT_comm : poles::CROSSING_HEIGHT_power),
+                "on the longest span power keeps 6 m over a road and 通信 5 m at its lowest");
+        require(low >= poles::ROAD_OCCUPANCY_wireLowest, "and every wire 5 m over the road along it");
+    }
+    const auto extreme = [&](poles::WireClass cls, bool top) {
+        float found = top ? -1e9f : 1e9f;
+        for (const auto& hold : holds)
+            if (hold.cls == cls)
+                found = top ? std::max(found, hold.y) : std::min(found, hold.y);
+        return found;
+    };
+    using poles::WireClass;
+    require(extreme(WireClass::High, false) - extreme(WireClass::Low, true) >=
+                    poles::WIRE_SEPARATION_highToLow &&
+                extreme(WireClass::Low, false) - extreme(WireClass::Comm, true) >=
+                    poles::WIRE_SEPARATION_lowToComm,
+            "高圧 hangs above 低圧 above 通信, kept apart as 解釈 第80条 and the 共架 rules ask");
+    // A 引込線 across a 12 m street, from the lowest 低圧 hold to the far wall: over the far road edge.
+    const float from = poles::low_y[poles::DROP_HOLD], to = poles::DROP_LINE_across;
+    const float span = 6 + 6 + poles::POLE_SETBACK + 1, t = (12 + poles::POLE_SETBACK) / span;
+    const float overEdge = from + (to - from) * t - 4 * poles::DROP_LINE_sag * t * (1 - t);
+    require(overEdge >= poles::CROSSING_HEIGHT_power,
+            "a 引込線 across the street hangs no lower over it than the wires along it");
+
+    // The ribbon: each point of the centreline twice, told apart by the sign of the radius.
+    Mesh ribbon;
+    ribbon.wire({0, 10, 0}, {30, 10, 0}, .007f, .45f, rgb(poles::WIRE_COLOUR), poles::WIRE_PIECES);
+    const auto& v = ribbon.vertices;
+    bool paired = v.size() == size_t(poles::WIRE_PIECES + 1) * 2 &&
+                  ribbon.indices.size() == size_t(poles::WIRE_PIECES) * 6;
+    for (size_t i = 0; paired && i + 1 < v.size(); i += 2)
+        paired = simd_distance(v[i].p, v[i + 1].p) < 1e-6f && v[i].uv.x < 0 && v[i + 1].uv.x > 0 &&
+                 std::abs(std::abs(v[i].uv.x) - .007f) < 1e-6f && std::abs(v[i + 1].uv.x - .007f) < 1e-6f &&
+                 std::abs(simd_length(v[i].normal) - 1) < 1e-5f && v[i].kind == Wire && v[i + 1].kind == Wire;
+    require(paired, "a wire is (PIECES + 1) × 2 vertices on its centreline, the pair's radius of opposite "
+                    "signs, the tangent of unit length");
+    require(std::abs(v[size_t(poles::WIRE_PIECES)].p.y - (10 - .45f)) < 1e-4f,
+            "and sags its full sag at the middle of the span");
+
+    // Along one street: neighbours in station order, never longer than MAX_SPAN, over no carriageway.
+    const auto straight = planOf(*cityOf({street({0, 0}, {300, 0}, 4.3f)}));
+    require(straight.spans.size() == straight.poles.size() - 1 && groups(straight) == 1 &&
+                std::none_of(straight.spans.begin(), straight.spans.end(),
+                             [](const auto& s) { return s.crossing; }),
+            "the poles of a street hang one line of wires, neighbour to neighbour, across nothing");
+    // Each wire's run in plan from 0.7 m behind the poles' axes to 0.8 m over the road.
+    const auto runs = poles::wireRuns(straight);
+    float behind = 1e9f, over = -1e9f;
+    for (const auto& run : runs) {
+        const float held = std::abs(straight.poles[0].p.z - koenji.z) - std::abs(run.a.z - koenji.z);
+        behind = std::min(behind, held);
+        over = std::max(over, held);
+    }
+    require(std::abs(behind - *std::min_element(std::begin(poles::high_z), std::end(poles::high_z))) < .05f &&
+                std::abs(over - .8f) < .05f && runs.size() == straight.spans.size() * 4,
+            "each wire runs in plan from 0.7 m behind the poles to 0.8 m over the road, four lines a span");
+
+    // A crossroads: the end poles of the four arms join across the junction into one line of wires,
+    // no span longer than MAX_SPAN and none across a corner plot.
+    const auto junctionCity = cityOf(crossroads(200, 6, 5));
+    const auto junction = planOf(*junctionCity);
+    require(groups(junction) == 1, "the wires go on round the corners and across the junction");
+    bool overPlot = false, tooLong = false, crossed = false;
+    for (const auto& s : junction.spans) {
+        const auto &a = junction.poles[size_t(s.a)], &b = junction.poles[size_t(s.b)];
+        tooLong |= distance(a.p, b.p) > poles::MAX_SPAN;
+        crossed |= s.crossing;
+        if (a.chain == b.chain)
+            continue;
+        for (int k = 1; k < 10; ++k) {
+            const Point p = mix(a.p, b.p, float(k) / 10);
+            const bool beside = std::any_of(
+                junctionCity->graph.roads.begin(), junctionCity->graph.roads.end(), [&](const Road& r) {
+                    return distance(p, nearest(p, r.a, r.b)) <
+                           r.width * .5f + poles::POLE_SETBACK + poles::SPAN_ROADSIDE;
+                });
+            overPlot |= !beside;
+        }
+    }
+    require(!tooLong && !overPlot, "no span is longer than MAX_SPAN, none hangs across a corner plot");
+    require(crossed, "and some cross a carriageway at the junction");
+    // A crossing span's three 高圧 do not cross each other in plan.
+    bool tangled = false;
+    for (const auto& s : junction.spans) {
+        if (!s.crossing)
+            continue;
+        vector<poles::Wire> high;
+        for (const auto& w : poles::wiresOf(junction, s))
+            if (w.cls == poles::WireClass::High)
+                high.push_back(w);
+        for (size_t i = 0; i < high.size(); ++i)
+            for (size_t j = i + 1; j < high.size(); ++j)
+                tangled |= intersect(high[i].a, high[i].b, high[j].a, high[j].b);
+    }
+    require(!tangled, "the 高圧 of a span across the street are paired so they do not cross");
+
+    // An arterial between two side streets: no wire hangs across it.
+    const auto split = planOf(*cityOf(
+        {street({-200, 0}, {200, 0}, 22, 1), street({0, -200}, {0, 0}, 6), street({0, 0}, {0, 200}, 6)}));
+    require(!split.spans.empty() && std::all_of(split.spans.begin(), split.spans.end(),
+                                                [&](const auto& s) {
+                                                    return (split.poles[size_t(s.a)].p.z > koenji.z) ==
+                                                           (split.poles[size_t(s.b)].p.z > koenji.z);
+                                                }),
+            "no wire hangs across an arterial");
+
+    // A viaduct between two poles: the wires stop either side of it.
+    const auto& free = straight.poles;
+    const float between = (free[3].p.x + free[4].p.x) * .5f - koenji.x;
+    Road viaduct = street({between, -60}, {between, 60}, 6);
+    viaduct.deck = viaduct.bridge = true;
+    viaduct.y0 = viaduct.y1 = 9;
+    viaduct.girder = 2;
+    auto under = cityOf({street({0, 0}, {300, 0}, 4.3f), viaduct});
+    under->indexRoadSurfaces();
+    const auto decked = planOf(*under);
+    require(decked.poles.size() == free.size() && decked.spans.size() == free.size() - 2 &&
+                std::none_of(decked.spans.begin(), decked.spans.end(),
+                             [&](const auto& s) {
+                                 const float xa = decked.poles[size_t(s.a)].p.x - koenji.x;
+                                 const float xb = decked.poles[size_t(s.b)].p.x - koenji.x;
+                                 return std::min(xa, xb) < between && std::max(xa, xb) > between;
+                             }),
+            "no span hangs under a viaduct");
+
+    // A crest 3 m high between two poles standing on level ground: the wires would come under 5 m over
+    // it, so that span is not hung and the rest are.
+    auto crested = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    auto dem = std::make_shared<DEM>();
+    dem->tile = Tile::at(koenji + Point{between, 0}, 15);
+    dem->samples.assign(size_t(256) * 256, 0.f);
+    const auto lo = dem->tile.point(), hi = dem->tile.point(1, 1);
+    for (int column = 0; column < 256; ++column) {
+        const float x = lo.x + (float(column) + .5f) / 256 * (hi.x - lo.x) - koenji.x;
+        if (std::abs(x - between) < 3)
+            for (int row = 0; row < 256; ++row)
+                dem->samples[size_t(row) * 256 + size_t(column)] = 3;
+    }
+    crested->survey.terrain = {dem};
+    const auto overCrest = planOf(*crested);
+    require(overCrest.poles.size() == free.size() && overCrest.spans.size() == free.size() - 2,
+            "no span hangs where its wires would come under 5 m over the ground between the poles");
+    for (const auto& s : overCrest.spans) {
+        const auto clear = poles::clearanceOf(*crested, poles::wiresOf(overCrest, s));
+        require(clear.lowest >= poles::ROAD_OCCUPANCY_wireLowest, "and the others keep 5 m over it");
+    }
+
+    // 引込線: to a wall behind the pole or across the street, fixed DROP_LINE.behind or .across up it;
+    // none where no building stands.
+    require(straight.drops.empty(), "no 引込線 without a building to take it");
+    auto housed = cityOf({street({0, 0}, {300, 0}, 4.3f)});
+    for (const float sign : {-1.f, 1.f})
+        build(*housed, {koenji.x - 10, koenji.z + sign * 4.5f}, {koenji.x + 310, koenji.z + sign * 16}, 10);
+    const auto served = planOf(*housed);
+    require(!served.drops.empty() && served.drops.size() <= served.poles.size() * 2,
+            "some poles send one or two 引込線 to the houses");
+    for (const auto& drop : served.drops) {
+        const auto& site = served.poles[size_t(drop.pole)];
+        const bool sameSide = (drop.to.z > koenji.z) == (site.p.z > koenji.z);
+        const float fixed = drop.top - housed->surfaceHeight(drop.to);
+        require(housed->inBuilding(drop.to, drop.top) && sameSide != drop.across &&
+                    std::abs(fixed - (drop.across ? poles::DROP_LINE_across : poles::DROP_LINE_behind)) <
+                        1e-3f,
+                "each ends on a wall behind its pole or across the street, at the height it is fixed at");
+        const auto wire = poles::wireOf(served, drop);
+        require(std::abs(wire.ya - site.foot - poles::low_y[poles::DROP_HOLD]) < 1e-4f &&
+                    wire.sag == poles::DROP_LINE_sag,
+                "from the lowest 低圧 hold, sagging DROP_LINE.sag");
+    }
+}
 } // namespace
 
 void checkPoles() {
@@ -664,6 +891,7 @@ void checkPoles() {
     checkJunctions();
     checkBands();
     checkRebuilds();
+    checkWires();
 }
 
 // The poles standing in a City (UtilityPoles.cpp install()): posts the rest of the street keeps off,

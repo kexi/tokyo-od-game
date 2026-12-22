@@ -3,6 +3,8 @@
 #include "Collision.hpp"
 #include "StreetChains.hpp"
 #include <chrono>
+#include <map>
+#include <unordered_map>
 
 namespace tokyo::poles {
 namespace {
@@ -98,6 +100,21 @@ struct Line {
     float surveyedAt(float d) const { return carry(drawn.at, surveyed.at, d); }
 };
 
+// Which side of a polyline `p` lies on: the sign of its offset from the nearest piece (utilityPoles.ts
+// nearestOn(seg, p).lateral). Why not the line of the one 18 m piece a span passes over: on a bend
+// its extension swings across the street, and two poles on one side would read as a crossing.
+float sideOf(const Ring& points, Point p) {
+    float best = 1e30f, side = 0;
+    for (size_t j = 1; j < points.size(); ++j) {
+        const float gap = squared(p - nearest(p, points[j - 1], points[j]));
+        if (gap < best) {
+            best = gap;
+            side = cross(points[j] - points[j - 1], p - points[j - 1]);
+        }
+    }
+    return side;
+}
+
 // The room a junction's corner keeps: the widest other street's half GSI 幅員 plus the clearance.
 // A street meets the junction with its first or last piece, or both when it comes back there (a
 // 投げ縄); neither counts as another street, as the Web planner skips its whole segment by id. Why
@@ -139,6 +156,10 @@ class Planner {
     const float radius;
     Plan result;
     Grid placed{8}, legs{16}, crosswalks{32};
+    // Each street a pole stands along (Plan::ends): its length, and every street's drawn line by the
+    // roads it joins, for the side a span's two ends take of a carriageway.
+    vector<float> lengths;
+    std::unordered_map<int, const Line*> lineOf;
 
     bool reaches(const Chain& drawn) const {
         for (size_t j = 1; j < drawn.points.size(); ++j)
@@ -262,6 +283,7 @@ class Planner {
         const float toReach = cornerReach(graph, line.drawn.last, line.drawn);
         const int chain = int(result.ends.size());
         result.ends.push_back({line.drawn.first, line.drawn.last});
+        lengths.push_back(length);
         const auto crossings = crossed(line, half);
         for (float station : poleStations(length, POLE_SPACING, fromReach, toReach)) {
             // The centreline at the station before any shift. Why not the foot: it moves with the
@@ -321,6 +343,7 @@ class Planner {
                 site.band = bandOf(line, s, fromReach, toReach, road.envelope(), seed);
                 site.pushed = across.value_or(lateral) - lateral;
                 site.shift = int(k);
+                site.width = poleWidth(road);
                 placed.add(int(result.poles.size()), p, p);
                 result.poles.push_back(site);
                 stood = true;
@@ -333,6 +356,209 @@ class Planner {
             const float d = line.drawnAt(station);
             const Point foot = line.drawn.sample(d) + left(line.drawn.direction(d)) * (float(side) * lateral);
             result.bare.push_back({foot, seed, why, firstPushed});
+        }
+    }
+
+    // The span between poles a and b, or none where no wire may hang (utilityPoles.ts spanOf): longer
+    // than MAX_SPAN; over an arterial's carriageway; between two streets, anywhere farther than
+    // SPAN_ROADSIDE behind every carriageway (across a corner plot rather than along the streets); or
+    // under a deck, rail or overhang lower than the poles' tops. Every piece of SPAN_STEP or less is
+    // looked at. Why not the Web edition's every fourth for the decks: a 6 m deck between two of them
+    // would let the wires through it.
+    std::optional<Span> spanOf(int a, int b) const {
+        const auto& pa = result.poles[size_t(a)];
+        const auto& pb = result.poles[size_t(b)];
+        const float length = distance(pa.p, pb.p);
+        if (length > MAX_SPAN || a == b)
+            return std::nullopt;
+        const bool ownStreet = pa.chain == pb.chain;
+        const float band = POLE_SETBACK + SPAN_ROADSIDE;
+        const float ground = (pa.foot + pb.foot) * .5f;
+        const int pieces = std::max(SPAN_PIECES_LEAST, int(std::ceil(length / SPAN_STEP)));
+        const auto& graph = city.graph;
+        bool crossing = false;
+        for (int k = 1; k < pieces; ++k) {
+            const Point mid = mix(pa.p, pb.p, float(k) / float(pieces));
+            bool overArterial = false, besideStreet = false;
+            // 30 m: past half the widest carriageway and the band beside it.
+            graph.edges.visit(mid, 30, [&](int id) {
+                const auto& r = graph.roads[size_t(id)];
+                if (r.layer() != 0 || r.underground)
+                    return;
+                const float gap = distance(mid, nearest(mid, r.a, r.b));
+                const float half = poleWidth(r) * .5f;
+                besideStreet |= gap < half + band;
+                if (gap >= half)
+                    return;
+                overArterial |= arterial(r);
+                const auto found = lineOf.find(id);
+                const auto side = [&](Point p) {
+                    return found != lineOf.end() ? sideOf(found->second->drawn.points, p)
+                                                 : cross(r.b - r.a, p - r.a);
+                };
+                crossing |= (side(pa.p) > 0) != (side(pb.p) > 0);
+            });
+            if (overArterial)
+                return std::nullopt;
+            const bool overPlot = !ownStreet && !besideStreet;
+            if (overPlot)
+                return std::nullopt;
+            const float overhead = city.ceiling(mid);
+            const bool underDeck = overhead > ground - .5f && overhead < ground + height;
+            if (underDeck)
+                return std::nullopt;
+        }
+        // The law's heights over the ground under the wires (道路法施行令 第11条の2: 5 m over a road;
+        // 解釈 第68条: power 6 m across one, 通信 5 m). Why the Mac edition looks and the Web's does
+        // not: the poles stand on the DEM, and over a crest between two of them (高円寺, 0.7 m in 18 m)
+        // the 通信 line at its lowest came to 4.9 m. Why not taller poles there: the model is one height.
+        // Only the lowest 低圧 and the lowest 通信 are measured: the others of each class hang on the same
+        // path higher up and the 高圧 over 2 m above, and the ground under every wire was most of the
+        // plan's time (高円寺 74 of 84 ms).
+        auto wires = wiresBetween(pa, pb);
+        const float lowestLow = *std::min_element(std::begin(low_y), std::end(low_y));
+        const float lowestComm = *std::min_element(std::begin(comm_y), std::end(comm_y));
+        std::erase_if(wires, [&](const Wire& w) {
+            const float held = w.ya - pa.foot;
+            const bool lowest = (w.cls == WireClass::Low && std::abs(held - lowestLow) < 1e-3f) ||
+                                (w.cls == WireClass::Comm && std::abs(held - lowestComm) < 1e-3f);
+            return !lowest;
+        });
+        const auto clear = clearanceOf(city, wires);
+        const bool tooLow =
+            clear.lowest < ROAD_OCCUPANCY_wireLowest ||
+            (crossing && (clear.power < CROSSING_HEIGHT_power || clear.lowest < CROSSING_HEIGHT_comm));
+        if (tooLow)
+            return std::nullopt;
+        return Span{a, b, crossing};
+    }
+    // The spans along each street in station order, and at each node a shortest tree over the end
+    // poles of the streets that meet there (utilityPoles.ts spanSteps): the wires go on round the
+    // corner and across. An end pole no allowed span reaches stays out of the tree.
+    void hang() {
+        const size_t count = result.poles.size();
+        vector<vector<int>> byChain(lengths.size());
+        for (size_t i = 0; i < count; ++i)
+            byChain[size_t(result.poles[i].chain)].push_back(int(i));
+        std::unordered_map<uint64_t, bool> seen;
+        // Each pair is judged once: the tree at a node asks again for the spans it hangs.
+        std::unordered_map<uint64_t, std::optional<Span>> judged;
+        const auto spanBetween = [&](int a, int b) {
+            const auto key = packedKey(std::min(a, b), std::max(a, b));
+            const auto found = judged.find(key);
+            if (found != judged.end())
+                return found->second;
+            return judged[key] = spanOf(a, b);
+        };
+        const auto push = [&](int a, int b) {
+            const auto key = packedKey(std::min(a, b), std::max(a, b));
+            if (seen.contains(key))
+                return;
+            const auto span = spanBetween(a, b);
+            if (!span)
+                return;
+            seen[key] = true;
+            result.spans.push_back(*span);
+        };
+        std::map<int, vector<int>> ends;
+        const auto addEnd = [&](int node, int id) {
+            auto& list = ends[node];
+            if (std::find(list.begin(), list.end(), id) == list.end())
+                list.push_back(id);
+        };
+        for (size_t chain = 0; chain < byChain.size(); ++chain) {
+            auto& ids = byChain[chain];
+            if (ids.empty())
+                continue;
+            std::sort(ids.begin(), ids.end(),
+                      [&](int i, int j) { return result.poles[size_t(i)].s < result.poles[size_t(j)].s; });
+            for (size_t k = 1; k < ids.size(); ++k)
+                push(ids[k - 1], ids[k]);
+            const int first = ids.front(), last = ids.back();
+            if (result.poles[size_t(first)].s <= POLE_SPACING)
+                addEnd(result.ends[chain][0], first);
+            if (lengths[chain] - result.poles[size_t(last)].s <= POLE_SPACING)
+                addEnd(result.ends[chain][1], last);
+        }
+        for (auto& [node, ids] : ends) {
+            if (ids.size() < 2)
+                continue;
+            // The tree grows from the same pole and settles a tie the same way in a City rebuilt round
+            // another centre: by the poles' seeds and places on the earth, not their numbers.
+            std::sort(ids.begin(), ids.end(), [&](int i, int j) {
+                const auto &a = result.poles[size_t(i)], &b = result.poles[size_t(j)];
+                return a.seed != b.seed ? a.seed < b.seed : before(a.p, b.p);
+            });
+            const size_t n = ids.size();
+            vector<char> allowed(n * n, 0);
+            for (size_t i = 0; i < n; ++i)
+                for (size_t j = i + 1; j < n; ++j)
+                    allowed[i * n + j] = allowed[j * n + i] = char(spanBetween(ids[i], ids[j]).has_value());
+            vector<char> inTree(n, 0);
+            inTree[0] = 1;
+            for (size_t grown = 1; grown < n;) {
+                std::optional<std::pair<size_t, size_t>> best;
+                float bestGap = 0;
+                for (size_t i = 0; i < n; ++i) {
+                    if (!inTree[i])
+                        continue;
+                    for (size_t j = 0; j < n; ++j) {
+                        if (inTree[j] || !allowed[i * n + j])
+                            continue;
+                        const float gap =
+                            distance(result.poles[size_t(ids[i])].p, result.poles[size_t(ids[j])].p);
+                        if (!best || gap < bestGap) {
+                            best = {i, j};
+                            bestGap = gap;
+                        }
+                    }
+                }
+                if (!best) {
+                    const auto rest = size_t(std::find(inTree.begin(), inTree.end(), 0) - inTree.begin());
+                    inTree[rest] = 1;
+                    ++grown;
+                    continue;
+                }
+                inTree[best->second] = 1;
+                ++grown;
+                push(ids[best->first], ids[best->second]);
+            }
+        }
+    }
+    // 引込線 from DROP_SHARE of the wired poles, one or two each, to the first wall behind the pole
+    // (from DROP_BEHIND_FROM) or beyond the far road edge (DROP_ACROSS_FROM past it), metre by metre
+    // for DROP_LINE.search, a share sideways (utilityPoles.ts addDrops). A wall is a building that
+    // reaches the height the line is fixed at. Why not after the buildings stream in, as the Web
+    // edition: this City has its buildings when it plans.
+    void drop() {
+        vector<char> wired(result.poles.size(), 0);
+        for (const auto& span : result.spans)
+            wired[size_t(span.a)] = wired[size_t(span.b)] = 1;
+        for (size_t i = 0; i < result.poles.size(); ++i) {
+            const auto& site = result.poles[i];
+            const bool dropping = wired[i] && random01(site.seed + golden * 4) < DROP_SHARE;
+            if (!dropping)
+                continue;
+            const int count = random01(site.seed + golden * 5) < DROP_LINE_twoShare ? 2 : 1;
+            const Point aside{-site.toRoad.z, site.toRoad.x};
+            for (int k = 0; k < count; ++k) {
+                const bool across = random01(site.seed + golden * uint32_t(6 + k)) < DROP_LINE_acrossShare;
+                const float sideways =
+                    (random01(site.seed + golden * uint32_t(8 + k)) - .5f) * DROP_LINE_sideways;
+                const float out = across ? 1.f : -1.f;
+                const float from =
+                    across ? site.width + POLE_SETBACK + site.pushed + DROP_ACROSS_FROM : DROP_BEHIND_FROM;
+                const float fixed = across ? DROP_LINE_across : DROP_LINE_behind;
+                for (int step = 0; float(step) < DROP_LINE_search; ++step) {
+                    const float d = from + float(step);
+                    const Point q = site.p + site.toRoad * (out * d) + aside * sideways;
+                    const float ground = city.surfaceHeight(q);
+                    if (!city.inBuilding(q, ground + fixed))
+                        continue;
+                    result.drops.push_back({int(i), q, ground + fixed, across});
+                    break;
+                }
+            }
         }
     }
 
@@ -364,8 +590,13 @@ class Planner {
             return before(p[1], q[1]);
         });
         for (const auto& line : lines)
+            for (int road : line.drawn.roads)
+                lineOf[road] = &line;
+        for (const auto& line : lines)
             if (reaches(line.drawn))
                 place(line);
+        hang();
+        drop();
         return std::move(result);
     }
 };
@@ -430,6 +661,131 @@ vector<float> poleStations(float length, float spacing, float fromReach, float t
     return out;
 }
 
+vector<Hold> wireHolds() {
+    vector<Hold> holds;
+    for (const float z : high_z)
+        holds.push_back({WireClass::High, high_armY + HIGH_HOLD + high_insulator, z});
+    for (const float y : low_y)
+        holds.push_back({WireClass::Low, y, low_z + LOW_HOLD});
+    for (const float y : comm_y)
+        holds.push_back({WireClass::Comm, y, comm_z});
+    return holds;
+}
+
+vector<WireRun> wireRuns(const Plan& plan) {
+    // The classes held at about the same distance from the axis are one line.
+    vector<float> offsets;
+    for (const auto& hold : wireHolds()) {
+        const float z = std::round(hold.z * 10) / 10;
+        if (std::find(offsets.begin(), offsets.end(), z) == offsets.end())
+            offsets.push_back(z);
+    }
+    vector<WireRun> runs;
+    runs.reserve(plan.spans.size() * offsets.size());
+    for (const auto& span : plan.spans) {
+        const auto& from = plan.poles[size_t(span.a)];
+        const auto& to = plan.poles[size_t(span.b)];
+        for (const float z : offsets)
+            runs.push_back({from.p + from.toRoad * z, to.p + to.toRoad * z});
+    }
+    return runs;
+}
+
+float sagAt(float t, float length, float ratio) {
+    return 4 * ratio * length * t * (1 - t);
+}
+float lowestOfSpan(float ya, float yb, float length, float ratio) {
+    float low = 1e30f;
+    for (int k = 0; k <= 32; ++k) {
+        const float t = float(k) / 32;
+        low = std::min(low, ya + (yb - ya) * t - sagAt(t, length, ratio));
+    }
+    return low;
+}
+
+namespace {
+float radiusOf(WireClass cls) {
+    switch (cls) {
+    case WireClass::High:
+        return wireRadius_high;
+    case WireClass::Low:
+        return wireRadius_low;
+    case WireClass::Comm:
+        return wireRadius_comm;
+    case WireClass::Drop:
+        return wireRadius_drop;
+    }
+    return wireRadius_low;
+}
+} // namespace
+
+vector<Wire> wiresOf(const Plan& plan, const Span& span) {
+    return wiresBetween(plan.poles[size_t(span.a)], plan.poles[size_t(span.b)]);
+}
+
+vector<Wire> wiresBetween(const Site& a, const Site& b) {
+    const float sag = SAG_RATIO * distance(a.p, b.p);
+    const Point across = unit(Point{b.p.z - a.p.z, a.p.x - b.p.x});
+    vector<Wire> high, rest;
+    for (const auto& hold : wireHolds()) {
+        auto& list = hold.cls == WireClass::High ? high : rest;
+        list.push_back({hold.cls, a.p + a.toRoad * hold.z, b.p + b.toRoad * hold.z, a.foot + hold.y,
+                        b.foot + hold.y, radiusOf(hold.cls), sag});
+    }
+    // Each end's 高圧 holds in their order across the span, paired by rank.
+    vector<std::pair<Point, float>> fromA, toB;
+    for (const auto& wire : high) {
+        fromA.emplace_back(wire.a, wire.ya);
+        toB.emplace_back(wire.b, wire.yb);
+    }
+    const auto byAcross = [&](const auto& p, const auto& q) {
+        return dot(p.first, across) < dot(q.first, across);
+    };
+    std::sort(fromA.begin(), fromA.end(), byAcross);
+    std::sort(toB.begin(), toB.end(), byAcross);
+    for (size_t k = 0; k < high.size(); ++k) {
+        high[k].a = fromA[k].first;
+        high[k].ya = fromA[k].second;
+        high[k].b = toB[k].first;
+        high[k].yb = toB[k].second;
+    }
+    high.insert(high.end(), rest.begin(), rest.end());
+    return high;
+}
+
+Clearance clearanceOf(const City& city, const vector<Wire>& wires) {
+    Clearance out;
+    for (const auto& wire : wires)
+        for (int k = 0; k <= CLEARANCE_STEPS; ++k) {
+            const float t = float(k) / CLEARANCE_STEPS;
+            const Point p = mix(wire.a, wire.b, t);
+            const float clear =
+                wire.ya + (wire.yb - wire.ya) * t - 4 * wire.sag * t * (1 - t) - city.surfaceHeight(p);
+            const bool power = wire.cls == WireClass::High || wire.cls == WireClass::Low;
+            if (power)
+                out.power = std::min(out.power, clear);
+            if (clear < out.lowest) {
+                out.lowest = clear;
+                out.at = p;
+            }
+        }
+    return out;
+}
+
+Wire wireOf(const Plan& plan, const Drop& drop) {
+    const auto& site = plan.poles[size_t(drop.pole)];
+    const Point from = site.p + site.toRoad * (low_z + DROP_HOLD_Z);
+    return {WireClass::Drop,           from,         drop.to, site.foot + low_y[DROP_HOLD], drop.top,
+            radiusOf(WireClass::Drop), DROP_LINE_sag};
+}
+
+int unwired(const Plan& plan) {
+    vector<char> wired(plan.poles.size(), 0);
+    for (const auto& span : plan.spans)
+        wired[size_t(span.a)] = wired[size_t(span.b)] = 1;
+    return int(std::count(wired.begin(), wired.end(), 0));
+}
+
 Plan plan(const City& city, const StreetPlan& street, float radius) {
     const auto began = std::chrono::steady_clock::now();
     auto out = Planner(city, street, radius).build();
@@ -470,7 +826,14 @@ void install(City& city) {
         std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
             .count() +
         street.utility.durationUs;
-    log("utility_poles_placed", {{"poles", street.utility.poles.size()},
+    const auto& plan = street.utility;
+    const auto crossings =
+        std::count_if(plan.spans.begin(), plan.spans.end(), [](const Span& span) { return span.crossing; });
+    log("utility_poles_placed", {{"poles", plan.poles.size()},
+                                 {"spans", plan.spans.size()},
+                                 {"crossings", crossings},
+                                 {"unwired", unwired(plan)},
+                                 {"drops", plan.drops.size()},
                                  {"transformers", transformers},
                                  {"closures", closures},
                                  {"bands", banded},

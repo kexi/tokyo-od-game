@@ -1350,6 +1350,21 @@
       "type": "integer",
       "minimum": 0
     },
+    "spans": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Spans the 電柱's wires hang in (UtilityPoles.cpp); crossings counts those across a carriageway."
+    },
+    "unwired": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 no span reaches."
+    },
+    "drops": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "引込線 from the 電柱 to the walls behind them or across the street."
+    },
     "closures": {
       "type": "integer",
       "minimum": 0
@@ -2437,7 +2452,18 @@
           "const": "info"
         }
       },
-      "required": ["poles", "transformers", "closures", "bands", "skipped", "durationUs"]
+      "required": [
+        "poles",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "transformers",
+        "closures",
+        "bands",
+        "skipped",
+        "durationUs"
+      ]
     }
   ],
   "definitions": {

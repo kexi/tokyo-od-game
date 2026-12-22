@@ -6,12 +6,20 @@ enum Surface : uint {
     Grass, Foliage, Sign, Light, Pavement, Mark, BlinkerL, BlinkerR, ReverseLight, RoadLight,
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
     Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall,
-    Cabin, Instrument, TurnLeft, TurnRight,
+    Wire, Cabin, Instrument, TurnLeft, TurnRight,
     BeamLamp, ParkLamp, InteriorMirror
 };
 inline bool facadeSurface(uint kind) {
     return kind==Wall||kind==ShopWall||kind==ResidentialWall;
 }
+// The wires (utilityPoles.ts wireMaterial): drawn at least WIRE_PIXELS of a pixel wide, at the share
+// of that width they cover times WIRE_GAIN. CMake stops the build when either differs from the Web's.
+constant float WIRE_PIXELS=0.75;
+constant float WIRE_GAIN=1.15;
+// The main pass's samples a pixel (Render.cpp defines 1 on a GPU without 4×).
+#ifndef WIRE_SAMPLES
+#define WIRE_SAMPLES 4
+#endif
 inline float lampRangeSquared(float power) {
     return power<.5f ? 12.25f : 550.f;
 }
@@ -158,6 +166,24 @@ float3 fromEye(Vertex a,Instance model,constant Globals& g) {
     const float3 offset=model.transform[3].xyz-g.eye.xyz;
     return folded(a,model)?offset:offset+(model.transform*float4(a.point,0)).xyz;
 }
+// A wire's pair of vertices lies on its centreline (Geometry.cpp Mesh::wire): normal = the tangent,
+// uv.x = ± the radius. Pushed apart across the line of sight to the radius or WIRE_PIXELS of a pixel,
+// whichever is wider, keeping in uv.y the share of that width the wire covers, and lit as from above
+// (a wire is too thin for its own facing to show). Why not in cast(): the pair stays on one point
+// there, so the wires throw no shadow, as the Web's (castShadow false). Returns the push, which the
+// caller adds to the point from the eye as well. Why not that point re-derived from v.point after the
+// push: both round at the world's float step far from 東京駅, a third of the push itself.
+float3 stretchWire(thread Varying& v,constant Globals& g) {
+    const float radius=abs(v.uv.x);
+    const float3 toEye=g.eye.xyz-v.point;
+    const float3 across=cross(v.normal,toEye);
+    const float width=max(radius,length(toEye)*WIRE_PIXELS*2./(g.display.y*g.forward.w));
+    const float3 push=across/max(length(across),1e-4)*(sign(v.uv.x)*width);
+    v.point+=push;
+    v.uv.y=min(radius/width*WIRE_GAIN,1.);
+    v.normal=float3(0,1,0);
+    return push;
+}
 vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
                         const device Vertex* mesh [[buffer(0)]],constant Globals& g [[buffer(1)]],
                         const device Instance* objects [[buffer(2)]]
@@ -172,6 +198,8 @@ vertex Varying geometry(uint id [[vertex_id]],uint instance [[instance_id]],
     Varying v=prepare(mesh[id],objects[instance]);
     float3 q=fromEye(mesh[id],objects[instance],g);
 #endif
+    // The wire is pushed out on q too: q comes from the vertex as built (fromEye), not from v.point.
+    if(v.kind==Wire)q+=stretchWire(v,g);
     // The lift goes on q as well as v.point: q comes from the vertex as built (fromEye), not from v.point.
     const float lift=tideLift(v.kind,v.color,g);
     v.point.y+=lift;
@@ -372,6 +400,9 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
 #else
                               texture2d_array<float> images [[texture(0)]]) {
 #endif
+    // The reflections and the mirrors: a wire pushed out to a pixel of their small views would show
+    // thick, and nothing thins it here (no sample mask on one sample).
+    if(v.kind==Wire)discard_fragment();
     float3 albedo=v.color.rgb;
     float mask=0.;
     if(v.tex>0){
@@ -458,7 +489,35 @@ float3 skylight(float up,float day,float rain) {
     const float3 ambient=mix(float3(.095,.14,.24),float3(.46,.56,.71),day)*(.7+.3*saturate(up+.1));
     return mix(ambient,float3(.44,.51,.58)*(.3+.7*day),rain*.6);
 }
-fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
+// The main pass writes the coverage of a wire thinner than a pixel as the samples it fills, so a far
+// wire fades instead of flickering (the Web's opacity). Why not blending: the main pass has none, and
+// Metal 4 draws it as one pipeline's indirect commands; the HDR alpha is a mask (0 cabin, 0.5 bore).
+struct Lit {
+    float4 color [[color(0)]];
+    uint mask [[sample_mask]];
+};
+constant uint allSamples=0xffffffffu;
+// The wire keeps its share (uv.y) of the samples its ribbon already covers in the pixel, by a 4×4
+// ordered dither between two counts, starting at a sample that turns from pixel to pixel. Why not a
+// share of all the pixel's samples: a ribbon 1.5 px wide covers some samples of each pixel only, and
+// the kept ones then fell outside it in some pixels, dotting a near wire with gaps.
+constant float bayer[16]={0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5};
+uint wireSamples(Varying v,uint covered) {
+    const uint2 px=uint2(v.position.xy)&3u;
+    const float dither=(bayer[px.y*4u+px.x]+.5)/16.;
+    const uint inside=popcount(covered&((1u<<uint(WIRE_SAMPLES))-1u));
+    uint left=min(uint(v.uv.y*float(inside)+dither),inside);
+    uint kept=0u;
+    const uint turn=(px.x+px.y*2u)%uint(WIRE_SAMPLES);
+    for(uint k=0u;k<uint(WIRE_SAMPLES)&&left>0u;++k){
+        const uint bit=1u<<((k+turn)%uint(WIRE_SAMPLES));
+        if((covered&bit)==0u)continue;
+        kept|=bit;
+        --left;
+    }
+    return kept;
+}
+fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
 #if GPU_DRIVEN
                     constant CityTextures& tex [[buffer(6)]],
                     const device Neighborhood* cells [[buffer(7)]],
@@ -467,7 +526,7 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
                     texturecube<float> city [[texture(2)]],texture2d<float> rear [[texture(3)]],texture2d<float> coverage [[texture(4)]],
 #endif
                     constant float4* lamps [[buffer(3)]],
-                    constant float4* contacts [[buffer(4)]]) {
+                    constant float4* contacts [[buffer(4)]],uint covered [[sample_mask]]) {
 #if GPU_DRIVEN
     auto images=tex.images;
     auto shadowMap=tex.shadowMap;
@@ -480,7 +539,8 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     const float dist=max(length(delta),.001);
     const float3 view=delta/dist;
     float3 n=normalize(v.normal);
-    if(dot(n,view)<0)n=-n;
+    // A wire keeps its normal up from below too, lit as from above as the Web's.
+    if(dot(n,view)<0&&v.kind!=Wire)n=-n;
     float3 albedo=v.color.rgb;
     float day=g.sun.w,dusk=g.sky.x,night=1-day,rain=g.up.w;
     float3 emission=0;
@@ -509,18 +569,18 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
             float3 back=-g.travel.xyz;
             float3 side=cross(back,float3(0.,1.,0.));
             float2 projected=float2(dot(side,r),-r.y*2.46)/max(.1,dot(back,r));
-            return float4(rear.sample(screenSampler,projected*.5+.5).rgb*float3(.78,.86,.91),0.);
+            return {float4(rear.sample(screenSampler,projected*.5+.5).rgb*float3(.78,.86,.91),0.),allSamples};
         }
         float3 base=pow(max(albedo,.001),2.2);
-        if(k==Instrument)return float4(base*(.76+.08*night),0.);
+        if(k==Instrument)return {float4(base*(.76+.08*night),0.),allSamples};
         if(k!=Cabin){
             const bool active=k==TurnLeft?(v.lights.z<-.5||v.lights.z>1.5):
                     k==TurnRight?v.lights.z>.5:k==BeamLamp?v.lights.x>1.5:v.lights.w>.5;
-            return float4(base*(active?1.36:.012),0.);
+            return {float4(base*(active?1.36:.012),0.),allSamples};
         }
         const float3 fill=mix(float3(.054,.086,.14),float3(.44,.50,.59),day);
         const float rim=(.015+.022*grazing)*(.26+.74*day)*(.4+.6*abs(n.y));
-        return float4(base*fill*(.45+.55*saturate(n.y+.4))+rim*float3(.62,.71,.91),0.);
+        return {float4(base*fill*(.45+.55*saturate(n.y+.4))+rim*float3(.62,.71,.91),0.),allSamples};
     }
     if(facadeSurface(k)) {
         const float height=max(0.,-v.uv.y*14.);
@@ -760,13 +820,13 @@ fragment float4 lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(clearAir(g)){
         // A tunnel keeps its own air's colour, the lamps on its walls.
         const float3 air=bore?float3(.13,.118,.108):airlight(-view,g);
-        return float4(max(hazed(col,-delta,air,g),float3(0)),bore?.5:1.);
+        return {float4(max(hazed(col,-delta,air,g),float3(0)),bore?.5:1.),k==Wire?wireSamples(v,covered):allSamples};
     }
     float fog=1.-exp(-dist*(.00060+rain*.0019+night*.00031)*exp(-max(0.,p.y)*.0035));
     float3 haze=skyColor(normalize(float3(-view.x,.065,-view.z)),g);
     if(bore)haze=float3(.13,.118,.108);
     col=mix(col,haze,fog);
-    return float4(max(col,float3(0)),bore?.5:1.);
+    return {float4(max(col,float3(0)),bore?.5:1.),k==Wire?wireSamples(v,covered):allSamples};
 }
 
 // ---- The far traffic's lights at night: src/world/farLights.ts's vertex and fragment stages ----
