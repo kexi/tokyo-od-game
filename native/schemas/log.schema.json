@@ -4,6 +4,44 @@
   "type": "object",
   "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
   "properties": {
+    "distanceM": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Metres driven today, rounded (day_end)."
+    },
+    "violations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Violations booked today (day_end)."
+    },
+    "caught": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of today's violations, those 検挙 (day_end): all of them while every ticket is booked at once."
+    },
+    "notices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "出頭通知書 that came by post at the day's end (day_end)."
+    },
+    "sanction": {
+      "enum": ["none", "suspension", "revocation"],
+      "description": "The 行政処分 the day's 累積点数 came to (day_end)."
+    },
+    "suspendedDays": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Days of suspension to serve once the 行政処分 is carried out (sanction)."
+    },
+    "course": {
+      "type": "boolean",
+      "description": "Whether the 停止処分者講習 shortened the suspension (sanction)."
+    },
+    "prior": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "前歴 after the 行政処分 was carried out (sanction)."
+    },
     "judged": {
       "type": "integer",
       "minimum": 0,
@@ -2027,6 +2065,18 @@
     {
       "properties": { "event": { "enum": ["stamp_drawn"] }, "level": { "const": "info" } },
       "required": ["seal", "severe", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end"] }, "level": { "const": "info" } },
+      "required": ["distanceM", "violations", "caught", "notices", "points", "sanction"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["sanction"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["suspension", "revocation"] }
+      },
+      "required": ["kind", "suspendedDays", "course", "prior"]
     },
     {
       "properties": {

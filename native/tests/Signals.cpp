@@ -249,6 +249,7 @@ void checkForgetting(const Catalog& catalog) {
             "placed again on the road, the car has given no indicator yet");
     require(drive([](Game& g) {
                 g.action(Action::NextDay);
+                g.action(Action::NextDay);
                 g.relocation.reset();
                 g.setScreen(Screen::Road);
             }) == 1,
@@ -1619,12 +1620,14 @@ void checkParkedCar(const Catalog& catalog) {
         wait(*day, stickerS(car) + 1);
         require(day->penalty == law::Kind::parking, "the sticker went on the day before");
         day->action(Action::NextDay);
+        day->action(Action::NextDay);
         require(!day->penalty, "the next day there is no sticker on the car");
     }
     {
         // Mid-check when the day ends, and the next day begun at home (the survey built there anew).
         auto day = leftAt(catalog, city, car, {2, 30});
         wait(*day, arrivalS(car) + 5);
+        day->action(Action::NextDay);
         day->action(Action::NextDay);
         day->setScreen(Screen::Road);
         day->changeCity(city, true);

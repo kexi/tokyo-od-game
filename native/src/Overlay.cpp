@@ -1,11 +1,13 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
 #include "Keys.hpp"
+#include "Licence.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "StampArt.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
+#include "Wording.hpp"
 #include <chrono>
 #include <unordered_set>
 
@@ -19,12 +21,6 @@ string num(int n) {
 }
 string on(bool enabled) {
     return enabled ? "ON" : "OFF";
-}
-string filled(string text, const string& key, const string& value) {
-    const auto at = text.find(key);
-    if (at != string::npos)
-        text.replace(at, key.size(), value);
-    return text;
 }
 } // namespace
 Logical logicalSize(int width, int height) {
@@ -462,10 +458,15 @@ struct Overlay::Painter {
             button({centerX, row, unit - 6, 38}, "視点", Action::Camera, cap(Action::Camera));
             button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, cap(Action::Help));
         }
-        if (game.record.points >= 6) {
+        // The licence's standing from the 行政処分 table (SanctionRules.hpp), the days left while suspended.
+        const auto standing = decideSanction(game.record.points, game.record.prior);
+        const bool suspended = game.record.suspendedDays > 0;
+        if (suspended || standing.any()) {
+            const string line = suspended ? "免許停止中　あと " + daysText(game.record.suspendedDays)
+                                : standing.kind == Sanction::Kind::Revocation ? "免許取消の対象"
+                                                                              : "免許停止の対象";
             plate({w - 245, 129, 217, 39}, 11);
-            paint.text(game.record.points >= 15 ? "免許取消の対象" : "免許停止の対象", w - 136, 155, 14, red,
-                       Font::Strong, Middle);
+            paint.text(line, w - 136, 155, 14, red, Font::Strong, Middle, 197);
         }
         if (game.environment.loading)
             loaded({left + 12, 96, 275, 2.5f});
@@ -744,7 +745,7 @@ struct Overlay::Painter {
         const float cellsEnd = above + rows * pitch;
         const auto r = box(723, cellsEnd + note + 94);
         panel(r, graphics::settingsLabel,
-              filled(graphics::runningLabel, "{backend}", game.environment.hardware));
+              fill(graphics::runningLabel, {{"backend", game.environment.hardware}}));
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& cell = cells[i];
             const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + above + float(i / 2) * pitch, 321,
@@ -846,11 +847,57 @@ struct Overlay::Painter {
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
         }
-        const string note = game.record.points >= 15  ? "免許取消"
-                            : game.record.points >= 6 ? "免許停止"
-                                                      : "安全運転を続けましょう";
-        paint.text(note, x, y + 547, 18, game.record.points >= 6 ? red : accent, Font::Strong);
+        const auto standing = decideSanction(game.record.points, game.record.prior);
+        const string note = standing.kind == Sanction::Kind::Revocation   ? "免許取消"
+                            : standing.kind == Sanction::Kind::Suspension ? "免許停止"
+                                                                          : "安全運転を続けましょう";
+        paint.text(note, x, y + 547, 18, standing.any() ? red : accent, Font::Strong);
         button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
+    }
+    // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record and the 行政処分, then
+    // 翌日へ. Its 運転のアドバイス and 違反の記録を見る come with the record screen (② 02-3).
+    void dayEnd() {
+        const auto& pending = game.pending;
+        const bool told = pending.any();
+        const bool offered = pending.kind == Sanction::Kind::Suspension;
+        // The 行政処分 section (heading and up to 3 lines) only with a 処分, the course's row only with a
+        // suspension.
+        const auto b = box(660, 472 + (told ? 120.f : 0.f) + (offered ? 60.f : 0.f));
+        panel(b, words::dayEnd_title, "", false);
+        const float x = b.x + 34, right = b.x + b.w - 34, width = b.w - 68;
+        const auto heading = [&](const char* text, float top) {
+            paint.text(text, x, top, 15, dim, Font::Strong);
+            paint.rect({x, top + 10, width, .6f}, white, .15f);
+        };
+        float y = b.y + 108;
+        heading(words::dayEnd_mailTitle, y);
+        paint.text(told ? words::dayEnd_mailSanction : words::dayEnd_noMail, x, y + 38, 15, white,
+                   Font::Normal, Start, width);
+        y += 80;
+        heading(words::dayEnd_record, y);
+        int fines = 0;
+        for (const auto& t : game.tickets)
+            fines += t.fine;
+        const auto rows =
+            dayRows(game.dayDistance, int(game.tickets.size()), fines, game.record.points, game.record.prior);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const float row = y + 40 + float(i) * 32;
+            paint.text(rows[i].label, x, row, 14, dim);
+            paint.text(rows[i].value, right, row, 15, white, Font::Strong, End, width - 140);
+        }
+        y += 40 + float(rows.size()) * 32 + 16;
+        if (told) {
+            heading(words::dayEnd_sanction, y);
+            paint.paragraph(sanctionText(pending, game.record.points, game.record.prior, game.courseTaken), x,
+                            y + 38, width, 15, 25, white);
+            const Rect course{x, y + 128, width, 48};
+            // Taken, the button stays, disabled, as #day-course does.
+            if (offered && game.courseTaken)
+                idle(course, words::dialog_takeCourse);
+            else if (offered)
+                button(course, words::dialog_takeCourse, Action::Course);
+        }
+        button({x, b.y + b.h - 86, width, 57}, words::dayEnd_next, Action::NextDay, "", true);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);
@@ -996,10 +1043,11 @@ struct Overlay::Painter {
         else if (!m.chosen)
             line = wide ? atlas::text::wideMap_hint : atlas::text::startMap_hint;
         else if (wide)
-            line = filled(filled(atlas::text::wideMap_chosen, "{place}", m.chosen->name), "{far}",
-                          far({.lat = m.chosen->lat, .lon = m.chosen->lon}));
+            line =
+                fill(atlas::text::wideMap_chosen,
+                     {{"place", m.chosen->name}, {"far", far({.lat = m.chosen->lat, .lon = m.chosen->lon})}});
         else
-            line = filled(atlas::text::startMap_chosen, "{place}", m.chosen->name);
+            line = fill(atlas::text::startMap_chosen, {{"place", m.chosen->name}});
         // On 広域地図 the results open over the line's row: a tail of it showing past the list reads as
         // noise, so the line waits until the list is closed.
         const bool underList = wide && !m.results.empty();
@@ -1158,6 +1206,9 @@ struct Overlay::Painter {
         case Screen::StartMap:
         case Screen::WideMap:
             atlasScreen();
+            break;
+        case Screen::DayEnd:
+            dayEnd();
             break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);
