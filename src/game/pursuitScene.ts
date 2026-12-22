@@ -20,6 +20,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import * as i18n from "../i18n";
 import { warn } from "../log";
 import { animateHuman, disposeHuman, type HumanModel } from "../world/human";
+import { phasePerMetre } from "../world/gait";
 import { createOfficer, dressFor, loadOfficerModels, type OfficerKind } from "../world/officer";
 import { leftOf } from "../world/roads";
 import type { StoryPanel } from "./arrestStory";
@@ -611,7 +612,7 @@ class StopOfficer {
       m.root.position.copy(p);
       const dir = this.to.clone().sub(this.from);
       m.root.rotation.y = Math.atan2(dir.x, dir.z);
-      this.phase += dt * 5.2;
+      this.phase += dt * 1.3 * phasePerMetre(1.3);
       animateHuman(m, this.phase, 1.3, false);
       const isThere = this.walked >= this.length - 0.01;
       if (isThere && this.state === "walk") {

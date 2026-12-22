@@ -532,6 +532,7 @@ make-textures:
     uv run scripts/textures/ambulance_textures.py
     uv run scripts/textures/bus_textures.py
     uv run scripts/textures/truck_textures.py
+    uv run scripts/textures/heavy_wear.py
     uv run scripts/textures/motorbike_textures.py
     uv run scripts/textures/police_textures.py
     uv run scripts/textures/stroller_textures.py
@@ -541,6 +542,7 @@ make-textures:
     uv run scripts/textures/asphalt_textures.py
     uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
+    uv run scripts/textures/police_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BoxGeometry,
   Color,
+  DirectionalLight,
   Group,
   InstancedMesh,
   KEEP_ALL,
@@ -16,9 +17,10 @@ import {
   QuadMesh,
   RenderTarget,
   Scene,
+  Vector4,
   WebGPURenderer,
 } from "../src/gpu";
-import { vec4 } from "../src/gpu/shader";
+import { float, int, positionLocal, uniformArray, varying, vec4 } from "../src/gpu/shader";
 
 // The renderer against a device that only writes down what it is told: which draws a scene becomes,
 // what the shaders read for each of them, and what every pass loads and stores.
@@ -253,6 +255,38 @@ describe("the draws a scene becomes", () => {
     renderer.render(scene, camera);
     const reds = gpu.passes[0].draws.map((d) => gpu.seen[0].params[d.offset / 4 + 16]);
     expect(reds.toSorted()).toEqual([0.25, 0.5]);
+  });
+
+  // People share their material and geometry, and each has a pose (src/world/body.ts).
+  it.each(["position", "varying"])("gives each mesh the values it has of its own, read by a %s", (reader) => {
+    const poses = new Map<Mesh, Vector4[]>();
+    const pose = uniformArray([new Vector4()], "vec4").onObjectUpdate((mesh) => poses.get(mesh)!);
+    const material = new NodeMaterial();
+    if (reader === "position") material.positionNode = positionLocal.add(pose.element(int(float(0))).xyz);
+    else material.colorNode = varying(pose.element(int(float(0))));
+    const scene = new Scene();
+    const sun = new DirectionalLight(0xffffff, 1);
+    sun.castShadow = true;
+    sun.position.set(0, 5, 0);
+    scene.add(sun, sun.target);
+    for (const [i, turn] of [101, 202, 303].entries()) {
+      const mesh = at(new Mesh(box, material), i - 1, -4);
+      mesh.castShadow = true;
+      poses.set(mesh, [new Vector4(turn, 0, 0, 1)]);
+      scene.add(mesh);
+    }
+    renderer.shadowMap.enabled = true;
+    renderer.render(scene, camera);
+    const turns = gpu.passes.map(({ draws }, pass) =>
+      draws
+        .map(({ offset }) => gpu.seen[pass].params.subarray(offset / 4, offset / 4 + 64))
+        .map((block) => [101, 202, 303].filter((turn) => block.includes(turn))),
+    );
+    const own = [[101], [202], [303]];
+    expect(turns.at(-1)!.toSorted()).toEqual(own);
+    // Their shadows too, where the pose places them.
+    if (reader === "position") expect(turns[0].toSorted()).toEqual(own);
+    expect(gpu.passes).toHaveLength(2);
   });
 
   it("leaves out hidden groups, other layers and what is behind the camera", () => {

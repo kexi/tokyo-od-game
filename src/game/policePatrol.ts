@@ -44,6 +44,9 @@ const LOST = 450; // m: the car got away (the plate was read, so a notice follow
 const STOPPED = 2.5; // s the pursued car must stand still near the patrol
 const CALLOUT_EVERY = 9000; // ms between loudspeaker calls
 
+/** Each unmarked car of a drive has another colour than the last. */
+let unmarkedCars = 0;
+
 export class PolicePatrol {
   state: PatrolState = "cruising";
   readonly car: Vehicle;
@@ -100,7 +103,7 @@ export class PolicePatrol {
     this.setOfficerOut(false);
     this.barMaterial = new MeshStandardMaterial({ color: 0x550000, emissive: 0x000000 });
     this.bar = new Mesh(new BoxGeometry(1.1, 0.14, 0.32), this.barMaterial);
-    this.model = createVehicle(kind);
+    this.model = createVehicle(kind, kind === "unmarked" ? unmarkedCars++ : undefined);
     if (this.model) {
       for (const child of this.car.object.children) child.visible = false;
       this.model.object.position.y = -CAR_RIDE_HEIGHT;

@@ -39,6 +39,7 @@ from mathutils import Euler, Matrix, Vector
 
 sys.dont_write_bytecode = True  # no __pycache__ next to the scripts
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import body as skin  # noqa: E402
 import figure as fig  # noqa: E402
 import police_common as pc  # noqa: E402
 from police_common import Mesh, empty, log, material  # noqa: E402
@@ -115,16 +116,20 @@ if VARIANT == "shirobai":
 GLOVE_UV = (0.875, 0.62)  # kit.jpg's white cloth
 
 
-def build_torso(name):
-    part = fig.Part()
-    fig.add_trunk(part, fig.RIDING, 0)
-    fig.add_pelvis(part, 1, full=0.012)
-    # A stand-up collar closed at the throat.
+def add_throat(part):
+    """A stand-up collar closed at the throat."""
     y, w, f, b, cz = fig.RIDING[-1]
     rings = [
         fig.trunk_ring((y - 0.012 + lift, w + out, f + out, b + out, cz)) for lift, out in ((0, 0.004), (0.036, -0.002))
     ]
     part.skin([*rings, fig.trunk_ring((y + 0.022, w - 0.007, f - 0.007, b - 0.007, cz))], lambda i, k: (0.52, 0.985), 0)
+
+
+def build_torso(name):
+    part = fig.Part()
+    fig.add_trunk(part, fig.RIDING, 0)
+    fig.add_pelvis(part, 1, full=0.012)
+    add_throat(part)
     return part.finish(name, [pc.MAT["Jacket"], pc.MAT["Breeches"]])
 
 
@@ -271,14 +276,35 @@ def solve(fk, target, guess, limits):
     return q, (target - fk(q)).length
 
 
+def build_standing(root):
+    """The rider on foot: the clothes in one skin each, bent by the joints (body.py)."""
+    mat = pc.MAT
+    upper = skin.Body()
+    skin.add_upper(upper, fig.RIDING, 0, thick=1.10)
+    add_throat(upper)
+    for side in (1, -1):
+        skin.add_gauntlet(upper, side, 1, GLOVE_UV, 1.08)
+        skin.add_hand(upper, side, 1, GLOVE_UV)
+    lower = skin.Body()
+    skin.add_legs(lower, 0, skin.BREECHES_ROWS, full=0.006)
+    for side in (1, -1):
+        skin.add_boot(lower, side, 1)
+    parts = [
+        upper.finish("Upper", [mat["Jacket"], mat["Gloves"]]),
+        lower.finish("Lower", [mat["Breeches"], mat["Boots"]]),
+        build_head("Head"),
+    ]
+    for part in parts:
+        part.parent = root
+
+
 # ---------------------------------------------------------------------------- variant: standing rider
 
 if VARIANT == "rider":
     root = empty("ShirobaiRider")
-    for name in ("Torso", "Head", *PIVOTS):
-        part_object(name, PIVOTS.get(name, (0.0, 0.0, 0.0)), parent=root)
+    build_standing(root)
     root["height"] = round(HEAD_C + 0.175, 3)
-    root["skeleton"] = "human.glb"  # same part names and pivots as the pedestrians
+    root["skeleton"] = "human.glb"  # the joints of the pedestrians
     pc.export_glb(OUT)
     log(
         "exported",
