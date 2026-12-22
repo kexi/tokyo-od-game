@@ -8,21 +8,27 @@ import Pbf from "pbf";
 import {
   BufferAttribute,
   BufferGeometry,
-  CanvasTexture,
+  ClampToEdgeWrapping,
   Float32BufferAttribute,
   Mesh,
-  RepeatWrapping,
-  SRGBColorSpace,
   Vector2,
   Vector3,
   Matrix4,
   type Quaternion,
+  type Node,
   type Scene,
+  type Texture,
 } from "../gpu";
+import { texture, uv, vec2, vec4 } from "../gpu/shader";
+import concreteUrl from "../../assets/ground/textures/ground_paving.jpg?url";
+import kerbUrl from "../../assets/ground/textures/ground_kerb.jpg?url";
+import sidewalkUrl from "../../assets/ground/textures/ground_sidewalk.jpg?url";
+import tactileUrl from "../../assets/ground/textures/ground_tactile.jpg?url";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../geo/tiles";
 import { warn } from "../log";
-import { StreetMaterial } from "./streetLights";
+import { groundTile, groundWear, wornGround } from "./groundWear";
+import { StreetMaterial, type StreetBase } from "./streetLights";
 import { retireObject } from "../render/retire";
 import { pavingOnCreases } from "./meshCreases";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
@@ -384,7 +390,7 @@ const lerpAt = (a: Pt, b: Pt, t: number): Pt => ({ x: a.x + (b.x - a.x) * t, y: 
 const KERB_BLOCK = { top: 0.15, length: 0.6 } as const;
 /** The kerb tops' lift over the paving (m), off its triangles. */
 const KERB_TOP_LIFT = 0.003;
-/** v of a kerb face's foot in kerbTexture (its top is 1, the block tops' strip above KERB_TOP_V). */
+/** v of a kerb face's foot in ground_kerb.jpg (its top is 1, the block tops' strip above KERB_TOP_V). */
 const KERB_FACE_V = 0;
 const KERB_TOP_V = 0.92;
 /** A sharp corner's mitre is cut to this many top widths. */
@@ -501,43 +507,32 @@ export function kerbTops(
   }
 }
 
-/**
- * The kerb blocks' concrete: one 600 mm block across u (a dark joint at its ends), its face below
- * KERB_TOP_V (darker at the foot, a lit chamfer at the top), its top above.
- */
-const KERB_TEXTURE = (() => {
-  let tex: CanvasTexture | null = null;
-  return () => (tex ??= kerbTexture());
-})();
+/** Blocks side by side in the kerb's picture (scripts/textures/ground_textures.py), each worn in its own way. */
+const KERB_BLOCKS = 8;
+/** m the paving's picture covers. */
+const SIDEWALK_TILE = 4;
 
-function kerbTexture(): CanvasTexture {
-  const w = 128;
-  const h = 64;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
-  // v 1 is the canvas's top row (flipY): the top strip first, then the face down to the foot.
-  const topRows = Math.round(h * (1 - KERB_TOP_V));
-  ctx.fillStyle = "#c4c0b7";
-  ctx.fillRect(0, 0, w, topRows);
-  ctx.fillStyle = "#d6d2c9";
-  ctx.fillRect(0, topRows, w, 3);
-  for (let y = topRows + 3; y < h; y++) {
-    const shade = Math.round(178 - ((y - topRows) / (h - topRows)) * 40);
-    ctx.fillStyle = `rgb(${shade},${shade - 3},${shade - 9})`;
-    ctx.fillRect(0, y, w, 1);
-  }
-  // The joints between blocks.
-  ctx.fillStyle = "#5e5a52";
-  ctx.fillRect(0, 0, 2, h);
-  ctx.fillRect(w - 2, 0, 2, h);
-  const tex = new CanvasTexture(canvas);
-  tex.wrapS = RepeatWrapping;
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+/**
+ * A surface with its picture, under the wear of the place it lies in (groundWear.ts). `at`: where the picture is
+ * read. `share`: how much of the cracks and the oil it takes; blocks lie loose, and do not crack across.
+ */
+function wornSurface(map: Texture, at: Node<"vec2">, share: number, brightness = 1): StreetBase {
+  const { rgb } = texture(map, at);
+  return { color: vec4(wornGround(rgb.mul(brightness), groundWear(), share), 1) };
 }
+
+/** The kerb blocks: their joints lie half a block off the picture's wrap, and at whole u here. */
+const kerbSurface = (() => {
+  let base: StreetBase | null = null;
+  return () => {
+    if (base) return base;
+    const map = groundTile(kerbUrl, true);
+    // The gutter's dirt must not come round to the blocks' tops.
+    map.wrapT = ClampToEdgeWrapping;
+    base = wornSurface(map, vec2(uv().x.add(0.5).div(KERB_BLOCKS), uv().y), 0.25);
+    return base;
+  };
+})();
 
 /** How far a 誘導用ブロック's top stands over the paving (m): its raised dots and bars, as drawn. */
 const TACTILE_LIFT = 0.006;
@@ -545,7 +540,7 @@ const TACTILE_LIFT = 0.006;
 /**
  * The 横断歩道's 誘導用ブロック (tactilePaving.ts) as quads: those whose four corners lie on the paving
  * (`isPaving`, local x, z), each corner at the paving's height there (ground + the cut-down's kerb)
- * plus TACTILE_LIFT. uv: the left half of tactileTexture for 点状, the right for 線状, v into the 歩道.
+ * plus TACTILE_LIFT. uv: the left half of ground_tactile.jpg for 点状, the right for 線状, v into the 歩道.
  */
 /**
  * The fewest of a crossing end's 誘導用ブロック laid (of 14 点状 + 4 線状): fewer fit on the 歩道 only
@@ -649,76 +644,6 @@ export function onOutlines(outlines: readonly Vector2[][][]): (x: number, z: num
 }
 
 /**
- * 視覚障害者誘導用ブロック's faces, yellow (道路移動等円滑化基準 第34条): the left half 点状 (5 × 5
- * dots, JIS T 9251's least), the right 線状 (4 bars along v, the way to walk).
- */
-function tactileTexture(): CanvasTexture {
-  const size = 128;
-  const canvas = document.createElement("canvas");
-  canvas.width = size * 2;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
-  ctx.fillStyle = "#8a7440";
-  ctx.fillRect(0, 0, size * 2, size);
-  // Each block inside its joint (rects only: the tests' canvas stand-in has nothing else).
-  ctx.fillStyle = "#d9a91a";
-  ctx.fillRect(2, 2, size - 4, size - 4);
-  ctx.fillRect(size + 2, 2, size - 4, size - 4);
-  /** A rounded blob: a cross of two rects and a square, its shade offset down-right. */
-  const blob = (cx: number, cy: number, r: number, colour: string) => {
-    ctx.fillStyle = colour;
-    ctx.fillRect(cx - r, cy - r * 0.55, 2 * r, 1.1 * r);
-    ctx.fillRect(cx - r * 0.55, cy - r, 1.1 * r, 2 * r);
-    ctx.fillRect(cx - r * 0.8, cy - r * 0.8, 1.6 * r, 1.6 * r);
-  };
-  const step = size / 5;
-  for (let i = 0; i < 5; i++)
-    for (let j = 0; j < 5; j++) {
-      const [cx, cy] = [(i + 0.5) * step, (j + 0.5) * step];
-      blob(cx + 1.5, cy + 1.5, step * 0.3, "#9c7a12");
-      blob(cx, cy, step * 0.28, "#f3c63a");
-    }
-  const bar = size / 4;
-  for (let i = 0; i < 4; i++) {
-    const x = size + (i + 0.5) * bar;
-    ctx.fillStyle = "#9c7a12";
-    ctx.fillRect(x - bar * 0.17 + 1.5, size * 0.08, bar * 0.34, size * 0.84);
-    ctx.fillStyle = "#f3c63a";
-    ctx.fillRect(x - bar * 0.17, size * 0.08, bar * 0.34, size * 0.84);
-  }
-  const tex = new CanvasTexture(canvas);
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-function pavingTexture(): CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = size;
-  const ctx = canvas.getContext("2d") as CanvasRenderingContext2D;
-  ctx.fillStyle = "#8f8a82";
-  ctx.fillRect(0, 0, size, size);
-  const bw = size / 5;
-  const bh = size / 10;
-  let seed = 11;
-  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let row = 0; row < 10; row++) {
-    for (let col = -1; col < 6; col++) {
-      const x = col * bw + (row % 2 ? bw / 2 : 0);
-      const shade = 150 + Math.floor(rand() * 40);
-      ctx.fillStyle = `rgb(${shade},${shade - 4},${shade - 10})`;
-      ctx.fillRect(x + 1.5, row * bh + 1.5, bw - 3, bh - 3);
-    }
-  }
-  const tex = new CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = RepeatWrapping;
-  tex.colorSpace = SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/**
  * Raised paving with kerbs for the polygons around the player, plus a point test pedestrians use
  * to find the pavement beside a street.
  */
@@ -733,11 +658,14 @@ export class Pavements {
   /** The 横断歩道's cut-downs the laid paving was lowered at (kerbCutDowns.ts), in its frame. */
   private cuts = new KerbCutDowns();
   private readonly materials: Record<PavementKind, StreetMaterial>;
-  private readonly kerbMaterial = new StreetMaterial("concrete", { map: KERB_TEXTURE(), roughness: 0.85 });
+  private readonly kerbMaterial = new StreetMaterial("concrete", { base: kerbSurface(), roughness: 0.85 });
   /** The kerb blocks' tops, a strip on the paving's edges (kerbTops), on the same texture. */
-  private readonly kerbTopMaterial = new StreetMaterial("concrete", { map: KERB_TEXTURE(), roughness: 0.85 });
+  private readonly kerbTopMaterial = new StreetMaterial("concrete", { base: kerbSurface(), roughness: 0.85 });
   /** 視覚障害者誘導用ブロック (tactilePaving.ts): yellow, dots and bars side by side in one texture. */
-  private readonly tactileMaterial = new StreetMaterial("paving", { map: tactileTexture(), roughness: 0.7 });
+  private readonly tactileMaterial = new StreetMaterial("paving", {
+    base: wornSurface(groundTile(tactileUrl, true), uv(), 0.6),
+    roughness: 0.7,
+  });
 
   /**
    * What each polygon built (pieceSteps), kept for the next rebuild in the same frame: the paving is
@@ -771,9 +699,15 @@ export class Pavements {
   ) {
     // Wet like the road but less: Tokyo's interlocking paving is mostly permeable (透水性舗装).
     this.materials = {
-      sidewalk: new StreetMaterial("paving", { map: pavingTexture(), roughness: 0.9 }),
+      sidewalk: new StreetMaterial("paving", {
+        base: wornSurface(groundTile(sidewalkUrl, true), uv().div(SIDEWALK_TILE), 0.4),
+        roughness: 0.9,
+      }),
       // 島 are mostly medians and channelising islands: weathered concrete, darker than paving.
-      island: new StreetMaterial("concrete", { color: 0x7d7b76, roughness: 0.95 }),
+      island: new StreetMaterial("concrete", {
+        base: wornSurface(groundTile(concreteUrl, true), uv().div(SIDEWALK_TILE), 0.8, 0.62),
+        roughness: 0.95,
+      }),
     };
   }
 
@@ -1158,7 +1092,7 @@ export function* pieceSteps(
     colliderIdx.push(i, u, v);
   }
   // Kerb faces round every ring, from below the road surface up to the paving, in 600 mm blocks
-  // (kerbTexture), and the blocks' tops a strip on the paving's edge (kerbTops).
+  // (ground_kerb.jpg), and the blocks' tops a strip on the paving's edge (kerbTops).
   const probes: number[] = [];
   const open: boolean[] = [];
   let offset = 0;

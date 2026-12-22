@@ -21,6 +21,7 @@ import { gsiVectorTile } from "./gsiVectorTiles";
 import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
 import { MonorailTrains } from "./monorailTrains";
 import { groundNightLuxNode, lampSpill } from "./nightSpill";
+import { castInConcrete } from "./wornConcrete";
 import {
   COLUMN_SIDE,
   EMBANKMENT,
@@ -142,6 +143,7 @@ function viaductMaterial(): MeshStandardNodeMaterial {
     roughness: 0.92,
     side: DoubleSide,
   });
+  castInConcrete(m);
   m.emissiveNode = lampSpill(groundNightLuxNode(float(1)).mul(VIADUCT_LAMP_SHARE));
   return m;
 }

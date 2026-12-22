@@ -565,69 +565,6 @@ def generate_shirobai_box_top(width: int = 256, height: int = 256) -> Image.Imag
 
 
 # ----------------------------------------------------------------------
-# 17: Shirobai Wheel (512x256) - RGBA
-# ----------------------------------------------------------------------
-def generate_shirobai_wheel(width: int = 512, height: int = 256) -> Image.Image:
-    """Generate motorcycle wheel: Left 6-spoke dark cast wheel, Right drilled brake disc."""
-    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-
-    c, R = 128, 127
-    rim_dark = (32, 34, 38, 255)
-
-    # 1. Left half (u=0.25, v=0.5): 6-spoke cast wheel
-    # Rim band
-    d.ellipse([c - R, c - R, c + R, c + R], fill=rim_dark)
-    # Outer silver lip accent line
-    d.ellipse([c - R + 2, c - R + 2, c + R - 2, c + R - 2], outline=(175, 180, 188, 255), width=2)
-    # Transparent open gaps
-    d.ellipse([c - R + 14, c - R + 14, c + R - 14, c + R - 14], fill=(0, 0, 0, 0))
-
-    # 6 Cast spokes
-    num_spokes = 6
-    for k in range(num_spokes):
-        a = 2 * math.pi * k / num_spokes
-        x1 = c + (R - 12) * math.cos(a)
-        y1 = c + (R - 12) * math.sin(a)
-        d.line([(c, c), (x1, y1)], fill=rim_dark, width=14)
-        # Subtle spoke bevel highlight
-        d.line([(c, c), (x1, y1)], fill=(75, 80, 88, 255), width=2)
-
-    # Center hub
-    d.ellipse([c - 32, c - 32, c + 32, c + 32], fill=(55, 58, 64, 255))
-    d.ellipse([c - 14, c - 14, c + 14, c + 14], fill=(160, 165, 172, 255))
-
-    # 2. Right half (u=0.75, v=0.5): Drilled steel brake disc
-    c2 = 384
-    # Steel disc friction ring
-    d.ellipse([c2 - R, c - R, c2 + R, c + R], fill=(182, 186, 192, 255))
-    # Inner open cut
-    d.ellipse([c2 - 76, c - 76, c2 + 76, c + 76], fill=(0, 0, 0, 0))
-
-    # Drilled holes pattern
-    for k in range(24):
-        a = 2 * math.pi * k / 24
-        rr = 100 + (8 if k % 2 else -6)
-        hx = c2 + rr * math.cos(a)
-        hy = c + rr * math.sin(a)
-        d.ellipse([hx - 4.5, hy - 4.5, hx + 4.5, hy + 4.5], fill=(0, 0, 0, 0))
-
-    # Inner dark carrier floating bobbins & arms
-    for k in range(6):
-        a = 2 * math.pi * k / 6
-        d.line([(c2, c), (c2 + 80 * math.cos(a), c + 80 * math.sin(a))], fill=(50, 52, 58, 255), width=14)
-        # Floating bobbin pins
-        bx = c2 + 76 * math.cos(a)
-        by = c + 76 * math.sin(a)
-        d.ellipse([bx - 6, by - 6, bx + 6, by + 6], fill=(130, 135, 142, 255))
-
-    d.ellipse([c2 - 32, c - 32, c2 + 32, c + 32], fill=(50, 52, 58, 255))
-    d.ellipse([c2 - 16, c - 16, c2 + 16, c + 16], fill=(0, 0, 0, 0))
-
-    return img
-
-
-# ----------------------------------------------------------------------
 # Main Execution Entry Point
 # ----------------------------------------------------------------------
 def main() -> None:
@@ -646,9 +583,6 @@ def main() -> None:
         "unmarked_plate.png": generate_unmarked_plate,
         # Shirobai
         "shirobai_plate.png": generate_shirobai_plate,
-        "shirobai_box_side.png": generate_shirobai_box_side,
-        "shirobai_box_top.png": generate_shirobai_box_top,
-        "shirobai_wheel.png": generate_shirobai_wheel,
     }
 
     for filename, gen_fn in generators.items():

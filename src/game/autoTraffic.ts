@@ -405,13 +405,21 @@ export function junctionsAhead(
 }
 
 /** Crosswalks across the route's streets between `from` and `to` (route distance, exact). */
-export function crossingsAhead(
+export const crossingsAhead = (
   route: Route,
   crossings: readonly CrossingRef[],
   from: number,
   to: number,
-): number[] {
-  const out: number[] = [];
+): number[] => crosswalksOnRoute(route, crossings, from, to).map((c) => c.at);
+
+/** The same with the crosswalk itself, nearest first. */
+export function crosswalksOnRoute<C extends CrossingRef>(
+  route: Route,
+  crossings: readonly C[],
+  from: number,
+  to: number,
+): Array<{ at: number; crossing: C }> {
+  const out: Array<{ at: number; crossing: C }> = [];
   for (const c of crossings) {
     route.steps.forEach((st, k) => {
       if (st.seg !== c.seg) return;
@@ -419,10 +427,10 @@ export function crossingsAhead(
       const at = route.stepStart[k] + (travel - route.stepEntry[k]);
       const end = k + 1 < route.stepStart.length ? route.stepStart[k + 1] : route.length;
       const isOnStep = at >= route.stepStart[k] - 0.5 && at <= end + 0.5;
-      if (isOnStep && at >= from && at <= to) out.push(at);
+      if (isOnStep && at >= from && at <= to) out.push({ at, crossing: c });
     });
   }
-  return out.toSorted((a, b) => a - b);
+  return out.toSorted((a, b) => a.at - b.at);
 }
 
 export type Verdict =
