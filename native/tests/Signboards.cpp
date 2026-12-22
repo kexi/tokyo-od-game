@@ -2,13 +2,15 @@
 #include "Checks.hpp"
 #include "City.hpp"
 #include "FacadeRules.hpp"
+#include "Geometry.hpp"
 
 // The 袖看板 (Signboards.cpp) against the Web edition's districtRules.ts and signboardPlan.ts: the rules, the
 // fronts, the columns on a few streets with their posts, wires and paving, the signs of a column, their
 // shops and hours that tests/fixtures/signboards.json holds (scripts/signboardFixture.ts writes it from the
 // Web's code, tests/signboards.test.ts keeps it current) come out the same here; and the Mac edition's own
 // parts: the walls turned outwards from a building's unordered ones, the decks, the shops' file, and a City's
-// plan, its neighbours left out of a sign's way, the same again when built again.
+// plan, its neighbours left out of a sign's way, the same again when built again; the faces' pages of the
+// image array and the signs a Scene bakes from a City's plan.
 using namespace tokyo;
 using namespace tokyo::signboard;
 namespace {
@@ -17,16 +19,16 @@ const fs::path fixture = fs::path(TOKYO_SOURCE_DIR) / "tests/fixtures/signboards
 bool near(double a, double b, double tolerance = 1e-3) {
     return std::abs(a - b) <= tolerance;
 }
-Wall wallOf(const Json& w) {
+signboard::Wall wallOf(const Json& w) {
     return {{w.at(0).get<float>(), w.at(1).get<float>()}, {w.at(2).get<float>(), w.at(3).get<float>()}};
 }
-vector<Wall> wallsOf(const Json& list) {
-    vector<Wall> out;
+vector<signboard::Wall> wallsOf(const Json& list) {
+    vector<signboard::Wall> out;
     for (const auto& w : list)
         out.push_back(wallOf(w));
     return out;
 }
-bool sameWalls(const vector<Wall>& got, const Json& want) {
+bool sameWalls(const vector<signboard::Wall>& got, const Json& want) {
     bool same = got.size() == want.size();
     for (size_t i = 0; same && i < got.size(); ++i) {
         const auto w = wallOf(want[i]);
@@ -426,9 +428,215 @@ void checkCity(const Catalog& catalog) {
     require(city.signSites.empty() && city.signboards.empty(),
             "a building without its own seed carries no sign");
 }
+
+// The pages: four faces side by side on each, every pixel of a face the sheet's own, the rows under them
+// its bottom row again; the UVs a face's own rectangle 1.5 texels in, no two of a page overlapping; all
+// before the guide signs' pages.
+void checkPages(const Catalog& catalog, const Assets& assets) {
+    const auto& shops = catalog.signShops;
+    require(facesPerPage(shops) == 4 && pageCount(shops) == 12, "the 48 faces fill 12 pages of four");
+    require(pageOf(shops, 0) == 0 && faceRect(shops, 0) == std::array<int, 4>{0, 0, 128, 384},
+            "face 0 is the left quarter of page 0");
+    require(pageOf(shops, 47) == 11 && faceRect(shops, 47) == std::array<int, 4>{384, 0, 128, 384},
+            "face 47 is the right quarter of page 11");
+    for (int face = 0; face < 4; ++face) {
+        const auto uv = faceUv(shops, face);
+        const auto r = faceRect(shops, face);
+        require(near(uv[0] * PAGE_SIDE, r[0] + 1.5) && near(uv[1] * PAGE_SIDE, 1.5) &&
+                    near(uv[2] * PAGE_SIDE, r[0] + r[2] - 1.5) && near(uv[3] * PAGE_SIDE, r[3] - 1.5),
+                "a face's UVs lie 1.5 texels inside its rectangle");
+        for (int other = 0; other < 4; ++other) {
+            const auto o = faceUv(shops, other);
+            const bool apart = other == face || uv[2] <= o[0] || o[2] <= uv[0];
+            require(apart, "no two faces of a page overlap");
+        }
+    }
+    const auto sheet = decodeImage(readBytes(catalog.root / "assets/signboards/textures/signboards.png"));
+    const auto at = [](const Picture& p, int x, int y, int c) {
+        return int(p.rgba[(size_t(y) * size_t(p.width) + size_t(x)) * 4 + size_t(c)]);
+    };
+    for (int face = 0; face < int(shops.kinds.size()); ++face) {
+        const int layer = assets.textures.find(pageName(pageOf(shops, face)));
+        require(layer > 0 && uint32_t(layer) < assets.textures.firstGuide,
+                "every face's page is in the image array, before the guide signs' pages");
+        const auto& page = assets.images[size_t(layer)];
+        require(page.width == PAGE_SIDE && page.height == PAGE_SIDE, "a page is a layer's size");
+        const auto [x, y, w, h] = faceRect(shops, face);
+        const int sx = (face % shops.columns) * w, sy = (face / shops.columns) * h;
+        for (const auto [dx, dy] : {std::pair{64, 192}, {1, 1}, {w - 2, 1}, {1, h - 2}, {w - 2, h - 2}})
+            for (int c = 0; c < 3; ++c)
+                require(at(page, x + dx, y + dy, c) == at(sheet, sx + dx, sy + dy, c),
+                        "a page keeps the face's pixels at full size");
+        for (const int dx : {0, w / 2, w - 1})
+            for (int c = 0; c < 3; ++c)
+                require(at(page, x + dx, PAGE_SIDE - 1, c) == at(sheet, sx + dx, sy + h - 1, c),
+                        "the rows under a face are its bottom row again");
+    }
+}
+
+// Three signs on a street: out west from a wall, out east, and out north-west; open, closed and open.
+City threeSigns(const Catalog& catalog) {
+    auto city = straightRoad();
+    const auto sign = [](Point p, Point out, float width, float bottom, float top, int face, bool lit) {
+        Panel panel;
+        panel.p = p;
+        panel.out = unit(out);
+        panel.width = width;
+        panel.bottom = bottom;
+        panel.top = top;
+        panel.face = face;
+        panel.lit = lit;
+        return panel;
+    };
+    city.signboards = {
+        sign({7, 0}, {-1, 0}, .5f, 5, 7.6f, 0, true), sign({-7, 20}, {1, 0}, .95f, 8, 10.4f, 5, false),
+        sign({7, -30}, {-1, -1}, 1.1f, 4.6f, 6, int(catalog.signShops.kinds.size()) - 1, true)};
+    return city;
+}
+// A sign's frame: its foot on the wall, out over the street and along the wall.
+struct Frame {
+    Point p, out, along;
+    float outOf(F3 v) const { return dot(Point{v.x, v.z} - p, out); }
+    float alongOf(F3 v) const { return dot(Point{v.x, v.z} - p, along); }
+};
+Frame frameOf(const Panel& panel) {
+    return {panel.p, panel.out, {-panel.out.z, panel.out.x}};
+}
+// The sign a vertex belongs to: the nearest by its foot among those whose edges it lies between (the signs
+// of a column share their foot).
+size_t signOf(const City& city, F3 v) {
+    const auto apart = [&](const Panel& p) {
+        const bool between = v.y >= p.bottom - 1e-3f && v.y <= p.top + 1e-3f;
+        return distance(p.p, {v.x, v.z}) + (between ? 0.f : 1e4f);
+    };
+    size_t best = 0;
+    for (size_t i = 1; i < city.signboards.size(); ++i)
+        if (apart(city.signboards[i]) < apart(city.signboards[best]))
+            best = i;
+    return best;
+}
+// What a Scene bakes of a City's signs: each sign's lit faces (8 vertices) and its arms' vertices.
+struct Baked {
+    vector<vector<Vertex>> faces, arms;
+};
+Baked bake(const City& city, const Catalog& catalog, const Assets& assets) {
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    Baked out;
+    out.faces.resize(city.signboards.size());
+    out.arms.resize(city.signboards.size());
+    for (const auto& chunk : scene.chunks)
+        for (const auto& v : chunk.mesh.vertices) {
+            const bool isFace = v.kind == LitSign;
+            const bool isArm = chunk.range == float(ARM_REACH) && v.kind == Matte &&
+                               near(v.color.x, std::pow(ARM_COLOUR_r, 1 / 2.2f));
+            if (isFace)
+                out.faces[signOf(city, v.p)].push_back(v);
+            if (isArm)
+                out.arms[signOf(city, v.p)].push_back(v);
+        }
+    return out;
+}
+// 3, 4: a Scene draws each sign's two faces along the wall with its shop's face, lit only while it is open,
+// within its box, the arms between the wall and the box.
+void checkScene(const Catalog& catalog, const Assets& assets) {
+    const auto city = threeSigns(catalog);
+    const auto baked = bake(city, catalog, assets);
+    const auto& shops = catalog.signShops;
+    const float gap = float(SIGNBOARD_SIZE_wallGap), half = float(SIGNBOARD_SIZE_thickness) / 2;
+    for (size_t i = 0; i < city.signboards.size(); ++i) {
+        const auto& panel = city.signboards[i];
+        const auto& faces = baked.faces[i];
+        const auto frame = frameOf(panel);
+        require(faces.size() == 8, "each sign draws two lit faces");
+        const auto page = uint32_t(assets.textures.find(pageName(pageOf(shops, panel.face))));
+        const auto uv = faceUv(shops, panel.face);
+        for (size_t k = 0; k < faces.size(); k += 4) {
+            const auto* q = &faces[k];
+            const Point n{q[0].normal.x, q[0].normal.z};
+            const float side = dot(n, frame.along);
+            require(std::abs(std::abs(side) - 1) < 1e-4f && std::abs(dot(n, panel.out)) < 1e-4f &&
+                        std::abs(q[0].normal.y) < 1e-4f,
+                    "a sign's faces look either way along the wall");
+            for (int j = 0; j < 4; ++j) {
+                const auto& v = q[j];
+                require(v.texture == page && v.color.w == (panel.lit ? GLOW : 0.f),
+                        "a face shows its shop's page, lit at GLOW only while the shop is open");
+                const float out = frame.outOf(v.p), along = frame.alongOf(v.p);
+                require(out >= gap - 1e-3f && out <= gap + panel.width + 1e-3f &&
+                            v.p.y >= panel.bottom - 1e-3f && v.p.y <= panel.top + 1e-3f &&
+                            near(std::abs(along), half) && (along > 0) == (side > 0),
+                        "a face lies on its side of the box, between the wall's gap and the tip");
+                require((near(v.uv.x, uv[0]) || near(v.uv.x, uv[2])) &&
+                            (near(v.uv.y, uv[1]) || near(v.uv.y, uv[3])),
+                        "a face spans its shop's rectangle of the page");
+                require(near(v.uv.y, uv[1]) == near(v.p.y, panel.top),
+                        "the face's top row is the page's upper row");
+            }
+            // Seen from its own side, out from the wall is to the right of one face and to the left of the
+            // other: the u runs out over the street on the one and back to the wall on the other.
+            const bool outward = frame.outOf(q[1].p) > frame.outOf(q[0].p);
+            require(q[1].uv.x > q[0].uv.x && outward == (side > 0),
+                    "the u runs to the right seen from the face's side: out on the one, in on the other");
+        }
+        const auto& arms = baked.arms[i];
+        require(arms.size() == 2 * 24, "each sign has two arms, a box each");
+        const float into = gap + ARM_into * panel.width;
+        for (const auto& v : arms)
+            require(frame.outOf(v.p) >= -1e-3f && frame.outOf(v.p) <= into + 1e-3f && v.p.y > panel.bottom &&
+                        v.p.y < panel.top && std::abs(frame.alongOf(v.p)) <= ARM_deep / 2 + 1e-3f,
+                    "the arms run from the wall into the box, within its height");
+    }
+}
+// 5: the same block's City at 21:15 and at 03:00 bakes its signs in the same places with the same faces;
+// only their light follows the hour.
+void checkHour(const Catalog& catalog, const Assets& assets) {
+    const auto shop = std::find_if(std::begin(district::usages), std::end(district::usages),
+                                   [](const auto& r) { return r.label == "商業施設"; });
+    const auto commercial = std::find(std::begin(district::zones), std::end(district::zones), "商業地域");
+    const auto cityAt = [&](uint32_t seed, int minutes) {
+        auto city = straightRoad();
+        auto b = block(7, -12, 22, 12, 24);
+        b.record.usage = &*shop;
+        b.record.zoneIndex = uint8_t(commercial - std::begin(district::zones));
+        b.record.zone = district::Zone::commercial;
+        b.record.seed = seed;
+        city.buildingGrid.add(0, b.box.lo, b.box.hi);
+        city.buildings.push_back(b);
+        city.graph.rulesAt.minutes = minutes;
+        city.dayOff = false;
+        plan(city, catalog.signShops);
+        return city;
+    };
+    const auto litOf = [](const City& city) {
+        return int(std::count_if(city.signboards.begin(), city.signboards.end(),
+                                 [](const Panel& p) { return p.lit; }));
+    };
+    uint32_t seed = 1;
+    for (; seed < 2000; ++seed) {
+        const auto evening = cityAt(seed, 21 * 60 + 15), night = cityAt(seed, 3 * 60);
+        if (evening.signboards.size() > 2 && litOf(evening) != litOf(night))
+            break;
+    }
+    const auto evening = cityAt(seed, 21 * 60 + 15), night = cityAt(seed, 3 * 60);
+    require(evening.signboards.size() > 2 && litOf(evening) > litOf(night),
+            "a block hangs signs that light at 21:15 and are dark at 03:00");
+    const auto a = bake(evening, catalog, assets), b = bake(night, catalog, assets);
+    bool same = a.faces.size() == b.faces.size(), lightFollows = true;
+    for (size_t i = 0; same && i < a.faces.size(); ++i) {
+        same = a.faces[i].size() == b.faces[i].size();
+        for (size_t k = 0; same && k < a.faces[i].size(); ++k) {
+            const auto &u = a.faces[i][k], &v = b.faces[i][k];
+            same = simd_equal(u.p, v.p) && simd_equal(u.uv, v.uv) && u.texture == v.texture;
+            lightFollows &= u.color.w == (evening.signboards[i].lit ? GLOW : 0.f) &&
+                            v.color.w == (night.signboards[i].lit ? GLOW : 0.f);
+        }
+    }
+    require(same, "the City of 21:15 and of 03:00 bake the signs alike");
+    require(lightFollows, "only their light follows the hour");
+}
 } // namespace
 
-void checkSignboards(const Catalog& catalog) {
+void checkSignboards(const Catalog& catalog, const Assets& assets) {
     const auto data = readJson(fixture);
     checkRules(data.at("rules"));
     checkFronts(data.at("fronts"));
@@ -440,4 +648,7 @@ void checkSignboards(const Catalog& catalog) {
     checkStreetUses();
     checkDecks(data.at("plans"));
     checkCity(catalog);
+    checkPages(catalog, assets);
+    checkScene(catalog, assets);
+    checkHour(catalog, assets);
 }

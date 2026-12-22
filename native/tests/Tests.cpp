@@ -4919,7 +4919,7 @@ int main(int argc, char** argv) try {
     }
     // The 袖看板's checks alone, for working on them.
     if (option == "--check-signboards") {
-        checkSignboards(catalog);
+        checkSignboards(catalog, Assets(catalog));
         Trace::end(0);
         return 0;
     }
@@ -5032,7 +5032,7 @@ int main(int argc, char** argv) try {
     checkPoleCity(catalog);
     checkChainSpots(catalog, assets);
     checkRooftops(catalog, assets);
-    checkSignboards(catalog);
+    checkSignboards(catalog, assets);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);
