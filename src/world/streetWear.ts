@@ -18,6 +18,7 @@ import {
   varying,
   vec2,
   vec3,
+  vec4,
 } from "../gpu/shader";
 import wearUrl from "../../assets/wear/textures/wear_tile.png?url";
 import { cityOrigin } from "./cityOrigin";
@@ -84,6 +85,14 @@ export function placeAge(): Node<"float"> {
   return texture(tile, positionWorld.add(cityOrigin).xz.div(AGE_TILE)).r;
 }
 
+/** The wear tile laid `metres` wide over walls and floors by where they stand: r dust and soot, g runs, b rust. */
+export function stainsOfPlace(metres: number): Node<"vec3"> {
+  const at = positionWorld.add(cityOrigin);
+  const n = abs(normalWorldGeometry);
+  const wall = vec2(select(n.x.greaterThan(n.z), at.z, at.x), at.y);
+  return texture(tile, select(n.y.greaterThan(0.7), at.xz, wall).div(metres)).rgb;
+}
+
 /** 0 … 1, the same over a few tens of metres of street: which of them were dug up. */
 export function streetsOfPlace(): Node<"float"> {
   return texture(tile, positionWorld.add(cityOrigin).xz.div(STREETS_TILE)).r;
@@ -103,5 +112,5 @@ export function ageOfPlace(): Node<"float"> {
  */
 export function weathered(m: MeshStandardMaterial, wear: StreetWear): void {
   const own = m.colorNode ? vec3(m.colorNode) : materialColor.rgb;
-  m.colorNode = weatheredColour(own, wear);
+  m.colorNode = vec4(weatheredColour(own, wear), materialColor.a);
 }
