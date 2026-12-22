@@ -74,6 +74,16 @@ export type Observation = {
 export const VISIBILITY = { clear: 25000, rain: 4000 };
 /** Scale height (m) of the haze under a clear sky and a full overcast (the cloud's share between). */
 export const HAZE_HEIGHT = { dry: 1100, overcast: 2500 };
+/**
+ * The optical depth of the haze straight up under a clear sky, at most. Why: the visibility is the ground's.
+ * Held up to 1100 m, the 2 km of a foggy morning would put the sun behind eight optical depths, and
+ * the day came out a dark orange. Fog under a clear sky lies low (a hundred metres or two) with the sun
+ * on it. 0.6 is reached at a visibility of some 7 km, a hazy day.
+ */
+export const HAZE_COLUMN = 0.6;
+
+/** Scale height (m) of the haze under a clear sky, for its extinction at the ground (1/m). */
+export const dryHazeHeight = (extinction: number) => Math.min(HAZE_HEIGHT.dry, HAZE_COLUMN / extinction);
 /** Share of the far ground's reach from which the linear floor starts to cover it (whole at the reach). */
 export const FLOOR_FROM = 0.75;
 
@@ -429,7 +439,7 @@ export class Environment {
     light: LightBalance,
   ): void {
     // Rain fills the whole column; dry haze sits in the lowest ~1 km of the boundary layer.
-    const hazeHeight = MathUtils.lerp(HAZE_HEIGHT.dry, HAZE_HEIGHT.overcast, cloud);
+    const hazeHeight = MathUtils.lerp(dryHazeHeight(extinction), HAZE_HEIGHT.overcast, cloud);
     const air = airFor(extinction, hazeHeight, cloud);
     const table = this.skyView.prepare(air);
     const height = MathUtils.clamp(eyeHeight, 1, 10_000);
