@@ -38,7 +38,7 @@ void verifyFarLights(Renderer& renderer, const City& city, const Scene& scene, G
         throw std::runtime_error("The far lights' row lost an option");
     const auto prefs = game.prefs;
     const int camera = game.camera;
-    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.graphics = withItem(game.prefs.graphics, "bloom", "off");
     game.prefs.lensFlare = optics::flareIndex("off");
     struct View {
         F3 eye, at;
@@ -226,7 +226,7 @@ void verifyFarGround(Renderer& renderer, const City& city, const Scene& scene, c
     const auto began = std::chrono::steady_clock::now();
     const auto prefs = game.prefs;
     const int camera = game.camera;
-    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.graphics = withItem(game.prefs.graphics, "bloom", "off");
     game.prefs.lensFlare = optics::flareIndex("off");
     game.prefs.farLights = far::modeIndex("off");
     const Scene wide(city, catalog, renderer.materials(), Scene::Usage::Render,
@@ -346,7 +346,7 @@ void verifyFarSkyline(Renderer& renderer, const City& city, const Scene& scene, 
                       Game& game) {
     const auto began = std::chrono::steady_clock::now();
     const auto prefs = game.prefs;
-    game.prefs.bloom = optics::bloomIndex("off");
+    game.prefs.graphics = withItem(game.prefs.graphics, "bloom", "off");
     game.prefs.lensFlare = optics::flareIndex("off");
     game.prefs.farLights = far::modeIndex("off");
     const auto ring = far::patternGround(city.center);
@@ -589,7 +589,7 @@ int verify(const Catalog& catalog) {
         return renderer.draw(scene, city, frame, 960, 600, overlay, true);
     };
     auto capture = [&](int hour, bool sky) {
-        auto image = picture(hour, sky, game.prefs.bloom, &hud);
+        auto image = picture(hour, sky, game.prefs.bloom(), &hud);
         if (!image)
             throw std::runtime_error("Empty Metal frame");
         int64_t sum = 0;

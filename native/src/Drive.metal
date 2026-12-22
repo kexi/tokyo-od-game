@@ -217,6 +217,8 @@ fragment void mask(ShadowVertex v [[stage_in]],texture2d_array<float> images [[t
     if((v.kind==Foliage||v.kind==Sign)&&images.sample(tileSampler,v.uv,v.tex).a<.46)discard_fragment();
 }
 float shadowAt(float3 p,float3 n,constant Globals& g,depth2d<float> map){
+    // 画質 › 影 off: no map was drawn this frame (lightUp.w, the map's texel, is 0).
+    if(g.lightUp.w<=0.)return 1;
     float3 q=lightPosition(p+n*.04,g).xyz;
     float2 uv=float2(.5,-.5)*q.xy+.5;
     float edge=max(abs(q.x),abs(q.y));

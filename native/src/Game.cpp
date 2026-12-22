@@ -189,6 +189,10 @@ float Preferences::hour() const {
         return times[moment];
     return tokyoHour(std::time(nullptr));
 }
+int Preferences::bloom() const {
+    // OpticsRules.cmake reads the bloom modes from the same row of graphics.ts, so every value has one.
+    return std::max(0, optics::bloomIndex(graphics.value("bloom")));
+}
 float Preferences::rain(const Weather& live) const {
     if (weather == 3)
         return live.valid ? saturate(live.rain * .65f) : 0;
@@ -994,12 +998,12 @@ void Game::action(Action a, int n) {
         break;
     }
     case Bloom:
-        // The row's own order: 高 → 低 → なし → 高.
-        prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        // The row's own order: 高 → 低 → なし → 高, as the 画質 screen's cell steps it.
+        setGraphics(nextOption(prefs.graphics, "bloom"));
         break;
     case RainGlass:
         // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
-        prefs.rainGlass = !prefs.rainGlass;
+        setGraphics(nextOption(prefs.graphics, "rainGlass"));
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
@@ -1351,7 +1355,6 @@ void Game::save(const fs::path& path) const {
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
                  {"graphics", toJson(prefs.graphics)},
-                 {"bloom", optics::bloomMode(prefs.bloom).name},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"farLights", far::mode(prefs.farLights).name},
@@ -1362,7 +1365,6 @@ void Game::save(const fs::path& path) const {
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
-                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1398,15 +1400,8 @@ void Game::restore(const fs::path& path) {
         Preferences p;
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
-        // Before the presets a save had "quality" (0–2) for the resolution alone.
-        const auto legacy = dict.find("quality");
-        const bool hasLegacy = legacy != dict.end() && legacy->is_number_integer();
-        p.graphics = parseGraphics(dict.value("graphics", Json()),
-                                   hasLegacy ? std::optional{legacy->get<int>()} : std::nullopt);
+        p.graphics = storedGraphics(dict);
         // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
-        const auto bloom = dict.value("bloom", string());
-        const bool knownBloom = optics::bloomIndex(bloom) >= 0;
-        p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
@@ -1422,7 +1417,6 @@ void Game::restore(const fs::path& path) {
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
-        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);
