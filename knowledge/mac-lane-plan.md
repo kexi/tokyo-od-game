@@ -6,16 +6,16 @@ tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-22T05:10:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T18:35:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T18:55:00Z }
 verified:
-  - { by: "process:measure-offline-routes-b9", at: 2026-12-22T17:55:08Z }
-  - { by: "process:test-mac-b9", at: 2026-12-22T18:33:48Z }
-  - { by: "process:lint-mac-b9", at: 2026-12-22T18:31:14Z }
-  - { by: "process:check-mac-routes-b9", at: 2026-12-22T18:09:10Z }
-  - { by: "process:check-mac-route-b9", at: 2026-12-22T18:09:42Z }
-  - { by: "process:check-mac-departures-b9", at: 2026-12-22T18:10:01Z }
-  - { by: "process:check-mac-expressway-b9", at: 2026-12-22T18:10:07Z }
-  - { by: "process:check-mac-weather-b9", at: 2026-12-22T18:18:15Z }
+  - { by: "process:measure-offline-routes-b9", at: 2026-12-22T18:52:45Z }
+  - { by: "process:test-mac-b9", at: 2026-12-22T18:48:39Z }
+  - { by: "process:lint-mac-b9", at: 2026-12-22T18:45:44Z }
+  - { by: "process:check-mac-routes-b9", at: 2026-12-22T18:40:04Z }
+  - { by: "process:check-mac-route-b9", at: 2026-12-22T18:40:38Z }
+  - { by: "process:check-mac-departures-b9", at: 2026-12-22T18:41:02Z }
+  - { by: "process:check-mac-expressway-b9", at: 2026-12-22T18:41:09Z }
+  - { by: "process:check-mac-weather-b9", at: 2026-12-22T18:45:48Z }
 sources:
   - { resource: src/game/drivePath.ts }
   - { resource: src/rules/street/laneUse.ts }
@@ -130,7 +130,7 @@ sources:
 
 ## 4 回目のレビューの後（2026-12-23）
 
-origin/main（f4f4659b）を取り込んだ後のビルドで測った。`measure-offline-routes` の到着は、取り込んだ直後（直しの前）で 15、直した後で 17（違反 0・接触 0・未完了 0、`MIN_ARRIVALS` 16 は下げていない）。
+origin/main（f4f4659b）を取り込んだ後のビルドで測った。直した後にもう一度 origin/main（95f2fa0b）を取り込み、全部の検査を走らせ直して、到着の組と秒数が同じことを確かめた。`measure-offline-routes` の到着は、取り込んだ直後（直しの前）で 15、直した後で 17（違反 0・接触 0・未完了 0、`MIN_ARRIVALS` 16 は下げていない）。
 
 | 組                                                          | b9 を入れる前（0f76154c、レビューの計測） | 直しの前（取り込み後）       | 直した後                   |
 | ----------------------------------------------------------- | ----------------------------------------- | ---------------------------- | -------------------------- |
@@ -152,7 +152,7 @@ b9 が 1-3・8-0 を失わせた原因と、2-1・2-3・2-6 の後退（レビ�
 
 3 回目のレビューの後の節の「0-3・0-6・8-2 が着くようになり」は b9 の前の版との比較で、この 3 組は b9 を入れる前から着いていた（訂正）。
 
-確かめたこと（直した後のツリー）: `test-mac`（ctest 18 件）・`lint-mac`・`lint-schema`・`check-mac-routes`（到着 8・違反 0・接触 0。止まり方は 秋葉原駅 28.13 m・東京駅 18.82 m・東京タワー 11.43 m・銀座四丁目 22.41 m・芝公園 72.50 m で前と同じ）・`check-mac-route`（銀座四丁目 22.26 m・東京駅 18.82 m）・`check-mac-departures`・`check-mac-expressway`・`check-mac-weather`。新しい単体テストは、それぞれの直しを外したビルドで落ちることを確かめた（`hasStep` だけは上の「テスト」のとおり確かめられなかった）。`check-mac-trips` は走らせていない。
+確かめたこと（直した後のツリー、95f2fa0b の取り込み後）: `test-mac`（ctest 19 件）・`lint-mac`・`lint-schema`・`check-mac-routes`（到着 8・違反 0・接触 0。止まり方は 秋葉原駅 28.13 m・東京駅 18.82 m・東京タワー 11.43 m・銀座四丁目 22.41 m・芝公園 72.50 m で前と同じ）・`check-mac-route`（銀座四丁目 22.26 m・東京駅 18.82 m）・`check-mac-departures`・`check-mac-expressway`・`check-mac-weather`。新しい単体テストは、それぞれの直しを外したビルドで落ちることを確かめた（`hasStep` だけは上の「テスト」のとおり確かめられなかった）。`check-mac-trips` は走らせていない。
 
 ## 確かめた結果（2026-12-22、3 回目のレビューの後）
 
