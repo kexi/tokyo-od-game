@@ -266,14 +266,23 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   // lower the cut. Why not in the texture: three builds the mipmaps of a glTF's image itself.
   const distance = varying(lengthOf(eye.sub(pruned)));
   const cover = texel.a.mul(clamp(distance.sub(12).div(90), 0, 1).mul(0.9).add(1));
-  const tint = varying(
-    mix(
-      wood.rgb.mul(1.15),
-      leaves.rgb.mul(shade.mul(LEAF_LIGHT.range).add(LEAF_LIGHT.least)).mul(LEAF_LIGHT.gain),
-      isLeaf,
-    ),
-  );
-  const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(1, 1, 1), tint));
+  // No two boughs are alike: some are scorched by the asphalt's heat or eaten, and the green one beside them
+  // is new; algae climb parts of the trunk's foot, and the road's dust greys it below the knee.
+  // Slow waves over the crown, worked out at the corners: a texture read more would cost on every leaf.
+  const at = positionGeometry.mul(vec3(1.9, 2.3, 2.1)).add(phase.mul(2.7));
+  const waves = sin(at.x.add(sin(at.y).mul(1.3))).mul(sin(at.z.add(sin(at.x.mul(0.7)).mul(1.1))));
+  const scorched = smoothstep(0.35, 0.95, waves).mul(0.5);
+  const fresh = smoothstep(0.4, 0.95, waves.negate()).mul(0.22);
+  const green = leaves.rgb.mul(shade.mul(LEAF_LIGHT.range).add(LEAF_LIGHT.least)).mul(LEAF_LIGHT.gain);
+  const light = green.dot(vec3(0.3, 0.6, 0.1));
+  const crown = mix(green.mul(fresh.add(1)), vec3(1.5, 1.05, 0.5).mul(light), scorched);
+  const foot = clamp(over.mul(-0.8).add(1), 0, 1);
+  const shaded = clamp(waves.mul(0.5).add(0.55), 0, 1);
+  const bark = wood.rgb.mul(1.15).mul(waves.mul(0.16).add(0.96));
+  const mossy = mix(bark, vec3(0.16, 0.2, 0.08), foot.mul(shaded).mul(0.55));
+  const dusty = mix(mossy, vec3(0.24, 0.21, 0.17), clamp(over.mul(-2.2).add(1), 0, 1).mul(0.45));
+  const tint = varying(mix(dusty, crown, isLeaf));
+  const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(0.72, 0.7, 0.66), tint));
   // The alpha in the colour: the shadow pass reads it from there (Renderer._getShadowNodes).
   // Trunks and pits are whole: near the tile's edge their mipmaps mix in the next tile's gaps.
   const isSolid = isCrown.add(isPit).lessThan(0.5).or(isPit.greaterThan(0.5));

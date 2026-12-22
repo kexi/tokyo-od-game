@@ -115,6 +115,26 @@ export const CHAIN_SHEET = {
   panel: { x: 1280, y: 0, w: 256, h: 256 },
   /** In the first row. */
   white: { x: 1920, y: 0, w: 128, h: 128 },
+  /**
+   * Beside the rows, in the sheet's own pixels: what every chain has alike. Read by the drawing and by
+   * scripts/blender/chain_parts.py, whose parts lie on these cells.
+   */
+  art: {
+    // Six looks through a store's window (1.6 × 2.5 m of it each), and its sliding doors.
+    bay0: { x: 1536, y: 128, w: 256, h: 320 },
+    bay1: { x: 1792, y: 128, w: 256, h: 320 },
+    bay2: { x: 1536, y: 448, w: 256, h: 320 },
+    bay3: { x: 1792, y: 448, w: 256, h: 320 },
+    bay4: { x: 1536, y: 768, w: 256, h: 320 },
+    bay5: { x: 1792, y: 768, w: 256, h: 320 },
+    door: { x: 1536, y: 1088, w: 256, h: 320 },
+    pump: { x: 1792, y: 1088, w: 256, h: 320 },
+    pay: { x: 1536, y: 1408, w: 160, h: 416 },
+    posterA: { x: 1696, y: 1408, w: 176, h: 256 },
+    posterB: { x: 1872, y: 1408, w: 176, h: 256 },
+    rules: { x: 1696, y: 1664, w: 352, h: 160 },
+    bins: { x: 1696, y: 1824, w: 352, h: 224 },
+  },
 } as const;
 
 /** [chain, lat, lon, outline (dm east, dm north of the point) or null]. */

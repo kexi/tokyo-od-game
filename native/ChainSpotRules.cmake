@@ -1,9 +1,10 @@
 # 架空のチェーンの店先 (ChainSpots.cpp). Every size, reach and light of the plan belongs to the Web
-# planner (chainSpotsPlan.ts) and its drawing (chainSpots.ts). Read them once at configure time, without
+# planner (chainSpotsPlan.ts) and its drawing (chainSpots.ts, chainGeometry.ts). Read them once at configure time, without
 # a JavaScript runtime in the app, so the two editions cannot plan other fronts. The chains themselves
 # (ids, kinds, colours and the sheet's cells) are read at run time from assets/chainspots/chains.json.
 read_rules(chainPlan world/chainSpotsPlan)
 read_rules(chainDraw world/chainSpots)
+read_rules(chainSheet world/chainGeometry)
 set(header "#pragma once\nnamespace tokyo::chain {\n")
 set(number "-?[0-9]+[.]?[0-9]*")
 # A value written `const NAME = 1.5;` (exported, typed or not).
@@ -111,9 +112,10 @@ endforeach()
 # centreline a point is on it). Why not its FRONT_REACH: the Web asks the kerbside to look again within it
 # of a front that came late; the Mac plans the fronts before the kerbside of the same City.
 chain_table(DRAW_REACH chainDraw)
-foreach(key FURNITURE_CLEAR NIGHT_LIGHT UV_INSET ROAD_REACH ON_CENTRELINE)
+foreach(key FURNITURE_CLEAR NIGHT_LIGHT ROAD_REACH ON_CENTRELINE)
     chain_number(${key} chainDraw)
 endforeach()
+chain_number(UV_INSET chainSheet)
 # The credit as the Web's credits page gives it (credits.ts): the heading with the ODbL notice the
 # data ships with, then the extract's two sentences (where the places come from, with the Geofabrik
 # link's address; that the names and the art are made up), a row each of the Mac's credits, which
