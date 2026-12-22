@@ -2254,20 +2254,14 @@ export const LOG_EVENTS = {
   sign_member_unloaded: warning({ role: z.string(), glb: z.string(), node: z.string() }),
   /**
    * src/world/signFaces.ts: an array texture of sign faces is on the GPU (its layer size, layer
-   * count, backend and MB with mipmaps).
+   * count and MB with mipmaps).
    */
   sign_face_pool_ready: info({
     pool: z.string(),
     size: count,
     layers: count,
-    backend: z.enum(["webgpu", "webgl2", "three-fallback"]),
     mb: z.number(),
   }),
-  /**
-   * src/render/layerUpload.ts: on WebGPU, three's internals were not what the direct layer upload
-   * expects (a three update), so the layers go through three's slow path (every layer's mips redrawn).
-   */
-  sign_face_upload_fallback: warning({ pool: z.string(), reason: z.string() }),
   /**
    * src/world/signFaces.ts: more faces wanted than a pool has layers; the furthest show the stand-in
    * (layer 0). Once per wanted-set size.

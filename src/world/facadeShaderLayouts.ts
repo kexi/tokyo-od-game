@@ -23,9 +23,8 @@ export const STAND_IN_NAME = "facade-layout-stand-in";
  * The vertex layouts of the near PLATEAU tiles' meshes once load-model has given them the façade
  * attribute: position, normal, facade and an index, with the b3dm's feature id interleaved as its
  * glTF holds it (surveyed on the live tiles at 東京駅 and after warps to 吾妻橋 and back,
- * knowledge/facade-shader-layout-performance.md). three keys a render object's node build and
- * pipeline by every attribute's name, stride, offset, itemSize and normalized
- * (RenderObject.getGeometryCacheKey, three 0.186), so only these exact layouts share a tile's shaders.
+ * knowledge/facade-shader-layout-performance.md). A pipeline holds the layout of the vertex buffers
+ * its shader reads (src/gpu/program.ts), so the stand-ins have the tiles' own.
  * Why not one non-interleaved `_batchid` as the October PR had: no tile has it today, and its key
  * matched none of them.
  */
@@ -36,28 +35,13 @@ export const SURVEYED_LAYOUTS = [
 ] as const;
 
 /**
- * Keeps the near façade's shaders built for the surveyed layouts while no tile of a layout is
- * alive. How: one three-vertex mesh a layout with a façade material of its own, never added to the
- * scene, built with compileAsync; its render object then holds the node build and the pipeline that
- * every tile of that layout looks up by the same key. The vertex buffers go after the build; the
- * materials stay (disposing one would dispose its render object and let go of what it holds).
- *
- * Why: three deletes a node build with the last render object that uses it (NodeManager.delete),
- * and a tile's render objects go with its material. BuildingGpuUnloadPlugin keeps a hidden tile's
- * material, so a warp alone loses nothing; what still loses a layout's build is its last tile
- * leaving the CPU cache (dispose-model disposes the material), and the start, before any tile of it
- * was compiled. The next tile's preparation (buildings.ts prepareTile) then built the façade again
- * (asynchronously) before the tile could be shown. A layout not surveyed still
- * builds in its first tile's preparation, as before.
- *
- * The builds must not run beside a tile's (Buildings runs both on its shaderWork): a tile compiled
- * while a stand-in of its layout is still building builds the same key itself, both builds land in
- * the cache in turn, and when that tile goes NodeManager.delete drops the key from the cache, which
- * then holds the stand-in's build for nobody.
- *
- * Why no render target is bound here: between frames the renderer's target is null and
- * compileAsync uses three's frame-buffer target, whose attachments are the frame target's
- * (render/frame.ts sceneTarget), so both share one render context (whose id is in the key).
+ * Builds the near façade's pipelines for the surveyed layouts before any tile needs them, and again
+ * when 夜の窓 changes the material. How: one three-vertex mesh a layout with a façade material of its
+ * own, never added to the scene, built with compileAsync. The renderer keeps a pipeline by its shader
+ * and fixed state (src/gpu/pipelines.ts), so every tile whose program comes out the same takes it.
+ * Why: at the start, and after a change of 夜の窓, the first tile's preparation (buildings.ts
+ * prepareTile) otherwise waits for the build before the tile can be shown. A layout not surveyed
+ * builds in its first tile's preparation.
  */
 export class FacadeShaderLayouts {
   private readonly group = new Group();
@@ -82,7 +66,7 @@ export class FacadeShaderLayouts {
       geometry.setAttribute(layout.id, new InterleavedBufferAttribute(ids, 1, 0));
       const mesh = new Mesh(geometry, facadeMaterial());
       mesh.name = STAND_IN_NAME;
-      // receiveShadow is in three's key (the tiles receive shadows); a culled mesh is not built.
+      // As the tiles' meshes; a culled mesh would not be built.
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.meshes.push(mesh);
@@ -92,8 +76,8 @@ export class FacadeShaderLayouts {
 
   /**
    * Builds the layouts' shaders unless they are built for the materials as they are now, or always
-   * with `again` (three's key also holds the scene's lights, fog and environment, which a caller may
-   * know to have changed; a build of an unchanged key costs nothing). Callers at the same time share
+   * with `again` (the scene's fog is in the shader too, which a caller may know to have changed; a
+   * build of an unchanged shader costs nothing). Callers at the same time share
    * one build; a build that failed is not counted, so the next call tries again.
    */
   async prepare(again = false): Promise<void> {

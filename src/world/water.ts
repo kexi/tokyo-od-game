@@ -20,6 +20,7 @@ import {
   Vector4,
   type Scene,
   type WebGPURenderer,
+  KEEP_PICTURE,
 } from "../gpu";
 import { holdShadows, sceneTarget } from "../render/frame";
 import { clipNearTo } from "../render/obliqueClip";
@@ -1275,7 +1276,7 @@ export class WaterLayer implements GroundWater {
     // Cleared as the pass begins (renderer.clear() would be a pass of its own).
     renderer.autoClear = true;
     renderer.setRenderTarget(this.reflection);
-    holdShadows(() => renderer.render(scene, this.mirror));
+    holdShadows(() => renderer.render(scene, this.mirror, KEEP_PICTURE));
     renderer.setRenderTarget(target);
     renderer.autoClear = autoClear;
     for (const m of visible) m.visible = true;

@@ -129,17 +129,6 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * orbis, pursuit) are what pins them.
  */
 
-// roadSurface.ts loads its asphalt maps at import; in Node there is no image to decode, and the
-// geometry this test reads does not depend on them.
-vi.mock("three", async (importOriginal) => {
-  const three = await importOriginal<typeof import("../src/gpu")>();
-  class StubLoader {
-    load() {
-      return new three.Texture();
-    }
-  }
-  return { ...three, TextureLoader: StubLoader };
-});
 // The 最高速度 numerals and lane arrows draw on a canvas; a context-less stub keeps their mesh.
 vi.stubGlobal("document", {
   createElement: () => ({ width: 0, height: 0, getContext: () => null }),
