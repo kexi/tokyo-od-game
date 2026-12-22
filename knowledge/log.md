@@ -6,6 +6,7 @@
 
 ## 2026-12-22
 
+- **Update**: [架空のチェーンの場所](chain-spots.md) の描き方に、近くの店・駐車場・給油所をモデルで書く仕組み（chainParts.ts、chain_parts.glb）と、ガラスの奥の売り場などの絵を足した。[道ばたの物のモデル](street-things-models.md) に「街灯・踏切・消火栓・傘・駐車監視員の持ち物」（street_gear.glb、streetGear.ts）と線路の砕石の絵、[踏切](level-crossings.md) に部品の形の変更を書いた。コードの箱と円柱で描いていた物をモデルに替えた。事故のときに来るパトカーも箱のままだったので、作り直したパトカー（police_patrol.glb）にした（src/game/emergency.ts）。
 - **Update**: [車内のモデリング](cockpit-blender.md) に「使い込んだ車内」を足した。シート・ハンドル・肘掛けを作り直し、手や靴が当たる場所だけを擦れさせた（src/game/cabinWear.ts）。下を向いていて見えなかった床も直した。[オービス](orbis.md)・[警察ヘリと検問の資材](police-vehicles-blender.md) も作り直し、[道ばたの物のモデル](street-things-models.md) に看板の色あせと、人が使う物の傷み（src/world/handledWear.ts）を書いた。
 - **Update**: [屋上の設備](rooftops.md)。Web との一致の fixture に塔屋の上の水槽（階段室・機械室）と屋上広告の 2 件を足し（29 件）、無くなれば落ちる検査を入れた。床版の切り抜き点を探す幅と色・摩耗の乱数の番号も cmake で TS から読む。直接描画の影の間引きを光の奥行きと影を落とす群に絞った。
 - **Update**: [屋上の設備](rooftops.md) に「Mac 版」を足した（⑨ 09-B）。Web の規則と配置を一手ずつ移し、Web の結果の fixture（scripts/rooftopFixture.ts）と全件一致を確かめる単体検査、一致させるために合わせた丸め・辺の順・並べ替え・double、Web と違う所（街を組むときに 1 回・並列・インスタンスの束・画質なし・位置の種・同じ種の 2 棟目・オフラインの代用建物・鉄道の高架・色の空間・直接描画の影の間引き）と理由、4 か所の数と計画の時間・描画の負荷を書いた。

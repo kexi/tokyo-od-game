@@ -537,6 +537,7 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/ballast_textures.py
     uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
@@ -700,6 +701,18 @@ make-pole-poster-textures:
     pnpm exec tsx scripts/polePosterArt.ts
     pnpm exec oxfmt assets/poles/posters.json
     uv run scripts/textures/pole_poster_textures.py
+
+# 架空のコンビニ・コインパーキング・ガソリンスタンドの部品を Blender CLI でモデリングし public/models/chain_parts.glb を書き出す
+make-chain-parts-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/chain_parts.py -- public/models/chain_parts.glb
+
+# 街灯・踏切・消火栓・傘・駐車監視員の帽子と端末を Blender CLI でモデリングし public/models/street_gear.glb を書き出す
+make-street-gear-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_gear.py -- public/models/street_gear.glb
+
+# 踏切の先の線路の砕石（assets/ground/textures/ground_ballast.jpg）を手続き生成し直す
+make-ballast-textures:
+    uv run scripts/textures/ballast_textures.py
 
 # 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄を描き assets/chainspots/textures/chainspots.png を書き出す（一覧 assets/chainspots/chains.json を src/world/chainSpotsData.ts から作り直してから）
 make-chain-spot-textures:

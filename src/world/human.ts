@@ -1,19 +1,10 @@
-import {
-  ConeGeometry,
-  CylinderGeometry,
-  Group,
-  Mesh,
-  MeshStandardMaterial,
-  type Material,
-  type Object3D,
-  Quaternion,
-  Vector3,
-} from "../gpu";
+import { Group, Mesh, MeshStandardMaterial, type Material, type Object3D, Quaternion, Vector3 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
 import { BodyPose, prepareBody, wearBody } from "./body";
 import { type Foot, footAt, HIP_HEIGHT, hipRise, type Leg, runShare, solveLeg, strideLength } from "./gait";
 import { lookFor, PLAIN_LOOK, type HumanLook } from "./humanLook";
+import { canopyCloth, gearParts } from "./streetGear";
 
 export type HumanColors = { shirt: number; pants: number; skin: number; hair: number; umbrella: number };
 
@@ -107,17 +98,6 @@ function tint(m: Material, colors: HumanColors, look: Readonly<HumanLook>): Mate
   return t;
 }
 
-const umbrellaMaterials = new Map<number, MeshStandardMaterial>();
-const umbrellaMaterial = (color: number) => {
-  let m = umbrellaMaterials.get(color);
-  if (!m) {
-    m = new MeshStandardMaterial({ color, roughness: 0.6 });
-    umbrellaMaterials.set(color, m);
-  }
-  return m;
-};
-const shaftMaterial = new MeshStandardMaterial({ color: 0x222222, roughness: 0.5 });
-
 const ARM_SPLAY = 0.06;
 
 /** The pivots of figure.py's figure, right (−X) first; body.py's ankles. */
@@ -182,11 +162,13 @@ export function createHuman(
   body.scale.x = look.width;
 
   const umbrella = new Group();
-  const canopy = new Mesh(new ConeGeometry(0.55, 0.25, 12, 1, true), umbrellaMaterial(colors.umbrella));
-  canopy.position.y = 2.05;
-  const shaft = new Mesh(new CylinderGeometry(0.01, 0.01, 0.7), shaftMaterial);
-  shaft.position.y = 1.75;
-  umbrella.add(canopy, shaft);
+  for (const { geometry, material } of gearParts("Umbrella")) {
+    const isCloth = material.name === "Canopy";
+    const part = new Mesh(geometry, isCloth ? canopyCloth(colors.umbrella) : material);
+    part.castShadow = isCloth;
+    part.userData.shared = true;
+    umbrella.add(part);
+  }
   umbrella.position.x = -0.2; // held in the right hand (−X)
   umbrella.visible = false;
   root.add(umbrella);
