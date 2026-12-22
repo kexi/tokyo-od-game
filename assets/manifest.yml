@@ -237,16 +237,29 @@ assets:
 
   - id: motorbike
     name: バイク（250cc 軽二輪とライダー）
-    purpose: 交通に混ざって走る 250cc のバイク。ライダーは歩行者と同じ関節で姿勢を変えられる。
+    purpose: 交通に混ざって走る 250cc のバイク。ライダーは歩行者と同じ体を乗車姿勢で固めた、つなぎ目のない 1 枚の網。
     kind: model
     files: [public/models/motorbike.glb]
-    generator: { script: scripts/blender/motorbike.py, recipe: make-motorbike-model }
+    generator:
+      script:
+        [
+          scripts/blender/motorbike.py,
+          scripts/blender/bike_common.py,
+          scripts/blender/riding.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/blender/police_common.py,
+          scripts/blender/figure.py,
+          scripts/blender/body.py,
+          scripts/textures/vehicle_layout.py,
+        ]
+      recipe: make-motorbike-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。メーカーのロゴは描いていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [motorbike-textures]
-    docs: [knowledge/large-vehicles-blender.md]
+    inputs: [motorbike-textures, bike-textures, car-textures, human-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/large-vehicles-blender.md]
 
   - id: police-officer
     name: 制服警察官
@@ -284,13 +297,15 @@ assets:
     purpose: 車道や歩道を走る自転車。ハンドル・車輪・クランクはノードで動かし、乗る人は human.glb の関節で姿勢を作る。
     kind: model
     files: [public/models/bicycle.glb]
-    generator: { script: scripts/blender/bicycle.py, recipe: make-bicycle-model }
+    generator:
+      script: [scripts/blender/bicycle.py, scripts/textures/vehicle_layout.py]
+      recipe: make-bicycle-model
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。大きさは普通自転車の範囲、ブランドのロゴは入れていない）
     license: repo
     used_by: [src/world/bicycleModel.ts, src/world/pedestrians.ts]
-    inputs: [bicycle-textures]
-    docs: [knowledge/street-characters-blender.md]
+    inputs: [bicycle-textures, bike-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/street-characters-blender.md]
     notes: 2026-12-05（PR M1）からゲームが起動時に読み込む。PR P1 から JARTIC 81（普通自転車歩道通行可）の歩道を歩行者の仲間として走る（src/world/pedestrians.ts）。車道にはまだ出さない（B1）。開発ビルドのデバッグのフック（視点表 scripts/qa/views/street-life.json）でも置ける。乗る人の姿勢は glb の extras を読み、tests/bicycleModel.test.ts がペダル・握り・腰の位置と突き合わせる。
 
   - id: smartphone
@@ -353,14 +368,25 @@ assets:
     kind: model
     files: [public/models/police_shirobai.glb]
     generator:
-      script: [scripts/blender/police_bike.py, scripts/blender/police_common.py, scripts/blender/figure.py]
+      script:
+        [
+          scripts/blender/police_bike.py,
+          scripts/blender/bike_common.py,
+          scripts/blender/riding.py,
+          scripts/blender/heavy_common.py,
+          scripts/blender/vehicle_common.py,
+          scripts/blender/police_common.py,
+          scripts/blender/figure.py,
+          scripts/blender/body.py,
+          scripts/textures/vehicle_layout.py,
+        ]
       recipe: make-police-bike-models
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）
     license: repo
     used_by: [src/game/vehicleModels.ts]
-    inputs: [police-vehicle-textures, police-officer-textures, human-textures]
-    docs: [knowledge/police-vehicles-blender.md]
+    inputs: [police-vehicle-textures, bike-textures, police-officer-textures, human-textures, car-textures]
+    docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
   - id: police-rider
     name: 白バイ隊員（立ち姿）
@@ -1048,7 +1074,7 @@ assets:
 
   - id: motorbike-textures
     name: バイクのテクスチャ
-    purpose: 軽二輪の後部ナンバー（第14号様式）と、キャストホイール・ブレーキディスク。
+    purpose: 軽二輪の後部ナンバー（第14号様式）。
     kind: texture
     files: [assets/motorbike/textures/*.png]
     generator: { script: scripts/textures/motorbike_textures.py, recipe: make-textures }
@@ -1058,6 +1084,34 @@ assets:
     used_by: []
     inputs: [noto-sans-jp]
     docs: [assets/motorbike/textures/README.md, knowledge/large-vehicles-blender.md]
+
+  - id: bike-textures
+    name: 二輪の使い込んだ表面
+    purpose: バイク・白バイ・自転車の塗装、鋳物・鉄・樹脂・革・ゴムの見本を並べた 1 枚、車輪、前照灯、ライダーの上着・手袋・ヘルメット。錆・傷・油・飛び石・ほこり入り。
+    kind: texture
+    files:
+      [
+        assets/motorbike/textures/*.jpg,
+        assets/bicycle/textures/*.jpg,
+        assets/police_vehicles/textures/shirobai_*.jpg,
+      ]
+    generator:
+      script:
+        [
+          scripts/textures/bike_wear.py,
+          scripts/textures/police_vehicle_textures.py,
+          scripts/textures/vehicle_wear.py,
+          scripts/textures/vehicle_layout.py,
+          scripts/textures/fields.py,
+        ]
+      recipe: make-textures
+    made_by: procedural
+    source: 自作（手続き生成、シード固定。メーカーのロゴ・実在の標章・組織名なし）
+    license: repo
+    used_by: []
+    inputs: [noto-sans-jp]
+    docs: [knowledge/vehicle-models.md, assets/motorbike/textures/README.md]
+    notes: 部品ごとに画像の別の場所を当てるので、同じ鉄でも錆の出方が部品ごとに違う。
 
   - id: police-officer-textures
     name: 警察官の制服
@@ -1076,7 +1130,7 @@ assets:
 
   - id: police-vehicle-textures
     name: 警察車両のテクスチャ
-    purpose: 白バイのホイールと箱の文字、警光灯のレンズ、盾形、ナンバー。
+    purpose: 警光灯のレンズ、盾形、拡声器、ナンバー。白バイの箱の文字は関数だけ残し、bike_wear.py が車体の画像に描き込む。
     kind: texture
     files: [assets/police_vehicles/textures/*.png]
     generator: { script: scripts/textures/police_vehicle_textures.py, recipe: make-textures }
@@ -1092,7 +1146,7 @@ assets:
     name: パトカー・覆面パトカーの使い込んだ表面
     purpose: 白黒の塗り分け・PATROL・機番と汚れを 5 方向から描いた車体、覆面の塗装の汚れ、窓の中、アルミホイールとタイヤ。
     kind: texture
-    files: [assets/police_vehicles/textures/*.jpg]
+    files: [assets/police_vehicles/textures/patrol_*.jpg, assets/police_vehicles/textures/saloon_*.jpg]
     generator:
       script:
         [
@@ -1126,10 +1180,12 @@ assets:
 
   - id: bicycle-textures
     name: 自転車のテクスチャ
-    purpose: ママチャリの前かごの網（隙間は透過、色は材質で付ける）。
+    purpose: ママチャリの前かごの網（隙間は透過、底と角に錆）。
     kind: texture
     files: [assets/bicycle/textures/*.png]
-    generator: { script: scripts/textures/bicycle_textures.py, recipe: make-textures }
+    generator:
+      script: [scripts/textures/bicycle_textures.py, scripts/textures/fields.py]
+      recipe: make-textures
     made_by: procedural
     source: 自作（手続き生成）
     license: repo

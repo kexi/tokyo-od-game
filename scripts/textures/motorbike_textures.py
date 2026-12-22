@@ -14,9 +14,8 @@ Writes to assets/motorbike/textures/:
   motorbike_plate.png  460x250  rear number plate, 230x125 mm at 2 px/mm (道路運送車両法施行規則
                                 第14号様式 軽二輪: 自家用 = white ground, green characters, no frame;
                                 top row 分類番号・地名・ひらがな, bottom row the four-digit number)
-  motorbike_wheel.png  512x256  left: 10-spoke cast wheel face (alpha = gaps between spokes),
-                                right: drilled brake disc (alpha = holes and the open centre)
 
+Everything else on the motorcycle is painted by bike_wear.py.
 The plate number is made up. Font: the pinned Noto Sans JP from car_textures.py.
 
 Usage:
@@ -25,7 +24,6 @@ Usage:
 
 from __future__ import annotations
 
-import math
 import sys
 from pathlib import Path
 
@@ -82,39 +80,9 @@ def generate_plate() -> Image.Image:
     return img
 
 
-def generate_wheel() -> Image.Image:
-    img = Image.new("RGBA", (512, 256), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    c, R = 128, 127
-    rim = (34, 36, 40, 255)
-    # Rim band (outer 10 %), ten straight spokes, hub.
-    d.ellipse([c - R, c - R, c + R, c + R], fill=rim)
-    d.ellipse([c - R + 14, c - R + 14, c + R - 14, c + R - 14], fill=(0, 0, 0, 0))
-    for kk in range(10):
-        a = 2 * math.pi * kk / 10 + (0.08 if kk % 2 else -0.08)
-        x1, y1 = c + (R - 10) * math.cos(a), c + (R - 10) * math.sin(a)
-        d.line([(c, c), (x1, y1)], fill=rim, width=11)
-    d.ellipse([c - 30, c - 30, c + 30, c + 30], fill=(60, 62, 66, 255))
-    d.ellipse([c - 12, c - 12, c + 12, c + 12], fill=(150, 154, 158, 255))
-    # Brake disc: steel ring with drilled holes, open centre with a carrier.
-    c2 = 384
-    d.ellipse([c2 - R, c - R, c2 + R, c + R], fill=(178, 182, 186, 255))
-    d.ellipse([c2 - 78, c - 78, c2 + 78, c + 78], fill=(0, 0, 0, 0))
-    for kk in range(24):
-        a = 2 * math.pi * kk / 24
-        rr = 100 + (8 if kk % 2 else -6)
-        hx, hy = c2 + rr * math.cos(a), c + rr * math.sin(a)
-        d.ellipse([hx - 5, hy - 5, hx + 5, hy + 5], fill=(0, 0, 0, 0))
-    for kk in range(6):
-        a = 2 * math.pi * kk / 6
-        d.line([(c2, c), (c2 + 82 * math.cos(a), c + 82 * math.sin(a))], fill=(60, 62, 66, 255), width=12)
-    d.ellipse([c2 - 34, c - 34, c2 + 34, c + 34], fill=(60, 62, 66, 255))
-    return img
-
-
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    textures = {"motorbike_plate.png": generate_plate(), "motorbike_wheel.png": generate_wheel()}
+    textures = {"motorbike_plate.png": generate_plate()}
     for name, img in textures.items():
         out = OUTPUT_DIR / name
         img.save(out, "PNG", optimize=True)

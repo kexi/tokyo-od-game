@@ -231,3 +231,84 @@ AMBULANCE = Layout(
     exhaust=(-0.55, 0.32),
     wide=2048,
 )
+
+# scripts/blender/motorbike.py and police_bike.py: only the painted shells use these views (tank, cowls,
+# mudguards, boxes); y from the ground.
+ROADSTER = Layout(
+    name="roadster",
+    z0=-1.00,
+    z1=1.05,
+    y0=0.28,
+    y1=1.06,
+    half=0.22,
+    wheels=(0.695, -0.685),
+    hub_y=0.30,
+    arch=0.33,
+    belt=((-1.0, 1.06), (1.05, 1.06)),
+    wide=1024,
+    # Tank: z of its rear and front end, y of the knees' middle; tail: z of its ends, y of its middle.
+    extra={"tank0": -0.09, "tank1": 0.43, "knee": 0.86, "tail0": -0.92, "tail1": -0.40, "tail": 0.79},
+)
+POLICE_BIKE = Layout(
+    name="shirobai",
+    z0=-1.02,
+    z1=1.16,
+    y0=0.28,
+    y1=1.48,
+    half=0.47,
+    wheels=(0.805, -0.71),
+    hub_y=0.31,
+    arch=0.34,
+    belt=((-1.02, 1.48), (1.16, 1.48)),
+    wide=1536,
+    extra={
+        "tank0": 0.0,
+        "tank1": 0.54,
+        "knee": 0.97,
+        "tail0": -0.86,
+        "tail1": -0.40,
+        "tail": 0.79,
+        "box0": -0.90,
+        "box1": -0.42,
+        "box": 0.64,
+        "top": -0.775,
+    },
+)
+
+# The bikes' small parts share one picture (scripts/textures/bike_wear.py): a cell for each surface, in
+# texels from the top left of a square of PARTS. A part takes its own place in its cell, so no two carry
+# the same scratches.
+PARTS = 1024
+PARTS_PER_M = 1500.0  # texels
+CELLS = {
+    "cast": (0, 0, 512, 384),  # sand-cast alloy: the engine
+    "black": (512, 0, 1024, 384),  # frame paint
+    "heat": (0, 384, 512, 512),  # exhaust pipe: u from the engine (0) to the silencer (1)
+    "steel": (512, 384, 1024, 640),  # fork tubes, bolts, crash bars
+    "plastic": (0, 512, 512, 768),
+    "seat": (0, 768, 512, 1024),
+    "rubber": (512, 640, 1024, 768),
+    "alloy": (512, 768, 1024, 1024),  # brushed: clamps, levers, footrests
+}
+# The wheels' picture, a square of WHEEL: the side of the wheel, the brake disc, the sprocket, the tread, the chain.
+WHEEL = 1024
+WHEEL_CELLS = {
+    "side": (0, 0, 640, 640),
+    "disc": (640, 0, 1024, 384),
+    "sprocket": (640, 384, 896, 640),
+    "tread": (0, 640, 1024, 896),
+    "chain": (0, 896, 1024, 1024),
+}
+
+# The bicycles' (scripts/blender/bicycle.py): rustier and thinner, for they stand out in the rain.
+BICYCLE_SHEET = (1024, 768)
+BICYCLE_CELLS = {
+    "steel": (0, 0, 512, 256),  # plated: mudguards, racks, spokes
+    "alloy": (512, 0, 1024, 256),  # rims, cranks
+    "tyre": (0, 256, 1024, 384),  # u once round, v from bead over the tread to bead
+    "plastic": (0, 384, 512, 640),
+    "grip": (512, 384, 1024, 512),
+    "saddle": (512, 512, 1024, 768),
+    "chain": (0, 640, 512, 704),
+    "tape": (0, 704, 512, 768),  # the registration sticker's yellow, faded
+}
