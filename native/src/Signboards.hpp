@@ -154,6 +154,31 @@ struct Shops {
 };
 Shops readShops(const fs::path& file);
 
+// The faces' pages of the image array (Assets.cpp, Geometry.cpp signboards): PAGE_SIDE px square, as many
+// faces at full size side by side as fit, in the shops' order, each from the page's top (v 0) down. Why not
+// a layer a face as the Web's (and the pole posters'): 48 layers of 512 px are about 67 MB for faces 128 px
+// across; four to a page are 12 layers, about 17 MB. Why not the sheet's 8 × 6 in a layer: a face would be
+// squeezed to 64 × 85 px. The faces are opaque, so the filter only mixes a neighbour's colour in along the
+// edge they share at the far mip levels, where the whole face is a few pixels.
+inline constexpr int PAGE_SIDE = 512;
+int facesPerPage(const Shops& shops);
+int pageCount(const Shops& shops);
+string pageName(int page);
+// A face's page and its rectangle on it (x, y from the top left, width, height in px).
+int pageOf(const Shops& shops, int face);
+std::array<int, 4> faceRect(const Shops& shops, int face);
+// Its texture coordinates (u0, v0 at the top left, u1, v1 at the bottom right), the chains' UV_INSET texels
+// in (the same pages of a few faces, filtered alike).
+std::array<float, 4> faceUv(const Shops& shops, int face);
+// A page cut from the sheet (assets/signboards/textures/signboards.png at full size): its faces, and every
+// row under them the faces' bottom row again, so the mip chain does not pull white into a face's foot.
+// Throws when the sheet is not the size shops.json lays out or a face does not fit a page.
+Picture page(const Picture& sheet, const Shops& shops, int page);
+// How far a sign's arms are drawn (m), the Mac's own: the signs to DRAW_REACH as the Web's, but an arm, a
+// few centimetres across (ARM), is under a pixel of a 1080-row view past about 100 m, and holds two thirds
+// of a sign's vertices. The Web's arms go with their sign, as one instanced mesh draws both.
+inline constexpr int ARM_REACH = 120;
+
 // A building the rule gave signs round the City's centre, and what the plan made of it.
 struct Site {
     uint32_t building = 0, seed = 0;

@@ -730,7 +730,7 @@ assets:
     made_by: procedural
     source: 自作（Pillow で縦書きを描画。店名はこのゲームのために作った架空の名前で、業種は一般名詞。実在の店・企業の名称・ロゴは使わず、チェーン名との照合は tests/signboards.test.ts。文字は Noto Sans JP を画像に描いたもの）
     license: repo
-    used_by: [src/world/signboards.ts]
+    used_by: [src/world/signboards.ts, native/src/Assets.cpp]
     inputs: [signboard-shops, noto-sans-jp]
     docs: [knowledge/signboards.md]
 
@@ -743,7 +743,7 @@ assets:
     made_by: procedural
     source: 自作（src/world/signboardShops.ts から生成。店名はすべて架空）
     license: repo
-    used_by: [native/src/Signboards.cpp]
+    used_by: [native/src/Signboards.cpp, native/src/Assets.cpp]
     docs: [knowledge/signboards.md]
 
   - id: chain-spot-sheet

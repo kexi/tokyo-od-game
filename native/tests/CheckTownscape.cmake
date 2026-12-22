@@ -21,7 +21,8 @@ cmake_minimum_required(VERSION 3.24)
 # 電柱 stand (秋葉原, 御徒町), some building is short of a column for the wires; at night the three hang signs
 # and light some; by day and at night the same sites hang nearly the same signs (the
 # posts they keep off follow the hour: at most SIGN_DRIFT % apart) and light another number; every City
-# built logs signboards_placed once (knowledge/signboards.md).
+# built logs signboards_placed once (knowledge/signboards.md). The scenes the captures drew baked signs, some
+# of them lit (signboards_drawn; a scene is built only for a City the captures draw).
 execute_process(COMMAND "${APP}" --check-schema response "${RESULTS}" COMMAND_ERROR_IS_FATAL ANY)
 execute_process(COMMAND "${APP}" --check-schema log "${LOG}" COMMAND_ERROR_IS_FATAL ANY)
 # A share, not a count (the places are made again from OpenStreetMap). Measured over the three sites'
@@ -228,6 +229,20 @@ foreach(line IN LISTS signed)
     string(JSON hung GET "${line}" signPanels)
     message(STATUS "袖看板 planned: ${hung} signs in ${took} µs")
 endforeach()
+file(STRINGS "${LOG}" drawn REGEX "\"event\":\"signboards_drawn\"")
+set(signsDrawn 0)
+set(signsLitDrawn 0)
+foreach(line IN LISTS drawn)
+    string(JSON count GET "${line}" signsDrawn)
+    string(JSON lit GET "${line}" signsLitDrawn)
+    string(JSON took GET "${line}" durationUs)
+    message(STATUS "袖看板 drawn: ${count} signs, ${lit} lit, in ${took} µs")
+    math(EXPR signsDrawn "${signsDrawn} + ${count}")
+    math(EXPR signsLitDrawn "${signsLitDrawn} + ${lit}")
+endforeach()
+if(signsDrawn LESS 1 OR signsLitDrawn LESS 1)
+    message(FATAL_ERROR "The captured scenes baked ${signsDrawn} 袖看板, ${signsLitDrawn} of them lit")
+endif()
 foreach(line IN LISTS roofed)
     string(JSON took GET "${line}" durationUs)
     string(JSON read GET "${line}" roofsRead)
