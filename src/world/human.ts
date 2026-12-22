@@ -213,9 +213,9 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
     );
   }
   if (h.skirt) {
-    // As far out as the knee pushes it: the thigh is 0.42 m and 0.065 m thick, the hem 0.235 m deep.
+    // As far out as the knee pushes it: the thigh is 0.42 m and 0.065 m thick, the hem's pleats 0.205 m deep.
     const reach = 0.46 * Math.sin(Math.abs(h.legs[0].rotation.x)) + 0.065;
-    h.skirt.scale.z = Math.max(1, reach / 0.235);
+    h.skirt.scale.z = Math.max(1, reach / 0.205);
   }
   if (holdingUmbrella) {
     h.arms[0].rotation.x = -0.45;
