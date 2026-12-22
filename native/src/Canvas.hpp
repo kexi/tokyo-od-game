@@ -200,6 +200,19 @@ class Canvas {
         CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), picture);
         restore();
     }
+    // A whole picture into `to`, faded as one by `opacity`, smoothly resampled: it is turned and scaled
+    // under the CTM (the 判子), where the low quality of image() would show its steps.
+    void picture(CGImageRef image, Rect to, float opacity) {
+        if (!image || to.w <= 0 || to.h <= 0)
+            return;
+        save();
+        CGContextSetAlpha(ctx, opacity);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextTranslateCTM(ctx, to.x, to.y + to.h);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, to.w, to.h), image);
+        restore();
+    }
     void fillPath(CGPathRef shape, unsigned c, float opacity = 1, bool evenOdd = false) {
         fill(c, opacity);
         CGContextAddPath(ctx, shape);

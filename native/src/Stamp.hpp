@@ -43,10 +43,6 @@ Point stampViewShake(const vector<Stamp>& stamps, float now, bool still);
 // CoreText resolves `requested` to.
 string sealFontName();
 string resolvedFontName(const string& requested);
-class Canvas;
-// A seal `age` s old on a HUD of w × h logical units (CSS px), at its place around the centre; whether
-// anything was drawn (not before it shows, nor after it is gone).
-bool paintStamp(Canvas& paint, const Stamp& stamp, float age, float w, float h, bool still);
 // The 0–1 progress of a CSS cubic-bezier(x1, y1, x2, y2) timing function at the time share `x`.
 float cubicBezier(float x, float x1, float y1, float x2, float y2);
 } // namespace tokyo

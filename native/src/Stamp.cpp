@@ -1,5 +1,5 @@
 #include "Stamp.hpp"
-#include "Canvas.hpp"
+#include "StampArt.hpp"
 #include "StampRules.hpp"
 #include <cctype>
 
@@ -192,12 +192,7 @@ float wordSize(bool severe, size_t length, float w) {
     return std::min(sized, fitted);
 }
 } // namespace
-bool paintStamp(Canvas& paint, const Stamp& s, float age, float w, float h, bool still) {
-    const auto pose = stampPose(age, s.severe, still);
-    const bool invisible = pose.opacity <= 0;
-    if (invisible)
-        return false;
-    const auto place = stampPlace(s.index);
+StampPicture drawStampPicture(const Stamp& s, float w, float ratio) {
     const float word = wordSize(s.severe, characters(s.main), w);
     const float wordTracking = sr::wordTrackingEm * word;
     const float wordW = Canvas::textWidth(s.main, word, Font::Seal, wordTracking);
@@ -217,11 +212,14 @@ bool paintStamp(Canvas& paint, const Stamp& s, float age, float w, float h, bool
     const float boxH =
         wordH + (hasSub ? sr::gap + subH : 0) + (sr::padTopEm + sr::padBottomEm) * pageEm + 2 * frame;
     const Rect box{-boxW / 2, -boxH / 2, boxW, boxH};
-    paint.save();
-    paint.translate(w / 2 + place.dx, h / 2 + place.dy);
-    paint.rotate(place.angleDeg * pi / 180);
-    paint.scale(pose.scale, pose.scale);
-    paint.beginLayer(pose.opacity);
+    // The picture reaches past the outline by a unit, so its stroke is whole.
+    const float edge = offset + outline + 1;
+    StampPicture picture;
+    picture.bounds = {box.x - edge, box.y - edge, box.w + 2 * edge, box.h + 2 * edge};
+    const int pixelsW = std::max(1, int(std::ceil(picture.bounds.w * ratio)));
+    const int pixelsH = std::max(1, int(std::ceil(picture.bounds.h * ratio)));
+    Canvas paint(pixelsW, pixelsH, ratio, nullptr, 0);
+    paint.translate(-picture.bounds.x, -picture.bounds.y);
     const unsigned paper = (unsigned(sr::paperR) << 16) | (unsigned(sr::paperG) << 8) | unsigned(sr::paperB);
     paint.rect(box, paper, sr::paperAlpha, sr::radius);
     // The border inside the box and the outline `offset` outside it, each stroked along its middle.
@@ -241,12 +239,26 @@ bool paintStamp(Canvas& paint, const Stamp& s, float age, float w, float h, bool
                    Middle, sr::subMaxEm * sub, 1, subTracking);
     }
     // The ink's unevenness: mask-image's radial-gradient(circle at x% y%, …), whose circle reaches the
-    // box's farthest corner.
+    // box's farthest corner. The picture holds the seal alone, so the mask needs no layer of its own.
     const Point ink{box.x + box.w * sr::inkAtX / 100, box.y + box.h * sr::inkAtY / 100};
     const float reach = std::hypot(std::max(ink.x - box.x, box.x + box.w - ink.x),
                                    std::max(ink.z - box.y, box.y + box.h - ink.z));
     paint.mask(ink, reach, sr::inkFull / 100, sr::inkEdge);
-    paint.endLayer();
+    picture.image = std::shared_ptr<CGImage>(paint.snapshot(), CGImageRelease);
+    return picture;
+}
+bool paintStamp(Canvas& paint, const Stamp& s, const StampPicture& picture, float age, float w, float h,
+                bool still) {
+    const auto pose = stampPose(age, s.severe, still);
+    const bool invisible = pose.opacity <= 0 || !picture.image;
+    if (invisible)
+        return false;
+    const auto place = stampPlace(s.index);
+    paint.save();
+    paint.translate(w / 2 + place.dx, h / 2 + place.dy);
+    paint.rotate(place.angleDeg * pi / 180);
+    paint.scale(pose.scale, pose.scale);
+    paint.picture(picture.image.get(), picture.bounds, pose.opacity);
     paint.restore();
     return true;
 }

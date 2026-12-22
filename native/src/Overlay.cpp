@@ -3,6 +3,7 @@
 #include "Keys.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "StampArt.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
 #include <chrono>
@@ -59,6 +60,15 @@ struct ToolbarPicture {
     string key;
     string settled; // the key without the pointer
     std::shared_ptr<CGImage> image;
+};
+// The seals' pictures by their number, with the HUD's width and scale each was drawn for.
+struct StampPictures {
+    struct Entry {
+        int index = 0;
+        float w = 0, ratio = 0;
+        StampPicture picture;
+    };
+    vector<Entry> entries;
 };
 struct Overlay::Painter {
     Overlay& ui;
@@ -1045,22 +1055,37 @@ struct Overlay::Painter {
         cover(*arrival);
         paint.endLayer();
     }
-    // The seals over the page (the Web's #stamps covers it), oldest first.
+    // The seals over the page (the Web's #stamps covers it), oldest first, each from its picture.
     void stamps() {
+        if (!ui.stampPictures)
+            ui.stampPictures = std::make_shared<StampPictures>();
+        auto& kept = ui.stampPictures->entries;
+        // A seal gone, or a picture drawn for another size of the HUD, is dropped.
+        std::erase_if(kept, [&](const StampPictures::Entry& e) {
+            const bool shown = std::any_of(game.stamps.begin(), game.stamps.end(),
+                                           [&](const Stamp& s) { return s.index == e.index; });
+            return !shown || e.w != w || e.ratio != ratio;
+        });
         for (const auto& s : game.stamps) {
-            const auto began = std::chrono::steady_clock::now();
-            const bool drawn = paintStamp(paint, s, game.menuTime - s.born, w, h, ui.still);
-            // Once a seal, the first time it shows. Why not every drawing: a seal is drawn on each of the
-            // HUD's 30 redraws a second for 3 s, and the cost hardly changes as it moves.
-            const bool first = drawn && s.index > ui.stampLogged;
-            if (!first)
-                continue;
-            ui.stampLogged = s.index;
-            log("stamp_drawn", {{"seal", s.main},
-                                {"severe", s.severe},
-                                {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                   std::chrono::steady_clock::now() - began)
-                                                   .count()}});
+            auto it = std::find_if(kept.begin(), kept.end(),
+                                   [&](const StampPictures::Entry& e) { return e.index == s.index; });
+            const bool missing = it == kept.end();
+            if (missing) {
+                const auto began = std::chrono::steady_clock::now();
+                kept.push_back({s.index, w, ratio, drawStampPicture(s, w, ratio)});
+                it = std::prev(kept.end());
+                // Once a seal: the picture is drawn again only for a new size of the HUD.
+                const bool first = s.index > ui.stampLogged;
+                if (first) {
+                    ui.stampLogged = s.index;
+                    log("stamp_drawn", {{"seal", s.main},
+                                        {"severe", s.severe},
+                                        {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                           std::chrono::steady_clock::now() - began)
+                                                           .count()}});
+                }
+            }
+            paintStamp(paint, s, it->picture, game.menuTime - s.born, w, h, ui.still);
         }
     }
     // The page jolted as a seal lands, the seals themselves held still (the Web shakes #scene under

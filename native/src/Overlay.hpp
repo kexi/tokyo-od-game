@@ -23,6 +23,7 @@ struct AtlasLayout {
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
 struct ToolbarPicture;
+struct StampPictures;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -63,8 +64,9 @@ class Overlay {
     float scale = 1;
     // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
     std::shared_ptr<ToolbarPicture> toolbarPicture;
+    // The seals drawn once each (Overlay.cpp), and the number of the last logged (stamp_drawn).
+    std::shared_ptr<StampPictures> stampPictures;
     int toolbarRedraws = 0;
-    // The number of the last seal logged as drawn (stamp_drawn).
     int stampLogged = -1;
     struct Painter;
 };
