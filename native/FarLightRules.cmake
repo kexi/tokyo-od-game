@@ -351,6 +351,18 @@ foreach(key fadeFrom fadeTo)
     endif()
     string(APPEND farShader "#define NEAR_WINDOWS_${key} float(${nearWindows_${key}})\\n")
 endforeach()
+# The share of an open shop's light that shows by day (SHOP_DAY_SHOWN): Drive.metal lowers 夜の窓 lit's and
+# flat's near shop fronts by it, as facade.ts lowers every shop window's glow.
+far_define(SHOP_DAY_SHOWN farFacadeTs "export const SHOP_DAY_SHOWN = ([0-9.]+);")
+# 画質 › 夜の窓 flat's one colour (FLAT_WINDOWS): Drive.metal takes its hue at the brightness of the Mac's
+# mean pane (paneMean), not its gain, which is for the Web's lamp scale.
+far_object(flatWindows FLAT_WINDOWS farFacadeTs)
+string(REPLACE ", " ";" flatColour "${flatWindows_colour}")
+list(LENGTH flatColour flatCount)
+if(NOT flatCount EQUAL 3)
+    message(FATAL_ERROR "FLAT_WINDOWS.colour in facade.ts holds ${flatCount} numbers, not [r, g, b]")
+endif()
+string(APPEND farShader "#define FLAT_WINDOWS_colour float3(${flatWindows_colour})\\n")
 foreach(pair "FAR FAR_LOOK" "GLOW GLOW_LOOK")
     string(REPLACE " " ";" pair "${pair}")
     list(GET pair 0 short)

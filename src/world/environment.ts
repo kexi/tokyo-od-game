@@ -91,7 +91,12 @@ const REFLECTIONS = {
  * right in every season.
  */
 /** Share of the sun, the sky light and the environment map a tunnel shuts out at full shelter. */
-const SHELTER_SKY_CUT = 0.92;
+export const SHELTER_SKY_CUT = 0.92;
+/**
+ * 画質 › 空の映り込み なし: the studio's environment intensity, from night to day: the night's, the clear
+ * day's before DAYLIGHT_BALANCE.sky, the overcast day's, and what a low sun (golden) adds.
+ */
+export const STUDIO_LIGHT = { night: 0.06, clearDay: 0.5, overcastDay: 0.35, golden: 0.1 } as const;
 /** The tunnel lamps' light at full shelter (AmbientLight intensity). */
 const TUNNEL_LIGHT = 1.1;
 
@@ -399,7 +404,12 @@ export class Environment {
     // Its clear day takes the same cut as the sky's (DAYLIGHT_BALANCE.sky), so the sun-to-shade
     // contrast does not hang on 画質 › 空の映り込み.
     this.scene.environmentIntensity = isStudio
-      ? MathUtils.lerp(0.06, MathUtils.lerp(0.5 * DAYLIGHT_BALANCE.sky, 0.35, cloud), day) + golden * 0.1
+      ? MathUtils.lerp(
+          STUDIO_LIGHT.night,
+          MathUtils.lerp(STUDIO_LIGHT.clearDay * DAYLIGHT_BALANCE.sky, STUDIO_LIGHT.overcastDay, cloud),
+          day,
+        ) +
+        golden * STUDIO_LIGHT.golden
       : light.envIntensity;
 
     // In a tunnel (P9) neither the sun nor the sky reaches the road: they fade with the shelter
