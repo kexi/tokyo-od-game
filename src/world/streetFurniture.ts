@@ -13,6 +13,7 @@ import {
   type Quaternion,
   type Scene,
 } from "../gpu";
+import { materialColor, smoothstep, texture, uv, vec4 } from "../gpu/shader";
 import type { LocalFrame } from "../geo/frame";
 import { towardEye } from "../render/renderer";
 import { SIGN, type PlacedSign } from "./regulations";
@@ -20,6 +21,9 @@ import { KERB } from "./pavements";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { SIGN_KERB } from "../signs/mountAssumptions";
 import { hasRoadside } from "./roadClass";
+import { groundTile } from "./groundWear";
+import { placeAge, weathered, weatheredColour } from "./streetWear";
+import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
 
 /**
  * Things along Tokyo's streets that matter to a driver, from OpenStreetMap (public/data/places.json):
@@ -88,6 +92,12 @@ export class StreetFurniture {
     scene: Scene,
     private readonly groundAt: (x: number, z: number) => number | null,
   ) {
+    weathered(this.pillar, { dirt: 1, rust: 0.4 });
+    // Road paint: tyres take it off in flecks, more where the place is old.
+    const flecks = texture(groundTile(markingWearUrl, false), uv()).r;
+    const left = smoothstep(0.9, 0.55, flecks.add(placeAge().mul(0.35)));
+    const paint = weatheredColour(materialColor.rgb, { dirt: 1.2, rust: 0, splash: false });
+    this.decal.colorNode = vec4(paint, materialColor.a.mul(left));
     scene.add(this.group);
   }
 

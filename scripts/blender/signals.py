@@ -20,6 +20,7 @@
 #   PushButtonLamp: a 1 × 1 m window (UV 0–1) the game scales to the lamp's size and tints.
 # - SignalPole: tapered steel pole of unit height (the game stretches it along Y);
 #   SignalArm: overhang arm of unit length along +Y (the game turns +Y toward the head).
+# Everything but the lenses is laid on the shared picture of worn stuff (post_common.py).
 # Lens artwork comes from assets/signals/textures (agy); the game swaps textures and colours.
 # With a preview dir, every head is also rendered lit, mounted as the game mounts it, from the
 # front, 30° and 60° off its axis, and from a driver's seat 30 m away (<preview>/<id>-<view>.png).
@@ -32,6 +33,11 @@ import sys
 import bmesh
 import bpy
 from mathutils import Matrix, Vector
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import heavy_common as hc  # noqa: E402
+from bike_common import curve  # noqa: E402
+from post_common import Post, post_materials, rounded_rect  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -50,212 +56,104 @@ REG = json.loads(REG_BYTES)
 REG_SHA256 = hashlib.sha256(REG_BYTES).hexdigest()
 
 
-def log(event, **fields):
-    print(json.dumps({"event": event, **fields}, ensure_ascii=False), flush=True)
-
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
+hc.start()
 SCENE = bpy.context.scene
-
-
-def lin(hex_color):
-    def ch(v):
-        v /= 255
-        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-
-    return (ch((hex_color >> 16) & 255), ch((hex_color >> 8) & 255), ch(hex_color & 255), 1.0)
-
-
-MAT = {}
-
-
-def material(name, color, metallic=0.0, roughness=0.5, image=None, emission=0.0):
-    m = bpy.data.materials.new(name)
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = lin(color)
-    b.inputs["Metallic"].default_value = metallic
-    b.inputs["Roughness"].default_value = roughness
-    if image and os.path.exists(image):
-        tex = m.node_tree.nodes.new("ShaderNodeTexImage")
-        tex.image = bpy.data.images.load(image)
-        m.node_tree.links.new(tex.outputs["Color"], b.inputs["Base Color"])
-        if emission:
-            m.node_tree.links.new(tex.outputs["Color"], b.inputs["Emission Color"])
-            b.inputs["Emission Strength"].default_value = emission
-    MAT[name] = m
-    return m
-
-
-material("SignalBody", 0xB4B8BC, metallic=0.3, roughness=0.55)  # ねずみ色 painted aluminium
-material("SignalInner", 0x15181B, roughness=0.8)  # visor insides and lamp bezels
+post_materials()
+MAT, lin = hc.MAT, hc.lin
 # The game lights the lenses with its own materials (assets/signals/textures), so the export
 # carries no images for them.
-material("Lens", 0xFFFFFF, roughness=0.3)
-material("PedLens", 0xFFFFFF, roughness=0.3)
-material("Pole", 0xA9AEB3, metallic=0.6, roughness=0.45)
-# 押ボタン箱: light grey body (as the common boxes), a dark face panel, a pale yellow button.
-# Colours are assumed (no specification of them was read).
-material("ButtonBody", 0xC9CCCF, metallic=0.1, roughness=0.6)
-material("ButtonFace", 0x2A2D31, roughness=0.7)
-material("ButtonKey", 0xF2E3A0, roughness=0.4)
-material("WaitLens", 0xFFFFFF, roughness=0.3)
-
-
-def new_object(name, bm, mats, smooth=False, sharp_angle=35):
-    for e in bm.edges:
-        if len(e.link_faces) == 2 and e.calc_face_angle(0) > math.radians(sharp_angle):
-            e.smooth = False
-    me = bpy.data.meshes.new(name)
-    bm.to_mesh(me)
-    bm.free()
-    for m in mats:
-        me.materials.append(MAT[m])
-    for p in me.polygons:
-        p.use_smooth = smooth
-    ob = bpy.data.objects.new(name, me)
-    SCENE.collection.objects.link(ob)
-    return ob
-
-
-def rounded_rect(w, h, r, steps=5):
-    """Counter-clockwise outline of a w × h rectangle with corner radius r (x right, y up)."""
-    out = []
-    for cx, cy, a0 in ((w / 2 - r, -h / 2 + r, -90), (w / 2 - r, h / 2 - r, 0), (-w / 2 + r, h / 2 - r, 90)):
-        for k in range(steps + 1):
-            a = math.radians(a0 + 90 * k / steps)
-            out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    cx, cy = -w / 2 + r, -h / 2 + r
-    for k in range(steps + 1):
-        a = math.radians(180 + 90 * k / steps)
-        out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return out
-
-
-def prism(bm, outline, z0, z1, mat):
-    """Extrude a counter-clockwise outline (x, y) from z0 (back) to z1 (front)."""
-    back = [bm.verts.new((x, y, z0)) for x, y in outline]
-    front = [bm.verts.new((x, y, z1)) for x, y in outline]
-    bm.faces.new(front).material_index = mat
-    bm.faces.new(list(reversed(back))).material_index = mat
-    n = len(outline)
-    for i in range(n):
-        j = (i + 1) % n
-        bm.faces.new((back[i], back[j], front[j], front[i])).material_index = mat
-
-
-def disc(bm, cx, cy, z, r, mat, segments=28):
-    vs = [
-        bm.verts.new((cx + r * math.cos(2 * math.pi * i / segments), cy + r * math.sin(2 * math.pi * i / segments), z))
-        for i in range(segments)
-    ]
-    bm.faces.new(vs).material_index = mat
-
-
-def visor(bm, cx, cy, r, depth, mat, sweep=200, segments=14):
-    """Hood over a lamp: a thin curved sheet round the top, open below, sticking out toward +Z."""
-    a0 = math.radians(90 - sweep / 2)
-    a1 = math.radians(90 + sweep / 2)
-    rings = []
-    for z, rr in ((0.0, r), (depth, r * 1.08)):
-        ring = []
-        for k in range(segments + 1):
-            a = a0 + (a1 - a0) * k / segments
-            ring.append(bm.verts.new((cx + rr * math.cos(a), cy + rr * math.sin(a), z)))
-        rings.append(ring)
-    for k in range(segments):
-        bm.faces.new((rings[0][k], rings[0][k + 1], rings[1][k + 1], rings[1][k])).material_index = mat
-
-
-def box(bm, cx, cy, cz, sx, sy, sz, mat):
-    vs = [
-        bm.verts.new((cx + dx * sx / 2, cy + dy * sy / 2, cz + dz * sz / 2))
-        for dx, dy, dz in [
-            (-1, -1, -1),
-            (1, -1, -1),
-            (1, 1, -1),
-            (-1, 1, -1),
-            (-1, -1, 1),
-            (1, -1, 1),
-            (1, 1, 1),
-            (-1, 1, 1),
-        ]
-    ]
-    for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (2, 3, 7, 6), (1, 2, 6, 5), (0, 4, 7, 3)]:
-        bm.faces.new([vs[i] for i in f]).material_index = mat
-
-
-def tube(bm, p0, p1, r, mat, segments=12, cap=True):
-    """Cylinder between two points."""
-    axis = (Vector(p1) - Vector(p0)).normalized()
-    side = axis.orthogonal().normalized()
-    other = axis.cross(side)
-    rings = []
-    for p in (p0, p1):
-        rings.append(
-            [
-                bm.verts.new(
-                    Vector(p)
-                    + (side * math.cos(2 * math.pi * k / segments) + other * math.sin(2 * math.pi * k / segments)) * r
-                )
-                for k in range(segments)
-            ]
-        )
-    for k in range(segments):
-        j = (k + 1) % segments
-        bm.faces.new((rings[0][k], rings[0][j], rings[1][j], rings[1][k])).material_index = mat
-    if cap:
-        bm.faces.new(list(reversed(rings[0]))).material_index = mat
-        bm.faces.new(rings[1]).material_index = mat
+for lens_name in ("Lens", "PedLens", "WaitLens"):
+    hc.material(lens_name, 0xFFFFFF, roughness=0.3)
 
 
 def lens_radius(head):
     return head["lens"]["sizeMm"] / 2000
 
 
-def rounded_box(bm, box_, corner, depth, mat):
-    outline = [(box_["x"] + x, box_["y"] + y) for x, y in rounded_rect(box_["wM"], box_["hM"], corner)]
-    prism(bm, outline, -depth, 0.0, mat)
+def visor(m, x, y, r, depth, sweep):
+    """A hood over a round lamp: a curved sheet with a thickness, open below, cut back towards its ends, a turned
+    lip at its mouth."""
+    m.count += 1
+    n = 16
+    rows = []
+    for k in range(n + 1):
+        t = k / n
+        a = math.radians(90 - sweep / 2 + sweep * t)
+        reach = depth * (0.42 + 0.58 * min(1.0, 3.2 * min(t, 1 - t)) ** 0.7)
+        out = Vector((math.cos(a), math.sin(a), 0))
+        at = Vector((x, y, 0))
+        rows.append(
+            [
+                m.bm.verts.new(at + out * q + Vector((0, 0, z)))
+                for q, z in ((r, 0.0), (r * 1.06, reach), (r * 1.06 + 0.005, reach), (r + 0.006, 0.0))
+            ]
+        )
+    for a, b in zip(rows, rows[1:], strict=False):
+        middle = (a[0].co + b[0].co) / 2 - Vector((x, y, 0))
+        for i, facing in ((0, -middle), (1, (0, 0, 1)), (2, middle)):
+            m.face([a[i], a[i + 1], b[i + 1], b[i]], "black" if i == 0 else "paint", facing=facing, smooth=i != 1)
+    for end in (rows[0], rows[-1]):
+        m.face(end, "paint", facing=(0, -1, 0))
 
 
 def build_head(head):
-    """One housing node from its registry entry: boxes, a bezel and a visor per lens, the fitting."""
-    bm = bmesh.new()
+    """One housing node from its registry entry: rounded boxes, a door for every lens with its hinge and catch, a
+    dark well, a visor, the fitting."""
+    m = Post(sum(map(ord, head["id"])))
     hs = head["housing"]
-    for box_ in head["housings"]:
-        rounded_box(bm, box_, hs["cornerM"], hs["dM"], 0)
+    for b in head["housings"]:
+        shape = rounded_rect(b["wM"], b["hM"], hs["cornerM"])
+        m.housing([(b["x"] + x, b["y"] + y) for x, y in shape], -hs["dM"], 0.0, "paint", bevel=0.010)
     r = lens_radius(head)
     bezel = head["lens"]["bezelM"]
     visor_def = head["visor"]
-    # Top row first, left to right: the order the hand-written heads were built in, so the two
-    # shown heads come out vertex for vertex as before.
-    for p in sorted(head["layout"], key=lambda p: (-p["y"], p["x"])):
+    for p in head["layout"]:
         x, y = p["x"], p["y"]
+        m.count += 1
         if head["lens"]["shape"] == "round":
-            disc(bm, x, y, 0.001, r + bezel, 1)
+            ring = [(math.cos(2 * math.pi * k / 28), math.sin(2 * math.pi * k / 28)) for k in range(28)]
+            well = [(x + a * (r + bezel), y + b * (r + bezel)) for a, b in ring]
         else:
-            s = r + bezel
-            outline = [(x - s, y - s), (x + s, y - s), (x + s, y + s), (x - s, y + s)]
-            bm.faces.new([bm.verts.new((xx, yy, 0.001)) for xx, yy in outline]).material_index = 1
+            well = [(x + a, y + b) for a, b in rounded_rect(2 * (r + bezel), 2 * (r + bezel), 0.012, 2)]
+        m.face([(a, b, 0.0012) for a, b in well], "black", facing=(0, 0, 1))
         if visor_def:
-            visor(bm, x, y, r + visor_def["gapM"], visor_def["depthM"], 1, sweep=visor_def["sweepDeg"])
+            size = r + visor_def["gapM"]
+            if head["lens"]["shape"] == "round":
+                visor(m, x, y, size, visor_def["depthM"], visor_def["sweepDeg"])
+            else:
+                visor_square(m, x, y, size, visor_def["depthM"])
+        # The door's catch and the seam beside it, where the housing opens for a lamp.
+        across = head["orientation"] == "horizontal"
+        gap = head["pitchM"] / 2
+        if p is not head["layout"][-1] and not p["lamp"].startswith("arrow-"):
+            seam = (x - gap, y, 0.0006) if across else (x, y - gap, 0.0006)
+            wide = (0.004, hs["hM"] * 0.9) if across else (hs["wM"] * 0.9, 0.004)
+            m.panel(seam[0], seam[1], seam[2], *wide, 1, "black")
     top = hs["hM"] / 2
+    for s in (1, -1):  # catches under the main housing
+        m.box((s * hs["wM"] * 0.32, -top - 0.004, -hs["dM"] * 0.45), (0.035, 0.012, 0.028), "iron", soft=0.002)
     if head["fitting"] == "hanger":
-        # A short pipe up to the arm, with a clamp plate.
-        tube(bm, (0.0, top, -hs["dM"] / 2), (0.0, top + REG["hangerM"], -hs["dM"] / 2), 0.03, 0)
-        box(bm, 0.0, top + 0.02, -hs["dM"] / 2, 0.22, 0.04, 0.09, 0)
+        # A short pipe up to the arm, a clamp plate with its bolts, the cable that goes in beside it.
+        z = -hs["dM"] / 2
+        m.tube([(0.0, top, z), (0.0, top + REG["hangerM"], z)], 0.03, "steel", segs=12)
+        m.box((0.0, top + 0.02, z), (0.22, 0.04, 0.09), "iron", soft=0.006)
+        for x in (-0.08, 0.08):
+            m.bolt_at((x, top + 0.04, z), (0, 1, 0), 0.012)
+        loop = [(0.16, top - 0.01, z), (0.17, top + 0.07, z), (0.12, top + 0.15, z), (0.034, top + 0.20, z)]
+        m.tube(curve(loop, 3), 0.009, "black", segs=5)
     else:
         # Bracket back to the pole (the game stands the head beside its pole).
-        box(bm, 0.0, 0.0, -hs["dM"] - 0.09, 0.08, 0.30, 0.18, 0)
+        m.box((0.0, 0.0, -hs["dM"] - 0.09), (0.08, 0.30, 0.18), "paint", soft=0.010)
+        for y in (-0.10, 0.10):
+            m.box((0.0, y, -hs["dM"] - 0.165), (0.13, 0.035, 0.03), "iron", soft=0.004)
     # The arrow row hangs from the main housing on two straps behind it.
     for row in head["housings"][1:]:
-        gap_top = -hs["hM"] / 2
-        gap_bottom = row["y"] + row["hM"] / 2
+        gap_top, gap_bottom = -hs["hM"] / 2, row["y"] + row["hM"] / 2
         for side in (-1, 1):
             sx = row["x"] + side * (row["wM"] / 2 - 0.06)
-            box(bm, sx, (gap_top + gap_bottom) / 2, -hs["dM"] / 2, 0.05, gap_top - gap_bottom + 0.06, 0.06, 0)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    ob = new_object(head["node"], bm, ["SignalBody", "SignalInner"])
+            tall = gap_top - gap_bottom + 0.06
+            m.box((sx, (gap_top + gap_bottom) / 2, -hs["dM"] / 2), (0.05, tall, 0.06), "iron", soft=0.004)
+    ob = m.obj(head["node"])
     # Each lens centre as an empty under the housing (`<node>_<lamp>`): tests/signalHeads.test.ts
     # reads them from the glb to check 施行令第3条 on the model itself. Why not a "." or ":" in the
     # name: GLTFLoader strips those from node names.
@@ -267,14 +165,29 @@ def build_head(head):
     return ob
 
 
+def visor_square(m, x, y, half, depth):
+    """A pedestrian lamp's hood: a roof and two cheeks that slope away below, each a thin sheet."""
+    m.count += 1
+    t = 0.005
+    line = [(-half, -half * 0.55), (-half, half), (half, half), (half, -half * 0.55)]
+    far = [(-half, half * 0.15), (-half, half), (half, half), (half, half * 0.15)]
+    ways = ((-1, 0, 0), (0, 1, 0), (1, 0, 0))
+    for i, facing in enumerate(ways):
+        a, b, c, d = line[i], line[i + 1], far[i], far[i + 1]
+        out = Vector(facing)
+        shell = [Vector((x + p[0], y + p[1], z)) for p, z in ((a, 0.0), (b, 0.0), (d, depth), (c, depth))]
+        m.face(shell, "black", facing=-out)
+        m.face([p + out * t for p in shell], "paint", facing=out)
+        edge = [shell[3], shell[2], shell[2] + out * t, shell[3] + out * t]
+        m.face(edge, "paint", facing=(0, 0, 1))
+
+
 def lens_object(name, outline, size, mat):
     """A flat lens at z = 0 whose UV 0–1 covers a size × size square round its centre."""
-    bm = bmesh.new()
-    uvl = bm.loops.layers.uv.new("UVMap")
-    f = bm.faces.new([bm.verts.new((x, y, 0.0)) for x, y in outline])
-    for loop in f.loops:
-        loop[uvl].uv = (0.5 + loop.vert.co.x / size, 0.5 + loop.vert.co.y / size)
-    return new_object(name, bm, [mat])
+    m = hc.Mesh()
+    uvs = [(0.5 + x / size, 0.5 + y / size) for x, y in outline]
+    m.face([(x, y, 0.0) for x, y in outline], mat, uvs=uvs, facing=(0, 0, 1))
+    return m.obj(name)
 
 
 # ---------------------------------------------------------------- 灯器（assets/signals/heads.json）
@@ -321,32 +234,37 @@ bm.free()
 
 # ---------------------------------------------------------------- 押ボタン箱（heads.json の buttons）
 def build_button_box(b):
-    """The box: a rounded body, a dark face panel, the round button, the lamp's bezel, the band."""
-    bm = bmesh.new()
+    """The box: a rounded body, a dark face panel, the round button in its collar, the lamp's bezel, the bands."""
+    m = Post(77)
     hs = b["housing"]
-    prism(bm, rounded_rect(hs["wM"], hs["hM"], hs["cornerM"]), -hs["dM"], 0.0, 0)
+    m.housing(rounded_rect(hs["wM"], hs["hM"], hs["cornerM"], 3), -hs["dM"], 0.0, "cream", bevel=0.006)
     inset = 0.012
-    face = [(x, y) for x, y in rounded_rect(hs["wM"] - 2 * inset, hs["hM"] - 2 * inset, hs["cornerM"] / 2)]
-    bm.faces.new([bm.verts.new((x, y, 0.001)) for x, y in face]).material_index = 1
-    r = b["button"]["diameterM"] / 2
-    # The button stands 8 mm proud of the face (a short cylinder, capped).
-    tube(bm, (0.0, b["button"]["y"], 0.0), (0.0, b["button"]["y"], 0.008), r, 2, segments=20)
-    lw, lh, ly = b["waitLamp"]["wM"], b["waitLamp"]["hM"], b["waitLamp"]["y"]
-    bezel = [
-        (-lw / 2 - 0.006, ly - lh / 2 - 0.006),
-        (lw / 2 + 0.006, ly - lh / 2 - 0.006),
-        (lw / 2 + 0.006, ly + lh / 2 + 0.006),
-        (-lw / 2 - 0.006, ly + lh / 2 + 0.006),
-    ]
-    bm.faces.new([bm.verts.new((x, y, 0.002)) for x, y in bezel]).material_index = 1
-    # The band round the pole (電柱抱込式) behind the box, reaching back to the pole's axis.
+    m.count += 1
+    face = rounded_rect(hs["wM"] - 2 * inset, hs["hM"] - 2 * inset, hs["cornerM"] / 2, 2)
+    m.face([(x, y, 0.001) for x, y in face], "black", facing=(0, 0, 1))
+    r, y = b["button"]["diameterM"] / 2, b["button"]["y"]
+    # The button stands 8 mm proud of the face, in a steel collar.
+    m.lathe([(0.001, r + 0.007), (0.005, r + 0.006), (0.005, r), (0.002, r)], (0, y, 0), "iron", segs=20, axis="Z")
+    m.lathe([(0.001, r), (0.006, r), (0.008, r - 0.003)], (0, y, 0), "key", segs=20, axis="Z")
+    lw, lh, ly = b["waitLamp"]["wM"] / 2 + 0.006, b["waitLamp"]["hM"] / 2 + 0.006, b["waitLamp"]["y"]
+    m.count += 1
+    m.face(
+        [(-lw, ly - lh, 0.002), (lw, ly - lh, 0.002), (lw, ly + lh, 0.002), (-lw, ly + lh, 0.002)],
+        "black",
+        facing=(0, 0, 1),
+    )
+    for x in (-1, 1):
+        for q in (-1, 1):
+            m.bolt_at((x * (hs["wM"] / 2 - 0.018), q * (hs["hM"] / 2 - 0.018), 0.0005), (0, 0, 1), 0.004)
+    # The bands round the pole (電柱抱込式) behind the box, reaching back to the pole's axis.
     reach = b["offsetM"] - hs["dM"]
-    box(bm, 0.0, 0.0, -hs["dM"] - reach / 2, hs["wM"] * 0.5, 0.03, reach, 0)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    ob = new_object(b["node"], bm, ["ButtonBody", "ButtonFace", "ButtonKey"])
-    for name, y, z in (("button", b["button"]["y"], 0.008), ("wait", ly, 0.0)):
+    for q in (-0.06, 0.06):
+        m.box((0.0, q, -hs["dM"] - reach / 2), (hs["wM"] * 0.5, 0.022, reach), "iron", soft=0.003)
+    m.tube([(0.03, -hs["hM"] / 2, -0.04), (0.03, -hs["hM"] / 2 - 0.10, -0.06)], 0.010, "black", segs=6)
+    ob = m.obj(b["node"])
+    for name, at, z in (("button", b["button"]["y"], 0.008), ("wait", ly, 0.0)):
         e = bpy.data.objects.new(f"{b['node']}_{name}", None)
-        e.location = (0.0, y, z)
+        e.location = (0.0, at, z)
         e.parent = ob
         SCENE.collection.objects.link(e)
     return ob
@@ -358,45 +276,18 @@ for b in BUTTONS:
 lens_object("PushButtonLamp", ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)), 1.0, "WaitLens")
 
 # ---------------------------------------------------------------- 信号柱・アーム
-bm = bmesh.new()
-segs = 16
-bottom = [
-    bm.verts.new((0.135 * math.cos(2 * math.pi * i / segs), 0.0, 0.135 * math.sin(2 * math.pi * i / segs)))
-    for i in range(segs)
-]
-top = [
-    bm.verts.new((0.10 * math.cos(2 * math.pi * i / segs), 1.0, 0.10 * math.sin(2 * math.pi * i / segs)))
-    for i in range(segs)
-]
-for i in range(segs):
-    j = (i + 1) % segs
-    bm.faces.new((bottom[i], bottom[j], top[j], top[i]))
-bm.faces.new(top)
-bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-new_object("SignalPole", bm, ["Pole"], smooth=True, sharp_angle=60)
+m = Post(5)
+m.wrap((0, 0, 0), (0, 1, 0), 0.135, 0.10, "post", segs=18)
+m.lid(1.0, 0.10, "iron", 18)
+m.obj("SignalPole", angle=60)
+m = Post(6)
+m.wrap((0, 0, 0), (0, 1, 0), 0.075, 0.075, "post", segs=14, share=(0.08, 1.0))
+m.lid(0.0, 0.075, "iron", 14, up=-1)
+m.lid(1.0, 0.075, "iron", 14)
+m.obj("SignalArm", angle=60)
 
-bm = bmesh.new()
-tube(bm, (0.0, 0.0, 0.0), (0.0, 1.0, 0.0), 0.075, 0, segments=12)
-bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-new_object("SignalArm", bm, ["Pole"], smooth=True, sharp_angle=60)
-
-for ob in list(SCENE.objects):
-    ob.select_set(False)
-os.makedirs(os.path.dirname(OUT), exist_ok=True)
 SCENE["signalHeadsSha256"] = REG_SHA256
-bpy.ops.export_scene.gltf(
-    filepath=OUT,
-    export_format="GLB",
-    export_yup=False,
-    export_apply=True,
-    export_draco_mesh_compression_enable=True,
-    export_image_format="AUTO",
-    export_cameras=False,
-    export_lights=False,
-    export_extras=True,
-)
-tris = {o.name: sum(len(p.vertices) - 2 for p in o.data.polygons) for o in SCENE.objects if o.type == "MESH"}
-log("exported", file=OUT, bytes=os.path.getsize(OUT), tris=tris)
+hc.export(OUT)
 
 # ---------------------------------------------------------------- 多視点レビュー
 # The game's lit colours (LAMP_COLOURS in src/signals/heads.ts), so the review shows its hues.
@@ -473,7 +364,7 @@ def assemble(head):
             objs["SignalPole"],
             "Review-pole",
             Matrix.Translation((-3.4, 0, -0.07)) @ Matrix.Diagonal((1, arm_y + 0.25, 1, 1)),
-            MAT["Pole"],
+            MAT["WornPost"],
         )
         arm = place(
             objs["SignalArm"],
@@ -481,7 +372,7 @@ def assemble(head):
             Matrix.Translation((-3.4, arm_y, -0.07))
             @ Matrix.Rotation(math.radians(-90), 4, "Z")
             @ Matrix.Diagonal((1, 3.4, 1, 1)),
-            MAT["Pole"],
+            MAT["WornPost"],
         )
         shown += [pole, arm]
     else:
@@ -489,7 +380,7 @@ def assemble(head):
             objs["SignalPole"],
             "Review-pole",
             Matrix.Translation((0, 0, -mount["offsetM"])) @ Matrix.Diagonal((1, mount["centreHeightM"] + 0.55, 1, 1)),
-            MAT["Pole"],
+            MAT["WornPost"],
         )
         shown.append(pole)
     return centre, shown
@@ -520,7 +411,8 @@ if PREVIEW:
     gbm.faces.new([gbm.verts.new((x, 0.0, z)) for x, z in ((-80, 80), (80, 80), (80, -80), (-80, -80))])
     gbm.to_mesh(ground.data)
     gbm.free()
-    ground.data.materials.append(material("Asphalt", 0x55585C, roughness=0.9))
+    hc.material("Asphalt", 0x55585C, roughness=0.9)
+    ground.data.materials.append(MAT["Asphalt"])
     SCENE.collection.objects.link(ground)
     cam = bpy.data.objects.new("Camera", bpy.data.cameras.new("Camera"))
     cam.data.lens = 50
@@ -556,7 +448,7 @@ if PREVIEW:
             look(cam, eye, target)
             SCENE.render.filepath = os.path.join(PREVIEW, f"{head['id']}-{view}.png")
             bpy.ops.render.render(write_still=True)
-            log("preview", head=head["id"], view=view)
+            hc.log("preview", head=head["id"], view=view)
         for o in shown:
             o.hide_render = True
     # 押ボタン箱 on its pole, under the pedestrian head as on a 単路 crossing, its lamp lit; views
@@ -593,6 +485,6 @@ if PREVIEW:
             look(cam, eye, target)
             SCENE.render.filepath = os.path.join(PREVIEW, f"{b['id']}-{view}.png")
             bpy.ops.render.render(write_still=True)
-            log("preview", head=b["id"], view=view)
+            hc.log("preview", head=b["id"], view=view)
         for o in shown:
             o.hide_render = True

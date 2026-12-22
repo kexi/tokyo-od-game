@@ -61,6 +61,7 @@ import {
   type WaterPolygon,
 } from "./waterGeometry";
 import { usesGroundSurface } from "./roadClass";
+import { castInConcrete } from "./wornConcrete";
 import { retireObject } from "../render/retire";
 
 /** Raster resolution per z16 tile (~497 m): ~1 m on desktop, ~2 m on phones. */
@@ -215,6 +216,8 @@ export class WaterLayer implements GroundWater {
     frame: LocalFrame,
   ) {
     this.frame = frame;
+    castInConcrete(this.wallMaterial, 1.3);
+    castInConcrete(this.deckMaterial);
     this.bay = { mean: tide.meanLevel, range: BAY_RANGE, still: tide.meanLevel };
     this.gauges = fetch(`${import.meta.env.BASE_URL}data/water-levels.json`)
       .then((r) => (r.ok ? (r.json() as Promise<GaugeFile>) : null))
