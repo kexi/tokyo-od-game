@@ -423,12 +423,33 @@ struct RouteGoal {
     RouteGoal(Point point, bool deck = false) : p(point), onDeck(deck) {}
     RouteGoal(float x, float z) : p{x, z} {}
 };
+// classifyTurn (src/game/navigation.ts): the class of a move from the approach to the way out.
+enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };
+// A junction a route goes through, judged as the 合図 check judges it (routeTurns, SignalLaw.cpp): the
+// road that arrives at its node against the route's heading TURN_JUDGED_M past it.
+struct RouteTurn {
+    // Where along the route the node falls, and where the turn is judged (the route's end where it ends
+    // before that: `judged` false).
+    float at = 0, judgedAt = 0;
+    int node = -1;
+    // + left, and its class: as judged, or where the route ends first, as at the node.
+    float degrees = 0;
+    Turn turn = Turn::Straight;
+    // The road in against the road out at the node (navigation.ts classifyTurn on the segments' tangents).
+    float nodeDegrees = 0;
+    bool judged = true;
+    // The road in or out is the expressway's (a deck): drivePath.ts plans no lane for such a turn.
+    bool expressway = false;
+};
+struct LanePlan;
 struct Route {
     static constexpr float arrivalRadius = 22;
     static constexpr float approachRadius = 180;
     vector<Step> steps, source;
     Ring path;
     vector<float> at;
+    // The junctions it goes through, in order (Guidance::install fills them for the installed route).
+    vector<RouteTurn> turns;
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     Point sample(float s, size_t& next) const;
@@ -498,7 +519,9 @@ struct Graph {
                std::span<const Step> blocked = {}) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
-    Route trace(const vector<Step>& steps, float start, float end) const;
+    // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`
+    // plans (LanePlan.hpp); without a plan in the leftmost lane of every road.
+    Route trace(const vector<Step>& steps, float start, float end, const LanePlan* lanes = nullptr) const;
 };
 
 struct RailSpan {

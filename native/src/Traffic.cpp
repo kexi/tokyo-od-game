@@ -127,6 +127,9 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
         }
     }
     std::sort(lines.begin(), lines.end(), [](auto a, auto b) { return a.at < b.at; });
+    // On the route as it is driven, after the moves aside and the joins above: the 通行帯違反 check reads
+    // how far ahead the next turn is from where the car is along it (Game::checkLaneUse).
+    route.turns = routeTurns(g, route);
 }
 Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);

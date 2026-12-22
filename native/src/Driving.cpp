@@ -189,19 +189,9 @@ void Game::checkSegments(const Match& m, bool turning, bool jumped) {
     const auto events = segmentLaw.step(graph, sample);
     if (events.uturn)
         book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
-    if (!events.laneChange)
-        return;
-    // 進路変更禁止 (第26条の2第3項). Why not against the autopilot: its path keeps the leftmost lane
-    // into a right turn (this build plans no lanes yet), and on a one-way street of several lanes
-    // marked yellow the turn's curve starts across them 10 m or more before the junction
-    // (check-mac-trips: 5 of 360 trips). The Web build's lane plan has the car in the right lane
-    // before the yellow lines begin. The crossing is the path's, not a driver's, so it is counted
-    // and not booked (until b9 plans the lanes).
-    if (automatic) {
-        ++laneChangesWaived;
-        return;
-    }
-    book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
+    // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
+    if (events.laneChange)
+        book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {
     signalLaw.reset();
@@ -209,6 +199,7 @@ void Game::forgetSignals() {
     noCrossingLaw.reset();
     hornLaw.reset();
     overtakeLaw.reset();
+    laneUseLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -262,6 +253,15 @@ void Game::checkOvertaking(const Match& m, bool jumped) {
         book(charge(law::Kind::overtake, law::overtakeDetail), law::overtakeCooldownMs / 1000);
     if (events.centreLine)
         book(charge(law::Kind::centreLine, law::centreLineDetail), law::overtakeCooldownMs / 1000);
+}
+void Game::checkLaneUse(const Match& m) {
+    // The route being followed, by hand too (laneUse.ts reads the navigation's route); without one no
+    // turn is ahead to get ready for, as on the Web.
+    const bool guided = !guide.route.empty();
+    const LaneUseSample sample{
+        m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
+    if (laneUseLaw.step(city->graph, sample))
+        book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
 }
 void Game::pilotHornAhead() {
     // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off
@@ -368,6 +368,7 @@ void Game::checkRules() {
         lawPrevious.reset();
         noCrossingLaw.reset();
         overtakeLaw.reset();
+        laneUseLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -394,6 +395,7 @@ void Game::checkRules() {
     // the same look (main.ts runs the rules before its 警音器 check).
     checkSections(lawMatch, jumped);
     checkOvertaking(lawMatch, jumped);
+    checkLaneUse(lawMatch);
     checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);

@@ -1,5 +1,6 @@
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LanePlan.hpp"
 #include "LogCapture.hpp"
 #include "Schemas.hpp"
 #include <functional>
@@ -164,9 +165,11 @@ void checkSlightRight(const Catalog& catalog) {
 }
 
 // A straight street of two lanes each way; the path moves from lane 0 to lane 1 over 20 m.
+// Lane 0 to lane 1 (the right lane of a street of two each way) at 200 m, then lane 1 for under the
+// 20 s at 30 km/h that 通行帯違反 waits, so only the move across is judged.
 Route laneChangePath(const Road& road) {
     Route path;
-    for (int metre = 100; metre < 400; ++metre) {
+    for (int metre = 100; metre < 340; ++metre) {
         const float s = float(metre);
         const float t = clamp((s - 200) / 20, 0.f, 1.f);
         path.append(road.lanePoint(1, s) +
@@ -642,14 +645,15 @@ void checkSideStreetAhead(const Catalog& catalog) {
 
 void checkPieceJoint(const Catalog& catalog) {
     // Two lanes each way in two pieces laid out alike: the path crosses the lane line at the joint,
-    // in lane 0 of the first piece and lane 1 of the second.
+    // in lane 0 of the first piece and lane 1 of the second, the right lane for less than the 20 s
+    // that 通行帯違反 waits.
     const auto city = network(
         joined({pieces({0, -400}, {0, 0}, 14, 2, 400, 60), pieces({0, 0}, {0, 400}, 14, 2, 400, 60)}));
     const auto& first = roadAt(city, {0, -100});
     const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
     const float lane0 = first.laneOffset(north, 0), lane1 = first.laneOffset(north, 1);
     Route path;
-    for (int z = -200; z < 200; ++z)
+    for (int z = -200; z < 140; ++z)
         path.append({mix(lane0, lane1, clamp((float(z) + 10) / 20, 0.f, 1.f)), float(z)});
     const auto drive = [&](int indicator) {
         auto g = std::make_unique<Game>(catalog, city);
@@ -778,6 +782,10 @@ void checkSharpLeftPlan(const Catalog& catalog) {
     require(g.tickets.empty(), "and the pilot is not booked going round");
 }
 
+int countKind(const Game& g, law::Kind kind) {
+    return int(
+        std::count_if(g.tickets.begin(), g.tickets.end(), [&](const Ticket& t) { return t.kind == kind; }));
+}
 void checkLaneChangeBan(const Catalog& catalog) {
     // The same move across a lane line as checkPilotLaneChange, on a street marked yellow between its
     // lanes (進路変更禁止).
@@ -790,8 +798,7 @@ void checkLaneChangeBan(const Catalog& catalog) {
         prepare(g);
         driveAlong(g, laneChangePath(built), 0, 250, 30, [](float) { return 1; });
         const bool booked = g.tickets.size() == 1 && g.tickets.front().kind == law::Kind::laneChange;
-        require(booked && g.laneChangesWaived == 0,
-                "by hand, crossing a yellow lane line is booked even with the indicator");
+        require(booked, "by hand, crossing a yellow lane line is booked even with the indicator");
     }
     Route path;
     for (int metre = 50; metre < 450; ++metre) {
@@ -812,13 +819,10 @@ void checkLaneChangeBan(const Catalog& catalog) {
     g.guide.signals = previewSignals(city.graph, g.guide.route, SignalLaw{}, 0);
     for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick)
         g.update(dt);
-    require(g.tickets.empty() && g.laneChangesWaived == 1,
-            "the pilot's own crossing of a yellow lane line is counted, not booked (it plans no lanes yet)");
-}
-
-int countKind(const Game& g, law::Kind kind) {
-    return int(
-        std::count_if(g.tickets.begin(), g.tickets.end(), [&](const Ticket& t) { return t.kind == kind; }));
+    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): the
+    // autopilot is let off nothing, as on the Web.
+    require(countKind(g, law::Kind::laneChange) == 1,
+            "the pilot's own crossing of a yellow lane line is booked");
 }
 
 void checkChains() {
@@ -1039,8 +1043,7 @@ void checkPilotYellowStreet(const Catalog& catalog) {
     const float lane0 = first.laneOffset(north, 0);
     Game g(catalog, city);
     pilotTo(g, {lane0, -300}, {0, 1}, {lane0, 300}, 80);
-    require(g.tickets.empty() && g.laneChangesWaived == 0,
-            "the pilot along a 進路変更禁止 street keeps its lane: nothing booked, nothing waived");
+    require(g.tickets.empty(), "the pilot along a 進路変更禁止 street keeps its lane: nothing booked");
 }
 // Straight north on a street with no limit in reach, for `seconds` at a held speed, after `setUp`.
 struct SeatDrive {
@@ -2146,6 +2149,155 @@ void checkPilotFollows(const Catalog& catalog) {
             "unbooked");
 }
 
+// An avenue north and south at x = 0 of `lanes` lanes each way (3.5 m each), crossed at z = 200 by a street
+// of one lane each way; the pieces from z = `bannedFrom` to the crossing are marked 進路変更禁止.
+City avenueWithTurn(int lanes, float bannedFrom = 1e9f) {
+    const float width = float(lanes) * 7 + .55f;
+    vector<Road> roads;
+    const bool banned = bannedFrom < 200;
+    roads.push_back(street({0, -400}, {0, banned ? bannedFrom : 200}, width, lanes, 50));
+    if (banned) {
+        roads.push_back(street({0, bannedFrom}, {0, 200}, width, lanes, 50));
+        roads.back().noChange = true;
+    }
+    roads.push_back(street({0, 200}, {0, 400}, width, lanes, 50));
+    roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+    roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+    return network(roads);
+}
+// The lane the route lies in each metre along the avenue's approach north (fractional), by z.
+vector<std::pair<float, float>> approachLanes(const City& city, const Route& route) {
+    vector<std::pair<float, float>> lanes;
+    for (int metre = 0; float(metre) < route.length(); ++metre) {
+        const Point p = route.sample(float(metre));
+        const bool approach = p.z < 200 - 20;
+        if (!approach)
+            continue;
+        const auto m = city.graph.locate(p, 15, {0, 1});
+        const auto& road = city.graph.roads[m.step.edge];
+        lanes.emplace_back(p.z, laneAtSide(road, m.step.sign, m.side));
+    }
+    return lanes;
+}
+bool lanesWhere(const vector<std::pair<float, float>>& lanes, float from, float to,
+                const std::function<bool(float)>& holds) {
+    bool any = false;
+    for (const auto& [z, lane] : lanes) {
+        const bool within = z >= from && z <= to;
+        if (!within)
+            continue;
+        any = true;
+        if (!holds(lane))
+            return false;
+    }
+    return any;
+}
+Point westbound(float x) {
+    return {x, 200 + 1.75f};
+}
+
+void checkLanePlan() {
+    constexpr float turnAt = 200;
+    const float prepareFrom = turnAt - law::lanePrepareM;
+    {
+        const auto city = avenueWithTurn(3);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        const auto lanes = approachLanes(city, route);
+        const float moveM = 2 * road.laneWidth(north) / law::laneSlope;
+        const auto isLane = [](float lane) {
+            return [lane](float at) { return std::abs(at - lane) < .01f; };
+        };
+        require(lanesWhere(lanes, -100, prepareFrom - 1, isLane(0)),
+                "the route keeps the leftmost of three lanes until LANE_PREPARE before a right turn");
+        require(lanesWhere(lanes, prepareFrom + 1, prepareFrom + moveM - 1,
+                           [](float lane) { return lane > .01f && lane < 1.99f; }),
+                "from there it moves across at LANE_SLOPE, 1 m sideways each 10 m");
+        require(lanesWhere(lanes, prepareFrom + moveM + 1, turnAt - 20, isLane(2)),
+                "and is in the rightmost lane before the turn");
+    }
+    {
+        const auto city = avenueWithTurn(1);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        require(
+            lanesWhere(approachLanes(city, route), -100, turnAt - 20, [](float lane) { return lane == 0; }),
+            "on a street of one lane each way the route does not move before a right turn");
+    }
+    {
+        // Yellow lane lines from 80 m before the turn to the junction: the plain plan would cross them.
+        constexpr float bannedFrom = turnAt - 80;
+        const auto city = avenueWithTurn(3, bannedFrom);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        const auto lanes = approachLanes(city, route);
+        const float zoneM = 2 * road.laneWidth(north) / law::laneSlope + law::banLeadM;
+        require(
+            lanesWhere(lanes, -100, bannedFrom - zoneM - 1, [](float lane) { return lane < .01f; }),
+            "before a 進路変更禁止 stretch ahead of a right turn the route keeps left until it must move");
+        require(lanesWhere(lanes, bannedFrom - law::banLeadM, turnAt - 20,
+                           [](float lane) { return std::abs(lane - 2) < .01f; }),
+                "it is in the rightmost lane BAN_LEAD before the yellow lines and keeps it along them");
+    }
+}
+
+void checkLaneUse(const Catalog& catalog) {
+    // A two-way street of two lanes each way; by hand at 15 km/h in one lane for 21.5 s.
+    const auto drive = [&](const City& city, int lane, std::optional<Point> goal, float fromZ) {
+        Game g(catalog, city);
+        prepare(g);
+        const auto& road = roadAt(city, {0, fromZ});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float x = road.laneOffset(north, lane);
+        Route path;
+        for (int metre = 0; metre < 120; ++metre)
+            path.append({x, fromZ + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        if (goal)
+            g.guideTo({*goal, "終点", "point", ""});
+        driveAlong(g, path, 0, 15 / 3.6f * 21.5f, 15, noIndicator);
+        return std::pair{countKind(g, law::Kind::laneUse), g.tickets.size()};
+    };
+    const auto twoLanes = avenueWithTurn(2);
+    require(drive(twoLanes, 1, std::nullopt, -300) == std::pair{1, size_t(1)},
+            "21 s in the right lane of a two-way street of two lanes each way at 15 km/h is one 通行帯違反");
+    require(drive(twoLanes, 0, std::nullopt, -300).first == 0, "21 s in the left lane is none");
+    require(drive(twoLanes, 1, westbound(-150), 200 - 140).first == 0,
+            "the right lane within RIGHT_TURN_PREP_M of the route's right turn is 右折の準備, none");
+    require(drive(avenueWithTurn(2, -350), 1, std::nullopt, -300).first == 0,
+            "the right lane of a 進路変更禁止 stretch is none");
+}
+
+void checkPilotLanePlan(const Catalog& catalog) {
+    for (const float bannedFrom : {1e9f, 120.f}) {
+        const auto city = avenueWithTurn(3, bannedFrom);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        Game g(catalog, city);
+        const auto trace = pilotTo(g, {road.laneOffset(north, 0), -100}, {0, 1}, westbound(-120));
+        const auto& spans = trace.spans;
+        const auto first = std::find_if(spans.begin(), spans.end(), [](const SignalSpan& span) {
+            return span.cause == SignalSpan::Changing && span.side == 1;
+        });
+        bool signalled = first != spans.end();
+        for (size_t i = 0; signalled && i < trace.along.size(); ++i) {
+            const bool before =
+                trace.along[i] > first->at - law::signalBeforeM + 1 && trace.along[i] < first->at;
+            signalled &= !before || trace.signal[i] == 1;
+        }
+        require(signalled,
+                "the pilot shows the right indicator from 30 m before it moves across to the right lane");
+        const bool arrived = distance(trace.at.back(), westbound(-120)) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                "the pilot turning right off a street of three lanes each way, with or without yellow lane "
+                "lines before the turn, is booked for nothing (合図, 進路変更禁止, 通行帯違反, 右側通行)");
+    }
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -2196,4 +2348,7 @@ void checkSignals(const Catalog& catalog) {
     checkCentreLineSettles(catalog);
     checkOvertakeMemory();
     checkPilotFollows(catalog);
+    checkLanePlan();
+    checkLaneUse(catalog);
+    checkPilotLanePlan(catalog);
 }

@@ -54,6 +54,8 @@ float heldTime(const string& id) {
         return law::closedRoadHeldMs / 1000;
     if (id == "keepLeft")
         return law::keepLeftHeldS;
+    if (id == "laneUse")
+        return law::laneUseHeldMs / 1000;
     return law::slowHeldMs / 1000;
 }
 
@@ -78,7 +80,6 @@ struct Outcome {
     vector<Contact> contacts;
     bool started = false, arrived = false;
     float seconds = 0;
-    int laneChangesWaived = 0;
     Json bookings = Json::array();
     // The longest each street rule's condition held (Game::streetHolds), and where.
     std::map<string, float> longest;
@@ -137,11 +138,9 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         touch("post", before.post, after.post);
         touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
-        const std::pair<const char*, float> held[] = {{"speed", holds.speed},
-                                                      {"noEntry", holds.noEntry},
-                                                      {"closedRoad", holds.closedRoad},
-                                                      {"keepLeft", holds.keepLeft},
-                                                      {"slow", holds.slow}};
+        const std::pair<const char*, float> held[] = {
+            {"speed", holds.speed},       {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
+            {"keepLeft", holds.keepLeft}, {"slow", holds.slow},       {"laneUse", game.laneUseHeld()}};
         for (const auto& [id, s] : held) {
             const bool longer = s > 0 && s > result.longest[id];
             if (!longer)
@@ -171,7 +170,6 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     }
     result.seconds = game.seconds;
     result.arrived = game.record.trips == 1;
-    result.laneChangesWaived = game.laneChangesWaived;
     return result;
 }
 } // namespace
@@ -196,9 +194,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         std::map<string, int> touches{{"wall", 0}, {"post", 0}, {"ground", 0}};
         int untold = 0;
         float fastestKmh = 0;
-        int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
-        std::map<string, int> street{
-            {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
+        int arrivals = 0, omissions = 0, laneChanges = 0, others = 0;
+        std::map<string, int> street{{"speed", 0},    {"noEntry", 0}, {"closedRoad", 0},
+                                     {"keepLeft", 0}, {"slow", 0},    {"laneUse", 0}};
         std::map<string, Json> longest;
     };
     std::map<string, Tally> tallies;
@@ -252,7 +250,6 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 }
                 auto& tally = tallies[weather.name];
                 tally.arrivals += run.arrived;
-                tally.waived += run.laneChangesWaived;
                 for (const auto& [id, s] : run.longest) {
                     const bool held = run.longestAt.contains(id);
                     const bool longer =
@@ -323,11 +320,11 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
-        summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
-                                 {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
-                                 {"otherBookings", tally.others},   {"streetBookings", tally.street},
-                                 {"longestHeldS", tally.longest},   {"touches", tally.touches},
-                                 {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
+        summary[weather.name] = {{"arrivals", tally.arrivals},         {"signalOmission", tally.omissions},
+                                 {"laneChange", tally.laneChanges},    {"otherBookings", tally.others},
+                                 {"streetBookings", tally.street},     {"longestHeldS", tally.longest},
+                                 {"touches", tally.touches},           {"touchesUntold", tally.untold},
+                                 {"fastestTouchKmh", tally.fastestKmh}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
@@ -338,8 +335,6 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         const auto& tally = tallies[weather.name];
         require(tally.omissions == 0,
                 "the autopilot gives every 合図 the check asks of it, in clear weather and rain");
-        // The crossings waived for the autopilot (checkSignals) are reported, not required to be none:
-        // its path keeps the leftmost lane into a right turn until this build plans lanes.
         require(tally.laneChanges == 0,
                 "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
         // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a

@@ -4,6 +4,7 @@
 #include "Clock.hpp"
 #include "DeckHold.hpp"
 #include "ExpresswayWarp.hpp"
+#include "LanePlan.hpp"
 #include "LawRules.hpp"
 #include "Link.hpp"
 #include "Overtake.hpp"
@@ -363,10 +364,9 @@ struct Game {
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
-    // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
-    int laneChangesWaived = 0;
-    // How long each street rule's condition has held at this look (checkRules).
+    // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
+    float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
     struct Touch {
@@ -520,6 +520,8 @@ struct Game {
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
+    // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
+    LaneUseLaw laneUseLaw;
     std::optional<Point> lawPrevious;
     // 放置駐車 (ParkingLaw.hpp): the 駐車監視員, and what the car left behind stands on. Why judged once
     // and kept, not every tick as main.ts does: the car does not move while its driver is away, and once
@@ -561,6 +563,8 @@ struct Game {
     void checkSections(const Match& m, bool jumped);
     // 追越し禁止 and はみ出し禁止 against the traffic's cars, on the road `m` (lawRoad).
     void checkOvertaking(const Match& m, bool jumped);
+    // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
+    void checkLaneUse(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.

@@ -4,8 +4,6 @@
 #include <optional>
 
 namespace tokyo {
-// classifyTurn (src/game/navigation.ts): the class of a move from the approach `in` to `out`.
-enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };
 // The angle from `in` to `out` on the ground, in degrees, + = left.
 float turnDegrees(Point in, Point out);
 Turn turnClass(float degrees);
@@ -178,6 +176,8 @@ struct SignalSpan {
 // junction until it is judged, a lane change from max(SIGNAL_BEFORE, SIGNAL_LEAD at the limit)
 // before it until LANE_CROSSING_M on, and a merge into an expressway main line.
 vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, SignalLaw law, float along);
+// Each junction of three roads or more `route` goes through, judged as the 合図 check judges it.
+vector<RouteTurn> routeTurns(const Graph& graph, const Route& route);
 // The indicator the autopilot shows at `at` along its route (autoDriver.ts steerFor): a turn's; else
 // a merge's, unless past its node a move across shows its own side; else `drift` (a move across to
 // the path, ignored in a turn); else a lane change's.

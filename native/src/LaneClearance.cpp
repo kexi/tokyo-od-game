@@ -1,4 +1,5 @@
 #include "LaneClearance.hpp"
+#include "LanePlan.hpp"
 #include "Traffic.hpp"
 
 namespace tokyo {
@@ -19,7 +20,11 @@ float constrained(const Road& road, int sign, Point p, float width, float target
     const float room = span * .5f - width - .06f;
     if (room <= 0)
         return 0;
-    const float offset = dot(p - road.start(sign), left(road.direction(sign))) - road.laneOffset(sign);
+    // From the centre of the lane the route is in (the lane plan can put it in any of them), not the
+    // leftmost's: a route in the right lane is otherwise read as out of its lane and never moved aside.
+    const float side = dot(p - road.start(sign), left(road.direction(sign)));
+    const float lane = std::round(laneAtSide(road, sign, side));
+    const float offset = side - laneOffsetAt(road, sign, lane, road.laneOffset(sign));
     if (std::abs(offset) > room)
         return 0;
     return clamp(target, -room - offset, room - offset);
