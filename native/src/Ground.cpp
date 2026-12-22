@@ -194,7 +194,7 @@ Layer::Slot* Layer::find(Tile chunk) {
     const bool held = placed && i >= 0;
     return held ? &slots_[size_t(i)] : nullptr;
 }
-vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now) {
+vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now, bool ask) {
     const auto next = plan(eye, maxZoom);
     const bool moved = !placed || !(next.origin == plan_.origin);
     if (moved) {
@@ -215,7 +215,8 @@ vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now) {
         current = style;
         ++revision;
     }
-    if (style == Style::None)
+    const bool asksNothing = style == Style::None || !ask;
+    if (asksNothing)
         return {};
     std::array<int, slots> order{};
     for (int i = 0; i < slots; ++i)
@@ -223,6 +224,7 @@ vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now) {
     std::stable_sort(order.begin(), order.end(),
                      [&](int a, int b) { return plan_.wants[size_t(a)].ring < plan_.wants[size_t(b)].ring; });
     vector<Request> requests;
+    requests.reserve(slots);
     for (const int i : order) {
         auto& slot = slots_[size_t(i)];
         const auto& want = plan_.wants[size_t(i)];
@@ -350,11 +352,14 @@ void Loader::work(Trace origin) {
             working = true;
         }
         const TraceSpan span("imagery", {}, origin);
+        const auto began = std::chrono::steady_clock::now();
         Result result{next, {}, 0, 0, nullptr};
         try {
             result = fetch(next);
             if (!result.failed()) {
+                const auto uploading = std::chrono::steady_clock::now();
                 result.handle = upload(result.levels);
+                result.uploadUs = since(uploading);
                 // The texture holds them now: some 22 MB for a z18 chunk, not kept twice.
                 result.levels = {};
             }
@@ -370,12 +375,58 @@ void Loader::work(Trace origin) {
                                        {"zoom", next.zoom},
                                        {"x", next.chunk.x},
                                        {"y", next.chunk.y},
-                                       {"durationUs", 0}});
+                                       {"durationUs", since(began)}});
         }
         const std::scoped_lock held(lock);
         working = false;
         if (!stopping)
             done.push_back(std::move(result));
     }
+}
+
+Feed::Feed(Layer& layer, Loader& loader, Show show) : layer(layer), loader(loader), show(std::move(show)) {
+}
+Snapshot Feed::advance(Point eye, Style style, bool fetching, int maxZoom, double now) {
+    for (auto& result : loader.take()) {
+        uploadUs += result.uploadUs;
+        layer.accept(std::move(result), now);
+    }
+    // Before the drop: a request the drop gives back is released after this update, so its chunk is asked
+    // for on the next frame. Why not drop first: the layer would still count the dropped chunks as loading
+    // in this update and ask for nothing new until the next frame anyway.
+    const auto requests = layer.update(eye, style, maxZoom, now, fetching);
+    const auto& window = layer.window();
+    const auto unwanted = loader.drop([&](const Request& request) {
+        return fetching && request.style == style && window.slot(request.chunk) >= 0;
+    });
+    for (const auto& request : unwanted)
+        layer.release(request);
+    loader.aim(window.centre());
+    const bool starts = !requests.empty() && !began;
+    if (starts) {
+        began = std::chrono::steady_clock::now();
+        asked = 0;
+        uploadUs = 0;
+    }
+    loader.submit(requests);
+    asked += int(requests.size());
+    auto shot = layer.snapshot();
+    const bool changed = shot.revision != shown;
+    if (changed) {
+        shown = shot.revision;
+        show(shot);
+    }
+    const bool settled = began && !loader.busy();
+    if (!settled)
+        return shot;
+    log("ground_streamed", {{"style", name(style)},
+                            {"chunks", shot.chunks},
+                            {"tiles", shot.tiles},
+                            {"missing", shot.missing},
+                            {"asked", asked},
+                            {"uploadUs", uploadUs},
+                            {"durationUs", since(*began)}});
+    began.reset();
+    return shot;
 }
 } // namespace tokyo::ground

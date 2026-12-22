@@ -1018,7 +1018,7 @@
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
-      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed, ground_settled)."
+      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed, ground_settled, ground_streamed)."
     },
     "missing": {
       "type": "integer",
@@ -1050,7 +1050,12 @@
     "asked": {
       "type": "integer",
       "minimum": 0,
-      "description": "Aerial photo chunks the layer asked for while settling before a picture (ground_settled)."
+      "description": "Aerial photo chunks the layer asked for while settling before a picture (ground_settled), or in the desktop's spell of loading in the background (ground_streamed)."
+    },
+    "uploadUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Time the renderer took to make the aerial photo chunks' textures of a spell of loading (ground_streamed)."
     },
     "photosFailed": {
       "type": "integer",
@@ -2325,6 +2330,17 @@
         }
       },
       "required": ["style", "chunks", "tiles", "missing", "asked", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_streamed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "uploadUs", "durationUs"]
     },
     {
       "properties": {

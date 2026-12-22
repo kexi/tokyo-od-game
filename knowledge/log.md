@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「デスクトップの切替と出典（11-C）」を足した。裏の取得（Loader、作業スレッド 1 本、中心に近い順、手放す要求の扱い）、2 / F2 の写真の切替とトースト、標高表示を 6 / F6・API の elevation へ移したこと、出典画面と走行 HUD の出典（index.html #attribution を cmake で読む）。[Mac 版の描画](metal-desktop.md) のツールバーの ground を「地面」に訂正した。
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
 - **Update**: [袖看板](signboards.md) に「Mac 版（計画まで）」を足した（⑨ 09-C）。Web の規則と掛け方を一手ずつ移し、Web の結果と fixture で全件一致を確かめた。電線・高架の理由、隣の建物を避ける Mac の守り、監査とログ、6 地点の数と計画の時間（1〜32 ms）、240 m の組み直しで看板が変わらないこと

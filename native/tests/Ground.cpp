@@ -11,6 +11,8 @@
 #include "Geometry.hpp"
 #include "GroundRules.hpp"
 #include "Keys.hpp"
+#include "LogCapture.hpp"
+#include "Overlay.hpp"
 #include "Tiles.hpp"
 #include <atomic>
 #include <chrono>
@@ -382,10 +384,19 @@ struct Gate {
         opened = true;
         moved.notify_all();
     }
+    // Holds the next requests back again.
+    void close() {
+        const std::scoped_lock held(lock);
+        opened = false;
+    }
     // Waits until the worker has begun `count` fetches.
     void await(int count) {
         std::unique_lock held(lock);
         moved.wait_for(held, std::chrono::seconds(5), [&] { return started >= count; });
+    }
+    vector<Request> seen() {
+        const std::scoped_lock held(lock);
+        return taken;
     }
 };
 // A made-up texture: what it was made of, as Renderer::prepareGround's handle.
@@ -518,6 +529,255 @@ void checkLoader() {
     }
 }
 
+// Steps the feed a frame at a time, as the desktop's loop, until it draws every chunk of the window (or
+// 5 s go by); returns the last snapshot.
+ground::Snapshot stepUntilDrawn(ground::Feed& feed, Point eye, Style style, double now) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    auto shot = feed.advance(eye, style, true, 18, now);
+    while (shot.chunks < ground::slots && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        shot = feed.advance(eye, style, true, 18, now);
+    }
+    return shot;
+}
+size_t ofStyle(const vector<Request>& requests, Style style) {
+    return size_t(
+        std::count_if(requests.begin(), requests.end(), [&](const Request& r) { return r.style == style; }));
+}
+bool allDrawn(const ground::Snapshot& shot) {
+    return std::all_of(shot.handles.begin(), shot.handles.end(),
+                       [](const ground::Handle& h) { return bool(h); });
+}
+
+// The desktop's frames (Feed, the steps the window's loop takes every loading frame): every chunk of the
+// window is fetched once and handed to the renderer, and the spell is logged once; with the fetches off
+// nothing is asked for, and once they are back every chunk is; a request given back (the fetches turned off
+// with it queued, the style switched, the window moved on) is not fetched and its chunk is asked for again;
+// and a chunk shows its old photo until its new one comes.
+void checkFeed() {
+    const Point eye = at(35.6812, 139.7671);
+    const auto none = [](const ground::Snapshot&) {};
+    {
+        const LogCapture logs;
+        int shown = 0;
+        ground::Snapshot last;
+        {
+            Gate gate;
+            gate.open();
+            Layer layer;
+            ground::Loader loader([&](const Request& r) { return gate.fetch(r); },
+                                  [](std::span<const Picture> levels) {
+                                      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                      return fakeTexture(levels);
+                                  });
+            ground::Feed feed(layer, loader, [&](const ground::Snapshot& shot) {
+                ++shown;
+                last = shot;
+            });
+            const auto shot = stepUntilDrawn(feed, eye, Style::Photo, 0);
+            require(shot.chunks == ground::slots && allDrawn(shot) && last.revision == shot.revision &&
+                        last.handles == shot.handles,
+                    "ground: on the desktop every chunk of the window is fetched and handed to the renderer");
+            const int before = shown;
+            for (int i = 0; i < 5; ++i)
+                feed.advance(eye, Style::Photo, true, 18, 0);
+            require(shown == before && gate.seen().size() == ground::slots,
+                    "ground: each chunk is asked for once, and the renderer is not handed the same again");
+        }
+        const auto streamed = logs.rows("ground_streamed");
+        require(streamed.size() == 1 && streamed[0]["style"] == "photo" &&
+                    streamed[0]["chunks"] == ground::slots && streamed[0]["asked"] == ground::slots &&
+                    streamed[0]["uploadUs"].get<int64_t>() >= 25000,
+                "ground: the spell of loading is logged once, with what it drew and the textures' time");
+    }
+    {
+        const LogCapture logs;
+        Gate gate;
+        gate.open();
+        Layer layer;
+        ground::Loader loader([&](const Request& r) { return gate.fetch(r); }, fakeTexture);
+        ground::Feed feed(layer, loader, none);
+        for (int i = 0; i < 20; ++i)
+            feed.advance(eye, Style::Photo, false, 18, i);
+        feed.advance(eye, Style::Plateau, false, 18, 20);
+        require(gate.seen().empty() && !loader.busy() && logs.rows("ground_streamed").empty(),
+                "ground: with the fetches off nothing is asked for, a switch of style neither");
+        const auto shot = stepUntilDrawn(feed, eye, Style::Plateau, 21);
+        require(shot.chunks == ground::slots && gate.seen().size() == ground::slots &&
+                    ofStyle(gate.seen(), Style::Plateau) == ground::slots,
+                "ground: once the fetches are back every chunk is asked for, in the style switched to");
+    }
+    {
+        // The fetches turned off with the window queued: the queued requests are given back, not fetched,
+        // and asked for again once the fetches are back.
+        Gate gate;
+        Layer layer;
+        ground::Loader loader([&](const Request& r) { return gate.fetch(r); }, fakeTexture);
+        ground::Feed feed(layer, loader, none);
+        feed.advance(eye, Style::Photo, true, 18, 0);
+        gate.await(1);
+        feed.advance(eye, Style::Photo, false, 18, 1);
+        gate.open();
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        auto off = feed.advance(eye, Style::Photo, false, 18, 2);
+        while (loader.busy() && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            off = feed.advance(eye, Style::Photo, false, 18, 2);
+        }
+        require(gate.seen().size() == 1 && off.chunks == 1,
+                "ground: turned off, the queued requests are given up and only the one under way comes");
+        const auto shot = stepUntilDrawn(feed, eye, Style::Photo, 3);
+        require(shot.chunks == ground::slots && gate.seen().size() == ground::slots,
+                "ground: the requests given up are asked for again once the fetches are back");
+    }
+    {
+        // A switch with the window queued: the style switched from is fetched no further, the new one is
+        // asked for every chunk; and switched again, every chunk keeps the photo it shows till its new one.
+        Gate gate;
+        Layer layer;
+        ground::Loader loader([&](const Request& r) { return gate.fetch(r); }, fakeTexture);
+        ground::Feed feed(layer, loader, none);
+        feed.advance(eye, Style::Photo, true, 18, 0);
+        gate.await(1);
+        feed.advance(eye, Style::Plateau, true, 18, 1);
+        gate.open();
+        const auto ortho = stepUntilDrawn(feed, eye, Style::Plateau, 2);
+        require(ortho.chunks == ground::slots && ofStyle(gate.seen(), Style::Photo) == 1 &&
+                    ofStyle(gate.seen(), Style::Plateau) == ground::slots,
+                "ground: the queued requests of the style switched from are not fetched, the new style is");
+        gate.close();
+        feed.advance(eye, Style::Photo, true, 18, 3);
+        gate.await(ground::slots + 2);
+        const auto during = feed.advance(eye, Style::Photo, true, 18, 4);
+        require(during.handles == ortho.handles && during.chunks == 0,
+                "ground: while the new style loads every chunk shows the old photo, not counted as loaded");
+        gate.open();
+        const auto photo = stepUntilDrawn(feed, eye, Style::Photo, 5);
+        bool replaced = photo.chunks == ground::slots;
+        for (int i = 0; i < ground::slots; ++i)
+            replaced = replaced && photo.handles[size_t(i)] != ortho.handles[size_t(i)];
+        require(replaced, "ground: and each is replaced once its new photo comes");
+    }
+    {
+        // The window moved on with its chunks queued: those left behind are not fetched.
+        Gate gate;
+        Layer layer;
+        ground::Loader loader([&](const Request& r) { return gate.fetch(r); }, fakeTexture);
+        ground::Feed feed(layer, loader, none);
+        feed.advance(eye, Style::Photo, true, 18, 0);
+        gate.await(1);
+        const Point away{eye.x + 7000, eye.z};
+        const auto moved = ground::plan(away, 18);
+        feed.advance(away, Style::Photo, true, 18, 1);
+        gate.open();
+        const auto shot = stepUntilDrawn(feed, away, Style::Photo, 2);
+        const auto seen = gate.seen();
+        const auto behind = std::count_if(seen.begin(), seen.end(),
+                                          [&](const Request& r) { return moved.slot(r.chunk) < 0; });
+        require(shot.chunks == ground::slots && shot.origin == moved.origin && behind == 1 &&
+                    seen.size() == ground::slots + 1,
+                "ground: the chunks the window has left are not fetched, only the one under way");
+    }
+    {
+        // A result waiting to be taken keeps the loader busy, so a background window keeps loading frames.
+        std::atomic<bool> made = false;
+        ground::Loader loader(
+            [](const Request& r) -> Result { return {r, {Picture{1, 1, Bytes(4, 0)}}, 1, 0, nullptr}; },
+            [&](std::span<const Picture> levels) {
+                made = true;
+                return fakeTexture(levels);
+            });
+        const Request one{ground::plan(eye, 18).centre(), 18, Style::Photo};
+        loader.submit(std::span(&one, 1));
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!made && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        require(loader.busy(), "ground: a result not yet taken keeps the loader busy");
+        require(loader.take().size() == 1 && !loader.busy(), "ground: and once taken the loader is idle");
+    }
+    {
+        // A fetch that throws after stop() (the stream cancelled on quitting) is not a failure; one that
+        // throws otherwise is logged with the time it took.
+        const LogCapture logs;
+        const Request one{ground::plan(eye, 18).centre(), 18, Style::Photo};
+        {
+            Gate gate;
+            ground::Loader loader(
+                [&](const Request& r) -> Result {
+                    gate.fetch(r);
+                    throw std::runtime_error("cancelled");
+                },
+                fakeTexture);
+            loader.submit(std::span(&one, 1));
+            gate.await(1);
+            loader.stop();
+            gate.open();
+        }
+        require(logs.rows("imagery_failed").empty(), "ground: quitting mid-fetch logs no imagery_failed");
+        {
+            ground::Loader loader(
+                [](const Request&) -> Result {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    throw std::runtime_error("HTTP 500");
+                },
+                fakeTexture);
+            loader.submit(std::span(&one, 1));
+            collect(loader, 1);
+        }
+        const auto failed = logs.rows("imagery_failed");
+        require(failed.size() == 1 && failed[0]["reason"] == "HTTP 500" &&
+                    failed[0]["durationUs"].get<int64_t>() >= 5000,
+                "ground: a fetch that throws otherwise is logged imagery_failed with the time it took");
+    }
+}
+
+// The credits for the photo: 出典 names PLATEAU's orthophoto and the service it comes from, and the driving
+// HUD shows index.html #attribution low in the middle, between the small map and the speedometer, while a
+// photo is drawn (the town here is the bundled one, not GSI's vector tiles), and not without one.
+void checkCredits(const Catalog& catalog) {
+    const auto lines = creditLines(catalog);
+    require(std::any_of(lines.begin(), lines.end(),
+                        [](const string& line) {
+                            return line.find(rule::orthoName) != string::npos &&
+                                   line.find(rule::service) != string::npos;
+                        }),
+            "ground: 出典 names PLATEAU's orthophoto and the service it is fetched from");
+    const City city = straightRoad();
+    Game game(catalog, city);
+    game.setScreen(Screen::Road);
+    require(!city.survey.online(),
+            "ground: the check's town is not GSI's, so only the photo calls for the credit");
+    constexpr int width = 1920, height = 1080;
+    const size_t pitch = size_t(width) * 4;
+    vector<uint8_t> plain(pitch * height), credited(pitch * height);
+    const auto draw = [&](vector<uint8_t>& pixels) {
+        Overlay ui;
+        ui.draw(game, width, height, false, pixels.data(), pitch);
+    };
+    draw(plain);
+    game.environment.groundPhoto = true;
+    draw(credited);
+    const float scale = float(height) / logicalSize(width, height).h;
+    int changed = 0, outside = 0;
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x) {
+            const size_t at = size_t(y) * pitch + size_t(x) * 4;
+            const bool differs = !std::equal(plain.begin() + long(at), plain.begin() + long(at) + 4,
+                                             credited.begin() + long(at));
+            if (!differs)
+                continue;
+            ++changed;
+            const bool inBand = y >= int((logicalSize(width, height).h - 21) * scale) - 1 &&
+                                y <= int((logicalSize(width, height).h - 4) * scale) + 1 &&
+                                x >= int(260 * scale) && x <= width - int(260 * scale);
+            outside += inBand ? 0 : 1;
+        }
+    require(changed > 0 && outside == 0,
+            "ground: with a photo the HUD shows the credit low in the middle, clear of the small map and the "
+            "speedometer, and nothing else changes");
+}
+
 // The switch on the desktop and over the API (main.ts input.on("ground")): Ground goes photo → orthophoto →
 // photo with ja.ts's toast, offline too, and is not saved (terrain.ts keeps no style), so a launch starts on
 // the photo; 標高 moved to its own Elevation, which Ground no longer touches; and the keys: 2 / F2 the photo,
@@ -605,6 +865,8 @@ void checkGround(const Catalog& catalog) {
     checkLayer();
     checkPhotoStream(catalog, folder);
     checkLoader();
+    checkFeed();
+    checkCredits(catalog);
     checkGroundSwitch(catalog, folder);
     fs::remove_all(folder);
 }

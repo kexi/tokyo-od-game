@@ -2,10 +2,12 @@
 #include "Core.hpp"
 #include "Data.hpp"
 #include "FarGround.hpp"
+#include <chrono>
 #include <condition_variable>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string_view>
 #include <thread>
 
@@ -103,6 +105,8 @@ struct Result {
     // Set by the renderer from `levels`; without one the levels themselves are held. With one the levels
     // may be let go (Loader), so a result with a handle and no levels is not a failure.
     Handle handle;
+    // How long the renderer took to make `handle` (Loader), for ground_streamed.
+    int64_t uploadUs = 0;
     bool failed() const { return missing >= tiles || (levels.empty() && !handle); }
 };
 // The 描画距離 whose most detailed photo (rules::ground::maxZoom) the Mac takes: 中, the one the far ground
@@ -133,8 +137,10 @@ class Layer {
     // How long a chunk not a tile of which came waits before it is asked for again (s).
     static constexpr double retryAfter = 60;
     // Moves the window to the eye (chunks that leave it are dropped), and returns the chunks to fetch,
-    // nearest ring first; they count as loading until accepted or released. `now` is in seconds.
-    vector<Request> update(Point eye, Style style, int maxZoom, double now);
+    // nearest ring first; they count as loading until accepted or released. `now` is in seconds. Without
+    // `ask` (the fetches turned off) the window still moves and the style is still taken, but nothing is
+    // asked for or marked loading, so the chunks are asked for once the fetches are back.
+    vector<Request> update(Point eye, Style style, int maxZoom, double now, bool ask = true);
     // Takes a fetched chunk. One of another style than the current, or of a chunk the window has left, is
     // dropped; one with no tile waits retryAfter, the chunk keeping what it showed. Returns whether what is
     // drawn changed.
@@ -213,6 +219,33 @@ class Loader {
     bool stopping = false, working = false;
     // Last, so it starts after every member it reads and is joined before they go.
     std::thread worker;
+};
+
+// The desktop's photo a frame at a time (terrain.ts update, called every frame): hands the chunks fetched
+// since to the layer, moves the window, gives up the queued requests no longer wanted (another style, a
+// chunk the window has left, the fetches turned off) so they can be asked for again, queues what the layer
+// asks for and hands the renderer the snapshot when what is drawn changed. Once a spell of loading is over
+// (the loader empty again) it logs ground_streamed: what is drawn, how many chunks were asked for and the
+// time the textures took. Why here and not in the desktop's loop: the order of these steps is what keeps a
+// chunk from being asked for twice or never again, and here a check can step it with a fake fetch.
+class Feed {
+  public:
+    // Takes the snapshot to draw (Renderer::setGround).
+    using Show = std::function<void(const Snapshot&)>;
+    Feed(Layer& layer, Loader& loader, Show show);
+    // One frame: `fetching` whether the fetches are on (Game::streaming), `now` the layer's seconds.
+    // Returns what is drawn.
+    Snapshot advance(Point eye, Style style, bool fetching, int maxZoom, double now);
+
+  private:
+    Layer& layer;
+    Loader& loader;
+    Show show;
+    uint64_t shown = ~uint64_t{};
+    // The spell of loading: from the first request queued while the loader was idle until it is again.
+    std::optional<std::chrono::steady_clock::time_point> began;
+    int asked = 0;
+    int64_t uploadUs = 0;
 };
 } // namespace ground
 } // namespace tokyo

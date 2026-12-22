@@ -100,7 +100,9 @@ struct Journey {
                                                            : ground::load(stream, request);
         },
         [this](std::span<const Picture> levels) { return renderer.prepareGround(levels); }};
-    uint64_t groundRevision = ~uint64_t{};
+    // Declared after the layer and the loader it steps, so it is destroyed before them.
+    ground::Feed groundFeed{groundLayer, groundLoader,
+                            [this](const ground::Snapshot& shot) { renderer.setGround(shot); }};
     // The layer's clock (Layer::retryAfter): the wall's, as the other fetches' retries are.
     Clock::time_point groundEpoch = Clock::now();
     Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first)
@@ -327,40 +329,16 @@ struct Journey {
             start(p, game.streaming());
         }
     }
-    // The photo round the eye (terrain.ts update, called every frame): hands the chunks fetched since to the
-    // layer, moves the window, queues what it asks for and gives the renderer what changed. Not in update():
+    // The photo round the eye (ground::Feed): every loading frame, the window's own clock. Not in update():
     // that returns early while a region is pending, every few hundred metres. With the fetches turned off
     // nothing is queued (and what was queued is given up), but what is loaded stays drawn and a switch of
     // style still shows the old photo.
     void updateGround(F3 eye) {
         const double now = std::chrono::duration<double>(Clock::now() - groundEpoch).count();
-        for (auto& result : groundLoader.take())
-            groundLayer.accept(std::move(result), now);
-        const auto style = game.groundStyle;
-        const bool fetching = game.streaming();
-        auto requests =
-            groundLayer.update({eye.x, eye.z}, style, rules::ground::maxZoom[ground::drawnView], now);
-        if (!fetching) {
-            for (const auto& request : requests)
-                groundLayer.release(request);
-            requests.clear();
-        }
-        const auto& window = groundLayer.window();
-        const auto unwanted = groundLoader.drop([&](const ground::Request& request) {
-            return fetching && request.style == style && window.slot(request.chunk) >= 0;
-        });
-        for (const auto& request : unwanted)
-            groundLayer.release(request);
-        groundLoader.aim(window.centre());
-        groundLoader.submit(requests);
-        const auto shot = groundLayer.snapshot();
+        const auto shot = groundFeed.advance({eye.x, eye.z}, game.groundStyle, game.streaming(),
+                                             rules::ground::maxZoom[ground::drawnView], now);
         game.environment.groundPhoto = std::any_of(shot.handles.begin(), shot.handles.end(),
                                                    [](const ground::Handle& h) { return bool(h); });
-        const bool changed = shot.revision != groundRevision;
-        if (!changed)
-            return;
-        groundRevision = shot.revision;
-        renderer.setGround(shot);
     }
     // Only the bundled roads are here, and the surveyed streets and buildings are still to come.
     bool wantsStreets() const { return game.streaming() && !game.city->survey.online() && retry <= 0; }
