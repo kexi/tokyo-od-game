@@ -99,7 +99,8 @@ enum class Action {
     WarpHere,
     Expressway,
     RainGlass,
-    Notes
+    Notes,
+    Toolbar
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -132,6 +133,9 @@ struct Controls {
 struct Preferences {
     bool muted = false, hud = true, map = true, rules = true, speech = true, traffic = true, streaming = true,
          ccd = false;
+    // 設定 › ツールバー: the buttons down the right of the HUD (Toolbar.hpp). On as the Web's, which has
+    // no switch for it; off leaves the four buttons at the bottom the HUD had before.
+    bool toolbar = true;
     // 画質: the preset and the rows the Mac draws with (Graphics.hpp). After the bools, where its bytes
     // take the padding before the ints. 光のにじみ and フロントガラスの雨粒 are rows of it (bloom(),
     // rainGlass()) rather than fields of their own, so a preset sets them as graphics.ts's does.
