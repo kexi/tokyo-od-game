@@ -26,6 +26,8 @@ struct Mix {
     std::atomic<float> thudGain = 0;
     // Each siren voice's level (sirenGain × the volume), Doppler factor and pan (-1 left to 1 right).
     std::array<std::atomic<float>, sirenVoices> sirenGain{}, sirenPitch{}, sirenPan{};
+    // The helicopter's rotor, the same three (Game::rotor).
+    std::atomic<float> rotorGain = 0, rotorPitch = 1, rotorPan = 0;
 };
 } // namespace
 struct Sound::Impl {
@@ -44,6 +46,8 @@ struct Sound::Impl {
     // The audio thread's siren voices and their eased levels (no click as one comes or goes).
     std::array<pursuit::SirenVoice, sirenVoices> sirens{pursuit::SirenVoice(rate), pursuit::SirenVoice(rate)};
     std::array<float, sirenVoices> sirenLevel{};
+    pursuit::SirenVoice rotor{rate, true};
+    float rotorLevel = 0;
     // The main thread's: the number of the last stamp handed to the audio thread.
     int thudded = -1;
     float noise() {
@@ -73,9 +77,18 @@ struct Sound::Impl {
             sirenLeft[v] = std::cos(angle);
             sirenRight[v] = std::sin(angle);
         }
+        const float rotorTarget = mix.rotorGain, rotorPitch = mix.rotorPitch;
+        const float rotorAngle = (clamp(float(mix.rotorPan), -1.f, 1.f) + 1) * pi / 4;
+        const float rotorLeft = std::cos(rotorAngle), rotorRight = std::sin(rotorAngle);
         for (int i = 0; i < samples; ++i) {
             volume += (gain - volume) * .003f;
             std::array<float, 2> siren{};
+            rotorLevel += (rotorTarget - rotorLevel) * .003f;
+            if (rotorLevel > 1e-5f) {
+                const float thump = rotor.next(rotorPitch > 0 ? rotorPitch : 1.f) * rotorLevel;
+                siren[0] += thump * rotorLeft;
+                siren[1] += thump * rotorRight;
+            }
             for (size_t v = 0; v < sirenVoices; ++v) {
                 sirenLevel[v] += (sirenTarget[v] - sirenLevel[v]) * .003f;
                 const bool audible = sirenLevel[v] > 1e-5f;
@@ -195,6 +208,10 @@ struct Sound::Impl {
             mix.sirenPitch[v] = on ? heard[v].doppler : 1.f;
             mix.sirenPan[v] = on ? heard[v].pan : 0.f;
         }
+        const auto rotor = sound ? game.rotor() : std::nullopt;
+        mix.rotorGain = rotor ? rotor->gain * float(game.prefs.volume) / 10 : 0.f;
+        mix.rotorPitch = rotor ? rotor->doppler : 1.f;
+        mix.rotorPan = rotor ? rotor->pan : 0.f;
         float local = 0;
         for (const auto& car : game.traffic.cars) {
             const float range = distance(game.position(), car.pose.p);

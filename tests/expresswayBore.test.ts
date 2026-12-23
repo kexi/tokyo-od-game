@@ -17,7 +17,7 @@ import {
   tunnelPoint,
 } from "../src/world/expresswayDeck";
 import { BORE_FACES, boreHoles, boreLoop } from "../src/world/expresswayBore";
-import { CutRelay, dropCut, GroundCuts } from "../src/world/groundCuts";
+import { CutRelay, dropCutSteps, GroundCuts } from "../src/world/groundCuts";
 
 beforeAll(() => RAPIER.init());
 
@@ -366,6 +366,15 @@ describe("トンネルの中の判定（tunnelPoint、P9）", () => {
     expect(tunnelPoint(chunk, lat, lon, ROAD + N + 1.5, ellipsoidal)).toBeCloseTo(45, 1);
   });
 });
+
+/** dropCutSteps in one go. */
+function dropCut(...args: Parameters<typeof dropCutSteps>): number[] {
+  const steps = dropCutSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
 
 describe("一般道の路面を穴で切る（roadSurface.ts dropCut、P2.7-5）", () => {
   it("drops a road triangle with any corner in the hole, not only its centre (the wedge through the wall)", () => {

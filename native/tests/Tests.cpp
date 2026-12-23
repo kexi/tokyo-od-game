@@ -6213,6 +6213,13 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // Stage 3's checks alone (the helicopter, the 検問, their drawing and the rotor), for working on them.
+    if (option == "--check-stage-three") {
+        checkStageThree(catalog);
+        checkStageThreeModels(catalog, Assets(catalog));
+        Trace::end(0);
+        return 0;
+    }
     // The 袖看板's checks alone, for working on them.
     if (option == "--check-signboards") {
         checkSignboards(catalog, Assets(catalog));
@@ -6265,10 +6272,12 @@ int main(int argc, char** argv) try {
     checkRainRate();
     checkRainGlass();
     checkPursuit(catalog);
+    checkStageThree(catalog);
     checkOrbis(catalog);
     checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
+    checkStageThreeModels(catalog, assets);
     checkOrbisModels(catalog, assets);
     checkTreeModels(assets);
     checkGroundSurface(catalog, assets.textures);

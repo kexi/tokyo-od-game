@@ -54,21 +54,90 @@ describe("world work between frames", () => {
         yield;
       }
     }
-    // First slice: no frame seen yet, so the plain 4 ms; then 24 ms (a quarter of 104 ms, capped).
-    await work.run(steps(4 + 24 * 3));
-    expect(work.slices).toEqual([4, 24, 24, 24]);
+    // The plain 4 ms until three frames have stayed long with it; then 24 ms (a quarter of 104 ms, capped).
+    await work.run(steps(4 * 3 + 24 * 3));
+    expect(work.slices).toEqual([4, 4, 4, 24, 24, 24]);
     // Short frames (16 ms after the slice): it comes down to a quarter of the frame, slice and all
     // (x = (16 + x) / 4, 5.3 ms), as on a 60 Hz device.
     frameLength = 16;
-    await work.run(steps(200));
+    await work.run(steps(130));
     const settled = work.slices.slice(-10);
     for (const slice of settled) expect(slice).toBeGreaterThanOrEqual(5);
     for (const slice of settled) expect(slice).toBeLessThanOrEqual(6);
+    // Then the plain budget again, which such frames no longer leave.
+    await work.run(steps(120));
+    expect(work.slices.slice(-10)).toEqual(Array(10).fill(4));
     // Without a share, long frames keep the plain budget.
     const plain = new FrameWork(4, nextFrame);
     frameLength = 100;
     await plain.run(steps(12));
     expect(plain.slices).toEqual([4, 4, 4]);
+  });
+
+  it("keeps a street that runs at 60 fps there after one dropped frame", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const REFRESH = 1000 / 60;
+    // The game's own frame takes 11 ms and is shown at the display's next refresh: with 4 ms of work
+    // it makes every one, with a quarter of a dropped frame (8 ms) none.
+    let own = 11;
+    let shown = 0;
+    const lengths: number[] = [];
+    const nextFrame = async () => {
+      now += own;
+      const next = Math.ceil(now / REFRESH - 1e-6) * REFRESH;
+      lengths.push(Math.round((next - shown) / REFRESH));
+      shown = now = next;
+    };
+    const work = new FrameWork(4, nextFrame, { frameShare: 0.25, maxBudgetMs: 24 });
+    function* steps(count: number): Generator<void> {
+      for (let i = 0; i < count; i++) {
+        now += 1;
+        yield;
+      }
+    }
+    await work.run(steps(20));
+    own = 20;
+    await work.run(steps(4));
+    own = 11;
+    await work.run(steps(200));
+    expect(lengths.filter((n) => n > 1)).toEqual([2]);
+  });
+
+  it("shares one budget between the works of a frame, and stops none of them", async () => {
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    let waiting: ((time: number) => void)[] = [];
+    vi.stubGlobal("requestAnimationFrame", (begin: (time: number) => void) => waiting.push(begin));
+    try {
+      const used: Record<string, number[]> = { streets: [], decks: [], lights: [] };
+      let frame = 0;
+      function* steps(name: string): Generator<void> {
+        for (;;) {
+          now += 0.5;
+          const slices = (used[name] ??= []);
+          slices[frame] = (slices[frame] ?? 0) + 0.5;
+          yield;
+        }
+      }
+      for (const name of Object.keys(used)) void new FrameWork().run(steps(name));
+      for (frame = 1; frame <= 5; frame++) {
+        // Every callback of a frame gets the same time, and what follows each runs before the next.
+        const begun = waiting;
+        waiting = [];
+        now += 16;
+        const time = now;
+        for (const begin of begun) {
+          begin(time);
+          for (let i = 0; i < 100; i++) await Promise.resolve();
+        }
+      }
+      expect(used.streets.slice(1)).toEqual([4, 4, 4, 4, 4]);
+      expect(used.decks.slice(1)).toEqual([1, 1, 1, 1, 1]);
+      expect(used.lights.slice(1)).toEqual([1, 1, 1, 1, 1]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("gives drawing a turn after publishing a mesh even when the CPU budget remains", async () => {

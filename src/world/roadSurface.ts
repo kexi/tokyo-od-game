@@ -11,7 +11,7 @@ import {
   type Matrix4,
   type Scene,
 } from "../gpu";
-import { dropCut } from "./groundCuts";
+import { dropCutSteps } from "./groundCuts";
 import {
   abs,
   attribute,
@@ -498,7 +498,7 @@ export class RoadSurface {
     for (const { set, b } of arrows.values()) parts.push([b, arrowMaterial(set), 2]);
     const prepared: SurfacePart[] = [];
     for (const [b, mat, order] of parts) {
-      if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+      if (this.cutAt) b.idx = yield* dropCutSteps(b.pos, b.idx, this.cutAt);
       if (b.idx.length === 0) continue;
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(new Float32Array(b.pos), 3));
@@ -954,7 +954,7 @@ export class RoadAreaSurface {
         b.idx.push(base + i, base + u, base + v);
       }
     }
-    if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+    if (this.cutAt) b.idx = yield* dropCutSteps(b.pos, b.idx, this.cutAt);
     if (isStale()) return false;
     this.triangles = b.idx.length / 3;
     if (b.idx.length === 0) {
