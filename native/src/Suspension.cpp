@@ -82,10 +82,26 @@ float tyreHeight(const City& city, Point p, float centre, const Road* road) {
     return (reachable ? sample : centre) + lift;
 }
 
+// The route's own road where the car is on it. Why not the nearest road alone (City::supportingRoad): where
+// a ramp leaves the street it runs down under, both lie under the car for some 60 m, and the autopilot was
+// carried on along the one its route does not take (中央通り in 西新宿, into the end of the cutting).
+const Road* intended(const City& city, const Driver& driver) {
+    const bool isKnown = driver.routed >= 0 && size_t(driver.routed) < city.graph.roads.size();
+    if (!isKnown)
+        return nullptr;
+    const auto& road = city.graph.roads[size_t(driver.routed)];
+    const auto p = driver.car.p;
+    constexpr float level = .4f;
+    const bool isUnder = road.layer() < 0 && distance(p, nearest(p, road.a, road.b)) <= road.width * .5f &&
+                         std::abs(road.height(p) - driver.car.height) <= level;
+    return isUnder ? &road : nullptr;
+}
+
 ContactPlane supports(const City& city, Driver& driver) {
     const auto& car = driver.car;
     const Point forward = heading(car.yaw), side = left(forward);
-    const auto* road = city.supportingRoad(car.p, car.height, driver.layer);
+    const auto* own = intended(city, driver);
+    const auto* road = own ? own : city.supportingRoad(car.p, car.height, driver.layer);
     driver.layer = road ? road->layer() : 0;
     const float centre = road ? road->height(car.p) : city.surfaceHeight(car.p);
 

@@ -209,7 +209,7 @@ add_custom_target(package-mac ALL
     COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
-    # The web's road computation for --web-roads (just build-web-roads writes both files), and the
+    # The web's road computation (just build-web-roads writes both files), and the
     # entitlement JavaScriptCore compiles with.
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/.cache/shared-roads/web-roads.js"
         "${ROOT}/.cache/shared-roads/web-roads.json" "${resources}"
@@ -223,7 +223,7 @@ endif()
 
 enable_testing()
 add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp tests/OfflineRoutes.cpp
-    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/Orbis.cpp)
+    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/Orbis.cpp tests/WebStreets.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 # The Web's rooftop rules and plans the unit checks compare with (tests/fixtures/rooftops.json).
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
@@ -231,7 +231,7 @@ add_custom_command(TARGET drive-tests POST_BUILD
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
         --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "$<TARGET_FILE:drive-tests>"
     VERBATIM)
-# The memory the web's road computation takes under --web-roads, run after run (just measure-web-roads).
+# The memory the web's road computation takes, run after run (just measure-web-roads).
 add_executable(web-roads EXCLUDE_FROM_ALL tools/WebRoads.cpp)
 target_link_libraries(web-roads PRIVATE drive)
 add_custom_command(TARGET web-roads POST_BUILD

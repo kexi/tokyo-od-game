@@ -6,10 +6,11 @@
 #include <cstdlib>
 #include <mach/mach.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 
 namespace tokyo::web {
 namespace {
-std::atomic<bool> isOn{false};
+std::atomic<bool> isOn{true};
 bool flag(const char* name) {
     const auto* value = std::getenv(name);
     return value && string(value) == "1";
@@ -47,19 +48,6 @@ std::optional<std::array<double, 2>> clipped(Place a, Place b) {
     return isIn ? std::optional(std::array{begin, end}) : std::nullopt;
 }
 
-// The length along the laid centre line nearest to p.
-float projected(const Street& s, Point p) {
-    float best = std::numeric_limits<float>::max(), at = 0;
-    for (size_t i = 1; i < s.path.size(); ++i) {
-        const float t = fraction(p, s.path[i - 1], s.path[i]);
-        const float d = squared(p - mix(s.path[i - 1], s.path[i], t));
-        if (d >= best)
-            continue;
-        best = d;
-        at = mix(s.at[i - 1], s.at[i], t);
-    }
-    return at;
-}
 struct Stretch {
     float from, to;
     std::optional<Joint> start, finish;
@@ -81,11 +69,11 @@ vector<Stretch> stretchesOf(const Street& s, Tile middle) {
         const bool isWhole = begin == 0 && i == 1, reachesEnd = end == 1 && i + 1 == n;
         if (!continuing || begin > 0) {
             const auto q = mix(a, b, float(begin));
-            const float at = isWhole ? 0 : projected(s, q);
+            const float at = isWhole ? 0 : s.project(q);
             out.push_back({at, at, Joint{q, s.along(at)}, {}});
         }
         const auto q = mix(a, b, float(end));
-        out.back().to = reachesEnd ? total : projected(s, q);
+        out.back().to = reachesEnd ? total : s.project(q);
         out.back().finish = Joint{q, s.along(out.back().to)};
         continuing = end == 1;
     }
@@ -107,11 +95,15 @@ void enable(bool on) {
 }
 int takeOption(int argc, char** argv) {
     int kept = 0;
-    bool asked = flag("TOKYO_WEB_ROADS");
+    const auto* set = std::getenv("TOKYO_WEB_ROADS");
+    bool asked = !set || string(set) != "0";
     for (int i = 0; i < argc; ++i) {
-        const bool own = i > 0 && string(argv[i]) == "--web-roads";
-        asked |= own;
-        if (!own)
+        const string word = argv[i];
+        const bool on = word == "--web-roads", off = word == "--no-web-roads";
+        const bool own = i > 0 && (on || off);
+        if (own)
+            asked = on;
+        else
             argv[kept++] = argv[i];
     }
     argv[kept] = nullptr;
@@ -124,6 +116,18 @@ Point Street::along(float s) const {
     const auto i = size_t(clamp<long>(next, 1, long(at.size()) - 1));
     const float span = std::max(at[i] - at[i - 1], 1e-6f);
     return mix(path[i - 1], path[i], saturate((s - at[i - 1]) / span));
+}
+float Street::project(Point p) const {
+    float best = std::numeric_limits<float>::max(), found = 0;
+    for (size_t i = 1; i < path.size(); ++i) {
+        const float t = fraction(p, path[i - 1], path[i]);
+        const float d = squared(p - mix(path[i - 1], path[i], t));
+        if (d >= best)
+            continue;
+        best = d;
+        found = mix(at[i - 1], at[i], t);
+    }
+    return found;
 }
 bool Network::covers(Tile tile) const {
     return std::find(tiles.begin(), tiles.end(), tile) != tiles.end();
@@ -284,6 +288,103 @@ vector<Shift> shiftsTo(std::span<const Road> roads, std::span<const Joint> joint
         out.push_back({places[size_t(a)].move, places[size_t(b)].move});
     return out;
 }
+void sink(vector<Road>& segments, std::span<const Road> sunk, const Network& network, int& vertices) {
+    struct Cut {
+        float from, to;
+        const Road* road;
+        bool turned;
+    };
+    vector<vector<Cut>> cuts(network.streets.size());
+    Grid index(32);
+    for (size_t i = 0; i < sunk.size(); ++i)
+        if (sunk[i].underpass)
+            index.add(int(i), sunk[i].a, sunk[i].b);
+    for (size_t id = 0; id < network.streets.size(); ++id) {
+        const auto& street = network.streets[id];
+        const auto offLine = [&](Point p) {
+            float gap = std::numeric_limits<float>::max();
+            for (size_t i = 1; i < street.source.size(); ++i)
+                gap = std::min(gap, distance(p, nearest(p, street.source[i - 1], street.source[i])));
+            return gap;
+        };
+        std::set<int> near;
+        for (size_t i = 1; i < street.source.size(); ++i) {
+            const auto a = street.source[i - 1], b = street.source[i];
+            const int parts = std::max(1, int(std::ceil(distance(a, b) / 24)));
+            for (int k = 0; k <= parts; ++k)
+                index.visit(mix(a, b, float(k) / float(parts)), 24, [&](int j) { near.insert(j); });
+        }
+        for (const int j : near) {
+            const auto& road = sunk[size_t(j)];
+            // Both are GSI's line as it came; the tunnel and the street over it lie half a metre apart.
+            constexpr float sameLineM = .15f;
+            const bool isOwn = road.tunnel == street.tunnel && offLine(road.a) < sameLineM &&
+                               offLine(road.b) < sameLineM && offLine(mix(road.a, road.b, .5f)) < sameLineM;
+            if (!isOwn)
+                continue;
+            const float a = street.project(road.a), b = street.project(road.b);
+            if (std::abs(b - a) > .05f)
+                cuts[id].push_back({std::min(a, b), std::max(a, b), &road, a > b});
+        }
+        std::ranges::sort(cuts[id], {}, &Cut::from);
+    }
+    vector<Road> out;
+    out.reserve(segments.size());
+    for (auto& r : segments) {
+        const bool isSunk = r.web >= 0 && !cuts[size_t(r.web)].empty();
+        if (!isSunk) {
+            out.push_back(std::move(r));
+            continue;
+        }
+        const auto& own = cuts[size_t(r.web)];
+        // The piece ends where a native one does. An end nearer than this to the piece's own stands for it.
+        constexpr float shortestM = 1.8f;
+        vector<float> stops{r.webFrom, r.webTo};
+        for (const auto& cut : own)
+            for (const float at : {cut.from, cut.to}) {
+                const bool isApart =
+                    std::ranges::all_of(stops, [&](float s) { return std::abs(s - at) >= shortestM; });
+                if (at > r.webFrom && at < r.webTo && isApart)
+                    stops.push_back(at);
+            }
+        std::ranges::sort(stops);
+        int before = r.vertexA;
+        for (size_t i = 1; i < stops.size(); ++i) {
+            const float span = std::max(r.webTo - r.webFrom, 1e-6f);
+            const float u = (stops[i - 1] - r.webFrom) / span, v = (stops[i] - r.webFrom) / span;
+            auto part = r;
+            part.a = mix(r.a, r.b, u);
+            part.b = mix(r.a, r.b, v);
+            part.y0 = mix(r.y0, r.y1, u);
+            part.y1 = mix(r.y0, r.y1, v);
+            part.webFrom = stops[i - 1];
+            part.webTo = stops[i];
+            part.vertexA = before;
+            part.vertexB = i + 1 == stops.size() ? r.vertexB : vertices++;
+            before = part.vertexB;
+            const float middle = (part.webFrom + part.webTo) * .5f;
+            const auto cut =
+                std::ranges::find_if(own, [&](const Cut& c) { return c.from <= middle && middle <= c.to; });
+            if (cut != own.end()) {
+                const auto& road = *cut->road;
+                const auto at = [&](float s, float first, float last) {
+                    const float t = saturate((s - cut->from) / (cut->to - cut->from));
+                    return cut->turned ? mix(last, first, t) : mix(first, last, t);
+                };
+                part.underpass = true;
+                part.underground = road.underground;
+                part.y0 = at(part.webFrom, road.y0, road.y1);
+                part.y1 = at(part.webTo, road.y0, road.y1);
+                part.rim0 = at(part.webFrom, road.rim0, road.rim1);
+                part.rim1 = at(part.webTo, road.rim0, road.rim1);
+                part.width = road.width;
+                part.layInCut();
+            }
+            out.push_back(std::move(part));
+        }
+    }
+    segments.swap(out);
+}
 vector<Point> unjoined(std::span<const Road> roads, Tile middle, std::span<const Joint> joints) {
     const JointIndex index(joints);
     vector<Point> out;
@@ -324,6 +425,8 @@ launch(std::function<std::shared_ptr<const Network>()> work) {
     pthread_attr_init(&attributes);
     pthread_attr_setstacksize(&attributes, 8 << 20);
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    // The player waits for it when it was not begun early enough.
+    pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INITIATED, 0);
     pthread_t thread{};
     const auto body = [](void* data) -> void* {
         pthread_setname_np("web-roads");

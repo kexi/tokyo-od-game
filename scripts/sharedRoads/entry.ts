@@ -1,5 +1,5 @@
 // The web game's road computation behind one global function, for a bare JavaScriptCore context (the
-// Mac's --web-roads prototype, native/src/WebRoads.cpp, op "streets", and its developer tool
+// Mac app, native/src/WebRoads.cpp, op "streets", and its developer tool
 // native/tools/SharedRoads.cpp, op "compute"; `just compare-shared-roads`). It only wires the
 // game's own modules together: the tiles are decoded by roadTiles.ts and pavements.ts, the network is
 // computeRoadNetwork's and the lines are planMarkings', so what comes out is what the web game lays.

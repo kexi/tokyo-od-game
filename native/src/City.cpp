@@ -449,16 +449,16 @@ void lay(const City& city, Road& piece) {
     piece.y0 = city.ground(piece.a);
     piece.y1 = city.ground(piece.b);
 }
-// The web's streets (--web-roads) as Road pieces, in place of the native ones of the tiles they cover. The
+// The web's streets as Road pieces, in place of the native ones of the tiles they cover. The
 // line, the section, the way and the paint are the web's. The name, the limit, the sections with their
 // hours and the closures are matched as ever, on each stretch of the GSI line the street was drawn from.
 // `bridges`: the raised streets, some of whose ends the web lays on the ground (roadTiles.ts
 // isBridgeEndOverBank); those stay native.
 void layWebStreets(const City& city, Sources& source, std::span<const Road> bridges,
-                   vector<web::Joint>& joints) {
+                   vector<web::Joint>& joints, int& vertices) {
     const auto began = std::chrono::steady_clock::now();
     const auto& network = *city.survey.web;
-    int vertices = 0, skipped = 0;
+    int skipped = 0;
     size_t pieces = 0;
     for (size_t id = 0; id < network.streets.size(); ++id) {
         const auto& street = network.streets[id];
@@ -626,9 +626,11 @@ void streets(City& city, Sources& source) {
     // The native streets and bridges that meet the web's bend to them. All of `raw` still serves the lanes'
     // evidence and the streets without a tile above, so those come out as they do without the web's.
     vector<web::Shift> shifts(raw.size());
+    const bool hasTerrain = !city.survey.terrain.empty();
+    int vertices = 0;
     if (laid) {
         vector<web::Joint> joints;
-        layWebStreets(city, source, survey.subspan(atGrade), joints);
+        layWebStreets(city, source, survey.subspan(atGrade), joints, vertices);
         vector<Road> kept;
         vector<size_t> ids;
         for (size_t id = 0; id < surveyed; ++id)
@@ -652,11 +654,18 @@ void streets(City& city, Sources& source) {
                                  {"openEnds", std::move(at)},
                                  {"maxShiftM", largest}});
     }
+    // The native streets under the web's too, where there is a cutting to take from them (WebRoads.hpp sink).
+    const bool hasTunnel = std::ranges::any_of(raw, [](const Road& r) { return r.tunnel; });
+    const bool sinks = laid && hasTerrain && hasTunnel;
+    vector<Road> native;
+    vector<size_t> origins;
+    auto& pieces = laid ? native : source.segments;
     for (size_t id = 0; id < raw.size(); ++id) {
-        if (fromWeb[id])
+        if (fromWeb[id] && !sinks)
             continue;
         auto line = raw[id];
-        source.match(line);
+        if (!fromWeb[id])
+            source.match(line);
         const bool measured = id < surveyed;
         if (measured)
             resolveLanes(line, raw[id].width, source.laneEvidence(raw[id], live, survey));
@@ -668,20 +677,34 @@ void streets(City& city, Sources& source) {
             const bool raisedSpan = line.elevation > 0;
             piece.y0 = raisedSpan ? line.height(piece.a) : city.ground(piece.a);
             piece.y1 = raisedSpan ? line.height(piece.b) : city.ground(piece.b);
-            if (laid) {
-                const auto& shift = shifts[id];
-                piece.a += mix(shift.a, shift.b, float(i) / cuts);
-                piece.b += mix(shift.a, shift.b, float(i + 1) / cuts);
-                if (!raisedSpan)
-                    lay(city, piece);
-            }
             piece.landA = line.landA && i == 0;
             piece.landB = line.landB && i + 1 == cuts;
-            source.segments.push_back(std::move(piece));
+            pieces.push_back(std::move(piece));
+            if (laid)
+                origins.push_back(id);
         }
     }
-    if (!city.survey.terrain.empty())
-        fitUnderpasses(source.segments, edges, [&](Point p) { return city.ground(p); });
+    if (hasTerrain)
+        fitUnderpasses(pieces, edges, [&](Point p) { return city.ground(p); });
+    if (!laid)
+        return;
+    if (sinks)
+        web::sink(source.segments, native, *laid, vertices);
+    for (size_t i = 0; i < native.size(); ++i) {
+        const auto id = origins[i];
+        if (fromWeb[id])
+            continue;
+        auto& piece = native[i];
+        const auto& shift = shifts[id];
+        const auto moved = [&](Point p) {
+            return p + mix(shift.a, shift.b, fraction(p, raw[id].a, raw[id].b));
+        };
+        piece.a = moved(piece.a);
+        piece.b = moved(piece.b);
+        if (piece.elevation == 0 && !piece.underpass)
+            lay(city, piece);
+        source.segments.push_back(std::move(piece));
+    }
 }
 void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     auto& land = city.buildingGrid;

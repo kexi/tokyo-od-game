@@ -5,8 +5,8 @@ namespace {
 constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
 
   --offline                                  同梱データで起動
-  --web-roads                                試作: 地上の道を Web 版の計算で敷く（どのコマンドにも付けられる。
-                                             TOKYO_WEB_ROADS=1 でも同じ）
+  --no-web-roads                             地上の道を Web 版の計算ではなく Mac 版の計算で敷く（どのコマンドにも
+                                             付けられる。TOKYO_WEB_ROADS=0 でも同じ）
   --api [options]                            JSON Lines を標準入出力で送受信
   --script FILE.jsonl [options]              シナリオを実行
   --replay TRACE.jsonl [options]             完全なトレースを検証してから操作を再実行

@@ -87,6 +87,8 @@ struct Journey {
     // The pending region's, shared with the thread that loads it.
     std::shared_ptr<arrival::Progress> progress;
     float waitLive = 0, retry = 0;
+    // The tile whose web streets were last begun early (prepareStreets).
+    std::optional<Tile> prepared;
     // driven: the first screen after the title has gone, so only a warp brings one up again.
     bool online = false, warping = false, driven = false;
     // The moment the installed or pending region was built for: its timed regulations and weekday.
@@ -299,6 +301,8 @@ struct Journey {
                     retry = online && !ready->city.survey.online() ? 60.f : 0.f;
                     const auto taken = Clock::now();
                     renderer.setScene(ready->scene, std::move(ready->upload));
+                    if (web::enabled())
+                        ready->city.graph.keepLights(game.city->graph);
                     game.changeCity(ready->city, warping);
                     region = std::move(ready);
                     ++installs;
@@ -341,7 +345,30 @@ struct Journey {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, recentreLead);
             const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
             start(p, game.streaming());
+            return;
         }
+        prepareStreets(loc);
+    }
+    // Lays the web's streets of the z16 tile the next region will be round before it is asked for. Why: a
+    // new tile's take a second, and 7 to 13 s with the machine's load average over 20, where the wait for
+    // them (Stream.cpp awaitWeb) ran out and the town came up with the native streets.
+    void prepareStreets(Point loc) {
+        // The way at 50 km/h of some 12 s.
+        constexpr float early = 170, driving = 2;
+        const float left = recentreDistance - distance(loc, game.city->center);
+        const float speed = std::abs(game.driver.speed);
+        const bool isNear = left < early && speed > driving && game.streaming() && game.city->survey.online();
+        if (!isNear)
+            return;
+        const float reach = left + std::min(speed * 3, recentreLead);
+        const auto& route = game.guide.route;
+        const auto ahead = route.empty() ? loc + game.direction() * reach
+                                         : route.sample(std::min(game.guide.along + reach, route.length()));
+        const auto tile = Tile::at(ahead);
+        if (prepared == tile)
+            return;
+        prepared = tile;
+        stream.prepareStreets(ahead);
     }
     // The photo round the eye (ground::Feed): every loading frame, the window's own clock. Not in update():
     // that returns early while a region is pending, every few hundred metres. With the fetches turned off

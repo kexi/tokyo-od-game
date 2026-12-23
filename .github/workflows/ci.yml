@@ -48,6 +48,8 @@ jobs:
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - name: Check formatting with the pinned tools
         run: nix flake check
+      - name: Install what bundles the web's road computation into the app
+        run: nix develop .#mac --command pnpm install --frozen-lockfile
       - name: Build the app and check driving, JSON schemas and replay
         run: nix develop .#mac --command just test-mac
       - name: Analyze native code

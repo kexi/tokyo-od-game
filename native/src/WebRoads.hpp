@@ -2,7 +2,7 @@
 #include "City.hpp"
 #include <future>
 
-// A prototype (--web-roads, off by default): the ground streets of the nine z16 tiles round a City taken
+// The ground streets of the nine z16 tiles round a City (--no-web-roads: the native ones instead), taken
 // from the web game's own road computation (computeRoadNetwork and planMarkings, bundled by
 // scripts/sharedRoads into Resources/web-roads.js) run in the system's JavaScriptCore. Everything else of
 // the City stays native: City.cpp `streets` turns these streets into Road pieces before the underpasses, the
@@ -11,8 +11,9 @@ namespace tokyo::web {
 // The launch option. Set before the first Stream; every survey after it asks for the web's streets.
 bool enabled();
 void enable(bool on);
-// Takes --web-roads out of the arguments (a command's own parser knows nothing of it) and turns the streets
-// on for it or for TOKYO_WEB_ROADS=1, which reaches a program a recipe or ctest starts.
+// Takes --no-web-roads and --web-roads out of the arguments (a command's own parser knows nothing of them)
+// and turns the web's streets off or on: on without either, unless TOKYO_WEB_ROADS=0, which reaches a
+// program a recipe or ctest starts.
 int takeOption(int argc, char** argv);
 
 // A line painted along a street (roadMarkings.ts MarkingLine): metres left of the centre line, and along it.
@@ -45,6 +46,8 @@ struct Street {
         return isOneWay || !oneWay || linesBothWays.empty() ? lines : linesBothWays;
     }
     Point along(float s) const;
+    // The length along the laid centre line nearest to p.
+    float project(Point p) const;
 };
 struct Network {
     Tile middle;
@@ -74,6 +77,13 @@ struct Shift {
     Point a, b;
 };
 vector<Shift> shiftsTo(std::span<const Road> roads, std::span<const Joint> joints);
+// Lowers the web's streets into the cuttings and underpasses of the native ones (`sunk`: the native pieces on
+// GSI's own lines, after fitUnderpasses). Why not fitUnderpasses on the web's pieces: it ties a street to
+// the tunnel's ramp drawn over it by the points the two lines share, and the web's pieces are cut at points
+// of their own. On 中央通り in 西新宿 the street at grade then stayed where the ramp opens beside it: a car
+// sent down the ramp drove over it at grade, and past the signal its route does not cross.
+// `vertices` counts the streets' inner points, as in piecesOf.
+void sink(vector<Road>& segments, std::span<const Road> sunk, const Network& network, int& vertices);
 // The ends of `roads` on the nine tiles' border that no joint answers.
 vector<Point> unjoined(std::span<const Road> roads, Tile middle, std::span<const Joint> joints);
 

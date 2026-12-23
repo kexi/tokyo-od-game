@@ -6215,6 +6215,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The web's streets' checks alone, for working on them.
+    if (option == "--check-web-streets") {
+        checkWebStreets(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The 袖看板's checks alone, for working on them.
     if (option == "--check-signboards") {
         checkSignboards(catalog, Assets(catalog));
@@ -6318,6 +6324,7 @@ int main(int argc, char** argv) try {
     checkCrossingFit();
     checkRouteChoice();
     checkStreetFit();
+    checkWebStreets(catalog);
     checkLaneCounts();
     checkOpenStructures();
     checkPropertyTables();

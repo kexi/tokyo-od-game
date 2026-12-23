@@ -586,28 +586,28 @@
     "failed": { "type": "integer", "minimum": 0 },
     "decodeUs": {
       "type": "integer",
-      "description": "--web-roads: the script's time to decode the GSI and PLATEAU road tiles."
+      "description": "The web's streets (--no-web-roads: none): the script's time to decode the GSI and PLATEAU road tiles."
     },
     "computeUs": {
       "type": "integer",
-      "description": "--web-roads: computeRoadNetwork's time."
+      "description": "The web's streets (--no-web-roads: none): computeRoadNetwork's time."
     },
     "plansUs": {
       "type": "integer",
-      "description": "--web-roads: the time of the painted lines' plans and of the streets' answer."
+      "description": "The web's streets (--no-web-roads: none): the time of the painted lines' plans and of the streets' answer."
     },
     "textBytes": {
       "type": "integer",
-      "description": "--web-roads: the length of the JSON text the script answered with."
+      "description": "The web's streets (--no-web-roads: none): the length of the JSON text the script answered with."
     },
     "raised": {
       "type": "integer",
       "minimum": 0,
-      "description": "--web-roads: streets of the web left out because the native street bridges have them."
+      "description": "The web's streets (--no-web-roads: none): streets of the web left out because the native street bridges have them."
     },
     "openEnds": {
       "type": "array",
-      "description": "--web-roads: where a native street reaches the web's tiles and no street of the web answers it (x, z).",
+      "description": "The web's streets (--no-web-roads: none): where a native street reaches the web's tiles and no street of the web answers it (x, z).",
       "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
     },
     "footprintBefore": {

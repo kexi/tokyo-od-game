@@ -1,9 +1,9 @@
-// What the web's road computation (--web-roads, src/WebRoads.cpp) takes in memory and time, run after run as
+// What the web's road computation (src/WebRoads.cpp) takes in memory and time, run after run as
 // a drive asks for it: the process's phys_footprint before, at its highest and after each run, and some
 // seconds after the last. A developer's tool (just measure-web-roads).
 //
 // web-roads RESOURCES TILES LAT LON [RUNS]
-// web-roads RESOURCES TILES LAT LON --graph OUT.json [--web-roads]     the City's roads and nodes there
+// web-roads RESOURCES TILES LAT LON --graph OUT.json [--no-web-roads]    the City's roads and nodes there
 //
 // TOKYO_WEB_ROADS_KEEP=1 keeps one JavaScriptCore context for every run, TOKYO_WEB_ROADS_COLLECT=1 collects
 // the garbage between the steps.
@@ -23,8 +23,26 @@ nlohmann::json graphOf(const Catalog& catalog, const fs::path& tiles, tokyo::Poi
     Stream stream(catalog, tiles, true);
     const City city(catalog, centre, stream.load(centre), 780, 1);
     auto roads = nlohmann::json::array(), nodes = nlohmann::json::array(), stops = nlohmann::json::array();
+    // Where each lane's middle lies on a pavement or an island, as the audit counts it (Automation.cpp
+    // auditRoads): [sign, lane, metres along, 1 an island].
+    const auto onWalk = [&](const Road& r) {
+        auto out = nlohmann::json::array();
+        const int parts = std::max(1, int(std::ceil(r.length() / 2)));
+        for (int i = 0; i < parts; ++i)
+            for (const int sign : {-1, 1})
+                for (int lane = 0; lane < r.lanes(sign); ++lane) {
+                    const float along = (float(i) + .5f) / float(parts) * r.length();
+                    const auto at = city.surfaceAt(r.lanePoint(sign, along, lane));
+                    if (at == Feature::Walk || at == Feature::Island)
+                        out.push_back({sign, lane, along, at == Feature::Island ? 1 : 0});
+                }
+        return out;
+    };
     for (const auto& r : city.graph.roads)
-        roads.push_back({{"a", {r.a.x, r.a.z}},
+        roads.push_back({{"walk", r.layer() == 0 && !r.bridge ? onWalk(r) : nlohmann::json::array()},
+                         {"paint", r.paintWidth},
+                         {"shift", r.fitShift},
+                         {"a", {r.a.x, r.a.z}},
                          {"b", {r.b.x, r.b.z}},
                          {"y", {r.y0, r.y1}},
                          {"nodes", {r.from, r.to}},
@@ -48,8 +66,19 @@ nlohmann::json graphOf(const Catalog& catalog, const fs::path& tiles, tokyo::Poi
         nodes.push_back(
             {{"p", {n.p.x, n.p.z}}, {"degree", n.out.size()}, {"radius", n.radius}, {"signal", n.signal}});
     for (const auto& s : city.graph.stops)
-        stops.push_back({{"p", {s.line.x, s.line.z}}, {"dir", {s.dir.x, s.dir.z}}, {"width", s.width}});
+        stops.push_back({{"p", {s.line.x, s.line.z}},
+                         {"dir", {s.dir.x, s.dir.z}},
+                         {"width", s.width},
+                         {"signal", s.signal},
+                         {"mandatory", s.mandatory},
+                         {"junction", {s.junction.x, s.junction.z}},
+                         {"approach", {s.approach.edge, s.approach.sign}}});
+    // The signals with the start of their cycle and the way of their main phase.
+    auto signals = nlohmann::json::array();
+    for (const auto& s : city.graph.signals)
+        signals.push_back({{"p", {s.p.x, s.p.z}}, {"axis", {s.axis.x, s.axis.z}}, {"offset", s.offset}});
     return {{"centre", {centre.x, centre.z}},
+            {"signals", std::move(signals)},
             {"roads", std::move(roads)},
             {"nodes", std::move(nodes)},
             {"stops", std::move(stops)}};

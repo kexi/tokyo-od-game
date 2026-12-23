@@ -172,7 +172,7 @@ struct Stream::Cache {
     // (credits.gsi), and the game keeps what it fetched in RAM.
     Fetch photoFetch;
     Memory<Bytes> photoBytes{1024};
-    // The web's streets (--web-roads), by the middle z16 tile: they are the same for every centre in it and
+    // The web's streets, by the middle z16 tile: they are the same for every centre in it and
     // at every hour. `roadBytes` keeps the GSI and PLATEAU road tiles as they came, which the script reads
     // for itself, so none is fetched twice. `laying`: the runs under way or done, a failed one until the
     // next survey asks again.
@@ -377,6 +377,11 @@ Stream::Stream(const Catalog& catalog, fs::path replayFolder, bool readOnly)
     : cache(std::make_unique<Cache>(catalog, std::move(replayFolder), readOnly)) {
 }
 Stream::~Stream() = default;
+void Stream::prepareStreets(Point center) {
+    const bool lays = web::enabled() && !cache->stop;
+    if (lays)
+        cache->layWeb(Tile::at(center));
+}
 void Stream::cancel() {
     cache->stop = true;
     cache->farFetch.stop = true;

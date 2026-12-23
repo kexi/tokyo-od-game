@@ -978,7 +978,19 @@ class Builder {
         const float first = std::max(cutBack(r.from), r.trimStart),
                     last = len - std::max(cutBack(r.to), r.trimEnd);
         const bool isOneWay = !r.forward || !r.backward;
-        for (const auto& line : street.linesFor(isOneWay)) {
+        vector<web::Line> lines(street.linesFor(isOneWay));
+        for (size_t i = 0, count = lines.size(); i < count; ++i) {
+            const float x = lines[i].offset;
+            // A divider that opened round an island since parts the centre line in two.
+            const bool isParted = std::abs(x) < .05f && r.webSpan > 0 && r.webMedian <= 0 && r.median > 0;
+            lines[i].offset = isParted ? r.median * .5f : r.webLine(x);
+            if (!isParted)
+                continue;
+            auto other = lines[i];
+            other.offset = -other.offset;
+            lines.push_back(other);
+        }
+        for (const auto& line : lines) {
             const auto tint = line.yellow ? yellow : white;
             // One painted stretch, in metres along the street: what is left of it beside the gaps, a scrap
             // under 0.1 m dropped as the web drops it (roadSurface.ts ribbon), and of that this piece's part.
