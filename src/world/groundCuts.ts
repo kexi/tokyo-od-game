@@ -41,6 +41,8 @@ export class GroundCuts implements GroundWater {
    * the relay skipped it (PR #71 review W2).
    */
   private readonly arrivals: WaterPolygon[] = [];
+  /** Each arrival's outline's box, in the same order. */
+  private readonly boxes: Array<[number, number, number, number]> = [];
 
   constructor(private readonly water: GroundWater | null) {}
 
@@ -52,6 +54,7 @@ export class GroundCuts implements GroundWater {
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
     for (const poly of polys) {
       this.arrivals.push(poly);
+      this.boxes.push(boxOf(poly[0]));
       const ring = poly[0];
       let x0 = Infinity;
       let y0 = Infinity;
@@ -112,6 +115,17 @@ export class GroundCuts implements GroundWater {
   touchesLonLat(ring: readonly number[]): boolean {
     if (this.isEmpty()) return false;
     const n = ring.length / 2;
+    const tiles: number[] = [];
+    for (let i = 0; i < n; i++)
+      tiles.push(lonToTileX(ring[i * 2], WATER_ZOOM), latToTileY(ring[i * 2 + 1], WATER_ZOOM));
+    // Neither can reach into the other where their boxes are apart, as nearly every pavement's and every
+    // hole's are: asked point by point, a load's pavements took 60 ms in one frame.
+    const [x0, y0, x1, y1] = boxOf(tiles);
+    const near = this.arrivals.filter((_, i) => {
+      const [hx0, hy0, hx1, hy1] = this.boxes[i];
+      return hx0 <= x1 && hx1 >= x0 && hy0 <= y1 && hy1 >= y0;
+    });
+    if (near.length === 0) return false;
     const STEP_DEG = 2e-5;
     for (let i = 0; i < n; i++) {
       const [ax, ay] = [ring[i * 2], ring[i * 2 + 1]];
@@ -122,13 +136,8 @@ export class GroundCuts implements GroundWater {
         if (this.containsLonLat(ax + (bx - ax) * t, ay + (by - ay) * t)) return true;
       }
     }
-    const tiles: number[] = [];
-    for (let i = 0; i < n; i++)
-      tiles.push(lonToTileX(ring[i * 2], WATER_ZOOM), latToTileY(ring[i * 2 + 1], WATER_ZOOM));
-    for (const polys of this.holes.values())
-      for (const poly of polys)
-        for (let i = 0; i + 1 < poly[0].length; i += 2)
-          if (isInside(tiles, poly[0][i], poly[0][i + 1])) return true;
+    for (const [hole] of near)
+      for (let i = 0; i + 1 < hole.length; i += 2) if (isInside(tiles, hole[i], hole[i + 1])) return true;
     return false;
   }
 
@@ -233,14 +242,18 @@ function boxOf(ring: readonly number[]): [number, number, number, number] {
   return [x0, y0, x1, y1];
 }
 
+/** How many triangles are asked for between two turns (dropCutSteps): about 1 ms with holes near. */
+const CUT_STEP_TRIANGLES = 2000;
+
 /** The road triangles (indices into `pos`, x y z per vertex) left once those in a hole are dropped. */
-export function dropCut(
+export function* dropCutSteps(
   pos: readonly number[],
   idx: number[],
   cut: (x: number, z: number) => boolean,
-): number[] {
+): Generator<void, number[]> {
   const kept: number[] = [];
   for (let t = 0; t + 2 < idx.length; t += 3) {
+    if (t > 0 && t % (3 * CUT_STEP_TRIANGLES) === 0) yield;
     const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
     const x = (pos[a] + pos[b] + pos[c]) / 3;
     const z = (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3;
@@ -254,6 +267,11 @@ export function dropCut(
   return kept;
 }
 
+/** The side of the cells the holes' boxes are looked up by (m). */
+const CUT_CELL_M = 64;
+/** A cell of the frame as one number: a street build asks for hundreds of thousands. */
+const cutCell = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+
 /** How far past a hole's corners its box in a local frame reaches (m): the frame is flat, the earth not. */
 const LOCAL_BOX_MARGIN_M = 2;
 
@@ -264,10 +282,10 @@ const LOCAL_BOX_MARGIN_M = 2;
  * exact test. The boxes are made again when the frame or the holes change. Why: toGeodetic is
  * ~0.4 µs and dropCut asks it four times a triangle in one step, and most triangles lie far from any
  * hole (the warp's long frames, knowledge/perf-baseline.md: roadSurface dropCut → cutAt →
- * toGeodetic).
+ * toGeodetic). The boxes are looked up by cell: gone through one by one, they were 60–80 % of it.
  */
 export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: number, z: number) => boolean {
-  let boxes: number[] = [];
+  let boxes = new Map<number, number[]>();
   let boxFrame: LocalFrame | null = null;
   let boxCount = -1;
   const corner = new Vector3();
@@ -277,7 +295,7 @@ export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: n
     const frame = frameOf();
     const isStale = frame !== boxFrame || cuts.count !== boxCount;
     if (isStale) {
-      boxes = [];
+      boxes = new Map();
       for (const ring of cuts.ringsLonLat()) {
         let x0 = Infinity;
         let z0 = Infinity;
@@ -291,14 +309,24 @@ export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: n
           z1 = Math.max(z1, corner.z);
         }
         const m = LOCAL_BOX_MARGIN_M;
-        boxes.push(x0 - m, z0 - m, x1 + m, z1 + m);
+        const box = [x0 - m, z0 - m, x1 + m, z1 + m];
+        const [cx0, cz0, cx1, cz1] = box.map((v) => Math.floor(v / CUT_CELL_M));
+        for (let cx = cx0; cx <= cx1; cx++)
+          for (let cz = cz0; cz <= cz1; cz++) {
+            const key = cutCell(cx, cz);
+            const list = boxes.get(key);
+            if (list) list.push(...box);
+            else boxes.set(key, [...box]);
+          }
       }
       boxFrame = frame;
       boxCount = cuts.count;
     }
+    const here = boxes.get(cutCell(Math.floor(x / CUT_CELL_M), Math.floor(z / CUT_CELL_M)));
+    if (!here) return false;
     let isNear = false;
-    for (let i = 0; i < boxes.length && !isNear; i += 4)
-      isNear = x >= boxes[i] && x <= boxes[i + 2] && z >= boxes[i + 1] && z <= boxes[i + 3];
+    for (let i = 0; i < here.length && !isNear; i += 4)
+      isNear = x >= here[i] && x <= here[i + 2] && z >= here[i + 1] && z <= here[i + 3];
     if (!isNear) return false;
     const g = frame.toGeodetic(point.set(x, 0, z));
     return cuts.containsLonLat(g.lon, g.lat);
