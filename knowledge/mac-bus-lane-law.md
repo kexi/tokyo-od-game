@@ -5,7 +5,7 @@ description: 路線バス等専用通行帯（符号 1112）と優先通行帯�
 tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-23T23:00:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-23T23:50:00Z }
 verified:
   - { by: "process:check-mac-routes-b10-r2", at: 2026-12-23T19:05:00Z }
   - { by: "process:check-mac-weather-b10-r2", at: 2026-12-23T19:12:00Z }
@@ -19,13 +19,13 @@ verified:
   - { by: "process:check-mac-weather-b10-r3", at: 2026-12-23T21:11:00Z }
   - { by: "process:measure-offline-routes-b10-r3", at: 2026-12-23T21:11:00Z }
   - { by: "process:check-mac-trips-b10-r3", at: 2026-12-23T21:04:00Z }
-  - { by: "process:test-mac-b10-r4", at: 2026-12-23T22:14:00Z }
-  - { by: "process:lint-schema-b10-r4", at: 2026-12-23T22:20:00Z }
-  - { by: "process:check-mac-routes-b10-r4", at: 2026-12-23T22:20:00Z }
-  - { by: "process:check-mac-weather-b10-r4", at: 2026-12-23T22:23:00Z }
-  - { by: "process:measure-offline-routes-b10-r4", at: 2026-12-23T22:27:00Z }
-  - { by: "process:check-mac-trips-b10-r4", at: 2026-12-23T22:42:00Z }
-  - { by: "process:lint-mac-b10-r4", at: 2026-12-23T22:42:00Z }
+  - { by: "process:test-mac-b10-r5", at: 2026-12-23T22:56:00Z }
+  - { by: "process:lint-schema-b10-r5", at: 2026-12-23T22:59:00Z }
+  - { by: "process:check-mac-routes-b10-r5", at: 2026-12-23T22:59:00Z }
+  - { by: "process:check-mac-weather-b10-r5", at: 2026-12-23T23:02:00Z }
+  - { by: "process:measure-offline-routes-b10-r5", at: 2026-12-23T22:56:00Z }
+  - { by: "process:lint-mac-b10-r5", at: 2026-12-23T23:17:00Z }
+  - { by: "process:check-mac-trips-b10-r5", at: 2026-12-23T23:37:00Z }
 sources:
   - { resource: src/rules/street/busLane.ts }
   - { resource: src/rules/street/busPriority.ts }
@@ -73,7 +73,7 @@ sources:
 - **行き先の無い自動運転（`Graph::follow`）**: `Guidance::planDrive` が時刻を渡し、計画が専用通行帯を避ける所（`busHeld` が空でない）だけ車線の計画をそのまま使う（左折の 50 m 手前で左端へ戻る所も含む）。避ける所が無ければ前と同じ左端の経路。`Game::checkBusLanes` は自動運転中なら行き先が無くても経路を渡し、左折の準備を読む（手を離した後は前と同じく渡さない。`along` が動かないため）。
 - **通行帯違反の免除は自動運転中だけ**: `LaneUseSample::busHeld` は自動運転中だけ `guide.route.busHeld` を指す。手動に戻した後も経路は次の計画まで残るので、前は手で走る右の車線も免除されていた（レビューの作った道で 26 秒走って 0 件。直した後は 1 件）。b9 の `rightHeld` は同じ形のまま（b10 の範囲の外）。
 - **左端に数えられる間は 10 km/h 以下（b10 の 2 回目のレビューを受けて。native だけ）**: 車線の計画は車のいる所から移り始めるので、左端から出発すると、LANE_SLOPE で車線 1 に数えられるまでの 16〜17.5 m は左端に数えられる。前が空いていれば 2.26 秒（雨 2.38 秒）で抜けるが、前の車に速さを抑えられると 3 秒を超えて記録された（レビューの作った道。10 km/h の車が 10 m 先で保持 4.5 秒、1.5 m/s² で発進する車が 12 m 先で 3.4 秒）。`Game::keepOutOfBusLane` は、判定が左端に数える所（`countedInBusLane`: 有効な 1112 の左端で、左折の準備でない）では自動運転の速さを BUS_LANE_MIN_KMH より 0.31 m/s 下に抑える（判定は 10 km/h 超だけを数える。0.31 m/s は制限速度に合わせる時と同じ余裕 `underLimit`）。判定（`BusLaneLaw`）も同じ `countedInBusLane` を読むので、2 つが所を読み違えない。採らなかった形: 計画を早く車線 1 へ移す形（傾きは車線を移る検査が許す移り方で、前の車が速さを決めるのは計画では変えられない）、保持が 3 秒に近づいてから抑える形（速さを落とすのにその 3 秒の多くがかかる）。
-- **優先通行帯で後ろにバスがいる間は 5 km/h 以下（b10 の 3 回目のレビューを受けて。native だけ）**: 専用通行帯と同じ穴が優先通行帯にもあった。左端から出発し、前に遅い車、後ろにバスがいると、計画が車線 1 へ移り終える前に MOVE_OUT_MS を超えて `busPriority` が記録された。レビューは作った道で、前の車が 10 m 先を 7 km/h・0.5 m/s² で発進、バスが左端の線の 10〜18 m 後ろの形を測り、5.36〜5.52 秒で 1 件だった。このワークツリーの `checkPilotBusLane` でも、抑えの無い木で 6 通りとも 1 件、保持は 6.74〜7.21 秒だった。`countedInBusPriority`（有効な 24 の左端で、左折の準備でなく、後ろの同じ線にバスがいる）を `countedInBusLane` の横に足した。`BusLaneLaw` の判定と `Game::keepOutOfBusLane` の抑えは、どちらもこの関数を読む。バスの一覧（交通の車の `model == "bus"`）も `Game::busesSeen` の 1 か所で作り、判定と抑えで共有する。抑えは BUS_PRIORITY_MIN_KMH より 0.31 m/s 下（約 3.9 km/h）。採らなかった形: 24 の左端では常に抑える形（判定はバスがいなければ数えないので、出発のたびに這うことになる）、早く出る形（計画の傾きと SIGNAL_LEAD が車線 1 に着く時を決める。`checkBusPriorityMoveOut`）。
+- **優先通行帯で後ろにバスがいる間は 5 km/h 以下（b10 の 3 回目のレビューを受けて。native だけ）**: 専用通行帯と同じ穴が優先通行帯にもあった。左端から出発し、前に遅い車、後ろにバスがいると、計画が車線 1 へ移り終える前に MOVE_OUT_MS を超えて `busPriority` が記録された。レビューは作った道で、前の車が 10 m 先を 7 km/h・0.5 m/s² で発進、バスが左端の線の 10〜18 m 後ろの形を測り、5.36〜5.52 秒で 1 件だった。このワークツリーの `checkPilotBusLane` でも、抑えの無い木で 6 通りとも 1 件、保持は 6.74〜7.21 秒だった。`countedInBusPriority`（有効な 24 の左端で、左折の準備でなく、後ろの同じ線にバスがいる）を `countedInBusLane` の横に足した。`BusLaneLaw` の判定と `Game::keepOutOfBusLane` の抑えは、どちらもこの関数を読む。バスの一覧（交通の車の `model == "bus"`）も `Game::busesSeen` の 1 か所で作り、判定と抑えで共有する。抑えは BUS_PRIORITY_MIN_KMH より 0.31 m/s 下（約 3.9 km/h）。`keepOutOfBusLane` は 2 つの条件を別々に読み、当てはまる上限の小さい方を返す。56bff6f9 の版は、専用通行帯に数えられると 10 km/h の上限を返して終わり、優先通行帯を読まなかった。そのため、1112 と 24 が同じ向きに同時に有効な所では、後ろにバスがいても 8.9 km/h で走り、`busPriority` が記録された（作った道で 1 件。統括の助言で見つけた）。採らなかった形: 24 の左端では常に抑える形（判定はバスがいなければ数えないので、出発のたびに這うことになる）、早く出る形（計画の傾きと SIGNAL_LEAD が車線 1 に着く時を決める。`checkBusPriorityMoveOut`）。
 - **優先通行帯でバスが来てから出る形を採らなかった理由**: 第20条の2第2項は「後方から接近してきたら速やかに出る」だが、合図 3 秒（SIGNAL_LEAD）の後に半車線（3.25 m の車線で 1.625 m）を LANE_SLOPE（1 m 進んで 0.1 m 横）で移ると、29 km/h 未満では MOVE_OUT_MS（5 秒）に収まらない（`checkBusPriorityMoveOut`）。赤信号の後ろにバスが付いて発進する場面で記録される。設計（law-design.json の spec 5）の代わりの案どおり、優先通行帯も有効な間は初めから車線 1 を取る。
 
 ## Web と違う所
@@ -127,11 +127,11 @@ sources:
 - **前の版の最後の木で（1b562cf7 に origin/main を取り込んだ後。測った時刻は UTC）**: build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨の両方で city-routes の到着 9（同じ `BUS_HELD`）。measure-offline-routes は到着 19・違反 0（b9 の記録は 18）。東京タワー発 2-1・2-3・2-6 の壁の戻しの経路は `busHeldM` 444 m・285 m で、六本木二丁目の `busLane` 3 件は消えた。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、街路の記録・合図なし・進路変更禁止・その他の記録が全部 0。
 - **左端の速さの抑え（b10 の 2 回目のレビューの後。fe95f609）**: `checkPilotBusLane` に、左端から出発して前の車が 10〜16 km/h で 8〜12 m 先・6 km/h で 16 m 先を走る形と、静止から 1.5 m/s² で 12 m 先・1.0 m/s² で 14 m 先を発進する形（7 通り）を足した。抑えを外した一時のビルドでは 7 通りとも `busLane` が記録された（保持 3.28〜4.48 秒）。抑えると 7 通りとも記録 0、保持 0 秒。`checkPilotBusLaneYellow` の回り道の無い継ぎ目は 400 m を左端のまま走って着き、記録 0（前は `busLane` を残る課題として許していた）。
   - `check-mac-trips` に時刻の引数（hour）を足し、専用通行帯の保持の最長も 3/4（2.25 秒）の上限に掛けた。抑えの前の木（28db8bf4 の論理に引数だけを足したビルド）と抑えた後を、同じ 1〜80 番・800 行程で比べた。7:46: 到着は晴れ・雨とも 636 で同じ、行程ごとの到着の差 0、時間が変わったのは 3 走行（1-8 の雨は 45 秒遅い。一時の測るビルドで見ると、出発の 15 m 先で左端に数えられる片に 19 km/h で入り 1.5 秒抑えられた。45 秒の遅れはその後に生じたもので、どこで遅れたかは見ていない。1-8 の晴れも同じ所で抑えられたが着いた時間は同じ。抑えに入った走行の数ではない）。記録は前後とも銀座発 14 番の進路変更禁止と 52 番の右折の合図なし（晴れ・雨で 4 件。b10 の外）だけ。17:46: 到着 620・619 で同じ、時間の変わった走行 0、記録 0。13:00（引数なし。受け入れのレシピ）: 到着 616・616、記録・合図なし・進路変更禁止・その他・街路・`rightHeld` の上限超え・接触が全部 0。専用通行帯の保持の最長は 3 つの時刻とも晴れ 0.76 秒・雨 0.89 秒。13:00 の所は出発地 4 の 13 番（雨は 3 番）で、一時の測るビルドで見ると経路の途中（1,680 m のうち 786 m の所）で左端に数えられる 7 m の片に 28 km/h で入り、抑えで 10 km/h まで 2 秒かけて落とす間の保持だった（「唯一の例」と前の版に書いたのは誤り。下の「計画と判定が食い違う継ぎ目」）。
-  - **最後の木（b10 の 3 回目のレビューの直し。測った時刻は UTC）**: 優先通行帯の抑えを入れた同じ木で、build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。check-mac-trips（1〜80 番、13:00）は晴れ・雨とも到着 616 で、進路変更禁止・その他の記録・接触は 0。専用通行帯の保持の最長は晴れ 0.76 秒・雨 0.89 秒（前と同じ）。
+  - **最後の木（b10 の 3 回目のレビューの直し。測った時刻は UTC）**: 優先通行帯の抑えと、2 つの上限の小さい方を取る直しを入れた同じ木で、build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。check-mac-trips（1〜80 番、13:00）は晴れ・雨とも到着 616 で、進路変更禁止・その他の記録・接触は 0。専用通行帯の保持の最長は晴れ 0.76 秒・雨 0.89 秒（前と同じ）。
   - **計画と判定が食い違う継ぎ目**（b10 の 3 回目のレビューが一時の検査プログラムで毎 tick 見た。交通なし・行き先なし各 320 行程、交通あり 200 行程。このワークツリーでは測り直していない）: 走っている途中の抑えは 1 例だけではなく、計画と判定が左端を読み違える継ぎ目を通るたびに起きる。約 7 m/s² の急ブレーキで 8.9 km/h まで落ち、記録・事故は 0 だった。形は 2 つある。
     - 1 車線から広がる所: 片側 1 車線の道から 2 車線の一方通行（1112）へ直進する継ぎ目。渋谷 edge 3171 → 3170 では、計画は `busHeld` に入れているが、車は中心線から 1.31 m 左の左端で入る。27.9 km/h から 8.9 km/h に落ち、数えられた 7.1 m・2.13 秒で保持は 0.76 秒。出発地 4 の 3・13・23・97・113 番が同じ所を通る。上の 13:00 の出発地 4 の 13 番の例はこの形。
     - 1 車線へ狭まる所: 2 車線の一方通行（1112）が片側 1 車線の道へ続く所。経路が最後の 16 m で車線 1 から左端へ寄る（渋谷 edge 3234 → 3378、行き先なし 28 番、13:00。52.3 km/h で入り保持 1.67 秒）。
     - ほかに秋葉原 edge 11889（行き先なし 19 番、7:46。39.1 m を 8.9 km/h で 15 秒）、銀座 edge 1938、スカイツリー edge 2779（40.5 km/h で入り保持 0.42 秒）。作った道で 58 km/h・雨から落とすと保持 2.25 秒（晴れ 1.81 秒）で、3 秒には届かない。
-  - **優先通行帯の出発（b10 の 3 回目のレビューの後）**: `checkPilotBusLane` に、優先通行帯の左端から出発し、前の車が 10 m 先を 7 km/h で走る形と 0.5 m/s² で発進する形、バスが左端の線の 10・12・18 m 後ろの組み合わせ（6 通り）を足した。確かめる条件は、`busPriority` 0、保持が MOVE_OUT_MS の 3/4 未満、200 m 先まで自動運転のまま、記録も事故も無いこと。テストを先に書き、抑えの無い木で 6 通りとも 1 件（保持 6.74〜7.21 秒）になることを確かめた。抑えた後は 6 通りとも記録 0・保持 0 秒。前からあるテスト（バスを 20 m 後ろに付け続ける）は 75.9 秒で着く（上限 120 秒）。
+  - **優先通行帯の出発（b10 の 3 回目のレビューの後）**: `checkPilotBusLane` に、優先通行帯の左端から出発し、前の車が 10 m 先を 7 km/h で走る形と 0.5 m/s² で発進する形、バスが左端の線の 10・12・18 m 後ろの組み合わせ（6 通り）を足した。確かめる条件は、`busPriority` 0、保持が MOVE_OUT_MS の 3/4 未満、200 m 先まで自動運転のまま、記録も事故も無いこと。テストを先に書き、抑えの無い木で 6 通りとも 1 件（保持 6.74〜7.21 秒）になることを確かめた。抑えた後は 6 通りとも記録 0・保持 0 秒。前からあるテスト（バスを 20 m 後ろに付け続ける）は 75.9 秒で着く（上限 120 秒）。1112 と 24 を同じ向きに重ねた道で同じ出発（前の車 10 m 先 7 km/h、バス 12 m 後ろ）を走らせる形も足し、`busPriority`・`busLane` とも 0 を確かめる。56bff6f9 の木ではこの形で落ちた。
   - 最後の木（fe95f609 の上で、足したテストの `require` に「200 m 先まで自動運転のまま着き、記録も事故も無い」を足しただけ）で build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）が通る。次は fe95f609 で測った: lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本（219 m・518 m）。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。
 - **最後の木で（b10 のレビューの直しに origin/main 65873294 を取り込んだ後。測った時刻は UTC）**: e30ceb1f で build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）が通る。次の走行は 1 つ前の 0eda1c99（e30ceb1f との差はテストのループ変数を整数にしただけ）で測った: lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、進路変更禁止・合図なし・その他の記録・`rightHeld` の上限超えが全部 0（b9 の受け入れと同じ数）。

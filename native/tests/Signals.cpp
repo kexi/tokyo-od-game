@@ -3917,6 +3917,20 @@ void checkPilotBusLane(const Catalog& catalog) {
                     "the rule's condition holds under 3/4 of MOVE_OUT_MS");
         }
     }
+    // Both rows on the same way at 7:46: the bus lane's BUS_LANE_MIN_KMH alone still counts the car in the
+    // 優先通行帯 with a bus behind (over BUS_PRIORITY_MIN_KMH), so the slower of the two holds.
+    auto both = busAvenue(rules::busLaneCode, rushHour);
+    for (auto& r : both.graph.roads) {
+        const bool isApproach = std::abs(r.a.x) < 1 && std::abs(r.b.x) < 1 && std::min(r.a.z, r.b.z) < 0;
+        if (isApproach)
+            r.addSection(rules::busPriorityCode, rushHour, dot(r.direction(), {0, 1}) > 0 ? 1 : -1);
+    }
+    for (const auto kind : {law::Kind::busPriority, law::Kind::busLane}) {
+        const auto [tickets, held, clean] = behind(both, kind, 10, 7, 0, 12);
+        require(tickets == 0 && clean, "where a 専用通行帯 and a 優先通行帯 hold on the same way, setting "
+                                       "off from the kerb behind a slow "
+                                       "car with a bus behind, the pilot gets 200 m on booked for neither");
+    }
     {
         // A 優先通行帯 all day with a bus kept 20 m behind the car in the leftmost lane's line.
         Game g(catalog, priority);

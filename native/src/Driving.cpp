@@ -1138,15 +1138,18 @@ float Game::keepOutOfBusLane() const {
     const auto m = lawRoad(driver.car.p, facing);
     const auto at = ruleClock();
     const Route* route = busLaneRoute();
+    // Both read, not the first that holds: where the two rows cover the same way, BUS_LANE_MIN_KMH alone
+    // still counts the car in the 優先通行帯 with a bus behind.
+    float cap = std::numeric_limits<float>::infinity();
     const bool isCountedInLane =
         countedInBusLane(city->graph, m, driver.car.p, facing, at, route, guide.along);
     if (isCountedInLane)
-        return law::busLaneMinKmh / 3.6f - underLimit;
+        cap = std::min(cap, law::busLaneMinKmh / 3.6f - underLimit);
     const bool isCountedInPriority =
         countedInBusPriority(city->graph, m, driver.car.p, facing, at, route, guide.along, busesSeen());
     if (isCountedInPriority)
-        return law::busPriorityMinKmh / 3.6f - underLimit;
-    return std::numeric_limits<float>::infinity();
+        cap = std::min(cap, law::busPriorityMinKmh / 3.6f - underLimit);
+    return cap;
 }
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
