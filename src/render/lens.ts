@@ -33,7 +33,7 @@ import {
  */
 
 /** Red's and blue's radial shift at the frame's corner, as a share of the distance from the centre. */
-export const ABERRATION = 0.0025;
+export const ABERRATION = 0.0015;
 /** How much darker the corners are (0: not at all). */
 export const VIGNETTE = 0.22;
 /** The grain's spread in display values (sRGB, 0–1), at the mid-tones. */

@@ -18,8 +18,8 @@ describe("フィルムの質感 (render/lens.ts)", () => {
   });
 
   it("stays subtle enough to drive by", () => {
-    // Red and blue part by under 3 px at the corner of a 1920-wide frame.
-    expect(ABERRATION * 960 * 2).toBeLessThan(6);
+    // Red and blue each lie under 2 px from green at the corner of a 1920 × 1080 frame.
+    expect(ABERRATION * 1100).toBeLessThan(2);
     expect(VIGNETTE).toBeLessThanOrEqual(0.3);
     // Under 5 of 255 at the mid-tones.
     expect(GRAIN * 255).toBeLessThan(5);
