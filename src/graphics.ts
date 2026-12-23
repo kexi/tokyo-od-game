@@ -22,6 +22,8 @@ export type GraphicsSettings = {
   lensFlare: "off" | "on";
   /** フィルムの質感: colour fringes, darker corners, grain and the red glow round bright lights (render/lens.ts). */
   film: "off" | "on";
+  /** 隙間の陰: the skylight kept off under cars, along walls, between things (contactShade.ts). */
+  contactShade: "off" | "low" | "high";
   /** Shafts of sunlight between the buildings, lamps glowing in the haze and rain (streetAir.ts). */
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
@@ -115,6 +117,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
   {
     key: "reflections",
     label: "graphics.reflections",
+    options: [
+      { value: "high", label: "graphics.high" },
+      { value: "low", label: "graphics.low" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "contactShade",
+    label: "graphics.contactShade",
     options: [
       { value: "high", label: "graphics.high" },
       { value: "low", label: "graphics.low" },
@@ -323,6 +334,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "4096",
     motionBlur: "light",
     bloom: "high",
+    contactShade: "high",
     streetAir: "high",
     lensFlare: "on",
     film: "on",
@@ -347,6 +359,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "2048",
     motionBlur: "light",
     bloom: "high",
+    contactShade: "high",
     streetAir: "high",
     lensFlare: "on",
     film: "on",
@@ -371,6 +384,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "1024",
     motionBlur: "light",
     bloom: "low",
+    contactShade: "low",
     streetAir: "low",
     lensFlare: "off",
     film: "on",
@@ -395,6 +409,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "off",
     motionBlur: "off",
     bloom: "off",
+    contactShade: "off",
     streetAir: "off",
     lensFlare: "off",
     film: "off",

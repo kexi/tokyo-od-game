@@ -238,6 +238,71 @@ async function checkStreetAir() {
   return results;
 }
 
+/**
+ * 隙間の陰 (src/world/contactShade.ts) on a floor along the foot of a wall, without the sun: the share of
+ * the skylight left at a few distances (m) from the wall, read from the pass's own target.
+ */
+async function checkContactShade() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { ContactShade, STRENGTH } = await import("./src/world/contactShade.ts");
+  const results = [];
+  for (const antialias of [false, true]) {
+    const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias });
+    await r.init();
+    r.setSize(512, 256);
+    const composer = new FrameComposer(r);
+    const pass = new ContactShade(r, composer.target);
+    composer.streetPasses.push(pass);
+    const scene = new gpu.Scene();
+    const material = new gpu.MeshBasicMaterial({ color: 0x888888 });
+    const put = (size, at) => {
+      const box = new gpu.Mesh(new gpu.BoxGeometry(...size), material);
+      box.position.set(...at);
+      scene.add(box);
+    };
+    put([200, 1, 200], [0, -0.5, 0]);
+    put([200, 20, 1], [0, 10, -0.5]);
+    const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
+    camera.position.set(0, 3, 9);
+    camera.lookAt(0, 0, 2);
+    camera.updateMatrixWorld();
+    const sun = new gpu.DirectionalLight(0xffffff, 0);
+    sun.position.set(0, 600, 0);
+    GRAPHICS.settings.contactShade = "high";
+    pass.update(camera, { sun, sky: new gpu.HemisphereLight(0xffffff, 0x444444, 1), hasShadows: false });
+    composer.begin();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
+    const { width, height, texture } = pass.target;
+    const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
+    const buffer = r.device.createBuffer({
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const encoder = r.device.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture: r.gpuTexture(texture) }, { buffer, bytesPerRow }, [width, height]);
+    r.device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const halves = new Uint16Array(buffer.getMappedRange());
+    const openAt = (x, y) =>
+      1 - (1 - gpu.DataUtils.fromHalfFloat(halves[(y * bytesPerRow) / 2 + x * 4])) / STRENGTH;
+    const onFloor = (z) => {
+      const p = new gpu.Vector3(0.1, 0, z).project(camera);
+      return openAt(Math.floor(((p.x + 1) / 2) * width), Math.floor(((1 - p.y) / 2) * height));
+    };
+    const foot = onFloor(0.05);
+    const near = onFloor(0.5);
+    const far = onFloor(2.5);
+    // The picture's bottom corner is bare floor: nothing may darken the picture's edge.
+    const edge = openAt(0, height - 1);
+    buffer.destroy();
+    results.push({ antialias, foot, near, far, edge });
+  }
+  return results;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -257,12 +322,18 @@ try {
     assert.ok(off < 0.03, `${where}: GPU and CPU differ by ${off}`);
     assert.ok(Math.abs(depth - 60) < 0.2, `${where}: the wall 60 m off reads ${depth}`);
   }
+  const shade = await browser.evaluate(`(${checkContactShade.toString()})()`);
+  for (const { antialias, foot, near, far, edge } of shade) {
+    const where = `contact shade, ${antialias ? 4 : 1} samples: ${JSON.stringify({ foot, near, far, edge })}`;
+    assert.ok(foot < 0.8 && near > foot + 0.1, where);
+    assert.ok(far > 0.95 && edge > 0.95, where);
+  }
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify({ ...result, sky, air }) + "\n");
+  process.stdout.write(JSON.stringify({ ...result, sky, air, shade }) + "\n");
 } finally {
   await browser.close();
 }
