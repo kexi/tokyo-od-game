@@ -28,7 +28,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
-import { untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
+import { SHINES, untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
 import { isExpresswayClass, parseOrbis, type OrbisEntry, type OrbisSign } from "./orbisData";
 import { dayKey, planPortable, type GameDay, type School } from "./portableOrbis";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
@@ -481,7 +481,7 @@ export class OrbisDevices {
   feet: ReadonlyArray<{ x: number; z: number }> = [];
   // The lens shows its instance colour as it is (the WebGL `toneMapped: false`, which
   // WebGPURenderer ignores: render/untonemapped.ts).
-  private readonly lensMaterial = new UntonemappedBasicMaterial();
+  private readonly lensMaterial = new UntonemappedBasicMaterial({ opacity: SHINES });
   private readonly glowMaterial = glowMaterial();
 
   constructor(
