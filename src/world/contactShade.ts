@@ -88,9 +88,12 @@ const MAX_PIXELS = 90;
  * only part of the skylight, the sky's map the rest.
  */
 export const SUN_OVER_SKY = 0.82;
-/** Exposed light from which a pixel is taken to shine by itself (a lamp, a signal): no shade on it. */
-const SHINES_FROM = 1.5;
-const SHINES_FULL = 4;
+/**
+ * Exposed light from which a pixel is taken to shine by itself (a lamp, a signal: 1.0–3.8,
+ * world/bloom.ts): no shade on it. Sunlit white paint comes near it, and has next to no shade to lose.
+ */
+const SHINES_FROM = 1;
+const SHINES_FULL = 2.2;
 /** How far (m) off its surface a pixel asks the shadow map: half the march's pixel is another place. */
 const SHADOW_OFFSET = 0.12;
 
@@ -116,6 +119,12 @@ export function sunRatio(sun: number, sky: number): number {
  */
 export function leftOfLight(open: number, sunlight: number): number {
   return 1 - (STRENGTH * (1 - open)) / (1 + sunlight);
+}
+
+/** How far (0–1) a pixel of the frame shines by itself. */
+export function shiningNode(light: V3, exposure: F): F {
+  const brightest = max(light.r, max(light.g, light.b)).mul(exposure);
+  return smoothstep(SHINES_FROM, SHINES_FULL, brightest);
 }
 
 function quadMaterial(name: string, fragment: V4): NodeMaterial {
@@ -246,8 +255,7 @@ export class ContactShade implements StreetPass {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
       const left = fromMarch(this.smoothTexture, here, this.divisor).r;
-      const brightest = max(base.r, max(base.g, base.b)).mul(this.exposure);
-      const shining = smoothstep(SHINES_FROM, SHINES_FULL, brightest);
+      const shining = shiningNode(base.rgb as V3, this.exposure);
       return vec4(base.rgb.mul(mix(left, 1, shining)), base.a);
     })() as V4;
   }

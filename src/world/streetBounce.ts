@@ -52,7 +52,8 @@ import {
 import { GRAPHICS } from "../device";
 import { HALF_MAX } from "../render/shaderMath";
 import type { StreetPass } from "../render/frame";
-import { SUN_OVER_SKY } from "./contactShade";
+import { sceneExposure } from "../render/toneMap";
+import { shiningNode, SUN_OVER_SKY } from "./contactShade";
 import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from "./viewDepth";
 
 /**
@@ -190,6 +191,7 @@ export class StreetBounce implements StreetPass {
   /** The sun's light on a surface square to it over the sky's on a level one, by colour. */
   private readonly sunlight = uniform(new Vector3());
   private readonly day = uniform(0);
+  private readonly exposure = uniform(1);
   private readonly street = uniform(0);
   private readonly rawTexture = texture(this.raw.texture);
   private readonly evenTexture = texture(this.even.texture);
@@ -254,6 +256,7 @@ export class StreetBounce implements StreetPass {
     this.smooth.setSize(width, height);
     this.placeCamera(this.camera);
     this.placeLights(this.lights);
+    this.exposure.value = sceneExposure(r);
     this.drawMap(performance.now());
     this.marchQuad.sun = this.lights.sun;
     r.setRenderTarget(this.raw);
@@ -310,7 +313,9 @@ export class StreetBounce implements StreetPass {
     return Fn(() => {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
-      const change = fromMarch(this.smoothTexture, here, this.divisor);
+      // A signal shines as brightly between buildings as in the open.
+      const shining = shiningNode(base.rgb as V3, this.exposure);
+      const change = mix(fromMarch(this.smoothTexture, here, this.divisor), vec3(1), shining);
       return vec4(min(base.rgb.mul(change), vec3(HALF_MAX)), base.a);
     })() as V4;
   }
