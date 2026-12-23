@@ -136,12 +136,12 @@ const CHECKPOINT_LAYOUT = {
   zoneInside: 1,
   zoneOutside: 1.5,
 } as const;
+/** Where the light sits in the right hand: this far down and forward of the elbow (the forearm's frame). */
+const BATON_GRIP = { y: -0.3, z: 0.02 } as const;
 /**
  * The officer waving the light (Checkpoint.update): the right arm forward by `armX` and out by
  * `base` + `swing` × sin(`rate` × t) radians, the forearm bent by `forearmX`.
  */
-/** Where the light sits in the right hand: this far down and forward of the elbow (the forearm's frame). */
-const BATON_GRIP = { y: -0.3, z: 0.02 } as const;
 const BATON_WAVE = { armX: -0.5, base: 0.75, swing: 0.55, rate: 3.2, forearmX: -0.35 } as const;
 
 type HeliParts = {

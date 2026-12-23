@@ -89,9 +89,11 @@ const char* name(Dress dress);
 // 夏服 in SUMMER_MONTHS, else 交通整理 (traffic) or 地域 (patrol).
 Dress dressFor(int month, bool traffic);
 
-// The joints of body.ts in its order (right, left of each): shoulders, elbows, hips, knees, ankles.
-inline constexpr int bodyJoints = 10;
+// The joints of body.ts in its order (right, left of each): shoulders, elbows, hips, knees, ankles. The count
+// is body.ts's JOINTS (PursuitRules.cmake stops the build if BodyPose orders them otherwise).
+inline constexpr int bodyJoints = rules::BODY_JOINTS;
 enum Joint { armR, armL, forearmR, forearmL, legR, legL, shinR, shinL, footR, footL };
+static_assert(footL == bodyJoints - 1, "body.ts has as many joints as Joint names");
 // Each joint's turn as three.js's Euler (XYZ) of human.ts's joints.
 struct BodyPose {
     std::array<F3, bodyJoints> turn{};
@@ -116,7 +118,7 @@ Mat jointFrame(const BodyRows& rows, int joint);
 Mat batonFrame(const BodyRows& rows);
 // The wave drawn in this many poses, each baked when the models load. The Mac's own: Why not bend the body
 // every frame as the Web's shader does: an Object is 96 bytes with all of it in use, and no joint rows fit.
-inline constexpr int wavePoses = 16;
+inline constexpr int wavePoses = 32;
 // The pose for `seconds` into the wave, and that pose's phase (rad).
 int wavePose(double seconds);
 float wavePhase(int pose);

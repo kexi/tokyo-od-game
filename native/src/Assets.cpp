@@ -91,8 +91,11 @@ class Import {
             materials[index] = m;
             return m;
         }
+        // The board's face lit as any painted part. Why not Sign, as the 予告看板 and the guide boards: their
+        // sheeting glows a little at night (Drive.metal), and pursuitScene.ts gives the board a plain
+        // material with the picture as its map and no emissive.
         if (stage3 && name == "SignFace") {
-            m.kind = Sign;
+            m.kind = Matte;
             m.color = rgb(0xffffff);
             m.tex = assets.textures.find(checkpointSign);
             materials[index] = m;

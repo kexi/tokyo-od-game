@@ -28,7 +28,8 @@ bool roadsideStreet(const Road& road) {
 // the chain's way), the road it falls on with it; none if the chain has no road there.
 struct OnChain {
     Point p, along;
-    int road = -1;
+    // The road, and the way along it (+1 its own direction()) the traffic goes there.
+    int road = -1, sign = 1;
 };
 std::optional<OnChain> chainPoint(const Graph& graph, int chain, float s, int way) {
     const auto& span = graph.chainSpans[size_t(chain)];
@@ -39,9 +40,28 @@ std::optional<OnChain> chainPoint(const Graph& graph, int chain, float s, int wa
         if (into < 0 || into > length)
             continue;
         const float fromA = link.sign > 0 ? into : length - into;
-        return OnChain{road.a + road.direction() * fromA, road.direction(link.sign * way), id};
+        const int sign = link.sign * way;
+        return OnChain{road.a + road.direction() * fromA, road.direction(sign), id, sign};
     }
     return std::nullopt;
+}
+// The half of `road` the traffic going `sign` drives in: how far its inner edge is left of the axis (for that
+// traffic) and its width out to the left kerb. Its own lanes at their own width: on a 2+1 street the half
+// toward the one lane is a lane wide and starts right of the axis, and a median's edge is a divided street's
+// inner edge. Why not the Web's half of the carriageway about the axis: the Web's segment has one lane count
+// both ways and no median, and here the 検問's board and lamps, set halfWidth out, stood on the footway of
+// the narrow half and in a lane of the wide one. A one-way street's half is the whole carriageway, from
+// its right edge, as on the Web.
+struct TravelHalf {
+    float inner = 0, width = 0;
+};
+TravelHalf travelHalf(const Road& road, int sign) {
+    const float span = road.laneSpan();
+    const bool hasLanes = road.lanes(sign) > 0;
+    if (!hasLanes)
+        return {-span / 2, span};
+    const float width = float(road.lanes(sign)) * road.laneWidth(sign);
+    return {span / 2 - width, width};
 }
 } // namespace
 
@@ -132,16 +152,12 @@ bool Police::setCheckpoint(Game& game) {
         const auto at = chainPoint(graph, chain, way > 0 ? want : length - want, way);
         if (!at)
             return false;
-        const auto& road = graph.roads[size_t(at->road)];
-        // The half the car drives in: from the centre line to the left kerb on a two-way street, the whole
-        // carriageway (from its right edge) on a one-way one.
-        const bool oneWay = road.forward == 0 || road.backward == 0;
-        const float carriageway = road.laneSpan();
-        const float travelHalf = oneWay ? carriageway : carriageway / 2;
-        const Point centre = oneWay ? at->p + left(at->along) * (-carriageway / 2)
-                                    : at->p + left(road.direction()) * road.centreLine();
+        // The half the car drives in: from the centre line (a median's edge) to the left kerb on a two-way
+        // street, the whole carriageway (from its right edge) on a one-way one.
+        const auto half = travelHalf(graph.roads[size_t(at->road)], at->sign);
+        const Point centre = at->p + left(at->along) * half.inner;
         Checkpoint fresh;
-        fresh.site = {centre, at->along, std::max(CHECKPOINT_ROUTE_minHalf, travelHalf)};
+        fresh.site = {centre, at->along, std::max(CHECKPOINT_ROUTE_minHalf, half.width)};
         fresh.dress = pursuit::dressFor(game.moment().date.month, true);
         fresh.pieces = fresh.site.pieces();
         for (const auto& piece : fresh.pieces)

@@ -1,4 +1,5 @@
 #include "PursuitScene.hpp"
+#include <array>
 
 namespace tokyo::pursuit {
 using namespace rules;
@@ -19,7 +20,12 @@ simd_quatf euler(F3 e) {
 }
 constexpr simd_quatf still = {.vector = {0, 0, 0, 1}};
 // body.ts PARENT: the joint a joint hangs from (elbows from shoulders, knees from hips, ankles from knees).
-constexpr std::array<int, bodyJoints> parentOf{-1, -1, armR, armL, -1, -1, legR, legL, shinR, shinL};
+constexpr auto parentOf = std::to_array(BODY_PARENT);
+static_assert(parentOf.size() == size_t(bodyJoints));
+// pivot() below hangs PIVOTS by these: each elbow from its shoulder, knee from its hip, ankle from its knee.
+static_assert(parentOf[forearmR] == armR && parentOf[forearmL] == armL && parentOf[shinR] == legR &&
+              parentOf[shinL] == legL && parentOf[footR] == shinR && parentOf[footL] == shinL &&
+              parentOf[armR] < 0 && parentOf[armL] < 0 && parentOf[legR] < 0 && parentOf[legL] < 0);
 // Each joint's place on the one it hangs from (human.ts createJoints: PIVOTS, the right side mirrored).
 F3 pivot(int joint) {
     const float* at = joint <= armL       ? PIVOT_shoulder

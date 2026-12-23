@@ -378,6 +378,38 @@ foreach(joint shoulder elbow hip knee ankle)
     string(APPEND pursuitHeader "inline constexpr float PIVOT_${joint}[] = {${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}};\n")
 endforeach()
 pursuit_object(humanTs STANDING STANDING)
+# ---- body.ts: how many joints a one-skin body bends at and which one each hangs from (JOINTS, PARENT), as
+# BODY_ ints, and the two things PursuitScene.cpp bakes by: the joints' order (BodyPose's constructor) and the
+# shader's turn of a vertex (the upper and own turns mixed by its share, normalised). Why stop the build on
+# the shapes: the officer is baked once at load, and a body.ts that bends another way would draw a wrong
+# body with every test still green.
+read_rules(bodyTs world/body)
+string(REGEX MATCH "\nconst JOINTS = ([0-9]+);" found "${bodyTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read JOINTS from body.ts")
+endif()
+set(bodyJoints ${CMAKE_MATCH_1})
+string(REGEX MATCH "\nconst PARENT = [[]([-0-9, ]+)[]] as const;" found "${bodyTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PARENT from body.ts")
+endif()
+string(REGEX MATCHALL "-?[0-9]+" parents "${CMAKE_MATCH_1}")
+list(LENGTH parents parentCount)
+if(NOT parentCount EQUAL bodyJoints)
+    message(FATAL_ERROR "PARENT in body.ts has ${parentCount} joints, JOINTS says ${bodyJoints}")
+endif()
+string(REPLACE ";" ", " parents "${parents}")
+string(APPEND pursuitHeader "inline constexpr int BODY_JOINTS = ${bodyJoints};\n"
+    "inline constexpr int BODY_PARENT[] = {${parents}};\n")
+if(NOT bodyTs MATCHES "this[.]joints = [[][.][.][.]arms,[ \r\n]*[.][.][.]forearms,[ \r\n]*[.][.][.]legs,[ \r\n]*[.][.][.]shins,[ \r\n]*[.][.][.]feet[]];")
+    message(FATAL_ERROR "BodyPose in body.ts no longer orders the joints arms, forearms, legs, shins, feet")
+endif()
+if(NOT bodyTs MATCHES "const turn = normalize[(]mix[(]posed[.]element[(]row[)],[ \r\n]*posed[.]element[(]row[.]add[(]1[)][)],[ \r\n]*bend[.]y[)][)];")
+    message(FATAL_ERROR "body.ts no longer turns a vertex by normalize(mix(upper, own, share))")
+endif()
+if(NOT bodyTs MATCHES "const bentPosition = turned[(]positionLocal[.]sub[(]posed[.]element[(]row[.]add[(]3[)][)][.]xyz[)],[ \r\n]*turn[)][.]add[(][ \r\n]*posed[.]element[(]row[.]add[(]2[)][)][.]xyz,?[ \r\n]*[)];")
+    message(FATAL_ERROR "body.ts no longer bends a vertex about where its joint was modelled to where it is now")
+endif()
 
 # ---- arrestStory.ts
 foreach(key PANEL_MS LONG_MS)

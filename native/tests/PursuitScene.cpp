@@ -1,10 +1,13 @@
 #include "PursuitScene.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -32,10 +35,16 @@ Road street(Point a, Point b, float width = 12) {
 }
 // The car's street north from z = -200 to a crossroads at z = 100, then a street on nearly straight
 // ahead (2 degrees off), one turning off at 45 degrees and one to the west; `ahead` changes the straight
-// one (closed, narrow), `crossroads` false leaves the car's street a dead end.
+// one (closed, narrow, its lanes each way and its median, drawn from its far end), `crossroads` false leaves
+// the car's street a dead end.
 struct Layout {
     bool crossroads = true, closedAhead = false, narrowAhead = false, deckUnder = false,
          wrongWayAhead = false;
+    // The straight one's lanes away from the crossroads and toward it, its median and its width.
+    int aheadAway = 1, aheadToward = 1;
+    float aheadMedian = 0, aheadWidth = 12;
+    // Drawn from its far end to the crossroads (its forward lanes toward the crossroads).
+    bool aheadReversed = false;
 };
 City checkpointCity(const Layout& layout) {
     std::vector<Road> roads{street({0, -200}, {0, 100})};
@@ -44,9 +53,13 @@ City checkpointCity(const Layout& layout) {
         roads.front().y0 = roads.front().y1 = 8;
     }
     if (layout.crossroads) {
-        auto ahead = street({0, 100}, {17.5f, 600});
+        const Point crossing{0, 100}, far{17.5f, 600};
+        auto ahead = layout.aheadReversed ? street(far, crossing) : street(crossing, far);
         ahead.closure = layout.closedAhead ? 1 : 0;
-        ahead.width = layout.narrowAhead ? CHECKPOINT_ROUTE_minWidth - 1 : 12;
+        ahead.width = layout.narrowAhead ? CHECKPOINT_ROUTE_minWidth - 1 : layout.aheadWidth;
+        ahead.forward = layout.aheadReversed ? layout.aheadToward : layout.aheadAway;
+        ahead.backward = layout.aheadReversed ? layout.aheadAway : layout.aheadToward;
+        ahead.median = layout.aheadMedian;
         // One way, toward the crossroads: the walk may not go on along it.
         if (layout.wrongWayAhead)
             ahead.forward = 0;
@@ -294,6 +307,66 @@ void checkCheckpointPlaced(const Catalog& catalog) {
     }
 }
 
+void checkCheckpointLanes(const Catalog& catalog) {
+    // The 検問 across the half the car drives in, as wide as that half's own lanes: on a 2+1 street driven
+    // toward its two lanes and toward its one (drawn either way round), on a divided street and on a
+    // one-way one. Measured against the lanes the traffic drives in (Road::laneOffset ± half a lane): the
+    // board, the lamps and the taper's first cone stand their CHECKPOINT_LAYOUT kerb gaps in from the
+    // left kerb, and no piece, nor the officer or the patrol car, stands outside that half's carriageway.
+    struct Case {
+        int away, toward;
+        bool reversed;
+        float median, width;
+        const char* what;
+    };
+    for (const auto& c :
+         {Case{2, 1, false, 0, 12, "toward the two lanes of a 2+1 street"},
+          Case{1, 2, false, 0, 12, "toward the one lane of a 2+1 street"},
+          Case{1, 2, true, 0, 12, "toward the one lane, the street drawn the other way"},
+          Case{2, 2, false, 2, 17, "on a divided street"}, Case{2, 0, false, 0, 12, "on a one-way street"}}) {
+        Layout layout;
+        layout.aheadAway = c.away;
+        layout.aheadToward = c.toward;
+        layout.aheadReversed = c.reversed;
+        layout.aheadMedian = c.median;
+        layout.aheadWidth = c.width;
+        const auto city = checkpointCity(layout);
+        Game game(catalog, city);
+        toStageThree(game, city);
+        const auto& cp = game.police.checkpoint;
+        require(cp && cp->site.along.z > .99f, string("the fixture: the 検問 straight on, ") + c.what);
+        const auto hit = city.graph.locate(cp->site.at, 20, cp->site.along, 0);
+        require(bool(hit), string("the fixture: the 検問 on a street, ") + c.what);
+        const auto& road = city.graph.roads[size_t(hit.step.edge)];
+        const int sign = dot(road.direction(), cp->site.along) > 0 ? 1 : -1;
+        require(road.lanes(sign) == c.away, string("the fixture: the lanes the car drives in, ") + c.what);
+        const Point side = left(road.direction(sign));
+        const auto lateral = [&](Point q) { return dot(q - road.a, side); };
+        const float lane = road.laneWidth(sign);
+        const float kerb = road.laneOffset(sign, 0) + lane / 2;
+        const float inner = road.laneOffset(sign, road.lanes(sign) - 1) - lane / 2;
+        constexpr float slack = 1e-3f;
+        const auto onHalf = [&](Point q) { return lateral(q) > inner - slack && lateral(q) < kerb + slack; };
+        using Kind = CheckpointPiece::Kind;
+        const auto& pieces = cp->pieces;
+        const auto board = std::ranges::find(pieces, Kind::sign, &CheckpointPiece::kind);
+        require(std::abs(kerb - lateral(board->p) - CHECKPOINT_LAYOUT_signKerb) < slack,
+                string("the board stands signKerb in from the kerb, ") + c.what);
+        for (const auto& piece : pieces) {
+            const bool isLamp = piece.kind == Kind::lamp;
+            if (isLamp)
+                require(std::abs(kerb - lateral(piece.p) - CHECKPOINT_LAYOUT_lampKerb) < slack,
+                        string("a lamp stands lampKerb in from the kerb, ") + c.what);
+            require(onHalf(piece.p),
+                    string("every piece is on the car's half of the carriageway, ") + c.what);
+        }
+        require(std::abs(kerb - lateral(pieces.front().p) - CHECKPOINT_LAYOUT_taperKerb) < slack,
+                string("the taper starts taperKerb in from the kerb, ") + c.what);
+        require(onHalf(cp->site.officer()) && onHalf(cp->site.carSpot()),
+                string("the officer and the patrol car on that half too, ") + c.what);
+    }
+}
+
 void checkCheckpointPlay(const Catalog& catalog) {
     const auto city = checkpointCity({});
     // Stopping in the zone ends it at the 検問; the stop's end takes it down.
@@ -401,6 +474,130 @@ void checkHeliInGame(const Catalog& catalog) {
                 "hidden from the helicopter, the car gets away from the units far off");
     }
 }
+
+// The rotor's voice (SirenVoice with `rotor`): ROTOR_TONE_HZ, steady, by its zero crossings over 2 s (a 40 ms
+// window as the siren's check uses holds one of its cycles).
+void checkRotorVoice() {
+    constexpr float rate = 48000;
+    constexpr double window = 2;
+    SirenVoice voice(rate, true);
+    for (int i = 0; i < int(rate / 4); ++i)
+        voice.next(1);
+    int crossings = 0;
+    float last = voice.next(1);
+    for (int i = 1; i < int(window * rate); ++i) {
+        const float sample = voice.next(1);
+        crossings += (sample >= 0) != (last >= 0) ? 1 : 0;
+        last = sample;
+    }
+    const float hz = float(crossings) / 2 / float(window);
+    require(std::abs(hz - ROTOR_TONE_HZ) < ROTOR_TONE_HZ * .05f, "the rotor plays ROTOR_TONE_HZ, steady");
+    SirenVoice nearer(rate, true);
+    int faster = 0;
+    float before = nearer.next(1.2f);
+    for (int i = 1; i < int(window * rate); ++i) {
+        const float sample = nearer.next(1.2f);
+        faster += (sample >= 0) != (before >= 0) ? 1 : 0;
+        before = sample;
+    }
+    require(faster > crossings, "the Doppler factor raises it as it comes");
+}
+
+// What Police::render puts in the frame and objectsFor draws of it, by day and by night: the 検問's pieces as
+// props of their models (the red lamps lit by lights.x as checkpointLamp blinks), the officer standing in
+// the dress of the month with the light in the hand of one of the baked poses, the helicopter's body,
+// rotors and searchlight; at night on station, the searchlight's lens lit, turned to the car and its pool
+// on the street, and none of that by day or on the way in. The rotor is heard while the helicopter is up,
+// at the gain of a siren that far off, and not before nor once it is gone.
+void checkStageThreeDrawn(const Catalog& catalog, const Assets& assets) {
+    const auto city = checkpointCity({});
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    {
+        Game game(catalog, city);
+        fresh(game);
+        game.update(dt);
+        require(!game.rotor() && !game.frame().heli && game.frame().props.empty(),
+                "before stage 3 nothing of it is drawn or heard");
+    }
+    for (const bool dark : {false, true}) {
+        const string when = dark ? " (night)" : " (day)";
+        Game game(catalog, city);
+        game.prefs.clock = dark ? 21.25f : 13.f;
+        toStageThree(game, city);
+        require(Police::night(game) == dark, "the fixture: the hour" + when);
+        const auto& cp = *game.police.checkpoint;
+        auto frame = game.frame();
+        std::map<string, int> props;
+        for (const auto& prop : frame.props) {
+            ++props[prop.model];
+            const bool isLamp = prop.model == "checkpointLamp";
+            const float glow = isLamp ? checkpointLamp(double(game.seconds) * 1000) : 0.f;
+            require(prop.lights.x == glow,
+                    "the red lamps glow as checkpointLamp blinks, nothing else" + when);
+        }
+        require(props["checkpointCone"] == int(CHECKPOINT_LAYOUT_taperCones) + 2 &&
+                    props["checkpointConeBar"] == 1 && props["checkpointSign"] == 1 &&
+                    props["checkpointLamp"] == 2 && props.size() == 4,
+                "the frame puts down the cones, the bar, the board and the two lamps" + when);
+        const string dress = string("officer-") + name(cp.dress);
+        const auto officer = std::ranges::find(frame.walkers, dress, &WalkerPose::model);
+        require(officer != frame.walkers.end() && officer->wave >= 0 && officer->wave < wavePoses &&
+                    officer->glow == batonLight(dark) && distance(officer->p, cp.site.officer()) < 1e-3f,
+                "the officer stands in the dress of the month, waving, the light as bright as the hour says" +
+                    when);
+        require(frame.heli && !frame.heli->searchlight && !frame.spotlight && frame.heli->lights.w == 0,
+                "the helicopter on its way in is drawn, its searchlight off" + when);
+        // From beside the officer: the walkers and the props are drawn within their reach of the eye.
+        frame.camera.eye = xyz(cp.site.officer() - cp.site.along * 8, cp.officerHeight + 2);
+        Instances objects;
+        objectsFor(objects, scene, city, frame, assets.textures);
+        const string upper = dress + "-upper-" + std::to_string(officer->wave);
+        require(std::ssize(objects[dress]) == 1 && std::ssize(objects[upper]) == 1,
+                "objectsFor draws the officer and the upper body of that pose" + when);
+        require(std::ssize(objects["checkpointBaton"]) == 1 &&
+                    objects["checkpointBaton"].front().lights.x == officer->glow,
+                "and the light in the hand, glowing" + when);
+        require(std::ssize(objects["checkpointCone"]) == props["checkpointCone"] &&
+                    std::ssize(objects["checkpointLamp"]) == 2 &&
+                    std::ssize(objects["checkpointSign"]) == 1 &&
+                    std::ssize(objects["checkpointConeBar"]) == 1,
+                "and every piece of the 検問" + when);
+        for (const string part : {"heliBody", "heliMainRotor", "heliTailRotor", "heliSearchlight"})
+            require(std::ssize(objects[part]) == 1, "and the helicopter's " + part + when);
+
+        require(runUntil(game, 30, [&] { return game.police.heli.state == HeliState::orbit; }),
+                "the fixture: on station" + when);
+        frame = game.frame();
+        const bool pool = frame.spotlight.has_value() && frame.heli && frame.heli->searchlight.has_value();
+        require(pool == dark, "on station the searchlight shines on the car at night only" + when);
+        require(frame.heli && frame.heli->lights.w == (dark ? HELI_LAMPS_lens : 0.f),
+                "its lens lit at night only" + when);
+        if (dark) {
+            const Point lit{frame.spotlight->x, frame.spotlight->z};
+            require(
+                distance(lit, game.police.chase->lastSeen) < 1e-3f &&
+                    std::abs(frame.spotlight->y - (frame.heli->searchlight->y + SPOT_RADIUS)) < 1e-3f &&
+                    distance(Point{frame.heli->searchlight->x, frame.heli->searchlight->z}, lit) < 1e-3f,
+                "the searchlight turned to where the car was last seen, its pool's lamp SPOT_RADIUS over it");
+        }
+
+        const auto& car = game.driver.car;
+        const auto heard = game.police.rotor(car.p, car.height, heading(car.yaw), {});
+        const auto& h = game.police.heli.position;
+        const float d = std::hypot(distance(Point{h.x, h.z}, car.p), h.y - car.height);
+        require(heard && std::abs(heard->distance - d) < 1e-2f && heard->gain == sirenGain(heard->distance) &&
+                    std::abs(heard->hz - ROTOR_TONE_HZ * heard->doppler) < 1e-3f,
+                "the rotor is heard as far off as the helicopter is, at a siren's gain" + when);
+        require(game.rotor().has_value(), "and the game hears it" + when);
+        game.police.end(game, End::escaped);
+        require(runUntil(game, 120, [&] { return !game.police.heli.active(); }),
+                "the fixture: the helicopter gone" + when);
+        frame = game.frame();
+        require(!game.rotor() && !frame.heli && !frame.spotlight && frame.props.empty() &&
+                    std::ranges::find(frame.walkers, dress, &WalkerPose::model) == frame.walkers.end(),
+                "once it is over nothing of it is drawn or heard" + when);
+    }
+}
 } // namespace
 
 void checkStageThree(const Catalog& catalog) {
@@ -408,6 +605,7 @@ void checkStageThree(const Catalog& catalog) {
     checkCheckpointLayout();
     checkOfficerBody();
     checkCheckpointPlaced(catalog);
+    checkCheckpointLanes(catalog);
     checkCheckpointPlay(catalog);
     checkHeliInGame(catalog);
 }
@@ -443,4 +641,29 @@ void checkStageThreeModels(const Catalog& catalog, const Assets& assets) {
             require(assets.models.contains(model + "-upper-" + std::to_string(pose)),
                     "every pose of the wave is baked");
     }
+    // The lamps read as the lamps the instance's lights light (Assets.cpp propLampOf): the helicopter's four
+    // kinds, the 検問's red lamps and the officer's light; the board's face is its painted layer and does
+    // not glow on its own (pursuitScene.ts: a plain material with the picture as its map).
+    const auto kinds = [&](const string& part) {
+        std::set<uint32_t> out;
+        for (const auto& vertex : assets.models.at(part).vertices)
+            out.insert(vertex.kind);
+        return out;
+    };
+    std::set<uint32_t> heli;
+    for (const string part : {"heliBody", "heliMainRotor", "heliTailRotor", "heliSearchlight"})
+        heli.merge(kinds(part));
+    for (const auto lamp : {PropLampX, PropLampY, PropLampZ, PropLampW})
+        require(heli.contains(uint32_t(lamp)), "the helicopter's lamps each read as their PropLamp");
+    require(kinds("checkpointLamp").contains(uint32_t(PropLampX)) &&
+                kinds("checkpointBaton").contains(uint32_t(PropLampX)),
+            "the red lamps and the officer's light glow by lights.x");
+    const auto& board = assets.models.at("checkpointSign").vertices;
+    const bool painted = std::ranges::any_of(board, [](const Vertex& v) { return v.texture != 0; });
+    const bool glowing = std::ranges::any_of(board, [](const Vertex& v) {
+        return v.kind == uint32_t(Sign) || v.kind == uint32_t(LitSign) || v.kind == uint32_t(Light);
+    });
+    require(painted && !glowing, "the board's face shows its picture and gives no light of its own");
+    checkRotorVoice();
+    checkStageThreeDrawn(catalog, assets);
 }

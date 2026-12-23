@@ -41,6 +41,10 @@ verified:
       by: "process:drive-tests checkStageThree・checkStageThreeModels、ctest police-chase-api（police-chase.jsonl）、Metal の撮影（検問の昼と夜・看板・警察官・ヘリ・夜の光だまり）",
       at: 2026-12-24T00:00:00Z,
     }
+  - {
+      by: "process:B6 のレビュー対応。drive-tests --check-stage-three（2+1 車線・分離帯・一方通行の検問の幅、frame と objectsFor の資材・警察官・光だまり、灯の材質、ローター）と、検査の対象を 1 つずつ壊すと落ちること、body.ts を書き換えた cmake -P、Metal の撮影（ヘリの近く・夜の光だまりの有り無し・看板）",
+      at: 2026-12-24T00:00:00Z,
+    }
 sources:
   - { resource: src/game/pursuitEscalation.ts }
   - { resource: src/game/pursuitLaw.ts }
@@ -466,7 +470,7 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 
 - 状態は off・in・orbit・out（Heli.state）。段階 3 で enter: 定位置（heliStation: 車の進行方向 HELI.ahead 先・HELI.alt 上・左右に HELI.sway）の HELI.from 先、HELI_FLIGHT.enterClimb 上から飛んで来る（飛び去り中なら引き返す）。stepHeli で寄り、HELI.arrive 以内で orbit。追跡の終わり（finish）で leave、HELI_FLIGHT.goneM 離れたら off。追跡が無い間も Police::direct が毎回進める（飛び去るため）。
 - 機首は HELI_FLIGHT.noseMps より速いと進行方向、定位置では車へ。前傾は速さ / pitchMps（最大 pitchMax）。主ローターは毎秒 ROTOR_HZ 回転、尾部は TAIL_ROTOR_RATIO 倍。灯は heliLamps（HELI_LAMPS: 衝突防止灯・ストロボの二度光り・航法灯・サーチライトのレンズ）。
-- 見通し（Police::heliSight）: HELI_SIGHT_MS ごとに、機体（+ EYE_HEIGHT）から車（+ SIGHT_LINE.target）まで SIGHT_LINE.short 手前までを 2 m おきに City::blocked（半径 1 m）で調べ、車の上に屋根（tunnelRoof、車の上の高架）があれば見えない。見えている間は inSight で lastSeen を更新し、Escalation の heliSees で逃げ切りにならない。Web は物理の固定コライダーへ 1 本の光線を飛ばすが、Mac には物理の世界が無いので、壁の線分に 2 m おきの点が 1 m 以内に来るかで見る（線が横切る壁は必ず拾う）。
+- 見通し（Police::heliSight）: HELI_SIGHT_MS ごとに、機体（+ EYE_HEIGHT）から車（+ SIGHT_LINE.target）まで SIGHT_LINE.short 手前までを 2 m おきに City::blocked（半径 1 m）で調べ、車の上に屋根（tunnelRoof、車の上の高架）があれば見えない。見えている間は inSight で lastSeen を更新し、Escalation の heliSees で逃げ切りにならない。Web は物理の固定コライダーへ 1 本の光線を飛ばすが、Mac には物理の世界が無いので、壁の線分に 2 m おきの点が 1 m 以内に来るかで見る（線が横切る壁は必ず拾う）。City::blocked は建物の壁だけでなく、電柱（UtilityPoles）・オービスの柱（Orbis）・路肩の物（Kerbside）・橋脚（Expressway）の壁も返し、半径 1 m で太らせるので、Web より遮られやすい（細い柱 1 本が線に掛かっても見えない）。逆に、車の真上以外の高架の床版と地形は見ない（Web の固定コライダーには地形が入る）。逃げ切りは 40 秒続けて見えないことが条件なので、柱の一瞬の遮りは遊びにほとんど響かない。
 - 夜（Police::night: daylightAt(時刻).night > PURSUIT_NIGHT_FACTOR）に orbit なら、サーチライトのレンズを点け、車の位置の SPOT_RADIUS 上に 1 灯（Frame::spotlight、gatherLights の先頭）を置いて路面に光だまりを出す。Drive.metal の灯は高さぶんの範囲をほぼ一様に照らすので、高さを SPOT_RADIUS にすると Web の半径 7 m の円盤に近い広さになる。光の円錐と加算合成の円盤は描かない（Render.cpp・GpuDriven.cpp に加算のパスが無い、計画どおり）。
 - 丸の内二丁目の同梱道路の出発地では、定位置が左右に振れる間はヘリが丸の内の高い建物の陰になり、sees は false のまま（Web の HELI のコメントの「高い建物がときどき隠す」と同じ）。左右の振れが 0 に戻る頃（約 26 秒）に追従カメラの上端近くに小さく映る。
 
@@ -474,8 +478,8 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 
 - 自車が地上に無ければ置かない（Web は nearestOnSurface で車の乗っている面を探し、それが isOnGround でなければ置かない）。Mac は車の下の道の形（Game::form が Street か Embankment）、game.deck・streetBridge・driver.layer で同じことを見る（高架・橋・切り通し・トンネルでは置かない）。
 - 道は Graph の chain（交差点から交差点、Web の Segment）でたどる。車の道の chain の残りを travelled にし、交差点ごとに出口（高架でない・幅員（envelope、Web の line.width）CHECKPOINT_ROUTE.minWidth 以上・通行止めでない・一方通行なら入れる向き（roads.ts exits）、同じ chain は除く）のうち入る向きと最もまっすぐなものを選ぶ。travelled + その chain の長さが CHECKPOINT_AHEAD.min 以上になった chain に、min − travelled + past（endMargin〜長さ − endMargin）の所で置く。足りなければ travelled を足し、max を超えたら置かない。手数は CHECKPOINT_ROUTE.steps まで。行き止まりでは置かない: Web の exits は行き止まりで来た道を返すので、Web は引き返して車の後ろに置いてしまう（Mac の違い）。Mac の Road は曲がり角ごとに切れているので、Road ではなく chain で数えないと 30 手で 420 m に届かない。
-- 中心は、対面通行なら中心線（Road::centreLine）、一方通行なら車道の右端。走る側の幅（laneSpan の半分、一方通行は全部）を halfWidth（最小 CHECKPOINT_ROUTE.minHalf）とする。資材の位置は CheckpointSite::pieces（CHECKPOINT_LAYOUT: コーン 5 本のテーパー、コーン 2 本とバー、看板、赤色灯 2 基）、警察官（officer）、パトカー（carSpot・carYaw）、区域（contains）。高さは置いたときに 1 回だけ Game::footHeight で読む。
-- 車線をふさぐパトカーは、SPOT_CLEAR_M 以内に他の車・自車・駐車中の自車が無ければ、B3 の addCar で置く本物の巡回車（Kind::patrol、ticketing で held、managed、追跡の unitIds）。当たれば B4 の体当たりの判定が掛かり、追跡の最寄りの距離にも入る（Web と同じ）。逃げ切りでは他の車と一緒に巡回に戻り、停止の終わりで走り去る。
+- 中心と幅は、置く所の道で車が走る向きの車線そのもの（travelHalf: その向きの車線数 × その向きの車線幅）から決める。中心はその車線の内側の端（対面通行なら中心線、中央分離帯があれば分離帯の縁、一方通行なら車道の右端）、幅は左の縁石まで（最小 CHECKPOINT_ROUTE.minHalf）を halfWidth とする。Web は Segment が両方向で同じ車線数で分離帯も無いので、軸を中心に車道の半分を取る。Mac の道は前後で車線数が違う（OSM の車線ヒント、2+1 など）ことと分離帯があることがあり、Web と同じ半分を取ると、1 車線側では看板・赤色灯・最初のコーンが車道の端より 1.2〜1.5 m 外（歩道）に、2 車線側では看板と赤色灯が左車線の中（縁石から約 2.3 m）に立っていた（レビューの指摘。式で確かめ、drive-tests の 2+1 車線の道で落ちることも確かめた）。資材の位置は CheckpointSite::pieces（CHECKPOINT_LAYOUT: コーン 5 本のテーパー、コーン 2 本とバー、看板、赤色灯 2 基）、警察官（officer）、パトカー（carSpot・carYaw）、区域（contains）。高さは置いたときに 1 回だけ Game::footHeight で読む。
+- 車線をふさぐパトカーは、SPOT_CLEAR_M 以内に他の車・自車・駐車中の自車が無ければ、B3 の addCar で置く本物の巡回車（Kind::patrol、ticketing で held、managed、追跡の unitIds）。当たれば B4 の体当たりの判定が掛かり、追跡の最寄りの距離にも入る（Web と同じ）。終わり方は Web と違う: Web は release・giveUp から cruise で走り出すが、Mac の横向きに置いた車は経路を引けない。逃げ切り（end=escaped）でも停止の終わり（stop_end の約 0.2 秒後）でも、自車の視界の外なら `police_off_duty reason=no_route`（置いた位置のまま）を出して消え、視界の内なら Police.cpp の規則どおり横向きのまま残り、BLOCKED_GIVE_UP の後に引き直す（目の前では消えない）。レビューで同梱道路の段階 3 から観測した（unitId 160、x=112.4・z=−118.5）。police-chase.jsonl でも、停止の終わり（stop-over）に検問のパトカー（unitId 155）が置いた位置（x=112.4・z=−118.5）で `police_off_duty reason=no_route` を出した。走り去らせるには、手放す前に車を車線の向きへ直してから経路を引く必要がある（未対応）。
 - 区域で止まると Escalation の atCheckpoint で checkpoint で終わる。警察官へ向かって AT_OFFICER の速さ・向き・距離で走ると公務執行妨害を 1 回（checkOfficer、追跡ごと）。
 - 片付け: 逃げ切り（finish の escaped）、停止の終わり（endStop）、Police::clear。ワールド座標で持つので changeCity をまたいで残る。
 - 無線 radio.heli と radio.checkpoint、字幕 notify.heli と notify.checkpoint（Mac の字幕は 1 行なので 2 つを「　」でつなぐ）、ログ `pursuit_checkpoint`（`aheadM`・`durationUs`、置けたパトカーの `unitId`）を `pursuit_stage:3` の前に出す。TV の速報と Y の投稿は無い（Mac に無い）。
@@ -483,9 +487,9 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 ### 見た目（Frame の props・heli・spotlight、Assets.cpp、Drive.metal）
 
 - Frame に `props`（検問のコーン・バー・看板・赤色灯: model・matrix・tint・lights）、`heli`（機体の行列・ローターの角度・サーチライトの向き先・灯）、`spotlight` を足した。リプレイの輪は Frame を写すので、ヘリと検問もリプレイに映る。
-- モデルは Import::bare でノードを自分の位置・回転なしに読み（Web の put はクローンの position と rotation を置き換える）、ノードの位置は Materials::pivots に残す（ローターとサーチライトはそこを軸に回す）。検問の看板の面（SignFace）は GuideArt.cpp の paintCheckpointSign（CoreText、HiraginoSans-W9 で「検問中」を縦に 1 字ずつ、白地と赤の枠）を 512 px の層にして貼る。案内標識の頁（firstGuide）より前に足す。
+- モデルは Import::bare でノードを自分の位置・回転なしに読み（Web の put はクローンの position と rotation を置き換える）、ノードの位置は Materials::pivots に残す（ローターとサーチライトはそこを軸に回す）。検問の看板の面（SignFace）は GuideArt.cpp の paintCheckpointSign（CoreText、HiraginoSans-W9 で「検問中」を縦に 1 字ずつ、白地と赤の枠）を 512 px の層にして貼る。案内標識の頁（firstGuide）より前に足す。面の種類は Matte（自分では光らない）。最初は案内標識と同じ Sign にしていて、夜に反射材のように光ってにじんでいた。Web の看板は map と roughness だけの MeshStandardMaterial で emissive を持たない。
 - 灯は Surface に PropLampX・Y・Z・W を足し（Drive.metal の enum の末尾、既存の番号は変えない）、頂点の色を glb の emissiveFactor にして、インスタンスの lights の x〜w で光らせる（ヘリは衝突防止灯 x・ストロボ y・航法灯 z・サーチライトのレンズ w、検問は赤色灯と誘導灯が x）。Web は材質ごとに emissiveIntensity を変えるが、Mac の 1 体の 4 種の灯を別々に光らせるには Object の lights の 4 成分を使うしかない。
-- 警察官（police.glb）は一枚皮の体（Upper・UpperSummer・Lower）を第 2 UV の関節と割合で曲げる（body.ts）。計画は「UpperArm・Forearm などのノードを回す」としていたが、今の police.glb にその部品は無い。Object は 96 バイトで関節の行を載せられないので、読み込み時に CPU で body.ts と同じ式（関節ごとの上と自分の回転を割合で混ぜて回す）で曲げ、立ち姿（STANDING）と誘導灯の振り（BATON_WAVE）の wavePoses（16）通りを焼いておき、毎フレームは振りの位相に近い 1 つを描く。誘導灯は同じ位相の前腕の枠に BATON_GRIP で持たせるので、手から離れない。服装は police.glb の scene extras の variants（BASE_FOOT と各服装の表示ノード）と colors（夏服のシャツとズボン、交通整理以外の素手）で、服装ごとに色を焼いたモデルを作る（officer-traffic・officer-summer）。地域の服装と白バイ隊員は B7 で足す。Import の人の材質名の上書き（Shirt を Clothing にするなど）は police.glb と police_rider.glb には掛けない。
+- 警察官（police.glb）は一枚皮の体（Upper・UpperSummer・Lower）を第 2 UV の関節と割合で曲げる（body.ts）。計画は「UpperArm・Forearm などのノードを回す」としていたが、今の police.glb にその部品は無い。Object は 96 バイトで関節の行を載せられないので、読み込み時に CPU で body.ts と同じ式（関節ごとの上と自分の回転を割合で混ぜて回す）で曲げ、立ち姿（STANDING）と誘導灯の振り（BATON_WAVE）の wavePoses（32）通りを焼いておき、毎フレームは振りの位相に近い 1 つを描く。誘導灯は同じ位相の前腕の枠に BATON_GRIP で持たせるので、手から離れない。服装は police.glb の scene extras の variants（BASE_FOOT と各服装の表示ノード）と colors（夏服のシャツとズボン、交通整理以外の素手）で、服装ごとに色を焼いたモデルを作る（officer-traffic・officer-summer）。地域の服装と白バイ隊員は B7 で足す。Import の人の材質名の上書き（Shirt を Clothing にするなど）は police.glb と police_rider.glb には掛けない。
 - 服装は dressFor(月, 交通整理)。月は Game::moment() の日付から取る。計画は「API は 4 月に固定し police の month で変える」としていたが、API の日付はもともと固定（2026-06-15、夏服）で configure の date で変えられるので、別の値は足さなかった（police-chase.jsonl は date を 4 月にして交通整理を確かめる）。
 
 ### ローター音（Game::rotor、Sound.cpp）
@@ -498,17 +502,19 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 
 ### Web と違う所と理由
 
-| 所           | Web                                       | Mac                                                  | 理由                                     |
-| ------------ | ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
-| ヘリの見通し | 物理の固定コライダーへの光線 1 本         | 壁の線分に 2 m おきの点（半径 1 m）、屋根と上の高架  | Mac に物理の世界が無い                   |
-| サーチライト | 加算合成の円錐と路面の円盤                | 車の SPOT_RADIUS 上の 1 灯（光だまりだけ）           | 加算のパスが無い                         |
-| 行き止まり   | 来た道を引き返して車の後ろに置く          | 置かない                                             | 検問が車の後ろに立つのは意図に合わない   |
-| 道のたどり方 | Segment                                   | Graph の chain（同じ意味）                           | Road は曲がり角で切れている              |
-| 警察官の体   | シェーダーで関節ごとに曲げる              | 読み込み時に 16 通りを焼く                           | Object に関節の行が載らない              |
-| 服装の月     | 実際の日付（tokyoDate）                   | Game::moment()（デスクトップは起動日、API は固定日） | Mac のゲームの日付がそれ                 |
-| 字幕         | notify.heli と notify.checkpoint を別々に | 1 行につなぐ                                         | Mac の字幕は 1 行                        |
-| TV の速報・Y | 出す                                      | 出さない                                             | Mac に無い（⑤ ⑯ が口を用意してから結線） |
-| 灯の光らせ方 | 材質ごとの emissiveIntensity              | PropLampX〜W とインスタンスの lights                 | 1 体の 4 種の灯を別々に光らせる          |
+| 所                       | Web                                                           | Mac                                                                                                                     | 理由                                       |
+| ------------------------ | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| ヘリの見通し             | 物理の固定コライダーへの光線 1 本（地形・建物・ランドマーク） | 壁の線分に 2 m おきの点（半径 1 m）、屋根と上の高架。電柱・柱・路肩の物・橋脚も遮り、車の真上以外の床版と地形は遮らない | Mac に物理の世界が無い                     |
+| 検問の幅                 | 軸を中心に車道の半分                                          | 走る向きの車線そのもの（中心線・分離帯の縁から左の縁石まで）                                                            | Mac の道は前後で車線数が違い、分離帯もある |
+| 横向きのパトカーの終わり | release・giveUp から走り出す                                  | 経路が引けず、視界の外で no_route で離脱する                                                                            | 横向きの車から経路を引けない（未対応）     |
+| サーチライト             | 加算合成の円錐と路面の円盤                                    | 車の SPOT_RADIUS 上の 1 灯（光だまりだけ）                                                                              | 加算のパスが無い                           |
+| 行き止まり               | 来た道を引き返して車の後ろに置く                              | 置かない                                                                                                                | 検問が車の後ろに立つのは意図に合わない     |
+| 道のたどり方             | Segment                                                       | Graph の chain（同じ意味）                                                                                              | Road は曲がり角で切れている                |
+| 警察官の体               | シェーダーで関節ごとに曲げる                                  | 読み込み時に 32 通りを焼く（約 16 コマ/秒）                                                                             | Object に関節の行が載らない                |
+| 服装の月                 | 実際の日付（tokyoDate）                                       | Game::moment()（デスクトップは起動日、API は固定日）                                                                    | Mac のゲームの日付がそれ                   |
+| 字幕                     | notify.heli と notify.checkpoint を別々に                     | 1 行につなぐ                                                                                                            | Mac の字幕は 1 行                          |
+| TV の速報・Y             | 出す                                                          | 出さない                                                                                                                | Mac に無い（⑤ ⑯ が口を用意してから結線）   |
+| 灯の光らせ方             | 材質ごとの emissiveIntensity                                  | PropLampX〜W とインスタンスの lights                                                                                    | 1 体の 4 種の灯を別々に光らせる            |
 
 ### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
 
@@ -516,10 +522,13 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 - pursuitDirector.ts: 見通しの 500 → HELI_SIGHT_MS、setCheckpoint の 15・40・4・30・20・8・2.5 → CHECKPOINT_ROUTE
 - officer.ts: 夏服の 6〜9 月 → SUMMER_MONTHS、human.ts の立ち姿の 0.03・−0.03・−0.12 → STANDING、spatialAudio.ts のローターの 23 → ROTOR_TONE_HZ、main.ts の night の 0.35 → PURSUIT_NIGHT_FACTOR、lineOfSight の 0.6・3・2.5 → SIGHT_LINE
 - PursuitRules.cmake は human.ts の PIVOTS・officer.ts の BASE_FOOT と BODIES も読み、`baton.rotation.set(Math.PI, 0, 0)` と `f.setValueAtTime(ROTOR_TONE_HZ, t)` の形が変われば止まる。
+- body.ts の JOINTS と PARENT も読み（BODY_JOINTS・BODY_PARENT）、PursuitScene の関節の数と親子はそこから取る（Joint の名前の数と、肘は肩・膝は腰・足首は膝からという並びは static_assert で突き合わせる）。BodyPose の関節の並び（`[...arms, ...forearms, ...legs, ...shins, ...feet]`）、頂点の回し方（`normalize(mix(上, 自分, 割合))`）、曲げる中心（作った位置から今の位置へ）の形が変われば止まる。並びを入れ替えた・mix の順を入れ替えた・PARENT を 1 つ減らした body.ts で止まり、改行を入れただけでは止まらないことを cmake -P で確かめた。
 - tsc --noEmit と vitest（pursuit・pursuitDirector・officer・spatialAudio）が通ることを確かめた。
 
 ### 確かめたこと
 
-- native/tests/PursuitScene.cpp（drive-tests）: Heli は止まった車でも 50 km/h でも 30 秒以内に orbit、leave で out になり消える、呼ばれなければ off のまま。灯の点滅。CheckpointSite の資材の数と向き、区域の端、赤色灯の点滅、dressFor（4 月は交通整理、7 月は夏服）。body の曲げ（元の姿勢では動かない、前腕の頂点は前腕の枠に乗る、誘導灯は BATON_GRIP、振ると手が上がる、wavePose が 1 周期で回る）。十字路の街で検問が 220〜420 m 先のまっすぐな道に置かれ、パトカーは追跡の unitIds の ticketing の車、`pursuit_checkpoint` は 1 回、ヘリは in、無線に 2 件。行き止まり・高架の上では置かない、まっすぐが通行止めなら曲がる道に、幅 4 m 未満の道と逆向きの一方通行は選ばない、パトカーの場所に車があれば置かない、服装は日付の月。区域で止まると checkpoint、ヘリは out、停止の後に検問が片付く。警察官に速く近く向かうと公務執行妨害が 1 件だけ、遅いか離れていれば無し。ゲームの中でヘリが 30 秒以内に orbit、遮るものが無ければ見える、追従カメラから 15 度以下、frame に入る、逃げ切りでヘリは out・検問は片付き、やがて消える。全車が LOST_M の外で止まっていても、ヘリが見ていれば ESCAPE_HOLD_S[3] を過ぎても逃げ切りにならず、壁があると見えずに escaped になる。モデル（ヘリ 4 部品・検問 5 部品・軸・服装 2 種と振り 16 通り）。
+- native/tests/PursuitScene.cpp（drive-tests）: Heli は止まった車でも 50 km/h でも 30 秒以内に orbit、leave で out になり消える、呼ばれなければ off のまま。灯の点滅。CheckpointSite の資材の数と向き、区域の端、赤色灯の点滅、dressFor（4 月は交通整理、7 月は夏服）。body の曲げ（元の姿勢では動かない、前腕の頂点は前腕の枠に乗る、誘導灯は BATON_GRIP、振ると手が上がる、wavePose が 1 周期で回る）。十字路の街で検問が 220〜420 m 先のまっすぐな道に置かれ、パトカーは追跡の unitIds の ticketing の車、`pursuit_checkpoint` は 1 回、ヘリは in、無線に 2 件。行き止まり・高架の上では置かない、まっすぐが通行止めなら曲がる道に、幅 4 m 未満の道と逆向きの一方通行は選ばない、パトカーの場所に車があれば置かない、服装は日付の月。区域で止まると checkpoint、ヘリは out、停止の後に検問が片付く。警察官に速く近く向かうと公務執行妨害が 1 件だけ、遅いか離れていれば無し。ゲームの中でヘリが 30 秒以内に orbit、遮るものが無ければ見える、追従カメラから 15 度以下、frame に入る、逃げ切りでヘリは out・検問は片付き、やがて消える。全車が LOST_M の外で止まっていても、ヘリが見ていれば ESCAPE_HOLD_S[3] を過ぎても逃げ切りにならず、壁があると見えずに escaped になる。モデル（ヘリ 4 部品・検問 5 部品・軸・服装 2 種と振り 32 通り）。
+- レビュー対応で足した検査（drive-tests。`drive-tests <Resources> --check-stage-three` で段階 3 だけ回せる）: 2+1 車線の道を 2 車線側・1 車線側（道を逆向きに描いた場合も）、中央分離帯のある道、一方通行で、看板・赤色灯・最初のコーンが走る側の左の縁石から CHECKPOINT_LAYOUT の距離に立ち、どの資材も警察官もパトカーも走る側の車道（Road::laneOffset ± 車線の半分）の内にある。段階 3 の frame に資材がコーン 7・バー 1・看板 1・赤色灯 2 だけ出て赤色灯の lights.x が checkpointLamp、警察官が officer-<服装> で wave 0〜31・glow が batonLight、objectsFor が警察官と振りの上半身・誘導灯（光る）・資材・ヘリの 4 部品を出す。夜の orbit だけでサーチライトのレンズと向き先と光だまり（lastSeen の SPOT_RADIUS 上）が立ち、昼と in では立たない。ヘリと検問の灯の材質が PropLampX〜W、看板の面が層の絵を持ち光らない。ローターは約 23 Hz の一定の音（2 秒の零交差）で、ドップラーで上がる。Police::rotor は段階 3 の前と飛び去った後は無く、居る間は 3 次元の距離と sirenGain。終わった後は何も描かず鳴らさない。資材の push_back・光だまり・propLampOf・rotor・SirenVoice の rotor・誘導灯の glow・幅の式を 1 つずつ壊すと、それぞれの検査が落ちることを確かめた。
 - ctest police-chase-api に police-chase.jsonl を足した: 夜・4 月で段階 3、ヘリ in、検問 aheadM 220〜440・交通整理、無線の列 2 以上、until で orbit（約 12 秒）、heightM 70〜90、rotorM、end=checkpoint で lastEnd checkpoint・ヘリ out・停止の pursuitEnd checkpoint、停止の後に検問が null。ログの順（pursuit_stage:2 → pursuit_checkpoint → pursuit_stage:3 → pursuit_end:checkpoint → 停止）と再生で全要求の state が一致する。
 - 撮影（Metal、丸の内二丁目の同梱道路、昼と夜）: 検問のコーンのテーパー・バー・看板（「検問中」が正しい向き）・赤色灯・夏服の警察官が誘導灯を右手で振る・横向きのパトカー（灯が点く）。夜は赤色灯と誘導灯が赤く光る。ヘリは機体・ローター・灯が描かれ（上空からの視点）、追従カメラの上端近くに小さく映る。夜は車の位置の路面に光だまり。画像に実在の標章・組織名は無い（パトカーの「PATROL」はモデル自身の文字）。
+- レビュー対応の撮影（Metal、同梱道路、4 月、out/drive --api で state.police.heli.at の南東 40 m・12 m 上から）: 昼も夜も機体・5 枚の主ローター・尾部ローター・前傾が描かれる。夜の orbit で車の 18 m 南・30 m 上から撮ると車のまわりに光だまりがあり、end=escaped の 1 秒後の同じ視点では消える（車のまわりの 600 × 300 px の平均輝度 0.368 → 0.306）。夜の看板（checkpoint.views.board）は白地が周りの路面と同じように暗く、Sign のときのにじみは無い。
