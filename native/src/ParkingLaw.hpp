@@ -9,6 +9,12 @@ namespace tokyo {
 // decks included (parkingBan lets them off). Not as main.ts asks roadGraph.nearest: that takes the
 // horizontally nearest of the ground-level streets alone, whatever their height.
 Match parkedRoad(const Graph& graph, const Pose& car, int layer);
+// Why a car at `m` may not stop there (main.ts noStoppingAt, 第44条): within NO_STOPPING_M of a junction's
+// side edge, of a crosswalk, or on a street with the 駐停車禁止 規制 (符号 65) in force at `at`.
+struct NoStopping {
+    bool junction = false, crossing = false, posted = false;
+};
+NoStopping noStoppingAt(const City& city, const Match& m, RuleClock at);
 // parkingPlace (src/main.ts): 駐停車禁止 (第44条: within NO_STOPPING_M of a junction's side edge or of a
 // crosswalk, or a 規制 of 符号 65), 駐車禁止 (符号 115), or none where a car may be left or `m` is no
 // carriageway of a street (a deck or a connector of the expressway is none; an underpass is one).
