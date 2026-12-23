@@ -6263,6 +6263,7 @@ int main(int argc, char** argv) try {
     checkRainRate();
     checkRainGlass();
     checkPursuit(catalog);
+    checkOrbis(catalog);
     checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
