@@ -13,6 +13,10 @@ constexpr float radian = 2 * pi / rate;
 // AVSpeechUtteranceDefaultSpeechRate, the voice's own pace. Why the value and not the symbol: the framework
 // is reached through the runtime (Runtime.hpp), which reads no C constants.
 constexpr float defaultRate = .5f;
+// The police sirens played: the nearest two (Game::sirens). Why not one voice per unit as the Web's emitters:
+// a 緊急配備 brings three units at most, and behind the nearest two by the inverse law the third adds little
+// but another oscillator and filter on the audio thread.
+constexpr size_t sirenVoices = 2;
 struct Mix {
     std::atomic<float> gain = 0, rpm = 0, speed = 0, rain = 0, horn = 0, skid = 0, traffic = 0, load = 0;
     std::atomic<int> blink = 0;
@@ -20,6 +24,8 @@ struct Mix {
     std::atomic<int> stamp = 0;
     std::atomic<bool> stampSevere = false;
     std::atomic<float> thudGain = 0;
+    // Each siren voice's level (sirenGain × the volume), Doppler factor and pan (-1 left to 1 right).
+    std::array<std::atomic<float>, sirenVoices> sirenGain{}, sirenPitch{}, sirenPan{};
 };
 } // namespace
 struct Sound::Impl {
@@ -35,6 +41,9 @@ struct Sound::Impl {
     float thudTime = -1;
     bool thudSevere = false;
     bool speaking = false;
+    // The audio thread's siren voices and their eased levels (no click as one comes or goes).
+    std::array<pursuit::SirenVoice, sirenVoices> sirens{pursuit::SirenVoice(rate), pursuit::SirenVoice(rate)};
+    std::array<float, sirenVoices> sirenLevel{};
     // The main thread's: the number of the last stamp handed to the audio thread.
     int thudded = -1;
     float noise() {
@@ -55,8 +64,25 @@ struct Sound::Impl {
             thudSevere = mix.stampSevere;
             thudTime = 0;
         }
+        std::array<float, sirenVoices> sirenTarget{}, sirenPitch{}, sirenLeft{}, sirenRight{};
+        for (size_t v = 0; v < sirenVoices; ++v) {
+            sirenTarget[v] = mix.sirenGain[v];
+            sirenPitch[v] = mix.sirenPitch[v];
+            // An equal-power pan, as a PannerNode's sound straight to one side keeps its loudness.
+            const float angle = (clamp(float(mix.sirenPan[v]), -1.f, 1.f) + 1) * pi / 4;
+            sirenLeft[v] = std::cos(angle);
+            sirenRight[v] = std::sin(angle);
+        }
         for (int i = 0; i < samples; ++i) {
             volume += (gain - volume) * .003f;
+            std::array<float, 2> siren{};
+            for (size_t v = 0; v < sirenVoices; ++v) {
+                sirenLevel[v] += (sirenTarget[v] - sirenLevel[v]) * .003f;
+                const bool audible = sirenLevel[v] > 1e-5f;
+                const float tone = audible ? sirens[v].next(sirenPitch[v] > 0 ? sirenPitch[v] : 1.f) : 0.f;
+                siren[0] += tone * sirenLevel[v] * sirenLeft[v];
+                siren[1] += tone * sirenLevel[v] * sirenRight[v];
+            }
             rpm += (engine - rpm) * .00055f;
             enginePhase += radian * rpm / 60;
             if (enginePhase > 2 * pi)
@@ -93,7 +119,8 @@ struct Sound::Impl {
                 const float drive = clamp((motor + road + signal + tick + pass) * volume, -.78f, .78f);
                 // The thud apart from the drive's volume: that is 0 off the road (mix.gain), and the
                 // 確認標章 and the 放置違反金 are stamped there.
-                buffer[2 * i + j] = clamp(drive + thud, -1.f, 1.f);
+                // The sirens apart from the drive's volume too: they carry the volume in their own level.
+                buffer[2 * i + j] = clamp(drive + thud + siren[size_t(j)], -1.f, 1.f);
             }
         }
     }
@@ -158,6 +185,15 @@ struct Sound::Impl {
             thudded = s.index;
             mix.stampSevere = s.severe;
             mix.stamp = s.index + 1;
+        }
+        // The sirens while the road plays (Game::sirens, nearest first): silent paused, muted or off the
+        // road.
+        const auto heard = sound ? game.sirens() : vector<Police::Siren>{};
+        for (size_t v = 0; v < sirenVoices; ++v) {
+            const bool on = v < heard.size();
+            mix.sirenGain[v] = on ? heard[v].gain * float(game.prefs.volume) / 10 : 0.f;
+            mix.sirenPitch[v] = on ? heard[v].doppler : 1.f;
+            mix.sirenPan[v] = on ? heard[v].pan : 0.f;
         }
         float local = 0;
         for (const auto& car : game.traffic.cars) {

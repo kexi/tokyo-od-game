@@ -258,6 +258,12 @@ const FAREWELL_WAIT_S = 10;
 /** The officer at the patrol car's driver door, in its frame (right-hand drive: −X). */
 const DOOR = { car: new Vector3(-1.3, 0, 0.3), bike: new Vector3(-0.9, 0, 0) } as const;
 const BACKUP_KINDS: PatrolKind[] = ["shirobai", "patrol", "unmarked"];
+/** 緊急配備 (stage 2) calls in the first this many of BACKUP_KINDS. */
+const MANHUNT_UNITS = 2;
+/** The units that answer the 緊急配備 on the radio (radio.ack's {n}), in order. */
+const RADIO_ACK_UNITS = [12, 7] as const;
+/** The radio panel is cleared this long (ms) after the car stopped (caught) or got away (lost). */
+const RADIO_CLEAR_MS = { caught: 6000, lost: 8000 } as const;
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
 export const DEBUG_HOLD_S = 12;
 /** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
@@ -591,7 +597,7 @@ export class PursuitDirector {
     const p = this.host.player();
     const place = this.host.place();
     if (stage === 2) {
-      for (const kind of BACKUP_KINDS.slice(0, 2)) {
+      for (const kind of BACKUP_KINDS.slice(0, MANHUNT_UNITS)) {
         const u = this.host.spawnUnit(kind, p.position);
         if (!u) continue;
         u.seen.push(...c.lead.seen);
@@ -600,8 +606,7 @@ export class PursuitDirector {
       }
       c.radio.push(
         { key: "radio.dispatch", params: { place } },
-        { key: "radio.ack", params: { n: 12 } },
-        { key: "radio.ack", params: { n: 7 } },
+        ...RADIO_ACK_UNITS.map((n) => ({ key: "radio.ack" as const, params: { n } })),
       );
       this.host.notify("police", () => i18n.t("notify.manhunt"));
       this.host.social("manhunt");
@@ -759,7 +764,7 @@ export class PursuitDirector {
     c.radio.length = 0;
     this.host.scene.radio(i18n.t("radio.caught"));
     this.host.radioVoice("radio.caught");
-    setTimeout(() => this.host.scene.radio(null), 6000);
+    setTimeout(() => this.host.scene.radio(null), RADIO_CLEAR_MS.caught);
     this.beginStop(c, end, fled, records);
   }
 
@@ -786,7 +791,7 @@ export class PursuitDirector {
     this.host.scene.checkpoint.clear();
     this.host.scene.radio(i18n.t("radio.lost"));
     this.host.radioVoice("radio.lost");
-    setTimeout(() => this.host.scene.radio(null), 8000);
+    setTimeout(() => this.host.scene.radio(null), RADIO_CLEAR_MS.lost);
     const escaped = ESCAPED_KEY[c.lead.kind];
     this.host.notify("police", () => i18n.t(escaped));
     const posted = c.posted;

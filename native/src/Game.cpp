@@ -470,6 +470,10 @@ float Game::footHeight(Point p) const {
     const bool onStreet = city->roadGap(p) <= 0 || city->junctionGap(p) <= 0;
     return city->walkingHeight(p, onStreet);
 }
+vector<Police::Siren> Game::sirens() const {
+    const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
+    return police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
+}
 Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)
@@ -889,11 +893,14 @@ void Game::action(Action a, int n) {
     // way (main.ts refuses 移動, 復帰, getting out, タイトルへ and the day's end, and ゴッドモード, the Mac's
     // 判定). Pause gets through: the pursuit stops with the tick. Why the autopilot, the taxi, 自宅へ and
     // 車・歩行者 as well (the Web lets its autopilot be switched on): each would drive the car away from
-    // the stop, take the driver out of it, or take the units' traffic away under the pursuit.
+    // the stop, take the driver out of it, or take the units' traffic away under the pursuit. Those wait
+    // only while a unit, the pursuit or the stop deals with the car (Police::dealing): during the wait for
+    // the identification after a getaway there is no stop to leave, and the Web's list alone holds.
     const bool warps = a == Warp || a == WarpHere || a == StartHere;
-    const bool endsIt = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Home ||
-                        a == Taxi || a == Pilot || a == Rules || a == Traffic;
-    if (endsIt && police.enforcing()) {
+    const bool webRefuses = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Rules;
+    const bool macRefuses = a == Home || a == Taxi || a == Pilot || a == Traffic;
+    const bool endsIt = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    if (endsIt) {
         say(warps ? pursuit::text::toast_warpBusy : pursuit::text::toast_enforcingBusy, true);
         return;
     }

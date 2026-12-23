@@ -14,6 +14,7 @@ import {
   Sprite,
   type Object3D,
 } from "./scene";
+import type { OcclusionQuery } from "./occlusion";
 import { Pipelines, type DrawState, type Surface } from "./pipelines";
 import type { PassKind } from "./program";
 import { DRAW_BYTES, drawData, FRAME_FLOATS, frameData, setPassCamera } from "./uniforms";
@@ -132,6 +133,8 @@ export class WebGPURenderer {
   private readonly byGeometry = new Map<BufferGeometry, Draw[]>();
   private readonly meshes: Mesh[] = [];
   private readonly lights: Light[] = [];
+  /** The question the meshes of the pass being drawn ask, if its view is the one asked about. */
+  private occlusion: OcclusionQuery | null = null;
   private readonly environment = new QuadMesh(new Material());
   private readonly dynamicOffset = new Uint32Array(1);
   private readonly frameGroups: FrameGroup[] = [];
@@ -345,6 +348,7 @@ export class WebGPURenderer {
     clearDepth: boolean,
     background: Color | null,
     keep: Keep,
+    occlusionQuerySet?: GPUQuerySet,
   ) {
     const shadow = kind === "shadow";
     const colors: GPURenderPassColorAttachment[] = [];
@@ -377,6 +381,7 @@ export class WebGPURenderer {
     }
     return encoder.beginRenderPass({
       colorAttachments: colors,
+      occlusionQuerySet,
       depthStencilAttachment: depth
         ? {
             view: depth.createView(),
@@ -425,6 +430,7 @@ export class WebGPURenderer {
     const list = this.draws;
     list.length = 0;
     const shadow = s.kind === "shadow";
+    this.occlusion = null;
     this.frustum.setFromProjectionMatrix(
       this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
@@ -471,6 +477,7 @@ export class WebGPURenderer {
       const z = -(view[2] * at[12] + view[6] * at[13] + view[10] * at[14] + view[14]);
       // A matrix with a NaN in it has no place on the screen.
       if (!Number.isFinite(z)) continue;
+      if (o.occlusion?.camera === camera) this.occlusion = o.occlusion;
       if (Array.isArray(o.material)) {
         for (const g of o.geometry.groups) add(o, z, o.material[g.materialIndex], g.start, g.count);
       } else add(o, z, o.material, 0, Infinity);
@@ -582,6 +589,8 @@ export class WebGPURenderer {
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frame);
     const group = this.frameGroup(useShadows ? this.shadow! : this.placeholder, env);
     const encoder = this.device.createCommandEncoder();
+    const { occlusion } = this;
+    const querySet = occlusion?.ask(this.device) ?? undefined;
     const pass = this.pass(
       encoder,
       kind,
@@ -590,7 +599,10 @@ export class WebGPURenderer {
       this.autoClear && this.autoClearDepth,
       scene?.background ?? null,
       keep,
+      querySet,
     );
+    // One question over all the meshes that ask it: they are drawn one after another.
+    let query: "before" | "within" | "after" = querySet ? "before" : "after";
     const stats = this.info.render;
     const { draws } = this;
     let pipeline: DrawState["compiled"] | undefined;
@@ -616,6 +628,14 @@ export class WebGPURenderer {
         run++;
       }
       i += run;
+      const isAsked = mesh.occlusion !== null && mesh.occlusion === occlusion;
+      if (query === "before" && isAsked) {
+        pass.beginOcclusionQuery(0);
+        query = "within";
+      } else if (query === "within" && !isAsked) {
+        pass.endOcclusionQuery();
+        query = "after";
+      }
       if (pipeline !== state.compiled) {
         pass.setPipeline(state.compiled.pipeline);
         pipeline = state.compiled;
@@ -651,10 +671,13 @@ export class WebGPURenderer {
       stats.calls++;
       if (!(mesh instanceof LineSegments) && !material.wireframe) stats.triangles += (size * instances) / 3;
     }
+    if (query === "within") pass.endOcclusionQuery();
     pass.end();
+    if (querySet) occlusion!.resolve(encoder);
     if (!shadow && this.target?.texture.generateMipmaps)
       this.images.filter(encoder, this.images.get(this.target.texture));
     this.device.queue.submit([encoder.finish()]);
+    if (querySet) occlusion!.read();
     this.info.memory.textures = this.images.count;
     this.info.memory.geometries = this.vertices.geometries;
   }

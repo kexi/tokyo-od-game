@@ -1,4 +1,5 @@
 #include "LaneClearance.hpp"
+#include "LanePlan.hpp"
 #include "Traffic.hpp"
 
 namespace tokyo {
@@ -19,7 +20,11 @@ float constrained(const Road& road, int sign, Point p, float width, float target
     const float room = span * .5f - width - .06f;
     if (room <= 0)
         return 0;
-    const float offset = dot(p - road.start(sign), left(road.direction(sign))) - road.laneOffset(sign);
+    // From the centre of the lane the route is in (the lane plan can put it in any of them), not the
+    // leftmost's: a route in the right lane is otherwise read as out of its lane and never moved aside.
+    const float side = dot(p - road.start(sign), left(road.direction(sign)));
+    const float lane = std::round(laneAtSide(road, sign, side));
+    const float offset = side - laneOffsetAt(road, sign, lane, road.laneOffset(sign));
     if (std::abs(offset) > room)
         return 0;
     return clamp(target, -room - offset, room - offset);
@@ -77,6 +82,10 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     const auto reach = flat + transition;
     Route corrected;
     corrected.steps = route.steps;
+    corrected.laneBlocked = route.laneBlocked;
+    corrected.leftmostEnd = route.leftmostEnd;
+    corrected.laneTurns = route.laneTurns;
+    corrected.rightHeld = route.rightHeld;
     corrected.append(route.path.front(), route.source.front());
     size_t first = 0;
     for (size_t i = 1; i < route.path.size(); ++i) {
@@ -196,6 +205,10 @@ void finishTurn(const City& city, Route& path, const Guidance& prior, const Pose
         if (blocked)
             return;
         joined.steps = std::move(path.steps);
+        joined.laneBlocked = path.laneBlocked;
+        joined.leftmostEnd = path.leftmostEnd;
+        joined.laneTurns = std::move(path.laneTurns);
+        joined.rightHeld = std::move(path.rightHeld);
         const auto next = std::upper_bound(path.at.begin(), path.at.end(), t);
         for (size_t j = next - path.at.begin(); j < path.at.size(); ++j)
             joined.append(path.path[j], path.source[j]);
@@ -231,29 +244,60 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
     constexpr int retries = 4;
     float maxGap = 0;
     for (int attempt = 0; attempt <= retries; ++attempt) {
-        auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked)
-                         : graph.follow(car.p, d, 720, car.height, false, layer);
-        const bool endsOnStreet = goal && !goal->onDeck;
-        if (endsOnStreet)
-            city.prepareArrival(path, goal->p);
-        const float gap = goal && !path.empty() ? distance(path.path.back(), goal->p) : 0;
-        // A partial route ending before a wall is not a successful detour.
         const bool first = attempt == 0;
-        if (first)
-            maxGap = std::max(Route::arrivalRadius, gap);
-        else if (path.empty() || gap > maxGap)
+        // The route around the same blocked steps, across the lanes as `lanes` says; empty where it ends
+        // farther from the goal than the first.
+        const auto attemptRoute = [&](RouteLanes lanes) {
+            auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked, lanes)
+                             : graph.follow(car.p, d, 720, car.height, false, layer);
+            const bool endsOnStreet = goal && !goal->onDeck;
+            if (endsOnStreet)
+                city.prepareArrival(path, goal->p);
+            const float gap = goal && !path.empty() ? distance(path.path.back(), goal->p) : 0;
+            // A partial route ending before a wall is not a successful detour.
+            const bool isPlain = first && !lanes.leftmostTo;
+            if (isPlain)
+                maxGap = std::max(Route::arrivalRadius, gap);
+            else if (path.empty() || gap > maxGap)
+                return std::optional<Guidance>{};
+            if (first)
+                finishTurn(city, path, *this, car);
+            std::optional<Guidance> candidate{Guidance{}};
+            candidate->install(city, std::move(path));
+            return candidate;
+        };
+        auto candidate = attemptRoute({});
+        if (!candidate)
             break;
-        if (first)
-            finishTurn(city, path, *this, car);
-        Guidance candidate;
-        candidate.install(city, std::move(path));
-        const auto step = candidate.checkBarriers(city, playerBody, parked);
-        if (!candidate.blockedAt) {
-            *this = std::move(candidate);
+        const auto step = candidate->checkBarriers(city, playerBody, parked);
+        if (!candidate->blockedAt) {
+            *this = std::move(*candidate);
             return;
         }
+        // Where the planned lanes meet a wall (the right lane drawn into a kerb or a post before a right
+        // turn), the same route in the leftmost lanes, before blocking the step: blocking it gave up a road
+        // the car could drive, for a detour that went round and back (measure-offline-routes 2-1, 2-3, 2-6
+        // from 東京タワー, 3,690 m down to 972 m, b9). Why not only the stretch by the wall out of the plan:
+        // the plan is drawn over whole roads (LanePlan.cpp), and the plan's right lanes met walls again
+        // further on (LanePlan.cpp). Why not without the plan at all: the right lane before a right turn
+        // is the Web's (drivePath.ts); the route is planned again in the planned lanes past the turn after
+        // the wall (Route::leftmostEnd). Graph::plan plans it again round a turn up to there that a yellow
+        // lane line leaves out of the kerb lane's reach; with no way round (laneBlocked) the step is blocked
+        // and a way round sought as before. Why not take that route: it turns right from the kerb lane
+        // (Graph::trace only sets the curve off past the line's end), or crosses a line at a joint or at once
+        // from the lane the car sets off in (LanePlan::crossesAtStart), which trace does not draw round.
+        if (goal) {
+            auto leftmost = attemptRoute({true, step});
+            if (leftmost)
+                leftmost->checkBarriers(city, playerBody, parked);
+            const bool clear = leftmost && !leftmost->blockedAt && !leftmost->route.laneBlocked;
+            if (clear) {
+                *this = std::move(*leftmost);
+                return;
+            }
+        }
         if (first)
-            *this = std::move(candidate);
+            *this = std::move(*candidate);
         const bool fixedStart = !route.steps.empty() && step == route.steps.front();
         if (!goal || !step || fixedStart)
             break;
