@@ -32,7 +32,17 @@
     "skippedRecords": {
       "type": "integer",
       "minimum": 0,
-      "description": "Records of the saved history this build could not read whole and left out (violations_loaded)."
+      "description": "Records of the saved history this build could not read whole: not shown, but written back as they were at the next save (violations_loaded)."
+    },
+    "unreadableRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows of the saved history this build could not read, written back unchanged beside its records (violations_saved)."
+    },
+    "movedTo": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The name the unreadable history file was moved aside to, beside it, before the history started afresh (violations_unreadable)."
     },
     "sanction": {
       "enum": ["none", "suspension", "revocation"],
@@ -2095,10 +2105,17 @@
     },
     {
       "properties": {
-        "event": { "enum": ["violations_saved", "review_drawn"] },
+        "event": { "enum": ["review_drawn"] },
         "level": { "const": "info" }
       },
       "required": ["records", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_saved"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "unreadableRecords", "durationUs"]
     },
     {
       "properties": {

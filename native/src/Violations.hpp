@@ -39,7 +39,8 @@ string tipFor(std::string_view kind);
 vector<string> adviceFor(const vector<Ticket>& today);
 
 // A record as the history saves it, and back; none for one this build cannot read whole (a kind or a
-// status the tables do not have, a field of the wrong type), so the rest of the file still loads.
+// status the tables do not have, a field of the wrong type), so the rest of the file still loads and
+// the row is written back as it was (ViolationStore::Loaded::unread).
 Json recordJson(const Ticket& ticket);
 std::optional<Ticket> recordFrom(const Json& row);
 
@@ -47,11 +48,25 @@ std::optional<Ticket> recordFrom(const Json& row);
 // trimmed to the newest record::keep. Why a file next to drive.json and not the Web's IndexedDB: the Mac
 // has no browser storage, and the records hold no picture yet (② 02-4 brings the screen).
 struct ViolationStore {
-    // Every record saved at `path`, oldest first; empty with no path, no file or a file it cannot read
-    // (logged as violations_unreadable), as the Web starts afresh when its storage is unavailable.
-    static vector<Ticket> load(const fs::path& path);
-    // Writes the newest record::keep of `records` through a temporary file (as Game::save); nothing with
-    // no path. Whether it was written: a failure is logged and the game goes on, as the Web's.
-    static bool save(const fs::path& path, const vector<Ticket>& records);
+    // What a launch read: the records it can show, the rows it cannot read (a kind, a status or a
+    // detector the tables do not have, a field of the wrong type) as they were in the file, and whether
+    // the file must be left alone (it was unreadable and could not be moved aside).
+    struct Loaded {
+        vector<Ticket> records;
+        vector<Json> unread;
+        bool blocked = false;
+    };
+    // Every record saved at `path`, oldest first; empty with no path or no file. A file it cannot read
+    // whole (another version, broken JSON) is moved aside to `violations.json.unreadable-<ms>` and the
+    // history starts afresh (logged as violations_unreadable), as the Web starts afresh when its storage
+    // is unavailable. Why not leave it for the next save to overwrite: a later build's version 2, or a
+    // file a crash cut short, would be lost for good.
+    static Loaded load(const fs::path& path);
+    // Writes the newest record::keep of `records` and every row of `unread` through a temporary file (as
+    // Game::save); nothing with no path. Why the unread rows too: they are a newer build's records (an
+    // older branch's build shares this folder), which the Web's IndexedDB would keep whatever their kind;
+    // this build never adds to them, so they stay outside KEEP without growing. Whether it was written: a
+    // failure is logged and the game goes on, as the Web's.
+    static bool save(const fs::path& path, const vector<Ticket>& records, const vector<Json>& unread = {});
 };
 } // namespace tokyo

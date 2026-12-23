@@ -5122,7 +5122,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
         }
         LogCapture logs;
         require(ViolationStore::save(path, saved), "the history is written");
-        const auto loaded = ViolationStore::load(path);
+        const auto loaded = ViolationStore::load(path).records;
         bool same = loaded.size() == saved.size();
         for (size_t i = 0; same && i < saved.size(); ++i) {
             const auto& a = saved[i];
@@ -5150,7 +5150,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
             many.push_back(t);
         }
         ViolationStore::save(path, many);
-        const auto kept = ViolationStore::load(path);
+        const auto kept = ViolationStore::load(path).records;
         require(int(kept.size()) == record::keep && kept.front().savedAt == 1 &&
                     kept.back().savedAt == record::keep,
                 "past KEEP the oldest record goes");
@@ -5159,23 +5159,104 @@ void checkRecords(const Catalog& catalog, const City& city) {
         auto file = readJson(path);
         file["records"][0]["kind"] = "noSuchViolation";
         file["records"][1]["points"] = "three";
+        const auto unknown = file["records"][0];
+        const auto mistyped = file["records"][1];
         std::ofstream(path) << file.dump();
         LogCapture logs;
         const auto kept = ViolationStore::load(path);
-        require(int(kept.size()) == record::keep - 2 &&
+        require(int(kept.records.size()) == record::keep - 2 && kept.unread.size() == 2 &&
                     logs.rows("violations_loaded").at(0).at("skippedRecords") == 2,
                 "a record of an unknown kind or a field of the wrong type is left out, the rest still read");
-        std::ofstream(path) << "{\"version\": 1, \"records\": [";
+        // Through the desktop's calls: read at launch, nothing written until a record is booked, then the
+        // rows it could not read go back into the file as they were.
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.loadHistory(path);
+        const auto untouched = fs::last_write_time(path);
+        require(!game.keepHistory(path) && fs::last_write_time(path) == untouched,
+                "with no record booked since the launch the history is not written");
+        bookPhone(game);
+        require(game.keepHistory(path) && !game.historyDirty,
+                "a record booked is written, and the flag goes");
+        const auto rows = readJson(path).at("records");
+        const bool unknownKept = std::find(rows.begin(), rows.end(), unknown) != rows.end();
+        const bool mistypedKept = std::find(rows.begin(), rows.end(), mistyped) != rows.end();
+        require(int(rows.size()) == record::keep + 1 && unknownKept && mistypedKept &&
+                    rows.back().at("id") == game.tickets.back().id &&
+                    logs.rows("violations_saved").back().at("unreadableRecords") == 2 &&
+                    valid(logs, "violations_saved"),
+                "the rows this build cannot read are written back unchanged beside the new record");
+    }
+    {
+        // A record booked in one launch is an earlier run's in the next (its session another launch's).
+        fs::remove(path);
+        Game first(catalog, city);
+        first.prefs.rules = true;
+        first.loadHistory(path);
+        bookPhone(first);
+        require(first.keepHistory(path), "the first launch writes its record");
+        auto file = readJson(path);
+        file["records"][0]["session"] = "an earlier launch";
+        std::ofstream(path) << file.dump();
+        const auto written = fs::last_write_time(path);
+        Game next(catalog, city);
+        next.loadHistory(path);
+        const auto all = next.records();
+        require(all.size() == 1 && all[0].id == first.tickets[0].id && fromEarlierRuns(all) == 1 &&
+                    !next.keepHistory(path) && fs::last_write_time(path) == written,
+                "the next launch lists the earlier launch's record as an earlier run's, and writes nothing");
+    }
+    {
+        // A file this build cannot read whole is moved aside, its bytes kept, and never written over.
+        const auto asides = [&] {
+            vector<fs::path> found;
+            for (const auto& entry : fs::directory_iterator(folder))
+                if (entry.path().filename().string().starts_with("violations.json.unreadable-"))
+                    found.push_back(entry.path());
+            return found;
+        };
+        const auto bytesOf = [](const fs::path& file) {
+            std::ifstream in(file);
+            return string(std::istreambuf_iterator<char>(in), {});
+        };
+        const string later = R"({"version": 2, "records": [{"id": "x", "kind": "speed", "shape": "new"}]})";
+        std::ofstream(path) << later;
+        LogCapture logs;
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.loadHistory(path);
+        bookPhone(game);
+        require(game.history.empty() && game.keepHistory(path) && asides().size() == 1 &&
+                    bytesOf(asides()[0]) == later && readJson(path).at("records").size() == 1,
+                "a later version's file is moved aside unchanged and the history starts afresh beside it");
+        const auto moved = logs.rows("violations_unreadable");
+        require(moved.size() == 1 && moved[0].at("movedTo") == asides()[0].filename().string() &&
+                    valid(logs, "violations_unreadable"),
+                "violations_unreadable names the file the history was moved aside to");
+        const string cut = "{\"version\": 1, \"records\": [";
+        std::ofstream(path) << cut;
         const auto broken = ViolationStore::load(path);
-        require(broken.empty() && logs.rows("violations_unreadable").size() == 1 &&
-                    valid(logs, "violations_unreadable") && valid(logs, "violations_loaded"),
-                "a broken file starts the history afresh and is logged, not thrown");
+        const bool cutKept = std::ranges::any_of(asides(), [&](const auto& f) { return bytesOf(f) == cut; });
+        require(broken.records.empty() && !broken.blocked && !fs::exists(path) && asides().size() == 2 &&
+                    cutKept,
+                "a broken file starts the history afresh and is kept aside, not thrown");
+        // Where it cannot be moved (a folder it may not write in), it stays, and this run writes nothing.
+        std::ofstream(path) << cut;
+        fs::permissions(folder, fs::perms::owner_write, fs::perm_options::remove);
+        Game stuck(catalog, city);
+        stuck.prefs.rules = true;
+        stuck.loadHistory(path);
+        bookPhone(stuck);
+        const bool wrote = stuck.keepHistory(path);
+        fs::permissions(folder, fs::perms::owner_write, fs::perm_options::add);
+        require(stuck.historyBlocked && !wrote && bytesOf(path) == cut,
+                "an unreadable file that cannot be moved aside is never written over");
     }
     {
         const auto empty = folder / "none";
         fs::create_directories(empty);
-        require(!ViolationStore::save({}, {charge(law::Kind::phone)}) && ViolationStore::load({}).empty() &&
-                    fs::is_empty(empty),
+        require(!ViolationStore::save({}, {charge(law::Kind::phone)}) &&
+                    ViolationStore::load({}).records.empty() && fs::is_empty(empty),
                 "with no place the history writes and reads nothing");
         LogCapture logs;
         std::ofstream(folder / "blocked") << "a file where the folder would be";

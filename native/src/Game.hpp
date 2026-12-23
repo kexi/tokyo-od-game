@@ -355,11 +355,12 @@ struct Game {
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
-    // A record was booked or moved since the history was last written (Platform.cpp keeps it, at most
-    // every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the wall clock (the
-    // desktop); else from the game's moment, so the API's answers repeat. Here in the gap before parked,
-    // not among the flags: there they put Game over clang-tidy's padding limit.
-    bool historyDirty = false, realClock = false;
+    // A record was booked or moved since the history was last written (keepHistory, which Platform.cpp
+    // calls at most every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the
+    // wall clock (the desktop); else from the game's moment, so the API's answers repeat. historyBlocked:
+    // the saved file was unreadable and could not be moved aside, so this run never writes over it. Here
+    // in the gap before parked, not among the flags: there they put Game over clang-tidy's padding limit.
+    bool historyDirty = false, realClock = false, historyBlocked = false;
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
@@ -393,9 +394,11 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
-    // 違反の記録 before today's tickets, oldest first: the earlier launches' (ViolationStore::load on the
+    // 違反の記録 before today's tickets, oldest first: the earlier launches' (loadHistory on the
     // desktop; none through the API) and this run's earlier days (nextDay moves the tickets here).
     vector<Ticket> history;
+    // The saved rows this build could not read (ViolationStore::Loaded::unread), written back as they were.
+    vector<Json> historyUnread;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
@@ -500,6 +503,13 @@ struct Game {
     static constexpr int reviewCards = 2;
     // Every record in the order 違反の記録 lists them: the history, then today's (main.ts openReview).
     vector<Ticket> records() const;
+    // The desktop's 違反の記録 on disk (Violations.cpp; none through the API, so its answers repeat):
+    // loadHistory reads the earlier launches' records at `path` into history once, at launch; keepHistory
+    // writes them and today's back when a record was booked or moved since (historyDirty), and says
+    // whether it wrote. A write that fails is logged and not tried again until the next record, as the
+    // Web ignores its failures.
+    void loadHistory(const fs::path& path);
+    bool keepHistory(const fs::path& path);
     // 運転のアドバイス for today's tickets (drivingTips.ts adviceFor), dayEnd.clean when there are none.
     vector<string> advice() const;
     // 1 日の終わり's 今日の記録 (main.ts endDay stats): the day's distance, its tickets and their fines (the

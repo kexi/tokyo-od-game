@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <limits>
 
 namespace tokyo {
 namespace {
@@ -241,12 +242,37 @@ std::optional<Ticket> recordFrom(const Json& row) {
         return std::nullopt;
     }
 }
-vector<Ticket> ViolationStore::load(const fs::path& path) {
+namespace {
+int64_t microsSince(std::chrono::steady_clock::time_point began) {
+    return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+        .count();
+}
+// Beside `path`, a name no file has yet: violations.json.unreadable-<ms>, then -<ms>-2 … Why not the ms
+// alone: a rename onto an existing file replaces it, so a copy set aside in the same millisecond as an
+// earlier one would take its place.
+fs::path asidePath(const fs::path& path) {
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch())
+                        .count();
+    const string base = path.filename().string() + ".unreadable-" + std::to_string(ms);
+    fs::path aside = path.parent_path() / base;
+    for (int n = 2; fs::exists(aside); ++n)
+        aside = path.parent_path() / (base + "-" + std::to_string(n));
+    return aside;
+}
+// A row's savedAt where it reads as a number, else the oldest: the order save merges rows in.
+int64_t savedAtOf(const Json& row) {
+    const bool timed = row.is_object() && row.contains("savedAt") && row.at("savedAt").is_number();
+    if (!timed)
+        return std::numeric_limits<int64_t>::min();
+    return row.at("savedAt").get<int64_t>();
+}
+} // namespace
+ViolationStore::Loaded ViolationStore::load(const fs::path& path) {
     if (path.empty() || !fs::exists(path))
         return {};
     const auto began = std::chrono::steady_clock::now();
-    vector<Ticket> records;
-    int skipped = 0;
+    Loaded loaded;
     try {
         const auto file = readJson(path);
         if (file.value("version", 0) != 1)
@@ -254,41 +280,57 @@ vector<Ticket> ViolationStore::load(const fs::path& path) {
         for (const auto& row : arrayOf(file, "records")) {
             auto record = recordFrom(row);
             if (record)
-                records.push_back(std::move(*record));
+                loaded.records.push_back(std::move(*record));
             else
-                ++skipped;
+                loaded.unread.push_back(row);
         }
     } catch (const std::exception& e) {
-        log("violations_unreadable", {{"reason", e.what()}});
+        const auto aside = asidePath(path);
+        std::error_code failed;
+        fs::rename(path, aside, failed);
+        if (failed) {
+            // The file stays where it is and this launch never writes over it (Game::keepHistory).
+            log("violations_unreadable", {{"reason", string(e.what()) + "; not moved: " + failed.message()}});
+            return {.blocked = true};
+        }
+        log("violations_unreadable", {{"reason", e.what()}, {"movedTo", aside.filename().string()}});
         return {};
     }
     // Oldest first by savedAt, as loadViolations sorts them; the file's order breaks ties.
+    auto& records = loaded.records;
     std::stable_sort(records.begin(), records.end(),
                      [](const Ticket& a, const Ticket& b) { return a.savedAt < b.savedAt; });
     const bool overfull = records.size() > size_t(record::keep);
     if (overfull)
         records.erase(records.begin(), records.end() - record::keep);
     log("violations_loaded", {{"records", records.size()},
-                              {"skippedRecords", skipped},
-                              {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                 std::chrono::steady_clock::now() - began)
-                                                 .count()}});
-    return records;
+                              {"skippedRecords", loaded.unread.size()},
+                              {"durationUs", microsSince(began)}});
+    return loaded;
 }
-bool ViolationStore::save(const fs::path& path, const vector<Ticket>& records) {
+bool ViolationStore::save(const fs::path& path, const vector<Ticket>& records, const vector<Json>& unread) {
     if (path.empty())
         return false;
     const auto began = std::chrono::steady_clock::now();
     const size_t kept = std::min(records.size(), size_t(record::keep));
-    auto rows = Json::array();
+    vector<std::pair<int64_t, Json>> rows;
+    rows.reserve(kept + unread.size());
+    for (const auto& row : unread)
+        rows.emplace_back(savedAtOf(row), row);
     for (auto it = records.end() - std::ptrdiff_t(kept); it != records.end(); ++it)
-        rows.push_back(recordJson(*it));
+        rows.emplace_back(it->savedAt, recordJson(*it));
+    // Oldest first, as the records are: a row without a savedAt leads, and a tie keeps the order above.
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    auto list = Json::array();
+    for (auto& [at, row] : rows)
+        list.push_back(std::move(row));
     try {
         fs::create_directories(path.parent_path());
         fs::path tmp = path;
         tmp += ".tmp";
         std::ofstream out(tmp);
-        out << Json{{"version", 1}, {"records", std::move(rows)}}.dump() << '\n';
+        out << Json{{"version", 1}, {"records", std::move(list)}}.dump() << '\n';
         out.close();
         if (!out)
             throw std::runtime_error("Could not write the violation history");
@@ -297,10 +339,21 @@ bool ViolationStore::save(const fs::path& path, const vector<Ticket>& records) {
         log("violations_save_failed", {{"reason", e.what()}});
         return false;
     }
-    log("violations_saved", {{"records", kept},
-                             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                std::chrono::steady_clock::now() - began)
-                                                .count()}});
+    log("violations_saved",
+        {{"records", kept}, {"unreadableRecords", unread.size()}, {"durationUs", microsSince(began)}});
     return true;
+}
+void Game::loadHistory(const fs::path& path) {
+    auto loaded = ViolationStore::load(path);
+    history = std::move(loaded.records);
+    historyUnread = std::move(loaded.unread);
+    historyBlocked = loaded.blocked;
+}
+bool Game::keepHistory(const fs::path& path) {
+    const bool due = !path.empty() && historyDirty && !historyBlocked;
+    if (!due)
+        return false;
+    historyDirty = false;
+    return ViolationStore::save(path, records(), historyUnread);
 }
 } // namespace tokyo

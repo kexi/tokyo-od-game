@@ -1006,14 +1006,15 @@ struct Overlay::Painter {
     }
     void card(const Ticket& t, int number, Rect r) {
         paint.rect(r, muted, .55f, 12);
-        // .violation-shot: the screen at that moment, 16:9 (480 × 270 halved).
-        const Rect shot{r.x + 16, r.y + 18, 256, 144};
+        // .violation-shot: the screen at that moment, 240 wide at 16:9 as style.css has it.
+        const Rect shot{r.x + 16, r.y + 18, 240, 135};
         paint.rect(shot, ink, .9f, 8);
         paint.border(shot, white, .12f, 1, 8);
         paint.text(words::review_noShot, shot.midX(), shot.midY() + 5, 14, dim, Font::Normal, Middle);
         const float x = shot.x + shot.w + 24, width = r.x + r.w - 20 - x;
         float y = r.y + 40;
-        paint.text(num(number) + ". " + t.name, x, y, 18, white, Font::Strong, Start, width);
+        // The title in the HUD's red and the status dim, as style.css's #ff8a8a heading and .sub line.
+        paint.text(num(number) + ". " + t.name, x, y, 18, red, Font::Strong, Start, width);
         y += 28;
         y += paint.paragraph(articleLine(t), x, y, width, 13, 19, dim) + 30;
         for (const auto& fact : reviewFacts(t)) {
@@ -1021,7 +1022,7 @@ struct Overlay::Painter {
             paint.text(fact.value, x + 58, y, 14, white, Font::Normal, Start, width - 58);
             y += 26;
         }
-        paint.text(statusLine(t), x, y + 8, 14, accent, Font::Strong, Start, width);
+        paint.text(statusLine(t), x, y + 8, 14, dim, Font::Strong, Start, width);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);

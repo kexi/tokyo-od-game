@@ -683,7 +683,8 @@ void Game::openReview() {
         return;
     reviewFrom = screen;
     setScreen(Screen::Review);
-    // On its last page, the newest records in sight (the Web's list opens scrolled to the end of the day).
+    // On its last page, the newest records in sight. Why not the Web's top: its list opens at the oldest
+    // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.
     selected = std::max(0, rows() - reviewCards);
 }
 vector<DayRow> Game::dayRecord() const {
@@ -1220,7 +1221,9 @@ void Game::action(Action a, int n) {
         if (!penalty)
             break;
         auto ticket = charge(*penalty);
-        // The 駐車監視員 found the car (the Web's records of it are caught "parking").
+        // The 駐車監視員 found the car. Why both ways and not the Web's: there only the 放置違反金
+        // (traffic.ts chargeOwner) is caught "parking", and the 出頭 goes through book() and stays 未検挙
+        // unless a patrol saw it. The Mac books every ticket as 検挙 at once, so the 出頭 names who found it.
         ticket.by = record::Detector::parking;
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.

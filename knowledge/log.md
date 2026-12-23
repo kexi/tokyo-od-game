@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 のレビュー対応）。読めない行を生の JSON のまま書き戻し、読めないファイルは `.unreadable-<ms>` へ退避する（退避できなければ書かない）ようにした。保存と読み込みを Game::loadHistory・keepHistory に移し、drive-tests と一時フォルダの HOME での起動で確かめた。速度超過の記録には判定した道の制限を入れた。Web と違う所の表に 5 行を足した（読めない記録・区域の制限・放置駐車の出頭・放置違反金の保存・開いた時の位置）。
 - **Creation**: [Mac 版の違反の記録と運転のアドバイス](mac-violation-records.md)（② 02-3）。traffic.ts の Detector・ViolationStatus、violationStore.ts の KEEP と括り出した SAVE_INTERVAL_MS、law.ts の WEEKDAYS、drivingTips.ts の TIPS を RecordRules.cmake で読み、違反の記録の画面・履歴の保存・1 日の終わりのアドバイスを移した。[行政処分と 1 日の終わり](mac-licence-sanctions.md) の「アドバイス・違反の記録」の行を更新。
 - **Update**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2 のレビュー対応）。停止中は Web の main.ts isDriving と同じく走行中の法令の検査を止めた（Web では無免許運転が計上されないことの申し送り、携帯電話・事故が残りの停止日数を上書きしうるのは Web と同じで判断待ち）。1 日の終わりを開いた直後 0.5 秒のクリックを受け付けない理由、DAYS_PER_YEAR、cmake の数の照合、`day_end_drawn` を足した。
 - **Creation**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2）。sanctions.ts の表と欠格年数を名前付きにして SanctionRules.cmake で読み、ja.ts の文言を WordingRules.cmake で読む。NextDay を 1 日の終わり → 翌日への 2 段にし、点数は処分の執行でだけ 0、前歴と停止日数を保存。計画と違った所（列挙の末尾、Record.day の代わりに Game::days、携帯電話の冷却 30 秒）と Web と違う所（その場の執行、course の記録、全件検挙）。

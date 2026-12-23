@@ -136,8 +136,11 @@ bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> inci
     const Geo geo = unproject(position());
     booked.lat = geo.lat;
     booked.lon = geo.lon;
-    booked.limit = limit;
-    booked.limitPosted = limit > 0 && posted;
+    // A speed ticket carries the limit of the road it was judged on. Why not the HUD's limit for it too:
+    // that is looked up every 0.155 s, so just past a change of road it can still be the last road's.
+    const bool judgedLimit = ticket.limit > 0;
+    booked.limit = judgedLimit ? ticket.limit : limit;
+    booked.limitPosted = judgedLimit ? ticket.limitPosted : limit > 0 && posted;
     tickets.push_back(booked);
     historyDirty = true;
     say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
@@ -452,10 +455,11 @@ void Game::checkRules() {
     const auto street = streetLaw.step(
         streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
     if (street.speed) {
-        const int limitKmh = graph.roads[m.step.edge].limit;
-        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
-                         graph.roads[m.step.edge].deck),
-             law::speedCooldownMs / 1000);
+        const auto& road = graph.roads[m.step.edge];
+        auto ticket = speedTicket(int(std::floor(driver.speed * 3.6f - float(road.limit))), road.deck);
+        ticket.limit = road.limit;
+        ticket.limitPosted = road.posted;
+        book(ticket, law::speedCooldownMs / 1000);
     }
     if (street.noEntry)
         book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);

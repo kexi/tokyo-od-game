@@ -7,7 +7,6 @@
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"
-#include "Violations.hpp"
 #include <QuartzCore/QuartzCore.hpp>
 #include <chrono>
 #include <cstdlib>
@@ -40,15 +39,6 @@ void persist(const Game& game, const fs::path& path) {
     } catch (const std::exception& e) {
         log("save_failed", {{"reason", e.what()}});
     }
-}
-// 違反の記録 written when a record was booked or moved since it was last (main.ts's ViolationSync). A write
-// that fails is logged and not retried until the next record, as the Web ignores its failures.
-void keepRecords(Game& game, const fs::path& path) {
-    const bool due = !path.empty() && game.historyDirty;
-    if (!due)
-        return;
-    game.historyDirty = false;
-    ViolationStore::save(path, game.records());
 }
 struct Region {
     City city;
@@ -1162,7 +1152,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     const fs::path recordPath = smoke ? fs::path{} : savePath.parent_path() / "violations.json";
     if (!smoke)
         game.restore(savePath);
-    game.history = ViolationStore::load(recordPath);
+    game.loadHistory(recordPath);
     game.realClock = true;
     // What the renderer was made with, should the save have changed between the two reads.
     game.graphicsLoaded = launched;
@@ -1223,7 +1213,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             if (game.playing())
                 game.action(Action::Pause);
             persist(game, savePath);
-            keepRecords(game, recordPath);
+            game.keepHistory(recordPath);
             pendingFrame = true;
         }
         active = focused;
@@ -1337,7 +1327,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         }
         recordsDue += dt;
         if (recordsDue * 1000 >= float(record::saveIntervalMs)) {
-            keepRecords(game, recordPath);
+            game.keepHistory(recordPath);
             recordsDue = 0;
         }
         if (!smoke) {
@@ -1347,7 +1337,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     }
     renderer.wait();
     persist(game, savePath);
-    keepRecords(game, recordPath);
+    game.keepHistory(recordPath);
     send<void>(window.window, "orderOut:", Obj{});
     return 0;
 }
