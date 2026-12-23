@@ -627,7 +627,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。形はループコイル式の柱上型オービスIII の写真で確かめただけで、外部の 3D 素材・写真・実在の標章は使っていない）
     license: repo
-    used_by: [src/world/orbis.ts]
+    used_by: [src/world/orbis.ts, native/src/Assets.cpp]
     inputs: [orbis-textures]
     docs: [knowledge/orbis.md]
     notes: 梁（GantryBeam）は長さ 1 で、ゲームが車道の幅に伸ばす。配置の元データは public/data/police.json の orbis（OSM、ODbL）。

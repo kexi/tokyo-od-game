@@ -74,6 +74,9 @@ struct Catalog {
     vector<Point> tollBooths;
     // The オービス of police.json (`orbis`), each City placing those round its centre (Orbis.cpp).
     vector<orbis::Entry> orbis;
+    // orbis.glb's layout figures (its root's extras), which the City needs before any model is imported:
+    // the Web reads them with the model, but here the strobes' poses are planned with the City.
+    orbis::Kit orbisKit;
     // roadNames.ts routeName over operatorWords.
     std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
