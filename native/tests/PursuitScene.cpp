@@ -650,7 +650,7 @@ void checkStageThreeModels(const Catalog& catalog, const Assets& assets) {
         return sum;
     };
     for (const string model : {"officer-patrol", "officer-summer", "officer-rider"}) {
-        for (const string part : {model, model + "-rigid", model + "-upper-stand", model + "-upper-write"})
+        for (const string& part : {model, model + "-rigid", model + "-upper-stand", model + "-upper-write"})
             require(assets.models.contains(part) && !assets.models.at(part).empty(),
                     "the stop's officer loads: " + part);
         for (int pose = 0; pose < walkPoses; ++pose)
