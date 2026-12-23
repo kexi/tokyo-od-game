@@ -244,13 +244,30 @@ const CHECKPOINT_AHEAD = { min: 220, max: 420 } as const;
 export const BEHIND_M = [7.5, 10, 13, 16.5, 20] as const;
 /** Clearance (m) around a spot a car is put at. */
 export const SPOT_CLEAR_M = 4.5;
+/** The stop's line names at most this many offences ({list}) and crimes ({charges}). */
+const STOP_LINE_MAX = { offences: 4, charges: 3 } as const;
+/** How the stop's line joins the offences ({list}) and the crimes ({charges}), by locale. */
+const STOP_LINE_JOIN = {
+  ja: { offences: "、", charges: "・" },
+  en: { offences: "; ", charges: ", " },
+} as const;
+/** {list} when there is no offence to name. */
+const STOP_LINE_NONE = "—";
 /** The farewell's 「ありがとうございました」 is taken as said after this long (s). */
 const FAREWELL_WAIT_S = 10;
 /** The officer at the patrol car's driver door, in its frame (right-hand drive: −X). */
 const DOOR = { car: new Vector3(-1.3, 0, 0.3), bike: new Vector3(-0.9, 0, 0) } as const;
 const BACKUP_KINDS: PatrolKind[] = ["shirobai", "patrol", "unmarked"];
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
-const DEBUG_HOLD_S = 12;
+export const DEBUG_HOLD_S = 12;
+/** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
+export const OTHERS_NEAR_M = 30;
+/** 危険運転致傷 takes in the red run or the speeding booked within this long (ms) before it. */
+export const MEANS_WINDOW_MS = 20000;
+/** Hits on a unit within this long (ms) before count as the earlier ones (pursuitLaw.ts RAM.again). */
+export const HITS_WINDOW_MS = 60000;
+/** The left indicator within this long (ms) before the stop counts as signalled (judgePullOver). */
+export const SIGNALLED_WITHIN_MS = 12000;
 
 export class PursuitDirector {
   chase: Chase | null = null;
@@ -399,7 +416,7 @@ export class PursuitDirector {
     if (!record) return;
     // The 特定違反行為 points stand for the accident's (and the red run or the speed it came from).
     const means = this.host.law.state.log.filter((r) => {
-      const isRecent = now - r.at < 20000;
+      const isRecent = now - r.at < MEANS_WINDOW_MS;
       const isMeans = charge.item === 10 ? r.kind === "signal" : r.kind === "speed";
       return isRecent && isMeans;
     });
@@ -425,7 +442,7 @@ export class PursuitDirector {
     const c = this.chase;
     const engaged = c !== null || (this.stop !== null && this.stop.unit === unit);
     const now = this.host.now();
-    const earlier = c ? c.hits.filter((t) => now - t < 60000).length : 0;
+    const earlier = c ? c.hits.filter((t) => now - t < HITS_WINDOW_MS).length : 0;
     c?.hits.push(now);
     const deliberate = isDeliberateRam({ ...impact, engaged, earlierHits: earlier });
     log(
@@ -518,7 +535,7 @@ export class PursuitDirector {
       fleeing: c.esc.fleeing,
       kmh: p.speedKmh,
       limit: this.host.limit(),
-      othersNear: this.host.othersNear(p.position, 30),
+      othersNear: this.host.othersNear(p.position, OTHERS_NEAR_M),
     });
     if (c.conduct.take()) this.host.book(VIOLATIONS.safeDriving, inJapanese("violationDetail.chaseReckless"));
     this.checkOfficer(c, p);
@@ -810,7 +827,7 @@ export class PursuitDirector {
     const disposal = decideDisposal({ records, fled, caught: isCaught(end) });
     const verdict = judgePullOver({
       site: this.host.stopSite(),
-      signalled: this.host.leftSignalAgo() < 12000,
+      signalled: this.host.leftSignalAgo() < SIGNALLED_WITHIN_MS,
       hazards: this.host.hazards(),
       secondsToStop: c.esc.elapsed,
       end,
@@ -940,15 +957,16 @@ export class PursuitDirector {
     const list = s.records
       .filter((r) => !r.absorbedBy)
       .map((r) => i18n.t("stop.offenceItem", { label: violationName(r.label), article: lawRef(r.article) }));
-    const items = list.slice(0, 4).join(i18n.getLocale() === "en" ? "; " : "、");
+    const join = STOP_LINE_JOIN[i18n.getLocale() === "en" ? "en" : "ja"];
+    const items = list.slice(0, STOP_LINE_MAX.offences).join(join.offences);
     const place = s.records[0]?.context?.place?.split("（")[0]?.trim() ?? this.host.place();
     const charges = s.records
       .filter((r) => r.fine === null && !r.absorbedBy)
       .map((r) => violationName(r.label))
-      .slice(0, 3)
-      .join(i18n.getLocale() === "en" ? ", " : "・");
+      .slice(0, STOP_LINE_MAX.charges)
+      .join(join.charges);
     void step;
-    return { list: items || "—", place, charges: charges || items };
+    return { list: items || STOP_LINE_NONE, place, charges: charges || items };
   }
 
   private choose(id: ChoiceId): void {

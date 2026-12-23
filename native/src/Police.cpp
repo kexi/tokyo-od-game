@@ -174,6 +174,10 @@ void Police::clear(Traffic& traffic, const char* reason) {
     while (!units.empty())
         offDuty(traffic, units.size() - 1, reason);
     dueAt.reset();
+    // No unit left to chase or stop the car: what they saw stays as it was (uncaught).
+    chase.reset();
+    stop.reset();
+    rammedAt.reset();
 }
 void Police::cityChanged(Traffic& traffic) {
     for (auto& unit : units) {
@@ -186,7 +190,11 @@ void Police::cityChanged(Traffic& traffic) {
         // heading for the street it chose rather than drawing another at every new survey.
         unit.replan = unit.cruiseTarget.has_value();
         unit.retryAt = 0;
+        unit.chaseAt = 0;
+        unit.chaseGoal.reset();
+        unit.chaseShort = false;
     }
+    holdStop(reloadHoldS);
 }
 
 bool Police::planTo(const World& world, Traffic::Driver& car, Point goal) {
@@ -204,6 +212,16 @@ bool Police::planTo(const World& world, Traffic::Driver& car, Point goal) {
         car.routeOffset = car.pose.p - route.sample(car.guide.along);
     }
     return planned;
+}
+bool Police::chaseTo(const World& world, Traffic::Driver& car, Point goal) {
+    car.guide.planDrive(world.city, car.pose, 0, RouteGoal(goal));
+    const auto& route = car.guide.route;
+    car.wait = 0;
+    if (route.empty())
+        return false;
+    car.guide.along = route.project(car.pose.p, 0, 12);
+    car.routeOffset = car.pose.p - route.sample(car.guide.along);
+    return true;
 }
 void Police::logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs) {
     log("police_route", {{"unitId", unit.car},
@@ -416,6 +434,40 @@ void Police::update(const World& world) {
             unit.blockedFor += car->wait - unit.countedWait;
         unit.countedWait = car->wait;
         const bool stuck = unit.blockedFor > BLOCKED_GIVE_UP;
+        // policePatrol.ts update while pursuing: toward the car (where it was last seen once the pursuit
+        // runs it), planned again every CHASE_REPLAN.everyMs and at once within closingM of the route's
+        // end, one route a step as for the cruising units.
+        // Why not within closingM on every step as the Web plans every frame: standing behind a stopped
+        // car its route already ends at the car, and a plan of it 30 times a second would cost the step
+        // and flood the log; it plans again there once the car has moved off that end, and only when its
+        // last way reached the car. Why not that once the way stops short (the car stands off the roads):
+        // the new way ends where the old one did, and the unit standing there asked 30 times a second,
+        // 6 ms each on the saved tiles (knowledge/mac-police.md).
+        // Why not every everyMs whatever happened, as the Web's worker is asked: with the goal where it
+        // was the plan answers the way the car already drives (the graph does not change under it), and a
+        // synchronous planDrive costs the step; only a car its contact left parked (Traffic's
+        // moveAfterImpact, which an engaged unit gets no other way out of) plans again for the same goal.
+        const bool pursuing = unit.state == State::pursuing;
+        if (pursuing && !planned) {
+            const Point goal = unit.target.value_or(focus);
+            const auto& route = car->guide.route;
+            const bool closing = !route.empty() && !unit.chaseShort &&
+                                 car->guide.remaining() < CHASE_REPLAN_closingM &&
+                                 distance(route.path.back(), goal) > Route::arrivalRadius;
+            const bool goalMoved = !unit.chaseGoal || distance(*unit.chaseGoal, goal) > chaseGoalStillM;
+            const bool due = now >= unit.chaseAt && (goalMoved || car->parked);
+            if (closing || due) {
+                planned = true;
+                unit.chaseAt = now + CHASE_REPLAN_everyMs / 1000;
+                unit.chaseGoal = goal;
+                const auto began = Clock::now();
+                car->parked = false;
+                const bool found = chaseTo(world, *car, goal);
+                const Point end = found ? car->guide.route.path.back() : car->pose.p;
+                unit.chaseShort = distance(end, goal) > STOP_GAP_M;
+                logRoute(unit, *car, found, microsSince(began));
+            }
+        }
         if (engaged)
             continue;
         // Sliding after a contact (Traffic::moveAfterImpact): it plans nothing until the hold is out, as

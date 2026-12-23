@@ -1,0 +1,81 @@
+cmake_minimum_required(VERSION 3.24)
+# What the pursuit guarantees through the API without a GPU. police-stop.jsonl: a patrol behind sees the
+# seat belt, pursues, the driver pulls over, and the stop tickets it. police-flee.jsonl: a red run joins the
+# case, the driver flees and gets away; the red run alone becomes criminal, both records wait for the post
+# and the day's end delivers them. The logs say so in the order it happened, both streams follow their
+# schemas, and a replay of each trace answers every request with the same state.
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-chase")
+file(REMOVE_RECURSE "${dir}")
+file(MAKE_DIRECTORY "${dir}")
+foreach(run stop flee)
+    execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/police-${run}.jsonl" --logs "${dir}/${run}-logs"
+        OUTPUT_FILE "${dir}/${run}.jsonl" ERROR_FILE "${dir}/${run}.stderr" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${APP}" --check-schema response "${dir}/${run}.jsonl" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${APP}" --check-schema log "${dir}/${run}-logs/latest.jsonl" COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+
+# The events of a trace named in `names`, in the order they were logged, as "event" or "event:key=value".
+function(events_of file out)
+    file(STRINGS "${file}" rows ENCODING UTF-8)
+    set(found "")
+    foreach(row IN LISTS rows)
+        string(JSON event GET "${row}" event)
+        if(event MATCHES "^(patrol_pursuit|pursuit_[a-z_]+|stop_[a-z]+|violation_cited|violation_noticed)$")
+            if(event STREQUAL "pursuit_end")
+                string(JSON how GET "${row}" pursuitEnd)
+                set(event "${event}:${how}")
+            elseif(event MATCHES "^violation_(cited|noticed)$")
+                string(JSON by GET "${row}" by)
+                set(event "${event}:${by}")
+                if(event MATCHES "^violation_cited")
+                    string(JSON via GET "${row}" via)
+                    set(event "${event}:${via}")
+                endif()
+            elseif(event STREQUAL "pursuit_criminal")
+                string(JSON why GET "${row}" why)
+                string(JSON ids GET "${row}" ticketIds)
+                string(REGEX REPLACE "[ \n]" "" ids "${ids}")
+                set(event "${event}:${why}:${ids}")
+            endif()
+            list(APPEND found "${event}")
+        endif()
+    endforeach()
+    set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+events_of("${dir}/stop-logs/latest.jsonl" stopEvents)
+set(stopExpected pursuit_begin patrol_pursuit pursuit_end:pulledOver stop_begin violation_cited:patrol:spot stop_ticket stop_end)
+if(NOT stopEvents STREQUAL stopExpected)
+    message(FATAL_ERROR "police-stop.jsonl logged\n  ${stopEvents}\nnot\n  ${stopExpected}")
+endif()
+
+events_of("${dir}/flee-logs/latest.jsonl" fleeEvents)
+set(fleeExpected pursuit_begin patrol_pursuit pursuit_fleeing pursuit_end:escaped pursuit_criminal:procedure.fled:[2]
+    violation_noticed:patrol violation_noticed:patrol violation_cited:patrol:post violation_cited:patrol:post)
+if(NOT fleeEvents STREQUAL fleeExpected)
+    message(FATAL_ERROR "police-flee.jsonl logged\n  ${fleeEvents}\nnot\n  ${fleeExpected}")
+endif()
+
+# Both traces replayed (the police op's spawn, witness, advance and end among the requests): the same state
+# after every request.
+foreach(run stop flee)
+    execute_process(COMMAND "${APP}" --replay "${dir}/${run}-logs/latest.jsonl" --logs "${dir}/${run}-replay-logs"
+        OUTPUT_FILE "${dir}/${run}-replay.jsonl" ERROR_FILE "${dir}/${run}-replay.stderr" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${APP}" --check-schema response "${dir}/${run}-replay.jsonl" COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${dir}/${run}.jsonl" original ENCODING UTF-8)
+    file(STRINGS "${dir}/${run}-replay.jsonl" replayed ENCODING UTF-8)
+    list(LENGTH original originalCount)
+    list(LENGTH replayed replayedCount)
+    if(NOT originalCount EQUAL replayedCount)
+        message(FATAL_ERROR "The ${run} replay answered ${replayedCount} requests, the run ${originalCount}")
+    endif()
+    foreach(first second IN ZIP_LISTS original replayed)
+        string(JSON id GET "${first}" requestId)
+        string(JSON a GET "${first}" state)
+        string(JSON b GET "${second}" state)
+        string(JSON same EQUAL "${a}" "${b}")
+        if(NOT same)
+            message(FATAL_ERROR "The state changed replaying ${id} of police-${run}.jsonl")
+        endif()
+    endforeach()
+endforeach()
