@@ -50,7 +50,7 @@ import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import type { StreetPass } from "../render/frame";
 import { sceneExposure } from "../render/toneMap";
-import { alike, averageOffsets, metresAhead, offsetNode, SKY_DEPTH } from "./viewDepth";
+import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from "./viewDepth";
 
 /**
  * 隙間の陰 (ambient occlusion): the skylight that things standing close keep off each other — under a
@@ -245,27 +245,7 @@ export class ContactShade implements StreetPass {
     return Fn(() => {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
-      // The four pixels of the march round this one, by how near they are on the picture and in depth.
-      const count = screenSize.div(this.divisor);
-      const at = screenUV.mul(count).sub(0.5).toVar();
-      const corner = floor(at).toVar();
-      const part = fract(at).toVar();
-      const sum = vec2(0, 0).toVar();
-      for (const [dx, dy] of [
-        [0, 0],
-        [1, 0],
-        [0, 1],
-        [1, 1],
-      ]) {
-        const texel = this.smoothTexture
-          .sample(corner.add(vec2(dx + 0.5, dy + 0.5)).div(count))
-          .level(float(0))
-          .toVar();
-        const near = (dx ? part.x : part.x.oneMinus()).mul(dy ? part.y : part.y.oneMinus());
-        const weight = near.add(1e-3).mul(alike(texel.w, here).add(1e-4));
-        sum.addAssign(vec2(texel.r, 1).mul(weight));
-      }
-      const left = sum.x.div(max(sum.y, 1e-6));
+      const left = fromMarch(this.smoothTexture, here, this.divisor).r;
       const brightest = max(base.r, max(base.g, base.b)).mul(this.exposure);
       const shining = smoothstep(SHINES_FROM, SHINES_FULL, brightest);
       return vec4(base.rgb.mul(mix(left, 1, shining)), base.a);
