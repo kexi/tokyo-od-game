@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-24
+
+- **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
+
 ## 2026-12-23
 
 - **Creation**: [街の映り込み](street-mirror.md)。濡れた路面・ガラス・車体に、空の代わりに画面に写っている街を映すパスを足した（画質「街の映り込み」、最高・高であり）
