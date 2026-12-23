@@ -1282,6 +1282,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         auto view = game.frame();
         if (loads)
             drive.updateGround(view.camera.eye);
+        // Under the loading screen the frame is not the moment's: the shots wait for the first shown.
+        const bool shotsDue = !game.shotsDue.empty() && !game.covered();
+        if (shotsDue)
+            keepShots(renderer, drive.region->scene, game, view, width, height);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;

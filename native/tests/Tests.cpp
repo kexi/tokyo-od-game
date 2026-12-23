@@ -5408,6 +5408,153 @@ void checkRecords(const Catalog& catalog, const City& city) {
             "dialog.reviewSummary");
     }
 }
+// 違反の瞬間の画面 and リプレイで見る (② 02-4).
+void checkViolationMoment(const Catalog& catalog, const City& city) {
+    const auto folder = fs::temp_directory_path() / ("tokyo-shots-" + std::to_string(::getpid()));
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    // A 480 × 270 picture, red on the left half and blue on the right.
+    const auto halves = [](int width, int height) {
+        Picture p{width, height, Bytes(size_t(width) * size_t(height) * 4)};
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                auto* px = &p.rgba[(size_t(y) * size_t(width) + size_t(x)) * 4];
+                const bool left = x < width / 2;
+                px[0] = left ? 230 : 20;
+                px[1] = 20;
+                px[2] = left ? 20 : 230;
+                px[3] = 255;
+            }
+        return p;
+    };
+    const auto picture = halves(record::shotWidth, record::shotHeight);
+    writeJpeg(folder / "q.jpg", picture, record::shotQuality);
+    writeJpeg(folder / "full.jpg", picture, 1);
+    const auto back = decodeImage(readBytes(folder / "q.jpg"));
+    const auto at = [&](int x, int y) {
+        return &back.rgba[(size_t(y) * size_t(back.width) + size_t(x)) * 4];
+    };
+    const auto near = [](const uint8_t* px, int r, int g, int b) {
+        return std::abs(px[0] - r) < 24 && std::abs(px[1] - g) < 24 && std::abs(px[2] - b) < 24;
+    };
+    require(back.width == record::shotWidth && back.height == record::shotHeight &&
+                near(at(120, 135), 230, 20, 20) && near(at(360, 135), 20, 20, 230) &&
+                fs::file_size(folder / "q.jpg") < fs::file_size(folder / "full.jpg") &&
+                !fs::exists(folder / "q.jpg.tmp"),
+            "a shot is a JPEG of its size and colours, smaller at the Web's quality than at 1");
+    const auto shrunk = scaledImage(halves(1920, 1080), record::shotWidth, record::shotHeight);
+    require(shrunk.width == record::shotWidth && shrunk.height == record::shotHeight &&
+                shrunk.rgba[(135 * size_t(record::shotWidth) + 100) * 4] > 200,
+            "the frame is stretched to the shot's size, as the Web's grab");
+
+    // The recording: a record booked while driving is replayable from 6 s before it, until it leaves the 24
+    // s.
+    const auto drive = [](Game& game, float s) {
+        for (int i = 0; i < int(s * Game::frequency); ++i)
+            game.update(1.f / Game::frequency);
+    };
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.action(Action::Start);
+        drive(game, 10);
+        require(game.shotsDue.empty(), "with no folder for the pictures no shot is asked for");
+        game.shotFolder = folder / "shots";
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Back);
+        require(game.tickets.size() == 1 && game.shotsDue == vector<string>{game.tickets[0].key},
+                "a record booked asks the next frame for its shot");
+        game.shotsDue.clear();
+        drive(game, 2);
+        const auto booked = game.tickets[0];
+        const auto from = game.replayFrame(booked);
+        const auto& recording = game.recording();
+        require(game.replayable(booked) && from && *from > 0 &&
+                    recording[*from].clock >= booked.seconds - record::replayLeadMs / 1000.f &&
+                    recording[*from - 1].clock < booked.seconds - record::replayLeadMs / 1000.f,
+                "the record's moment is in the recording, and its replay starts 6 s before it");
+        auto earlier = booked;
+        earlier.session = "an earlier launch";
+        auto early = booked;
+        early.seconds = recording.front().clock + 1;
+        require(!game.replayable(earlier) && game.replayFrame(early) == size_t(0),
+                "an earlier run's record is not replayable, and none starts before the recording");
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        const auto shown = game.frame();
+        require(game.screen == Screen::Replay && shown.clock == recording[*from].clock,
+                "リプレイで見る shows the recording from that frame");
+        game.action(Action::Back);
+        require(game.screen == Screen::Road, "back from the replay goes to the road");
+        // Over 1 日の終わり: not offered, and the action leaves the modal up.
+        game.action(Action::NextDay);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review && game.dayEndOpen() && !game.replayable(game.tickets[0]),
+                "over 1 日の終わり a record is not replayable");
+        game.action(Action::Back);
+        game.action(Action::NextDay);
+        require(game.recording().empty(), "a new day starts its recording afresh");
+        game.action(Action::Start);
+        drive(game, 30);
+        require(!game.replayable(game.records().back()),
+                "past the recording's 24 s the record is not replayable");
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review, "a record out of the recording opens no replay");
+        require(replayGoneLine() == "記録が残っていません（直近 24 秒のみ）",
+                "the button says the Mac's 24 s, not the Web's 5 minutes");
+    }
+
+    // The pictures on disk: read back by their files, dropped with the records past KEEP, others' kept.
+    {
+        const auto path = folder / "violations.json";
+        const auto shots = shotsBeside(path);
+        fs::create_directories(shots);
+        vector<Ticket> many;
+        for (int i = 0; i <= record::keep; ++i) {
+            auto t = charge(law::Kind::phone);
+            t.savedAt = i;
+            t.key = recordKey(i, i + 1);
+            t.snapshot = i == 0 || i == record::keep;
+            many.push_back(t);
+        }
+        writeJpeg(shots / (many.front().key + ".jpg"), picture, record::shotQuality);
+        writeJpeg(shots / (many.back().key + ".jpg"), picture, record::shotQuality);
+        writeJpeg(shots / "another-build.jpg", picture, record::shotQuality);
+        require(ViolationStore::save(path, many) && !fs::exists(shots / (many.front().key + ".jpg")) &&
+                    fs::exists(shots / (many.back().key + ".jpg")) && fs::exists(shots / "another-build.jpg"),
+                "the record past KEEP goes with its picture; the other pictures stay");
+        Game game(catalog, city);
+        game.loadHistory(path);
+        require(game.shotFolder == shots && game.history.back().snapshot && !game.history.front().snapshot,
+                "a record has its picture when its file is there");
+
+        // 違反の記録 draws the picture in the card's frame, else 画面なし.
+        const size_t pitch = 1920 * 4;
+        const auto redPixels = [&](Game& g) {
+            Overlay ui;
+            vector<uint8_t> pixels(pitch * 1080);
+            ui.draw(g, 1920, 1080, false, pixels.data(), pitch);
+            int count = 0;
+            for (size_t i = 0; i < pixels.size(); i += 4)
+                count += pixels[i] > 190 && pixels[i + 1] < 70 && pixels[i + 2] < 70;
+            return count;
+        };
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        const int shown = redPixels(game);
+        game.history.back().snapshot = false;
+        const int none = redPixels(game);
+        require(shown > 20000 && none < 100, "a card with a picture draws it where 画面なし would be");
+    }
+    fs::remove_all(folder);
+}
 // 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
 // the face it is set in, and that it is drawn over the page.
 void checkStamps(const Catalog& catalog, const City& city) {
@@ -5547,6 +5694,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkStamps(catalog, city);
     checkSanctions(catalog, city);
     checkRecords(catalog, city);
+    checkViolationMoment(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);

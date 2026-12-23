@@ -24,6 +24,7 @@ AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
 struct ToolbarPicture;
 struct StampPictures;
+struct ShotPictures;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -52,6 +53,7 @@ class Overlay {
     // anew, even one that repeats the old game's to the moment.
     void forgetGame() {
         stampPictures.reset();
+        shotPictures.reset();
         dayEndShown = false;
         reviewShown = false;
     }
@@ -73,6 +75,8 @@ class Overlay {
     std::shared_ptr<ToolbarPicture> toolbarPicture;
     // The seals drawn once each (Overlay.cpp); stamp_drawn is logged as a seal is first drawn.
     std::shared_ptr<StampPictures> stampPictures;
+    // 違反の記録's pictures read from their files (Overlay.cpp).
+    std::shared_ptr<ShotPictures> shotPictures;
     int toolbarRedraws = 0;
     // 1 日の終わり was drawn last time, so day_end_drawn is logged already: once each time it opens, as
     // stamp_drawn. Why not key it by Game::dayEndAt: two day ends opened with no time between (a script,

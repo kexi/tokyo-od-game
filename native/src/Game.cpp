@@ -90,7 +90,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"rainGlass", Action::RainGlass},
                                           {"toolbar", Action::Toolbar},
                                           {"course", Action::Course},
-                                          {"review", Action::Review}};
+                                          {"review", Action::Review},
+                                          {"replayRecord", Action::ReplayRecord}};
 
 namespace {
 string describeAction(Action action) {
@@ -730,6 +731,11 @@ void Game::nextDay() {
     history.insert(history.end(), tickets.begin(), tickets.end());
     tickets.clear();
     historyDirty = true;
+    // The new day's replay starts empty. Why: a record of the day before, replayed from 違反の記録 opened on
+    // the title, would leave its replay for the road without the start (and the desktop builds the new
+    // day's City, whose survey the old frames were not drawn on).
+    replay.clear();
+    replayTime = 0;
     violations.clear();
     forgetSignals();
     // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
@@ -861,7 +867,7 @@ void Game::action(Action a, int n) {
             relocation = home;
             warpSpan.reset();
         } else if (screen == Screen::Replay)
-            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
+            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / replayHz);
         else if (screen == Screen::Review)
             selected = clamp(selected + delta, 0, std::max(0, rows() - reviewCards));
         else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
@@ -905,6 +911,22 @@ void Game::action(Action a, int n) {
     case Review:
         openReview();
         break;
+    case ReplayRecord: {
+        // 違反の記録's card alone asks for it, with the record's number in records().
+        if (screen != Screen::Review)
+            break;
+        const auto all = records();
+        const bool known = n >= 0 && n < int(all.size());
+        const auto from = known ? replayFrame(all[size_t(n)]) : std::nullopt;
+        if (!from)
+            break;
+        // The middle of the frame: frame() reads it back as size_t(replayTime * replayHz), where the
+        // frame's own start could round down to the one before.
+        replayTime = (float(*from) + .5f) / replayHz;
+        previous = Screen::Road;
+        setScreen(Screen::Replay);
+        break;
+    }
     case Credits:
         pauseAt(Screen::Credits);
         break;

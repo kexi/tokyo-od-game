@@ -27,7 +27,7 @@
     "records": {
       "type": "integer",
       "minimum": 0,
-      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved) or listed on the page (review_drawn)."
+      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn) or whose screen was kept (violation_shot)."
     },
     "skippedRecords": {
       "type": "integer",
@@ -38,6 +38,11 @@
       "type": "integer",
       "minimum": 0,
       "description": "Rows of the saved history this build could not read, written back unchanged beside its records (violations_saved)."
+    },
+    "drawUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Microseconds the extra draw of the frame with its readback took, before it was scaled and encoded (violation_shot)."
     },
     "movedTo": {
       "type": "string",
@@ -1101,7 +1106,7 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot)."
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
@@ -2141,6 +2146,20 @@
     {
       "properties": {
         "event": { "enum": ["violations_unreadable", "violations_save_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violation_shot"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "width", "height", "bytes", "drawUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["screen_grab_failed"] },
         "level": { "const": "warn" }
       },
       "required": ["reason"]

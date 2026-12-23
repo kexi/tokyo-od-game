@@ -57,6 +57,8 @@ class Automation {
     const fs::path& output() const { return options.output; }
     bool stopped() const { return done; }
     bool visible() const { return options.window; }
+    // The pictures of the records booked since (window sessions alone have a folder for them).
+    void shoot();
     void display();
     Json process(std::string_view line);
 };
