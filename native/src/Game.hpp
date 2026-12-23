@@ -7,6 +7,7 @@
 #include "Graphics.hpp"
 #include "Ground.hpp"
 #include "LawRules.hpp"
+#include "Licence.hpp"
 #include "Link.hpp"
 #include "Overtake.hpp"
 #include "ParkingLaw.hpp"
@@ -103,7 +104,9 @@ enum class Action {
     RainGlass,
     Notes,
     Toolbar,
-    Elevation
+    Elevation,
+    // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
+    Course
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -126,7 +129,9 @@ enum class Screen {
     StartMap,
     WideMap,
     Notes,
-    Graphics
+    Graphics,
+    // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
+    DayEnd
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -164,7 +169,11 @@ struct Preferences {
 };
 struct Record {
     double distance = 0;
-    int points = 0, fines = 0, score = 0, trips = 0;
+    // points: the 累積点数, cleared only when a 行政処分 is carried out (main.ts executeSanction); fines
+    // the sum of every day. prior: the 前歴 (処分 carried out); suspendedDays: the days of suspension
+    // still to serve, one less each new day. Saved, as points are: the Web keeps all four in memory
+    // alone, but a Mac that kept the points and forgot the 前歴 would judge them against the wrong tier.
+    int points = 0, fines = 0, score = 0, trips = 0, prior = 0, suspendedDays = 0;
     std::set<int> visited;
 };
 struct Ticket {
@@ -400,6 +409,18 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0;
+    // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
+    // 翌日へ; none on every other screen.
+    Sanction pending;
+    // When 1 日の終わり was opened (menuTime). For dayEndSettleS after it a click on it is not taken: its
+    // 翌日へ lies where 走行記録's 今日の運転を終える was, and a double click would carry the 処分 out
+    // (and save it) before the page was read or its 講習 offered. Why not move 翌日へ instead: a
+    // click on the record's buttons as last drawn, before the HUD is drawn again, is NextDay too.
+    // Why the clicks alone and not every NextDay: no key leads from 走行記録 to 翌日へ, and the API's
+    // newDay is the script's own choice.
+    float dayEndAt = -1e9f;
+    static constexpr float dayEndSettleS = .5f;
+    bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
     std::optional<law::Kind> penalty;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
@@ -436,6 +457,8 @@ struct Game {
     // was: the Web's 2 switches the ground's photo, and so does the Mac's now.
     bool showElevation = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    // 1 日の終わり's 停止処分者講習 was taken (once a day end, main.ts disables its button).
+    bool courseTaken = false;
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
@@ -459,6 +482,9 @@ struct Game {
     }
     // Under the loading screen: the world is held, and no key or click reaches it.
     bool covered() const { return environment.arrival && environment.arrival->opaque(); }
+    // 1 日の終わり's 今日の記録 (main.ts endDay stats): the day's distance, its tickets and their fines (the
+    // day's alone, not record.fines' sum of every day), the 累積点数 and 前歴.
+    vector<DayRow> dayRecord() const;
     bool inTaxi() const { return parked.has_value(); }
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
@@ -597,6 +623,9 @@ struct Game {
     Touches lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;
+    // When getting in while suspended was last warned (menuTime; main.ts unlicensedWarnedAt): a second
+    // press within suspendedAskS gets in.
+    float unlicensedWarnedAt = -1e9f;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
     StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
@@ -709,7 +738,12 @@ struct Game {
     void visit();
     void arrive();
     void environmentUpdate();
+    // 今日の運転を終える (main.ts endDay): the 行政処分 decided, day_end logged, 1 日の終わり shown.
+    void endDay();
+    // 翌日へ (main.ts #day-next): the 行政処分 carried out, a day of suspension served, the next date.
     void nextDay();
+    // main.ts executeSanction: the licence handed in for the pending 処分, the points cleared, a 前歴 more.
+    void executeSanction();
     void talk();
     void pauseAt(Screen next);
     bool mapAction(Action action, int parameter);

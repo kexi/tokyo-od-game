@@ -9,8 +9,10 @@ export type Sanction =
   | { kind: "suspension"; days: number; shortened: number }
   | { kind: "revocation"; years: number };
 
-// [points from, days] per 前歴 (0, 1, 2, 3+); revocation at the last threshold.
-const SUSPENSION: Array<{ steps: Array<[number, number]>; revoke: number }> = [
+// [points from, days] per 前歴 (0, 1, 2, 3+); revocation at the last threshold. The last tier stands for
+// every 前歴 from its index on. Exported, with SHORTENED (and REVOCATION_YEARS read too), for the Mac edition's
+// build (native/SanctionRules.cmake), which reads them rather than copying them.
+export const SUSPENSION: Array<{ steps: Array<[number, number]>; revoke: number }> = [
   {
     steps: [
       [6, 30],
@@ -46,7 +48,10 @@ const SUSPENSION: Array<{ steps: Array<[number, number]>; revoke: number }> = [
 ];
 
 /** Days a 停止処分者講習 takes off a suspension (優良な成績で: 30→29, 60→30 …; game: the best case). */
-const SHORTENED: Record<number, number> = { 30: 29, 60: 30, 90: 45, 120: 60, 150: 70, 180: 80 };
+export const SHORTENED: Record<number, number> = { 30: 29, 60: 30, 90: 45, 120: 60, 150: 70, 180: 80 };
+
+/** The days a year of 欠格期間 keeps the car out of reach (main.ts executeSanction). */
+export const DAYS_PER_YEAR = 365;
 
 /** Years before a revoked driver may take the test again (欠格期間), by 前歴 (0, 1, 2+). */
 const REVOCATION_YEARS = [1, 2, 3];

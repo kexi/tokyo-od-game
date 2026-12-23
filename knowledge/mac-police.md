@@ -83,7 +83,7 @@ ms の値は ms のまま出す（RED_LINK_MS・UNMARKED_TAIL_MS・CALLOUT_EVERY
 - 段階: Escalation（update・holdStop）、isFleeing、stageAt、stopKind、isCaught、calloutKey、isEnforcing
 - 法令: dangerousSpeedOver、chaseInjuryCharge、ChaseConduct、isDeliberateRam、isDrivingAtOfficer、decideDisposal、laterDisposal、fledRecords
 - 停止: judgePullOver、pullOverRemark、politeAtWindow、guideSteps、arrivalPhase、dialogueSteps、afterChoice、toneOf
-- 物語: storyPanels、StoryPlayer、decideSanction、stampOf（pursuitDirector.ts の stampOf）
+- 物語: storyPanels、StoryPlayer、stampOf（pursuitDirector.ts の stampOf）。decideSanction と Sanction は ② 02-2 の Licence.hpp のものを使う（B1 にも同じ移植があったが、両方が見える検査で呼び出しがあいまいになり、写しが 2 つあるとずれるので 02-2 を main に入れる時に 1 つにした。tests/Pursuit.cpp は PursuitRules.cmake が読んだ表と Licence の結果を照らし合わせる）
 - その他: sees（policePatrol.ts）、heliStation・stepHeli（pursuitScene.ts）
 
 ### Web と違う所と理由

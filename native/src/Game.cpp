@@ -1,9 +1,12 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
 #include "GroundRules.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
+#include "SanctionRules.hpp"
 #include "StampRules.hpp"
 #include "TreeRules.hpp"
+#include "Wording.hpp"
 #include <chrono>
 #include <ctime>
 #include <iomanip>
@@ -84,7 +87,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"warpHere", Action::WarpHere},
                                           {"expressway", Action::Expressway},
                                           {"rainGlass", Action::RainGlass},
-                                          {"toolbar", Action::Toolbar}};
+                                          {"toolbar", Action::Toolbar},
+                                          {"course", Action::Course}};
 
 namespace {
 string describeAction(Action action) {
@@ -378,7 +382,7 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 }
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
-    if (screen == Screen::Report || screen == Screen::Parking) {
+    if (screen == Screen::Report || screen == Screen::Parking || screen == Screen::DayEnd) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
@@ -643,7 +647,52 @@ void Game::resetOnRoad(const Match& spawn) {
     environmentUpdate();
     settleView();
 }
+void Game::endDay() {
+    pending = decideSanction(record.points, record.prior);
+    courseTaken = false;
+    // Every ticket the Mac books is 検挙 at once and nothing comes by post yet (③ brings both), so caught
+    // is the day's count and notices 0.
+    const int count = int(tickets.size());
+    log("day_end", {{"distanceM", int(std::round(dayDistance))},
+                    {"violations", count},
+                    {"caught", count},
+                    {"notices", 0},
+                    {"points", record.points},
+                    {"sanction", sanctionName(pending.kind)}});
+    // The car stands as it is: off the road screen the world is not stepped (the Web freezes it).
+    setScreen(Screen::DayEnd);
+    dayEndAt = menuTime;
+}
+vector<DayRow> Game::dayRecord() const {
+    int fines = 0;
+    for (const auto& t : tickets)
+        fines += t.fine;
+    return dayRows(dayDistance, int(tickets.size()), fines, record.points, record.prior);
+}
+void Game::executeSanction() {
+    using enum Sanction::Kind;
+    if (pending.kind == Suspension)
+        record.suspendedDays = pending.days;
+    else if (pending.kind == Revocation)
+        record.suspendedDays = sanction::daysPerYear * pending.years;
+    ++record.prior;
+    record.points = 0;
+    // course: whether the 講習 shortened it. Why not the Web's false here: its day end carries the
+    // shortened days out through executeSanction(…, false), logging course false after the course.
+    log("sanction", {{"kind", sanctionName(pending.kind)},
+                     {"suspendedDays", record.suspendedDays},
+                     {"course", courseTaken},
+                     {"prior", record.prior}});
+}
 void Game::nextDay() {
+    // main.ts #day-next without a licence centre to appear at (the Mac has no deadline nor centre):
+    // the 処分 is carried out at once, as the Web does when no centre is found.
+    if (pending.any())
+        executeSanction();
+    pending = {};
+    courseTaken = false;
+    if (record.suspendedDays > 0)
+        --record.suspendedDays;
     // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
     // player's saved preset, so the next day keeps it and only the date moves on.
     ++days;
@@ -656,7 +705,7 @@ void Game::nextDay() {
     tickets.clear();
     violations.clear();
     forgetSignals();
-    record.points = record.fines = 0;
+    // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
     dayDistance = 0;
     penalty.reset();
     patrol = {};
@@ -735,11 +784,17 @@ void Game::action(Action a, int n) {
         case Screen::StartMap:
         case Screen::WideMap:
             return;
+        case Screen::DayEnd:
+            action(NextDay);
+            return;
         }
     }
     if (screen == Screen::Report && a != Emergency && a != Police)
         return;
     if (screen == Screen::Parking && a != Pay && a != Appear)
+        return;
+    // 1 日の終わり is the Web's modal dialog: neither Esc nor the window losing focus leaves it.
+    if (screen == Screen::DayEnd && a != NextDay && a != Course)
         return;
     if (a == Back || a == Pause) {
         if (playing()) {
@@ -782,6 +837,13 @@ void Game::action(Action a, int n) {
         // The Web asks for the belt before the first drive where the driver works the switches
         // (toast.beltBeforeStart); this build has no 簡単操作 to fasten it.
         const string fasten = driver.belt ? "" : "B でシートベルト　　";
+        // main.ts #day-next tells a suspended driver instead of the day's trip. Why at 発進 and not at
+        // 翌日へ: the Mac's next day opens on the title, where the toast would be gone before driving.
+        const bool suspended = record.suspendedDays > 0;
+        if (suspended) {
+            say(fill(words::toast_suspendedToday, {{"days", daysText(record.suspendedDays)}}), true, 5);
+            break;
+        }
         say(fasten + "W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
     }
@@ -807,8 +869,22 @@ void Game::action(Action a, int n) {
         pauseAt(Screen::Settings);
         break;
     case NextDay:
-        nextDay();
+        if (screen == Screen::DayEnd)
+            nextDay();
+        else
+            endDay();
         break;
+    case Course: {
+        // main.ts #day-course: the days shortened once, the button then disabled.
+        const bool offered =
+            screen == Screen::DayEnd && pending.kind == Sanction::Kind::Suspension && !courseTaken;
+        if (!offered)
+            break;
+        pending.days -= pending.shortened;
+        pending.shortened = 0;
+        courseTaken = true;
+        break;
+    }
     case Nav:
         pauseAt(Screen::Map);
         break;
@@ -1180,6 +1256,17 @@ void Game::door() {
             setScreen(Screen::Parking);
             return;
         }
+        // Nothing physically stops a suspended driver; the law does. Ask twice (main.ts): the second
+        // press within the warning's time gets in. 無免許運転 itself is booked by the law port.
+        const bool suspended = record.suspendedDays > 0;
+        const bool askAgain = suspended && menuTime - unlicensedWarnedAt > sanction::suspendedAskS;
+        if (askAgain) {
+            unlicensedWarnedAt = menuTime;
+            say(fill(words::toast_suspendedWarn, {{"days", daysText(record.suspendedDays)},
+                                                  {"key", string(keyCap(Action::Door, prefs.ccd))}}),
+                true, sanction::suspendedAskS);
+            return;
+        }
         walking = false;
         driver.occupants = 1;
         viewYaw = driver.car.yaw;
@@ -1418,6 +1505,8 @@ void Game::save(const fs::path& path) const {
                  {"points", record.points},
                  {"fines", record.fines},
                  {"trips", record.trips},
+                 {"prior", record.prior},
+                 {"suspendedDays", record.suspendedDays},
                  {"visited", record.visited}};
     // Version 1 still: an older build ignores the key and keeps the listed start.
     if (startPoint)
@@ -1472,6 +1561,9 @@ void Game::restore(const fs::path& path) {
         stats.points = number("points", 100000);
         stats.fines = number("fines", 1000000000);
         stats.trips = number("trips", 10000000);
+        // A save from before the 行政処分 has neither: no 前歴 and no suspension.
+        stats.prior = number("prior", 1000);
+        stats.suspendedDays = number("suspendedDays", sanction::daysPerYear * 100);
         for (int i : arrayOf(dict, "visited"))
             if (i >= 0 && size_t(i) < catalog.places.size())
                 stats.visited.insert(i);

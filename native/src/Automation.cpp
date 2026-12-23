@@ -22,9 +22,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",     "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",  "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
+                                   "phone",  "help",     "credits", "parking",  "report",   "record",
+                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1207,6 +1207,26 @@ string token(const Json& row, const char* key, const string& fallback) {
 } // namespace
 namespace {
 // The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+// The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
+// ended in this run (Game::days).
+Json licenceState(const Game& g) {
+    const auto standing = decideSanction(g.record.points, g.record.prior);
+    return {{"prior", g.record.prior},
+            {"suspendedDays", g.record.suspendedDays},
+            {"day", g.days},
+            {"standing", sanctionName(standing.kind)}};
+}
+// 1 日の終わり while it is shown: the pending 処分 (days after the 講習 once taken), else null.
+Json dayEndState(const Game& g) {
+    if (g.screen != Screen::DayEnd)
+        return nullptr;
+    const auto& p = g.pending;
+    return {{"kind", sanctionName(p.kind)},
+            {"days", p.days},
+            {"shortened", p.shortened},
+            {"years", p.years},
+            {"courseTaken", g.courseTaken}};
+}
 Json stampState(const Game& g) {
     Json last = nullptr;
     const bool shown = !g.stamps.empty();
@@ -1381,6 +1401,8 @@ Json Automation::state() const {
             {"uncaught", g.uncaught()},
             {"pendingPoints", g.pendingPoints()},
             {"stamp", stampState(g)},
+            {"licence", licenceState(g)},
+            {"dayEnd", dayEndState(g)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},
@@ -1453,7 +1475,7 @@ void Automation::reset() {
     groundLayer = {};
     groundShown = {};
     scene.reset();
-    ui.forgetStamps();
+    ui.forgetGame();
     game = std::move(initial);
     city = std::move(next);
     matchLaunch();

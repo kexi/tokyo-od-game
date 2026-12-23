@@ -95,6 +95,8 @@
 {"op":"expect","path":"/screen","eq":"title"}
 {"op":"start","requestId":"new-day-drive"}
 {"op":"step","seconds":4}
+{"op":"action","name":"newDay","requestId":"day-end"}
+{"op":"expect","path":"/screen","eq":"dayEnd"}
 {"op":"action","name":"newDay","requestId":"new-day"}
 {"op":"expect","path":"/screen","eq":"title"}
 {"op":"expect","path":"/road/deck","eq":true}

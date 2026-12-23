@@ -204,9 +204,14 @@ void checkImpactTickets(const Catalog& catalog) {
     require(game.tickets.size() == 1 && game.tickets.front().speedKmh > 35.9f &&
                 game.driver.groundSpeed() == 0,
             "the same collision is not charged twice and the stored speed survives braking");
+    const int points = game.record.points, fines = game.record.fines;
     game.action(Action::NextDay);
-    require(game.tickets.empty() && game.record.points == 0 && game.record.fines == 0,
-            "the next drive starts with no previous ticket");
+    require(game.screen == Screen::DayEnd && game.tickets.size() == 1,
+            "ending the day shows 1 日の終わり with the day's ticket");
+    game.action(Action::NextDay);
+    require(game.tickets.empty() && points > 0 && !decideSanction(points, 0).any() &&
+                game.record.points == points && game.record.fines == fines,
+            "the next drive starts with no previous ticket, the points and fines carried over below a 処分");
 }
 
 void checkConsecutiveContacts(const Catalog& catalog) {
