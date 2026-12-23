@@ -360,10 +360,12 @@ struct Journey {
         const bool isNear = left < early && speed > driving && game.streaming() && game.city->survey.online();
         if (!isNear)
             return;
-        const float reach = left + std::min(speed * 3, recentreLead);
+        // Where update() will centre it: straight ahead of where the car then is.
+        const float lead = std::min(speed * 3, recentreLead);
         const auto& route = game.guide.route;
-        const auto ahead = route.empty() ? loc + game.direction() * reach
-                                         : route.sample(std::min(game.guide.along + reach, route.length()));
+        const float at = std::min(game.guide.along + left, route.length());
+        const auto ahead = route.empty() ? loc + game.direction() * (left + lead)
+                                         : route.sample(at) + route.tangent(at) * lead;
         const auto tile = Tile::at(ahead);
         if (prepared == tile)
             return;

@@ -625,6 +625,15 @@ void Graph::fitStreets(std::span<const Polygon> pavement) {
         for (int id : {r.from, r.to})
             constraints[id].add(r, wanted);
     }
+    // The nine tiles' border keeps still: beyond it nothing tells what a street moved there would meet (on
+    // 台場青海線 it was a pier of the viaduct beside it).
+    for (const auto& r : roads)
+        for (const int id : {r.from, r.to}) {
+            const auto& out = nodes[size_t(id)].out;
+            constraints[size_t(id)].pinned |= r.web >= 0 && std::ranges::any_of(out, [&](Step step) {
+                                                  return roads[size_t(step.edge)].web < 0;
+                                              });
+        }
     const auto shifts = displacements(*this, constraints);
     for (size_t i = 0; i < nodes.size(); ++i) {
         nodes[i].adjustment = shifts[i];

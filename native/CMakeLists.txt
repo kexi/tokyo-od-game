@@ -209,12 +209,13 @@ add_custom_target(package-mac ALL
     COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
-    # The web's road computation (just build-web-roads writes both files), and the
-    # entitlement JavaScriptCore compiles with.
+    # The web's road computation (just build-web-roads writes both files), and the entitlement
+    # JavaScriptCore compiles with (allow-jit): without it the script is interpreted, some ten times
+    # slower, whether or not the runtime is hardened. A signature for distribution needs it too.
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/.cache/shared-roads/web-roads.js"
         "${ROOT}/.cache/shared-roads/web-roads.json" "${resources}"
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
-        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "${bundle}"
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/App.entitlements" "${bundle}"
     DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
 
 if(TARGET install-sky)
@@ -229,14 +230,14 @@ target_link_libraries(drive-tests PRIVATE drive)
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
 add_custom_command(TARGET drive-tests POST_BUILD
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
-        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "$<TARGET_FILE:drive-tests>"
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/App.entitlements" "$<TARGET_FILE:drive-tests>"
     VERBATIM)
 # The memory the web's road computation takes, run after run (just measure-web-roads).
 add_executable(web-roads EXCLUDE_FROM_ALL tools/WebRoads.cpp)
 target_link_libraries(web-roads PRIVATE drive)
 add_custom_command(TARGET web-roads POST_BUILD
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
-        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "$<TARGET_FILE:web-roads>"
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/App.entitlements" "$<TARGET_FILE:web-roads>"
     VERBATIM)
 # A developer's comparison of this app's streets with the web game's own computation, run in the system's
 # JavaScriptCore (just compare-shared-roads).
@@ -247,7 +248,7 @@ target_link_libraries(shared-roads PRIVATE drive)
 add_custom_command(TARGET shared-roads POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:shared-roads>" "${CMAKE_BINARY_DIR}/shared-roads-jit"
     COMMAND /usr/bin/codesign --force --sign - --timestamp=none
-        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "${CMAKE_BINARY_DIR}/shared-roads-jit"
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/App.entitlements" "${CMAKE_BINARY_DIR}/shared-roads-jit"
     VERBATIM)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
 add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")

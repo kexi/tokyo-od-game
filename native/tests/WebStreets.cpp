@@ -54,10 +54,10 @@ Feature::Kind under(std::span<const Polygon> areas, Point p) {
 int lanesOnWalk(const Graph& graph, std::span<const Polygon> areas) {
     int count = 0;
     for (const auto& r : graph.roads)
-        for (float along = 1; along < r.length(); along += 2)
+        for (int metre = 1; float(metre) < r.length(); metre += 2)
             for (const int sign : {1, -1})
                 for (int lane = 0; lane < r.lanes(sign); ++lane) {
-                    const auto kind = under(areas, r.lanePoint(sign, along, lane));
+                    const auto kind = under(areas, r.lanePoint(sign, float(metre), lane));
                     count += int(kind == Feature::Walk || kind == Feature::Island);
                 }
     return count;
@@ -186,8 +186,10 @@ void checkRoutedLevel(const Catalog& catalog) {
         driver.car.yaw = yawOf({0, 1});
         driver.car.height = 0;
         driver.routed = routed;
-        for (; driver.car.p.z < origin.z + 50; driver.car.p.z += .1f)
+        for (int step = 0; step < 500; ++step) {
             driver.updateBody(city, 1.f / Game::frequency);
+            driver.car.p.z += .1f;
+        }
         return driver.car.height;
     };
     require(drive(lower) < -1.5f && drive(upper) > 1.5f,

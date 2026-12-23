@@ -9,6 +9,7 @@
 // that file, and timing it from here leaves the app's sources as they are. The library's own copy of the
 // file is then never pulled out of the archive.
 #include "../src/City.cpp" // NOLINT(bugprone-suspicious-include)
+#include "../src/WebRoads.hpp"
 
 #include "../src/Fetch.hpp"
 #include "../src/Geometry.hpp"
@@ -518,6 +519,8 @@ double machineLoad() {
 } // namespace
 
 int main(int argc, char** argv) {
+    // The native streets are what it compares the web's with.
+    web::enable(false);
     const vector<string> args(argv + 1, argv + argc);
     const bool complete = args.size() >= 6;
     if (!complete) {
