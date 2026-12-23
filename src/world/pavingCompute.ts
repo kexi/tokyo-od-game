@@ -77,11 +77,20 @@ export class PavingCompute {
 
   /** The DEM tiles (z15) under `outlines`, one more round them: a vertex on a tile's east or south edge is the next tile's. */
   private tilesUnder(frame: LocalFrame, outlines: readonly Vector2[][][]) {
-    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-    const at = new Vector3();
+    let [west, north, east, south] = [Infinity, Infinity, -Infinity, -Infinity];
     for (const outline of outlines)
       for (const p of outline[0]) {
-        const g = frame.toGeodetic(at.set(p.x, 0, p.y));
+        west = Math.min(west, p.x);
+        east = Math.max(east, p.x);
+        north = Math.min(north, p.y);
+        south = Math.max(south, p.y);
+      }
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    const at = new Vector3();
+    // The box's corners alone: over a load's 2–3 km its sides bend by under a metre, and there is a tile to spare.
+    for (const cx of [west, east])
+      for (const cz of [north, south]) {
+        const g = frame.toGeodetic(at.set(cx, 0, cz));
         const [x, y] = [lonToTileX(g.lon, TERRAIN_ZOOM), latToTileY(g.lat, TERRAIN_ZOOM)];
         [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
       }

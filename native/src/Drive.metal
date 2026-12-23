@@ -7,8 +7,17 @@ enum Surface : uint {
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
     Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall, Terrain,
     Wire, LitSign, Cabin, Instrument, TurnLeft, TurnRight,
-    BeamLamp, ParkLamp, InteriorMirror, BeaconL, BeaconR
+    BeamLamp, ParkLamp, InteriorMirror, BeaconL, BeaconR,
+    PropLampX, PropLampY, PropLampZ, PropLampW
 };
+// A lamp of the police helicopter or the 検問 (Assets.cpp: its vertex colour the material's emissive colour):
+// lit by the instance's lights, x for PropLampX to w for PropLampW, as the Web sets each material's
+// emissiveIntensity (pursuitScene.ts Heli.update, Checkpoint.update). Why the lights and not a lamp each:
+// the helicopter's four kinds of lamp flash apart on one body, and an Object's lights hold four. Why w is
+// free here: lampW and beaconLit read it only for the reversing lamp and the beacons, no part of a prop.
+inline float propLamp(uint kind,float4 lights) {
+    return kind==PropLampX?lights.x:kind==PropLampY?lights.y:kind==PropLampZ?lights.z:kind==PropLampW?lights.w:0.;
+}
 // A police unit's 赤色の警光灯 (Traffic::render, vehicleModels.ts setBeacons): lights.w carries the lit half
 // as its fours (4 left, 8 right) over the reversing lamp's 0 or 2. Why fours in w: Object is 96 bytes with
 // every component of tint and lights in use, and no car reverses with its beacon flashing.
@@ -610,6 +619,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     if(v.kind==HeadLight)col+=float3(1.,.96,.79)*(.07+v.lights.x*5.);
     if(v.kind==TailLight)col+=float3(1.,.014,.004)*(.3+v.lights.y*3.8);
     if(beaconOn(v.kind,v.lights))col+=BEACON_RED;
+    col+=albedo*albedo*propLamp(v.kind,v.lights);
     if(v.kind==RoadLight)col+=float3(1.5,1.2,.9)*(v.color.w<-1.?3.:1.-g.sun.w);
     return float4(col,1);
 }
@@ -908,6 +918,7 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     if(beaconOn(k,v.lights))emission=BEACON_RED;
     if((k==BlinkerL&&(v.lights.z<-.5||v.lights.z>1.5))||(k==BlinkerR&&v.lights.z>.5))emission=float3(5.,1.25,.02);
     if(k==Light)emission=albedo*albedo*4.;
+    emission+=albedo*albedo*propLamp(k,v.lights);
     if(k==VendingDisplay)emission=albedo*albedo*(.52+.22*night);
     if(k==LitSign)emission=albedo*albedo*v.color.w*night*LIT_SIGN_EXPOSURE;
     if(k==RoadLight)emission=albedo*(bore?7.:night*5.+dusk);

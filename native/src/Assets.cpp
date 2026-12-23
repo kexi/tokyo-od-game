@@ -2,9 +2,11 @@
 #include "EntranceRules.hpp"
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
+#include "GuideArt.hpp"
 #include "KerbsideRules.hpp"
 #include "OrbisRules.hpp"
 #include "PolePosters.hpp"
+#include "PursuitScene.hpp"
 #include "Rooftops.hpp"
 #include "Signboards.hpp"
 #include <functional>
@@ -33,12 +35,16 @@ F4 treeMark(F2 marks) {
     const bool twig = order <= trees::twigMark / 2 && order > (trees::pitMark + trees::twigMark) / 2;
     return rgb(0x675244, twig ? -2.f : -1.f);
 }
+// The 検問's board's layer (GuideArt.cpp paintCheckpointSign), which checkpoint.glb's SignFace shows.
+const string checkpointSign = "checkpoint-sign";
 class Import {
     Assets& assets;
     string file;
     Bytes data;
     Glb model;
     std::map<int, Material> materials;
+    // The colours a dress puts on materials by name (officer.ts dressColour), over the file's own.
+    std::map<string, F4> dye;
     Material material(int index) {
         if (index < 0)
             return {};
@@ -62,6 +68,39 @@ class Import {
         }
         const string name = source.value("name", "");
         const bool vehicle = file == "models/car.glb" || file == "models/truck10t.glb";
+        // The officers keep their own cloth (officer.ts: the file's materials, recoloured by dress only).
+        // Why not the pedestrians' names below: police.glb's Shirt, Pants and Skin are the uniform's, and
+        // a Clothing shirt would take the instance's tint.
+        const bool uniformed = file == "models/police.glb" || file == "models/police_rider.glb";
+        if (uniformed) {
+            if (dye.contains(name))
+                m.color = dye.at(name);
+            materials[index] = m;
+            return m;
+        }
+        // The helicopter's and the 検問's lamps, lit by the instance's lights (Drive.metal propLamp) in their
+        // emissive colour; the board's face shows its painted layer.
+        const bool stage3 = file == "models/police_heli.glb" || file == "models/checkpoint.glb";
+        const auto lamp = stage3 ? propLampOf(name) : std::nullopt;
+        if (lamp) {
+            m.kind = *lamp;
+            const auto& glow = arrayOf(source, "emissiveFactor");
+            if (glow.size() >= 3)
+                for (int i = 0; i < 3; ++i)
+                    m.color[i] = std::pow(glow[i].get<float>(), 1 / 2.2f);
+            materials[index] = m;
+            return m;
+        }
+        // The board's face lit as any painted part. Why not Sign, as the 予告看板 and the guide boards: their
+        // sheeting glows a little at night (Drive.metal), and pursuitScene.ts gives the board a plain
+        // material with the picture as its map and no emissive.
+        if (stage3 && name == "SignFace") {
+            m.kind = Matte;
+            m.color = rgb(0xffffff);
+            m.tex = assets.textures.find(checkpointSign);
+            materials[index] = m;
+            return m;
+        }
         // The 予告看板's face prints like a guide board's: retroreflective sheeting with a little glow at
         // night (orbis.ts's emissiveIntensity 0.18, Drive.metal's Sign).
         if (name == "GuideFace" || (name == "SignFace" && file == "models/orbis.glb")) {
@@ -148,6 +187,18 @@ class Import {
         materials[index] = m;
         return m;
     }
+    // pursuitScene.ts Heli.update and Checkpoint.update: which emissiveIntensity each lamp material takes.
+    static std::optional<Surface> propLampOf(const string& name) {
+        if (name == "AntiCollision" || name == "LampRed" || name == "BatonLight")
+            return PropLampX;
+        if (name == "Strobe")
+            return PropLampY;
+        if (name == "NavRed" || name == "NavGreen")
+            return PropLampZ;
+        if (name == "SearchLens")
+            return PropLampW;
+        return std::nullopt;
+    }
     void add(Mesh& parentMesh, int index, Mat parent, bool taxi, int level) {
         if (level > 32)
             throw std::runtime_error("Recursive model");
@@ -186,8 +237,12 @@ class Import {
                 continue;
             const auto base = uint32_t(mesh.vertices.size());
             for (const auto& vertex : source.vertices) {
-                const F3 p = transform(matrix, vertex.pos);
-                F3 n = xyz(simd_mul(matrix, extend(vertex.normal, 0)));
+                // A one-skin body bent into the pose being baked (body.ts), in its own space.
+                const auto [local, normal] =
+                    bending ? pursuit::bend(*bending, vertex.pos, vertex.normal, vertex.marks)
+                            : std::pair{vertex.pos, vertex.normal};
+                const F3 p = transform(matrix, local);
+                F3 n = xyz(simd_mul(matrix, extend(normal, 0)));
                 if (simd_length_squared(n) < 1e-6f)
                     n = F3{0, 1, 0};
                 F4 color = m.color;
@@ -203,6 +258,31 @@ class Import {
   public:
     Import(Assets& store, const fs::path& root, string path)
         : assets(store), file(std::move(path)), data(readBytes(root / file)), model(data) {}
+    // While set, the parts imported are bent into this pose (officer.ts BODIES).
+    std::optional<pursuit::BodyRows> bending;
+    // Recolours the materials named for the parts imported from now on.
+    void dress(std::map<string, F4> colours) {
+        dye = std::move(colours);
+        materials.clear();
+    }
+    // The scene's extras (police.glb: its dresses and colours).
+    const Json& extras() const {
+        static const Json none = Json::object();
+        const auto& scene = model.doc.at("scenes").at(model.doc.value("scene", 0));
+        return scene.contains("extras") ? scene.at("extras") : none;
+    }
+    // A node as the Web clones and puts it (pursuitScene.ts put): without its own place and turn, which the
+    // caller gives; that place is kept as the part's pivot (Materials::pivots).
+    void bare(const string& out, const string& name) {
+        const int index = model.find(name);
+        const auto& node = model.doc.at("nodes").at(index);
+        const Mat own = model.matrix(node);
+        assets.textures.pivots[out] = xyz(own.columns[3]);
+        auto& mesh = assets.models[out];
+        add(mesh, index, simd_inverse(own), false, 0);
+        if (mesh.empty())
+            throw std::runtime_error("Model has no triangles " + name);
+    }
     void part(const string& out, const string& name, bool taxi = false) {
         auto& mesh = assets.models[out];
         add(mesh, model.find(name), matrix_identity_float4x4, taxi, 0);
@@ -269,6 +349,70 @@ Mesh gateBar(uint32_t layer) {
     return mesh;
 }
 } // namespace
+namespace {
+// One of the officer's dresses (officer.ts createOfficer) standing, model `officer-<dress>`, and its upper
+// body waving the light in pursuit::wavePoses poses (`officer-<dress>-upper-<pose>`): the parts police.glb's
+// extras list for it, the bodies bent (body.ts) and the cloth recoloured (dressColour).
+void loadOfficer(Import& police, pursuit::Dress dress) {
+    using namespace pursuit::rules;
+    const auto& extras = police.extras().at("police");
+    const auto& colours = extras.at("colors");
+    const auto colour = [&](const char* key) {
+        return rgb(unsigned(std::stoul(colours.at(key).get<string>().substr(1), nullptr, 16)));
+    };
+    std::map<string, F4> dye;
+    if (dress == pursuit::Dress::summer) {
+        dye["Shirt"] = colour("summerShirt");
+        dye["Pants"] = colour("summerTrousers");
+    }
+    if (dress != pursuit::Dress::traffic)
+        dye["Hands"] = colour("skin");
+    police.dress(std::move(dye));
+    vector<string> shown(std::begin(OFFICER_BASE_FOOT), std::end(OFFICER_BASE_FOOT));
+    for (const auto& part : extras.at("variants").at(pursuit::name(dress)).at("show"))
+        shown.push_back(part.get<string>());
+    const auto isBody = [](const string& part) {
+        return std::ranges::find(OFFICER_BODIES, part) != std::end(OFFICER_BODIES);
+    };
+    const string model = string("officer-") + pursuit::name(dress);
+    std::optional<string> upper;
+    for (const auto& part : shown) {
+        const bool body = isBody(part);
+        // The trunk that carries the arms waves; the legs' body stands.
+        const bool arms = body && part.starts_with("Upper");
+        if (arms) {
+            upper = part;
+            continue;
+        }
+        police.bending = body ? std::optional(pursuit::rowsOf(pursuit::standing())) : std::nullopt;
+        police.part(model, part);
+    }
+    if (!upper)
+        throw std::runtime_error("police.glb has no upper body for " + model);
+    for (int pose = 0; pose < pursuit::wavePoses; ++pose) {
+        police.bending = pursuit::rowsOf(pursuit::waving(pursuit::wavePhase(pose)));
+        police.part(model + "-upper-" + std::to_string(pose), *upper);
+    }
+    police.bending.reset();
+}
+} // namespace
+// 段階 3 (pursuitScene.ts loadPursuitModels): the helicopter's parts to turn apart, the 検問's pieces as the
+// Web clones them, the board's face, and the officer in the 交通整理 and 夏服 dresses with the light. Before
+// the guide boards' pages (firstGuide), which would write over the board's layer.
+void Assets::loadStageThree(Assets& assets, const fs::path& root) {
+    assets.addImage(checkpointSign, paintCheckpointSign());
+    Import heli(assets, root, "models/police_heli.glb");
+    for (const string part : {"Body", "MainRotor", "TailRotor", "Searchlight"})
+        heli.bare("heli" + part, part);
+    Import props(assets, root, "models/checkpoint.glb");
+    for (const string part : {"Cone", "ConeBar", "Sign", "Lamp", "Baton"})
+        props.bare("checkpoint" + part, part);
+    Import police(assets, root, "models/police.glb");
+    // Why not the 地域 dress too: only the 検問's officer stands in the world yet, and dressFor gives it
+    // 交通整理 or 夏服.
+    for (const auto dress : {pursuit::Dress::traffic, pursuit::Dress::summer})
+        loadOfficer(police, dress);
+}
 Assets::Assets(const Catalog& catalog) {
     const auto& root = catalog.root;
     images.push_back({512, 512, Bytes(512 * 512 * 4, 255)});
@@ -392,6 +536,7 @@ Assets::Assets(const Catalog& catalog) {
                                "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
+    loadStageThree(*this, root);
     Import guide(*this, root, "models/guide_signs.glb");
     for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuidePost", "GuideBoard"})
         guide.part(member, member);
@@ -659,6 +804,17 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     for (const auto& person : frame.walkers) {
         if (distance(eye, person.p) > 175)
             continue;
+        // An officer: the dress standing, its upper body in the baked pose of the wave and the light in the
+        // hand of that same pose (pursuitScene.ts Checkpoint: the light rides the forearm).
+        if (person.wave >= 0) {
+            const auto m = pose(person.p, person.height, person.yaw);
+            objects[person.model].push_back({m});
+            objects[person.model + "-upper-" + std::to_string(person.wave)].push_back({m});
+            const auto rows = pursuit::rowsOf(pursuit::waving(pursuit::wavePhase(person.wave)));
+            objects["checkpointBaton"].push_back(
+                {simd_mul(m, pursuit::batonFrame(rows)), person.tint, F4{person.glow, 0, 0, 0}});
+            continue;
+        }
         const float s = person.scale;
         auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
         const bool riding = person.model == "bicycle";
@@ -696,6 +852,36 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         const auto& lens = spec.lenses[int(active)];
         objects[model].push_back(
             {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
+    }
+    for (const auto& prop : frame.props) {
+        const Point at{prop.transform.columns[3].x, prop.transform.columns[3].z};
+        // As far as the traffic's cars.
+        if (squared(eye - at) < 490 * 490)
+            objects[prop.model].push_back({prop.transform, prop.tint, prop.lights});
+    }
+    if (frame.heli) {
+        // pursuitScene.ts Heli.update: the main rotor turns about its mast (y), the tail rotor about its hub
+        // (x), and at night the searchlight is turned to the car (lookAt: its +Z toward the target).
+        const auto& h = *frame.heli;
+        const auto on = [&](const string& part, Mat turn) {
+            const F3 at = materials.pivots.contains(part) ? materials.pivots.at(part) : F3{};
+            objects[part].push_back(
+                {simd_mul(h.body, simd_mul(translate(at), turn)), F4{1, 1, 1, 1}, h.lights});
+        };
+        objects["heliBody"].push_back({h.body, F4{1, 1, 1, 1}, h.lights});
+        on("heliMainRotor", yaw(h.mainRotor));
+        on("heliTailRotor", rotate(h.tailRotor, F3{1, 0, 0}));
+        Mat aim = matrix_identity_float4x4;
+        if (h.searchlight) {
+            const F3 at =
+                materials.pivots.contains("heliSearchlight") ? materials.pivots.at("heliSearchlight") : F3{};
+            const F3 lamp = transform(h.body, at);
+            const F3 to = simd_normalize(*h.searchlight - lamp);
+            // The turn in the body's frame that takes the lamp's +Z onto the way to the car.
+            const F3 local = simd_normalize(xyz(simd_mul(simd_inverse(h.body), extend(to, 0))));
+            aim = simd_matrix4x4(simd_quaternion(F3{0, 0, 1}, local));
+        }
+        on("heliSearchlight", aim);
     }
     // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp; a lit one in its
     // flash's colour (orbis.ts update). Found by the device's id and the lane, not the strobe's index, so a

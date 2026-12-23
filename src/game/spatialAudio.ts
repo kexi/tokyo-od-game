@@ -90,6 +90,8 @@ export const SPEECH_FALLBACK = { rate: 0.95, pitch: 0.8, boost: 1.6 } as const;
 export const POLICE_SIREN = { lowHz: 450, highHz: 1200, riseS: 1.5, cycleS: 2.6 } as const;
 /** The low-pass on a siren's square wave, and on the rotor's (only its low thump gets through). */
 export const SIREN_CUTOFF_HZ = { tone: 2400, rotor: 260 } as const;
+/** The rotor's square wave (Hz): five blades at about 4.6 turns a second pass 23 times a second. */
+export const ROTOR_TONE_HZ = 23;
 
 // Street scale: refDistance is where the level is the nominal one, range where it is dropped.
 const PLACE = {
@@ -732,7 +734,7 @@ export class SpatialAudio {
         s.until = t + 1 / perSecond;
       } else if (s.kind === "rotor") {
         // Five blades at about 4.6 turns a second: a square wave at the blade rate, steady.
-        f.setValueAtTime(23, t);
+        f.setValueAtTime(ROTOR_TONE_HZ, t);
         s.until = t + 2;
       } else if (s.kind === "ambulance") {
         // 救急車 「ピーポー」: ~960 Hz / ~770 Hz, 0.65 s each.
