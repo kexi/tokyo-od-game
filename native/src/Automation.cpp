@@ -1313,10 +1313,20 @@ Json orbisState(const Game& g) {
                 {"distanceM", rounded(gap)},
                 {"bearing", rounded(orbis::bearingOf(nearest->travel))},
                 {"expressway", nearest->expressway}};
-    return {{"fixed", plan.fixed.size()},
-            {"signs", plan.warnings.size()},
-            {"portable", plan.portable.size()},
-            {"nearest", std::move(near)}};
+    // The day's photos and the last (Game::photograph), and the newest strobe still lit.
+    const auto& watch = g.orbisWatch;
+    Json last = nullptr;
+    if (watch.last)
+        last = {{"siteId", watch.last->site},    {"kind", orbis::kindName(watch.last->kind)},
+                {"lane", watch.last->lane},      {"speedKmh", rounded(watch.last->kmh)},
+                {"limitKmh", watch.last->limit}, {"seconds", rounded(watch.last->at)}};
+    Json flash = nullptr;
+    if (!watch.flashes.empty())
+        if (const auto t = g.orbisFlash(watch.flashes.back().site, watch.flashes.back().lane))
+            flash = rounded(*t);
+    return {{"fixed", plan.fixed.size()}, {"signs", plan.warnings.size()}, {"portable", plan.portable.size()},
+            {"nearest", std::move(near)}, {"shots", watch.shots},          {"lastShot", std::move(last)},
+            {"flash", std::move(flash)}};
 }
 // inspect orbis: every device and 予告看板 of the City within `radius` of the car (all of them without one),
 // nearest first, at most `limit` of each.
@@ -2000,6 +2010,20 @@ void Automation::configure(const Json& request) {
     if (request.contains("rainGlass"))
         graphics = withItem(graphics.value_or(prefs.graphics), "rainGlass",
                             request.at("rainGlass").get<bool>() ? "on" : "off");
+    // orbisFlash: a strobe of this City's, checked before anything changes.
+    std::optional<std::pair<std::int64_t, int>> orbisFlash;
+    if (request.contains("orbisFlash")) {
+        const auto& asked = request.at("orbisFlash");
+        const auto id = asked.at("siteId").get<std::int64_t>();
+        const int lane = asked.at("lane").get<int>();
+        const auto* site = g.orbisSite(id);
+        const bool isKnown = site && lane >= 0 && lane < site->lanes;
+        if (!isKnown)
+            throw Failure("unknown_orbis", "No オービス " + std::to_string(id) + " with a lane " +
+                                               std::to_string(lane) +
+                                               " in this City (state.orbis, inspect orbis)");
+        orbisFlash = std::pair{id, lane};
+    }
     const bool presetAndHour = request.contains("time") && request.contains("hour");
     if (presetAndHour)
         throw Failure("invalid_value",
@@ -2077,6 +2101,9 @@ void Automation::configure(const Json& request) {
     }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);
+    // The Web's flash() staged for a picture: the window and the screen light, nothing is recorded.
+    if (orbisFlash)
+        g.flashOrbis(orbisFlash->first, orbisFlash->second);
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);
@@ -2260,6 +2287,10 @@ Json Automation::execute(const Json& request) {
         scene.reset();
         g.setScreen(Screen::Road);
         g.noticeTime = 0;
+        // Already moving along the lane: a run past a device, or a rule of speed, without the straight
+        // road a standing start would need (the car tops out at the physics' top speed anyway).
+        if (request.contains("speedKmh"))
+            g.driver.speed = float(request.at("speedKmh").get<double>()) / 3.6f;
     } else if (op == "start")
         g.action(Action::Start);
     else if (op == "configure")

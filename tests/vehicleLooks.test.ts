@@ -15,7 +15,7 @@ vi.mock("../src/gpu/gltf", () => ({
     // The same material names as the models of scripts/blender/{truck,bus,motorbike}.py.
     async loadAsync(): Promise<{ scene: Group }> {
       const scene = new Group();
-      for (const name of ["Paint", "Box", "Chassis", "TailLamp", "RiderJacket", "Helmet"]) {
+      for (const name of ["Paint", "Box", "Chassis", "TailLamp", "RiderJacket", "Helmet", "Glass"]) {
         const m = new Mesh();
         const material = new MeshStandardMaterial();
         material.name = name;
@@ -48,10 +48,19 @@ describe("the looks of lorries and buses", () => {
   it("shares the materials of vehicles with the same look, but for the lamps", () => {
     const a = materials("truck10t", 7);
     const b = materials("truck10t", 7);
-    expect(a.size).toBe(6);
+    expect(a.size).toBe(7);
     expect(b.get("Paint")).toBe(a.get("Paint"));
     expect(b.get("Box")).toBe(a.get("Box"));
     expect(b.get("TailLamp")).not.toBe(a.get("TailLamp"));
+  });
+
+  it("keeps the street out of the reflections of bodies, not of windows", () => {
+    // A look's own copy of the paint keeps it too.
+    for (const kind of ["truck10t", "bus", "unmarked", "patrol"] as const) {
+      const looks = materials(kind, 7);
+      expect(looks.get("Paint")?.mirrorsStreet, kind).toBe(false);
+      expect(looks.get("Glass")?.mirrorsStreet, kind).toBe(true);
+    }
   });
 
   it("paints cabs differently, and ages the box as the years go", () => {

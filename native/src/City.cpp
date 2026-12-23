@@ -867,7 +867,20 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         // The glTF's JSON alone (Glb keeps the binary as a view): no mesh is decoded here.
         const auto model = readBytes(root / "models/orbis.glb");
         const Glb glb(model);
-        orbisKit = orbis::readKit(glb.doc.at("nodes").at(glb.find("Orbis")).value("extras", Json::object()));
+        const auto& nodes = glb.doc.at("nodes");
+        orbisKit = orbis::readKit(nodes.at(glb.find("Orbis")).value("extras", Json::object()));
+        // The window's centre from its position accessor's bounds (glTF requires min and max there), put
+        // through the node's own transform: what three's boundingBox gives for the Web's lensCentre.
+        const auto& lens = nodes.at(glb.find("StrobeLens"));
+        const auto& primitive = glb.doc.at("meshes").at(lens.at("mesh").get<int>()).at("primitives").at(0);
+        const auto& bounds = glb.doc.at("accessors").at(primitive.at("attributes").at("POSITION").get<int>());
+        const auto corner = [&](const char* key) {
+            const auto& v = bounds.at(key);
+            return F3{v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()};
+        };
+        const F3 low = corner("min"), high = corner("max");
+        const F3 centre = transform(glb.matrix(lens), (low + high) * .5f);
+        orbisKit.lensCentre = {centre.x, centre.y, centre.z};
     }
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
