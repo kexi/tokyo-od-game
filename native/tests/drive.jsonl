@@ -56,6 +56,12 @@
 {"op":"expect","path":"/lastTicket/speedKmh","gte":10,"lte":11}
 {"op":"expect","path":"/lastTicket/points","eq":1}
 {"op":"expect","path":"/lastTicket/fine","eq":0}
+{"op":"expect","path":"/lastTicket/status","eq":"caught"}
+{"op":"expect","path":"/lastTicket/by","eq":"spot"}
+{"op":"expect","path":"/lastTicket/id","eq":1}
+{"op":"expect","path":"/points","eq":1}
+{"op":"expect","path":"/uncaught","eq":0}
+{"op":"expect","path":"/pendingPoints","eq":0}
 {"op":"step","seconds":1,"throttle":0,"handbrake":true}
 {"op":"expect","path":"/driver/physics/groundMps","eq":0}
 {"op":"expect","path":"/lastTicket/speedKmh","gte":10,"lte":11}

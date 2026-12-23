@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B2）。検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れた。点数と反則金は cite で加わり、book は記録の直後に cite する形で今の挙動を保つ。Web に無い検挙者 spot（現認）を足した理由、absorb の fine: null を criminal で表すこと、`violation_cited`・`violation_noticed` と API の uncaught・pendingPoints、記録画面の状態の行、確かめた結果
 - **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
 
 ## 2026-12-23
