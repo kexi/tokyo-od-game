@@ -23,7 +23,8 @@ constexpr float wide = 5000;
 City street(int lanes = 2, bool deck = false, std::vector<Road> extra = {}) {
     City city;
     std::vector<Road> roads = std::move(extra);
-    for (float x = 0; x < 3000; x += 500) {
+    for (int k = 0; k < 6; ++k) {
+        const float x = 500.f * float(k);
         Road road;
         road.a = {x, 0};
         road.b = {x + 500, 0};
