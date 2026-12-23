@@ -1159,6 +1159,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     game.graphicsLoaded = launched;
     // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
     game.firstDay = tokyoDate(std::time(nullptr));
+    // The patrols come by on the desktop (Game makes them off for the tests that build one).
+    game.police.enabled = true;
     const auto today = game.moment();
     log("clock_set", {{"date", formatDate(today.date)},
                       {"weekday", today.weekday},

@@ -437,6 +437,14 @@
     "length": {
       "type": "number"
     },
+    "constraint": {
+      "description": "police_off_duty: what last set the unit's car's speed in the traffic (Traffic::Driver::constraint: route, traffic for a car, walker or wall in its way, player, held, ...).",
+      "type": "string"
+    },
+    "planned": {
+      "description": "police_route: the route reaches the street to patrol to and can be driven; false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later.",
+      "type": "boolean"
+    },
     "steps": {
       "type": "integer"
     },
@@ -847,6 +855,20 @@
     "totalPoints": {
       "description": "violation_cited: the points caught so far, this one included.",
       "type": "integer"
+    },
+    "unitId": {
+      "description": "police_spawn, police_route, police_off_duty: the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "unitKind": {
+      "description": "police_spawn, police_route, police_off_duty: パトカー, 覆面パトカー or 白バイ (policePatrol.ts PatrolKind).",
+      "enum": ["patrol", "unmarked", "shirobai"]
+    },
+    "gapM": {
+      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put.",
+      "type": "number",
+      "minimum": 0
     },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
@@ -1781,6 +1803,12 @@
       "minimum": 0
     },
     "streets": {
+      "description": "closures_implausible_share: the streets counted; police_spawn_missed: the streets a patrol could have come on (SPAWN's distance, width and length).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "tries": {
+      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), every one taken or without a route.",
       "type": "integer",
       "minimum": 0
     },
@@ -2379,6 +2407,54 @@
         }
       },
       "required": ["ticketId", "kind", "law", "by"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_spawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "x", "z", "gapM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_spawn_missed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tries", "streets", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_route"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "length", "planned", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_off_duty"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
+        }
+      },
+      "required": ["unitId", "unitKind", "reason"]
     },
     {
       "properties": {

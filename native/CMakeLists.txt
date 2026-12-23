@@ -115,7 +115,7 @@ add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
-    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp)
+    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp src/Police.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
 target_include_directories(drive PUBLIC src)
@@ -231,6 +231,11 @@ add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
 add_test(NAME schema-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckApi.cmake")
 
+# The police units through the API (police.jsonl): put, driving with the traffic off, kept by a reset,
+# cleared, the same in two runs.
+add_test(NAME police-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckPolice.cmake")
+
 add_test(NAME seasons-api COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
     "-DSCRIPT=${CMAKE_CURRENT_SOURCE_DIR}/tests/seasons.jsonl" "-DDIR=${CMAKE_CURRENT_BINARY_DIR}/seasons-api"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckSeasons.cmake")
@@ -268,6 +273,15 @@ add_test(NAME pilot-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoO
     "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)
+# The same two trips with the patrols on (ginza-police.jsonl, police still enabled at each arrival): the
+# pilot arrives both ways with no contact and no violation, and patrols did come by (MIN_POLICE_SPAWNS;
+# the bundled roads' patrols rarely meet the pilot, the saved tiles' check-mac-police-routes does).
+add_test(NAME pilot-ginza-police COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ginza-police.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-police-logs")
+add_test(NAME pilot-police-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-police-logs/latest.jsonl" -DMIN_POLICE_SPAWNS=8
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
+set_tests_properties(pilot-police-trace PROPERTIES DEPENDS pilot-ginza-police)
 
 # Without downloaded streets, the pilot must stop at a blocked road,
 # a repeated approach or a queue that cannot clear.

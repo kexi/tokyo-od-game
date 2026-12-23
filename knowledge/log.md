@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応 2 回目）。stuck の数え方を、青でない信号が止めていない間の停止の合計にした（一時停止の手前で塞がれた車が立ち続けた誤りの訂正と、赤の分を差し引く形で信号の近くの壁の車が 826 秒立った試行）。自車の視界と自車に止められている間は去らせない。Game::resetTraffic の後も同じ目的地へ引き直す。police_spawn_missed を足した。到着で次の道を引けない車を no_route で去らせる違いを表に足した
+- **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応）。引き直しても動けない巡回車を stuck で去らせる（壁に当たって 828 秒立ち続けた車の再現と、修正後に約 70 秒で去ったこと）。目的地に届かない経路を引けたと数えない。街の差し替えの後は同じ目的地へ引き直す。出現の候補の police_route を出さない。police_route の planned。SPAWN_TRIES・SPAWN_CLEAR_M・PATROL_PAINT を TS で名前付きにした。MIN_POLICE_SPAWNS と check-mac-police-routes で、警察ありの経路検査が巡回車の出現も確かめるようにした。planDrive の所要時間を測り直した
+- **Update**: [Mac 版の警察](mac-police.md)（③ B3）。巡回するパトカー・覆面・白バイを Traffic に official で同居させ、Police.cpp が出現・巡回・離脱・赤色灯を受け持つ。Traffic::reset・tick の ambient・clearAmbient・speedFor の emergency、Surface の BeaconL・BeaconR と lights.w の 4 の倍数、chainSpans で道の中点を取る理由、planDrive の所要時間、API の police 操作と police-api・pilot-ginza-police
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-4 のレビュー対応）。録画の間隔が float の端数で 13 tick ごと（約 26 秒）になっていたのを tick の数で 12 tick ごと（10 Hz・24 秒）に直し、計上した直後に tick を進めずに開いた記録が丸めで「再生できない」になる上限を直した、と訂正として記録。`keptShot` と全 tick の再生可否を drive-tests に足した。[Mac 版の描画](metal-desktop.md) に計測の経路（API の `--serve --window`、1080p）と、`Automation::shoot` を窓の大きさで描くよう直したことを追記。
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-4）。違反の瞬間の画面（shots/<key>.jpg、480 × 270・品質 0.7 を violationReview.ts から）とリプレイで見る（直近 24 秒の録画、6 秒前から）を移した。③ B2 の台帳との統合（`Ticket::key`、台帳の綴りでの読み戻し）も記録。[Mac 版の描画](metal-desktop.md) に追加描画の計測（描画と読み戻し 9.6〜28 ms、JPEG 約 4 ms・40 KB）と判断を追記。
 - **Update**: [Mac 版の警察](mac-police.md) と [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 と ③ B2 の合流のレビュー対応）。翌日へは記録を消さず history へ移すこと、起動をまたぐ key は違反の記録が持つことに直し、Notice・Uncaught のまま翌日へ行った記録は後から cite できない（B4・④ の前提）ことを足した。cite・noticeTicket の後の保存、刑事の `fine: null` の読み、key の形でない行を読めない行に回すことを drive-tests で確かめた。

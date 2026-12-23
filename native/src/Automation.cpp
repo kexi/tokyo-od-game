@@ -1045,6 +1045,9 @@ Json surroundings(const Game& game, const Json& request) {
         }
         car["remainingM"] = rounded(d.guide.remaining());
         car["bearing"] = rounded(std::fmod(540. - d.pose.yaw / rad, 360.));
+        car["official"] = d.official;
+        if (const auto* unit = game.police.unit(d.id))
+            car["unitKind"] = Police::name(unit->kind);
     }
     for (const auto& w : game.traffic.people)
         append("pedestrian", w.pose.p, w.pose.height, w.speed, w.id);
@@ -1208,7 +1211,30 @@ string token(const Json& row, const char* key, const string& fallback) {
 }
 } // namespace
 namespace {
-// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+// The police units (Police.hpp): where each is, how far from the player's car and how fast. pursuit, stop
+// and story stay null and enforcing false until the batches that run them (knowledge/mac-police.md).
+Json policeState(const Game& g) {
+    auto units = Json::array();
+    for (const auto& unit : g.police.units) {
+        const auto* car = Police::carOf(g.traffic, unit);
+        if (!car)
+            continue;
+        units.push_back({{"id", unit.car},
+                         {"kind", Police::name(unit.kind)},
+                         {"state", Police::name(unit.state)},
+                         {"x", rounded(car->pose.p.x)},
+                         {"z", rounded(car->pose.p.z)},
+                         {"gapM", rounded(distance(car->pose.p, g.driver.car.p))},
+                         {"speedKmh", rounded(car->speed * 3.6)},
+                         {"lights", car->beacons}});
+    }
+    return {{"enabled", g.police.enabled},
+            {"units", std::move(units)},
+            {"pursuit", nullptr},
+            {"stop", nullptr},
+            {"story", nullptr},
+            {"enforcing", false}};
+}
 // The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
 // ended in this run (Game::days).
 Json licenceState(const Game& g) {
@@ -1262,6 +1288,7 @@ Json reviewState(const Game& g) {
     return {
         {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
 }
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
 Json stampState(const Game& g) {
     Json last = nullptr;
     const bool shown = !g.stamps.empty();
@@ -1379,6 +1406,7 @@ Json Automation::state() const {
               {"leftSeconds", rounded(g.leftTime())}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
+            {"police", policeState(g)},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
             {"dayOfYear", int(season::dayOfYear(now.date))},
@@ -1447,6 +1475,23 @@ Json Automation::state() const {
                                          {"landing", landingName(g.arrived->landing)},
                                          {"lane", g.arrived->rightLane ? "right" : "left"}}
                                   : Json(nullptr)}};
+}
+Json Automation::policeCommand(const Json& request) {
+    auto& g = *game;
+    if (request.value("clear", false)) {
+        g.police.clear(g.traffic, "cleared");
+        return Json::object();
+    }
+    const auto kind = Police::kindNamed(request.value("spawn", ""));
+    if (!kind)
+        throw Failure("invalid_value", "police needs spawn (patrol, unmarked or shirobai) or clear");
+    constexpr float defaultBehindM = 30;
+    const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
+                                                    : -request.value("behindM", defaultBehindM);
+    const auto id = g.placePolice(*kind, offset, request.value("lights", false));
+    if (!id)
+        throw Failure("police_no_spot", "No clear spot on the player's lane there");
+    return {{"unitId", *id}};
 }
 Json Automation::mapState() const {
     const auto& g = *game;
@@ -1804,6 +1849,12 @@ void Automation::configure(const Json& request) {
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
+    // The patrols come by (the desktop's default); off, every unit goes at once.
+    if (request.contains("police")) {
+        g.police.enabled = request.at("police").get<bool>();
+        if (!g.police.enabled)
+            g.police.clear(g.traffic, "cleared");
+    }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);
     if (request.contains("motionBlur")) {
@@ -1991,6 +2042,8 @@ Json Automation::execute(const Json& request) {
         g.action(Action::Start);
     else if (op == "configure")
         configure(request);
+    else if (op == "police")
+        return policeCommand(request);
     else if (op == "action") {
         const auto name = request.at("name").get<string>();
         const int index = request.value("index", 0);
