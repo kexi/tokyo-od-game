@@ -485,7 +485,9 @@ struct Game {
         vector<Lit> flashes;
         std::optional<Shot> last;
         float screenAt = -1e9f;
-        int shots = 0;
+        // committed: the ledger id of the last record a photo booked itself (photograph), whose commit with
+        // no cooldown holds back no later photo, as the Web's commit(photo, now, 0) sets none.
+        int shots = 0, committed = 0;
     };
     OrbisWatch orbisWatch;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.

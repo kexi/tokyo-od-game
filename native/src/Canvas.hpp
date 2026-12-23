@@ -303,7 +303,11 @@ class Canvas {
         if (additive)
             CGContextSetBlendMode(ctx, kCGBlendModePlusLighter);
         const auto at = CGPointMake(center.x, center.z);
-        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius, kCGGradientDrawsAfterEndLocation);
+        // Past the edge only when the last stop shows: CG fills the whole clip there, 16 ms of a 1080p HUD
+        // for nothing when it is clear (a glow 80 px across took that long).
+        const bool extends = stops.back().a > 0;
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius,
+                                    extends ? kCGGradientDrawsAfterEndLocation : 0);
         CGContextRestoreGState(ctx);
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);

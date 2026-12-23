@@ -43,3 +43,8 @@
 {"op":"warp","start":0,"requestId":"tokyo-station"}
 {"op":"expect","path":"/orbis/fixed","eq":0}
 {"op":"expect","path":"/orbis/nearest","eq":null}
+{"op":"action","name":"newDay","requestId":"day-end"}
+{"op":"expect","path":"/pendingPoints","eq":0}
+{"op":"expect","path":"/lastTicket/status","eq":"caught"}
+{"op":"expect","path":"/lastTicket/by","eq":"orbis"}
+{"op":"expect","path":"/points","eq":6}

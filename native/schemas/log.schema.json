@@ -2159,6 +2159,15 @@
       "type": ["string", "null"],
       "description": "orbis_fired: the record's key (Ticket::key, the Web's ViolationRecord id), null when no record came of the photo (the speed check's own record of the run-up was already caught)."
     },
+    "glows": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_flash_drawn: the strobe glows the HUD drew on the first frame of a burst."
+    },
+    "burst": {
+      "type": "boolean",
+      "description": "orbis_flash_drawn: the screen's red-white burst was drawn too."
+    },
     "strobes": {
       "type": "integer",
       "minimum": 0,
@@ -2204,6 +2213,13 @@
         "kind": { "enum": ["gantry", "pole", "portable"] }
       },
       "required": ["siteId", "kind", "lane", "speedKmh", "limitKmh", "violationId", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_flash_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["glows", "burst", "durationUs"]
     },
     {
       "properties": {

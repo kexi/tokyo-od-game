@@ -424,6 +424,10 @@ void checkPhotographs(const Catalog& catalog) {
         driveUp(g, site, 1, over + 5);
         g.prefs.rules = false;
     });
+    still("nor on foot", [&](Game& g) {
+        driveUp(g, site, 1, over + 5);
+        g.walking = true;
+    });
     still("nor in a taxi", [&](Game& g) {
         driveUp(g, site, 1, over + 5);
         g.parked = g.driver;
@@ -455,6 +459,16 @@ void checkPhotographs(const Catalog& catalog) {
         require(game.record.points == 0, "and counts nothing yet");
         const auto fired = logs.rows("orbis_fired");
         require(fired.size() == 1 && fired[0].at("violationId") == taken.key, "orbis_fired names it");
+        // Past this device's cooldown but within the speed check's 20 s: the record it took over still holds
+        // that cooldown and is no longer uncaught, so the next photo books nothing (main.ts).
+        game.ticks += uint64_t((COOLDOWN_MS / 1000 + .5f) * Game::frequency);
+        const bool isWithinCheck = game.seconds + 1.5f - taken.seconds < law::speedCooldownMs / 1000;
+        require(isWithinCheck, "the next pass is within the speed check's cooldown");
+        driveUp(game, site, 1, over + 5);
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 2 && game.tickets.size() == 1,
+                "a photo within it books no second record");
+        require(logs.rows("orbis_fired").back().at("violationId").is_null(), "and names none");
     }
     {
         Game game(catalog, city);

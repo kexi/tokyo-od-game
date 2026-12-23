@@ -364,14 +364,14 @@ void Game::photograph(const orbis::Site& site, int lane, float kmh) {
     // The Web's commit(photo, now, 0) is refused while the speed check's own booking holds its cooldown, and
     // the photo then takes over that record if it is still uncaught (main.ts). Why look first rather than
     // commit and see: commit here measures each cooldown from the last booking of the kind, so with 0 it
-    // never refuses, and a second record of the one run past would be booked. A photo's own record (by an
-    // オービス) set no cooldown on the Web, so the next device books its own.
+    // never refuses, and a second record of the one run past would be booked. A record a photo booked itself
+    // set no cooldown on the Web, so the next device books its own; one the photo took over still holds the
+    // speed check's, so a second device within it books nothing (its open record is no longer uncaught).
     const auto last = std::ranges::find_if(tickets.rbegin(), tickets.rend(),
                                            [](const Ticket& t) { return t.kind == law::Kind::speed; });
-    const bool isPhotoRecord = last != tickets.rend() && (last->by == Ticket::Detector::Orbis ||
-                                                          last->by == Ticket::Detector::OrbisPortable);
+    const bool isPhotoBooking = last != tickets.rend() && last->id == orbisWatch.committed;
     const bool isRefused =
-        last != tickets.rend() && !isPhotoRecord && seconds - last->seconds < law::speedCooldownMs / 1000;
+        last != tickets.rend() && !isPhotoBooking && seconds - last->seconds < law::speedCooldownMs / 1000;
     int id = 0;
     if (isRefused) {
         const auto open = std::ranges::find_if(tickets.rbegin(), tickets.rend(), [&](const Ticket& t) {
@@ -396,8 +396,10 @@ void Game::photograph(const orbis::Site& site, int lane, float kmh) {
     } else {
         id = commit(photo, 0, kmh / 3.6f);
         // book() stamps the other violations; the photo is one on record too (main.ts).
-        if (id)
+        if (id) {
+            orbisWatch.committed = id;
             stamp(stampRules::violationWord, shortLabel(photo.name));
+        }
     }
     if (id)
         noticeTicket(id, by);

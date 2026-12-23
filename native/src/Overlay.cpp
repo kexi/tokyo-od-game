@@ -418,9 +418,11 @@ struct Overlay::Painter {
     // size projected. Why the HUD and not the scene: neither renderer has a pipeline that blends by adding,
     // and the glow is a few tenths of a second (knowledge/mac-orbis.md). So nothing hides it, and a capture
     // with a view of its own draws it where the game's camera sees it.
-    void orbisGlows() {
+    // How many glows it drew.
+    int orbisGlows() {
         if (game.orbisWatch.flashes.empty())
-            return;
+            return 0;
+        int drawn = 0;
         const auto camera = game.view().camera;
         const Projection projection(camera, int(w), int(h));
         const auto& fixed = game.city->orbis.fixed;
@@ -445,14 +447,17 @@ struct Overlay::Painter {
                                  display(glow.colour[1]) * stop.g / 255,
                                  display(glow.colour[2]) * stop.b / 255, stop.alpha});
             paint.radial({at.uv.x * w, at.uv.y * h}, radius, stops, glow.opacity, true);
+            ++drawn;
         }
+        return drawn;
     }
     // The red-white burst over the screen as a photo is taken (main.ts flashScreen, style.css .orbis-flash):
     // the CSS gradient round its centre out to the farthest corner, fading along screenFlashOpacity.
-    void orbisBurst() {
+    // Whether it drew the burst.
+    bool orbisBurst() {
         const float opacity = orbis::screenFlashOpacity(game.seconds - game.orbisWatch.screenAt);
         if (opacity <= 0)
-            return;
+            return false;
         using orbis::rules::SCREEN_STOPS;
         const Point centre{orbis::rules::FLASH_CENTRE_X * w, orbis::rules::FLASH_CENTRE_Y * h};
         const float radius = std::hypot(std::max(centre.x, w - centre.x), std::max(centre.z, h - centre.z));
@@ -465,6 +470,26 @@ struct Overlay::Painter {
                              float(c & 255) / 255, SCREEN_STOPS[i].alpha});
         }
         paint.radial(centre, radius, stops, opacity);
+        return true;
+    }
+    // Both over the road, timed apart from the HUD between them and logged once a burst (orbis_flash_drawn).
+    void orbisFlash(bool hud) {
+        const auto began = std::chrono::steady_clock::now();
+        const int glows = orbisGlows();
+        const auto mid = std::chrono::steady_clock::now();
+        if (hud)
+            driving();
+        const auto resumed = std::chrono::steady_clock::now();
+        const bool burst = orbisBurst();
+        const bool isNew = (glows > 0 || burst) && ui.flashLogged != game.orbisWatch.screenAt;
+        if (!isNew)
+            return;
+        ui.flashLogged = game.orbisWatch.screenAt;
+        const auto spent = (mid - began) + (std::chrono::steady_clock::now() - resumed);
+        log("orbis_flash_drawn",
+            {{"glows", glows},
+             {"burst", burst},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
     }
     void driving() {
         const bool pilot = game.automatic;
@@ -1549,10 +1574,7 @@ struct Overlay::Painter {
         case Screen::Road:
             // The glow is the scene's on the Web, so under the HUD and whether or not the HUD is shown; the
             // burst is a page of its own over everything (z-index 50), the HUD's toggle leaving it too.
-            orbisGlows();
-            if (game.prefs.hud)
-                driving();
-            orbisBurst();
+            orbisFlash(game.prefs.hud);
             break;
         case Screen::Map:
         case Screen::Locations:
