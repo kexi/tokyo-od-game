@@ -4,14 +4,10 @@
 
 - **Update**: [Mac 版の警察](mac-police.md)（③ B2）。検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れた。点数と反則金は cite で加わり、book は記録の直後に cite する形で今の挙動を保つ。Web に無い検挙者 spot（現認）を足した理由、absorb の fine: null を criminal で表すこと、`violation_cited`・`violation_noticed` と API の uncaught・pendingPoints、記録画面の状態の行、確かめた結果
 - **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
-
-## 2026-12-23
-
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「デスクトップの切替と出典（11-C）」を足した。裏の取得（Loader、作業スレッド 1 本、中心に近い順、手放す要求の扱い）、2 / F2 の写真の切替とトースト、標高表示を 6 / F6・API の elevation へ移したこと、出典画面と走行 HUD の出典（index.html #attribution を cmake で読む）。[Mac 版の描画](metal-desktop.md) のツールバーの ground を「地面」に訂正した。
 - **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
 - **Creation**: [Mac 版の違反の判子](mac-stamp.md)（② 02-1）。stamp.ts の値を名前付きの表に出し、style.css と合わせて StampRules.cmake で読む。押す 3 か所、計画と違った所（角度 -13°、確認標章は監視員が貼った時、放置違反金の二重押しを避ける enter）、Web と違う所（HUD を揺らす、乗算なし、消音を守る、外枠）と理由、検査と撮影、`stamp_drawn` の描画時間
-
-## 2026-12-23
-
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
 - **Update**: [袖看板](signboards.md) に「Mac 版（計画まで）」を足した（⑨ 09-C）。Web の規則と掛け方を一手ずつ移し、Web の結果と fixture で全件一致を確かめた。電線・高架の理由、隣の建物を避ける Mac の守り、監査とログ、6 地点の数と計画の時間（1〜32 ms）、240 m の組み直しで看板が変わらないこと
 - **Update**: [Mac 版の描画](metal-desktop.md) のツールバー（⑳ T1）の徒歩中の扱いを決めた（訂正）。いつも自動運転のセルを乗降に差し替えると、29 個が常時の今は乗降が 2 つ並び、API の id も重複したので、差し替えは乗降のボタンが出ない 2 列 15 個の時だけにした。`toolbar_drawn` はホバーだけの描き直しでは出さないようにした。4:3 で覆う割合と、タイトルのボタンが確認を出さない理由を書き足した。

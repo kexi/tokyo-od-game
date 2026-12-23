@@ -194,7 +194,7 @@ Layer::Slot* Layer::find(Tile chunk) {
     const bool held = placed && i >= 0;
     return held ? &slots_[size_t(i)] : nullptr;
 }
-vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now) {
+vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now, bool ask) {
     const auto next = plan(eye, maxZoom);
     const bool moved = !placed || !(next.origin == plan_.origin);
     if (moved) {
@@ -215,13 +215,16 @@ vector<Request> Layer::update(Point eye, Style style, int maxZoom, double now) {
         current = style;
         ++revision;
     }
-    if (style == Style::None)
+    const bool asksNothing = style == Style::None || !ask;
+    if (asksNothing)
         return {};
     std::array<int, slots> order{};
     for (int i = 0; i < slots; ++i)
         order[size_t(i)] = i;
     std::stable_sort(order.begin(), order.end(),
                      [&](int a, int b) { return plan_.wants[size_t(a)].ring < plan_.wants[size_t(b)].ring; });
+    // Why not reserve: the desktop comes here every frame, and once the photos are in nothing is asked for,
+    // so reserving first would allocate and free on every such frame.
     vector<Request> requests;
     for (const int i : order) {
         auto& slot = slots_[size_t(i)];
@@ -280,6 +283,157 @@ Snapshot Layer::snapshot() const {
         shot.tiles += slot.tiles;
         shot.missing += slot.missing;
     }
+    return shot;
+}
+
+Loader::Loader(Fetch fetch, Upload upload)
+    : fetch(std::move(fetch)), upload(std::move(upload)),
+      worker([this, origin = Trace::current()] { work(origin); }) {
+}
+Loader::~Loader() {
+    stop();
+    worker.join();
+}
+void Loader::stop() {
+    {
+        const std::scoped_lock held(lock);
+        stopping = true;
+        queue.clear();
+    }
+    wake.notify_all();
+}
+void Loader::submit(std::span<const Request> requests) {
+    if (requests.empty())
+        return;
+    {
+        const std::scoped_lock held(lock);
+        queue.insert(queue.end(), requests.begin(), requests.end());
+    }
+    wake.notify_one();
+}
+void Loader::aim(Tile chunk) {
+    const std::scoped_lock held(lock);
+    centre = chunk;
+}
+vector<Request> Loader::drop(const std::function<bool(const Request&)>& keep) {
+    const std::scoped_lock held(lock);
+    vector<Request> dropped;
+    std::erase_if(queue, [&](const Request& request) {
+        const bool unwanted = !keep(request);
+        if (unwanted)
+            dropped.push_back(request);
+        return unwanted;
+    });
+    return dropped;
+}
+vector<Result> Loader::take() {
+    const std::scoped_lock held(lock);
+    return std::exchange(done, {});
+}
+bool Loader::busy() const {
+    const std::scoped_lock held(lock);
+    return working || !queue.empty() || !done.empty();
+}
+void Loader::work(Trace origin) {
+    for (;;) {
+        Request next;
+        {
+            std::unique_lock held(lock);
+            wake.wait(held, [&] { return stopping || !queue.empty(); });
+            if (stopping)
+                return;
+            const auto rings = [&](const Request& r) {
+                return std::max(std::abs(r.chunk.x - centre.x), std::abs(r.chunk.y - centre.y));
+            };
+            const auto nearest =
+                std::min_element(queue.begin(), queue.end(),
+                                 [&](const Request& a, const Request& b) { return rings(a) < rings(b); });
+            next = *nearest;
+            queue.erase(nearest);
+            working = true;
+        }
+        const TraceSpan span("imagery", {}, origin);
+        const auto began = std::chrono::steady_clock::now();
+        Result result{next, {}, 0, 0, nullptr};
+        try {
+            result = fetch(next);
+            if (!result.failed()) {
+                const auto uploading = std::chrono::steady_clock::now();
+                result.handle = upload(result.levels);
+                result.uploadUs = since(uploading);
+                // The texture holds them now: some 22 MB for a z18 chunk, not kept twice.
+                result.levels = {};
+            }
+        } catch (const std::exception& e) {
+            result = Result{next, {}, 0, 0, nullptr};
+            const bool cancelled = [&] {
+                const std::scoped_lock held(lock);
+                return stopping;
+            }();
+            if (!cancelled)
+                log("imagery_failed", {{"reason", e.what()},
+                                       {"style", name(next.style)},
+                                       {"zoom", next.zoom},
+                                       {"x", next.chunk.x},
+                                       {"y", next.chunk.y},
+                                       {"durationUs", since(began)}});
+        }
+        const std::scoped_lock held(lock);
+        working = false;
+        if (!stopping)
+            done.push_back(std::move(result));
+    }
+}
+
+Feed::Feed(Layer& layer, Loader& loader, Show show) : layer(layer), loader(loader), show(std::move(show)) {
+}
+Snapshot Feed::advance(Point eye, Style style, bool fetching, int maxZoom, double now) {
+    for (auto& result : loader.take()) {
+        uploadUs += result.uploadUs;
+        layer.accept(std::move(result), now);
+    }
+    // Before the drop: a request the drop gives back is released after this update, so its chunk is asked
+    // for on the next frame. Why not drop first: the layer would still count the dropped chunks as loading
+    // in this update and ask for nothing new until the next frame anyway.
+    const auto requests = layer.update(eye, style, maxZoom, now, fetching);
+    // One reference captured, not three: a lambda holding fetching, style and window (24 bytes) does not fit
+    // libc++'s std::function small buffer, so every frame would allocate even with nothing queued.
+    const struct {
+        bool fetching;
+        Style style;
+        const Window& window;
+    } wanted{fetching, style, layer.window()};
+    const auto unwanted = loader.drop([&wanted](const Request& request) {
+        return wanted.fetching && request.style == wanted.style && wanted.window.slot(request.chunk) >= 0;
+    });
+    for (const auto& request : unwanted)
+        layer.release(request);
+    loader.aim(layer.window().centre());
+    const bool starts = !requests.empty() && !began;
+    if (starts) {
+        began = std::chrono::steady_clock::now();
+        asked = 0;
+        uploadUs = 0;
+    }
+    loader.submit(requests);
+    asked += int(requests.size());
+    auto shot = layer.snapshot();
+    const bool changed = shot.revision != shown;
+    if (changed) {
+        shown = shot.revision;
+        show(shot);
+    }
+    const bool settled = began && !loader.busy();
+    if (!settled)
+        return shot;
+    log("ground_streamed", {{"style", name(style)},
+                            {"chunks", shot.chunks},
+                            {"tiles", shot.tiles},
+                            {"missing", shot.missing},
+                            {"asked", asked},
+                            {"uploadUs", uploadUs},
+                            {"durationUs", since(*began)}});
+    began.reset();
     return shot;
 }
 } // namespace tokyo::ground
