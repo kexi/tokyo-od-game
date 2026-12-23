@@ -2037,6 +2037,51 @@
       "additionalProperties": false,
       "description": "Pole stations left without a pole, by the first reason found."
     },
+    "sites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "siteId": { "type": "integer" },
+          "kind": { "type": "string" },
+          "lanes": { "type": "integer", "minimum": 0 },
+          "limitKmh": { "type": "number" }
+        },
+        "required": ["siteId", "kind", "lanes", "limitKmh"],
+        "additionalProperties": false
+      },
+      "description": "The fixed オービス the City placed, by OSM node id (orbis_placed)."
+    },
+    "signs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "予告看板 placed for the オービス (orbis_placed)."
+    },
+    "portable": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "bearingDeg": { "type": ["number", "null"] },
+          "limitKmh": { "type": "number" },
+          "key": { "type": "string" }
+        },
+        "required": ["at", "bearingDeg", "limitKmh"],
+        "additionalProperties": false
+      },
+      "description": "The 可搬式オービス set up for the game day, [lat, lon] (orbis_placed)."
+    },
+    "orbisSkipped": {
+      "type": "object",
+      "properties": {
+        "elevated": { "type": "integer", "minimum": 0 },
+        "unmatched": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["elevated", "unmatched"],
+      "additionalProperties": false,
+      "description": "オービス within reach left out: on a viaduct, or with no road of their class near (orbis_placed)."
+    },
     "utilityPoles": {
       "type": "integer",
       "minimum": 0
@@ -2044,6 +2089,13 @@
   },
   "additionalProperties": false,
   "oneOf": [
+    {
+      "properties": {
+        "event": { "enum": ["orbis_placed"] },
+        "level": { "const": "info" }
+      },
+      "required": ["sites", "signs", "portable", "orbisSkipped", "durationUs"]
+    },
     {
       "properties": {
         "event": { "enum": ["map_opened"] },
