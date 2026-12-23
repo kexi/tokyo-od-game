@@ -94,6 +94,19 @@ export const SUN_OVER_SKY = 0.82;
  */
 const SHINES_FROM = 1;
 const SHINES_FULL = 2.2;
+/**
+ * How far (m) a thing must stand out of the surface before it holds the sky off, and from which it
+ * does so wholly. The road's paint is drawn 2.5 cm above the asphalt (ribbon.ts PAINT_LIFT): with a
+ * shade along its edge the lines looked like boards laid on the road.
+ */
+const STANDS_FROM = 0.03;
+const STANDS_FULL = 0.09;
+/**
+ * How much further (×, over 1) a thing counts for lying nearer the eye or further from it than the
+ * pixel. The depth shows only the front of things, and all behind it is taken as solid: a pole laid a
+ * band as wide as RADIUS on the wall behind it. (XeGTAO's "thin occluder compensation".)
+ */
+const THIN = 1.5;
 /** How far (m) off its surface a pixel asks the shadow map: half the march's pixel is another place. */
 const SHADOW_OFFSET = 0.12;
 
@@ -302,19 +315,26 @@ export class ContactShade implements StreetPass {
 
   /**
    * The way a surface faces (view space), from the places of the pixels beside it: on each axis the
-   * neighbour nearer in depth, so that an edge's pixel takes its own side's facing.
+   * side whose next two pixels lie in one line with this one, so that an edge's pixel takes its own
+   * side's facing. (The side merely nearer in depth was wrong at the road's paint: seen from a car,
+   * the step down off it lies nearer in depth than the paint's own next pixel.)
    */
   private facing(pixel: Node<"vec2">, here: V3): V3 {
+    // 1/depth runs evenly across a flat surface on the picture.
+    const nearness = float(1).div(here.z).toVar();
     const slope = (dx: number, dy: number) => {
-      const after = this.placeAt(pixel.add(vec2(dx, dy)))
-        .sub(here)
-        .toVar();
-      const before = here.sub(this.placeAt(pixel.sub(vec2(dx, dy)))).toVar();
-      // At the picture's edge one side is the pixel itself (placeAt keeps inside): no slope to read.
-      const isBeforeNone = dot(before, before).lessThan(1e-12);
-      const isAfterNone = dot(after, after).lessThan(1e-12);
-      const isAfter = isBeforeNone.or(isAfterNone.not().and(abs(after.z).lessThan(abs(before.z))));
-      return select(isAfter, after, before).toVar();
+      const step = vec2(dx, dy);
+      const beside = (way: number) => {
+        const next = this.placeAt(pixel.add(step.mul(way)));
+        const second = this.placeAt(pixel.add(step.mul(2 * way)));
+        const bend = abs(float(2).div(next.z).sub(float(1).div(second.z)).sub(nearness)).toVar();
+        const to = next.sub(here).mul(way).toVar();
+        // At the picture's edge one side is the pixel itself (placeAt keeps inside): no slope to read.
+        return { to, bend: select(dot(to, to).lessThan(1e-12), float(1e9), bend).toVar() };
+      };
+      const after = beside(1);
+      const before = beside(-1);
+      return select(after.bend.lessThan(before.bend), after.to, before.to).toVar();
     };
     // Down the picture is −y: the cross product in this order points at the eye.
     const n = normalize(cross(slope(0, 1), slope(1, 0))).toVar();
@@ -357,8 +377,10 @@ export class ContactShade implements StreetPass {
           const height = dot(to.div(distance), toEye);
           // Things further than RADIUS hold nothing off, and the nearer ones less and less towards it.
           // Nor does the pixel itself, which is read again past the picture's edge.
-          const near = select(distance.lessThan(1e-3), float(1), clamp(distance.div(RADIUS), 0, 1));
-          highest.assign(max(highest, mix(lowest, height, near.mul(near).oneMinus())));
+          const apart = length(to.mul(vec3(1, 1, 1 + THIN)));
+          const near = select(distance.lessThan(1e-3), float(1), clamp(apart.div(RADIUS), 0, 1));
+          const stands = smoothstep(STANDS_FROM, STANDS_FULL, dot(to, facing));
+          highest.assign(max(highest, mix(lowest, height, near.mul(near).oneMinus().mul(stands))));
         });
         const horizon = acos(clamp(highest, -1, 1))
           .mul(side)
