@@ -1,7 +1,7 @@
 import { bcp47, getLocale, t } from "../i18n";
 import { formatYen } from "../i18n/format";
 import { lawRef, pointsText, violationName } from "../i18n/law";
-import type { ViolationRecord } from "./traffic";
+import type { ViolationKind, ViolationRecord } from "./traffic";
 
 export type TicketData = {
   /** 違反記録一覧（青切符または赤切符の対象） */
@@ -122,18 +122,31 @@ export const TICKET_ROWS = [
   { id: "other", code: "99", label: "その他反則行為", article: "道交法各条", kinds: [] },
 ] as const;
 
-type TicketRow = (typeof TICKET_ROWS)[number];
+interface TicketRow {
+  readonly id: string;
+  readonly code: string;
+  readonly label: string;
+  readonly article: string;
+  readonly kinds: readonly ViolationKind[];
+  readonly soleKind?: ViolationKind;
+  readonly soleLabel?: string;
+}
+
+/**
+ * TICKET_ROWS as the form reads it: a kind spelt wrong in the table fails the type check here. Why not
+ * `satisfies` on the table itself: the Mac build finds the table's end by its `] as const;` line.
+ */
+const ROWS: readonly TicketRow[] = TICKET_ROWS;
 
 /** Whether `v` is ticked in `row`: one of its kinds, or (「その他」) a kind no other row has. */
 function rowMatches(row: TicketRow, v: ViolationRecord): boolean {
-  const kinds: readonly string[] = row.kinds;
-  if (kinds.length > 0) return kinds.includes(v.kind);
-  return !TICKET_ROWS.some((other) => (other.kinds as readonly string[]).includes(v.kind));
+  if (row.kinds.length > 0) return row.kinds.includes(v.kind);
+  return !ROWS.some((other) => other.kinds.includes(v.kind));
 }
 
 /** The row's name for the records it matched (`soleLabel` when every one is its `soleKind`). */
 function rowLabel(row: TicketRow, matched: readonly ViolationRecord[]): string {
-  if (!("soleKind" in row)) return row.label;
+  if (row.soleKind === undefined || row.soleLabel === undefined) return row.label;
   const isSoleOnly = matched.length > 0 && matched.every((v) => v.kind === row.soleKind);
   return isSoleOnly ? row.soleLabel : row.label;
 }
@@ -339,7 +352,7 @@ export function renderTicketHtml(data: TicketData): string {
   const headerSubTitle = isRed ? TICKET_TEXT.subtitleRed : TICKET_TEXT.subtitleBlue;
 
   // チェックボックス欄の生成
-  const checklistHtml = TICKET_ROWS.map((entry) => {
+  const checklistHtml = ROWS.map((entry) => {
     const matched = violations.filter((v) => rowMatches(entry, v));
     const isChecked = matched.length > 0;
     const label = rowLabel(entry, matched);
