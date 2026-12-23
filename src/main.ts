@@ -1807,7 +1807,7 @@ async function main(): Promise<void> {
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
     isByBusStop: (x, z, reach) => treeStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
-    onChange: (centre, radius) => kerbside.wallsCame(centre, radius),
+    onChange: (spots) => kerbside.treesChanged(spots),
     isWoodBlocked: (x, z) => {
       const isOnStreet =
         (roadGraph?.carriagewaysAt(new Vector3(x, 0, z), WOOD_STREET_CLEAR_M).length ?? 0) > 0;

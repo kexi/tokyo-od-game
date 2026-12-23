@@ -159,11 +159,18 @@ export type StreetTreeDeps = {
    * (its PLATEAU box is hidden, so nothing else says so), a street's carriageway. Absent: none.
    */
   isWoodBlocked?: (x: number, z: number) => boolean;
-  /** Trees within `radius` of `centre` were planted, moved or hidden (the kerbside's things make way for them). */
-  onChange?: (centre: Vector3, radius: number) => void;
+  /**
+   * Trees were planted, moved, hidden or taken away at these places (the kerbside's things make way for
+   * them): where each stood and where it stands. Why each, not the circle round the camera: some tree is
+   * stood anew every 2 s of a drive, and the kerbside judged all its ~2,300 places there for it.
+   */
+  onChange?: (spots: readonly Spot[]) => void;
   /** The model's scene (the tests' stand-in; the game loads the glb). */
   model?: () => Promise<Object3D>;
 };
+
+/** A place on the ground (local x, z). */
+type Spot = { x: number; z: number };
 
 type Tree = TreeSite & {
   /** Where the plan put it; x, z is where it stands, set aside from the walkers' line. */
@@ -341,8 +348,8 @@ export class StreetTrees {
   private readonly body: RAPIER.RigidBody;
   private pavingSeen = -1;
   private queue: Tree[] = [];
-  /** Something changed among the trees of the queue: told when it has run out (onChange). */
-  private hasChanged = false;
+  /** Where something changed among the trees: told when the queue has run out (onChange). */
+  private changed: Spot[] = [];
   private lastSettle = performance.now() - SETTLE_MS * 0.75;
   private isDirty = true;
   private isPrewarming = false;
@@ -545,12 +552,12 @@ export class StreetTrees {
       this.settle(network, tree);
     }
     if (!isCurrent()) return;
+    this.noteSwap(this.trees, trees);
     this.clear();
     this.network = network;
     this.trees = trees;
     this.ensureRoom();
     for (const tree of trees) this.placeCollider(tree);
-    this.hasChanged = true;
     this.pavingSeen = -1;
     log("street_trees_placed", {
       surveyed: plan.surveyed,
@@ -561,6 +568,17 @@ export class StreetTrees {
       underDeck: trees.filter((t) => t.stands === null).length,
       durationMs: Math.round(performance.now() - t0),
     });
+  }
+
+  /** Notes the trunks that only one of two plans has: most of a new plan's stand where the last one's did. */
+  private noteSwap(before: readonly Tree[], after: readonly Tree[]): void {
+    const keyOf = (t: Tree) => `${t.x.toFixed(2)},${t.z.toFixed(2)},${t.radius}`;
+    const standing = (trees: readonly Tree[]) =>
+      new Map(trees.filter((t) => this.isStanding(t)).map((t) => [keyOf(t), { x: t.x, z: t.z }]));
+    const old = standing(before);
+    const now = standing(after);
+    for (const [key, spot] of old) if (!now.has(key)) this.changed.push(spot);
+    for (const [key, spot] of now) if (!old.has(key)) this.changed.push(spot);
   }
 
   private clear(): void {
@@ -600,8 +618,11 @@ export class StreetTrees {
       this.quality = quality;
       this.isDirty = true;
       this.lastFill = -Infinity;
-      if (isTurned) for (const tree of this.all()) this.placeCollider(tree);
-      this.hasChanged = true;
+      if (isTurned)
+        for (const tree of this.all()) {
+          this.placeCollider(tree);
+          this.changed.push({ x: tree.x, z: tree.z });
+        }
     }
     if (this.hasFailed || !this.levels) return;
     const gust = Math.min(3, windMps / 5);
@@ -615,7 +636,7 @@ export class StreetTrees {
       this.lastSettle = now;
       this.queueNear(at);
     }
-    this.settleSome(at);
+    this.settleSome();
     const day = this.deps.day();
     const hasTurned = Math.abs(day - this.filledDay) > 0.25;
     const hasMoved = Math.hypot(at.x - this.filledAt.x, at.z - this.filledAt.z) > 5;
@@ -656,7 +677,7 @@ export class StreetTrees {
     this.queue = [...this.woods.filter(isNear), ...this.trees.filter(isNear)];
   }
 
-  private settleSome(at: Vector3): void {
+  private settleSome(): void {
     const { network, deps } = this;
     const hasNothing = !network && this.woods.length === 0;
     if (hasNothing) return;
@@ -664,16 +685,20 @@ export class StreetTrees {
     for (let n = 0; this.queue.length > 0; n++) {
       if (n >= SETTLE_LEAST && performance.now() - t0 > SETTLE_SLICE_MS) return;
       const tree = this.queue.pop()!;
+      const before = { x: tree.x, z: tree.z };
       // A street tree waits for its network (the frame moved); a wood's needs none.
       const hasChanged = tree.isWood ? this.settleWood(tree) : network ? this.settle(network, tree) : false;
       if (!hasChanged) continue;
       this.placeCollider(tree);
       this.isDirty = true;
-      this.hasChanged = true;
+      this.changed.push(before);
+      const hasMoved = tree.x !== before.x || tree.z !== before.z;
+      if (hasMoved) this.changed.push({ x: tree.x, z: tree.z });
     }
-    if (!this.hasChanged) return;
-    this.hasChanged = false;
-    deps.onChange?.(at, SETTLE_RADIUS);
+    if (this.changed.length === 0) return;
+    const spots = this.changed;
+    this.changed = [];
+    deps.onChange?.(spots);
   }
 
   /**
@@ -763,12 +788,12 @@ export class StreetTrees {
       this.settleWood(tree);
     }
     if (!isCurrent()) return;
+    this.noteSwap(this.woods, woods);
     for (const tree of this.woods) this.dropCollider(tree);
     this.woods = woods;
     this.ensureRoom();
     for (const tree of woods) this.placeCollider(tree);
     this.isDirty = true;
-    this.hasChanged = true;
   }
 
   /**
