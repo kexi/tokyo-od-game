@@ -7,8 +7,29 @@ namespace tokyo {
 constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x5bffe1, yellow = 0xffd051,
                    red = 0xff6858;
 // Seal: the 判子's 明朝 (style.css .stamp: "Hiragino Mincho ProN" at weight 900, which its W6 draws).
-enum class Font { Normal, Strong, Number, Display, Mono, Seal };
+// Hand: the 切符's handwritten entries (style.css .ticket-document .handwritten), in the Web's own fallback
+// after Yomogi, Hiragino Kaku Gothic at weight 400 (W3). Why not Yomogi: the Web loads it from a CDN and
+// the Mac bundles no font of its own.
+enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand };
 enum Align { Start, Middle, End };
+// A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
+// the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
+inline std::shared_ptr<CGImage> imageOf(const Picture& picture) {
+    if (!picture)
+        return nullptr;
+    auto data = CFDataCreate(nullptr, picture.rgba.data(), CFIndex(picture.rgba.size()));
+    auto provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    auto rgb = CGColorSpaceCreateDeviceRGB();
+    constexpr auto info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                          static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+    auto* image =
+        CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, rgb,
+                      info, provider, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(provider);
+    return image ? std::shared_ptr<CGImage>(image, CGImageRelease) : nullptr;
+}
 class Canvas {
     CGContextRef ctx = nullptr;
     static CTFontRef face(Font style, float size) {
@@ -39,6 +60,9 @@ class Canvas {
             break;
         case Font::Seal:
             family = CFSTR("HiraMinProN-W6");
+            break;
+        case Font::Hand:
+            family = CFSTR("HiraginoSans-W3");
             break;
         default:
             break;

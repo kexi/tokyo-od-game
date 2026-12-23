@@ -1647,6 +1647,12 @@ void checkParkedCar(const Catalog& catalog) {
         g->action(Action::Door);
         require(g->screen == Screen::Parking, "back at the car the driver is asked how to answer it");
         g->action(choice);
+        // The 出頭 hands over the record's 青切符 first (the Mac's own), taken before driving on.
+        const bool appeared = choice == Action::Appear;
+        require(!appeared || (g->screen == Screen::Ticket && g->ticketView.mustAccept),
+                "coming forward the driver is handed the ticket to take");
+        if (appeared)
+            g->action(Action::Accept);
         require(g->screen == Screen::Road && !g->walking && !g->penalty,
                 "answered, the driver is in the car");
         return g;

@@ -262,12 +262,23 @@ import {
   type ViolationRecord,
   violationSpan,
 } from "./game/traffic";
-import { renderReview } from "./game/violationReview";
+import { REPLAY_LEAD_MS, renderReview, SHOT_HEIGHT, SHOT_QUALITY, SHOT_WIDTH } from "./game/violationReview";
 import { loadViolations, SAVE_INTERVAL_MS, saveViolations, ViolationSync } from "./game/violationStore";
 import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip } from "./game/replayClip";
 import { buildActor } from "./game/replayActors";
 import { renderTicket } from "./game/ticketForm";
-import { PolicePatrol, type PatrolKind } from "./game/policePatrol";
+import {
+  LINGER,
+  MAX_PATROLS,
+  OFF_DUTY_M,
+  PATROL_EVERY_MS,
+  PATROL_FIRST_MS,
+  PolicePatrol,
+  SPAWN_CLEAR_M,
+  SPAWN_TRIES,
+  patrolKind as drawPatrolKind,
+  type PatrolKind,
+} from "./game/policePatrol";
 import { PursuitDirector } from "./game/pursuitDirector";
 import { isEnforcing } from "./game/pursuitEscalation";
 import { loadPursuitModels, PursuitScene } from "./game/pursuitScene";
@@ -6151,7 +6162,9 @@ async function main(): Promise<void> {
   const takeShots = () => {
     if (pendingShots.length === 0) return;
     const records = pendingShots.splice(0);
-    const grabbing = perf.time("screen.grab", () => darkroom.grab(renderer.domElement, 480, 270, 0.7));
+    const grabbing = perf.time("screen.grab", () =>
+      darkroom.grab(renderer.domElement, SHOT_WIDTH, SHOT_HEIGHT, SHOT_QUALITY),
+    );
     void (darkroom.inline ? grabbing : perf.span("screen.encode", grabbing))
       .then((url) => {
         if (!url) return;
@@ -6496,13 +6509,9 @@ async function main(): Promise<void> {
    * `police` is the one dealing with the player now (pursuing or ticketing), else the nearest.
    */
   const patrols: PolicePatrol[] = [];
-  const MAX_PATROLS = 3;
   let police: PolicePatrol | null = null;
-  let policeDueAt = gameNow() + 15000;
-  const patrolKind = (): PatrolKind => {
-    const r = Math.random();
-    return r < 0.5 ? "patrol" : r < 0.8 ? "shirobai" : "unmarked";
-  };
+  let policeDueAt = gameNow() + PATROL_FIRST_MS;
+  const patrolKind = (): PatrolKind => drawPatrolKind(Math.random());
   /**
    * The loudspeaker on the patrol car: from the car with the on-device voice, else only its level.
    * The on-device engine uses the player's language, including the translated loudspeaker line.
@@ -6600,20 +6609,20 @@ async function main(): Promise<void> {
     const focus = focusPos();
     if (patrols.length < MAX_PATROLS && now > policeDueAt) {
       spawnPatrol(patrolKind(), focus);
-      policeDueAt = now + 12000;
+      policeDueAt = now + PATROL_EVERY_MS;
     }
     // Out of the area: it goes off duty here and another comes by later. A unit sent off after a
     // stop that is still beside the car 8 s later (blocked behind it, no way out) goes off duty once
     // out of view, or after 20 s whatever: it must not stand there into the next pursuit.
     const isLingering = (u: PolicePatrol) =>
       u.releasedAt !== null &&
-      now - u.releasedAt > 8000 &&
-      u.position.distanceTo(focus) < 60 &&
-      (!isSeen(u.position) || now - u.releasedAt > 20000);
+      now - u.releasedAt > LINGER.afterMs &&
+      u.position.distanceTo(focus) < LINGER.nearM &&
+      (!isSeen(u.position) || now - u.releasedAt > LINGER.maxMs);
     const isOffDuty = (u: PolicePatrol) =>
       u.state !== "pursuing" &&
       u.state !== "ticketing" &&
-      (u.routeUnavailable || u.position.distanceTo(focus) > 1100 || isLingering(u));
+      (u.routeUnavailable || u.position.distanceTo(focus) > OFF_DUTY_M || isLingering(u));
     for (const unit of patrols.filter(isOffDuty)) {
       unit.dispose();
       patrols.splice(patrols.indexOf(unit), 1);
@@ -6729,10 +6738,10 @@ async function main(): Promise<void> {
   const spawnPatrol = (kind: PatrolKind, near: Vector3): PolicePatrol | null => {
     const tw = taxiWorld();
     if (!tw || !roadGraph) return null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < SPAWN_TRIES; attempt++) {
       const unit = new PolicePatrol(scene, world, (x, z) => groundY(x, z), gameNow, kind);
       // Disposed in the same frame, before the physics steps, when the spot is taken.
-      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, 8, unit);
+      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, SPAWN_CLEAR_M, unit);
       if (isPlaced) {
         patrols.push(unit);
         return unit;
@@ -8063,7 +8072,7 @@ async function main(): Promise<void> {
         return true;
       }
       $<HTMLDialogElement>("#violations").close();
-      startReplay(Math.max(recorder.start, r.at - 6000));
+      startReplay(Math.max(recorder.start, r.at - REPLAY_LEAD_MS));
       return true;
     });
     const s = law.state;

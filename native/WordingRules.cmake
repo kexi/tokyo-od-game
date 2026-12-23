@@ -1,7 +1,7 @@
 # The Web's Japanese wording the Mac shows as it is (src/i18n/ja.ts): 1 日の終わり (#day-end), the 行政処分
 # it tells and the warnings while the licence is suspended. After AtlasRules.cmake, whose atlas_text
 # reads one sentence of ja.ts (a value folded onto the next line too, the leading emoji dropped).
-# 違反の記録 (#violations, violationReview.ts) and 運転のアドバイス (#day-advice) too. Each key becomes
+# 違反の記録 (#violations, violationReview.ts), 運転のアドバイス (#day-advice) and 交通切符 (#ticket-dialog) too. Each key becomes
 # tokyo::words::<key with _ for .>; Licence.cpp and Violations.cpp fill their {name}s.
 set(wordingHeader "#pragma once\n\nnamespace tokyo::words {\n")
 set(wordingKeys
@@ -11,7 +11,8 @@ set(wordingKeys
     dialog.takeCourse toast.suspendedToday toast.suspendedWarn hud.days hud.dayOne unit.yen
     dayEnd.advice dayEnd.clean hud.reviewOpen review.title review.empty review.noShot review.articleLine
     review.when review.where review.speed review.what review.procedure review.kmh review.kmhSign
-    review.kmhStatutory violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier)
+    review.kmhStatutory violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier
+    review.replay ticket.title ticket.accept ticket.noteBlue ticket.noteRed)
 foreach(key IN LISTS wordingKeys)
     atlas_text(text "${key}")
     string(REPLACE "." "_" name "${key}")

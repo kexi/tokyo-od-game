@@ -13,6 +13,7 @@
 #include "Overtake.hpp"
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
+#include "Police.hpp"
 #include "RainGlass.hpp"
 #include "SectionLaw.hpp"
 #include "Stamp.hpp"
@@ -109,7 +110,12 @@ enum class Action {
     // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
     Course,
     // 違反の記録を見る (main.ts openReview: #review-open and 1 日の終わり's #day-review).
-    Review
+    Review,
+    // A record's リプレイで見る (violationReview.ts): the record's number in Game::records() as the argument.
+    ReplayRecord,
+    // A record's 切符を見る (the Mac's own, on 違反の記録's card): the record's number in records(). Why
+    // not Ticket: under `using enum Action` it would hide the struct Ticket.
+    ViewTicket
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -136,7 +142,10 @@ enum class Screen {
     // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
     DayEnd,
     // 違反の記録 (index.html #violations, violationReview.ts renderReview): every record, two cards a page.
-    Review
+    Review,
+    // 交通切符 (index.html #ticket-dialog, ticketForm.ts): the form of Game::ticketView's records; a modal
+    // while it must be taken (切符を受け取る alone leaves it).
+    Ticket
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -222,6 +231,8 @@ struct Ticket {
     // law (法定速度): Road::posted.
     int limit = 0;
     bool limitPosted = false;
+    // The screen at that moment is kept (main.ts takeShots' context.snapshot): Game::shotPath holds it.
+    bool snapshot = false;
 };
 // The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
 const char* statusName(Ticket::Status status);
@@ -367,6 +378,8 @@ struct Game {
     float tideNow() const;
     Driver driver;
     Traffic traffic;
+    // The police units on the road (Police.hpp), their cars in traffic's pool.
+    Police police;
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
@@ -413,11 +426,33 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // 交通切符 while it is up (showTicket): the records it shows, as they were when it opened (copies: one
+    // from an earlier run has no ledger id to find it by); the page it was opened over, which taking it or
+    // 戻る returns to, and the page of 違反の記録 given back then (setScreen starts every page at 0); the
+    // stops of the window onto the paper (ticketStops: how far down it is at each, worked out as it opens
+    // from the form and the window's height) and the one in view (↑ ↓, 0 to stops.size() - 1); whether it
+    // must be taken (the roadside's ticket, the 出頭's: neither Esc nor a pause leaves it), and who caught
+    // its records, cited as it is taken (main.ts #ticket-accept's law.cite). One struct among the vectors:
+    // its fields spread over Game's ints, Screens and flags put Game over clang-tidy's padding limit.
+    struct TicketView {
+        vector<Ticket> records;
+        vector<float> stops;
+        Screen from = Screen::Road;
+        int part = 0, page = 0;
+        bool mustAccept = false;
+        Ticket::Detector by = Ticket::Detector::None;
+    };
+    TicketView ticketView;
     // 違反の記録 before today's tickets, oldest first: the earlier launches' (loadHistory on the
     // desktop; none through the API) and this run's earlier days (nextDay moves the tickets here).
     vector<Ticket> history;
     // The saved rows this build could not read (ViolationStore::Loaded::unread), written back as they were.
     vector<Json> historyUnread;
+    // 違反の瞬間の画面 (main.ts takeShots): the folder the records' pictures are kept in (shots beside the
+    // history; empty through the API and the smoke test, which keep none), and the keys of the records
+    // booked since the last frame, whose picture the desktop takes from the frame it draws next.
+    fs::path shotFolder;
+    vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
@@ -523,6 +558,28 @@ struct Game {
     }
     // 違反の記録's cards a page (two on the 1100 × 860 canvas), the first of them `selected`.
     static constexpr int reviewCards = 2;
+    // The replay's recording: a frame every 1 / replayHz s, the last replayFrames of them (24 s). Why not
+    // the Web's 5 minutes (replay.ts) or its clip per violation: the map round a far place is not kept to
+    // draw it again (② keeps those for a batch of its own, once the frames' memory is measured).
+    static constexpr int replayFrames = 240, replayHz = 10;
+    static_assert(frequency % replayHz == 0, "the recording takes a frame every whole number of ticks");
+    // Where a record's picture is kept, empty with no shotFolder.
+    fs::path shotPath(const Ticket& record) const;
+    // The desktop kept the picture of the record of `key` (snapshot, so 違反の記録 draws it).
+    void keptShot(const string& key);
+    // リプレイで見る (main.ts openReview): the record was booked in this run and its moment is in the
+    // recording, and 違反の記録 is neither over 1 日の終わり (whose 処分 a replay, left for the road, would
+    // skip) nor opened on the title (whose replay would leave for the road without the start).
+    bool replayable(const Ticket& record) const;
+    // 切符を見る (違反の記録's card): 違反の記録 is up, the record has a ticket (ticketable), and the page is
+    // not over 1 日の終わり, whose record takes ↑ ↓ alone. The card's button, state.review's ticketable and
+    // the API's refusal all ask this, so none offers what another would not open.
+    bool ticketOffered(const Ticket& record) const;
+    // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
+    // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.
+    std::optional<size_t> replayFrame(const Ticket& record) const;
+    // The recording as it is now, oldest first (the tests read the frames' clocks).
+    const std::deque<Frame>& recording() const { return replay; }
     // Every record in the order 違反の記録 lists them: the history, then today's (main.ts openReview).
     vector<Ticket> records() const;
     // The desktop's 違反の記録 on disk (Violations.cpp; none through the API, so its answers repeat):
@@ -562,6 +619,9 @@ struct Game {
     // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
     // traffic_spawned.
     void resetTraffic();
+    // The API's police op: a unit `offsetM` along the player's lane (behind when negative),
+    // Police::placeNear.
+    std::optional<int> placePolice(Police::Kind kind, float offsetM, bool lights);
     void setScreen(Screen next);
     // stamp.ts Stamps.stamp: a seal slammed on the screen at menuTime. A violation (main 違反 with a
     // detail) is stamped with its own name as the large word and no small line.
@@ -588,6 +648,10 @@ struct Game {
     int commit(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
     // Caught on the spot (現認・事故): its points and 反則金 join the record now, once (violation_cited).
     void cite(int id, Ticket::Detector by);
+    // 交通切符 of the ledger's records `ids` (main.ts openTicket): what the police port hands over at the
+    // roadside, its records cited as caught by `by` once the ticket is taken. Whether one opened (none
+    // for ids the ledger does not have).
+    bool issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detector by);
     // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
     // traffic.ts notice; not that name: Game::notice is the subtitle's text.
     void noticeTicket(int id, Ticket::Detector by);
@@ -666,7 +730,10 @@ struct Game {
     // left lane, the way it runs, held; else the nearest street.
     void replaceOnRoad();
     double pendingTicks = 0;
-    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0;
+    // Ticks until the recording's next frame. Why not a float countdown of 1 / replayHz s: 0.1 less 12 ×
+    // 1/120 in float leaves a sliver above 0, so a frame came every 13 ticks (9.2 Hz, 26 s for 240 frames).
+    int historyTicks = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
     // The direction the camera looks along (heading), as frame() places it.
@@ -762,6 +829,10 @@ struct Game {
     int64_t recordTime() const;
     // 違反の記録を見る: opened over the page it was asked from, on its last page (main.ts openReview).
     void openReview();
+    // 交通切符 of `records` over the current page; closeTicket takes it (citing them when it must be
+    // taken) and goes back.
+    void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
+    void closeTicket();
     Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.

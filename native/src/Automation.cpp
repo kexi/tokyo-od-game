@@ -8,6 +8,7 @@
 #include "Optics.hpp"
 #include "Platform.hpp"
 #include "PolePosters.hpp"
+#include "TicketForm.hpp"
 #include "Toolbar.hpp"
 #include "Townscape.hpp"
 #include "Violations.hpp"
@@ -26,7 +27,7 @@ struct Failure : std::runtime_error {
 constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
                                    "locations", "phone",    "help",   "credits",  "parking",
                                    "report",    "record",   "replay", "startMap", "wideMap",
-                                   "notes",     "graphics", "dayEnd", "review"};
+                                   "notes",     "graphics", "dayEnd", "review",   "ticket"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1045,6 +1046,9 @@ Json surroundings(const Game& game, const Json& request) {
         }
         car["remainingM"] = rounded(d.guide.remaining());
         car["bearing"] = rounded(std::fmod(540. - d.pose.yaw / rad, 360.));
+        car["official"] = d.official;
+        if (const auto* unit = game.police.unit(d.id))
+            car["unitKind"] = Police::name(unit->kind);
     }
     for (const auto& w : game.traffic.people)
         append("pedestrian", w.pose.p, w.pose.height, w.speed, w.id);
@@ -1208,7 +1212,30 @@ string token(const Json& row, const char* key, const string& fallback) {
 }
 } // namespace
 namespace {
-// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+// The police units (Police.hpp): where each is, how far from the player's car and how fast. pursuit, stop
+// and story stay null and enforcing false until the batches that run them (knowledge/mac-police.md).
+Json policeState(const Game& g) {
+    auto units = Json::array();
+    for (const auto& unit : g.police.units) {
+        const auto* car = Police::carOf(g.traffic, unit);
+        if (!car)
+            continue;
+        units.push_back({{"id", unit.car},
+                         {"kind", Police::name(unit.kind)},
+                         {"state", Police::name(unit.state)},
+                         {"x", rounded(car->pose.p.x)},
+                         {"z", rounded(car->pose.p.z)},
+                         {"gapM", rounded(distance(car->pose.p, g.driver.car.p))},
+                         {"speedKmh", rounded(car->speed * 3.6)},
+                         {"lights", car->beacons}});
+    }
+    return {{"enabled", g.police.enabled},
+            {"units", std::move(units)},
+            {"pursuit", nullptr},
+            {"stop", nullptr},
+            {"story", nullptr},
+            {"enforcing", false}};
+}
 // The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
 // ended in this run (Game::days).
 Json licenceState(const Game& g) {
@@ -1255,11 +1282,44 @@ Json reviewState(const Game& g) {
                          {"speedKmh", rounded(t.speedKmh)},
                          {"limit", t.limit},
                          {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
-                         {"detail", t.detail}});
+                         {"detail", t.detail},
+                         {"snapshot", t.snapshot},
+                         {"replayable", g.replayable(t)},
+                         {"ticketable", g.ticketOffered(t)}});
     }
     return {
         {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
 }
+// 交通切符 while it is shown: 赤 or 青, its number, the totals (no fine on a 赤切符), whether it must be
+// taken, the part in view, the 14 rows of 反則行為の種別 and the records' lines; null on every other screen.
+Json ticketState(const Game& g) {
+    if (g.screen != Screen::Ticket)
+        return nullptr;
+    const auto sheet = buildTicket(g.ticketView.records);
+    auto rows = Json::array();
+    for (const auto& row : sheet.rows)
+        rows.push_back(
+            {{"code", row.code}, {"label", row.label}, {"checked", row.checked}, {"note", row.note}});
+    auto items = Json::array();
+    for (const auto& item : sheet.items)
+        items.push_back({{"name", item.name},
+                         {"article", item.article},
+                         {"points", item.points},
+                         {"fine", item.fine ? Json(*item.fine) : Json(nullptr)}});
+    return {{"red", sheet.red},
+            {"number", sheet.number},
+            {"totalPoints", sheet.totalPoints},
+            {"totalFine", sheet.totalFine ? Json(*sheet.totalFine) : Json(nullptr)},
+            {"mustAccept", g.ticketView.mustAccept},
+            {"part", g.ticketView.part},
+            {"stops", g.ticketView.stops.size()},
+            {"offset", g.ticketView.stops.empty() ? 0.f : g.ticketView.stops[size_t(g.ticketView.part)]},
+            {"clock", sheet.clock},
+            {"place", sheet.place},
+            {"rows", std::move(rows)},
+            {"items", std::move(items)}};
+}
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
 Json stampState(const Game& g) {
     Json last = nullptr;
     const bool shown = !g.stamps.empty();
@@ -1377,6 +1437,7 @@ Json Automation::state() const {
               {"leftSeconds", rounded(g.leftTime())}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
+            {"police", policeState(g)},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
             {"dayOfYear", int(season::dayOfYear(now.date))},
@@ -1438,6 +1499,7 @@ Json Automation::state() const {
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},
             {"review", reviewState(g)},
+            {"ticket", ticketState(g)},
             {"advice", g.screen == Screen::DayEnd ? Json(g.advice()) : Json(nullptr)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
@@ -1445,6 +1507,23 @@ Json Automation::state() const {
                                          {"landing", landingName(g.arrived->landing)},
                                          {"lane", g.arrived->rightLane ? "right" : "left"}}
                                   : Json(nullptr)}};
+}
+Json Automation::policeCommand(const Json& request) {
+    auto& g = *game;
+    if (request.value("clear", false)) {
+        g.police.clear(g.traffic, "cleared");
+        return Json::object();
+    }
+    const auto kind = Police::kindNamed(request.value("spawn", ""));
+    if (!kind)
+        throw Failure("invalid_value", "police needs spawn (patrol, unmarked or shirobai) or clear");
+    constexpr float defaultBehindM = 30;
+    const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
+                                                    : -request.value("behindM", defaultBehindM);
+    const auto id = g.placePolice(*kind, offset, request.value("lights", false));
+    if (!id)
+        throw Failure("police_no_spot", "No clear spot on the player's lane there");
+    return {{"unitId", *id}};
 }
 Json Automation::mapState() const {
     const auto& g = *game;
@@ -1508,6 +1587,11 @@ void Automation::reset() {
     // No photo unless asked for (configure ground): the saved recordings and the view tables were made
     // without one, and they keep drawing as they did.
     initial->groundStyle = ground::Style::None;
+    // 違反の瞬間の画面 only in a session with a window (--serve --window, to look at as the desktop's): into
+    // the session's own output folder, never the player's. Why none without one: a scenario's state
+    // would then hold whether a picture was written, which its replay would not repeat.
+    if (options.window)
+        initial->shotFolder = options.output / "shots";
     groundLayer = {};
     groundShown = {};
     scene.reset();
@@ -1592,6 +1676,20 @@ void Automation::prepareRenderer() {
     }
     game->environment.hardware =
         renderer->deviceName() + "  /  " + (renderer->backend() == "metal4" ? "Metal 4" : "Metal");
+}
+void Automation::shoot() {
+    if (game->shotsDue.empty())
+        return;
+    prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
+    // At the size the window draws (display() reads it the same way). Why not fullHD always: at any other
+    // resolution the renderer's targets and the window's drawable would be made for 1080p and then again for
+    // the window on the next frame, which keepShots draws at the window's size to avoid.
+    int w = fullHD.width, h = fullHD.height;
+    if (window)
+        std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
+    keepShots(*renderer, *scene, *game, frame, w, h);
 }
 void Automation::display() {
     if (!window || done)
@@ -1783,6 +1881,12 @@ void Automation::configure(const Json& request) {
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
+    // The patrols come by (the desktop's default); off, every unit goes at once.
+    if (request.contains("police")) {
+        g.police.enabled = request.at("police").get<bool>();
+        if (!g.police.enabled)
+            g.police.clear(g.traffic, "cleared");
+    }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);
     if (request.contains("motionBlur")) {
@@ -1970,6 +2074,8 @@ Json Automation::execute(const Json& request) {
         g.action(Action::Start);
     else if (op == "configure")
         configure(request);
+    else if (op == "police")
+        return policeCommand(request);
     else if (op == "action") {
         const auto name = request.at("name").get<string>();
         const int index = request.value("index", 0);
@@ -1986,6 +2092,28 @@ Json Automation::execute(const Json& request) {
             throw Failure("unknown_graphics", "graphicsItem needs an index from 0 to below " +
                                                   std::to_string(graphics::itemCount) +
                                                   " (the 画質 rows in GRAPHICS_ITEMS' order)");
+        // The same for リプレイで見る: a record that is not there would leave the screen as it is unasked.
+        const bool isReplayRecord = name == "replayRecord";
+        const bool recordMissing =
+            isReplayRecord && (!request.contains("index") || index < 0 || index >= int(g.records().size()));
+        if (recordMissing)
+            throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
+                                            "record's number in 違反の記録)");
+        // 切符を見る the same: away from 違反の記録, or over 1 日の終わり, the card offers none; a record
+        // that is not there, or one without a ticket (not caught, or the owner's 放置違反金), would leave
+        // 違反の記録 up unasked (Game::ticketOffered).
+        const bool isTicket = name == "ticket";
+        const bool ticketScreen = g.screen == Screen::Review && !g.dayEndOpen();
+        if (isTicket && !ticketScreen)
+            throw Failure("wrong_screen", "Open 違反の記録 (review) first, not over 1 日の終わり");
+        const auto all = isTicket ? g.records() : vector<Ticket>{};
+        const bool ticketMissing =
+            isTicket && (!request.contains("index") || index < 0 || index >= int(all.size()) ||
+                         !g.ticketOffered(all[size_t(index)]));
+        if (ticketMissing)
+            throw Failure("unknown_record",
+                          "ticket needs the index of a caught record of 違反の記録 (review.total "
+                          "records; not the owner's 放置違反金)");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())
@@ -2009,6 +2137,8 @@ Json Automation::execute(const Json& request) {
             for (int i = 0; i < count; ++i) {
                 g.update(1.f / Game::frequency);
                 sync();
+                // The moment's frame, as the desktop takes it after the tick that booked the record.
+                shoot();
             }
         }
     } else
@@ -2122,6 +2252,7 @@ Json Automation::process(std::string_view line) {
         log("api_request", {{"op", op}, {"command", request}});
         dirty = true;
         const auto result = execute(request);
+        shoot();
         response["ok"] = true;
         response["result"] = result;
         response["state"] = state();

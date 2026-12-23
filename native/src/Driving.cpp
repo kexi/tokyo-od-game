@@ -207,6 +207,10 @@ int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> inci
     booked.limitPosted = judgedLimit ? ticket.limitPosted : limit > 0 && posted;
     tickets.push_back(booked);
     historyDirty = true;
+    // main.ts pendingShots: the screen of the frame drawn next, which the desktop takes (Platform.cpp).
+    const bool keepsShots = !shotFolder.empty();
+    if (keepsShots)
+        shotsDue.push_back(booked.key);
     Json row = {{"kind", ticket.name},
                 {"law", key},
                 {"at", seconds},
@@ -1357,10 +1361,17 @@ void Game::tick(float dt) {
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
     rainOnGlass();
-    flowTime += dt;
-    if (prefs.traffic && flowTime >= 1 / 30.f) {
-        traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
-                     prefs.rain(environment.weather));
+    // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
+    // its pool, and only the town's cars and people wait for 車・歩行者.
+    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial();
+    // Nothing flows, nothing to catch up: a car put down after a minute stood still would otherwise take
+    // the whole minute as its first step (and jump, or count it as standing).
+    flowTime = flows ? flowTime + dt : 0;
+    if (flows && flowTime >= 1 / 30.f) {
+        const auto user = trafficPlayer();
+        police.update({*city, traffic, user, seconds});
+        traffic.tick(*city, user, seconds, flowTime, automatic ? &guide : nullptr,
+                     prefs.rain(environment.weather), prefs.traffic);
         flowTime = 0;
     }
     // By the tick, not the frame: a recorded run turns them the same whatever its frames.
@@ -1386,7 +1397,6 @@ void Game::tick(float dt) {
         far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
-    historyTime -= dt;
     if (statusTime <= 0) {
         statusTime = .155f;
         environmentUpdate();
@@ -1439,10 +1449,10 @@ void Game::tick(float dt) {
                            {"pilot", automatic},
                            {"tickets", tickets.size()}});
     }
-    if (historyTime <= 0) {
-        historyTime = .1f;
+    if (--historyTicks <= 0) {
+        historyTicks = frequency / replayHz;
         replay.push_back(frame());
-        if (replay.size() > 240)
+        if (replay.size() > size_t(replayFrames))
             replay.pop_front();
     }
 }
@@ -1453,7 +1463,7 @@ void Game::update(float elapsed) {
     std::erase_if(stamps, [this](const Stamp& s) { return menuTime - s.born >= stampGone(s.severe); });
     if (screen == Screen::Replay) {
         replayTime += elapsed;
-        if (replayTime * 10 >= replay.size())
+        if (replayTime * replayHz >= float(replay.size()))
             replayTime = 0;
         return;
     }
@@ -1473,7 +1483,7 @@ void Game::update(float elapsed) {
         pendingTicks = 0;
 }
 float Game::replayProgress() const {
-    return replay.empty() ? 0 : replayTime * 10 / replay.size();
+    return replay.empty() ? 0 : replayTime * replayHz / float(replay.size());
 }
 float Game::viewAngle() const {
     const int mode = screen == Screen::Title ? 0 : camera;
@@ -1538,7 +1548,7 @@ Frame Game::frame() const {
         // GRAPHICS.settings. Why not keep the recorded rows: lowering the 画質 to watch a replay
         // would draw it at the old cost, and a recording across a change would switch the shadow
         // map and the reflection cube half way through.
-        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
+        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * replayHz))];
         recorded.blurOn = false;
         recorded.effects = effects();
         recorded.glass = prefs.rainGlass() ? &glassRain : nullptr;
@@ -1547,7 +1557,7 @@ Frame Game::frame() const {
         return recorded;
     }
     Frame result = view();
-    if (prefs.traffic)
+    if (prefs.traffic || traffic.hasOfficial())
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);

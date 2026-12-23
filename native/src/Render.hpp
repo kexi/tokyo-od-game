@@ -95,6 +95,9 @@ class Renderer {
 // replay never depend on when a fetch ends.
 ground::Snapshot settleGround(Renderer& renderer, ground::Layer& layer, Stream* stream, Point eye,
                               ground::Style style, int maxZoom, double now);
+// 違反の瞬間の画面 (main.ts takeShots): the frame `frame` drawn once more without the HUD at width × height,
+// stretched to the Web's shot size and kept as a JPEG for each of game.shotsDue (Render.cpp).
+void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& frame, int width, int height);
 int compareRenderers(const Catalog& catalog, std::span<char*> args);
 int benchmark(const Catalog& catalog, std::span<char*> args);
 } // namespace tokyo

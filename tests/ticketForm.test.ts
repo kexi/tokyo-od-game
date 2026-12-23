@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderTicketHtml } from "../src/game/ticketForm";
+import { renderTicketHtml, TICKET_ROWS } from "../src/game/ticketForm";
 import type { ViolationRecord } from "../src/game/traffic";
 
 describe("ticketForm", () => {
@@ -34,6 +34,9 @@ describe("ticketForm", () => {
     expect(html).toContain("信号無視（赤色等）");
     expect(html).toContain("¥9,000");
     expect(html).toContain("反則金仮納付書");
+    // The game names no real organisation (AGENTS.md): the 納付書 says 歳入代理店 alone.
+    expect(html).toContain("（歳入代理店用）");
+    expect(html).not.toContain("日本銀行");
     expect(html).toContain("港区新橋一丁目");
     expect(html).toContain("道路交通法 第7条");
   });
@@ -52,6 +55,28 @@ describe("ticketForm", () => {
     expect(html).toMatch(/chk-label">信号無視（点滅）</);
     expect(html).not.toMatch(/chk-label">信号無視（赤色等）</);
     expect(html).toContain("¥7,000");
+    // Row 02 alone: a 点滅 is not also「その他」(row 99 once listed its own handled kinds without it).
+    expect(html).toMatch(/chk-item ">\s*<span class="chk-code">99<\/span>\s*<span class="chk-box">□/);
+  });
+
+  it("puts every kind in one row at most, and leaves「その他」(99) for the kinds no row lists", () => {
+    const listed = TICKET_ROWS.flatMap((row) => [...row.kinds]);
+    expect(new Set(listed).size).toBe(listed.length);
+    expect(TICKET_ROWS.filter((row) => row.kinds.length === 0).map((row) => row.code)).toEqual(["99"]);
+    const unknown: ViolationRecord = {
+      kind: "hornMisuse",
+      label: "警音器使用制限違反",
+      article: "道路交通法 第54条第2項",
+      points: 0,
+      fine: 3000,
+      at: 1000,
+      status: "caught",
+    };
+    const html = renderTicketHtml({ violations: [unknown] });
+    expect(html).toMatch(
+      /chk-item item-checked">\s*<span class="chk-code">99<\/span>\s*<span class="chk-box">☑/,
+    );
+    expect(html.match(/☑/g)?.length).toBe(1);
   });
 
   it("checks row 13 (歩行者等側方安全通過義務違反, 道交法18-3) for a sidePassing, not「その他」", () => {

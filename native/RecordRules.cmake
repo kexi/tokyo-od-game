@@ -7,6 +7,7 @@
 read_rules(recordStore game/violationStore)
 read_rules(recordTips game/drivingTips)
 read_rules(recordLaw i18n/law)
+read_rules(recordReview game/violationReview)
 
 set(recordHeader "#pragma once\n\nnamespace tokyo::record {\n")
 
@@ -24,6 +25,37 @@ endif()
 string(APPEND recordHeader
     "// violationStore.ts SAVE_INTERVAL_MS: how often main.ts writes the changed records.\n"
     "inline constexpr int saveIntervalMs = ${CMAKE_MATCH_1};\n")
+
+# violationReview.ts: the screen kept with a record (SHOT_WIDTH × SHOT_HEIGHT px, JPEG at SHOT_QUALITY) and
+# how long before the violation リプレイで見る starts (REPLAY_LEAD_MS).
+string(APPEND recordHeader
+    "// violationReview.ts: the screen kept with a record and リプレイで見る's lead before the violation.\n")
+foreach(pair "SHOT_WIDTH;shotWidth;[0-9]+" "SHOT_HEIGHT;shotHeight;[0-9]+" "SHOT_QUALITY;shotQuality;[0-9]*[.]?[0-9]+"
+        "REPLAY_LEAD_MS;replayLeadMs;[0-9]+")
+    list(GET pair 0 tsName)
+    list(GET pair 1 cName)
+    list(GET pair 2 pattern)
+    string(REGEX MATCH "\nexport const ${tsName} = (${pattern});" found "${recordReview}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${tsName} from src/game/violationReview.ts")
+    endif()
+    set(value "${CMAKE_MATCH_1}")
+    if(tsName STREQUAL "SHOT_QUALITY")
+        string(APPEND recordHeader "inline constexpr float ${cName} = float(${value});\n")
+    else()
+        string(APPEND recordHeader "inline constexpr int ${cName} = ${value};\n")
+    endif()
+endforeach()
+# ja.ts review.replayGone names the Web's 5 minutes of recording; the Mac keeps less (Game::replayFrames),
+# so its number and unit become {seconds} 秒 for Violations.cpp to fill. The rest of the sentence is ja.ts's.
+atlas_text(replayGone "review.replayGone")
+string(REGEX REPLACE "直近 [0-9]+ 分" "直近 {seconds} 秒" replayGoneSeconds "${replayGone}")
+if(replayGoneSeconds STREQUAL replayGone)
+    message(FATAL_ERROR "review.replayGone in src/i18n/ja.ts no longer reads 直近 N 分: ${replayGone}")
+endif()
+string(APPEND recordHeader
+    "// ja.ts review.replayGone with the Mac's span of recording for its {seconds}.\n"
+    "inline constexpr char replayGone[] = R\"w(${replayGoneSeconds})w\";\n")
 
 # i18n/law.ts WEEKDAYS: the day of the week of a record's clock, Sunday first (one character each).
 string(REGEX MATCH "\nconst WEEKDAYS = \"([^\"]+)\";" found "${recordLaw}")

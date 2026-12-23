@@ -104,6 +104,11 @@
         "view": {
           "$ref": "#/definitions/view"
         },
+        "unitId": {
+          "description": "police spawn: the unit put (its car's id in the traffic).",
+          "type": "integer",
+          "minimum": 1
+        },
         "objects": {
           "type": "array",
           "items": {
@@ -129,6 +134,14 @@
                 "description": "Additional front-band allowance relative to a parallel passenger car.",
                 "type": "number",
                 "minimum": 0
+              },
+              "official": {
+                "description": "A car of the police (Traffic::Driver official), not the town's.",
+                "type": "boolean"
+              },
+              "unitKind": {
+                "description": "The police unit the car is, when it is one.",
+                "enum": ["patrol", "unmarked", "shirobai"]
               },
               "path": {
                 "description": "Upcoming traffic path in local metres with itinerary enabled.",
@@ -827,7 +840,8 @@
             "notes",
             "graphics",
             "dayEnd",
-            "review"
+            "review",
+            "ticket"
           ]
         },
         "speedKmh": {
@@ -1082,6 +1096,71 @@
             }
           },
           "required": ["cars", "pedestrians"],
+          "additionalProperties": false
+        },
+        "police": {
+          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. pursuit, stop and story stay null and enforcing false until the batches that run them. Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Patrols come by on their own (configure police; the desktop's default).",
+              "type": "boolean"
+            },
+            "units": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "The unit's car in the traffic (inspect's id, the logs' unitId).",
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "kind": {
+                    "enum": ["patrol", "unmarked", "shirobai"]
+                  },
+                  "state": {
+                    "description": "policePatrol.ts PatrolState.",
+                    "enum": ["cruising", "pursuing", "ticketing", "leaving"]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  },
+                  "gapM": {
+                    "description": "Metres from the player's car, rounded to 0.001.",
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "speedKmh": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "lights": {
+                    "description": "Its 赤色の警光灯 flashing.",
+                    "type": "boolean"
+                  }
+                },
+                "required": ["id", "kind", "state", "x", "z", "gapM", "speedKmh", "lights"],
+                "additionalProperties": false
+              }
+            },
+            "pursuit": {
+              "type": "null"
+            },
+            "stop": {
+              "type": "null"
+            },
+            "story": {
+              "type": "null"
+            },
+            "enforcing": {
+              "type": "boolean"
+            }
+          },
+          "required": ["enabled", "units", "pursuit", "stop", "story", "enforcing"],
           "additionalProperties": false
         },
         "online": {
@@ -1391,7 +1470,19 @@
                     "description": "sign (規制速度) or statutory (法定速度); null without a limit.",
                     "enum": ["sign", "statutory", null]
                   },
-                  "detail": { "type": "string" }
+                  "detail": { "type": "string" },
+                  "snapshot": {
+                    "description": "The screen at that moment is kept (shots/<key>.jpg beside the history, or in the output folder of a --serve --window session; never through the windowless API, which keeps none).",
+                    "type": "boolean"
+                  },
+                  "replayable": {
+                    "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 opened neither over 1 日の終わり nor on the title. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
+                    "type": "boolean"
+                  },
+                  "ticketable": {
+                    "description": "切符を見る is offered: the record was caught and is not the owner's 放置違反金, and 違反の記録 is not over 1 日の終わり. Then action ticket with the record's number opens its 交通切符. Older traces omit this property.",
+                    "type": "boolean"
+                  }
                 },
                 "required": [
                   "key",
@@ -1408,13 +1499,77 @@
                   "speedKmh",
                   "limit",
                   "limitKind",
-                  "detail"
+                  "detail",
+                  "snapshot",
+                  "replayable"
                 ],
                 "additionalProperties": false
               }
             }
           },
           "required": ["total", "earlier", "first", "records"],
+          "additionalProperties": false
+        },
+        "ticket": {
+          "description": "交通切符 (index.html #ticket-dialog, ticketForm.ts) while shown: a 赤切符 (red, a criminal record among them) or a 青切符, its 告知番号 (from the records' keys, the same for the same records), the totals (totalFine null on a 赤切符), whether it must be taken (the 出頭's; accept takes it, and neither back nor a pause leaves it), the stop of the window onto the paper in view (part, up and down, 0 to stops - 1; ticketStops: one near each of the form's parts as far as the window reaches, more between two further apart than the window, the last at the paper's foot) and how far down the paper it is (offset, in the HUD's logical units), 違反日時 and 違反場所, the 14 rows of 反則行為の種別 (note: the speed beside a ticked 速度超過) and the records' lines (fine null: 非反則（裁判手続）); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "red": { "type": "boolean" },
+            "number": { "type": "string", "pattern": "^第 (青|赤)-[0-9]{6} 号$" },
+            "totalPoints": { "type": "integer", "minimum": 0 },
+            "totalFine": { "type": ["integer", "null"], "minimum": 0 },
+            "mustAccept": { "type": "boolean" },
+            "part": { "type": "integer", "minimum": 0 },
+            "stops": { "type": "integer", "minimum": 1 },
+            "offset": { "type": "number", "minimum": 0 },
+            "clock": { "type": "string" },
+            "place": { "type": "string" },
+            "rows": {
+              "type": "array",
+              "minItems": 14,
+              "maxItems": 14,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": { "type": "string", "pattern": "^[0-9]{2}$" },
+                  "label": { "type": "string", "minLength": 1 },
+                  "checked": { "type": "boolean" },
+                  "note": { "type": "string" }
+                },
+                "required": ["code", "label", "checked", "note"],
+                "additionalProperties": false
+              }
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "article": { "type": "string" },
+                  "points": { "type": "integer", "minimum": 0 },
+                  "fine": { "type": ["integer", "null"], "minimum": 0 }
+                },
+                "required": ["name", "article", "points", "fine"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "red",
+            "number",
+            "totalPoints",
+            "totalFine",
+            "mustAccept",
+            "part",
+            "stops",
+            "offset",
+            "clock",
+            "place",
+            "rows",
+            "items"
+          ],
           "additionalProperties": false
         },
         "advice": {

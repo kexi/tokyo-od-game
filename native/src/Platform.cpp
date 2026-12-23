@@ -914,7 +914,7 @@ struct Input {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
                         game.screen == Screen::Notes || game.screen == Screen::Record ||
-                        game.screen == Screen::Review) {
+                        game.screen == Screen::Review || game.screen == Screen::Ticket) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else
@@ -1159,6 +1159,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     game.graphicsLoaded = launched;
     // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
     game.firstDay = tokyoDate(std::time(nullptr));
+    // The patrols come by on the desktop (Game makes them off for the tests that build one).
+    game.police.enabled = true;
     const auto today = game.moment();
     log("clock_set", {{"date", formatDate(today.date)},
                       {"weekday", today.weekday},
@@ -1282,6 +1284,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         auto view = game.frame();
         if (loads)
             drive.updateGround(view.camera.eye);
+        // Under the loading screen the frame is not the moment's: the shots wait for the first shown.
+        const bool shotsDue = !game.shotsDue.empty() && !game.covered();
+        if (shotsDue)
+            keepShots(renderer, drive.region->scene, game, view, width, height);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;

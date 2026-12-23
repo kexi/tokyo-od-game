@@ -30,6 +30,8 @@
 #include "Seasons.hpp"
 #include "StampRules.hpp"
 #include "StreetRules.hpp"
+#include "TicketForm.hpp"
+#include "TicketRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
 #include "Violations.hpp"
@@ -5451,6 +5453,270 @@ void checkRecords(const Catalog& catalog, const City& city) {
             "dialog.reviewSummary");
     }
 }
+// 違反の瞬間の画面 and リプレイで見る (② 02-4).
+void checkViolationMoment(const Catalog& catalog, const City& city) {
+    const auto folder = fs::temp_directory_path() / ("tokyo-shots-" + std::to_string(::getpid()));
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    // A 480 × 270 picture, red on the left half and blue on the right.
+    const auto halves = [](int width, int height) {
+        Picture p{width, height, Bytes(size_t(width) * size_t(height) * 4)};
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                auto* px = &p.rgba[(size_t(y) * size_t(width) + size_t(x)) * 4];
+                const bool left = x < width / 2;
+                px[0] = left ? 230 : 20;
+                px[1] = 20;
+                px[2] = left ? 20 : 230;
+                px[3] = 255;
+            }
+        return p;
+    };
+    const auto picture = halves(record::shotWidth, record::shotHeight);
+    writeJpeg(folder / "q.jpg", picture, record::shotQuality);
+    writeJpeg(folder / "full.jpg", picture, 1);
+    const auto back = decodeImage(readBytes(folder / "q.jpg"));
+    const auto at = [&](int x, int y) {
+        return &back.rgba[(size_t(y) * size_t(back.width) + size_t(x)) * 4];
+    };
+    const auto near = [](const uint8_t* px, int r, int g, int b) {
+        return std::abs(px[0] - r) < 24 && std::abs(px[1] - g) < 24 && std::abs(px[2] - b) < 24;
+    };
+    require(back.width == record::shotWidth && back.height == record::shotHeight &&
+                near(at(120, 135), 230, 20, 20) && near(at(360, 135), 20, 20, 230) &&
+                fs::file_size(folder / "q.jpg") < fs::file_size(folder / "full.jpg") &&
+                !fs::exists(folder / "q.jpg.tmp"),
+            "a shot is a JPEG of its size and colours, smaller at the Web's quality than at 1");
+    const auto shrunk = scaledImage(halves(1920, 1080), record::shotWidth, record::shotHeight);
+    require(shrunk.width == record::shotWidth && shrunk.height == record::shotHeight &&
+                shrunk.rgba[(135 * size_t(record::shotWidth) + 100) * 4] > 200,
+            "the frame is stretched to the shot's size, as the Web's grab");
+
+    // The recording: a record booked while driving is replayable from 6 s before it, until it leaves the 24
+    // s.
+    const auto drive = [](Game& game, float s) {
+        for (int i = 0; i < int(s * Game::frequency); ++i)
+            game.update(1.f / Game::frequency);
+    };
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.action(Action::Start);
+        drive(game, 10);
+        require(game.shotsDue.empty(), "with no folder for the pictures no shot is asked for");
+        game.shotFolder = folder / "shots";
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Back);
+        require(game.tickets.size() == 1 && game.shotsDue == vector<string>{game.tickets[0].key},
+                "a record booked asks the next frame for its shot");
+        game.shotsDue.clear();
+        drive(game, 2);
+        const auto booked = game.tickets[0];
+        const auto from = game.replayFrame(booked);
+        const auto& recording = game.recording();
+        require(game.replayable(booked) && from && *from > 0 &&
+                    recording[*from].clock >= booked.seconds - record::replayLeadMs / 1000.f &&
+                    recording[*from - 1].clock < booked.seconds - record::replayLeadMs / 1000.f,
+                "the record's moment is in the recording, and its replay starts 6 s before it");
+        auto earlier = booked;
+        earlier.session = "an earlier launch";
+        auto early = booked;
+        early.seconds = recording.front().clock + 1;
+        require(!game.replayable(earlier) && game.replayFrame(early) == size_t(0),
+                "an earlier run's record is not replayable, and none starts before the recording");
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        const auto shown = game.frame();
+        require(game.screen == Screen::Replay && shown.clock == recording[*from].clock,
+                "リプレイで見る shows the recording from that frame");
+        game.action(Action::Back);
+        require(game.screen == Screen::Road, "back from the replay goes to the road");
+        // Straight from the title (the API's review, no 走行記録 between) with the road the page before:
+        // not offered either, and 戻る lands on the title.
+        game.action(Action::Title);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        const bool refused = game.screen == Screen::Review && !game.replayable(game.tickets[0]);
+        game.action(Action::Back);
+        require(refused && game.screen == Screen::Title,
+                "a record opened straight from the title is not replayable, and 戻る returns to the title");
+        // From the title (タイトルへ keeps the recording): not offered, so 戻る cannot reach the road
+        // unstarted.
+        game.action(Action::Title);
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review && !game.replayable(game.tickets[0]),
+                "a record opened on the title is not replayable");
+        game.action(Action::Back);
+        game.action(Action::Back);
+        game.action(Action::Start);
+        // Over 1 日の終わり: not offered, and the action leaves the modal up.
+        game.action(Action::NextDay);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review && game.dayEndOpen() && !game.replayable(game.tickets[0]),
+                "over 1 日の終わり a record is not replayable");
+        game.action(Action::Back);
+        game.action(Action::NextDay);
+        require(game.recording().empty(), "a new day starts its recording afresh");
+        game.action(Action::Start);
+        drive(game, 30);
+        require(!game.replayable(game.records().back()),
+                "past the recording's 24 s the record is not replayable");
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review, "a record out of the recording opens no replay");
+        require(replayGoneLine() == "記録が残っていません（直近 24 秒のみ）",
+                "the button says the Mac's 24 s, not the Web's 5 minutes");
+    }
+    // Straight from the road after a page on the title: the page before does not make the road the title.
+    // The belt's record, booked with no page opened (the phone's opens one, which sets what lies under it).
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = false;
+        game.action(Action::Stats);
+        game.action(Action::Back);
+        game.action(Action::Start);
+        drive(game, 10);
+        game.driver.speed = 5;
+        drive(game, 2);
+        game.action(Action::Review);
+        const bool offered = game.screen == Screen::Review && game.tickets.size() == 1 && !game.onTitle() &&
+                             game.replayable(game.tickets[0]);
+        game.action(Action::ReplayRecord, 0);
+        require(offered && game.screen == Screen::Replay,
+                "a record opened straight from the road after a page on the title is replayable");
+    }
+    // The recording takes a frame every frequency / replayHz ticks, so its 240 frames span the 24 s the
+    // button names. And a record booked at any tick (`seconds` as it stands, with no tick after it) is in
+    // the recording, over a minute of ticks: every phase between two frames, at clocks whose floats round
+    // differently.
+    {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.action(Action::Start);
+        Ticket now;
+        now.session = Trace::id();
+        int missed = 0;
+        for (int i = 0; i < 60 * Game::frequency; ++i) {
+            game.update(1.f / Game::frequency);
+            now.seconds = game.seconds;
+            missed += !game.replayable(now) || !game.replayFrame(now);
+        }
+        require(missed == 0, "a record booked at any tick is replayable with no tick after it");
+        const auto& recording = game.recording();
+        const float step = 1.f / Game::replayHz, tick = 1.f / Game::frequency;
+        bool even = recording.size() == size_t(Game::replayFrames);
+        for (size_t i = 1; i < recording.size(); ++i)
+            even = even && std::abs(recording[i].clock - recording[i - 1].clock - step) < tick / 2;
+        require(even, "the recording keeps a frame every 1 / replayHz s, replayFrames of them");
+    }
+    // Booked at any tick between two frames and opened with no tick after it (the phone's page stops the
+    // world, and its 走行記録 leads to 違反の記録): the record is replayable, and its replay opens. Then it
+    // stays so for the 24 s, and not past them.
+    for (int offset = 0; offset <= Game::frequency / Game::replayHz; ++offset) {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.action(Action::Start);
+        drive(game, 2);
+        for (int i = 0; i < offset; ++i)
+            game.update(1.f / Game::frequency);
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Review);
+        const bool booked = game.tickets.size() == 1 && game.replayable(game.tickets[0]);
+        game.action(Action::ReplayRecord, 0);
+        require(booked && game.screen == Screen::Replay,
+                ("a record booked at tick " + std::to_string(offset) +
+                 " past a frame is replayable with no tick after it")
+                    .c_str());
+        game.action(Action::Back);
+        drive(game, 23.5f);
+        const bool kept = game.replayable(game.tickets[0]);
+        drive(game, 1);
+        require(kept && !game.replayable(game.tickets[0]),
+                "a record stays replayable for the recording's 24 s and no longer");
+    }
+    // The desktop's picture, once kept, marks the record (on the road, or moved to history by 翌日へ
+    // before the frame was drawn: 1 日の終わり covers it), so 違反の記録 draws it without a restart.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.shotFolder = folder / "shots";
+        game.action(Action::Start);
+        drive(game, 2);
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Back);
+        const auto key = game.tickets.at(0).key;
+        const bool before = game.tickets[0].snapshot;
+        game.keptShot(key);
+        require(!before && game.tickets[0].snapshot, "a kept picture marks the day's record");
+        game.tickets[0].snapshot = false;
+        game.action(Action::NextDay);
+        game.action(Action::NextDay);
+        const bool moved = game.tickets.empty() && !game.history.empty() && game.history.back().key == key &&
+                           !game.history.back().snapshot;
+        game.keptShot(key);
+        require(moved && game.history.back().snapshot, "a kept picture marks the record moved to history");
+    }
+
+    // The pictures on disk: read back by their files, dropped with the records past KEEP, others' kept.
+    {
+        const auto path = folder / "violations.json";
+        const auto shots = shotsBeside(path);
+        fs::create_directories(shots);
+        vector<Ticket> many;
+        for (int i = 0; i <= record::keep; ++i) {
+            auto t = charge(law::Kind::phone);
+            t.savedAt = i;
+            t.key = recordKey(i, i + 1);
+            t.snapshot = i == 0 || i == record::keep;
+            many.push_back(t);
+        }
+        writeJpeg(shots / (many.front().key + ".jpg"), picture, record::shotQuality);
+        writeJpeg(shots / (many.back().key + ".jpg"), picture, record::shotQuality);
+        writeJpeg(shots / "another-build.jpg", picture, record::shotQuality);
+        require(ViolationStore::save(path, many) && !fs::exists(shots / (many.front().key + ".jpg")) &&
+                    fs::exists(shots / (many.back().key + ".jpg")) && fs::exists(shots / "another-build.jpg"),
+                "the record past KEEP goes with its picture; the other pictures stay");
+        Game game(catalog, city);
+        game.loadHistory(path);
+        require(game.shotFolder == shots && game.history.back().snapshot && !game.history.front().snapshot,
+                "a record has its picture when its file is there");
+
+        // 違反の記録 draws the picture in the card's frame, else 画面なし.
+        const size_t pitch = 1920 * 4;
+        const auto redPixels = [&](Game& g) {
+            Overlay ui;
+            vector<uint8_t> pixels(pitch * 1080);
+            ui.draw(g, 1920, 1080, false, pixels.data(), pitch);
+            int count = 0;
+            for (size_t i = 0; i < pixels.size(); i += 4)
+                count += pixels[i] > 190 && pixels[i + 1] < 70 && pixels[i + 2] < 70;
+            return count;
+        };
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        const int shown = redPixels(game);
+        game.history.back().snapshot = false;
+        const int none = redPixels(game);
+        require(shown > 20000 && none < 100, "a card with a picture draws it where 画面なし would be");
+    }
+    fs::remove_all(folder);
+}
 // 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
 // the face it is set in, and that it is drawn over the page.
 void checkStamps(const Catalog& catalog, const City& city) {
@@ -5561,6 +5827,300 @@ void checkStamps(const Catalog& catalog, const City& city) {
     require(kept == fresh && kept != first,
             "a seal is drawn from its own picture, not one kept for another seal of the same number");
 }
+// 交通切符 (② 02-5): the sheet built from the records as ticketForm.ts renders it, the form drawn, and the
+// ways to it (the 出頭 and 違反の記録's 切符を見る).
+void checkTicketForm(const Catalog& catalog, const City& city) {
+    const auto caught = [](law::Kind kind, int serial) {
+        auto t = charge(kind);
+        t.status = Ticket::Status::Caught;
+        t.by = Ticket::Detector::Spot;
+        t.key = recordKey(1781496000000 + serial, serial);
+        t.clock = "6/15(月) 13:00";
+        t.place = "千代田区丸の内二丁目";
+        return t;
+    };
+    const auto checkedCodes = [](const TicketSheet& sheet) {
+        vector<string> codes;
+        for (const auto& row : sheet.rows)
+            if (row.checked)
+                codes.push_back(row.code);
+        return codes;
+    };
+    const auto phone = caught(law::Kind::phone, 1);
+    const auto& phoneSpec = lawSpec(law::Kind::phone);
+    const vector<Ticket> phoneOnly{phone};
+    const auto blue = buildTicket(phoneOnly);
+    require(!blue.red && checkedCodes(blue) == vector<string>{"06"} && blue.totalPoints == phoneSpec.points &&
+                blue.totalFine == phoneSpec.fine && blue.number.starts_with("第 青-") &&
+                blue.rows.size() == 14,
+            "one 携帯電話 makes a 青切符 ticking row 06 alone, with its points and 反則金 as the totals");
+    require(blue.clock == "6/15(月) 13:00" && blue.noticeDate == "6/15(月)" && blue.place == phone.place &&
+                blue.appearancePlace == ticket::defaults::appearancePlaceBlue && blue.items.size() == 1 &&
+                blue.items[0].fine == phoneSpec.fine,
+            "違反日時 and 違反場所 are the first record's, 告知日 the clock before its space");
+    require(buildTicket(phoneOnly).number == blue.number &&
+                buildTicket(vector<Ticket>{caught(law::Kind::phone, 2)}).number != blue.number,
+            "the 告知番号 is the same for the same records and another for another record");
+
+    // A criminal 速度超過 beside a 携帯電話: a 赤切符, no total 反則金, the speed beside row 01.
+    // 速度超過 is not of the law table (its points and fine depend on how far over): made as the speed check
+    // books it.
+    auto speeding = caught(law::Kind::phone, 3);
+    speeding.kind = law::Kind::speed;
+    speeding.article = "道路交通法 第22条";
+    speeding.detail.clear();
+    speeding.name = "速度超過（35km/h超過）";
+    speeding.criminal = true;
+    speeding.fine = 0;
+    speeding.points = 6;
+    speeding.speedKmh = 85.4f;
+    speeding.limit = 50;
+    speeding.limitPosted = true;
+    const auto red = buildTicket(vector<Ticket>{speeding, phone});
+    require(red.red && !red.totalFine && red.totalPoints == 6 + phoneSpec.points &&
+                red.number.starts_with("第 赤-") && checkedCodes(red) == vector<string>{"01", "06"} &&
+                red.rows[0].note == "85 km/h（50km/h制限：35km/h超過）" && !red.items[0].fine &&
+                red.items[1].fine == phoneSpec.fine &&
+                red.appearancePlace == ticket::defaults::appearancePlaceRed,
+            "a criminal record makes it a 赤切符 without a total 反則金, its speed against the limit beside "
+            "row 01");
+    speeding.limit = 0;
+    require(buildTicket(vector<Ticket>{speeding}).rows[0].note == "85 km/h（法定：25km/h超過）",
+            "with no limit known the speed is measured against the 法定 60 km/h");
+
+    auto flashing = caught(law::Kind::signalFlashing, 4);
+    const auto flashingOnly = buildTicket(vector<Ticket>{flashing});
+    const auto both = buildTicket(vector<Ticket>{flashing, caught(law::Kind::signal, 5)});
+    require(
+        flashingOnly.rows[1].label == "信号無視（点滅）" && both.rows[1].label == "信号無視（赤色等）" &&
+            checkedCodes(flashingOnly) == vector<string>{"02"},
+        "row 02 reads 信号無視（点滅） when every record it ticks is one, and the 点滅 is not also その他");
+    const auto horn = buildTicket(vector<Ticket>{caught(law::Kind::hornMisuse, 6)});
+    require(checkedCodes(horn) == vector<string>{"99"}, "a kind no row lists ticks その他 (99)");
+
+    // Every kind of the law in one row at most, the rest in その他.
+    std::map<string, int> rowsListing;
+    for (const auto& row : ticket::rows)
+        for (const auto kind : row.kinds)
+            ++rowsListing[string(kind)];
+    bool once = true;
+    for (const auto& [kind, count] : rowsListing)
+        once = once && count == 1;
+    vector<string> kinds{"speed"};
+    for (const auto& spec : law::table)
+        kinds.push_back(lawKey(spec.kind));
+    bool placed = true;
+    for (const auto& kind : kinds) {
+        const auto code = rowCode(kind);
+        placed = placed && !code.empty() && (rowsListing.contains(kind) == (code != "99"));
+    }
+    require(once && placed, "no kind is in two rows, and every kind of the law lands in one row");
+    // And the other way: a kind spelt wrong in TICKET_ROWS would tick no record and leave its own to その他.
+    bool known = true;
+    for (const auto& row : ticket::rows) {
+        for (const auto kind : row.kinds)
+            known = known && (kind == "speed" || lawKind(kind).has_value());
+        const bool sole = !row.soleKind.empty();
+        if (sole)
+            known = known && !row.soleLabel.empty() &&
+                    std::ranges::find(row.kinds, row.soleKind) != row.kinds.end();
+    }
+    require(known, "every kind a row lists is a kind of the law, and a row's soleKind is one of its own");
+
+    // Who gets 切符を見る: caught, and not the owner's 放置違反金.
+    auto order = caught(law::Kind::parking, 7);
+    order.by = Ticket::Detector::Parking;
+    order.points = 0;
+    auto open = phone;
+    open.status = Ticket::Status::Uncaught;
+    require(ticketable(phone) && !ticketable(order) && !ticketable(open),
+            "a caught record has its ticket; an uncaught one and the 放置違反金 have none");
+
+    // The form drawn: the paper's colour away from its highlight, a start for each of its 5 parts.
+    const auto drawn = layTicket(blue);
+    const auto drawnRed = layTicket(red);
+    const auto inOrder = [](const TicketLayout& l) {
+        return l.parts.size() == 5 && std::is_sorted(l.parts.begin(), l.parts.end()) &&
+               l.parts.front() == 0 && l.parts.back() < l.h && l.w == ticketPaperWidth;
+    };
+    require(
+        inOrder(drawn) && inOrder(drawnRed) && drawn.h > 600 && drawnRed.h > 600,
+        "the form is laid out whole on the Web dialog's width, with a start for each of its parts in order");
+    // Where ↑ ↓ stop, for a short form and one of many records, in either window.
+    vector<Ticket> many;
+    many.reserve(40);
+    // Enough lines that the 明細 alone is taller than the window, so stops are put between two parts.
+    for (int i = 0; i < 40; ++i)
+        many.push_back(caught(i % 2 ? law::Kind::phone : law::Kind::seatBelt, 40 + i));
+    const auto drawnMany = layTicket(buildTicket(many));
+    const auto stepsWell = [](const TicketLayout& l, float window) {
+        const auto stops = ticketStops(l, window);
+        bool apart = stops.front() == 0 && stops.back() == std::max(0.f, l.h - window);
+        for (size_t i = 1; i < stops.size(); ++i)
+            apart = apart && stops[i] - stops[i - 1] >= 1 && stops[i] - stops[i - 1] <= window - 48 + .01f;
+        return apart;
+    };
+    bool stepped = true;
+    for (const bool held : {false, true})
+        for (const auto* l : {&drawn, &drawnRed, &drawnMany})
+            stepped = stepped && stepsWell(*l, ticketWindowHeight(held));
+    // The places the parts alone would give, to tell the stops put between them.
+    const auto partPlaces = [](const TicketLayout& l, float window) {
+        const float reach = std::max(0.f, l.h - window);
+        std::set<float> places{reach};
+        for (const float part : l.parts)
+            places.insert(std::clamp(part - 8, 0.f, reach));
+        return places.size();
+    };
+    const float heldWindow = ticketWindowHeight(true);
+    require(
+        stepped && ticketStops(drawnMany, heldWindow).size() > partPlaces(drawnMany, heldWindow),
+        "each stop is below the last, none further on than the window shows, the last at the paper's foot");
+    const auto paperAt = [&](const Game& game, Overlay& ui) {
+        vector<uint8_t> pixels(1100 * 860 * 4);
+        ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
+        // Inside the paper's right margin, near the top of the window onto it.
+        const size_t at = (size_t(150) * 1100 + 964) * 4;
+        return (unsigned(pixels[at]) << 16) | (unsigned(pixels[at + 1]) << 8) | unsigned(pixels[at + 2]);
+    };
+    const auto near = [](unsigned a, unsigned b) {
+        for (int shift : {16, 8, 0})
+            if (std::abs(int((a >> shift) & 255) - int((b >> shift) & 255)) > 6)
+                return false;
+        return true;
+    };
+
+    // The 出頭: the record's 青切符 to be taken; neither Esc nor a pause leaves it, 切符を受け取る does.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        game.penalty = law::Kind::parking;
+        game.setScreen(Screen::Parking);
+        game.action(Action::Appear);
+        require(game.screen == Screen::Ticket && game.ticketView.mustAccept &&
+                    game.ticketView.records.size() == 1 &&
+                    game.ticketView.records[0].kind == law::Kind::parking &&
+                    game.ticketView.from == Screen::Road,
+                "coming forward opens the record's 交通切符, to be taken");
+        Overlay ui;
+        const auto colour = paperAt(game, ui);
+        std::map<Action, int> buttons;
+        for (const auto& b : ui.regions())
+            ++buttons[b.action];
+        require(near(colour, ticket::style::paperBlue) && buttons[Action::Accept] == 1 &&
+                    buttons[Action::Back] == 0,
+                "the 青切符 is on its blue paper with 切符を受け取る alone");
+        Link link;
+        require(game.openLink(link) == "busy", "a link waits until the ticket is taken");
+        game.action(Action::Back);
+        game.action(Action::Pause);
+        game.action(Action::Title);
+        require(game.screen == Screen::Ticket,
+                "neither Esc, a pause nor the title leaves the ticket to be taken");
+        // Each ↓ moves the window down the paper and the screen with it, until the paper's foot; ↑ from
+        // there moves it back at once.
+        const auto screenAt = [&] {
+            vector<uint8_t> pixels(1100 * 860 * 4);
+            ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
+            return pixels;
+        };
+        const int stops = int(game.ticketView.stops.size());
+        auto shown = screenAt();
+        bool moved = stops > 1 && screenAt() == shown;
+        for (int i = 1; i < stops; ++i) {
+            const float before = game.ticketView.stops[size_t(game.ticketView.part)];
+            game.action(Action::Down);
+            auto now = screenAt();
+            moved = moved && game.ticketView.part == i && game.ticketView.stops[size_t(i)] > before &&
+                    now != shown;
+            shown = std::move(now);
+        }
+        game.action(Action::Down);
+        const bool stayed = game.ticketView.part == stops - 1 && screenAt() == shown;
+        game.action(Action::Up);
+        moved = moved && stayed && game.ticketView.part == stops - 2 && screenAt() != shown;
+        require(moved, "every ↓ moves the form on screen until its foot, and ↑ from there moves it back");
+        game.action(Action::Accept);
+        require(game.screen == Screen::Road && game.ticketView.records.empty() && !game.ticketView.mustAccept,
+                "切符を受け取る goes back to the road");
+    }
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        game.penalty = law::Kind::parking;
+        game.setScreen(Screen::Parking);
+        game.action(Action::Pay);
+        require(game.screen == Screen::Road && game.ticketView.records.empty() && game.tickets.size() == 1,
+                "the 放置違反金 is an order to the owner, with no ticket");
+        game.action(Action::Review);
+        game.action(Action::ViewTicket, 0);
+        require(game.screen == Screen::Review, "nor does 違反の記録 offer one for it");
+    }
+    // 違反の記録's 切符を見る: the record's form, 戻る back to the page it was opened from.
+    {
+        Game game(catalog, city);
+        for (int i = 0; i < 4; ++i)
+            game.history.push_back(caught(i % 2 ? law::Kind::phone : law::Kind::seatBelt, 10 + i));
+        game.history.push_back(speeding);
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::Up);
+        const int page = game.selected;
+        game.action(Action::ViewTicket, 4);
+        require(game.screen == Screen::Ticket && !game.ticketView.mustAccept &&
+                    game.ticketView.records.size() == 1 && game.ticketView.records[0].criminal,
+                "切符を見る opens the record's form, not to be taken");
+        Overlay ui;
+        require(near(paperAt(game, ui), ticket::style::paperRed),
+                "the criminal record's 赤切符 is on its red paper");
+        game.action(Action::Pause);
+        require(game.screen == Screen::Review && game.selected == page && game.reviewFrom == Screen::Record,
+                "Esc goes back to 違反の記録 on the page it was opened from");
+        game.action(Action::ViewTicket, 99);
+        require(game.screen == Screen::Review, "a record that is not there opens nothing");
+        game.action(Action::Back);
+        game.record.points = 6;
+        game.action(Action::NextDay);
+        game.action(Action::Review);
+        game.action(Action::ViewTicket, 0);
+        require(game.screen == Screen::Review && game.dayEndOpen() && !game.ticketOffered(game.records()[0]),
+                "over 1 日の終わり the record offers and opens no ticket, its 処分 still pending");
+    }
+    // The roadside's ticket (Game::issueTicket): the ledger's uncaught records, cited as caught by the one
+    // who stopped the car once it is taken, and not before.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        const int a = game.commit(charge(law::Kind::phone), 0);
+        const int b = game.commit(charge(law::Kind::seatBelt), 0);
+        const int before = game.record.points;
+        const int unknown[] = {9999};
+        require(a > 0 && b > 0 && !game.issueTicket(unknown, true, Ticket::Detector::Patrol) &&
+                    game.screen == Screen::Road,
+                "records not in the ledger open no ticket");
+        const int ids[] = {a, b};
+        require(game.issueTicket(ids, true, Ticket::Detector::Patrol) && game.screen == Screen::Ticket &&
+                    game.ticketView.records.size() == 2 &&
+                    buildTicket(game.ticketView.records).totalPoints ==
+                        lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points &&
+                    game.ticket(a)->status == Ticket::Status::Uncaught,
+                "the roadside's ticket lists the records with their points, still uncaught while it is up");
+        game.action(Action::Back);
+        require(game.screen == Screen::Ticket, "Esc does not leave the roadside's ticket");
+        game.action(Action::Accept);
+        const auto* first = game.ticket(a);
+        const auto* second = game.ticket(b);
+        require(game.screen == Screen::Road && first->status == Ticket::Status::Caught &&
+                    second->status == Ticket::Status::Caught && first->by == Ticket::Detector::Patrol &&
+                    second->by == Ticket::Detector::Patrol &&
+                    game.record.points ==
+                        before + lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points,
+                "taking it cites both records as the patrol's, their points counted");
+    }
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -5590,6 +6150,8 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkStamps(catalog, city);
     checkSanctions(catalog, city);
     checkRecords(catalog, city);
+    checkViolationMoment(catalog, city);
+    checkTicketForm(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);

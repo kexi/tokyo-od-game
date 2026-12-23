@@ -48,6 +48,8 @@ class Automation {
     void sync();
     void reset();
     void configure(const Json& request);
+    // op police: a unit put beside the player for a check or a capture, or every unit cleared.
+    Json policeCommand(const Json& request);
     std::unique_ptr<City> load(Point p, const Moment& when, bool requireGround = true);
     Place place(const Json& request) const;
 
@@ -57,6 +59,8 @@ class Automation {
     const fs::path& output() const { return options.output; }
     bool stopped() const { return done; }
     bool visible() const { return options.window; }
+    // The pictures of the records booked since (window sessions alone have a folder for them).
+    void shoot();
     void display();
     Json process(std::string_view line);
 };

@@ -315,6 +315,14 @@ bool ViolationStore::save(const fs::path& path, const vector<Ticket>& records, c
         rows.emplace_back(savedAtOf(row), row);
     for (auto it = records.end() - std::ptrdiff_t(kept); it != records.end(); ++it)
         rows.emplace_back(it->savedAt, saved(*it));
+    // violationStore.ts drops the oldest records with their pictures. Only the records trimmed here: the
+    // unread rows' pictures are another build's, so the folder is never swept.
+    const auto shots = shotsBeside(path);
+    for (auto it = records.begin(); it != records.end() - std::ptrdiff_t(kept); ++it) {
+        std::error_code gone;
+        if (it->snapshot && !it->key.empty())
+            fs::remove(shots / (it->key + ".jpg"), gone);
+    }
     // Oldest first, as the records are: a row without a savedAt leads, and a tie keeps the order above.
     std::stable_sort(rows.begin(), rows.end(),
                      [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -344,6 +352,51 @@ void Game::loadHistory(const fs::path& path) {
     history = std::move(loaded.records);
     historyUnread = std::move(loaded.unread);
     historyBlocked = loaded.blocked;
+    shotFolder = shotsBeside(path);
+    // Whether a record has its picture is read from the folder, not saved in the history. Why: an older
+    // build sharing the folder rewrites the history without the field, and a picture written before a
+    // crash cut the next save would be missed.
+    for (auto& t : history)
+        t.snapshot = !shotFolder.empty() && fs::exists(shotPath(t));
+}
+fs::path shotsBeside(const fs::path& history) {
+    return history.empty() ? fs::path{} : history.parent_path() / "shots";
+}
+fs::path Game::shotPath(const Ticket& record) const {
+    const bool kept = !shotFolder.empty() && !record.key.empty();
+    return kept ? shotFolder / (record.key + ".jpg") : fs::path{};
+}
+void Game::keptShot(const string& key) {
+    for (auto* list : {&tickets, &history})
+        for (auto& t : *list)
+            if (t.key == key)
+                t.snapshot = true;
+}
+bool Game::replayable(const Ticket& record) const {
+    // From the record over 1 日の終わり it would leave the modal for the road with its 処分 pending, and from
+    // one opened on the title (タイトルへ keeps the recording) for the road without the start.
+    const bool thisRun = record.session == Trace::id();
+    if (!thisRun || replay.empty() || dayEndOpen() || onTitle())
+        return false;
+    // main.ts: r.at within recorder.start … recorder.end. A record booked between frames is at most
+    // frequency / replayHz - 1 ticks past the last one (a frame every frequency / replayHz ticks); the end
+    // is a whole tick beyond that. Why not end on that last tick: `seconds` and the frames' clocks are
+    // floats of the ticks, and a record booked on it could fall outside by their rounding.
+    constexpr int gapTicks = Game::frequency / replayHz;
+    const float end = replay.back().clock + float(gapTicks) / frequency;
+    return record.seconds >= replay.front().clock && record.seconds <= end;
+}
+std::optional<size_t> Game::replayFrame(const Ticket& record) const {
+    if (!replayable(record))
+        return std::nullopt;
+    const float from = record.seconds - float(record::replayLeadMs) / 1000;
+    // The first frame at or after `from`, by its clock: the recording skips while the game is held.
+    const auto it =
+        std::find_if(replay.begin(), replay.end(), [&](const Frame& f) { return f.clock >= from; });
+    return size_t(it == replay.end() ? replay.size() - 1 : it - replay.begin());
+}
+string replayGoneLine() {
+    return fill(record::replayGone, {{"seconds", std::to_string(Game::replayFrames / Game::replayHz)}});
 }
 bool Game::keepHistory(const fs::path& path) {
     const bool due = !path.empty() && historyDirty && !historyBlocked;

@@ -23,12 +23,19 @@ size_t capped(int cap, float share) {
 // can be the nearer one first). This build's own values; how firmly it slows is the Web autopilot's
 // (law::slowingMps2, autoDriver.ts SLOWING_MPS2).
 constexpr float lookAheadM = 70, enterMarginM = 3;
+constexpr float creepMps = pursuit::rules::EMERGENCY_CREEP_KMH / 3.6f;
 const physics::Spec& engine(const Traffic::Driver& car) {
     const auto& model = car.pose.model;
     if (model == "bus")
         return physics::bus;
     if (model == "truck10t")
         return physics::truck10t;
+    if (model == "police_patrol")
+        return pursuit::rules::patrol_SPEC;
+    if (model == "police_unmarked")
+        return pursuit::rules::unmarked_SPEC;
+    if (model == "police_shirobai")
+        return pursuit::rules::shirobai_SPEC;
     return model == "taxi" ? physics::jpnTaxi : physics::sedan;
 }
 float launch(const Traffic::Driver& car, float grip) {
@@ -156,7 +163,7 @@ Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);
 }
 float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
-                         float minimumStop, bool judged) {
+                         float minimumStop, bool judged, bool emergency) {
     stoppingFor = -1;
     if (route.empty())
         return 0;
@@ -234,11 +241,23 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
             const bool holds = light != Lamp::Green && stoppingM < centreGap;
             if (!holds)
                 continue;
+            if (emergency) {
+                target = std::min(target, creepMps);
+                continue;
+            }
             stoppingFor = entry.stop;
             target = 0;
             break;
         }
         const bool brake = light == Lamp::Red || (light == Lamp::Yellow && stoppingM < gap);
+        // As autoDriver.ts's creep: the light that would stop it caps it instead, and the lines beyond are
+        // still read. Why not hold the crawl past the line as the Web's flag seems to: it is set afresh on
+        // each look there too, so it lasts as long as a light ahead says stop.
+        const bool creeps = brake && emergency;
+        if (creeps) {
+            target = std::min(target, creepMps);
+            continue;
+        }
         if (!brake && (!stop.mandatory || entry.at <= clearedAt))
             continue;
         if (gap < 1.9f && speed < .16f && stop.mandatory && !brake) {
@@ -390,7 +409,23 @@ void Traffic::populate(const City& city, const Player& user) {
 }
 void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses,
                     Density chosen) {
+    // The police units stay, without their routes (a new survey numbers its roads afresh; Police plans
+    // again). Their ids too, so the cars spawned now are numbered after them.
+    vector<Driver> units;
+    int lastId = 0;
+    for (auto& car : cars) {
+        if (!car.official)
+            continue;
+        car.guide = Guidance{};
+        car.routeOffset = {};
+        lastId = std::max(lastId, car.id);
+        units.push_back(std::move(car));
+    }
     *this = Traffic{};
+    cars = std::move(units);
+    // No part of the town's share below (the Web counts its patrols apart from the traffic).
+    const size_t policeCars = cars.size();
+    nextId = lastId;
     density = chosen;
     sequence = seedAt(city.center);
     const Point d = heading(user.car.yaw), center = user.focus();
@@ -403,7 +438,7 @@ void Traffic::reset(const City& city, const Player& user, std::span<const BusLoc
     // changeCity (each recentreDistance of driving), and 95 routed cars made that one frame about twice
     // 普通's (median 54 ms against 25 ms, knowledge/metal-desktop.md). 少 still stops at its own share.
     const size_t carCap = capped(carsAtReset, std::min(1.f, density.cars));
-    for (int i = 0; i < resetTries && cars.size() < carCap; ++i) {
+    for (int i = 0; i < resetTries && cars.size() - policeCars < carCap; ++i) {
         const auto seed = hash32(++sequence);
         const Point p = center + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
         const auto facing = heading(random01(seed + 2) * 2 * pi);
@@ -640,8 +675,23 @@ vector<size_t> Traffic::boxRingReleases(std::span<const Driver> cars, std::span<
     return released;
 }
 
+void Traffic::clearAmbient() {
+    std::erase_if(cars, [](const Driver& car) { return !car.official; });
+    people.clear();
+}
+bool Traffic::hasOfficial() const {
+    return std::ranges::any_of(cars, &Driver::official);
+}
+Traffic::Driver* Traffic::find(int id) {
+    const auto found = std::ranges::find(cars, id, &Driver::id);
+    return found == cars.end() ? nullptr : &*found;
+}
+const Traffic::Driver* Traffic::find(int id) const {
+    const auto found = std::ranges::find(cars, id, &Driver::id);
+    return found == cars.end() ? nullptr : &*found;
+}
 void Traffic::tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot,
-                   float rain) {
+                   float rain, bool ambient) {
     // Decide from a common set of positions and speeds. In particular,
     // neither car in a merge gets to see the other one's next braking step.
     // Each active car's limits, 第50条's and the following's with the car each waits on (BoxWait), by
@@ -653,9 +703,12 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const bool active = !agent.parked && agent.hold <= 0 && !guide.route.empty();
         if (!active)
             continue;
+        if (agent.held)
+            continue;
         auto& wait = waits[i];
-        wait.cruising =
-            guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
+        wait.cruising = guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f,
+                                       false, agent.emergency) *
+                        agent.limit;
         wait.player = yieldToPlayer(agent, user, pilot);
         wait.ahead =
             safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent, nullptr, &wait.aheadOn);
@@ -669,6 +722,11 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const bool active = !agent.parked && agent.hold <= 0 && !agent.guide.route.empty();
         if (!active)
             continue;
+        if (agent.held) {
+            agent.targetSpeed = 0;
+            agent.constraint = "held";
+            continue;
+        }
         const auto& wait = waits[i];
         const float target = std::min({wait.cruising, wait.player, wait.ahead, wait.junction, wait.box});
         agent.constraint = target == wait.cruising ? (agent.guide.stoppingFor >= 0 ? "stop" : "route")
@@ -753,7 +811,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
     }
-    movePeople(city, user, pilot, seconds, dt);
+    if (ambient)
+        movePeople(city, user, pilot, seconds, dt);
     replenish -= dt;
     if (replenish > 0)
         return;
@@ -761,7 +820,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
     // Route buffers are finite even on a continuous avenue. Renew before braking for their ends.
     for (auto& agent : cars) {
         auto& guide = agent.guide;
-        if (agent.parked || agent.hold > 0 || agent.routeOffset != Point{} || guide.remaining() > 62)
+        if (agent.official || agent.parked || agent.hold > 0 || agent.routeOffset != Point{} ||
+            guide.remaining() > 62)
             continue;
         const auto& pose = agent.pose;
         const Point dir = heading(pose.yaw);
@@ -777,13 +837,18 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         }
     }
     std::erase_if(cars, [&](const auto& other) {
+        if (other.official)
+            return false;
         const float gap = distance(other.pose.p, user.focus());
         return gap > 455 || ((other.guide.remaining() < .5f || other.wait > 70) && gap > 50);
     });
     std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, user.focus()) > 200; });
+    if (!ambient)
+        return;
     if (people.size() < capped(peopleKept, density.people))
         populate(city, user);
-    for (int i = 0; i < 6 && cars.size() < capped(carsKept, density.cars); i++) {
+    const auto officials = size_t(std::ranges::count_if(cars, &Driver::official));
+    for (int i = 0; i < 6 && cars.size() - officials < capped(carsKept, density.cars); i++) {
         const auto seed = hash32(++sequence);
         const Point p = user.focus() + heading(random01(seed) * 2 * pi) * (135 + random01(seed + 1) * 180);
         spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
@@ -793,6 +858,12 @@ void Traffic::render(Frame& frame) const {
     for (const auto& agent : cars) {
         auto& pose = frame.traffic.emplace_back(agent.pose);
         pose.lights.x = lampsLit(frame.hour, frame.rain);
+        if (!agent.beacons)
+            continue;
+        // vehicleModels.ts setBeacons: the left half lit in the even BEACON_FLASH_MS slots, the right in
+        // the odd. Drive.metal reads the beacon as w's fours (4 left, 8 right) over the reversing lamp's w.
+        const bool leftLit = int(std::floor(frame.clock * 1000 / pursuit::rules::BEACON_FLASH_MS)) % 2 == 0;
+        pose.lights.w += leftLit ? 4.f : 8.f;
     }
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);

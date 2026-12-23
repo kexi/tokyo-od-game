@@ -206,6 +206,8 @@ export const MOVING_MPS = 0.5;
 export const MOVE_OFF_CLEAR_M = 15;
 const PASS_TOP = 20 / 3.6; // m/s beside a parked car
 const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priority (第36条第3項)
+/** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
+const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
 /** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
 const TURN_EXIT_M = 20;
@@ -947,7 +949,7 @@ export class AutoDriver {
     if (block < Infinity) want = Math.min(want, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, block - STOP_GAP)));
     want = Math.min(want, this.traffic(route, world, dt));
     // Through a red as an emergency vehicle: slowly enough to stop for anyone crossing.
-    if (this.creep) want = Math.min(want, 15 / 3.6);
+    if (this.creep) want = Math.min(want, EMERGENCY_CREEP_KMH / 3.6);
     this.why = {
       ...this.looked,
       want,
