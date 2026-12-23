@@ -169,6 +169,8 @@ export const LOG_EVENTS = {
   gpu_error: warning({ error }),
   /** src/render/grade.ts could not load the colour table: the picture is not graded. */
   grade_lut_failed: failedWith(),
+  /** src/world/autoExposure.ts could not read the street's brightness back: the exposure stays as it was. */
+  auto_exposure_read_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
   pipelines_compiled: info({ durationMs: z.number() }),
   /**

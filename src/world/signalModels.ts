@@ -1,6 +1,6 @@
 import { type BufferGeometry, type Material, SRGBColorSpace, TextureLoader, type Texture } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
-import { UntonemappedBasicMaterial } from "../render/untonemapped";
+import { SHINES, UntonemappedBasicMaterial } from "../render/untonemapped";
 import { postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import { PED_HEAD, PUSH_BUTTON_BOX, SIGNAL_HEADS, VEHICLE_HEAD } from "../signals/heads";
@@ -69,7 +69,8 @@ export async function loadSignalModels(): Promise<void> {
   // whatever the exposure. Not `toneMapped: false`: WebGPURenderer ignores it (the frame is
   // tone-mapped once at the end, render/untonemapped.ts draws the radiance that shows the colour).
   const lensMaterial = (map: Texture | null) =>
-    new UntonemappedBasicMaterial({ map, alphaTest: 0.5, transparent: false });
+    // Cut where the map's alpha is a half: the test sees it times the opacity.
+    new UntonemappedBasicMaterial({ map, opacity: SHINES, alphaTest: 0.5 * SHINES, transparent: false });
   kit = {
     // The housings of the heads the game shows (VEHICLE_HEAD / PED_HEAD are the one record of which).
     head: part(VEHICLE_HEAD.node),

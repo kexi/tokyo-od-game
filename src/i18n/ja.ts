@@ -243,6 +243,8 @@ export const ja = {
   "graphics.reflections": "空の映り込み",
   "graphics.bloom": "光のにじみ（ブルーム）",
   "graphics.contactShade": "隙間の陰（車の下・壁ぎわ）",
+  "graphics.streetBounce": "照り返し（壁と路面からの光）",
+  "graphics.autoExposure": "明るさの自動調整",
   "graphics.streetAir": "光の筋と灯りのにじみ",
   "graphics.lensFlare": "レンズフレア",
   "graphics.film": "フィルムの質感",
