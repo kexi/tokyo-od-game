@@ -1112,7 +1112,9 @@ bool RuleTime::allDay() const {
     const bool isWholeDay = std::any_of(on.begin(), on.end(), [](const RuleWindow& w) {
         return w.start == 0 && w.end == 1440 && w.day == 0;
     });
-    return off.empty() && (on.empty() || isWholeDay);
+    // ruleTime.ts readTime turns a block with no `on` into ALWAYS whatever its `off` says, so isAllDay
+    // holds for it; inForce here keeps such an `off` (an older native reading), which allDay does not follow.
+    return on.empty() || (off.empty() && isWholeDay);
 }
 bool Road::inForce(int code, RuleClock at, int sign) const {
     std::uint8_t found = 0;

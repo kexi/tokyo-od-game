@@ -321,9 +321,13 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         const auto surface = city.surfaceAt(stand);
         const bool isOnAsphalt = surface == Feature::Carriageway || surface == Feature::Junction ||
                                  city.surveyedRoadway(stand) || city.junctionGap(stand) < 0;
-        // Nor into a wall (a building's front on a narrow 歩道, a retaining wall): the Web stands no
-        // buildings at its kerb test, and a tripod half inside a shop is what the player would see.
-        const bool isWalled = city.blocked(stand, city.surfaceHeight(stand) + .5f, PORTABLE_RADIUS);
+        // Nor in a building or against its wall (a front on a narrow 歩道, a retaining wall): the Web stands
+        // no buildings at its kerb test, and a tripod half inside a shop is what the player would see. Both:
+        // a footprint holds the point far from its walls, and a wall within the tripod's radius may belong
+        // to no footprint.
+        const float foot = city.surfaceHeight(stand);
+        const bool isWalled =
+            city.inBuilding(stand, foot) || city.blocked(stand, foot + .5f, PORTABLE_RADIUS);
         if (!isClear || isOnAsphalt || isWalled)
             continue;
         Site site;

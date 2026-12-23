@@ -218,8 +218,8 @@ struct RuleTime {
     vector<RuleWindow> on, off;
     bool operator==(const RuleTime&) const = default;
     bool inForce(RuleClock at) const;
-    // Round the clock, every day (ruleTime.ts isAllDay): no `off`, and `on` empty (readTime's ALWAYS) or
-    // holding 0–1440 of every day.
+    // Round the clock, every day (ruleTime.ts isAllDay after readTime): `on` empty (readTime's ALWAYS, which
+    // drops `off`), or no `off` and `on` holding 0–1440 of every day.
     bool allDay() const;
 };
 // One JARTIC section code on a road (src/world/roads.ts Segment.rules), with its hours and the ways

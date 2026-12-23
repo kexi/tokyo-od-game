@@ -1115,30 +1115,110 @@ void checkPortablePhotographs(const Catalog& catalog) {
     }
 }
 
-// The units laid out and stood: the tripod on the street (on the kerb's top on a 歩道), its window lit by
-// its flash, its post among the street's after the others and walled (src/world/orbis.ts colliders).
-void checkPortableStood(const Catalog& catalog) {
+// A real City round 東京駅 built for a day (the bundled data, no survey): units stand, each off every
+// carriageway and junction box and out of every building (a wall test would find the tripod's own walls now),
+// its key the day's; the same City for no day has none, and its other posts are where they were.
+void checkRealPortable(const Catalog& catalog) {
+    const Point at = catalog.starts.front().p;
+    const City city(catalog, at, Survey{}, 780, 1, gridDay);
+    const auto& units = city.orbis.portable;
+    require(!units.empty() && city.orbis.day == gridDay, "a day puts units round 東京駅");
+    for (const auto& unit : units) {
+        const Point stand = *unit.stand;
+        const float foot = city.surfaceHeight(stand);
+        require(city.roadGap(stand) > 0 && city.junctionGap(stand) >= 0,
+                "off every carriageway and junction");
+        require(!city.inBuilding(stand, foot), "out of every building");
+        require(dot(stand - unit.line, left(unit.travel)) > 0, "at the left kerb of the way it takes");
+        require(unit.origin.starts_with("game:portable/2026-10-05|"), "of the day's cells");
+    }
+    const City none(catalog, at, Survey{}, 780, 1);
+    require(none.orbis.portable.empty() && !none.orbis.day, "no day, no units");
+    const auto isTripod = [](const StreetPost& p) { return p.kind == "orbisPortable"; };
+    std::vector<StreetPost> others;
+    std::ranges::copy_if(city.street.posts, std::back_inserter(others), std::not_fn(isTripod));
+    const bool isSame = others.size() == none.street.posts.size() &&
+                        std::equal(others.begin(), others.end(), none.street.posts.begin(),
+                                   [](const StreetPost& a, const StreetPost& b) {
+                                       return a.kind == b.kind && distance(a.p, b.p) < 1e-4f;
+                                   });
+    require(isSame, "the units move no other post");
+}
+
+// The units laid out and stood beside a fixed device (the 国道's pole device, so the indices of Strobe and
+// Post run past Plan::fixed): the tripod on the street, its window found through Plan::site and lit by its
+// flash alone, its glow drawn on the HUD, its post among the street's after the fixed one's and walled
+// (src/world/orbis.ts colliders).
+void checkPortableStood(const Catalog& catalog, const Assets& assets) {
     auto city = grid();
+    Entry pole;
+    pole.id = 7;
+    pole.p = project(gridLon, gridLat) + Point{0, 250};
+    pole.travel = bearingTravel(180);
+    city.orbis.fixed = sitesOf(city, pole);
     city.orbis.portable = planPortable(city, gridDay, {});
     city.orbis.day = gridDay;
     install(city, catalog.orbisKit);
+    require(city.orbis.fixed.size() == 1 && city.orbis.fixed[0].kind == Kind::Pole, "the 国道's pole device");
     const auto& out = city.orbis.layout;
     const auto units = std::ranges::count(out.pieces, Part::Portable, &Piece::part);
-    require(size_t(units) == city.orbis.portable.size(), "a tripod a unit");
+    require(units > 0 && size_t(units) == city.orbis.portable.size(), "a tripod a unit");
     require(std::ranges::count_if(out.strobes, [](const Strobe& s) { return s.portable; }) == units,
             "a strobe window a unit");
     for (const auto& strobe : out.strobes) {
         const auto* site = city.orbis.site(strobe.site);
-        require(site && site->kind == Kind::Portable, "a window finds its unit through Plan::site");
+        require(site && strobe.portable == (site->kind == Kind::Portable),
+                "a window finds its device through Plan::site, the units' past the fixed one");
     }
     const auto tripods =
         std::ranges::count(city.street.posts, std::string("orbisPortable"), &StreetPost::kind);
     require(tripods == units, "each tripod among the street posts as orbisPortable");
+    const auto firstTripod =
+        std::ranges::find(city.street.posts, std::string("orbisPortable"), &StreetPost::kind);
+    const auto lastPole = std::ranges::find(city.street.posts, std::string("orbisPole"), &StreetPost::kind);
+    require(lastPole < firstTripod,
+            "the tripods after the fixed device's post, so the day moves no other post");
     for (const auto& post : out.posts) {
+        const auto* site = post.site ? city.orbis.site(*post.site) : nullptr;
+        const bool isUnit = site && site->kind == Kind::Portable;
+        if (!isUnit)
+            continue;
         require(std::abs(post.top - post.foot - PORTABLE_HEIGHT) < 1e-4f && post.radius == PORTABLE_RADIUS,
                 "the tripod's collider is the Web's 1.7 m by 0.3 m");
         require(city.blocked(post.p, post.foot + 1, post.radius + .05f), "the tripod is solid");
     }
+
+    // The scene lights the unit's window alone when the unit flashes, found by its id.
+    const auto& unit = city.orbis.portable.front();
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    const auto drawnUnits =
+        std::ranges::count(scene.props, std::string(modelName(Part::Portable)), &Placement::model);
+    require(drawnUnits == units, "a prop for every tripod");
+    Frame frame;
+    frame.camera.eye = xyz(*unit.stand, 2);
+    frame.flashes = {{unit.id, 0, FLASH_WHITE * .5f}};
+    Instances lit;
+    objectsFor(lit, scene, city, frame, assets.textures);
+    const auto emitted = [](float tint) { return tint * tint * LIGHT_EMISSION; };
+    const auto whites = [&](const char* model) {
+        return std::ranges::count_if(lit[model], [&](const auto& window) {
+            return std::abs(emitted(window.tint.y) - 1) < 1e-4f &&
+                   std::abs(emitted(window.tint.z) - 1) < 1e-4f;
+        });
+    };
+    require(whites(portableLensModel) == 1 && whites(lensModel) == 0,
+            "the unit's flash lights its window white, and no fixed device's");
+
+    // A photo by the unit draws its glow on the HUD.
+    Game game(catalog, city);
+    driveUp(game, unit, 0, float(unit.limit) + float(portable::threshold) + 5, 4);
+    run(game, .5f);
+    require(game.orbisWatch.shots == 1, "the unit photographs the run past it");
+    LogCapture logs;
+    Overlay ui;
+    ui.draw(game, 1920, 1080);
+    const auto drawn = logs.rows("orbis_flash_drawn");
+    require(drawn.size() == 1 && drawn[0].at("glows") == 1, "the HUD draws the unit's glow");
 }
 
 } // namespace
@@ -1170,7 +1250,7 @@ void checkOrbisModels(const Catalog& catalog, const Assets& assets) {
     checkDeckWalls(catalog.orbisKit);
     checkModels(assets);
     checkStood(catalog, assets);
-    checkPortableStood(catalog);
+    checkPortableStood(catalog, assets);
 }
 
 void checkOrbis(const Catalog& catalog) {
@@ -1190,4 +1270,5 @@ void checkOrbis(const Catalog& catalog) {
     checkPortablePlacement();
     checkPortableDensity();
     checkPortablePhotographs(catalog);
+    checkRealPortable(catalog);
 }
