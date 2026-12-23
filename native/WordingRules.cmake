@@ -1,13 +1,19 @@
 # The Web's Japanese wording the Mac shows as it is (src/i18n/ja.ts): 1 日の終わり (#day-end), the 行政処分
 # it tells and the warnings while the licence is suspended. After AtlasRules.cmake, whose atlas_text
 # reads one sentence of ja.ts (a value folded onto the next line too, the leading emoji dropped).
-# Each key becomes tokyo::words::<key with _ for .>; Licence.cpp fills its {name}s.
+# 違反の記録 (#violations, violationReview.ts) and 運転のアドバイス (#day-advice) too. Each key becomes
+# tokyo::words::<key with _ for .>; Licence.cpp and Violations.cpp fill their {name}s.
 set(wordingHeader "#pragma once\n\nnamespace tokyo::words {\n")
 set(wordingKeys
     dayEnd.title dayEnd.mailTitle dayEnd.record dayEnd.sanction dayEnd.next
     dayEnd.mailSanction dayEnd.noMail dayEnd.distance dayEnd.km dayEnd.violations dayEnd.violationCount
     dayEnd.fines dayEnd.points dayEnd.pointsValue dayEnd.suspension dayEnd.revocation dayEnd.courseTaken
-    dialog.takeCourse toast.suspendedToday toast.suspendedWarn hud.days hud.dayOne unit.yen)
+    dialog.takeCourse toast.suspendedToday toast.suspendedWarn hud.days hud.dayOne unit.yen
+    dayEnd.advice dayEnd.clean hud.reviewOpen review.title review.empty review.noShot review.articleLine
+    review.when review.where review.speed review.what review.procedure review.kmh review.kmhSign
+    review.kmhStatutory review.caught review.notice review.uncaught review.by.patrol review.by.officer
+    review.by.orbis review.by.orbisPortable review.by.accident review.by.parking review.by.sns
+    violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier)
 foreach(key IN LISTS wordingKeys)
     atlas_text(text "${key}")
     string(REPLACE "." "_" name "${key}")

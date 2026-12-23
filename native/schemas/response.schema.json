@@ -826,7 +826,8 @@
             "wideMap",
             "notes",
             "graphics",
-            "dayEnd"
+            "dayEnd",
+            "review"
           ]
         },
         "speedKmh": {
@@ -1254,6 +1255,15 @@
             "criminal": {
               "description": "非反則行為: a criminal fine instead of a 反則金 (fine is then 0).",
               "type": "boolean"
+            },
+            "id": {
+              "description": "The record's key in 違反の記録 (traffic.ts commit: savedAt's ms zero-padded to 15, '-', the run's serial padded to 4). Through the API savedAt is the game's moment, so a replay answers the same. Older traces omit it.",
+              "type": "string",
+              "pattern": "^[0-9]{15}-[0-9]{4,}$"
+            },
+            "status": {
+              "description": "traffic.ts ViolationStatus: every ticket the Mac books is caught at once. Older traces omit it.",
+              "enum": ["uncaught", "caught", "notice"]
             }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
@@ -1314,6 +1324,89 @@
           },
           "required": ["kind", "days", "shortened", "years", "courseTaken"],
           "additionalProperties": false
+        },
+        "review": {
+          "description": "違反の記録 (index.html #violations) while shown: every record (earlier days and runs, then today's), of them those from earlier runs, the index of the first card on the page and its cards (up to 2); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "earlier": { "type": "integer", "minimum": 0 },
+            "first": { "type": "integer", "minimum": 0 },
+            "records": {
+              "type": "array",
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": { "type": "string" },
+                  "name": { "type": "string" },
+                  "kind": {
+                    "description": "VIOLATIONS key in src/game/traffic.ts, or speed.",
+                    "type": "string"
+                  },
+                  "article": { "type": "string" },
+                  "points": { "type": "integer", "minimum": 0 },
+                  "fine": { "type": "integer", "minimum": 0 },
+                  "criminal": { "type": "boolean" },
+                  "status": { "enum": ["uncaught", "caught", "notice"] },
+                  "by": {
+                    "description": "traffic.ts Detector, null when nobody named caught it.",
+                    "enum": [
+                      "patrol",
+                      "officer",
+                      "orbis",
+                      "orbisPortable",
+                      "accident",
+                      "parking",
+                      "sns",
+                      null
+                    ]
+                  },
+                  "clock": {
+                    "description": "The game's clock as the HUD writes it (6/15(月) 13:00).",
+                    "type": "string"
+                  },
+                  "place": { "type": "string" },
+                  "speedKmh": { "type": "number", "minimum": 0 },
+                  "limit": {
+                    "description": "The limit in force (km/h), 0 when none was known.",
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "limitKind": {
+                    "description": "sign (規制速度) or statutory (法定速度); null without a limit.",
+                    "enum": ["sign", "statutory", null]
+                  },
+                  "detail": { "type": "string" }
+                },
+                "required": [
+                  "id",
+                  "name",
+                  "kind",
+                  "article",
+                  "points",
+                  "fine",
+                  "criminal",
+                  "status",
+                  "by",
+                  "clock",
+                  "place",
+                  "speedKmh",
+                  "limit",
+                  "limitKind",
+                  "detail"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["total", "earlier", "first", "records"],
+          "additionalProperties": false
+        },
+        "advice": {
+          "description": "1 日の終わり's 運転のアドバイス (drivingTips.ts adviceFor, dayEnd.clean without a violation) while it is shown, every tip though the page draws as many as fit; null on every other screen. Older traces omit this property.",
+          "type": ["array", "null"],
+          "items": { "type": "string", "minLength": 1 }
         },
         "notice": {
           "type": "string"

@@ -31,6 +31,8 @@
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
+#include "Violations.hpp"
+#include "Wording.hpp"
 #include <fstream>
 #include <unistd.h>
 
@@ -4998,6 +5000,272 @@ void checkSanctions(const Catalog& catalog, const City& city) {
         fs::remove_all(folder);
     }
 }
+// 違反の記録 and 運転のヒント (violationReview.ts, violationStore.ts, drivingTips.ts): the record a booking
+// keeps, its lines, the history on disk, the tips and the page over 走行記録 and 1 日の終わり.
+void checkRecords(const Catalog& catalog, const City& city) {
+    require(recordClock(momentOf({2026, 12, 19}, 13.f)) == "12/19(土) 13:00" &&
+                recordClock(momentOf({2026, 6, 15}, 7.5f)) == "6/15(月) 07:30",
+            "a record's clock is main.ts clockLabel's M/D(曜) HH:MM of the game's moment");
+    require(recordId(1781496000833, 7) == "001781496000833-0007",
+            "the id pads savedAt to 15 and the serial to 4");
+    require(momentMs(momentOf({2026, 6, 15}, 13.f)) == 1781496000000,
+            "the moment's ms count from JST midnight");
+
+    // Booked while driving: a key, the run, caught, nobody named; the ids grow with each booking.
+    const auto bookPhone = [](Game& game) {
+        game.setScreen(Screen::Road);
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Back);
+        game.seconds += 100;
+    };
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        bookPhone(game);
+        bookPhone(game);
+        require(game.tickets.size() == 2 && game.historyDirty, "two uses of the phone book two records");
+        // Copies: 翌日へ below empties the tickets.
+        const auto first = game.tickets[0];
+        const auto second = game.tickets[1];
+        require(
+            first.id < second.id && first.id.ends_with("-0001") && second.id.ends_with("-0002") &&
+                first.status == record::Status::caught && !first.by && first.session == Trace::id() &&
+                first.clock == "6/15(月) 13:00" && first.savedAt == momentMs(game.moment()) + 0 &&
+                second.savedAt == first.savedAt + 100'000,
+            "a booking keeps a growing id, the run, the game's clock and savedAt, caught by nobody named");
+        game.action(Action::NextDay);
+        game.action(Action::NextDay);
+        require(game.tickets.empty() && game.history.size() == 2 && game.history[1].id == second.id,
+                "翌日へ moves the day's tickets into the history");
+        bookPhone(game);
+        const auto all = game.records();
+        require(all.size() == 3 && all[2].id.ends_with("-0003") && all[0].id == first.id,
+                "the next day's records follow the history, numbered on");
+    }
+
+    // The lines of a card.
+    require(speedLine(42.4f, 0, false) == "42 km/h" &&
+                speedLine(42.6f, 30, true) == "43 km/h（規制速度 30 km/h）" &&
+                speedLine(61, 60, false) == "61 km/h（法定速度 60 km/h）",
+            "the speed reads against the posted or the statutory limit, alone without one");
+    Ticket line = charge(law::Kind::safeDriving);
+    line.by = record::Detector::accident;
+    require(statusLine(line) == "検挙（事故の処理）", "caught at an accident names the police who attended");
+    line.by.reset();
+    require(statusLine(line) == "検挙", "caught by nobody named reads 検挙 alone");
+    line.status = record::Status::uncaught;
+    require(statusLine(line) == "未検挙（誰にも見られていない）", "an uncaught record says so");
+    require(articleLine(charge(law::Kind::phone)) ==
+                    "道路交通法 第71条第5号の5・違反点数 3 点・反則金 18,000 円" &&
+                articleLine(charge(law::Kind::seatBelt)).ends_with("反則金 0 円") &&
+                articleLine(charge(law::Kind::hitAndRun)).ends_with("罰金（刑事手続）"),
+            "the article line gives the 反則金, 0 円 too, or the criminal fine");
+
+    // 運転のヒント.
+    const auto tipOf = [](const char* kind) {
+        for (const auto& tip : record::tips)
+            if (string(tip.kind) == kind)
+                return string(tip.text);
+        return string();
+    };
+    require(!tipOf("speed").empty() && tipFor("speed") == tipOf("speed") &&
+                tipFor("railStop2") == tipOf("railStop") && tipFor("seatBelt") == record::tipDefault,
+            "tipFor takes the kind, then the kind without its digits, then tips.default");
+    const auto ticketOf = [](law::Kind kind) {
+        Ticket t;
+        t.kind = kind;
+        return t;
+    };
+    const auto advice =
+        adviceFor({ticketOf(law::Kind::phone), ticketOf(law::Kind::speed), ticketOf(law::Kind::speed)});
+    require(advice.size() == 2 && advice[0] == tipOf("speed") && advice[1] == tipOf("phone"),
+            "adviceFor puts the most frequent kind first");
+    const auto tied = adviceFor({ticketOf(law::Kind::phone), ticketOf(law::Kind::speed)});
+    require(tied.size() == 2 && tied[0] == tipOf("phone"), "kinds as frequent keep the order they came in");
+
+    // The history on disk.
+    const auto folder = fs::temp_directory_path() / ("tod-records-" + std::to_string(::getpid()));
+    fs::remove_all(folder);
+    fs::create_directories(folder);
+    const auto path = folder / "violations.json";
+    {
+        vector<Ticket> saved;
+        for (int i = 0; i < 3; ++i) {
+            auto t =
+                i == 0 ? speedTicket(25, false) : charge(i == 1 ? law::Kind::phone : law::Kind::hitAndRun);
+            t.id = recordId(1000 + i, uint32_t(i + 1));
+            t.savedAt = 1000 + i;
+            t.session = "run-a";
+            t.seconds = 12.5f + float(i);
+            t.speedKmh = 30.25f;
+            t.clock = "6/15(月) 13:00";
+            t.place = "千代田区丸の内二丁目 日比谷通り";
+            t.lat = 35.68;
+            t.lon = 139.76;
+            t.limit = i == 2 ? 0 : 40;
+            t.limitPosted = i == 0;
+            t.by = i == 1 ? std::optional(record::Detector::parking) : std::nullopt;
+            t.procedure = i == 2 ? "逃げた" : "";
+            t.absorbedBy = i == 2 ? "x" : "";
+            saved.push_back(t);
+        }
+        require(ViolationStore::save(path, saved), "the history is written");
+        LogCapture logs;
+        const auto loaded = ViolationStore::load(path);
+        bool same = loaded.size() == saved.size();
+        for (size_t i = 0; same && i < saved.size(); ++i) {
+            const auto& a = saved[i];
+            const auto& b = loaded[i];
+            same = a.name == b.name && a.points == b.points && a.fine == b.fine && a.seconds == b.seconds &&
+                   a.speedKmh == b.speedKmh && a.kind == b.kind && a.article == b.article &&
+                   a.detail == b.detail && a.criminal == b.criminal && a.id == b.id &&
+                   a.session == b.session && a.clock == b.clock && a.place == b.place &&
+                   a.procedure == b.procedure && a.absorbedBy == b.absorbedBy && a.savedAt == b.savedAt &&
+                   a.lat == b.lat && a.lon == b.lon && a.limit == b.limit && a.status == b.status &&
+                   a.by == b.by && a.limitPosted == b.limitPosted;
+        }
+        require(same, "every field of a record comes back from the history");
+        const auto read = logs.rows("violations_loaded");
+        require(read.size() == 1 && read[0].at("records") == 3 && read[0].at("skipped") == 0,
+                "violations_loaded counts what was read");
+    }
+    {
+        vector<Ticket> many;
+        for (int i = 0; i <= record::keep; ++i) {
+            auto t = charge(law::Kind::phone);
+            t.savedAt = i;
+            t.id = recordId(i, uint32_t(i));
+            many.push_back(t);
+        }
+        ViolationStore::save(path, many);
+        const auto kept = ViolationStore::load(path);
+        require(int(kept.size()) == record::keep && kept.front().savedAt == 1 &&
+                    kept.back().savedAt == record::keep,
+                "past KEEP the oldest record goes");
+    }
+    {
+        auto file = readJson(path);
+        file["records"][0]["kind"] = "noSuchViolation";
+        file["records"][1]["points"] = "three";
+        std::ofstream(path) << file.dump();
+        LogCapture logs;
+        const auto kept = ViolationStore::load(path);
+        require(int(kept.size()) == record::keep - 2 &&
+                    logs.rows("violations_loaded").at(0).at("skipped") == 2,
+                "a record of an unknown kind or a field of the wrong type is left out, the rest still read");
+        std::ofstream(path) << "{\"version\": 1, \"records\": [";
+        const auto broken = ViolationStore::load(path);
+        require(broken.empty() && logs.rows("violations_unreadable").size() == 1,
+                "a broken file starts the history afresh and is logged, not thrown");
+    }
+    {
+        const auto empty = folder / "none";
+        fs::create_directories(empty);
+        require(!ViolationStore::save({}, {charge(law::Kind::phone)}) && ViolationStore::load({}).empty() &&
+                    fs::is_empty(empty),
+                "with no place the history writes and reads nothing");
+    }
+    fs::remove_all(folder);
+
+    // The page: opened on its last page, one record a step, back to where it was opened.
+    const auto withRecords = [&](int count) {
+        auto game = std::make_unique<Game>(catalog, city);
+        for (int i = 0; i < count; ++i) {
+            auto t = charge(i % 2 ? law::Kind::phone : law::Kind::seatBelt);
+            t.session = "earlier";
+            t.id = recordId(i, uint32_t(i + 1));
+            game->history.push_back(t);
+        }
+        return game;
+    };
+    {
+        auto game = withRecords(5);
+        game->action(Action::Stats);
+        game->action(Action::Review);
+        require(game->screen == Screen::Review && game->reviewFrom == Screen::Record && game->selected == 3,
+                "違反の記録 opens over 走行記録 on its last page");
+        game->action(Action::Up);
+        game->action(Action::Down);
+        game->action(Action::Down);
+        require(game->selected == 3, "↑ ↓ step one record and stop at the last page");
+        game->action(Action::Back);
+        require(game->screen == Screen::Record, "戻る goes back to 走行記録");
+    }
+    // Over 1 日の終わり: the modal stays, its 処分 pending; back from the record it is not logged again.
+    {
+        LogCapture logs;
+        auto game = withRecords(1);
+        game->record.points = 6;
+        Overlay ui;
+        game->action(Action::NextDay);
+        ui.draw(*game, 1920, 1080);
+        std::map<Action, int> buttons;
+        for (const auto& b : ui.regions())
+            ++buttons[b.action];
+        require(buttons[Action::Review] == 1 && buttons[Action::NextDay] == 1,
+                "1 日の終わり offers 違反の記録を見る beside 翌日へ");
+        game->action(Action::Review);
+        require(game->screen == Screen::Review && game->dayEndOpen(), "違反の記録 opens over 1 日の終わり");
+        ui.draw(*game, 1920, 1080);
+        ui.draw(*game, 1920, 1080);
+        for (const auto act : {Action::Help, Action::Warp, Action::Title, Action::NextDay, Action::Settings})
+            game->action(act);
+        require(game->screen == Screen::Review, "over 1 日の終わり the record takes none of the other pages");
+        Link link;
+        require(game->openLink(link) == "busy", "a link waits until 1 日の終わり is left");
+        game->action(Action::Back);
+        ui.draw(*game, 1920, 1080);
+        require(game->screen == Screen::DayEnd && game->pending.any() && game->record.prior == 0,
+                "back from the record 1 日の終わり is up again, its 処分 still pending");
+        const auto drawn = logs.rows("review_drawn");
+        require(logs.rows("day_end_drawn").size() == 1 && drawn.size() == 1 && drawn[0].at("records") == 1 &&
+                    drawn[0].contains("durationUs"),
+                "review_drawn once for the opening, and the day end not logged again on the way back");
+        require(game->advice() == vector<string>{words::dayEnd_clean},
+                "a day without a ticket is advised with dayEnd.clean");
+    }
+    // The worst 1 日の終わり: a suspension with its course and a tip for every kind of the law; its buttons
+    // stay on the 1100 × 860 canvas, and the API still has every tip.
+    {
+        Game game(catalog, city);
+        game.record.points = 6;
+        for (const auto& spec : law::table)
+            game.tickets.push_back(charge(spec.kind));
+        game.action(Action::NextDay);
+        Overlay ui;
+        ui.draw(game, 1100, 860);
+        const auto canvas = ui.canvas();
+        bool inside = true;
+        for (const auto& b : ui.regions())
+            inside = inside && b.bounds.y >= 0 && b.bounds.y + b.bounds.h <= canvas.h;
+        require(inside && game.advice().size() > 10,
+                "with every tip 1 日の終わり keeps its buttons on the page");
+    }
+    // The page drawn: two cards with records, the empty line without, and 走行記録's way in.
+    {
+        auto game = withRecords(0);
+        game->action(Action::Stats);
+        Overlay ui;
+        ui.draw(*game, 1920, 1080);
+        int review = 0;
+        for (const auto& b : ui.regions())
+            review += b.action == Action::Review;
+        require(review == 1, "走行記録 has 違反の記録を見る");
+        game->action(Action::Review);
+        ui.draw(*game, 1920, 1080);
+        const bool backOnly = ui.regions().size() == 1 && ui.regions()[0].action == Action::Back;
+        require(backOnly && game->rows() == 0, "with no record the page has its 戻る alone");
+        game->tickets.push_back(charge(law::Kind::phone));
+        game->tickets.back().session = Trace::id();
+        require(
+            fromEarlierRuns(game->records()) == 0 &&
+                reviewSummary(1, 0, 3, 18000) ==
+                    "今回 1 件・違反点数 3 点・反則金など 18,000 円（普通車の基準によるゲーム内の参考値）",
+            "this run's records are not counted as earlier ones, and the summary reads as "
+            "dialog.reviewSummary");
+    }
+}
 // 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
 // the face it is set in, and that it is drawn over the page.
 void checkStamps(const Catalog& catalog, const City& city) {
@@ -5136,6 +5404,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkPlay(catalog, city);
     checkStamps(catalog, city);
     checkSanctions(catalog, city);
+    checkRecords(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);

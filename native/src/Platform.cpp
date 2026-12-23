@@ -6,6 +6,7 @@
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"
+#include "Violations.hpp"
 #include <QuartzCore/QuartzCore.hpp>
 #include <chrono>
 #include <cstdlib>
@@ -38,6 +39,15 @@ void persist(const Game& game, const fs::path& path) {
     } catch (const std::exception& e) {
         log("save_failed", {{"reason", e.what()}});
     }
+}
+// 違反の記録 written when a record was booked or moved since it was last (main.ts's ViolationSync). A write
+// that fails is logged and not retried until the next record, as the Web ignores its failures.
+void keepRecords(Game& game, const fs::path& path) {
+    const bool due = !path.empty() && game.historyDirty;
+    if (!due)
+        return;
+    game.historyDirty = false;
+    ViolationStore::save(path, game.records());
 }
 struct Region {
     City city;
@@ -882,7 +892,8 @@ struct Input {
                 } else if (inside && kind == 22) {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
-                        game.screen == Screen::Notes || game.screen == Screen::Record) {
+                        game.screen == Screen::Notes || game.screen == Screen::Record ||
+                        game.screen == Screen::Review) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else
@@ -1117,8 +1128,12 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     Journey drive(catalog, renderer, std::move(region));
     auto& game = drive.game;
     const string gpu = renderer.deviceName();
+    // Beside drive.json; none for the smoke test, so it never writes into the player's history.
+    const fs::path recordPath = smoke ? fs::path{} : savePath.parent_path() / "violations.json";
     if (!smoke)
         game.restore(savePath);
+    game.history = ViolationStore::load(recordPath);
+    game.realClock = true;
     // What the renderer was made with, should the save have changed between the two reads.
     game.graphicsLoaded = launched;
     // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
@@ -1138,7 +1153,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     bool active = false;
     bool pendingFrame = true;
     int frame = 0, frames = 0;
-    float time = 0, redraw = 0, save = 0;
+    float time = 0, redraw = 0, save = 0, recordsDue = 0;
     auto last = Clock::now();
     const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
@@ -1178,6 +1193,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             if (game.playing())
                 game.action(Action::Pause);
             persist(game, savePath);
+            keepRecords(game, recordPath);
             pendingFrame = true;
         }
         active = focused;
@@ -1287,6 +1303,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             persist(game, savePath);
             save = 0;
         }
+        recordsDue += dt;
+        if (recordsDue * 1000 >= float(record::saveIntervalMs)) {
+            keepRecords(game, recordPath);
+            recordsDue = 0;
+        }
         if (!smoke) {
             const auto cap = game.playing() ? 16666us : 33333us;
             std::this_thread::sleep_until(now + cap);
@@ -1294,6 +1315,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     }
     renderer.wait();
     persist(game, savePath);
+    keepRecords(game, recordPath);
     send<void>(window.window, "orderOut:", Obj{});
     return 0;
 }

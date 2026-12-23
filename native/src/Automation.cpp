@@ -10,6 +10,7 @@
 #include "PolePosters.hpp"
 #include "Toolbar.hpp"
 #include "Townscape.hpp"
+#include "Violations.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -22,9 +23,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",   "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd"};
+constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
+                                   "locations", "phone",    "help",   "credits",  "parking",
+                                   "report",    "record",   "replay", "startMap", "wideMap",
+                                   "notes",     "graphics", "dayEnd", "review"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1227,6 +1229,37 @@ Json dayEndState(const Game& g) {
             {"years", p.years},
             {"courseTaken", g.courseTaken}};
 }
+// 違反の記録 while it is shown: how many records, how many of them from earlier runs, the index of the first
+// card and the cards on the page; null on every other screen.
+Json reviewState(const Game& g) {
+    if (g.screen != Screen::Review)
+        return nullptr;
+    const auto all = g.records();
+    const int earlier = fromEarlierRuns(all);
+    auto cards = Json::array();
+    const int last = std::min(int(all.size()), g.selected + Game::reviewCards);
+    for (int i = g.selected; i < last; ++i) {
+        const auto& t = all[size_t(i)];
+        const string limitKind = limitKindName(t);
+        cards.push_back({{"id", t.id},
+                         {"name", t.name},
+                         {"kind", lawKey(t.kind)},
+                         {"article", t.article},
+                         {"points", t.points},
+                         {"fine", t.fine},
+                         {"criminal", t.criminal},
+                         {"status", statusName(t.status)},
+                         {"by", t.by ? Json(detectorName(*t.by)) : Json(nullptr)},
+                         {"clock", t.clock},
+                         {"place", t.place},
+                         {"speedKmh", rounded(t.speedKmh)},
+                         {"limit", t.limit},
+                         {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
+                         {"detail", t.detail}});
+    }
+    return {
+        {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
+}
 Json stampState(const Game& g) {
     Json last = nullptr;
     const bool shown = !g.stamps.empty();
@@ -1260,9 +1293,11 @@ Json Automation::state() const {
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
                       {"fine", ticket.fine},
-                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"kind", lawKey(ticket.kind)},
                       {"article", ticket.article},
-                      {"criminal", ticket.criminal}};
+                      {"criminal", ticket.criminal},
+                      {"id", ticket.id},
+                      {"status", statusName(ticket.status)}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -1395,6 +1430,8 @@ Json Automation::state() const {
             {"stamp", stampState(g)},
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},
+            {"review", reviewState(g)},
+            {"advice", g.screen == Screen::DayEnd ? Json(g.advice()) : Json(nullptr)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},

@@ -2,6 +2,7 @@
 #include "Game.hpp"
 #include "Optics.hpp"
 #include "StampRules.hpp"
+#include "Violations.hpp"
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -81,11 +82,25 @@ string fineText(const Ticket& ticket) {
         return "反則金なし";
     return std::to_string(ticket.fine) + " 円";
 }
-namespace {
-string lawSpecKey(law::Kind kind) {
+string lawKey(law::Kind kind) {
     return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
 }
-} // namespace
+std::optional<law::Kind> lawKind(std::string_view key) {
+    if (key == "speed")
+        return law::Kind::speed;
+    for (const auto& spec : law::table)
+        if (key == spec.id)
+            return spec.kind;
+    return std::nullopt;
+}
+int64_t Game::recordTime() const {
+    if (realClock)
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    // The game's minute and the seconds into the run: the same in a replay, and later for a later booking.
+    return momentMs(moment()) + int64_t(std::llround(double(seconds) * 1000));
+}
 void Game::stamp(const string& main, const string& detail, bool severe) {
     const bool isViolation = main == stampRules::violationWord && !detail.empty();
     stamps.push_back(
@@ -99,7 +114,7 @@ void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incid
 bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
         return false;
-    const string key = lawSpecKey(ticket.kind);
+    const string key = lawKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
         return false;
     violations[key] = seconds;
@@ -111,7 +126,20 @@ bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> inci
     auto booked = ticket;
     booked.seconds = seconds;
     booked.speedKmh = kmh;
+    // traffic.ts commit and main.ts violationContext: the record's key, run, clock, place and limit.
+    booked.savedAt = recordTime();
+    booked.id = recordId(booked.savedAt, ++recordSerial);
+    booked.session = Trace::id();
+    booked.status = record::Status::caught;
+    booked.clock = recordClock(moment());
+    booked.place = recordPlace(address, street);
+    const Geo geo = unproject(position());
+    booked.lat = geo.lat;
+    booked.lon = geo.lon;
+    booked.limit = limit;
+    booked.limitPosted = limit > 0 && posted;
     tickets.push_back(booked);
+    historyDirty = true;
     say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
             (ticket.criminal ? "　" + fineText(ticket)
              : ticket.fine   ? "　" + fineText(ticket)
@@ -882,10 +910,15 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
         return;
     }
     constexpr float cooldown = law::accidentCooldownMs / 1000;
-    book(charge(law::Kind::safeDriving), cooldown, own);
+    // main.ts book: an accident's kinds are cited by the police who attend it (law.cite(…, "accident")).
+    auto unsafe = charge(law::Kind::safeDriving);
+    unsafe.by = record::Detector::accident;
+    book(unsafe, cooldown, own);
     if (!person)
         return;
-    book(injuryTicket(victim * 3.6f), cooldown, own);
+    auto injury = injuryTicket(victim * 3.6f);
+    injury.by = record::Detector::accident;
+    book(injury, cooldown, own);
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;

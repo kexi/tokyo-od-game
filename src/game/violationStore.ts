@@ -13,6 +13,8 @@ const DB_NAME = "tod-violations";
 const STORE = "records";
 /** The oldest records go once there are more than this many (each holds a picture). */
 const KEEP = 500;
+/** How often the changed records are written (main.ts; the Mac reads it too). */
+export const SAVE_INTERVAL_MS = 2000;
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

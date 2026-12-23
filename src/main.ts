@@ -263,7 +263,7 @@ import {
   violationSpan,
 } from "./game/traffic";
 import { renderReview } from "./game/violationReview";
-import { loadViolations, saveViolations, ViolationSync } from "./game/violationStore";
+import { loadViolations, SAVE_INTERVAL_MS, saveViolations, ViolationSync } from "./game/violationStore";
 import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip } from "./game/replayClip";
 import { buildActor } from "./game/replayActors";
 import { renderTicket } from "./game/ticketForm";
@@ -7993,7 +7993,7 @@ async function main(): Promise<void> {
     const known = new Set([...history.map((r) => r.id), ...law.state.log.map((r) => r.id)]);
     // Timed until the transaction is done (IndexedDB copies each record, screen JPEG and replay included).
     void perf.span("violations.save", saveViolations(changed, known.size));
-  }, 2000);
+  }, SAVE_INTERVAL_MS);
   /** Play a saved violation: rebuild its traffic and people and run it through the replay. */
   const playClip = (r: ViolationRecord) => {
     const clip = r.replay;

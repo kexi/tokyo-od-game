@@ -24,6 +24,16 @@
       "minimum": 0,
       "description": "出頭通知書 that came by post at the day's end (day_end)."
     },
+    "records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved) or listed on the page (review_drawn)."
+    },
+    "skipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records of the saved history this build could not read whole and left out (violations_loaded)."
+    },
     "sanction": {
       "enum": ["none", "suspension", "revocation"],
       "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
@@ -2073,6 +2083,24 @@
     {
       "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
       "required": ["sanction", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },
+      "required": ["records", "skipped", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_saved", "review_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_unreadable", "violations_save_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
     },
     {
       "properties": {
