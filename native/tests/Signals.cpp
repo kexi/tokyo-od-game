@@ -4036,8 +4036,8 @@ void checkPilotBusLaneYellow(const Catalog& catalog) {
         const auto fallback = city.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {},
                                               RouteLanes{true, right.steps.front(), at});
         bool kept = true;
-        for (float z = -20; z <= 80; z += 5)
-            kept &= std::abs(laneOnApproach(city, fallback, z) - 1) < .01f;
+        for (int z = -20; z <= 80; z += 5)
+            kept &= std::abs(laneOnApproach(city, fallback, float(z)) - 1) < .01f;
         require(kept, "the fallback enters yellow lines in lane 1 off the bus lane and keeps lane 1 along "
                       "them: it neither crosses them nor moves into the bus lane");
         Game g(catalog, city);
