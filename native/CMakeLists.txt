@@ -16,6 +16,7 @@ set(DRIVE_OUTPUT_DIR "${ROOT}/out" CACHE PATH "Directory for the application and
 include(Dependencies.cmake)
 include(EventList.cmake)
 include(StreetRules.cmake)
+include(OrbisRules.cmake)
 include(ExpresswayRules.cmake)
 include(EntranceRules.cmake)
 include(EntranceBoardRules.cmake)
@@ -116,7 +117,7 @@ add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
     src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
-    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp src/Police.cpp src/PoliceChase.cpp src/TicketForm.cpp)
+    src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp src/Police.cpp src/PoliceChase.cpp src/TicketForm.cpp src/Orbis.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
 target_compile_options(drive PRIVATE -Wall -Wextra -Wpedantic -Werror=return-type)
 target_include_directories(drive PUBLIC src)
@@ -217,7 +218,7 @@ endif()
 
 enable_testing()
 add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp tests/OfflineRoutes.cpp
-    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp)
+    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/Orbis.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 # The Web's rooftop rules and plans the unit checks compare with (tests/fixtures/rooftops.json).
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
@@ -274,6 +275,10 @@ add_test(NAME api-sanction COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOUR
 # 運転のアドバイス on 1 日の終わり, the record over it keeping the modal, and the history the next day (review.jsonl).
 add_test(NAME api-review COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/review.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/api-review-logs")
+# オービス through the API (offline, no GPU): the fixed devices and 予告看板 the City plans round 第二京浜 and
+# 駒沢通り, state.orbis's nearest device, inspect's list, and none round 東京駅 (orbis.jsonl).
+add_test(NAME api-orbis COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/orbis.jsonl"
+    --logs "${CMAKE_CURRENT_BINARY_DIR}/api-orbis-logs")
 # 交通切符 through the API (offline, no GPU): the 携帯電話's 青切符 from 違反の記録's 切符を見る, its totals and
 # row 06, ↓ through its parts, and 戻る back to the record (ticket.jsonl).
 add_test(NAME api-ticket COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ticket.jsonl"

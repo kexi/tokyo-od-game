@@ -125,7 +125,7 @@ const TUNNEL_LIGHT = 1.1;
 
 export class Environment {
   readonly sun = new DirectionalLight(0xffffff, 2.5);
-  private readonly hemi = new HemisphereLight(0xbfd9ff, 0x4a4036, 0.9);
+  readonly hemi = new HemisphereLight(0xbfd9ff, 0x4a4036, 0.9);
   /**
    * A tunnel's lighting (P9): the warm, even light of its lamps, on while the camera is inside one
    * (`shelter`). Why not a point light per lamp: dozens of lights per tunnel in a forward renderer.
