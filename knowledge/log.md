@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。境目のつなぎ直しと大通りの一方通行を試作 `--web-roads` に取り込み、同じ 800 本・8 経路・車の向きを比べ直した。昭和通りの銀座側が対面のまま残る理由など、見つけた残りを追記。
 - **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。既定でオフの試作 `--web-roads` のつなぎ方と、オフ・オンの走行・メモリ・作り直しの比較を追記。
 - **Creation**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md) を追加。
 - **Creation**: [分離された大通りの片側を一方通行にする規則](divided-carriageways.md)。地理院が 2 本の線で描く大通りの両側が対面になっていた誤りを、OSM の一方通行の way と右側の反対の車道で直した。全部の範囲で 1,250 区間・74.6 km、新しい出口なしの節点 0。網によって答えの違う区間は 27 → 33 で、[前の方針](oneway-divided-streets.md) の 0 には届かない（ユーザーの選択で実行時に置く）
