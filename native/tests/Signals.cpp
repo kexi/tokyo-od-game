@@ -3748,6 +3748,20 @@ void checkBusLanePlan() {
     require(std::abs(laneOnApproach(rush, plan(busAvenue(rules::busPriorityCode), ahead, at), -200) - 1) <
                 .01f,
             "along a 優先通行帯 in force it keeps lane 1 too");
+    {
+        // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo), walled on the first
+        // step, turning right at the junction: the leftmost lane everywhere but along the bus lane.
+        const auto right = plan(rush, westbound(-150), at);
+        require(!right.steps.empty(), "the test route turning right can be planned");
+        const auto fallback = rush.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {},
+                                              RouteLanes{true, right.steps.front(), at});
+        require(std::abs(laneOnApproach(rush, fallback, -200) - 1) < .01f && !fallback.busHeld.empty(),
+                "the fallback in the leftmost lanes keeps lane 1 along a 専用通行帯 in force too");
+        const auto plain =
+            rush.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {}, RouteLanes{true, right.steps.front()});
+        require(std::abs(laneOnApproach(rush, plain, -200)) < .01f,
+                "and without the clock it is the leftmost lane, as before");
+    }
 }
 
 // The autopilot along a bus lane in force: it keeps out of the leftmost lane, signals before it moves

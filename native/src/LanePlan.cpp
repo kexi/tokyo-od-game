@@ -376,6 +376,45 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const auto landed = landing(b);
         return !goesOnIn(b, lane) && landed && *landed != lane;
     };
+    // Off the leftmost lane of a bus lane in force (`busLanesAt`): lane 1, but within LEFT_TURN_PREP_M of a
+    // turn to the left (busLane.ts isTurningLeftSoon, the route's next turn), where the leftmost is
+    // 左折の準備; and from the room the move into lane 1 takes before such a road, unless a turn comes
+    // between (its curve ends in the lane planned after it, Graph::trace). Why not stay in the leftmost lane
+    // as drivePath.ts does: the Web's autopilot is booked there (busLane after 3 s at over 10 km/h), and a
+    // drive the autopilot makes stays free of violations. Why not leave lane 1 only for a bus coming up
+    // behind on a 優先通行帯, as 第20条の2第2項 asks: a 3 s 合図 and half a lane's move at LANE_SLOPE do not
+    // fit in MOVE_OUT_MS below 29 km/h (checkBusPriorityMoveOut), and a bus behind at a red light would book
+    // it. Why not the junction within JUNCTION_M as well: being in the leftmost lane there is let off, not
+    // asked for, and going straight on through it the car keeps lane 1. Why not on a road of one lane that
+    // way: busLane.ts judges none.
+    // In the leftmost lanes of the fallback (`leftmostTo`) the right lane before a turn is not drawn, so a
+    // bus lane there is kept out of too.
+    const auto isKerbWanted = [&](size_t j) { return leftmostTo || want[j] == 0; };
+    vector<char> offBus(n, 0);
+    const auto leftSoon = [&](size_t j) {
+        const auto* next = turnFrom(samples[j].step);
+        return next && preparesLeft(next->turn) && next->s - samples[j].s < law::busLeftTurnPrepM;
+    };
+    for (size_t j = 0; j < n; ++j) {
+        const bool keepsOut = samples[j].bus && isKerbWanted(j) && !leftSoon(j);
+        if (keepsOut)
+            offBus[j] = 1;
+    }
+    std::optional<float> busFrom;
+    for (size_t j = n; j-- > 0;) {
+        if (offBus[j]) {
+            busFrom = samples[j].s;
+            continue;
+        }
+        if (turnAt[j])
+            busFrom.reset();
+        const float room = samples[j].width / law::laneSlope;
+        const bool leads = busFrom && *busFrom - samples[j].s < room && isKerbWanted(j) &&
+                           samples[j].lanes >= 2 && !leftSoon(j);
+        if (leads)
+            offBus[j] = 1;
+    }
+    const bool keepsOutOfBus = std::any_of(offBus.begin(), offBus.end(), [](char off) { return off != 0; });
     // Guidance::planDrive's fallback, drawn in the leftmost lane of every road: the turns up to and through
     // the first past the walled step that a yellow lane line running up to them leaves out of reach of the
     // kerb lane (the curve sets off across the line), and the ends of the stretches there the kerb lane does
@@ -445,47 +484,22 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const float reach = changeM(0, firstLane) + law::banLeadM;
         for (size_t j = 0; j < n && samples[j].s - samples[0].s <= reach; ++j)
             plan.crossesAtStart |= firstLane != 0 && samples[j].banned;
-        return plan;
-    }
-    // Off the leftmost lane of a bus lane in force (`busLanesAt`): lane 1, but within LEFT_TURN_PREP_M of a
-    // turn to the left (busLane.ts isTurningLeftSoon, the route's next turn), where the leftmost is
-    // 左折の準備; and from the room the move into lane 1 takes before such a road, unless a turn comes
-    // between (its curve ends in the lane planned after it, Graph::trace). Why not stay in the leftmost lane
-    // as drivePath.ts does: the Web's autopilot is booked there (busLane after 3 s at over 10 km/h), and a
-    // drive the autopilot makes stays free of violations. Why not leave lane 1 only for a bus coming up
-    // behind on a 優先通行帯, as 第20条の2第2項 asks: a 3 s 合図 and half a lane's move at LANE_SLOPE do not
-    // fit in MOVE_OUT_MS below 29 km/h (checkBusPriorityMoveOut), and a bus behind at a red light would book
-    // it. Why not the junction within JUNCTION_M as well: being in the leftmost lane there is let off, not
-    // asked for, and going straight on through it the car keeps lane 1. Why not on a road of one lane that
-    // way: busLane.ts judges none.
-    vector<char> offBus(n, 0);
-    const auto leftSoon = [&](size_t j) {
-        const auto* next = turnFrom(samples[j].step);
-        return next && preparesLeft(next->turn) && next->s - samples[j].s < law::busLeftTurnPrepM;
-    };
-    for (size_t j = 0; j < n; ++j) {
-        const bool keepsOut = samples[j].bus && want[j] == 0 && !leftSoon(j);
-        if (!keepsOut)
-            continue;
-        want[j] = 1;
-        offBus[j] = 1;
-    }
-    std::optional<float> busFrom;
-    for (size_t j = n; j-- > 0;) {
-        if (offBus[j]) {
-            busFrom = samples[j].s;
-            continue;
+        if (!keepsOutOfBus)
+            return plan;
+        // Drawn in the leftmost lane but off the bus lanes in force, from the kerb lane: lane 1 there and
+        // nothing else (no right lane before a turn, no lane a yellow line holds). Why not the leftmost lane
+        // there too, as the rest of the fallback: the autopilot driving it at 58 km/h along a 専用通行帯
+        // (六本木二丁目, measure-offline-routes 2-1, 2-3, 2-6 from 東京タワー) was booked.
+        for (size_t j = 0; j < n; ++j) {
+            want[j] = offBus[j];
+            preparing[j] = 0;
         }
-        if (turnAt[j])
-            busFrom.reset();
-        const float room = samples[j].width / law::laneSlope;
-        const bool leads = busFrom && *busFrom - samples[j].s < room && want[j] == 0 &&
-                           samples[j].lanes >= 2 && !leftSoon(j);
-        if (!leads)
-            continue;
-        want[j] = 1;
-        offBus[j] = 1;
+    } else {
+        for (size_t j = 0; j < n; ++j)
+            want[j] = offBus[j] ? 1 : want[j];
     }
+    const bool busOnly = leftmostTo.has_value();
+    const float fromLane = busOnly ? 0.f : startLane;
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
     vector<char> held(n, 0);
@@ -493,14 +507,15 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // after, or breaks inside the stretch) with room to move across before the next turn: drivePath.ts keeps
     // none there, so they are left out of `rightHeld` below and 通行帯違反 judges them.
     vector<char> heldPastRoom(n, 0);
-    forced[0] = firstLane;
+    forced[0] = busOnly ? 0 : firstLane;
     const auto laneAt = [&](size_t j) {
         const int lane = forced[j] >= 0 ? forced[j] : want[j];
         return std::clamp(lane, 0, samples[j].lanes - 1);
     };
     // The route distance before which the lanes are settled (the last stretch's end).
     float anchor = 0;
-    for (const auto& [a, b] : holds) {
+    const vector<Hold> noHolds;
+    for (const auto& [a, b] : busOnly ? noHolds : holds) {
         const int planned = want[b];
         const auto* nextTurn = turnFrom(samples[b].step);
         const Turning* turnBefore = nullptr;
@@ -704,7 +719,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             shift[j] = *onto - laneAt(j - 1);
     }
     vector<float> lane(n);
-    float offset = offsetOf(0, clamp(startLane, 0.f, float(samples[0].lanes - 1)));
+    float offset = offsetOf(0, clamp(fromLane, 0.f, float(samples[0].lanes - 1)));
     for (size_t j = 0; j < n; ++j) {
         const float target = offsetOf(j, float(laneAt(j)));
         const bool throughTurn = j > 0 && turnAt[j - 1];
