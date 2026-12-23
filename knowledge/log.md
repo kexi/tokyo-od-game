@@ -3,6 +3,8 @@
 ## 2026-12-24
 
 - **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-4）。ゲームの日ごとの可搬式（PORTABLE の値と fixture の共有、Road の区域・終日通行止め・時間帯の一方通行のフラグ、chain の向きの正規化、PLATEAU の車道部の端・交差点・壁を避ける Mac のガード、三脚の当たり、API で翌日へのあと組み直す）と、Web と違う所、確かめたこと。
+- **Update**: [街路樹](street-trees.md) の「路肩の小物との間」。変わった木の周りの小物だけを判定し直す
+- **Update**: [道路反映のフレーム分割](road-streaming-performance.md)。走行中の組み立てが 60 fps の通りを 30 fps に留めていた決め方を直した（長いフレームの割合は長いままの時だけ、同じフレームの仕事は予算を分け合う）
 - **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-3 のレビュー対応）。撮影が速度の判定の記録を引き継ぐとき、時刻表示・場所・緯度経度が走り込みの時点のまま残っていた誤りを訂正（Web と同じく撮影時のものに）。HUD 層のグローと郵便の行を、drive-tests（`orbis_flash_drawn`・`day_end_drawn` の `mail`）と check-mac-orbis で守るようにした。
 - **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
 
