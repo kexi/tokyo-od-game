@@ -16,9 +16,26 @@ function(orbis_number key)
     set(orbisHeader "${orbisHeader}inline constexpr float ${key} = float(${value});\n" PARENT_SCOPE)
 endfunction()
 foreach(key MATCH SIGN_MATCH SPEED_OVER SPEED_OVER_EXPRESSWAY COOLDOWN_MS FLASH_MS ALIGNED_COS SIDE_LATERAL
-        GANTRY_LANES POLE_OUT CLEAR_MARGIN SIGN_OUT SIGN_FOR_COS JUMP HEADING_DEG COVER_KERB COVER_FAR CHECK_REACH)
+        GANTRY_LANES POLE_OUT CLEAR_MARGIN SIGN_OUT SIGN_FOR_COS JUMP HEADING_DEG COVER_KERB COVER_FAR CHECK_REACH
+        BEAM_PAST POST_INSET POST_END PORTAL_SPAN POLE_POST_OUT GANTRY_HEIGHT GANTRY_RADIUS POLE_POST_HEIGHT
+        POLE_POST_RADIUS SIGN_HEIGHT SIGN_RADIUS)
     orbis_number(${key})
 endforeach()
+# The strobe window's resting colour (`const LENS_REST = new Color(0x2a0909);`), as 0xRRGGBB.
+string(REGEX MATCH "\nconst LENS_REST = new Color[(](0x[0-9a-fA-F]+)[)];" found "${orbisTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read LENS_REST from src/world/orbis.ts")
+endif()
+string(APPEND orbisHeader "inline constexpr unsigned LENS_REST = ${CMAKE_MATCH_1}u;\n")
+# What Drive.metal's lit() emits for a Light vertex of tint t, t² × LIGHT_EMISSION: the strobe window's tint is
+# its colour put back through it (Assets.cpp lightTint). Mac only, but read out of the shader so that a new
+# factor there moves the tint with it instead of turning the window another colour without a word.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal" orbisShader)
+string(REGEX MATCH "if[(]k==Light[)]emission=albedo[*]albedo[*]([0-9]+[.]?[0-9]*);" found "${orbisShader}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the Light emission (albedo*albedo*k) of Drive.metal's lit()")
+endif()
+string(APPEND orbisHeader "inline constexpr float LIGHT_EMISSION = float(${CMAKE_MATCH_1});\n")
 # The along-distances clearSpot tries, in their order: every entry must be a whole or decimal number, so an
 # entry written as an expression stops the build instead of dropping out.
 string(REGEX MATCH "\nconst CLEAR_STEPS = \\[([^]]*)\\];" found "${orbisTs}")

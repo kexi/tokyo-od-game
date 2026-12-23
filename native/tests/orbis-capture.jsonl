@@ -1,0 +1,6 @@
+{"op":"start","requestId":"start"}
+{"op":"configure","traffic":false,"time":"night","weather":"clear","hud":false}
+{"op":"warp","lat":35.5829,"lon":139.703,"layer":"ground","bearing":213,"requestId":"daini-keihin"}
+{"op":"capture","name":"orbis-lens-night","requestId":"lens-night","view":{"eye":{"lat":35.5821481,"lon":139.7024181,"h":6.1},"lookAt":{"lat":35.5821254,"lon":139.7024003,"h":6.1}},"measure":[{"id":"lens","rect":[0.49,0.485,0.51,0.515]}]}
+{"op":"configure","time":"day"}
+{"op":"capture","name":"orbis-lens-day","requestId":"lens-day","view":{"eye":{"lat":35.5821481,"lon":139.7024181,"h":6.1},"lookAt":{"lat":35.5821254,"lon":139.7024003,"h":6.1}},"measure":[{"id":"lens","rect":[0.49,0.485,0.51,0.515]}]}
