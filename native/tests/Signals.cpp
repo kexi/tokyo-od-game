@@ -381,6 +381,204 @@ bool signalledThrough(const PilotTrace& trace, Point node, int side, float throu
     return false;
 }
 
+// Written as {degrees, continued}: the class of each junction's turn along `bends` (junctionTurns).
+void checkJunctionTurns() {
+    const auto node = [](float at, float degrees, float half = 2) {
+        return PathBend{at, degrees, half, int(at)};
+    };
+    const auto curve = [](float at, float degrees) { return PathBend{at, degrees, 2, -1}; };
+    const auto reads = [](const vector<PathBend>& bends, const vector<Turn>& turns,
+                          const vector<bool>& continued = {}) {
+        const auto found = junctionTurns(bends);
+        bool same = found.size() == turns.size();
+        for (size_t k = 0; same && k < turns.size(); ++k)
+            same = found[k].turn == turns[k] && found[k].continued == (k < continued.size() && continued[k]);
+        return same;
+    };
+    require(reads({node(0, 0), curve(18, 39)}, {Turn::Straight}) &&
+                reads({curve(5, 39), node(20, 0)}, {Turn::Straight}),
+            "a curve of the street 18 m past a junction, or before it, is no turn at the junction");
+    require(reads({node(0, 149), curve(18, -49)}, {Turn::Left}),
+            "a 149° left turn before a 49° right curve stays a left turn");
+    require(reads({node(0, -43), curve(4.5f, -47)}, {Turn::Right}) &&
+                reads({curve(0, 30), node(5, -72)}, {Turn::Right}),
+            "a corner cut into two pieces is one turn, and a curve the other way beside it does not undo it");
+    require(reads({node(0, 0), node(18, -90)}, {Turn::Straight, Turn::Right}) &&
+                reads({node(0, 90), node(18, -90)}, {Turn::Left, Turn::Right}),
+            "a turn 18 m past another junction is its own junction's");
+    require(reads({node(0, -45), node(12, -45)}, {Turn::Right, Turn::SlightRight}, {false, true}) &&
+                reads({node(0, -45), node(26, -45)}, {Turn::SlightRight, Turn::SlightRight}),
+            "two bends the same way within TURN_JUDGED_M are one turn, judged at the first");
+    require(reads({node(0, 90, 9), node(6, -90, 9)}, {Turn::Straight, Turn::Straight}, {false, true}),
+            "a wide street crossed at a slant is gone straight over");
+    require(reads({node(0, 156)}, {Turn::Left}) && reads({node(0, -160)}, {Turn::Uturn}) &&
+                reads({node(0, 90), node(20, 90)}, {Turn::Left, Turn::Left}, {false, true}),
+            "a left turn onto another street is no U-turn however sharp");
+}
+
+// A path along `corners` a metre at a time, on the streets' centre lines.
+Route pathAlong(const vector<Point>& corners) {
+    Route path;
+    for (size_t k = 1; k < corners.size(); ++k) {
+        const Point way = unit(corners[k] - corners[k - 1]);
+        const int metres = int(distance(corners[k], corners[k - 1]));
+        for (int metre = 0; metre < metres; ++metre)
+            path.append(corners[k - 1] + way * float(metre));
+    }
+    path.append(corners.back());
+    return path;
+}
+
+void checkTurnByStreet(const Catalog& catalog) {
+    // `degrees` to the left of the way north (+z).
+    const auto toward = [](float degrees) {
+        return Point{std::sin(degrees * float(rad)), std::cos(degrees * float(rad))};
+    };
+    const auto booked = [&](const City& city, const vector<Point>& corners,
+                            const std::function<int(Point)>& indicator) {
+        const auto path = pathAlong(corners);
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, path, 0, path.length() - 2, 20, [&](float s) { return indicator(path.sample(s)); });
+        vector<string> details;
+        for (const auto& ticket : g.tickets)
+            if (ticket.kind == law::Kind::signalOmission)
+                details.push_back(ticket.detail);
+        return details;
+    };
+    const auto nothing = [](Point) { return 0; };
+    const string missedLeft = "左折の合図なし", missedRight = "右折の合図なし";
+    {
+        // 山手通りの手前: a street 4.2 m wide goes straight over a side street, curves 39° left 18 m on and
+        // meets the avenue 37 m from the side street, where the car turns right.
+        const Point curve{0, 18}, avenue = curve + toward(39) * 19, away = toward(39 - 90);
+        const auto city = network({street({0, -200}, {0, 0}, 4.2f, 1), street({0, 0}, curve, 4.2f, 1),
+                                   street(curve, avenue, 4.2f, 1), street({0, 0}, {60, 5}, 4, 1),
+                                   street(avenue, avenue + away * 200, 17.2f, 2),
+                                   street(avenue, avenue - away * 200, 17.2f, 2)});
+        const vector<Point> way{{0, -80}, curve, avenue, avenue + away * 80};
+        require(booked(city, way, [](Point p) { return p.z > 7 ? 1 : 0; }).empty(),
+                "over a junction, round a curve of the street and right at the next junction, the right 合図 "
+                "alone is enough");
+        require(booked(city, way, nothing) == vector{missedRight},
+                "and with none, the right turn is booked, once");
+        const auto route = city.graph.plan({0, -80}, {0, 1}, avenue + away * 80);
+        const auto turns = routeTurns(city.graph, route);
+        require(turns.size() == 2 && turns[0].turn == Turn::Straight && turns[1].turn == Turn::Right,
+                "the route reads the same turns as the check");
+        Game g(catalog, city);
+        const auto trace = pilotTo(g, {0, -80}, {0, 1}, avenue + away * 80);
+        require(g.tickets.empty() && signalledThrough(trace, avenue, 1),
+                "the pilot signals only the right turn there and is not booked");
+    }
+    {
+        // Straight over a junction and left at the next one 15 m on.
+        const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {0, 15}, 7, 1),
+                                   street({0, 0}, {-100, 0}, 7, 1), street({0, 15}, {0, 200}, 7, 1),
+                                   street({0, 15}, {200, 15}, 7, 1)});
+        const vector<Point> way{{0, -80}, {0, 15}, {80, 15}};
+        require(booked(city, way, nothing) == vector{missedLeft},
+                "a left turn 15 m past another junction with no 合図 is booked once");
+        require(booked(city, way, [](Point p) { return p.z > 1 ? -1 : 0; }).empty(),
+                "its 合図 may begin past the junction gone straight over");
+    }
+    {
+        // Left into a street and right out of it 18 m on.
+        const auto city = network({street({0, -200}, {0, 0}, 4, 1), street({0, 0}, {-100, 0}, 4, 1),
+                                   street({0, 0}, {18, 0}, 4, 1), street({18, 0}, {200, 0}, 4, 1),
+                                   street({18, 0}, {18, 200}, 4, 1)});
+        const vector<Point> way{{0, -80}, {0, 0}, {18, 0}, {18, 80}};
+        require(booked(city, way, [](Point) { return -1; }) == vector{missedRight} &&
+                    booked(city, way, [](Point) { return 1; }) == vector{missedLeft},
+                "a left and a right turn 18 m apart each need their own 合図");
+        Game g(catalog, city);
+        const auto trace = pilotTo(g, {0, -80}, {0, 1}, {18, 80});
+        const auto shown = [&](int side, Point from, Point to) {
+            for (size_t i = 0; i < trace.at.size(); ++i)
+                if (distance(trace.at[i], mix(from, to, .5f)) < 3 && trace.signal[i] == side)
+                    return true;
+            return false;
+        };
+        require(g.tickets.empty() && shown(-1, {0, -12}, {0, -8}) && shown(1, {8, 0}, {14, 0}),
+                "the pilot shows left up to the first and right from there to the second");
+    }
+    {
+        // A street folded back 156° to the left (西新宿), and a U-turn in the junction.
+        const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, toward(156) * 200, 7, 1),
+                                   street({0, 0}, {-200, 0}, 7, 1)});
+        const vector<Point> way{{0, -80}, {0, 0}, toward(156) * 80};
+        require(booked(city, way, [](Point) { return -1; }).empty() &&
+                    booked(city, way, nothing) == vector{missedLeft},
+                "a street folded back to the left is a left turn");
+        // Out 4 m wide of it before running along it, back on it 24 m on with the nose past its way.
+        const Point out = toward(156);
+        const vector<Point> wide{{0, -80}, {0, 1},  out * 6 - left(out) * 2.5f, out * 20 - left(out) * 2.5f,
+                                 out * 28, out * 80};
+        require(booked(city, wide, [](Point) { return -1; }).empty(),
+                "also for a car that swings wide of it, on another heading 25 m on");
+        const auto crossroads = crossing();
+        const vector<Point> round{{1.7f, -80}, {1.7f, -6}, {-1.7f, -6}, {-1.7f, -80}};
+        require(booked(crossroads, round, nothing) == vector{missedRight} &&
+                    booked(crossroads, round, [](Point) { return 1; }).empty(),
+                "a U-turn before the node needs the right 合図");
+    }
+    {
+        // Left off a junction across an open place.
+        const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {0, 200}, 7, 1),
+                                   street({0, 0}, {-200, 0}, 7, 1)});
+        require(booked(city, {{0, -80}, {0, -2}, {80, -2}}, nothing) == vector{missedLeft},
+                "a car that turns off onto no known street is judged by its heading");
+    }
+    {
+        // The roads around the car are built again between the junction and the curve.
+        const Point curve{0, 18}, on = curve + toward(39) * 100;
+        const auto build = [&](bool more) {
+            vector<Road> roads{street({0, -200}, {0, 0}, 4.2f, 1), street({0, 0}, curve, 4.2f, 1),
+                               street(curve, on, 4.2f, 1), street({0, 0}, {60, 5}, 4, 1)};
+            if (more)
+                roads.insert(roads.begin(), street({300, 0}, {300, 100}, 7, 1));
+            return network(std::move(roads));
+        };
+        const auto first = build(false), second = build(true);
+        const auto path = pathAlong({{0, -80}, curve, on});
+        Game g(catalog, first);
+        prepare(g);
+        driveAlong(g, path, 0, 90, 20, noIndicator);
+        g.changeCity(second);
+        driveAlong(g, path, 90, 150, 20, noIndicator);
+        require(g.tickets.empty(), "the streets driven are found again on a new survey");
+    }
+}
+
+// A frontage street surveyed over the kerb lane of the avenue beside it (check-mac-trips 57 from the second
+// departure): the autopilot, a metre off the middle of that lane on its way across, lies 2.4 m right of the
+// frontage street's centre line, nearer than its own road's.
+void checkPilotByFrontage(const Catalog& catalog) {
+    const auto avenue = street({0, -400}, {0, 400}, 27, 4, 50);
+    const float side = avenue.laneOffset(1, 0) - 1;
+    const auto city = network({avenue, street({side + 2.4f, -400}, {side + 2.4f, 400}, 7.5f, 1)});
+    const auto& road = city.graph.roads.front();
+    Route path;
+    for (int metre = 100; metre < 400; ++metre)
+        path.append(road.start(1) + road.direction() * float(metre) + left(road.direction()) * side, {0, 1});
+    Game g(catalog, city);
+    g.prefs.traffic = false;
+    g.prefs.rules = true;
+    g.traffic = {};
+    g.reset(path.path.front(), road.direction());
+    g.setScreen(Screen::Road);
+    g.guideTo({path.path.back(), "終点", "point", ""});
+    g.action(Action::Pilot);
+    g.guide.install(city, path);
+    float longest = 0;
+    for (int tick = 0; tick < 15 * Game::frequency && g.automatic; ++tick) {
+        g.update(dt);
+        longest = std::max(longest, g.streetHolds().keepLeft);
+    }
+    require(g.driver.groundSpeed() > 5 && longest == 0 && g.tickets.empty(),
+            "the autopilot in its road's kerb lane is not read on the right side of a street over it");
+}
+
 void checkPilotTurns(const Catalog& catalog) {
     {
         const Point bend{std::sin(30 * float(rad)), std::cos(30 * float(rad))};
@@ -766,8 +964,10 @@ void checkSegmentedPreview(const Catalog& catalog) {
     for (int look = 0; look < looks; ++look) {
         const float s = float(look) * .05f;
         const auto found = law.step(city.graph, routeSample(city.graph, route, s, law::laneCountKmh + 1, s));
-        const int turnSide = found.turn ? signalSide(turnClass(found.turn->degrees)) : 0;
-        for (const int side : {turnSide, found.lane ? found.lane->side : 0}) {
+        vector<int> sides{found.lane ? found.lane->side : 0};
+        for (const auto& turn : found.turns)
+            sides.push_back(turn.side);
+        for (const int side : sides) {
             if (!side)
                 continue;
             ++events;
@@ -2682,10 +2882,10 @@ void checkLaneUsePlanTurns(const Catalog& catalog) {
     }
     {
         // An avenue of three lanes each way north to a junction at z = 200, going on 3° right for 20 m and
-        // then 27° further right: 25 m past the node the route drawn in the leftmost lanes heads 22.2° right
-        // of the approach (a slight right turn, which the plan gets the right lane ready for), the route
-        // drawn in the planned lanes, back from the right lane to the leftmost through the junction, 21.8°
-        // (straight on).
+        // then 27° further right, within the junction's reach: a slight right turn, which the plan gets the
+        // right lane ready for. 25 m past the node the route drawn in the leftmost lanes heads 22.2° right of
+        // the approach and the one drawn in the planned lanes 21.8°, and judged by the heading the two read
+        // the junction apart.
         constexpr float firstDegrees = 3, secondDegrees = 27, apart = 20;
         const float r = float(rad);
         const Point junction{0, 200};
@@ -2709,15 +2909,12 @@ void checkLaneUsePlanTurns(const Catalog& catalog) {
                                         : std::pair{found->turn, found->degrees};
         };
         const auto driven = at(routeTurns(city.graph, drive.route)), listed = at(drive.route.turns);
-        const bool split = driven.first == Turn::Straight && listed.first == Turn::SlightRight;
-        // The two headings are 0.2° either side of the slight turns' bound, so a change in how the route is
-        // drawn can move one across it: the failure says which, apart from a broken check.
-        const string splitMessage =
-            "the route in its planned lanes reads the junction as straight on, while the turns it lists for "
-            "the "
-            "通行帯違反 check keep the slight right turn the plan got ready for (planned lanes " +
-            std::to_string(driven.second) + "°, leftmost lanes " + std::to_string(listed.second) + "°)";
-        require(split, splitMessage.c_str());
+        const bool same = driven == listed && listed.first == Turn::SlightRight;
+        const string sameMessage =
+            "the turn the check reads there and the one the plan got ready for are the "
+            "same slight right turn, in whichever lanes the route is drawn (" +
+            std::to_string(driven.second) + "°, " + std::to_string(listed.second) + "°)";
+        require(same, sameMessage.c_str());
         const auto lanes = approachLanes(city, drive.route);
         require(lanesWhere(lanes, 200 - 45, 200 - 25, [](float lane) { return lane > 1.9f; }),
                 "and the plan keeps the right lane before it");
@@ -3736,6 +3933,9 @@ void checkSignals(const Catalog& catalog) {
     checkForgetting(catalog);
     checkWrongWay(catalog);
     checkRenumbering(catalog);
+    checkJunctionTurns();
+    checkTurnByStreet(catalog);
+    checkPilotByFrontage(catalog);
     checkPilotTurns(catalog);
     checkPilotLaneChange(catalog);
     checkMoveOff(catalog);

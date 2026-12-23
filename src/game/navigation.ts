@@ -5,6 +5,7 @@ import type { GameClock } from "../world/ruleTime";
 import { leftOf, type RoadGraph, type Segment } from "../world/roads";
 import { log } from "../log";
 import { drivePath, type Corner, type LanePlan } from "./drivePath";
+import { bendsAlong, junctionTurns, type JunctionTurn } from "./junctionTurn";
 import {
   allowsPedestrians,
   classOf,
@@ -51,6 +52,11 @@ export type Route = {
   stepOf: number[];
   /** The lane planned at each point (all 0 on foot). */
   lanes: LanePlan[];
+  /**
+   * The turn at each junction as the 合図 check reads it (junctionTurn.ts), by route distance: what
+   * the autopilot signals for, beside its maneuvers. Absent on a route written by hand.
+   */
+  turns?: JunctionTurn[];
   /** The rounded corners, by route distance. */
   corners: Corner[];
   /** レーン案内 for the 進行方向別通行区分 approaches on the route (car routes). */
@@ -561,9 +567,11 @@ function buildRoute(
       links.push({ ...link, at: stepStart[i], run: runOf(steps[i - 1].seg), toRun: runOf(steps[i].seg) });
   }
   addExpresswayManeuvers(graph, steps, stepStart, links, maneuvers);
+  const turns = junctionTurns(bendsAlong(graph, steps)).map((t) => ({ ...t, at: t.at - stepEntry[0] }));
   return {
     steps,
     maneuvers,
+    turns,
     points,
     cum,
     stepOf,

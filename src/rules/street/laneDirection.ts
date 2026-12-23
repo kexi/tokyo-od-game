@@ -61,8 +61,10 @@ export class LaneDirectionRule implements Rule {
     if (!j || !road || j.use.seg === road.seg) return;
     if (Math.hypot(car.x - j.node.x, car.z - j.node.z) <= TURN_JUDGED_M) return;
     this.atJunction = null;
-    const tOut = ctx.forward.clone().setY(0).normalize();
-    const turn = classifyTurn(j.tIn, tOut);
+    // By the street it left on, as the 合図 is judged: a curve past the junction is no turn there. The
+    // heading only where that street is not known.
+    const made = ctx.movementFrom?.(j.use.seg, j.use.dir) ?? null;
+    const turn = made ?? classifyTurn(j.tIn, ctx.forward.clone().setY(0).normalize());
     if (laneAllows(j.use.lanes[j.lane], turn)) return;
     log("lane_turn_disallowed", {
       lanes: j.use.lanes.map((l) => l.join("+")),

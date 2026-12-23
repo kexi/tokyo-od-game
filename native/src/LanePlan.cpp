@@ -208,8 +208,8 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         return laneAtSide(graph.roads[step.edge], step.sign, offset);
     };
     // Whether sample j ends its step at a node the route goes on about straight over (within the slight
-    // turns' bound of classifyTurn, as trace() draws it), whatever the junction is judged as: a right turn
-    // 18 m past a junction is judged at that junction too, 25 m on.
+    // turns' bound of classifyTurn, as trace() draws it), whatever the junction is read as: a corner of the
+    // street just past the node is read as a turn at the junction (junctionTurns).
     static const float straightOnCos = std::cos(law::slightDegrees * float(rad));
     const auto straightJoint = [&](size_t j) {
         const bool joint = j + 1 < n && samples[j + 1].step != samples[j].step;

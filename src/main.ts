@@ -57,7 +57,6 @@ import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
 import {
   type IndicatorMemory,
-  isInTurn,
   isSignalOmitted,
   isTurnSignalOmitted,
   LANE_COUNT_KMH,
@@ -65,12 +64,9 @@ import {
   SIGNAL_COOLDOWN_MS,
   type SignalRecord,
   signalRecord,
-  TURN_JUDGED_M,
-  TURN_WATCH_ALIGN,
-  TURN_WATCH_M,
-  type TurnWatch,
   turnSignalSide,
 } from "./game/signalOmission";
+import { JunctionTurns } from "./game/junctionTurn";
 import { FrameWork } from "./game/frameWork";
 import { SerialWork } from "./game/serialWork";
 import {
@@ -128,7 +124,7 @@ import { loadChainParts } from "./world/chainParts";
 import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
-import { classifyTurn, planRoute } from "./game/navigation";
+import { planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
 import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
@@ -4598,9 +4594,9 @@ async function main(): Promise<void> {
   const expresswayWatch = new ExpresswayWatch();
   /** When the player's car last crashed (game ms): a stop just after is 危険防止. */
   let lastCrashAt = -Infinity;
-  // 合図: when each indicator last blinked, the junction being turned at, the lane last held.
+  // 合図: when each indicator last blinked, the junctions being gone through, the lane last held.
   const indicatorSeen: IndicatorMemory = { left: -Infinity, right: -Infinity };
-  let turnAt: TurnWatch | null = null;
+  const junctionsDriven = new JunctionTurns();
   let laneHeld: { seg: Segment; lane: number } | null = null;
   let hornFor = 0;
   /** When the horn last sounded (game ms): 警笛鳴らせ asks for it (src/rules/street/horn.ts). */
@@ -5555,43 +5551,30 @@ async function main(): Promise<void> {
       // lamps-low-60), and the lane held 40 m before it a 指定通行区分 the same way.
       const hasJumped = lawPrevPos === null || lawPrevPos.distanceTo(carPos) >= LAW_JUMP_M;
       if (hasJumped) {
-        turnAt = null;
+        junctionsDriven.reset();
         laneHeld = null;
       }
-      // 合図 (第53条): a turn at a junction, judged 25 m past it, needs the indicator for that
-      // side to have been on in the last seconds (it cancels itself as the wheel comes back).
-      if (onRoad && Math.abs(align) > TURN_WATCH_ALIGN && roadGraph) {
-        const dir = align > 0 ? 1 : -1;
-        const node = dir === 1 ? onRoad.seg.to : onRoad.seg.from;
-        const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
-        const isJunction = (roadGraph.nodes.get(node)?.length ?? 0) >= 3;
-        if (isJunction && toNode < TURN_WATCH_M && !turnAt)
-          turnAt = {
-            tIn: onRoad.dir.clone().multiplyScalar(dir),
-            node: roadGraph.sample(onRoad.seg, dir === 1 ? onRoad.seg.length : 0).pos,
-            since: now,
-          };
-      }
-      if (turnAt && Math.hypot(carPos.x - turnAt.node.x, carPos.z - turnAt.node.z) > TURN_JUDGED_M) {
-        const watch = turnAt;
-        const turn = classifyTurn(watch.tIn, carForward.clone().setY(0).normalize());
-        turnAt = null;
+      // 合図 (第53条): a turn at a junction, judged 25 m past it by the street the car left on
+      // (junctionTurn.ts), needs the indicator for that side to have been on in the last seconds (it
+      // cancels itself as the wheel comes back).
+      const turnsMade = roadGraph ? junctionsDriven.step(roadGraph, onRoad, carPos, carForward, now) : [];
+      for (const { turn, watch } of turnsMade) {
         const side = turnSignalSide(turn);
-        if (isTurnSignalOmitted(side, now, indicatorSeen, watch))
-          book(
-            VIOLATIONS.signalOmission,
-            now,
-            SIGNAL_COOLDOWN_MS,
-            inJapanese(
-              side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
-            ),
-            { signal: signalRecord(indicatorSeen, now, watch, carPos) },
-          );
+        if (!isTurnSignalOmitted(side, now, indicatorSeen, watch)) continue;
+        book(
+          VIOLATIONS.signalOmission,
+          now,
+          SIGNAL_COOLDOWN_MS,
+          inJapanese(
+            side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
+          ),
+          { signal: signalRecord(indicatorSeen, now, watch, carPos) },
+        );
       }
       // 合図 for changing lanes on a multi-lane road (the lane counted as laneCountedIn says), none
       // counted while the car is in a turn (isInTurn).
       const roadAlong = onRoad ? onRoad.dir.clone().multiplyScalar(align >= 0 ? 1 : -1) : null;
-      const isTurning = isInTurn(turnAt, carPos, roadAlong);
+      const isTurning = junctionsDriven.isInTurn(carPos, roadAlong);
       const counted =
         speed > LANE_COUNT_KMH && !isTurning
           ? laneCountedIn(roadGraph, carPos, carForward, laneHeld, onRoad, carOnDeck, isCarSurface)
@@ -5627,6 +5610,7 @@ async function main(): Promise<void> {
           limit: currentLimit,
           limitKind: currentLimitKind,
           isTurning,
+          movementFrom: (seg, dir) => junctionsDriven.movementFrom({ seg, dir }),
           route: nav.route,
           routeAt: nav.lastAt,
           others: ruleVehicles,
