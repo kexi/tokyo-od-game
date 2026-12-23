@@ -861,7 +861,7 @@
       "type": "integer"
     },
     "ticketIds": {
-      "description": "patrol_pursuit, pursuit_begin: what the unit saw; pursuit_end, stop_begin, stop_ticket: the case's records; pursuit_criminal: the records it made criminal (the ledger's ids).",
+      "description": "patrol_pursuit, pursuit_begin: what the unit saw; pursuit_end, stop_begin, stop_ticket, pursuit_identified: the case's records; pursuit_criminal: the records it made criminal (the ledger's ids).",
       "type": "array",
       "items": {
         "type": "integer",
@@ -875,6 +875,15 @@
     "pursuitStage": {
       "description": "pursuit_stage: the stage reached; pursuit_end: the stage it ended at (pursuitEscalation.ts PursuitStage).",
       "enum": [1, 2, 3]
+    },
+    "backupUnits": {
+      "description": "pursuit_stage at stage 2: the units the 緊急配備 called in (at most MANHUNT_UNITS; fewer where no spot was clear or had a route).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "laterKind": {
+      "description": "pursuit_identified: what the identified driver's case comes to (pursuitLaw.ts laterDisposal): a visit and a summons, or an arrest.",
+      "enum": ["laterArrest", "laterVisit"]
     },
     "pursuitEnd": {
       "description": "pursuit_end, stop_begin: how the pursuit ended (pursuitEscalation.ts PursuitEnd).",
@@ -2663,6 +2672,17 @@
         }
       },
       "required": ["pursuitStage"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_identified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["laterKind", "ticketIds"]
     },
     {
       "properties": {

@@ -364,6 +364,117 @@ async function checkLampsShine() {
   return shots;
 }
 
+/** A red lamp stands on a floor: a smooth floor shows it in the sky's place, a rough one is left as it was. */
+async function checkStreetMirror() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { vec4 } = await import("./src/gpu/shader.ts");
+  const { readPixels } = await import("./src/render/renderer.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { StreetMirror } = await import("./src/world/streetMirror.ts");
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias: true });
+  await r.init();
+  const [width, height] = [512, 256];
+  r.setSize(width, height);
+  const composer = new FrameComposer(r);
+  const mirror = new StreetMirror(r, composer.target);
+  composer.streetPasses.push(mirror);
+  const sky = new gpu.RenderTarget(64, 32, {
+    type: gpu.HalfFloatType,
+    depthBuffer: false,
+    generateMipmaps: true,
+  });
+  const grey = new gpu.NodeMaterial();
+  grey.fragmentNode = vec4(0.4, 0.4, 0.4, 1);
+  grey.fog = false;
+  r.renderEnvironment(grey, sky);
+  const scene = new gpu.Scene();
+  scene.environment = sky.texture;
+  const floor = new gpu.MeshStandardMaterial({ color: 0x101010 });
+  const lamp = new gpu.MeshBasicMaterial({ color: new gpu.Color(3, 0, 0) });
+  for (const [size, at, material] of [
+    [[200, 1, 200], [0, -0.5, 0], floor],
+    [[2, 6, 0.5], [0, 3, -6], lamp],
+  ]) {
+    const box = new gpu.Mesh(new gpu.BoxGeometry(...size), material);
+    box.position.set(...at);
+    scene.add(box);
+  }
+  const camera = new gpu.PerspectiveCamera(50, 2, 0.5, 60_000);
+  camera.position.set(0, 1.5, 6);
+  camera.lookAt(0, 1, -6);
+  camera.updateMatrixWorld();
+  const shots = {};
+  for (const [name, setting, roughness] of [
+    ["smoothOff", "off", 0.05],
+    ["smooth", "high", 0.05],
+    ["wetOff", "off", 0.32],
+    ["wet", "high", 0.32],
+    ["roughOff", "off", 0.95],
+    ["rough", "high", 0.95],
+    ["leftOut", "high", 0.05],
+  ]) {
+    floor.roughness = roughness;
+    floor.mirrorsStreet = name !== "leftOut";
+    GRAPHICS.settings.streetMirror = setting;
+    mirror.update(camera, scene.environment, 1);
+    composer.begin();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
+    const px = await readPixels(r, composer.toDisplay(composer.target.texture, width, height), width, height);
+    const at = (x, z) => {
+      const p = new gpu.Vector3(x, 0, z).project(camera);
+      // The rows come from the bottom up (readPixels).
+      const [column, row] = [Math.floor(((p.x + 1) / 2) * width), Math.floor(((p.y + 1) / 2) * height)];
+      return Array.from(px.slice((row * width + column) * 4, (row * width + column) * 4 + 3));
+    };
+    shots[name] = { before: at(0, -3), aside: at(3.5, -3) };
+  }
+  return shots;
+}
+
+/** Whether a mesh that asks (src/gpu/occlusion.ts) is told that it shows: beside a wall, behind it, half behind it, and beside it again. */
+async function checkOcclusion() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const results = [];
+  for (const antialias of [false, true]) {
+    const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias });
+    await r.init();
+    r.setSize(64, 64);
+    const composer = new FrameComposer(r);
+    const scene = new gpu.Scene();
+    const camera = new gpu.PerspectiveCamera(60, 1, 0.5, 60_000);
+    const sight = new gpu.OcclusionQuery();
+    sight.camera = camera;
+    const material = new gpu.MeshBasicMaterial({ color: 0x3366ff });
+    for (const x of [-3, 3]) {
+      const water = new gpu.Mesh(new gpu.BoxGeometry(2, 2, 2), material);
+      water.position.set(x, 0, -30);
+      water.renderOrder = 20;
+      water.occlusion = sight;
+      scene.add(water);
+    }
+    // Made after the water and farther along the list: only the order drawn in lets it hide the water.
+    const wall = new gpu.Mesh(new gpu.BoxGeometry(12, 12, 1), new gpu.MeshBasicMaterial({ color: 0x888888 }));
+    scene.add(wall);
+    const seen = [];
+    for (const x of [30, 0, 6, 30]) {
+      wall.position.set(x, 0, -10);
+      for (let i = 0; i < 3; i++) {
+        composer.begin();
+        composer.drawWorld(scene, camera, true);
+        await r.device.queue.onSubmittedWorkDone();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      seen.push(sight.seen);
+    }
+    sight.dispose();
+    results.push(seen);
+  }
+  return results;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -397,12 +508,29 @@ try {
   // The grain moves a pixel by a few steps.
   assert.ok(Math.abs(plain.lamp[0] - shaded.lamp[0]) < 8, `lamp: ${lamps}`);
   assert.ok(shaded.wall[0] < plain.wall[0] - 15, `wall by the lamp: ${lamps}`);
+  const mirror = await browser.evaluate(`(${checkStreetMirror.toString()})()`);
+  const seen = JSON.stringify(mirror);
+  const redder = ({ before: [r, g] }) => r - g;
+  const apart = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+  assert.ok(redder(mirror.smooth) > redder(mirror.smoothOff) + 60, `a lamp in a smooth floor: ${seen}`);
+  assert.ok(redder(mirror.wet) > redder(mirror.wetOff) + 20, `a lamp in a wet floor: ${seen}`);
+  // The grain moves a pixel by a few steps.
+  assert.ok(apart(mirror.rough.before, mirror.roughOff.before) < 8, `a rough floor: ${seen}`);
+  assert.ok(
+    apart(mirror.leftOut.before, mirror.smoothOff.before) < 8,
+    `a floor that mirrors no street: ${seen}`,
+  );
+  assert.ok(apart(mirror.smooth.aside, mirror.smoothOff.aside) < 8, `the sky beside the lamp: ${seen}`);
+  const occlusion = await browser.evaluate(`(${checkOcclusion.toString()})()`);
+  for (const seen of occlusion) assert.deepEqual(seen, [true, false, true, true], "hidden meshes");
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded } }) + "\n");
+  process.stdout.write(
+    JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded }, mirror, occlusion }) + "\n",
+  );
 } finally {
   await browser.close();
 }

@@ -662,6 +662,9 @@ struct Game {
     // is off or through the API, and a call every 9 s would grow the queue for good.
     void speak(Speech line);
     static constexpr size_t speechKept = 8;
+    // The police sirens heard where the camera follows (Police::sirens): the player's car, or the player on
+    // foot, looking the way the view looks. Sound plays the nearest two; the API's state reports them.
+    vector<Police::Siren> sirens() const;
     // The post at the end of the day (traffic.ts deliverNotices): the 出頭通知書 turn their records caught,
     // their points and 反則金 counted (violation_cited via post). The records it delivered.
     vector<int> deliverNotices();
@@ -870,7 +873,6 @@ struct Game {
     // taken) and goes back.
     void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
     void closeTicket();
-    Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
     struct Stood {

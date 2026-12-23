@@ -313,6 +313,7 @@ import { AutoExposure } from "./world/autoExposure";
 import { LensFlare } from "./world/lensFlare";
 import { ContactShade } from "./world/contactShade";
 import { StreetAir } from "./world/streetAir";
+import { StreetMirror } from "./world/streetMirror";
 import { StreetBounce } from "./world/streetBounce";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
@@ -927,9 +928,11 @@ async function main(): Promise<void> {
   const contactShade = new ContactShade(renderer, composer.target);
   // 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade.
   const streetBounce = new StreetBounce(renderer, composer.target, scene);
+  // 街の映り込み: what the picture shows, in wet roads, glass and paint, in the place of the sky.
+  const streetMirror = new StreetMirror(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // light between the buildings is put right, the gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(streetBounce, contactShade, streetAir, bloom, lensFlare, blur);
+  // light between the buildings is put right, the gaps lose their skylight, smooth things reflect the street as it now is, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetBounce, contactShade, streetMirror, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
   // 明るさの自動調整: the exposure follows the street in the picture, as a camera's does.
   const autoExposure = new AutoExposure(renderer);
@@ -949,6 +952,7 @@ async function main(): Promise<void> {
       sky: env.hemi,
       hasShadows: renderer.shadowMap.enabled,
     });
+    streetMirror.update(camera, scene.environment, scene.environmentIntensity);
     streetAir.update(camera, {
       sun: env.sun,
       hasShadows: renderer.shadowMap.enabled,
@@ -6733,6 +6737,8 @@ async function main(): Promise<void> {
   let playerThrottle = 0;
   /** How far (m) from the car the street a pull-over is judged on may lie. */
   const STOP_SITE_REACH_M = 15;
+  /** The police radio's line through speechSynthesis (no spatial voice): a little quicker and quieter. */
+  const RADIO_FALLBACK = { rate: 1.1, volume: 0.6 } as const;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
   const stopSite = (): StopSite => {
     const p = vehicle.position();
@@ -6864,8 +6870,8 @@ async function main(): Promise<void> {
       }
       const u = localUtterance(i18n.t(key, params));
       if (!u) return;
-      u.rate = 1.1;
-      u.volume = 0.6;
+      u.rate = RADIO_FALLBACK.rate;
+      u.volume = RADIO_FALLBACK.volume;
       speechSynthesis.speak(u);
     },
     rotor: (on, anchor) => audio.spatial.siren(pursuitScene.heli, on, anchor, "rotor"),
