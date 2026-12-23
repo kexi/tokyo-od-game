@@ -1606,7 +1606,13 @@ void Automation::shoot() {
     prepareRenderer();
     const auto frame = game->frame();
     syncGround(frame.camera.eye);
-    keepShots(*renderer, *scene, *game, frame, fullHD.width, fullHD.height);
+    // At the size the window draws (display() reads it the same way). Why not fullHD always: at any other
+    // resolution the renderer's targets and the window's drawable would be made for 1080p and then again for
+    // the window on the next frame, which keepShots draws at the window's size to avoid.
+    int w = fullHD.width, h = fullHD.height;
+    if (window)
+        std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
+    keepShots(*renderer, *scene, *game, frame, w, h);
 }
 void Automation::display() {
     if (!window || done)

@@ -1297,7 +1297,6 @@ void Game::tick(float dt) {
         far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
-    historyTime -= dt;
     if (statusTime <= 0) {
         statusTime = .155f;
         environmentUpdate();
@@ -1340,8 +1339,8 @@ void Game::tick(float dt) {
                            {"pilot", automatic},
                            {"tickets", tickets.size()}});
     }
-    if (historyTime <= 0) {
-        historyTime = 1.f / replayHz;
+    if (--historyTicks <= 0) {
+        historyTicks = frequency / replayHz;
         replay.push_back(frame());
         if (replay.size() > size_t(replayFrames))
             replay.pop_front();

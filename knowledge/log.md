@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-4 のレビュー対応）。録画の間隔が float の端数で 13 tick ごと（約 26 秒）になっていたのを tick の数で 12 tick ごと（10 Hz・24 秒）に直し、計上した直後に tick を進めずに開いた記録が丸めで「再生できない」になる上限を直した、と訂正として記録。`keptShot` と全 tick の再生可否を drive-tests に足した。[Mac 版の描画](metal-desktop.md) に計測の経路（API の `--serve --window`、1080p）と、`Automation::shoot` を窓の大きさで描くよう直したことを追記。
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-4）。違反の瞬間の画面（shots/<key>.jpg、480 × 270・品質 0.7 を violationReview.ts から）とリプレイで見る（直近 24 秒の録画、6 秒前から）を移した。③ B2 の台帳との統合（`Ticket::key`、台帳の綴りでの読み戻し）も記録。[Mac 版の描画](metal-desktop.md) に追加描画の計測（描画と読み戻し 9.6〜28 ms、JPEG 約 4 ms・40 KB）と判断を追記。
 - **Update**: [Mac 版の警察](mac-police.md) と [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 と ③ B2 の合流のレビュー対応）。翌日へは記録を消さず history へ移すこと、起動をまたぐ key は違反の記録が持つことに直し、Notice・Uncaught のまま翌日へ行った記録は後から cite できない（B4・④ の前提）ことを足した。cite・noticeTicket の後の保存、刑事の `fine: null` の読み、key の形でない行を読めない行に回すことを drive-tests で確かめた。
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 に main の ③ B2 を取り込み）。記録の状態と検挙者を台帳の `Ticket::Status`・`Detector` 1 つにまとめ、RecordRules.cmake の `record::Status`・`record::Detector` と `statusLine` を消した。台帳の整数 `id` と履歴の文字列 `key` を分け、保存の `absorbedBy` は吸収した記録の key にした。`cite` などの台帳の変化でも履歴を書く。drive-tests・api-review で確かめた。

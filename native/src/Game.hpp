@@ -535,6 +535,7 @@ struct Game {
     // the Web's 5 minutes (replay.ts) or its clip per violation: the map round a far place is not kept to
     // draw it again (② keeps those for a batch of its own, once the frames' memory is measured).
     static constexpr int replayFrames = 240, replayHz = 10;
+    static_assert(frequency % replayHz == 0, "the recording takes a frame every whole number of ticks");
     // Where a record's picture is kept, empty with no shotFolder.
     fs::path shotPath(const Ticket& record) const;
     // The desktop kept the picture of the record of `key` (snapshot, so 違反の記録 draws it).
@@ -682,7 +683,10 @@ struct Game {
     // left lane, the way it runs, held; else the nearest street.
     void replaceOnRoad();
     double pendingTicks = 0;
-    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0;
+    // Ticks until the recording's next frame. Why not a float countdown of 1 / replayHz s: 0.1 less 12 ×
+    // 1/120 in float leaves a sliver above 0, so a frame came every 13 ticks (9.2 Hz, 26 s for 240 frames).
+    int historyTicks = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
     // The direction the camera looks along (heading), as frame() places it.

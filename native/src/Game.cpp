@@ -466,6 +466,7 @@ void Game::setLive(Live live) {
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     replay.clear();
+    historyTicks = 0;
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
     // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
@@ -740,6 +741,7 @@ void Game::nextDay() {
     // the title, would leave its replay for the road without the start (and the desktop builds the new
     // day's City, whose survey the old frames were not drawn on).
     replay.clear();
+    historyTicks = 0;
     replayTime = 0;
     violations.clear();
     forgetSignals();

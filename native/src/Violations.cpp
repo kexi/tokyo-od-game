@@ -378,10 +378,13 @@ bool Game::replayable(const Ticket& record) const {
     const bool thisRun = record.session == Trace::id();
     if (!thisRun || replay.empty() || dayEndOpen() || onTitle())
         return false;
-    // main.ts: r.at within recorder.start … recorder.end. The last frame may be up to one step older
-    // than a record booked just after it was taken.
-    const float step = 1.f / replayHz;
-    return record.seconds >= replay.front().clock && record.seconds <= replay.back().clock + step;
+    // main.ts: r.at within recorder.start … recorder.end. A record booked between frames is at most
+    // frequency / replayHz - 1 ticks past the last one (a frame every frequency / replayHz ticks); the end
+    // is a whole tick beyond that. Why not end on that last tick: `seconds` and the frames' clocks are
+    // floats of the ticks, and a record booked on it could fall outside by their rounding.
+    constexpr int gapTicks = Game::frequency / replayHz;
+    const float end = replay.back().clock + float(gapTicks) / frequency;
+    return record.seconds >= replay.front().clock && record.seconds <= end;
 }
 std::optional<size_t> Game::replayFrame(const Ticket& record) const {
     if (!replayable(record))

@@ -5593,6 +5593,83 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
         require(offered && game.screen == Screen::Replay,
                 "a record opened straight from the road after a page on the title is replayable");
     }
+    // The recording takes a frame every frequency / replayHz ticks, so its 240 frames span the 24 s the
+    // button names. And a record booked at any tick (`seconds` as it stands, with no tick after it) is in
+    // the recording, over a minute of ticks: every phase between two frames, at clocks whose floats round
+    // differently.
+    {
+        Game game(catalog, city);
+        game.prefs.traffic = false;
+        game.action(Action::Start);
+        Ticket now;
+        now.session = Trace::id();
+        int missed = 0;
+        for (int i = 0; i < 60 * Game::frequency; ++i) {
+            game.update(1.f / Game::frequency);
+            now.seconds = game.seconds;
+            missed += !game.replayable(now) || !game.replayFrame(now);
+        }
+        require(missed == 0, "a record booked at any tick is replayable with no tick after it");
+        const auto& recording = game.recording();
+        const float step = 1.f / Game::replayHz, tick = 1.f / Game::frequency;
+        bool even = recording.size() == size_t(Game::replayFrames);
+        for (size_t i = 1; i < recording.size(); ++i)
+            even = even && std::abs(recording[i].clock - recording[i - 1].clock - step) < tick / 2;
+        require(even, "the recording keeps a frame every 1 / replayHz s, replayFrames of them");
+    }
+    // Booked at any tick between two frames and opened with no tick after it (the phone's page stops the
+    // world, and its 走行記録 leads to 違反の記録): the record is replayable, and its replay opens. Then it
+    // stays so for the 24 s, and not past them.
+    for (int offset = 0; offset <= Game::frequency / Game::replayHz; ++offset) {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.action(Action::Start);
+        drive(game, 2);
+        for (int i = 0; i < offset; ++i)
+            game.update(1.f / Game::frequency);
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Review);
+        const bool booked = game.tickets.size() == 1 && game.replayable(game.tickets[0]);
+        game.action(Action::ReplayRecord, 0);
+        require(booked && game.screen == Screen::Replay,
+                ("a record booked at tick " + std::to_string(offset) +
+                 " past a frame is replayable with no tick after it")
+                    .c_str());
+        game.action(Action::Back);
+        drive(game, 23.5f);
+        const bool kept = game.replayable(game.tickets[0]);
+        drive(game, 1);
+        require(kept && !game.replayable(game.tickets[0]),
+                "a record stays replayable for the recording's 24 s and no longer");
+    }
+    // The desktop's picture, once kept, marks the record (on the road, or moved to history by 翌日へ
+    // before the frame was drawn: 1 日の終わり covers it), so 違反の記録 draws it without a restart.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = true;
+        game.shotFolder = folder / "shots";
+        game.action(Action::Start);
+        drive(game, 2);
+        game.driver.speed = 5;
+        game.action(Action::Phone);
+        game.action(Action::Back);
+        const auto key = game.tickets.at(0).key;
+        const bool before = game.tickets[0].snapshot;
+        game.keptShot(key);
+        require(!before && game.tickets[0].snapshot, "a kept picture marks the day's record");
+        game.tickets[0].snapshot = false;
+        game.action(Action::NextDay);
+        game.action(Action::NextDay);
+        const bool moved = game.tickets.empty() && !game.history.empty() && game.history.back().key == key &&
+                           !game.history.back().snapshot;
+        game.keptShot(key);
+        require(moved && game.history.back().snapshot, "a kept picture marks the record moved to history");
+    }
 
     // The pictures on disk: read back by their files, dropped with the records past KEEP, others' kept.
     {
