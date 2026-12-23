@@ -25,6 +25,7 @@ class AtlasTiles;
 struct ToolbarPicture;
 struct StampPictures;
 struct ShotPictures;
+struct TicketPictures;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -54,8 +55,10 @@ class Overlay {
     void forgetGame() {
         stampPictures.reset();
         shotPictures.reset();
+        ticketPictures.reset();
         dayEndShown = false;
         reviewShown = false;
+        ticketShown = false;
     }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
@@ -77,6 +80,8 @@ class Overlay {
     std::shared_ptr<StampPictures> stampPictures;
     // 違反の記録's pictures read from their files (Overlay.cpp).
     std::shared_ptr<ShotPictures> shotPictures;
+    // 交通切符 as last drawn (Overlay.cpp).
+    std::shared_ptr<TicketPictures> ticketPictures;
     int toolbarRedraws = 0;
     // 1 日の終わり was drawn last time, so day_end_drawn is logged already: once each time it opens, as
     // stamp_drawn. Why not key it by Game::dayEndAt: two day ends opened with no time between (a script,
@@ -84,6 +89,8 @@ class Overlay {
     bool dayEndShown = false;
     // 違反の記録 was drawn last time, so review_drawn is logged already (once each time it opens).
     bool reviewShown = false;
+    // 交通切符 was drawn last time, so ticket_drawn is logged already (once each time it opens).
+    bool ticketShown = false;
     struct Painter;
 };
 } // namespace tokyo

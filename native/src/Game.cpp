@@ -5,6 +5,7 @@
 #include "Optics.hpp"
 #include "SanctionRules.hpp"
 #include "StampRules.hpp"
+#include "TicketForm.hpp"
 #include "TreeRules.hpp"
 #include "Violations.hpp"
 #include "Wording.hpp"
@@ -91,7 +92,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"toolbar", Action::Toolbar},
                                           {"course", Action::Course},
                                           {"review", Action::Review},
-                                          {"replayRecord", Action::ReplayRecord}};
+                                          {"replayRecord", Action::ReplayRecord},
+                                          {"ticket", Action::ViewTicket}};
 
 namespace {
 string describeAction(Action action) {
@@ -395,7 +397,8 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 }
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
-    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen()) {
+    const bool ticketHeld = screen == Screen::Ticket && ticketView.mustAccept;
+    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen() || ticketHeld) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
@@ -705,6 +708,48 @@ void Game::openReview() {
     // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.
     selected = std::max(0, rows() - reviewCards);
 }
+void Game::showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by) {
+    if (records.empty())
+        return;
+    const auto from = screen;
+    const int page = selected;
+    ticketView.records = std::move(records);
+    ticketView.mustAccept = mustAccept;
+    ticketView.by = by;
+    ticketView.part = 0;
+    ticketView.stops =
+        ticketStops(layTicket(buildTicket(ticketView.records)), ticketWindowHeight(mustAccept));
+    setScreen(Screen::Ticket);
+    ticketView.from = from;
+    ticketView.page = page;
+}
+bool Game::ticketOffered(const Ticket& record) const {
+    return screen == Screen::Review && !dayEndOpen() && ticketable(record);
+}
+bool Game::issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detector by) {
+    vector<Ticket> chosen;
+    for (const int id : ids)
+        if (const auto* t = ticket(id))
+            chosen.push_back(*t);
+    if (chosen.empty())
+        return false;
+    showTicket(std::move(chosen), mustAccept, by);
+    return true;
+}
+void Game::closeTicket() {
+    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed).
+    if (ticketView.mustAccept)
+        for (const auto& t : ticketView.records)
+            if (t.id > 0)
+                cite(t.id, ticketView.by);
+    ticketView.records.clear();
+    ticketView.stops.clear();
+    ticketView.mustAccept = false;
+    ticketView.by = Ticket::Detector::None;
+    setScreen(ticketView.from);
+    if (ticketView.from == Screen::Review)
+        selected = ticketView.page;
+}
 vector<DayRow> Game::dayRecord() const {
     int fines = 0;
     for (const auto& t : tickets)
@@ -801,6 +846,20 @@ void Game::action(Action a, int n) {
     }
     if (onAtlas() && mapAction(a, n))
         return;
+    // 交通切符 takes ↑ ↓ and its own button alone: 切符を受け取る (Accept), and 戻る (Back, Esc) when it
+    // need not be taken (main.ts: the roadside's ticket cancels no Esc).
+    if (screen == Screen::Ticket) {
+        const bool scrolls = a == Up || a == Down;
+        if (scrolls) {
+            const int last = std::max(0, int(ticketView.stops.size()) - 1);
+            ticketView.part = clamp(ticketView.part + (a == Down ? 1 : -1), 0, last);
+            return;
+        }
+        const bool closes = a == Accept || ((a == Back || a == Pause) && !ticketView.mustAccept);
+        if (closes)
+            closeTicket();
+        return;
+    }
     if (a == Accept) {
         switch (screen) {
         case Screen::Locations:
@@ -839,6 +898,8 @@ void Game::action(Action a, int n) {
             return;
         case Screen::DayEnd:
             action(NextDay);
+            return;
+        case Screen::Ticket:
             return;
         }
     }
@@ -944,6 +1005,15 @@ void Game::action(Action a, int n) {
         replayTime = (float(*from) + .5f) / replayHz;
         previous = Screen::Road;
         setScreen(Screen::Replay);
+        break;
+    }
+    case ViewTicket: {
+        // 違反の記録's card alone asks for it, with the record's number in records() (ticketOffered).
+        const auto all = records();
+        const bool known = n >= 0 && n < int(all.size());
+        if (!known || !ticketOffered(all[size_t(n)]))
+            break;
+        showTicket({all[size_t(n)]}, false, Ticket::Detector::None);
         break;
     }
     case Credits:
@@ -1261,6 +1331,7 @@ void Game::action(Action a, int n) {
     case Appear: {
         if (!penalty)
             break;
+        const size_t before = tickets.size();
         auto ticket = charge(*penalty);
         // Both ways caught by the 駐車監視員 (parking). Why not the Web's: there only the 放置違反金
         // (traffic.ts chargeOwner) is caught "parking", and the 出頭 goes through book() and stays 未検挙
@@ -1281,6 +1352,14 @@ void Game::action(Action a, int n) {
         walking = false;
         driver.occupants = 1;
         setScreen(Screen::Road);
+        // The 出頭 hands the driver the record's 青切符, taken before driving on. The Mac's own: the Web's
+        // #parking-appear books it and no more, and its ticket comes at a roadside stop alone, which the
+        // Mac has no patrol for yet. The 放置違反金 (Pay) is an order to the owner, with no ticket.
+        const bool booked = a == Appear && tickets.size() > before;
+        if (booked) {
+            const int id = tickets.back().id;
+            issueTicket(std::span(&id, 1), true, Ticket::Detector::Parking);
+        }
         break;
     }
     default:
