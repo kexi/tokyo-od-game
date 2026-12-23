@@ -43,6 +43,7 @@ import { type RoadLine, type Segment } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, widthBoundsOf } from "../src/world/roadTiles.ts";
 import { isAllDay, readTime } from "../src/time/ruleTime.ts";
 import { ROAD_LANES_COLUMN } from "../src/world/roadLanesData.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 import { classify, type Klass, laneZero, mergeBands, offCentreLanes, type Ruling } from "./streetBands.ts";
 import { DATA_DIR, gameStreetGraph, gsiTileReader, regulationReader, roadTileOf } from "./gameStreets.ts";
@@ -535,18 +536,19 @@ for (const c of siteChunks) groups.set(tileKeyOf(c), [...(groups.get(tileKeyOf(c
 
 for (const [key, focus] of groups) {
   const [cx, cy] = key.split("-").map(Number);
-  const streets: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   let isMissing = false;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const lines = await streetsOf(cx + dx, cy + dy);
       if (lines === null) isMissing = true;
-      else streets.push(...lines);
+      else ofTiles.push(...lines);
     }
   if (isMissing) {
     skipped += focus.length;
     continue;
   }
+  const streets = stitchTileSeams(ofTiles);
   const lat = tileYToLat(cy + 0.5, ROAD_TILE_ZOOM);
   const lon = tileXToLon(cx + 0.5, ROAD_TILE_ZOOM);
   const near = files.chunks.filter((c) => {

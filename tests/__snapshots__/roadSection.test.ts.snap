@@ -2,10 +2,10 @@
 
 exports[`the sections at three places (frozen tiles of tests/fixtures/sign-placement) > gives the pinned spread of lane counts and their evidence at 丸の内 1`] = `
 {
-  "jartic 1": 67,
-  "jartic 2": 25,
+  "jartic 1": 64,
+  "jartic 2": 27,
   "jartic 3": 1,
-  "jartic 5": 4,
+  "jartic 5": 5,
   "osm 1": 15,
   "osm 2": 1,
   "width 1": 218,
@@ -15,8 +15,9 @@ exports[`the sections at three places (frozen tiles of tests/fixtures/sign-place
 
 exports[`the sections at three places (frozen tiles of tests/fixtures/sign-placement) > gives the pinned spread of lane counts and their evidence at 渋谷 1`] = `
 {
-  "jartic 1": 27,
+  "jartic 1": 26,
   "jartic 2": 10,
+  "jartic 3": 1,
   "osm 1": 18,
   "osm 2": 1,
   "width 1": 349,
@@ -27,8 +28,10 @@ exports[`the sections at three places (frozen tiles of tests/fixtures/sign-place
 
 exports[`the sections at three places (frozen tiles of tests/fixtures/sign-placement) > gives the pinned spread of lane counts and their evidence at 芝公園 1`] = `
 {
-  "jartic 1": 53,
-  "jartic 2": 15,
+  "jartic 1": 52,
+  "jartic 2": 14,
+  "jartic 3": 1,
+  "jartic 4": 1,
   "jartic 5": 1,
   "osm 1": 17,
   "osm 2": 1,

@@ -20,6 +20,8 @@ export type GraphicsSettings = {
   bloom: "off" | "low" | "high";
   /** The sun's ghosts, halo and starburst when it is seen (and the lamps' ghosts at night). */
   lensFlare: "off" | "on";
+  /** フィルムの質感: colour fringes, darker corners, grain and the red glow round bright lights (render/lens.ts). */
+  film: "off" | "on";
   /** Shafts of sunlight between the buildings, lamps glowing in the haze and rain (streetAir.ts). */
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
@@ -140,6 +142,14 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
   {
     key: "lensFlare",
     label: "graphics.lensFlare",
+    options: [
+      { value: "on", label: "graphics.on" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "film",
+    label: "graphics.film",
     options: [
       { value: "on", label: "graphics.on" },
       { value: "off", label: "graphics.off" },
@@ -315,6 +325,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     bloom: "high",
     streetAir: "high",
     lensFlare: "on",
+    film: "on",
     grading: "on",
     reflections: "high",
     windows: "rooms",
@@ -338,6 +349,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     bloom: "high",
     streetAir: "high",
     lensFlare: "on",
+    film: "on",
     grading: "on",
     reflections: "high",
     windows: "rooms",
@@ -361,6 +373,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     bloom: "low",
     streetAir: "low",
     lensFlare: "off",
+    film: "on",
     grading: "on",
     reflections: "low",
     windows: "lit",
@@ -384,6 +397,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     bloom: "off",
     streetAir: "off",
     lensFlare: "off",
+    film: "off",
     grading: "off",
     reflections: "off",
     windows: "flat",

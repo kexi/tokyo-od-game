@@ -990,6 +990,7 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         for (const auto& row : police.at(list))
             warpPlaces.push_back({display(row.at(2).get<string>()), kind, "", "", row.at(1).get<double>(),
                                   row.at(0).get<double>()});
+    orbis = orbis::parse(police.value("orbis", Json::array()));
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
     // The expressway's spots last, found by 高速 / 都市高速 / expressway too (main.ts expresswayPlaces);
@@ -1280,6 +1281,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildDeckPiers(source.supports);
     buildWalkways();
     buildRetainingWalls();
+    // On the finished graph (its chains and the hour's lanes). Before the street furniture, which does not
+    // keep off the devices: their feet are not reserved yet.
+    orbis = orbis::plan(*this, catalog.orbis, radius);
     // The 電柱 come before the posts, from what the hour leaves alone: the posts follow the hour's
     // closures and one-way, and this City is rebuilt round the same centre every 5 minutes. They are
     // planned against no posts (an empty StreetPlan); the posts keep off them instead (StreetPlan.cpp).

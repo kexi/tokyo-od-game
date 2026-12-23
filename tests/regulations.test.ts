@@ -423,3 +423,71 @@ describe("the side of a one-sided JARTIC 81 (片側), pavement by pavement", () 
     expect(sidesOf(row81(1, WEST, EAST, -15))).toMatchObject({ has81: true, side: undefined });
   });
 });
+
+describe("divided roads whose two carriageways GSI draws as two lines", () => {
+  /** A way of `roadlanes`: one-way with 2 lanes along its coordinates. */
+  const way = (coords: number[]) => [2, 0, 1, 0, 0, ...coords];
+  const [west, east] = [139.76, 139.762];
+  const north = 35.68;
+  const south = 35.68 - 30 * M_LAT;
+  const dirs = (lines: RoadLine[], roadlanes: number[][], oneway: number[][] = []) => {
+    const graph = new RoadGraph(lines, frame, () => {});
+    applyRegulations(graph, { ...empty(), roadlanes, oneway }, frame);
+    return graph.segments.map((seg) => seg.onewayRule?.dir ?? 0);
+  };
+  // Driving on the left, eastbound traffic keeps the north side.
+  const eastbound = way([west, north, east, north]);
+  const westbound = way([east, south, west, south]);
+
+  it("runs each carriageway the way its OSM one-way runs, all day", () => {
+    const lines = [street(north), street(south)];
+    expect(dirs(lines, [eastbound, westbound])).toEqual([1, -1]);
+    const graph = new RoadGraph(lines, frame, () => {});
+    applyRegulations(graph, { ...empty(), roadlanes: [eastbound, westbound] }, frame);
+    graph.setClock(at(3 * 60));
+    expect(graph.segments.map((seg) => seg.oneway)).toEqual([1, -1]);
+  });
+
+  it("leaves a one-way without an opposite carriageway on its right two-way", () => {
+    expect(dirs([street(north)], [eastbound])).toEqual([0]);
+    // The two would keep right: not one divided road.
+    const [wrongNorth, wrongSouth] = [way([east, north, west, north]), way([west, south, east, south])];
+    expect(dirs([street(north), street(south)], [wrongNorth, wrongSouth])).toEqual([0, 0]);
+  });
+
+  it("leaves one GSI line that OSM draws as two carriageways two-way", () => {
+    const [up, down] = [north + 4 * M_LAT, north - 4 * M_LAT];
+    const ways = [way([west, up, east, up]), way([east, down, west, down])];
+    expect(dirs([street(north, 22)], ways)).toEqual([0]);
+    // Also where the line lies on one of the two and the other is past its width.
+    const beside = [eastbound, way([east, north - 8 * M_LAT, west, north - 8 * M_LAT])];
+    expect(dirs([street(north, 9)], beside)).toEqual([0]);
+  });
+
+  it("does not take a narrow street for a carriageway", () => {
+    expect(dirs([street(north, 4.3), street(south, 4.3)], [eastbound, westbound])).toEqual([0, 0]);
+  });
+
+  it("keeps JARTIC's direction where it gives one", () => {
+    const against = [...T(0, 1440), east, north, west, north];
+    expect(dirs([street(north), street(south)], [eastbound, westbound], [against])).toEqual([-1, -1]);
+  });
+
+  it("carries the direction one piece on, where OSM's way has a gap, and no further", () => {
+    const piece = (from: number, to: number): RoadLine => ({
+      ...street(north),
+      coords: [from, north, to, north],
+    });
+    const [a, b, c] = [139.762, 139.763, 139.764];
+    expect(dirs([piece(west, a), piece(a, b), piece(b, c), street(south)], [eastbound, westbound])).toEqual([
+      1, 1, 0, -1,
+    ]);
+  });
+
+  it("gives up a direction that would leave a junction no way out", () => {
+    // JARTIC runs the next piece back towards the carriageway's end.
+    const next: RoadLine = { ...street(north), coords: [east, north, 139.764, north] };
+    const back = [...T(0, 1440), 139.764, north, east, north];
+    expect(dirs([street(north), next, street(south)], [eastbound, westbound], [back])).toEqual([0, -1, -1]);
+  });
+});
