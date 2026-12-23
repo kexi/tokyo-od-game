@@ -1183,10 +1183,10 @@ void Game::action(Action a, int n) {
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
             // main.ts chargeOwner: the order's own seal with its sum, not the violation's name.
-            if (enter(ticket, 0))
+            if (enter(ticket, 0, std::nullopt, Ticket::Detector::Parking))
                 stamp(stampRules::parkingFineWord, grouped(ticket.fine) + stampRules::yenWord);
         } else
-            book(ticket, 0);
+            book(ticket, 0, std::nullopt, Ticket::Detector::Parking);
         penalty.reset();
         walking = false;
         driver.occupants = 1;

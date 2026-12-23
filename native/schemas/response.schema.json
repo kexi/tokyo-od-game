@@ -1234,6 +1234,16 @@
         "violations": {
           "type": "integer"
         },
+        "uncaught": {
+          "description": "Records of this drive nobody caught yet (the ledger's uncaught; they count no points). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pendingPoints": {
+          "description": "Points of the records photographed and waiting for the 出頭通知書 (the ledger's notice). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
         "lastViolation": {
           "type": "string"
         },
@@ -1254,6 +1264,19 @@
             "criminal": {
               "description": "非反則行為: a criminal fine instead of a 反則金 (fine is then 0).",
               "type": "boolean"
+            },
+            "id": {
+              "description": "The ledger's id of the record, 1 on from the first of the run (the logs' ticketId). Older traces omit it.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "description": "The ledger (src/game/traffic.ts ViolationStatus): caught counts its points and 反則金, notice waits for the post, uncaught counts nothing. Older traces omit it.",
+              "enum": ["uncaught", "caught", "notice"]
+            },
+            "by": {
+              "description": "Who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road. none while uncaught. Older traces omit it.",
+              "enum": ["none", "spot", "patrol", "accident", "parking"]
             }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],

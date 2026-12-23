@@ -1265,7 +1265,10 @@ Json Automation::state() const {
                       {"fine", ticket.fine},
                       {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
                       {"article", ticket.article},
-                      {"criminal", ticket.criminal}};
+                      {"criminal", ticket.criminal},
+                      {"id", ticket.id},
+                      {"status", statusName(ticket.status)},
+                      {"by", detectorName(ticket.by)}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -1395,6 +1398,8 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"uncaught", g.uncaught()},
+            {"pendingPoints", g.pendingPoints()},
             {"stamp", stampState(g)},
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},

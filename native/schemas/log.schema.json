@@ -802,6 +802,27 @@
     "kmh": {
       "type": "number"
     },
+    "ticketId": {
+      "description": "violation, violation_cited, violation_noticed: the ledger's id of the record, 1 on from the first of the run.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "ticketStatus": {
+      "description": "violation: the ledger's status as it was recorded (src/game/traffic.ts ViolationStatus).",
+      "enum": ["uncaught", "caught", "notice"]
+    },
+    "by": {
+      "description": "violation_cited, violation_noticed: who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road.",
+      "enum": ["none", "spot", "patrol", "accident", "parking"]
+    },
+    "via": {
+      "description": "violation_cited: on the spot, or by the post a 出頭通知書 came with.",
+      "enum": ["spot", "post"]
+    },
+    "totalPoints": {
+      "description": "violation_cited: the points caught so far, this one included.",
+      "type": "integer"
+    },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
       "type": "string"
@@ -2272,6 +2293,28 @@
         }
       },
       "required": ["kind", "at", "points", "fine", "town", "kmh", "limit", "pilot"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["violation_cited"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by", "via", "points", "totalPoints"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["violation_noticed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by"]
     },
     {
       "properties": {
