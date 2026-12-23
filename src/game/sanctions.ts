@@ -48,9 +48,13 @@ const SUSPENSION: Array<{ steps: Array<[number, number]>; revoke: number }> = [
 /** Days a 停止処分者講習 takes off a suspension (優良な成績で: 30→29, 60→30 …; game: the best case). */
 const SHORTENED: Record<number, number> = { 30: 29, 60: 30, 90: 45, 120: 60, 150: 70, 180: 80 };
 
+/** Years before a revoked driver may take the test again (欠格期間), by 前歴 (0, 1, 2+). */
+const REVOCATION_YEARS = [1, 2, 3];
+
 export function decideSanction(points: number, prior: number): Sanction {
-  const table = SUSPENSION[Math.min(prior, 3)];
-  if (points >= table.revoke) return { kind: "revocation", years: 1 + Math.min(prior, 2) };
+  const table = SUSPENSION[Math.min(prior, SUSPENSION.length - 1)];
+  if (points >= table.revoke)
+    return { kind: "revocation", years: REVOCATION_YEARS[Math.min(prior, REVOCATION_YEARS.length - 1)] };
   let days = 0;
   for (const [from, d] of table.steps) if (points >= from) days = d;
   return days > 0 ? { kind: "suspension", days, shortened: SHORTENED[days] ?? 0 } : { kind: "none" };

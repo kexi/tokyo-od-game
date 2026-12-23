@@ -22,6 +22,9 @@ export type PursuitEnd = "pulledOver" | "gaveUp" | "boxedIn" | "crashed" | "chec
 export const GRACE_S = 12;
 /** Pulling over is slowing down: above this after the grace, the car is going on. */
 export const FLEE_KMH = 25;
+/** Still moving above this after STILL_MOVING_GRACES graces is not pulling over either (isFleeing). */
+export const STILL_MOVING_KMH = 5;
+export const STILL_MOVING_GRACES = 2;
 /** A gap this wide is pulling away, whenever it opens. */
 export const PULL_AWAY_M = 120;
 /** Fleeing this long (s since the pursuit began) brings 緊急配備, then the helicopter and a 検問. */
@@ -142,7 +145,7 @@ export class PursuitEscalation {
 /** Not stopping: going on above FLEE_KMH after the grace, still moving at twice the grace, or pulling away. */
 export function isFleeing(elapsed: number, speedKmh: number, nearestUnit: number): boolean {
   const isGoingOn = elapsed >= GRACE_S && Math.abs(speedKmh) > FLEE_KMH;
-  const isStillMoving = elapsed >= GRACE_S * 2 && Math.abs(speedKmh) > 5;
+  const isStillMoving = elapsed >= GRACE_S * STILL_MOVING_GRACES && Math.abs(speedKmh) > STILL_MOVING_KMH;
   const isPullingAway = nearestUnit > PULL_AWAY_M && nearestUnit < Infinity;
   return isGoingOn || isStillMoving || isPullingAway;
 }

@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「デスクトップの切替と出典（11-C）」を足した。裏の取得（Loader、作業スレッド 1 本、中心に近い順、手放す要求の扱い）、2 / F2 の写真の切替とトースト、標高表示を 6 / F6・API の elevation へ移したこと、出典画面と走行 HUD の出典（index.html #attribution を cmake で読む）。[Mac 版の描画](metal-desktop.md) のツールバーの ground を「地面」に訂正した。
 - **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
