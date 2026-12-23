@@ -1,11 +1,11 @@
 ---
 type: Reference
 title: Mac 版のバスの通行帯（専用通行帯・優先通行帯）
-description: 路線バス等専用通行帯（符号 1112）と優先通行帯（符号 24）の判定を Web の busLane.ts・busPriority.ts の形と閾値で移した記録（b10）。native の自動運転は規制が有効な時間に左端の車線を避けて車線 1 を走る（Web に無い動き）。行き先の無い自動運転も同じ。その区間は自動運転中だけ通行帯違反の右の車線に数えない（native だけ）。黄色の線の区間と重なる所（左折の直後・車線が増える継ぎ目・壁の戻し）の扱い、優先通行帯でバスが来てから出る形を採らなかった理由（合図 3 秒と半車線の移動が 5 秒に収まらない）、Web と違う所、確かめた結果、規制が有効な時刻に交差点の渋滞で解除される行程の原因。
+description: 路線バス等専用通行帯（符号 1112）と優先通行帯（符号 24）の判定を Web の busLane.ts・busPriority.ts の形と閾値で移した記録（b10）。native の自動運転は規制が有効な時間に左端の車線を避けて車線 1 を走る（Web に無い動き）。行き先の無い自動運転も同じ。その区間は自動運転中だけ通行帯違反の右の車線に数えない（native だけ）。黄色の線の区間と重なる所（左折の直後・車線が増える継ぎ目・壁の戻し）の扱い、優先通行帯でバスが来てから出る形を採らなかった理由（合図 3 秒と半車線の移動が 5 秒に収まらない）、Web と違う所、確かめた結果、規制が有効な時刻に交差点の渋滞で解除される行程の原因。判定が左端に数える間は自動運転を BUS_LANE_MIN_KMH 以下に抑えること（native だけ）。
 tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-23T19:45:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-23T21:15:00Z }
 verified:
   - { by: "process:check-mac-routes-b10-r2", at: 2026-12-23T19:05:00Z }
   - { by: "process:check-mac-weather-b10-r2", at: 2026-12-23T19:12:00Z }
@@ -13,6 +13,12 @@ verified:
   - { by: "process:check-mac-trips-b10-r2", at: 2026-12-23T19:24:00Z }
   - { by: "process:test-mac-b10-r2", at: 2026-12-23T19:35:00Z }
   - { by: "process:lint-mac-b10-r2", at: 2026-12-23T19:41:00Z }
+  - { by: "process:test-mac-b10-r3", at: 2026-12-23T20:57:00Z }
+  - { by: "process:lint-mac-b10-r3", at: 2026-12-23T21:04:00Z }
+  - { by: "process:check-mac-routes-b10-r3", at: 2026-12-23T21:05:00Z }
+  - { by: "process:check-mac-weather-b10-r3", at: 2026-12-23T21:11:00Z }
+  - { by: "process:measure-offline-routes-b10-r3", at: 2026-12-23T21:11:00Z }
+  - { by: "process:check-mac-trips-b10-r3", at: 2026-12-23T21:04:00Z }
 sources:
   - { resource: src/rules/street/busLane.ts }
   - { resource: src/rules/street/busPriority.ts }
@@ -107,4 +113,7 @@ sources:
 - **走行（check-mac-routes）**: 台本の時刻（13:00）の 8 経路は有効な専用通行帯を通らなかった（`route_planned` の `busHeldM` が全部 0）。日本橋浜町の 7:00〜9:30 の区間（regs 14553-6451）を 7:46（月曜）に通る経路を 1 本足し（地図はこのワークツリーの .qa/mac/tiles に `--live` で 60 枚録った）、到着 9・違反 0・接触 0。`CheckRoute.cmake` の `BUS_HELD` で、自動運転の経路のどれかが `busHeldM > 0` であることも確かめる（この走行では 518 m）。
 - **レビューの行程を実際の地図で（4b9342db の直し、origin/main を取り込む前のビルド）**: タイルはスクラッチの写しに `--live` で録り、ワークツリーの .qa/mac/tiles は触っていない。大橋二丁目（13:00）は到着・違反 0（前は 502 秒に `busLane`）。上馬四丁目は到着・違反 0（前は `laneChange`、計画は回り道をして `busHeldM` 140 → 84 m）。勝どき二丁目（17:46）は `busLane` 0（前は 59.7 秒）、296.5 秒の接触と未到着は対照（`busLanesAt` を外した一時のビルド）でも 298.6 秒に出る。青葉台四丁目の行き先なしは 60 秒走って違反 0（`busHeldM` 346 m）。7:46・8:16 の 2 行程は上の「交差点の渋滞での解除」。
 - **前の版の最後の木で（1b562cf7 に origin/main を取り込んだ後。測った時刻は UTC）**: build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨の両方で city-routes の到着 9（同じ `BUS_HELD`）。measure-offline-routes は到着 19・違反 0（b9 の記録は 18）。東京タワー発 2-1・2-3・2-6 の壁の戻しの経路は `busHeldM` 444 m・285 m で、六本木二丁目の `busLane` 3 件は消えた。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、街路の記録・合図なし・進路変更禁止・その他の記録が全部 0。
+- **左端の速さの抑え（b10 の 2 回目のレビューの後。fe95f609）**: `checkPilotBusLane` に、左端から出発して前の車が 10〜16 km/h で 8〜12 m 先・6 km/h で 16 m 先を走る形と、静止から 1.5 m/s² で 12 m 先・1.0 m/s² で 14 m 先を発進する形（7 通り）を足した。抑えを外した一時のビルドでは 7 通りとも `busLane` が記録された（保持 3.28〜4.48 秒）。抑えると 7 通りとも記録 0、保持 0 秒。`checkPilotBusLaneYellow` の回り道の無い継ぎ目は 400 m を左端のまま走って着き、記録 0（前は `busLane` を残る課題として許していた）。
+  - `check-mac-trips` に時刻の引数（hour）を足し、専用通行帯の保持の最長も 3/4（2.25 秒）の上限に掛けた。抑えの前の木（28db8bf4 の論理に引数だけを足したビルド）と抑えた後を、同じ 1〜80 番・800 行程で比べた。7:46: 到着は晴れ・雨とも 636 で同じ、行程ごとの到着の差 0、時間が変わったのは 3 走行（1-8 の雨は 45 秒遅い。出発の 15 m 先で左端に数えられる片に 19 km/h で入り 1.5 秒抑えられ、その先の信号で 1 回待った）。記録は前後とも銀座発 14 番の進路変更禁止と 52 番の右折の合図なし（晴れ・雨で 4 件。b10 の外）だけ。17:46: 到着 620・619 で同じ、時間の変わった走行 0、記録 0。13:00（引数なし。受け入れのレシピ）: 到着 616・616、記録・合図なし・進路変更禁止・その他・街路・`rightHeld` の上限超え・接触が全部 0。専用通行帯の保持の最長は 3 つの時刻とも晴れ 0.76 秒・雨 0.89 秒（出発地 4 の同じ所。抑えに入る前の速さを落とす間）。
+  - 同じ木で build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本（219 m・518 m）。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。
 - **最後の木で（b10 のレビューの直しに origin/main 65873294 を取り込んだ後。測った時刻は UTC）**: e30ceb1f で build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）が通る。次の走行は 1 つ前の 0eda1c99（e30ceb1f との差はテストのループ変数を整数にしただけ）で測った: lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、進路変更禁止・合図なし・その他の記録・`rightHeld` の上限超えが全部 0（b9 の受け入れと同じ数）。
