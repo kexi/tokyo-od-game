@@ -1,6 +1,7 @@
 #include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
+#include "Powertrain.hpp"
 #include "Pursuit.hpp"
 #include "StampRules.hpp"
 #include "Violations.hpp"
@@ -354,9 +355,47 @@ SignalRecord Game::signalRecord(const SignalSample& sample) const {
     record.sideM = sample.road.side;
     return record;
 }
-Match Game::lawRoad(Point p, Point d) const {
+Match Game::lawLocate(Point p, Point d, std::optional<float> along) const {
     const auto& graph = city->graph;
     const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
+    // A street divided into two one-way carriageways: the autopilot in the right lane of its own (the
+    // lane plan puts it there before a right turn) can be nearer the centre line of the other, which it
+    // faces against, and was booked for 逆走 there (富久町 and 芝公園, measure-offline-routes: 4.2 m from
+    // the other's centre line and 5.0 m from its own, and 2.9 m against 4.6 m). Where the road of its
+    // route goes its way and the car lies in that road's lanes, that is the road under it. Why not
+    // prefer any road going its way in Graph::locate: the surveyed carriageways overlap by metres, and a
+    // driver who does go the wrong way down one, 3.5 m from its centre line, lay in the other's lanes too
+    // (the Web's roadGraph.nearest takes the nearer centre line, and so does a driver here); a gap
+    // between the two distances could not tell 2.0 m wrong-way from 1.7 m in its own lane. The autopilot
+    // drives its route, so its route says which carriageway it is in.
+    const bool piloted = m && automatic && !guide.route.empty();
+    if (!piloted)
+        return m;
+    const auto& found = graph.roads[m.step.edge];
+    const bool oneWay = (found.forward > 0) != (found.backward > 0);
+    const bool against = oneWay && dot(d, found.direction(found.forward ? 1 : -1)) < -.5f;
+    if (!against)
+        return m;
+    const Step step = guide.route.stepAt(along.value_or(guide.along));
+    // A route put in by hand has no steps to read the carriageway from: the nearest one stands.
+    const bool hasStep = bool(step);
+    if (!hasStep)
+        return m;
+    const auto& own = graph.roads[step.edge];
+    const auto q = nearest(p, own.a, own.b);
+    const float side = dot(p - q, left(own.direction(step.sign)));
+    const int lane = laneOf(own, step.sign, side);
+    const bool goesOurWay = own.lanes(step.sign) > 0 && dot(d, own.direction(step.sign)) > .5f;
+    const bool inItsLanes = lane >= 0 && lane < own.lanes(step.sign);
+    const bool onLevel = own.layer() == found.layer();
+    const bool routeRoad = goesOurWay && inItsLanes && onLevel;
+    if (!routeRoad)
+        return m;
+    return {step, q, distance(p, q), distance(q, own.start(step.sign)), side};
+}
+Match Game::lawRoad(Point p, Point d, std::optional<float> along) const {
+    const auto& graph = city->graph;
+    const auto m = lawLocate(p, d, along);
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
@@ -403,18 +442,9 @@ void Game::checkSegments(const Match& m, bool turning, bool jumped) {
     const auto events = segmentLaw.step(graph, sample);
     if (events.uturn)
         book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
+    // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
     if (!events.laneChange)
         return;
-    // 進路変更禁止 (第26条の2第3項). Why not against the autopilot: its path keeps the leftmost lane
-    // into a right turn (this build plans no lanes yet), and on a one-way street of several lanes
-    // marked yellow the turn's curve starts across them 10 m or more before the junction
-    // (check-mac-trips: 5 of 360 trips). The Web build's lane plan has the car in the right lane
-    // before the yellow lines begin. The crossing is the path's, not a driver's, so it is counted
-    // and not booked (until b9 plans the lanes).
-    if (automatic) {
-        ++laneChangesWaived;
-        return;
-    }
     book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {
@@ -423,6 +453,7 @@ void Game::forgetSignals() {
     noCrossingLaw.reset();
     hornLaw.reset();
     overtakeLaw.reset();
+    laneUseLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -476,6 +507,28 @@ void Game::checkOvertaking(const Match& m, bool jumped) {
         book(charge(law::Kind::overtake, law::overtakeDetail), law::overtakeCooldownMs / 1000);
     if (events.centreLine)
         book(charge(law::Kind::centreLine, law::centreLineDetail), law::overtakeCooldownMs / 1000);
+}
+void Game::checkLaneUse(const Match& m) {
+    // The route to the destination, by hand too (laneUse.ts reads the navigation's route, planned to the
+    // current mission only); without one no turn is ahead to get ready for, as on the Web. Why not any route
+    // in `guide`: the autopilot's way with no destination (Graph::follow) stays there when it is let go, and
+    // navigate() no longer moves `along` on it, so a right turn near where it was let go would keep the
+    // right lane 右折の準備 wherever the car went.
+    const bool guided = mission && !guide.route.empty();
+    const LaneUseSample sample{
+        m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
+    if (laneUseLaw.step(city->graph, sample))
+        book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
+}
+bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
+    const bool guided = mission && !guide.route.empty();
+    if (!guided)
+        return false;
+    const Route& route = judged ? *judged : guide.route;
+    const Point p = route.sample(along), d = route.tangent(along);
+    LaneUseLaw rule;
+    rule.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &route, along});
+    return rule.inRightLane();
 }
 void Game::pilotHornAhead() {
     // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off
@@ -590,6 +643,7 @@ void Game::checkRules() {
         lawPrevious.reset();
         noCrossingLaw.reset();
         overtakeLaw.reset();
+        laneUseLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -607,7 +661,7 @@ void Game::checkRules() {
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
     const auto& graph = city->graph;
-    const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
+    const auto m = lawLocate(car.p, d);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
@@ -616,6 +670,7 @@ void Game::checkRules() {
     // the same look (main.ts runs the rules before its 警音器 check).
     checkSections(lawMatch, jumped);
     checkOvertaking(lawMatch, jumped);
+    checkLaneUse(lawMatch);
     checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);
@@ -741,7 +796,7 @@ void Game::replan(bool survey) {
     else if (mission)
         guide.install(*city, city->graph.plan(p, d, mission->goal(),
                                               walking ? city->surfaceHeight(p) : driver.car.height,
-                                              walking ? 0 : driver.layer));
+                                              walking ? 0 : driver.layer, {}, RouteLanes{!walking}));
     else
         guide = {};
     if (automatic)
@@ -774,7 +829,9 @@ void Game::replan(bool survey) {
                               {"endX", end.x},
                               {"endZ", end.z},
                               {"laneGapM", path.empty() ? 0.f : distance(p, path.front())},
-                              {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f}});
+                              {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f},
+                              {"laneBlocked", guide.route.laneBlocked},
+                              {"laneFallback", bool(guide.route.leftmostEnd)}});
     }
     routeTime = 2;
     navigate();
@@ -977,6 +1034,43 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
     }
     return pilotSide(guide.signals, guide.along, drift);
 }
+// 追越し禁止 in force on the road under the car (第30条, JARTIC 53): no drawing level with a moving car it
+// was right behind in its line (OvertakeLaw::passable), however it got beside it. The lane plan moves the
+// autopilot across before a right turn, and on 平河町二丁目 (measure-offline-routes 0-5, b9) it moved from
+// behind a car going 17 km/h into the next lane at 58 km/h and passed it there, and was booked. Kept
+// behind it by its nose and that car's half length, at that car's speed along its way. Why not in the
+// lane plan, waiting to move across: the plan is drawn before the traffic is known, and a car moving into
+// the lane ahead of it later is the same pass. Why not the Web's way: its autopilot (autoDriver.ts) does
+// not look at the rule either; this build's would be booked where the Web's is.
+float Game::keepBehind() const {
+    const auto passable = overtakeLaw.passable(seconds);
+    const bool followsNone = passable.empty();
+    if (followsNone)
+        return std::numeric_limits<float>::infinity();
+    const auto& car = driver.car;
+    const Point facing = direction();
+    const auto m = lawRoad(car.p, facing);
+    const bool banned = m && city->graph.roads[m.step.edge].inForce(rules::noOvertakeCode, ruleClock());
+    if (!banned)
+        return std::numeric_limits<float>::infinity();
+    float cap = std::numeric_limits<float>::infinity();
+    for (const int id : passable) {
+        const auto other = std::ranges::find(traffic.cars, id, &Traffic::Driver::id);
+        if (other == traffic.cars.end())
+            continue;
+        // A car as far off to the side as the rule's beside (OvertakeLaw: drawn level within
+        // overtakeBesideM) is not passed when drawn level, so it does not hold the car back.
+        const float side = dot(other->pose.p - car.p, left(facing));
+        const bool apart = std::abs(side) >= law::overtakeBesideM;
+        if (apart)
+            continue;
+        const float along = dot(other->pose.p - car.p, facing);
+        const float ahead = std::max(0.f, other->speed * dot(heading(other->pose.yaw), facing));
+        const float gap = along - pilotNose - other->dimensions().halfLength;
+        cap = std::min(cap, ahead + physics::stoppingSpeed(std::max(0.f, gap), 3.25f));
+    }
+    return cap;
+}
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
     // belt fastened the same way, so taking it off with the pilot on does not leave it off.
@@ -997,7 +1091,7 @@ void Game::pilot(float dt) {
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f, keepBehind()});
     const bool look = ticks % lookTicks == 0;
     if (look)
         wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();
@@ -1399,7 +1493,17 @@ void Game::tick(float dt) {
             const bool ready = !automatic || driver.groundSpeed() < .01f;
             const bool extend = !mission || (ready && !mission->reaches(position(), atEnd));
             const bool needsMore = guide.remaining() < 12 && extend;
-            if (leftRoute || needsMore)
+            // Past the turn after a wall the planned lanes met (Guidance::planDrive's fallback in the
+            // leftmost lanes): the lanes are planned again, so a turn to the right further on is taken from
+            // the right lane, not from the kerb lane across a yellow lane line. Why at or past where that
+            // step begins, not while on it: a piece of a junction a few metres long is passed between two
+            // looks at the route.
+            const auto& route = guide.route;
+            const auto fallbackEnd = std::find(route.source.begin(), route.source.end(), route.leftmostEnd);
+            const bool hasFallback = automatic && route.leftmostEnd && fallbackEnd != route.source.end();
+            const bool pastFallback =
+                hasFallback && guide.along >= route.at[size_t(fallbackEnd - route.source.begin())];
+            if (leftRoute || needsMore || pastFallback)
                 replan();
         }
     }

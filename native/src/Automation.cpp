@@ -1247,8 +1247,19 @@ Json stopState(const Game& g) {
             {"unitId", s->unit},
             {"ticketIds", s->records}};
 }
+// The sirens heard (Game::sirens): how many sound, how far the nearest is and the pitch it is heard at (the
+// sound itself cannot be captured).
+Json audioState(const Game& g) {
+    const auto heard = g.sirens();
+    if (heard.empty())
+        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}};
+    return {{"sirens", heard.size()},
+            {"nearestM", rounded(heard.front().distance)},
+            {"hz", rounded(heard.front().hz)}};
+}
 // The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
-// the stop on the car, how the last pursuit ended and whether the police deal with the car. story stays
+// the stop on the car, how the last pursuit ended and whether the police deal with the car; the radio's
+// panel and the lines waiting, the wait for the identification after a getaway and the sirens. story stays
 // null until B8 brings it (knowledge/mac-police.md).
 Json policeState(const Game& g) {
     auto units = Json::array();
@@ -1265,13 +1276,19 @@ Json policeState(const Game& g) {
                          {"speedKmh", rounded(car->speed * 3.6)},
                          {"lights", car->beacons}});
     }
-    return {{"enabled", g.police.enabled},
-            {"units", std::move(units)},
-            {"pursuit", pursuitState(g)},
-            {"stop", stopState(g)},
-            {"story", nullptr},
-            {"lastEnd", g.police.lastEnd ? Json(Police::name(*g.police.lastEnd)) : Json(nullptr)},
-            {"enforcing", g.police.enforcing()}};
+    return {
+        {"enabled", g.police.enabled},
+        {"units", std::move(units)},
+        {"pursuit", pursuitState(g)},
+        {"stop", stopState(g)},
+        {"story", nullptr},
+        {"lastEnd", g.police.lastEnd ? Json(Police::name(*g.police.lastEnd)) : Json(nullptr)},
+        {"enforcing", g.police.enforcing()},
+        {"radio",
+         {{"lines", g.police.radioLines},
+          {"queued", g.police.chase ? g.police.chase->radio.size() : size_t(0)}}},
+        {"identify", g.police.identify ? Json{{"leftS", rounded(g.police.identify->left)}} : Json(nullptr)},
+        {"audio", audioState(g)}};
 }
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
 Json orbisState(const Game& g) {
@@ -1669,6 +1686,12 @@ Json Automation::policeCommand(const Json& request) {
             throw Failure("police_no_pursuit", "No pursuit to advance");
         return Json::object();
     }
+    // The identification after a getaway now (pursuitDirector.debugIdentifyNow): it settles on the next step.
+    if (request.value("identify", false)) {
+        if (!g.police.identifyNow())
+            throw Failure("police_no_identify", "No identification waits (no getaway)");
+        return Json::object();
+    }
     if (request.contains("end")) {
         const auto how = Police::endNamed(request.at("end").get<string>());
         if (!how)
@@ -1681,7 +1704,8 @@ Json Automation::policeCommand(const Json& request) {
     const auto kind = Police::kindNamed(request.value("spawn", ""));
     if (!kind)
         throw Failure("invalid_value",
-                      "police needs spawn (patrol, unmarked or shirobai), witness, advance, end or clear");
+                      "police needs spawn (patrol, unmarked or shirobai), witness, advance, end, identify or "
+                      "clear");
     constexpr float defaultBehindM = 30;
     const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
                                                     : -request.value("behindM", defaultBehindM);

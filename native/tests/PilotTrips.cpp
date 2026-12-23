@@ -54,6 +54,8 @@ float heldTime(const string& id) {
         return law::closedRoadHeldMs / 1000;
     if (id == "keepLeft")
         return law::keepLeftHeldS;
+    if (id == "laneUse")
+        return law::laneUseHeldMs / 1000;
     return law::slowHeldMs / 1000;
 }
 
@@ -78,14 +80,62 @@ struct Outcome {
     vector<Contact> contacts;
     bool started = false, arrived = false;
     float seconds = 0;
-    int laneChangesWaived = 0;
     Json bookings = Json::array();
     // The longest each street rule's condition held (Game::streetHolds), and where.
     std::map<string, float> longest;
     std::map<string, Point> longestAt;
+    // The furthest the car went at a stretch in the right lane as 通行帯違反 judges it but for the speed
+    // (LaneUseLaw::inRightLane), and where it was then.
+    float rightLaneM = 0;
+    Point rightLaneAt;
+    // The same along the route first planned, read metre by metre as its lanes lie
+    // (Game::laneUseRightLaneAt), and where. Why not as driven alone: the autopilot gave 209 and 235 from the
+    // sixth departure up short of the 63 m of the two-way avenue's right lane their lanes hold before the
+    // yellow lines of edge 12659, which 257 from there drove (the b9 review after 28c84982).
+    float plannedRightLaneM = 0;
+    Point plannedRightLaneAt;
+    // Along that route too, the furthest Route::rightHeld keeps 通行帯違反 off a right lane it would take
+    // otherwise, each where the next turn does not get ready to the right ([0]) and where it does ([1]),
+    // and where; with the most any such hold can come to on the route (rightHeldBound).
+    float rightHeldM[2] = {0, 0};
+    Point rightHeldAt[2];
+    float rightHeldBoundM = 0;
     // Whether the route runs on a 徐行 road at all.
     bool slowRoad = false;
+    // The route first planned: no way round a turn its lanes cannot reach (Route::laneBlocked), and planned
+    // in the leftmost lanes before a wall (Route::leftmostEnd).
+    bool laneBlocked = false, laneFallback = false;
 };
+
+// The most Route::rightHeld can hold the right lane in one run along `route`: the room the widest move across
+// a stretch of yellow lane lines on it takes (LanePlan's needWidest, the most the room before one comes to)
+// and TURN_ROOM (the hold past one runs only where the room to the next turn is under its own need, so
+// under need + TURN_ROOM). Why not the held road's own lanes: the room before a stretch is the stretch's,
+// and reaches back onto a narrower two-way road (69 m on a road of two lanes each way before a six-lane
+// avenue, 168 from the seventh departure).
+float rightHeldBound(const Graph& graph, const Route& route) {
+    float widest = 0;
+    for (const auto step : route.steps) {
+        const bool onGraph = step.edge >= 0 && size_t(step.edge) < graph.roads.size();
+        if (!onGraph)
+            continue;
+        const auto& road = graph.roads[size_t(step.edge)];
+        const int lanes = road.lanes(step.sign);
+        const bool isStretch = road.noChange && lanes >= 2;
+        if (isStretch)
+            widest = std::max(widest, float(lanes - 1) * road.laneWidth(step.sign) / law::laneSlope);
+    }
+    return widest + law::banLeadM + law::turnRoomM;
+}
+// Whether the route's next turn past `s` that is not straight on gets ready to the right.
+bool nextTurnRight(const Route& route, float s) {
+    for (const auto& turn : route.turns) {
+        const bool beyond = turn.turn != Turn::Straight && turn.at > s;
+        if (beyond)
+            return preparesRight(turn.turn);
+    }
+    return false;
+}
 
 void depart(Game& game, Point start, Point dir, Point goal, int weather) {
     game.prefs.weather = weather;
@@ -117,12 +167,41 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     if (!planned(game))
         return result;
     result.started = true;
+    result.laneBlocked = game.guide.route.laneBlocked;
+    result.laneFallback = bool(game.guide.route.leftmostEnd);
     const auto& source = game.guide.route.source;
     result.slowRoad = std::any_of(source.begin(), source.end(), [&](Step step) {
         return step.edge >= 0 && size_t(step.edge) < city.graph.roads.size() &&
                city.graph.roads[step.edge].inForce(rules::slowCode, game.ruleClock());
     });
+    const auto& route = game.guide.route;
+    // The route as the check would read it without the plan's holds.
+    Route unheld = route;
+    unheld.rightHeld.clear();
+    const bool isHeld = !route.rightHeld.empty();
+    result.rightHeldBoundM = rightHeldBound(city.graph, route);
+    const int metres = int(route.length());
+    int run = 0, heldRun = 0;
+    for (int metre = 0; metre < metres; ++metre) {
+        const float s = float(metre);
+        const bool isRight = game.laneUseRightLaneAt(s);
+        run = isRight ? run + 1 : 0;
+        const bool isExempt = isHeld && !isRight && game.laneUseRightLaneAt(s, &unheld);
+        heldRun = isExempt ? heldRun + 1 : 0;
+        const int way = nextTurnRight(route, s) ? 1 : 0;
+        const bool isFurtherHeld = float(heldRun) > result.rightHeldM[way];
+        if (isFurtherHeld) {
+            result.rightHeldM[way] = float(heldRun);
+            result.rightHeldAt[way] = route.sample(s);
+        }
+        const bool isFurther = float(run) > result.plannedRightLaneM;
+        if (!isFurther)
+            continue;
+        result.plannedRightLaneM = float(run);
+        result.plannedRightLaneAt = route.sample(s);
+    }
     size_t seen = 0;
+    float rightLaneM = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
         const auto before = game.touches();
         const float speedKmh = game.driver.groundSpeed() * 3.6f;
@@ -137,11 +216,15 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         touch("post", before.post, after.post);
         touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
-        const std::pair<const char*, float> held[] = {{"speed", holds.speed},
-                                                      {"noEntry", holds.noEntry},
-                                                      {"closedRoad", holds.closedRoad},
-                                                      {"keepLeft", holds.keepLeft},
-                                                      {"slow", holds.slow}};
+        const std::pair<const char*, float> held[] = {
+            {"speed", holds.speed},       {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
+            {"keepLeft", holds.keepLeft}, {"slow", holds.slow},       {"laneUse", game.laneUseHeld()}};
+        rightLaneM = game.laneUseRightLane() ? rightLaneM + game.driver.groundSpeed() * dt : 0;
+        const bool isFurther = rightLaneM > result.rightLaneM;
+        if (isFurther) {
+            result.rightLaneM = rightLaneM;
+            result.rightLaneAt = game.driver.car.p;
+        }
         for (const auto& [id, s] : held) {
             const bool longer = s > 0 && s > result.longest[id];
             if (!longer)
@@ -167,9 +250,59 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     }
     result.seconds = game.seconds;
     result.arrived = game.record.trips == 1;
-    result.laneChangesWaived = game.laneChangesWaived;
     return result;
 }
+
+// Trips placed by hand on the recorded streets, driven with the random ones from their departure, each with
+// what it must come to. From 秋葉原駅, a one-way street of five lanes goes on past its yellow lines as a
+// street of one in line with its lane 2 (edge 5455 into 5473), and a right turn off edge 5070 is planned
+// again onto a street that narrows from five lanes to two the same way: set off in the kerb lane 35 m or so
+// before the lines' end, the route crossed the lines at the joint, booked as 進路変更禁止, until such a joint
+// was planned round as one the lanes cannot reach (LanePlan::blocked). Set off 10 m further back, the route
+// moves to lane 1, which lies over the kerb lane of the two of edge 5468, and went on into their lane 1 by
+// its number, across the line (the b9 review's 7th round; both goals). From 銀座四丁目, the kerb lanes of two
+// yellow-lined pieces of one avenue lie 3.25 m apart (edge 3710 into 3709), and the kerb lane held by its
+// number crossed the line at the joint. From 東京駅・丸の内, set off in the kerb lane inside yellow lines
+// that run up to a right turn off edge 5756 (four lanes), there is no way round the car can drive (the 1,724
+// m detour meets a building in the kerb lane of edge 6744 in both its planned and its leftmost lanes, and
+// goes past the streets loaded here): the route keeps the turn (Route::laneBlocked), its curve set off where
+// the lines end (Graph::trace), and was booked once for 進路変更禁止 in that curve before it was (the b9
+// review's 8th round). From 秋葉原駅 too (168 of 161 to 240 there), the lanes move into the right lane of a
+// two-way street of two lanes each way (edges 5607 to 5647) 148 m before the yellow lines of the one-way
+// avenue of six lanes after it, for the turn to the right past them: 69.5 m in that lane further than
+// RIGHT_TURN_PREP_M from the turn, booked as 通行帯違反 when driven at 10 to 12.5 km/h through a green light,
+// until the check took the lanes' hold there as 右折の準備 (Route::rightHeld; the b9 review after ec459b10).
+// From 西新宿・都庁前 (the 257th random trip there), a two-way avenue of four lanes each way goes on along
+// its axis as a one-way one of four with yellow lines (edges 12667 to 12671 into 12659), whose lane 1, the
+// one wanted at the lines' end, lies over the avenue's rightmost lane: the lanes held that lane 64.7 m with a
+// left turn ahead, and were booked when driven at 10.3 km/h, until the check took every hold of the right
+// lane off a yellow line as none (Route::rightHeld; the b9 review after 28c84982).
+struct FixedTrip {
+    const char* name;
+    const char* start;
+    double lat, lon, bearing, goalLat, goalLon;
+    bool laneBlocked;
+    // The 進路変更禁止 bookings it comes to; none for anything else.
+    int laneChanges;
+};
+constexpr FixedTrip fixedTrips[] = {
+    {"akihabara-5455", "秋葉原駅", 35.69493780267928, 139.77749833502816, 72.14, 35.69514105515191,
+     139.77874542301072, false, 0},
+    {"akihabara-5070", "秋葉原駅", 35.69523479466855, 139.77600218717336, 343.87, 35.6956123658712,
+     139.77661798669772, false, 0},
+    {"akihabara-5468", "秋葉原駅", 35.694910747093815, 139.77739311019508, 72.26246750405147,
+     35.69544389066352, 139.77881841086187, false, 0},
+    {"akihabara-5468-near", "秋葉原駅", 35.694910747093815, 139.77739311019508, 72.26246750405147,
+     35.695140535825495, 139.77874241665322, false, 0},
+    {"ginza-3709", "銀座四丁目", 35.666531266592045, 139.76040639231596, 211.98014780729363,
+     35.66524467943055, 139.75938902761914, false, 0},
+    {"marunouchi-5756", "東京駅・丸の内", 35.6769643745606, 139.75617461848063, 206.74, 35.676912547545655,
+     139.7552672996924, true, 0},
+    {"akihabara-5647", "秋葉原駅", 35.697203555574404, 139.77890620601147, 2.185027148044128,
+     35.6939454821437, 139.78057826070844, false, 0},
+    {"nishishinjuku-12667", "西新宿・都庁前", 35.682216422771845, 139.68895934470984, 324.6509210350673,
+     35.68955487444871, 139.69642352328881, false, 0},
+};
 } // namespace
 
 // The autopilot over random trips on the recorded streets of every departure (no other traffic, the
@@ -207,13 +340,103 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         std::map<string, int> touches{{"wall", 0}, {"post", 0}, {"ground", 0}};
         int untold = 0;
         float fastestKmh = 0;
-        int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
-        std::map<string, int> street{
-            {"speed", 0}, {"noEntry", 0}, {"closedRoad", 0}, {"keepLeft", 0}, {"slow", 0}};
+        int arrivals = 0, omissions = 0, laneChanges = 0, others = 0;
+        std::map<string, int> street{{"speed", 0},    {"noEntry", 0}, {"closedRoad", 0},
+                                     {"keepLeft", 0}, {"slow", 0},    {"laneUse", 0}};
         std::map<string, Json> longest;
+        // The furthest Outcome::rightLaneM and plannedRightLaneM over every trip, with where and the trip for
+        // out/drive --script.
+        Json rightLane = {{"metres", 0}}, plannedRightLane = {{"metres", 0}};
+        // The furthest Outcome::rightHeldM over every trip, before a turn not to the right and before one to
+        // the right, each with that trip's bound; and the trips whose hold went past their bound.
+        Json rightHeld = {{"notRight", {{"metres", 0}}}, {"toRight", {{"metres", 0}}}};
+        int rightHeldOver = 0;
     };
-    std::map<string, Tally> tallies;
-    int trips = 0, missing = 0, slowRoadTrips = 0;
+    // The random trips' tallies, and the fixed trips' apart: each fixed trip is held to its own outcome.
+    std::map<string, Tally> tallies, fixedTallies;
+    int trips = 0, missing = 0, slowRoadTrips = 0, fixedRuns = 0;
+    // The trip for out/drive --script: its warp and route ops.
+    const auto script = [](Point p, Point dir, Point goal) {
+        const auto a = unproject(p), b = unproject(goal);
+        const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
+        return std::pair{Json{{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}},
+                         Json{{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}};
+    };
+    // Adds a trip driven in `weather` to `tally`, and prints where it touched or was booked.
+    const auto record = [&](Tally& tally, size_t si, const Json& trip, const auto& weather,
+                            const Outcome& run, Point p, Point dir, Point goal) {
+        tally.arrivals += run.arrived;
+        const auto further = [&](Json& furthest, float metres, Point at) {
+            const bool isFurther = metres > float(furthest.at("metres"));
+            if (!isFurther)
+                return;
+            const auto [warp, route] = script(p, dir, goal);
+            furthest = {{"metres", metres}, {"start", si},  {"trip", trip},  {"x", at.x},
+                        {"z", at.z},        {"warp", warp}, {"route", route}};
+        };
+        further(tally.rightLane, run.rightLaneM, run.rightLaneAt);
+        further(tally.plannedRightLane, run.plannedRightLaneM, run.plannedRightLaneAt);
+        for (int way = 0; way < 2; ++way) {
+            auto& furthest = tally.rightHeld[way ? "toRight" : "notRight"];
+            const bool isFurther = run.rightHeldM[way] > float(furthest.at("metres"));
+            further(furthest, run.rightHeldM[way], run.rightHeldAt[way]);
+            if (isFurther)
+                furthest["boundM"] = run.rightHeldBoundM;
+            tally.rightHeldOver += run.rightHeldM[way] > run.rightHeldBoundM;
+        }
+        for (const auto& [id, s] : run.longest) {
+            const bool held = run.longestAt.contains(id);
+            const bool longer =
+                held && (!tally.longest.contains(id) || s > float(tally.longest[id].at("seconds")));
+            if (!longer)
+                continue;
+            const auto at = run.longestAt.at(id);
+            tally.longest[id] = {{"seconds", s}, {"start", si}, {"trip", trip}, {"x", at.x}, {"z", at.z}};
+        }
+        for (const auto& contact : run.contacts) {
+            ++tally.touches[contact.what];
+            tally.untold += !contact.told;
+            tally.fastestKmh = std::max(tally.fastestKmh, contact.speedKmh);
+            std::cout << Json{{"event", "pilot_trip_touched"},
+                              {"start", si},
+                              {"trip", trip},
+                              {"weather", weather.name},
+                              {"what", contact.what},
+                              {"speedKmh", contact.speedKmh},
+                              {"told", contact.told},
+                              {"x", contact.p.x},
+                              {"z", contact.p.z}}
+                             .dump()
+                      << '\n';
+        }
+        for (const auto& booking : run.bookings) {
+            const string id = booking.at("law");
+            tally.omissions += id == "signalOmission";
+            tally.laneChanges += id == "laneChange";
+            const bool streetRule = tally.street.contains(id);
+            if (streetRule)
+                ++tally.street[id];
+            tally.others += id != "signalOmission" && id != "laneChange" && !streetRule;
+        }
+        if (run.bookings.empty())
+            return;
+        // The same trip for out/drive --script, with the other traffic of the game.
+        const auto [warp, route] = script(p, dir, goal);
+        std::cout << Json{{"event", "pilot_trip_booked"},
+                          {"start", si},
+                          {"trip", trip},
+                          {"weather", weather.name},
+                          {"from", {p.x, p.z}},
+                          {"dir", {dir.x, dir.z}},
+                          {"goal", {goal.x, goal.z}},
+                          {"arrived", run.arrived},
+                          {"seconds", run.seconds},
+                          {"warp", warp},
+                          {"route", route},
+                          {"bookings", run.bookings}}
+                         .dump()
+                  << '\n';
+    };
     for (size_t si = 0; si < catalog.starts.size(); ++si) {
         const auto& place = catalog.starts[si];
         Survey data = stream.load(place.p);
@@ -290,64 +513,52 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     ++trips;
                     slowRoadTrips += run.slowRoad;
                 }
-                auto& tally = tallies[weather.name];
-                tally.arrivals += run.arrived;
-                tally.waived += run.laneChangesWaived;
-                for (const auto& [id, s] : run.longest) {
-                    const bool held = run.longestAt.contains(id);
-                    const bool longer =
-                        held && (!tally.longest.contains(id) || s > float(tally.longest[id].at("seconds")));
-                    if (!longer)
-                        continue;
-                    const auto at = run.longestAt.at(id);
-                    tally.longest[id] = {
-                        {"seconds", s}, {"start", si}, {"trip", done}, {"x", at.x}, {"z", at.z}};
-                }
-                for (const auto& contact : run.contacts) {
-                    ++tally.touches[contact.what];
-                    tally.untold += !contact.told;
-                    tally.fastestKmh = std::max(tally.fastestKmh, contact.speedKmh);
-                    std::cout << Json{{"event", "pilot_trip_touched"},
-                                      {"start", si},
-                                      {"trip", done},
-                                      {"weather", weather.name},
-                                      {"what", contact.what},
-                                      {"speedKmh", contact.speedKmh},
-                                      {"told", contact.told},
-                                      {"x", contact.p.x},
-                                      {"z", contact.p.z}}
-                                     .dump()
-                              << '\n';
-                }
-                for (const auto& booking : run.bookings) {
-                    const string id = booking.at("law");
-                    tally.omissions += id == "signalOmission";
-                    tally.laneChanges += id == "laneChange";
-                    const bool streetRule = tally.street.contains(id);
-                    if (streetRule)
-                        ++tally.street[id];
-                    tally.others += id != "signalOmission" && id != "laneChange" && !streetRule;
-                }
-                if (run.bookings.empty())
-                    continue;
-                // The same trip for out/drive --script, with the other traffic of the game.
-                const auto a = unproject(p), b = unproject(goal);
-                const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
-                std::cout << Json{{"event", "pilot_trip_booked"},
+                record(tallies[weather.name], si, done, weather, run, p, dir, goal);
+                // Each random trip's outcome, so two builds' runs can be compared trip by trip.
+                std::cout << Json{{"event", "pilot_trip_driven"},
                                   {"start", si},
                                   {"trip", done},
                                   {"weather", weather.name},
-                                  {"from", {p.x, p.z}},
-                                  {"dir", {dir.x, dir.z}},
-                                  {"goal", {goal.x, goal.z}},
                                   {"arrived", run.arrived},
                                   {"seconds", run.seconds},
-                                  {"warp",
-                                   {{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}}},
-                                  {"route", {{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}},
-                                  {"bookings", run.bookings}}
+                                  {"laneBlocked", run.laneBlocked},
+                                  {"rightLaneM", run.rightLaneM},
+                                  {"plannedRightLaneM", run.plannedRightLaneM},
+                                  {"rightHeldM", {run.rightHeldM[0], run.rightHeldM[1]}},
+                                  {"bookings", run.bookings.size()}}
                                  .dump()
                           << '\n';
+            }
+        }
+        for (const auto& fixed : fixedTrips) {
+            const bool here = place.name == fixed.start;
+            if (!here)
+                continue;
+            const Point p = project(fixed.lon, fixed.lat), goal = project(fixed.goalLon, fixed.goalLat);
+            const Point dir = heading(float((180. - fixed.bearing) * rad));
+            for (const auto& weather : weathers) {
+                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                const string trip = string("the fixed trip ") + fixed.name;
+                require(run.started, (trip + " is planned").c_str());
+                ++fixedRuns;
+                auto& tally = fixedTallies[weather.name];
+                const Tally before = tally;
+                record(tally, si, fixed.name, weather, run, p, dir, goal);
+                std::cout << Json{{"event", "pilot_fixed_trip"},      {"name", fixed.name},
+                                  {"weather", weather.name},          {"arrived", run.arrived},
+                                  {"seconds", run.seconds},           {"laneBlocked", run.laneBlocked},
+                                  {"laneFallback", run.laneFallback}, {"bookings", run.bookings.size()}}
+                                 .dump()
+                          << '\n';
+                require(run.laneBlocked == fixed.laneBlocked,
+                        (trip + (fixed.laneBlocked ? " keeps the move its lanes cannot reach (no way round)"
+                                                   : " is planned with no move its lanes cannot reach"))
+                            .c_str());
+                require(run.arrived, (trip + " arrives").c_str());
+                const bool isExpected = tally.laneChanges - before.laneChanges == fixed.laneChanges &&
+                                        tally.omissions == before.omissions &&
+                                        tally.others == before.others && tally.street == before.street;
+                require(isExpected, (trip + " is booked for its expected 進路変更禁止 only").c_str());
             }
         }
         std::cout << Json{{"event", "pilot_trips_start"},
@@ -360,19 +571,37 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     Json summary = {{"event", "pilot_trips"},
                     {"trips", trips},
                     {"slowRoadTrips", slowRoadTrips},
+                    {"fixedTripRuns", fixedRuns},
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
-        summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
-                                 {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
-                                 {"otherBookings", tally.others},   {"streetBookings", tally.street},
-                                 {"longestHeldS", tally.longest},   {"touches", tally.touches},
-                                 {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
+        summary[weather.name] = {{"arrivals", tally.arrivals},
+                                 {"signalOmission", tally.omissions},
+                                 {"laneChange", tally.laneChanges},
+                                 {"otherBookings", tally.others},
+                                 {"streetBookings", tally.street},
+                                 {"longestHeldS", tally.longest},
+                                 {"furthestRightLaneM", tally.rightLane},
+                                 {"furthestPlannedRightLaneM", tally.plannedRightLane},
+                                 {"furthestRightHeldM", tally.rightHeld},
+                                 {"rightHeldOverBound", tally.rightHeldOver},
+                                 {"touches", tally.touches},
+                                 {"touchesUntold", tally.untold},
+                                 {"fastestTouchKmh", tally.fastestKmh}};
+        const auto& fixed = fixedTallies[weather.name];
+        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals},
+                                          {"laneChange", fixed.laneChanges},
+                                          {"furthestRightLaneM", fixed.rightLane},
+                                          {"furthestPlannedRightLaneM", fixed.plannedRightLane},
+                                          {"furthestRightHeldM", fixed.rightHeld},
+                                          {"rightHeldOverBound", fixed.rightHeldOver}};
     }
     std::cout << summary.dump() << '\n';
     if (keepsList && !isGiven)
         std::ofstream(tripsFile) << list.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
+    require(fixedRuns == int(std::size(fixedTrips) * std::size(weathers)),
+            "every fixed trip is driven from its departure, in clear weather and rain");
     // The touches too slight to book (Game::touches) are reported, not required to be none: over the first
     // 480 trips four remain, all at one wall in 千葉 where a car waiting on its route turns into it at
     // 0.1 km/h (knowledge/mac-accident-law.md).
@@ -380,8 +609,6 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         const auto& tally = tallies[weather.name];
         require(tally.omissions == 0,
                 "the autopilot gives every 合図 the check asks of it, in clear weather and rain");
-        // The crossings waived for the autopilot (checkSignals) are reported, not required to be none:
-        // its path keeps the leftmost lane into a right turn until this build plans lanes.
         require(tally.laneChanges == 0,
                 "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
         // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a
@@ -399,10 +626,33 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         // Nor does it come near: each condition holds for under heldShare of its time. Why not the
         // bookings alone: the jog across 靖国通り (checkJogAcrossAvenue) held 右側通行 for 1.82 s of 2.0 s in
         // clear weather, unbooked, and 2.02 s in rain.
-        for (const auto& [id, row] : tally.longest) {
-            const float seconds = row.at("seconds");
-            require(seconds < heldShare * heldTime(id),
-                    ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
+        for (const Tally* held : {&tally, static_cast<const Tally*>(&fixedTallies[weather.name])})
+            for (const auto& [id, row] : held->longest) {
+                const float seconds = row.at("seconds");
+                require(seconds < heldShare * heldTime(id),
+                        ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
+            }
+        // Nor goes in the right lane that 通行帯違反 judges for 3/4 of the way a car just over
+        // LANE_USE_MIN_KMH covers in LANE_USE_HELD_MS, whatever its speed and stops. Why not the time alone:
+        // the autopilot cruises faster, and a red light starts the time again, so 69.3 m held on
+        // check-mac-trips 168 from the seventh departure read 4.89 s, and was booked when driven at 10
+        // to 12.5 km/h through a green.
+        const float bookedM = law::laneUseMinKmh / 3.6f * law::laneUseHeldMs / 1000;
+        for (const Tally* held : {&tally, static_cast<const Tally*>(&fixedTallies[weather.name])}) {
+            require(
+                float(held->rightLane.at("metres")) < heldShare * bookedM,
+                "the autopilot goes in the right lane 通行帯違反 judges for under 3/4 of the way it takes to "
+                "be booked");
+            require(float(held->plannedRightLane.at("metres")) < heldShare * bookedM,
+                    "and so do the lanes of each route as first planned, where the autopilot gives it up "
+                    "short of the end too");
+            // Where the plan's hold keeps the check off the right lane (Route::rightHeld), no run of it goes
+            // past the room the widest move across the route's yellow lines takes and TURN_ROOM, whichever
+            // way the next turn goes: a hold kept on to the next turn however far (this build's `lands`)
+            // went 1,019 m unjudged on the b9 review's built road.
+            require(held->rightHeldOver == 0,
+                    "the lanes of each route as first planned hold the right lane off 通行帯違反 no further "
+                    "than the widest move across its yellow lines and TURN_ROOM");
         }
     }
 }

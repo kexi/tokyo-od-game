@@ -156,6 +156,36 @@ if(NOT spatialAudioTs MATCHES "inverseGain[(]d, place[.]ref, place[.]rolloff[)] 
     message(FATAL_ERROR "loudnessAt in spatialAudio.ts no longer scales inverseGain by SPEECH_FALLBACK.boost")
 endif()
 
+# The siren (B5): its fall-off (PLACE.siren), its level (LEVEL.siren), the パトカー's pitch cycle
+# (POLICE_SIREN) and the low-pass on its square wave (SIREN_CUTOFF_HZ.tone).
+string(REGEX MATCH "\n  siren: [{] ref: ([0-9.]+), rolloff: ([0-9.]+), range: ([0-9.]+) [}]," found "${spatialAudioTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PLACE.siren from spatialAudio.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr float SIREN_ref = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float SIREN_rolloff = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float SIREN_range = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\nconst LEVEL = [{][ \r\n]+siren: ([0-9.]+)," found "${spatialAudioTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read LEVEL.siren from spatialAudio.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr float SIREN_LEVEL = float(${CMAKE_MATCH_1});\n")
+pursuit_object(spatialAudioTs POLICE_SIREN POLICE_SIREN)
+pursuit_object(spatialAudioTs SIREN_CUTOFF_HZ SIREN_CUTOFF_HZ)
+# The emitter is silent past its range (Emitter.update's isHeard) and follows inverseGain within it: what
+# pursuit::sirenGain does.
+if(NOT spatialAudioTs MATCHES "const isHeard = this[.]distance <= this[.]range;")
+    message(FATAL_ERROR "Emitter.update in spatialAudio.ts no longer drops a source past its range")
+endif()
+# spatialMath.ts dopplerFactor: the speed of sound, the clamp and the two guards, as pursuit::doppler.
+read_rules(spatialMathTs game/spatialMath)
+foreach(key SPEED_OF_SOUND DOPPLER_MIN DOPPLER_MAX DOPPLER_ON_TOP_M DOPPLER_FLOOR)
+    pursuit_number(spatialMathTs ${key})
+endforeach()
+if(NOT spatialMathTs MATCHES "[(]c [+] towardSource[)] / Math[.]max[(]c [*] DOPPLER_FLOOR, c - towardListener[)]")
+    message(FATAL_ERROR "dopplerFactor in spatialMath.ts is no longer (c + v_l) / max(c * DOPPLER_FLOOR, c - v_s)")
+endif()
+
 # ---- trafficStop.ts
 foreach(key PROMPT_S KERB_GAP_M SHOT_PATROL_S OFFICER_WALK_SPEED WALK_M WALK_SETTLE_S FAREWELL_S)
     pursuit_number(trafficStopTs ${key})
@@ -224,6 +254,27 @@ foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S DEBUG_HOLD_S OTHERS_NEAR_M 
     pursuit_number(directorTs ${key})
 endforeach()
 pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
+# 緊急配備 (B5): the kinds called in (the first MANHUNT_UNITS of BACKUP_KINDS), the units answering on the
+# radio and how long the radio stays up after the end.
+foreach(key MANHUNT_UNITS)
+    pursuit_number(directorTs ${key})
+endforeach()
+pursuit_numbers(directorTs RADIO_ACK_UNITS)
+pursuit_object(directorTs RADIO_CLEAR_MS RADIO_CLEAR_MS)
+pursuit_block(backupKinds directorTs BACKUP_KINDS "[" "]")
+string(REGEX MATCHALL "\"[a-z]+\"" backupNames "${backupKinds}")
+set(rest "${backupKinds}")
+foreach(kind IN LISTS backupNames)
+    string(REPLACE "${kind}" "" rest "${rest}")
+endforeach()
+if(NOT backupNames OR NOT rest MATCHES "^[ \r\n,]*$")
+    message(FATAL_ERROR "Cannot read all of BACKUP_KINDS in pursuitDirector.ts, left: ${rest}")
+endif()
+string(REPLACE ";" ", " backupNames "${backupNames}")
+string(APPEND pursuitHeader "inline constexpr const char* BACKUP_KINDS[] = {${backupNames}};\n")
+if(NOT directorTs MATCHES "for [(]const kind of BACKUP_KINDS[.]slice[(]0, MANHUNT_UNITS[)][)]")
+    message(FATAL_ERROR "onStage in pursuitDirector.ts no longer calls in the first MANHUNT_UNITS of BACKUP_KINDS")
+endif()
 # lineParams: how many offences and crimes the stop's line names, how the Japanese joins them, and {list}
 # with none (the Mac speaks the ja table only).
 pursuit_object(directorTs STOP_LINE_MAX STOP_LINE_MAX)
@@ -242,6 +293,11 @@ string(APPEND pursuitHeader "inline constexpr char STOP_LINE_NONE[] = \"${CMAKE_
 # ---- main.ts stopSite: how far from the car the street a pull-over is judged on may lie.
 read_rules(mainTs main)
 pursuit_number(mainTs STOP_SITE_REACH_M)
+# main.ts radioVoice's speechSynthesis line (the Mac speaks the radio with AVSpeechUtterance).
+pursuit_object(mainTs RADIO_FALLBACK RADIO_FALLBACK)
+if(NOT mainTs MATCHES "u[.]rate = RADIO_FALLBACK[.]rate;[ \r\n]+u[.]volume = RADIO_FALLBACK[.]volume;")
+    message(FATAL_ERROR "radioVoice in main.ts no longer speaks with RADIO_FALLBACK")
+endif()
 pursuit_object(directorTs CHECKPOINT_AHEAD CHECKPOINT_AHEAD)
 pursuit_numbers(directorTs BEHIND_M)
 # DOOR: the officer's door in the patrol car's frame (x right, z forward, as three.js's Vector3).
@@ -257,7 +313,7 @@ string(APPEND pursuitHeader "inline constexpr float DOOR_CAR[] = {${CMAKE_MATCH_
 
 # ---- pursuitScene.ts
 pursuit_object(pursuitSceneTs HELI HELI)
-foreach(key ROTOR_HZ SPOT_RADIUS STILL_HEADING_SQ)
+foreach(key ROTOR_HZ SPOT_RADIUS STILL_HEADING_SQ RADIO_LINES)
     pursuit_number(pursuitSceneTs ${key})
 endforeach()
 
@@ -348,6 +404,18 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read @keyframes pursuit-flash from style.css")
 endif()
 string(APPEND pursuitHeader "inline constexpr unsigned CHIP_BLUE = 0x${CMAKE_MATCH_1}u;\n")
+# The police radio's panel (#police-radio): its place from the bottom, its width, its type and the blue of
+# its left border (its left is the Mac HUD's margin, Overlay.cpp radioPanel).
+string(REGEX MATCH "\n#police-radio [{][ \r\n]*left: ([0-9]+)px;[ \r\n]*bottom: ([0-9]+)px;[ \r\n]*max-width: min[(]([0-9]+)px, [^;]+;[ \r\n]*font-size: ([0-9]+)px;[ \r\n]*border-left: ([0-9]+)px solid #([0-9a-fA-F]+);"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #police-radio from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float RADIO_PANEL_bottom = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float RADIO_PANEL_width = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float RADIO_PANEL_fontSize = float(${CMAKE_MATCH_4});\n"
+    "inline constexpr float RADIO_PANEL_border = float(${CMAKE_MATCH_5});\n"
+    "inline constexpr unsigned RADIO_PANEL_blue = 0x${CMAKE_MATCH_6}u;\n")
 
 string(APPEND pursuitHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)

@@ -62,6 +62,8 @@ const ROTOR_HZ = 4.6; // main rotor revolutions a second (the tail turns 5× as 
 const SPOT_RADIUS = 7; // m: the searchlight's pool on the street
 /** A heading shorter than this (squared) is none: the helicopter keeps station along +z. */
 const STILL_HEADING_SQ = 1e-6;
+/** The police radio panel keeps this many of its latest lines. */
+const RADIO_LINES = 3;
 
 type HeliParts = {
   root: Group;
@@ -828,7 +830,7 @@ export class PursuitScene {
     const li = document.createElement("li");
     li.textContent = line;
     p.radioList.append(li);
-    while (p.radioList.children.length > 3) p.radioList.firstElementChild?.remove();
+    while (p.radioList.children.length > RADIO_LINES) p.radioList.firstElementChild?.remove();
   }
 
   // ---------- the story ----------
