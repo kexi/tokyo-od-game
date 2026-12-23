@@ -117,6 +117,8 @@ export class FrameComposer {
   readonly target: RenderTarget;
   /** Effects on the street, in order. Bloom and the lens flare go before the motion blur. */
   readonly streetPasses: StreetPass[] = [];
+  /** Run on the street once its passes are done, before anything close to the eye is drawn over it. */
+  readonly streetReaders: FrameReader[] = [];
   /** Run on the finished frame before present() tone-maps it. */
   readonly frameReaders: FrameReader[] = [];
   private readonly size = new Vector2();
@@ -197,6 +199,13 @@ export class FrameComposer {
 
   /** Only a single active effect needs a separate copy to avoid feedback. `isLast`: as drawWorld's. */
   street(isLast = false): void {
+    this.drawPasses(isLast);
+    const readers = this.streetReaders.filter((reader) => reader.isActive());
+    for (const reader of readers) reader.read(this.target.texture);
+    if (readers.length > 0) this.renderer.setRenderTarget(this.target);
+  }
+
+  private drawPasses(isLast: boolean): void {
     const active = this.activePasses();
     if (active.length === 0) return;
     const r = this.renderer;

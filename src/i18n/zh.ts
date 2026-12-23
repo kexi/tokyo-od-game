@@ -224,6 +224,7 @@ export const zh: Messages = {
   "graphics.bloom": "光晕（Bloom）",
   "graphics.contactShade": "缝隙阴影（车底、墙边）",
   "graphics.streetBounce": "反射光（来自墙面与路面）",
+  "graphics.autoExposure": "自动曝光",
   "graphics.streetAir": "光束与灯光晕染",
   "graphics.lensFlare": "镜头光晕",
   "graphics.film": "胶片质感",
