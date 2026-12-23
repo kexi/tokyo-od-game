@@ -87,6 +87,8 @@ const POLE_POST_HEIGHT = 5; // m: the pole device's post's collider
 const POLE_POST_RADIUS = 0.1;
 const SIGN_HEIGHT = 6.1; // m: the 予告看板's post's collider
 const SIGN_RADIUS = 0.08;
+const PORTABLE_HEIGHT = 1.7; // m: the 可搬式 unit's tripod's collider
+const PORTABLE_RADIUS = 0.3;
 
 export type OrbisSite = {
   entry: OrbisEntry;
@@ -786,7 +788,7 @@ export class OrbisDevices {
       const at = (site.stand ?? site.line).clone().setY(0);
       at.y = ground(at) + (context?.kerbAt?.(at.x, at.z) ?? 0);
       lists.portable.push(basis(site.travel, at));
-      poles.push({ pos: at, height: 1.7, radius: 0.3 });
+      poles.push({ pos: at, height: PORTABLE_HEIGHT, radius: PORTABLE_RADIUS });
     }
     for (const w of this.warnings) {
       const at = w.pos.clone().setY(0);

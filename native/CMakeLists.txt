@@ -288,9 +288,10 @@ add_test(NAME api-sanction COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOUR
 add_test(NAME api-review COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/review.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/api-review-logs")
 # オービス through the API (offline, no GPU): the fixed devices and 予告看板 the City plans round 第二京浜 and
-# 駒沢通り, state.orbis's nearest device, inspect's list, and none round 東京駅 (orbis.jsonl).
-add_test(NAME api-orbis COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/orbis.jsonl"
-    --logs "${CMAKE_CURRENT_BINARY_DIR}/api-orbis-logs")
+# 駒沢通り, state.orbis's nearest device, inspect's list, none fixed round 東京駅, and the 可搬式 units of a
+# configured day there, the same when the day comes back and others the next (orbis.jsonl, CheckOrbis.cmake).
+add_test(NAME api-orbis COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckOrbis.cmake")
 # 交通切符 through the API (offline, no GPU): the 携帯電話's 青切符 from 違反の記録's 切符を見る, its totals and
 # row 06, ↓ through its parts, and 戻る back to the record (ticket.jsonl).
 add_test(NAME api-ticket COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ticket.jsonl"
