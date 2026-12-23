@@ -15,6 +15,11 @@ struct RightTurn {
     Point node, approach;
     float at, waitAt, halfWidth;
 };
+// A junction (a node of three or more roads) on the route: where along it the node falls, and half the
+// box (autoTraffic.ts junctionsAhead's `half`).
+struct JunctionBox {
+    float at, half;
+};
 struct RoadEntry {
     Point node, approach, exit;
     float waitAt, edge;
@@ -27,6 +32,7 @@ struct Guidance {
     vector<Approach> lines;
     vector<RightTurn> turns;
     vector<RoadEntry> entries;
+    vector<JunctionBox> boxes;
     // Where the player's autopilot signals on this route (Game::replan, previewSignals).
     vector<SignalSpan> signals;
     float along = 0, held = 0;
@@ -36,7 +42,9 @@ struct Guidance {
     // The moment the 規制 along the route are read at: the player's game clock (Game::ruleClock), none
     // for a car of the traffic, which reads them at the graph's (Graph::rulesAt).
     std::optional<RuleClock> rulesAt;
-    void install(const City& city, Route path, VehicleBody body = playerBody);
+    // listTurns: list the junctions of the route (Route::turns), which only the player's 通行帯違反 check
+    // reads (Game::checkLaneUse); the cars of the traffic go without.
+    void install(const City& city, Route path, VehicleBody body = playerBody, bool listTurns = true);
     Step checkBarriers(const City& city, VehicleBody body, const Pose* parked = nullptr);
     void planDrive(const City& city, const Pose& car, int layer, std::optional<RouteGoal> goal,
                    const Pose* parked = nullptr);
@@ -134,9 +142,28 @@ struct Traffic {
     Driver* find(int id);
     const Driver* find(int id) const;
     void render(Frame& frame) const;
+    // `waitsOn`, when given, gets the id of the car that sets the limit (0 for none, or people).
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
-                    const Guidance* pilot = nullptr) const;
+                    const Guidance* pilot = nullptr, int* waitsOn = nullptr) const;
     float junctionSpeed(const Graph& graph, const Driver& driver, const Pose& player, float speed) const;
+    // One car's limits for a tick (tick), 第50条's and the following's apart with the car each waits on
+    // (an id; 0 for none, the player's or people). Held: stopped by 第50条 for that car; following: stopped
+    // behind its car, below the speed 第50条 reads as slow.
+    struct BoxWait {
+        float cruising = 100, player = 100, ahead = 100, junction = 100, box = 100;
+        int waitsOn = 0, aheadOn = 0;
+        bool held() const { return waitsOn != 0 && box < std::min({cruising, player, ahead, junction}); }
+        bool following() const {
+            return aheadOn != 0 && ahead < body::BOX_SLOW_MPS &&
+                   ahead <= std::min({cruising, player, junction, box});
+        }
+    };
+    // The indices of the cars let into their box this tick: one in each ring of cars standing for each
+    // other with a car held by 第50条 in it (Traffic.cpp). Public for the tests.
+    static vector<size_t> boxRingReleases(std::span<const Driver> cars, std::span<const BoxWait> waits);
+    // 第50条 for `driver` (Traffic.cpp); `waitsOn`, when given, gets the id of the car it stops for (0 for
+    // none or the player's).
+    float boxSpeed(const Driver& driver, const Player& user, int* waitsOn = nullptr) const;
     struct Contact {
         int id;
         bool person;

@@ -1,5 +1,6 @@
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LanePlan.hpp"
 #include "LogCapture.hpp"
 #include "Schemas.hpp"
 #include <functional>
@@ -164,9 +165,11 @@ void checkSlightRight(const Catalog& catalog) {
 }
 
 // A straight street of two lanes each way; the path moves from lane 0 to lane 1 over 20 m.
+// Lane 0 to lane 1 (the right lane of a street of two each way) at 200 m, then lane 1 for under the
+// 20 s at 30 km/h that 通行帯違反 waits, so only the move across is judged.
 Route laneChangePath(const Road& road) {
     Route path;
-    for (int metre = 100; metre < 400; ++metre) {
+    for (int metre = 100; metre < 340; ++metre) {
         const float s = float(metre);
         const float t = clamp((s - 200) / 20, 0.f, 1.f);
         path.append(road.lanePoint(1, s) +
@@ -430,6 +433,36 @@ void checkPilotTurns(const Catalog& catalog) {
             require(g.tickets.empty() && signalledThrough(trace, {0, 0}, -1, law::turnWatchM),
                     "the pilot signals a sharp left turn of 100° and 115° on one or two lanes each way");
         }
+    {
+        // 127° right into a street and 111° left out of it 23 m on (銀座四丁目): TURN_JUDGED_M past the
+        // first node the route reads straight on. Why not the street's car judged 95.7° right there as well:
+        // on these straight streets the car keeps to its path and is judged straight on too, so without the
+        // node's span it is shown no right indicator at all rather than booked.
+        const auto toward = [](float degrees) {
+            return Point{std::sin(degrees * float(rad)), std::cos(degrees * float(rad))};
+        };
+        const Point corner = toward(-127) * 23, out = toward(-16);
+        const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {0, 200}, 7, 1),
+                                   street({0, 0}, {200, 0}, 7, 1), street({0, 0}, corner, 7, 1),
+                                   street(corner, corner + toward(-127) * 200, 7, 1),
+                                   street(corner, corner + out * 200, 7, 1)});
+        Game g(catalog, city);
+        const auto trace = pilotTo(g, {1.75f, -120}, {0, 1}, corner + out * 120 + left(out) * 1.75f);
+        const auto& spans = trace.spans;
+        const auto right = std::find_if(spans.begin(), spans.end(), [](const SignalSpan& span) {
+            return span.cause == SignalSpan::Turning && span.side == 1;
+        });
+        bool shown = right != spans.end() && right->to <= right->at + .01f;
+        for (size_t i = 0; shown && i < trace.along.size(); ++i) {
+            const bool before = trace.along[i] > right->from + 1 && trace.along[i] < right->at - 1;
+            shown &= !before || trace.signal[i] == 1;
+        }
+        const bool arrived = distance(trace.at.back(), corner + out * 120) < Route::arrivalRadius;
+        require(
+            arrived && shown && g.tickets.empty(),
+            "a right turn the route undoes by a left turn 23 m on is signalled right from SIGNAL_BEFORE up "
+            "to its node, and nothing is booked");
+    }
 }
 
 void checkPilotLaneChange(const Catalog& catalog) {
@@ -643,14 +676,15 @@ void checkSideStreetAhead(const Catalog& catalog) {
 
 void checkPieceJoint(const Catalog& catalog) {
     // Two lanes each way in two pieces laid out alike: the path crosses the lane line at the joint,
-    // in lane 0 of the first piece and lane 1 of the second.
+    // in lane 0 of the first piece and lane 1 of the second, the right lane for less than the 20 s
+    // that 通行帯違反 waits.
     const auto city = network(
         joined({pieces({0, -400}, {0, 0}, 14, 2, 400, 60), pieces({0, 0}, {0, 400}, 14, 2, 400, 60)}));
     const auto& first = roadAt(city, {0, -100});
     const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
     const float lane0 = first.laneOffset(north, 0), lane1 = first.laneOffset(north, 1);
     Route path;
-    for (int z = -200; z < 200; ++z)
+    for (int z = -200; z < 140; ++z)
         path.append({mix(lane0, lane1, clamp((float(z) + 10) / 20, 0.f, 1.f)), float(z)});
     const auto drive = [&](int indicator) {
         auto g = std::make_unique<Game>(catalog, city);
@@ -779,6 +813,53 @@ void checkSharpLeftPlan(const Catalog& catalog) {
     require(g.tickets.empty(), "and the pilot is not booked going round");
 }
 
+void checkUturnLinkPlan() {
+    // Two one-way carriageways 6 m apart, east-bound at z = 0 and west-bound on its right, joined by a link
+    // at x = 100; the west-bound bends away north past x = 0. Round the end instead: on to x = 300, out
+    // around a block of 100 m by 66 m and into the west-bound from its start.
+    const auto city = [](bool noUturn) {
+        auto east = street({-300, 0}, {100, 0}, 7, 2);
+        east.backward = 0;
+        auto eastOn = street({100, 0}, {300, 0}, 7, 2);
+        eastOn.backward = 0;
+        vector<Road> roads{east, eastOn, street({100, 0}, {100, 6}, 5.2f, 1)};
+        for (const auto& [a, b] :
+             {std::pair{Point{300, 6}, Point{100, 6}}, std::pair{Point{100, 6}, Point{0, 6}},
+              std::pair{Point{0, 6}, Point{-60, 60}}, std::pair{Point{-60, 60}, Point{-300, 60}}}) {
+            auto west = street(a, b, 7, 2);
+            west.backward = 0;
+            if (noUturn)
+                west.addSection(rules::noUturnCode);
+            roads.push_back(west);
+        }
+        roads.push_back(street({300, 0}, {300, -60}, 7, 1));
+        roads.push_back(street({300, -60}, {400, -60}, 7, 1));
+        roads.push_back(street({400, -60}, {400, 6}, 7, 1));
+        auto into = street({400, 6}, {300, 6}, 7, 2);
+        into.backward = 0;
+        roads.push_back(into);
+        return network(roads);
+    };
+    const Point goal{-150, 60 + 1.75f};
+    const auto usesLink = [&](const City& c) {
+        const auto route = c.graph.plan({-100, 1.75f}, {1, 0}, goal);
+        const int link = c.graph.locate({100, 3}, 2, {0, 1}).step.edge;
+        const bool reaches = !route.empty() && distance(route.path.back(), goal) < Route::arrivalRadius;
+        const bool through = std::any_of(route.source.begin(), route.source.end(),
+                                         [&](Step step) { return step.edge == link; });
+        return std::pair{reaches, through};
+    };
+    require(usesLink(city(false)) == std::pair{true, true},
+            "where U-turns are allowed the planner turns round through the link between the carriageways");
+    require(
+        usesLink(city(true)) == std::pair{true, false},
+        "onto a carriageway marked 転回禁止 it does not turn round through the link: it goes round the end");
+}
+
+int countKind(const Game& g, law::Kind kind) {
+    return int(
+        std::count_if(g.tickets.begin(), g.tickets.end(), [&](const Ticket& t) { return t.kind == kind; }));
+}
 void checkLaneChangeBan(const Catalog& catalog) {
     // The same move across a lane line as checkPilotLaneChange, on a street marked yellow between its
     // lanes (進路変更禁止).
@@ -791,8 +872,7 @@ void checkLaneChangeBan(const Catalog& catalog) {
         prepare(g);
         driveAlong(g, laneChangePath(built), 0, 250, 30, [](float) { return 1; });
         const bool booked = g.tickets.size() == 1 && g.tickets.front().kind == law::Kind::laneChange;
-        require(booked && g.laneChangesWaived == 0,
-                "by hand, crossing a yellow lane line is booked even with the indicator");
+        require(booked, "by hand, crossing a yellow lane line is booked even with the indicator");
     }
     Route path;
     for (int metre = 50; metre < 450; ++metre) {
@@ -813,13 +893,10 @@ void checkLaneChangeBan(const Catalog& catalog) {
     g.guide.signals = previewSignals(city.graph, g.guide.route, SignalLaw{}, 0);
     for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick)
         g.update(dt);
-    require(g.tickets.empty() && g.laneChangesWaived == 1,
-            "the pilot's own crossing of a yellow lane line is counted, not booked (it plans no lanes yet)");
-}
-
-int countKind(const Game& g, law::Kind kind) {
-    return int(
-        std::count_if(g.tickets.begin(), g.tickets.end(), [&](const Ticket& t) { return t.kind == kind; }));
+    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): the
+    // autopilot is let off nothing, as on the Web.
+    require(countKind(g, law::Kind::laneChange) == 1,
+            "the pilot's own crossing of a yellow lane line is booked");
 }
 
 void checkChains() {
@@ -1040,8 +1117,7 @@ void checkPilotYellowStreet(const Catalog& catalog) {
     const float lane0 = first.laneOffset(north, 0);
     Game g(catalog, city);
     pilotTo(g, {lane0, -300}, {0, 1}, {lane0, 300}, 80);
-    require(g.tickets.empty() && g.laneChangesWaived == 0,
-            "the pilot along a 進路変更禁止 street keeps its lane: nothing booked, nothing waived");
+    require(g.tickets.empty(), "the pilot along a 進路変更禁止 street keeps its lane: nothing booked");
 }
 // Straight north on a street with no limit in reach, for `seconds` at a held speed, after `setUp`.
 struct SeatDrive {
@@ -2201,6 +2277,1297 @@ void checkPilotFollows(const Catalog& catalog) {
             "unbooked");
 }
 
+// An avenue north and south at x = 0 of `lanes` lanes each way (3.5 m each), crossed at z = 200 by a street
+// of one lane each way; the pieces from z = `bannedFrom` to the crossing are marked 進路変更禁止.
+City avenueWithTurn(int lanes, float bannedFrom = 1e9f) {
+    const float width = float(lanes) * 7 + .55f;
+    vector<Road> roads;
+    const bool banned = bannedFrom < 200;
+    roads.push_back(street({0, -400}, {0, banned ? bannedFrom : 200}, width, lanes, 50));
+    if (banned) {
+        roads.push_back(street({0, bannedFrom}, {0, 200}, width, lanes, 50));
+        roads.back().noChange = true;
+    }
+    roads.push_back(street({0, 200}, {0, 400}, width, lanes, 50));
+    roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+    roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+    return network(roads);
+}
+// The lane the route lies in each metre along the avenue's approach north (fractional), by z.
+vector<std::pair<float, float>> approachLanes(const City& city, const Route& route) {
+    vector<std::pair<float, float>> lanes;
+    for (int metre = 0; float(metre) < route.length(); ++metre) {
+        const Point p = route.sample(float(metre));
+        const bool approach = p.z < 200 - 20;
+        if (!approach)
+            continue;
+        const auto m = city.graph.locate(p, 15, {0, 1});
+        const auto& road = city.graph.roads[m.step.edge];
+        lanes.emplace_back(p.z, laneAtSide(road, m.step.sign, m.side));
+    }
+    return lanes;
+}
+bool lanesWhere(const vector<std::pair<float, float>>& lanes, float from, float to,
+                const std::function<bool(float)>& holds) {
+    bool any = false;
+    for (const auto& [z, lane] : lanes) {
+        const bool within = z >= from && z <= to;
+        if (!within)
+            continue;
+        any = true;
+        if (!holds(lane))
+            return false;
+    }
+    return any;
+}
+Point westbound(float x) {
+    return {x, 200 + 1.75f};
+}
+
+void checkLanePlan() {
+    constexpr float turnAt = 200;
+    const float prepareFrom = turnAt - law::lanePrepareM;
+    {
+        const auto city = avenueWithTurn(3);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        const auto lanes = approachLanes(city, route);
+        const float moveM = 2 * road.laneWidth(north) / law::laneSlope;
+        const auto isLane = [](float lane) {
+            return [lane](float at) { return std::abs(at - lane) < .01f; };
+        };
+        require(lanesWhere(lanes, -100, prepareFrom - 1, isLane(0)),
+                "the route keeps the leftmost of three lanes until LANE_PREPARE before a right turn");
+        require(lanesWhere(lanes, prepareFrom + 1, prepareFrom + moveM - 1,
+                           [](float lane) { return lane > .01f && lane < 1.99f; }),
+                "from there it moves across at LANE_SLOPE, 1 m sideways each 10 m");
+        require(lanesWhere(lanes, prepareFrom + moveM + 1, turnAt - 20, isLane(2)),
+                "and is in the rightmost lane before the turn");
+    }
+    {
+        const auto city = avenueWithTurn(1);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        require(
+            lanesWhere(approachLanes(city, route), -100, turnAt - 20, [](float lane) { return lane == 0; }),
+            "on a street of one lane each way the route does not move before a right turn");
+    }
+    {
+        // Yellow lane lines from 80 m before the turn to the junction: the plain plan would cross them.
+        constexpr float bannedFrom = turnAt - 80;
+        const auto city = avenueWithTurn(3, bannedFrom);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+        const auto lanes = approachLanes(city, route);
+        const float zoneM = 2 * road.laneWidth(north) / law::laneSlope + law::banLeadM;
+        require(
+            lanesWhere(lanes, -100, bannedFrom - zoneM - 1, [](float lane) { return lane < .01f; }),
+            "before a 進路変更禁止 stretch ahead of a right turn the route keeps left until it must move");
+        require(lanesWhere(lanes, bannedFrom - law::banLeadM, turnAt - 20,
+                           [](float lane) { return std::abs(lane - 2) < .01f; }),
+                "it is in the rightmost lane BAN_LEAD before the yellow lines and keeps it along them");
+    }
+    for (const auto [before, after] : {std::pair{2, 3}, std::pair{3, 2}})
+        for (const float jointAt : {turnAt - 50, turnAt - 100}) {
+            // A street of `before` lanes each way that goes on as one of `after` before the right turn, its
+            // right lanes in line (1.75 m left of the axis): a right-turn lane added, or one dropped.
+            const auto width = [](int lanes) { return float(lanes) * 7 + .55f; };
+            const auto city = network({street({0, -400}, {0, jointAt}, width(before), before, 50),
+                                       street({0, jointAt}, {0, turnAt}, width(after), after, 50),
+                                       street({0, turnAt}, {0, 400}, width(after), after, 50),
+                                       street({0, turnAt}, {-200, turnAt}, 7, 1),
+                                       street({0, turnAt}, {200, turnAt}, 7, 1)});
+            const auto& road = roadAt(city, {0, -100});
+            const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+            const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-150));
+            // Left is +x going north.
+            bool swings = false;
+            std::optional<float> lastX;
+            for (int metre = 0; float(metre) < route.length(); ++metre) {
+                const Point p = route.sample(float(metre));
+                const bool approach = p.z > -100 && p.z < turnAt - 20;
+                if (!approach)
+                    continue;
+                swings |= lastX && p.x > *lastX + .05f;
+                lastX = p.x;
+            }
+            require(!swings,
+                    "where the lanes are added or dropped at a joint within LANE_PREPARE of a right turn, "
+                    "the route moves only right on the way to the right lane, keeping where it lies across "
+                    "the joint");
+            const auto spans = previewSignals(city.graph, route, SignalLaw{}, 0);
+            const bool leftSignal =
+                std::any_of(spans.begin(), spans.end(), [](const SignalSpan& span) { return span.side < 0; });
+            require(!leftSignal, "and the pilot is shown no left indicator on the way");
+        }
+    {
+        // A one-way carriageway of four lanes that goes on 50 m before the right turn as an avenue of two
+        // lanes each way with a median, the avenue's right lane (4.4 m left of the axis) over the
+        // carriageway's leftmost (4.9 m): its rightmost (4.9 m right) goes on into no lane.
+        constexpr float jointAt = turnAt - 50;
+        auto carriageway = street({0, -400}, {0, jointAt}, 14, 4, 50);
+        carriageway.backward = 0;
+        auto avenue = street({0, jointAt}, {0, turnAt}, 19.58f, 2, 50);
+        avenue.median = 5.58f;
+        auto avenueOn = street({0, turnAt}, {0, 400}, 19.58f, 2, 50);
+        avenueOn.median = 5.58f;
+        const auto city = network({carriageway, avenue, avenueOn, street({0, turnAt}, {-200, turnAt}, 7, 1),
+                                   street({0, turnAt}, {200, turnAt}, 7, 1)});
+        const auto& road = roadAt(city, {0, -100});
+        const auto route = city.graph.plan({road.laneOffset(1, 0), -100}, {0, 1}, westbound(-150));
+        bool leftmost = true;
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool approach = p.z > jointAt - law::lanePrepareM && p.z < jointAt;
+            leftmost &= !approach || p.x > road.laneOffset(1, 0) - .5f * road.laneWidth(1);
+        }
+        require(leftmost,
+                "getting ready for a right turn beyond a joint, the route keeps the lane that goes on "
+                "into the right lane after it, not the rightmost of four that goes on into none");
+        const auto spans = previewSignals(city.graph, route, SignalLaw{}, 0);
+        const bool leftSignal =
+            std::any_of(spans.begin(), spans.end(), [](const SignalSpan& span) { return span.side < 0; });
+        require(!leftSignal,
+                "and the pilot is not shown the left indicator moving back across before the turn");
+    }
+    {
+        // A route that sets off inside yellow lane lines (z 120–180) of three lanes each way, 20 m before a
+        // right turn: no room to move across before them (it starts in them) nor after them (the 70 m the
+        // move takes and TURN_ROOM do not fit in 20 m).
+        const float width = 3 * 7 + .55f;
+        auto banned = street({0, 120}, {0, 180}, width, 3, 50);
+        banned.noChange = true;
+        const auto city =
+            network({street({0, -400}, {0, 120}, width, 3, 50), banned,
+                     street({0, 180}, {0, turnAt}, width, 3, 50), street({0, turnAt}, {0, 400}, width, 3, 50),
+                     street({0, turnAt}, {-200, turnAt}, 7, 1), street({0, turnAt}, {200, turnAt}, 7, 1)});
+        const auto& road = roadAt(city, {0, 150});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), 125}, {0, 1}, westbound(-150));
+        bool kept = true;
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool approach = p.z > 126 && p.z < turnAt - 15;
+            if (!approach)
+                continue;
+            const auto m = city.graph.locate(p, 15, {0, 1});
+            const auto& under = city.graph.roads[m.step.edge];
+            kept &= laneAtSide(under, m.step.sign, m.side) < .01f;
+        }
+        require(kept, "a route that starts inside yellow lane lines with no room to move before or after "
+                      "them keeps the lane it starts in up to the right turn, crossing no line");
+        require(
+            !route.laneBlocked,
+            "and that turn, 20 m past the end of the lines (beyond the bend into it), is not counted as one "
+            "its lane cannot reach");
+    }
+    {
+        // A one-way street of five lanes with yellow lane lines (z 0–150) that goes on as a one-way alley of
+        // one lane in line with its middle lane (岩本町): the kerb lane does not go on into the alley.
+        const float width = 5 * 3.5f + .55f;
+        auto plain = street({0, -400}, {0, 0}, width, 5, 50);
+        plain.backward = 0;
+        auto banned = street({0, 0}, {0, 150}, width, 5, 50);
+        banned.backward = 0;
+        banned.noChange = true;
+        auto alley = street({0, 150}, {0, 400}, 3.5f + .55f, 1, 30);
+        alley.backward = 0;
+        const auto city = network({plain, banned, alley});
+        const auto& road = roadAt(city, {0, -100});
+        const auto route = city.graph.plan({road.laneOffset(1, 0), -300}, {0, 1}, {0, 350});
+        // Within the painted lines of the middle lane less the band's margin (drivePath.ts laneBand), in
+        // lanes.
+        const float laneM = road.laneWidth(1);
+        const float band =
+            (laneM * .5f - std::min(law::laneBandMarginM, laneM * law::laneBandMaxShare)) / laneM;
+        bool middle = true, any = false;
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool along = p.z > 1 && p.z < 149;
+            if (!along)
+                continue;
+            any = true;
+            const auto m = city.graph.locate(p, 15, {0, 1});
+            middle &= std::abs(laneAtSide(city.graph.roads[m.step.edge], 1, m.side) - 2) < band;
+        }
+        require(
+            any && middle,
+            "where yellow lane lines of five lanes go on as an alley of one in line with the middle lane, "
+            "the route moves to the middle lane before the lines and keeps within it into the alley");
+    }
+    {
+        // A route that ends 15 m past its right turn, short of TURN_JUDGED_M.
+        const auto city = avenueWithTurn(3);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto route = city.graph.plan({road.laneOffset(north, 0), -100}, {0, 1}, westbound(-15));
+        const auto turns = routeTurns(city.graph, route);
+        const bool listed = std::any_of(turns.begin(), turns.end(), [](const RouteTurn& turn) {
+            return !turn.judged && turn.turn == Turn::Right;
+        });
+        require(listed,
+                "a right turn the route ends within TURN_JUDGED_M of is in its turns, classed at the node");
+        require(lanesWhere(approachLanes(city, route), turnAt - 40, turnAt - 20,
+                           [](float lane) { return std::abs(lane - 2) < .01f; }),
+                "and the route is in the rightmost lane before it");
+    }
+}
+
+void checkLaneUse(const Catalog& catalog) {
+    // By hand in one lane of a street north, from `fromZ`, at `kmh` for `seconds` (21.5 s at 15 km/h
+    // unless said), following a route to `goal` if any.
+    const auto drive = [&](const City& city, int lane, std::optional<Point> goal, float fromZ, float kmh = 15,
+                           float seconds = 21.5f) {
+        Game g(catalog, city);
+        prepare(g);
+        const auto& road = roadAt(city, {0, fromZ + 1});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float x = road.laneOffset(north, lane);
+        const float metres = kmh / 3.6f * seconds;
+        Route path;
+        for (int metre = 0; float(metre) < metres + 20; ++metre)
+            path.append({x, fromZ + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        if (goal)
+            g.guideTo({*goal, "終点", "point", ""});
+        driveAlong(g, path, 0, metres, kmh, noIndicator);
+        return std::pair{countKind(g, law::Kind::laneUse), g.tickets.size()};
+    };
+    // A two-way street of two lanes each way north to z = 200, where side streets go east and west.
+    const auto twoLanes = avenueWithTurn(2);
+    const Point eastbound{150, 200 - 1.75f};
+    require(drive(twoLanes, 1, std::nullopt, -300) == std::pair{1, size_t(1)},
+            "21 s in the right lane of a two-way street of two lanes each way at 15 km/h is one 通行帯違反");
+    require(drive(twoLanes, 0, std::nullopt, -300).first == 0, "21 s in the left lane is none");
+    // From 1 m inside RIGHT_TURN_PREP_M at 10.5 km/h for 21.5 s (63 m): a boundary nearer the turn than
+    // 87 m would leave more than 20 s outside it.
+    require(drive(twoLanes, 1, westbound(-150), 200 - (law::rightTurnPrepM - 1), 10.5f).first == 0,
+            "the right lane within RIGHT_TURN_PREP_M of the route's right turn is 右折の準備, none");
+    // 20 s at 15 km/h (83.3 m) ending 2 m outside it: a boundary farther than that would cut the 20 s.
+    require(drive(twoLanes, 1, westbound(-150), 200 - (law::rightTurnPrepM + 2 + 15 / 3.6f * 20)).first == 1,
+            "the right lane 20 s on end further than RIGHT_TURN_PREP_M before the route's right turn is one");
+    require(drive(twoLanes, 1, eastbound, 200 - 140).first == 1,
+            "the right lane before the route's left turn is one: only a turn to the right is 右折の準備");
+    require(drive(avenueWithTurn(2, -350), 1, std::nullopt, -300).first == 0,
+            "the right lane of a 進路変更禁止 stretch is none");
+    require(drive(twoLanes, 1, std::nullopt, -300, 9.5f).first == 0, "at 10 km/h or less it is none");
+    require(drive(twoLanes, 1, std::nullopt, -390, 15, 85) == std::pair{2, size_t(2)},
+            "85 s in the right lane is two: one past LANE_USE_HELD_MS, the next LANE_USE_COOLDOWN_MS later");
+    {
+        // 15 s in the right lane, the car put back on the road (Game::reset), 15 s more.
+        Game g(catalog, twoLanes);
+        prepare(g);
+        const auto& road = roadAt(twoLanes, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        Route path;
+        for (int metre = 0; metre < 200; ++metre)
+            path.append({road.laneOffset(north, 1), -300 + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        const float half = 15 / 3.6f * 15;
+        driveAlong(g, path, 0, half, 15, noIndicator);
+        g.reset(path.sample(half), {0, 1});
+        prepare(g);
+        driveAlong(g, path, half, 2 * half, 15, noIndicator);
+        require(countKind(g, law::Kind::laneUse) == 0,
+                "the time in the right lane starts again when the car is put back on the road");
+    }
+    {
+        // A street of two lanes each way north that turns right at z = 200 (the street on the left is one-way
+        // into the junction): the autopilot with no destination, put on at z = 60 and let go a second later,
+        // leaves its way there (Graph::follow), with the right turn 140 m ahead of where it was let go.
+        auto in = street({200, 200}, {0, 200}, 7, 1);
+        in.backward = 0;
+        const auto bend = network(
+            {street({0, -400}, {0, 200}, 2 * 7 + .55f, 2, 50), street({0, 200}, {-200, 200}, 7, 1), in});
+        Game g(catalog, bend);
+        prepare(g);
+        const auto& road = roadAt(bend, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        g.reset({road.laneOffset(north, 0), 60}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.action(Action::Pilot);
+        const bool turnAhead = std::any_of(g.guide.route.turns.begin(), g.guide.route.turns.end(),
+                                           [](const RouteTurn& turn) { return turn.turn == Turn::Right; });
+        require(g.automatic && !g.mission && turnAhead,
+                "the autopilot with no destination follows a way that turns right ahead");
+        for (int tick = 0; tick < Game::frequency; ++tick)
+            g.update(dt);
+        g.action(Action::Pilot);
+        require(!g.automatic && !g.guide.route.empty(), "and let go, its way stays");
+        Route path;
+        for (int metre = 0; metre < 200; ++metre)
+            path.append({road.laneOffset(north, 1), -300 + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        driveAlong(g, path, 0, 15 / 3.6f * 21.5f, 15, noIndicator);
+        require(countKind(g, law::Kind::laneUse) == 1,
+                "21 s in the right lane after the autopilot with no destination is let go is one "
+                "通行帯違反: the way it leaves is no route to the destination to get ready to turn on");
+    }
+    auto oneWay = street({0, -400}, {0, 400}, 2 * 3.5f + .55f, 2, 50);
+    oneWay.backward = 0;
+    require(
+        drive(network({oneWay}), 1, std::nullopt, -300).first == 0,
+        "the right lane of a one-way street of two lanes is none (laneUse.ts judges two-way streets only)");
+}
+
+// The autopilot to `goal`, rules on and no traffic: the longest time the 通行帯違反 condition held on any
+// tick (the timer starts again at 10 km/h or less, so the time at the end is no measure), whether it arrived,
+// and the route as it set off.
+struct LaneUseDrive {
+    float longest = 0;
+    bool arrived = false;
+    Route route;
+    size_t tickets = 0;
+};
+LaneUseDrive pilotLaneUse(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+    Game g(catalog, city);
+    prepare(g);
+    g.reset(start, dir);
+    g.setScreen(Screen::Road);
+    g.guideTo({goal, "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic && !g.guide.route.empty(), "the test route can be driven by the pilot");
+    LaneUseDrive drive;
+    drive.route = g.guide.route;
+    for (int tick = 0; tick < 120 * Game::frequency && g.automatic; ++tick) {
+        g.update(dt);
+        drive.longest = std::max(drive.longest, g.laneUseHeld());
+    }
+    drive.arrived = distance(g.driver.car.p, goal) < Route::arrivalRadius;
+    drive.tickets = g.tickets.size();
+    return drive;
+}
+
+// The 通行帯違反 check reads the turns the lane plan got ready for (Route::laneTurns), wherever the route
+// that is driven ends or how it reads them.
+void checkLaneUsePlanTurns(const Catalog& catalog) {
+    {
+        // A street of two lanes each way north, turning right at z = 200 with the goal 3 m into the side
+        // street: City::prepareArrival ends the route on the approach, short of the junction, after the plan
+        // has moved into the right lane for the turn. The junctions are indexed as City::build indexes them,
+        // which is what prepareArrival keeps the stop out of.
+        auto city = avenueWithTurn(2);
+        for (size_t i = 0; i < city.graph.nodes.size(); ++i) {
+            const auto& node = city.graph.nodes[i];
+            const Point half{node.radius + 4, node.radius + 4};
+            if (node.junction())
+                city.junctions.add(int(i), node.p - half, node.p + half);
+        }
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto drive =
+            pilotLaneUse(catalog, city, {road.laneOffset(north, 0), -100}, {0, 1}, westbound(-3));
+        const auto isRight = [](const RouteTurn& turn) { return turn.turn == Turn::Right; };
+        const auto driven = routeTurns(city.graph, drive.route);
+        const auto& listed = drive.route.turns;
+        const bool trimmed = std::none_of(driven.begin(), driven.end(), isRight) &&
+                             std::any_of(listed.begin(), listed.end(), isRight) &&
+                             drive.route.path.back().z < 200 - 7;
+        require(trimmed,
+                "the route ends on the approach, short of the right turn its lanes get ready for, and "
+                "lists that turn past its end");
+        const auto lanes = approachLanes(city, drive.route);
+        require(
+            lanesWhere(lanes, 200 - 60, drive.route.path.back().z - 1, [](float lane) { return lane > .9f; }),
+            "and its lanes keep the right lane up to its end");
+        require(drive.arrived && drive.tickets == 0 && drive.longest == 0,
+                "the pilot keeps the right lane up to a goal just past a right turn without the 通行帯違反 "
+                "condition ever holding: the turn the right lane gets ready for is ahead");
+    }
+    {
+        // An avenue of three lanes each way north to a junction at z = 200, going on 3° right for 20 m and
+        // then 27° further right: 25 m past the node the route drawn in the leftmost lanes heads 22.2° right
+        // of the approach (a slight right turn, which the plan gets the right lane ready for), the route
+        // drawn in the planned lanes, back from the right lane to the leftmost through the junction, 21.8°
+        // (straight on).
+        constexpr float firstDegrees = 3, secondDegrees = 27, apart = 20;
+        const float r = float(rad);
+        const Point junction{0, 200};
+        const Point bend = junction + Point{-std::sin(firstDegrees * r), std::cos(firstDegrees * r)} * apart;
+        const float onward = (firstDegrees + secondDegrees) * r;
+        const Point away = Point{-std::sin(onward), std::cos(onward)};
+        const float width = 3 * 7 + .55f;
+        const auto city =
+            network({street({0, -400}, junction, width, 3, 50), street(junction, bend, width, 3, 50),
+                     street(bend, bend + away * 200, width, 3, 50), street(junction, {-200, 200}, 7, 1),
+                     street(junction, {200, 200}, 7, 1)});
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto drive = pilotLaneUse(catalog, city, {road.laneOffset(north, 0), -100}, {0, 1},
+                                        bend + away * 120 + left(away) * 1.75f);
+        const auto at = [&](const vector<RouteTurn>& turns) {
+            const auto found = std::find_if(turns.begin(), turns.end(), [&](const RouteTurn& turn) {
+                return distance(city.graph.nodes[turn.node].p, junction) < 1;
+            });
+            return found == turns.end() ? std::pair{Turn::Uturn, 0.f}
+                                        : std::pair{found->turn, found->degrees};
+        };
+        const auto driven = at(routeTurns(city.graph, drive.route)), listed = at(drive.route.turns);
+        const bool split = driven.first == Turn::Straight && listed.first == Turn::SlightRight;
+        // The two headings are 0.2° either side of the slight turns' bound, so a change in how the route is
+        // drawn can move one across it: the failure says which, apart from a broken check.
+        const string splitMessage =
+            "the route in its planned lanes reads the junction as straight on, while the turns it lists for "
+            "the "
+            "通行帯違反 check keep the slight right turn the plan got ready for (planned lanes " +
+            std::to_string(driven.second) + "°, leftmost lanes " + std::to_string(listed.second) + "°)";
+        require(split, splitMessage.c_str());
+        const auto lanes = approachLanes(city, drive.route);
+        require(lanesWhere(lanes, 200 - 45, 200 - 25, [](float lane) { return lane > 1.9f; }),
+                "and the plan keeps the right lane before it");
+        require(drive.arrived && drive.tickets == 0 && drive.longest == 0,
+                "the pilot in the right lane before that junction is getting ready to turn right as its plan "
+                "says: the 通行帯違反 condition never holds, and it is booked for nothing");
+    }
+    {
+        // A street of two lanes each way north to z = 54, going on as a one-way avenue of six lanes with
+        // yellow lane lines from z = 116 to 149, turning right at z = 200 (check-mac-trips 168 from the
+        // seventh departure, edges 5607 to 5768). The plan moves into the rightmost lane before the lines
+        // within the room the widest move takes (five lanes, 185 m), so into the right lane of the two-way
+        // street further than RIGHT_TURN_PREP_M (z = 50) from the turn.
+        constexpr float jointAt = 54, linesFrom = 116, linesTo = 149;
+        auto avenue = street({0, jointAt}, {0, linesFrom}, 21.55f, 6, 50);
+        avenue.backward = 0;
+        auto lined = street({0, linesFrom}, {0, linesTo}, 21.55f, 6, 50);
+        lined.backward = 0;
+        lined.noChange = true;
+        auto onward = street({0, linesTo}, {0, 200}, 21.55f, 6, 50);
+        onward.backward = 0;
+        const auto city =
+            network({street({0, -400}, {0, jointAt}, 2 * 7 + .55f, 2, 50), avenue, lined, onward,
+                     street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)});
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        // By hand from z = -300 along the route the destination is guided on, at `kmh`, `metres` from where
+        // the route passes `fromZ` (in the right lane all the way if `rightLane`, as the route lies if not).
+        const auto drive = [&](float fromZ, float metres, float kmh, bool rightLane) {
+            Game g(catalog, city);
+            prepare(g);
+            g.driver.car.p = {road.laneOffset(north, 0), -300};
+            g.driver.car.yaw = yawOf({0, 1});
+            g.guideTo({westbound(-150), "終点", "point", ""});
+            Route path = g.guide.route;
+            if (rightLane) {
+                path = {};
+                for (int metre = 0; metre < 400; ++metre)
+                    path.append({road.laneOffset(north, 1), -300 + float(metre)});
+            }
+            const float from = path.project({0, fromZ});
+            g.driver.car.p = path.sample(from);
+            g.driver.car.yaw = yawOf(path.tangent(from));
+            driveAlong(g, path, from, from + metres, kmh, noIndicator);
+            return std::tuple{countKind(g, law::Kind::laneUse), g.guide.route};
+        };
+        const auto [booked, route] = drive(-300, 330, 10.5f, false);
+        require(!route.rightHeld.empty() && lanesWhere(approachLanes(city, route), -30, jointAt - 10,
+                                                       [](float lane) { return lane > .9f; }),
+                "the route moves into the right lane of the two-way street further than RIGHT_TURN_PREP_M "
+                "before the turn, getting ready for the yellow lane lines");
+        require(booked == 0,
+                "driven by hand at 10.5 km/h, the right lane the plan holds there for the turn to the "
+                "right is 右折の準備: no 通行帯違反");
+        require(std::get<0>(drive(-290, 15 / 3.6f * 21.5f, 15, true)) == 1,
+                "the right lane of that street further back, where the plan does not hold it, is still one");
+    }
+    {
+        // A street of four lanes each way north to z = 0, turned right into at z = -80 off a side street from
+        // the west, going on along the same axis as a one-way avenue of four lanes with yellow lane lines up
+        // to z = 60 and then as a one-way street of two, whose kerb lane lies over the avenue's lane 1; it
+        // turns left at z = 300 (check-mac-trips 257 from the sixth departure: edges 12667 to 12704, 61 m
+        // from the right turn to the lines). The avenue's lane 1 is the one wanted at the lines' end, and
+        // carried back by where it lies it is the rightmost lane of the two-way street, which the plan holds
+        // from the right turn on (the room the widest move takes before the lines reaches past it), with a
+        // left turn ahead.
+        constexpr float turnedAt = -80, linesTo = 60, turnZ = 300;
+        auto lined = street({0, 0}, {0, linesTo}, 4 * 3.5f + .55f, 4, 50);
+        lined.backward = 0;
+        lined.noChange = true;
+        auto narrow = street({0, linesTo}, {0, turnZ}, 2 * 3.5f + .55f, 2, 50);
+        narrow.backward = 0;
+        const float avenueWidth = 4 * 7 + .55f;
+        const auto city =
+            network({street({0, -400}, {0, turnedAt}, avenueWidth, 4, 50),
+                     street({0, turnedAt}, {0, 0}, avenueWidth, 4, 50), lined, narrow,
+                     street({-200, turnedAt}, {0, turnedAt}, 7, 1), street({0, turnZ}, {200, turnZ}, 7, 1),
+                     street({0, turnZ}, {-200, turnZ}, 7, 1)});
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point goal{150, turnZ - 1.75f};
+        // By hand along the route the destination is guided on from `start` heading `dir` (in the avenue's
+        // right lane from z = -300 if `rightLane`), at `kmh`, `metres` from where it starts.
+        const auto drive = [&](Point start, Point dir, float metres, float kmh, bool rightLane) {
+            Game g(catalog, city);
+            prepare(g);
+            g.driver.car.p = start;
+            g.driver.car.yaw = yawOf(dir);
+            g.guideTo({goal, "終点", "point", ""});
+            Route path = g.guide.route;
+            if (rightLane) {
+                path = {};
+                for (int metre = 0; metre < 200; ++metre)
+                    path.append({road.laneOffset(north, 3), -300 + float(metre)});
+            }
+            const float from = path.project(start);
+            g.driver.car.p = path.sample(from);
+            g.driver.car.yaw = yawOf(path.tangent(from));
+            driveAlong(g, path, from, from + metres, kmh, noIndicator);
+            return std::tuple{countKind(g, law::Kind::laneUse), g.guide.route};
+        };
+        const auto [booked, route] = drive({-150, turnedAt - 1.75f}, {1, 0}, 300, 10.5f, false);
+        const bool turnsRightThenLeft = route.turns.size() >= 2 && route.turns.front().turn == Turn::Right &&
+                                        route.turns.back().turn == Turn::Left;
+        require(turnsRightThenLeft, "the route turns right into the avenue and left at z = 300");
+        require(!route.rightHeld.empty() && lanesWhere(approachLanes(city, route), turnedAt + 15, -10,
+                                                       [](float lane) { return lane > 2.9f; }),
+                "it holds the rightmost lane of the two-way street from the right turn up to the yellow lane "
+                "lines, with only a left turn ahead");
+        require(booked == 0, "driven by hand at 10.5 km/h, the right lane the plan holds there for the lane "
+                             "wanted at the lines' end is no 通行帯違反");
+        require(std::get<0>(drive({road.laneOffset(north, 0), -300}, {0, 1}, 15 / 3.6f * 21.5f, 15, true)) ==
+                    1,
+                "the right lane of that street further back, where the plan does not hold it, is still one");
+    }
+    // Turned right into off a side street from the west at z = 0, an avenue `lanes` each way north has
+    // yellow lane lines on its first `linesTo` metres (`lineLanes` of them one-way, as the avenue if 0) and
+    // a left turn `turnZ` on; by hand from the side street along the route the destination is guided on
+    // (in the avenue's right lane from z = -300 if `rightLane`), `metres` from `start` at `kmh`.
+    const auto turnedIntoLines = [&](int lanes, int lineLanes, float linesTo, float turnZ) {
+        const float width = float(lanes) * 7 + .55f;
+        auto lined = lineLanes ? street({0, 0}, {0, linesTo}, float(lineLanes) * 3.5f + .55f, lineLanes, 50)
+                               : street({0, 0}, {0, linesTo}, width, lanes, 50);
+        lined.noChange = true;
+        if (lineLanes)
+            lined.backward = 0;
+        return network({street({0, -400}, {0, 0}, width, lanes, 50), lined,
+                        street({0, linesTo}, {0, turnZ}, width, lanes, 50), street({-200, 0}, {0, 0}, 7, 1),
+                        street({0, 0}, {200, 0}, 7, 1), street({0, turnZ}, {200, turnZ}, 7, 1),
+                        street({0, turnZ}, {-200, turnZ}, 7, 1)});
+    };
+    struct HandDrive {
+        int booked;
+        Route route;
+    };
+    const auto byHand = [&](const City& city, Point goal, Point start, Point dir, float metres, float kmh,
+                            std::optional<int> rightLane) {
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        Game g(catalog, city);
+        prepare(g);
+        g.driver.car.p = start;
+        g.driver.car.yaw = yawOf(dir);
+        g.guideTo({goal, "終点", "point", ""});
+        Route path = g.guide.route;
+        if (rightLane) {
+            path = {};
+            for (int metre = 0; metre < 200; ++metre)
+                path.append({road.laneOffset(north, *rightLane), -300 + float(metre)});
+        }
+        const float from = path.project(start);
+        g.driver.car.p = path.sample(from);
+        g.driver.car.yaw = yawOf(path.tangent(from));
+        driveAlong(g, path, from, from + metres, kmh, noIndicator);
+        return HandDrive{countKind(g, law::Kind::laneUse), g.guide.route};
+    };
+    {
+        // Three lanes each way with yellow lines up to z = 60 and the left turn 90 m past them: turned right
+        // into, the car is in the rightmost lane, and the move to the kerb lane (two lanes, 80 m with
+        // BAN_LEAD) does not fit before the turn's TURN_ROOM, so the plan keeps that lane up to the turn
+        // (drivePath.ts's `isStuck`, check-mac-trips 193 from the seventh departure). 90 m in it at 10.5 km/h
+        // is past LANE_USE_HELD_MS.
+        constexpr float linesTo = 60, turnZ = 150;
+        const auto city = turnedIntoLines(3, 0, linesTo, turnZ);
+        const Point goal{150, turnZ - 1.75f};
+        const auto driven = byHand(city, goal, {-150, -1.75f}, {1, 0}, 150 + turnZ - 10, 10.5f, {});
+        const auto& route = driven.route;
+        const bool turnsRightThenLeft = route.turns.size() >= 2 && route.turns.front().turn == Turn::Right &&
+                                        route.turns.back().turn == Turn::Left;
+        require(turnsRightThenLeft && !route.laneBlocked,
+                "the route turns right into the avenue and left 90 m past its yellow lane lines");
+        require(lanesWhere(approachLanes(city, route), linesTo + 5, turnZ - 25,
+                           [](float lane) { return lane > 1.9f; }),
+                "with no room to move across between, it holds the rightmost lane from the lines' end up to "
+                "the left turn");
+        require(driven.booked == 0,
+                "driven by hand at 10.5 km/h, that hold past the lines, shorter than the move "
+                "and TURN_ROOM, is no 通行帯違反");
+        require(!route.rightHeld.empty(), "for the plan lists it as a hold of the right lane off the lines");
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        require(
+            byHand(city, goal, {road.laneOffset(north, 0), -300}, {0, 1}, 15 / 3.6f * 21.5f, 15, 2).booked ==
+                1,
+            "the right lane of that avenue further back, where the plan does not hold it, is still one");
+    }
+    {
+        // A one-way avenue of four lanes with yellow lines up to z = 60, turned right into, going on along
+        // its axis as a two-way road of two lanes each way with a left turn 1,040 m on (the b9 review's 12th
+        // round): the rightmost lane, turned into, lies over the oncoming side past the lines, so the plan
+        // keeps the car in the road's right lane up to the turn (this build's `lands`; the route has no way
+        // round, Route::laneBlocked), though there is room to move across. That hold is not one
+        // drivePath.ts makes, and 通行帯違反 judges it.
+        constexpr float linesTo = 60, turnZ = 1100;
+        const auto city = turnedIntoLines(2, 4, linesTo, turnZ);
+        const Point goal{150, turnZ - 1.75f};
+        const auto driven = byHand(city, goal, {-150, -1.75f}, {1, 0}, 150 + 170, 10.5f, {});
+        const auto& route = driven.route;
+        require(route.laneBlocked && lanesWhere(approachLanes(city, route), linesTo + 20, 170,
+                                                [](float lane) { return lane > .9f; }),
+                "turned right into the yellow-lined one-way avenue, the route keeps the right lane of the "
+                "two-way road after it");
+        const bool isHeldOnward =
+            std::any_of(route.rightHeld.begin(), route.rightHeld.end(), [&](const RoadSpan& span) {
+                const auto& road = city.graph.roads[size_t(span.step.edge)];
+                return road.forward > 0 && road.backward > 0 && road.lanes(span.step.sign) == 2;
+            });
+        require(!isHeldOnward, "the plan's hold of the right lane off the lines does not reach on into the "
+                               "two-way road towards the turn");
+        require(driven.booked == 1, "driven by hand at 10.5 km/h, that right lane is 通行帯違反");
+    }
+}
+
+void checkPilotLanePlan(const Catalog& catalog) {
+    for (const float bannedFrom : {1e9f, 120.f}) {
+        const auto city = avenueWithTurn(3, bannedFrom);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        Game g(catalog, city);
+        const auto trace = pilotTo(g, {road.laneOffset(north, 0), -100}, {0, 1}, westbound(-120));
+        const auto& spans = trace.spans;
+        const auto first = std::find_if(spans.begin(), spans.end(), [](const SignalSpan& span) {
+            return span.cause == SignalSpan::Changing && span.side == 1;
+        });
+        bool signalled = first != spans.end();
+        for (size_t i = 0; signalled && i < trace.along.size(); ++i) {
+            const bool before =
+                trace.along[i] > first->at - law::signalBeforeM + 1 && trace.along[i] < first->at;
+            signalled &= !before || trace.signal[i] == 1;
+        }
+        require(signalled,
+                "the pilot shows the right indicator from 30 m before it moves across to the right lane");
+        const bool arrived = distance(trace.at.back(), westbound(-120)) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                "the pilot turning right off a street of three lanes each way, with or without yellow lane "
+                "lines before the turn, is booked for nothing (合図, 進路変更禁止, 通行帯違反, 右側通行)");
+    }
+}
+
+// Guidance::planDrive: where the lane plan's right lane meets a wall before a right turn and the leftmost
+// lane does not, the autopilot's route keeps the leftmost lane on the same roads rather than blocking the
+// road and going round.
+void checkLanePlanWall() {
+    constexpr float wallAt = 170;
+    auto city = avenueWithTurn(3);
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float leftmost = road.laneOffset(north, 0), rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    Pose car;
+    car.p = {leftmost, -100};
+    car.yaw = yawOf({0, 1});
+    const auto direct = city.graph.plan(car.p, {0, 1}, westbound(-150));
+    // The x the route has where it passes the wall's z on the approach.
+    const auto sideAtWall = [&](const Route& route) {
+        return route.sample(route.project({leftmost, wallAt}, 0, 300)).x;
+    };
+    {
+        Guidance clear;
+        clear.planDrive(city, car, 0, westbound(-150));
+        require(
+            !clear.blockedAt && std::abs(sideAtWall(clear.route) - rightmost) < .5f,
+            "without a wall the autopilot's route is in the rightmost of three lanes 30 m before the turn");
+    }
+    // A wall across the rightmost lane only, 5 cm short of its lines.
+    city.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3, Struck::Post);
+    Guidance guide;
+    guide.planDrive(city, car, 0, westbound(-150));
+    require(!guide.blockedAt && guide.route.steps == direct.steps &&
+                std::abs(sideAtWall(guide.route) - leftmost) < .5f &&
+                distance(guide.route.path.back(), westbound(-150)) < Route::arrivalRadius,
+            "with the rightmost lane walled 30 m before the turn the route keeps the same roads in the "
+            "leftmost lane, not blocked and not round another way");
+    {
+        // Yellow lane lines from z = 120 up to the turn, and no way round it.
+        auto banned = avenueWithTurn(3, 120);
+        banned.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3,
+                       Struck::Post);
+        Guidance walled;
+        walled.planDrive(banned, car, 0, westbound(-150));
+        require(!walled.route.laneBlocked && walled.blockedAt,
+                "where the leftmost lanes would turn right across yellow lane lines with no way round, the "
+                "autopilot keeps the walled route (it stops short of the wall) rather than cross the line");
+    }
+}
+
+// The avenue of avenueWithTurn(3) with yellow lane lines from z = `bannedFrom` up to the crossing at z = 200,
+// going on to z = 500 and crossed again at z = 400 by a street west to x = -200, which a street of one lane
+// each way joins to the first crossing's west street: a way round the right turn at z = 200.
+City avenueWithWayRound(float bannedFrom) {
+    const float width = 3 * 7 + .55f;
+    auto banned = street({0, bannedFrom}, {0, 200}, width, 3, 50);
+    banned.noChange = true;
+    return network({street({0, -400}, {0, bannedFrom}, width, 3, 50), banned,
+                    street({0, 200}, {0, 400}, width, 3, 50), street({0, 400}, {0, 500}, width, 3, 50),
+                    street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1),
+                    street({0, 400}, {-200, 400}, 7, 1), street({-200, 200}, {-200, 400}, 7, 1)});
+}
+// Whether `route` goes on past the avenue's first crossing (the way round), not right at it.
+bool goesRound(const Route& route) {
+    return std::any_of(route.path.begin(), route.path.end(), [](Point p) { return p.z > 300; });
+}
+
+// Graph::plan and Guidance::planDrive: a route whose right turn its lanes cannot reach without crossing
+// yellow lane lines that run up to the junction is planned again without that turn (navigation.ts planRoute's
+// drivePath `blocked`), and the autopilot drives the way round unbooked.
+void checkLaneBlockedReplan(const Catalog& catalog) {
+    {
+        // Set off in the leftmost lane inside the lines (z -350 to the crossing): no room to move across.
+        const auto city = avenueWithWayRound(-350);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point start{road.laneOffset(north, 0), -100};
+        const auto route = city.graph.plan(start, {0, 1}, westbound(-150));
+        require(
+            !route.laneBlocked && goesRound(route) &&
+                distance(route.path.back(), westbound(-150)) < Route::arrivalRadius,
+            "a route that sets off in the kerb lane inside yellow lane lines running up to its right turn "
+            "is planned again round the turn, by the next crossing");
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, westbound(-150), 150);
+        const bool arrived = distance(trace.at.back(), westbound(-150)) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(), "and the autopilot drives it to the goal booked for nothing "
+                                              "(no 進路変更禁止 in the turn's curve)");
+        const auto noWayRound = avenueWithTurn(3, -350);
+        const auto kept = noWayRound.graph.plan(start, {0, 1}, westbound(-150));
+        require(kept.laneBlocked && distance(kept.path.back(), westbound(-150)) < Route::arrivalRadius,
+                "with no way round, the route still takes the turn its lane cannot reach, marked laneBlocked "
+                "(navigation.ts keeps the last route of its re-plans)");
+        // Whether the route stays in the kerb lane's lines every 10 cm along the yellow lane lines up to
+        // `lineEnd` (the lane laneAtSide reads there under one half).
+        const auto keepsKerbLane = [&](const City& on, const Route& route, float lineEnd) {
+            for (int step = 0; float(step) * .1f < route.length(); ++step) {
+                const Point p = route.sample(float(step) * .1f);
+                const bool along = p.z > -350 && p.z < lineEnd;
+                if (!along)
+                    continue;
+                const auto m = on.graph.locate(p, 15, {0, 1});
+                const bool outside =
+                    !m || laneAtSide(on.graph.roads[m.step.edge], m.step.sign, m.side) >= .5f;
+                if (outside)
+                    return false;
+            }
+            return true;
+        };
+        require(keepsKerbLane(noWayRound, kept, 200),
+                "and its curve into the turn sets off where the yellow lane lines end at the junction, so it "
+                "leaves the kerb lane across none of them (native: the Web's curve sets off before the node "
+                "and is booked)");
+        Game alone(catalog, noWayRound);
+        prepare(alone);
+        const auto across = pilotTo(alone, start, {0, 1}, westbound(-150), 150);
+        const bool reached = distance(across.at.back(), westbound(-150)) < Route::arrivalRadius;
+        require(reached && alone.tickets.empty(),
+                "and the autopilot drives it to the goal booked for nothing (no 進路変更禁止 in that turn's "
+                "curve, the check-mac-trips trip marunouchi-5756)");
+        // The lines end 3 m before the junction, an unlined piece between: the bend sets off at their end,
+        // not bendTrim before the node inside them.
+        const float width = 3 * 7 + .55f;
+        auto lined = street({0, -350}, {0, 197}, width, 3, 50);
+        lined.noChange = true;
+        const auto shortGap =
+            network({street({0, -400}, {0, -350}, width, 3, 50), lined,
+                     street({0, 197}, {0, 200}, width, 3, 50), street({0, 200}, {0, 400}, width, 3, 50),
+                     street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)});
+        const auto gapped = shortGap.graph.plan(start, {0, 1}, westbound(-150));
+        require(gapped.laneBlocked && keepsKerbLane(shortGap, gapped, 197),
+                "where an unlined piece of 3 m lies between the yellow lane lines and the junction, the bend "
+                "into the turn the lanes cannot reach sets off at the lines' end");
+        Game gappedGame(catalog, shortGap);
+        prepare(gappedGame);
+        const auto gappedTrace = pilotTo(gappedGame, start, {0, 1}, westbound(-150), 150);
+        require(distance(gappedTrace.at.back(), westbound(-150)) < Route::arrivalRadius &&
+                    gappedGame.tickets.empty(),
+                "and the autopilot drives it booked for nothing");
+    }
+    {
+        // Lines from z = 120: the plan's rightmost lane, moved into before them, is walled at z = 170, and
+        // the leftmost lanes would turn right across the lines.
+        constexpr float wallAt = 170;
+        auto city = avenueWithWayRound(120);
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float rightmost = road.laneOffset(north, 2);
+        const float half = road.laneWidth(north) * .5f;
+        city.addWall({rightmost - half + .05f, wallAt}, {rightmost + half - .05f, wallAt}, -1, 3,
+                     Struck::Post);
+        Pose car;
+        car.p = {road.laneOffset(north, 0), -100};
+        car.yaw = yawOf({0, 1});
+        Guidance guide;
+        guide.planDrive(city, car, 0, westbound(-150));
+        require(!guide.blockedAt && !guide.route.laneBlocked && goesRound(guide.route) &&
+                    distance(guide.route.path.back(), westbound(-150)) < Route::arrivalRadius,
+                "where the planned lane is walled, the leftmost lanes' fallback does not turn right across "
+                "yellow lane lines: it goes round by the next crossing");
+    }
+}
+
+// Game::tick: past the turn after a wall the planned lanes met, the autopilot's route in the leftmost lanes
+// (Guidance::planDrive's fallback) is planned again in the planned lanes, so a right turn further on off
+// yellow lane lines is taken from the right lane.
+void checkLaneFallbackReplan(const Catalog& catalog) {
+    // The avenue north turns right at z = 200 into a street west of three lanes each way, whose last 150 m
+    // up to a junction at x = -400 (a street south, the next right turn) are marked 進路変更禁止; the
+    // avenue's rightmost lane is walled 30 m before its turn.
+    const float width = 3 * 7 + .55f;
+    auto banned = street({-250, 200}, {-400, 200}, width, 3, 50);
+    banned.noChange = true;
+    // The street west begins with a piece 1.5 m long, as the bundled streets are cut at a junction, which
+    // the car is on for under one look at the route.
+    auto city = network({street({0, -400}, {0, 200}, width, 3, 50), street({0, 200}, {200, 200}, 7, 1),
+                         street({0, 200}, {-1.5f, 200}, width, 3, 50),
+                         street({-1.5f, 200}, {-250, 200}, width, 3, 50), banned,
+                         street({-400, 200}, {-600, 200}, width, 3, 50),
+                         street({-400, 200}, {-400, -100}, 7, 1), street({-400, 200}, {-400, 400}, 7, 1)});
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    city.addWall({rightmost - half + .05f, 170}, {rightmost + half - .05f, 170}, -1, 3, Struck::Post);
+    const auto& south = roadAt(city, {-400, 0});
+    const int down = dot(south.direction(), {0, -1}) > 0 ? 1 : -1;
+    const Point goal = south.lanePoint(down, dot(Point{-400, 50} - south.start(down), south.direction(down)));
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, {road.laneOffset(north, 0), -100}, {0, 1}, goal, 150);
+    const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+    require(
+        arrived && g.tickets.empty(),
+        "the autopilot that keeps the leftmost lanes past a walled right lane plans its lanes again after "
+        "that turn and takes the next right turn, off yellow lane lines, from the right lane unbooked");
+    {
+        // The street west marked 進路変更禁止 from the avenue all the way to x = -400, with no way round the
+        // right turn there: turned into from the kerb lane, the fallback is planned again inside the lines
+        // and would turn right across them (the b9 review's built road).
+        vector<Road> west{street({0, 200}, {-1.5f, 200}, width, 3, 50),
+                          street({-1.5f, 200}, {-250, 200}, width, 3, 50),
+                          street({-250, 200}, {-400, 200}, width, 3, 50)};
+        for (auto& piece : west)
+            piece.noChange = true;
+        vector<Road> roads{street({0, -400}, {0, 200}, width, 3, 50), street({0, 200}, {200, 200}, 7, 1),
+                           street({-400, 200}, {-600, 200}, width, 3, 50),
+                           street({-400, 200}, {-400, -100}, 7, 1), street({-400, 200}, {-400, 400}, 7, 1)};
+        roads.insert(roads.end(), west.begin(), west.end());
+        auto lined = network(roads);
+        lined.addWall({rightmost - half + .05f, 170}, {rightmost + half - .05f, 170}, -1, 3, Struck::Post);
+        Pose car;
+        car.p = {road.laneOffset(north, 0), -100};
+        car.yaw = yawOf({0, 1});
+        Guidance guide;
+        guide.planDrive(lined, car, 0, goal);
+        require(
+            !guide.route.leftmostEnd && guide.blockedAt,
+            "where the street the fallback turns into is lined yellow up to the next right turn with no way "
+            "round it, the fallback is not taken: the route stops short of the wall rather than cross the "
+            "line "
+            "after the turn");
+    }
+}
+
+// A yellow-lined avenue of three lanes each way (z -350 to 100) before a right turn at z = 200, its rightmost
+// lane walled at z = 50: set off inside the lines in the rightmost lane, the leftmost lanes' fallback
+// (RouteLanes:: leftmostTo) would have the car move across them at once (LanePlan::crossesAtStart), so it is
+// not taken.
+void checkLaneFallbackStart() {
+    const float width = 3 * 7 + .55f;
+    auto banned = street({0, -350}, {0, 100}, width, 3, 50);
+    banned.noChange = true;
+    auto city = network({street({0, -400}, {0, -350}, width, 3, 50), banned,
+                         street({0, 100}, {0, 200}, width, 3, 50), street({0, 200}, {0, 400}, width, 3, 50),
+                         street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)});
+    const auto& road = roadAt(city, {0, -100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float leftmost = road.laneOffset(north, 0), rightmost = road.laneOffset(north, 2);
+    const float half = road.laneWidth(north) * .5f;
+    const Step lined = city.graph.locate({0, -100}, 5, {0, 1}).step;
+    const auto fallback = [&](float x) {
+        return city.graph.plan({x, -100}, {0, 1}, westbound(-150), 0, 0, {}, RouteLanes{true, lined});
+    };
+    require(
+        fallback(rightmost).laneBlocked && !fallback(leftmost).laneBlocked,
+        "the leftmost lanes' route from the rightmost lane inside yellow lane lines is marked laneBlocked, "
+        "from the kerb lane it is not");
+    city.addWall({rightmost - half + .05f, 50}, {rightmost + half - .05f, 50}, -1, 3, Struck::Post);
+    Pose car;
+    car.p = {rightmost, -100};
+    car.yaw = yawOf({0, 1});
+    Guidance guide;
+    guide.planDrive(city, car, 0, westbound(-150));
+    require(
+        !guide.route.leftmostEnd && guide.blockedAt,
+        "with that lane walled ahead, the fallback is not taken: the route keeps the lane and stops short of "
+        "the wall rather than cross the yellow line");
+}
+
+// A one-way street of five lanes with yellow lane lines (z 0 to 150) going on as a one-way alley of one lane
+// in line with its middle lane (岩本町), set off in the kerb lane 30 m before the lines (秋葉原, edge 5455
+// into 5473): the 70 m a move to the middle lane takes do not fit, so the kerb lane is held to the joint,
+// which it does not go on over (LanePlan::blocked). With a street east at the joint going round to the alley
+// at z = 300, Graph::plan takes it. Without, the autopilot's crossing in the joint's curve is booked.
+City alleyAfterLines(bool wayRound) {
+    const float width = 5 * 3.5f + .55f;
+    auto plain = street({0, -400}, {0, 0}, width, 5, 50);
+    plain.backward = 0;
+    auto banned = street({0, 0}, {0, 150}, width, 5, 50);
+    banned.backward = 0;
+    banned.noChange = true;
+    auto alley = street({0, 150}, {0, 300}, 3.5f + .55f, 1, 30);
+    alley.backward = 0;
+    auto alleyOn = street({0, 300}, {0, 400}, 3.5f + .55f, 1, 30);
+    alleyOn.backward = 0;
+    vector<Road> roads{plain, banned, alley, alleyOn};
+    if (wayRound) {
+        // Left is +x going north.
+        roads.push_back(street({0, 150}, {100, 150}, 7, 1));
+        roads.push_back(street({100, 150}, {100, 300}, 7, 1));
+        roads.push_back(street({100, 300}, {0, 300}, 7, 1));
+    }
+    return network(roads);
+}
+void checkLaneJointReplan(const Catalog& catalog) {
+    constexpr Point goal{0, 350};
+    const auto city = alleyAfterLines(true);
+    const auto& road = roadAt(city, {0, -100});
+    const Point start{road.laneOffset(1, 0), -30};
+    // Whether the route runs into the alley at the joint (straight on past the lines), not round by the east.
+    const auto throughJoint = [](const Route& route) {
+        for (int metre = 0; float(metre) < route.length(); ++metre) {
+            const Point p = route.sample(float(metre));
+            const bool inAlley = p.z > 160 && p.z < 290 && std::abs(p.x) < 5;
+            if (inAlley)
+                return true;
+        }
+        return false;
+    };
+    const auto round = city.graph.plan(start, {0, 1}, goal);
+    require(!round.laneBlocked && !throughJoint(round) &&
+                distance(round.path.back(), goal) < Route::arrivalRadius,
+            "a route held in the kerb lane up to yellow lane lines' end, where the street goes on as an "
+            "alley in line "
+            "with its middle lane, is planned again round the joint");
+    {
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                "and the autopilot drives the way round booked for nothing, crossing no yellow lane line");
+    }
+    const auto alone = alleyAfterLines(false);
+    const auto kept = alone.graph.plan(start, {0, 1}, goal);
+    require(kept.laneBlocked && throughJoint(kept) && distance(kept.path.back(), goal) < Route::arrivalRadius,
+            "with no way round, the route still runs into the alley across the lines, marked laneBlocked");
+    {
+        Game g(catalog, alone);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(arrived && countKind(g, law::Kind::laneChange) == 1 && g.tickets.size() == 1,
+                "the autopilot driving it is booked for 進路変更禁止 in the joint's curve");
+    }
+}
+
+// LanePlan: along a 進路変更禁止 stretch of pieces whose lanes do not line up by their numbers, and out of
+// one into a road whose lanes do not, the route goes on in the lane where it lies (drivePath.ts laneBands),
+// so it is not laneBlocked and the autopilot set off in the kerb lane 300 m before the yellow lines drives it
+// to the goal unbooked, the route moving sideways nowhere at the joint. Each avenue runs north (left is +x)
+// from z = -400: plain to z = 0, yellow to z = 150, then the second piece (yellow, or plain past a stretch's
+// end).
+void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
+    constexpr float jointZ = 150;
+    constexpr Point goalAhead{0, 450};
+    struct Shape {
+        const char* name;
+        Road before, after;
+        bool afterBanned;
+        // Set off in the kerb lane inside the lines (no room to move before them): the route goes on in it by
+        // where it lies (Clear), or the kerb lane goes on over no lane past the stretch's end and the move is
+        // marked laneBlocked (Blocked). Unchecked: the kerb lane goes on over no lane of the next yellow
+        // piece, and the route crosses the line there unflagged (knowledge/mac-lane-plan.md, a known gap that
+        // a start within changeM + BAN_LEAD before the lines has too).
+        enum class Inside { Clear, Blocked, Unchecked } inside;
+    };
+    const auto twoWay = [](int lanes, float median) {
+        auto road = street({}, {}, float(lanes) * 7 + median + .55f, lanes, 50);
+        road.median = median;
+        return road;
+    };
+    const auto oneWay = [](int lanes) {
+        auto road = street({}, {}, float(lanes) * 3.5f + .55f, lanes, 50);
+        road.backward = 0;
+        return road;
+    };
+    const Shape shapes[] = {
+        // 銀座 (edge 3710 into 3709): three lanes each way going on as three each way about a 7 m median, its
+        // lane 1 (8.75 m left) over the kerb lane before, its kerb lane 3.5 m further out.
+        {"three lanes each way going on yellow about a median", twoWay(3, 0), twoWay(3, 7), true,
+         Shape::Inside::Clear},
+        // The b9 review's built road: four lanes each way going on yellow as two each way on the same axis,
+        // whose kerb lane (5.25 m left) lies over lane 2 before: the kerb lane before goes on over none.
+        {"four lanes each way going on yellow as two", twoWay(4, 0), twoWay(2, 0), true,
+         Shape::Inside::Unchecked},
+        // 秋葉原 (edge 5455 into 5468): a one-way street of five lanes going on past its yellow lines as one
+        // of three, whose kerb lane (3.5 m left) lies over lane 1 before: the kerb lane before goes on over
+        // none, and lane 1 by its number would be the middle lane after, 3.5 m right.
+        {"five lanes one way going on past the lines as three", oneWay(5), oneWay(3), false,
+         Shape::Inside::Blocked},
+    };
+    for (const auto& shape : shapes) {
+        const auto piece = [](Road road, float from, float to, bool banned) {
+            road.a = {0, from};
+            road.b = {0, to};
+            road.noChange = banned;
+            return road;
+        };
+        const auto city = network({piece(shape.before, -400, 0, false), piece(shape.before, 0, jointZ, true),
+                                   piece(shape.after, jointZ, 300, shape.afterBanned),
+                                   piece(shape.after, 300, 500, false)});
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point start{road.laneOffset(north, 0), -300};
+        const auto route = city.graph.plan(start, {0, 1}, goalAhead);
+        const string name = shape.name;
+        require(!route.laneBlocked && distance(route.path.back(), goalAhead) < Route::arrivalRadius,
+                (name + ": the route from the kerb lane is not laneBlocked").c_str());
+        // The route's sideways position each half metre over the yellow lines and the joint.
+        std::optional<float> lastX;
+        float jump = 0;
+        for (int step = 0; float(step) * .5f < route.length(); ++step) {
+            const Point p = route.sample(float(step) * .5f);
+            const bool along = p.z > 1 && p.z < jointZ + 10;
+            if (!along) {
+                lastX.reset();
+                continue;
+            }
+            if (lastX)
+                jump = std::max(jump, std::abs(p.x - *lastX));
+            lastX = p.x;
+        }
+        require(
+            jump < .1f,
+            (name + ": along the yellow lines and across the joint the route keeps where it lies").c_str());
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goalAhead, 120);
+        const bool arrived = distance(trace.at.back(), goalAhead) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                (name + ": the autopilot drives it to the goal booked for nothing").c_str());
+        if (shape.inside == Shape::Inside::Unchecked)
+            continue;
+        const Point inside{road.laneOffset(north, 0), 50};
+        const auto fromInside = city.graph.plan(inside, {0, 1}, goalAhead);
+        const bool isBlocked = shape.inside == Shape::Inside::Blocked;
+        require(
+            fromInside.laneBlocked == isBlocked,
+            (name + (isBlocked ? ": set off in the kerb lane inside the lines, the joint past them is a move "
+                                 "its lane cannot reach (laneBlocked)"
+                               : ": set off in the kerb lane inside the lines, the route goes on in it by "
+                                 "where it lies"))
+                .c_str());
+        if (isBlocked)
+            continue;
+        Game inner(catalog, city);
+        prepare(inner);
+        const auto innerTrace = pilotTo(inner, inside, {0, 1}, goalAhead, 120);
+        require(distance(innerTrace.at.back(), goalAhead) < Route::arrivalRadius && inner.tickets.empty(),
+                (name + ": and the autopilot drives it from there booked for nothing").c_str());
+    }
+}
+
+// Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
+// level with the slow car it was following in the kerb lane where that lane is nearer than the rule's
+// beside (OvertakeLaw, overtakeBesideM), and passes it where it is farther.
+void checkPilotKeepsBehind(const Catalog& catalog) {
+    for (const int lanes : {2, 3}) {
+        const float width = float(lanes) * 7 + .55f;
+        const auto city = network(under(
+            {street({0, -400}, {0, 200}, width, lanes, 50), street({0, 200}, {0, 400}, width, lanes, 50),
+             street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)},
+            rules::noOvertakeCode));
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        // 3.6 m across to the right lane of two, 7.2 m to that of three: 2.4 m inside and 1.2 m outside the
+        // rule's beside, clear of the 6 m line either way.
+        const float across = road.laneOffset(north, 0) - road.laneOffset(north, lanes - 1);
+        const bool beside = std::abs(across) < law::overtakeBesideM;
+        Game g(catalog, city);
+        g.prefs.traffic = true;
+        g.prefs.rules = true;
+        g.reset({road.laneOffset(north, 0), -100}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.traffic.cars.clear();
+        g.traffic.people.clear();
+        g.traffic.replenish = 300;
+        Traffic::Driver slow;
+        slow.id = 1;
+        slow.pose.model = "traffic";
+        slow.limit = .3f;
+        Route ahead;
+        for (int metre = 0; metre < 480; ++metre)
+            ahead.append({road.laneOffset(north, 0), -70 + float(metre)},
+                         {city.graph.locate({0, -70 + float(metre)}, 5, {0, 1}).step});
+        slow.guide.install(city, std::move(ahead), slow.dimensions(), false);
+        slow.pose.p = slow.guide.route.sample(0);
+        slow.pose.yaw = yawOf({0, 1});
+        slow.speed = 50 * .3f / 3.6f;
+        g.traffic.cars.push_back(std::move(slow));
+        g.guideTo({westbound(-120), "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic, "the pilot sets off behind the slow car");
+        // When (s) the pilot was last right behind the slow car in its line, and when it first drew level
+        // with it (its centre at or past that car's) on the approach.
+        float lastInLine = 0;
+        std::optional<float> level;
+        for (int tick = 0; tick < 150 * Game::frequency && g.automatic; ++tick) {
+            g.update(dt);
+            const float now = float(tick) / Game::frequency;
+            const auto other = std::ranges::find(g.traffic.cars, 1, &Traffic::Driver::id);
+            const bool approaching = other != g.traffic.cars.end() && g.position().z < 200 - 15;
+            if (!approaching)
+                continue;
+            const Point rel = other->pose.p - g.position();
+            const bool inLine =
+                rel.z > 0 && rel.z < law::overtakeBehindM && std::abs(rel.x) < law::overtakeInLineM;
+            if (inLine)
+                lastInLine = now;
+            if (!level && rel.z <= 0)
+                level = now;
+        }
+        require(
+            countKind(g, law::Kind::overtake) == 0 && !g.accident,
+            "moving across to the right lane for a right turn under 追越し禁止, the pilot is booked for no "
+            "overtaking");
+        // Held, it draws level only as the rule stops counting the car, OVERTAKE_WINDOW after it was last
+        // behind it in line; 2 s short of that, as the rule reads "in line" along the pilot's turned heading
+        // and lets go a little before this test's straight count does (14.4 s held, 11.0 s not, here).
+        const float heldAtLeast = law::overtakeWindowMs / 1000 - 2;
+        if (beside)
+            require(
+                level && *level - lastInLine > heldAtLeast,
+                "with the right lane nearer than the rule's beside, the pilot does not draw level with the "
+                "slow car it was following while the rule still counts it");
+        else
+            require(
+                level && *level - lastInLine < heldAtLeast,
+                "with the right lane farther than the rule's beside, the pilot is not held behind the slow "
+                "car and draws level with it sooner");
+    }
+}
+
+void checkDividedCarriageways(const Catalog& catalog) {
+    // Two one-way carriageways of four lanes each way, their centre lines 9 m apart (east-bound at
+    // z = -4.5, west-bound on its right at z = 4.5): the east-bound car in its right lane is nearer the
+    // other's.
+    auto east = street({-300, -4.5f}, {300, -4.5f}, 13.8f, 4, 60);
+    east.backward = 0;
+    auto west = street({300, 4.5f}, {-300, 4.5f}, 13.8f, 4, 60);
+    west.backward = 0;
+    const auto city = network({east, west});
+    const auto& own = roadAt(city, {0, -4.5f});
+    const auto& other = roadAt(city, {0, 4.5f});
+    const int eastEdge = city.graph.locate({0, -4.5f}, 5).step.edge;
+    const int westEdge = city.graph.locate({0, 4.5f}, 5, {-1, 0}).step.edge;
+    const float rightLane = own.laneOffset(1, 3);
+    const Point p = own.lanePoint(1, 300, 3);
+    const bool nearerOther =
+        distance(p, nearest(p, other.a, other.b)) < distance(p, nearest(p, own.a, own.b));
+    Game g(catalog, city);
+    prepare(g);
+    Route path;
+    for (int metre = 0; metre < 400; ++metre)
+        path.append(own.start(1) + own.direction() * float(100 + metre) + left(own.direction()) * rightLane,
+                    {eastEdge, 1});
+    g.guide.route = path;
+    g.guide.along = path.project(p);
+    g.automatic = true;
+    require(nearerOther && g.lawLocate(p, {1, 0}).step.edge == eastEdge,
+            "the autopilot in the right lane of a divided street is found on the carriageway of its route, "
+            "though "
+            "nearer the other's centre line");
+    // The same way put in by hand, without steps: no carriageway to read from it.
+    Route bare;
+    for (const Point q : path.path)
+        bare.append(q);
+    g.guide.route = bare;
+    g.guide.along = bare.project(p);
+    require(g.lawLocate(p, {1, 0}).step.edge == westEdge,
+            "the autopilot on a route without steps is found by the nearer centre line, as a driver without "
+            "it");
+    g.automatic = false;
+    require(
+        g.lawLocate(p, {1, 0}).step.edge == westEdge,
+        "a driver without the autopilot is found by the nearer centre line (a driver in its own right lane "
+        "there may be booked for 逆走: a known gap, knowledge/mac-lane-plan.md)");
+    // A west-bound driver down the east-bound carriageway where the two overlap: 2.2 m and 3.5 m from the
+    // east-bound centre line (6.8 m and 5.5 m from the west-bound's, inside its lanes too).
+    for (const float z : {-2.3f, -1.f}) {
+        const auto wrong = city.graph.locate({0, z}, 21, {-1, 0});
+        require(
+            wrong && wrong.step.edge == eastEdge,
+            "a car going the wrong way down a divided street's carriageway is found on it, though inside the "
+            "lanes of the other");
+    }
+    Game wrongWay(catalog, city);
+    prepare(wrongWay);
+    Route against;
+    for (int metre = 0; metre < 400; ++metre)
+        against.append({float(200 - metre), -1.f});
+    driveAlong(wrongWay, against, 0, 300, 30, noIndicator);
+    require(countKind(wrongWay, law::Kind::noEntry) >= 1,
+            "a car going the wrong way 3.5 m from the carriageway's centre line is booked for 逆走 (第8条)");
+}
+
+// pilotSide over turns whose spans overlap (autoDriver.ts laneSignal: the first maneuver along the route).
+void checkTurnSpanOrder(const Catalog& catalog) {
+    {
+        // check-mac-trips 161 to 240, departure 5, trip 183, as the spans were listed: the replay's right
+        // turn at 1,362.6 m first, then addJunctions' left turn at 1,340.9 m, which the replay missed.
+        const vector<SignalSpan> spans{{1332.6f, 1386.f, 1362.6f, 1, SignalSpan::Turning},
+                                       {1310.9f, 1360.9f, 1340.9f, -1, SignalSpan::Turning}};
+        require(pilotSide(spans, 1320, 0) == -1 && pilotSide(spans, 1335, 0) == -1 &&
+                    pilotSide(spans, 1355, 0) == -1,
+                "where two turns' spans overlap, the nearer node's side is shown until that turn is judged, "
+                "whichever span is listed first");
+        require(pilotSide(spans, 1365, 0) == 1 && pilotSide(spans, 1380, 0) == 1,
+                "and the next turn's once it is judged");
+    }
+    {
+        // One junction found by the replay (listed first) and by addJunctions, its node projected 0.4 m
+        // apart.
+        const vector<SignalSpan> spans{{70, 120, 100, -1, SignalSpan::Turning},
+                                       {70.4f, 120, 100.4f, 1, SignalSpan::Turning}};
+        require(pilotSide(spans, 90, 0) == -1, "of one node's spans the earlier in the list (the replay's, "
+                                               "measured as the check does) is shown");
+    }
+    // Right, left and right again, the junctions 22 m apart: each turn is signalled its own way as the car
+    // comes to it, and the autopilot is booked for nothing.
+    const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {0, 200}, 7, 1),
+                               street({0, 0}, {-22, 0}, 7, 1), street({-22, 0}, {-22, -200}, 7, 1),
+                               street({-22, 0}, {-22, 22}, 7, 1), street({-22, 22}, {-22, 222}, 7, 1),
+                               street({-22, 22}, {-222, 22}, 7, 1)});
+    Game g(catalog, city);
+    const Point goal{-150, 23.75f};
+    const auto trace = pilotTo(g, {1.75f, -120}, {0, 1}, goal);
+    require(distance(trace.at.back(), goal) < Route::arrivalRadius && g.tickets.empty(),
+            "right, left and right within 50 m are driven to the goal booked for no 合図");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -2220,7 +3587,9 @@ void checkSignals(const Catalog& catalog) {
     checkLaneRecount(catalog);
     checkLaneEnds(catalog);
     checkSegmentedPreview(catalog);
+    checkTurnSpanOrder(catalog);
     checkSharpLeftPlan(catalog);
+    checkUturnLinkPlan();
     checkLaneChangeBan(catalog);
     checkChains();
     checkLaneChangeRule(catalog);
@@ -2251,4 +3620,16 @@ void checkSignals(const Catalog& catalog) {
     checkCentreLineSettles(catalog);
     checkOvertakeMemory();
     checkPilotFollows(catalog);
+    checkLanePlan();
+    checkLanePlanWall();
+    checkLaneBlockedReplan(catalog);
+    checkLaneFallbackReplan(catalog);
+    checkLaneFallbackStart();
+    checkLaneJointReplan(catalog);
+    checkLaneCarriedAcrossJoints(catalog);
+    checkLaneUse(catalog);
+    checkLaneUsePlanTurns(catalog);
+    checkPilotLanePlan(catalog);
+    checkPilotKeepsBehind(catalog);
+    checkDividedCarriageways(catalog);
 }

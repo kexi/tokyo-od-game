@@ -27,10 +27,8 @@
 {"op":"route","start":5}
 {"op":"action","name":"pilot"}
 {"op":"expect","path":"/driver/autopilot","eq":true}
-{"op":"until","path":"/driver/autopilot","eq":false,"maxTicks":108000,"requestId":"tokyo-queue-handover"}
+{"op":"until","path":"/seconds","gte":900,"maxTicks":108000,"requestId":"tokyo-queue-900s"}
+{"op":"expect","path":"/driver/autopilot","eq":true}
 {"op":"expect","path":"/distanceM","gte":2500}
-{"op":"expect","path":"/driver/physics/groundMps","lte":0.01}
 {"op":"expect","path":"/accident","eq":false}
 {"op":"expect","path":"/violations","eq":0}
-{"op":"expect","path":"/tripCount","eq":0}
-{"op":"expect","path":"/navigation/remainingM","gte":180}
