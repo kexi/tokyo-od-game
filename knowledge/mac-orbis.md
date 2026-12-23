@@ -148,9 +148,9 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 
 ### 04-3 のレビュー対応（引き継ぎの場所・グローと郵便の検査、2026-12-24）
 
-- 訂正: 撮影が速度の判定の未検挙の記録を引き継ぐとき、Mac は区分・点数・制限・速度だけを書き換え、記録の時刻表示（`clock`）・場所（`place`）・緯度経度は走り込みの時点（最大 20 秒手前、97 km/h で約 540 m）のまま残していた。Web は `Object.assign(open, photo, { context })` で context を丸ごと撮影時のものにするので、`commit` と同じ式（`recordClock(moment())`・`recordPlace(address, street)`・`unproject(position())`）で入れ直した。記録の瞬間（`seconds`）と key は Web と同じく走り込みのまま。checkPhotographs が、25 m 手前で付けた記録の点が撮影後に装置の線から 5 m 以内になり、key と瞬間は変わらないことを確かめる。
+- 訂正: 撮影が速度の判定の未検挙の記録を引き継ぐとき、Mac は区分・点数・制限・速度だけを書き換え、記録の時刻表示（`clock`）・場所（`place`）・緯度経度は走り込みの時点（最大 20 秒手前、97 km/h で約 540 m）のまま残していた。Web は `Object.assign(open, photo, { context })` で context を丸ごと撮影時のものにするので、`commit` と同じ式（`recordClock(moment())`・`recordPlace(address, street)`・`unproject(position())`）で入れ直した。記録の瞬間（`seconds`）と key は Web と同じく走り込みのまま。checkPhotographs が、25 m 手前で付けた記録の点が撮影後に装置の線から 5 m 以内になり、目印に置き換えた時刻表示と場所が撮影時のものに書き直され、key と瞬間は変わらないことを確かめる（時刻表示と場所の 2 行を消すと落ちることを確かめた）。
 - HUD 層のグローと画面の閃光は、GPU なしの drive-tests で守る: 撮影の直後に `Overlay::draw` を HUD あり・なしで 2 回ずつ呼び、`orbis_flash_drawn` が 1 行だけ `glows` 1・`burst` true で出ることを確かめる。`just check-mac-orbis` も、閃光の撮影 2 枚（`burst-white-night` / `burst-white-day`）の `orbis_flash_drawn` に `glows` ≥ 1 と `burst` を要求する。閃光の画素だけでは、数 m のグローが消えても中心の白に紛れて落ちないため。broken の値: ログの `glows` を 0 にすると「The burst's frame must draw the strobe's glow」で止まる。
-- 1 日の終わりの郵便の行を `day_end_drawn` の `mail`（描いた行の並び）に出し、checkPhotographs が 2 枚の出頭通知とも `dayEnd.byOrbis` の文言で、`dayEnd.byPlate` が無いことを確かめる。ほかの画面のない検査からも郵便の中身を読めるようにするため。
+- 1 日の終わりの郵便の行を `day_end_drawn` の `mail`（描いた行の並び）に出し、checkPhotographs が、固定式の 1 枚は `dayEnd.byOrbis`、可搬式にした 1 枚は `dayEnd.byOrbisPortable` の文言で、`dayEnd.byPlate` が無いことを確かめる。ほかの画面のない検査からも郵便の中身を読めるようにするため。
 - 違反の記録の保存と読み戻し（`recordJson` → `recordFrom`）で、検知者 `orbis`・`orbisPortable` と出頭通知の状態がそのまま戻ることも確かめる。
 
 ### HUD に描く手間（`orbis_flash_drawn`）

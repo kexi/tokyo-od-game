@@ -392,7 +392,9 @@ void checkPhotographs(const Catalog& catalog) {
                                      return t.status == Ticket::Status::Caught;
                                  });
         require(isDelivered, "the day's end delivers the photos' notices and counts their points");
-        // The post says each came from the オービス's photo, not from the plate (dayEnd.byOrbis).
+        // The post says each came from the オービス's photo, not from the plate: the fixed one's way
+        // (dayEnd.byOrbis) and the 可搬式's (dayEnd.byOrbisPortable, whose words hold the fixed one's).
+        game.tickets.back().by = Ticket::Detector::OrbisPortable;
         Overlay ui;
         ui.draw(game, 1920, 1080);
         const auto drawn = logs.rows("day_end_drawn");
@@ -402,8 +404,9 @@ void checkPhotographs(const Catalog& catalog) {
                 return line.get<std::string>().find(how) != std::string::npos;
             });
         };
-        require(says(words::dayEnd_byOrbis) == 2 && says(words::dayEnd_byPlate) == 0,
-                "1 日の終わり's post names the オービス for both notices, not the plate");
+        require(says(words::dayEnd_byOrbis) == 2 && says(words::dayEnd_byOrbisPortable) == 1 &&
+                    says(words::dayEnd_byPlate) == 0,
+                "1 日の終わり's post names the オービス, fixed and 可搬式, for the notices, not the plate");
         game.action(Action::NextDay);
         require(game.orbisWatch.shots == 0 && game.orbisWatch.fired.empty() &&
                     game.orbisWatch.flashes.empty() && !game.orbisWatch.last,
@@ -485,6 +488,10 @@ void checkPhotographs(const Catalog& catalog) {
         driveUp(game, site, 1, over + 5, 25);
         const int id = game.commit(speedTicket(10, false), law::speedCooldownMs / 1000);
         require(id > 0, "an open record of the run-up");
+        // Marks no stamp of the photo could leave, so the clock and the place are seen to be written anew
+        // (the synthetic street's town is the same at both points).
+        game.tickets.front().clock = "run-up clock";
+        game.tickets.front().place = "run-up place";
         const auto runUp = game.tickets.front();
         LogCapture logs;
         run(game, 1.5f);
@@ -500,6 +507,10 @@ void checkPhotographs(const Catalog& catalog) {
         const auto booked = project(runUp.lon, runUp.lat);
         require(distance(at, site.line) < 5 && distance(booked, site.line) > 15,
                 "the record's point becomes the camera's");
+        // Why not the clock read now: the game's minutes may have turned in the 1.5 s run since the shot.
+        require(taken.clock != runUp.clock && !taken.clock.empty() && taken.place != runUp.place &&
+                    taken.place == recordPlace(game.address, game.street),
+                "its clock and place are stamped anew, as commit stamps them");
         require(taken.key == runUp.key && taken.seconds == runUp.seconds, "its key and moment stay");
         const auto fired = logs.rows("orbis_fired");
         require(fired.size() == 1 && fired[0].at("violationId") == taken.key, "orbis_fired names it");
