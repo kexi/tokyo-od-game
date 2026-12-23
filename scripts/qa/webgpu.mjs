@@ -431,6 +431,48 @@ async function checkStreetMirror() {
   return shots;
 }
 
+/** Whether a mesh that asks (src/gpu/occlusion.ts) is told that it shows: beside a wall, behind it, half behind it, and beside it again. */
+async function checkOcclusion() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const results = [];
+  for (const antialias of [false, true]) {
+    const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias });
+    await r.init();
+    r.setSize(64, 64);
+    const composer = new FrameComposer(r);
+    const scene = new gpu.Scene();
+    const camera = new gpu.PerspectiveCamera(60, 1, 0.5, 60_000);
+    const sight = new gpu.OcclusionQuery();
+    sight.camera = camera;
+    const material = new gpu.MeshBasicMaterial({ color: 0x3366ff });
+    for (const x of [-3, 3]) {
+      const water = new gpu.Mesh(new gpu.BoxGeometry(2, 2, 2), material);
+      water.position.set(x, 0, -30);
+      water.renderOrder = 20;
+      water.occlusion = sight;
+      scene.add(water);
+    }
+    // Made after the water and farther along the list: only the order drawn in lets it hide the water.
+    const wall = new gpu.Mesh(new gpu.BoxGeometry(12, 12, 1), new gpu.MeshBasicMaterial({ color: 0x888888 }));
+    scene.add(wall);
+    const seen = [];
+    for (const x of [30, 0, 6, 30]) {
+      wall.position.set(x, 0, -10);
+      for (let i = 0; i < 3; i++) {
+        composer.begin();
+        composer.drawWorld(scene, camera, true);
+        await r.device.queue.onSubmittedWorkDone();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      seen.push(sight.seen);
+    }
+    sight.dispose();
+    results.push(seen);
+  }
+  return results;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -473,13 +515,15 @@ try {
   // The grain moves a pixel by a few steps.
   assert.ok(apart(mirror.rough.before, mirror.roughOff.before) < 8, `a rough floor: ${seen}`);
   assert.ok(apart(mirror.smooth.aside, mirror.smoothOff.aside) < 8, `the sky beside the lamp: ${seen}`);
+  const occlusion = await browser.evaluate(`(${checkOcclusion.toString()})()`);
+  for (const seen of occlusion) assert.deepEqual(seen, [true, false, true, true], "hidden meshes");
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
   process.stdout.write(
-    JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded }, mirror }) + "\n",
+    JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded }, mirror, occlusion }) + "\n",
   );
 } finally {
   await browser.close();
