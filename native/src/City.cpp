@@ -1216,7 +1216,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     poles::install(*this);
     // The day's 可搬式 units after the posts and the 電柱 stood, which their tripods step off (the posts stay
     // where they are whatever the day); before install stands them with the devices.
-    orbis::placeUnits(*this, day, catalog.schools);
+    orbis::placeUnits(*this, day, catalog.schools, catalog.orbisKit);
     // After the posts and the 電柱, whose places they leave as they were (the Web's signals and lamps do
     // not keep off the devices either), before the shop signs, the kerbside and the trees, which keep off
     // them (main.ts chainSpots, signboards and streetTrees take orbis.feet).

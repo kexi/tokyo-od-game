@@ -237,7 +237,8 @@ struct Pick {
 // portableOrbis.ts placeInCell and finish: the street piece nearest `target` of those overlapping the cell,
 // then the first of PORTABLE_STEPS along its chain whose kerb spot keeps out of other carriageways.
 std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& quad, Point target,
-                                std::span<const Point> schools, const string& key) {
+                                std::span<const Point> schools, std::span<const Point> devicePosts,
+                                const string& key) {
     const auto& graph = city.graph;
     Box cell;
     for (const Point q : quad)
@@ -333,11 +334,13 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         // kerb test stands no crossings, and its crossings draw no 渡り口.
         const bool isAtCrossing = city.crossingGap(stand) < tokyo::rules::MOUTH_SIDE_M + PORTABLE_RADIUS ||
                                   !city.kerbs.clear(stand, tokyo::rules::POST_FOOT_M);
-        // Nor against a post or a 電柱 (placeUnits runs after both stood). Why the tripod steps and the posts
-        // stay: they keep their sites whatever the day (checkRealPortable), as the Web's signals and lamps
-        // keep no unit off. POST_APART_M from its legs, which spread PORTABLE_RADIUS round the point.
-        bool isByPost = false;
+        // Nor against a post or a 電柱 (placeUnits runs after both stood), nor a fixed device's pole or a
+        // 予告看板 (`devicePosts`: not among the street's posts until install). Why the tripod steps and the
+        // posts stay: they keep their sites whatever the day (checkRealPortable), as the Web's signals and
+        // lamps keep no unit off. POST_APART_M from its legs, which spread PORTABLE_RADIUS round the point.
         const float apart = tokyo::rules::POST_APART_M + PORTABLE_RADIUS;
+        bool isByPost = std::any_of(devicePosts.begin(), devicePosts.end(),
+                                    [&](Point p) { return distance(stand, p) < apart; });
         city.street.feet.visit(stand, apart, [&](int j) {
             isByPost = isByPost || distance(stand, city.street.posts[size_t(j)].p) < apart;
         });
@@ -406,7 +409,8 @@ bool isPortableStreet(const Road& road) {
     const bool fits = width >= float(portable::minWidth) && width <= float(portable::maxWidth);
     return isResidential && isOpen && fits && road.limit <= int(portable::maxLimit);
 }
-vector<Site> planPortable(const City& city, Date day, std::span<const Point> schools) {
+vector<Site> planPortable(const City& city, Date day, std::span<const Point> schools,
+                          std::span<const Point> devicePosts) {
     const auto& graph = city.graph;
     Box extent;
     bool any = false;
@@ -465,7 +469,7 @@ vector<Site> planPortable(const City& city, Date day, std::span<const Point> sch
                 continue;
             const double u = unitOf(key + "|u"), v = unitOf(key + "|v");
             const Point target = project(lon + u * portable::cellLon, lat + v * portable::cellLat);
-            if (auto site = placeInCell(city, quad, target, near, key))
+            if (auto site = placeInCell(city, quad, target, near, devicePosts, key))
                 out.push_back(std::move(*site));
         }
     return out;
@@ -634,11 +638,19 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
             .count();
     return out;
 }
-void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools) {
+void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools, const Kit& kit) {
     const auto began = std::chrono::steady_clock::now();
     auto& out = city.orbis;
     out.day = day;
-    out.portable = day ? planPortable(city, *day, schools) : vector<Site>{};
+    out.portable.clear();
+    if (day) {
+        // The fixed devices' and signs' feet as install will stand them (layout with no units yet).
+        vector<Point> devicePosts;
+        for (const auto& post : layout(city, out, kit).posts)
+            if (post.roadside)
+                devicePosts.push_back(post.p);
+        out.portable = planPortable(city, *day, schools, devicePosts);
+    }
     auto placed = Json::array();
     for (const auto& site : out.fixed)
         placed.push_back({{"siteId", site.id},

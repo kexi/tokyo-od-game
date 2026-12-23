@@ -181,16 +181,18 @@ bool isPortableStreet(const Road& road);
 // says so (more often by a 小学校 of `schools`), on the nearest residential street to the cell's drawn point
 // (posted 30, statutory 30, a zone's limit and a 小学校 near counting as nearer), PORTABLE.clear from either
 // end of its chain, at the left kerb of the way it takes, stepped along PORTABLE_STEPS out of other streets,
-// junctions, buildings, crossings' heads, kerbs' 渡り口 and POST_APART_M of the City's street posts.
+// junctions, buildings, crossings' heads, kerbs' 渡り口 and POST_APART_M of the City's street posts and of
+// `devicePosts` (the fixed devices' and signs' feet, placeUnits).
 // Which cell and where in it are the Web's to the bit; the street is this City's (knowledge/mac-orbis.md).
-vector<Site> planPortable(const City& city, Date day, std::span<const Point> schools);
+vector<Site> planPortable(const City& city, Date day, std::span<const Point> schools,
+                          std::span<const Point> devicePosts = {});
 // Both, with the counts of what was left out. No 可搬式 units: placeUnits adds them once the street's posts
 // stand.
 Plan plan(const City& city, std::span<const Entry> entries, float reach);
 // The 可搬式 units of `day` into City::orbis (none for no day), then logs orbis_placed for the whole plan.
 // After the street's posts and the 電柱 have stood (City's constructor), which the tripods step off
-// (planPortable), before install.
-void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools);
+// (planPortable) as they do the plan's devices and signs laid out with `kit`; before install.
+void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools, const Kit& kit);
 // The gantry's beam from its pole to half a metre past the far lane (orbis.ts build): kerb + POLE_OUT −
 // (laneEdge − lanes × laneWidth − BEAM_PAST).
 float beamLength(const Site& site);

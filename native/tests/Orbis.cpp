@@ -997,6 +997,19 @@ void checkPortablePlacement() {
         require(crossing(site, a, b) == 0 && !crossing(site, b, a), "it takes the traffic it looks back at");
     }
 
+    // A fixed device's pole or a 予告看板 at each unit's stand (placeUnits' devicePosts, not yet among the
+    // street's posts): every unit steps off it, POST_APART_M from its legs, and most find another spot.
+    std::vector<Point> feet;
+    feet.reserve(sites.size());
+    for (const auto& site : sites)
+        feet.push_back(*site.stand);
+    const auto stepped = planPortable(city, gridDay, {}, feet);
+    for (const auto& site : stepped)
+        for (const Point foot : feet)
+            require(distance(*site.stand, foot) >= tokyo::rules::POST_APART_M + PORTABLE_RADIUS,
+                    "a unit keeps off a device's or a sign's foot");
+    require(2 * stepped.size() >= sites.size(), "and steps along its street to another spot");
+
     // 通行止め round the clock: no unit there; for the school run's hours only: as before.
     const auto closedNorth = grid(-800, [&](Road& road) {
         const bool isNorth = std::max(road.a.z, road.b.z) <= project(gridLon, gridLat).z;
@@ -1039,9 +1052,9 @@ void checkPortablePlacement() {
     auto placed = grid();
     placed.orbis = plan(placed, {}, wide);
     require(placed.orbis.portable.empty(), "the devices' plan has no units");
-    placeUnits(placed, std::nullopt, {});
+    placeUnits(placed, std::nullopt, {}, Kit{});
     require(placed.orbis.portable.empty() && !placed.orbis.day, "a City with no day has no units");
-    placeUnits(placed, gridDay, {});
+    placeUnits(placed, gridDay, {}, Kit{});
     require(placed.orbis.day == gridDay && summary(placed.orbis.portable) == summary(sites),
             "with its day, the day's units");
 }
@@ -1179,6 +1192,21 @@ void checkRealPortable(const Catalog& catalog) {
             }
     }
     require(stood > 1000, "the nine starts' 20 days stand enough units to check");
+
+    // Cities built for a day round each fixed device at grade (a day each): the tripods keep off the
+    // devices' poles and the 予告看板 too, which stand only after them (install).
+    int devices = 0, near = 0, k = 0;
+    for (const auto& entry : catalog.orbis) {
+        if (entry.elevated)
+            continue;
+        const City round(catalog, entry.p, Survey{}, 780, 1, addDays({2026, 10, 1}, k++));
+        devices += int(round.orbis.fixed.size());
+        for (const auto& unit : round.orbis.portable) {
+            require(keepsOffAsPosts(round, *unit.stand, true), "and so do the tripods of a device's City");
+            ++near;
+        }
+    }
+    require(devices > 10 && near > 100, "the devices' Cities have devices and units");
 }
 
 // The flags City.cpp derives from the bundled data for the units (Road::zoned from a 区域, closedAllDay from
