@@ -44,6 +44,10 @@ class OvertakeLaw {
     }
     // Traffic::reset numbers the cars afresh from 1: a record kept under an id would be read for another car.
     void forgetCars() { seen.clear(); }
+    // The cars the car was right behind in their line within WINDOW_MS that are still ahead of it at the
+    // last look: drawing level with one of them is a pass (Game::pilot keeps behind them where passing is
+    // not allowed).
+    vector<int> passable(float now) const;
     void reset() {
         jump();
         forgetCars();

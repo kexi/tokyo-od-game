@@ -301,13 +301,13 @@ SignalSample routeSample(const Graph& graph, const Route& route, float at, float
     return sample;
 }
 
-namespace {
 // Each junction the route goes through, judged as a watch begun on the road that arrives there would
 // judge it: that road's direction against the route's 25 m past the node. Why not the replay alone:
 // the path bends a few metres before a node that ends a short piece of road, below the watch's
 // alignment there, while the car, which cuts the bend later, starts the watch on that piece (八重洲二丁目:
 // the replay watched the crossing street and found no turn, the car was judged 106° left).
-void addJunctions(const Graph& graph, const Route& route, float along, vector<SignalSpan>& spans) {
+vector<RouteTurn> routeTurns(const Graph& graph, const Route& route) {
+    vector<RouteTurn> turns;
     int last = -1;
     for (size_t i = 1; i < route.path.size(); ++i) {
         const Step a = route.source[i - 1], b = route.source[i];
@@ -326,11 +326,69 @@ void addJunctions(const Graph& graph, const Route& route, float along, vector<Si
         while (out < route.length() && distance(route.sample(out), p) <= law::turnJudgedM)
             out += 1;
         const bool reached = distance(route.sample(out), p) > law::turnJudgedM;
-        if (!reached || out < along)
+        const auto& onward = graph.roads[b.edge];
+        const float nodeDegrees = turnDegrees(in.direction(a.sign), onward.direction(b.sign));
+        const float degrees = reached ? turnDegrees(in.direction(a.sign), route.tangent(out)) : nodeDegrees;
+        const bool expressway = in.deck || onward.deck;
+        turns.push_back({at, out, node, degrees, turnClass(degrees), nodeDegrees, reached, expressway});
+    }
+    return turns;
+}
+
+vector<RouteTurn> laneTurnsOn(const Graph& graph, const Route& route) {
+    if (!route.laneTurns)
+        return {};
+    const auto driven = routeTurns(graph, route);
+    vector<RouteTurn> turns;
+    size_t next = 0;
+    for (auto turn : *route.laneTurns) {
+        // In order, not by node alone: a route can pass one node twice (a way round a banned turn).
+        auto found = driven.begin() + std::ptrdiff_t(next);
+        while (found != driven.end() && found->node != turn.node)
+            ++found;
+        const bool isOnRoute = found != driven.end();
+        const Point p = graph.nodes[turn.node].p;
+        if (isOnRoute) {
+            turn.at = found->at;
+            turn.judgedAt = found->judgedAt;
+            next = size_t(found - driven.begin()) + 1;
+        } else if (!route.empty()) {
+            // Past the end: as far beyond it as the node. Why not drop the turn: the plan's right lane leads
+            // up to the end for it, and the check would book that lane as 通行帯違反 with no turn ahead.
+            const float judgedPast = turn.judgedAt - turn.at;
+            const bool isPast = next == driven.size();
+            turn.at = isPast ? route.length() + distance(route.path.back(), p) : route.project(p);
+            turn.judgedAt = turn.at + judgedPast;
+        }
+        turns.push_back(turn);
+    }
+    return turns;
+}
+
+namespace {
+void addJunctions(const Graph& graph, const Route& route, float along, vector<SignalSpan>& spans) {
+    for (const auto& turn : routeTurns(graph, route)) {
+        if (!turn.judged || turn.judgedAt < along)
             continue;
-        const int side = pilotTurnSide(turnDegrees(in.direction(a.sign), route.tangent(out)));
-        if (side)
-            spans.push_back({at - law::signalBeforeM, out, at, side, SignalSpan::Turning});
+        const int side = pilotTurnSide(turn.degrees);
+        if (side) {
+            spans.push_back(
+                {turn.at - law::signalBeforeM, turn.judgedAt, turn.at, side, SignalSpan::Turning});
+            continue;
+        }
+        // A turn at the node that the route has undone by TURN_JUDGED_M past it (a right turn into a wide
+        // street and straight away left out of it: 銀座四丁目, 127° right then 111° left 23 m on). The
+        // route reads straight on there, while the car, still rounding the first turn, is judged on it
+        // (95.7° right) and was booked. autoDriver.ts laneSignal signals each maneuver, classified at its
+        // node, from SIGNAL_BEFORE before it, so the node's own side is shown up to the node, ahead of the
+        // next turn's span (the nearer node's span takes precedence, and of one node's the earlier in the
+        // list, pilotSide). Why only turns of
+        // TURN_DEGREES or more at the node: a slight kink straightened out is driven as the route reads.
+        const Turn atNode = turnClass(turn.nodeDegrees);
+        const bool undone = atNode == Turn::Left || atNode == Turn::Right || atNode == Turn::Uturn;
+        if (undone)
+            spans.insert(spans.begin(), {turn.at - law::signalBeforeM, turn.at, turn.at, signalSide(atNode),
+                                         SignalSpan::Turning});
     }
 }
 // 合流 (laneLinks.ts buildLaneLinks isMerge): the route leaves one expressway run for another at a
@@ -487,6 +545,21 @@ bool comesFirst(const SignalSpan& span, const SignalSpan& than, float at) {
         return ahead;
     return ahead ? span.at < than.at : span.at > than.at;
 }
+
+// Two turns' nodes this close along the route are one junction, found by both the replay and
+// addJunctions: the earlier in the list (the replay, measured as the check does) is shown. Why not compare
+// node ids: the replay's turn carries the node's point only, and both are its projection on the route,
+// apart by rounding, while two junctions of one route lie metres apart.
+constexpr float sameNodeM = 1;
+
+// Of two turns whose spans cover the same point, the one to signal (autoDriver.ts laneSignal: the first
+// maneuver along the route): the nearer node, shown until it is judged, then the next. Why not the first
+// in the list: addJunctions' spans follow the replay's, and where the replay found the right turn 22 m
+// past a left one but not the left (its path cut the bend a lane further in), the right indicator was on
+// through the left turn and booked as 左折の合図なし (check-mac-trips 161 to 240, departure 5, trip 183).
+bool turnsFirst(const SignalSpan& span, const SignalSpan& than) {
+    return span.at < than.at - sameNodeM;
+}
 } // namespace
 
 int pilotSide(const vector<SignalSpan>& spans, float at, int drift) {
@@ -497,7 +570,9 @@ int pilotSide(const vector<SignalSpan>& spans, float at, int drift) {
         auto& first = covering[span.cause];
         const bool laterChange =
             covers && first && span.cause == SignalSpan::Changing && comesFirst(span, *first, at);
-        if ((covers && !first) || laterChange)
+        const bool nearerTurn =
+            covers && first && span.cause == SignalSpan::Turning && turnsFirst(span, *first);
+        if ((covers && !first) || laterChange || nearerTurn)
             first = &span;
         const bool aroundCrossing = span.cause == SignalSpan::Changing && span.at - crossingBeforeM <= at &&
                                     at <= span.at + crossingAfterM;
