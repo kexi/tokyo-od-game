@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-24
+
+- **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
+
 ## 2026-12-23
 
 - **Update**: [川・運河・海の水面](rivers-and-water.md)。建物に隠れて見えない水面のために反射（街の描き直し）を描くのをやめた。GPU の隠れ問い合わせで判定する
