@@ -844,6 +844,8 @@ void Game::nextDay() {
     replayTime = 0;
     violations.clear();
     forgetSignals();
+    // The day's shots start again, and no strobe or cooldown of yesterday carries over.
+    orbisWatch = {};
     // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
     dayDistance = 0;
     penalty.reset();

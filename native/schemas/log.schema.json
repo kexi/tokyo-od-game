@@ -57,6 +57,12 @@
       "enum": ["none", "suspension", "revocation"],
       "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
     },
+    "mail": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "description": "day_end_drawn: the post's lines as drawn (a 出頭通知書 each with how it was found, the 行政処分's notice, or nothing came)."
+    },
     "suspendedDays": {
       "type": "integer",
       "minimum": 0,
@@ -487,7 +493,8 @@
       "description": "How a warp put the car: on a street, on an expressway spot's deck, on the street before an entrance's ramp, on the ramp's way in from the street, on the ramp, or on the main line when the ramp was not found."
     },
     "lane": {
-      "enum": ["left", "right"]
+      "description": "warp_landed: the side of the road it landed in; orbis_fired: the lane photographed, 0 by the kerb.",
+      "anyOf": [{ "enum": ["left", "right"] }, { "type": "integer", "minimum": 0 }]
     },
     "xid": {
       "type": "string",
@@ -850,7 +857,7 @@
     },
     "by": {
       "description": "violation_cited, violation_noticed: who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road.",
-      "enum": ["none", "spot", "patrol", "accident", "parking"]
+      "enum": ["none", "spot", "patrol", "accident", "parking", "orbis", "orbisPortable"]
     },
     "via": {
       "description": "violation_cited: on the spot, or by the post a 出頭通知書 came with.",
@@ -906,7 +913,7 @@
       "type": "boolean"
     },
     "speedKmh": {
-      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded).",
+      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded); orbis_fired: the speed photographed, rounded.",
       "type": "integer",
       "minimum": 0
     },
@@ -2157,6 +2164,28 @@
       "additionalProperties": false,
       "description": "予告看板 whose foot at the kerb stood within LANE_CLEAR of a lane at grade: moved along the road off them, or left out where no step of CLEAR_STEPS was clear (orbis_placed; Mac only)."
     },
+    "siteId": {
+      "type": "integer",
+      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs)."
+    },
+    "limitKmh": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_fired: the limit the device enforces."
+    },
+    "violationId": {
+      "type": ["string", "null"],
+      "description": "orbis_fired: the record's key (Ticket::key, the Web's ViolationRecord id), null when no record came of the photo (the speed check's own record of the run-up was already caught)."
+    },
+    "glows": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_flash_drawn: the strobe glows the HUD drew on the first frame of a burst."
+    },
+    "burst": {
+      "type": "boolean",
+      "description": "orbis_flash_drawn: the screen's red-white burst was drawn too."
+    },
     "strobes": {
       "type": "integer",
       "minimum": 0,
@@ -2196,6 +2225,22 @@
     },
     {
       "properties": {
+        "event": { "enum": ["orbis_fired"] },
+        "level": { "const": "info" },
+        "lane": { "type": "integer", "minimum": 0 },
+        "kind": { "enum": ["gantry", "pole", "portable"] }
+      },
+      "required": ["siteId", "kind", "lane", "speedKmh", "limitKmh", "violationId", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_flash_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["glows", "burst", "durationUs"]
+    },
+    {
+      "properties": {
         "event": { "enum": ["map_opened"] },
         "level": { "const": "info" },
         "kind": { "enum": ["start", "wide"] }
@@ -2228,7 +2273,8 @@
       "properties": {
         "event": { "enum": ["warp_landed"] },
         "level": { "const": "info" },
-        "kind": { "enum": ["street", "expressway"] }
+        "kind": { "enum": ["street", "expressway"] },
+        "lane": { "enum": ["left", "right"] }
       },
       "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw", "durationUs"]
     },
@@ -2313,7 +2359,7 @@
     },
     {
       "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
-      "required": ["sanction", "durationUs"]
+      "required": ["sanction", "mail", "durationUs"]
     },
     {
       "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },

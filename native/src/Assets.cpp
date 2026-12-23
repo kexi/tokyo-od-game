@@ -516,10 +516,9 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
 // at night where the Web's window is dark. Why not touch the shader: surroundings() (the mirror and the
 // reflections' cube) adds tint × 3 instead, so there the window shows brighter (0.2 linear red), on a few
 // pixels; the signal lamps' tints share both terms as they are.
-F4 lightTint(unsigned colour) {
-    const F4 display = rgb(colour);
-    const auto channel = [](float c) { return std::sqrt(std::pow(c, 2.2f) / orbis::rules::LIGHT_EMISSION); };
-    return {channel(display.x), channel(display.y), channel(display.z), 1};
+F4 lightTint(const orbis::Linear& colour) {
+    const auto channel = [](float c) { return std::sqrt(c / orbis::rules::LIGHT_EMISSION); };
+    return {channel(colour[0]), channel(colour[1]), channel(colour[2]), 1};
 }
 } // namespace
 
@@ -693,12 +692,20 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         objects[model].push_back(
             {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
     }
-    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp.
-    const F4 restTint = lightTint(orbis::rules::LENS_REST);
+    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp; a lit one in its
+    // flash's colour (orbis.ts update). Found by the device's id and the lane, not the strobe's index, so a
+    // City built again while one flashes lights the same window.
+    const F4 restTint = lightTint(orbis::linear(orbis::rules::LENS_REST));
+    const auto& fixed = city.orbis.fixed;
     for (const auto& strobe : city.orbis.layout.strobes) {
         if (squared(eye - strobe.p) > 420 * 420)
             continue;
-        objects[orbis::lensModel].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), restTint});
+        const auto id = strobe.site < fixed.size() ? fixed[strobe.site].id : -1;
+        const auto lit = std::ranges::find_if(
+            frame.flashes, [&](const orbis::Flash& f) { return f.site == id && f.lane == strobe.lane; });
+        const bool isLit = lit != frame.flashes.end();
+        const F4 tint = isLit ? lightTint(orbis::strobeColour(lit->t)) : restTint;
+        objects[orbis::lensModel].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), tint});
     }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});

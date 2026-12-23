@@ -91,6 +91,8 @@ class Overlay {
     bool reviewShown = false;
     // 交通切符 was drawn last time, so ticket_drawn is logged already (once each time it opens).
     bool ticketShown = false;
+    // The game second of the オービス's burst last logged (orbis_flash_drawn, once a photo or orbisFlash).
+    float flashLogged = -1e9f;
     struct Painter;
 };
 } // namespace tokyo
