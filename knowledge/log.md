@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Creation**: [分離された大通りの片側を一方通行にする規則](divided-carriageways.md)。地理院が 2 本の線で描く大通りの両側が対面になっていた誤りを、OSM の一方通行の way と右側の反対の車道で直した。全部の範囲で 1,250 区間・74.6 km、新しい出口なしの節点 0。網によって答えの違う区間は 27 → 33 で、[前の方針](oneway-divided-streets.md) の 0 には届かない（ユーザーの選択で実行時に置く）
 - **Update**: [道路モデル](road-model.md)（タイルの境目）。地理院タイルの縁の外の線で境目の道が二重になっていた誤りを、タイルで切って境目でつなぎ直す `tileSeams.ts` で直した。実データ 8 か所で二重の延長が 3.2〜8.8 km → 0.01〜0.16 km、消えた道 0 m
 - **Creation**: [フィルムの質感](film-look.md)。画質の目標（AGENTS.md）の最初の移植として、色収差・周辺減光・粒子を出力のパスに、ハレーションをブルームに足した。画質の項目「フィルムの質感」（最高・高・中であり）
 - **Create**: [Mac 版のオービス](mac-orbis.md)（④ 04-1）。police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板を道路網へ置く計画（描画なし）と撮影の判定の純関数。orbis.ts の式の中の数を名前付きの const にして OrbisRules.cmake で読む。Web と違う所（範囲・トンネル・向きごとの車線・walkUpstream を移さない・ログの orbisSkipped・inspect の radius）と、同梱の expressway タイルで置けない首都高
