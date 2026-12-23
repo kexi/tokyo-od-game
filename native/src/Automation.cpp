@@ -1467,7 +1467,7 @@ void Automation::reset() {
     groundLayer = {};
     groundShown = {};
     scene.reset();
-    ui.forgetStamps();
+    ui.forgetGame();
     game = std::move(initial);
     city = std::move(next);
     matchLaunch();

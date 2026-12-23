@@ -48,9 +48,12 @@ class Overlay {
     AtlasTiles* tiles = nullptr;
     // macOS's 視差効果を減らす (the Web's prefers-reduced-motion): the seals neither slam nor shake.
     bool still = false;
-    // A new Game under this Overlay (the API's reset): its seals are drawn and logged anew, even one
-    // that repeats the old game's to the moment.
-    void forgetStamps() { stampPictures.reset(); }
+    // A new Game under this Overlay (the API's reset): its seals and its 1 日の終わり are drawn and logged
+    // anew, even one that repeats the old game's to the moment.
+    void forgetGame() {
+        stampPictures.reset();
+        dayEndShown = false;
+    }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
@@ -70,9 +73,10 @@ class Overlay {
     // The seals drawn once each (Overlay.cpp); stamp_drawn is logged as a seal is first drawn.
     std::shared_ptr<StampPictures> stampPictures;
     int toolbarRedraws = 0;
-    // The 1 日の終わり (Game::dayEndAt) whose drawing day_end_drawn already logged: once each, as
-    // stamp_drawn.
-    float dayEndLogged = -1e9f;
+    // 1 日の終わり was drawn last time, so day_end_drawn is logged already: once each time it opens, as
+    // stamp_drawn. Why not key it by Game::dayEndAt: two day ends opened with no time between (a script,
+    // a reset) share it.
+    bool dayEndShown = false;
     struct Painter;
 };
 } // namespace tokyo

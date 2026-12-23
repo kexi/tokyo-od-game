@@ -4896,6 +4896,26 @@ void checkSanctions(const Catalog& catalog, const City& city) {
         require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0, "without a 処分 only 翌日へ");
     }
 
+    // day_end_drawn: once each time 1 日の終わり opens, not at each of its 30 Hz redraws, and again for the
+    // next one though no time has passed between them.
+    {
+        LogCapture logs;
+        Game game(catalog, city);
+        game.record.points = 6;
+        Overlay ui;
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        const auto drawn = logs.rows("day_end_drawn");
+        require(drawn.size() == 2 && drawn[0].at("sanction") == "suspension" &&
+                    drawn[1].at("sanction") == "none" && drawn[0].contains("durationUs"),
+                "day_end_drawn is logged once per day end, with its 処分 and the time it took");
+    }
+
     // A double click on 今日の運転を終える: its second half lands on 1 日の終わり's 翌日へ, laid where that
     // button was, and must not carry the 処分 out before the page is read.
     {

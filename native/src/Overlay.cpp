@@ -857,10 +857,9 @@ struct Overlay::Painter {
         const auto began = std::chrono::steady_clock::now();
         layDayEnd();
         // Once a day end: the HUD draws it again at 30 Hz while it is up, the world standing still.
-        const bool first = ui.dayEndLogged != game.dayEndAt;
-        if (!first)
+        if (ui.dayEndShown)
             return;
-        ui.dayEndLogged = game.dayEndAt;
+        ui.dayEndShown = true;
         log("day_end_drawn", {{"sanction", sanctionName(game.pending.kind)},
                               {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                  std::chrono::steady_clock::now() - began)
@@ -1169,6 +1168,10 @@ struct Overlay::Painter {
         paint.restore();
     }
     void page() {
+        // Any other page drawn ends the day end shown, so the next one is logged again.
+        const bool onDayEnd = game.screen == Screen::DayEnd;
+        if (!onDayEnd)
+            ui.dayEndShown = false;
         switch (game.screen) {
         case Screen::Title:
             title();
