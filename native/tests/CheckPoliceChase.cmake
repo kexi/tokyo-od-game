@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
 # What the pursuit guarantees through the API without a GPU. police-stop.jsonl: a patrol behind sees the
-# seat belt, pursues, the driver pulls over, and the stop tickets it; the logs say so in the order it
-# happened, and a replay of the trace answers every request with the same state. police-flee.jsonl: a red
-# run joins the case, the driver flees and gets away; the red run alone becomes criminal, both records
-# wait for the post and the day's end delivers them. Both streams follow their schemas.
+# seat belt, pursues, the driver pulls over, and the stop tickets it. police-flee.jsonl: a red run joins the
+# case, the driver flees and gets away; the red run alone becomes criminal, both records wait for the post
+# and the day's end delivers them. The logs say so in the order it happened, both streams follow their
+# schemas, and a replay of each trace answers every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-chase")
 file(REMOVE_RECURSE "${dir}")
 file(MAKE_DIRECTORY "${dir}")
@@ -56,23 +56,26 @@ if(NOT fleeEvents STREQUAL fleeExpected)
     message(FATAL_ERROR "police-flee.jsonl logged\n  ${fleeEvents}\nnot\n  ${fleeExpected}")
 endif()
 
-# The stop's trace replayed: the same state after every request.
-execute_process(COMMAND "${APP}" --replay "${dir}/stop-logs/latest.jsonl" --logs "${dir}/replay-logs"
-    OUTPUT_FILE "${dir}/replay.jsonl" ERROR_FILE "${dir}/replay.stderr" COMMAND_ERROR_IS_FATAL ANY)
-execute_process(COMMAND "${APP}" --check-schema response "${dir}/replay.jsonl" COMMAND_ERROR_IS_FATAL ANY)
-file(STRINGS "${dir}/stop.jsonl" original ENCODING UTF-8)
-file(STRINGS "${dir}/replay.jsonl" replayed ENCODING UTF-8)
-list(LENGTH original originalCount)
-list(LENGTH replayed replayedCount)
-if(NOT originalCount EQUAL replayedCount)
-    message(FATAL_ERROR "The replay answered ${replayedCount} requests, the run ${originalCount}")
-endif()
-foreach(first second IN ZIP_LISTS original replayed)
-    string(JSON id GET "${first}" requestId)
-    string(JSON a GET "${first}" state)
-    string(JSON b GET "${second}" state)
-    string(JSON same EQUAL "${a}" "${b}")
-    if(NOT same)
-        message(FATAL_ERROR "The state changed replaying ${id}")
+# Both traces replayed (the police op's spawn, witness, advance and end among the requests): the same state
+# after every request.
+foreach(run stop flee)
+    execute_process(COMMAND "${APP}" --replay "${dir}/${run}-logs/latest.jsonl" --logs "${dir}/${run}-replay-logs"
+        OUTPUT_FILE "${dir}/${run}-replay.jsonl" ERROR_FILE "${dir}/${run}-replay.stderr" COMMAND_ERROR_IS_FATAL ANY)
+    execute_process(COMMAND "${APP}" --check-schema response "${dir}/${run}-replay.jsonl" COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${dir}/${run}.jsonl" original ENCODING UTF-8)
+    file(STRINGS "${dir}/${run}-replay.jsonl" replayed ENCODING UTF-8)
+    list(LENGTH original originalCount)
+    list(LENGTH replayed replayedCount)
+    if(NOT originalCount EQUAL replayedCount)
+        message(FATAL_ERROR "The ${run} replay answered ${replayedCount} requests, the run ${originalCount}")
     endif()
+    foreach(first second IN ZIP_LISTS original replayed)
+        string(JSON id GET "${first}" requestId)
+        string(JSON a GET "${first}" state)
+        string(JSON b GET "${second}" state)
+        string(JSON same EQUAL "${a}" "${b}")
+        if(NOT same)
+            message(FATAL_ERROR "The state changed replaying ${id} of police-${run}.jsonl")
+        endif()
+    endforeach()
 endforeach()

@@ -245,8 +245,12 @@ void Police::startPursuit(Game& game, Unit& unit) {
     const auto* body = carOf(game.traffic, unit);
     if (body)
         game.speak(loudspeaker(game, body->pose.p, text::police_callStop));
-    // Pulling over is the driver's to do: the self-driving hands the car back.
+    // Pulling over is the driver's to do: the self-driving hands the car back (main.ts stopAutopilot's toast;
+    // booked writes it beside the notice of what was seen).
+    const bool handedBack = game.automatic;
     game.automatic = false;
+    if (handedBack)
+        game.say(text::toast_autopilotOff, true, 5);
     const auto ids = unit.seen;
     // pursuitDirector.begin: not while a stop is on; a unit joins the pursuit that is.
     if (stop)
@@ -442,7 +446,7 @@ void Police::finish(Game& game, pursuit::End end) {
         return;
     }
     chase = std::move(c);
-    beginStop(game, end, fled, chase->esc.stage, records);
+    beginStop(game, end, fled, chase->esc.stage, chase->esc.elapsed, records);
 }
 
 void Police::hold(Traffic& traffic, Unit& unit, float now) {
@@ -470,7 +474,8 @@ void Police::release(Traffic& traffic, Unit& unit, float now) {
     unit.leaveUntil = now + LEAVE_MS / 1000;
 }
 
-void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, vector<int> records) {
+void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed,
+                       vector<int> records) {
     const Trace pursuitSpan = chase->span;
     const auto ids = chase->unitIds;
     chase.reset();
@@ -543,6 +548,7 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, vecto
     // pursuitDirector.ts beginStop: the left indicator within SIGNALLED_WITHIN_MS before the stop.
     judged.signalled = now - game.indicatorSeen[0] < SIGNALLED_WITHIN_MS / 1000;
     judged.hazards = game.driver.hazards;
+    judged.secondsToStop = float(elapsed);
     judged.end = end;
     fresh.verdict = pursuit::judgePullOver(judged);
     if (car)

@@ -196,7 +196,8 @@ class Police {
     void fleeing(Game& game);
     void finish(Game& game, pursuit::End end);
     vector<int> caseRecords() const;
-    void beginStop(Game& game, pursuit::End end, bool fled, int stage, vector<int> records);
+    // `elapsed`: the pursuit's seconds, how long the driver took to stop (trafficStop.ts secondsToStop).
+    void beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed, vector<int> records);
     void updateStop(Game& game, float dt);
     void endStop(Game& game);
     void criminal(Game& game, const vector<int>& records, const char* why, const char* key,

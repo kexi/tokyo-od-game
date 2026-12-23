@@ -1214,7 +1214,10 @@ void checkChase(const Catalog& catalog) {
         Game game(catalog, city);
         fresh(game);
         const int unitId = put(game, Police::Kind::patrol, -30);
+        game.automatic = true;
         const int id = game.book(charge(law::Kind::signal), 0);
+        require(!game.automatic && game.notice.ends_with(text::toast_autopilotOff),
+                "pulling over is the driver's to do: the self-driving hands the car back, and says so");
         const auto* unit = game.police.unit(unitId);
         require(game.police.chase && game.police.chase->lead == unitId &&
                     unit->state == Police::State::pursuing && std::ranges::count(unit->seen, id) == 1 &&
@@ -1241,6 +1244,7 @@ void checkChase(const Catalog& catalog) {
         require(game.police.unit(unitId)->state == Police::State::ticketing &&
                     std::abs(distance(behind->pose.p, game.driver.car.p) - BEHIND_M[0]) < .5f,
                 "the patrol stops just behind the car, on the first clear spot (BEHIND_M)");
+        require(game.police.stop->verdict.prompt, "stopped within PROMPT_S of the call: a prompt stop");
         game.keys.handbrake = false;
         game.keys.throttle = 1;
         const Point held = game.driver.car.p;
@@ -1277,10 +1281,38 @@ void checkChase(const Catalog& catalog) {
                     !Police::carOf(game.traffic, *game.police.unit(unitId))->beacons &&
                     game.police.unit(unitId)->state == Police::State::pursuing && game.police.enforcing(),
                 "an unmarked car tails UNMARKED_TAIL_MS with its beacon off before the pursuit shows");
+        // The self-driving on a route up the road, the keys let go (a held key hands the car back itself,
+        // Game::movement's keys.manual, and with no route the pilot stops and hands it back).
+        game.keys = {};
+        Place ahead;
+        ahead.p = {0, 300};
+        ahead.name = "前方";
+        game.guideTo(ahead);
+        game.automatic = true;
         run(game, 1);
         require(game.police.chase && log.rows("pursuit_begin").size() == 1 &&
                     Police::carOf(game.traffic, *game.police.unit(unitId))->beacons,
                 "then its beacon comes up and the pursuit begins");
+        require(!game.automatic && game.notice == text::toast_autopilotOff,
+                "the beacon up hands the car back from the self-driving too, and says so");
+    }
+
+    // Creeping on past PROMPT_S before stopping (under FLEE_KMH, before the second grace): pulled over, not
+    // promptly.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -30);
+        game.book(charge(law::Kind::signal), 0);
+        runUntil(game, PROMPT_S + 1, [&] {
+            game.keys.throttle = game.driver.speed * 3.6f < 12 ? .3f : 0.f;
+            return false;
+        });
+        game.keys = {};
+        game.keys.handbrake = true;
+        require(runUntil(game, 20, [&] { return game.police.stop.has_value(); }) &&
+                    game.police.lastEnd == pursuit::End::pulledOver && !game.police.stop->verdict.prompt,
+                "a stop more than PROMPT_S after the call is no prompt one (trafficStop.ts secondsToStop)");
     }
 
     // Driving on past the grace is fleeing: the 反則金 goes, and getting away sends the notices.
