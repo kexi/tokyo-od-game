@@ -218,6 +218,38 @@ foreach(answer code IN ZIP_LISTS checks expected)
         message(FATAL_ERROR "Expected ${code}: ${answer}")
     endif()
 endforeach()
+# 切符を見る is refused where 違反の記録's card would not offer it: away from 違反の記録 (wrong_screen),
+# and for a record that is not there (unknown_record), the screen left as it was.
+file(WRITE "${dir}/tickets.jsonl" [=[{"op":"start"}
+{"op":"action","name":"ticket","index":0}
+{"op":"action","name":"stats"}
+{"op":"action","name":"review"}
+{"op":"action","name":"ticket","index":0}
+{"op":"expect","path":"/screen","eq":"review"}
+]=])
+execute_process(COMMAND "${APP}" --script "${dir}/tickets.jsonl" --logs "${dir}/logs"
+    OUTPUT_FILE "${dir}/tickets-out.jsonl" ERROR_FILE "${dir}/tickets-log.stderr" RESULT_VARIABLE status)
+if(NOT status EQUAL 1)
+    message(FATAL_ERROR "Refused tickets must fail the batch")
+endif()
+check(response "${dir}/tickets-out.jsonl")
+file(STRINGS "${dir}/tickets-out.jsonl" checks ENCODING UTF-8)
+set(expected ok wrong_screen ok ok unknown_record ok)
+list(LENGTH checks length)
+if(NOT length EQUAL 6)
+    message(FATAL_ERROR "Missing ticket results")
+endif()
+foreach(answer code IN ZIP_LISTS checks expected)
+    string(JSON actual GET "${answer}" ok)
+    if(actual)
+        set(reason ok)
+    else()
+        string(JSON reason GET "${answer}" error code)
+    endif()
+    if(NOT reason STREQUAL code)
+        message(FATAL_ERROR "Expected ${code}: ${answer}")
+    endif()
+endforeach()
 file(STRINGS "${dir}/events.jsonl" firstLine LIMIT_COUNT 1)
 string(JSON missing REMOVE "${firstLine}" traceId)
 string(REPLACE "\n" "" missing "${missing}")

@@ -6,6 +6,8 @@
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "StampArt.hpp"
+#include "TicketArt.hpp"
+#include "TicketRules.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
 #include "Violations.hpp"
@@ -75,6 +77,14 @@ struct StampPictures {
         }
     };
     vector<Entry> entries;
+};
+// 交通切符 drawn once for the records it shows, at the HUD's ratio. Why kept: the HUD draws the screen again
+// at 30 Hz, and the form is drawn again only when it opens on other records or the window is resized.
+struct TicketPictures {
+    string number;
+    size_t records = 0;
+    float ratio = 0;
+    TicketPicture picture;
 };
 // 違反の記録's pictures by the record's key, the last `capacity` read (a page shows two). Why kept: the HUD
 // draws the page again at 30 Hz, and reading and decoding the JPEG each time would cost that much. A
@@ -1111,6 +1121,12 @@ struct Overlay::Painter {
             button(replay, words::review_replay, Action::ReplayRecord, "", false, number - 1);
         else if (!refusedHere)
             paint.paragraph(replayGoneLine(), replay.x, replay.y + 16, replay.w, 12, 17, dim);
+        // 切符を見る under it: the record's form (the Mac's own way to it). Not over 1 日の終わり, whose
+        // record takes ↑ ↓ alone (Game::action).
+        const bool ticketed = game.ticketOffered(t);
+        if (ticketed)
+            button({replay.x, replay.y + replay.h + 10, replay.w, replay.h}, "切符を見る", Action::ViewTicket,
+                   "", false, number - 1);
         const float x = shot.x + shot.w + 24, width = r.x + r.w - 20 - x;
         float y = r.y + 40;
         // The title in the HUD's red and the status dim, as style.css's #ff8a8a heading and .sub line.
@@ -1123,6 +1139,70 @@ struct Overlay::Painter {
             y += 26;
         }
         paint.text(statusText(t), x, y + 8, 14, dim, Font::Strong, Start, width);
+    }
+    // 交通切符 (index.html #ticket-dialog): the form drawn once (TicketPictures), a window of it on the
+    // panel at the part ↑ ↓ chose; when it must be taken the note (ticket.noteBlue / noteRed) and
+    // 切符を受け取る alone, else 戻る.
+    void ticketScreen() {
+        const auto began = std::chrono::steady_clock::now();
+        const auto sheet = buildTicket(game.ticketView.records);
+        if (sheet.items.empty())
+            return;
+        if (!ui.ticketPictures)
+            ui.ticketPictures = std::make_shared<TicketPictures>();
+        auto& kept = *ui.ticketPictures;
+        const bool stale = !kept.picture.image || kept.number != sheet.number ||
+                           kept.records != sheet.items.size() || kept.ratio != ratio;
+        if (stale) {
+            kept = {sheet.number, sheet.items.size(), ratio, drawTicketPicture(sheet, ratio)};
+        }
+        // Once each time it opens, as review_drawn.
+        if (!ui.ticketShown) {
+            ui.ticketShown = true;
+            log("ticket_drawn", {{"records", sheet.items.size()},
+                                 {"red", sheet.red},
+                                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                    std::chrono::steady_clock::now() - began)
+                                                    .count()}});
+        }
+        const auto& picture = kept.picture.layout;
+        auto* image = kept.picture.image.get();
+        const bool held = game.ticketView.mustAccept;
+        // Why not the HUD's height less a margin, as other panels: Game steps the window by the stops it
+        // worked out for this height (ticketStops), and logicalSize keeps the HUD tall enough for it.
+        const auto b = box(std::min(w - 75, ticketPaperWidth + 68), ticketPanelHeight);
+        panel(b, words::ticket_title, "", !held);
+        const float x = b.x + 34, top = b.y + ticketWindowTop, width = b.w - 68;
+        const Rect view{x, top, width, ticketWindowHeight(held)};
+        const float fit = std::min(1.f, view.w / picture.w);
+        const float paperH = picture.h * fit, reach = std::max(0.f, paperH - view.h);
+        const auto& stops = game.ticketView.stops;
+        const bool stopped = !stops.empty();
+        const float offset =
+            stopped ? clamp(stops[size_t(clamp(game.ticketView.part, 0, int(stops.size()) - 1))] * fit, 0.f,
+                            reach)
+                    : 0;
+        paint.rect(view, ink, .6f, 6);
+        paint.save();
+        paint.clip(view, 6);
+        paint.picture(image,
+                      {view.x + (view.w - picture.w * fit) / 2, view.y - offset, picture.w * fit, paperH}, 1);
+        paint.restore();
+        // How far down the paper the window is, as a scroll bar beside it.
+        const bool scrolls = reach > 0;
+        if (scrolls) {
+            const Rect track{view.x + view.w + 8, view.y, 4, view.h};
+            paint.rect(track, white, .12f, 2);
+            const float thumbH = std::max(24.f, view.h * view.h / paperH);
+            paint.rect({track.x, track.y + (view.h - thumbH) * offset / reach, 4, thumbH}, accent, .8f, 2);
+        }
+        const float below = view.y + view.h;
+        paint.text("↑ ↓ またはスクロールで移動", x + width, below + 26, 13, dim, Font::Normal, End);
+        if (!held)
+            return;
+        const auto note = sheet.red ? words::ticket_noteRed : words::ticket_noteBlue;
+        paint.paragraph(note, x, below + 26, width - 230, 12.5f, 19, ticket::style::note);
+        button({x, b.y + b.h - 72, width, 50}, words::ticket_accept, Action::Accept, "", true);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);
@@ -1329,7 +1409,11 @@ struct Overlay::Painter {
             return;
         }
         shakenPage();
-        stamps();
+        // 交通切符 is the Web's modal #ticket-dialog, in the top layer above #stamps: the 出頭's seal lands
+        // behind it, and is seen once the ticket is taken if it has not faded by then.
+        const bool behindTicket = game.screen == Screen::Ticket;
+        if (!behindTicket)
+            stamps();
         if (!arrival)
             return;
         paint.beginLayer(arrival->opacity());
@@ -1394,6 +1478,12 @@ struct Overlay::Painter {
             ui.dayEndShown = false;
         if (game.screen != Screen::Review)
             ui.reviewShown = false;
+        // Drawn anew each time it opens: a record of the same key may have changed since (absorb,
+        // toCriminal).
+        if (game.screen != Screen::Ticket) {
+            ui.ticketShown = false;
+            ui.ticketPictures.reset();
+        }
         switch (game.screen) {
         case Screen::Title:
             title();
@@ -1443,6 +1533,9 @@ struct Overlay::Painter {
             break;
         case Screen::Review:
             review();
+            break;
+        case Screen::Ticket:
+            ticketScreen();
             break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);
