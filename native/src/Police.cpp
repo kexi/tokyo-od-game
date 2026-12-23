@@ -174,9 +174,13 @@ void Police::clear(Traffic& traffic, const char* reason) {
     while (!units.empty())
         offDuty(traffic, units.size() - 1, reason);
     dueAt.reset();
-    // No unit left to chase or stop the car: what they saw stays as it was (uncaught).
+    // No unit left to chase or stop the car: what they saw stays as it was (uncaught), and a getaway's
+    // notices wait for the post without anyone naming the driver.
     chase.reset();
     stop.reset();
+    identify.reset();
+    radioLines.clear();
+    radioClearAt.reset();
     rammedAt.reset();
 }
 void Police::cityChanged(Traffic& traffic) {

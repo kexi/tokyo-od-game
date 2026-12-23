@@ -3,9 +3,9 @@
 // cruise from street to street and go off duty far from the player (src/game/policePatrol.ts and main.ts
 // updatePolice). Their cars are Traffic::Driver of the traffic's pool marked official, so contacts,
 // spacing and the overtaking law see them as any car; this class decides where they go and when their
-// beacons flash. The pursuit after a violation it saw and how it ends are run here too (pursuitDirector.ts,
-// PoliceChase.cpp); the roadside scene, the backup and the helicopter come in later batches
-// (knowledge/mac-police.md).
+// beacons flash. The pursuit after a violation it saw, its 緊急配備 and radio, how it ends and the driver
+// identified after a getaway are run here too (pursuitDirector.ts, PoliceChase.cpp); the roadside scene and
+// the helicopter come in later batches (knowledge/mac-police.md).
 #include "Data.hpp"
 #include "Pursuit.hpp"
 #include "Traffic.hpp"
@@ -77,6 +77,10 @@ class Police {
         // a unit (RAM.again).
         std::optional<float> lastRedAt, lastSpeedingAt;
         vector<float> hits;
+        // The radio's lines waiting to be said (filled in), at most one every RADIO_GAP_S, and the game
+        // seconds of the last one said.
+        vector<string> radio;
+        float radioAt = -1e9f;
         Trace span;
     };
     // The roadside stop until B7 brings its scene (pursuitDirector.ts beginStop to endStop): the unit
@@ -92,8 +96,29 @@ class Police {
         float t = 0;
         Trace span;
     };
+    // After a getaway (pursuitDirector.ts Identify): the seconds of play until the plate and the town's
+    // cameras name the driver, the case's records, the stage it reached and the pursuit's span the
+    // identification closes.
+    struct Identify {
+        double left = 0;
+        vector<int> records;
+        int stage = 1;
+        Trace span;
+    };
+    // A siren heard now (spatialAudio.ts siren for a unit pursuing with its lights on): the unit, how far
+    // from the listener, its level (sirenGain), where it sounds from (-1 left to 1 right of where the
+    // camera looks), its Doppler factor and the pitch heard (sirenHz × doppler).
+    struct Siren {
+        int unit = 0;
+        float distance = 0, gain = 0, pan = 0, doppler = 1, hz = 0;
+    };
     std::optional<Chase> chase;
     std::optional<Stop> stop;
+    std::optional<Identify> identify;
+    // The police radio's panel (pursuitScene.ts radio): its latest RADIO_LINES lines, and the game seconds
+    // it is cleared at after the pursuit ended (RADIO_CLEAR_MS).
+    vector<string> radioLines;
+    std::optional<float> radioClearAt;
     // How the last pursuit ended (state police.lastEnd).
     std::optional<pursuit::End> lastEnd;
     // Patrols come by (spawn on their own). Off for a new Game: the tests that build one keep their
@@ -123,7 +148,15 @@ class Police {
 
     // ---- the pursuit and the stop (PoliceChase.cpp, pursuitDirector.ts)
     // The police deal with the player (pursuitEscalation.ts isEnforcing): 移動, 復帰 and the like wait.
+    // The wait for the identification after a getaway counts (pursuitDirector.ts busy).
     bool enforcing() const;
+    // A unit, the pursuit or the stop deals with the car now (enforcing without the identification's
+    // wait): what the Mac's own refusals (the autopilot, the taxi, 自宅へ, 車・歩行者) wait for.
+    bool dealing() const;
+    // The sirens sounding (pursuing units past their quiet tail), nearest first, heard at `listener` moving
+    // `velocity` (m/s) with the camera looking along `facing`.
+    vector<Siren> sirens(const Traffic& traffic, Point listener, Point facing, Point velocity,
+                         float now) const;
     // The car is held where it stopped (pursuitDirector.ts holdCar).
     bool holdCar() const { return stop.has_value(); }
     // main.ts book's police part for the record `id` just committed: an accident's is caught by the
@@ -150,6 +183,9 @@ class Police {
     std::optional<int> witness(Game& game, law::Kind kind);
     bool advance(Game& game, double seconds);
     bool end(Game& game, pursuit::End end);
+    // The identification's wait run out now (pursuitDirector.debugIdentifyNow): it settles on the next
+    // step. False when no identification waits.
+    bool identifyNow();
     static const char* name(pursuit::End end);
     static std::optional<pursuit::End> endNamed(const string& text);
     static const char* name(pursuit::Disposal disposal);
@@ -205,6 +241,18 @@ class Police {
     void callout(Game& game, const Unit& unit);
     void updateChase(Game& game, float dt);
     void fleeing(Game& game);
+    // pursuitDirector.ts onStage: 緊急配備 at stage 2 (backup and the radio); the helicopter and the 検問 of
+    // stage 3 come with B6.
+    void onStage(Game& game, int stage);
+    // policePatrol.ts join: called in as backup, pursuing at once with lights and siren toward `target`.
+    static void join(Traffic& traffic, Unit& unit, Point target, float now);
+    // pursuitDirector.ts updateRadio: the next line waiting, once RADIO_GAP_S is out.
+    void updateRadio(Game& game);
+    // A line on the radio's panel, and said (main.ts radioVoice).
+    void showRadio(Game& game, string line);
+    // pursuitDirector.ts updateIdentify: the wait runs while no pursuit or stop is on; at 0 the driver is
+    // named, and a grave case is cited at once (laterArrest).
+    void updateIdentify(Game& game, float dt);
     void finish(Game& game, pursuit::End end);
     vector<int> caseRecords() const;
     // `elapsed`: the pursuit's seconds, how long the driver took to stop (trafficStop.ts secondsToStop).
