@@ -208,4 +208,5 @@ Web の PolicePatrol（policePatrol.ts の spawn・cruise・update の巡回の�
 - checkPatrols（同梱道路）: 無効なら 60 秒で何も出ない。有効にすると PATROL_FIRST_MS 後に 1 台、Traffic::sequence を進めない、SPAWN の距離（車線の分の ±30 m）、経路を持って出る、地上の開いた道に立つ、同じ乱数で同じ所に出る、次は PATROL_EVERY_MS 後、MAX_PATROLS を超えない、経路の終わりで次の道を引く、changeCity で経路が空になり 1 台ずつ引き直して走り続ける、OFF_DUTY_M 超で車ごと去り far で記録される、clear で全部消える。
 - ctest police-api（police.jsonl を 2 回）: 「車・歩行者」OFF でも 30 m 後ろのパトカーが 5 km/h を超える、覆面と白バイ（灯つき）が加わって 3 台、action reset の後も 3 台、clear で 0 台。police_spawn・police_off_duty が 3 件ずつ、応答とログがスキーマどおり、2 回の実行で units が一致。
 - ctest pilot-ginza-police・pilot-police-trace: 東京駅⇄銀座四丁目の自動運転を巡回つきで走り、接触・違反なしに 2 回着く（着いた時刻は巡回なしと同じ 498.6 s・455.4 s）。巡回車は 25 台出て、19 台が去った（far 4・no_route 15。同梱道路は切れ目が多く、経路の引けない道が多い）。
+- 警察は既定で無効なので、警察なしの経路の回帰は変わらない作りにした（official の車が無ければ Traffic の分岐はどれも通らず、Traffic::sequence も進まない）。measure-offline-routes（MIN_ARRIVALS 16）と check-mac（Metal の読み戻し、BeaconL・BeaconR を足した後も既存の絵の検査が通る）が通ることを確かめた。
 - 撮影（Metal、hud なしの近景）: パトカー・覆面・白バイの昼と夜。20 tick（1/6 秒）後に左右の灯が入れ替わる。白バイに隊員が乗っている。覆面はグリルの灯が光る（屋根の反転灯は Web も動かさない）。

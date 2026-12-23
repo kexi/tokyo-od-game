@@ -781,6 +781,7 @@ void checkPatrols(const Catalog& catalog) {
     for (const auto& each : game.police.units)
         require(!Police::carOf(game.traffic, each)->guide.route.empty(), "each plans again, one a step");
     std::vector<std::pair<int, Point>> before;
+    before.reserve(game.police.units.size());
     for (const auto& each : game.police.units)
         before.emplace_back(each.car, Police::carOf(game.traffic, each)->pose.p);
     for (int tick = 0; tick < 10 * Game::frequency; ++tick)
