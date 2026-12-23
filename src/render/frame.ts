@@ -45,6 +45,8 @@ export type StreetPass = {
   prepare?(street: Texture): void;
   /** Whether it reads the street's depth (`FrameComposer.target` through shader.ts DepthNode). */
   readonly readsDepth?: boolean;
+  /** Whether it reads how much of the sky each surface reflects from the street's alpha (marksMirrors). */
+  readonly readsMirrors?: boolean;
   /** Builds the pipelines of its own work before it first runs. It may bind other targets. */
   precompile?(): Promise<void>;
 };
@@ -173,7 +175,9 @@ export class FrameComposer {
     const active = this.activePasses();
     const isCovered = isLast || active.length > 0;
     const isDepthRead = active.some((p) => p.readsDepth);
+    r.marksMirrors = active.some((p) => p.readsMirrors);
     r.render(scene, camera, isDepthRead ? KEEP_DEPTH : isCovered ? KEEP_PICTURE : KEEP_SAMPLES);
+    r.marksMirrors = false;
     r.autoClear = autoClear;
   }
 
