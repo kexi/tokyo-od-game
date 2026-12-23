@@ -47,6 +47,7 @@ import {
 import { streetProfile } from "../src/world/shapeRules/rules.ts";
 import { planSidewalks, planSummary } from "../src/world/sidewalkPlan.ts";
 import { crosswalkCutDowns, KerbCutDowns } from "../src/world/kerbCutDowns.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { BuildDem } from "./demTiles.ts";
 import { emptyRegulations, gameStreetGraph, gsiTileReader, regulationReader } from "./gameStreets.ts";
 
@@ -95,8 +96,9 @@ const midLat = (tileYToLat(Math.min(...ys), 16) + tileYToLat(Math.max(...ys) + 1
 const frame = new LocalFrame(midLat, midLon, 40);
 
 const readGsi = gsiTileReader(gsiDir);
-const lines: RoadLine[] = [];
-for (const t of gsiTiles) lines.push(...((await readGsi(t.x, t.y)) ?? []));
+const ofTiles: RoadLine[] = [];
+for (const t of gsiTiles) ofTiles.push(...((await readGsi(t.x, t.y)) ?? []));
+const lines = stitchTileSeams(ofTiles);
 
 // The regulations round every tile, each record once (a tile's reader reads its 3 × 3 neighbours).
 const readRegs = regulationReader();

@@ -1,7 +1,7 @@
 import type { FarRoad, FarRoadSection } from "./farLightsData";
 import { SECONDARY_LANES } from "./farLightsAssumptions";
 import type { RouteTile } from "./guidePlan";
-import { ROAD_LANES_COLUMN } from "./roadLanesData";
+import { isDirectionOnly, ROAD_LANES_COLUMN } from "./roadLanesData";
 
 /**
  * The roads of farLightsData.ts from the route and lane tiles: pure functions for the writer
@@ -77,7 +77,8 @@ const turned = (w: LanedWay): LanedWay => ({
 function joinLanes(routes: RouteTile[], lanes: number[][][]): { laned: LanedWay[]; bare: Way[] } {
   const C = ROAD_LANES_COLUMN;
   const laneOf = new Map<string, number[]>();
-  for (const tile of lanes) for (const row of tile) laneOf.set(row.slice(C.coords).join(), row);
+  for (const tile of lanes)
+    for (const row of tile) if (!isDirectionOnly(row)) laneOf.set(row.slice(C.coords).join(), row);
   const seen = new Set<string>();
   const laned: LanedWay[] = [];
   const bare: Way[] = [];
@@ -97,7 +98,7 @@ function joinLanes(routes: RouteTile[], lanes: number[][][]): { laned: LanedWay[
         continue;
       }
       const oneway = lane[C.oneway] === 1;
-      // 0: the lanes are not mapped (only the width or the direction is): one each way.
+      // 0: the lanes are not mapped (only the width is): one each way.
       const forward = Math.max(1, lane[C.forward]);
       const backward = oneway ? 0 : Math.max(1, lane[C.backward]);
       const isSmall = cls === 2 && Math.max(forward, backward) < SECONDARY_LANES.value;

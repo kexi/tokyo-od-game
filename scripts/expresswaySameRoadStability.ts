@@ -27,6 +27,7 @@ import {
 } from "../src/world/expresswayRoads.ts";
 import type { RoadLine } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM } from "../src/world/roadTiles.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 import { gsiTileReader } from "./gameStreets.ts";
 
@@ -109,13 +110,14 @@ const missingTiles = new Set<string>();
 let windows = 0;
 for (const tile of carTiles) {
   const [tx, ty] = tile.split("-").map(Number);
-  const tiles: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const t = await read(tx + dx, ty + dy);
       if (t === null) missingTiles.add(`${tx + dx}-${ty + dy}`);
-      else tiles.push(...t);
+      else ofTiles.push(...t);
     }
+  const tiles = stitchTileSeams(ofTiles);
   const raw = tiles.filter(nearSite);
   for (const fx of CAR_AT)
     for (const fy of CAR_AT) {
