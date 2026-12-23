@@ -19,6 +19,15 @@ std::optional<Ticket::Status> statusNamed(std::string_view name) {
             return status;
     return std::nullopt;
 }
+// The key's shape (recordKey): 15 digits, "-", 4 or more. A row with another id goes to the unread rows,
+// as the API's schema promises this shape for review.records[].key. Why not drop the pattern there: the
+// keys sort by time only in this shape, which the history's order and the Web's both rely on.
+bool keyShaped(std::string_view key) {
+    const auto digits = [](std::string_view s) {
+        return !s.empty() && std::ranges::all_of(s, [](char c) { return c >= '0' && c <= '9'; });
+    };
+    return key.size() >= 20 && key[15] == '-' && digits(key.substr(0, 15)) && digits(key.substr(16));
+}
 std::optional<Ticket::Detector> detectorNamed(std::string_view name) {
     using enum Ticket::Detector;
     for (const auto by : {None, Spot, Patrol, Accident, Parking})
@@ -176,13 +185,18 @@ std::optional<Ticket> recordFrom(const Json& row) {
         t.status = *status;
         // Outside this run's ledger: no ledger id (0), so Game::ticket never finds it.
         t.key = row.at("id").get<string>();
+        if (!keyShaped(t.key))
+            return std::nullopt;
         t.savedAt = row.at("savedAt").get<int64_t>();
         t.session = row.value("session", string());
         t.name = row.at("label").get<string>();
         t.article = row.value("article", string());
         t.points = std::max(0, row.at("points").get<int>());
-        t.fine = std::max(0, row.value("fine", 0));
-        t.criminal = row.value("criminal", false);
+        // The Web saves a criminal case's fine as null (traffic.ts toCriminal and absorb), which the Mac's
+        // Ticket says as criminal with no fine. Why not leave it to the unread rows: it is the Web's form.
+        const bool criminalFine = row.contains("fine") && row.at("fine").is_null();
+        t.fine = criminalFine ? 0 : std::max(0, row.value("fine", 0));
+        t.criminal = criminalFine || row.value("criminal", false);
         t.seconds = std::max(0.f, row.value("seconds", 0.f));
         if (row.contains("by")) {
             const auto by = detectorNamed(row.at("by").get<string>());
