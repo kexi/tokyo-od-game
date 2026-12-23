@@ -2040,7 +2040,10 @@ void checkStopScene(const Catalog& catalog) {
                         .c_str());
         }
         game.police.stop->shot = Police::Shot::window;
-        require(!game.frame().cockpit && game.frame().showCar, "the shots show the car from outside");
+        // From the driver's seat, where the cockpit would be drawn but for the shot.
+        game.camera = 1;
+        require(game.driverSeat() && !game.frame().cockpit && game.frame().showCar,
+                "the shots show the car from outside, the cockpit off even from the driver's seat");
         require(game.ticket(id)->status == Status::Uncaught, "nothing is caught before the ticket");
     }
 
@@ -2087,8 +2090,8 @@ void checkStopScene(const Catalog& catalog) {
                     !game.police.enforcing() &&
                     !Police::carOf(game.traffic, *game.police.unit(unitId))->officerOut,
                 "over: nobody of it in the street, the patrol leaving, the hazards off, the police done");
-        require(game.frame().cockpit == (game.camera == 1) && !game.police.shotCamera(game),
-                "and the view is the driver's again");
+        game.camera = 1;
+        require(game.frame().cockpit && !game.police.shotCamera(game), "and the view is the driver's again");
     }
 
     // 「納得できません」: how to contest it, once, then on.
@@ -2132,6 +2135,28 @@ void checkStopScene(const Catalog& catalog) {
         game.action(Action::Accept);
         require(!game.police.stop && game.ticket(id)->status == Status::Caught,
                 "taken, the stop is over with no farewell (B8's story follows)");
+    }
+
+    // A knock nobody answers: the stop waits as long as it takes, its unit holding behind the car (neither
+    // stuck, lingering nor sent off for want of a route), and the identification of an earlier getaway waits
+    // with it.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        const auto [unitId, id] = stopped(game, law::Kind::signal);
+        game.police.identify = Police::Identify{IDENTIFY_S_plain, {}, 1, {}};
+        runUntil(game, 20, [&] { return stepOf(game).has_value(); });
+        const auto routesBefore = log.rows("police_route").size();
+        run(game, 180);
+        const auto* unit = game.police.unit(unitId);
+        require(game.police.stop && stepOf(game) == StepId::knock && unit &&
+                    unit->state == Police::State::ticketing && Police::carOf(game.traffic, *unit),
+                "three minutes on, the knock still waits and the unit is still behind, ticketing");
+        require(log.rows("police_off_duty").empty() && log.rows("police_route").size() == routesBefore,
+                "the unit was neither sent off nor routed while it waited");
+        require(game.police.identify && game.police.identify->left == IDENTIFY_S_plain,
+                "the identification's wait does not run during the stop");
+        require(game.ticket(id)->status == Status::Uncaught, "and nothing is caught until the ticket");
     }
 
     // No pursuit beside a stop: a violation in it joins its case.

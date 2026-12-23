@@ -640,6 +640,30 @@ void checkStageThreeModels(const Catalog& catalog, const Assets& assets) {
             require(assets.models.contains(model + "-upper-" + std::to_string(pose)),
                     "every pose of the wave is baked");
     }
+    // The roadside stop's officer (B7): the 地域 dress, the 夏服 and the 白バイ's rider each stand, walk in
+    // every baked pose (both bodies moving: the legs' pose differs from the standing model's) and write the
+    // ticket; the 交通整理 dress, which only the 検問 wears, bakes none of it.
+    const auto vertexSum = [&](const string& model) {
+        F3 sum{};
+        for (const auto& vertex : assets.models.at(model).vertices)
+            sum += vertex.p;
+        return sum;
+    };
+    for (const string model : {"officer-patrol", "officer-summer", "officer-rider"}) {
+        for (const string part : {model, model + "-rigid", model + "-upper-stand", model + "-upper-write"})
+            require(assets.models.contains(part) && !assets.models.at(part).empty(),
+                    "the stop's officer loads: " + part);
+        for (int pose = 0; pose < walkPoses; ++pose)
+            require(assets.models.contains(model + "-walk-" + std::to_string(pose)),
+                    "every pose of the walk is baked: " + model);
+        require(simd_length(vertexSum(model + "-walk-4") - vertexSum(model + "-walk-12")) > 1e-2f,
+                "a quarter cycle and three quarters swing the limbs the other way: " + model);
+        require(simd_length(vertexSum(model + "-upper-write") - vertexSum(model + "-upper-stand")) > 1e-2f,
+                "writing the ticket raises the arms: " + model);
+    }
+    require(!assets.models.contains("officer-traffic-walk-0") &&
+                !assets.models.contains("officer-traffic-rigid"),
+            "the 交通整理 dress bakes no walk");
     // The lamps read as the lamps the instance's lights light (Assets.cpp propLampOf): the helicopter's four
     // kinds, the 検問's red lamps and the officer's light; the board's face is its painted layer and does
     // not glow on its own (pursuitScene.ts: a plain material with the picture as its map).
