@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+- **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。main の車線の計画（b9）を取り込んだ後の 800 本・8 経路・車の向きを測り直した。Web 版の道で出た進路変更禁止と右の車線の走り続けを車線の計画の側で直し、残る合図の 1 件と `check-mac-trips` がオンで落ちることを書いた。
 - **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
 - **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。アプリの地上の道を Web 版の計算で敷くのを既定にした。歩道よけ、掘割の深さ、自動運転の乗る段、信号の引き継ぎなど直したことと、オフ・前回・今回の比較を追記。「案内標識の柱が車道側に立つ」は測り方の誤りだったと訂正。
 - **Update**: [道路モデル](road-model.md)。23 区の roadlanes に、車線数の無い一方通行の幹線を向きだけの行として足した（4,469 way）。昭和通りの銀座側の対面通行が一方通行になる。

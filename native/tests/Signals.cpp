@@ -3390,6 +3390,164 @@ void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
     }
 }
 
+// The rightmost lane of a yellow-lined avenue goes on as the rightmost lane beside a divider that opens at a
+// crossing: turned right into there, the route changes to the kerb lane past the lines, and the left turn at
+// the end of the avenue is taken from it (玉川通り in the web's roads).
+void checkLaneBesideDivider(const Catalog& catalog) {
+    constexpr float opensAt = 30, linesEnd = 150, turnAt = 450, median = 8;
+    const auto piece = [](float from, float to, float divider, bool banned) {
+        auto road = street({0, from}, {0, to}, 4 * 7 + divider + .55f, 4, 50);
+        road.median = divider;
+        road.noChange = banned;
+        return road;
+    };
+    const auto city =
+        network({street({-200, 0}, {0, 0}, 7, 1), piece(-200, 0, 0, false), piece(0, opensAt, 0, true),
+                 piece(opensAt, linesEnd, median, true), piece(linesEnd, turnAt, median, false),
+                 piece(turnAt, 600, median, false), street({0, turnAt}, {200, turnAt}, 7, 1),
+                 street({-200, opensAt}, {0, opensAt}, 12, 1), street({0, opensAt}, {200, opensAt}, 12, 1)});
+    const Point start{-150, 1.75f}, goal{150, turnAt};
+    const auto& road = roadAt(city, {0, 300});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float kerbLane = road.laneOffset(north, 0), rightmost = road.laneOffset(north, 3);
+    const auto route = city.graph.plan(start, {1, 0}, goal);
+    const float movedBy = linesEnd + (kerbLane - rightmost) / law::laneSlope + 10;
+    bool isRightmost = true, isKerb = true;
+    for (int metre = 0; float(metre) < route.length(); ++metre) {
+        const Point p = route.sample(float(metre));
+        const bool inLines = p.z > opensAt + 20 && p.z < linesEnd - 5;
+        const bool past = p.z > movedBy && p.z < turnAt - 25;
+        isRightmost &= !inLines || std::abs(p.x - rightmost) < .1f;
+        isKerb &= !past || std::abs(p.x - kerbLane) < .1f;
+    }
+    require(isRightmost, "turned right into a yellow-lined avenue, the route keeps its rightmost lane");
+    require(
+        isKerb && route.rightHeld.empty() && !route.laneBlocked,
+        "and moves to the kerb lane past the lines, though a divider opened beside that lane within them");
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, start, {1, 0}, goal, 150);
+    require(distance(trace.at.back(), goal) < Route::arrivalRadius && g.tickets.empty(),
+            "the autopilot drives it to the goal booked for nothing");
+}
+
+// Two yellow-lined stretches of an avenue 18 m apart, the second's lanes a lane nearer the middle: the move
+// between them starts past the first one's lines (日比谷通り in the web's roads).
+void checkLaneBetweenStretches(const Catalog& catalog) {
+    constexpr float linesEnd = 150, linesAgain = 168;
+    const auto piece = [](float from, float to, float divider, bool banned) {
+        auto road = street({0, from}, {0, to}, 3 * 7 + divider + .55f, 3, 50);
+        road.median = divider;
+        road.noChange = banned;
+        return road;
+    };
+    const auto city =
+        network({piece(-400, 0, 7, false), piece(0, linesEnd, 7, true), piece(linesEnd, linesAgain, 7, false),
+                 piece(linesAgain, 300, 0, true), piece(300, 500, 0, false)});
+    const auto& road = roadAt(city, {0, 100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const Point start{road.laneOffset(north, 0), -300}, goal{0, 450};
+    const auto route = city.graph.plan(start, {0, 1}, goal);
+    bool isHeld = true;
+    for (int step = 0; float(step) * .25f < route.length(); ++step) {
+        const Point p = route.sample(float(step) * .25f);
+        isHeld &= p.z < 0 || p.z > linesEnd - .1f || laneOf(road, north, p.x) == 0;
+    }
+    require(isHeld && !route.laneBlocked,
+            "the route keeps its lane up to the end of the first yellow lines, to the last metre");
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, start, {0, 1}, goal, 120);
+    require(distance(trace.at.back(), goal) < Route::arrivalRadius && g.tickets.empty(),
+            "the autopilot drives on into the second booked for nothing");
+}
+
+// A side street met 13 m before a right turn, inside yellow lines, is judged as that turn too: the route set
+// off in the kerb lane keeps it past the side street, not the lane a turn there would end in (外堀通り at
+// あおぎり通り in the web's roads).
+void checkLanePastNearJunction(const Catalog& catalog) {
+    constexpr float sideAt = 187, turnAt = 200;
+    const auto piece = [](float from, float to, bool banned) {
+        auto road = street({0, from}, {0, to}, 3 * 7 + .55f, 3, 50);
+        road.noChange = banned;
+        return road;
+    };
+    const vector<Road> roads{piece(-100, sideAt, true), piece(sideAt, turnAt, true),
+                             piece(turnAt, 400, false), street({0, sideAt}, {200, sideAt}, 7, 1),
+                             street({0, turnAt}, {-200, turnAt}, 7, 1)};
+    const auto city = network(roads);
+    const auto& road = roadAt(city, {0, 100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const Point start{road.laneOffset(north, 0), 150}, goal{-150, turnAt};
+    const auto route = city.graph.plan(start, {0, 1}, goal);
+    bool isHeld = true;
+    for (int step = 0; float(step) * .25f < route.length(); ++step) {
+        const Point p = route.sample(float(step) * .25f);
+        isHeld &= p.z > turnAt - 1 || p.x < 0 || laneOf(road, north, p.x) == 0;
+    }
+    require(isHeld, "the route keeps the kerb lane past a side street up to the turn at the lines' end");
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, start, {0, 1}, goal, 120);
+    require(distance(trace.at.back(), goal) < Route::arrivalRadius && g.tickets.empty(),
+            "the autopilot drives it to the goal booked for nothing");
+    // With a way round, on past that turn: the route is planned again round it, past the side street.
+    auto withWayRound = roads;
+    withWayRound.push_back(street({0, 400}, {-200, 400}, 7, 1));
+    withWayRound.push_back(street({-200, 400}, {-200, turnAt}, 7, 1));
+    const auto round = network(withWayRound).graph.plan(start, {0, 1}, goal);
+    require(route.laneBlocked && !round.laneBlocked && round.length() > 400 &&
+                distance(round.path.back(), goal) < Route::arrivalRadius,
+            "with a way round past the turn out of its lane's reach, the route takes it");
+}
+
+// A left turn undone by a right turn 15 m on is judged straight on, but from the right lane along yellow
+// lines up to it is as much out of reach as one that is not undone (晴海通り in the web's roads).
+void checkLaneUndoneLeft() {
+    constexpr float turnAt = 200, linesFrom = 100;
+    const auto piece = [](float from, float to, bool banned) {
+        auto road = street({0, from}, {0, to}, 3 * 7 + .55f, 3, 50);
+        road.noChange = banned;
+        return road;
+    };
+    const auto city =
+        network({piece(-100, linesFrom, false), piece(linesFrom, turnAt, true),
+                 street({0, turnAt}, {-200, turnAt}, 7, 1), street({0, turnAt}, {15, turnAt}, 7, 1),
+                 street({15, turnAt}, {15, 400}, 7, 1)});
+    const auto& road = roadAt(city, {0, 150});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const Point goal{15, 380};
+    const auto fromLane = [&](int lane) {
+        return city.graph.plan({road.laneOffset(north, lane), 120}, {0, 1}, goal);
+    };
+    const auto route = fromLane(0);
+    const auto turns = routeTurns(city.graph, route);
+    const bool isUndone = std::any_of(turns.begin(), turns.end(), [](const RouteTurn& turn) {
+        return turn.turn == Turn::Straight && turn.nodeDegrees > law::turnDegrees;
+    });
+    require(isUndone, "a left turn followed by a right turn 15 m on is judged straight on");
+    require(!route.laneBlocked && fromLane(2).laneBlocked,
+            "such a turn is within reach of the kerb lane, and not of the right lane held by yellow lines");
+}
+
+// City::prepareArrival: a goal just inside a side street, short of the kerb lane of the yellow-lined avenue
+// it leaves, is stopped for in the lane the car is in, not on the turn's curve across the line.
+void checkArrivalKeepsLane(const Catalog& catalog) {
+    const auto city = avenueWithTurn(3, -300);
+    const auto& road = roadAt(city, {0, 100});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float kerbLane = road.laneOffset(north, 0);
+    const Point start{kerbLane, -100}, goal{1.5f, 200};
+    Game g(catalog, city);
+    prepare(g);
+    const auto trace = pilotTo(g, start, {0, 1}, goal);
+    const Point stopped = trace.at.back();
+    require(distance(stopped, goal) < Route::arrivalRadius && laneOf(road, north, stopped.x) == 0 &&
+                g.tickets.empty(),
+            "a goal inside the box of a yellow-lined avenue is stopped for in the kerb lane, booked for "
+            "nothing");
+}
+
 // Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
 // level with the slow car it was following in the kerb lane where that lane is nearer than the rule's
 // beside (OvertakeLaw, overtakeBesideM), and passes it where it is farther.
@@ -3627,6 +3785,11 @@ void checkSignals(const Catalog& catalog) {
     checkLaneFallbackStart();
     checkLaneJointReplan(catalog);
     checkLaneCarriedAcrossJoints(catalog);
+    checkLaneBesideDivider(catalog);
+    checkLaneBetweenStretches(catalog);
+    checkLanePastNearJunction(catalog);
+    checkLaneUndoneLeft();
+    checkArrivalKeepsLane(catalog);
     checkLaneUse(catalog);
     checkLaneUsePlanTurns(catalog);
     checkPilotLanePlan(catalog);
