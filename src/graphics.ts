@@ -20,6 +20,8 @@ export type GraphicsSettings = {
   bloom: "off" | "low" | "high";
   /** The sun's ghosts, halo and starburst when it is seen (and the lamps' ghosts at night). */
   lensFlare: "off" | "on";
+  /** Shafts of sunlight between the buildings, lamps glowing in the haze and rain (streetAir.ts). */
+  streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
   grading: "off" | "on";
   /** The sky in reflections (car paint, glass, wet roads): off = a fixed studio light. */
@@ -111,6 +113,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
   {
     key: "reflections",
     label: "graphics.reflections",
+    options: [
+      { value: "high", label: "graphics.high" },
+      { value: "low", label: "graphics.low" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "streetAir",
+    label: "graphics.streetAir",
     options: [
       { value: "high", label: "graphics.high" },
       { value: "low", label: "graphics.low" },
@@ -302,6 +313,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "4096",
     motionBlur: "light",
     bloom: "high",
+    streetAir: "high",
     lensFlare: "on",
     grading: "on",
     reflections: "high",
@@ -324,6 +336,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "2048",
     motionBlur: "light",
     bloom: "high",
+    streetAir: "high",
     lensFlare: "on",
     grading: "on",
     reflections: "high",
@@ -346,6 +359,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "1024",
     motionBlur: "light",
     bloom: "low",
+    streetAir: "low",
     lensFlare: "off",
     grading: "on",
     reflections: "low",
@@ -368,6 +382,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "off",
     motionBlur: "off",
     bloom: "off",
+    streetAir: "off",
     lensFlare: "off",
     grading: "off",
     reflections: "off",

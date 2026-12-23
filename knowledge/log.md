@@ -4,17 +4,17 @@
 
 - **Update**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2 のレビュー対応）。停止中は Web の main.ts isDriving と同じく走行中の法令の検査を止めた（Web では無免許運転が計上されないことの申し送り、携帯電話・事故が残りの停止日数を上書きしうるのは Web と同じで判断待ち）。1 日の終わりを開いた直後 0.5 秒のクリックを受け付けない理由、DAYS_PER_YEAR、cmake の数の照合、`day_end_drawn` を足した。
 - **Creation**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2）。sanctions.ts の表と欠格年数を名前付きにして SanctionRules.cmake で読み、ja.ts の文言を WordingRules.cmake で読む。NextDay を 1 日の終わり → 翌日への 2 段にし、点数は処分の執行でだけ 0、前歴と停止日数を保存。計画と違った所（列挙の末尾、Record.day の代わりに Game::days、携帯電話の冷却 30 秒）と Web と違う所（その場の執行、course の記録、全件検挙）。
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。
+- **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「デスクトップの切替と出典（11-C）」を足した。裏の取得（Loader、作業スレッド 1 本、中心に近い順、手放す要求の扱い）、2 / F2 の写真の切替とトースト、標高表示を 6 / F6・API の elevation へ移したこと、出典画面と走行 HUD の出典（index.html #attribution を cmake で読む）。[Mac 版の描画](metal-desktop.md) のツールバーの ground を「地面」に訂正した。
 - **Correction**: [Mac 版の違反の判子](mac-stamp.md)。印の絵を番号だけで引いていたため、API の `reset` の後に前のゲームの印が写った誤りを訂正（文言・小字・severe・時刻で引き、`reset` で絵を捨てる）。Web の印が実際にはフェードしていない可能性（未確認）と、衝撃音の重なり・大きさの未確認を足した
 - **Creation**: [Mac 版の違反の判子](mac-stamp.md)（② 02-1）。stamp.ts の値を名前付きの表に出し、style.css と合わせて StampRules.cmake で読む。押す 3 か所、計画と違った所（角度 -13°、確認標章は監視員が貼った時、放置違反金の二重押しを避ける enter）、Web と違う所（HUD を揺らす、乗算なし、消音を守る、外枠）と理由、検査と撮影、`stamp_drawn` の描画時間
-
-## 2026-12-23
-
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) に「描画と自動化 API（11-B）」を足した。地形の上面を Surface の Terrain にし、Uniforms（272）・CullView（304）に窓の写像を足して、25 枠を直接描画と Metal 4 で動的に引く。configure ground・state.ground、撮影前に同期で確定すること、Layer の数え方の変更、--check・check-renderers・record/check-mac-ground で確かめたこと、低い視点のにじみと PLATEAU の一時的な失敗を書いた。[Mac 版の描画](metal-desktop.md) の「Uniforms を広げない」を訂正した。
 - **Update**: [袖看板](signboards.md) に「Mac 版（計画まで）」を足した（⑨ 09-C）。Web の規則と掛け方を一手ずつ移し、Web の結果と fixture で全件一致を確かめた。電線・高架の理由、隣の建物を避ける Mac の守り、監査とログ、6 地点の数と計画の時間（1〜32 ms）、240 m の組み直しで看板が変わらないこと
 - **Update**: [Mac 版の描画](metal-desktop.md) のツールバー（⑳ T1）の徒歩中の扱いを決めた（訂正）。いつも自動運転のセルを乗降に差し替えると、29 個が常時の今は乗降が 2 つ並び、API の id も重複したので、差し替えは乗降のボタンが出ない 2 列 15 個の時だけにした。`toolbar_drawn` はホバーだけの描き直しでは出さないようにした。4:3 で覆う割合と、タイトルのボタンが確認を出さない理由を書き足した。
 
 ## 2026-12-22
 
+- **Creation**: [街の空気](street-air.md) を足した。光の筋と灯りのにじみを、街の全画面パスで描く。`src/gpu` に、深度を読むノードと、全画面パスから太陽の影を引く道を足した。
 - **Update**: [ランドマークのモデリング](landmarks-blender.md) に「傷みは材質の名前で決める」を足した。モデルと絵は変えず、材質の名前から素材を選んで街の位置で汚れ・錆を重ねる（src/world/landmarkWear.ts）。
 - **Update**: [物の置き方のルール](sign-clash-rules.md) に X6（車道の中に立たない）・X7（柱と街路樹が鉄道の高架を貫通しない）・X8（板と腕が鉄道の高架に入らない）を足し、見る物に電柱・街路樹・道端の物を加えた。車道の中に残っていた車両用の信号柱は、角の周り 12 m までで車道の外のいちばん近い所へ動かす（`spotAround`）。9 地点で測り、幅員の中の柱は 92 本から 59 本、描いた車道の上の柱は 178 本から 98 本になった。標識・電柱・街灯にも車道の中に立つ物が見つかり、まだ直していない。
 - **Update**: [道ばたの物・電柱・信号・標識・屋上の設備のモデル](street-things-models.md) に「街での速さ」を足した。街灯を軽くし、傘を手に持たせた。[車のモデルと使い込んだ表面](vehicle-models.md) に、ボンネットの下の隔壁を足した。

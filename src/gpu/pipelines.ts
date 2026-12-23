@@ -9,7 +9,7 @@ import {
 import { InstancedBufferGeometry } from "./geometry";
 import { InstancedMesh, LineSegments, Sprite, type Mesh } from "./scene";
 import { program, type PassKind } from "./program";
-import { UniformLayout, type Node, type ShaderInputs } from "./shader";
+import { DepthNode, UniformLayout, type Node, type ShaderInputs, type TextureNode } from "./shader";
 import type { Images } from "./images";
 
 export type Surface = {
@@ -96,6 +96,25 @@ function mirrors(e: ArrayLike<number>) {
   );
 }
 
+/** What a texture's binding looks like, by the letter its layout is kept under. */
+const TEXTURE_LAYOUTS: Record<string, GPUTextureBindingLayout> = {
+  t: {},
+  a: { viewDimension: "2d-array" },
+  "3": { viewDimension: "3d" },
+  d: { sampleType: "depth" },
+  m: { sampleType: "depth", multisampled: true },
+};
+function layoutOf(node: TextureNode) {
+  if (node instanceof DepthNode) return node.target.samples > 1 ? "m" : "d";
+  return node.dimension === "2d-array" ? "a" : node.dimension === "3d" ? "3" : "t";
+}
+function viewOf(node: TextureNode, images: Images, material: Material) {
+  const image = images.get(node.valueFor(material));
+  if (!(node instanceof DepthNode)) return image.view;
+  if (!image.depthView) throw new Error("A target's depth is read, but it is not made with readsDepth");
+  return image.depthView;
+}
+
 export class Pipelines {
   readonly shared = new UniformLayout();
   private byMaterial = new WeakMap<Material, Map<number, DrawState>>();
@@ -119,20 +138,15 @@ export class Pipelines {
     });
   }
   private layout(inputs: ShaderInputs) {
-    const key = inputs.textures
-      .map((n) => (n.dimension === "2d-array" ? "a" : n.dimension === "3d" ? "3" : "t"))
-      .join("");
+    const key = inputs.textures.map(layoutOf).join("");
     const existing = this.layouts.get(key);
     if (existing) return existing;
     const entries: GPUBindGroupLayoutEntry[] = [];
     const visibility = GPUShaderStage.FRAGMENT;
-    for (const t of key) {
-      entries.push({
-        binding: entries.length,
-        visibility,
-        texture: { viewDimension: t === "a" ? "2d-array" : t === "3" ? "3d" : "2d" },
-      });
-      entries.push({ binding: entries.length, visibility, sampler: {} });
+    // A texture's bindings are 2i and 2i + 1, its sampler (program.ts): a depth has none.
+    for (const [i, node] of inputs.textures.entries()) {
+      entries.push({ binding: i * 2, visibility, texture: TEXTURE_LAYOUTS[key[i]] });
+      if (!(node instanceof DepthNode)) entries.push({ binding: i * 2 + 1, visibility, sampler: {} });
     }
     const textures = key ? this.device.createBindGroupLayout({ entries }) : undefined;
     const pipeline = this.device.createPipelineLayout({
@@ -266,7 +280,7 @@ export class Pipelines {
     const textures = state.inputs.textures;
     let changed = !state.group;
     for (let i = 0; i < textures.length; i++) {
-      const view = images.get(textures[i].valueFor(material)).view;
+      const view = viewOf(textures[i], images, material);
       if (state.views[i] !== view) {
         state.views[i] = view;
         changed = true;
@@ -274,12 +288,10 @@ export class Pipelines {
     }
     if (changed) {
       const entries: GPUBindGroupEntry[] = [];
-      for (const node of textures) {
-        const { view, sampler } = images.get(node.valueFor(material));
-        entries.push(
-          { binding: entries.length, resource: view },
-          { binding: entries.length + 1, resource: sampler },
-        );
+      for (const [i, node] of textures.entries()) {
+        entries.push({ binding: i * 2, resource: state.views[i] });
+        if (node instanceof DepthNode) continue;
+        entries.push({ binding: i * 2 + 1, resource: images.get(node.valueFor(material)).sampler });
       }
       state.group = this.device.createBindGroup({ layout, entries });
     }

@@ -134,6 +134,7 @@
             "select",
             "hud",
             "ground",
+            "elevation",
             "resetView",
             "paint",
             "traffic",

@@ -14,4 +14,15 @@
 {"op":"reset","requestId":"ground-reset"}
 {"op":"expect","path":"/ground/style","eq":"none"}
 {"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"start","requestId":"ground-restart"}
+{"op":"action","name":"ground","requestId":"ground-switch-photo"}
+{"op":"expect","path":"/ground/style","eq":"photo"}
+{"op":"expect","path":"/notice","eq":"地面: 地理院 全国最新写真"}
+{"op":"expect","path":"/ground/chunks","eq":0}
+{"op":"action","name":"ground","requestId":"ground-switch-plateau"}
+{"op":"expect","path":"/ground/style","eq":"plateau"}
+{"op":"expect","path":"/notice","eq":"地面: PLATEAU オルソ画像 2023"}
+{"op":"action","name":"elevation","requestId":"ground-elevation"}
+{"op":"expect","path":"/notice","eq":"標高を表示"}
+{"op":"expect","path":"/ground/style","eq":"plateau"}
 {"op":"shutdown"}

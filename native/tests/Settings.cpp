@@ -469,6 +469,10 @@ Action switchedKey(int key, bool ccd, bool shifted) {
     case 19:
     case 120:
         return Ground;
+    // 標高, moved off 2 / F2 when that became the ground's photo (⑪).
+    case 22:
+    case 97:
+        return Elevation;
     case 23:
     case 96:
         return Replay;
@@ -650,11 +654,13 @@ void checkToolbar(const Catalog& catalog) {
     game.action(Action::Sound);
     game.action(Action::MiniMap);
     game.action(Action::Ground);
+    game.action(Action::Elevation);
     game.driver.updateLights(0, 12, 0, false, false);
     require(
-        lit({Action::IndicatorsL, Action::Belt, Action::Beam, Action::Lights, Action::Sound, Action::MiniMap,
-             Action::Ground}),
-        "the belt, the high beam (which lights the lamps), 消音, the small map and 標高 light their buttons");
+        lit({Action::IndicatorsL, Action::Belt, Action::Beam, Action::Lights, Action::Sound,
+             Action::MiniMap}),
+        "the belt, the high beam (which lights the lamps), 消音 and the small map light their buttons; 地面 "
+        "switches the photo, the Web's with no lit state, and 標高 has no button");
 
     // Drawn: a click region per button, and the four bottom buttons only with the toolbar off.
     Overlay ui;

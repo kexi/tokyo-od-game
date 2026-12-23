@@ -30,11 +30,15 @@ import { ACESFilmicToneMapping, type Node, type ToneMapping } from "./shader";
 export type Keep = { readonly samples: boolean; readonly depth: boolean };
 export const KEEP_ALL: Keep = { samples: true, depth: true };
 export const KEEP_SAMPLES: Keep = { samples: true, depth: false };
+/** For a full-screen pass that reads the depth before anything is drawn over the picture. */
+export const KEEP_DEPTH: Keep = { samples: false, depth: true };
 /** The last pass into its target. */
 export const KEEP_PICTURE: Keep = { samples: false, depth: false };
 
 export class QuadMesh extends Mesh<BufferGeometry, Material> {
   readonly camera = new Camera();
+  /** The sun whose shadow map, as it was last drawn, the pass reads (shader.ts sunVisibility). */
+  sun: DirectionalLight | null = null;
   constructor(material: Material) {
     super(new BufferGeometry(), material);
     this.frustumCulled = false;
@@ -70,8 +74,8 @@ type FrameGroup = {
   sky: GPUTextureView;
   sampler: GPUSampler;
 };
-/** With and without shadows, for the sky, the studio and a sky being swapped. */
-const FRAME_GROUPS = 6;
+/** With and without shadows, for the sky, the studio and a sky being swapped, and for full-screen passes. */
+const FRAME_GROUPS = 8;
 /** Opaque before transparent; opaque by material and front to back, transparent back to front. */
 const order = (a: Draw, b: Draw) =>
   a.transparent - b.transparent ||
@@ -315,7 +319,8 @@ export class WebGPURenderer {
       eye.updateMatrixWorld();
       this.draw(root, eye, "shadow", KEEP_ALL);
     }
-    this.draw(root, camera, root instanceof QuadMesh ? "quad" : "mesh", keep, sun);
+    if (root instanceof QuadMesh) this.draw(root, camera, "quad", keep, root.sun ?? undefined);
+    else this.draw(root, camera, "mesh", keep, sun);
   }
   private pass(
     encoder: GPUCommandEncoder,

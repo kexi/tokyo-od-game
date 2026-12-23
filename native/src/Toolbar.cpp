@@ -7,8 +7,8 @@ namespace tokyo {
 namespace {
 // The Web's button → the Mac's action, by the Web's id. Why not by name: the names do not mean the
 // same. The Web's mission opens 目的地を選ぶ, which is the Mac's Nav (目的地を検索, M); the Mac's
-// Mission starts a mission at once. The Web's ground switches the ground's photo, the Mac's Ground the
-// 標高 line (2 / F2), so its label and tooltip say so. A label or title left null is the Web's.
+// Mission starts a mission at once. A label or title left null is the Web's: ground is the Web's 地面, the
+// ground's photo (2 / F2), as the Mac's Ground is since ⑪.
 struct MacTool {
     std::string_view id;
     Action action;
@@ -23,7 +23,7 @@ constexpr MacTool macTools[] = {
     {"taxi", Action::Taxi},
     {"replay", Action::Replay},
     {"weather", Action::Weather},
-    {"ground", Action::Ground, "標高", "標高の表示を切り替える"},
+    {"ground", Action::Ground},
     {"camera", Action::Camera},
     {"screenshot", Action::Capture},
     {"mute", Action::Sound},
@@ -154,8 +154,6 @@ bool toolbarActive(const Game& game, Action action) {
         return game.prefs.muted;
     case Action::MiniMap:
         return game.prefs.map;
-    case Action::Ground:
-        return game.showGround;
     default:
         return false;
     }

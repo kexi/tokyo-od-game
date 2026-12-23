@@ -104,6 +104,7 @@ enum class Action {
     RainGlass,
     Notes,
     Toolbar,
+    Elevation,
     // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
     Course
 };
@@ -263,6 +264,9 @@ struct Environment {
     std::optional<arrival::Cover> arrival;
     string hardware;
     float fps = 0;
+    // An aerial photo is drawn on the ground (the desktop's Journey and the API's syncGround say so), for
+    // the HUD's sources line.
+    bool groundPhoto = false;
 };
 // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp): the view of the flat map, the places on it and
 // the one chosen. The map's size on screen is laid out by the Overlay and handed over by layMap.
@@ -425,7 +429,10 @@ struct Game {
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
-         walking = false, stations = false, showGround = false;
+         walking = false, stations = false;
+    // The 標高 after the street's name (Elevation, 6 / F6): the Mac's own. Why not on Ground (2 / F2) as it
+    // was: the Web's 2 switches the ground's photo, and so does the Mac's now.
+    bool showElevation = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     // 1 日の終わり's 停止処分者講習 was taken (once a day end, main.ts disables its button).
     bool courseTaken = false;
