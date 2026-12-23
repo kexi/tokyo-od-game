@@ -346,8 +346,9 @@ export function program(
       } else f.line("let lit=albedo.rgb;");
       f.line("var result=vec4f(" + f.emit(m.setupLighting(builder)) + ",albedo.a);");
       // How much of the reflected sky an opaque surface took, for world/streetMirror.ts (marksMirrors).
+      // One that says it shines (render/untonemapped.ts SHINES) keeps its own mark.
       if (m instanceof MeshStandardMaterial && !m.transparent)
-        f.line("if(frame.ground.w>0.){result.a=1.-saturate(mirrored);}");
+        f.line("if(frame.ground.w>0. && result.a<=1.){result.a=1.-saturate(mirrored);}");
     }
     if (fog && m.fog && !quad) f.line("result=" + f.emit(fog) + ";");
     if (display && !quad) f.line("result=displayColor(result);");
