@@ -321,6 +321,50 @@ class Canvas {
         CFRelease(line);
         return float(width);
     }
+    // `value` broken into lines no wider than `width` (CoreText's line breaking, which keeps a Japanese
+    // sentence's 禁則), the first baseline at y and the next every `lineHeight`; returns how far below y the
+    // last baseline lies. Why lines through text() rather than a CTFrame: the canvas is flipped, and a
+    // frame would set its lines bottom up from a path in the unflipped space.
+    float paragraph(const string& value, float x, float y, float width, float size, float lineHeight,
+                    unsigned c = white, Font font = Font::Normal) {
+        if (value.empty() || width <= 0)
+            return 0;
+        const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
+                                                    value.size(), kCFStringEncodingUTF8, false);
+        if (!string)
+            return 0;
+        const void* keys[] = {kCTFontAttributeName};
+        const void* values[] = {face(font, size)};
+        auto style = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                        &kCFTypeDictionaryValueCallBacks);
+        auto content = CFAttributedStringCreate(nullptr, string, style);
+        auto setter = CTTypesetterCreateWithAttributedString(content);
+        const CFIndex length = CFStringGetLength(string);
+        float below = -lineHeight;
+        for (CFIndex from = 0; from < length;) {
+            const CFIndex count = std::max<CFIndex>(1, CTTypesetterSuggestLineBreak(setter, from, width));
+            const auto piece = CFStringCreateWithSubstring(nullptr, string, CFRangeMake(from, count));
+            below += lineHeight;
+            text(utf8(piece), x, y + below, size, c, font);
+            CFRelease(piece);
+            from += count;
+        }
+        CFRelease(setter);
+        CFRelease(content);
+        CFRelease(style);
+        CFRelease(string);
+        return std::max(0.f, below);
+    }
+    // A CFString as UTF-8.
+    static std::string utf8(CFStringRef value) {
+        const CFIndex length = CFStringGetLength(value);
+        const CFIndex most = CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
+        std::string out(size_t(most), '\0');
+        if (!CFStringGetCString(value, out.data(), most, kCFStringEncodingUTF8))
+            return {};
+        out.resize(std::strlen(out.c_str()));
+        return out;
+    }
     void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
               Align align = Start, float maxWidth = 0, float opacity = 1, float tracking = 0) {
         const auto line = typeset(value, size, font, tracking);

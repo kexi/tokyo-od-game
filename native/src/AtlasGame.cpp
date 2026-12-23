@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "Licence.hpp"
 #include <charconv>
 #include <chrono>
 
@@ -15,12 +16,6 @@ string shortest(double value) {
     std::array<char, 32> text{};
     const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), value);
     return error == std::errc{} ? string(text.data(), end) : std::to_string(value);
-}
-string replaced(string text, const string& key, const string& value) {
-    const auto at = text.find(key);
-    if (at != string::npos)
-        text.replace(at, key.size(), value);
-    return text;
 }
 bool samePoint(double lat, double lon, double otherLat, double otherLon) {
     return std::abs(lat - otherLat) < 1e-5 && std::abs(lon - otherLon) < 1e-5;
@@ -423,7 +418,7 @@ string Game::startName(double lat, double lon) const {
             return station.name;
     const auto* town = catalog.town(project(lon, lat));
     if (town)
-        return replaced(atlas::text::start_pickedNear, "{place}", town->name);
+        return fill(atlas::text::start_pickedNear, {{"place", town->name}});
     return atlas::text::start_picked;
 }
 } // namespace tokyo

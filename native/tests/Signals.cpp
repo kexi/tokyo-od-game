@@ -249,6 +249,7 @@ void checkForgetting(const Catalog& catalog) {
             "placed again on the road, the car has given no indicator yet");
     require(drive([](Game& g) {
                 g.action(Action::NextDay);
+                g.action(Action::NextDay);
                 g.relocation.reset();
                 g.setScreen(Screen::Road);
             }) == 1,
@@ -1093,6 +1094,23 @@ void checkSeatBelt(const Catalog& catalog) {
     const auto worn = seat.game();
     SeatDrive::hold(*worn, 11, 1);
     require(worn->tickets.empty(), "with the belt fastened nothing is booked");
+    // main.ts isDriving: while the licence is suspended the street and cabin rules are not judged.
+    const auto suspended = seat.game();
+    suspended->driver.belt = false;
+    suspended->record.prior = 1;
+    suspended->record.suspendedDays = 89;
+    SeatDrive::hold(*suspended, 11, 2);
+    require(suspended->tickets.empty(), "a suspended driver without the belt is not booked for it");
+    suspended->action(Action::Phone);
+    require(countKind(*suspended, law::Kind::phone) == 1,
+            "but the phone, booked outside the Web's driving checks, still is");
+    suspended->action(Action::Back);
+    suspended->action(Action::NextDay);
+    require(suspended->screen == Screen::DayEnd && !suspended->pending.any(),
+            "3 points at 前歴 1 bring no new 処分");
+    suspended->action(Action::NextDay);
+    require(suspended->record.suspendedDays == 88 && suspended->record.prior == 1,
+            "so the day served is the only one taken off the suspension");
 }
 
 void checkBeltKept(const Catalog& catalog) {
@@ -1625,12 +1643,14 @@ void checkParkedCar(const Catalog& catalog) {
         wait(*day, stickerS(car) + 1);
         require(day->penalty == law::Kind::parking, "the sticker went on the day before");
         day->action(Action::NextDay);
+        day->action(Action::NextDay);
         require(!day->penalty, "the next day there is no sticker on the car");
     }
     {
         // Mid-check when the day ends, and the next day begun at home (the survey built there anew).
         auto day = leftAt(catalog, city, car, {2, 30});
         wait(*day, arrivalS(car) + 5);
+        day->action(Action::NextDay);
         day->action(Action::NextDay);
         day->setScreen(Screen::Road);
         day->changeCity(city, true);

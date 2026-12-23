@@ -838,7 +838,8 @@
             "startMap",
             "wideMap",
             "notes",
-            "graphics"
+            "graphics",
+            "dayEnd"
           ]
         },
         "speedKmh": {
@@ -1388,6 +1389,31 @@
             }
           },
           "required": ["count", "live", "last"],
+          "additionalProperties": false
+        },
+        "licence": {
+          "description": "行政処分 (src/game/sanctions.ts): 前歴, the days of suspension still to serve, the days ended in this run, and the 処分 the 累積点数 stand at now. Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "prior": { "type": "integer", "minimum": 0 },
+            "suspendedDays": { "type": "integer", "minimum": 0 },
+            "day": { "type": "integer", "minimum": 0 },
+            "standing": { "enum": ["none", "suspension", "revocation"] }
+          },
+          "required": ["prior", "suspendedDays", "day", "standing"],
+          "additionalProperties": false
+        },
+        "dayEnd": {
+          "description": "1 日の終わり (main.ts endDay) while shown: the pending 行政処分 (days after the 停止処分者講習 once taken, shortened then 0); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "enum": ["none", "suspension", "revocation"] },
+            "days": { "type": "integer", "minimum": 0 },
+            "shortened": { "type": "integer", "minimum": 0 },
+            "years": { "type": "integer", "minimum": 0 },
+            "courseTaken": { "type": "boolean" }
+          },
+          "required": ["kind", "days", "shortened", "years", "courseTaken"],
           "additionalProperties": false
         },
         "notice": {

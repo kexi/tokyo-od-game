@@ -345,32 +345,12 @@ Tone toneOf(bool fled, bool polite) {
 
 // ---------------------------------------------------------------- the story
 
-Sanction decideSanction(int points, int prior) {
-    const int tiers = int(std::size(SUSPENSION_STEPS));
-    const int tier = std::clamp(prior, 0, tiers - 1);
-    if (points >= SUSPENSION_REVOKE[tier]) {
-        const int years = int(std::size(REVOCATION_YEARS));
-        return {Sanction::Kind::revocation, 0, 0, REVOCATION_YEARS[std::clamp(prior, 0, years - 1)]};
-    }
-    int days = 0;
-    for (const auto& step : SUSPENSION_STEPS[tier])
-        if (points >= step.from)
-            days = step.days;
-    if (days == 0)
-        return {};
-    int shortened = 0;
-    for (const auto& row : SHORTENED)
-        if (row[0] == days)
-            shortened = row[1];
-    return {Sanction::Kind::suspension, days, shortened, 0};
-}
-
 std::vector<Panel> storyPanels(StoryKind kind, const StoryFacts& f) {
     const auto panel = [](Art art, Key caption, float ms = PANEL_MS) { return Panel{art, caption, ms}; };
     Key endCaption = Key::story_end_points;
-    if (f.sanction.kind == Sanction::Kind::revocation)
+    if (f.sanction.kind == Sanction::Kind::Revocation)
         endCaption = Key::story_end_revocation;
-    if (f.sanction.kind == Sanction::Kind::suspension)
+    if (f.sanction.kind == Sanction::Kind::Suspension)
         endCaption = Key::story_end_suspension;
     const bool isNews = f.stage >= 2 || f.hitAndRun || f.grave;
     std::vector<Panel> out;
@@ -479,11 +459,11 @@ std::optional<StoryEvent> StoryPlayer::skip() {
 
 Stamp stampOf(const Sanction& s, int points) {
     const std::string pointsText = std::to_string(points);
-    if (s.kind == Sanction::Kind::revocation)
+    if (s.kind == Sanction::Kind::Revocation)
         return {text::story_art_revoked,
                 text::fill(text::story_art_revokedSub,
                            {{"points", pointsText}, {"years", std::to_string(s.years)}})};
-    if (s.kind == Sanction::Kind::suspension)
+    if (s.kind == Sanction::Kind::Suspension)
         return {text::fill(text::story_art_suspended, {{"days", std::to_string(s.days)}}),
                 text::fill(text::story_art_suspendedSub, {{"points", pointsText}})};
     return {text::fill(text::story_art_points, {{"points", pointsText}}), text::story_art_pointsSub};

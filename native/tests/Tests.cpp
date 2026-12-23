@@ -25,6 +25,7 @@
 #include "ReleaseNotes.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "SanctionRules.hpp"
 #include "Seasons.hpp"
 #include "StampRules.hpp"
 #include "StreetRules.hpp"
@@ -1906,6 +1907,8 @@ void checkGameClock(const Catalog& catalog, City& city) {
             "choosing a preset drops the set hour");
     game.firstDay = {2026, 12, 31};
     game.action(Action::NextDay);
+    require(game.days == 0 && game.screen == Screen::DayEnd, "1 日の終わり comes before the date moves on");
+    game.action(Action::NextDay);
     const auto next = game.moment();
     require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
             "ending the day moves to the next date, across the year, and keeps the chosen hour");
@@ -1953,6 +1956,9 @@ void checkClockApi(const Catalog& catalog) {
     require(shape.at("ok") == false && shape.at("error").at("code") == "invalid_request",
             "the schema asks for YYYY-MM-DD");
     send(R"({"op":"configure","date":"2026-12-31","hour":9.5})");
+    const auto dayEnd = send(R"({"op":"action","name":"newDay"})");
+    require(now(dayEnd).at("screen") == "dayEnd" && now(dayEnd).at("date") == "2026-12-31",
+            "newDay first shows 1 日の終わり on the same date");
     const auto next = send(R"({"op":"action","name":"newDay"})");
     require(next.at("ok") == true && now(next).at("date") == "2027-01-01" && now(next).at("weekday") == 5 &&
                 now(next).at("hour") == 9.5,
@@ -4740,6 +4746,258 @@ void checkGeoid(const fs::path& root) {
     require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
             "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
 }
+// 行政処分 and 1 日の終わり (② 02-2): sanctions.ts decideSanction's table, the day end's two steps, the
+// course, the days served, the save, the wording filled and the buttons drawn.
+void checkSanctions(const Catalog& catalog, const City& city) {
+    using enum Sanction::Kind;
+    const auto is = [](Sanction s, Sanction::Kind kind, int days, int shortened = 0, int years = 0) {
+        return s.kind == kind && s.days == days && s.shortened == shortened && s.years == years;
+    };
+    require(is(decideSanction(5, 0), None, 0) && is(decideSanction(6, 0), Suspension, 30, 29) &&
+                is(decideSanction(9, 0), Suspension, 60, 30) &&
+                is(decideSanction(12, 0), Suspension, 90, 45) &&
+                is(decideSanction(15, 0), Revocation, 0, 0, 1),
+            "without 前歴 6, 9 and 12 points suspend for 30, 60 and 90 days and 15 revoke for a year");
+    require(
+        is(decideSanction(4, 1), Suspension, 60, 30) && is(decideSanction(10, 1), Revocation, 0, 0, 2) &&
+            is(decideSanction(4, 2), Suspension, 150, 70) && is(decideSanction(5, 2), Revocation, 0, 0, 3) &&
+            is(decideSanction(3, 3), Suspension, 150, 70) && is(decideSanction(4, 3), Revocation, 0, 0, 3),
+        "前歴 lowers the thresholds and lengthens the 欠格期間 up to 3 years");
+    require(is(decideSanction(3, 7), Suspension, 150, 70) && is(decideSanction(4, 7), Revocation, 0, 0, 3),
+            "any 前歴 past 3 is judged as 3");
+    require(fill("{a} と {b}、{a}", {{"a", "x"}, {"b", "y"}}) == "x と y、x" && daysText(29) == "29 日" &&
+                yenText(12000) == "12,000 円",
+            "fill replaces every {name}, as i18n.t does, and the days and yen are written as the Web's");
+    const auto filledWords = {sanctionText(decideSanction(6, 0), 6, 0, false),
+                              sanctionText(decideSanction(15, 0), 15, 0, false),
+                              sanctionText(decideSanction(6, 0), 6, 0, true)};
+    bool whole = true;
+    for (const auto& text : filledWords)
+        whole = whole && !text.empty() && text.find('{') == string::npos;
+    for (const auto& row : dayRows(1234, 2, 9000, 6, 1))
+        whole = whole && row.value.find('{') == string::npos;
+    require(whole, "every {name} of the loaded wording is filled");
+    const auto rows = dayRows(1234, 2, 9000, 6, 1);
+    require(rows.size() == 4 && rows[0].value == "1.2 km" &&
+                rows[1].value == "2 件（検挙 2 件・未検挙 0 件）" && rows[2].value == "9,000 円" &&
+                rows[3].value == "6 点（前歴 1 回）",
+            "今日の記録 reads as the Web's #day-stats, every ticket 検挙");
+    require(sanctionText(decideSanction(6, 0), 6, 0, false)
+                    .starts_with("免許停止 30 日（累積 6 点・前歴 0 回）") &&
+                sanctionText(Sanction{Suspension, 1, 0, 0}, 6, 0, true) ==
+                    "講習を受けました。免許停止は 1 日になりました。",
+            "the suspension and the course read as ja.ts dayEnd.suspension and dayEnd.courseTaken");
+    require(licenceLine(5, 0, 0, true).empty() && licenceLine(5, 0, 0, false) == "安全運転を続けましょう" &&
+                licenceLine(4, 1, 0, true) == "免許停止の対象" && licenceLine(4, 1, 0, false) == "免許停止" &&
+                licenceLine(10, 1, 0, true) == "免許取消の対象" &&
+                licenceLine(10, 1, 0, false) == "免許取消" &&
+                licenceLine(0, 1, 29, true) == "免許停止中　あと 29 日" &&
+                licenceLine(20, 1, 29, false) == "免許停止中　あと 29 日",
+            "the HUD's plate and 走行記録's line follow the table with 前歴 and give the days left while "
+            "suspended");
+
+    // 6 points: 1 日の終わり, then 翌日へ carries the suspension out and serves its first day.
+    const auto dayAt = [&](int points, bool course) {
+        auto game = std::make_unique<Game>(catalog, city);
+        game->record.points = points;
+        game->action(Action::NextDay);
+        if (course)
+            game->action(Action::Course);
+        return game;
+    };
+    {
+        LogCapture logs;
+        auto game = dayAt(6, false);
+        require(game->screen == Screen::DayEnd && is(game->pending, Suspension, 30, 29) && game->days == 0,
+                "ending the day at 6 points shows 1 日の終わり with a 30-day suspension pending");
+        game->action(Action::Back);
+        game->action(Action::Pause);
+        require(game->screen == Screen::DayEnd, "neither Esc nor a pause leaves 1 日の終わり");
+        game->action(Action::NextDay);
+        require(game->screen == Screen::Title && game->record.suspendedDays == 29 &&
+                    game->record.prior == 1 && game->record.points == 0 && !game->pending.any() &&
+                    game->days == 1,
+                "翌日へ carries out the suspension, serves one day of it and clears the points");
+        const auto ended = logs.rows("day_end");
+        const auto carried = logs.rows("sanction");
+        require(ended.size() == 1 && ended[0].at("points") == 6 && ended[0].at("sanction") == "suspension" &&
+                    carried.size() == 1 && carried[0].at("suspendedDays") == 30 &&
+                    carried[0].at("course") == false && carried[0].at("prior") == 1,
+                "day_end and sanction are logged with the Web's fields");
+        for (int i = 0; i < 31; ++i) {
+            game->action(Action::NextDay);
+            game->action(Action::NextDay);
+        }
+        require(game->record.suspendedDays == 0 && game->record.prior == 1,
+                "a day of suspension is served each day and the count stops at 0");
+    }
+    {
+        LogCapture logs;
+        auto game = dayAt(6, true);
+        require(is(game->pending, Suspension, 1, 0) && game->courseTaken,
+                "the course takes 29 days off the 30");
+        game->action(Action::Course);
+        require(game->pending.days == 1, "the course is taken once");
+        game->action(Action::NextDay);
+        require(game->record.suspendedDays == 0 && game->record.prior == 1 && game->record.points == 0,
+                "a 1-day suspension after the course is served by the next day");
+        const auto carried = logs.rows("sanction");
+        require(carried.size() == 1 && carried[0].at("course") == true && carried[0].at("suspendedDays") == 1,
+                "sanction logs the course taken and the 1 day it left (the Mac's, not the Web's false)");
+    }
+    {
+        // 反則金など is the day's: the fines of earlier days stay in record.fines alone.
+        Game game(catalog, city);
+        game.record.fines = 50000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 9000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 6000;
+        const auto rows = game.dayRecord();
+        require(rows[1].value.starts_with("2 件") && rows[2].value == "15,000 円",
+                "今日の記録 counts and sums today's tickets, not every day's fines");
+    }
+    {
+        auto game = dayAt(5, false);
+        require(game->screen == Screen::DayEnd && !game->pending.any(), "5 points bring no 処分");
+        game->action(Action::Course);
+        require(!game->courseTaken, "without a suspension there is no course to take");
+        game->action(Action::NextDay);
+        require(game->record.points == 5 && game->record.prior == 0,
+                "points below a 処分 carry over to the next day");
+    }
+    {
+        auto game = dayAt(15, false);
+        require(is(game->pending, Revocation, 0, 0, 1), "15 points revoke the licence for a year");
+        game->action(Action::NextDay);
+        require(game->record.suspendedDays == 364, "a revocation keeps the car out of reach for 365 days");
+    }
+
+    // The buttons of 1 日の終わり: 翌日へ always, the course with a suspension only, disabled once taken.
+    const auto buttonsOn = [&](const Game& game) {
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        std::map<Action, int> count;
+        for (const auto& b : ui.regions())
+            ++count[b.action];
+        return count;
+    };
+    {
+        auto suspension = dayAt(6, false);
+        auto drawn = buttonsOn(*suspension);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 1 && drawn[Action::Back] == 0,
+                "a suspension offers the course and 翌日へ, and no 戻る");
+        suspension->action(Action::Course);
+        drawn = buttonsOn(*suspension);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0,
+                "once taken the course cannot be pressed");
+        const auto none = dayAt(5, false);
+        drawn = buttonsOn(*none);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0, "without a 処分 only 翌日へ");
+    }
+
+    // day_end_drawn: once each time 1 日の終わり opens, not at each of its 30 Hz redraws, and again for the
+    // next one though no time has passed between them.
+    {
+        LogCapture logs;
+        Game game(catalog, city);
+        game.record.points = 6;
+        Overlay ui;
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        const auto drawn = logs.rows("day_end_drawn");
+        require(drawn.size() == 2 && drawn[0].at("sanction") == "suspension" &&
+                    drawn[1].at("sanction") == "none" && drawn[0].contains("durationUs"),
+                "day_end_drawn is logged once per day end, with its 処分 and the time it took");
+    }
+
+    // A double click on 今日の運転を終える: its second half lands on 1 日の終わり's 翌日へ, laid where that
+    // button was, and must not carry the 処分 out before the page is read.
+    {
+        Game game(catalog, city);
+        game.action(Action::Start);
+        game.record.points = 6;
+        game.action(Action::Stats);
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        const auto canvas = ui.canvas();
+        const auto at = [&](Action action) {
+            const auto& buttons = ui.regions();
+            const auto b = std::find_if(buttons.begin(), buttons.end(),
+                                        [&](const Button& button) { return button.action == action; });
+            require(b != buttons.end(), "the button is drawn");
+            return std::pair{b->bounds.midX() / canvas.w, b->bounds.midY() / canvas.h};
+        };
+        const auto [u, v] = at(Action::NextDay);
+        ui.activate(game, u, v);
+        require(game.screen == Screen::DayEnd, "今日の運転を終える opens 1 日の終わり");
+        ui.activate(game, u, v);
+        ui.draw(game, 1920, 1080);
+        const auto [nextU, nextV] = at(Action::NextDay);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::DayEnd && game.pending.any() && game.record.prior == 0,
+                "a click right after it opens, on the old buttons or the new, carries nothing out");
+        game.update(Game::dayEndSettleS + .1f);
+        ui.draw(game, 1920, 1080);
+        const auto [courseU, courseV] = at(Action::Course);
+        ui.activate(game, courseU, courseV);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::Title && game.record.prior == 1 && game.record.suspendedDays == 0,
+                "once settled its buttons are pressed: the course, then 翌日へ");
+    }
+
+    // A suspended driver: told at 発進, and asked twice before getting in.
+    {
+        Game game(catalog, city);
+        game.record.suspendedDays = 29;
+        game.action(Action::Start);
+        require(game.notice == "免許停止中（あと 29 日）。今日はタクシーか歩きで出かけましょう",
+                "発進 while suspended tells toast.suspendedToday");
+        game.walking = true;
+        game.foot = game.driver.car.p + Point{1, 0};
+        game.action(Action::Door);
+        require(game.walking && game.notice.starts_with("免許停止中です（あと 29 日）") &&
+                    game.notice.ends_with("もう一度 Q"),
+                "the first press warns of 無免許運転 with the door's key and leaves the driver outside");
+        game.action(Action::Door);
+        require(!game.walking, "a second press within the warning gets in");
+        game.walking = true;
+        game.notice.clear();
+        game.menuTime += sanction::suspendedAskS + .1f;
+        game.action(Action::Door);
+        require(game.walking && game.notice.starts_with("免許停止中です（あと 29 日）"),
+                "past the warning's time the next press is warned again");
+    }
+
+    // Saved and restored: 前歴 and the days left; a save from before them reads none.
+    {
+        const auto folder = fs::temp_directory_path() / ("tod-sanction-" + std::to_string(::getpid()));
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        const auto path = folder / "drive.json";
+        Game before(catalog, city);
+        before.record.prior = 2;
+        before.record.suspendedDays = 88;
+        before.record.points = 3;
+        before.save(path);
+        Game after(catalog, city);
+        after.restore(path);
+        require(after.record.prior == 2 && after.record.suspendedDays == 88 && after.record.points == 3,
+                "前歴 and the days of suspension come back from the save");
+        std::ofstream(path) << R"({"version": 1, "points": 4})";
+        Game old(catalog, city);
+        old.record.prior = 9;
+        old.restore(path);
+        require(old.record.points == 4 && old.record.prior == 0 && old.record.suspendedDays == 0,
+                "a save from before the 行政処分 has no 前歴 and no suspension");
+        fs::remove_all(folder);
+    }
+}
 // 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
 // the face it is set in, and that it is drawn over the page.
 void checkStamps(const Catalog& catalog, const City& city) {
@@ -4877,6 +5135,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
     checkStamps(catalog, city);
+    checkSanctions(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);

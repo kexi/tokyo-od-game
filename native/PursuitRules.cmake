@@ -196,7 +196,9 @@ foreach(key PANEL_MS LONG_MS)
 endforeach()
 
 # ---- sanctions.ts: SUSPENSION per 前歴 (0, 1, 2, 3+), SHORTENED, REVOCATION_YEARS. `[` and `]` read as
-# `{` and `}` first: an unclosed `[` in a cmake list element joins it with the next.
+# `{` and `}` first: an unclosed `[` in a cmake list element joins it with the next. The game decides the
+# 行政処分 with Licence.cpp (SanctionRules.cmake); these rows stay for tests/Pursuit.cpp, which checks that
+# decideSanction against a second reading of the same file.
 string(FIND "${sanctionsTs}" "const SUSPENSION" at)
 string(SUBSTRING "${sanctionsTs}" ${at} -1 suspension)
 string(FIND "${suspension}" "\n];" end)
