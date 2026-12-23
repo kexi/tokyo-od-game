@@ -1236,6 +1236,86 @@ Json policeState(const Game& g) {
             {"story", nullptr},
             {"enforcing", false}};
 }
+// The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
+Json orbisState(const Game& g) {
+    const auto& plan = g.city->orbis;
+    const auto here = g.position();
+    const orbis::Site* nearest = nullptr;
+    float gap = std::numeric_limits<float>::infinity();
+    for (const auto* list : {&plan.fixed, &plan.portable})
+        for (const auto& site : *list) {
+            const float d = distance(site.line, here);
+            if (d >= gap)
+                continue;
+            gap = d;
+            nearest = &site;
+        }
+    Json near = nullptr;
+    if (nearest)
+        near = {{"siteId", nearest->id},
+                {"kind", orbis::kindName(nearest->kind)},
+                {"lanes", nearest->lanes},
+                {"limitKmh", nearest->limit},
+                {"thresholdKmh", nearest->threshold},
+                {"distanceM", rounded(gap)},
+                {"bearing", rounded(orbis::bearingOf(nearest->travel))},
+                {"expressway", nearest->expressway}};
+    return {{"fixed", plan.fixed.size()},
+            {"signs", plan.warnings.size()},
+            {"portable", plan.portable.size()},
+            {"nearest", std::move(near)}};
+}
+// inspect orbis: every device and 予告看板 of the City within `radius` of the car (all of them without one),
+// nearest first, at most `limit` of each.
+Json inspectOrbis(const City& city, Point here, const Json& request) {
+    const float radius = request.value("radius", std::numeric_limits<float>::infinity());
+    const size_t limit = request.value("limit", 30u);
+    const auto nearestFirst = [](const Json& a, const Json& b) {
+        return a.at("distanceM") < b.at("distanceM");
+    };
+    auto sites = Json::array();
+    for (const auto* list : {&city.orbis.fixed, &city.orbis.portable})
+        for (const auto& site : *list) {
+            const float gap = distance(site.line, here);
+            if (gap > radius)
+                continue;
+            const Geo geo = unproject(site.line);
+            sites.push_back({{"siteId", site.id},
+                             {"kind", orbis::kindName(site.kind)},
+                             {"lanes", site.lanes},
+                             {"limitKmh", site.limit},
+                             {"thresholdKmh", site.threshold},
+                             {"expressway", site.expressway},
+                             {"layer", site.layer},
+                             {"lat", geo.lat},
+                             {"lon", geo.lon},
+                             {"bearing", rounded(orbis::bearingOf(site.travel))},
+                             {"kerbM", rounded(site.kerb)},
+                             {"laneEdgeM", rounded(site.laneEdge)},
+                             {"laneWidthM", rounded(site.laneWidth)},
+                             {"origin", site.origin},
+                             {"distanceM", rounded(gap)}});
+        }
+    auto signs = Json::array();
+    for (const auto& sign : city.orbis.warnings) {
+        const float gap = distance(sign.p, here);
+        if (gap > radius)
+            continue;
+        const Geo geo = unproject(sign.p);
+        signs.push_back({{"siteId", sign.id},
+                         {"lat", geo.lat},
+                         {"lon", geo.lon},
+                         {"bearing", rounded(orbis::bearingOf(sign.travel))},
+                         {"beforeM", rounded(sign.before)},
+                         {"distanceM", rounded(gap)}});
+    }
+    for (auto* list : {&sites, &signs}) {
+        std::stable_sort(list->begin(), list->end(), nearestFirst);
+        if (list->size() > limit)
+            list->erase(list->begin() + std::ptrdiff_t(limit), list->end());
+    }
+    return {{"sites", std::move(sites)}, {"signs", std::move(signs)}};
+}
 // The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
 // ended in this run (Game::days).
 Json licenceState(const Game& g) {
@@ -1438,6 +1518,7 @@ Json Automation::state() const {
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
             {"police", policeState(g)},
+            {"orbis", orbisState(g)},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
             {"dayOfYear", int(season::dayOfYear(now.date))},
@@ -1973,6 +2054,8 @@ Json Automation::execute(const Json& request) {
             result["water"] = inspectWater(g, *city, request.value("radius", 80.f));
         if (request.value("entranceAudit", false))
             result["entranceAudit"] = auditEntrances(*city, g.position());
+        if (request.value("orbis", false))
+            result["orbis"] = inspectOrbis(*city, g.position(), request);
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
         // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
