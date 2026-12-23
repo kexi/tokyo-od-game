@@ -21,12 +21,16 @@ import type { ViolationKind, ViolationRecord } from "./traffic";
 export const FLED_PROCEDURE = "procedure.fled";
 export const UNLICENSED_PROCEDURE = "procedure.unlicensed";
 
+/** dangerousSpeedOver: the limit that splits the two margins, and the margins. */
+export const DANGEROUS_SPEED_SPLIT_KMH = 60;
+export const DANGEROUS_OVER_LOW_KMH = 50;
+export const DANGEROUS_OVER_HIGH_KMH = 60;
 /**
  * 自動車運転死傷処罰法 第2条第4号 (in force 2026-07-21): 最高速度 60 km/h 以下の道路では 50 km/h、
  * それを超える道路では 60 km/h、最高速度を超える速度以上で運転する行為.
  */
 export function dangerousSpeedOver(limit: number): number {
-  return limit <= 60 ? 50 : 60;
+  return limit <= DANGEROUS_SPEED_SPLIT_KMH ? DANGEROUS_OVER_LOW_KMH : DANGEROUS_OVER_HIGH_KMH;
 }
 
 /**
@@ -136,6 +140,16 @@ export type UnitImpact = {
   earlierHits: number;
 };
 
+/** isDeliberateRam's thresholds. */
+export const RAM = {
+  closingKmh: 10, // the player closes on the unit at least this much faster than it moves
+  straightDeg: 30, // straight at it: within this of the heading …
+  straightKmh: 20, // … at this speed or more …
+  straightThrottle: 0.5, // … with the accelerator down this far
+  againDeg: 45, // hitting again: looser on all three
+  againKmh: 10,
+  againThrottle: 0.3,
+} as const;
 /**
  * Whether a hit on a patrol car or 白バイ was on purpose (暴行 for 刑法 第95条第1項), decided
  * conservatively: only with officers on duty with this car, and either driving straight at it with
@@ -144,12 +158,22 @@ export type UnitImpact = {
  */
 export function isDeliberateRam(i: UnitImpact): boolean {
   if (!i.engaged) return false;
-  const isClosing = i.playerKmh - i.unitKmh >= 10;
-  const isStraightAt = i.angleDeg <= 30 && i.playerKmh >= 20 && i.throttle >= 0.5 && isClosing;
-  const isAgain = i.earlierHits >= 1 && i.angleDeg <= 45 && i.playerKmh >= 10 && i.throttle >= 0.3;
+  const isClosing = i.playerKmh - i.unitKmh >= RAM.closingKmh;
+  const isStraightAt =
+    i.angleDeg <= RAM.straightDeg &&
+    i.playerKmh >= RAM.straightKmh &&
+    i.throttle >= RAM.straightThrottle &&
+    isClosing;
+  const isAgain =
+    i.earlierHits >= 1 &&
+    i.angleDeg <= RAM.againDeg &&
+    i.playerKmh >= RAM.againKmh &&
+    i.throttle >= RAM.againThrottle;
   return isStraightAt || isAgain;
 }
 
+/** isDrivingAtOfficer's thresholds: km/h, cosine to the officer, metres. */
+export const AT_OFFICER = { kmh: 25, headingDot: 0.9, reachM: 3 } as const;
 /**
  * Driving at an officer standing in the road (the 検問, the roadside stop): heading straight at them
  * (within ~25°), fast, and passing within reach. Conservative: a car that swerves or slows is not
@@ -162,7 +186,12 @@ export function isDrivingAtOfficer(i: {
   headingDot: number;
   distance: number;
 }): boolean {
-  return i.engaged && i.kmh >= 25 && i.headingDot >= 0.9 && i.distance <= 3;
+  return (
+    i.engaged &&
+    i.kmh >= AT_OFFICER.kmh &&
+    i.headingDot >= AT_OFFICER.headingDot &&
+    i.distance <= AT_OFFICER.reachM
+  );
 }
 
 /** How the case is disposed of at the roadside (the outcome selection of trafficStop.ts). */

@@ -10,8 +10,10 @@ Sanction decideSanction(int points, int prior) {
     const int last = int(std::size(sanction::tiers)) - 1;
     const auto& tier = sanction::tiers[clamp(prior, 0, last)];
     const bool revoked = points >= tier.revoke;
-    if (revoked)
-        return {Sanction::Kind::Revocation, 0, 0, sanction::baseYears + std::min(prior, sanction::priorCap)};
+    if (revoked) {
+        const int lastYear = int(std::size(sanction::revocationYears)) - 1;
+        return {Sanction::Kind::Revocation, 0, 0, sanction::revocationYears[clamp(prior, 0, lastYear)]};
+    }
     int days = 0;
     for (const auto& step : tier.steps)
         if (points >= step.from)
