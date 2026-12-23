@@ -4,6 +4,7 @@
 #include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include "OrbisRules.hpp"
+#include "StreetRules.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -194,6 +195,46 @@ void checkWarnings() {
             "a device within reach that matched no road gets no signs");
 }
 
+// A 6 m street drawn over the trunk's left kerb (as the bundled graph has one along 国道131号 at 大森東): the
+// 予告看板 standing in its lanes moves along the trunk to the nearest step of CLEAR_STEPS clear of every
+// lane, and with no step clear it is left out, both counted. A sign already clear stays where the Web stands
+// it.
+Road sideStreet(float from, float to) {
+    Road side;
+    side.a = {from, -8};
+    side.b = {to, -8};
+    side.width = 6;
+    side.forward = side.backward = 1;
+    side.limit = 30;
+    return side;
+}
+void checkSignFeet() {
+    auto entry = device(2400, 0);
+    // Nearer the trunk's centreline than the side street's, so it is the trunk's sign.
+    entry.signs = {signAt(2200, -1, 90, 200)};
+    const auto overlapped = street(2, false, {sideStreet(2170, 2215)});
+    SignFeet feet;
+    const auto moved =
+        planWarnings(overlapped, std::span(&entry, 1), sitesOf(overlapped, entry), wide, &feet);
+    require(moved.size() == 1 && feet.moved == 1 && feet.dropped == 0,
+            "a sign in another street's lanes moves");
+    require(overlapped.roadGap(moved[0].p) >= tokyo::rules::LANE_CLEAR,
+            "it stands off every lane by LANE_CLEAR");
+    require(std::abs(moved[0].p.x - 2200) <= 30.01f && std::abs(moved[0].p.z + (7 + SIGN_OUT)) < .01f &&
+                moved[0].travel.x > .99f,
+            "at most 30 m along, at the trunk's left kerb, facing travel");
+
+    const auto covered = street(2, false, {sideStreet(2140, 2260)});
+    require(planWarnings(covered, std::span(&entry, 1), sitesOf(covered, entry), wide, &feet).empty() &&
+                feet.dropped == 1 && feet.moved == 0,
+            "with no clear step it is left out and counted");
+
+    const auto apart = street(2, false, {sideStreet(2300, 2350)});
+    const auto kept = planWarnings(apart, std::span(&entry, 1), sitesOf(apart, entry), wide, &feet);
+    require(kept.size() == 1 && std::abs(kept[0].p.x - 2200) < 1 && feet.moved == 0 && feet.dropped == 0,
+            "a sign clear of every lane stands at its point");
+}
+
 void checkParse() {
     const auto rows = Json::parse(R"([
         [139.7, 35.6, 90],
@@ -255,6 +296,37 @@ void checkRealCities(const Catalog& catalog) {
             "羽田線's device stands on the deck");
     require(deck->limit == 60 && deck->threshold == int(SPEED_OVER_EXPRESSWAY),
             "the expressway's limit, 40 over");
+}
+// Every 予告看板 and device post of police.json, in a City round each device on the ground and each of its
+// sign points: a roadside foot keeps LANE_CLEAR off every lane at grade, every post is walled (none stands
+// under a girder or a roof, City::ceiling), and no sign point is left without a clear foot. The one sign the
+// bundled graph puts in a side street's lanes (国道131号 at 大森東) is moved.
+void checkFeetEverywhere(const Catalog& catalog) {
+    LogCapture logs;
+    int moved = 0, posts = 0;
+    for (const auto& entry : catalog.orbis) {
+        if (entry.elevated)
+            continue;
+        std::vector<Point> centres{entry.p};
+        for (const auto& sign : entry.signs)
+            centres.push_back(sign.p);
+        for (const auto centre : centres) {
+            const City city(catalog, centre, Survey{}, 780, 1);
+            const auto& plan = city.orbis;
+            require(plan.signFeet.dropped == 0, "every sign point finds a foot clear of the lanes");
+            moved += plan.signFeet.moved;
+            for (const auto& post : plan.layout.posts) {
+                ++posts;
+                require(!post.roadside || city.roadGap(post.p) >= tokyo::rules::LANE_CLEAR,
+                        "no orbis foot stands within LANE_CLEAR of a lane");
+                require(city.blocked(post.p, post.foot + 1, post.radius + .05f),
+                        "every orbis post is walled");
+            }
+        }
+    }
+    require(posts > 0 && moved >= 1, "the sign in 大森東's side street is moved");
+    for (const auto& row : logs.rows("orbis_stood"))
+        require(row.at("orbisPosts").at("inLanes") == 0, "orbis_stood counts no post in the lanes");
 }
 // A straight east–west road of `width` with `forward` lanes east and `backward` west, 3 km long.
 City carriageway(float width, int forward, int backward) {
@@ -444,13 +516,42 @@ void checkStood(const Catalog& catalog, const Assets& assets) {
                                     [&](const Strobe& s) { return distance(s.p, site->line) <= 420; });
     require(near >= site->lanes && std::ssize(objects[lensModel]) == near,
             "a strobe window a lane round the eye");
+    // lit() (Drive.metal) emits tint² × LIGHT_EMISSION: the window's radiance is LENS_REST's linear colour.
+    const F4 rest = rgb(LENS_REST);
+    const auto emitted = [](float tint) { return tint * tint * LIGHT_EMISSION; };
     for (const auto& window : objects[lensModel])
-        require(window.tint.x < .01f && window.tint.x > window.tint.y, "the windows rest dark red");
+        require(std::abs(emitted(window.tint.x) - std::pow(rest.x, 2.2f)) < 1e-4f &&
+                    std::abs(emitted(window.tint.z) - std::pow(rest.z, 2.2f)) < 1e-4f &&
+                    window.tint.x > window.tint.y,
+                "the windows rest dark red: lit() emits LENS_REST in linear radiance");
 }
 } // namespace
 
+// A 予告看板 under a viaduct (install): no walls when its top reaches the deck's underside, which a car on
+// the deck would stop on (deckOverhead.ts); walls when the deck passes above its top.
+void checkDeckWalls(const Kit& kit) {
+    const auto under = [&](float deckHeight) {
+        Road deck;
+        deck.a = {100, -60};
+        deck.b = {100, 60};
+        deck.width = 10;
+        deck.forward = deck.backward = 2;
+        deck.deck = deck.bridge = true;
+        deck.y0 = deck.y1 = deckHeight;
+        deck.girder = 1;
+        auto city = street(2, false, {deck});
+        const Point foot{100, -(7 + SIGN_OUT)};
+        city.orbis.warnings.push_back({foot, {1, 0}, 0, 200, 7, true});
+        install(city, kit);
+        return city.blocked(foot, 1, SIGN_RADIUS + .05f);
+    };
+    require(!under(SIGN_HEIGHT - .5f), "a sign reaching the deck's underside gets no walls");
+    require(under(SIGN_HEIGHT + 3), "a sign under a high deck is walled");
+}
+
 void checkOrbisModels(const Catalog& catalog, const Assets& assets) {
     checkLayout(catalog.orbisKit);
+    checkDeckWalls(catalog.orbisKit);
     checkModels(assets);
     checkStood(catalog, assets);
 }
@@ -461,7 +562,9 @@ void checkOrbis(const Catalog& catalog) {
     checkDetection();
     checkClearSpot();
     checkWarnings();
+    checkSignFeet();
     checkParse();
     checkData(catalog);
     checkRealCities(catalog);
+    checkFeetEverywhere(catalog);
 }

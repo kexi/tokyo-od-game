@@ -2,6 +2,7 @@
 #include "City.hpp"
 #include "Data.hpp"
 #include "OrbisRules.hpp"
+#include "StreetRules.hpp"
 #include "UtilityPoles.hpp"
 #include <chrono>
 
@@ -116,6 +117,37 @@ float heightAt(const City& city, const Road& road, Point p) {
 // deck.
 bool hasRoadside(const Road& road) {
     return !road.deck && road.layer() == 0;
+}
+// The 予告看板 `warning` of the way `way` along `chain`, moved along it to the nearest of CLEAR_STEPS (the
+// steps clearSpot moves a device by) where its foot, out of that piece's carriageway by SIGN_OUT, keeps
+// LANE_CLEAR off every lane at grade (the street audit's test, Automation.cpp auditStreet); none when no step
+// is clear. Why the Mac moves a sign the Web stands as it is (kerbSide): the bundled graph has streets drawn
+// over each other (a 6 m road along 国道131号 at 大森東, its lanes over the trunk's kerb), and a sign
+// standing in their lanes is a wall a car drives into. Why along and not further out: further out is across
+// the other street, where no one driving the device's road reads it; a few metres along, the overlap ends.
+std::optional<Warning> clearSignSpot(const City& city, int chain, float s, int way, const Warning& warning) {
+    const auto& graph = city.graph;
+    const float length = graph.chainSpans[size_t(chain)].length;
+    for (const float step : CLEAR_STEPS) {
+        const float d = s + step;
+        if (d < 1 || d > length - 1)
+            continue;
+        const auto at = chainPoint(graph, chain, d);
+        const auto& road = graph.roads[size_t(at.edge)];
+        const int sign = way * graph.chainOf(at.edge).sign;
+        if (road.lanes(sign) == 0 || !hasRoadside(road))
+            continue;
+        const Point travel = road.direction(sign);
+        const Point p = at.p + left(travel) * (road.width * .5f + SIGN_OUT);
+        if (city.roadGap(p) < tokyo::rules::LANE_CLEAR)
+            continue;
+        auto moved = warning;
+        moved.p = p;
+        moved.travel = travel;
+        moved.y = heightAt(city, road, p);
+        return moved;
+    }
+    return std::nullopt;
 }
 Site siteAt(const City& city, const Entry& entry, int chain, float s, int way) {
     const auto& graph = city.graph;
@@ -241,9 +273,10 @@ vector<Site> planSites(const City& city, std::span<const Entry> entries, float r
 }
 
 vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, std::span<const Site> sites,
-                             float reach) {
+                             float reach, SignFeet* feet) {
     const auto& graph = city.graph;
     vector<Warning> warnings;
+    SignFeet counts;
     for (const auto& entry : entries) {
         if (entry.elevated)
             continue;
@@ -265,12 +298,29 @@ vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, s
             if (!hit)
                 continue;
             const auto& road = graph.roads[size_t(hit->edge)];
-            const Point travel = road.direction(dot(road.direction(), sign.travel) >= 0 ? 1 : -1);
+            const int roadSign = dot(road.direction(), sign.travel) >= 0 ? 1 : -1;
+            const Point travel = road.direction(roadSign);
             const Point p = hit->q + left(travel) * (road.width * .5f + SIGN_OUT);
-            warnings.push_back(
-                {p, travel, heightAt(city, road, p), sign.before, entry.id, hasRoadside(road)});
+            const Warning warning{p,           travel,   heightAt(city, road, p),
+                                  sign.before, entry.id, hasRoadside(road)};
+            const bool isClear = !warning.roadside || city.roadGap(p) >= tokyo::rules::LANE_CLEAR;
+            if (isClear) {
+                warnings.push_back(warning);
+                continue;
+            }
+            const auto link = graph.chainOf(hit->edge);
+            const auto moved = clearSignSpot(city, link.chain, chainAlong(graph, hit->edge, hit->q),
+                                             roadSign * link.sign, warning);
+            if (!moved) {
+                ++counts.dropped;
+                continue;
+            }
+            ++counts.moved;
+            warnings.push_back(*moved);
         }
     }
+    if (feet)
+        *feet = counts;
     return warnings;
 }
 
@@ -278,7 +328,7 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
     const auto began = std::chrono::steady_clock::now();
     Plan out;
     out.fixed = planSites(city, entries, reach);
-    out.warnings = planWarnings(city, entries, out.fixed, reach);
+    out.warnings = planWarnings(city, entries, out.fixed, reach, &out.signFeet);
     for (const auto& entry : entries) {
         if (distance(entry.p, city.center) > reach)
             continue;
@@ -299,6 +349,7 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
          {"signs", out.warnings.size()},
          {"portable", Json::array()},
          {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
+         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
     return out;
 }
@@ -407,8 +458,14 @@ void install(City& city, const Kit& kit) {
     auto& plan = city.orbis;
     plan.layout = layout(city, plan, kit);
     auto& street = city.street;
-    int reserved = 0, walled = 0;
+    int reserved = 0, walled = 0, inLanes = 0;
     for (const auto& post : plan.layout.posts) {
+        // A device's pole the lanes of another street reach (the signs keep off them, planWarnings): no wall,
+        // which a car on that street would drive into. Why not move it as a sign: the beam and the camera
+        // line hang off it. None of the bundled devices' poles does (drive-tests); the count tells if one
+        // does.
+        const bool isInLanes = post.roadside && city.roadGap(post.p) < tokyo::rules::LANE_CLEAR;
+        inLanes += int(isInLanes);
         if (post.roadside) {
             street.feet.add(int(street.posts.size()), post.p, post.p);
             street.posts.push_back(
@@ -416,11 +473,16 @@ void install(City& city, const Kit& kit) {
             ++reserved;
         }
         // The Web leaves out the collider of a pole reaching an expressway deck over it (deckOverhead.ts): a
-        // car on the deck would stop on its top. City::ceiling also answers for a rail span or a roof over
-        // the point; no car drives on those, so leaving the walls out there loses nothing.
+        // car on the deck would stop on its top. Not the same test: the Web asks for the decks' surfaces
+        // within their carriageway + MAX_MARGIN (1.5 m) above foot − 0.5, so a device's pole on its own deck
+        // loses its collider too; City::ceiling is the underside of a viaduct (parapet included, no margin),
+        // a rail span or a roof strictly above the foot, so a pole on its deck keeps its walls and one under
+        // a railway girder or an overhanging roof loses them (a car on the street there drives through it).
+        // Why not port deckOverhead.ts: a pole on its deck with no walls is one a car on that deck drives
+        // through, and none of the bundled devices stands under a girder or a roof (drive-tests).
         const float roof = city.ceiling(post.p);
         const bool isIntoDeck = roof > post.foot && roof < post.top;
-        if (isIntoDeck)
+        if (isIntoDeck || isInLanes)
             continue;
         // An octagon whose sides touch the post, sunk as deep as the 電柱's: the walls stop every car and
         // walker (Collision.cpp). Why not a round obstacle as the Web's cylinder: the City has walls only.
@@ -436,7 +498,7 @@ void install(City& city, const Kit& kit) {
     log("orbis_stood",
         {{"pieces", plan.layout.pieces.size()},
          {"strobes", plan.layout.strobes.size()},
-         {"orbisPosts", {{"reserved", reserved}, {"walled", walled}}},
+         {"orbisPosts", {{"reserved", reserved}, {"walled", walled}, {"inLanes", inLanes}}},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
 }
 

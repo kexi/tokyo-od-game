@@ -27,6 +27,15 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read LENS_REST from src/world/orbis.ts")
 endif()
 string(APPEND orbisHeader "inline constexpr unsigned LENS_REST = ${CMAKE_MATCH_1}u;\n")
+# What Drive.metal's lit() emits for a Light vertex of tint t, t² × LIGHT_EMISSION: the strobe window's tint is
+# its colour put back through it (Assets.cpp lightTint). Mac only, but read out of the shader so that a new
+# factor there moves the tint with it instead of turning the window another colour without a word.
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/src/Drive.metal" orbisShader)
+string(REGEX MATCH "if[(]k==Light[)]emission=albedo[*]albedo[*]([0-9]+[.]?[0-9]*);" found "${orbisShader}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the Light emission (albedo*albedo*k) of Drive.metal's lit()")
+endif()
+string(APPEND orbisHeader "inline constexpr float LIGHT_EMISSION = float(${CMAKE_MATCH_1});\n")
 # The along-distances clearSpot tries, in their order: every entry must be a whole or decimal number, so an
 # entry written as an expression stops the build instead of dropping out.
 string(REGEX MATCH "\nconst CLEAR_STEPS = \\[([^]]*)\\];" found "${orbisTs}")

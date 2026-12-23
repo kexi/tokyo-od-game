@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-2 のレビュー対応）。国道131号の大森東で予告看板の足が重なって描かれた別の道の車線に入り、壁に車がぶつかった誤りを訂正（足が LANE_CLEAR 以内に車線に入る看板を道に沿って動かすか立てない）。休止色の tint を画面の lit()（tint² × 4）に合わせ直した（以前は映り込み用の × 3 の式で、画面では黒だった。訂正）。床版の当たりの判定の Web との違いを正確に書き直し、「省いても失うものが無い」を取り消した。
 - **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-2）。orbis.glb の 7 部品を取り込み、門型・柱型・予告看板を `orbis::layout` の 1 か所の配置で描く。足元を街路の柱（orbisPole / orbisSign）として予約し、8 角形の壁で当たりを付けた（統括の決めで計画の既定案から変更）。build の中の数を orbis.ts で名前付きにして OrbisRules.cmake で読む。Web と違う所（壁の当たり、床版の上の柱の足、窓の休止色の tint、汚しとグローなし）と、撮影で確かめたこと
 - **Create**: [Mac 版のオービス](mac-orbis.md)（④ 04-1）。police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板を道路網へ置く計画（描画なし）と撮影の判定の純関数。orbis.ts の式の中の数を名前付きの const にして OrbisRules.cmake で読む。Web と違う所（範囲・トンネル・向きごとの車線・walkUpstream を移さない・ログの orbisSkipped・inspect の radius）と、同梱の expressway タイルで置けない首都高
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応 2 回目）。stuck の数え方を、青でない信号が止めていない間の停止の合計にした（一時停止の手前で塞がれた車が立ち続けた誤りの訂正と、赤の分を差し引く形で信号の近くの壁の車が 826 秒立った試行）。自車の視界と自車に止められている間は去らせない。Game::resetTraffic の後も同じ目的地へ引き直す。police_spawn_missed を足した。到着で次の道を引けない車を no_route で去らせる違いを表に足した

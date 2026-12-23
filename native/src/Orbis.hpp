@@ -114,11 +114,17 @@ struct Layout {
     vector<Strobe> strobes;
     vector<Post> posts;
 };
+// The 予告看板 whose foot at the kerb stood in the lanes of a street at grade: moved along the road off them,
+// or left out where no step is clear (planWarnings).
+struct SignFeet {
+    int moved = 0, dropped = 0;
+};
 struct Plan {
     vector<Site> fixed, portable;
     vector<Warning> warnings;
     // Devices within reach left out: on a viaduct, or with no road of their class near.
     int elevated = 0, unmatched = 0;
+    SignFeet signFeet;
     // The parts, strobes and posts of `fixed` and `warnings` (layout), once the City has its surfaces.
     Layout layout;
 };
@@ -126,8 +132,10 @@ struct Plan {
 vector<Site> planSites(const City& city, std::span<const Entry> entries, float reach);
 // The 予告看板 of OSM's points (orbis.ts planWarnings without walkUpstream): only the points for a placed
 // device's directions, all of a device beyond reach, none for a device within reach that matched no road.
+// A street sign whose foot comes within LANE_CLEAR of a lane at grade moves along its road to the nearest
+// clear step of CLEAR_STEPS, or is left out (Mac only; counted in `feet`).
 vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, std::span<const Site> sites,
-                             float reach);
+                             float reach, SignFeet* feet = nullptr);
 // Both, with the counts of what was left out.
 Plan plan(const City& city, std::span<const Entry> entries, float reach);
 // The gantry's beam from its pole to half a metre past the far lane (orbis.ts build): kerb + POLE_OUT −
@@ -144,7 +152,8 @@ Layout layout(const City& city, const Plan& plan, const Kit& kit);
 // Stands the plan's devices and signs in the City (after the street posts and the 電柱, before what keeps off
 // them): City::orbis.layout from `kit`, every roadside post appended to the street's posts as orbisPole or
 // orbisSign (the shop signs, kerbside and trees keep off those), and an octagon of walls round every post
-// (src/world/orbis.ts colliders) but one whose top reaches into a deck over it. Logs orbis_stood.
+// (src/world/orbis.ts colliders) but one whose top reaches into what City::ceiling finds over it, and a
+// roadside one within LANE_CLEAR of a lane. Logs orbis_stood.
 void install(City& city, const Kit& kit);
 // The lane (0 by the kerb) whose part of the camera line the move prev → cur crosses in the enforced
 // direction, none going the other way, not crossing, jumping (a warp) or crossing sideways, or outside the

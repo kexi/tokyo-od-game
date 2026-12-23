@@ -509,6 +509,18 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
         list["wheel"].push_back({simd_mul(hub, rotate(wheel.spin, F3{1, 0, 0}))});
     }
 }
+// The tint of a Light vertex that shows `colour` (0xRRGGBB) on the screen as the Web's untonemapped material
+// shows it: Drive.metal's lit() emits tint² × LIGHT_EMISSION, so each channel is √(c^2.2 / LIGHT_EMISSION)
+// (0x2a0909 rests at about 0.07 red). For the オービス's strobe windows, at rest and lit (04-3).
+// Why not the colour itself, as a signal lens's: lit() would emit 0x2a0909 at 0.11 linear red, a glowing red
+// at night where the Web's window is dark. Why not touch the shader: surroundings() (the mirror and the
+// reflections' cube) adds tint × 3 instead, so there the window shows brighter (0.2 linear red), on a few
+// pixels; the signal lamps' tints share both terms as they are.
+F4 lightTint(unsigned colour) {
+    const F4 display = rgb(colour);
+    const auto channel = [](float c) { return std::sqrt(std::pow(c, 2.2f) / orbis::rules::LIGHT_EMISSION); };
+    return {channel(display.x), channel(display.y), channel(display.z), 1};
+}
 } // namespace
 
 const string& Placement::modelAt(float hour) const {
@@ -681,14 +693,8 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         objects[model].push_back(
             {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
     }
-    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp. The Web shows
-    // the window in its colour untonemapped; Drive.metal's Light adds the tint × lightGain as radiance, so
-    // the tint is the colour in linear radiance over that gain. Why not the colour itself as a signal lens's:
-    // 0x2a0909 × 3 is a lit red at night, where the Web's window is dark.
-    constexpr float lightGain = 3;
-    const F4 rest = rgb(orbis::rules::LENS_REST);
-    const auto linear = [&](float v) { return std::pow(v, 2.2f) / lightGain; };
-    const F4 restTint{linear(rest.x), linear(rest.y), linear(rest.z), 1};
+    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp.
+    const F4 restTint = lightTint(orbis::rules::LENS_REST);
     for (const auto& strobe : city.orbis.layout.strobes) {
         if (squared(eye - strobe.p) > 420 * 420)
             continue;
