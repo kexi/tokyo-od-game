@@ -90,4 +90,8 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - drive-tests の checkOrbisModels: 合成の道で、幅 13 m の 3 車線一方通行の門型は梁が式どおりで柱 2 本、ストロボ 3 個が各車線の中心から 1 cm 以内、幅 28 m の 4+4 車線の対面通行は梁が 12 m を超えても柱 1 本、1 車線は柱型でストロボ 1 個、看板の柱 6.1 m。Assets に 7 部品があり、窓の頂点はすべて Light、看板に図柄の付いた Sign の頂点がある。第二京浜の実データで、柱が `orbisPole` として予約され、柱の位置が壁でふさがり、どの足も同じ道以外の地上の車道から 0.3 m 以上外にあり、orbis を除いた街と比べて他の柱の数と位置が同じ。
 - api-orbis: 第二京浜で `inspect` の `streetAudit` の `kinds` に `orbisPole`・`orbisSign` が 1 本ずつ、`orbis.sites` の門型の `poles` が 1 本で `topM − baseM` が 7.1、`beamLengthM` が 11.775。応答とログ（`orbis_stood`）がスキーマに合う。`orbis_stood` の `durationUs` は 0〜7 µs。
 - 撮影（同梱データと、`--live --tiles .qa/mac/tiles-orbis` で録った地図）: 第二京浜の門型を正面と横から（3 車線の上に梁と歩廊、車線ごとの箱）、200 m 手前の予告看板を 25 m 手前から（「スピード落せ」「自動速度取締機 設置路線」が読め、裏返っていない。512 px に縮めても読める）、駒沢通り（録った地図では片側 1 車線の対面通行になり、上下とも柱型）、羽田線（録った地図では擁壁の外の地面に柱）、夜の門型（休止色の窓は暗いまま）。
+- 足元（録った地図、`inspect` の `streetAudit`）: 第二京浜の `orbisPole`・`orbisSign`、駒沢通りの `orbisPole` 2 本はどれも歩道（`surface` が `sidewalk`）で、車線から 1.3〜1.5 m 離れ（`laneGapM`）、`onRoadByKind` と `inBuilding` は 0。巡回の警察車両を含む交通の通る車道には当たりが掛からない。
+- 同梱データの非高架 20 台を総当たりした（同梱データだけ）: 梁が PORTAL_SPAN（12 m）を超える一方通行は無く（最長 11.775 m）、向こうの路端の 2 本目の柱は単体テスト（幅 13 m の 3 車線一方通行）だけで確かめた。
+- drive-tests は Inspect の Scene に部品と同じ数の Orbis の prop があること、`objectsFor` が目の周りの車線の数だけ休止色の窓を出すことも確かめる。
+- まだ確かめていないこと: `just check-renderers` は通ったが、比べる場面（東京駅など）に装置が無いので、直接描画と Metal 4 で装置の絵が同じことは見ていない（部品は両方とも同じ `objectsFor` と `assets.models` から描く）。経路の検査（check-mac-routes・check-mac-departures）が使う保存済みの地図は装置の近くを含まないので、柱の当たりを走って確かめたのは単体テストの `City::blocked` だけ。描画の前後の benchmark は取っていない。
 - 録った地図の第二京浜は対面通行の 18 m の道になり、門型の梁は取締方向の 3 車線だけを覆う（同梱データでは一方通行の 3 車線）。どちらも Web の式どおり。

@@ -380,7 +380,7 @@ void checkModels(const Assets& assets) {
 
 // 第二京浜's gantry in a real City: its feet reserved among the street posts and walled, off every other
 // street's carriageway; the posts before them (signals, signs, lamps, 電柱) stand where they did without it.
-void checkStood(const Catalog& catalog) {
+void checkStood(const Catalog& catalog, const Assets& assets) {
     const Point at = project(139.7024, 35.58212);
     const City keihin(catalog, at, Survey{}, 780, 1);
     const auto& street = keihin.street;
@@ -427,13 +427,32 @@ void checkStood(const Catalog& catalog) {
                                        return a.kind == b.kind && distance(a.p, b.p) < 1e-4f;
                                    });
     require(isSame, "the other posts keep their count and places");
+
+    // The scene draws every part as a prop of its model, and objectsFor a strobe window for each lane within
+    // a signal lamp's reach of the eye, at its unit's pose.
+    const Scene scene(keihin, catalog, assets.textures, Scene::Usage::Inspect);
+    const auto drawnParts = std::count_if(scene.props.begin(), scene.props.end(), [](const Placement& prop) {
+        return prop.model.starts_with("Orbis");
+    });
+    require(size_t(drawnParts) == plan.layout.pieces.size() && !plan.layout.pieces.empty(),
+            "a prop for every part laid out");
+    Frame frame;
+    frame.camera.eye = xyz(site->line, site->y + 2);
+    Instances objects;
+    objectsFor(objects, scene, keihin, frame, assets.textures);
+    const auto near = std::count_if(plan.layout.strobes.begin(), plan.layout.strobes.end(),
+                                    [&](const Strobe& s) { return distance(s.p, site->line) <= 420; });
+    require(near >= site->lanes && std::ssize(objects[lensModel]) == near,
+            "a strobe window a lane round the eye");
+    for (const auto& window : objects[lensModel])
+        require(window.tint.x < .01f && window.tint.x > window.tint.y, "the windows rest dark red");
 }
 } // namespace
 
 void checkOrbisModels(const Catalog& catalog, const Assets& assets) {
     checkLayout(catalog.orbisKit);
     checkModels(assets);
-    checkStood(catalog);
+    checkStood(catalog, assets);
 }
 
 void checkOrbis(const Catalog& catalog) {
