@@ -20,6 +20,9 @@
 {"op":"configure","date":"2026-12-24","requestId":"christmas-eve"}
 {"op":"expect","path":"/weekday","eq":4}
 {"op":"action","name":"newDay"}
+{"op":"expect","path":"/screen","eq":"dayEnd"}
+{"op":"expect","path":"/date","eq":"2026-12-24"}
+{"op":"action","name":"newDay"}
 {"op":"expect","path":"/date","eq":"2026-12-25"}
 {"op":"expect","path":"/weekday","eq":5}
 {"op":"shutdown"}

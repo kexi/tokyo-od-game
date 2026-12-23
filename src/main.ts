@@ -357,7 +357,7 @@ import { Darkroom } from "./game/darkroom";
 import { DueQueue } from "./game/frameSlices";
 import { frameStats, longFramesDuring, perf, round, watchFrames } from "./game/perf";
 import { adviceFor } from "./game/drivingTips";
-import { decideSanction } from "./game/sanctions";
+import { DAYS_PER_YEAR, decideSanction } from "./game/sanctions";
 import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
@@ -476,6 +476,8 @@ const categoryLabel = (id: string, fallback: string): string => {
 };
 /** "3 日" / "3 days" / "1 day": a count of days with its unit, for the slots that take one. */
 const daysText = (n: number) => i18n.t(n === 1 ? "hud.dayOne" : "hud.days", { n: formatNumber(n) });
+/** A suspended driver is warned on getting in; a second press within this long (ms) gets in. */
+const SUSPENDED_ASK_MS = 5000;
 /** "2 点" / "2 points" / "1 point". */
 const pointsCount = (n: number) => i18n.t(n === 1 ? "hud.pointOne" : "hud.points", { n: formatNumber(n) });
 
@@ -4411,7 +4413,7 @@ async function main(): Promise<void> {
       return;
     }
     // Nothing physically stops a suspended driver; the law does. Ask twice.
-    if (law.state.suspended && performance.now() - unlicensedWarnedAt > 5000) {
+    if (law.state.suspended && performance.now() - unlicensedWarnedAt > SUSPENDED_ASK_MS) {
       unlicensedWarnedAt = performance.now();
       // The key from the layout (the hint said F, the phone's key, from before 乗降 moved to Q).
       toast(i18n.t("toast.suspendedWarn", { days: daysText(suspendedDays), key: doorKey() }), "#ff6b6b");
@@ -7870,7 +7872,7 @@ async function main(): Promise<void> {
   /** The 処分 is carried out: the licence is handed in, points cleared, and it becomes 前歴. */
   const executeSanction = (sanction: ReturnType<typeof decideSanction>, withCourse: boolean) => {
     if (sanction.kind === "suspension") suspendedDays = sanction.days - (withCourse ? sanction.shortened : 0);
-    else if (sanction.kind === "revocation") suspendedDays = 365 * sanction.years;
+    else if (sanction.kind === "revocation") suspendedDays = DAYS_PER_YEAR * sanction.years;
     prior++;
     law.state.points = 0;
     law.state.suspended = suspendedDays > 0;
