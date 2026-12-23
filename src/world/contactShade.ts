@@ -134,10 +134,15 @@ export function leftOfLight(open: number, sunlight: number): number {
   return 1 - (STRENGTH * (1 - open)) / (1 + sunlight);
 }
 
-/** How far (0–1) a pixel of the frame shines by itself. */
-export function shiningNode(light: V3, exposure: F): F {
-  const brightest = max(light.r, max(light.g, light.b)).mul(exposure);
-  return smoothstep(SHINES_FROM, SHINES_FULL, brightest);
+/**
+ * How far (0–1) a pixel of the frame shines by itself: what is bright, and the lamps that say so in
+ * the alpha (untonemapped.ts SHINES). A lamp a pixel or two across fills a part of its pixels only,
+ * but gives most of their light: a third of the pixel is taken as the whole.
+ */
+export function shiningNode(frame: V4, exposure: F): F {
+  const brightest = max(frame.r, max(frame.g, frame.b)).mul(exposure);
+  const marked = clamp(frame.a.sub(1).mul(3), 0, 1);
+  return max(smoothstep(SHINES_FROM, SHINES_FULL, brightest), marked);
 }
 
 function quadMaterial(name: string, fragment: V4): NodeMaterial {
@@ -268,7 +273,7 @@ export class ContactShade implements StreetPass {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
       const left = fromMarch(this.smoothTexture, here, this.divisor).r;
-      const shining = shiningNode(base.rgb as V3, this.exposure);
+      const shining = shiningNode(base as V4, this.exposure);
       return vec4(base.rgb.mul(mix(left, 1, shining)), base.a);
     })() as V4;
   }
