@@ -6,6 +6,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B5）。段階 2 の緊急配備（BACKUP_KINDS の先頭 2 種を spawnPatrol で出して join、MAX_PATROLS の外）、警察無線（4.5 秒に 1 件、欄と読み上げ、停止・逃げ切りで消すのはゲーム秒）、逃げ切りの保持に応援の距離が入ること、逃げ切った後の特定（120 秒、追跡・停止の間は止める、laterArrest は検挙）、特定の待ちの間に止める操作の範囲（Police::dealing）、パトカーのサイレン（sirenHz・sirenGain・doppler と SirenVoice、近い 2 台）、API の identify と state.police の radio・identify・audio、名前の無かった数を TS で名前付きにした一覧、Web と違う所、確かめたこと（耳での確認は残り）
 - **Update**: [川・運河・海の水面](rivers-and-water.md)。建物に隠れて見えない水面のために反射（街の描き直し）を描くのをやめた。GPU の隠れ問い合わせで判定する
 - **Update**: [Mac 版の車線の計画と通行帯違反](mac-lane-plan.md) を 12 回目のレビューで直した（b9）。区間の後の保持を `Route::rightHeld` に入れるのは Web と同じく次の曲がりまでに移る余地が無い時（`roomAfter < need`、長さは need + TURN_ROOM 未満）だけにし、native だけの `lands` で次の曲がりまで保つ所は通行帯違反の判定に数えさせる（作った道で 1,019 m が判定されていなかった）。check-mac-trips に範囲が判定を外した距離（`furthestRightHeldM`、先の曲がりの向きで分ける）と上限を足し、lint-mac の FloatLoopCounter を直した。（訂正）`process:lint-mac-b9-r11` はコミットしたツリーで成り立たなかったので外した。1-149 の「原因は見ていない」に訂正を付け、出発地 0 の計画上 43 m を 0-407（区間の後の保持で右端から左折）と書き直した。
 - **Update**: [Mac 版の車線の計画と通行帯違反](mac-lane-plan.md) を 11 回目のレビューで直した（b9）。計画が黄色の線の区間の手前の余地と区間の後の保持（`isStuck`）で対面の道の右端を保つ範囲を、右折の準備に限らず `Route::rightHeld` に持たせ、判定は先の曲がりの向きを問わずその中を右の車線と数えない（native だけ。5-257 で先が左折の右端を 64.7 m 走り、手でなぞると記録された）。`check-mac-trips` に計画した経路を読む右の車線の距離と決まった行程 nishishinjuku-12667 を足した。（訂正）6-193 の 38.6 m の原因は `isStuck` の保持、1-149 の 30.9 m は判定が隣の大通りで読む読み違いだった。計画の側の案を採らなかった理由は計算だけの見込みと明記した。

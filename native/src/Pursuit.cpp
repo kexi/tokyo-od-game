@@ -508,6 +508,74 @@ float stepHeli(Air& position, Air& velocity, Air desired, float dt) {
     return std::sqrt(left.x * left.x + left.y * left.y + left.z * left.z);
 }
 
+// ---------------------------------------------------------------- the siren
+
+float sirenHz(double t) {
+    const double into = std::fmod(std::max(0.0, t), double(POLICE_SIREN_cycleS));
+    const float span = POLICE_SIREN_highHz - POLICE_SIREN_lowHz;
+    const bool rising = into < POLICE_SIREN_riseS;
+    if (rising)
+        return POLICE_SIREN_lowHz + span * float(into / POLICE_SIREN_riseS);
+    const double down = (into - POLICE_SIREN_riseS) / (POLICE_SIREN_cycleS - POLICE_SIREN_riseS);
+    return POLICE_SIREN_highHz - span * float(down);
+}
+
+float sirenGain(float distance) {
+    const bool heard = distance <= SIREN_range;
+    if (!heard)
+        return 0;
+    // spatialMath.ts inverseGain: the PannerNode's inverse model (no farther than its maxDistance, which is
+    // four times the range and so never reached here).
+    const float gain = SIREN_ref / (SIREN_ref + SIREN_rolloff * (std::max(distance, SIREN_ref) - SIREN_ref));
+    return SIREN_LEVEL * gain;
+}
+
+float doppler(Point source, Point sourceVelocity, Point listener, Point listenerVelocity) {
+    const Point to = listener - source;
+    const float d = length(to);
+    // Right on top of each other the direction is undefined (and flips every frame).
+    if (d < DOPPLER_ON_TOP_M)
+        return 1;
+    const float towardListener = dot(sourceVelocity, to) / d;
+    const float towardSource = -dot(listenerVelocity, to) / d;
+    const float c = SPEED_OF_SOUND;
+    return std::clamp((c + towardSource) / std::max(c * DOPPLER_FLOOR, c - towardListener), DOPPLER_MIN,
+                      DOPPLER_MAX);
+}
+
+SirenVoice::SirenVoice(float sampleRate) : rate(sampleRate) {
+    // The Audio EQ Cookbook's low-pass, as WebAudio's BiquadFilterNode computes it. Q is WebAudio's default
+    // of 1, which it reads in dB for a low-pass. Why not read Q from the TS: spatialAudio.ts leaves it at the
+    // node's default, a WebAudio constant no source file names.
+    const float w0 = 2 * std::numbers::pi_v<float> * SIREN_CUTOFF_HZ_tone / sampleRate;
+    const float q = std::pow(10.f, 1.f / 20);
+    const float alpha = std::sin(w0) / (2 * q);
+    const float cosine = std::cos(w0);
+    const float a0 = 1 + alpha;
+    b0 = (1 - cosine) / 2 / a0;
+    b1 = (1 - cosine) / a0;
+    b2 = b0;
+    a1 = -2 * cosine / a0;
+    a2 = (1 - alpha) / a0;
+}
+
+float SirenVoice::next(float dopplerFactor) {
+    const float hz = sirenHz(t) * dopplerFactor;
+    phase += hz / rate;
+    phase -= std::floor(phase);
+    const float x = phase < .5f ? 1.f : -1.f;
+    const float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1;
+    x1 = x;
+    y2 = y1;
+    y1 = y;
+    t += 1.0 / rate;
+    // A long run keeps its precision: the cycle repeats.
+    if (t >= POLICE_SIREN_cycleS)
+        t -= POLICE_SIREN_cycleS;
+    return y;
+}
+
 std::string text::fill(std::string_view sentence,
                        std::initializer_list<std::pair<std::string_view, std::string>> values) {
     std::string out;

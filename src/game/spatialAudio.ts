@@ -86,6 +86,11 @@ type Placement = { ref: number; rolloff: number; range: number };
  */
 export const SPEECH_FALLBACK = { rate: 0.95, pitch: 0.8, boost: 1.6 } as const;
 
+/** パトカー 「ウー」: up from lowHz to highHz in riseS, back down to lowHz by cycleS (one cycle). */
+export const POLICE_SIREN = { lowHz: 450, highHz: 1200, riseS: 1.5, cycleS: 2.6 } as const;
+/** The low-pass on a siren's square wave, and on the rotor's (only its low thump gets through). */
+export const SIREN_CUTOFF_HZ = { tone: 2400, rotor: 260 } as const;
+
 // Street scale: refDistance is where the level is the nominal one, range where it is dropped.
 const PLACE = {
   siren: { ref: 20, rolloff: 0.8, range: 900 },
@@ -535,7 +540,10 @@ export class SpatialAudio {
     emitter.follow(anchor, 0, isBell ? 0 : 1.0, isBell ? 0 : 0.4);
     const osc = new OscillatorNode(ctx, { type: isBell ? "triangle" : "square" });
     // The rotor is a low thump (the blades passing), not a tone: only its low end gets through.
-    const lp = new BiquadFilterNode(ctx, { type: "lowpass", frequency: kind === "rotor" ? 260 : 2400 });
+    const lp = new BiquadFilterNode(ctx, {
+      type: "lowpass",
+      frequency: kind === "rotor" ? SIREN_CUTOFF_HZ.rotor : SIREN_CUTOFF_HZ.tone,
+    });
     const strike = isBell ? new GainNode(ctx, { gain: 0 }) : null;
     if (strike) osc.connect(lp).connect(strike).connect(emitter.input);
     else osc.connect(lp).connect(emitter.input);
@@ -732,10 +740,11 @@ export class SpatialAudio {
         s.until = t + 0.65;
       } else {
         // パトカー 「ウー」: up from ~450 to ~1,200 Hz in 1.5 s, back down in 1.1 s.
-        f.setValueAtTime(450, t);
-        f.linearRampToValueAtTime(1200, t + 1.5);
-        f.linearRampToValueAtTime(450, t + 2.6);
-        s.until = t + 2.6;
+        const { lowHz, highHz, riseS, cycleS } = POLICE_SIREN;
+        f.setValueAtTime(lowHz, t);
+        f.linearRampToValueAtTime(highHz, t + riseS);
+        f.linearRampToValueAtTime(lowHz, t + cycleS);
+        s.until = t + cycleS;
       }
       s.step++;
     }
