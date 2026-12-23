@@ -1358,7 +1358,7 @@
                 "type": "object",
                 "properties": {
                   "key": {
-                    "description": "The record's key in 違反の記録 (lastTicket's key). No ledger id: a record of an earlier launch has none.",
+                    "description": "The record's key in 違反の記録 (lastTicket's key). No ledger id: a record of an earlier launch has none. A saved row whose id has another shape is not read (Violations.cpp keyShaped), so every card has this one.",
                     "type": "string",
                     "pattern": "^[0-9]{15}-[0-9]{4,}$"
                   },

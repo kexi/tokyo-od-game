@@ -5249,6 +5249,49 @@ void checkRecords(const Catalog& catalog, const City& city) {
         old.erase("by");
         const auto read = recordFrom(old);
         require(read && read->by == Ticket::Detector::Spot, "a caught record saved without by reads as spot");
+        // The Web's criminal case (fine: null) reads as criminal with no fine; an id of another shape is
+        // one this build cannot read.
+        auto webCriminal = recordJson(*game.ticket(injury));
+        webCriminal["fine"] = nullptr;
+        webCriminal["criminal"] = false;
+        const auto criminal = recordFrom(webCriminal);
+        require(criminal && criminal->criminal && criminal->fine == 0,
+                "a saved fine of null reads as a criminal case without a 反則金");
+        auto oddKey = recordJson(*game.ticket(injury));
+        oddKey["id"] = "x";
+        auto shortSerial = recordJson(*game.ticket(injury));
+        shortSerial["id"] = "001781496001400-002";
+        require(!recordFrom(oddKey) && !recordFrom(shortSerial),
+                "a record whose id is not a key (15 digits, -, 4 or more) is left unread");
+    }
+    {
+        // The ledger catching a record (cite) or sending its notice (noticeTicket) after it was saved is
+        // written too, with its status and who caught it.
+        fs::remove(path);
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        const int caught = game.commit(charge(law::Kind::phone), 0);
+        game.seconds += 100;
+        const int noticed = game.commit(charge(law::Kind::seatBelt), 0);
+        require(caught > 0 && noticed > 0 && game.keepHistory(path) && !game.historyDirty,
+                "two uncaught records are written");
+        const auto rowOf = [&](int id) {
+            const auto rows = readJson(path).at("records");
+            const auto row =
+                std::ranges::find_if(rows, [&](const Json& r) { return r.at("id") == game.ticket(id)->key; });
+            return row == rows.end() ? Json() : *row;
+        };
+        require(rowOf(caught).at("status") == "uncaught" && !rowOf(caught).contains("by"),
+                "a record committed alone is saved uncaught, caught by nobody");
+        game.cite(caught, Ticket::Detector::Patrol);
+        require(game.historyDirty && game.keepHistory(path), "a record caught after it was saved is written");
+        require(rowOf(caught).at("status") == "caught" && rowOf(caught).at("by") == "patrol",
+                "the saved record says it was caught and by whom");
+        game.noticeTicket(noticed, Ticket::Detector::Patrol);
+        require(game.historyDirty && game.keepHistory(path),
+                "a notice sent after the record was saved is written");
+        require(rowOf(noticed).at("status") == "notice" && rowOf(noticed).at("by") == "patrol",
+                "the saved record says its notice comes, and who photographed it");
     }
     {
         // A file this build cannot read whole is moved aside, its bytes kept, and never written over.

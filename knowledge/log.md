@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md) と [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 と ③ B2 の合流のレビュー対応）。翌日へは記録を消さず history へ移すこと、起動をまたぐ key は違反の記録が持つことに直し、Notice・Uncaught のまま翌日へ行った記録は後から cite できない（B4・④ の前提）ことを足した。cite・noticeTicket の後の保存、刑事の `fine: null` の読み、key の形でない行を読めない行に回すことを drive-tests で確かめた。
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 に main の ③ B2 を取り込み）。記録の状態と検挙者を台帳の `Ticket::Status`・`Detector` 1 つにまとめ、RecordRules.cmake の `record::Status`・`record::Detector` と `statusLine` を消した。台帳の整数 `id` と履歴の文字列 `key` を分け、保存の `absorbedBy` は吸収した記録の key にした。`cite` などの台帳の変化でも履歴を書く。drive-tests・api-review で確かめた。
 - **Update**: [Mac 版の違反の記録](mac-violation-records.md)（② 02-3 のレビュー対応）。読めない行を生の JSON のまま書き戻し、読めないファイルは `.unreadable-<ms>` へ退避する（退避できなければ書かない）ようにした。保存と読み込みを Game::loadHistory・keepHistory に移し、drive-tests と一時フォルダの HOME での起動で確かめた。速度超過の記録には判定した道の制限を入れた。Web と違う所の表に 5 行を足した（読めない記録・区域の制限・放置駐車の出頭・放置違反金の保存・開いた時の位置）。
 - **Creation**: [Mac 版の違反の記録と運転のアドバイス](mac-violation-records.md)（② 02-3）。traffic.ts の Detector・ViolationStatus、violationStore.ts の KEEP と括り出した SAVE_INTERVAL_MS、law.ts の WEEKDAYS、drivingTips.ts の TIPS を RecordRules.cmake で読み、違反の記録の画面・履歴の保存・1 日の終わりのアドバイスを移した。[行政処分と 1 日の終わり](mac-licence-sanctions.md) の「アドバイス・違反の記録」の行を更新。
