@@ -592,13 +592,17 @@ export class Kerbside {
       station: null,
     };
     const add = (key: string, slots: Partial<Slots>, x: number, z: number) => {
-      const things = old.get(key)?.things ?? [];
-      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things };
+      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things: [] };
       places.set(key, place);
     };
-    for (const slot of plan.frontage) add(slot.key, { frontage: slot }, slot.x, slot.z);
+    for (const [i, slot] of plan.frontage.entries()) {
+      if (i % 500 === 0) yield;
+      add(slot.key, { frontage: slot }, slot.x, slot.z);
+    }
+    yield;
     for (const slot of plan.stores) add(slot.key, { store: slot }, slot.at.x, slot.at.z);
-    for (const slot of [...plan.kerb, ...plan.works]) {
+    for (const [i, slot] of [...plan.kerb, ...plan.works].entries()) {
+      if (i % 200 === 0) yield;
       const { pos } = graph.sample(slot.seg, slot.s);
       add(slot.key, { kerb: slot }, pos.x, pos.z);
     }
@@ -616,7 +620,12 @@ export class Kerbside {
     // By the station's point until it is judged: then where it stands (judge).
     for (const slot of plan.stations) add(slot.key, { station: slot }, slot.x, slot.z);
     for (const slot of plan.mirrors) add(slot.key, { mirror: slot }, slot.x, slot.z);
-    for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
+    // From here to the swap in one go: until then the old places are judged on, and change what stands at them.
+    for (const place of old.values()) {
+      const next = places.get(place.key);
+      if (next) next.things = place.things;
+      else this.empty(place);
+    }
     this.places = places;
     this.walks.clear();
     this.due.clear();
