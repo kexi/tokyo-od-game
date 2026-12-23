@@ -288,6 +288,8 @@ export class Material extends Resource {
   castShadowPositionNode: Node | null = null;
   /** false: the surface takes no specular light (direct or reflected), only diffuse. */
   specularLit = true;
+  /** false: its reflections stay the sky's, and world/streetMirror.ts puts no street in them. */
+  mirrorsStreet = true;
   constructor(opts: MeshStandardNodeMaterialParameters = {}) {
     super();
     const { color, emissive, ...other } = opts;

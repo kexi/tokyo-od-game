@@ -248,6 +248,8 @@ struct Frame {
     vector<Mat> arrows;
     // The bars of the 都市高速 entrances' ETC gates (entrance::barPose).
     vector<Mat> gateBars;
+    // The オービス's strobes lit at this frame (Game::view), by device id and lane.
+    vector<orbis::Flash> flashes;
     std::optional<Point> destination;
     Effects effects;
 };

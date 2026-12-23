@@ -5,6 +5,7 @@
 #include "StreetRules.hpp"
 #include "UtilityPoles.hpp"
 #include <chrono>
+#include <cmath>
 
 namespace tokyo::orbis {
 namespace {
@@ -407,7 +408,11 @@ Layout layout(const City& city, const Plan& plan, const Kit& kit) {
         };
         const auto unit = [&](Point p, float y, int lane) {
             piece(Part::Unit, p, y, site.travel);
-            out.strobes.push_back({p, site.travel, y, index, lane});
+            // The unit's frame (Piece): +X right of travel, +Y up, +Z back at the traffic.
+            const auto [lx, ly, lz] = kit.lensCentre;
+            const float forward = lz + GLOW_FORWARD;
+            const Point glow = p - left(site.travel) * lx - site.travel * forward;
+            out.strobes.push_back({p, site.travel, y, index, lane, glow, y + ly});
         };
         const bool isGantry = site.kind == Kind::Gantry;
         if (!isGantry) {
@@ -528,5 +533,55 @@ std::optional<int> photographs(const Site& site, Point prev, Point cur, float km
     if (!isOver)
         return std::nullopt;
     return crossing(site, prev, cur);
+}
+Linear linear(unsigned colour) {
+    const auto channel = [&](int shift) { return std::pow(float((colour >> shift) & 0xff) / 255.f, 2.2f); };
+    return {channel(16), channel(8), channel(0)};
+}
+Linear strobeColour(float t) {
+    const bool isWhite = t < FLASH_WHITE;
+    if (isWhite)
+        return linear(LENS_WHITE);
+    const bool isOver = t >= 1;
+    if (isOver)
+        return linear(LENS_REST);
+    const float fade = (t - FLASH_WHITE) / (1 - FLASH_WHITE);
+    const auto red = linear(LENS_RED), rest = linear(LENS_REST);
+    return {std::lerp(red[0], rest[0], fade), std::lerp(red[1], rest[1], fade),
+            std::lerp(red[2], rest[2], fade)};
+}
+Glow glowAt(float t) {
+    const bool isOver = t < 0 || t >= 1;
+    if (isOver)
+        return {};
+    const bool isWhite = t < FLASH_WHITE;
+    if (isWhite)
+        return {linear(LENS_WHITE), 1};
+    return {linear(LENS_RED), 1 - (t - FLASH_WHITE) / (1 - FLASH_WHITE)};
+}
+float glowSize(Kind kind) {
+    return kind == Kind::Portable ? GLOW_PORTABLE : GLOW_FIXED;
+}
+float screenFlashOpacity(float since) {
+    const bool isOff = since < 0 || since >= SCREEN_FLASH_S;
+    if (isOff)
+        return 0;
+    // CSS Easing Functions: ease-out is cubic-bezier(0, 0, 0.58, 1), a keyword of the language rather than
+    // a value of the Web's (OrbisRules.cmake stops the build if the rule names another). The curve's x is
+    // the time: its parameter is found by halving, x rising with it.
+    constexpr float x2 = .58f;
+    const auto bezier = [](float p1, float p2, float u) {
+        const float v = 1 - u;
+        return 3 * v * v * u * p1 + 3 * v * u * u * p2 + u * u * u;
+    };
+    const float x = since / SCREEN_FLASH_S;
+    float low = 0, high = 1;
+    for (int i = 0; i < 24; ++i) {
+        const float mid = (low + high) * .5f;
+        const bool isShort = bezier(0, x2, mid) < x;
+        (isShort ? low : high) = mid;
+    }
+    const float progress = bezier(0, 1, (low + high) * .5f);
+    return std::lerp(SCREEN_FLASH_FROM, SCREEN_FLASH_TO, progress);
 }
 } // namespace tokyo::orbis
