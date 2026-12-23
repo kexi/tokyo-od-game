@@ -102,7 +102,8 @@ enum class Action {
     Expressway,
     RainGlass,
     Notes,
-    Toolbar
+    Toolbar,
+    Elevation
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -254,6 +255,9 @@ struct Environment {
     std::optional<arrival::Cover> arrival;
     string hardware;
     float fps = 0;
+    // An aerial photo is drawn on the ground (the desktop's Journey and the API's syncGround say so), for
+    // the HUD's sources line.
+    bool groundPhoto = false;
 };
 // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp): the view of the flat map, the places on it and
 // the one chosen. The map's size on screen is laid out by the Overlay and handed over by layMap.
@@ -404,7 +408,10 @@ struct Game {
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
-         walking = false, stations = false, showGround = false;
+         walking = false, stations = false;
+    // The 標高 after the street's name (Elevation, 6 / F6): the Mac's own. Why not on Ground (2 / F2) as it
+    // was: the Web's 2 switches the ground's photo, and so does the Mac's now.
+    bool showElevation = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
