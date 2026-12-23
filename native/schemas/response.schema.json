@@ -112,6 +112,11 @@
           "type": "integer",
           "minimum": 1
         },
+        "ticketId": {
+          "description": "police witness: the ledger's id of the record the unit saw.",
+          "type": "integer",
+          "minimum": 1
+        },
         "objects": {
           "type": "array",
           "items": {
@@ -205,6 +210,14 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "pursuitEnd": {
+      "description": "pursuitEscalation.ts PursuitEnd.",
+      "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
+    },
+    "disposal": {
+      "description": "pursuitLaw.ts Disposal: 青切符, 赤切符, 任意同行 or 逮捕.",
+      "enum": ["blue", "red", "voluntary", "arrest"]
+    },
     "orbisAudit": {
       "description": "inspect orbis: the オービス the City placed and their 予告看板, nearest first.",
       "type": "object",
@@ -1239,7 +1252,7 @@
           "additionalProperties": false
         },
         "police": {
-          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. pursuit, stop and story stay null and enforcing false until the batches that run them. Older traces omit this property.",
+          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. The pursuit and the stop on the car (PoliceChase.cpp); story stays null until B8 brings it. Older traces omit this property.",
           "type": "object",
           "properties": {
             "enabled": {
@@ -1288,19 +1301,101 @@
               }
             },
             "pursuit": {
-              "type": "null"
+              "description": "The pursuit on the car (pursuitDirector.ts Chase), null when none.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "stage": { "description": "pursuitEscalation.ts PursuitStage.", "enum": [1, 2, 3] },
+                    "fleeing": {
+                      "description": "The driver did not stop when called (it stays so).",
+                      "type": "boolean"
+                    },
+                    "elapsedS": {
+                      "description": "Seconds of play since it began (the API's advance adds to it).",
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "fledS": {
+                      "description": "Seconds of play since the driver was judged fleeing.",
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "nearestM": {
+                      "description": "Metres from the player's car to the nearest unit of it, null with none.",
+                      "type": ["number", "null"],
+                      "minimum": 0
+                    },
+                    "inSight": {
+                      "description": "A unit of it is within LOST_M: what the car does now joins the case.",
+                      "type": "boolean"
+                    },
+                    "leadId": {
+                      "description": "The unit that called the car over (its car's id).",
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "unitIds": {
+                      "description": "Every unit on the car.",
+                      "type": "array",
+                      "items": { "type": "integer", "minimum": 1 }
+                    }
+                  },
+                  "required": [
+                    "stage",
+                    "fleeing",
+                    "elapsedS",
+                    "fledS",
+                    "nearestM",
+                    "inSight",
+                    "leadId",
+                    "unitIds"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
             },
             "stop": {
-              "type": "null"
+              "description": "The stop at the roadside (pursuitDirector.ts Stop), null when none. Until B7 a stop tickets the case SHOT_PATROL_S after it begins.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "pursuitEnd": { "$ref": "#/definitions/pursuitEnd" },
+                    "disposal": { "$ref": "#/definitions/disposal" },
+                    "fled": { "type": "boolean" },
+                    "safe": {
+                      "description": "trafficStop.ts judgePullOver: stopped safely, at the kerb, in the left lane.",
+                      "type": "boolean"
+                    },
+                    "elapsedS": { "type": "number", "minimum": 0 },
+                    "unitId": { "description": "The unit behind the car.", "type": "integer", "minimum": 1 },
+                    "ticketIds": {
+                      "description": "The case's records (the ledger's ids).",
+                      "type": "array",
+                      "items": { "type": "integer", "minimum": 1 }
+                    }
+                  },
+                  "required": ["pursuitEnd", "disposal", "fled", "safe", "elapsedS", "unitId", "ticketIds"],
+                  "additionalProperties": false
+                }
+              ]
             },
             "story": {
               "type": "null"
             },
+            "lastEnd": {
+              "description": "How the last pursuit ended, null before any.",
+              "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/pursuitEnd" }]
+            },
             "enforcing": {
+              "description": "pursuitEscalation.ts isEnforcing: a unit pursues or tickets the car, or a pursuit or a stop is on (移動, 復帰 and the like are refused).",
               "type": "boolean"
             }
           },
-          "required": ["enabled", "units", "pursuit", "stop", "story", "enforcing"],
+          "required": ["enabled", "units", "pursuit", "stop", "story", "lastEnd", "enforcing"],
           "additionalProperties": false
         },
         "online": {

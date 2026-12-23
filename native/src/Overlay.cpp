@@ -462,12 +462,24 @@ struct Overlay::Painter {
             paint.text(distance, r.x + r.w - 17, 89, 14, m.seconds ? yellow : dim, Font::Strong, End, 90);
             region(r, Action::Nav);
         }
+        const float noticeY = game.mission ? 125 : game.address.empty() ? 28 : 115;
         if (game.noticeTime > 0) {
             const float width = std::min(w - 430.f, clamp(64.f + game.notice.size() * 6.f, 244.f, 650.f));
-            const float y = game.mission ? 125 : game.address.empty() ? 28 : 115;
-            plate({w * .5f - width / 2, y, width, 43}, 11, .9f);
-            paint.text(game.notice, w * .5f, y + 28, 16, game.warn ? yellow : white, Font::Strong, Middle,
-                       width - 28);
+            plate({w * .5f - width / 2, noticeY, width, 43}, 11, .9f);
+            paint.text(game.notice, w * .5f, noticeY + 28, 16, game.warn ? yellow : white, Font::Strong,
+                       Middle, width - 28);
+        }
+        // The pursuit chip (#pursuit-chip): its border flashing red and blue, under the notice. Why not at
+        // the Web's 140 px: the Mac's notice stands there, and a call over it would hide the chip.
+        if (game.police.chase) {
+            namespace rules = pursuit::rules;
+            const string chip = pursuit::text::hud_pursuit;
+            const float width = std::min(w - 430.f, 64.f + float(chip.size()) * 6.f);
+            const Rect r{w * .5f - width / 2, noticeY + 51, width, 40};
+            const bool blue = std::fmod(game.seconds, rules::CHIP_FLASH_S) >= rules::CHIP_FLASH_S / 2;
+            plate(r, 11, .9f);
+            paint.border(r, blue ? rules::CHIP_BLUE : rules::CHIP_RED, 1, 2, 11);
+            paint.text(chip, r.midX(), r.y + 26, 15, white, Font::Strong, Middle, width - 28);
         }
         const float centerX = w * .5f;
         const float unit = std::min(121.f, (w - 550) / 4);
@@ -954,6 +966,27 @@ struct Overlay::Painter {
         }
         return out;
     }
+    // 📮 the post (main.ts endDay's mail): a line for each 出頭通知書 that came, the 行政処分's notice when
+    // the points reach one, or nothing came.
+    vector<string> mailLines(bool told) const {
+        vector<string> lines;
+        for (const int id : game.mailed) {
+            const auto* t = game.ticket(id);
+            if (!t)
+                continue;
+            // Read from the plate after a getaway; the orbis' and Y's ways come with ④ and ⑯.
+            const auto points = fill(t->points == 1 ? words::hud_pointOne : words::hud_points,
+                                     {{"n", std::to_string(t->points)}});
+            lines.push_back(fill(words::dayEnd_mailNotice,
+                                 {{"how", words::dayEnd_byPlate}, {"label", t->name}, {"points", points}}));
+        }
+        if (told)
+            lines.emplace_back(words::dayEnd_mailSanction);
+        if (lines.empty())
+            lines.emplace_back(words::dayEnd_noMail);
+        return lines;
+    }
+    static constexpr float mailLine = 24;
     void layDayEnd() {
         const auto& pending = game.pending;
         const bool told = pending.any();
@@ -965,7 +998,9 @@ struct Overlay::Painter {
         const float sanctionHeight = offered ? 212.f : told ? 120.f : 0.f;
         // Then the advice's heading (its first line 38 below) and 違反の記録を見る 22 under the last tip's
         // baseline.
-        const float boxWidth = 760, fixed = 472 + sanctionHeight + 78;
+        const auto mail = mailLines(told);
+        const float mailExtra = float(mail.size() - 1) * mailLine;
+        const float boxWidth = 760, fixed = 472 + sanctionHeight + 78 + mailExtra;
         const float width = boxWidth - 68;
         const auto advice = layAdvice(width, std::max(adviceLine, h - 40 - fixed));
         const auto b = box(boxWidth, fixed + advice.height);
@@ -977,9 +1012,9 @@ struct Overlay::Painter {
         };
         float y = b.y + 108;
         heading(words::dayEnd_mailTitle, y);
-        paint.text(told ? words::dayEnd_mailSanction : words::dayEnd_noMail, x, y + 38, 15, white,
-                   Font::Normal, Start, width);
-        y += 80;
+        for (size_t i = 0; i < mail.size(); ++i)
+            paint.text(mail[i], x, y + 38 + float(i) * mailLine, 15, white, Font::Normal, Start, width);
+        y += 80 + mailExtra;
         heading(words::dayEnd_record, y);
         const auto rows = game.dayRecord();
         for (size_t i = 0; i < rows.size(); ++i) {
