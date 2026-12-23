@@ -373,8 +373,14 @@ void checkPhotographs(const Catalog& catalog) {
         driveUp(game, site, 1, over + 5);
         run(game, 1.5f);
         require(game.orbisWatch.shots == 2 && game.tickets.size() == 2, "16 s on it fires again");
-        // 今日の運転を終える, then 翌日へ.
+        // 今日の運転を終える: the post brings both 出頭通知書, their points counted then (traffic.ts
+        // deliverNotices); then 翌日へ.
         game.action(Action::NextDay);
+        const bool isDelivered = game.mailed.size() == 2 && game.record.points == 12 &&
+                                 std::ranges::all_of(game.tickets, [](const Ticket& t) {
+                                     return t.status == Ticket::Status::Caught;
+                                 });
+        require(isDelivered, "the day's end delivers the photos' notices and counts their points");
         game.action(Action::NextDay);
         require(game.orbisWatch.shots == 0 && game.orbisWatch.fired.empty() &&
                     game.orbisWatch.flashes.empty() && !game.orbisWatch.last,

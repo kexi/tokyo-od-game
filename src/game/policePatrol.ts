@@ -44,6 +44,11 @@ const FIELD = Math.cos((FIELD_DEG * Math.PI) / 180);
 const LOST = 450; // m: the car got away (the plate was read, so a notice follows)
 const STOPPED = 2.5; // s the pursued car must stand still near the patrol
 const CALLOUT_EVERY = 9000; // ms between loudspeaker calls
+/**
+ * A pursuing unit plans its way to the car again every `everyMs` (ms of the game's clock), and at once
+ * within `closingM` (m) of its route's end.
+ */
+export const CHASE_REPLAN = { everyMs: 2000, closingM: 15 } as const;
 
 /** Units on patrol around the player at most, the first one due this long (ms) into the drive and the next every PATROL_EVERY_MS. */
 export const MAX_PATROLS = 3;
@@ -309,8 +314,8 @@ export class PolicePatrol {
       // route worker: each new route is that short again. Why not ask the worker there too: the car
       // holds the brake until a reply, the next frame asks again, and it stood 15 m short of the car
       // it chased, posting a request every few frames (tests/drivingRouteWorker.test.ts).
-      const isClosingIn = this.driver.route !== null && this.driver.remaining < 15;
-      const isDue = !this.driver.planning && (!this.driver.route || now % 2000 < dt * 1000);
+      const isClosingIn = this.driver.route !== null && this.driver.remaining < CHASE_REPLAN.closingM;
+      const isDue = !this.driver.planning && (!this.driver.route || now % CHASE_REPLAN.everyMs < dt * 1000);
       const hasPlanner = world.planner !== undefined;
       if (isClosingIn) this.driver.plan(drive, goal);
       else if (isDue && hasPlanner) void this.driver.planAsync(drive, goal);

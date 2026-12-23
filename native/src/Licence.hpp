@@ -31,9 +31,11 @@ string sanctionText(const Sanction& sanction, int points, int prior, bool course
 // empty and the record's line 「安全運転を続けましょう」.
 string licenceLine(int points, int prior, int suspendedDays, bool plate);
 // The 4 rows of 今日の記録 (main.ts endDay stats): 走行距離, 違反, 反則金など and 累積点数, each a label and
-// its value. Every violation the Mac books is 検挙 at once, so none is counted 未検挙.
+// its value: the 違反 row counts the records caught and those nobody caught (a 出頭通知書 already delivered
+// is caught), and 反則金など sums the caught ones' alone.
 struct DayRow {
     string label, value;
 };
-vector<DayRow> dayRows(double metres, int violations, int fines, int points, int prior);
+vector<DayRow> dayRows(double metres, int violations, int caught, int uncaught, int fines, int points,
+                       int prior);
 } // namespace tokyo

@@ -234,6 +234,14 @@ struct Ticket {
     // The screen at that moment is kept (main.ts takeShots' context.snapshot): Game::shotPath holds it.
     bool snapshot = false;
 };
+// A line for the voice (Sound.cpp speaks them in order): how loud (0–1, a loudspeaker's falls off with the
+// distance), how fast and how high against the voice's own (1: as it is). guidance: the navigation's, which
+// a guidance stopped drops before it is spoken.
+struct Speech {
+    string text;
+    float volume = 1, rate = 1, pitch = 1;
+    bool guidance = false;
+};
 // The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
 const char* statusName(Ticket::Status status);
 const char* detectorName(Ticket::Detector by);
@@ -426,6 +434,8 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // On 1 日の終わり: the ids of the records whose 出頭通知書 came by post (main.ts todayDelivered).
+    vector<int> mailed;
     // 交通切符 while it is up (showTicket): the records it shows, as they were when it opened (copies: one
     // from an earlier run has no ledger id to find it by); the page it was opened over, which taking it or
     // 戻る returns to, and the page of 違反の記録 given back then (setScreen starts every page at 0); the
@@ -480,7 +490,10 @@ struct Game {
     OrbisWatch orbisWatch;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
-    string address, street, notice, query, spoken, subtitle;
+    string address, street, notice, query, subtitle;
+    // The lines waiting for the voice, oldest first (speak). Why a queue and not the one line it was: a
+    // loudspeaker's call and the navigation's next turn in one frame each overwrote the other.
+    std::deque<Speech> speech;
     // A start chosen on the map, kept across launches (titlePrefs.ts tod.start); none for a listed start.
     // Among the 8-byte members rather than beside firstDay: before the 16-aligned driver its 24 bytes
     // left 8 of padding.
@@ -512,6 +525,9 @@ struct Game {
     // Why the clicks alone and not every NextDay: no key leads from 走行記録 to 翌日へ, and the API's
     // newDay is the script's own choice.
     float dayEndAt = -1e9f;
+    // Home was reached while the police were dealing with the car (main.ts dayEndDue): 走行記録 opens once
+    // they are done (Driving.cpp), not over a pursuit or a stop the closed road screen would freeze.
+    bool dayEndDue = false;
     static constexpr float dayEndSettleS = .5f;
     bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
@@ -665,6 +681,18 @@ struct Game {
     // stalls could hold it for minutes.
     void giveUpArrival();
     void say(string text, bool alert = false, float duration = 3.3f);
+    // A line for the voice (Speech), the oldest dropped past speechKept: nothing takes them while the sound
+    // is off or through the API, and a call every 9 s would grow the queue for good.
+    void speak(Speech line);
+    static constexpr size_t speechKept = 8;
+    // The post at the end of the day (traffic.ts deliverNotices): the 出頭通知書 turn their records caught,
+    // their points and 反則金 counted (violation_cited via post). The records it delivered.
+    vector<int> deliverNotices();
+    // Books a violation and stamps its name (main.ts book): committed, and cited at once by `by` while the
+    // police are off; with them on, an accident's is caught by the accident and the rest are left to the
+    // units that see them (Police::booked). The record's id, 0 when none was made.
+    int book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt,
+             Ticket::Detector by = Ticket::Detector::Spot);
     // The ledger (traffic.ts TrafficLaw). commit records a violation the driver committed, uncaught and
     // counting nothing, unless the rules are off, the driver rides a taxi or the same kind was recorded
     // within `cooldown` s; it returns the record's id, 0 when none was made. Logged as `violation`.
@@ -743,6 +771,9 @@ struct Game {
     Effects effects() const;
 
   private:
+    // The pursuit books what the units see and judges the stop by the indicators (PoliceChase.cpp), as
+    // main.ts's PursuitHost hands pursuitDirector.ts its book.
+    friend class Police;
     void resetOnRoad(const Match& spawn);
     // The car put where `arrival` says for `place`, held on a deck unless `hold` is off; logged when a
     // 移動 is under way.
@@ -875,14 +906,10 @@ struct Game {
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).
     void checkStopLines(std::optional<Point> before, const Match& m);
-    // Books a violation and stamps its name (main.ts book): committed and cited at once by `by`, until
-    // the patrols that see it come (B4 of the police port).
-    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt,
-              Ticket::Detector by = Ticket::Detector::Spot);
     // book without the stamp; whether the ticket was entered (not refused by the rules, the taxi or the
     // cooldown). The 放置違反金 enters its ticket so and stamps its own seal (main.ts chargeOwner).
-    bool enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt,
-               Ticket::Detector by = Ticket::Detector::Spot);
+    int enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt,
+              Ticket::Detector by = Ticket::Detector::Spot);
     Ticket* findTicket(int id);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
@@ -930,6 +957,8 @@ Ticket charge(law::Kind kind, string detail = {});
 Ticket speedTicket(int excess, bool expressway);
 Ticket injuryTicket(float victimKmh);
 string fineText(const Ticket& ticket);
+// The subtitle a caught record is told with (traffic.ts formatViolation): its name, points and 反則金.
+string ticketLine(const Ticket& ticket);
 string duration(float seconds);
 string metres(float length);
 string timeLabel(float hour);

@@ -925,7 +925,7 @@
       "additionalProperties": false
     },
     {
-      "description": "A police unit put on the player's lane for a check or a capture (spawn), or every unit taken off (clear).",
+      "description": "A police unit put on the player's lane for a check or a capture (spawn), a violation a unit that sees the car witnesses (witness), the pursuit jumped on (advance) or ended (end), or every unit taken off (clear).",
       "type": "object",
       "properties": {
         "requestId": {
@@ -957,6 +957,20 @@
         "clear": {
           "description": "Every unit and its car gone.",
           "const": true
+        },
+        "witness": {
+          "description": "A VIOLATIONS key of src/game/traffic.ts: a unit that sees the car witnesses it, booked as play books it (police_no_witness when none sees the car or the police are off).",
+          "type": "string"
+        },
+        "advance": {
+          "description": "Seconds the pursuit jumps on as if the driver had fled that long, the stop check held DEBUG_HOLD_S (pursuitDirector.debugAdvance); police_no_pursuit without one.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "end": {
+          "description": "The pursuit ended now this way (pursuitDirector.debugEnd); police_no_pursuit without one.",
+          "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
         }
       },
       "required": ["op"],
