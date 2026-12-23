@@ -10,7 +10,9 @@ constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x
 // Hand: the 切符's handwritten entries (style.css .ticket-document .handwritten), in the Web's own fallback
 // after Yomogi, Hiragino Kaku Gothic at weight 400 (W3). Why not Yomogi: the Web loads it from a CDN and
 // the Mac bundles no font of its own.
-enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand };
+// Heavy: the weight 900 a board's lettering asks for (pursuitScene.ts signTexture), which Hiragino's W9
+// draws.
+enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand, Heavy };
 enum Align { Start, Middle, End };
 // A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
 // the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
@@ -63,6 +65,9 @@ class Canvas {
             break;
         case Font::Hand:
             family = CFSTR("HiraginoSans-W3");
+            break;
+        case Font::Heavy:
+            family = CFSTR("HiraginoSans-W9");
             break;
         default:
             break;

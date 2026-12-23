@@ -4,12 +4,15 @@ cmake_minimum_required(VERSION 3.24)
 # case, the driver flees and gets away; the red run alone becomes criminal, the driver is named (a later
 # visit: nothing caught), both records wait for the post and the day's end delivers them; then, after a
 # reset, a flight long enough for stage 2 (緊急配備: the radio, the sirens, the backup the bundled roads
-# have room for), got away and named again. The logs say so in the order it happened, both streams follow
-# their schemas, and a replay of each trace answers every request with the same state.
+# have room for), got away and named again. police-chase.jsonl (stage 3, B6): a flight long enough for the
+# helicopter and the 検問 (set up on the bundled roads ahead of the start, its officer in April's 交通整理), the
+# helicopter on station 70 to 90 m up, the pursuit ended at the 検問 and the 検問 taken down when the stop is
+# over. The logs say so in the order it happened, both streams follow their schemas, and a replay of each
+# trace answers every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-chase")
 file(REMOVE_RECURSE "${dir}")
 file(MAKE_DIRECTORY "${dir}")
-foreach(run stop flee)
+foreach(run stop flee chase)
     execute_process(COMMAND "${APP}" --script "${CMAKE_CURRENT_LIST_DIR}/police-${run}.jsonl" --logs "${dir}/${run}-logs"
         OUTPUT_FILE "${dir}/${run}.jsonl" ERROR_FILE "${dir}/${run}.stderr" COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${APP}" --check-schema response "${dir}/${run}.jsonl" COMMAND_ERROR_IS_FATAL ANY)
@@ -66,6 +69,12 @@ set(fleeExpected pursuit_begin patrol_pursuit pursuit_fleeing pursuit_end:escape
 if(NOT fleeEvents STREQUAL fleeExpected)
     message(FATAL_ERROR "police-flee.jsonl logged\n  ${fleeEvents}\nnot\n  ${fleeExpected}")
 endif()
+events_of("${dir}/chase-logs/latest.jsonl" chaseEvents)
+set(chaseExpected pursuit_begin patrol_pursuit pursuit_fleeing pursuit_stage:2 pursuit_checkpoint pursuit_stage:3
+    pursuit_end:checkpoint pursuit_criminal:procedure.fled:[1] stop_begin violation_cited:patrol:spot stop_ticket stop_end)
+if(NOT chaseEvents STREQUAL chaseExpected)
+    message(FATAL_ERROR "police-chase.jsonl logged\n  ${chaseEvents}\nnot\n  ${chaseExpected}")
+endif()
 # The 緊急配備's backup: as many as spawnPatrol found a clear spot with a route for on the bundled roads
 # (0 is no failure: the bundled roads round the start may have no room), and the count the stage logged.
 file(STRINGS "${dir}/flee-logs/latest.jsonl" fleeRows ENCODING UTF-8)
@@ -87,7 +96,7 @@ message(STATUS "緊急配備 on the bundled roads: ${backupSpawned} backup units
 
 # Both traces replayed (the police op's spawn, witness, advance and end among the requests): the same state
 # after every request.
-foreach(run stop flee)
+foreach(run stop flee chase)
     execute_process(COMMAND "${APP}" --replay "${dir}/${run}-logs/latest.jsonl" --logs "${dir}/${run}-replay-logs"
         OUTPUT_FILE "${dir}/${run}-replay.jsonl" ERROR_FILE "${dir}/${run}-replay.stderr" COMMAND_ERROR_IS_FATAL ANY)
     execute_process(COMMAND "${APP}" --check-schema response "${dir}/${run}-replay.jsonl" COMMAND_ERROR_IS_FATAL ANY)

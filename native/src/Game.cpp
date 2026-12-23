@@ -474,6 +474,11 @@ vector<Police::Siren> Game::sirens() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
     return police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
 }
+std::optional<Police::Siren> Game::rotor() const {
+    const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
+    const float height = walking ? footHeight(position()) : driver.car.height;
+    return police.rotor(position(), height, heading(viewAngle()), velocity);
+}
 Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)

@@ -103,9 +103,12 @@ export async function loadOfficerModels(): Promise<void> {
   );
 }
 
-/** 夏服 from June to September (警察官の服制に関する規則 第3条), else the 合・冬 dress. */
+/** The months (1–12) of the 夏服 (警察官の服制に関する規則 第3条): June to September. */
+const SUMMER_MONTHS = { from: 6, to: 9 } as const;
+
+/** 夏服 from June to September, else the 合・冬 dress. */
 export function dressFor(month: number, traffic: boolean): OfficerDress {
-  const isSummer = month >= 6 && month <= 9;
+  const isSummer = month >= SUMMER_MONTHS.from && month <= SUMMER_MONTHS.to;
   if (isSummer) return "summer";
   return traffic ? "traffic" : "patrol";
 }

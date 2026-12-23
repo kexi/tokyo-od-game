@@ -543,11 +543,12 @@ float doppler(Point source, Point sourceVelocity, Point listener, Point listener
                       DOPPLER_MAX);
 }
 
-SirenVoice::SirenVoice(float sampleRate) : rate(sampleRate) {
+SirenVoice::SirenVoice(float sampleRate, bool rotor) : rate(sampleRate), steady(rotor) {
     // The Audio EQ Cookbook's low-pass, as WebAudio's BiquadFilterNode computes it. Q is WebAudio's default
     // of 1, which it reads in dB for a low-pass. Why not read Q from the TS: spatialAudio.ts leaves it at the
     // node's default, a WebAudio constant no source file names.
-    const float w0 = 2 * std::numbers::pi_v<float> * SIREN_CUTOFF_HZ_tone / sampleRate;
+    const float cutoff = rotor ? SIREN_CUTOFF_HZ_rotor : SIREN_CUTOFF_HZ_tone;
+    const float w0 = 2 * std::numbers::pi_v<float> * cutoff / sampleRate;
     const float q = std::pow(10.f, 1.f / 20);
     const float alpha = std::sin(w0) / (2 * q);
     const float cosine = std::cos(w0);
@@ -560,7 +561,7 @@ SirenVoice::SirenVoice(float sampleRate) : rate(sampleRate) {
 }
 
 float SirenVoice::next(float dopplerFactor) {
-    const float hz = sirenHz(t) * dopplerFactor;
+    const float hz = (steady ? ROTOR_TONE_HZ : sirenHz(t)) * dopplerFactor;
     phase += hz / rate;
     phase -= std::floor(phase);
     const float x = phase < .5f ? 1.f : -1.f;
