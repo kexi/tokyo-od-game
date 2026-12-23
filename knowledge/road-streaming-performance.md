@@ -42,6 +42,9 @@ sources:
   - id: qa
     resource: ../scripts/qa/perf-road-streaming.mjs, ../scripts/qa/perf-road-worker.mjs
     title: 反映終了後までフレームを計測する手順
+  - id: frame-share
+    resource: ../src/game/frameWork.ts, ../tests/frameWork.test.ts
+    title: 走行中の 1 フレームの量（2026-12-24）
   - id: covered
     resource: warp-arrival.md, ../src/game/frameWork.ts, ../tests/frameWork.test.ts, ../.qa/perf/2026-12-06T20-53-05-572Z-streaming/report.json
     title: 移動・スタートの読み込み画面の下の急ぎモードと、その後の perf-road-streaming（ローカル保存）
@@ -85,6 +88,15 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 
 移動先の座標系で道路網を入れ直す install は、4 ms のスライスで 143〜212 回 yield し、着地を median 19.1 s まで待たせていた。急ぎモードでは 19〜27 回になり、原点変更は median 2.9 s で終わる（負荷 30〜61 の同じマシンで交互に 3 組）。覆いの外では動作を変えていない。変更後の perf-road-streaming（UTC 2026-12-06T20:53 の `20-53-05`、負荷約 56）での yield 数は、通常更新 134〜148 回、原点変更 141 回。2 つのワープ（未読込地域、古いワープの上書き）は覆いの下で 24 / 19 回だった。例外・道路処理失敗・スキーマエラーは 0 件。coldWarp の最長 1016.6 ms は、覆いの下での仕上げの最初の描画（新しい街の GPU 初回処理）で、画面には出ない。このスクリプトの計測窓は覆いの間も含むため、ワープの最長フレームは以前の値と比べられない。[^covered]
 
+# 走行中の 1 フレームの量（2026-12-24 追記）
+
+走行中の組み立てが、60 fps で走れる通りを 30 fps に落としうる決め方が 2 つあったので直した。[^frame-share]
+
+- **長いフレームの割合は、長いままの時だけ使う**: 道路網の組み立てと舗装は、長いフレームの 4 分の 1（最大 24 ms）まで使ってよい（`LOAD_FRAME_SHARE`）。前は、何かで 1 フレーム落ちて 33 ms になると、次のスライスが 4 → 8 ms に伸び、そのスライスのせいで次も落ち、読み込みが終わるまで 30 fps に留まった。今は、4 ms のままで長いフレーム（20 ms 超）が 3 回続いた時だけ割合を使い、30 フレームごとに 4 ms へ戻して確かめ直す。
+- **同じフレームの仕事は、予算を分け合う**: 道路網・床版・遠くの灯り・標識の面は、それぞれが `FrameWork` を持ち、重なると 1 フレームに 4 ms ずつ使っていた。今は合わせて 4 ms。先に始まった物が大半を使い、ほかも 1 ms は進むので、止まる物は無い。
+
+テストの作り物の 60 Hz の画面（ゲーム自体が 11 ms）では、1 回の長いフレームの後、前は落ち続け、今はその 1 回だけ。[^frame-share] 実際の街での効きと、読み込みが終わるまでの時間は、Mac でこれから測る。
+
 # 正しさと見つかった不具合
 
 全体945テスト、型チェック、lint、本番buildを実行。HTTPログテストはsandbox内のlistenが拒否されるため、localhostへlistenできる環境で実行する。Rapierの実形状で、原点変更後の高さ・衝突形状のhandleの維持、歩道の穴、準備中の旧歩道の高さ、複数コライダーへの分割後の描画との一致を検証した。駐車車両の移動済み位置と衝突形状の再利用、新しい車を描画フレームへ分けることも検証した。[^tests]
@@ -118,3 +130,5 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 [^production-workers]: 本番buildの配信サブパスでDEM Workerを起動して解析
 
 [^covered]: 読み込み画面の下の急ぎモード（32 ms、強制 yield を無視）と、変更後の perf-road-streaming
+
+[^frame-share]: 走行中の 1 フレームの量の実装とテスト
