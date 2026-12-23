@@ -82,6 +82,12 @@ export const PATROL_PAINT = 0xf4f4f2;
 export const CRUISE = { nearM: 300, farM: 900, reachM: 900 } as const;
 /** Within this many metres of the route's end it picks the next street to patrol to. */
 export const CRUISE_ARRIVED_M = 20;
+/**
+ * A unit that found no way to its next street, or none worth driving, looks for another after this long
+ * (ms). Why not at once: from a street that leads nowhere nearly every one is out of reach, and one unit
+ * asked up to 25 times a second, 919 times in three minutes of 銀座 for 7 routes.
+ */
+const CRUISE_RETRY_MS = 2000;
 /** How long (ms) a unit released after a stop drives on as leaving before it patrols again. */
 export const LEAVE_MS = 20000;
 /** A 白バイ's physics body: half its width and half its length (m). */
@@ -121,6 +127,8 @@ export class PolicePatrol {
   releasedAt: number | null = null;
   /** Where the last way of a pursuit was planned to. */
   private readonly chaseGoal = new Vector3(Infinity, 0, 0);
+  /** No next street is looked for before this (the game's clock, ms). */
+  private cruiseAgainAt = -Infinity;
   /** A newly placed car with no legal route goes off duty after the asynchronous reply. */
   routeUnavailable = false;
 
@@ -359,7 +367,10 @@ export class PolicePatrol {
     if (this.state === "cruising" || this.state === "leaving") {
       const isArrived =
         !this.driver.planning && (!this.driver.route || this.driver.remaining < CRUISE_ARRIVED_M);
-      if (isArrived) this.cruise(world, player.position);
+      if (isArrived && now >= this.cruiseAgainAt) {
+        this.cruiseAgainAt = now + CRUISE_RETRY_MS;
+        this.cruise(world, player.position);
+      }
     }
     this.car.setCoasting(!ground.hasCollider);
     const pose = { position: this.car.position(), yaw: this.car.yaw(), speed: this.car.forwardSpeed() };

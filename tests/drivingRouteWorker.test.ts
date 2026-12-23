@@ -340,6 +340,51 @@ describe("driver waiting for a route", () => {
   });
 });
 
+describe("a patrol looking for its next street", () => {
+  it("does not ask again on every reply that there is no way", async () => {
+    await RAPIER.init();
+    const { PolicePatrol } = await import("../src/game/policePatrol");
+    // One street to stand on, and one 400 m off that nothing leads to.
+    const lines: RoadLine[] = [
+      { coords: [139.76, 35.68, 139.76, 35.6802], kind: "local", width: 8, oneway: 0 },
+      { coords: [139.7645, 35.68, 139.7645, 35.682], kind: "local", width: 8, oneway: 0 },
+    ];
+    const graph = new RoadGraph(lines, frame);
+    const { world: base } = fixture();
+    let asked = 0;
+    const planner = {
+      plan: async () => {
+        asked++;
+        return null;
+      },
+      cancel() {},
+    } as unknown as DrivingRoutePlanner;
+    const world: DriveWorld = { ...base, graph, planner };
+    const unit = new PolicePatrol(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      () => 0,
+      () => 0,
+    );
+    const driver = (unit as unknown as { driver: AutoDriver }).driver;
+    const { pos, dir } = graph.sample(graph.segments[0], 5);
+    const yaw = Math.atan2(dir.x, dir.z);
+    unit.car.teleport(pos.clone(), yaw);
+    driver.place(pos.clone(), yaw);
+    // Ten metres of a way left: it has as good as arrived.
+    driver.plan({ ...world, planner: undefined }, graph.sample(graph.segments[0], 15).pos);
+    const player = { position: pos.clone(), speed: 0 };
+    for (let step = 0; step < 600; step++) {
+      unit.update(1 / 60, world, { hasCollider: false, night: false }, player, (step * 1000) / 60);
+      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    // Ten seconds, one every two.
+    expect(asked).toBe(5);
+    unit.dispose();
+  });
+});
+
 describe("a patrol closing in on the car it chases", () => {
   let PolicePatrol: typeof import("../src/game/policePatrol").PolicePatrol;
   // The module import is slow under load; inside the test it ate the 5 s test limit once.
