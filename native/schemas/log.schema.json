@@ -1778,6 +1778,12 @@
       "minimum": 0
     },
     "streets": {
+      "description": "closures_implausible_share: the streets counted; police_spawn_missed: the streets a patrol could have come on (SPAWN's distance, width and length).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "tries": {
+      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), every one taken or without a route.",
       "type": "integer",
       "minimum": 0
     },
@@ -2352,6 +2358,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["police_spawn_missed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tries", "streets", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["police_route"]
         },
         "level": {
@@ -2369,7 +2386,7 @@
           "const": "info"
         },
         "reason": {
-          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned; stuck: stood BLOCKED_GIVE_UP s again after planning anew from where it stood (not at a stop line); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned; stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
           "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
         }
       },

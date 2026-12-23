@@ -313,6 +313,10 @@ void Game::setGraphics(const GraphicsSettings& next) {
 void Game::resetTraffic() {
     const auto began = std::chrono::steady_clock::now();
     const auto density = trafficDensity(prefs.graphics);
+    // Traffic::reset empties the police units' routes whatever called it (the 車・歩行者 switch, the
+    // density, R, changeCity): each plans again to the street it was heading for, as after a new survey.
+    // Why not leave it to the arrival that follows: that draws another street from the police's sequence.
+    police.cityChanged(traffic);
     traffic.reset(*city, trafficPlayer(), environment.buses, density);
     log("traffic_spawned", {{"trafficDensity", string(prefs.graphics.value("traffic"))},
                             {"carShare", density.cars},

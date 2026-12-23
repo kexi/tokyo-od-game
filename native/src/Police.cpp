@@ -1,6 +1,7 @@
 #include "Police.hpp"
 #include "Data.hpp"
 #include <chrono>
+#include <string_view>
 #include <utility>
 
 namespace tokyo {
@@ -244,7 +245,9 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
         if (gap > SPAWN_nearM && gap < SPAWN_farM)
             streets.push_back(mid);
     }
+    int tries = 0;
     for (int attempt = 0; attempt < int(SPAWN_TRIES) && !streets.empty(); ++attempt) {
+        ++tries;
         const auto& mid = streets[draw() % streets.size()];
         const auto& road = roads[size_t(mid.road)];
         const int sign = wayOn(road, draw());
@@ -276,6 +279,10 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
         logRoute(units.back(), *world.traffic.find(id), true, routeUs);
         return id;
     }
+    // Every spot taken or without a route: the step still paid for the tries' planDrive, which no
+    // police_spawn carries.
+    log("police_spawn_missed",
+        {{"tries", tries}, {"streets", streets.size()}, {"durationUs", microsSince(began)}});
     return std::nullopt;
 }
 
@@ -386,16 +393,41 @@ void Police::update(const World& world) {
         // standing as long again without having got its own length away, it goes off duty. Why not leave
         // it to the town's 70 s prune: the units are kept from it, and one stuck behind a car that never
         // moves (or against a wall the planner's body passes) would stand there until the player drove
-        // 1100 m away. Why not at a stop line: Web's blockedFor counts a leader it may not pass, never a
-        // red. Why the distance and not whether it moved at all: a car that inches on and jams on the
-        // same wall would plan again every BLOCKED_GIVE_UP s for good.
-        const bool atLine = car->guide.stoppingFor >= 0;
-        const bool stuck = car->wait > BLOCKED_GIVE_UP && !atLine;
+        // 1100 m away. Why the distance and not whether it moved at all: a car that inches on and jams on
+        // the same wall would plan again every BLOCKED_GIVE_UP s for good.
+        // Only the standing a light that is not green leaves unexplained counts (Web's blockedFor counts
+        // a leader it may not pass, never a red). Why not every stop line ahead (Guidance::stoppingFor
+        // alone): it stays set for an unpassed 一時停止 within 65 m whatever holds the car, so a unit
+        // blocked there stood for good. Why not Driver::wait less what it stood at the last red: wait runs
+        // on until the car moves, and a car jammed within 65 m of a light whose green is under
+        // BLOCKED_GIVE_UP never stood that long since a red; the greens it stands through add up instead.
+        const auto& graph = world.city.graph;
+        const int stopId = car->guide.stoppingFor;
+        const bool hasStop = stopId >= 0 && size_t(stopId) < graph.stops.size();
+        const auto* stop = hasStop ? &graph.stops[size_t(stopId)] : nullptr;
+        const bool signalled = stop && stop->signal >= 0 && size_t(stop->signal) < graph.signals.size();
+        const bool atRed =
+            signalled && graph.signals[size_t(stop->signal)].lamp(stop->dir, now) != Lamp::Green;
+        const bool movedOn = car->wait < unit.countedWait;
+        if (movedOn)
+            unit.blockedFor = 0;
+        else if (!atRed)
+            unit.blockedFor += car->wait - unit.countedWait;
+        unit.countedWait = car->wait;
+        const bool stuck = unit.blockedFor > BLOCKED_GIVE_UP;
         if (engaged)
             continue;
         const bool stillThere =
             unit.stuckAt && distance(car->pose.p, *unit.stuckAt) < 2 * car->dimensions().halfLength;
-        if (stuck && stillThere) {
+        // Not off duty before the player's eyes (LINGER.nearM and in view, as main.ts lets a lingering
+        // unit go only once unseen), nor while the player's own car is what holds it: the Web's patrol
+        // never vanishes there, and the player will move. It plans again instead.
+        const float gap = distance(car->pose.p, focus);
+        const bool behind = dot(car->pose.p - focus, heading(world.user.car.yaw)) < 0;
+        const bool inView = gap < LINGER_nearM && !behind;
+        const bool heldByPlayer = std::string_view(car->constraint) == "player";
+        const bool mayGo = !inView && !heldByPlayer;
+        if (stuck && stillThere && mayGo) {
             offDuty(world.traffic, i, "stuck");
             continue;
         }
@@ -403,6 +435,8 @@ void Police::update(const World& world) {
         if (!wantsRoute || planned)
             continue;
         planned = true;
+        // planTo starts the car's wait afresh, and so the count.
+        unit.blockedFor = unit.countedWait = 0;
         const auto began = Clock::now();
         const auto goal = unit.cruiseTarget;
         const bool replanning = std::exchange(unit.replan, false);

@@ -36,6 +36,10 @@ class Police {
         // Where it planned again after standing BLOCKED_GIVE_UP s (autoDriver.ts rerouted): standing that
         // long once more within its own length of it, it goes off duty.
         std::optional<Point> stuckAt;
+        // Seconds stood since it last moved or planned, but for the time a light that is not green held it
+        // (autoDriver.ts blockedFor counts a leader it may not pass, never the red), and the
+        // Traffic::Driver::wait it was counted up to.
+        float blockedFor = 0, countedWait = 0;
         // The ledger's ids of what it saw and will ticket.
         vector<int> seen;
     };
@@ -84,7 +88,8 @@ class Police {
     // When the next patrol is due (game seconds); none until the first update after enabling.
     std::optional<float> dueAt;
     uint32_t draw() { return hash32(++sequence + 0x9e3779b9u); }
-    // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route.
+    // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route
+    // (logged police_spawn_missed with the time the tries took).
     std::optional<int> spawnPatrol(const World& world, Kind kind);
     // A street to patrol toward and the route there; false when none can be planned. `logged` false
     // leaves police_route to the caller (a spawn's candidate that may not come).
