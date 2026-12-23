@@ -528,7 +528,7 @@ struct Overlay::Painter {
         namespace text = pursuit::text;
         const float size = rules::GUIDE_PANEL_fontSize;
         const float width = std::min(rules::GUIDE_PANEL_width, w - rules::GUIDE_PANEL_margin);
-        const float padX = rules::GUIDE_PANEL_padX, padY = rules::GUIDE_PANEL_padY;
+        const float padX = rules::PANEL_padX, padY = rules::PANEL_padY;
         // The line height is the Mac's: the Web's is the browser's `normal` for its font, which no rule
         // names.
         const float lineHeight = std::round(size * 1.5f);
@@ -550,7 +550,7 @@ struct Overlay::Painter {
         }
         const float height = 2 * padY + lineHeight * float(rows.size() + 1) + rules::GUIDE_HEADER_below;
         const Rect r{w * .5f - width / 2, std::max(top, rules::GUIDE_PANEL_top), width, height};
-        plate(r, rules::GUIDE_PANEL_radius, .87f);
+        plate(r, rules::PANEL_radius, .87f);
         float y = r.y + padY + size;
         paint.text(text::stop_guide_title, r.x + padX, y, size, white, Font::Strong, Start, textWidth);
         y += lineHeight + rules::GUIDE_HEADER_below;
@@ -570,12 +570,14 @@ struct Overlay::Painter {
             return;
         const auto& s = *game.police.stop;
         const float width = std::min(rules::DIALOGUE_PANEL_width, w - rules::DIALOGUE_PANEL_margin);
-        // The panel's padding, the line's type and the buttons' height are the Mac's (the Web takes them from
-        // its .panel and buttons in general, not from #stop-dialogue's rules).
-        constexpr float pad = 14, lineSize = 16, buttonH = 38;
+        // Its box is a .panel, as the guide's (padding and corner). The line's type and the buttons' height
+        // are the Mac's: the Web's come from the body's type and its buttons in general, which no rule of the
+        // pursuit names.
+        const float padX = rules::PANEL_padX, padY = rules::PANEL_padY;
+        constexpr float lineSize = 16, buttonH = 38;
         const float speakerSize = rules::DIALOGUE_SPEAKER_fontSize;
         const float lineHeight = std::round(lineSize * rules::DIALOGUE_LINE_height);
-        const float textWidth = width - 2 * pad;
+        const float textWidth = width - 2 * padX;
         const auto lines = Canvas::breakLines(s.line, textWidth, lineSize);
         const auto shotId = game.police.offenceShot(game);
         const auto* shotRecord = shotId ? game.ticket(*shotId) : nullptr;
@@ -586,35 +588,35 @@ struct Overlay::Painter {
                                           float(std::max<size_t>(1, CGImageGetWidth(picture)))
                                     : 0;
         const float shotSpace = picture ? shotH + rules::DIALOGUE_SHOT_below : 0;
-        const float height = pad + speakerSize + rules::DIALOGUE_LINE_above +
+        const float height = padY + speakerSize + rules::DIALOGUE_LINE_above +
                              lineHeight * float(lines.size()) + rules::DIALOGUE_LINE_below + shotSpace +
-                             buttonH + pad;
+                             buttonH + padY;
         const Rect r{w * .5f - width / 2, h - rules::DIALOGUE_PANEL_bottom - height, width, height};
         const bool polite = pursuit::politeAtWindow(s.verdict, s.windowOpened, s.fled);
         const auto tone = pursuit::toneOf(s.fled, polite);
-        plate(r, 12, .9f);
+        plate(r, rules::PANEL_radius, .9f);
         if (tone != pursuit::Tone::plain)
             paint.border(r,
                          tone == pursuit::Tone::kind ? rules::DIALOGUE_TONE_kind : rules::DIALOGUE_TONE_stern,
-                         1, 1, 12);
-        float y = r.y + pad + speakerSize;
-        paint.text(s.speaker, r.x + pad, y, speakerSize, accent, Font::Strong, Start, textWidth);
+                         1, 1, rules::PANEL_radius);
+        float y = r.y + padY + speakerSize;
+        paint.text(s.speaker, r.x + padX, y, speakerSize, accent, Font::Strong, Start, textWidth);
         y += rules::DIALOGUE_LINE_above;
         for (const auto& line : lines) {
             y += lineHeight;
-            paint.text(line, r.x + pad, y - lineHeight * .3f, lineSize, white, Font::Normal, Start,
+            paint.text(line, r.x + padX, y - lineHeight * .3f, lineSize, white, Font::Normal, Start,
                        textWidth);
         }
         y += rules::DIALOGUE_LINE_below;
         if (picture) {
-            const Rect shot{r.x + pad, y, shotW, shotH};
+            const Rect shot{r.x + padX, y, shotW, shotH};
             paint.save();
             paint.clip(shot, rules::DIALOGUE_SHOT_radius);
             paint.picture(picture, shot, 1);
             paint.restore();
             y += shotSpace;
         }
-        float x = r.x + pad;
+        float x = r.x + padX;
         for (size_t i = 0; i < step->choices.size(); ++i) {
             const string label =
                 string(Police::label(step->choices[i])) + (i == 0 ? rules::PRIMARY_CHOICE_SUFFIX : "");

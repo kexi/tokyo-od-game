@@ -2269,6 +2269,21 @@ void checkStopScene(const Catalog& catalog) {
         const auto standing = officerDrawn(game);
         require(standing && std::abs(standing->height - car.height) < .5f,
                 ("and stands at the window on the " + at).c_str());
+        // Answered to its end, the patrol car is sent off as leaving and drives on along the car's road (no
+        // street to patrol to is reached from it here), not off duty behind the car on the next step; within
+        // LINGER.afterMs nothing takes it yet.
+        const LogCapture log;
+        require(answerStop(game, 60), "the fixture: the stop answered to its end");
+        run(game, 1);
+        const auto* sent = game.police.unit(unitId);
+        const auto* sentCar = sent ? Police::carOf(game.traffic, *sent) : nullptr;
+        require(sent && sentCar && sent->state == Police::State::leaving &&
+                    log.rows("police_off_duty").empty(),
+                ("after the stop the patrol car stays on the " + at + " as leaving").c_str());
+        const auto routes = log.rows("police_route");
+        require(std::abs(sentCar->pose.height - car.height) < .5f && !sentCar->guide.route.empty() &&
+                    !routes.empty() && routes.back().value("followed", false),
+                ("with the " + at + "'s own road ahead as its route").c_str());
     };
     ownLevel(8, 1, "deck");
     ownLevel(-6, -1, "underpass");

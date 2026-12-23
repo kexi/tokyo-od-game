@@ -452,8 +452,13 @@
       "type": "string"
     },
     "planned": {
-      "description": "police_route: the route reaches the street to patrol to and can be driven; false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later.",
+      "description": "police_route: the route reaches the street to patrol to and can be driven (or, with followed, the unit's own road ahead is long enough to drive); false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later. On a road off the ground (a deck, an underpass) a false is followed by a followed route along that road.",
       "type": "boolean"
+    },
+    "followed": {
+      "description": "police_route: the route is the unit's own road ahead on its layer (Police::driveAlong), taken where no street to patrol to could be planned from a road off the ground; absent for a way to a street.",
+      "type": "boolean",
+      "const": true
     },
     "steps": {
       "type": "integer"

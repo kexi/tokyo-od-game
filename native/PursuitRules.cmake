@@ -290,6 +290,25 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read STOP_LINE_NONE from pursuitDirector.ts")
 endif()
 string(APPEND pursuitHeader "inline constexpr char STOP_LINE_NONE[] = \"${CMAKE_MATCH_1}\";\n")
+# CHOICE_KEY: each answer's label is the message stop.choice.<id>, in pursuit::Choice's order (Pursuit.hpp),
+# which Police::label follows as text::stop_choice_<id>. Why a check, not the table generated: the enum and
+# the switch are the Mac's own, and the build stops here if the Web's pairs or order change.
+pursuit_block(choiceKeys directorTs CHOICE_KEY "{" "}")
+string(REGEX MATCHALL "[A-Za-z]+: \"[^\"]+\"" choicePairs "${choiceKeys}")
+set(rest "${choiceKeys}")
+set(choiceIds "")
+foreach(pair IN LISTS choicePairs)
+    string(REPLACE "${pair}" "" rest "${rest}")
+    string(REGEX MATCH "^([A-Za-z]+): \"([^\"]+)\"$" found "${pair}")
+    if(NOT CMAKE_MATCH_2 STREQUAL "stop.choice.${CMAKE_MATCH_1}")
+        message(FATAL_ERROR "CHOICE_KEY in pursuitDirector.ts no longer labels ${CMAKE_MATCH_1} stop.choice.${CMAKE_MATCH_1}")
+    endif()
+    list(APPEND choiceIds "${CMAKE_MATCH_1}")
+endforeach()
+set(macChoices openWindow showLicence watch seen agree disagree understood next thanks)
+if(NOT rest MATCHES "^[ \r\n,]*$" OR NOT choiceIds STREQUAL macChoices)
+    message(FATAL_ERROR "CHOICE_KEY in pursuitDirector.ts is no longer ${macChoices} (read: ${choiceIds}, left: ${rest})")
+endif()
 
 # ---- main.ts stopSite: how far from the car the street a pull-over is judged on may lie.
 read_rules(mainTs main)
@@ -554,15 +573,16 @@ string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_top = float(${CM
     "inline constexpr float GUIDE_PANEL_width = float(${CMAKE_MATCH_2});\n"
     "inline constexpr float GUIDE_PANEL_margin = float(${CMAKE_MATCH_3});\n"
     "inline constexpr float GUIDE_PANEL_fontSize = float(${CMAKE_MATCH_4});\n")
-# Its box is a .panel (the corner, and the padding above and beside), the title the gap under it.
+# Its box and the dialogue's are a .panel (the corner, and the padding above and beside); the guide's title
+# the gap under it.
 string(REGEX MATCH "\n[.]panel [{][^}]*border-radius: ([0-9]+)px;[ \r\n]*padding: ([0-9]+)px ([0-9]+)px;[ \r\n]*[}]"
     found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read .panel from style.css")
 endif()
-string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_radius = float(${CMAKE_MATCH_1});\n"
-    "inline constexpr float GUIDE_PANEL_padY = float(${CMAKE_MATCH_2});\n"
-    "inline constexpr float GUIDE_PANEL_padX = float(${CMAKE_MATCH_3});\n")
+string(APPEND pursuitHeader "inline constexpr float PANEL_radius = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float PANEL_padY = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float PANEL_padX = float(${CMAKE_MATCH_3});\n")
 string(REGEX MATCH "\n#stop-guide header [{][ \r\n]*font-weight: [0-9]+;[ \r\n]*margin-bottom: ([0-9]+)px;" found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-guide header from style.css")

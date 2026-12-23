@@ -254,7 +254,7 @@ class Police {
     static const char* name(pursuit::StepId step);
     static const char* name(pursuit::Choice choice);
     static const char* name(pursuit::Issue issue);
-    // A choice's words on its button (CHOICE_KEY).
+    // A choice's words on its button (CHOICE_KEY, whose pairs and order PursuitRules.cmake checks).
     static std::string_view label(pursuit::Choice choice);
     // The helicopter's rotor heard at `listener` (`listenerY` m up) moving `velocity` with the camera along
     // `facing` (a siren's fields, unit 0), none while it is away.
@@ -317,6 +317,9 @@ class Police {
     // Mac's own (the Web asks its worker every CHASE_REPLAN.everyMs whatever the goal did). Why not 0: a car
     // held on the handbrake settles by millimetres, and each would buy a plan.
     static constexpr float chaseGoalStillM = .5f;
+    // Metres of its own road a unit is sent along (placeNear, driveAlong): the Mac's, as the town's cars'
+    // (Traffic::spawn); the Web's patrol never drives a road it did not plan.
+    static constexpr float followM = 450;
     // The police's own draws, apart from Traffic::sequence so a unit never moves the town's cars.
     uint32_t sequence = 0;
     // When the next patrol is due (game seconds); none until the first update after enabling.
@@ -334,7 +337,16 @@ class Police {
     // A street to patrol toward and the route there; false when none can be planned. `logged` false
     // leaves police_route to the caller (a spawn's candidate that may not come).
     bool cruise(const World& world, Unit& unit, Traffic::Driver& car, bool logged = true);
-    static void logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs);
+    // followed: the route is the unit's own road ahead (driveAlong), not a way to a street to patrol to.
+    static void logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs,
+                         bool followed = false);
+    // The road ahead of the car on `layer`, `followM` long at most, installed as its route (a placed unit's,
+    // or one with no street to patrol to on a road off the ground); its length, 0 when none. The through
+    // roads only (Graph::follow's continuous), or with anyWay the best aligned road on where they end.
+    static float driveAlong(const World& world, Traffic::Driver& car, Point dir, int layer,
+                            bool anyWay = false);
+    // The layer (Road::layer) of the road the car stands on.
+    static int layerUnder(const World& world, const Traffic::Driver& car);
     bool clearAt(const World& world, Point p, Point dir, const Traffic::Driver& body) const;
     int addCar(const World& world, Kind kind, Point p, float height, float yaw);
     void offDuty(Traffic& traffic, size_t index, const char* reason);
