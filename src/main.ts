@@ -274,6 +274,8 @@ import {
   PATROL_EVERY_MS,
   PATROL_FIRST_MS,
   PolicePatrol,
+  SPAWN_CLEAR_M,
+  SPAWN_TRIES,
   patrolKind as drawPatrolKind,
   type PatrolKind,
 } from "./game/policePatrol";
@@ -6734,10 +6736,10 @@ async function main(): Promise<void> {
   const spawnPatrol = (kind: PatrolKind, near: Vector3): PolicePatrol | null => {
     const tw = taxiWorld();
     if (!tw || !roadGraph) return null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < SPAWN_TRIES; attempt++) {
       const unit = new PolicePatrol(scene, world, (x, z) => groundY(x, z), gameNow, kind);
       // Disposed in the same frame, before the physics steps, when the spot is taken.
-      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, 8, unit);
+      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, SPAWN_CLEAR_M, unit);
       if (isPlaced) {
         patrols.push(unit);
         return unit;

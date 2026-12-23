@@ -412,6 +412,10 @@
     "length": {
       "type": "number"
     },
+    "planned": {
+      "description": "police_route: the route reaches the street to patrol to and can be driven; false, the unit draws another street next or goes off duty (no_route).",
+      "type": "boolean"
+    },
     "steps": {
       "type": "integer"
     },
@@ -2350,7 +2354,7 @@
           "const": "info"
         }
       },
-      "required": ["unitId", "unitKind", "length", "durationUs"]
+      "required": ["unitId", "unitKind", "length", "planned", "durationUs"]
     },
     {
       "properties": {
@@ -2361,8 +2365,8 @@
           "const": "info"
         },
         "reason": {
-          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned; lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
-          "enum": ["far", "no_route", "lingering", "cleared"]
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned; stuck: stood BLOCKED_GIVE_UP s again after planning anew from where it stood (not at a stop line); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
         }
       },
       "required": ["unitId", "unitKind", "reason"]

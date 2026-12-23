@@ -268,12 +268,13 @@ add_test(NAME pilot-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoO
     "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-logs/latest.jsonl"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-trace PROPERTIES DEPENDS pilot-ginza)
-# The same two trips with the patrols coming by (ginza-police.jsonl): the pilot still arrives both ways
-# with no contact and no violation while the units spawn, cruise and go off duty around it.
+# The same two trips with the patrols on (ginza-police.jsonl, police still enabled at each arrival): the
+# pilot arrives both ways with no contact and no violation, and patrols did come by (MIN_POLICE_SPAWNS;
+# the bundled roads' patrols rarely meet the pilot, the saved tiles' check-mac-police-routes does).
 add_test(NAME pilot-ginza-police COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/ginza-police.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-police-logs")
 add_test(NAME pilot-police-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE:TokyoOpenDrive>"
-    "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-police-logs/latest.jsonl"
+    "-DLOG=${CMAKE_CURRENT_BINARY_DIR}/pilot-police-logs/latest.jsonl" -DMIN_POLICE_SPAWNS=8
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-police-trace PROPERTIES DEPENDS pilot-ginza-police)
 

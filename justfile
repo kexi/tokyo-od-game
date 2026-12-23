@@ -64,6 +64,13 @@ check-mac-routes tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/city-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
 
+# 保存済み地図で巡回車ありの東京駅・銀座の往復を走り、到着・接触・違反と巡回車の出現数を検査する
+check-mac-police-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza-police.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/police-routes >.qa/mac/police-routes.jsonl
+    @out/drive --check-schema response .qa/mac/police-routes.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/police-routes/latest.jsonl -DMIN_POLICE_SPAWNS=6 -P native/tests/CheckRoute.cmake
+
 # 小雨・雨の各10経路で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
 check-mac-weather tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DTILES={{ quote(tiles) }} -P native/tests/CheckWeather.cmake

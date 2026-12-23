@@ -123,9 +123,15 @@ endif()
 
 # ---- policePatrol.ts (with the units' coming and going main.ts updatePolice reads from it)
 foreach(key UNMARKED_TAIL_MS SIGHT SIGHT_NEAR FIELD_DEG LOST STOPPED CALLOUT_EVERY MAX_PATROLS PATROL_FIRST_MS
-        PATROL_EVERY_MS OFF_DUTY_M CRUISE_ARRIVED_M LEAVE_MS)
+        PATROL_EVERY_MS OFF_DUTY_M CRUISE_ARRIVED_M LEAVE_MS SPAWN_TRIES SPAWN_CLEAR_M)
     pursuit_number(patrolTs ${key})
 endforeach()
+# The car's colour `const PATROL_PAINT = 0xf4f4f2;` as the unsigned rgb() takes.
+string(REGEX MATCH "const PATROL_PAINT = (0x[0-9a-fA-F]+);" found "${patrolTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PATROL_PAINT from policePatrol.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned PATROL_PAINT = ${CMAKE_MATCH_1}u;\n")
 foreach(table PATROL_KIND_AT LINGER SPAWN CRUISE BIKE_BODY)
     pursuit_object(patrolTs ${table} ${table})
 endforeach()

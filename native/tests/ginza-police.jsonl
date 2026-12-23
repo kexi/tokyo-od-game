@@ -21,6 +21,7 @@
 {"op":"expect","path":"/distanceM","gte":1100}
 {"op":"expect","path":"/accident","eq":false}
 {"op":"expect","path":"/driver/autopilot","eq":false}
+{"op":"expect","path":"/police/enabled","eq":true}
 {"op":"reset"}
 {"op":"warp","start":1}
 {"op":"configure","police":true,"requestId":"police-on-again"}
@@ -46,5 +47,6 @@
 {"op":"expect","path":"/distanceM","gte":1100}
 {"op":"expect","path":"/accident","eq":false}
 {"op":"expect","path":"/driver/autopilot","eq":false}
+{"op":"expect","path":"/police/enabled","eq":true}
 {"op":"state","requestId":"police-at-end"}
 {"op":"shutdown"}

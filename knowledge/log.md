@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応）。引き直しても動けない巡回車を stuck で去らせる（壁に当たって 828 秒立ち続けた車の再現と、修正後に約 70 秒で去ったこと）。目的地に届かない経路を引けたと数えない。街の差し替えの後は同じ目的地へ引き直す。出現の候補の police_route を出さない。police_route の planned。SPAWN_TRIES・SPAWN_CLEAR_M・PATROL_PAINT を TS で名前付きにした。MIN_POLICE_SPAWNS と check-mac-police-routes で、警察ありの経路検査が巡回車の出現も確かめるようにした。planDrive の所要時間を測り直した
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3）。巡回するパトカー・覆面・白バイを Traffic に official で同居させ、Police.cpp が出現・巡回・離脱・赤色灯を受け持つ。Traffic::reset・tick の ambient・clearAmbient・speedFor の emergency、Surface の BeaconL・BeaconR と lights.w の 4 の倍数、chainSpans で道の中点を取る理由、planDrive の所要時間、API の police 操作と police-api・pilot-ginza-police
 - **Update**: [Mac 版の警察](mac-police.md)（③ B2）。検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れた。点数と反則金は cite で加わり、book は記録の直後に cite する形で今の挙動を保つ。Web に無い検挙者 spot（現認）を足した理由、absorb の fine: null を criminal で表すこと、`violation_cited`・`violation_noticed` と API の uncaught・pendingPoints、記録画面の状態の行、確かめた結果
 - **Update**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2 のレビュー対応）。停止中は Web の main.ts isDriving と同じく走行中の法令の検査を止めた（Web では無免許運転が計上されないことの申し送り、携帯電話・事故が残りの停止日数を上書きしうるのは Web と同じで判断待ち）。1 日の終わりを開いた直後 0.5 秒のクリックを受け付けない理由、DAYS_PER_YEAR、cmake の数の照合、`day_end_drawn` を足した。

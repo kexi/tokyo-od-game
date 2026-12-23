@@ -29,6 +29,13 @@ class Police {
         float leaveUntil = 0;
         // Where a managed unit heads (the car, or where it was last seen).
         std::optional<Point> target;
+        // The street's middle a cruising unit patrols to (policePatrol.ts cruiseTarget).
+        std::optional<Point> cruiseTarget;
+        // A new survey emptied its route: plan to cruiseTarget again before drawing another.
+        bool replan = false;
+        // It planned again after standing BLOCKED_GIVE_UP s and has not moved since (autoDriver.ts
+        // rerouted): standing that long once more, it goes off duty.
+        bool rerouted = false;
         // The ledger's ids of what it saw and will ticket.
         vector<int> seen;
     };
@@ -44,21 +51,26 @@ class Police {
         const Traffic::Player& user;
         float seconds;
     };
-    // Before the traffic moves (Game::tick): the units due come, those far go, the arrived plan on (one
-    // route a step).
+    // Before the traffic moves (Game::tick): the units due come, those far or stuck go, the arrived plan
+    // on. One route planned a step for the units on the road; a step a patrol is due tries up to
+    // SPAWN_TRIES spots instead (main.ts spawnPatrol's tries in one frame).
     void update(const World& world);
     // A unit of `kind` on the player's lane `offsetM` ahead (behind when negative), routed the player's
     // way; its id, none when the spot is taken or off the streets.
     std::optional<int> placeNear(const World& world, Kind kind, float offsetM, bool lights);
     // Every unit and its car gone (logged police_off_duty with `reason`).
     void clear(Traffic& traffic, const char* reason);
-    // A new survey numbered its roads afresh: every unit plans again from where it stands.
+    // A new survey numbered its roads afresh: every unit plans again from where it stands, to the street
+    // it was heading for.
     void cityChanged(Traffic& traffic);
     const Unit* unit(int id) const;
     Unit* unit(int id);
     // The car of a unit, null when the traffic lost it.
     static Traffic::Driver* carOf(Traffic& traffic, const Unit& unit);
     static const Traffic::Driver* carOf(const Traffic& traffic, const Unit& unit);
+    // The route to `goal` installed on the car; false when it stops short of the goal, is blocked or
+    // is too short to drive (AutoDriver.plan's answer).
+    static bool planTo(const World& world, Traffic::Driver& car, Point goal);
     // The kind for a draw in [0, 1) (policePatrol.ts patrolKind).
     static Kind kindFor(float draw);
     static const char* name(Kind kind);
@@ -72,9 +84,12 @@ class Police {
     // When the next patrol is due (game seconds); none until the first update after enabling.
     std::optional<float> dueAt;
     uint32_t draw() { return hash32(++sequence + 0x9e3779b9u); }
+    // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route.
     std::optional<int> spawnPatrol(const World& world, Kind kind);
-    // A street to patrol toward and the route there; false when none can be planned.
-    bool cruise(const World& world, Unit& unit, Traffic::Driver& car);
+    // A street to patrol toward and the route there; false when none can be planned. `logged` false
+    // leaves police_route to the caller (a spawn's candidate that may not come).
+    bool cruise(const World& world, Unit& unit, Traffic::Driver& car, bool logged = true);
+    static void logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs);
     bool clearAt(const World& world, Point p, Point dir, const Traffic::Driver& body) const;
     int addCar(const World& world, Kind kind, Point p, float height, float yaw);
     void offDuty(Traffic& traffic, size_t index, const char* reason);

@@ -60,6 +60,15 @@ export const OFF_DUTY_M = 1100;
 export const LINGER = { afterMs: 8000, nearM: 60, maxMs: 20000 } as const;
 /** Where a unit is put: a street at least this wide and long, its middle this far from the player. */
 export const SPAWN = { widthM: 5.5, lengthM: 40, nearM: 250, farM: 450 } as const;
+/** main.ts spawnPatrol: this many spots tried at once before the unit waits for the next turn. */
+export const SPAWN_TRIES = 4;
+/**
+ * A spot is taken within this many metres (horizontally) of another unit, the traffic, the player's
+ * car or the taxi (main.ts isSpotClear when a unit spawns).
+ */
+export const SPAWN_CLEAR_M = 8;
+/** The physics car's colour (the police model carries its own paint). */
+export const PATROL_PAINT = 0xf4f4f2;
 /** Where it patrols to: a street's middle this far from the unit, and within reach of the player. */
 export const CRUISE = { nearM: 300, farM: 900, reachM: 900 } as const;
 /** Within this many metres of the route's end it picks the next street to patrol to. */
@@ -123,7 +132,7 @@ export class PolicePatrol {
     this.car = new Vehicle(
       world,
       {
-        color: 0xf4f4f2,
+        color: PATROL_PAINT,
         halfWidth: isBike ? BIKE_BODY.halfWidth : undefined,
         halfLength: isBike ? BIKE_BODY.halfLength : undefined,
       },
