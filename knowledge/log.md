@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-24
+
+- **Create**: [Mac 版のバスの通行帯（専用通行帯・優先通行帯）](mac-bus-lane-law.md)（b10）。専用通行帯（1112）と優先通行帯（24）の判定、自動運転が有効な時間に車線 1 を取る車線の計画（`RouteLanes::busLanesAt`）、計画が避けた区間を通行帯違反に数えない `Route::busHeld`、優先通行帯で出る形を採らなかった理由、Web と違う所、日本橋浜町の走行を足した check-mac-routes の結果。
+
 ## 2026-12-23
 
 - **Update**: [Mac 版の車線の計画と通行帯違反](mac-lane-plan.md) を 12 回目のレビューで直した（b9）。区間の後の保持を `Route::rightHeld` に入れるのは Web と同じく次の曲がりまでに移る余地が無い時（`roomAfter < need`、長さは need + TURN_ROOM 未満）だけにし、native だけの `lands` で次の曲がりまで保つ所は通行帯違反の判定に数えさせる（作った道で 1,019 m が判定されていなかった）。check-mac-trips に範囲が判定を外した距離（`furthestRightHeldM`、先の曲がりの向きで分ける）と上限を足し、lint-mac の FloatLoopCounter を直した。（訂正）`process:lint-mac-b9-r11` はコミットしたツリーで成り立たなかったので外した。1-149 の「原因は見ていない」に訂正を付け、出発地 0 の計画上 43 m を 0-407（区間の後の保持で右端から左折）と書き直した。

@@ -769,6 +769,8 @@ struct Game {
     HornLaw hornLaw;
     // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
     LaneUseLaw laneUseLaw;
+    // 路線バス等専用通行帯・優先通行帯: since when the car has kept to the bus lane (LanePlan.hpp).
+    BusLaneLaw busLaneLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
@@ -817,6 +819,9 @@ struct Game {
     void checkOvertaking(const Match& m, bool jumped);
     // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
     void checkLaneUse(const Match& m);
+    // 路線バス等専用通行帯 and 優先通行帯 on the road `m` (lawRoad), against the next turn of the route being
+    // followed and the traffic's buses.
+    void checkBusLanes(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.

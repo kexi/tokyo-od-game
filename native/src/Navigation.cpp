@@ -817,7 +817,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         const bool isWalled = lanes.leftmostTo && wall != steps.end();
         auto turns = routeTurns(*this, tried);
         const auto plan = planLanes(*this, steps, start.along, end, turns, settled ? nearest : inLane,
-                                    isWalled ? std::optional(size_t(wall - steps.begin())) : std::nullopt);
+                                    isWalled ? std::optional(size_t(wall - steps.begin())) : std::nullopt,
+                                    lanes.busLanesAt);
         if (plan.moves || !plan.blocked.empty())
             tried = trace(steps, start.along, end, &plan);
         // Why not take a route that ends farther from the goal: where the goal cannot be reached this search
@@ -831,6 +832,7 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         route = std::move(tried);
         route.laneTurns = std::move(turns);
         route.rightHeld = plan.rightHeld;
+        route.busHeld = plan.busHeld;
         route.laneBlocked = !plan.blocked.empty() || plan.crossesAtStart;
         const bool endsFallback = isWalled && plan.leftmostEnd < steps.size();
         route.leftmostEnd = endsFallback ? steps[plan.leftmostEnd] : Step{};

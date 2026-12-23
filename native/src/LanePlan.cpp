@@ -40,6 +40,24 @@ bool preparesRight(Turn turn) {
     return false;
 }
 
+bool preparesLeft(Turn turn) {
+    switch (turn) {
+    case Turn::Straight:
+        return law::straightLeftPrepared;
+    case Turn::SlightLeft:
+        return law::slightLeftLeftPrepared;
+    case Turn::Left:
+        return law::leftLeftPrepared;
+    case Turn::SlightRight:
+        return law::slightRightLeftPrepared;
+    case Turn::Right:
+        return law::rightLeftPrepared;
+    case Turn::Uturn:
+        return law::uturnLeftPrepared;
+    }
+    return false;
+}
+
 float LanePlan::laneAt(size_t step, float s) const {
     const bool planned = step < steps.size() && !steps[step].empty();
     if (!planned)
@@ -91,6 +109,8 @@ struct Sample {
     int lanes;
     float width;
     bool banned, deck;
+    // A 路線バス等専用通行帯 or 優先通行帯 holds that way at the plan's `busLanesAt` (none without one).
+    bool bus = false;
 };
 // A turn (not straight on) at the node a step ends at.
 struct Turning {
@@ -102,7 +122,8 @@ struct Turning {
 } // namespace
 
 LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, float end,
-                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo) {
+                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo,
+                   std::optional<RuleClock> busLanesAt) {
     LanePlan plan;
     plan.steps.resize(steps.size());
     // The legs as Graph::trace lays them out: the first from `start`, the last to `end`, one without
@@ -139,10 +160,13 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const auto& road = graph.roads[steps[i].edge];
         const int lanes = std::max(1, road.lanes(steps[i].sign));
         const bool banned = road.noChange && lanes >= 2;
+        const auto busAt = [&](int code) { return road.inForce(code, *busLanesAt, steps[i].sign); };
+        const bool bus = busLanesAt && lanes >= 2 && !road.deck &&
+                         (busAt(rules::busLaneCode) || busAt(rules::busPriorityCode));
         const int count = std::max(1, int(std::ceil(length / sampleM)));
         for (int k = 0; k <= count; ++k)
             samples.push_back({i, legStart[i] + length * float(k) / float(count), lanes,
-                               road.laneWidth(steps[i].sign), banned, road.deck});
+                               road.laneWidth(steps[i].sign), banned, road.deck, bus});
     }
     if (samples.empty())
         return plan;
@@ -423,6 +447,45 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             plan.crossesAtStart |= firstLane != 0 && samples[j].banned;
         return plan;
     }
+    // Off the leftmost lane of a bus lane in force (`busLanesAt`): lane 1, but within LEFT_TURN_PREP_M of a
+    // turn to the left (busLane.ts isTurningLeftSoon, the route's next turn), where the leftmost is
+    // 左折の準備; and from the room the move into lane 1 takes before such a road, unless a turn comes
+    // between (its curve ends in the lane planned after it, Graph::trace). Why not stay in the leftmost lane
+    // as drivePath.ts does: the Web's autopilot is booked there (busLane after 3 s at over 10 km/h), and a
+    // drive the autopilot makes stays free of violations. Why not leave lane 1 only for a bus coming up
+    // behind on a 優先通行帯, as 第20条の2第2項 asks: a 3 s 合図 and half a lane's move at LANE_SLOPE do not
+    // fit in MOVE_OUT_MS below 29 km/h (checkBusPriorityMoveOut), and a bus behind at a red light would book
+    // it. Why not the junction within JUNCTION_M as well: being in the leftmost lane there is let off, not
+    // asked for, and going straight on through it the car keeps lane 1. Why not on a road of one lane that
+    // way: busLane.ts judges none.
+    vector<char> offBus(n, 0);
+    const auto leftSoon = [&](size_t j) {
+        const auto* next = turnFrom(samples[j].step);
+        return next && preparesLeft(next->turn) && next->s - samples[j].s < law::busLeftTurnPrepM;
+    };
+    for (size_t j = 0; j < n; ++j) {
+        const bool keepsOut = samples[j].bus && want[j] == 0 && !leftSoon(j);
+        if (!keepsOut)
+            continue;
+        want[j] = 1;
+        offBus[j] = 1;
+    }
+    std::optional<float> busFrom;
+    for (size_t j = n; j-- > 0;) {
+        if (offBus[j]) {
+            busFrom = samples[j].s;
+            continue;
+        }
+        if (turnAt[j])
+            busFrom.reset();
+        const float room = samples[j].width / law::laneSlope;
+        const bool leads = busFrom && *busFrom - samples[j].s < room && want[j] == 0 &&
+                           samples[j].lanes >= 2 && !leftSoon(j);
+        if (!leads)
+            continue;
+        want[j] = 1;
+        offBus[j] = 1;
+    }
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
     vector<char> held(n, 0);
@@ -556,6 +619,22 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         if (extends)
             spans.back().to = along;
         else if (isRightmost)
+            spans.push_back({steps[step], along, along});
+    }
+    // The pieces kept out of a bus lane (offBus) in lane 1 as planned, each step's piece once. Why not where
+    // a stretch holds another lane there: the car is in the lane the yellow line keeps it in, which
+    // `rightHeld` and the check's own yellow-line clause answer for.
+    bool inBusSpan = false;
+    for (size_t j = 0; j < n; ++j) {
+        const size_t step = samples[j].step;
+        const bool isOffBus = offBus[j] && laneAt(j) == 1;
+        const float along = (step ? 0 : start) + samples[j].s - legStart[step];
+        auto& spans = plan.busHeld;
+        const bool extends = inBusSpan && isOffBus && spans.back().step == steps[step];
+        inBusSpan = isOffBus;
+        if (extends)
+            spans.back().to = along;
+        else if (isOffBus)
             spans.push_back({steps[step], along, along});
     }
     // Turns approached in a held lane that does not go their way, judged at the point before the node
@@ -721,9 +800,21 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
                                         return span.step == m.step && m.along >= span.from &&
                                                m.along <= span.to;
                                     });
+    // Where the autopilot's plan keeps out of the leftmost lane of a bus lane in force (Route::busHeld), lane
+    // 1 of two is the leftmost the car may keep to. Why not as laneUse.ts, which books it there: on a two-way
+    // road of two lanes each way the plan would be booked either way, 通行帯違反 of the 専用通行帯 after 3 s
+    // in the leftmost lane or of this rule after 20 s in the right one, and 第20条の2 keeps ordinary cars out
+    // of the first. Why only the plan's pieces and not wherever a bus lane holds: by hand the check stays the
+    // Web's.
+    const bool isBusHeld =
+        sample.route &&
+        std::any_of(sample.route->busHeld.begin(), sample.route->busHeld.end(), [&](const RoadSpan& span) {
+            return span.step == m.step && m.along >= span.from && m.along <= span.to;
+        });
     // isLaneChangeBanned: kept in the lane by a yellow lane line (第26条の2第3項).
     const bool banned = road.noChange && lanes >= 2;
-    const bool isRightLane = counted.lane == lanes - 1 && !isPreparingRight && !isHeldRight && !banned;
+    const bool isRightLane =
+        counted.lane == lanes - 1 && !isPreparingRight && !isHeldRight && !isBusHeld && !banned;
     rightLane = isRightLane;
     const bool isAtSpeed = sample.kmh > law::laneUseMinKmh;
     if (!isAtSpeed) {
@@ -731,5 +822,77 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
         return false;
     }
     return timer.held(isRightLane, sample.now, law::laneUseHeldMs / 1000);
+}
+
+bool inBusLane(const Graph& graph, const Match& m, Point facing, int code, RuleClock at) {
+    if (!m)
+        return false;
+    const auto& road = graph.roads[m.step.edge];
+    const auto counted = countedLane(graph, m, facing);
+    const bool isAlong = std::abs(counted.align) > law::busLaneAlign;
+    const bool isWide = road.lanes(counted.counting) >= 2;
+    if (!isAlong || !isWide)
+        return false;
+    const bool isInForce = road.inForce(code, at, counted.travel.sign);
+    return isInForce && counted.lane == 0;
+}
+
+bool turningLeftSoon(const Graph& graph, const Match& m, Point p, Point facing, const Route* route,
+                     float routeAt) {
+    if (!m)
+        return false;
+    const auto& road = graph.roads[m.step.edge];
+    const int travel = m.step.sign * (dot(facing, road.direction(m.step.sign)) > 0 ? 1 : -1);
+    // To the end of the street ahead: the chain the road is a piece of, the Web's Segment. Why not the road's
+    // own end: this build cuts a street into pieces of a few metres at its junctions and bends, so a junction
+    // 30 m on would seldom be within reach of the piece under the car. A road of a graph never built has no
+    // chain, and its own end is the street's.
+    const auto link = graph.chainOf(m.step.edge);
+    const auto onChain = graph.onChain(link.chain, p);
+    const float toRoadEnd = travel == m.step.sign ? road.length() - m.along : m.along;
+    float toNode = toRoadEnd;
+    if (onChain) {
+        const float length = graph.chainSpans[size_t(link.chain)].length;
+        toNode = travel * link.sign > 0 ? length - onChain->along : onChain->along;
+    }
+    if (toNode < law::busJunctionM)
+        return true;
+    if (!route)
+        return false;
+    // The route's next turn ahead, whichever way it goes (busLane.ts: the first maneuver past routeAt).
+    for (const auto& turn : route->turns) {
+        const bool beyond = turn.turn != Turn::Straight && turn.at > routeAt;
+        if (!beyond)
+            continue;
+        return turn.at - routeAt < law::busLeftTurnPrepM && preparesLeft(turn.turn);
+    }
+    return false;
+}
+
+bool busBehind(Point car, Point facing, std::span<const BusSeen> buses) {
+    const Point side = left(facing);
+    return std::any_of(buses.begin(), buses.end(), [&](const BusSeen& bus) {
+        const bool isSameWay = dot(bus.forward, facing) >= law::busSameWay;
+        if (!isSameWay)
+            return false;
+        const Point rel = bus.p - car;
+        const float along = dot(rel, facing);
+        return along < 0 && along > -law::busBehindM && std::abs(dot(rel, side)) < law::busInLineM;
+    });
+}
+
+BusLaneLaw::Events BusLaneLaw::step(const Graph& graph, const BusLaneSample& s,
+                                    std::span<const BusSeen> buses) {
+    const auto& m = s.road;
+    const bool isLeftSoon = turningLeftSoon(graph, m, s.p, s.facing, s.route, s.routeAt);
+    const bool isInLane =
+        s.kmh > law::busLaneMinKmh && !isLeftSoon && inBusLane(graph, m, s.facing, rules::busLaneCode, s.at);
+    const bool isInPriority = s.kmh > law::busPriorityMinKmh && !isLeftSoon &&
+                              inBusLane(graph, m, s.facing, rules::busPriorityCode, s.at);
+    const bool isBusBehind = isInPriority && busBehind(s.p, s.facing, buses);
+    Events events;
+    events.busLane = lane.held(isInLane, s.now, law::busLaneHeldMs / 1000);
+    events.busPriority = priority.held(isBusBehind, s.now, law::busMoveOutMs / 1000);
+    return events;
 }
 } // namespace tokyo

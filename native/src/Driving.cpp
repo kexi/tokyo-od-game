@@ -443,6 +443,7 @@ void Game::forgetSignals() {
     hornLaw.reset();
     overtakeLaw.reset();
     laneUseLaw.reset();
+    busLaneLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -508,6 +509,29 @@ void Game::checkLaneUse(const Match& m) {
         m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
+}
+void Game::checkBusLanes(const Match& m) {
+    // The route to the destination, as checkLaneUse reads it (busLane.ts reads the navigation's route).
+    const bool guided = mission && !guide.route.empty();
+    const BusLaneSample sample{m,
+                               driver.car.p,
+                               direction(),
+                               driver.speed * 3.6f,
+                               seconds,
+                               ruleClock(),
+                               guided ? &guide.route : nullptr,
+                               guide.along};
+    vector<BusSeen> buses;
+    for (const auto& other : traffic.cars) {
+        const bool isBus = other.pose.model == "bus";
+        if (isBus)
+            buses.push_back({other.pose.p, heading(other.pose.yaw)});
+    }
+    const auto events = busLaneLaw.step(city->graph, sample, buses);
+    if (events.busLane)
+        book(charge(law::Kind::busLane, law::busLaneDetail), law::busLaneCooldownMs / 1000);
+    if (events.busPriority)
+        book(charge(law::Kind::busPriority, law::busPriorityDetail), law::busPriorityCooldownMs / 1000);
 }
 bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
     const bool guided = mission && !guide.route.empty();
@@ -633,6 +657,7 @@ void Game::checkRules() {
         noCrossingLaw.reset();
         overtakeLaw.reset();
         laneUseLaw.reset();
+        busLaneLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -660,6 +685,7 @@ void Game::checkRules() {
     checkSections(lawMatch, jumped);
     checkOvertaking(lawMatch, jumped);
     checkLaneUse(lawMatch);
+    checkBusLanes(lawMatch);
     checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);
@@ -778,6 +804,11 @@ bool Mission::repeats(const Approach& leg) {
 void Game::replan(bool survey) {
     const auto p = position(), d = direction();
     repeatedApproach = false;
+    // The autopilot's lanes keep out of the bus lanes in force now (RouteLanes::busLanesAt), read at the
+    // moment of this plan: the city is built again when the minute changes (configure hour), and a route
+    // planned before keeps the lanes of its own moment until the next plan.
+    if (automatic)
+        guide.rulesAt = ruleClock();
     if (automatic)
         guide.planDrive(*city, driver.car, driver.layer,
                         mission ? std::optional(mission->goal()) : std::nullopt,
@@ -808,6 +839,9 @@ void Game::replan(bool survey) {
         const auto end = path.empty() ? p : path.back();
         repeatedApproach =
             automatic && mission && !path.empty() && mission->repeats({p, d, end, driver.layer, dayDistance});
+        float busHeldM = 0;
+        for (const auto& span : guide.route.busHeld)
+            busHeldM += span.to - span.from;
         log("route_planned", {{"length", guide.route.length()},
                               {"steps", guide.route.steps.size()},
                               {"pilot", automatic},
@@ -820,7 +854,8 @@ void Game::replan(bool survey) {
                               {"laneGapM", path.empty() ? 0.f : distance(p, path.front())},
                               {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f},
                               {"laneBlocked", guide.route.laneBlocked},
-                              {"laneFallback", bool(guide.route.leftmostEnd)}});
+                              {"laneFallback", bool(guide.route.leftmostEnd)},
+                              {"busHeldM", busHeldM}});
     }
     routeTime = 2;
     navigate();

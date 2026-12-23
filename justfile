@@ -62,7 +62,7 @@ check-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
     @out/drive --check-schema response .qa/mac/city-replay.jsonl
-    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=9 -DBUS_HELD=ON -P native/tests/CheckRoute.cmake
 
 # 保存済み地図で巡回車ありの東京駅・銀座の往復を走り、到着・接触・違反と巡回車の出現数を検査する
 check-mac-police-routes tiles=".qa/mac/tiles": build-mac

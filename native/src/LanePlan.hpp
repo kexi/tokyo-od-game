@@ -10,6 +10,8 @@ inline constexpr float bendTrimM = 16;
 bool rightward(Turn turn);
 // Whether laneUse.ts takes the right lane before `turn` as 右折の準備 (its /right|uturn/i).
 bool preparesRight(Turn turn);
+// Whether busLane.ts takes the leftmost lane before `turn` as 左折の準備 (its /left/i).
+bool preparesLeft(Turn turn);
 
 // The lanes a route keeps (drivePath.ts laneFor and planLanes, without the レーン案内 of 進行方向別通行区分
 // and the expressway's diverges, which this build has no data for): the leftmost (第20条第1項), the
@@ -48,6 +50,10 @@ struct LanePlan {
     // lines: check-mac-trips 168 from the seventh departure), and the lane wanted at the stretch's end,
     // carried back by where it lies, can be the right lane with a left turn ahead (257 from the sixth).
     vector<RoadSpan> rightHeld;
+    // Where the lanes keep out of the leftmost lane of a 路線バス等専用通行帯 or 優先通行帯 in force at the
+    // plan's `busLanesAt` (in lane 1, and the room the move into it takes before one), each step's piece
+    // once.
+    vector<RoadSpan> busHeld;
     float laneAt(size_t step, float s) const;
 };
 // The plan for `steps` from `start` along the first to `end` along the last, as Graph::trace lays
@@ -57,8 +63,13 @@ struct LanePlan {
 // the planned lanes meet a wall on that step) and only `blocked` and `crossesAtStart` are worked out,
 // `blocked` for the turns up to and through the first at or past the end of that step (and the turn at the
 // end of a yellow lane line that turn leads into).
+// With `busLanesAt`, the lanes keep out of the leftmost lane of a road of two lanes or more that way where a
+// 路線バス等専用通行帯 (1112) or 優先通行帯 (24) holds at that moment, but within LEFT_TURN_PREP_M of a turn
+// to the left (busLane.ts isTurningLeftSoon): the autopilot's own plan (Guidance::planDrive), which the Web's
+// drivePath.ts does not have.
 LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, float end,
-                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo = {});
+                   std::span<const RouteTurn> turns, float startLane, std::optional<size_t> leftmostTo = {},
+                   std::optional<RuleClock> busLanesAt = {});
 // The offset (left of the road's centre line along `sign`) trace() drives the leftmost lane at
 // (Navigation.cpp).
 float drivingOffset(const Road& road, int sign);
@@ -72,7 +83,7 @@ float laneAtSide(const Road& road, int sign, float side);
 // 通行帯違反 (src/rules/street/laneUse.ts, 第20条第1項): in the right lane of a two-way road of two lanes or
 // more each way, at speed and along it, neither getting ready for a turn to the right (the route's next
 // turn RIGHT_TURN_PREP_M or less ahead) nor kept there by a 進路変更禁止 yellow line
-// (nor held there by the lane plan off one, Route::rightHeld).
+// (nor held there by the lane plan off one, Route::rightHeld, nor off a bus lane, Route::busHeld).
 struct LaneUseSample {
     // The road as checkRules locates it (none off the carriageway), the car's heading and speed along
     // its forward axis, game seconds.
@@ -102,4 +113,50 @@ class LaneUseLaw {
     HeldTimer timer;
     bool rightLane = false;
 };
+
+// 路線バス等専用通行帯 (src/rules/street/busLane.ts, JARTIC 1112, 第20条の2第1項) and 優先通行帯
+// (busPriority.ts, JARTIC 24, 第20条の2第2項). The car is in the leftmost lane of a road of two lanes or more
+// its way, along it, where `code` holds at `at` for that way (busLane.ts inBusLane: a one-sided row covers
+// the way whose left kerb it is on). Why not a road of one lane a side: whether its only lane is the bus lane
+// is not something the data says.
+bool inBusLane(const Graph& graph, const Match& m, Point facing, int code, RuleClock at);
+// 左折の準備 (busLane.ts isTurningLeftSoon): the end of the street ahead (the b2 chain, the Web's Segment)
+// within JUNCTION_M, or the route's next turn within LEFT_TURN_PREP_M and to the left.
+bool turningLeftSoon(const Graph& graph, const Match& m, Point p, Point facing, const Route* route,
+                     float routeAt);
+// A bus of the traffic (busPriority.ts: every traffic bus is a 路線バス等): its centre and heading.
+struct BusSeen {
+    Point p, forward;
+};
+// One look of the two rules: the road as checkRules locates it (none off the carriageway), the car's centre,
+// heading and speed along its forward axis (km/h), game seconds, the moment the 規制 are read at, and the
+// route being followed with how far along it the car is (none without a route).
+struct BusLaneSample {
+    Match road{};
+    Point p, facing;
+    float kmh = 0, now = 0;
+    RuleClock at{};
+    const Route* route = nullptr;
+    float routeAt = 0;
+};
+class BusLaneLaw {
+  public:
+    // busLane: in the 専用通行帯 above BUS_LANE_MIN_KMH for over BUS_LANE_HELD_MS, other than 左折の準備.
+    // busPriority: in the 優先通行帯 above BUS_PRIORITY_MIN_KMH, other than 左折の準備, with a bus going the
+    // same way (BUS_SAME_WAY) behind within BUS_BEHIND_M and IN_LINE_M of the car's line, for over
+    // MOVE_OUT_MS. Each look past them; Game::book keeps one per cooldown.
+    struct Events {
+        bool busLane = false, busPriority = false;
+    };
+    Events step(const Graph& graph, const BusLaneSample& sample, std::span<const BusSeen> buses);
+    void reset() {
+        lane.reset();
+        priority.reset();
+    }
+
+  private:
+    HeldTimer lane, priority;
+};
+// Whether a bus of `buses` is behind the car in its line as busPriority.ts busBehind reads it.
+bool busBehind(Point car, Point facing, std::span<const BusSeen> buses);
 } // namespace tokyo

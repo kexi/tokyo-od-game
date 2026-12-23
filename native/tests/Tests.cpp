@@ -6211,6 +6211,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The 合図, lane and section rules' checks alone (Signals.cpp), for working on them.
+    if (option == "--check-signals") {
+        checkSignals(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The 袖看板's checks alone, for working on them.
     if (option == "--check-signboards") {
         checkSignboards(catalog, Assets(catalog));
