@@ -358,7 +358,7 @@ async function checkLampsShine() {
     composer.drawWorld(scene, camera, true);
     composer.street(true);
     const px = await readPixels(r, composer.toDisplay(composer.target.texture, 256, 128), 256, 128);
-    const at = (x, y) => [...px.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 3)];
+    const at = (x, y) => Array.from(px.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 3));
     shots.push({ lamp: at(128, 64), wall: at(158, 64) });
   }
   return shots;
