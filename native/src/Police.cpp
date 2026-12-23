@@ -156,7 +156,15 @@ int Police::addCar(const World& world, Kind kind, Point p, float height, float y
 void Police::offDuty(Traffic& traffic, size_t index, const char* reason) {
     const auto& gone = units[index];
     const auto* car = carOf(traffic, gone);
-    log("police_off_duty", {{"unitId", gone.car}, {"unitKind", name(gone.kind)}, {"reason", reason}});
+    Json values{{"unitId", gone.car}, {"unitKind", name(gone.kind)}, {"reason", reason}};
+    // Where it was and what last held it (Traffic::Driver::constraint): a stuck unit's wall, queue or
+    // player can be told apart from the log alone.
+    if (car) {
+        values["x"] = car->pose.p.x;
+        values["z"] = car->pose.p.z;
+        values["constraint"] = car->constraint;
+    }
+    log("police_off_duty", std::move(values));
     if (car)
         std::erase_if(traffic.cars, [&](const Traffic::Driver& other) { return other.id == gone.car; });
     units.erase(units.begin() + std::ptrdiff_t(index));
@@ -373,22 +381,21 @@ void Police::update(const World& world) {
         car->emergency = engaged;
         car->held = unit.state == State::ticketing;
         car->beacons = unit.forceLights || (engaged && now >= unit.lightsAt);
-        // Traffic::tick zeroes wait on a step the car moved (planTo too, but the traffic steps between
-        // two updates): a unit that drove on since its last re-plan has another go.
-        const bool movedOn = car->wait == 0;
-        if (movedOn)
-            unit.rerouted = false;
         const bool arrived = car->guide.route.empty() || car->guide.remaining() < CRUISE_ARRIVED_M;
         // Standing BLOCKED_GIVE_UP s (autoDriver.ts whenBlocked): another street from where it is, once;
-        // standing as long again, it goes off duty. Why not leave it to the town's 70 s prune: the units
-        // are kept from it, and one stuck behind a car that never moves (or against a wall the planner's
-        // body passes) would stand there until the player drove 1100 m away. Why not at a stop line:
-        // Web's blockedFor counts a leader it may not pass, never a red.
+        // standing as long again without having got its own length away, it goes off duty. Why not leave
+        // it to the town's 70 s prune: the units are kept from it, and one stuck behind a car that never
+        // moves (or against a wall the planner's body passes) would stand there until the player drove
+        // 1100 m away. Why not at a stop line: Web's blockedFor counts a leader it may not pass, never a
+        // red. Why the distance and not whether it moved at all: a car that inches on and jams on the
+        // same wall would plan again every BLOCKED_GIVE_UP s for good.
         const bool atLine = car->guide.stoppingFor >= 0;
         const bool stuck = car->wait > BLOCKED_GIVE_UP && !atLine;
         if (engaged)
             continue;
-        if (stuck && unit.rerouted) {
+        const bool stillThere =
+            unit.stuckAt && distance(car->pose.p, *unit.stuckAt) < 2 * car->dimensions().halfLength;
+        if (stuck && stillThere) {
             offDuty(world.traffic, i, "stuck");
             continue;
         }
@@ -410,7 +417,7 @@ void Police::update(const World& world) {
             }
             continue;
         }
-        unit.rerouted = stuck;
+        unit.stuckAt = stuck ? std::optional(car->pose.p) : std::nullopt;
         if (!cruise(world, unit, *car))
             offDuty(world.traffic, i, "no_route");
     }

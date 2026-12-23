@@ -33,9 +33,9 @@ class Police {
         std::optional<Point> cruiseTarget;
         // A new survey emptied its route: plan to cruiseTarget again before drawing another.
         bool replan = false;
-        // It planned again after standing BLOCKED_GIVE_UP s and has not moved since (autoDriver.ts
-        // rerouted): standing that long once more, it goes off duty.
-        bool rerouted = false;
+        // Where it planned again after standing BLOCKED_GIVE_UP s (autoDriver.ts rerouted): standing that
+        // long once more within its own length of it, it goes off duty.
+        std::optional<Point> stuckAt;
         // The ledger's ids of what it saw and will ticket.
         vector<int> seen;
     };

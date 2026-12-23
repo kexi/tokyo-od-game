@@ -412,6 +412,10 @@
     "length": {
       "type": "number"
     },
+    "constraint": {
+      "description": "police_off_duty: what last set the unit's car's speed in the traffic (Traffic::Driver::constraint: route, traffic for a car, walker or wall in its way, player, held, ...).",
+      "type": "string"
+    },
     "planned": {
       "description": "police_route: the route reaches the street to patrol to and can be driven; false, the unit draws another street next or goes off duty (no_route).",
       "type": "boolean"

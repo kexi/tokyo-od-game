@@ -823,15 +823,21 @@ void checkPatrols(const Catalog& catalog) {
     car->guide.stoppingFor = -1;
     step();
     car = Police::carOf(game.traffic, game.police.units[0]);
-    require(log.rows("police_route").size() == routes + 2 && car->wait == 0 && game.police.units[0].rerouted,
-            "a unit standing BLOCKED_GIVE_UP s plans to another street (autoDriver.ts whenBlocked)");
-    step();
-    require(!game.police.units[0].rerouted, "a unit that moved on since (wait back to 0) may plan again");
+    auto stuckAt = game.police.units[0].stuckAt;
+    require(log.rows("police_route").size() == routes + 2 && car->wait == 0 && stuckAt &&
+                distance(*stuckAt, car->pose.p) < 1e-3f,
+            "a unit standing BLOCKED_GIVE_UP s plans to another street (autoDriver.ts whenBlocked), "
+            "remembering where");
+    // Driven its own length and a half along the new route, it jams again: another go, not off duty.
+    const float ownLength = 2 * car->dimensions().halfLength;
+    car->pose.p = car->guide.route.sample(car->guide.along + 1.5f * ownLength);
     car->wait = BLOCKED_GIVE_UP + 1;
     step();
     car = Police::carOf(game.traffic, game.police.units[0]);
-    require(car && log.rows("police_route").size() == routes + 3,
-            "so standing as long again after driving on plans anew rather than giving up");
+    stuckAt = game.police.units[0].stuckAt;
+    require(car && log.rows("police_route").size() == routes + 3 && stuckAt &&
+                distance(*stuckAt, car->pose.p) < 1e-3f,
+            "standing as long again after getting its own length on, it plans anew from there");
 
     // planTo takes no route that stops short of its goal: graph.plan answers a goal off the streets
     // with the way toward it, which the Web's AutoDriver.plan refuses.
@@ -844,6 +850,21 @@ void checkPatrols(const Catalog& catalog) {
         require(Police::planTo(world, probe, game.police.units[0].cruiseTarget.value()),
                 "the street it is patrolling to is one");
     }
+
+    // Stuck: inched on by less than its own length and standing BLOCKED_GIVE_UP s again, planning anew
+    // did not free it, so it goes (rather than holding a patrol's place and a synchronous plan every
+    // BLOCKED_GIVE_UP s until the player is 1100 m away). No patrol comes from here on to take the
+    // place it leaves or a step's one route.
+    game.police.enabled = false;
+    const int stuckId = game.police.units[0].car;
+    car->pose.p = car->pose.p + heading(car->pose.yaw) * (.4f * ownLength);
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    const auto gone = log.rows("police_off_duty");
+    require(!game.police.unit(stuckId) && !game.traffic.find(stuckId) && !gone.empty() &&
+                gone.back().value("reason", "") == "stuck" && gone.back().value("unitId", 0) == stuckId,
+            "within its own length of where it planned anew, it goes off duty, logged stuck");
+    require(!game.police.units.empty(), "the fixture: units are left");
 
     // A new survey: every unit plans again from where it stands, to the street it was heading for, and
     // drives on.
@@ -896,27 +917,6 @@ void checkPatrols(const Catalog& catalog) {
     require(off.size() == offs + 1 && off.back().value("reason", "") == "far" &&
                 off.back().value("unitId", 0) == farId,
             "logged police_off_duty, far");
-
-    // Stuck: planning anew once did not get it moving, so it goes (rather than holding a patrol's place
-    // and a synchronous plan every BLOCKED_GIVE_UP s until the player is 1100 m away).
-    require(!game.police.units.empty(), "the fixture: a unit is left");
-    // No patrol due in between to take the step's one route.
-    game.police.enabled = false;
-    const int stuckId = game.police.units[0].car;
-    // Planned anew once already (the step above: rerouted set by a re-plan), it has not moved since.
-    game.police.units[0].rerouted = true;
-    auto* stood = Police::carOf(game.traffic, game.police.units[0]);
-    stood->guide.stoppingFor = -1;
-    stood->wait = 1;
-    game.police.update({rebuilt, game.traffic, user(), game.seconds});
-    require(game.police.unit(stuckId) && game.police.unit(stuckId)->rerouted,
-            "standing (wait above 0) is not moving on: the re-plan is still spent");
-    stood->wait = BLOCKED_GIVE_UP + 1;
-    game.police.update({rebuilt, game.traffic, user(), game.seconds});
-    const auto gone = log.rows("police_off_duty");
-    require(!game.police.unit(stuckId) && !game.traffic.find(stuckId) &&
-                gone.back().value("reason", "") == "stuck" && gone.back().value("unitId", 0) == stuckId,
-            "standing as long again without having moved, it goes off duty, logged stuck");
 
     // Every route logged is a unit's that came: a spawn's candidates that did not come leave none.
     for (const auto& route : log.rows("police_route")) {
