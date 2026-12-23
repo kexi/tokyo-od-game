@@ -377,6 +377,45 @@ describe("a patrol closing in on the car it chases", () => {
     }
     expect(worker.sent).toHaveLength(1);
     expect(driver.route!.points.at(-1)!.distanceTo(player.position)).toBeLessThan(3);
+
+    // Standing still it is not planned for again; moving off at 10 m/s, only once it is 2 m on.
+    const plan = vi.spyOn(driver, "plan");
+    for (let step = 31; step <= 60; step++) unit.update(1 / 60, world, ground, player, step * 16);
+    expect(plan).not.toHaveBeenCalled();
+    for (let step = 0; step < 60; step++) {
+      player.position.copy(world.graph.sample(seg, 30 + step / 6).pos);
+      unit.update(1 / 60, world, ground, player, (61 + step) * 16);
+    }
+    expect(plan.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(plan.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(driver.route!.points.at(-1)!.distanceTo(player.position)).toBeLessThan(5);
+    unit.dispose();
+  });
+
+  it("does not plan on every frame for a car standing off the roads", async () => {
+    const { world } = fixture();
+    const unit = new PolicePatrol(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      () => 0,
+      () => 0,
+    );
+    const driver = (unit as unknown as { driver: AutoDriver }).driver;
+    const seg = world.graph.segments[0];
+    const { pos, dir } = world.graph.sample(seg, 20);
+    const yaw = Math.atan2(dir.x, dir.z);
+    unit.car.teleport(pos.clone(), yaw);
+    driver.place(pos.clone(), yaw);
+    const beside = world.graph.sample(seg, 30).pos.add(new Vector3(-dir.z * 60, 0, dir.x * 60));
+    const player = { position: beside, speed: 0 };
+    unit.join(player.position);
+    const plan = vi.spyOn(driver, "plan");
+    const alone: DriveWorld = { ...world, planner: undefined };
+    const ground = { hasCollider: false, night: false };
+    // Two turns of CHASE_REPLAN.everyMs and the first way.
+    for (let step = 0; step < 240; step++) unit.update(1 / 60, alone, ground, player, 1 + (step * 1000) / 60);
+    expect(plan.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(plan.mock.calls.length).toBeLessThanOrEqual(4);
     unit.dispose();
   });
 });
