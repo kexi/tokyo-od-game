@@ -6,8 +6,13 @@ tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-22T05:10:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-23T11:45:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-23T12:25:00Z }
 verified:
+  - { by: "process:check-mac-trips-b9-r12-merged", at: 2026-12-23T11:55:00Z }
+  - { by: "process:check-mac-routes-b9-r12-merged", at: 2026-12-23T11:56:00Z }
+  - { by: "process:lint-schema-b9-r12-merged", at: 2026-12-23T11:56:00Z }
+  - { by: "process:test-mac-b9-r12-merged", at: 2026-12-23T11:59:00Z }
+  - { by: "process:measure-offline-routes-b9-r12-merged", at: 2026-12-23T12:14:00Z }
   - { by: "process:check-mac-trips-b9-r12", at: 2026-12-23T11:38:00Z }
   - { by: "process:check-mac-routes-b9-r12", at: 2026-12-23T11:39:00Z }
   - { by: "process:measure-offline-routes-b9-r12", at: 2026-12-23T11:28:00Z }
@@ -249,12 +254,12 @@ origin/main（7d04fb59）を取り込んだ上で直した（db916bd7。`native/
 - lint（レビューの指摘、important）: 計画の距離を測るループの float の回数（`clang-analyzer-security.FloatLoopCounter`）を整数のメートルにした。（訂正）11 回目のレビューの後の trust signal `process:lint-mac-b9-r11` は、コミットしたツリー（117a371e）では成り立たなかった（このループで落ちていた）ので、frontmatter から外した。
 - テスト: `checkLaneUsePlanTurns` に区間の後の保持の形と `lands` の形を足した（上の「テスト」）。2 つの変異（区間の後の保持を範囲から全部外す、`lands` の保持を範囲に戻す）は、どちらも drive-tests が落ちることを確かめた。
 
-確かめたこと（どれも 29cf0c22 のビルド。後のコミットは knowledge だけ）:
+確かめたこと（29cf0c22 のビルドで走らせ、その後 origin/main（d72a4a28、オービスの配置）を取り込んだ 8b7facf0 のビルドで `check-mac-trips`・`check-mac-routes`・`lint-schema`・`test-mac`・`measure-offline-routes` を走らせ直して同じ結果。`lint-mac` と `test-mac` は最後のコミットのツリーでもう一度走らせる）:
 
-- `check-mac-trips`（1〜80 番と決まった行程）: 行程 800・到着 晴れ 616・雨 616、合図不履行・進路変更禁止・その他・道の規則の記録 0、`rightHeldOverBound` 0。走った右の車線の最長 17.0 m（晴れ）・17.1 m（雨）、計画の距離の最長 17 m（6-16）。免除の最長は、先が右寄りでない所 21 m（0-13、上限 86.7 m）、右寄りの所 25 m（6-55、上限 171.7 m）。決まった行程は 8 本 × 2 天候とも到着・記録 0 で、免除の最長は nishishinjuku-12667 の 64 m（先は左折、上限 127.5 m）と akihabara-5647 の 69 m（先は右折、上限 171.7 m）。取り込みと直しの前のログ（117a371e のビルド）と、行程ごとの到着・時間・走った距離・計画の距離・記録の数が 1,616 行すべて同じ。
-- `measure-offline-routes`: 到着 18（MIN_ARRIVALS 16）・手放し 54・違反 0、ログ 20,617 行は有効。
+- `check-mac-trips`（1〜80 番と決まった行程）: 行程 800・到着 晴れ 616・雨 616、合図不履行・進路変更禁止・その他・道の規則の記録 0、`rightHeldOverBound` 0。走った右の車線の最長 17.0 m（晴れ）・17.1 m（雨）、計画の距離の最長 17 m（6-16）。免除の最長は、先が右寄りでない所 21 m（0-13、上限 86.7 m）、右寄りの所 25 m（6-55、上限 171.7 m）。決まった行程は 8 本 × 2 天候とも到着・記録 0 で、免除の最長は nishishinjuku-12667 の 64 m（先は左折、上限 127.5 m）と akihabara-5647 の 69 m（先は右折、上限 171.7 m）。取り込みと直しの前のログ（117a371e のビルド）と、行程ごとの到着・時間・走った距離・計画の距離・記録の数が 1,616 行すべて同じ。8b7facf0 のログも 29cf0c22 のログと 1,616 行すべて同じ（免除の距離を含む）。道の規則の条件の最長は 1.86 秒（晴れ）・1.88 秒（雨）。
+- `measure-offline-routes`: 到着 18（MIN_ARRIVALS 16）・手放し 54・違反 0、ログ 20,617 行（8b7facf0 では 21,564 行。オービスの配置の行が増えた）は有効。
 - `check-mac-routes`: 到着 8・違反 0。止まり方は 秋葉原駅 28.13 m・東京駅 18.82 m・東京タワー 11.43 m・銀座四丁目 22.41 m（2 経路）・芝公園 72.50 m で前と同じ。
-- `lint-schema`（2 件）・`lint-mac`（違反 0）・`test-mac`（ctest 27 件。取り込んだ main の検査を含む）が通る。
+- `lint-schema`（2 件）・`lint-mac`（違反 0）・`test-mac`（ctest 27 件、8b7facf0 では 28 件。取り込んだ main の検査を含む）が通る。
 - 走らせていないもの: `check-mac-route`・`check-mac-departures`・`check-mac-expressway`・`check-mac-weather`、81〜160 番・161〜240 番。区間の後の保持を範囲から外す変更は、レビューの走査（5,200 経路）で区間の後の保持が範囲に入っていた 7 経路に関わるが、どれも余地の無い形なので範囲は変わらない見込み（走査し直していない）。
 
 ## 11 回目のレビューの後（2026-12-23）
