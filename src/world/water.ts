@@ -11,6 +11,7 @@ import {
   Mesh,
   MeshStandardMaterial,
   type Object3D,
+  OcclusionQuery,
   PerspectiveCamera,
   Plane,
   type RenderTarget,
@@ -106,6 +107,15 @@ const REFLECT_RANGE = 1500;
 const REFLECT_SCALE = 0.5;
 const REFLECT_EVERY = 2;
 const REFLECT_FAR = 1800;
+/**
+ * Water in the view but hidden (by the buildings of a street a kilometre from the river) for this long
+ * (ms) is given no reflection: it is asked for a few frames late, and gaps between houses blink.
+ */
+const HIDDEN_MS = 500;
+/** Once the water shows again its reflection comes in over this (ms), from the sky it had meanwhile. */
+const SHOWN_MS = 300;
+/** The water is drawn after the rest of the town, which hides it: past any renderOrder used on it. */
+const WATER_ORDER = 20;
 
 /** Metres per global z16 unit at a latitude (Web Mercator is conformal: same in x and y). */
 const metresPerUnit = (lat: number) => (40075016.686 * Math.cos((lat * Math.PI) / 180)) / 2 ** WATER_ZOOM;
@@ -203,6 +213,11 @@ export class WaterLayer implements GroundWater {
   /** The camera the reflection was drawn for; other views (mirrors, phone shots) get the sky. */
   private reflectedFor: PerspectiveCamera | null = null;
   private reflectionOn = 0;
+  /** Whether any water shows in the picture the reflection is for. */
+  private readonly sight = new OcclusionQuery();
+  private lastSeenAt = 0;
+  private isHidden = false;
+  private shownAt = -Infinity;
   private culled: Object3D[] = [];
   private cullCheckedAt = -Infinity;
   private readonly frustum = new Frustum();
@@ -992,6 +1007,8 @@ export class WaterLayer implements GroundWater {
     }
     const mesh = new Mesh(g, this.material);
     mesh.name = `water-${tile.x}-${tile.y}`;
+    mesh.renderOrder = WATER_ORDER;
+    mesh.occlusion = this.sight;
     mesh.onBeforeRender = (_renderer, _scene, camera) => {
       const on = camera === this.reflectedFor ? this.reflectionOn : 0;
       this.material.uniforms.uReflectionOn.value = on;
@@ -1219,7 +1236,7 @@ export class WaterLayer implements GroundWater {
    * One planar reflection per frame for the water level nearest the eye (desktop, with 画質
    * 空の映り込み on: phones and 低 see the sky in the water): the scene drawn from below that plane
    * into a half-size target, sampled by the water shader. Nothing is drawn while no water is in view
-   * within REFLECT_RANGE, so towns without water pay nothing.
+   * within REFLECT_RANGE, or what is there is hidden by the town, so towns without water pay nothing.
    */
   renderReflection(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, now: number): void {
     const u = this.material.uniforms;
@@ -1227,6 +1244,7 @@ export class WaterLayer implements GroundWater {
     if (isSkyOnly) {
       this.reflectedFor = camera;
       this.reflectionOn = 0;
+      this.sight.camera = null;
       return;
     }
     if (now - this.planeCheckedAt > 250) {
@@ -1237,14 +1255,29 @@ export class WaterLayer implements GroundWater {
     const eye = camera.getWorldPosition(new Vector3());
     const isReflecting = planeY !== null && eye.y > planeY + 0.3;
     this.reflectedFor = camera;
+    this.sight.camera = isReflecting ? camera : null;
+    // Turned to, water counts as seen until the first answer: its reflection is there at once.
     if (!isReflecting) {
+      this.reflectionOn = 0;
+      this.sight.seen = true;
+      this.isHidden = false;
+      this.shownAt = -Infinity;
+      return;
+    }
+    if (this.sight.seen) this.lastSeenAt = now;
+    const wasHidden = this.isHidden;
+    this.isHidden = now - this.lastSeenAt > HIDDEN_MS;
+    if (this.isHidden) {
       this.reflectionOn = 0;
       return;
     }
+    if (wasHidden) this.shownAt = now;
+    const wasOn = this.reflectionOn > 0;
+    this.reflectionOn = Math.min(1, Math.max(0.01, (now - this.shownAt) / SHOWN_MS));
     // Every other frame: the texture keeps the matrix it was drawn with, so a frame-old reflection
     // still lands where it belongs (only a frame of parallax late), at half the cost.
     this.reflectFrame++;
-    const isFresh = this.reflectionOn === 1 && Math.abs(u.uPlaneY.value - planeY) < 0.05;
+    const isFresh = wasOn && Math.abs(u.uPlaneY.value - planeY) < 0.05;
     if (isFresh && this.reflectFrame % REFLECT_EVERY !== 0) return;
     const size = renderer.getDrawingBufferSize(new Vector2()).multiplyScalar(REFLECT_SCALE).floor();
     if (!this.reflection) {
@@ -1284,7 +1317,6 @@ export class WaterLayer implements GroundWater {
     renderer.autoClear = autoClear;
     for (const m of visible) m.visible = true;
     u.uReflection.value = this.reflection.texture;
-    this.reflectionOn = 1;
     u.uPlaneY.value = planeY;
   }
 
@@ -1364,6 +1396,7 @@ export class WaterLayer implements GroundWater {
     this.clearDecks();
     if (this.shoreBody) this.world.removeRigidBody(this.shoreBody);
     this.reflection?.dispose();
+    this.sight.dispose();
     this.material.dispose();
   }
 }

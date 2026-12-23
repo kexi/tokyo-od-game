@@ -9,6 +9,7 @@ import {
   type SpriteMaterial,
   type Texture,
 } from "./material";
+import type { OcclusionQuery } from "./occlusion";
 
 class Layers {
   mask = 1;
@@ -342,6 +343,8 @@ export class Mesh<
 > extends Object3D {
   readonly isMesh = true;
   onBeforeRender?: (renderer: unknown, scene: Object3D, camera: Camera) => void;
+  /** Asks whether this mesh, or another with the same one, shows (its clones are not asked about). */
+  occlusion: OcclusionQuery | null = null;
   material: M;
 
   geometry: G;
