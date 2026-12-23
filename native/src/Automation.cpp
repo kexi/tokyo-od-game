@@ -1251,11 +1251,67 @@ Json stopState(const Game& g) {
 // sound itself cannot be captured).
 Json audioState(const Game& g) {
     const auto heard = g.sirens();
+    const auto rotor = g.rotor();
+    const Json rotorM = rotor ? Json(rounded(rotor->distance)) : Json(nullptr);
     if (heard.empty())
-        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}};
+        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}, {"rotorM", rotorM}};
     return {{"sirens", heard.size()},
             {"nearestM", rounded(heard.front().distance)},
-            {"hz", rounded(heard.front().hz)}};
+            {"hz", rounded(heard.front().hz)},
+            {"rotorM", rotorM}};
+}
+// The police helicopter (Police::heli): how far it is from where it heads, its height over the ground under
+// the car and whether it sees the car; off while it is away.
+Json heliState(const Game& g) {
+    const auto& h = g.police.heli;
+    const bool sees = g.police.chase && g.police.chase->heliSees;
+    Json where = nullptr;
+    if (h.active()) {
+        const auto geo = unproject({h.position.x, h.position.z});
+        where = {
+            {"x", rounded(h.position.x)}, {"z", rounded(h.position.z)}, {"lat", geo.lat}, {"lon", geo.lon}};
+    }
+    return {{"state", pursuit::name(h.state)},
+            {"at", std::move(where)},
+            {"toStationM", h.active() ? Json(rounded(h.toStation())) : Json(nullptr)},
+            {"heightM", h.active() ? Json(rounded(h.position.y - h.ground)) : Json(nullptr)},
+            {"sees", sees}};
+}
+// The 検問 (Police::checkpoint): where it stands, how far ahead along the streets it was set up, the patrol
+// car across the lane, and its officer; null when none.
+Json checkpointState(const Game& g) {
+    const auto& c = g.police.checkpoint;
+    if (!c)
+        return nullptr;
+    const Point officer = c->site.officer();
+    const auto& site = c->site;
+    // capture's views: from a car coming up its lane, and from the kerb before the board.
+    const auto geoAt = [](Point p, float h) {
+        const auto geo = unproject(p);
+        return Json{{"lat", geo.lat}, {"lon", geo.lon}, {"h", h}};
+    };
+    constexpr float approachM = 40, eyeM = 2.2f, aimM = 1;
+    const float lane = site.halfWidth * .5f;
+    const auto board =
+        std::ranges::find(c->pieces, pursuit::CheckpointPiece::Kind::sign, &pursuit::CheckpointPiece::kind);
+    const Point boardAt = board != c->pieces.end() ? board->p : site.point(0, site.halfWidth);
+    constexpr float boardBeforeM = 7, boardOutM = 2.5f, boardEyeM = 1.4f;
+    Json views = {
+        {"approach",
+         {{"eye", geoAt(site.point(-approachM, lane), eyeM)}, {"lookAt", geoAt(site.point(0, lane), aimM)}}},
+        {"board",
+         {{"eye", geoAt(boardAt - site.along * boardBeforeM - left(site.along) * boardOutM, boardEyeM)},
+          {"lookAt", geoAt(boardAt, aimM)}}}};
+    return {{"x", rounded(c->site.at.x)},
+            {"z", rounded(c->site.at.z)},
+            {"views", std::move(views)},
+            {"aheadM", rounded(c->aheadM)},
+            {"halfWidthM", rounded(c->site.halfWidth)},
+            {"pieces", c->pieces.size()},
+            {"unitId", c->unit ? Json(c->unit) : Json(nullptr)},
+            {"officer",
+             {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
+            {"inside", c->site.contains(g.driver.car.p)}};
 }
 // The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
 // the stop on the car, how the last pursuit ended and whether the police deal with the car; the radio's
@@ -1288,6 +1344,8 @@ Json policeState(const Game& g) {
          {{"lines", g.police.radioLines},
           {"queued", g.police.chase ? g.police.chase->radio.size() : size_t(0)}}},
         {"identify", g.police.identify ? Json{{"leftS", rounded(g.police.identify->left)}} : Json(nullptr)},
+        {"heli", heliState(g)},
+        {"checkpoint", checkpointState(g)},
         {"audio", audioState(g)}};
 }
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.

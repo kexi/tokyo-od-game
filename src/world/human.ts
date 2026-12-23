@@ -207,6 +207,8 @@ export function createHuman(
 
 /** How much of a walk is taken up, or let go, per frame: from standing to a full stride in ten. */
 const STEP_IN = 0.1;
+/** How a person standing still holds the joints (rad): the knees and ankles all but straight, the elbows a little bent. */
+const STANDING = { knee: 0.03, ankle: -0.03, elbow: -0.12 } as const;
 const foot: Foot = { ahead: 0, up: 0, pitch: 0 };
 const leg: Leg = { thigh: 0, shin: 0, foot: 0 };
 
@@ -237,8 +239,8 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
     // Positive rotation.x moves a hanging limb backward (toward −Z). The feet stay where the hips
     // have swayed from.
     h.legs[k].rotation.set(going * leg.thigh - lean, 0, -sway / 0.82);
-    h.shins[k].rotation.x = 0.03 + going * (leg.shin - 0.03);
-    h.feet?.[k].rotation.set(-0.03 + going * (leg.foot + 0.03), 0, 0);
+    h.shins[k].rotation.x = STANDING.knee + going * (leg.shin - STANDING.knee);
+    h.feet?.[k].rotation.set(STANDING.ankle + going * (leg.foot - STANDING.ankle), 0, 0);
     const forward = -Math.sin(p);
     const later = Math.max(0, 0.5 - 0.5 * Math.sin(p - 0.35));
     // Whole rotations, not just .x: poseFilming turns the arms about every axis.
@@ -248,7 +250,7 @@ export function animateHuman(h: HumanModel, phase: number, speed: number, holdin
       (k === 0 ? -1 : 1) * (h.splay ?? 0),
     );
     // Forearms bend forward (negative); more on the forward swing and when running.
-    h.forearms[k].rotation.set(-0.12 - going * (0.1 + 0.32 * later ** 2 + run * 1.05), 0, 0);
+    h.forearms[k].rotation.set(STANDING.elbow - going * (0.1 + 0.32 * later ** 2 + run * 1.05), 0, 0);
   }
   if (h.skirt) {
     // As far out as the knee pushes it: the thigh is 0.42 m and 0.065 m thick, the hem's pleats 0.205 m deep.

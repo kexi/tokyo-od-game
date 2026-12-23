@@ -264,6 +264,23 @@ const MANHUNT_UNITS = 2;
 const RADIO_ACK_UNITS = [12, 7] as const;
 /** The radio panel is cleared this long (ms) after the car stopped (caught) or got away (lost). */
 const RADIO_CLEAR_MS = { caught: 6000, lost: 8000 } as const;
+/** How often (ms) the pursuit asks whether the helicopter on station sees the car. */
+const HELI_SIGHT_MS = 500;
+/**
+ * The way setCheckpoint walks the streets: a deck within `deckReach` m under the car puts no 検問 up;
+ * the street to start from within `streetReach` m; exits narrower than `minWidth` m left out; at most
+ * `steps` streets; set up `past` m beyond CHECKPOINT_AHEAD.min, kept `endMargin` m from either end of
+ * its street; and the half the car drives in at least `minHalf` m wide.
+ */
+const CHECKPOINT_ROUTE = {
+  deckReach: 15,
+  streetReach: 40,
+  minWidth: 4,
+  steps: 30,
+  past: 20,
+  endMargin: 8,
+  minHalf: 2.5,
+} as const;
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
 export const DEBUG_HOLD_S = 12;
 /** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
@@ -518,7 +535,7 @@ export class PursuitDirector {
     const nearest = distances.length ? Math.min(...distances) : Infinity;
     const close = distances.filter((d) => d < BOXED_RANGE_M).length;
     // The helicopter keeps the car in sight unless buildings or a deck come between (checked twice a second).
-    if (now - c.heliCheckAt > 500) {
+    if (now - c.heliCheckAt > HELI_SIGHT_MS) {
       c.heliCheckAt = now;
       const heli = this.host.scene.heli;
       c.heliSees = heli.state === "orbit" && this.host.sight(heli.root.position, p.position);
@@ -640,19 +657,20 @@ export class PursuitDirector {
     if (!graph) return false;
     // Up on the expressway there is no street ahead to set it on (nearest would answer the street
     // under the viaduct): none until the car comes down.
-    const isOnDeck = graph.nearestOnSurface(from, 15, (s) => !isOnGround(s.line)) !== null;
+    const R = CHECKPOINT_ROUTE;
+    const isOnDeck = graph.nearestOnSurface(from, R.deckReach, (s) => !isOnGround(s.line)) !== null;
     if (isOnDeck) return false;
-    const hit = graph.nearest(from, 40, (s) => allowsRoadsideStop(s.line));
+    const hit = graph.nearest(from, R.streetReach, (s) => allowsRoadsideStop(s.line));
     if (!hit) return false;
     let seg = hit.seg;
     let dir: 1 | -1 = hit.dir.dot(forward) >= 0 ? 1 : -1;
     let travelled = dir === 1 ? seg.length - hit.s : hit.s;
-    for (let guard = 0; guard < 30; guard++) {
+    for (let guard = 0; guard < R.steps; guard++) {
       const node = dir === 1 ? seg.to : seg.from;
       const into = graph.sample(seg, dir === 1 ? seg.length : 0).dir.multiplyScalar(dir);
       const exits = graph
         .exits(node, seg.id)
-        .filter((x) => allowsRoadsideStop(x.line) && x.line.width >= 4 && !x.closed);
+        .filter((x) => allowsRoadsideStop(x.line) && x.line.width >= R.minWidth && !x.closed);
       if (exits.length === 0) return false;
       // The straightest way on.
       const scored = exits.map((x) => {
@@ -667,7 +685,8 @@ export class PursuitDirector {
       dir = best.out;
       const isFar = travelled + seg.length >= CHECKPOINT_AHEAD.min;
       if (isFar) {
-        const want = Math.min(seg.length - 8, Math.max(8, CHECKPOINT_AHEAD.min - travelled + 20));
+        const past = CHECKPOINT_AHEAD.min - travelled + R.past;
+        const want = Math.min(seg.length - R.endMargin, Math.max(R.endMargin, past));
         const s = dir === 1 ? want : seg.length - want;
         const sample = graph.sample(seg, s);
         const along = sample.dir.clone().multiplyScalar(dir);
@@ -682,7 +701,7 @@ export class PursuitDirector {
         this.host.scene.checkpoint.place(
           centre,
           along,
-          Math.max(2.5, travelHalf),
+          Math.max(R.minHalf, travelHalf),
           this.host.month(),
           (x, z) => this.host.groundAt(x, z),
         );

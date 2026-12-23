@@ -1768,6 +1768,7 @@ Frame Game::frame() const {
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);
+    police.render(result, *this);
     const float y = walking ? footHeight(position()) : result.car.height;
     if (accident && accident->wait > 0) {
         for (int side : {-1, 1}) {

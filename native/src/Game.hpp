@@ -398,6 +398,11 @@ struct Game {
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
+    // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
+    // the autopilot's tap before a 警笛鳴らせ goes on sounding. Here, not beside hornHeld: their 8 bytes
+    // with the flags below fill the gap before parked's 16-byte alignment, which kept Game under
+    // clang-tidy's padding limit once the police and the オービス added their members.
+    float hornAt = -1e9f, pilotHorn = 0;
     // A record was booked, the ledger changed one (cite, noticeTicket, toCriminal, absorb) or a day moved
     // them since the history was last written (keepHistory, which Platform.cpp
     // calls at most every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the
@@ -694,6 +699,8 @@ struct Game {
     // The police sirens heard where the camera follows (Police::sirens): the player's car, or the player on
     // foot, looking the way the view looks. Sound plays the nearest two; the API's state reports them.
     vector<Police::Siren> sirens() const;
+    // The police helicopter's rotor heard there (Police::rotor), none while it is away.
+    std::optional<Police::Siren> rotor() const;
     // The post at the end of the day (traffic.ts deliverNotices): the 出頭通知書 turn their records caught,
     // their points and 反則金 counted (violation_cited via post). The records it delivered.
     vector<int> deliverNotices();
@@ -855,9 +862,6 @@ struct Game {
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;
     float hornHeld = 0;
-    // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
-    // the autopilot's tap before a 警笛鳴らせ goes on sounding.
-    float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
     Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
     // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).

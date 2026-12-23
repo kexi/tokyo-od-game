@@ -320,11 +320,12 @@ float sirenGain(float distance);
 // (spatialMath.ts dopplerFactor, on the ground plane).
 float doppler(Point source, Point sourceVelocity, Point listener, Point listenerVelocity);
 // One siren's sound, sample by sample: the square wave at sirenHz × the Doppler factor through the low-pass
-// at SIREN_CUTOFF_HZ.tone (spatialAudio.ts siren's oscillator and BiquadFilterNode). Apart from Sound.cpp so
+// at SIREN_CUTOFF_HZ.tone (spatialAudio.ts siren's oscillator and BiquadFilterNode); for the helicopter's
+// rotor (`rotor`), the steady ROTOR_TONE_HZ through SIREN_CUTOFF_HZ.rotor. Apart from Sound.cpp so
 // drive-tests can render it without an audio device.
 class SirenVoice {
   public:
-    explicit SirenVoice(float sampleRate);
+    explicit SirenVoice(float sampleRate, bool rotor = false);
     // The next sample (about ±1) and the clock on by one sample.
     float next(float dopplerFactor);
     // Seconds into the cycle.
@@ -332,6 +333,7 @@ class SirenVoice {
 
   private:
     float rate, phase = 0;
+    bool steady = false;
     float b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
     float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
 };

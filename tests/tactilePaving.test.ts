@@ -1,8 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { KerbCutDowns, LAW_CUT_DOWN, type KerbCutDown } from "../src/world/kerbCutDowns";
-import { tactileQuads } from "../src/world/pavements";
+import { tactileSteps } from "../src/world/pavements";
 import { CROSSING_TACTILE, CUT_DOWN_FLAT } from "../src/world/streetAssumptions";
 import { blockCorners, crossingBlocks, TACTILE_BLOCK } from "../src/world/tactilePaving";
+
+/** The blocks laid in one go. */
+function tactileQuads(...args: Parameters<typeof tactileSteps>) {
+  const steps = tactileSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
 
 /**
  * 視覚障害者誘導用ブロック at the 横断歩道's ends (src/world/tactilePaving.ts): a row of 点状ブロック

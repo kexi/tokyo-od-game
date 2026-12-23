@@ -83,3 +83,35 @@ describe("near tiles prepared on the GPU but never shown (Buildings.releaseUnsho
     expect(unloaded).toHaveBeenCalledOnce();
   });
 });
+
+describe("a building's collider told from the others (Buildings.isCollider)", () => {
+  it("knows a tile's while it stands, and not once its tile has gone", async () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const other = world.createCollider(RAPIER.ColliderDesc.ball(1));
+    const buildings = new Buildings(
+      new Scene(),
+      world,
+      new PerspectiveCamera(60, 1, 0.5, 40000),
+      { getSize: (v: Vector2) => v.set(1280, 720), compileAsync: async () => {} },
+      frame,
+    );
+    const { tiles } = buildings;
+    const scene = tileScene();
+    const tile = {} as Tile;
+    const preparation = tiles.getPluginByName("BUILDING_FACADE_PLUGIN") as BuildingFacadePlugin;
+    await preparation.processTileModel(scene, tile);
+    tiles.dispatchEvent({ type: "load-model", scene, tile, url: "" } as never);
+    const inside = buildings as unknown as {
+      models: Map<Object3D, object>;
+      createCollider(model: object | undefined): void;
+    };
+    inside.createCollider(inside.models.get(scene));
+    const [collider] = buildings.tileColliders();
+    expect(buildings.isCollider(collider.handle)).toBe(true);
+    expect(buildings.isCollider(other.handle)).toBe(false);
+    const { handle } = collider;
+    tiles.dispatchEvent({ type: "dispose-model", scene, tile } as never);
+    expect(buildings.tileColliders()).toHaveLength(0);
+    expect(buildings.isCollider(handle)).toBe(false);
+  });
+});
