@@ -120,7 +120,7 @@ import { dayOfYear } from "./world/streetTreeSeason";
 import { PolygonIndex } from "./world/polygonIndex";
 import { KerbLine } from "./world/kerbLine";
 import { crosswalkMouthsOf } from "./world/crosswalkMouths";
-import { OrbisDevices } from "./world/orbis";
+import { OrbisDevices, PHOTO_JOINS_MS } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
@@ -5626,7 +5626,7 @@ async function main(): Promise<void> {
         // The speed check keeps one speeding record per 20 s, so commit is refused while that one is
         // open: the photo catches it instead, at the speed the camera measured.
         const open = law.state.log.findLast(
-          (r) => r.kind === photo.kind && r.status === "uncaught" && now - r.at < 30000,
+          (r) => r.kind === photo.kind && r.status === "uncaught" && now - r.at < PHOTO_JOINS_MS,
         );
         const record = committed ?? (open ? Object.assign(open, photo, { context }) : null);
         if (record) law.notice(record, isPortable ? "orbisPortable" : "orbis");

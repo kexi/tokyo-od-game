@@ -1,6 +1,7 @@
 #include "Orbis.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
+#include "Game.hpp"
 #include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include "OrbisRules.hpp"
@@ -297,6 +298,231 @@ void checkRealCities(const Catalog& catalog) {
     require(deck->limit == 60 && deck->threshold == int(SPEED_OVER_EXPRESSWAY),
             "the expressway's limit, 40 over");
 }
+// A Game on `city` with the car `back` metres before the camera line of `site`, in lane `lane`, heading
+// along it at `kmh` with the throttle held, the rules on, the town's traffic off and the belt done up.
+void driveUp(Game& game, const Site& site, int lane, float kmh, float back = 20) {
+    game.setScreen(Screen::Road);
+    game.relocation.reset();
+    game.prefs.rules = true;
+    game.prefs.traffic = false;
+    game.traffic = {};
+    // A respawn first: the street rules forget how long the car has been over the limit, so the speed check
+    // does not book a run that the passes before added up.
+    game.driver.belt = true;
+    game.reset(site.line, site.travel);
+    game.driver.layer = site.layer;
+    game.driver.car.p = site.line + left(site.travel) * laneCentre(site, lane) - site.travel * back;
+    game.driver.car.yaw = yawOf(site.travel);
+    game.driver.car.height = site.y;
+    game.driver.speed = kmh / 3.6f;
+    game.keys = {};
+    game.keys.throttle = 1;
+}
+// Steps the game `seconds` of ticks.
+void run(Game& game, float seconds) {
+    constexpr float dt = 1.f / Game::frequency;
+    for (int i = 0; i < int(seconds * Game::frequency); ++i)
+        game.update(dt);
+}
+// The synthetic street's eastbound device at 2 km, in a City centred on it (a car beyond 1100 m of the
+// centre is held).
+City photoStreet(const Kit& kit) {
+    auto city = street();
+    city.center = {2000, 0};
+    city.orbis.fixed = sitesOf(city, device(2000, 0));
+    city.orbis.layout = layout(city, city.orbis, kit);
+    return city;
+}
+
+// main.ts's orbis hit on Game: the device fires once per COOLDOWN_MS at a car over its threshold crossing
+// its line in a covered lane, the strobe of that lane lights, and the photo goes on the ledger uncaught with
+// its 出頭通知書 by post (the decisions of the port: no points until the post), unless the speed check's
+// own open record of the run-up takes it.
+void checkPhotographs(const Catalog& catalog) {
+    const auto city = photoStreet(catalog.orbisKit);
+    const auto& site = city.orbis.fixed.at(0);
+    const float over = float(site.limit) + SPEED_OVER;
+    {
+        LogCapture logs;
+        Game game(catalog, city);
+        driveUp(game, site, 1, over + 5);
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 1 && game.orbisWatch.last && game.orbisWatch.last->lane == 1,
+                "35 over through lane 1 is photographed once, in lane 1");
+        require(game.tickets.size() == 1, "one record");
+        const auto& photo = game.tickets.front();
+        require(photo.status == Ticket::Status::Notice && photo.by == Ticket::Detector::Orbis,
+                "the record waits for its 出頭通知書, by the オービス");
+        require(photo.points == 6 && photo.fine == 0 && photo.criminal && photo.kind == law::Kind::speed &&
+                    photo.limit == site.limit,
+                "a 赤切符's 速度超過 of the street's limit: 6 points, no 反則金");
+        require(game.record.points == 0 && game.pendingPoints() == photo.points,
+                "its points come with the post, not now");
+        const auto fired = logs.rows("orbis_fired");
+        require(fired.size() == 1 && fired[0].at("siteId") == site.id && fired[0].at("lane") == 1 &&
+                    fired[0].at("violationId") == photo.key && fired[0].at("kind") == "gantry",
+                "orbis_fired names the device, the lane and the record");
+        require(logs.rows("violation_noticed").size() == 1, "the notice is logged");
+        require(!game.stamps.empty(), "the photo stamps its violation as book() does");
+
+        // Within the cooldown the same device keeps still; after it, it fires again on a record of its own.
+        driveUp(game, site, 1, over + 5);
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 1, "not again within 15 s");
+        game.ticks += uint64_t((COOLDOWN_MS / 1000 + 1) * Game::frequency);
+        driveUp(game, site, 1, over + 5);
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 2 && game.tickets.size() == 2, "16 s on it fires again");
+        // 今日の運転を終える, then 翌日へ.
+        game.action(Action::NextDay);
+        game.action(Action::NextDay);
+        require(game.orbisWatch.shots == 0 && game.orbisWatch.fired.empty() &&
+                    game.orbisWatch.flashes.empty() && !game.orbisWatch.last,
+                "a new day forgets the shots, the cooldowns and the strobes");
+    }
+    // The strobe of the lane photographed lights and runs out; the frame carries it.
+    {
+        Game game(catalog, city);
+        driveUp(game, site, 0, over + 5);
+        for (int i = 0; i < 3 * Game::frequency && game.orbisWatch.shots == 0; ++i)
+            game.update(1.f / Game::frequency);
+        require(game.orbisFlash(site.id, 0) && !game.orbisFlash(site.id, 1), "only lane 0's strobe is lit");
+        const auto frame = game.frame();
+        require(frame.flashes.size() == 1 && frame.flashes[0].site == site.id && frame.flashes[0].lane == 0,
+                "the frame carries it by the device's id and lane");
+        run(game, FLASH_MS / 1000 + .05f);
+        require(game.orbisWatch.flashes.empty() && game.frame().flashes.empty(),
+                "and lets it go after 0.42 s");
+        require(orbis::screenFlashOpacity(game.seconds - game.orbisWatch.screenAt) == 0,
+                "the screen's burst is over by then");
+    }
+    const auto still = [&](const char* why, auto&& set) {
+        Game game(catalog, city);
+        set(game);
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 0 && game.tickets.empty(), why);
+    };
+    still("29 over is not photographed", [&](Game& g) {
+        driveUp(g, site, 1, over - 1);
+        g.keys.throttle = 0;
+    });
+    still("nor the other way", [&](Game& g) {
+        driveUp(g, site, 1, over + 5, -20);
+        g.driver.car.yaw = yawOf(-site.travel);
+    });
+    still("nor the oncoming half", [&](Game& g) {
+        driveUp(g, site, 1, over + 5);
+        g.driver.car.p = g.driver.car.p - left(site.travel) * (site.laneWidth * 3);
+    });
+    still("nor with the rules off", [&](Game& g) {
+        driveUp(g, site, 1, over + 5);
+        g.prefs.rules = false;
+    });
+    still("nor in a taxi", [&](Game& g) {
+        driveUp(g, site, 1, over + 5);
+        g.parked = g.driver;
+    });
+    {
+        auto raised = city;
+        raised.orbis.fixed[0].layer = 1;
+        Game game(catalog, raised);
+        driveUp(game, site, 1, over + 5);
+        game.driver.layer = 0;
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 0, "a device on a deck does not take the street under its line");
+    }
+    // Speeding up to it the speed check books first: its record, still uncaught, becomes the photo's
+    // (main.ts Object.assign) and no second one is booked; already caught on the spot, it stays as it was and
+    // the photo books nothing.
+    {
+        Game game(catalog, city);
+        driveUp(game, site, 1, over + 5, 25);
+        const int id = game.commit(speedTicket(10, false), law::speedCooldownMs / 1000);
+        require(id > 0, "an open record of the run-up");
+        LogCapture logs;
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 1 && game.tickets.size() == 1, "the photo takes it over");
+        const auto& taken = game.tickets.front();
+        require(taken.id == id && taken.status == Ticket::Status::Notice &&
+                    taken.by == Ticket::Detector::Orbis && taken.points == 6 && taken.speedKmh > over,
+                "at the speed the camera measured, by post");
+        require(game.record.points == 0, "and counts nothing yet");
+        const auto fired = logs.rows("orbis_fired");
+        require(fired.size() == 1 && fired[0].at("violationId") == taken.key, "orbis_fired names it");
+    }
+    {
+        Game game(catalog, city);
+        driveUp(game, site, 1, over + 5, 25);
+        game.cite(game.commit(speedTicket(10, false), law::speedCooldownMs / 1000), Ticket::Detector::Spot);
+        const auto caught = game.tickets.front();
+        LogCapture logs;
+        run(game, 1.5f);
+        require(game.orbisWatch.shots == 1 && game.tickets.size() == 1 &&
+                    game.tickets.front().by == Ticket::Detector::Spot &&
+                    game.tickets.front().points == caught.points && game.record.points == caught.points,
+                "a record caught on the spot stays as it was");
+        const auto fired = logs.rows("orbis_fired");
+        require(fired.size() == 1 && fired[0].at("violationId").is_null(), "and the photo names none");
+    }
+
+    // The strobe's colours of orbis.ts update, and the screen's burst of style.css.
+    const auto same = [](const Linear& a, const Linear& b) {
+        return std::abs(a[0] - b[0]) < 1e-5f && std::abs(a[1] - b[1]) < 1e-5f &&
+               std::abs(a[2] - b[2]) < 1e-5f;
+    };
+    require(same(strobeColour(FLASH_WHITE * .5f), linear(LENS_WHITE)), "white in its first fifth");
+    require(same(strobeColour(FLASH_WHITE), linear(LENS_RED)), "red as it turns");
+    require(same(strobeColour(1), linear(LENS_REST)), "at rest when it is over");
+    require(glowAt(FLASH_WHITE * .5f).opacity == 1 && glowAt(1).opacity == 0 &&
+                std::abs(glowAt(.6f).opacity - .5f) < 1e-5f,
+            "the glow fades with the red");
+    require(std::abs(screenFlashOpacity(0) - SCREEN_FLASH_FROM) < 1e-5f &&
+                screenFlashOpacity(SCREEN_FLASH_S) == 0,
+            "the burst fades from 0.95 to nothing in 0.35 s");
+    // The CSS stops as read: rising from the centre, white there, clear at the last (CMake gives a regex no
+    // more than nine groups, and a stop read from a tenth came out at 0, turning the burst inside out).
+    const auto rising = [](const auto& stops) {
+        return std::is_sorted(std::begin(stops), std::end(stops),
+                              [](const auto& a, const auto& b) { return a.at < b.at; }) &&
+               std::begin(stops)->at == 0 && std::prev(std::end(stops))->at <= 1;
+    };
+    require(rising(SCREEN_STOPS) && rising(GLOW_STOPS), "the gradients' stops rise from the centre");
+    require(SCREEN_STOPS[0].colour == 0xffffffu && SCREEN_STOPS[0].alpha == 1 &&
+                std::prev(std::end(SCREEN_STOPS))->alpha == 0 && std::prev(std::end(SCREEN_STOPS))->at > .5f,
+            "the burst is white at its centre and clear at its edge");
+    require(screenFlashOpacity(SCREEN_FLASH_S * .5f) < SCREEN_FLASH_FROM * .5f,
+            "along ease-out: past half way at half the time");
+
+    // The glow stands GLOW_FORWARD in front of the window's centre, in the unit's frame.
+    for (const auto& strobe : city.orbis.layout.strobes) {
+        const auto [lx, ly, lz] = catalog.orbisKit.lensCentre;
+        const F3 expected =
+            transform(facingTraffic(strobe.p, strobe.y, strobe.travel), F3{lx, ly, lz + GLOW_FORWARD});
+        require(std::abs(expected.x - strobe.glow.x) < 1e-3f && std::abs(expected.y - strobe.glowY) < 1e-3f &&
+                    std::abs(expected.z - strobe.glow.z) < 1e-3f,
+                "the glow is where the model's window is");
+    }
+    require(catalog.orbisKit.lensCentre[2] > 0, "the window faces the traffic (+Z)");
+}
+
+// The real devices fire as police.json places them: 第二京浜's at 95 km/h (limit 50), 羽田線's on its deck
+// not at 95 but at 101 (limit 60, 40 over on the expressway).
+void checkRealPhotographs(const Catalog& catalog) {
+    const auto fires = [&](const City& city, std::int64_t id, float kmh) {
+        const auto& fixed = city.orbis.fixed;
+        const auto site = std::find_if(fixed.begin(), fixed.end(), [&](const Site& s) { return s.id == id; });
+        require(site != fixed.end(), "the device is placed");
+        Game game(catalog, city);
+        driveUp(game, *site, 0, kmh, 15);
+        run(game, 1);
+        return game.orbisWatch.shots == 1;
+    };
+    const City keihin(catalog, project(139.7024, 35.58212), Survey{}, 780, 1);
+    require(fires(keihin, 4204247709LL, 95), "第二京浜's gantry takes 95 km/h");
+    const City haneda(catalog, project(139.74611, 35.5793), Survey{}, 780, 1);
+    require(!fires(haneda, 5658394129LL, 95), "羽田線's does not take 95 km/h");
+    require(fires(haneda, 5658394129LL, 101), "but takes 101");
+}
 // Every 予告看板 and device post of police.json, in a City round each device on the ground and each of its
 // sign points: a roadside foot keeps LANE_CLEAR off every lane at grade, every post is walled (none stands
 // under a girder or a roof, City::ceiling), and no sign point is left without a clear foot. The one sign the
@@ -524,6 +750,18 @@ void checkStood(const Catalog& catalog, const Assets& assets) {
                     std::abs(emitted(window.tint.z) - std::pow(rest.z, 2.2f)) < 1e-4f &&
                     window.tint.x > window.tint.y,
                 "the windows rest dark red: lit() emits LENS_REST in linear radiance");
+    // A flash of lane 0 lights that window alone, found by the device's id (not its index), in the flash's
+    // colour; one of an id the City does not have lights none.
+    frame.flashes = {{site->id, 0, FLASH_WHITE * .5f}, {site->id + 1, 1, FLASH_WHITE * .5f}};
+    Instances lit;
+    objectsFor(lit, scene, keihin, frame, assets.textures);
+    int white = 0;
+    for (const auto& window : lit[lensModel]) {
+        const bool isWhite =
+            std::abs(emitted(window.tint.y) - 1) < 1e-4f && std::abs(emitted(window.tint.z) - 1) < 1e-4f;
+        white += isWhite ? 1 : 0;
+    }
+    require(white == 1, "the flash lights its lane's window white, and only that one");
 }
 } // namespace
 
@@ -567,4 +805,6 @@ void checkOrbis(const Catalog& catalog) {
     checkData(catalog);
     checkRealCities(catalog);
     checkFeetEverywhere(catalog);
+    checkPhotographs(catalog);
+    checkRealPhotographs(catalog);
 }

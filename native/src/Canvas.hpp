@@ -275,6 +275,39 @@ class Canvas {
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);
     }
+    // A colour stop of radial(): where along the radius (0 the centre, 1 the edge) and its display RGBA,
+    // each 0..1.
+    struct Stop {
+        float at, r, g, b, a;
+    };
+    // A radial gradient round `center` out to `radius` through `stops`, past the last stop its colour
+    // (CSS radial-gradient, CGContextDrawRadialGradient), the whole at `opacity`. `additive` adds it to what
+    // is under it (kCGBlendModePlusLighter: a light's sprite, orbis.ts's One + One blend) instead of laying
+    // it over. Why CG's own interpolation between the stops (unpremultiplied): a caller after CSS's
+    // premultiplied one gives a transparent stop the colour of its neighbour, which is the same for a stop at
+    // alpha 0.
+    void radial(Point center, float radius, std::span<const Stop> stops, float opacity = 1,
+                bool additive = false) {
+        const bool isEmpty = stops.empty() || radius <= 0 || opacity <= 0;
+        if (isEmpty)
+            return;
+        vector<CGFloat> values, positions;
+        for (const auto& stop : stops) {
+            values.insert(values.end(), {stop.r, stop.g, stop.b, stop.a * opacity});
+            positions.push_back(stop.at);
+        }
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient =
+            CGGradientCreateWithColorComponents(space, values.data(), positions.data(), positions.size());
+        CGContextSaveGState(ctx);
+        if (additive)
+            CGContextSetBlendMode(ctx, kCGBlendModePlusLighter);
+        const auto at = CGPointMake(center.x, center.z);
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius, kCGGradientDrawsAfterEndLocation);
+        CGContextRestoreGState(ctx);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
     // A round light from `c` at the centre to nothing at `radius`.
     void glow(Point center, float radius, unsigned c, float alpha) {
         const CGFloat r = ((c >> 16) & 255) / 255., g = ((c >> 8) & 255) / 255., b = (c & 255) / 255.;

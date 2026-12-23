@@ -487,7 +487,8 @@
       "description": "How a warp put the car: on a street, on an expressway spot's deck, on the street before an entrance's ramp, on the ramp's way in from the street, on the ramp, or on the main line when the ramp was not found."
     },
     "lane": {
-      "enum": ["left", "right"]
+      "description": "warp_landed: the side of the road it landed in; orbis_fired: the lane photographed, 0 by the kerb.",
+      "anyOf": [{ "enum": ["left", "right"] }, { "type": "integer", "minimum": 0 }]
     },
     "xid": {
       "type": "string",
@@ -850,7 +851,7 @@
     },
     "by": {
       "description": "violation_cited, violation_noticed: who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road.",
-      "enum": ["none", "spot", "patrol", "accident", "parking"]
+      "enum": ["none", "spot", "patrol", "accident", "parking", "orbis", "orbisPortable"]
     },
     "via": {
       "description": "violation_cited: on the spot, or by the post a 出頭通知書 came with.",
@@ -2084,6 +2085,24 @@
       "additionalProperties": false,
       "description": "予告看板 whose foot at the kerb stood within LANE_CLEAR of a lane at grade: moved along the road off them, or left out where no step of CLEAR_STEPS was clear (orbis_placed; Mac only)."
     },
+    "siteId": {
+      "type": "integer",
+      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs)."
+    },
+    "speedKmh": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_fired: the speed photographed, rounded."
+    },
+    "limitKmh": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_fired: the limit the device enforces."
+    },
+    "violationId": {
+      "type": ["string", "null"],
+      "description": "orbis_fired: the record's key (Ticket::key, the Web's ViolationRecord id), null when no record came of the photo (the speed check's own record of the run-up was already caught)."
+    },
     "strobes": {
       "type": "integer",
       "minimum": 0,
@@ -2120,6 +2139,15 @@
         "level": { "const": "info" }
       },
       "required": ["pieces", "strobes", "orbisPosts", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_fired"] },
+        "level": { "const": "info" },
+        "lane": { "type": "integer", "minimum": 0 },
+        "kind": { "enum": ["gantry", "pole", "portable"] }
+      },
+      "required": ["siteId", "kind", "lane", "speedKmh", "limitKmh", "violationId", "durationUs"]
     },
     {
       "properties": {
