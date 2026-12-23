@@ -177,6 +177,7 @@ void Police::clear(Traffic& traffic, const char* reason) {
     // No unit left to chase or stop the car: what they saw stays as it was (uncaught).
     chase.reset();
     stop.reset();
+    rammedAt.reset();
 }
 void Police::cityChanged(Traffic& traffic) {
     for (auto& unit : units) {

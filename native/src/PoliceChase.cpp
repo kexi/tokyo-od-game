@@ -360,14 +360,16 @@ void Police::updateChase(Game& game, float dt) {
         // sees the car counts as within STOP_GAP_M for the stop. The Mac's own: the Web counts the gap
         // alone, and such a pursuit would never end (its unit cannot come nearer, the car stands, the
         // stages rise and the 取締り中 holds every action). Why not drive the unit off the roads to the
-        // car: the traffic's cars follow routes. Why within SIGHT (policePatrol.ts's reach of the officers'
-        // eyes) and not pursuit::sees with its field ahead: a unit stopped at the road's end to look for
-        // the car turns to it, and its car often stands beside it, where that field does not reach. A unit
-        // across a river seldom gets here: where a bridge leads over, its way ends on the car's bank.
+        // car: the traffic's cars follow routes. Why within LOST_M (where the pursuit has the car in sight,
+        // inSight) and not SIGHT or pursuit::sees with its field ahead: past SIGHT a car parked deeper off
+        // the roads would hold the pursuit for good all the same, while past LOST_M it ends as escaped;
+        // and a unit stopped at the road's end to look for the car turns to it, its car often beside it,
+        // where that field does not reach. A unit across a river seldom gets here: where a bridge leads
+        // over, its way ends on the car's bank.
         const bool atGoal = u.chaseGoal && distance(*u.chaseGoal, c.lastSeen) <= chaseGoalStillM;
         const bool arrived = body.guide.route.empty() || body.guide.remaining() < CRUISE_ARRIVED_M;
         const bool standing = std::abs(body.speed) * 3.6f < STOPPED_KMH;
-        const bool asNearAsRoadsGo = u.chaseShort && atGoal && arrived && standing && d <= SIGHT;
+        const bool asNearAsRoadsGo = u.chaseShort && atGoal && arrived && standing && d < LOST_M;
         counted = std::min(counted, asNearAsRoadsGo ? 0.f : d);
     }
     c.inSight = nearest < LOST_M;

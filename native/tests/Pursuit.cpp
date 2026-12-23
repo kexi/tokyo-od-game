@@ -1426,17 +1426,19 @@ void checkChase(const Catalog& catalog) {
                 "a guidance stopped takes its own lines out of the queue and leaves the rest in order");
     }
 
-    // The car stops off the roads, farther than STOP_GAP_M from the nearest road the unit can drive.
-    {
+    // The car stops off the roads, farther than STOP_GAP_M from the nearest road the unit can drive: just
+    // past it, and past the officers' SIGHT.
+    for (const float offRoadM : {35.f, SIGHT + 30}) {
         const LogCapture log;
         Game game(catalog, city);
         fresh(game);
         const int unitId = put(game, Police::Kind::patrol, -30);
-        game.driver.car.p = {35, game.driver.car.p.z + 20};
+        const int id = game.book(charge(law::Kind::signal), 0);
+        require(game.police.chase.has_value(), "the fixture: the patrol saw the violation");
+        // Then the car stands off the road (as if driven there), within LOST_M of the unit.
+        game.driver.car.p = {offRoadM, game.driver.car.p.z + 20};
         game.driver.halt();
         game.keys.handbrake = true;
-        const int id = game.book(charge(law::Kind::signal), 0);
-        require(game.police.chase.has_value(), "the fixture: the patrol saw the car stop off the road");
         const float began = game.seconds;
         require(runUntil(game, 30, [&] { return !game.police.chase; }) &&
                     game.police.lastEnd == pursuit::End::pulledOver,
