@@ -865,7 +865,6 @@ struct Game {
     // taken) and goes back.
     void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
     void closeTicket();
-    Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
     struct Stood {
