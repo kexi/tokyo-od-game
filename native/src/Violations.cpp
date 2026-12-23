@@ -7,40 +7,29 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 
 namespace tokyo {
 namespace {
-template <typename Enum, size_t N>
-std::optional<Enum> named(const char* const (&names)[N], std::string_view name) {
-    for (size_t i = 0; i < N; ++i)
-        if (name == names[i])
-            return Enum(i);
+// The ledger's state and detector named as statusName and detectorName spell them, if they are one.
+std::optional<Ticket::Status> statusNamed(std::string_view name) {
+    using enum Ticket::Status;
+    for (const auto status : {Uncaught, Caught, Notice})
+        if (name == statusName(status))
+            return status;
+    return std::nullopt;
+}
+std::optional<Ticket::Detector> detectorNamed(std::string_view name) {
+    using enum Ticket::Detector;
+    for (const auto by : {None, Spot, Patrol, Accident, Parking})
+        if (name == detectorName(by))
+            return by;
     return std::nullopt;
 }
 string padded(int64_t value, int width) {
     char text[32];
     std::snprintf(text, sizeof text, "%0*lld", width, static_cast<long long>(value));
     return text;
-}
-const char* caughtBy(record::Detector by) {
-    using enum record::Detector;
-    switch (by) {
-    case patrol:
-        return words::review_by_patrol;
-    case officer:
-        return words::review_by_officer;
-    case orbis:
-        return words::review_by_orbis;
-    case orbisPortable:
-        return words::review_by_orbisPortable;
-    case accident:
-        return words::review_by_accident;
-    case parking:
-        return words::review_by_parking;
-    case sns:
-        return words::review_by_sns;
-    }
-    return words::review_by_accident;
 }
 } // namespace
 string recordClock(const Moment& moment) {
@@ -50,7 +39,7 @@ string recordClock(const Moment& moment) {
     return std::to_string(moment.date.month) + "/" + std::to_string(moment.date.day) + "(" +
            record::weekdays[clamp(moment.weekday, 0, 6)] + ") " + clock;
 }
-string recordId(int64_t savedAt, uint32_t serial) {
+string recordKey(int64_t savedAt, int serial) {
     return padded(savedAt, 15) + "-" + padded(serial, 4);
 }
 string recordPlace(const string& town, const string& street) {
@@ -64,12 +53,6 @@ int64_t momentMs(const Moment& moment) {
     const auto midnight = duration_cast<milliseconds>(day.time_since_epoch()) - hours{9};
     return midnight.count() + int64_t(moment.minutes()) * 60'000;
 }
-const char* detectorName(record::Detector by) {
-    return record::detectorNames[size_t(by)];
-}
-const char* statusName(record::Status status) {
-    return record::statusNames[size_t(status)];
-}
 const char* limitKindName(const Ticket& ticket) {
     if (ticket.limit <= 0)
         return "";
@@ -81,26 +64,6 @@ string speedLine(float kmh, int limit, bool posted) {
         return fill(words::review_kmh, {{"kmh", speed}});
     return fill(posted ? words::review_kmhSign : words::review_kmhStatutory,
                 {{"kmh", speed}, {"limit", std::to_string(limit)}});
-}
-string statusLine(const Ticket& ticket) {
-    using enum record::Status;
-    switch (ticket.status) {
-    case caught: {
-        if (ticket.by)
-            return fill(words::review_caught, {{"by", caughtBy(*ticket.by)}});
-        // 「検挙」 alone: review.caught's word before its （{by}）. Why not the Web's fallback to 事故の処理
-        // (`v.by ?? "accident"`): there every caught record has its detector, and the Mac books the
-        // violations no patrol saw as 検挙 too, which would read as accidents.
-        const string text = words::review_caught;
-        const auto open = text.find("（");
-        return open == string::npos ? text : text.substr(0, open);
-    }
-    case notice:
-        return words::review_notice;
-    case uncaught:
-        break;
-    }
-    return words::review_uncaught;
 }
 string articleLine(const Ticket& ticket) {
     const string fine = ticket.criminal ? string(words::fine_criminal)
@@ -171,7 +134,9 @@ vector<string> adviceFor(const vector<Ticket>& today) {
     return tips;
 }
 Json recordJson(const Ticket& t) {
-    Json row = {{"id", t.id},
+    // The Web's form (violationStore.ts): its id is the record's key. The ledger's id is not saved: it
+    // starts again at 1 each run, so a later launch would read it as another record.
+    Json row = {{"id", t.key},
                 {"savedAt", t.savedAt},
                 {"session", t.session},
                 {"kind", lawKey(t.kind)},
@@ -190,26 +155,27 @@ Json recordJson(const Ticket& t) {
                   {"kmh", t.speedKmh},
                   {"limit", t.limit > 0 ? Json(t.limit) : Json(nullptr)},
                   {"limitKind", t.limit > 0 ? Json(limitKindName(t)) : Json(nullptr)}}}};
-    if (t.by)
-        row["by"] = detectorName(*t.by);
+    if (t.by != Ticket::Detector::None)
+        row["by"] = detectorName(t.by);
     if (!t.detail.empty())
         row["context"]["detail"] = t.detail;
     if (!t.procedure.empty())
         row["procedure"] = t.procedure;
-    if (!t.absorbedBy.empty())
-        row["absorbedBy"] = t.absorbedBy;
+    if (!t.absorbedByKey.empty())
+        row["absorbedBy"] = t.absorbedByKey;
     return row;
 }
 std::optional<Ticket> recordFrom(const Json& row) {
     try {
         const auto kind = lawKind(row.at("kind").get<string>());
-        const auto status = named<record::Status>(record::statusNames, row.at("status").get<string>());
+        const auto status = statusNamed(row.at("status").get<string>());
         if (!kind || !status)
             return std::nullopt;
         Ticket t;
         t.kind = *kind;
         t.status = *status;
-        t.id = row.at("id").get<string>();
+        // Outside this run's ledger: no ledger id (0), so Game::ticket never finds it.
+        t.key = row.at("id").get<string>();
         t.savedAt = row.at("savedAt").get<int64_t>();
         t.session = row.value("session", string());
         t.name = row.at("label").get<string>();
@@ -219,13 +185,13 @@ std::optional<Ticket> recordFrom(const Json& row) {
         t.criminal = row.value("criminal", false);
         t.seconds = std::max(0.f, row.value("seconds", 0.f));
         if (row.contains("by")) {
-            const auto by = named<record::Detector>(record::detectorNames, row.at("by").get<string>());
+            const auto by = detectorNamed(row.at("by").get<string>());
             if (!by)
                 return std::nullopt;
-            t.by = by;
+            t.by = *by;
         }
         t.procedure = row.value("procedure", string());
-        t.absorbedBy = row.value("absorbedBy", string());
+        t.absorbedByKey = row.value("absorbedBy", string());
         const auto& c = row.at("context");
         t.clock = c.value("clock", string());
         t.place = c.value("place", string());
@@ -313,12 +279,24 @@ bool ViolationStore::save(const fs::path& path, const vector<Ticket>& records, c
         return false;
     const auto began = std::chrono::steady_clock::now();
     const size_t kept = std::min(records.size(), size_t(record::keep));
+    // absorbedBy as the Web saves it, the absorbing record's key (traffic.ts absorb: into.id). This run's
+    // records point at it by the ledger's id; those of earlier launches kept the key they were read with.
+    std::map<int, string> keys;
+    for (const auto& t : records)
+        if (t.id > 0)
+            keys[t.id] = t.key;
+    const auto saved = [&](Ticket t) {
+        const auto into = keys.find(t.absorbedBy);
+        if (t.absorbedBy > 0 && into != keys.end())
+            t.absorbedByKey = into->second;
+        return recordJson(t);
+    };
     vector<std::pair<int64_t, Json>> rows;
     rows.reserve(kept + unread.size());
     for (const auto& row : unread)
         rows.emplace_back(savedAtOf(row), row);
     for (auto it = records.end() - std::ptrdiff_t(kept); it != records.end(); ++it)
-        rows.emplace_back(it->savedAt, recordJson(*it));
+        rows.emplace_back(it->savedAt, saved(*it));
     // Oldest first, as the records are: a row without a savedAt leads, and a tie keeps the order above.
     std::stable_sort(rows.begin(), rows.end(),
                      [](const auto& a, const auto& b) { return a.first < b.first; });

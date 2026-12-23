@@ -5007,12 +5007,13 @@ void checkRecords(const Catalog& catalog, const City& city) {
     require(recordClock(momentOf({2026, 12, 19}, 13.f)) == "12/19(土) 13:00" &&
                 recordClock(momentOf({2026, 6, 15}, 7.5f)) == "6/15(月) 07:30",
             "a record's clock is main.ts clockLabel's M/D(曜) HH:MM of the game's moment");
-    require(recordId(1781496000833, 7) == "001781496000833-0007",
-            "the id pads savedAt to 15 and the serial to 4");
+    require(recordKey(1781496000833, 7) == "001781496000833-0007",
+            "the key pads savedAt to 15 and the serial to 4");
     require(momentMs(momentOf({2026, 6, 15}, 13.f)) == 1781496000000,
             "the moment's ms count from JST midnight");
 
-    // Booked while driving: a key, the run, caught, nobody named; the ids grow with each booking.
+    // Booked while driving: a key, the run, caught on the spot; the keys grow with each booking, their
+    // serial the ledger's id.
     const auto bookPhone = [](Game& game) {
         game.setScreen(Screen::Road);
         game.driver.speed = 5;
@@ -5029,19 +5030,19 @@ void checkRecords(const Catalog& catalog, const City& city) {
         // Copies: 翌日へ below empties the tickets.
         const auto first = game.tickets[0];
         const auto second = game.tickets[1];
-        require(
-            first.id < second.id && first.id.ends_with("-0001") && second.id.ends_with("-0002") &&
-                first.status == record::Status::caught && !first.by && first.session == Trace::id() &&
-                first.clock == "6/15(月) 13:00" && first.savedAt == momentMs(game.moment()) + 0 &&
-                second.savedAt == first.savedAt + 100'000,
-            "a booking keeps a growing id, the run, the game's clock and savedAt, caught by nobody named");
+        require(first.key < second.key && first.key.ends_with("-0001") && second.key.ends_with("-0002") &&
+                    first.id == 1 && second.id == 2 && first.status == Ticket::Status::Caught &&
+                    first.by == Ticket::Detector::Spot && first.session == Trace::id() &&
+                    first.clock == "6/15(月) 13:00" && first.savedAt == momentMs(game.moment()) + 0 &&
+                    second.savedAt == first.savedAt + 100'000,
+                "a booking keeps a growing key on the ledger's id, the run, the game's clock and savedAt");
         game.action(Action::NextDay);
         game.action(Action::NextDay);
-        require(game.tickets.empty() && game.history.size() == 2 && game.history[1].id == second.id,
+        require(game.tickets.empty() && game.history.size() == 2 && game.history[1].key == second.key,
                 "翌日へ moves the day's tickets into the history");
         bookPhone(game);
         const auto all = game.records();
-        require(all.size() == 3 && all[2].id.ends_with("-0003") && all[0].id == first.id,
+        require(all.size() == 3 && all[2].key.ends_with("-0003") && all[0].key == first.key,
                 "the next day's records follow the history, numbered on");
     }
 
@@ -5050,13 +5051,13 @@ void checkRecords(const Catalog& catalog, const City& city) {
                 speedLine(42.6f, 30, true) == "43 km/h（規制速度 30 km/h）" &&
                 speedLine(61, 60, false) == "61 km/h（法定速度 60 km/h）",
             "the speed reads against the posted or the statutory limit, alone without one");
+    // The status line is the ledger's statusText (Pursuit.cpp checks the uncaught and the notice).
     Ticket line = charge(law::Kind::safeDriving);
-    line.by = record::Detector::accident;
-    require(statusLine(line) == "検挙（事故の処理）", "caught at an accident names the police who attended");
-    line.by.reset();
-    require(statusLine(line) == "検挙", "caught by nobody named reads 検挙 alone");
-    line.status = record::Status::uncaught;
-    require(statusLine(line) == "未検挙（誰にも見られていない）", "an uncaught record says so");
+    line.status = Ticket::Status::Caught;
+    line.by = Ticket::Detector::Accident;
+    require(statusText(line) == "検挙（事故の処理）", "caught at an accident names the police who attended");
+    line.by = Ticket::Detector::Spot;
+    require(statusText(line) == "検挙（現認）", "caught on the spot reads 現認");
     require(articleLine(charge(law::Kind::phone)) ==
                     "道路交通法 第71条第5号の5・違反点数 3 点・反則金 18,000 円" &&
                 articleLine(charge(law::Kind::seatBelt)).ends_with("反則金 0 円") &&
@@ -5104,7 +5105,8 @@ void checkRecords(const Catalog& catalog, const City& city) {
         for (int i = 0; i < 3; ++i) {
             auto t =
                 i == 0 ? speedTicket(25, false) : charge(i == 1 ? law::Kind::phone : law::Kind::hitAndRun);
-            t.id = recordId(1000 + i, uint32_t(i + 1));
+            t.id = i + 1;
+            t.key = recordKey(1000 + i, i + 1);
             t.savedAt = 1000 + i;
             t.session = "run-a";
             t.seconds = 12.5f + float(i);
@@ -5115,9 +5117,13 @@ void checkRecords(const Catalog& catalog, const City& city) {
             t.lon = 139.76;
             t.limit = i == 2 ? 0 : 40;
             t.limitPosted = i == 0;
-            t.by = i == 1 ? std::optional(record::Detector::parking) : std::nullopt;
+            t.status = i == 0   ? Ticket::Status::Caught
+                       : i == 1 ? Ticket::Status::Notice
+                                : Ticket::Status::Uncaught;
+            t.by = i == 1 ? Ticket::Detector::Parking : Ticket::Detector::None;
             t.procedure = i == 2 ? "逃げた" : "";
-            t.absorbedBy = i == 2 ? "x" : "";
+            // Taken into the third record's points, by the ledger's id as Game::absorb leaves it.
+            t.absorbedBy = i == 0 ? 3 : 0;
             saved.push_back(t);
         }
         LogCapture logs;
@@ -5129,13 +5135,19 @@ void checkRecords(const Catalog& catalog, const City& city) {
             const auto& b = loaded[i];
             same = a.name == b.name && a.points == b.points && a.fine == b.fine && a.seconds == b.seconds &&
                    a.speedKmh == b.speedKmh && a.kind == b.kind && a.article == b.article &&
-                   a.detail == b.detail && a.criminal == b.criminal && a.id == b.id &&
+                   a.detail == b.detail && a.criminal == b.criminal && a.key == b.key && b.id == 0 &&
                    a.session == b.session && a.clock == b.clock && a.place == b.place &&
-                   a.procedure == b.procedure && a.absorbedBy == b.absorbedBy && a.savedAt == b.savedAt &&
+                   a.procedure == b.procedure && b.absorbedBy == 0 &&
+                   b.absorbedByKey == (i == 0 ? saved[2].key : "") && a.savedAt == b.savedAt &&
                    a.lat == b.lat && a.lon == b.lon && a.limit == b.limit && a.status == b.status &&
                    a.by == b.by && a.limitPosted == b.limitPosted;
         }
-        require(same, "every field of a record comes back from the history");
+        require(same, "every field of a record comes back from the history, absorbedBy as the absorbing "
+                      "record's key and no ledger id");
+        // A later launch writes the loaded link back as it read it.
+        require(ViolationStore::save(path, loaded) &&
+                    readJson(path).at("records").at(0).at("absorbedBy") == saved[2].key,
+                "an earlier launch's absorbedBy is written back unchanged");
         const auto read = logs.rows("violations_loaded");
         require(read.size() == 1 && read[0].at("records") == 3 && read[0].at("skippedRecords") == 0 &&
                     valid(logs, "violations_loaded") && valid(logs, "violations_saved"),
@@ -5146,7 +5158,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
         for (int i = 0; i <= record::keep; ++i) {
             auto t = charge(law::Kind::phone);
             t.savedAt = i;
-            t.id = recordId(i, uint32_t(i));
+            t.key = recordKey(i, i);
             many.push_back(t);
         }
         ViolationStore::save(path, many);
@@ -5182,7 +5194,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
         const bool unknownKept = std::find(rows.begin(), rows.end(), unknown) != rows.end();
         const bool mistypedKept = std::find(rows.begin(), rows.end(), mistyped) != rows.end();
         require(int(rows.size()) == record::keep + 1 && unknownKept && mistypedKept &&
-                    rows.back().at("id") == game.tickets.back().id &&
+                    rows.back().at("id") == game.tickets.back().key &&
                     logs.rows("violations_saved").back().at("unreadableRecords") == 2 &&
                     valid(logs, "violations_saved"),
                 "the rows this build cannot read are written back unchanged beside the new record");
@@ -5202,7 +5214,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
         Game next(catalog, city);
         next.loadHistory(path);
         const auto all = next.records();
-        require(all.size() == 1 && all[0].id == first.tickets[0].id && fromEarlierRuns(all) == 1 &&
+        require(all.size() == 1 && all[0].key == first.tickets[0].key && fromEarlierRuns(all) == 1 &&
                     !next.keepHistory(path) && fs::last_write_time(path) == written,
                 "the next launch lists the earlier launch's record as an earlier run's, and writes nothing");
     }
@@ -5272,7 +5284,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
         for (int i = 0; i < count; ++i) {
             auto t = charge(i % 2 ? law::Kind::phone : law::Kind::seatBelt);
             t.session = "earlier";
-            t.id = recordId(i, uint32_t(i + 1));
+            t.key = recordKey(i, i + 1);
             game->history.push_back(t);
         }
         return game;
@@ -5613,7 +5625,7 @@ int main(int argc, char** argv) try {
     checkWipers();
     checkRainRate();
     checkRainGlass();
-    checkPursuit();
+    checkPursuit(catalog);
     checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);

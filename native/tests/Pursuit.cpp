@@ -1,15 +1,16 @@
 #include "Pursuit.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LogCapture.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
 #include <vector>
 
-// The guarantees of tests/pursuit.test.ts, group by group (the ledger's two cases move with B2; the
-// translations and Y have no Mac side). Numbers near a threshold are built from the generated rules, so
-// a value changed in the TS moves both builds' tests together instead of failing here.
+// The guarantees of tests/pursuit.test.ts, group by group (the ledger's two cases with the ledger, in
+// checkLedger; the translations and Y have no Mac side). Numbers near a threshold are built from the
+// generated rules, so a value changed in the TS moves both builds' tests together instead of failing here.
 using namespace tokyo;
 using namespace tokyo::pursuit;
 using namespace tokyo::pursuit::rules;
@@ -499,9 +500,110 @@ void checkTexts() {
             "a key names its sentence");
     require(!text::of(Key::radio_title).starts_with("\xf0"), "the radio's title lost its emoji");
 }
+// The ledger (traffic.ts TrafficLaw, and pursuit.test.ts's two cases that touch it): a record counts once
+// caught, once only; a notice waits; the flight turns a 反則金 criminal; 危険運転致傷 takes in the accident.
+void checkLedger(const Catalog& catalog) {
+    using Status = Ticket::Status;
+    using Detector = Ticket::Detector;
+    const auto city = straightRoad();
+    Game game(catalog, city);
+    game.prefs.rules = true;
+    const Ticket signal = charge(law::Kind::signal);
+    const Ticket belt = charge(law::Kind::seatBelt);
+    require(signal.fine > 0 && !signal.criminal && belt.fine == 0 && belt.points > 0,
+            "the fixtures: a 反則行為 and a points-only record");
+
+    const LogCapture log;
+    const int red = game.commit(signal, 0);
+    const Ticket* record = game.ticket(red);
+    const auto booked = log.rows("violation");
+    require(booked.size() == 1 && booked.back().value("ticketId", 0) == red &&
+                booked.back().value("ticketStatus", "") == "uncaught" && log.rows("violation_cited").empty(),
+            "commit logs one violation naming its record, uncaught, and no citation");
+    require(red == 1 && record && record->status == Status::Uncaught && record->by == Detector::None &&
+                game.record.points == 0 && game.record.fines == 0 && game.uncaught() == 1,
+            "commit alone records the violation, uncaught, and counts neither points nor a 反則金");
+    require(statusText(*record) == text::review_uncaught, "the record screen says nobody saw it");
+    game.cite(red, Detector::Patrol);
+    record = game.ticket(red);
+    require(record->status == Status::Caught && record->by == Detector::Patrol &&
+                game.record.points == signal.points && game.record.fines == signal.fine &&
+                game.uncaught() == 0,
+            "cite counts the points and the 反則金");
+    const auto cited = log.rows("violation_cited");
+    require(cited.size() == 1 && cited.back().value("ticketId", 0) == red &&
+                cited.back().value("by", "") == "patrol" && cited.back().value("via", "") == "spot" &&
+                cited.back().value("points", -1) == signal.points &&
+                cited.back().value("totalPoints", -1) == signal.points &&
+                cited.back().value("law", "") == lawSpec(law::Kind::signal).id,
+            "cite logs one violation_cited with who caught it, its points and the total");
+    game.cite(red, Detector::Accident);
+    require(game.record.points == signal.points && game.record.fines == signal.fine &&
+                game.ticket(red)->by == Detector::Patrol,
+            "a second cite counts nothing and keeps who caught it");
+    require(log.rows("violation_cited").size() == 1, "a second cite logs nothing");
+
+    const int seat = game.commit(belt, 0);
+    game.noticeTicket(seat, Detector::Patrol);
+    require(game.ticket(seat)->status == Status::Notice && game.record.points == signal.points &&
+                game.pendingPoints() == belt.points && game.uncaught() == 0,
+            "a notice waits for the post: no points yet, pending instead");
+    require(statusText(*game.ticket(seat)) == text::review_notice, "the record screen says the notice comes");
+    const auto noticed = log.rows("violation_noticed");
+    require(noticed.size() == 1 && noticed.back().value("ticketId", 0) == seat &&
+                noticed.back().value("by", "") == "patrol" && log.rows("violation_cited").size() == 1,
+            "a notice logs one violation_noticed and no citation");
+    game.noticeTicket(red, Detector::Accident);
+    require(game.ticket(red)->status == Status::Caught, "only an uncaught record moves to a notice");
+    require(log.rows("violation_noticed").size() == 1, "a notice to a caught record logs nothing");
+
+    require(game.toCriminal(red, text::procedure_fled), "the flight takes the 反則金 off a 反則行為");
+    record = game.ticket(red);
+    require(record->fine == 0 && record->criminal && record->procedure == text::procedure_fled &&
+                game.record.fines == 0 && game.record.points == signal.points,
+            "the 反則金 counted comes back off the total; the points stay");
+    require(!game.toCriminal(red, text::procedure_fled), "an already criminal record has nothing to lose");
+    require(!game.toCriminal(seat, text::procedure_fled) && !game.ticket(seat)->criminal,
+            "a points-only record (座席ベルト) is left as it is");
+
+    game.prefs.rules = false;
+    require(game.commit(charge(law::Kind::phone), 0) == 0 && game.ticket(0) == nullptr,
+            "with the rules off nothing is recorded, and 0 names no record");
+    game.prefs.rules = true;
+
+    Game crash(catalog, city);
+    crash.prefs.rules = true;
+    const Ticket careless = charge(law::Kind::safeDriving);
+    const Ticket injury = charge(law::Kind::injury);
+    const Ticket danger = charge(law::Kind::dangerousInjury);
+    const int a = crash.commit(careless, 0);
+    crash.cite(a, Detector::Accident);
+    const int b = crash.commit(injury, 0);
+    crash.cite(b, Detector::Accident);
+    const int c = crash.commit(danger, 0);
+    require(crash.record.points == careless.points + injury.points, "the accident's records are counted");
+    require(statusText(*crash.ticket(a)) ==
+                text::fill(text::review_caught, {{"by", text::review_by_accident}}),
+            "the record screen names the accident's police");
+    const std::array ids{a, b};
+    crash.absorb(ids, 0);
+    crash.absorb(ids, c + 1);
+    require(crash.record.points == careless.points + injury.points && crash.ticket(a)->absorbedBy == 0 &&
+                crash.ticket(a)->points == careless.points,
+            "absorbing into no record (commit's 0, or an unknown id) takes nothing off");
+    crash.absorb(ids, c);
+    crash.cite(c, Detector::Patrol);
+    require(crash.record.points == danger.points && crash.record.fines == 0,
+            "危険運転致傷 is scored instead of the accident's records");
+    require(crash.ticket(a)->absorbedBy == c && crash.ticket(b)->absorbedBy == c &&
+                crash.ticket(a)->points == 0 && crash.ticket(a)->criminal,
+            "the absorbed records point at it, with no points and no 反則金 (the Web's fine: null)");
+    crash.absorb(ids, c);
+    require(crash.record.points == danger.points, "absorbing again takes nothing more off");
+}
 } // namespace
 
-void checkPursuit() {
+void checkPursuit(const Catalog& catalog) {
     checkPullOver();
     checkEscalation();
     checkLaw();
@@ -509,4 +611,5 @@ void checkPursuit() {
     checkDialogue();
     checkSightAndHeli();
     checkTexts();
+    checkLedger(catalog);
 }

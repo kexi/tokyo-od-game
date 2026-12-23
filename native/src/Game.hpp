@@ -13,7 +13,6 @@
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
-#include "RecordRules.hpp"
 #include "SectionLaw.hpp"
 #include "Stamp.hpp"
 #include "StreetLaw.hpp"
@@ -189,13 +188,31 @@ struct Ticket {
     string article{}, detail{};
     // 非反則行為: settled by a criminal fine, not a 反則金 (fine stays 0).
     bool criminal = false;
+    // The ledger (traffic.ts ViolationRecord): a violation counts once someone catches it (Caught), or
+    // when the 出頭通知書 it was photographed for comes (Notice); until then it is the driver's own
+    // record (Uncaught). Spot is the Mac's own: caught as committed, while no patrol is on the road to
+    // see it (B2 of the police port; B4 keeps it for a game with the police off).
+    enum class Status : uint8_t { Uncaught, Caught, Notice };
+    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking };
+    Status status = Status::Uncaught;
+    Detector by = Detector::None;
+    // 1 on from the first of the run (Game::commit); Game::ticket finds a record by it. Why not an index
+    // or a pointer: tickets is a vector that grows and is cleared by a new day.
+    int id = 0;
+    // The record whose points include this one's (危険運転致傷 takes in the accident's); 0 for none.
+    int absorbedBy = 0;
+    // Why it left the 反則金 procedure (a procedure.* text of PoliceTexts.hpp), empty while it has not.
+    string procedure{};
     // 合図不履行: the indicators and the move it was judged on (logged as `signal`).
     std::optional<SignalRecord> signal{};
     // 違反の記録 (traffic.ts ViolationRecord): the key in the saved history (savedAt's ms zero-padded to 15,
-    // "-", the run's serial padded to 4, so the keys sort by time) and the run it was booked in
-    // (Trace::id()). Then ViolationContext: the game's clock as the HUD writes it ("6/15(月) 13:00"), the
-    // town and street, and procedure and absorbedBy, which ③'s pursuit fills (empty until then).
-    string id{}, session{}, clock{}, place{}, procedure{}, absorbedBy{};
+    // "-", the ledger's id padded to 4, so the keys sort by time) and the run it was booked in
+    // (Trace::id()). Why a key apart from `id`: the Web's id is this string, which the history keeps
+    // across launches, while the ledger's id above starts again at 1 each run. Then ViolationContext:
+    // the game's clock as the HUD writes it ("6/15(月) 13:00"), the town and street. absorbedByKey: the
+    // saved history's absorbedBy (the absorbing record's key), read for a record of an earlier launch,
+    // which has no ledger id to point by; ViolationStore::save fills it from absorbedBy for this run's.
+    string key{}, session{}, clock{}, place{}, absorbedByKey{};
     // When it was booked, in ms since the epoch: the wall clock on the desktop, the game's moment through
     // the API (Game::recordTime), so a replay answers the same.
     int64_t savedAt = 0;
@@ -203,13 +220,13 @@ struct Ticket {
     // The limit in force where it happened (km/h, 0 none) and whether a sign posts it (規制速度) or the
     // law (法定速度): Road::posted.
     int limit = 0;
-    // Every ticket the Mac books is 検挙 at once until ③ brings the 未検挙 and the post.
-    record::Status status = record::Status::caught;
-    // Who caught it: the police at an accident (a contact), the 駐車監視員 (放置駐車); none for the rest,
-    // which the Web's patrols and orbis would catch and the Mac does not have yet.
-    std::optional<record::Detector> by{};
     bool limitPosted = false;
 };
+// The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
+const char* statusName(Ticket::Status status);
+const char* detectorName(Ticket::Detector by);
+// The record screen's line for the ledger (violationReview.ts statusText): 検挙（誰）, 後日の通知, 未検挙.
+string statusText(const Ticket& ticket);
 struct Driver {
     Pose car;
     Point positionRemainder;
@@ -446,6 +463,9 @@ struct Game {
     int laneChangesWaived = 0;
     // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
     int stampCount = 0;
+    // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
+    // names one record for the whole trace (ticketId in the logs).
+    int ticketCount = 0;
     // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
     // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
     ground::Style groundStyle = ground::Style::Photo;
@@ -560,6 +580,27 @@ struct Game {
     // stalls could hold it for minutes.
     void giveUpArrival();
     void say(string text, bool alert = false, float duration = 3.3f);
+    // The ledger (traffic.ts TrafficLaw). commit records a violation the driver committed, uncaught and
+    // counting nothing, unless the rules are off, the driver rides a taxi or the same kind was recorded
+    // within `cooldown` s; it returns the record's id, 0 when none was made. Logged as `violation`.
+    int commit(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
+    // Caught on the spot (現認・事故): its points and 反則金 join the record now, once (violation_cited).
+    void cite(int id, Ticket::Detector by);
+    // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
+    // traffic.ts notice; not that name: Game::notice is the subtitle's text.
+    void noticeTicket(int id, Ticket::Detector by);
+    // The 反則金 procedure no longer applies (`why`): a record with a 反則金 becomes criminal and the
+    // 反則金 already counted is taken back. Points stay; a record without a 反則金 is left as it is.
+    bool toCriminal(int id, const string& why);
+    // `into` (危険運転致傷) is scored instead of `ids` (the accident's records): their points and 反則金
+    // come off the totals and they point at it. Already absorbed records and `into` itself are skipped.
+    void absorb(std::span<const int> ids, int into);
+    // The record of `id`, null when there is none (a new day cleared it, or 0).
+    const Ticket* ticket(int id) const;
+    // Records nobody caught yet, and the points the 出頭通知書 on their way will bring (state uncaught
+    // and pendingPoints).
+    int uncaught() const;
+    int pendingPoints() const;
     void setLive(Live live);
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
@@ -617,9 +658,6 @@ struct Game {
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
-    // The records booked in this run, which numbers the next id (traffic.ts recordCount). Among these
-    // 4-byte members: beside `serial` it left Game over clang-tidy's padding limit.
-    uint32_t recordSerial = 0;
     // The direction the camera looks along (heading), as frame() places it.
     float viewAngle() const;
     // What makes the view jump rather than turn: the camera, the rear view, on foot, in a taxi.
@@ -734,11 +772,15 @@ struct Game {
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).
     void checkStopLines(std::optional<Point> before, const Match& m);
-    // Books a violation and stamps its name (main.ts book).
-    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt);
+    // Books a violation and stamps its name (main.ts book): committed and cited at once by `by`, until
+    // the patrols that see it come (B4 of the police port).
+    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt,
+              Ticket::Detector by = Ticket::Detector::Spot);
     // book without the stamp; whether the ticket was entered (not refused by the rules, the taxi or the
     // cooldown). The 放置違反金 enters its ticket so and stamps its own seal (main.ts chargeOwner).
-    bool enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
+    bool enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt,
+               Ticket::Detector by = Ticket::Detector::Spot);
+    Ticket* findTicket(int id);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
     float footHeight(Point p) const;

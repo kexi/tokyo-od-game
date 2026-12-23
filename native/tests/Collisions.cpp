@@ -195,9 +195,9 @@ void checkImpactTickets(const Catalog& catalog) {
                 ticket.points == game.record.points && ticket.fine == game.record.fines &&
                 ticket.speedKmh > 35.9f && ticket.speedKmh <= 36,
             "the ticket records the speed before momentum is transferred");
-    require(ticket.by == record::Detector::accident && ticket.status == record::Status::caught &&
-                !ticket.id.empty(),
-            "a contact's ticket is caught by the police attending the accident (main.ts book)");
+    require(ticket.status == Ticket::Status::Caught && ticket.by == Ticket::Detector::Accident &&
+                ticket.id > 0 && !ticket.key.empty(),
+            "the police at the accident catch its record at once, so its points count (main.ts book)");
     game.keys.handbrake = true;
     for (int i = 0; i < 2 * Game::frequency; ++i)
         game.update(dt);

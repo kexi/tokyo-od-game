@@ -1221,10 +1221,9 @@ void Game::action(Action a, int n) {
         if (!penalty)
             break;
         auto ticket = charge(*penalty);
-        // The 駐車監視員 found the car. Why both ways and not the Web's: there only the 放置違反金
+        // Both ways caught by the 駐車監視員 (parking). Why not the Web's: there only the 放置違反金
         // (traffic.ts chargeOwner) is caught "parking", and the 出頭 goes through book() and stays 未検挙
-        // unless a patrol saw it. The Mac books every ticket as 検挙 at once, so the 出頭 names who found it.
-        ticket.by = record::Detector::parking;
+        // unless a patrol saw it. The Mac has no patrol to see it yet, so the 出頭 names who found the car.
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.
             const string act = "放置駐車違反";
@@ -1233,10 +1232,10 @@ void Game::action(Action a, int n) {
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
             // main.ts chargeOwner: the order's own seal with its sum, not the violation's name.
-            if (enter(ticket, 0))
+            if (enter(ticket, 0, std::nullopt, Ticket::Detector::Parking))
                 stamp(stampRules::parkingFineWord, grouped(ticket.fine) + stampRules::yenWord);
         } else
-            book(ticket, 0);
+            book(ticket, 0, std::nullopt, Ticket::Detector::Parking);
         penalty.reset();
         walking = false;
         driver.occupants = 1;

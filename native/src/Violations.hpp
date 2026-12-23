@@ -1,5 +1,6 @@
 #pragma once
 #include "Game.hpp"
+#include "RecordRules.hpp"
 
 namespace tokyo {
 // 違反の記録 (src/game/violationReview.ts, violationStore.ts, drivingTips.ts): the lines a record is
@@ -8,21 +9,18 @@ namespace tokyo {
 
 // main.ts clockLabel: "M/D(曜) HH:MM" in the game's moment. Never "・祝": native keeps no holiday calendar.
 string recordClock(const Moment& moment);
-// traffic.ts commit's id: savedAt zero-padded to 15 digits, "-", the serial zero-padded to 4.
-string recordId(int64_t savedAt, uint32_t serial);
+// traffic.ts commit's id, the Mac's Ticket::key: savedAt zero-padded to 15 digits, "-", the serial (the
+// ledger's id) zero-padded to 4.
+string recordKey(int64_t savedAt, int serial);
 // main.ts violationContext's place: the town, and the street when the car is on one.
 string recordPlace(const string& town, const string& street);
 // The game's moment in ms since the epoch (its date's JST midnight plus the hour).
 int64_t momentMs(const Moment& moment);
-const char* detectorName(record::Detector by);
-const char* statusName(record::Status status);
 // "sign" (規制速度), "statutory" (法定速度) or empty with no limit known: the Web's limitKind.
 const char* limitKindName(const Ticket& ticket);
 
 // violationReview.ts speedText: the speed, against the limit when one is known.
 string speedLine(float kmh, int limit, bool posted);
-// violationReview.ts statusText; caught by nobody named (none of the Web's detectors yet) is 「検挙」 alone.
-string statusLine(const Ticket& ticket);
 // review.articleLine: the article, 違反点数 and 反則金 (fine.amount, 0 円 too) or a criminal fine.
 string articleLine(const Ticket& ticket);
 // The facts under a card's title (renderReview's rows): 日時, 場所, 速度, and 内容 and 手続 when known.

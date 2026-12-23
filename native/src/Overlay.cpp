@@ -859,7 +859,16 @@ struct Overlay::Painter {
             const auto& t = game.tickets[n - 1 - i - game.selected];
             const float row = y + 288 + i * 38;
             paint.text(duration(t.seconds), x, row, 14, dim, Font::Mono);
-            paint.text(t.name, x + 90, row, 15, white, Font::Strong);
+            // The ledger under the name, as the Web's review lists each record's status line: what
+            // counts (検挙) apart from what nobody saw. Why not a column: the row has no width to spare.
+            const bool caught = t.status == Ticket::Status::Caught;
+            const bool noticed = t.status == Ticket::Status::Notice;
+            paint.text(t.name, x + 90, row - 5, 15, white, Font::Strong);
+            paint.text(statusText(t), x + 90, row + 11, 11,
+                       caught    ? red
+                       : noticed ? yellow
+                                 : dim,
+                       Font::Normal, Start, 205);
             paint.text(num(int(std::round(t.speedKmh))) + " km/h", x + 368, row, 14, dim, Font::Mono, End);
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
@@ -1022,7 +1031,7 @@ struct Overlay::Painter {
             paint.text(fact.value, x + 58, y, 14, white, Font::Normal, Start, width - 58);
             y += 26;
         }
-        paint.text(statusLine(t), x, y + 8, 14, dim, Font::Strong, Start, width);
+        paint.text(statusText(t), x, y + 8, 14, dim, Font::Strong, Start, width);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);

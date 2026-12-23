@@ -1235,6 +1235,16 @@
         "violations": {
           "type": "integer"
         },
+        "uncaught": {
+          "description": "Records of this drive nobody caught yet (the ledger's uncaught; they count no points). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pendingPoints": {
+          "description": "Points of the records photographed and waiting for the 出頭通知書 (the ledger's notice). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
         "lastViolation": {
           "type": "string"
         },
@@ -1257,13 +1267,22 @@
               "type": "boolean"
             },
             "id": {
-              "description": "The record's key in 違反の記録 (traffic.ts commit: savedAt's ms zero-padded to 15, '-', the run's serial padded to 4). Through the API savedAt is the game's moment, so a replay answers the same. Older traces omit it.",
+              "description": "The ledger's id of the record, 1 on from the first of the run (the logs' ticketId). Older traces omit it.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "key": {
+              "description": "The record's key in 違反の記録 (traffic.ts commit's id: savedAt's ms zero-padded to 15, '-', the ledger's id padded to 4). Through the API savedAt is the game's moment, so a replay answers the same. Older traces omit it.",
               "type": "string",
               "pattern": "^[0-9]{15}-[0-9]{4,}$"
             },
             "status": {
-              "description": "traffic.ts ViolationStatus: every ticket the Mac books is caught at once. Older traces omit it.",
+              "description": "The ledger (src/game/traffic.ts ViolationStatus): caught counts its points and 反則金, notice waits for the post, uncaught counts nothing. Older traces omit it.",
               "enum": ["uncaught", "caught", "notice"]
+            },
+            "by": {
+              "description": "Who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road. none while uncaught. Older traces omit it.",
+              "enum": ["none", "spot", "patrol", "accident", "parking"]
             }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
@@ -1338,7 +1357,11 @@
               "items": {
                 "type": "object",
                 "properties": {
-                  "id": { "type": "string" },
+                  "key": {
+                    "description": "The record's key in 違反の記録 (lastTicket's key). No ledger id: a record of an earlier launch has none.",
+                    "type": "string",
+                    "pattern": "^[0-9]{15}-[0-9]{4,}$"
+                  },
                   "name": { "type": "string" },
                   "kind": {
                     "description": "VIOLATIONS key in src/game/traffic.ts, or speed.",
@@ -1350,17 +1373,8 @@
                   "criminal": { "type": "boolean" },
                   "status": { "enum": ["uncaught", "caught", "notice"] },
                   "by": {
-                    "description": "traffic.ts Detector, null when nobody named caught it.",
-                    "enum": [
-                      "patrol",
-                      "officer",
-                      "orbis",
-                      "orbisPortable",
-                      "accident",
-                      "parking",
-                      "sns",
-                      null
-                    ]
+                    "description": "Who caught it (lastTicket's by): spot is the Mac's own, none while uncaught.",
+                    "enum": ["none", "spot", "patrol", "accident", "parking"]
                   },
                   "clock": {
                     "description": "The game's clock as the HUD writes it (6/15(月) 13:00).",
@@ -1380,7 +1394,7 @@
                   "detail": { "type": "string" }
                 },
                 "required": [
-                  "id",
+                  "key",
                   "name",
                   "kind",
                   "article",

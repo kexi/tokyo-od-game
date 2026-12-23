@@ -1241,7 +1241,7 @@ Json reviewState(const Game& g) {
     for (int i = g.selected; i < last; ++i) {
         const auto& t = all[size_t(i)];
         const string limitKind = limitKindName(t);
-        cards.push_back({{"id", t.id},
+        cards.push_back({{"key", t.key},
                          {"name", t.name},
                          {"kind", lawKey(t.kind)},
                          {"article", t.article},
@@ -1249,7 +1249,7 @@ Json reviewState(const Game& g) {
                          {"fine", t.fine},
                          {"criminal", t.criminal},
                          {"status", statusName(t.status)},
-                         {"by", t.by ? Json(detectorName(*t.by)) : Json(nullptr)},
+                         {"by", detectorName(t.by)},
                          {"clock", t.clock},
                          {"place", t.place},
                          {"speedKmh", rounded(t.speedKmh)},
@@ -1300,7 +1300,9 @@ Json Automation::state() const {
                       {"article", ticket.article},
                       {"criminal", ticket.criminal},
                       {"id", ticket.id},
-                      {"status", statusName(ticket.status)}};
+                      {"key", ticket.key},
+                      {"status", statusName(ticket.status)},
+                      {"by", detectorName(ticket.by)}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -1430,6 +1432,8 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"uncaught", g.uncaught()},
+            {"pendingPoints", g.pendingPoints()},
             {"stamp", stampState(g)},
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},

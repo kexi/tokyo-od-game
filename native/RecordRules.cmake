@@ -1,44 +1,14 @@
-# 違反の記録 (src/game/traffic.ts, violationStore.ts, drivingTips.ts and i18n/law.ts): who caught a
-# violation and its status, how many records the history keeps, the weekdays a record's clock is
-# written with, and the 運転のヒント per violation with the default one. After AtlasRules.cmake, whose
-# atlas_text reads the tips' sentences from ja.ts. Each list read is counted against the source, so a
-# value written another way stops the build instead of going missing.
-read_rules(recordTraffic game/traffic)
+# 違反の記録 (src/game/violationStore.ts, drivingTips.ts and i18n/law.ts): how many records the history
+# keeps, the weekdays a record's clock is written with, and the 運転のヒント per violation with the
+# default one. Not traffic.ts's Detector and ViolationStatus: the ledger's Ticket::Status and Detector
+# (Game.hpp, ③ B2) name them, and the review's status line is PursuitRules.cmake's review.* texts.
+# After AtlasRules.cmake, whose atlas_text reads the tips' sentences from ja.ts. Each list read is
+# counted against the source, so a value written another way stops the build instead of going missing.
 read_rules(recordStore game/violationStore)
 read_rules(recordTips game/drivingTips)
 read_rules(recordLaw i18n/law)
 
 set(recordHeader "#pragma once\n\nnamespace tokyo::record {\n")
-# traffic.ts `export type Detector = "patrol" | …;` and `export type ViolationStatus = …;`.
-foreach(pair "Detector;Detector;detectorNames" "ViolationStatus;Status;statusNames")
-    list(GET pair 0 type)
-    list(GET pair 1 enumName)
-    list(GET pair 2 namesName)
-    string(REGEX MATCH "export type ${type} =([^;]+);" found "${recordTraffic}")
-    if(NOT found)
-        message(FATAL_ERROR "Cannot read ${type} from src/game/traffic.ts")
-    endif()
-    set(body "${CMAKE_MATCH_1}")
-    string(REGEX MATCHALL "\"[a-zA-Z]+\"" values "${body}")
-    string(REGEX REPLACE "[^|]" "" bars "${body}")
-    string(LENGTH "${bars}" barCount)
-    list(LENGTH values valueCount)
-    math(EXPR expected "${barCount} + 1")
-    if(valueCount EQUAL 0 OR NOT valueCount EQUAL expected)
-        message(FATAL_ERROR "Cannot read every value of ${type} in src/game/traffic.ts (${valueCount} of ${expected})")
-    endif()
-    set(members "")
-    set(names "")
-    foreach(value IN LISTS values)
-        string(REPLACE "\"" "" value "${value}")
-        string(APPEND members "${value}, ")
-        string(APPEND names "\"${value}\", ")
-    endforeach()
-    string(APPEND recordHeader
-        "// traffic.ts ${type}, in its order; ${namesName} spells each as the Web and the API do.\n"
-        "enum class ${enumName} { ${members}};\n"
-        "inline constexpr const char* ${namesName}[] = {${names}};\n")
-endforeach()
 
 string(REGEX MATCH "\nconst KEEP = ([0-9]+);" found "${recordStore}")
 if(NOT found)

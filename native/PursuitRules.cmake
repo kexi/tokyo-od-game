@@ -226,10 +226,10 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitH
 # functions can return which sentence (two keys may say the same thing).
 set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
     notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy hud.pursuit
-    ticket.intro ticket.noteRed ticket.noteBlue)
+    ticket.intro ticket.noteRed ticket.noteBlue review.caught review.notice review.uncaught)
 # Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
 foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] violationDetail[.] notify[.]seenBy[.]
-        notify[.]escaped[.] arrest[.]hitAndRun)
+        notify[.]escaped[.] arrest[.]hitAndRun review[.]by[.])
     string(REGEX MATCHALL "\"${group}[^\";]+\":" found "${words}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read the ${group} texts from i18n/ja")

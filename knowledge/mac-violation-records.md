@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の違反の記録と運転のアドバイス（履歴の保存・記録の画面）
-description: Web 版の違反の記録（violationReview.ts・violationStore.ts・main.ts openReview）と運転のヒント（drivingTips.ts）を Mac 版に移した記録（② 02-3）。Ticket に記録の項目（id・状態・検挙者・日時・場所・制限速度）を足し、drive.json の隣の violations.json に 500 件まで保存する。表は RecordRules.cmake、文言は WordingRules.cmake で TS から読む。API の再生一致のため id の時刻をゲームの日時にしたこと、1 日の終わりの上に開く記録の扱い、Web と違う所と理由。
+description: Web 版の違反の記録（violationReview.ts・violationStore.ts・main.ts openReview）と運転のヒント（drivingTips.ts）を Mac 版に移した記録（② 02-3）。Ticket に記録の項目（key・日時・場所・制限速度）を足し、状態と検挙者は ③ B2 の台帳（Ticket::Status・Detector）をそのまま保存する。drive.json の隣の violations.json に 500 件まで保存する。表は RecordRules.cmake、文言は WordingRules.cmake で TS から読む。API の再生一致のため key の時刻をゲームの日時にしたこと、台帳の整数 id と履歴の key を分けた理由、1 日の終わりの上に開く記録の扱い、Web と違う所と理由。
 tags: [traffic-law, testing, logging]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
@@ -11,6 +11,7 @@ verified:
   - { by: "process:api-review-script-02-3", at: 2026-12-23T00:00:00Z }
   - { by: "process:review-captures-02-3", at: 2026-12-23T00:00:00Z }
   - { by: "process:desktop-temp-home-load-02-3", at: 2026-12-23T00:00:00Z }
+  - { by: "process:drive-tests-merge-b2", at: 2026-12-23T00:00:00Z }
 sources:
   - { resource: src/game/violationReview.ts }
   - { resource: src/game/violationStore.ts }
@@ -40,15 +41,20 @@ sources:
 
 ## 値と文言の出どころ
 
-- native/RecordRules.cmake が traffic.ts の `Detector`（7 値）と `ViolationStatus`（3 値）を、violationStore.ts の `KEEP`（500）と `SAVE_INTERVAL_MS`（2000）を、i18n/law.ts の `WEEKDAYS`（日〜土）を、drivingTips.ts の `TIPS`（33 行、各キーの文は ja.ts の tips.*）と `tips.default` を読む。どれも読めた数を元の書き方と照合する（型は `"…"` の数 = `|` の数 + 1、TIPS は読めた行の数 = 本体の行の数、20 行未満なら FATAL_ERROR、曜日は UTF-8 で 21 バイト = 漢字 7 文字）。CMake の正規表現には `{n}` が無く、文字列の長さはバイトで数えることに注意。
+- native/RecordRules.cmake が violationStore.ts の `KEEP`（500）と `SAVE_INTERVAL_MS`（2000）を、i18n/law.ts の `WEEKDAYS`（日〜土）を、drivingTips.ts の `TIPS`（33 行、各キーの文は ja.ts の tips.*）と `tips.default` を読む。どれも読めた数を元の書き方と照合する（TIPS は読めた行の数 = 本体の行の数、20 行未満なら FATAL_ERROR、曜日は UTF-8 で 21 バイト = 漢字 7 文字）。CMake の正規表現には `{n}` が無く、文字列の長さはバイトで数えることに注意。
 - 保存の間隔 2000 は main.ts の `setInterval(…, 2000)` の式の中にあったので、violationStore.ts に `SAVE_INTERVAL_MS` として括り出し、main.ts もそれを使うようにした（値は同じ）。
-- 文言は WordingRules.cmake に review.*、`violation.points`、`fine.criminal`・`fine.amount`、`dialog.reviewSummary`・`dialog.reviewSummaryEarlier`、`dayEnd.advice`・`dayEnd.clean`、`hud.reviewOpen` を足した。
+- traffic.ts の `Detector` と `ViolationStatus` は、はじめ RecordRules.cmake で `record::Detector`・`record::Status` に読んでいた。③ B2（検挙の台帳）が `Ticket::Status`（uncaught・caught・notice）と `Ticket::Detector`（none・spot・patrol・accident・parking）を先に main へ入れたので、main と合わせる時に record:: の方を消し、台帳の型と `statusName`・`detectorName` だけを使う形にした。理由: 同じ状態を 2 つの型で持つと、③ の B3 以降が台帳を動かした時に記録の方がずれる。Web の 7 つの検挙者のうち officer・orbis・orbisPortable・sns は Mac にまだ無く、spot は Mac だけのもの（[警察](mac-police.md) の B2）。保存に Mac の型に無い検挙者や状態があれば、その行は読めない行として扱う（下の「流れ」の 3）。
+- 状態の行（violationReview.ts statusText）も台帳の `statusText`（Driving.cpp、文言は PursuitRules.cmake の review._）だけを使う。02-3 の `statusLine` と、WordingRules.cmake の review.caught・notice・uncaught・review.by._ は消した。
+- 文言は WordingRules.cmake に review.* の残り、`violation.points`、`fine.criminal`・`fine.amount`、`dialog.reviewSummary`・`dialog.reviewSummaryEarlier`、`dayEnd.advice`・`dayEnd.clean`、`hud.reviewOpen` を足した。
 
 ## 流れ
 
-1. `Game::enter`（計上）で Ticket に記録の項目を入れる: `id`（`savedAt` を 15 桁・通し番号を 4 桁にゼロ埋め）、`session`（`Trace::id()`）、`status`（caught）、`clock`（`Game::moment()` から `M/D(曜) HH:MM`）、`place`（町名と道路名）、`lat`・`lon`、`limit` と `limitPosted`（`Road::posted`、計画の `Road.limitPosted` は既にあった `posted` で足りた）。速度超過の切符は判定に使った道の `limit` と `posted` を持って来て、それを記録に入れる。ほかの切符は HUD の `Game::limit`・`posted` を写す。HUD の値は 0.155 秒ごとにしか更新されないので、道が変わった直後の速度超過では、判定に使った制限とずれうるため。`by` は接触の事故（`reportContact`）で accident、放置駐車の出頭・放置違反金で parking、ほかは無し。
+1. `Game::commit`（計上。台帳に未検挙で入る）で Ticket に記録の項目を入れる: `key`（`savedAt` を 15 桁・台帳の `id` を 4 桁にゼロ埋め）、`session`（`Trace::id()`）、`clock`（`Game::moment()` から `M/D(曜) HH:MM`）、`place`（町名と道路名）、`lat`・`lon`、`limit` と `limitPosted`（`Road::posted`、計画の `Road.limitPosted` は既にあった `posted` で足りた）。速度超過の切符は判定に使った道の `limit` と `posted` を持って来て、それを記録に入れる。ほかの切符は HUD の `Game::limit`・`posted` を写す。HUD の値は 0.155 秒ごとにしか更新されないので、道が変わった直後の速度超過では、判定に使った制限とずれうるため。`status` と `by` は台帳のもの: `book`・`enter` が計上の直後に `cite` し、接触の事故（`reportContact`）で accident、放置駐車の出頭・放置違反金で parking、ほかは spot（現認）の検挙になる。点数と反則金は `cite` でだけ加わる。
+   - 台帳の `id`（整数、走行ごとに 1 から、ログの `ticketId`）と履歴の `key`（文字列）を分けた。Web では文字列の `id` 1 つが台帳もログも履歴も指すが、Mac の台帳は ③ B2 で整数の id を選び、履歴は起動をまたぐので走行ごとに 1 へ戻る整数では指せないため。key の通し番号は台帳の id と同じ数にした（どちらも計上ごとに 1 つ増え、Web の `recordCount` 1 つに当たる）ので、02-3 の `recordSerial` は消した。
+   - 保存の `id` は Web の形のまま key を書き、台帳の id は保存しない（読んだ記録は id 0 で、`Game::ticket` は見つけない）。`absorbedBy` は台帳では吸収した記録の id、保存では Web と同じくその記録の key を書く（`ViolationStore::save` が引き当てる）。前の起動の記録は読んだ key を `absorbedByKey` に持ち、そのまま書き戻す。
+   - API の `lastTicket` は `id`（整数）と `key`（文字列）を別の名前で出す。`review.records[]` は前の起動の記録に台帳の id が無いので `key` だけを出す。
 2. 翌日へ（`Game::nextDay`）は今日の切符を捨てずに `Game::history` の後ろへ移す。
-3. デスクトップは起動時に `Game::loadHistory` で violations.json を読む。記録が増えたか日が変わった後（`historyDirty`）は、2 秒ごと・窓が前面でなくなった時・終了時に `Game::keepHistory` で書く。中身は新しい方から 500 件で、tmp → rename で書く。Platform.cpp に残したのは、この 2 つの関数の呼び出しだけ。dirty かどうかの判断と保存は Game 側にあるので、drive-tests から同じ道を通せる。
+3. デスクトップは起動時に `Game::loadHistory` で violations.json を読む。記録が増えたか、台帳が記録の状態を変えたか（`cite`・`noticeTicket`・`toCriminal`・`absorb`）、日が変わった後（`historyDirty`）は、2 秒ごと・窓が前面でなくなった時・終了時に `Game::keepHistory` で書く。中身は新しい方から 500 件で、tmp → rename で書く。Platform.cpp に残したのは、この 2 つの関数の呼び出しだけ。dirty かどうかの判断と保存は Game 側にあるので、drive-tests から同じ道を通せる。
    - 読めない行（表に無い kind・status・by、型違い）は表示しない。ただし生の JSON のまま `Game::historyUnread` に持ち、保存の時に `savedAt` の順で書き戻す（`savedAt` が数値でなければ先頭）。500 件の切り詰めの外に置くが、このビルドが読めない行を増やすことは無いので、膨らまない。
    - ファイル全体が読めない時（version 違い・JSON の破損）は、`violations.json.unreadable-<ms>` へ rename してから空で始める（ログ `violations_unreadable` の `movedTo`）。rename できなければ、その起動では書かない（`Game::historyBlocked`）。退避したファイルは、それを読めるビルドに戻っても自動では戻らない（バイト列は残るので、手で戻せる）。
    - 理由: 後の形式（version 2）や新しい違反の種類の記録を、古いビルドの次の保存が消さないようにするため。この機械では複数のワークツリーのビルドが同じ `~/Library/Application Support/dev.kexi.tokyo-open-drive` を使うので、法令の種類が少ない古いブランチのビルドで違反を 1 件出すだけで起こりうる。Web の IndexedDB は、kind で記録を落とさない。
@@ -57,7 +63,7 @@ sources:
 
 ## API の再生一致のための決め
 
-`just test-mac` の schema-api は drive.jsonl を流した応答と `--replay` の応答の `state` を JSON として比べる。drive.jsonl は違反を出すので、`lastTicket.id` に実時刻のミリ秒を入れると必ず落ちる。そこで `savedAt` の時刻源を分けた: デスクトップ（`Game::realClock`）は実時刻、API とテストはゲームの日時（その日の JST の 0 時 + 時刻）+ 走行の秒数。`session` は再生で必ず変わるので `state` には出さない（保存のファイルと「前の起動」の数え分けにだけ使う）。
+`just test-mac` の schema-api は drive.jsonl を流した応答と `--replay` の応答の `state` を JSON として比べる。drive.jsonl は違反を出すので、`lastTicket.key` に実時刻のミリ秒を入れると必ず落ちる。そこで `savedAt` の時刻源を分けた: デスクトップ（`Game::realClock`）は実時刻、API とテストはゲームの日時（その日の JST の 0 時 + 時刻）+ 走行の秒数。`session` は再生で必ず変わるので `state` には出さない（保存のファイルと「前の起動」の数え分けにだけ使う）。
 
 ## 1 日の終わりの上の記録
 
@@ -72,15 +78,15 @@ Web は #day-end（modal）の上に #violations（modal）を重ねる。Mac �
 | 所                           | Web                                                                                   | Mac                                                                                                    | 理由                                                                                                                                                                            |
 | ---------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 保存先                       | ブラウザの IndexedDB（記録ごとに画面の JPEG）                                         | drive.json の隣の violations.json（1 つの JSON）                                                       | Mac にブラウザの保存先は無い。画面の絵はまだ無い（02-4）ので 1 ファイルで足りる                                                                                                 |
-| 書く時機                     | 2 秒ごとに変わった記録だけ（ViolationSync の署名）                                    | 増えたか日が変わった後、2 秒ごとに全件（500 件まで）を書き直す                                         | 1 ファイルなので差分にできない。書くのは計上の後の 1 回だけなので重くない（数 ms）。③ が状態を後から変えるようになったら、その時に dirty を立てる                               |
-| 記録の時刻（`savedAt`）      | 実時刻                                                                                | デスクトップは実時刻、API はゲームの日時                                                               | 上の「再生一致」。`id` の形と並び順は同じ                                                                                                                                       |
+| 書く時機                     | 2 秒ごとに変わった記録だけ（ViolationSync の署名）                                    | 増えたか日が変わった後、2 秒ごとに全件（500 件まで）を書き直す                                         | 1 ファイルなので差分にできない。書くのは計上の後と台帳が状態を変えた後だけなので重くない（数 ms）                                                                               |
+| 記録の時刻（`savedAt`）      | 実時刻                                                                                | デスクトップは実時刻、API はゲームの日時                                                               | 上の「再生一致」。key（Web の `id`）の形と並び順は同じ                                                                                                                          |
 | 日時の文字                   | `M/D(曜・祝) HH:MM`（ゲームの時計）                                                   | `M/D(曜) HH:MM`（`Game::moment()`）                                                                    | native に祝日の表が無い（City.hpp の規制の曜日も同じ）                                                                                                                          |
 | 場所                         | 区・町名と近くの交差点名（`（…交差点付近）`）                                         | 町名と道路名                                                                                           | Mac の街に交差点名の表（Web の `junctionNames`）が無い。計画どおり道路名で代えた                                                                                                |
-| 状態の行                     | `by` が無ければ「検挙（事故の処理）」（`v.by ?? "accident"`）                         | `by` が無い検挙は「検挙」（review.caught の「（」の前）                                                | Web では検挙された記録はいつも `by` を持つ。Mac は誰も見ていない違反も即時に検挙として数える（③ B2 まで）ので、事故と書くと誤り                                                 |
+| 状態の行                     | `by` が無ければ「検挙（事故の処理）」（`v.by ?? "accident"`）                         | 台帳の `statusText`。巡回車の無い現認は「検挙（現認）」                                                | 02-3 でははじめ `by` の無い検挙を「検挙」だけにしたが、③ B2 の台帳が検挙者 spot を持つようになったので、その文に合わせた                                                        |
 | 読めない記録                 | IndexedDB は kind に関係なく全件を持ち続ける                                          | 表示しないが、生の JSON のまま次の保存で書き戻す。ファイル全体が読めなければ `.unreadable-<ms>` へ退避 | 1 ファイルを書き直す形なので、読めない分を持っておかないと消える（上の「流れ」の 3）                                                                                            |
 | 区域の制限（ゾーン 30 など） | `limitKind` は `zone`。`speedText` は sign 以外を「法定速度」と書く                   | 「規制速度」と書き、`limitKind` は `sign` で保存する                                                   | Mac は区域の中の道も `Road::posted` を立てる（City.cpp）。法的には区域規制も規制速度なので Mac の読みの方が正しい。Web の文を直すかどうかは利用者の判断として申し送る           |
-| 放置駐車の出頭の記録         | 汎用の book() を通る。パトカーに見られていなければ未検挙                              | 「検挙（駐車監視員）」（`by` parking）                                                                 | Mac は全件をその場で検挙にする（③ まで）。出頭は監視員が見つけた結果なので、見つけた者を書いた                                                                                  |
-| 放置違反金の記録             | `by` parking。ただし id も context も無いので保存されず、日時・場所・速度の行も出ない | `enter()` を通すので、id・日時・場所付きで violations.json に残る                                      | Mac は切符をすべて同じ `enter()` で計上する。記録を分けて保存しない理由が無い                                                                                                   |
+| 放置駐車の出頭の記録         | 汎用の book() を通る。パトカーに見られていなければ未検挙                              | 「検挙（駐車監視員）」（`by` parking）                                                                 | Mac にはまだ見る巡回車が無い（③ B4 まで）。出頭は監視員が見つけた結果なので、見つけた者を書いた                                                                                 |
+| 放置違反金の記録             | `by` parking。ただし id も context も無いので保存されず、日時・場所・速度の行も出ない | `enter()` を通すので、key・日時・場所付きで violations.json に残る                                     | Mac は切符をすべて同じ `enter()` で計上する。記録を分けて保存しない理由が無い                                                                                                   |
 | 開いた時の位置               | 一覧の先頭（最も古い記録）から見える。scrollTop の指定は無い                          | 最後のページ（最新の 2 件）から開く                                                                    | Mac は 2 件ずつのページで送る。先頭から開くと、今日の分が前の起動の分の下に埋もれる                                                                                             |
 | 「今回 N 件」                | このページの読み込み（セッション）の記録の数、反則金などはセッションの合計            | この起動の記録（`session` が今の `Trace::id()`）の数。違反点数と反則金などは保存された累計（`record`） | Mac の点数・反則金は前から保存の累計。セッションだけの反則金の合計は持っていない                                                                                                |
 | 1 日の終わりのアドバイス     | 全部を並べ、ダイアログが縦に伸びてスクロールする                                      | 画面に入る件数だけ描く（最初の 1 件は必ず）。API の `state.advice` は全部                              | HUD の画面はスクロールしない。停止＋講習のある日でも 1100 × 860 に収まる（drive-tests で全種類の違反の日を確かめる）。読みやすさのため 1 日の終わりの幅を 660 から 760 に広げた |
@@ -90,8 +96,8 @@ Web は #day-end（modal）の上に #violations（modal）を重ねる。Mac �
 
 ## 確かめたこと
 
-- drive-tests の checkRecords: `recordClock`（12/19(土) 13:00 と 07:30 のゼロ埋め）、`recordId`、`momentMs`、携帯電話 2 回で id が 0001→0002 と増え、caught・`by` 無し・ゲームの日時の savedAt、翌日へで履歴へ移り次の日の分が後ろに続く、速度の 3 つの文、状態の行（事故の処理・検挙・未検挙）、条文の行（0 円・罰金）、`tipFor`（そのまま・末尾の数字を落とす・表に無い seatBelt は既定）、`adviceFor`（多い順・同数は先の順）、保存と読み戻しで全項目が一致、501 件で最古が落ちる、未知の kind と型違いの 2 件だけ落ちて残りを読む、壊れた JSON は空で例外にならず `violations_unreadable`、置き場所が空なら何も書かない、書けない場所は `violations_save_failed` で続く（デスクトップでしか出ない `violations_*` と `review_drawn` はここでログのスキーマに通す。読めなかった件数の項目ははじめ `skipped` にしたが、電柱のログの同名のオブジェクトと重なってスキーマが上書きされていたので `skippedRecords` にした）、開いたら最後のページ・↑↓で 1 件・戻るで走行記録、1 日の終わりの上でヘルプ・移動・タイトル・翌日へ・設定・リンクが効かず戻ると処分が保留のまま、`review_drawn` は 1 回・`day_end_drawn` は出し直さない、全種類の違反と停止の日でボタンが画面に収まる。Collisions.cpp で接触の切符が `by` accident で履歴に移ること。
-- api-review（review.jsonl）: ベルトと携帯電話の 2 件 → 走行記録 → 記録（total 2・earlier 0・first 0・2 件目 3 点 caught・by null・日時 6/15(月) 13:00）→ 戻るで走行記録 → 1 日の終わりのアドバイス 2 件（ベルトは TIPS に無いので既定の文、次に携帯電話）→ 記録 → ヘルプが効かない → 戻るで 1 日の終わり → 翌日 → 記録に前日の 2 件。応答とログをスキーマで検査した。
+- drive-tests の checkRecords: `recordClock`（12/19(土) 13:00 と 07:30 のゼロ埋め）、`recordKey`、`momentMs`、携帯電話 2 回で key が 0001→0002 と増え（台帳の id 1・2 と同じ）、caught・`by` spot・ゲームの日時の savedAt、翌日へで履歴へ移り次の日の分が後ろに続く、速度の 3 つの文、状態の行（事故の処理・現認。未検挙と後日の通知は Pursuit.cpp の checkLedger）、条文の行（0 円・罰金）、`tipFor`（そのまま・末尾の数字を落とす・表に無い seatBelt は既定）、`adviceFor`（多い順・同数は先の順）、保存と読み戻しで全項目が一致（状態は caught・notice・uncaught の 3 つ。台帳の id は戻らず 0、`absorbedBy` は吸収した記録の key になり、次の保存でもそのまま）、501 件で最古が落ちる、未知の kind と型違いの 2 件だけ落ちて残りを読む、壊れた JSON は空で例外にならず `violations_unreadable`、置き場所が空なら何も書かない、書けない場所は `violations_save_failed` で続く（デスクトップでしか出ない `violations_*` と `review_drawn` はここでログのスキーマに通す。読めなかった件数の項目ははじめ `skipped` にしたが、電柱のログの同名のオブジェクトと重なってスキーマが上書きされていたので `skippedRecords` にした）、開いたら最後のページ・↑↓で 1 件・戻るで走行記録、1 日の終わりの上でヘルプ・移動・タイトル・翌日へ・設定・リンクが効かず戻ると処分が保留のまま、`review_drawn` は 1 回・`day_end_drawn` は出し直さない、全種類の違反と停止の日でボタンが画面に収まる。Collisions.cpp で接触の切符が `by` accident・台帳の id と key 付きで履歴に移ること。
+- api-review（review.jsonl）: ベルトと携帯電話の 2 件 → 走行記録 → 記録（total 2・earlier 0・first 0・2 件目 3 点 caught・by spot・key・日時 6/15(月) 13:00）→ 戻るで走行記録 → 1 日の終わりのアドバイス 2 件（ベルトは TIPS に無いので既定の文、次に携帯電話）→ 記録 → ヘルプが効かない → 戻るで 1 日の終わり → 翌日 → 記録に前日の 2 件。応答とログをスキーマで検査した。
 - drive-tests（レビュー対応で追加）:
   - `Game::loadHistory`・`keepHistory` を通す。読み込んだ直後は書かない（ファイルの mtime が変わらない）。計上の後に書き、書くと旗が下りる。表に無い kind と型違いの 2 行は、元のとおりファイルに残る（`violations_saved` の `unreadableRecords` 2）。
   - 1 回目の Game で計上・保存した記録を、session を別の起動のものに書き換えてから 2 回目の Game で読む。`records()` に入り、`fromEarlierRuns` が 1 になり、2 回目は何も書かない。

@@ -4,6 +4,7 @@
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
+#include "RecordRules.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"

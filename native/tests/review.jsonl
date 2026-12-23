@@ -23,7 +23,8 @@
 {"op":"expect","path":"/review/records/1/kind","eq":"phone"}
 {"op":"expect","path":"/review/records/1/points","eq":3}
 {"op":"expect","path":"/review/records/1/status","eq":"caught"}
-{"op":"expect","path":"/review/records/1/by","eq":null}
+{"op":"expect","path":"/review/records/1/by","eq":"spot"}
+{"op":"expect","path":"/review/records/1/key","eq":"001781496001400-0002"}
 {"op":"action","name":"back","requestId":"close-review"}
 {"op":"expect","path":"/screen","eq":"record"}
 {"op":"expect","path":"/review","eq":null}
