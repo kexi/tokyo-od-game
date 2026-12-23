@@ -679,14 +679,31 @@ export class Kerbside {
     this.queue = [];
   }
 
-  /**
-   * Walls within `radius` of `centre` came (Buildings.onWalls), or the trees there were planted or moved
-   * (StreetTreeDeps.onChange): the places by them are judged again.
-   */
+  /** Walls within `radius` of `centre` came (Buildings.onWalls): the places by them are judged again. */
   wallsCame(centre: Vector3, radius: number): void {
     const reach = radius + FRONTAGE_REACH.value;
     for (const place of this.places.values())
       if (Math.hypot(place.x - centre.x, place.z - centre.z) < reach) this.due.add(place);
+  }
+
+  /** Trees came, went or moved at `spots` (StreetTreeDeps.onChange): the places that ask for their trunks (judge). */
+  treesChanged(spots: ReadonlyArray<{ x: number; z: number }>): void {
+    const cell = (v: number) => Math.floor(v / ROWS_MEET_WITHIN);
+    const cells = new Map<string, Array<{ x: number; z: number }>>();
+    // Into the cells round it too, so that a place looks in its own alone.
+    for (const spot of spots)
+      for (let i = -1; i <= 1; i++)
+        for (let k = -1; k <= 1; k++) {
+          const key = `${cell(spot.x) + i},${cell(spot.z) + k}`;
+          const near = cells.get(key);
+          if (near) near.push(spot);
+          else cells.set(key, [spot]);
+        }
+    for (const place of this.places.values()) {
+      const near = cells.get(`${cell(place.x)},${cell(place.z)}`);
+      const isNear = near?.some((s) => Math.hypot(s.x - place.x, s.z - place.z) < ROWS_MEET_WITHIN) ?? false;
+      if (isNear) this.due.add(place);
+    }
   }
 
   update(camera: Camera, now: number): void {
