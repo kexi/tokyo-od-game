@@ -9,6 +9,7 @@
 #include "FarLights.hpp"
 #include "Kerbs.hpp"
 #include "Kerbside.hpp"
+#include "Orbis.hpp"
 #include "ReleaseNotes.hpp"
 #include "Rooftops.hpp"
 #include "Seasons.hpp"
@@ -71,6 +72,8 @@ struct Catalog {
     // The OSM 料金所 of the 23 wards (src/expressway/tollBooths.ts), where the entrances' ETC gates stand.
     // Only the booths: a toll_gantry is a free-flow gantry with no bar.
     vector<Point> tollBooths;
+    // The オービス of police.json (`orbis`), each City placing those round its centre (Orbis.cpp).
+    vector<orbis::Entry> orbis;
     // roadNames.ts routeName over operatorWords.
     std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
@@ -621,6 +624,9 @@ struct City {
     DeckIndex decks;
     // What stands at each entrance of `decks` whose ramp is drawn.
     vector<entrance::Plan> entrances;
+    // The オービス and their 予告看板 within `radius` (Orbis.cpp), from the hour's lanes the City was built
+    // for.
+    orbis::Plan orbis;
     void buildDeckPiers(std::span<const DeckPier> candidates);
     Grid spans{24}, roofs{32}, buildingGrid{35}, viaducts{32};
     bool inBuilding(Point p, float y) const;
