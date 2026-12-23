@@ -31,5 +31,8 @@ endfunction()
 
 foreach(weather IN ITEMS drizzle rain)
     drive_in_weather(ginza "${weather}" 2)
-    drive_in_weather(city-routes "${weather}" 8)
+    # Nine with the run through 日本橋浜町's bus lane at 7:46, which the autopilot keeps out of (BUS_HELD).
+    set(BUS_HELD ON)
+    drive_in_weather(city-routes "${weather}" 9)
+    unset(BUS_HELD)
 endforeach()
