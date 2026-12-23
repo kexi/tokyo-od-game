@@ -29,7 +29,7 @@
       "minimum": 0,
       "description": "違反の記録: records read from (violations_loaded), written to (violations_saved) or listed on the page (review_drawn)."
     },
-    "skipped": {
+    "skippedRecords": {
       "type": "integer",
       "minimum": 0,
       "description": "Records of the saved history this build could not read whole and left out (violations_loaded)."
@@ -2091,7 +2091,7 @@
     },
     {
       "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },
-      "required": ["records", "skipped", "durationUs"]
+      "required": ["records", "skippedRecords", "durationUs"]
     },
     {
       "properties": {

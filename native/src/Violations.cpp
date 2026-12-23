@@ -269,7 +269,7 @@ vector<Ticket> ViolationStore::load(const fs::path& path) {
     if (overfull)
         records.erase(records.begin(), records.end() - record::keep);
     log("violations_loaded", {{"records", records.size()},
-                              {"skipped", skipped},
+                              {"skippedRecords", skipped},
                               {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                  std::chrono::steady_clock::now() - began)
                                                  .count()}});

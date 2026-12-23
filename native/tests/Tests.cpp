@@ -26,6 +26,7 @@
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
 #include "SanctionRules.hpp"
+#include "Schemas.hpp"
 #include "Seasons.hpp"
 #include "StampRules.hpp"
 #include "StreetRules.hpp"
@@ -5084,7 +5085,16 @@ void checkRecords(const Catalog& catalog, const City& city) {
     const auto tied = adviceFor({ticketOf(law::Kind::phone), ticketOf(law::Kind::speed)});
     require(tied.size() == 2 && tied[0] == tipOf("phone"), "kinds as frequent keep the order they came in");
 
-    // The history on disk.
+    // The history on disk. Its events come from the desktop alone (the API never loads or saves), so each
+    // is checked against the log schema here.
+    const Schemas schemas(catalog.root / "schemas");
+    const auto valid = [&](const LogCapture& logs, const char* event) {
+        const auto rows = logs.rows(event);
+        bool all = !rows.empty();
+        for (const auto& row : rows)
+            all = all && schemas.error("log", row).empty();
+        return all;
+    };
     const auto folder = fs::temp_directory_path() / ("tod-records-" + std::to_string(::getpid()));
     fs::remove_all(folder);
     fs::create_directories(folder);
@@ -5110,8 +5120,8 @@ void checkRecords(const Catalog& catalog, const City& city) {
             t.absorbedBy = i == 2 ? "x" : "";
             saved.push_back(t);
         }
-        require(ViolationStore::save(path, saved), "the history is written");
         LogCapture logs;
+        require(ViolationStore::save(path, saved), "the history is written");
         const auto loaded = ViolationStore::load(path);
         bool same = loaded.size() == saved.size();
         for (size_t i = 0; same && i < saved.size(); ++i) {
@@ -5127,8 +5137,9 @@ void checkRecords(const Catalog& catalog, const City& city) {
         }
         require(same, "every field of a record comes back from the history");
         const auto read = logs.rows("violations_loaded");
-        require(read.size() == 1 && read[0].at("records") == 3 && read[0].at("skipped") == 0,
-                "violations_loaded counts what was read");
+        require(read.size() == 1 && read[0].at("records") == 3 && read[0].at("skippedRecords") == 0 &&
+                    valid(logs, "violations_loaded") && valid(logs, "violations_saved"),
+                "violations_loaded counts what was read, and both events are the schema's");
     }
     {
         vector<Ticket> many;
@@ -5152,11 +5163,12 @@ void checkRecords(const Catalog& catalog, const City& city) {
         LogCapture logs;
         const auto kept = ViolationStore::load(path);
         require(int(kept.size()) == record::keep - 2 &&
-                    logs.rows("violations_loaded").at(0).at("skipped") == 2,
+                    logs.rows("violations_loaded").at(0).at("skippedRecords") == 2,
                 "a record of an unknown kind or a field of the wrong type is left out, the rest still read");
         std::ofstream(path) << "{\"version\": 1, \"records\": [";
         const auto broken = ViolationStore::load(path);
-        require(broken.empty() && logs.rows("violations_unreadable").size() == 1,
+        require(broken.empty() && logs.rows("violations_unreadable").size() == 1 &&
+                    valid(logs, "violations_unreadable") && valid(logs, "violations_loaded"),
                 "a broken file starts the history afresh and is logged, not thrown");
     }
     {
@@ -5165,6 +5177,11 @@ void checkRecords(const Catalog& catalog, const City& city) {
         require(!ViolationStore::save({}, {charge(law::Kind::phone)}) && ViolationStore::load({}).empty() &&
                     fs::is_empty(empty),
                 "with no place the history writes and reads nothing");
+        LogCapture logs;
+        std::ofstream(folder / "blocked") << "a file where the folder would be";
+        require(!ViolationStore::save(folder / "blocked" / "violations.json", {charge(law::Kind::phone)}) &&
+                    logs.rows("violations_save_failed").size() == 1 && valid(logs, "violations_save_failed"),
+                "a history that cannot be written is logged and the game goes on");
     }
     fs::remove_all(folder);
 
@@ -5220,7 +5237,7 @@ void checkRecords(const Catalog& catalog, const City& city) {
                 "back from the record 1 日の終わり is up again, its 処分 still pending");
         const auto drawn = logs.rows("review_drawn");
         require(logs.rows("day_end_drawn").size() == 1 && drawn.size() == 1 && drawn[0].at("records") == 1 &&
-                    drawn[0].contains("durationUs"),
+                    valid(logs, "review_drawn"),
                 "review_drawn once for the opening, and the day end not logged again on the way back");
         require(game->advice() == vector<string>{words::dayEnd_clean},
                 "a day without a ticket is advised with dayEnd.clean");
