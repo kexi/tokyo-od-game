@@ -1,6 +1,7 @@
 #pragma once
 #include "Core.hpp"
 #include "Data.hpp"
+#include <array>
 #include <cstdint>
 
 // 速度違反自動取締装置 (オービス): the OSM speed cameras of police.json (`orbis`, built by the Web's
@@ -65,12 +66,61 @@ struct Warning {
     Point p, travel;
     float y = 0, before = 0;
     std::int64_t id = 0;
+    // On a street at ground level (roadClass.ts hasRoadside), among the street furniture; not on a deck.
+    bool roadside = true;
+};
+
+// What orbis.glb's root `Orbis` carries for laying the parts out (scripts/blender/orbis.py): the beam's
+// height over the pole's foot, the walkway's top over the beam, the railing posts' spacing, and where the
+// pole device's lane unit hangs on its post (right of travel, up, back towards the traffic).
+struct Kit {
+    float beamY = 0, deckTop = 0, postSpacing = 0;
+    std::array<float, 3> poleUnit{};
+};
+// The Kit from the root node's extras; throws when one is missing (the model would be drawn wrong).
+Kit readKit(const Json& extras);
+// The parts of orbis.glb the City stands (Assets.cpp imports each as the model of modelName).
+enum class Part { Pole, Beam, Post, Unit, PolePost, Sign };
+inline constexpr size_t partCount = 6;
+const char* modelName(Part part);
+// The strobe window's model: drawn apart from the parts, an instance a lane in its own colour (Scene).
+inline constexpr const char* lensModel = "OrbisLens";
+// One part stood: its foot at `p` and height `y`, its model's +Z back at the traffic coming along `travel`
+// and +X across the road to the right of it, stretched `length` times along +X (the beam).
+struct Piece {
+    Part part = Part::Pole;
+    Point p, travel;
+    float y = 0, length = 1;
+};
+// A strobe window: the lane unit's pose (Piece's convention) of lane `lane` of site `site`, an index into
+// Plan::fixed (the 可搬式 units will follow them, as the Web's lensOf).
+struct Strobe {
+    Point p, travel;
+    float y = 0;
+    size_t site = 0;
+    int lane = 0;
+};
+// A post standing on the ground: a gantry's pole, a pole device's post or a 予告看板's. `site` is its
+// device's index in Plan::fixed, none for a sign. `roadside`: on a street (a deck's stand among no street
+// furniture).
+struct Post {
+    Point p, travel;
+    float foot = 0, top = 0, radius = 0;
+    std::optional<size_t> site;
+    bool sign = false, roadside = true;
+};
+struct Layout {
+    vector<Piece> pieces;
+    vector<Strobe> strobes;
+    vector<Post> posts;
 };
 struct Plan {
     vector<Site> fixed, portable;
     vector<Warning> warnings;
     // Devices within reach left out: on a viaduct, or with no road of their class near.
     int elevated = 0, unmatched = 0;
+    // The parts, strobes and posts of `fixed` and `warnings` (layout), once the City has its surfaces.
+    Layout layout;
 };
 // The fixed devices on the City's graph within `reach` of its centre (orbis.ts planSites).
 vector<Site> planSites(const City& city, std::span<const Entry> entries, float reach);
@@ -80,6 +130,22 @@ vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, s
                              float reach);
 // Both, with the counts of what was left out.
 Plan plan(const City& city, std::span<const Entry> entries, float reach);
+// The gantry's beam from its pole to half a metre past the far lane (orbis.ts build): kerb + POLE_OUT −
+// (laneEdge − lanes × laneWidth − BEAM_PAST).
+float beamLength(const Site& site);
+// The lateral (left of travel) of lane k's centre (orbis.ts laneCentre).
+float laneCentre(const Site& site, int lane);
+// Where every part of the plan's fixed devices and signs stands (orbis.ts build): the gantry's pole at the
+// kerb + POLE_OUT, its beam across to beamLength, the walkway's posts every postSpacing and one by the far
+// end, a second pole at the far kerb of a one-way carriageway past PORTAL_SPAN, a lane unit over each lane's
+// centre; a pole device's post at kerb + POLE_POST_OUT with its unit at the kit's poleUnit; each sign's post.
+// Feet stand on the City's surface on a street and on the deck's plane on the expressway.
+Layout layout(const City& city, const Plan& plan, const Kit& kit);
+// Stands the plan's devices and signs in the City (after the street posts and the 電柱, before what keeps off
+// them): City::orbis.layout from `kit`, every roadside post appended to the street's posts as orbisPole or
+// orbisSign (the shop signs, kerbside and trees keep off those), and an octagon of walls round every post
+// (src/world/orbis.ts colliders) but one whose top reaches into a deck over it. Logs orbis_stood.
+void install(City& city, const Kit& kit);
 // The lane (0 by the kerb) whose part of the camera line the move prev → cur crosses in the enforced
 // direction, none going the other way, not crossing, jumping (a warp) or crossing sideways, or outside the
 // lanes covered.

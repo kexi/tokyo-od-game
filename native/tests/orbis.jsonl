@@ -9,6 +9,7 @@
 {"op":"expect","path":"/orbis/signs","gte":1}
 {"op":"expect","path":"/orbis/portable","eq":0}
 {"op":"inspect","orbis":true,"radius":500,"requestId":"daini-keihin-sites"}
+{"op":"inspect","streetAudit":true,"radius":200,"limit":5,"requestId":"daini-keihin-posts"}
 {"op":"warp","lat":35.62365,"lon":139.66155,"layer":"ground","requestId":"komazawa"}
 {"op":"expect","path":"/orbis/fixed","gte":2}
 {"op":"warp","start":0,"requestId":"tokyo-station"}

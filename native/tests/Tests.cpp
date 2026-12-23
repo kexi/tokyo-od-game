@@ -6267,6 +6267,7 @@ int main(int argc, char** argv) try {
     checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
+    checkOrbisModels(catalog, assets);
     checkTreeModels(assets);
     checkGroundSurface(catalog, assets.textures);
     {

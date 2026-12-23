@@ -2074,6 +2074,21 @@
       "additionalProperties": false,
       "description": "オービス within reach left out: on a viaduct, or with no road of their class near (orbis_placed)."
     },
+    "strobes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Strobe windows of the オービス stood, one a lane (orbis_stood)."
+    },
+    "orbisPosts": {
+      "type": "object",
+      "properties": {
+        "reserved": { "type": "integer", "minimum": 0 },
+        "walled": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["reserved", "walled"],
+      "additionalProperties": false,
+      "description": "The オービス's posts and 予告看板's posts: reserved among the street posts (roadside ones), and given walls (all but those reaching a deck over them) (orbis_stood)."
+    },
     "utilityPoles": {
       "type": "integer",
       "minimum": 0
@@ -2087,6 +2102,13 @@
         "level": { "const": "info" }
       },
       "required": ["sites", "signs", "portable", "orbisSkipped", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_stood"] },
+        "level": { "const": "info" }
+      },
+      "required": ["pieces", "strobes", "orbisPosts", "durationUs"]
     },
     {
       "properties": {

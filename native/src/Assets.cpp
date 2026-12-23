@@ -3,6 +3,7 @@
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
 #include "KerbsideRules.hpp"
+#include "OrbisRules.hpp"
 #include "PolePosters.hpp"
 #include "Rooftops.hpp"
 #include "Signboards.hpp"
@@ -61,7 +62,9 @@ class Import {
         }
         const string name = source.value("name", "");
         const bool vehicle = file == "models/car.glb" || file == "models/truck10t.glb";
-        if (name == "GuideFace") {
+        // The 予告看板's face prints like a guide board's: retroreflective sheeting with a little glow at
+        // night (orbis.ts's emissiveIntensity 0.18, Drive.metal's Sign).
+        if (name == "GuideFace" || (name == "SignFace" && file == "models/orbis.glb")) {
             m.kind = Sign;
             m.color = rgb(0xffffff);
         } else if (name == "Paint" && vehicle)
@@ -424,6 +427,20 @@ Assets::Assets(const Catalog& catalog) {
     Import roofs(*this, root, "models/rooftop_parts.glb");
     for (const auto& part : rooftop::PARTS)
         roofs.part(rooftop::modelOf(part), string(part.node));
+    // オービス (Orbis.cpp lays them out): before firstGuide, as the 予告看板's face adds a layer.
+    Import orbis(*this, root, "models/orbis.glb");
+    const std::pair<orbis::Part, const char*> orbisParts[] = {
+        {orbis::Part::Pole, "GantryPole"},   {orbis::Part::Beam, "GantryBeam"},
+        {orbis::Part::Post, "GantryPost"},   {orbis::Part::Unit, "LaneUnit"},
+        {orbis::Part::PolePost, "PolePost"}, {orbis::Part::Sign, "WarningSign"}};
+    for (const auto& [part, node] : orbisParts)
+        orbis.part(orbis::modelName(part), node);
+    orbis.part(orbis::lensModel, "StrobeLens");
+    // The strobe window is a light with the instance's tint for its colour (objectsFor), as a signal's lens.
+    for (auto& v : models.at(orbis::lensModel).vertices) {
+        v.kind = Light;
+        v.texture = 0;
+    }
     textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
@@ -663,6 +680,19 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         const auto& lens = spec.lenses[int(active)];
         objects[model].push_back(
             {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
+    }
+    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp. The Web shows
+    // the window in its colour untonemapped; Drive.metal's Light adds the tint × lightGain as radiance, so
+    // the tint is the colour in linear radiance over that gain. Why not the colour itself as a signal lens's:
+    // 0x2a0909 × 3 is a lit red at night, where the Web's window is dark.
+    constexpr float lightGain = 3;
+    const F4 rest = rgb(orbis::rules::LENS_REST);
+    const auto linear = [&](float v) { return std::pow(v, 2.2f) / lightGain; };
+    const F4 restTint{linear(rest.x), linear(rest.y), linear(rest.z), 1};
+    for (const auto& strobe : city.orbis.layout.strobes) {
+        if (squared(eye - strobe.p) > 420 * 420)
+            continue;
+        objects[orbis::lensModel].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), restTint});
     }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});

@@ -2,6 +2,7 @@
 #include "City.hpp"
 #include "Data.hpp"
 #include "OrbisRules.hpp"
+#include "UtilityPoles.hpp"
 #include <chrono>
 
 namespace tokyo::orbis {
@@ -110,6 +111,11 @@ bool isOneway(const Road& road) {
 }
 float heightAt(const City& city, const Road& road, Point p) {
     return road.deck ? road.height(p) : city.surfaceHeight(p);
+}
+// roadClass.ts hasRoadside: a street on the ground carries street furniture; the expressway's comes with its
+// deck.
+bool hasRoadside(const Road& road) {
+    return !road.deck && road.layer() == 0;
 }
 Site siteAt(const City& city, const Entry& entry, int chain, float s, int way) {
     const auto& graph = city.graph;
@@ -261,7 +267,8 @@ vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, s
             const auto& road = graph.roads[size_t(hit->edge)];
             const Point travel = road.direction(dot(road.direction(), sign.travel) >= 0 ? 1 : -1);
             const Point p = hit->q + left(travel) * (road.width * .5f + SIGN_OUT);
-            warnings.push_back({p, travel, heightAt(city, road, p), sign.before, entry.id});
+            warnings.push_back(
+                {p, travel, heightAt(city, road, p), sign.before, entry.id, hasRoadside(road)});
         }
     }
     return warnings;
@@ -294,6 +301,143 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
          {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
     return out;
+}
+
+Kit readKit(const Json& extras) {
+    Kit kit;
+    kit.beamY = extras.at("beamY").get<float>();
+    kit.deckTop = extras.at("deckTop").get<float>();
+    kit.postSpacing = extras.at("postSpacing").get<float>();
+    const auto& unit = extras.at("poleUnit");
+    for (size_t i = 0; i < kit.poleUnit.size(); ++i)
+        kit.poleUnit[i] = unit.at(i).get<float>();
+    // A zero spacing would never end the walkway's posts.
+    if (kit.postSpacing <= 0)
+        throw std::runtime_error("orbis.glb's postSpacing must be positive");
+    return kit;
+}
+const char* modelName(Part part) {
+    switch (part) {
+    case Part::Pole:
+        return "OrbisPole";
+    case Part::Beam:
+        return "OrbisBeam";
+    case Part::Post:
+        return "OrbisPost";
+    case Part::Unit:
+        return "OrbisUnit";
+    case Part::PolePost:
+        return "OrbisPolePost";
+    case Part::Sign:
+        return "OrbisSign";
+    }
+    return "OrbisPole";
+}
+float beamLength(const Site& site) {
+    const float far = site.laneEdge - float(site.lanes) * site.laneWidth - BEAM_PAST;
+    return site.kerb + POLE_OUT - far;
+}
+float laneCentre(const Site& site, int lane) {
+    return site.laneEdge - (float(lane) + .5f) * site.laneWidth;
+}
+
+Layout layout(const City& city, const Plan& plan, const Kit& kit) {
+    Layout out;
+    for (size_t index = 0; index < plan.fixed.size(); ++index) {
+        const auto& site = plan.fixed[index];
+        const auto& road = city.graph.roads.at(size_t(site.edge));
+        const bool roadside = hasRoadside(road);
+        const Point toLeft = left(site.travel);
+        const auto piece = [&](Part part, Point p, float y, Point travel, float length = 1) {
+            out.pieces.push_back({part, p, travel, y, length});
+        };
+        const auto post = [&](Point p, Point travel, float foot, float height, float radius) {
+            out.posts.push_back({p, travel, foot, foot + height, radius, index, false, roadside});
+        };
+        const auto unit = [&](Point p, float y, int lane) {
+            piece(Part::Unit, p, y, site.travel);
+            out.strobes.push_back({p, site.travel, y, index, lane});
+        };
+        const bool isGantry = site.kind == Kind::Gantry;
+        if (!isGantry) {
+            const Point base = site.line + toLeft * (site.kerb + POLE_POST_OUT);
+            const float foot = heightAt(city, road, base);
+            piece(Part::PolePost, base, foot, site.travel);
+            post(base, site.travel, foot, POLE_POST_HEIGHT, POLE_POST_RADIUS);
+            const auto [ux, uy, uz] = kit.poleUnit;
+            unit(base - toLeft * ux - site.travel * uz, foot + uy, 0);
+            continue;
+        }
+        const Point base = site.line + toLeft * (site.kerb + POLE_OUT);
+        const float foot = heightAt(city, road, base);
+        piece(Part::Pole, base, foot, site.travel);
+        post(base, site.travel, foot, GANTRY_HEIGHT, GANTRY_RADIUS);
+        const float length = beamLength(site), beamY = foot + kit.beamY;
+        piece(Part::Beam, base, beamY, site.travel, length);
+        // Counted in whole posts. Why not the Web's x += postSpacing: a float loop counter drifts (and
+        // clang-tidy refuses it); x = POST_INSET + k × spacing is the same posts.
+        for (int k = 0;; ++k) {
+            const float x = POST_INSET + float(k) * kit.postSpacing;
+            if (x >= length - POST_INSET)
+                break;
+            piece(Part::Post, base - toLeft * x, beamY, site.travel);
+        }
+        piece(Part::Post, base - toLeft * (length - POST_END), beamY, site.travel);
+        // On a two-way road the far side is the oncoming traffic: the second pole stands only across a
+        // one-way carriageway.
+        const bool isPortal = site.oneway && length > PORTAL_SPAN;
+        if (isPortal) {
+            const Point far = site.line - toLeft * (site.kerb + POLE_OUT);
+            piece(Part::Pole, far, foot, -site.travel);
+            post(far, -site.travel, foot, GANTRY_HEIGHT, GANTRY_RADIUS);
+        }
+        for (int lane = 0; lane < site.lanes; ++lane)
+            unit(site.line + toLeft * laneCentre(site, lane), beamY + kit.deckTop, lane);
+    }
+    for (const auto& sign : plan.warnings) {
+        out.pieces.push_back({Part::Sign, sign.p, sign.travel, sign.y, 1});
+        out.posts.push_back({sign.p, sign.travel, sign.y, sign.y + SIGN_HEIGHT, SIGN_RADIUS, std::nullopt,
+                             true, sign.roadside});
+    }
+    return out;
+}
+
+void install(City& city, const Kit& kit) {
+    const auto began = std::chrono::steady_clock::now();
+    auto& plan = city.orbis;
+    plan.layout = layout(city, plan, kit);
+    auto& street = city.street;
+    int reserved = 0, walled = 0;
+    for (const auto& post : plan.layout.posts) {
+        if (post.roadside) {
+            street.feet.add(int(street.posts.size()), post.p, post.p);
+            street.posts.push_back(
+                {post.p, -post.travel, post.foot, post.top, post.sign ? "orbisSign" : "orbisPole"});
+            ++reserved;
+        }
+        // The Web leaves out the collider of a pole reaching an expressway deck over it (deckOverhead.ts): a
+        // car on the deck would stop on its top. City::ceiling also answers for a rail span or a roof over
+        // the point; no car drives on those, so leaving the walls out there loses nothing.
+        const float roof = city.ceiling(post.p);
+        const bool isIntoDeck = roof > post.foot && roof < post.top;
+        if (isIntoDeck)
+            continue;
+        // An octagon whose sides touch the post, sunk as deep as the 電柱's: the walls stop every car and
+        // walker (Collision.cpp). Why not a round obstacle as the Web's cylinder: the City has walls only.
+        const float corner = post.radius / std::cos(pi / 8);
+        for (int k = 0; k < 8; ++k) {
+            const Point a = post.p + heading(pi / 8 + float(k) * pi / 4) * corner;
+            const Point b = post.p + heading(pi / 8 + float(k + 1) * pi / 4) * corner;
+            city.addWall(a, b, post.foot - poles::SUNK, post.top, Struck::Post);
+        }
+        ++walled;
+    }
+    const auto spent = std::chrono::steady_clock::now() - began;
+    log("orbis_stood",
+        {{"pieces", plan.layout.pieces.size()},
+         {"strobes", plan.layout.strobes.size()},
+         {"orbisPosts", {{"reserved", reserved}, {"walled", walled}}},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
 }
 
 std::optional<int> crossing(const Site& site, Point prev, Point cur) {

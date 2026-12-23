@@ -16,9 +16,17 @@ function(orbis_number key)
     set(orbisHeader "${orbisHeader}inline constexpr float ${key} = float(${value});\n" PARENT_SCOPE)
 endfunction()
 foreach(key MATCH SIGN_MATCH SPEED_OVER SPEED_OVER_EXPRESSWAY COOLDOWN_MS FLASH_MS ALIGNED_COS SIDE_LATERAL
-        GANTRY_LANES POLE_OUT CLEAR_MARGIN SIGN_OUT SIGN_FOR_COS JUMP HEADING_DEG COVER_KERB COVER_FAR CHECK_REACH)
+        GANTRY_LANES POLE_OUT CLEAR_MARGIN SIGN_OUT SIGN_FOR_COS JUMP HEADING_DEG COVER_KERB COVER_FAR CHECK_REACH
+        BEAM_PAST POST_INSET POST_END PORTAL_SPAN POLE_POST_OUT GANTRY_HEIGHT GANTRY_RADIUS POLE_POST_HEIGHT
+        POLE_POST_RADIUS SIGN_HEIGHT SIGN_RADIUS)
     orbis_number(${key})
 endforeach()
+# The strobe window's resting colour (`const LENS_REST = new Color(0x2a0909);`), as 0xRRGGBB.
+string(REGEX MATCH "\nconst LENS_REST = new Color[(](0x[0-9a-fA-F]+)[)];" found "${orbisTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read LENS_REST from src/world/orbis.ts")
+endif()
+string(APPEND orbisHeader "inline constexpr unsigned LENS_REST = ${CMAKE_MATCH_1}u;\n")
 # The along-distances clearSpot tries, in their order: every entry must be a whole or decimal number, so an
 # entry written as an expression stops the build instead of dropping out.
 string(REGEX MATCH "\nconst CLEAR_STEPS = \\[([^]]*)\\];" found "${orbisTs}")

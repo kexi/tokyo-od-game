@@ -1,10 +1,12 @@
 #include "Orbis.hpp"
 #include "Checks.hpp"
 #include "City.hpp"
+#include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include "OrbisRules.hpp"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <optional>
 #include <vector>
 
@@ -47,7 +49,7 @@ Entry device(float east, float south, std::optional<double> bearing = 90) {
         entry.travel = bearingTravel(*bearing);
     return entry;
 }
-Sign signAt(float east, float south, double bearing, float before) {
+orbis::Sign signAt(float east, float south, double bearing, float before) {
     return {{east, south}, bearingTravel(bearing), before, bearingTravel(bearing)};
 }
 std::vector<Site> sitesOf(const City& city, const Entry& entry, float reach = wide) {
@@ -220,8 +222,9 @@ void checkData(const Catalog& catalog) {
         if (entry.elevated)
             continue;
         const auto warns = [&](Point travel) {
-            return std::any_of(entry.signs.begin(), entry.signs.end(),
-                               [&](const Sign& s) { return dot(s.deviceTravel, travel) > SIGN_FOR_COS; });
+            return std::any_of(entry.signs.begin(), entry.signs.end(), [&](const orbis::Sign& s) {
+                return dot(s.deviceTravel, travel) > SIGN_FOR_COS;
+            });
         };
         const auto travel =
             entry.travel.value_or(entry.signs.empty() ? Point{} : entry.signs[0].deviceTravel);
@@ -253,7 +256,185 @@ void checkRealCities(const Catalog& catalog) {
     require(deck->limit == 60 && deck->threshold == int(SPEED_OVER_EXPRESSWAY),
             "the expressway's limit, 40 over");
 }
+// A straight east–west road of `width` with `forward` lanes east and `backward` west, 3 km long.
+City carriageway(float width, int forward, int backward) {
+    City city;
+    std::vector<Road> roads;
+    for (int k = 0; k < 6; ++k) {
+        Road road;
+        road.a = {500.f * float(k), 0};
+        road.b = {500.f * float(k + 1), 0};
+        road.width = width;
+        road.forward = forward;
+        road.backward = backward;
+        road.limit = 50;
+        roads.push_back(road);
+    }
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    return city;
+}
+// The plan of one eastbound device at 2 km on `city`, laid out with orbis.glb's kit.
+Plan laidOut(const City& city, const Kit& kit) {
+    Plan plan;
+    plan.fixed = sitesOf(city, device(2000, 0));
+    plan.layout = layout(city, plan, kit);
+    return plan;
+}
+std::vector<Post> polesOf(const Plan& plan) {
+    std::vector<Post> poles;
+    std::copy_if(plan.layout.posts.begin(), plan.layout.posts.end(), std::back_inserter(poles),
+                 [](const Post& post) { return !post.sign; });
+    return poles;
+}
+float pieceCount(const Plan& plan, Part part) {
+    return float(std::count_if(plan.layout.pieces.begin(), plan.layout.pieces.end(),
+                               [&](const Piece& piece) { return piece.part == part; }));
+}
+
+// The layout of orbis.ts build: the beam's length by its formula, a strobe over each lane's centre, the
+// second pole only across a long one-way span, a pole device's single strobe, and the posts' heights.
+void checkLayout(const Kit& kit) {
+    require(kit.beamY > 0 && kit.postSpacing > 0, "orbis.glb's root carries the layout figures");
+    const auto oneway = carriageway(13, 3, 0);
+    const auto portal = laidOut(oneway, kit);
+    require(portal.fixed.size() == 1 && portal.fixed[0].kind == Kind::Gantry && portal.fixed[0].lanes == 3,
+            "three lanes one way take a gantry");
+    const auto& site = portal.fixed[0];
+    const float length =
+        site.kerb + POLE_OUT - (site.laneEdge - float(site.lanes) * site.laneWidth - BEAM_PAST);
+    const auto beam = std::find_if(portal.layout.pieces.begin(), portal.layout.pieces.end(),
+                                   [](const Piece& piece) { return piece.part == Part::Beam; });
+    require(beam != portal.layout.pieces.end() && std::abs(beam->length - length) < 1e-4f &&
+                std::abs(beamLength(site) - length) < 1e-4f,
+            "the beam reaches from the pole to half a metre past the far lane");
+    require(std::abs(beam->y - (site.y + kit.beamY)) < 1e-4f, "the beam hangs at the kit's height");
+    require(portal.layout.strobes.size() == 3, "a strobe a lane");
+    for (const auto& strobe : portal.layout.strobes) {
+        const float lateral = dot(strobe.p - site.line, left(site.travel));
+        require(std::abs(lateral - (site.laneEdge - (float(strobe.lane) + .5f) * site.laneWidth)) < .01f,
+                "each strobe hangs over its lane's centre");
+        require(std::abs(strobe.y - (site.y + kit.beamY + kit.deckTop)) < 1e-4f,
+                "the lane units sit on the walkway");
+    }
+    require(length > PORTAL_SPAN && polesOf(portal).size() == 2 && pieceCount(portal, Part::Pole) == 2,
+            "a long one-way span stands on a pole at either kerb");
+    for (const auto& pole : polesOf(portal)) {
+        require(std::abs(pole.top - pole.foot - GANTRY_HEIGHT) < 1e-4f && pole.radius == GANTRY_RADIUS,
+                "a gantry's pole is as tall as the Web's collider");
+        require(std::abs(std::abs(dot(pole.p - site.line, left(site.travel))) - (site.kerb + POLE_OUT)) <
+                    1e-3f,
+                "the poles stand POLE_OUT off either kerb");
+    }
+    const float railing = pieceCount(portal, Part::Post);
+    require(railing == std::floor((length - 2 * POST_INSET) / kit.postSpacing) + 2 ||
+                railing == std::ceil((length - 2 * POST_INSET) / kit.postSpacing) + 1,
+            "the walkway's posts every postSpacing and one by the far end");
+
+    // Two ways of four lanes: as long a beam, but the far side is the oncoming traffic.
+    const auto twoWay = laidOut(carriageway(28, 4, 4), kit);
+    require(twoWay.fixed.size() == 1 && beamLength(twoWay.fixed[0]) > PORTAL_SPAN,
+            "the two-way beam is longer than PORTAL_SPAN");
+    require(polesOf(twoWay).size() == 1 && twoWay.layout.strobes.size() == 4,
+            "a two-way road's gantry keeps one pole");
+
+    const auto single = laidOut(carriageway(7, 1, 1), kit);
+    require(single.fixed.size() == 1 && single.fixed[0].kind == Kind::Pole, "one lane takes a pole device");
+    require(single.layout.strobes.size() == 1 && polesOf(single).size() == 1 &&
+                pieceCount(single, Part::PolePost) == 1 && pieceCount(single, Part::Beam) == 0,
+            "a pole device: one post, one strobe, no beam");
+    const auto post = polesOf(single)[0];
+    require(std::abs(post.top - post.foot - POLE_POST_HEIGHT) < 1e-4f && post.radius == POLE_POST_RADIUS,
+            "the pole device's post is as tall as the Web's collider");
+    const float out = dot(post.p - single.fixed[0].line, left(single.fixed[0].travel));
+    require(std::abs(out - (single.fixed[0].kerb + POLE_POST_OUT)) < 1e-3f,
+            "the post stands POLE_POST_OUT out");
+
+    Plan signed_;
+    signed_.warnings.push_back({{100, -9}, {1, 0}, 0, 200, 7, true});
+    signed_.layout = layout(oneway, signed_, kit);
+    require(signed_.layout.posts.size() == 1 && signed_.layout.posts[0].sign &&
+                std::abs(signed_.layout.posts[0].top - SIGN_HEIGHT) < 1e-4f &&
+                pieceCount(signed_, Part::Sign) == 1,
+            "a 予告看板 stands on its post");
+}
+
+// Assets imports the parts orbis.ts draws, the strobe window as a light and the 予告看板's printed face.
+void checkModels(const Assets& assets) {
+    for (size_t part = 0; part < partCount; ++part) {
+        const auto* name = modelName(Part(part));
+        require(assets.models.contains(name) && !assets.models.at(name).empty(), "every part of orbis.glb");
+    }
+    const auto& lens = assets.models.at(lensModel);
+    require(!lens.empty() && std::all_of(lens.vertices.begin(), lens.vertices.end(),
+                                         [](const Vertex& v) { return v.kind == Light; }),
+            "the strobe window is a light");
+    const auto& sign = assets.models.at(modelName(Part::Sign)).vertices;
+    require(std::any_of(sign.begin(), sign.end(),
+                        [](const Vertex& v) { return v.kind == tokyo::Sign && v.texture != 0; }),
+            "the 予告看板 prints its face");
+    const int face = assets.textures.find("models/orbis.glb#0");
+    require(face > 0 && assets.textures.firstGuide > uint32_t(face),
+            "the face's layer comes before the guide boards' pages");
+}
+
+// 第二京浜's gantry in a real City: its feet reserved among the street posts and walled, off every other
+// street's carriageway; the posts before them (signals, signs, lamps, 電柱) stand where they did without it.
+void checkStood(const Catalog& catalog) {
+    const Point at = project(139.7024, 35.58212);
+    const City keihin(catalog, at, Survey{}, 780, 1);
+    const auto& street = keihin.street;
+    const auto& plan = keihin.orbis;
+    const auto site = std::find_if(plan.fixed.begin(), plan.fixed.end(),
+                                   [](const Site& s) { return s.id == 4204247709LL; });
+    require(site != plan.fixed.end(), "第二京浜's device is placed");
+    const auto index = size_t(site - plan.fixed.begin());
+    const auto reserved = std::count_if(street.posts.begin(), street.posts.end(),
+                                        [](const StreetPost& p) { return p.kind == "orbisPole"; });
+    require(reserved >= 1, "its pole is among the street posts");
+    require(std::any_of(street.posts.begin(), street.posts.end(),
+                        [](const StreetPost& p) { return p.kind == "orbisSign"; }),
+            "its 予告看板 too");
+    const auto chain = keihin.graph.chainOf(site->edge).chain;
+    for (const auto& post : plan.layout.posts) {
+        if (post.site != index)
+            continue;
+        require(std::abs(post.top - post.foot - GANTRY_HEIGHT) < 1e-3f, "the gantry's pole is 7.1 m");
+        require(keihin.blocked(post.p, post.foot + 1, post.radius + .05f), "the pole is solid");
+        for (size_t r = 0; r < keihin.graph.roads.size(); ++r) {
+            const auto& road = keihin.graph.roads[r];
+            const bool isOther = keihin.graph.chainOf(int(r)).chain != chain && !road.deck && !road.tunnel &&
+                                 !road.underpass && !road.bridge && road.elevation == 0;
+            if (!isOther)
+                continue;
+            require(distance(post.p, nearest(post.p, road.a, road.b)) >=
+                        road.width * .5f + CLEAR_MARGIN - 1e-3f,
+                    "the pole keeps off every other carriageway");
+        }
+    }
+    // The same City without the devices: every post the Web does not move for them stands as it was.
+    // A Catalog of its own (it cannot be copied), its devices taken out.
+    Catalog bare(catalog.root);
+    bare.orbis.clear();
+    const City plain(bare, at, Survey{}, 780, 1);
+    const auto isOrbis = [](const StreetPost& p) { return p.kind.starts_with("orbis"); };
+    std::vector<StreetPost> others;
+    std::copy_if(street.posts.begin(), street.posts.end(), std::back_inserter(others),
+                 [&](const StreetPost& p) { return !isOrbis(p); });
+    const bool isSame = others.size() == plain.street.posts.size() &&
+                        std::equal(others.begin(), others.end(), plain.street.posts.begin(),
+                                   [](const StreetPost& a, const StreetPost& b) {
+                                       return a.kind == b.kind && distance(a.p, b.p) < 1e-4f;
+                                   });
+    require(isSame, "the other posts keep their count and places");
+}
 } // namespace
+
+void checkOrbisModels(const Catalog& catalog, const Assets& assets) {
+    checkLayout(catalog.orbisKit);
+    checkModels(assets);
+    checkStood(catalog);
+}
 
 void checkOrbis(const Catalog& catalog) {
     checkPlacement();

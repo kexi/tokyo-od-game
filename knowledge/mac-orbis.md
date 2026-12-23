@@ -1,8 +1,8 @@
 ---
 type: Reference
-title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定の移植）
-description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
-tags: [traffic-law, roads, testing]
+title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置の移植）
+description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
+tags: [traffic-law, roads, assets, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-23T00:00:00Z }
@@ -18,6 +18,14 @@ verified:
     }
   - {
       by: "process:vitest tests/orbis.test.ts・tests/portableOrbis.test.ts、tsc --noEmit",
+      at: 2026-12-23T00:00:00Z,
+    }
+  - {
+      by: "process:drive-tests checkOrbisModels（配置の式・モデルの取り込み・第二京浜の足元と当たり・他の柱の不変）",
+      at: 2026-12-23T00:00:00Z,
+    }
+  - {
+      by: "process:API の capture で第二京浜・予告看板・駒沢通り・羽田線・夜を、同梱データと --live で録った地図で撮って目視",
       at: 2026-12-23T00:00:00Z,
     }
 ---
@@ -57,3 +65,29 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - `drive-tests` の checkOrbis: orbis.test.ts の配置・判定・看板の各項目を合成の道で、データの 25 台・高架 5 台・看板点、実データの第二京浜（4204247709、方位 213°、3 車線の門型）と羽田線（5658394129）。
 - `api-orbis`: 第二京浜の約 100 m 手前で `nearest` が 4204247709、看板 2 枚。駒沢通りは上下の 2 台（制限は上の通り 40 と 60）。東京駅では 0 台（高架 1・未配置 1）。
 - `orbis_placed` の `durationUs` は 1〜12 µs（第二京浜・駒沢通り・東京駅）。
+
+## 04-2: モデルの読み込みと設置
+
+- `Assets` が `models/orbis.glb` の 7 部品を `OrbisPole`・`OrbisBeam`・`OrbisPost`・`OrbisUnit`・`OrbisPolePost`・`OrbisSign`・`OrbisLens` として取り込む（予告看板の図柄 1 層が増えるので `firstGuide` より前）。図柄の材質 `SignFace` は案内標識の面と同じ `Sign`（夜にわずかに光る再帰反射。Web の emissiveIntensity 0.18 に当たる）、ストロボの窓は信号の灯と同じく頂点を `Light` にして、色はインスタンスの tint で渡す。
+- 配置は `orbis::layout`（Orbis.cpp）の 1 か所で決め、描画（Geometry.cpp の `orbisDevices`）、足元の予約と当たり（`orbis::install`）、`inspect`、単体テストが同じ結果を読む。式は orbis.ts の build と同じ: 門型の柱は路端 + POLE_OUT、梁は柱から最も遠い車線の 0.5 m 先まで、歩廊の柱は POST_INSET から postSpacing ごとと端の POST_END、梁が PORTAL_SPAN を超える一方通行は向こうの路端にも柱、車線ごとの箱は車線の中心の上。柱型は路端 + POLE_POST_OUT の柱と poleUnit の箱。build の中に書かれていた数（0.5・0.3・0.05・12・0.8、当たりの高さと半径 7.1 / 0.2・5 / 0.1・6.1 / 0.08）は orbis.ts で値を変えずに名前付きの const にし、OrbisRules.cmake が読む。休止色 `LENS_REST` も同じ。梁の高さ・歩廊の厚み・柱の間隔・柱型の箱の位置は glb のルートの extras から Catalog が読む（`orbis::Kit`。メッシュは展開しない）。
+- 足元は `poles::install` の後、チェーンの柱看板・袖看板・路端の備品・街路樹の前に、地上の街路（hasRoadside）の装置と看板の柱を `street.posts` に `orbisPole` / `orbisSign` として足す。Web で `orbis.feet` を避けるのは看板・チェーン・街路樹で、信号と街灯は避けない。Mac でも既存の柱の後に足すので、信号・標識・街灯・電柱の位置と添字（`utilityFrom`）は変わらない（drive-tests が orbis を除いた Catalog の街と柱の並びを比べる）。首都高の床版の装置は街路の柱として予約しない。
+- 柱は路端から 0.7 m（柱型）・0.8 m（門型）以上外に立ち、当たりは車道に掛からない。巡回の警察車両を含む交通は車道を走るので、柱の当たりとはぶつからない。
+
+### 04-2 の Web と違う所
+
+| 違い                                                                                   | 理由                                                                                                                                                                                                                                                                                              |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 柱と看板の当たりは円柱ではなく 8 角形の壁（`Struck::Post`、電柱と同じく 0.3 m 沈める） | City の当たりは壁だけ。Web の円柱コライダ（PROP_GROUPS）と同じ半径・高さにした。統括の決め（④「柱・三脚の当たりは付ける」）で、計画の既定案「付けない」から変えた                                                                                                                                 |
+| 上に床版がある柱の壁を省くのに `City::ceiling` を使う                                  | Web は deckOverhead.ts で床版だけを見る。ceiling は鉄道の桁と建物の下面も返すが、そこを走る車は無いので省いても失うものが無い                                                                                                                                                                     |
+| 首都高の装置の柱の足は床版の面の高さ（地上の街路は `surfaceHeight`）                   | Web は groundY（地形）に立てる。Mac で地形に立てると、床版が地面より高い区間で梁が床版のすぐ上に下りる。地形を読んだ街（--tiles）では羽田線の柱は擁壁の外の地面に立つ。同梱データだけの街は地形が 0 なので、高さ 4.3 m の床版の脇で柱が宙に浮いて見える（地形が無い時だけの見え方なので直さない） |
+| ストロボの窓の休止色は LENS_REST を線形にして Light の 3 倍で割った tint               | Web の窓はトーンマップを通さずその色を出す。Drive.metal の Light は tint × 3 を放射として足すので、色をそのまま渡すと夜に赤く光る。3 は Mac の描画の値で、Mac 側に 1 つだけ持つ                                                                                                                   |
+| 窓の位置は Scene に控えず、`objectsFor` が City の配置から毎フレーム行列を作る         | 数は 20 個ほど。04-3 の発光で窓ごとに色を変えるのに、City の添字（Post::site と同じ）で引けるようにした                                                                                                                                                                                           |
+| 材質の汚れ（propWear.ts weatherOrbis）は移していない                                   | Mac の信号柱・標識柱にも汚しの仕組みが無い                                                                                                                                                                                                                                                        |
+| 加算合成のグローは無い                                                                 | 04-3 で HUD 層の近似として入れる（統括の決め）                                                                                                                                                                                                                                                    |
+
+### 04-2 で確かめたこと（2026-12-23）
+
+- drive-tests の checkOrbisModels: 合成の道で、幅 13 m の 3 車線一方通行の門型は梁が式どおりで柱 2 本、ストロボ 3 個が各車線の中心から 1 cm 以内、幅 28 m の 4+4 車線の対面通行は梁が 12 m を超えても柱 1 本、1 車線は柱型でストロボ 1 個、看板の柱 6.1 m。Assets に 7 部品があり、窓の頂点はすべて Light、看板に図柄の付いた Sign の頂点がある。第二京浜の実データで、柱が `orbisPole` として予約され、柱の位置が壁でふさがり、どの足も同じ道以外の地上の車道から 0.3 m 以上外にあり、orbis を除いた街と比べて他の柱の数と位置が同じ。
+- api-orbis: 第二京浜で `inspect` の `streetAudit` の `kinds` に `orbisPole`・`orbisSign` が 1 本ずつ、`orbis.sites` の門型の `poles` が 1 本で `topM − baseM` が 7.1、`beamLengthM` が 11.775。応答とログ（`orbis_stood`）がスキーマに合う。`orbis_stood` の `durationUs` は 0〜7 µs。
+- 撮影（同梱データと、`--live --tiles .qa/mac/tiles-orbis` で録った地図）: 第二京浜の門型を正面と横から（3 車線の上に梁と歩廊、車線ごとの箱）、200 m 手前の予告看板を 25 m 手前から（「スピード落せ」「自動速度取締機 設置路線」が読め、裏返っていない。512 px に縮めても読める）、駒沢通り（録った地図では片側 1 車線の対面通行になり、上下とも柱型）、羽田線（録った地図では擁壁の外の地面に柱）、夜の門型（休止色の窓は暗いまま）。
+- 録った地図の第二京浜は対面通行の 18 m の道になり、門型の梁は取締方向の 3 車線だけを覆う（同梱データでは一方通行の 3 車線）。どちらも Web の式どおり。
