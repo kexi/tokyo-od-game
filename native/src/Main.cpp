@@ -1080,6 +1080,8 @@ int run(int argc, char** argv) {
         return compareRenderers(catalog, {argv + 2, size_t(argc - 2)});
     if (option == "--benchmark")
         return benchmark(catalog, {argv + 2, size_t(argc - 2)});
+    if (option == "--measure-drive" && argc == 4)
+        return measureDrive(catalog, std::stof(argv[2]), argv[3]);
     if (option == "--check-ane")
         return sky::test(catalog);
     if (option == "--check")

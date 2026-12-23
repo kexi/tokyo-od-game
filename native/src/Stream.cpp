@@ -268,6 +268,7 @@ struct Stream::Cache {
             }
             std::atomic<int> absent = 0;
             vector<Job> jobs;
+            jobs.reserve(sources.size());
             for (size_t i = 0; i < sources.size(); ++i)
                 jobs.push_back([&, i] {
                     auto& source = sources[i];

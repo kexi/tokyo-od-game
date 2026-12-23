@@ -279,6 +279,7 @@ vector<Shift> shiftsTo(std::span<const Road> roads, std::span<const Joint> joint
             break;
     }
     vector<Shift> out;
+    out.reserve(ends.size());
     for (const auto [a, b] : ends)
         out.push_back({places[size_t(a)].move, places[size_t(b)].move});
     return out;
@@ -429,6 +430,7 @@ class Script {
 
 vector<Line> linesOf(const Json& rows) {
     vector<Line> out;
+    out.reserve(rows.size());
     for (const auto& r : rows)
         out.push_back({r.at(1), r.at(2), r.at(3), r.at(5), r.at(6), r.at(7), r.at(4) == 1});
     return out;

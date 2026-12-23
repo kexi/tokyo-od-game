@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。既定でオフの試作 `--web-roads` のつなぎ方と、オフ・オンの走行・メモリ・作り直しの比較を追記。
 - **Creation**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md) を追加。
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応 2 回目）。stuck の数え方を、青でない信号が止めていない間の停止の合計にした（一時停止の手前で塞がれた車が立ち続けた誤りの訂正と、赤の分を差し引く形で信号の近くの壁の車が 826 秒立った試行）。自車の視界と自車に止められている間は去らせない。Game::resetTraffic の後も同じ目的地へ引き直す。police_spawn_missed を足した。到着で次の道を引けない車を no_route で去らせる違いを表に足した
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応）。引き直しても動けない巡回車を stuck で去らせる（壁に当たって 828 秒立ち続けた車の再現と、修正後に約 70 秒で去ったこと）。目的地に届かない経路を引けたと数えない。街の差し替えの後は同じ目的地へ引き直す。出現の候補の police_route を出さない。police_route の planned。SPAWN_TRIES・SPAWN_CLEAR_M・PATROL_PAINT を TS で名前付きにした。MIN_POLICE_SPAWNS と check-mac-police-routes で、警察ありの経路検査が巡回車の出現も確かめるようにした。planDrive の所要時間を測り直した

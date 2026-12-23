@@ -965,10 +965,9 @@ class Builder {
         const bool isOneWay = !r.forward || !r.backward;
         for (const auto& line : street.linesFor(isOneWay)) {
             const auto tint = line.yellow ? yellow : white;
-            // One painted stretch, in metres along the street: what is left of it beside the gaps.
+            // One painted stretch, in metres along the street: what is left of it beside the gaps, a scrap
+            // under 0.1 m dropped as the web drops it (roadSurface.ts ribbon), and of that this piece's part.
             const auto stretch = [&](float from, float to) {
-                from = std::max(from, r.webFrom);
-                to = std::min(to, r.webTo);
                 vector<std::array<float, 2>> open{{from, to}};
                 for (const auto& gap : street.gaps) {
                     vector<std::array<float, 2>> rest;
@@ -976,12 +975,12 @@ class Builder {
                         rest.push_back({a, std::min(b, gap[0])});
                         rest.push_back({std::max(a, gap[1]), b});
                     }
-                    std::erase_if(rest, [](const auto& e) { return e[1] <= e[0]; });
+                    std::erase_if(rest, [](const auto& e) { return e[1] - e[0] < .1f; });
                     open = std::move(rest);
                 }
                 for (const auto [a, b] : open)
-                    paint(line.offset, std::max(first, (a - r.webFrom) / span * len),
-                          std::min(last, (b - r.webFrom) / span * len), line.width, tint);
+                    paint(line.offset, std::max(first, (std::max(a, r.webFrom) - r.webFrom) / span * len),
+                          std::min(last, (std::min(b, r.webTo) - r.webFrom) / span * len), line.width, tint);
             };
             if (line.dash <= 0) {
                 stretch(line.from, line.to);
@@ -989,7 +988,7 @@ class Builder {
             }
             const float pitch = line.dash + line.gap;
             const float before = std::max(0.f, std::floor((r.webFrom - line.from) / pitch));
-            for (float s = line.from + before * pitch; s < std::min(line.to, r.webTo); s += pitch)
+            for (float s = line.from + before * pitch; s + 1 < line.to && s < r.webTo; s += pitch)
                 stretch(s, std::min(line.to, s + line.dash));
         }
     }
@@ -1078,9 +1077,15 @@ class Builder {
         };
         if (r.web >= 0) {
             webLines(r, white, yellow, paint);
-            for (int side : {-1, 1})
-                if (r.width >= 4.6f && !from.junction() && !to.junction() && city.junctionGap(p) > 1)
+            for (int side : {-1, 1}) {
+                // Only where the asphalt ends there: the web's 車道 can be narrower than PLATEAU's, and the
+                // gutter ran down the middle of 昭和通り.
+                const auto beyond = city.surfaceAt(p + left(d) * (side * (half + .4f)));
+                const bool isPaved = beyond == Feature::Carriageway || beyond == Feature::Junction;
+                if (r.width >= 4.6f && !isPaved && !from.junction() && !to.junction() &&
+                    city.junctionGap(p) > 1)
                     strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
+            }
             return;
         }
         auto line = [&](float x, float begin, float end, float w, F4 tint) {

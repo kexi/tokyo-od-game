@@ -26,6 +26,7 @@ constexpr auto help = R"(Tokyo Open Drive  |  macOS / Metal
                       [--reflections ...] [--windows ...] [--wet-roads ...]
                                              従来版と Metal 4 の画素・描画命令を検証
   --check-ane                                Core ML の実行計画、誤差、処理時間
+  --measure-drive SECONDS TILES              実時間の自動運転で、街の作り直しとフレームの時間・メモリを計測
   --smoke                                    ウインドウと入力の実機テスト
 
   撮影と描画計測の既定サイズは 1920×1080。capture は width と height で変更できます。
