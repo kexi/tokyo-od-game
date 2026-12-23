@@ -412,8 +412,10 @@ async function checkStreetMirror() {
     ["wet", "high", 0.32],
     ["roughOff", "off", 0.95],
     ["rough", "high", 0.95],
+    ["leftOut", "high", 0.05],
   ]) {
     floor.roughness = roughness;
+    floor.mirrorsStreet = name !== "leftOut";
     GRAPHICS.settings.streetMirror = setting;
     mirror.update(camera, scene.environment, 1);
     composer.begin();
@@ -514,6 +516,10 @@ try {
   assert.ok(redder(mirror.wet) > redder(mirror.wetOff) + 20, `a lamp in a wet floor: ${seen}`);
   // The grain moves a pixel by a few steps.
   assert.ok(apart(mirror.rough.before, mirror.roughOff.before) < 8, `a rough floor: ${seen}`);
+  assert.ok(
+    apart(mirror.leftOut.before, mirror.smoothOff.before) < 8,
+    `a floor that mirrors no street: ${seen}`,
+  );
   assert.ok(apart(mirror.smooth.aside, mirror.smoothOff.aside) < 8, `the sky beside the lamp: ${seen}`);
   const occlusion = await browser.evaluate(`(${checkOcclusion.toString()})()`);
   for (const seen of occlusion) assert.deepEqual(seen, [true, false, true, true], "hidden meshes");

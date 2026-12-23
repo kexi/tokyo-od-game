@@ -58,7 +58,7 @@ import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from ".
  * How:
  * 1. While the street is drawn, every opaque lit material leaves in the frame's alpha how much of the
  *    reflected sky it took (1 − that share: src/gpu/program.ts, WebGPURenderer.marksMirrors). Rough
- *    things take next to none, so only wet roads, glass and paint are worked on.
+ *    things take next to none, so only wet roads, glass and what else is glossy are worked on.
  * 2. For those, at half the picture's size, the reflected ray is followed over the frame's depth. Where
  *    it meets something in the picture, the difference between that light and the sky's map there is
  *    kept; where it leaves the picture or meets only sky, nothing changes.
@@ -72,6 +72,8 @@ import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from ".
  * has anyway, which draws the lights on a wet road out into upright streaks, as it is seen. Why the
  * ground alone: walls and car bodies reflect by their glass and clear coat, and on a curved body the
  * tilts do not average out: it showed them as blocks of four pixels.
+ * The bodies of vehicles are now left out altogether (game/carPaint.ts bodyMirrorsSky): even one ray a
+ * pixel goes astray there, as which way they face is read from the depth.
  *
  * What says that it shines (untonemapped.ts SHINES) is not reflected: the wet road's own shading has the
  * lamps' streaks already (streetLights.ts), and the arrows of the route guidance are not there to be

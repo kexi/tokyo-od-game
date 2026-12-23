@@ -61,6 +61,7 @@ export function drawData(a: Float32Array, offset: number, mesh: Mesh, m: Materia
   a[offset + 31] = m.normalScale.y;
   a[offset + 32] = m.clearcoat;
   a[offset + 33] = m.clearcoatRoughness;
+  a[offset + 34] = Number(m.mirrorsStreet);
   rgb(a, offset + 36, m.sheenColor);
   a[offset + 39] = m.sheenRoughness;
   writeUniforms(a, offset, inputs, mesh);
