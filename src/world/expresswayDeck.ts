@@ -125,8 +125,6 @@ const COLLIDER_DROP_M = 550;
 const HOLD_RADIUS_M = 60;
 /** The longest a car is held for a missing collider before it is let go (with a warning). */
 export const HOLD_MAX_MS = 5000;
-/** A refresh hands the frame back once a slice has used this much (FrameWork's own budget). */
-const SLICE_BUDGET_MS = 4;
 const MOVE_BEFORE_UPDATE_M = 120;
 /** Road-graph lines for the chunks this close to the network's centre (its tiles are ~1.8 km). */
 export const GRAPH_RADIUS_M = 1300;
@@ -3021,8 +3019,7 @@ export class ExpresswayDecks {
     let bodyMsMax = 0;
     const yieldFrame = () => work.yield();
     const yieldIfSpent = async () => {
-      const isSpent = work.spentMs() >= SLICE_BUDGET_MS;
-      if (isSpent) await yieldFrame();
+      if (work.isSpent()) await yieldFrame();
     };
     const addBodyMeasured = (b: Built) => {
       const t0 = performance.now();

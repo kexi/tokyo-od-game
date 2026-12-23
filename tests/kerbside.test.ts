@@ -1877,6 +1877,36 @@ describe("in the world (Kerbside)", () => {
   );
 
   it(
+    "judges the places by a tree that came again, and none further off",
+    as("full", async () => {
+      const asked: number[] = [];
+      let trunks: Array<{ x: number; z: number; radius: number }> = [];
+      const { kerbside, run } = await setUp(ew(9), {
+        trees: (x, z, reach) => {
+          asked.push(x);
+          return trunks.filter((t) => Math.hypot(t.x - x, t.z - z) < reach);
+        },
+      });
+      const first = kerbside.things();
+      const one = first.find((t) => t.x > 60 && t.x < 140 && t.kind === "vending") ?? first[0];
+      expect(new Set(asked).size).toBeGreaterThan(10);
+      asked.length = 0;
+      run();
+      expect(asked).toHaveLength(0);
+      trunks = [{ x: one.x, z: one.z, radius: 0.3 }];
+      kerbside.treesChanged(trunks);
+      run();
+      // It made way, and so did nothing out of the trunk's reach.
+      const by = (t: { x: number; z: number }) => Math.hypot(t.x - one.x, t.z - one.z);
+      const after = kerbside.things();
+      expect(after.some((t) => t.kind === one.kind && by(t) < 0.05)).toBe(false);
+      expect(asked.length).toBeGreaterThan(0);
+      for (const x of asked) expect(Math.abs(x - one.x)).toBeLessThan(40);
+      expect(after.filter((t) => by(t) > 80)).toEqual(first.filter((t) => by(t) > 80));
+    }),
+  );
+
+  it(
     "lets a minor place's small things make way for what stands at a main place where the two meet",
     as("full", async () => {
       const homes = ["pot", "planter", "aircon", "garbageNet", "garbageBox"];
