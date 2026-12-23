@@ -32,7 +32,7 @@ export type GraphicsSettings = {
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
   grading: "off" | "on";
-  /** 街の映り込み: the street itself in wet roads, glass and paint, where the picture shows it (streetMirror.ts). */
+  /** 街の映り込み: the street itself in wet roads and glass, where the picture shows it (streetMirror.ts). */
   streetMirror: "off" | "low" | "high";
   /** The sky in reflections (car paint, glass, wet roads): off = a fixed studio light. */
   reflections: "off" | "low" | "high";
