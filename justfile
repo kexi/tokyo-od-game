@@ -280,6 +280,17 @@ lint-mac:
 format-mac:
     clang-format -i native/src/*.cpp native/src/*.hpp native/tests/*.cpp native/tools/*.cpp
 
+# Web 版の道路計算（computeRoadNetwork と planMarkings）を JavaScriptCore で動く 1 ファイルにまとめ、Mac 版と比べる開発用ツールをビルドする（アプリには入らない、knowledge/shared-road-computation.md）
+build-shared-roads: build-mac
+    pnpm exec tsx scripts/sharedRoads/build.ts .cache/shared-roads/roads.js
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target shared-roads
+
+# 1 か所の道路を Web 版と Mac 版の計算で作り、形・車線・白線の差と所要時間を .qa/shared-roads に書く（無い地図は tiles に取得する。flags に --expressway、--runs 10 など）
+compare-shared-roads name="ginza" lat="35.67039" lon="139.76759" tiles=".qa/shared-roads/tiles" flags="": build-shared-roads
+    @mkdir -p .qa/shared-roads
+    .cache/mac/build/shared-roads-jit "out/Tokyo Open Drive.app/Contents/Resources" {{ quote(tiles) }} .cache/shared-roads/roads.js {{ lat }} {{ lon }} .qa/shared-roads/{{ name }}.json --fetch {{ flags }} 2>.qa/shared-roads/{{ name }}.log || { tail -n 2 .qa/shared-roads/{{ name }}.log >&2; exit 1; }
+    uv run scripts/sharedRoads/compare.py .qa/shared-roads {{ name }}=.qa/shared-roads/{{ name }}.json
+
 # Core ML の演算割り当て、天空遮蔽の CPU 版との誤差と速度を調べる
 check-ane: build-mac
     out/drive --check-ane

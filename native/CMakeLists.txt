@@ -221,6 +221,17 @@ add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp test
 target_link_libraries(drive-tests PRIVATE drive)
 # The Web's rooftop rules and plans the unit checks compare with (tests/fixtures/rooftops.json).
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
+# A developer's comparison of this app's streets with the web game's own computation, run in the system's
+# JavaScriptCore (just compare-shared-roads). Neither the app nor its library links that framework.
+add_executable(shared-roads EXCLUDE_FROM_ALL tools/SharedRoads.cpp)
+target_link_libraries(shared-roads PRIVATE drive "-framework JavaScriptCore")
+# JavaScriptCore compiles nothing in a process without this entitlement, as the app is signed today: the
+# plain tool times the interpreter, the copy the JIT.
+add_custom_command(TARGET shared-roads POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:shared-roads>" "${CMAKE_BINARY_DIR}/shared-roads-jit"
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "${CMAKE_BINARY_DIR}/shared-roads-jit"
+    VERBATIM)
 add_test(NAME drive-tests COMMAND drive-tests "${resources}")
 add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckBuildId.cmake")
 
