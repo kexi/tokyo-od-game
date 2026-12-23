@@ -355,6 +355,11 @@ struct Game {
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
+    // A record was booked or moved since the history was last written (Platform.cpp keeps it, at most
+    // every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the wall clock (the
+    // desktop); else from the game's moment, so the API's answers repeat. Here in the gap before parked,
+    // not among the flags: there they put Game over clang-tidy's padding limit.
+    bool historyDirty = false, realClock = false;
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
@@ -464,10 +469,6 @@ struct Game {
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     // 1 日の終わり's 停止処分者講習 was taken (once a day end, main.ts disables its button).
     bool courseTaken = false;
-    // A record was booked or moved since the history was last written (Platform.cpp keeps it, at most
-    // every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the wall clock (the
-    // desktop); else from the game's moment, so the API's answers repeat.
-    bool historyDirty = false, realClock = false;
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
@@ -606,6 +607,9 @@ struct Game {
     float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
+    // The records booked in this run, which numbers the next id (traffic.ts recordCount). Among these
+    // 4-byte members: beside `serial` it left Game over clang-tidy's padding limit.
+    uint32_t recordSerial = 0;
     // The direction the camera looks along (heading), as frame() places it.
     float viewAngle() const;
     // What makes the view jump rather than turn: the camera, the rear view, on foot, in a taxi.
@@ -689,8 +693,6 @@ struct Game {
     // 携帯電話, as the phone's page is opened.
     void checkPhone();
     uint32_t serial = 0;
-    // The records booked in this run, which numbers the next id (traffic.ts recordCount).
-    uint32_t recordSerial = 0;
     // savedAt for a record booked now (realClock above).
     int64_t recordTime() const;
     // 違反の記録を見る: opened over the page it was asked from, on its last page (main.ts openReview).
