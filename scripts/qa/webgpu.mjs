@@ -264,6 +264,9 @@ async function checkContactShade() {
     };
     put([200, 1, 200], [0, -0.5, 0]);
     put([200, 20, 1], [0, 10, -0.5]);
+    // The road's paint, 2.5 cm over the asphalt, and a pole standing 45 cm off the wall.
+    put([1.5, 0.0005, 0.15], [-2, 0.025, 3]);
+    put([0.3, 9, 0.3], [3, 4.5, 0.6]);
     const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
     camera.position.set(0, 3, 9);
     camera.lookAt(0, 0, 2);
@@ -288,17 +291,21 @@ async function checkContactShade() {
     const halves = new Uint16Array(buffer.getMappedRange());
     const openAt = (x, y) =>
       1 - (1 - gpu.DataUtils.fromHalfFloat(halves[(y * bytesPerRow) / 2 + x * 4])) / STRENGTH;
-    const onFloor = (z) => {
-      const p = new gpu.Vector3(0.1, 0, z).project(camera);
+    const at = (x, y, z) => {
+      const p = new gpu.Vector3(x, y, z).project(camera);
       return openAt(Math.floor(((p.x + 1) / 2) * width), Math.floor(((1 - p.y) / 2) * height));
     };
+    const onFloor = (z) => at(0.1, 0, z);
     const foot = onFloor(0.05);
     const near = onFloor(0.5);
     const far = onFloor(2.5);
     // The picture's bottom corner is bare floor: nothing may darken the picture's edge.
     const edge = openAt(0, height - 1);
+    // The darkest across the paint and its two edges.
+    const paint = Math.min(...Array.from({ length: 60 }, (_, i) => at(-2, 0, 2.8 + i * 0.008)));
+    const behindPole = at(2.5, 1.2, 0);
     buffer.destroy();
-    results.push({ antialias, foot, near, far, edge });
+    results.push({ antialias, foot, near, far, edge, paint, behindPole });
   }
   return results;
 }
@@ -323,10 +330,13 @@ try {
     assert.ok(Math.abs(depth - 60) < 0.2, `${where}: the wall 60 m off reads ${depth}`);
   }
   const shade = await browser.evaluate(`(${checkContactShade.toString()})()`);
-  for (const { antialias, foot, near, far, edge } of shade) {
-    const where = `contact shade, ${antialias ? 4 : 1} samples: ${JSON.stringify({ foot, near, far, edge })}`;
+  for (const { antialias, ...open } of shade) {
+    const { foot, near, far, edge, paint, behindPole } = open;
+    const where = `contact shade, ${antialias ? 4 : 1} samples: ${JSON.stringify(open)}`;
     assert.ok(foot < 0.8 && near > foot + 0.1, where);
     assert.ok(far > 0.95 && edge > 0.95, where);
+    // Paint is no board lying on the road, and a pole lays no wide band on the wall behind it.
+    assert.ok(paint > 0.95 && behindPole > 0.95, where);
   }
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
