@@ -320,6 +320,10 @@ void Game::setGraphics(const GraphicsSettings& next) {
 void Game::resetTraffic() {
     const auto began = std::chrono::steady_clock::now();
     const auto density = trafficDensity(prefs.graphics);
+    // Traffic::reset empties the police units' routes whatever called it (the 車・歩行者 switch, the
+    // density, R, changeCity): each plans again to the street it was heading for, as after a new survey.
+    // Why not leave it to the arrival that follows: that draws another street from the police's sequence.
+    police.cityChanged(traffic);
     traffic.reset(*city, trafficPlayer(), environment.buses, density);
     log("traffic_spawned", {{"trafficDensity", string(prefs.graphics.value("traffic"))},
                             {"carShare", density.cars},
@@ -329,6 +333,10 @@ void Game::resetTraffic() {
                             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                std::chrono::steady_clock::now() - began)
                                                .count()}});
+}
+std::optional<int> Game::placePolice(Police::Kind kind, float offsetM, bool lights) {
+    const auto user = trafficPlayer();
+    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights);
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
@@ -468,6 +476,9 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
+    // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
+    // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
+    police.cityChanged(traffic);
     replay.clear();
     historyTicks = 0;
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
@@ -795,6 +806,7 @@ void Game::nextDay() {
     penalty.reset();
     patrol = {};
     leftCar = {};
+    police.clear(traffic, "cleared");
     accident.reset();
     setScreen(Screen::Title);
     didMove = false;
@@ -1295,7 +1307,7 @@ void Game::action(Action a, int n) {
         if (prefs.traffic)
             resetTraffic();
         else
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
         overtakeLaw.forgetCars();
         break;
     case Layout:
@@ -1747,7 +1759,7 @@ void Game::restore(const fs::path& path) {
         // rather than on the first start or new town, so the title's street already shows it.
         const bool isDensityStale = prefs.traffic && traffic.density != trafficDensity(prefs.graphics);
         if (!prefs.traffic)
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
         else if (isDensityStale)
             resetTraffic();
     } catch (const std::exception& e) {

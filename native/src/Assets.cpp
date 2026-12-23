@@ -74,6 +74,11 @@ class Import {
             m.kind = BlinkerL;
         else if (name == "IndicatorR")
             m.kind = BlinkerR;
+        // The police models' 赤色の警光灯 halves (vehicleModels.ts beacons: BeaconL… and BeaconR…).
+        else if (name.starts_with("BeaconL"))
+            m.kind = BeaconL;
+        else if (name.starts_with("BeaconR"))
+            m.kind = BeaconR;
         else if (name == "Reverse")
             m.kind = ReverseLight;
         else if (name == "StreetTree")
@@ -380,7 +385,8 @@ Assets::Assets(const Catalog& catalog) {
         for (const string name : {"Thigh", "Shin"})
             human.part("leg" + side, name + side);
     }
-    for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "cockpit", "motorbike"})
+    for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "police_unmarked",
+                               "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
     Import guide(*this, root, "models/guide_signs.glb");
@@ -455,7 +461,8 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
     auto body = car.body();
     const bool bus = car.model == "bus" || car.model == "truck10t" || car.model == "ambulance" ||
-                     car.model == "police_patrol" || car.model == "motorbike";
+                     car.model == "police_patrol" || car.model == "police_unmarked" ||
+                     car.model == "police_shirobai" || car.model == "motorbike";
     if (bus)
         body = simd_mul(pose(car.p, car.height, car.yaw), car.tilt());
     if (interior) {

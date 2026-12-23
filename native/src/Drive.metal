@@ -7,8 +7,23 @@ enum Surface : uint {
     Roof, Rail, Brick, Indicator, Clothing, Dashboard, Shadow, Guide,
     Kerbstone, TactileDots, TactileBars, StreetPaint, VendingDisplay, ShopWall, ResidentialWall, Terrain,
     Wire, LitSign, Cabin, Instrument, TurnLeft, TurnRight,
-    BeamLamp, ParkLamp, InteriorMirror
+    BeamLamp, ParkLamp, InteriorMirror, BeaconL, BeaconR
 };
+// A police unit's 赤色の警光灯 (Traffic::render, vehicleModels.ts setBeacons): lights.w carries the lit half
+// as its fours (4 left, 8 right) over the reversing lamp's 0 or 2. Why fours in w: Object is 96 bytes with
+// every component of tint and lights in use, and no car reverses with its beacon flashing.
+inline uint beaconLit(float4 lights) {
+    return uint(floor(lights.w/4.+.01));
+}
+inline float lampW(float4 lights) {
+    return lights.w-4.*float(beaconLit(lights));
+}
+inline bool beaconOn(uint kind,float4 lights) {
+    return (kind==BeaconL&&beaconLit(lights)==1u)||(kind==BeaconR&&beaconLit(lights)==2u);
+}
+// The lit half's red (the Web's emissive 2.5 on the lens), as bright as a braking tail lamp here (TailLight's
+// 3.8): the indicator's 5 with this hue came out salmon in the day captures.
+constant float3 BEACON_RED=float3(3.8,.03,.012);
 // A made-up chain's art and a canopy's lamps (ChainSpots.cpp): its vertex colour's w is its light at night
 // as the Web's chainGlow times NIGHT_LIGHT, both read from chainSpots(Plan).ts at build time. Why this
 // one factor here: the Web's emissive is in three.js's exposure; this is the Mac's, matched on the night
@@ -594,6 +609,7 @@ fragment float4 surroundings(Varying v [[stage_in]],constant Globals& g [[buffer
     if(v.kind==LitSign)col+=albedo*albedo*v.color.w*(1.-g.sun.w)*LIT_SIGN_EXPOSURE;
     if(v.kind==HeadLight)col+=float3(1.,.96,.79)*(.07+v.lights.x*5.);
     if(v.kind==TailLight)col+=float3(1.,.014,.004)*(.3+v.lights.y*3.8);
+    if(beaconOn(v.kind,v.lights))col+=BEACON_RED;
     if(v.kind==RoadLight)col+=float3(1.5,1.2,.9)*(v.color.w<-1.?3.:1.-g.sun.w);
     return float4(col,1);
 }
@@ -749,7 +765,8 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         albedo*=paint.rgb;
     }
     // The resolved HDR alpha is a coverage mask. Rain and windshield refraction stay outside the cabin.
-    if(k>=Cabin){
+    // Cabin to InteriorMirror: the beacons came after them in the enum and are no part of the cabin.
+    if(k>=Cabin&&k<=InteriorMirror){
         if(k==InteriorMirror){
             float3 back=-g.travel.xyz;
             float3 side=cross(back,float3(0.,1.,0.));
@@ -760,7 +777,7 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
         if(k==Instrument)return {float4(base*(.76+.08*night),0.),allSamples};
         if(k!=Cabin){
             const bool active=k==TurnLeft?(v.lights.z<-.5||v.lights.z>1.5):
-                    k==TurnRight?v.lights.z>.5:k==BeamLamp?v.lights.x>1.5:v.lights.w>.5;
+                    k==TurnRight?v.lights.z>.5:k==BeamLamp?v.lights.x>1.5:lampW(v.lights)>.5;
             return {float4(base*(active?1.36:.012),0.),allSamples};
         }
         const float3 fill=mix(float3(.054,.086,.14),float3(.44,.50,.59),day);
@@ -887,7 +904,8 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     }
     if(k==HeadLight)emission=float3(1.,.96,.79)*(.07+v.lights.x*5.);
     if(k==TailLight)emission=float3(1.,.014,.004)*(.17+.45*night+v.lights.y*3.8);
-    if(k==ReverseLight&&v.lights.w>1.5)emission=float3(1.4);
+    if(k==ReverseLight&&lampW(v.lights)>1.5)emission=float3(1.4);
+    if(beaconOn(k,v.lights))emission=BEACON_RED;
     if((k==BlinkerL&&(v.lights.z<-.5||v.lights.z>1.5))||(k==BlinkerR&&v.lights.z>.5))emission=float3(5.,1.25,.02);
     if(k==Light)emission=albedo*albedo*4.;
     if(k==VendingDisplay)emission=albedo*albedo*(.52+.22*night);
@@ -909,7 +927,7 @@ fragment Lit lit(Varying v [[stage_in]],constant Globals& g [[buffer(1)]],
     }
     float highlight=pow(saturate(dot(r,sun)),k==Asphalt?42.:174.);
     float3 sunlight=directColor*day*sh*(1.-rain*.94);
-    if(g.shadowCenter.w>.5&&(k==Glass||k==BodyPaint||k==Matte)&&dist<13.){
+    if(g.shadowCenter.w>.5&&(k==Glass||k==BodyPaint||k==Matte||k==BeaconL||k==BeaconR)&&dist<13.){
         sunlight=0.;
         ambient=float3(.42,.37,.31)*(.65+.35*n.y);
     }

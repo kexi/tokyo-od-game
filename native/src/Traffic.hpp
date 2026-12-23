@@ -2,6 +2,7 @@
 #include "Collision.hpp"
 #include "Geometry.hpp"
 #include "Graphics.hpp"
+#include "PursuitRules.hpp"
 #include "SignalLaw.hpp"
 #include "Tiles.hpp"
 
@@ -43,8 +44,10 @@ struct Guidance {
     float remaining() const { return std::max(0.f, route.length() - along); }
     // judged: the autopilot's car, which the law judges and the other cars' it does not. It also slows
     // in time for each slower road along the route, and holds at a red with only its nose over the line.
+    // emergency: a police unit with its beacon on goes on through a red (or a yellow it could stop for)
+    // at no more than autoDriver.ts's crawl (第39条第2項); a 一時停止 it still stops at.
     float speedFor(const City& city, float seconds, float speed, float nose, float dt, float minimumStop = 1,
-                   bool judged = false);
+                   bool judged = false, bool emergency = false);
 };
 struct Traffic {
     // The Mac's caps at 車と歩行者の数 普通 (GraphicsRules.cmake macTrafficBase), this build's own values:
@@ -77,9 +80,19 @@ struct Traffic {
                 return {body::busHalfLength, body::busWidth * .5f};
             if (truck)
                 return {body::truck10tHalfLength, body::truck10tWidth * .5f};
+            // A 白バイ gets the bike-sized body policePatrol.ts gives it; the patrol cars keep a car's.
+            if (pose.model == "police_shirobai")
+                return {pursuit::rules::BIKE_BODY_halfLength, pursuit::rules::BIKE_BODY_halfWidth};
             return {2.2f, body::OTHER_WIDTH_HALF};
         }
         bool parked = false;
+        // A police unit (Police.cpp), routed by the police rather than the town's flow: reset, clearAmbient
+        // and the pruning keep it, the top-up's route renewal leaves it be. Why in the pool and not a list
+        // of its own: contacts, spacing and the overtaking law already go through the pool's cars.
+        bool official = false;
+        // Through a red at a crawl (Guidance::speedFor's emergency), held where it stands (target 0),
+        // and its 赤色の警光灯 flashing (render).
+        bool emergency = false, held = false, beacons = false;
         int id = 0;
         const char* constraint = "route";
         Point slideVelocity, routeOffset;
@@ -111,8 +124,15 @@ struct Traffic {
     void reset(const City& city, const Player& user, std::span<const BusLocation> buses = {},
                Density density = {});
     void addBuses(const City& city, const Player& user, std::span<const BusLocation> buses);
+    // ambient: the town's cars and people (prefs.traffic). Without it only the police units drive: the
+    // people neither walk nor are topped up, nor are cars.
     void tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot = nullptr,
-              float rain = 0);
+              float rain = 0, bool ambient = true);
+    // The town's cars and people gone, the police units kept (the 車・歩行者 switch turned off).
+    void clearAmbient();
+    bool hasOfficial() const;
+    Driver* find(int id);
+    const Driver* find(int id) const;
     void render(Frame& frame) const;
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr) const;

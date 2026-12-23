@@ -13,7 +13,7 @@ read_rules(pursuitSceneTs game/pursuitScene)
 read_rules(storyTs game/arrestStory)
 read_rules(sanctionsTs game/sanctions)
 
-set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\nnamespace tokyo::pursuit::rules {\n")
+set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\n#include \"PhysicsRules.hpp\"\nnamespace tokyo::pursuit::rules {\n")
 # `const KEY = 12;` (or 2.5, 6_000, 1e-6) of a source, as a C++ float.
 function(pursuit_number source key)
     string(REGEX MATCH "const ${key} = (-?[0-9_]+([.][0-9]+)?(e-?[0-9]+)?);" found "${${source}}")
@@ -121,9 +121,57 @@ if(NOT trafficStopTs MATCHES "const SHOT_WALK_S = WALK_M / OFFICER_WALK_SPEED [+
     message(FATAL_ERROR "SHOT_WALK_S in trafficStop.ts is no longer WALK_M / OFFICER_WALK_SPEED + WALK_SETTLE_S")
 endif()
 
-# ---- policePatrol.ts
-foreach(key UNMARKED_TAIL_MS SIGHT SIGHT_NEAR FIELD_DEG LOST STOPPED CALLOUT_EVERY)
+# ---- policePatrol.ts (with the units' coming and going main.ts updatePolice reads from it)
+foreach(key UNMARKED_TAIL_MS SIGHT SIGHT_NEAR FIELD_DEG LOST STOPPED CALLOUT_EVERY MAX_PATROLS PATROL_FIRST_MS
+        PATROL_EVERY_MS OFF_DUTY_M CRUISE_ARRIVED_M LEAVE_MS SPAWN_TRIES SPAWN_CLEAR_M)
     pursuit_number(patrolTs ${key})
+endforeach()
+# The car's colour `const PATROL_PAINT = 0xf4f4f2;` as the unsigned rgb() takes.
+string(REGEX MATCH "const PATROL_PAINT = (0x[0-9a-fA-F]+);" found "${patrolTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PATROL_PAINT from policePatrol.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned PATROL_PAINT = ${CMAKE_MATCH_1}u;\n")
+foreach(table PATROL_KIND_AT LINGER SPAWN CRUISE BIKE_BODY)
+    pursuit_object(patrolTs ${table} ${table})
+endforeach()
+# patrolKind draws a パトカー under PATROL_KIND_AT.patrol, a 白バイ under .shirobai, else a 覆面: stop if
+# the order the Mac's Police::kindFor follows changes.
+if(NOT patrolTs MATCHES "r < PATROL_KIND_AT[.]patrol [?] \"patrol\" : r < PATROL_KIND_AT[.]shirobai [?] \"shirobai\" : \"unmarked\"")
+    message(FATAL_ERROR "patrolKind in policePatrol.ts no longer draws patrol, shirobai, unmarked in that order")
+endif()
+
+# ---- The units' bodies: autoDriver.ts's crawl through a red as an emergency vehicle, vehicleModels.ts's
+# beacon flash, masses.ts's specs and crews. The bodies: a 白バイ's is BIKE_BODY above; the cars keep
+# the traffic's car body, as the Web's patrol cars keep the default physics car (policePatrol.ts).
+read_rules(autoDriverTs game/autoDriver)
+foreach(key EMERGENCY_CREEP_KMH BLOCKED_GIVE_UP)
+    pursuit_number(autoDriverTs ${key})
+endforeach()
+read_rules(vehicleModelsTs game/vehicleModels)
+pursuit_number(vehicleModelsTs BEACON_FLASH_MS)
+read_rules(massesTs physics/masses)
+foreach(unit patrol unmarked shirobai)
+    # curbKg may be a sum (the 白バイ's 266 + 25 of luggage).
+    string(REGEX MATCH "\n  ${unit}: [{][ \r\n]*curbKg: ([0-9]+)( [+] ([0-9]+))?,[ \r\n]*powerKw: ([0-9.]+),[ \r\n]*brake: [A-Z_]+,[ \r\n]*launchG: ([0-9.]+),[ \r\n]*cdA: ([0-9.]+),"
+        found "${massesTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read the ${unit}'s spec from masses.ts")
+    endif()
+    set(curb "${CMAKE_MATCH_1}")
+    if(CMAKE_MATCH_3)
+        set(curb "${CMAKE_MATCH_1} + ${CMAKE_MATCH_3}")
+    endif()
+    string(APPEND pursuitHeader "inline constexpr physics::Spec ${unit}_SPEC{float(${curb}), float(${CMAKE_MATCH_4}), "
+        "float(${CMAKE_MATCH_5}), float(${CMAKE_MATCH_6})};\n")
+endforeach()
+# A man of 30–49 averaged, plus the duty belt and vest (OFFICER_KG) or the riding kit (RIDER_KG).
+foreach(crew OFFICER_KG RIDER_KG)
+    string(REGEX MATCH "const ${crew} = [(]([0-9.]+) [+] ([0-9.]+)[)] / 2 [+] ([0-9.]+);" found "${massesTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${crew} from masses.ts as (a + b) / 2 + kit")
+    endif()
+    string(APPEND pursuitHeader "inline constexpr float ${crew} = (float(${CMAKE_MATCH_1}) + float(${CMAKE_MATCH_2})) / 2 + float(${CMAKE_MATCH_3});\n")
 endforeach()
 
 # ---- pursuitDirector.ts

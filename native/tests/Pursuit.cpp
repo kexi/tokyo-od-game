@@ -601,6 +601,555 @@ void checkLedger(const Catalog& catalog) {
     crash.absorb(ids, c);
     require(crash.record.points == danger.points, "absorbing again takes nothing more off");
 }
+// A crossroads with a signal at (0, 0): the north-south avenue the cars below drive on.
+City signalledCrossroads() {
+    const auto avenue = [](Point a, Point b) {
+        Road road;
+        road.a = a;
+        road.b = b;
+        road.width = 12;
+        road.limit = 50;
+        return road;
+    };
+    City city;
+    city.graph.build({avenue({0, -300}, {0, 0}), avenue({0, 0}, {0, 300}), avenue({-200, 0}, {0, 0}),
+                      avenue({0, 0}, {200, 0})});
+    const std::vector<SignalSite> sites{{{0, 0}, 0}};
+    city.graph.controls(sites, {}, {}, {});
+    city.indexRoadSurfaces();
+    return city;
+}
+Traffic::Driver officialCar(Point p, const char* model, int id) {
+    Traffic::Driver car;
+    car.pose.model = model;
+    car.pose.p = p;
+    car.official = true;
+    car.id = id;
+    return car;
+}
+// The units' cars in the traffic's pool (Traffic.cpp): kept by a new survey and by the 車・歩行者 switch,
+// never pruned for distance, through a red at a crawl with the beacon on, and a 白バイ's body a bike's.
+void checkUnitCars(const Catalog& catalog) {
+    // The bundled roads round Tokyo Station, where a reset spawns the town (the straight test road's
+    // single line takes none).
+    const City road(catalog, {}, {}, 780, 0);
+    Game game(catalog, road);
+    auto& traffic = game.traffic;
+    const Pose& player = game.driver.car;
+    const Point ahead = player.p + heading(player.yaw) * 60;
+    traffic.cars.push_back(officialCar(ahead, "police_patrol", 900));
+    traffic.cars.back().guide.install(road, road.graph.follow(ahead, heading(player.yaw), 200));
+    require(!traffic.cars.back().guide.route.empty(), "the fixture: the unit has a route");
+    const Traffic::Player user{player, 0};
+    traffic.reset(road, user, {}, trafficDensity(defaultGraphics()));
+    const auto* kept = traffic.find(900);
+    require(kept && kept->official && kept->guide.route.empty(),
+            "a new survey's reset keeps a unit's car and empties its route (the road numbers change)");
+    require(traffic.cars.size() > 1, "the fixture: the reset spawned town cars beside the unit");
+    require(std::ranges::none_of(traffic.cars,
+                                 [](const Traffic::Driver& car) { return car.id <= 900 && car.id != 900; }),
+            "the town's cars spawned after the reset are numbered after the unit's");
+    traffic.clearAmbient();
+    require(traffic.cars.size() == 1 && traffic.cars[0].id == 900 && traffic.people.empty(),
+            "the 車・歩行者 switch turned off takes the town's cars and people, not the unit");
+    traffic.cars.push_back(officialCar(player.p + Point{2000, 0}, "police_unmarked", 901));
+    traffic.replenish = 0;
+    traffic.tick(road, user, 0, 1.f / 30, nullptr, 0, false);
+    require(traffic.find(901) && traffic.find(900),
+            "a unit far past the 455 m the town's cars are pruned at stays (Police sends it off duty)");
+    const auto sequence = traffic.sequence;
+    traffic.replenish = 0;
+    traffic.tick(road, user, 0, 1.f / 30, nullptr, 0, false);
+    require(traffic.sequence == sequence && traffic.people.empty() && traffic.cars.size() == 2,
+            "without the town's traffic nothing is topped up and the draws do not move");
+
+    Traffic::Driver bike = officialCar({}, "police_shirobai", 1);
+    Traffic::Driver car = officialCar({}, "police_patrol", 2);
+    require(bike.dimensions().halfWidth < car.dimensions().halfWidth &&
+                bike.dimensions().halfLength < car.dimensions().halfLength &&
+                bike.dimensions().halfWidth == BIKE_BODY_halfWidth,
+            "a 白バイ's body is policePatrol.ts's bike body, smaller than a car's");
+    require(bike.mass() < car.mass() && car.mass() == patrol_SPEC.curbKg + 2 * OFFICER_KG,
+            "a patrol car weighs its kerb weight and two officers, a 白バイ less");
+
+    // The beacons as Drive.metal reads them: lights.w gains 4 (left half lit) in the even
+    // BEACON_FLASH_MS slots and 8 (right half) in the odd, nothing without the beacons.
+    Traffic lamps;
+    lamps.cars.push_back(officialCar({}, "police_patrol", 1));
+    lamps.cars.push_back(officialCar({}, "police_patrol", 2));
+    lamps.cars[1].beacons = true;
+    const auto beaconW = [&](float clock) {
+        Frame frame;
+        frame.clock = clock;
+        lamps.render(frame);
+        return std::array{frame.traffic[0].lights.w, frame.traffic[1].lights.w};
+    };
+    const float slot = BEACON_FLASH_MS / 1000;
+    const auto even = beaconW(slot * .5f), odd = beaconW(slot * 1.5f), next = beaconW(slot * 2.5f);
+    require(even[1] - even[0] == 4 && odd[1] - odd[0] == 8 && next[1] - next[0] == 4,
+            "the beacon lights its left half, then its right, every BEACON_FLASH_MS");
+    require(even[0] == odd[0], "a car without its beacons on gains nothing in either slot");
+
+    // patrolKind's draw: under PATROL_KIND_AT.patrol a パトカー, under .shirobai a 白バイ, else a 覆面.
+    const float below = 1e-4f;
+    require(Police::kindFor(0) == Police::Kind::patrol &&
+                Police::kindFor(PATROL_KIND_AT_patrol - below) == Police::Kind::patrol,
+            "a draw under PATROL_KIND_AT.patrol is a パトカー");
+    require(Police::kindFor(PATROL_KIND_AT_patrol) == Police::Kind::shirobai &&
+                Police::kindFor(PATROL_KIND_AT_shirobai - below) == Police::Kind::shirobai,
+            "from PATROL_KIND_AT.patrol up to .shirobai a 白バイ");
+    require(Police::kindFor(PATROL_KIND_AT_shirobai) == Police::Kind::unmarked &&
+                Police::kindFor(1 - below) == Police::Kind::unmarked,
+            "from PATROL_KIND_AT.shirobai on a 覆面パトカー");
+
+    // A unit writing the ticket stands where it is: held, its target speed 0 whatever its route says.
+    const Point standing = player.p + heading(player.yaw) * 90;
+    traffic.cars.push_back(officialCar(standing, "police_patrol", 902));
+    traffic.cars.back().guide.install(road, road.graph.follow(standing, heading(player.yaw), 200));
+    require(!traffic.cars.back().guide.route.empty(), "the fixture: the held unit has a route");
+    traffic.cars.back().held = true;
+    traffic.cars.back().speed = 5;
+    traffic.replenish = 0;
+    traffic.tick(road, user, 0, 1.f / 30, nullptr, 0, false);
+    const auto* held = traffic.find(902);
+    require(held && held->targetSpeed == 0 && std::string(held->constraint) == "held",
+            "a held unit's target speed is 0 and its constraint held");
+
+    const auto crossroads = signalledCrossroads();
+    require(crossroads.graph.signals.size() == 1 && !crossroads.graph.stops.empty(), "the fixture: a signal");
+    Guidance guide;
+    guide.install(crossroads, crossroads.graph.follow({0, -200}, {0, 1}, 380));
+    require(!guide.lines.empty(), "the fixture: the route crosses a stop line");
+    const auto& stop = crossroads.graph.stops[size_t(guide.lines[0].stop)];
+    double red = 0;
+    while (crossroads.graph.signals[size_t(stop.signal)].lamp(stop.dir, red) != Lamp::Red && red < 300)
+        red += .5;
+    require(red < 300, "the fixture: the light turns red");
+    constexpr float nose = 2.2f;
+    guide.along = guide.lines[0].at - nose - 1;
+    Guidance emergency = guide;
+    const float stops = guide.speedFor(crossroads, float(red), 3, nose, 1.f / 30);
+    const float creeps = emergency.speedFor(crossroads, float(red), 3, nose, 1.f / 30, 1, false, true);
+    const float creepMps = EMERGENCY_CREEP_KMH / 3.6f;
+    require(guide.stoppingFor >= 0 && stops < .5f * creepMps,
+            "a car short of the line at a red slows to stop at it");
+    require(emergency.stoppingFor < 0 && creeps > .9f * creepMps && creeps <= creepMps + 1e-4f,
+            "with its beacon on a unit goes on through the red at autoDriver.ts's crawl, no faster");
+    guide.along = guide.lines[0].at - nose - 40;
+    emergency.along = guide.along;
+    require(emergency.speedFor(crossroads, float(red), 14, nose, 1.f / 30, 1, false, true) <=
+                creepMps + 1e-4f,
+            "the crawl holds from as far as the red is seen, not at the line only");
+}
+// The patrols (policePatrol.ts spawn and cruise, main.ts updatePolice) on the bundled roads.
+void checkPatrols(const Catalog& catalog) {
+    const City city(catalog, {}, {}, 780, 0);
+    Game game(catalog, city);
+    game.prefs.traffic = false;
+    game.traffic.clearAmbient();
+    game.setScreen(Screen::Road);
+    constexpr float dt = 1.f / Game::frequency;
+    for (int tick = 0; tick < 60 * Game::frequency; ++tick)
+        game.update(dt);
+    require(game.police.units.empty() && game.traffic.cars.empty(), "with the police off no patrol comes by");
+
+    const LogCapture log;
+    game.police.enabled = true;
+    const float first = PATROL_FIRST_MS / 1000;
+    const auto user = [&] { return Traffic::Player{game.driver.car, game.driver.speed}; };
+    const auto step = [&] {
+        const auto player = user();
+        game.police.update({city, game.traffic, player, game.seconds});
+    };
+    step();
+    require(game.police.units.empty(), "the first patrol is not there at once");
+    const auto sequence = game.traffic.sequence;
+    game.seconds += first + .1f;
+    step();
+    require(game.police.units.size() == 1 && game.traffic.cars.size() == 1,
+            "a patrol comes PATROL_FIRST_MS in");
+    require(game.traffic.sequence == sequence, "a patrol never moves the town's draws (Traffic::sequence)");
+    const auto spawned = log.rows("police_spawn");
+    require(spawned.size() == 1, "the patrol is logged once");
+    const float gap = spawned[0].value("gapM", 0.f);
+    require(gap > SPAWN_nearM - 30 && gap < SPAWN_farM + 30,
+            "it comes on a street whose middle is SPAWN.nearM–farM away (its lane a few metres aside)");
+    const auto& unit = game.police.units[0];
+    auto* car = Police::carOf(game.traffic, unit);
+    require(car && car->official && !car->guide.route.empty() && car->guide.remaining() > CRUISE_ARRIVED_M,
+            "it sets off with a route to the next street to patrol");
+    const auto& under = city.graph.roads[size_t(city.graph.locate(car->pose.p, 10).step.edge)];
+    require(under.layer() == 0 && !under.closed(), "it stands on an open street at grade");
+
+    Game again(catalog, city);
+    again.prefs.traffic = false;
+    again.traffic.clearAmbient();
+    again.police.enabled = true;
+    const auto otherUser = Traffic::Player{again.driver.car, again.driver.speed};
+    again.police.update({city, again.traffic, otherUser, again.seconds});
+    again.seconds += first + .1f;
+    again.police.update({city, again.traffic, otherUser, again.seconds});
+    require(!again.police.units.empty() && again.police.units[0].kind == unit.kind &&
+                distance(Police::carOf(again.traffic, again.police.units[0])->pose.p, car->pose.p) < 1e-3f,
+            "the same draws put the same patrol in the same place");
+
+    game.seconds += 1;
+    step();
+    require(game.police.units.size() == 1, "the next patrol waits PATROL_EVERY_MS");
+    game.seconds += PATROL_EVERY_MS / 1000;
+    step();
+    require(game.police.units.size() == 2, "the next comes PATROL_EVERY_MS later");
+    for (int i = 0; i < 10; ++i) {
+        game.seconds += PATROL_EVERY_MS / 1000 + .1f;
+        step();
+    }
+    require(game.police.units.size() <= size_t(MAX_PATROLS), "no more than MAX_PATROLS at once");
+
+    // At the end of its route it picks the next street rather than stopping there.
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    car->guide.along = std::max(0.f, car->guide.route.length() - CRUISE_ARRIVED_M * .5f);
+    const auto routes = log.rows("police_route").size();
+    step();
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    require(log.rows("police_route").size() == routes + 1 && car->guide.remaining() > CRUISE_ARRIVED_M,
+            "a unit near its route's end plans to the next street");
+    // A stop of each kind on the survey: one under a light, at a time it shows red, and a 一時停止.
+    const auto& stops = city.graph.stops;
+    const auto redStop = std::ranges::find_if(stops, [](const Stop& each) { return each.signal >= 0; });
+    const auto stopSign =
+        std::ranges::find_if(stops, [](const Stop& each) { return each.mandatory && each.signal < 0; });
+    require(redStop != stops.end() && stopSign != stops.end(),
+            "the fixture: a signalled stop and a 一時停止");
+    const int redIndex = int(redStop - stops.begin());
+    const auto next = [&](float from, Lamp lamp) {
+        while (city.graph.signals[size_t(redStop->signal)].lamp(redStop->dir, from) != lamp)
+            from += .25f;
+        return from;
+    };
+    game.seconds = next(game.seconds, Lamp::Red);
+    car->guide.stoppingFor = redIndex;
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    require(
+        log.rows("police_route").size() == routes + 1,
+        "a unit at a red is not stuck however long the red (Web's blockedFor counts a leader, never a red)");
+    game.seconds = next(game.seconds, Lamp::Green);
+    car->guide.stoppingFor = -1;
+    step();
+    require(log.rows("police_route").size() == routes + 1,
+            "the red it waited out does not count once the light is green: stuck counts from there");
+    car->wait = 0;
+    step();
+    car->guide.stoppingFor = int(stopSign - stops.begin());
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    auto stuckAt = game.police.units[0].stuckAt;
+    require(log.rows("police_route").size() == routes + 2 && car->wait == 0 && stuckAt &&
+                distance(*stuckAt, car->pose.p) < 1e-3f,
+            "a unit standing BLOCKED_GIVE_UP s plans to another street (autoDriver.ts whenBlocked), "
+            "remembering where, even short of a 一時停止 (its line holds no car 30 s)");
+    // Driven its own length and a half along the new route, it jams again: another go, not off duty.
+    // Jammed within 65 m of a light, the greens it stands through add up and the reds do not: a green
+    // shorter than BLOCKED_GIVE_UP must not keep a car against a wall there for good.
+    const float ownLength = 2 * car->dimensions().halfLength;
+    car->pose.p = car->guide.route.sample(car->guide.along + 1.5f * ownLength);
+    const float part = BLOCKED_GIVE_UP * .6f;
+    for (int round = 0; round < 2; ++round) {
+        game.seconds = next(game.seconds, Lamp::Red);
+        car->guide.stoppingFor = redIndex;
+        car->wait += part;
+        step();
+        car = Police::carOf(game.traffic, game.police.units[0]);
+        require(log.rows("police_route").size() == routes + 2, "standing at a red adds nothing");
+        game.seconds = next(game.seconds, Lamp::Green);
+        car->guide.stoppingFor = -1;
+        car->wait += part;
+        step();
+        car = Police::carOf(game.traffic, game.police.units[0]);
+        const bool counted = round == 1;
+        require(log.rows("police_route").size() == routes + 2 + size_t(counted),
+                counted ? "two greens' standing past BLOCKED_GIVE_UP plan anew"
+                        : "one green's is not yet stuck");
+    }
+    stuckAt = game.police.units[0].stuckAt;
+    require(car && log.rows("police_route").size() == routes + 3 && stuckAt &&
+                distance(*stuckAt, car->pose.p) < 1e-3f,
+            "standing as long again after getting its own length on, it plans anew from there");
+
+    // Within its own length again, but held by the player's car, or before the player's eyes: it plans
+    // anew rather than vanish (the Web's patrol never goes there; the player will move). Out of view and
+    // held by anything else it goes (below).
+    const int heldId = game.police.units[0].car;
+    car->constraint = "player";
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    require(car && car->id == heldId && log.rows("police_route").size() == routes + 4,
+            "held by the player's car it stays and plans anew");
+    car->constraint = "route";
+    {
+        Pose eye = game.driver.car;
+        eye.yaw = car->pose.yaw;
+        eye.p = car->pose.p - heading(car->pose.yaw) * (LINGER_nearM * .5f);
+        const Traffic::Player watching{eye, 0};
+        car->wait = BLOCKED_GIVE_UP + 1;
+        game.police.update({city, game.traffic, watching, game.seconds});
+        car = Police::carOf(game.traffic, game.police.units[0]);
+        require(car && car->id == heldId && log.rows("police_route").size() == routes + 5,
+                "LINGER.nearM ahead of the player it stays and plans anew");
+    }
+
+    // planTo takes no route that stops short of its goal: graph.plan answers a goal off the streets
+    // with the way toward it, which the Web's AutoDriver.plan refuses.
+    {
+        Traffic::Driver probe = *car;
+        const auto player = user();
+        const Police::World world{city, game.traffic, player, game.seconds};
+        require(!Police::planTo(world, probe, probe.pose.p + Point{20000, 20000}),
+                "a goal the route cannot reach is no route");
+        require(Police::planTo(world, probe, game.police.units[0].cruiseTarget.value()),
+                "the street it is patrolling to is one");
+    }
+
+    // Stuck: inched on by less than its own length and standing BLOCKED_GIVE_UP s again, planning anew
+    // did not free it, so it goes (rather than holding a patrol's place and a synchronous plan every
+    // BLOCKED_GIVE_UP s until the player is 1100 m away). No patrol comes from here on to take the
+    // place it leaves or a step's one route.
+    game.police.enabled = false;
+    const int stuckId = game.police.units[0].car;
+    car->pose.p = car->pose.p + heading(car->pose.yaw) * (.4f * ownLength);
+    car->guide.stoppingFor = int(stopSign - stops.begin());
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    const auto gone = log.rows("police_off_duty");
+    require(
+        !game.police.unit(stuckId) && !game.traffic.find(stuckId) && !gone.empty() &&
+            gone.back().value("reason", "") == "stuck" && gone.back().value("unitId", 0) == stuckId,
+        "within its own length of where it planned anew, short of a 一時停止 too, it goes off duty, logged "
+        "stuck");
+    require(!game.police.units.empty(), "the fixture: units are left");
+
+    // A new survey: every unit plans again from where it stands, to the street it was heading for, and
+    // drives on.
+    std::vector<std::pair<int, Point>> goals;
+    goals.reserve(game.police.units.size());
+    for (const auto& each : game.police.units)
+        if (each.cruiseTarget)
+            goals.emplace_back(each.car, *each.cruiseTarget);
+    require(goals.size() == game.police.units.size(), "the fixture: every unit has a street to go to");
+    const City rebuilt(catalog, {}, {}, 780, 0);
+    game.changeCity(rebuilt);
+    for (const auto& each : game.police.units)
+        require(Police::carOf(game.traffic, each)->guide.route.empty(),
+                "a new survey empties the units' routes");
+    const auto routesBefore = log.rows("police_route").size();
+    for (size_t i = 0; i < game.police.units.size(); ++i) {
+        const auto player = user();
+        game.police.update({rebuilt, game.traffic, player, game.seconds});
+        require(log.rows("police_route").size() == routesBefore + i + 1, "one unit plans a step");
+    }
+    for (const auto& [id, goal] : goals) {
+        const auto* each = game.police.unit(id);
+        const auto* drives = Police::carOf(game.traffic, *each);
+        require(!drives->guide.route.empty() && each->cruiseTarget &&
+                    distance(*each->cruiseTarget, goal) < 1e-3f &&
+                    distance(drives->guide.route.path.back(), goal) <= Route::arrivalRadius,
+                "each plans again to the street it was heading for (autoDriver.ts needsGraphPlan)");
+    }
+    std::vector<std::pair<int, Point>> before;
+    before.reserve(game.police.units.size());
+    for (const auto& each : game.police.units)
+        before.emplace_back(each.car, Police::carOf(game.traffic, each)->pose.p);
+    for (int tick = 0; tick < 10 * Game::frequency; ++tick)
+        game.update(dt);
+    const bool drove = std::ranges::any_of(before, [&](const auto& was) {
+        const auto* now = game.traffic.find(was.first);
+        return now && distance(now->pose.p, was.second) > 5;
+    });
+    require(drove, "and drives on (a unit held at a red may wait, not all of them)");
+
+    // The traffic spawned again on the same survey (the 車・歩行者 switch, the density, R): the same.
+    goals.clear();
+    for (const auto& each : game.police.units)
+        if (each.cruiseTarget)
+            goals.emplace_back(each.car, *each.cruiseTarget);
+    require(!goals.empty(), "the fixture: units with a street to go to");
+    game.resetTraffic();
+    const auto routesReset = log.rows("police_route").size();
+    for (size_t i = 0; i < goals.size(); ++i) {
+        const auto player = user();
+        game.police.update({rebuilt, game.traffic, player, game.seconds});
+    }
+    require(log.rows("police_route").size() == routesReset + goals.size(), "every unit plans once more");
+    for (const auto& [id, goal] : goals) {
+        const auto* each = game.police.unit(id);
+        require(each && each->cruiseTarget && distance(*each->cruiseTarget, goal) < 1e-3f,
+                "after Game::resetTraffic each plans again to the street it was heading for, drawing none");
+    }
+
+    // Far from the player it goes off duty.
+    const auto offs = log.rows("police_off_duty").size();
+    auto* far = Police::carOf(game.traffic, game.police.units[0]);
+    const int farId = game.police.units[0].car;
+    far->pose.p = game.driver.car.p + Point{OFF_DUTY_M + 50, 0};
+    const auto player = user();
+    game.police.update({rebuilt, game.traffic, player, game.seconds});
+    require(!game.police.unit(farId) && !game.traffic.find(farId), "past OFF_DUTY_M a unit and its car go");
+    const auto off = log.rows("police_off_duty");
+    require(off.size() == offs + 1 && off.back().value("reason", "") == "far" &&
+                off.back().value("unitId", 0) == farId,
+            "logged police_off_duty, far");
+
+    // Every route logged is a unit's that came: a spawn's candidates that did not come leave none.
+    for (const auto& route : log.rows("police_route")) {
+        const int id = route.value("unitId", 0);
+        require(std::ranges::any_of(log.rows("police_spawn"),
+                                    [&](const auto& row) { return row.value("unitId", 0) == id; }),
+                "a police_route only for a unit logged police_spawn");
+    }
+    game.police.clear(game.traffic, "cleared");
+    require(game.police.units.empty() && !game.traffic.hasOfficial(), "clear takes every unit off");
+}
+// The patrols as Traffic::tick leaves them, not as a test writes them: a unit the player rams, and units
+// held in a queue, run through game.update alone.
+void checkPatrolsInTraffic(const Catalog& catalog) {
+    const City city(catalog, {}, {}, 780, 0);
+    constexpr float dt = 1.f / Game::frequency;
+    const auto fresh = [&](Game& game) {
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.setScreen(Screen::Road);
+        // No patrol comes on its own: the units put down are the only ones, and a step's one route theirs.
+        game.police.enabled = false;
+    };
+    const auto put = [&](Game& game, Police::Kind kind, float offsetM) {
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        return game.police.placeNear({city, game.traffic, player, game.seconds}, kind, offsetM, false);
+    };
+    const auto routesOf = [](const LogCapture& log, int id) {
+        return std::ranges::count_if(log.rows("police_route"),
+                                     [&](const auto& row) { return row.value("unitId", 0) == id; });
+    };
+    const auto offDutyOf = [](const LogCapture& log, int id) -> std::string {
+        for (const auto& row : log.rows("police_off_duty"))
+            if (row.value("unitId", 0) == id)
+                return row.value("reason", "");
+        return "";
+    };
+
+    // Rammed from behind at some 70 km/h: Traffic's hold slides it, and at the hold's end it is more than
+    // 5 m off its route, so Traffic parks it and its tick passes it by (no wait, no stuck).
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        game.keys.throttle = 1;
+        for (int tick = 0; tick < 5 * Game::frequency; ++tick)
+            game.update(dt);
+        const auto id = put(game, Police::Kind::patrol, 14);
+        require(id.has_value(), "the fixture: a patrol 14 m ahead of the player");
+        bool hit = false, parked = false;
+        for (int tick = 0; tick < 40 * Game::frequency && !parked; ++tick) {
+            const bool braking = tick > Game::frequency / 2;
+            game.keys.throttle = braking ? 0.f : 1.f;
+            game.keys.brake = braking ? 1.f : 0.f;
+            game.update(dt);
+            const auto* car = game.traffic.find(*id);
+            require(car != nullptr, "the rammed unit stays while it slides and stands");
+            hit = hit || car->hold > 0;
+            parked = car->parked && car->hold <= 0;
+        }
+        require(hit && parked,
+                "the fixture: the blow slides the unit and Traffic parks it at the hold's end");
+        const auto routesParked = routesOf(log, *id);
+        for (int tick = 0; tick < Game::frequency; ++tick)
+            game.update(dt);
+        require(routesOf(log, *id) == routesParked + 1,
+                "a unit Traffic parked after a contact plans again from where it was left (autoDriver.ts "
+                "isOffRoute → replan), rather than stand there unseen by every count");
+        for (int tick = 0; tick < 10 * Game::frequency; ++tick)
+            game.update(dt);
+        require(routesOf(log, *id) <= routesParked + 2,
+                "whether or not that route came, it does not plan again every step");
+        // The player turns away: the unit is out of view, and within one more BLOCKED_GIVE_UP it has
+        // either driven off or gone off duty.
+        const auto* car = game.traffic.find(*id);
+        require(car != nullptr, "before the player's eyes it does not vanish");
+        const Point left = car->pose.p;
+        const float ownLength = 2 * car->dimensions().halfLength;
+        game.driver.car.yaw += 3.14159265f;
+        game.keys = {};
+        for (int tick = 0; tick < int((BLOCKED_GIVE_UP + 3) * Game::frequency); ++tick)
+            game.update(dt);
+        const auto* after = game.traffic.find(*id);
+        const auto gone = offDutyOf(log, *id);
+        const bool drove = after && distance(after->pose.p, left) > ownLength;
+        require(drove || (!after && (gone == "no_route" || gone == "stuck")),
+                "out of view the rammed unit drives on or goes off duty, never stands for good");
+    }
+
+    // Queued behind the player's car: the patrol held by the player stays and plans again whatever the
+    // plans give, the unmarked held by the patrol (out of view, behind the player) goes.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const auto patrol = put(game, Police::Kind::patrol, -12);
+        const auto unmarked = put(game, Police::Kind::unmarked, -25);
+        require(patrol && unmarked, "the fixture: two units queued behind the player");
+        for (int tick = 0; tick < 120 * Game::frequency; ++tick)
+            game.update(dt);
+        const auto gone = offDutyOf(log, *unmarked);
+        require(!game.traffic.find(*unmarked) && (gone == "stuck" || gone == "no_route"),
+                "a unit standing in a queue out of the player's view goes off duty");
+        require(game.traffic.find(*patrol) && offDutyOf(log, *patrol).empty() && routesOf(log, *patrol) >= 2,
+                "the unit held by the player's car stays 120 s and keeps planning again");
+    }
+
+    // A street that can no longer be reached (planTo fails): before the player's eyes the unit keeps the
+    // route and the street it had, and asks again only BLOCKED_GIVE_UP later; out of view it lets the
+    // street go and draws another.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const auto id = put(game, Police::Kind::patrol, -12);
+        require(id.has_value(), "the fixture: a patrol behind the player");
+        auto* car = game.traffic.find(*id);
+        auto* unit = game.police.unit(*id);
+        Pose eye = car->pose;
+        eye.p = car->pose.p - heading(car->pose.yaw) * 10;
+        const auto had = car->guide.route.length();
+        const Point unreachable = car->pose.p + Point{20000, 20000};
+        unit->cruiseTarget = unreachable;
+        unit->replan = true;
+        const auto step = [&] {
+            const Traffic::Player player{eye, 0};
+            game.police.update({city, game.traffic, player, game.seconds});
+        };
+        step();
+        const auto rows = log.rows("police_route");
+        require(!rows.empty() && rows.back().value("unitId", 0) == *id && !rows.back().value("planned", true),
+                "the fixture: the plan to it fails");
+        require(game.police.unit(*id) && car->guide.route.length() == had && !car->parked &&
+                    unit->cruiseTarget == unreachable && unit->retryAt > game.seconds &&
+                    offDutyOf(log, *id).empty(),
+                "10 m before the player's eyes it stays with the route and the street it had, not the failed "
+                "try");
+        const auto routes = routesOf(log, *id);
+        unit->replan = true;
+        game.seconds += 1;
+        step();
+        require(routesOf(log, *id) == routes, "it asks for no route again before BLOCKED_GIVE_UP has passed");
+        eye.yaw += 3.14159265f;
+        game.seconds += BLOCKED_GIVE_UP;
+        step();
+        require(routesOf(log, *id) == routes + 1 && !unit->cruiseTarget && car->guide.route.empty(),
+                "behind the player it lets the street go, to draw another next step");
+    }
+}
 } // namespace
 
 void checkPursuit(const Catalog& catalog) {
@@ -612,4 +1161,7 @@ void checkPursuit(const Catalog& catalog) {
     checkSightAndHeli();
     checkTexts();
     checkLedger(catalog);
+    checkUnitCars(catalog);
+    checkPatrols(catalog);
+    checkPatrolsInTraffic(catalog);
 }

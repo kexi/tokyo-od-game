@@ -278,6 +278,10 @@
         "traffic": {
           "type": "boolean"
         },
+        "police": {
+          "description": "Patrols come by (Police.hpp): on by default on the desktop, off in a new API session. false takes every unit off at once.",
+          "type": "boolean"
+        },
         "rules": {
           "type": "boolean"
         },
@@ -899,6 +903,47 @@
       },
       "required": ["op"],
       "additionalProperties": false
+    },
+    {
+      "description": "A police unit put on the player's lane for a check or a capture (spawn), or every unit taken off (clear).",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["police"]
+        },
+        "spawn": {
+          "description": "The unit: パトカー, 覆面パトカー or 白バイ.",
+          "enum": ["patrol", "unmarked", "shirobai"]
+        },
+        "behindM": {
+          "description": "Metres behind the player's car along its lane (30 when neither this nor aheadM is given).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "aheadM": {
+          "description": "Metres ahead of the player's car along its lane.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "lights": {
+          "description": "Its 赤色の警光灯 flashing whatever it does (for captures).",
+          "type": "boolean"
+        },
+        "clear": {
+          "description": "Every unit and its car gone.",
+          "const": true
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "not": {
+        "required": ["behindM", "aheadM"]
+      }
     }
   ]
 }
