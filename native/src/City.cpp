@@ -7,6 +7,7 @@
 #include "LaneClearance.hpp"
 #include "LawRules.hpp"
 #include "Models.hpp"
+#include "OrbisRules.hpp"
 #include "RampJoin.hpp"
 #include "Traffic.hpp"
 #include <bit>
@@ -908,12 +909,13 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
             orbisKit.portableLensCentre[i] =
                 (bounds.at("min").at(i).get<float>() + bounds.at("max").at(i).get<float>()) * .5f;
     }
-    // places.json's 小学校 (portableOrbis.ts planPortable keeps kind 0 named with 小学校): only where they
-    // are, as the names are never shown.
+    // places.json's 小学校 (portableOrbis.ts planPortable keeps SCHOOL_KIND named with SCHOOL_WORD): only
+    // where they are, as the names are never shown.
     const auto places = readJson(data / "places.json");
     for (const auto& row : places.value("schools", Json::array())) {
-        const bool isSchool = row.is_array() && row.size() >= 4 && row[2] == 0 && row[3].is_string() &&
-                              row[3].get<string>().find("小学校") != string::npos;
+        using namespace orbis::rules::portable;
+        const bool isSchool = row.is_array() && row.size() >= 4 && row[2] == SCHOOL_KIND &&
+                              row[3].is_string() && row[3].get<string>().find(SCHOOL_WORD) != string::npos;
         if (isSchool)
             schools.push_back(project(row[0].get<double>(), row[1].get<double>()));
     }
@@ -1194,7 +1196,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildRetainingWalls();
     // On the finished graph (its chains and the hour's lanes). Before the street furniture, which does not
     // keep off the devices: their feet are not reserved yet.
-    orbis = orbis::plan(*this, catalog.orbis, radius, day, catalog.schools);
+    orbis = orbis::plan(*this, catalog.orbis, radius);
     // The 電柱 come before the posts, from what the hour leaves alone: the posts follow the hour's
     // closures and one-way, and this City is rebuilt round the same centre every 5 minutes. They are
     // planned against no posts (an empty StreetPlan); the posts keep off them instead (StreetPlan.cpp).
@@ -1212,6 +1214,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     // Stood after the posts took their sites round them, before the kerbside fills in round both.
     poles::install(*this);
+    // The day's 可搬式 units after the posts and the 電柱 stood, which their tripods step off (the posts stay
+    // where they are whatever the day); before install stands them with the devices.
+    orbis::placeUnits(*this, day, catalog.schools);
     // After the posts and the 電柱, whose places they leave as they were (the Web's signals and lamps do
     // not keep off the devices either), before the shop signs, the kerbside and the trees, which keep off
     // them (main.ts chainSpots, signboards and streetTrees take orbis.feet).

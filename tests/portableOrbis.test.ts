@@ -12,6 +12,7 @@ import {
   hash32,
   onewayAllDay,
   planPortable,
+  portableId,
   unitOf,
   type GameDay,
 } from "../src/world/portableOrbis";
@@ -282,6 +283,7 @@ describe("portable orbis hash shared with the Mac build", () => {
       expect(unitOf(`${key}|u`)).toBe(cell.u / 2 ** 32);
       expect(unitOf(`${key}|v`)).toBe(cell.v / 2 ** 32);
       expect(hash32(`${key}|dir`)).toBe(cell.dir);
+      expect(portableId(key)).toBe(cell.id);
     }
   });
 });

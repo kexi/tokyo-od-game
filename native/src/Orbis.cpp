@@ -328,11 +328,23 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         const float foot = city.surfaceHeight(stand);
         const bool isWalled =
             city.inBuilding(stand, foot) || city.blocked(stand, foot + .5f, PORTABLE_RADIUS);
-        if (!isClear || isOnAsphalt || isWalled)
+        // Nor at a crossing's head (on its stripes' ends and tactile strip) or in a kerb's 渡り口, which the
+        // street posts keep off too (CheckStreets' inCrossing and inMouth). Why the Web needs neither: its
+        // kerb test stands no crossings, and its crossings draw no 渡り口.
+        const bool isAtCrossing = city.crossingGap(stand) < tokyo::rules::MOUTH_SIDE_M + PORTABLE_RADIUS ||
+                                  !city.kerbs.clear(stand, tokyo::rules::POST_FOOT_M);
+        // Nor against a post or a 電柱 (placeUnits runs after both stood). Why the tripod steps and the posts
+        // stay: they keep their sites whatever the day (checkRealPortable), as the Web's signals and lamps
+        // keep no unit off. POST_APART_M from its legs, which spread PORTABLE_RADIUS round the point.
+        bool isByPost = false;
+        const float apart = tokyo::rules::POST_APART_M + PORTABLE_RADIUS;
+        city.street.feet.visit(stand, apart, [&](int j) {
+            isByPost = isByPost || distance(stand, city.street.posts[size_t(j)].p) < apart;
+        });
+        if (!isClear || isOnAsphalt || isWalled || isAtCrossing || isByPost)
             continue;
         Site site;
-        // Negative ids keep the cool-downs apart from the OSM node ids of the fixed devices.
-        site.id = -1 - std::int64_t(hash32(key) % 0x7fffffffu);
+        site.id = portableId(key);
         site.kind = Kind::Portable;
         site.edge = at.edge;
         site.sign = sign;
@@ -352,7 +364,7 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         site.y = city.surfaceHeight(at.p);
         site.oneway = isOneway(road);
         site.stand = stand;
-        site.origin = "game:portable/" + key;
+        site.origin = portable::PORTABLE_ORIGIN + key;
         return site;
     }
     return std::nullopt;
@@ -375,6 +387,9 @@ std::uint32_t hash32(std::string_view text) {
 double unitOf(std::string_view text) {
     return double(hash32(text)) / 4294967296.;
 }
+std::int64_t portableId(std::string_view key) {
+    return -1 - std::int64_t(hash32(key) % 0x7fffffffu);
+}
 int onewayAllDay(const Road& road) {
     if (!isOneway(road) || road.timedOneWay)
         return 0;
@@ -384,7 +399,9 @@ bool isPortableStreet(const Road& road) {
     const bool isResidential = road.guideClass == 3;
     const bool isOpen = !road.bridge && !road.closedAllDay && streetAtGrade(road);
     // The surveyed width (GSI's, the Web's line.width), not the drawn one: a one-way of some hours draws
-    // narrower in its hours, and the unit must not leave the street then.
+    // narrower in its hours, and the unit must not leave the street then. Only where GSI surveyed it: a
+    // street the hour's JARTIC rows make (City.cpp's streets) has no envelope but its width at that hour, and
+    // its units may move with the hour (knowledge/mac-orbis.md).
     const float width = road.envelope();
     const bool fits = width >= float(portable::minWidth) && width <= float(portable::maxWidth);
     return isResidential && isOpen && fits && road.limit <= int(portable::maxLimit);
@@ -599,15 +616,11 @@ vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, s
     return warnings;
 }
 
-Plan plan(const City& city, std::span<const Entry> entries, float reach, std::optional<Date> day,
-          std::span<const Point> schools) {
+Plan plan(const City& city, std::span<const Entry> entries, float reach) {
     const auto began = std::chrono::steady_clock::now();
     Plan out;
     out.fixed = planSites(city, entries, reach);
     out.warnings = planWarnings(city, entries, out.fixed, reach, &out.signFeet);
-    out.day = day;
-    if (day)
-        out.portable = planPortable(city, *day, schools);
     for (const auto& entry : entries) {
         if (distance(entry.p, city.center) > reach)
             continue;
@@ -616,6 +629,16 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach, std::op
         out.elevated += int(entry.elevated);
         out.unmatched += int(!entry.elevated && !isPlaced);
     }
+    out.plannedUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    return out;
+}
+void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools) {
+    const auto began = std::chrono::steady_clock::now();
+    auto& out = city.orbis;
+    out.day = day;
+    out.portable = day ? planPortable(city, *day, schools) : vector<Site>{};
     auto placed = Json::array();
     for (const auto& site : out.fixed)
         placed.push_back({{"siteId", site.id},
@@ -633,15 +656,16 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach, std::op
                          {"limitKmh", site.limit},
                          {"key", site.origin}});
     }
-    const auto spent = std::chrono::steady_clock::now() - began;
-    log("orbis_placed",
-        {{"sites", std::move(placed)},
-         {"signs", out.warnings.size()},
-         {"portable", std::move(units)},
-         {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
-         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
-         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
-    return out;
+    // Both steps' time: the devices' and signs' (plan) and the units'.
+    const auto spent =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    log("orbis_placed", {{"sites", std::move(placed)},
+                         {"signs", out.warnings.size()},
+                         {"portable", std::move(units)},
+                         {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
+                         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
+                         {"durationUs", out.plannedUs + spent}});
 }
 
 Kit readKit(const Json& extras) {

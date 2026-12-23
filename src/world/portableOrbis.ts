@@ -94,6 +94,14 @@ export function hash32(text: string): number {
 
 export const unitOf = (text: string) => hash32(text) / 2 ** 32;
 
+/** The places.json schools that make a school route: of this kind (小学校) and named with this word. */
+export const SCHOOL_KIND = 0;
+export const SCHOOL_WORD = "小学校";
+/** A unit's entry.origin: this, then its cell's key. */
+export const PORTABLE_ORIGIN = "game:portable/";
+/** A unit's entry.id. Negative ids keep the cool-down map apart from the OSM node ids of the fixed cameras. */
+export const portableId = (key: string) => -1 - (hash32(key) % 0x7fffffff);
+
 /**
  * The one-way that holds all day (JARTIC), else 0. Why not `seg.oneway`: it follows the game's
  * clock (setClock), and a unit placed at 8:00 must face the same way as one placed at 15:00.
@@ -178,7 +186,7 @@ export function planPortable(
   const j0 = Math.floor(Math.min(...corners.map((c) => c.lat)) / PORTABLE.cellLat);
   const j1 = Math.floor(Math.max(...corners.map((c) => c.lat)) / PORTABLE.cellLat);
   const schoolsNear = schools
-    .filter(([, , kind, name]) => kind === 0 && name.includes("小学校"))
+    .filter(([, , kind, name]) => kind === SCHOOL_KIND && name.includes(SCHOOL_WORD))
     .map(([lon, lat]) => local(lat, lon))
     .filter(
       (p) =>
@@ -293,8 +301,7 @@ function finish(pick: Pick, frame: LocalFrame, key: string): OrbisSite {
   const span = isWhole ? carriagewayWidth(seg) - 2 * shoulderOf(seg) : laneWidth(seg, 1);
   return {
     entry: {
-      // Negative ids keep the cool-down map apart from the OSM node ids of the fixed cameras.
-      id: -1 - (hash32(key) % 0x7fffffff),
+      id: portableId(key),
       lon: Math.round(g.lon * 1e6) / 1e6,
       lat: Math.round(g.lat * 1e6) / 1e6,
       bearing,
@@ -305,7 +312,7 @@ function finish(pick: Pick, frame: LocalFrame, key: string): OrbisSite {
       elevated: false,
       name: "",
       signs: [],
-      origin: `game:portable/${key}`,
+      origin: `${PORTABLE_ORIGIN}${key}`,
     },
     seg,
     s,

@@ -13,7 +13,9 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -934,6 +936,7 @@ void checkPortableHash() {
             std::string(cell.day) + "|" + std::to_string(cell.i) + "|" + std::to_string(cell.j);
         require(hash32(key) == cell.hash && hash32(key + "|dir") == cell.dir,
                 "a cell's key and its |dir draw hash as the Web's");
+        require(portableId(key) == cell.id, "a cell's unit has the Web's id");
         require(unitOf(key + "|u") == double(cell.u) / 4294967296. &&
                     unitOf(key + "|v") == double(cell.v) / 4294967296.,
                 "unitOf is the Web's hash / 2^32, to the bit");
@@ -1033,10 +1036,13 @@ void checkPortablePlacement() {
                                                                     [](Road& r) { r.limit = 50; }})
         require(planPortable(grid(-800, edit), gridDay, {}).empty(),
                 "none on a graph of 国道, wide or fast roads");
-    require(plan(city, {}, wide).portable.empty() && !plan(city, {}, wide).day,
-            "a City with no day has no units");
-    const auto planned = plan(city, {}, wide, gridDay);
-    require(planned.day == gridDay && summary(planned.portable) == summary(sites),
+    auto placed = grid();
+    placed.orbis = plan(placed, {}, wide);
+    require(placed.orbis.portable.empty(), "the devices' plan has no units");
+    placeUnits(placed, std::nullopt, {});
+    require(placed.orbis.portable.empty() && !placed.orbis.day, "a City with no day has no units");
+    placeUnits(placed, gridDay, {});
+    require(placed.orbis.day == gridDay && summary(placed.orbis.portable) == summary(sites),
             "with its day, the day's units");
 }
 
@@ -1115,6 +1121,18 @@ void checkPortablePhotographs(const Catalog& catalog) {
     }
 }
 
+// Where CheckStreets lets a street post stand: off a crossing's head and out of a kerb's 渡り口 (as a post
+// that is not a light), and POST_APART_M from every other post (`ownTripods`: the City's own tripods left
+// out, for a City built for the day).
+bool keepsOffAsPosts(const City& city, Point stand, bool ownTripods) {
+    const bool isAtCrossing = city.crossingGap(stand) < tokyo::rules::MOUTH_SIDE_M ||
+                              !city.kerbs.clear(stand, tokyo::rules::POST_FOOT_M);
+    const bool isByPost = std::ranges::any_of(city.street.posts, [&](const StreetPost& post) {
+        const bool isOwn = ownTripods && post.kind == "orbisPortable";
+        return !isOwn && distance(post.p, stand) < tokyo::rules::POST_APART_M;
+    });
+    return !isAtCrossing && !isByPost;
+}
 // A real City round 東京駅 built for a day (the bundled data, no survey): units stand, each off every
 // carriageway and junction box and out of every building (a wall test would find the tripod's own walls now),
 // its key the day's; the same City for no day has none, and its other posts are where they were.
@@ -1131,6 +1149,7 @@ void checkRealPortable(const Catalog& catalog) {
         require(!city.inBuilding(stand, foot), "out of every building");
         require(dot(stand - unit.line, left(unit.travel)) > 0, "at the left kerb of the way it takes");
         require(unit.origin.starts_with("game:portable/2026-10-05|"), "of the day's cells");
+        require(keepsOffAsPosts(city, stand, true), "where a street post may stand (CheckStreets)");
     }
     const City none(catalog, at, Survey{}, 780, 1);
     require(none.orbis.portable.empty() && !none.orbis.day, "no day, no units");
@@ -1143,6 +1162,75 @@ void checkRealPortable(const Catalog& catalog) {
                                        return a.kind == b.kind && distance(a.p, b.p) < 1e-4f;
                                    });
     require(isSame, "the units move no other post");
+
+    // 20 days round each of the nine starts: no tripod at a crossing's head, in a kerb's 渡り口 or against a
+    // post or a 電柱, which the street audit allows no post (the bundled data's crossings put some there
+    // without the guards), nor on a street closed round the clock.
+    int stood = 0;
+    for (const auto& start : catalog.starts | std::views::take(9)) {
+        const City plain(catalog, start.p, Survey{}, 780, 1);
+        for (int d = 1; d <= 20; ++d)
+            for (const auto& unit : planPortable(plain, {2026, 10, d}, catalog.schools)) {
+                require(keepsOffAsPosts(plain, *unit.stand, false),
+                        "every day's tripod keeps off crossings, 渡り口 and posts");
+                require(!plain.graph.roads[size_t(unit.edge)].closedAllDay,
+                        "and off the streets closed round the clock");
+                ++stood;
+            }
+    }
+    require(stood > 1000, "the nine starts' 20 days stand enough units to check");
+}
+
+// The flags City.cpp derives from the bundled data for the units (Road::zoned from a 区域, closedAllDay from
+// a 通行止め of every hour, timedOneWay from a one-way row of some hours), on the nine starts' Cities built
+// at 8:00 and at 15:00 of a Monday: each found somewhere, and on a street both hours draw alike the same at
+// both, as is the one-way round the clock a unit faces; so the day's units stand where they stood but on the
+// few streets that only the hour's rows make (knowledge/mac-orbis.md).
+void checkRealDerivation(const Catalog& catalog) {
+    using Ends = std::tuple<long, long, long, long>;
+    const auto ends = [](const Road& r) {
+        return Ends{std::lround(r.a.x * 100), std::lround(r.a.z * 100), std::lround(r.b.x * 100),
+                    std::lround(r.b.z * 100)};
+    };
+    int zoned = 0, closed = 0, timed = 0, compared = 0, units = 0, moved = 0;
+    for (const auto& start : catalog.starts | std::views::take(9)) {
+        const City morning(catalog, start.p, Survey{}, 480, 1), afternoon(catalog, start.p, Survey{}, 900, 1);
+        std::map<Ends, const Road*> later;
+        for (const auto& road : afternoon.graph.roads) {
+            later[ends(road)] = &road;
+            timed += int(road.timedOneWay);
+            if (road.timedOneWay)
+                require((road.forward == 0) != (road.backward == 0) && onewayAllDay(road) == 0,
+                        "a one-way of some hours is one-way now, and no one-way round the clock");
+        }
+        for (const auto& road : morning.graph.roads) {
+            zoned += int(road.zoned);
+            closed += int(road.closedAllDay);
+            const auto same = later.find(ends(road));
+            if (same == later.end())
+                continue;
+            const Road& other = *same->second;
+            require(road.zoned == other.zoned && road.closedAllDay == other.closedAllDay &&
+                        onewayAllDay(road) == onewayAllDay(other),
+                    "a street both hours draw keeps its zone, its all-day closure and its all-day one-way");
+            ++compared;
+        }
+        for (int d = 1; d <= 20; ++d) {
+            const Date day{2026, 10, d};
+            const auto early = summary(planPortable(morning, day, catalog.schools));
+            const auto late = summary(planPortable(afternoon, day, catalog.schools));
+            for (const auto& unit : early) {
+                const auto there = std::ranges::find(late, unit.key, &Unit::key);
+                moved += int(there == late.end() || !(*there == unit));
+                ++units;
+            }
+        }
+    }
+    require(zoned > 0 && closed > 0 && timed > 0,
+            "the bundled data has 区域 limits, all-day closures and one-ways of some hours");
+    require(compared > 100000, "most streets are drawn at both hours");
+    require(units > 1000 && moved * 100 <= units,
+            "at most 1 unit in 100 stands elsewhere at 15:00 than at 8:00 (5 in 2913 when written)");
 }
 
 // The units laid out and stood beside a fixed device (the 国道's pole device, so the indices of Strobe and
@@ -1271,4 +1359,5 @@ void checkOrbis(const Catalog& catalog) {
     checkPortableDensity();
     checkPortablePhotographs(catalog);
     checkRealPortable(catalog);
+    checkRealDerivation(catalog);
 }

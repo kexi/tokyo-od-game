@@ -1,11 +1,11 @@
 /**
  * Writes tests/fixtures/portable-orbis.json: hash32 of keys the 可搬式オービス uses (day|i|j, and its
- * |u, |v and |dir draws) as the Web computes them, for the Mac build to check its own hash32 against
- * (native/tests/Orbis.cpp checkPortableHash). Integers, not unitOf's doubles: a JSON reader may round a
+ * |u, |v and |dir draws) and the unit's id as the Web computes them, for the Mac build to check its own
+ * hash32 and id against (native/tests/Orbis.cpp checkPortableHash). Integers, not unitOf's doubles: a JSON reader may round a
  * double, and both builds divide by 2^32 themselves. Run: pnpm exec tsx scripts/portableOrbisFixture.ts
  */
 import { writeFileSync } from "node:fs";
-import { dayKey, hash32, PORTABLE, type GameDay } from "../src/world/portableOrbis";
+import { dayKey, hash32, PORTABLE, portableId, type GameDay } from "../src/world/portableOrbis";
 
 const days: GameDay[] = [
   { y: 2026, m: 6, d: 15 },
@@ -37,6 +37,7 @@ for (const day of days)
         u: hash32(`${key}|u`),
         v: hash32(`${key}|v`),
         dir: hash32(`${key}|dir`),
+        id: portableId(key),
       });
     }
 const hashes = ["", "a", "orbis", "2026-10-05|42356|13215"].map((key) => ({ key, hash: hash32(key) }));
