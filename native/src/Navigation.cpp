@@ -552,7 +552,8 @@ Route Graph::trace(const vector<Step>& steps, float start, float end, const Lane
         // in the kerb lane of the way round, Guidance::planDrive's wall check, and a way round past the
         // loaded streets, Game::movement). Why not the whole bend after the node: the bend into a turn off a
         // street with no yellow line within it is drawn as before. The turn is taken from the lane held, not
-        // the right lane (第34条第2項), which no check of either build judges (knowledge/mac-lane-plan.md).
+        // the right lane (第34条第2項), as before and on the Web, which no check of either build judges
+        // (knowledge/mac-lane-plan.md).
         const bool isBlockedTurn =
             !straightOn && a.lanes &&
             std::find(a.lanes->blocked.begin(), a.lanes->blocked.end(), a.index) != a.lanes->blocked.end();

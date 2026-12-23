@@ -278,9 +278,10 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
         // further on (LanePlan.cpp). Why not without the plan at all: the right lane before a right turn
         // is the Web's (drivePath.ts); the route is planned again in the planned lanes past the turn after
         // the wall (Route::leftmostEnd). Graph::plan plans it again round a turn up to there that a yellow
-        // lane line leaves out of the kerb lane's reach; with no way round (laneBlocked) the turn would be
-        // taken from the kerb lane (the Web's curve crosses the line and is booked; Graph::trace sets it off
-        // past the line's end), so the step is blocked and a way round sought as before.
+        // lane line leaves out of the kerb lane's reach; with no way round (laneBlocked) the step is blocked
+        // and a way round sought as before. Why not take that route: it turns right from the kerb lane
+        // (Graph::trace only sets the curve off past the line's end), or crosses a line at a joint or at once
+        // from the lane the car sets off in (LanePlan::crossesAtStart), which trace does not draw round.
         if (goal) {
             auto leftmost = attemptRoute({true, step});
             if (leftmost)
