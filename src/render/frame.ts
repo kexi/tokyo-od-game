@@ -23,8 +23,10 @@ import {
   KEEP_PICTURE,
   KEEP_SAMPLES,
 } from "../gpu";
-import { renderOutput, screenUV, texture, vec4 } from "../gpu/shader";
+import { renderOutput, screenUV, texture } from "../gpu/shader";
 import { graded, loadGrade } from "./grade";
+import { advanceFilm, grained, throughLens } from "./lens";
+import { GRAPHICS } from "../device";
 
 /**
  * A full-screen effect on the street: the world as the main camera drew it, before anything close to
@@ -115,6 +117,8 @@ export class FrameComposer {
   readonly target: RenderTarget;
   /** Effects on the street, in order. Bloom and the lens flare go before the motion blur. */
   readonly streetPasses: StreetPass[] = [];
+  /** Run on the street once its passes are done, before anything close to the eye is drawn over it. */
+  readonly streetReaders: FrameReader[] = [];
   /** Run on the finished frame before present() tone-maps it. */
   readonly frameReaders: FrameReader[] = [];
   private readonly size = new Vector2();
@@ -195,6 +199,13 @@ export class FrameComposer {
 
   /** Only a single active effect needs a separate copy to avoid feedback. `isLast`: as drawWorld's. */
   street(isLast = false): void {
+    this.drawPasses(isLast);
+    const readers = this.streetReaders.filter((reader) => reader.isActive());
+    for (const reader of readers) reader.read(this.target.texture);
+    if (readers.length > 0) this.renderer.setRenderTarget(this.target);
+  }
+
+  private drawPasses(isLast: boolean): void {
     const active = this.activePasses();
     if (active.length === 0) return;
     const r = this.renderer;
@@ -228,6 +239,7 @@ export class FrameComposer {
     const r = this.renderer;
     for (const reader of this.frameReaders) if (reader.isActive()) reader.read(this.target.texture);
     r.setRenderTarget(null);
+    advanceFilm(GRAPHICS.settings.film === "on");
     this.output.input.value = this.target.texture;
     this.output.quad.render(r);
   }
@@ -273,7 +285,9 @@ export class FrameComposer {
     // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
     // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
     // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
-    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping) as Node<"vec4">);
+    // フィルムの質感 (lens.ts): the lens's fringes and fall-off on the linear frame, the grain on the
+    // finished colour.
+    material.fragmentNode = grained(graded(renderOutput(throughLens(input), toneMapping) as Node<"vec4">));
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;

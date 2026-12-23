@@ -125,7 +125,9 @@ const TUNNEL_LIGHT = 1.1;
 
 export class Environment {
   readonly sun = new DirectionalLight(0xffffff, 2.5);
-  private readonly hemi = new HemisphereLight(0xbfd9ff, 0x4a4036, 0.9);
+  /** What moves the exposure by the brightness of the street in the picture (autoExposure.ts), in stops. */
+  eye: { update(dt: number, exposure: number, day: number): number } | null = null;
+  readonly hemi = new HemisphereLight(0xbfd9ff, 0x4a4036, 0.9);
   /**
    * A tunnel's lighting (P9): the warm, even light of its lamps, on while the camera is inside one
    * (`shelter`). Why not a point light per lamp: dozens of lights per tunnel in a forward renderer.
@@ -392,7 +394,8 @@ export class Environment {
       ? this.extinction * Math.pow(extinction / this.extinction, Math.min(1, dt / 10))
       : extinction;
     this.updateAir(elevation, cloud, camera.y, this.extinction, light);
-    this.renderer.toneMappingExposure = light.exposure * TONE_MAPS[TONE_MAP].gain;
+    const stops = this.eye?.update(dt, light.exposure, day * this.openness) ?? 0;
+    this.renderer.toneMappingExposure = light.exposure * TONE_MAPS[TONE_MAP].gain * 2 ** stops;
 
     const look = this.look;
     look.uGlow.value.setRGB(light.glow.r, light.glow.g, light.glow.b);

@@ -10,6 +10,9 @@ using namespace cocoa;
 constexpr int samples = 768;
 constexpr float rate = 48000;
 constexpr float radian = 2 * pi / rate;
+// AVSpeechUtteranceDefaultSpeechRate, the voice's own pace. Why the value and not the symbol: the framework
+// is reached through the runtime (Runtime.hpp), which reads no C constants.
+constexpr float defaultRate = .5f;
 struct Mix {
     std::atomic<float> gain = 0, rpm = 0, speed = 0, rain = 0, horn = 0, skid = 0, traffic = 0, load = 0;
     std::atomic<int> blink = 0;
@@ -167,23 +170,34 @@ struct Sound::Impl {
             if (speaker && speaking)
                 send<BOOL>(speaker, "stopSpeakingAtBoundary:", long(0));
             speaking = false;
-            game.spoken.clear();
+            game.speech.clear();
             return;
         }
-        if (game.spoken.empty() || !game.playing())
+        if (game.speech.empty() || !game.playing())
             return;
         if (!speaker)
             speaker.replace(send(type("AVSpeechSynthesizer"), "new"));
         const auto voice = send(type("AVSpeechSynthesisVoice"), "voiceWithLanguage:", cocoa::string("ja-JP"));
-        const auto utterance =
-            send(type("AVSpeechUtterance"), "speechUtteranceWithString:", cocoa::string(game.spoken));
-        game.spoken.clear();
-        if (!speaker || !voice || !utterance)
-            return;
-        send<void>(utterance, "setVoice:", voice);
-        send<void>(utterance, "setVolume:", game.prefs.volume * .08f);
-        send<void>(speaker, "speakUtterance:", utterance);
-        speaking = true;
+        // Every waiting line at once: the synthesizer speaks its utterances one after another itself.
+        while (!game.speech.empty()) {
+            const auto line = std::move(game.speech.front());
+            game.speech.pop_front();
+            // A loudspeaker out of earshot (volume 0) says nothing.
+            const bool heard = line.volume > 0;
+            const auto utterance = heard ? send(type("AVSpeechUtterance"),
+                                                "speechUtteranceWithString:", cocoa::string(line.text))
+                                         : nullptr;
+            if (!speaker || !voice || !utterance)
+                continue;
+            send<void>(utterance, "setVoice:", voice);
+            send<void>(utterance, "setVolume:", game.prefs.volume * .08f * line.volume);
+            // The Web's rate and pitch are 1 for the voice's own; AVSpeechUtterance's rate is 0.5 there
+            // (AVSpeechUtteranceDefaultSpeechRate), its pitchMultiplier 1.
+            send<void>(utterance, "setRate:", defaultRate * line.rate);
+            send<void>(utterance, "setPitchMultiplier:", line.pitch);
+            send<void>(speaker, "speakUtterance:", utterance);
+            speaking = true;
+        }
     }
 };
 Sound::Sound() : impl(std::make_unique<Impl>()) {

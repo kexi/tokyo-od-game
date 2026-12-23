@@ -238,6 +238,132 @@ async function checkStreetAir() {
   return results;
 }
 
+/**
+ * 隙間の陰 (src/world/contactShade.ts) on a floor along the foot of a wall, without the sun: the share of
+ * the skylight left at a few distances (m) from the wall, read from the pass's own target.
+ */
+async function checkContactShade() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { ContactShade, STRENGTH } = await import("./src/world/contactShade.ts");
+  const results = [];
+  for (const antialias of [false, true]) {
+    const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias });
+    await r.init();
+    r.setSize(512, 256);
+    const composer = new FrameComposer(r);
+    const pass = new ContactShade(r, composer.target);
+    composer.streetPasses.push(pass);
+    const scene = new gpu.Scene();
+    const material = new gpu.MeshBasicMaterial({ color: 0x888888 });
+    const put = (size, at) => {
+      const box = new gpu.Mesh(new gpu.BoxGeometry(...size), material);
+      box.position.set(...at);
+      scene.add(box);
+    };
+    put([200, 1, 200], [0, -0.5, 0]);
+    put([200, 20, 1], [0, 10, -0.5]);
+    // The road's paint, 2.5 cm over the asphalt, and a pole standing 45 cm off the wall.
+    put([1.5, 0.0005, 0.15], [-2, 0.025, 3]);
+    put([0.3, 9, 0.3], [3, 4.5, 0.6]);
+    const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
+    camera.position.set(0, 3, 9);
+    camera.lookAt(0, 0, 2);
+    camera.updateMatrixWorld();
+    const sun = new gpu.DirectionalLight(0xffffff, 0);
+    sun.position.set(0, 600, 0);
+    GRAPHICS.settings.contactShade = "high";
+    pass.update(camera, { sun, sky: new gpu.HemisphereLight(0xffffff, 0x444444, 1), hasShadows: false });
+    composer.begin();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
+    const { width, height, texture } = pass.target;
+    const bytesPerRow = Math.ceil((width * 8) / 256) * 256;
+    const buffer = r.device.createBuffer({
+      size: bytesPerRow * height,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    });
+    const encoder = r.device.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture: r.gpuTexture(texture) }, { buffer, bytesPerRow }, [width, height]);
+    r.device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const halves = new Uint16Array(buffer.getMappedRange());
+    const openAt = (x, y) =>
+      1 - (1 - gpu.DataUtils.fromHalfFloat(halves[(y * bytesPerRow) / 2 + x * 4])) / STRENGTH;
+    const at = (x, y, z) => {
+      const p = new gpu.Vector3(x, y, z).project(camera);
+      return openAt(Math.floor(((p.x + 1) / 2) * width), Math.floor(((1 - p.y) / 2) * height));
+    };
+    const onFloor = (z) => at(0.1, 0, z);
+    const foot = onFloor(0.05);
+    const near = onFloor(0.5);
+    const far = onFloor(2.5);
+    // The picture's bottom corner is bare floor: nothing may darken the picture's edge.
+    const edge = openAt(0, height - 1);
+    // The darkest across the paint and its two edges.
+    const paint = Math.min(...Array.from({ length: 60 }, (_, i) => at(-2, 0, 2.8 + i * 0.008)));
+    const behindPole = at(2.5, 1.2, 0);
+    buffer.destroy();
+    results.push({ antialias, foot, near, far, edge, paint, behindPole });
+  }
+  return results;
+}
+
+/** A lit lamp in the shade of its street keeps its light, dim as it is by day; the wall beside it does not. */
+async function checkLampsShine() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { readPixels } = await import("./src/render/renderer.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { SHINES, UntonemappedBasicMaterial } = await import("./src/render/untonemapped.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { ContactShade } = await import("./src/world/contactShade.ts");
+  const { StreetBounce } = await import("./src/world/streetBounce.ts");
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias: true });
+  await r.init();
+  r.setSize(256, 128);
+  const composer = new FrameComposer(r);
+  const scene = new gpu.Scene();
+  const put = (size, at, material) => {
+    const box = new gpu.Mesh(new gpu.BoxGeometry(...size), material);
+    box.position.set(...at);
+    box.castShadow = true;
+    scene.add(box);
+  };
+  const wall = new gpu.MeshBasicMaterial({ color: 0x888888 });
+  put([200, 1, 200], [0, -0.5, 0], wall);
+  put([12, 40, 200], [-9, 20, 0], wall);
+  put([12, 40, 200], [9, 20, 0], wall);
+  put([6, 40, 1], [0, 20, -4], wall);
+  put([0.6, 0.6, 0.1], [0, 1, -3.4], new UntonemappedBasicMaterial({ color: 0x902010, opacity: SHINES }));
+  const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
+  camera.position.set(0, 1, 2);
+  camera.lookAt(0, 1, -3);
+  camera.updateMatrixWorld();
+  const sun = new gpu.DirectionalLight(0xffffff, 0);
+  sun.position.set(0, 600, 0);
+  const sky = new gpu.HemisphereLight(0xffffff, 0x444444, 1);
+  const shade = new ContactShade(r, composer.target);
+  const bounce = new StreetBounce(r, composer.target, scene);
+  composer.streetPasses.push(bounce, shade);
+  const shots = [];
+  for (const [streetBounce, contactShade] of [
+    ["off", "off"],
+    ["on", "high"],
+  ]) {
+    Object.assign(GRAPHICS.settings, { streetBounce, contactShade });
+    shade.update(camera, { sun, sky, hasShadows: false });
+    bounce.update(camera, { sun, sky, day: 1, street: 0 });
+    composer.begin();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
+    const px = await readPixels(r, composer.toDisplay(composer.target.texture, 256, 128), 256, 128);
+    const at = (x, y) => Array.from(px.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 3));
+    shots.push({ lamp: at(128, 64), wall: at(158, 64) });
+  }
+  return shots;
+}
+
 const preload = `(${observeErrors.toString()})()`;
 const browser = await launch(new URL("assets.html#models/car.glb", base).href, { preload, port: 9433 });
 try {
@@ -257,12 +383,26 @@ try {
     assert.ok(off < 0.03, `${where}: GPU and CPU differ by ${off}`);
     assert.ok(Math.abs(depth - 60) < 0.2, `${where}: the wall 60 m off reads ${depth}`);
   }
+  const shade = await browser.evaluate(`(${checkContactShade.toString()})()`);
+  for (const { antialias, ...open } of shade) {
+    const { foot, near, far, edge, paint, behindPole } = open;
+    const where = `contact shade, ${antialias ? 4 : 1} samples: ${JSON.stringify(open)}`;
+    assert.ok(foot < 0.8 && near > foot + 0.1, where);
+    assert.ok(far > 0.95 && edge > 0.95, where);
+    // Paint is no board lying on the road, and a pole lays no wide band on the wall behind it.
+    assert.ok(paint > 0.95 && behindPole > 0.95, where);
+  }
+  const [plain, shaded] = await browser.evaluate(`(${checkLampsShine.toString()})()`);
+  const lamps = JSON.stringify({ plain, shaded });
+  // The grain moves a pixel by a few steps.
+  assert.ok(Math.abs(plain.lamp[0] - shaded.lamp[0]) < 8, `lamp: ${lamps}`);
+  assert.ok(shaded.wall[0] < plain.wall[0] - 15, `wall by the lamp: ${lamps}`);
   await browser.evaluate(
     `Array.from(document.querySelectorAll("button")).find(b=>b.textContent==="ワイヤーフレーム").click()`,
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify({ ...result, sky, air }) + "\n");
+  process.stdout.write(JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded } }) + "\n");
 } finally {
   await browser.close();
 }

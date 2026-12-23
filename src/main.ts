@@ -281,6 +281,8 @@ import {
 } from "./game/policePatrol";
 import { PursuitDirector } from "./game/pursuitDirector";
 import { isEnforcing } from "./game/pursuitEscalation";
+import { CONTACT_COOLDOWN_MS } from "./game/pursuitLaw";
+import { SPEECH_FALLBACK } from "./game/spatialAudio";
 import { loadPursuitModels, PursuitScene } from "./game/pursuitScene";
 import type { StopSite } from "./game/trafficStop";
 import {
@@ -307,8 +309,11 @@ import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
+import { AutoExposure } from "./world/autoExposure";
 import { LensFlare } from "./world/lensFlare";
+import { ContactShade } from "./world/contactShade";
 import { StreetAir } from "./world/streetAir";
+import { StreetBounce } from "./world/streetBounce";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
@@ -918,13 +923,32 @@ async function main(): Promise<void> {
   const lensFlare = new LensFlare(renderer, scene, bloom);
   // 光の筋と灯りのにじみ: the sun and the lamps in the air of the street.
   const streetAir = new StreetAir(renderer, composer.target);
+  // 隙間の陰: the skylight things standing close keep off each other.
+  const contactShade = new ContactShade(renderer, composer.target);
+  // 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade.
+  const streetBounce = new StreetBounce(renderer, composer.target, scene);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // air takes the light, the lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(streetAir, bloom, lensFlare, blur);
+  // light between the buildings is put right, the gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetBounce, contactShade, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
+  // 明るさの自動調整: the exposure follows the street in the picture, as a camera's does.
+  const autoExposure = new AutoExposure(renderer);
+  composer.streetReaders.push(autoExposure);
+  env.eye = autoExposure;
   const sunDir = new Vector3();
   /** The lights the street passes show, this frame (call before the frame is drawn). */
   const placeLights = () => {
+    streetBounce.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      day: (1 - env.nightFactor) * env.openness,
+      street: vehicle.position().y,
+    });
+    contactShade.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      hasShadows: renderer.shadowMap.enabled,
+    });
     streetAir.update(camera, {
       sun: env.sun,
       hasShadows: renderer.shadowMap.enabled,
@@ -4799,7 +4823,11 @@ async function main(): Promise<void> {
     // orbits over the start, and would show it).
     scene.remove(gallery);
     renderer.setRenderTarget(null);
-    pending.push(cockpit.precompile(renderer, composer, scene, camera.aspect), composer.precompile());
+    pending.push(
+      cockpit.precompile(renderer, composer, scene, camera.aspect),
+      composer.precompile(),
+      autoExposure.precompile(),
+    );
     // What the first violation would build in its frame: the bystanders' phones, the shots' probe.
     if (!isPrewarmOff) pending.push(...prewarmWitnesses());
     try {
@@ -5120,7 +5148,7 @@ async function main(): Promise<void> {
     // as in PR B1 (a scrape is not let off).
     const ridersHurt =
       bicycles?.hurtByBlows(blows, vehicle.chassis, pedestrians, (handle, impact) => {
-        contactCooldown.set(handle, now + 3000);
+        contactCooldown.set(handle, now + CONTACT_COOLDOWN_MS);
         noteTrafficContact(handle, impact.carSpeed * 3.6, impact, true);
       }) ?? [];
     for (const hit of ridersHurt) {
@@ -5173,7 +5201,7 @@ async function main(): Promise<void> {
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
       if (isCoolingDown) return;
-      contactCooldown.set(other, now + 3000);
+      contactCooldown.set(other, now + CONTACT_COOLDOWN_MS);
       const kmh = afterKmh[contactStep];
       // A police unit: was it hit on purpose? (pursuitLaw.ts decides, conservatively.)
       const unit = patrols.find((u) => u.car.chassis.handle === other);
@@ -6541,8 +6569,8 @@ async function main(): Promise<void> {
     if (audio.muted) return;
     const u = localUtterance(i18n.t(key, params));
     if (!u) return;
-    u.rate = 0.95;
-    u.pitch = 0.8;
+    u.rate = SPEECH_FALLBACK.rate;
+    u.pitch = SPEECH_FALLBACK.pitch;
     // speechSynthesis cannot be routed through WebAudio: only its volume follows the distance.
     u.volume = from ? audio.spatial.loudnessAt(from.position, style) : 1;
     speechSynthesis.speak(u);
@@ -6703,10 +6731,12 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(() => pursuitScene.relabel());
   /** The driver's accelerator this frame (pressed while boxed in tells that from stopping). */
   let playerThrottle = 0;
+  /** How far (m) from the car the street a pull-over is judged on may lie. */
+  const STOP_SITE_REACH_M = 15;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
   const stopSite = (): StopSite => {
     const p = vehicle.position();
-    const hit = roadGraph?.nearest(p, 15, isSurfaceStreet) ?? null;
+    const hit = roadGraph?.nearest(p, STOP_SITE_REACH_M, isSurfaceStreet) ?? null;
     const none = { junction: false, crossing: false, noStopping: false, kerbGap: Infinity, rightLane: false };
     if (!hit) return none;
     const { junction, crossing, posted } = noStoppingAt(hit);

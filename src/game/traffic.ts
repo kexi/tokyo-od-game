@@ -796,7 +796,7 @@ export function injuryViolation(victimDeltaVKmh: number): Violation {
 }
 
 /** 危険運転致傷's 特定違反行為 points by the injury's 付加点数 tier (施行令 別表第二). */
-const DANGEROUS_POINTS: Record<number, [number, string]> = {
+export const DANGEROUS_POINTS: Record<number, [number, string]> = {
   3: [45, "治療15日未満"],
   6: [48, "治療15日以上30日未満"],
   9: [51, "治療30日以上3か月未満"],

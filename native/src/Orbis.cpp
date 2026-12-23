@@ -2,6 +2,8 @@
 #include "City.hpp"
 #include "Data.hpp"
 #include "OrbisRules.hpp"
+#include "StreetRules.hpp"
+#include "UtilityPoles.hpp"
 #include <chrono>
 
 namespace tokyo::orbis {
@@ -110,6 +112,42 @@ bool isOneway(const Road& road) {
 }
 float heightAt(const City& city, const Road& road, Point p) {
     return road.deck ? road.height(p) : city.surfaceHeight(p);
+}
+// roadClass.ts hasRoadside: a street on the ground carries street furniture; the expressway's comes with its
+// deck.
+bool hasRoadside(const Road& road) {
+    return !road.deck && road.layer() == 0;
+}
+// The 予告看板 `warning` of the way `way` along `chain`, moved along it to the nearest of CLEAR_STEPS (the
+// steps clearSpot moves a device by) where its foot, out of that piece's carriageway by SIGN_OUT, keeps
+// LANE_CLEAR off every lane at grade (the street audit's test, Automation.cpp auditStreet); none when no step
+// is clear. Why the Mac moves a sign the Web stands as it is (kerbSide): the bundled graph has streets drawn
+// over each other (a 6 m road along 国道131号 at 大森東, its lanes over the trunk's kerb), and a sign
+// standing in their lanes is a wall a car drives into. Why along and not further out: further out is across
+// the other street, where no one driving the device's road reads it; a few metres along, the overlap ends.
+std::optional<Warning> clearSignSpot(const City& city, int chain, float s, int way, const Warning& warning) {
+    const auto& graph = city.graph;
+    const float length = graph.chainSpans[size_t(chain)].length;
+    for (const float step : CLEAR_STEPS) {
+        const float d = s + step;
+        if (d < 1 || d > length - 1)
+            continue;
+        const auto at = chainPoint(graph, chain, d);
+        const auto& road = graph.roads[size_t(at.edge)];
+        const int sign = way * graph.chainOf(at.edge).sign;
+        if (road.lanes(sign) == 0 || !hasRoadside(road))
+            continue;
+        const Point travel = road.direction(sign);
+        const Point p = at.p + left(travel) * (road.width * .5f + SIGN_OUT);
+        if (city.roadGap(p) < tokyo::rules::LANE_CLEAR)
+            continue;
+        auto moved = warning;
+        moved.p = p;
+        moved.travel = travel;
+        moved.y = heightAt(city, road, p);
+        return moved;
+    }
+    return std::nullopt;
 }
 Site siteAt(const City& city, const Entry& entry, int chain, float s, int way) {
     const auto& graph = city.graph;
@@ -235,9 +273,10 @@ vector<Site> planSites(const City& city, std::span<const Entry> entries, float r
 }
 
 vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, std::span<const Site> sites,
-                             float reach) {
+                             float reach, SignFeet* feet) {
     const auto& graph = city.graph;
     vector<Warning> warnings;
+    SignFeet counts;
     for (const auto& entry : entries) {
         if (entry.elevated)
             continue;
@@ -259,11 +298,29 @@ vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, s
             if (!hit)
                 continue;
             const auto& road = graph.roads[size_t(hit->edge)];
-            const Point travel = road.direction(dot(road.direction(), sign.travel) >= 0 ? 1 : -1);
+            const int roadSign = dot(road.direction(), sign.travel) >= 0 ? 1 : -1;
+            const Point travel = road.direction(roadSign);
             const Point p = hit->q + left(travel) * (road.width * .5f + SIGN_OUT);
-            warnings.push_back({p, travel, heightAt(city, road, p), sign.before, entry.id});
+            const Warning warning{p,           travel,   heightAt(city, road, p),
+                                  sign.before, entry.id, hasRoadside(road)};
+            const bool isClear = !warning.roadside || city.roadGap(p) >= tokyo::rules::LANE_CLEAR;
+            if (isClear) {
+                warnings.push_back(warning);
+                continue;
+            }
+            const auto link = graph.chainOf(hit->edge);
+            const auto moved = clearSignSpot(city, link.chain, chainAlong(graph, hit->edge, hit->q),
+                                             roadSign * link.sign, warning);
+            if (!moved) {
+                ++counts.dropped;
+                continue;
+            }
+            ++counts.moved;
+            warnings.push_back(*moved);
         }
     }
+    if (feet)
+        *feet = counts;
     return warnings;
 }
 
@@ -271,7 +328,7 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
     const auto began = std::chrono::steady_clock::now();
     Plan out;
     out.fixed = planSites(city, entries, reach);
-    out.warnings = planWarnings(city, entries, out.fixed, reach);
+    out.warnings = planWarnings(city, entries, out.fixed, reach, &out.signFeet);
     for (const auto& entry : entries) {
         if (distance(entry.p, city.center) > reach)
             continue;
@@ -292,8 +349,157 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
          {"signs", out.warnings.size()},
          {"portable", Json::array()},
          {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
+         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
     return out;
+}
+
+Kit readKit(const Json& extras) {
+    Kit kit;
+    kit.beamY = extras.at("beamY").get<float>();
+    kit.deckTop = extras.at("deckTop").get<float>();
+    kit.postSpacing = extras.at("postSpacing").get<float>();
+    const auto& unit = extras.at("poleUnit");
+    for (size_t i = 0; i < kit.poleUnit.size(); ++i)
+        kit.poleUnit[i] = unit.at(i).get<float>();
+    // A zero spacing would never end the walkway's posts.
+    if (kit.postSpacing <= 0)
+        throw std::runtime_error("orbis.glb's postSpacing must be positive");
+    return kit;
+}
+const char* modelName(Part part) {
+    switch (part) {
+    case Part::Pole:
+        return "OrbisPole";
+    case Part::Beam:
+        return "OrbisBeam";
+    case Part::Post:
+        return "OrbisPost";
+    case Part::Unit:
+        return "OrbisUnit";
+    case Part::PolePost:
+        return "OrbisPolePost";
+    case Part::Sign:
+        return "OrbisSign";
+    }
+    return "OrbisPole";
+}
+float beamLength(const Site& site) {
+    const float far = site.laneEdge - float(site.lanes) * site.laneWidth - BEAM_PAST;
+    return site.kerb + POLE_OUT - far;
+}
+float laneCentre(const Site& site, int lane) {
+    return site.laneEdge - (float(lane) + .5f) * site.laneWidth;
+}
+
+Layout layout(const City& city, const Plan& plan, const Kit& kit) {
+    Layout out;
+    for (size_t index = 0; index < plan.fixed.size(); ++index) {
+        const auto& site = plan.fixed[index];
+        const auto& road = city.graph.roads.at(size_t(site.edge));
+        const bool roadside = hasRoadside(road);
+        const Point toLeft = left(site.travel);
+        const auto piece = [&](Part part, Point p, float y, Point travel, float length = 1) {
+            out.pieces.push_back({part, p, travel, y, length});
+        };
+        const auto post = [&](Point p, Point travel, float foot, float height, float radius) {
+            out.posts.push_back({p, travel, foot, foot + height, radius, index, false, roadside});
+        };
+        const auto unit = [&](Point p, float y, int lane) {
+            piece(Part::Unit, p, y, site.travel);
+            out.strobes.push_back({p, site.travel, y, index, lane});
+        };
+        const bool isGantry = site.kind == Kind::Gantry;
+        if (!isGantry) {
+            const Point base = site.line + toLeft * (site.kerb + POLE_POST_OUT);
+            const float foot = heightAt(city, road, base);
+            piece(Part::PolePost, base, foot, site.travel);
+            post(base, site.travel, foot, POLE_POST_HEIGHT, POLE_POST_RADIUS);
+            const auto [ux, uy, uz] = kit.poleUnit;
+            unit(base - toLeft * ux - site.travel * uz, foot + uy, 0);
+            continue;
+        }
+        const Point base = site.line + toLeft * (site.kerb + POLE_OUT);
+        const float foot = heightAt(city, road, base);
+        piece(Part::Pole, base, foot, site.travel);
+        post(base, site.travel, foot, GANTRY_HEIGHT, GANTRY_RADIUS);
+        const float length = beamLength(site), beamY = foot + kit.beamY;
+        piece(Part::Beam, base, beamY, site.travel, length);
+        // Counted in whole posts. Why not the Web's x += postSpacing: a float loop counter drifts (and
+        // clang-tidy refuses it); x = POST_INSET + k × spacing is the same posts.
+        for (int k = 0;; ++k) {
+            const float x = POST_INSET + float(k) * kit.postSpacing;
+            if (x >= length - POST_INSET)
+                break;
+            piece(Part::Post, base - toLeft * x, beamY, site.travel);
+        }
+        piece(Part::Post, base - toLeft * (length - POST_END), beamY, site.travel);
+        // On a two-way road the far side is the oncoming traffic: the second pole stands only across a
+        // one-way carriageway.
+        const bool isPortal = site.oneway && length > PORTAL_SPAN;
+        if (isPortal) {
+            const Point far = site.line - toLeft * (site.kerb + POLE_OUT);
+            piece(Part::Pole, far, foot, -site.travel);
+            post(far, -site.travel, foot, GANTRY_HEIGHT, GANTRY_RADIUS);
+        }
+        for (int lane = 0; lane < site.lanes; ++lane)
+            unit(site.line + toLeft * laneCentre(site, lane), beamY + kit.deckTop, lane);
+    }
+    for (const auto& sign : plan.warnings) {
+        out.pieces.push_back({Part::Sign, sign.p, sign.travel, sign.y, 1});
+        out.posts.push_back({sign.p, sign.travel, sign.y, sign.y + SIGN_HEIGHT, SIGN_RADIUS, std::nullopt,
+                             true, sign.roadside});
+    }
+    return out;
+}
+
+void install(City& city, const Kit& kit) {
+    const auto began = std::chrono::steady_clock::now();
+    auto& plan = city.orbis;
+    plan.layout = layout(city, plan, kit);
+    auto& street = city.street;
+    int reserved = 0, walled = 0, inLanes = 0;
+    for (const auto& post : plan.layout.posts) {
+        // A device's pole the lanes of another street reach (the signs keep off them, planWarnings): no wall,
+        // which a car on that street would drive into. Why not move it as a sign: the beam and the camera
+        // line hang off it. None of the bundled devices' poles does (drive-tests); the count tells if one
+        // does.
+        const bool isInLanes = post.roadside && city.roadGap(post.p) < tokyo::rules::LANE_CLEAR;
+        inLanes += int(isInLanes);
+        if (post.roadside) {
+            street.feet.add(int(street.posts.size()), post.p, post.p);
+            street.posts.push_back(
+                {post.p, -post.travel, post.foot, post.top, post.sign ? "orbisSign" : "orbisPole"});
+            ++reserved;
+        }
+        // The Web leaves out the collider of a pole reaching an expressway deck over it (deckOverhead.ts): a
+        // car on the deck would stop on its top. Not the same test: the Web asks for the decks' surfaces
+        // within their carriageway + MAX_MARGIN (1.5 m) above foot − 0.5, so a device's pole on its own deck
+        // loses its collider too; City::ceiling is the underside of a viaduct (parapet included, no margin),
+        // a rail span or a roof strictly above the foot, so a pole on its deck keeps its walls and one under
+        // a railway girder or an overhanging roof loses them (a car on the street there drives through it).
+        // Why not port deckOverhead.ts: a pole on its deck with no walls is one a car on that deck drives
+        // through, and none of the bundled devices stands under a girder or a roof (drive-tests).
+        const float roof = city.ceiling(post.p);
+        const bool isIntoDeck = roof > post.foot && roof < post.top;
+        if (isIntoDeck || isInLanes)
+            continue;
+        // An octagon whose sides touch the post, sunk as deep as the 電柱's: the walls stop every car and
+        // walker (Collision.cpp). Why not a round obstacle as the Web's cylinder: the City has walls only.
+        const float corner = post.radius / std::cos(pi / 8);
+        for (int k = 0; k < 8; ++k) {
+            const Point a = post.p + heading(pi / 8 + float(k) * pi / 4) * corner;
+            const Point b = post.p + heading(pi / 8 + float(k + 1) * pi / 4) * corner;
+            city.addWall(a, b, post.foot - poles::SUNK, post.top, Struck::Post);
+        }
+        ++walled;
+    }
+    const auto spent = std::chrono::steady_clock::now() - began;
+    log("orbis_stood",
+        {{"pieces", plan.layout.pieces.size()},
+         {"strobes", plan.layout.strobes.size()},
+         {"orbisPosts", {{"reserved", reserved}, {"walled", walled}, {"inLanes", inLanes}}},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
 }
 
 std::optional<int> crossing(const Site& site, Point prev, Point cur) {

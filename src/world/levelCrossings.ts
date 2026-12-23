@@ -12,7 +12,7 @@ import {
 import { log } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
 import { reanchorBody } from "../physics/reanchor";
-import { UntonemappedBasicMaterial } from "../render/untonemapped";
+import { SHINES, UntonemappedBasicMaterial } from "../render/untonemapped";
 import { CROSSING_GEAR, CROSSING_LAYOUT } from "./levelCrossingAssumptions";
 import type { CrossingState } from "./levelCrossingCycle";
 import { pointOn, type PlaceCounts, type PlacedCrossing } from "./levelCrossingPlace";
@@ -64,7 +64,7 @@ const STILL_PARTS = [
 type CrossingPart = (typeof STILL_PARTS)[number] | "CrossingArm" | "CrossingLens";
 /** m of track in the model CrossingTrack. */
 const TRACK_BAY = 0.6;
-const lensMaterial = new UntonemappedBasicMaterial();
+const lensMaterial = new UntonemappedBasicMaterial({ opacity: SHINES });
 
 export class LevelCrossings {
   private readonly instances = new RoadInstances();

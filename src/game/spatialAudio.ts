@@ -80,6 +80,12 @@ const LOOKAHEAD = 0.12; // s: crosswalk calls are scheduled this far ahead of th
 
 type Placement = { ref: number; rolloff: number; range: number };
 
+/**
+ * The speechSynthesis fallback for an officer's line (main.ts officerSay): its rate and pitch, and how
+ * much over the panner's level loudnessAt puts it (the browser's voice is quieter than the PCM ones).
+ */
+export const SPEECH_FALLBACK = { rate: 0.95, pitch: 0.8, boost: 1.6 } as const;
+
 // Street scale: refDistance is where the level is the nominal one, range where it is dropped.
 const PLACE = {
   siren: { ref: 20, rolloff: 0.8, range: 900 },
@@ -607,7 +613,7 @@ export class SpatialAudio {
     const d = Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z);
     if (d > place.range) return 0;
     const loss = this.inside ? dbToGain(cabinAcoustics(this.windowOpen).insulationDb) : 1;
-    return Math.min(1, inverseGain(d, place.ref, place.rolloff) * loss * 1.6);
+    return Math.min(1, inverseGain(d, place.ref, place.rolloff) * loss * SPEECH_FALLBACK.boost);
   }
 
   /** What is playing and from where (for the dev hook and headless checks). */
