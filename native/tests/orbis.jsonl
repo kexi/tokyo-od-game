@@ -9,8 +9,16 @@
 {"op":"expect","path":"/orbis/signs","gte":1}
 {"op":"expect","path":"/orbis/portable","eq":0}
 {"op":"inspect","orbis":true,"radius":500,"requestId":"daini-keihin-sites"}
+{"op":"inspect","streetAudit":true,"radius":200,"limit":5,"requestId":"daini-keihin-posts"}
 {"op":"warp","lat":35.62365,"lon":139.66155,"layer":"ground","requestId":"komazawa"}
 {"op":"expect","path":"/orbis/fixed","gte":2}
+{"op":"warp","lat":35.74935,"lon":139.68002,"layer":"ground","bearing":49,"requestId":"kannana"}
+{"op":"expect","path":"/orbis/nearest/siteId","eq":11135957561}
+{"op":"expect","path":"/orbis/nearest/kind","eq":"pole"}
+{"op":"inspect","orbis":true,"radius":100,"requestId":"kannana-pole"}
+{"op":"warp","lat":35.567777,"lon":139.735755,"layer":"ground","bearing":165,"requestId":"omorihigashi"}
+{"op":"inspect","orbis":true,"radius":40,"requestId":"omorihigashi-sign"}
+{"op":"inspect","streetAudit":true,"radius":40,"limit":5,"requestId":"omorihigashi-posts"}
 {"op":"warp","start":0,"requestId":"tokyo-station"}
 {"op":"expect","path":"/orbis/fixed","eq":0}
 {"op":"expect","path":"/orbis/nearest","eq":null}

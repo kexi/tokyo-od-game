@@ -5,6 +5,7 @@
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "OrbisRules.hpp"
 #include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
@@ -809,6 +810,20 @@ class Builder {
                                  page + uint32_t(i));
         }
     }
+    // The オービス and their 予告看板 as City::orbis laid them out (orbis.ts build), drawn as far as the
+    // guide boards. One model at a time, as the 電柱 (objectsFor finds a model's group once per run). The
+    // strobe windows are not props: objectsFor gives each its own colour.
+    void orbisDevices() {
+        const auto& pieces = city.orbis.layout.pieces;
+        for (size_t part = 0; part < orbis::partCount; ++part)
+            for (const auto& piece : pieces) {
+                if (piece.part != orbis::Part(part))
+                    continue;
+                const auto m = resize(facingTraffic(piece.p, piece.y, piece.travel), piece.length, 1, 1);
+                prop(orbis::modelName(piece.part), m, piece.p, orbis::rules::GANTRY_HEIGHT + piece.length,
+                     510);
+            }
+    }
     // 電柱 (src/world/utilityPoles.ts): within LOD_near of the eye the pole with its band, transformer
     // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
     // Why not bake the far poles into the chunks: they would overlap the near parts at every distance
@@ -1435,6 +1450,7 @@ class Builder {
         for (const auto& b : city.buildings)
             building(b);
         streetFixtures();
+        orbisDevices();
         utilityPoles();
         polePosters();
         wires();
