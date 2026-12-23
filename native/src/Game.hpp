@@ -523,6 +523,7 @@ struct Game {
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    float busLaneHeld() const { return busLaneLaw.laneHeldFor(seconds); }
     bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
@@ -828,6 +829,10 @@ struct Game {
     Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
     // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
     float keepBehind() const;
+    // The autopilot's speed that keeps the 専用通行帯 from counting it (∞: not counted where it is).
+    float keepOutOfBusLane() const;
+    // The route the 専用通行帯 rule reads 左折の準備 on (checkBusLanes), none without one.
+    const Route* busLaneRoute() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.

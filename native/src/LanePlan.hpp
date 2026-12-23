@@ -127,6 +127,11 @@ bool inBusLane(const Graph& graph, const Match& m, Point facing, int code, RuleC
 // within JUNCTION_M, or the route's next turn within LEFT_TURN_PREP_M and to the left.
 bool turningLeftSoon(const Graph& graph, const Match& m, Point p, Point facing, const Route* route,
                      float routeAt);
+// Where the 専用通行帯 rule counts the car whatever its speed: in the leftmost lane of a 1112 in force
+// (inBusLane) and not 左折の準備. BusLaneLaw judges with it, and the autopilot keeps to BUS_LANE_MIN_KMH
+// there (Game::pilot), so the two cannot read the place apart.
+bool countedInBusLane(const Graph& graph, const Match& m, Point p, Point facing, RuleClock at,
+                      const Route* route, float routeAt);
 // A bus of the traffic (busPriority.ts: every traffic bus is a 路線バス等): its centre and heading.
 struct BusSeen {
     Point p, forward;
@@ -156,6 +161,8 @@ class BusLaneLaw {
         lane.reset();
         priority.reset();
     }
+    // How long the 専用通行帯's condition has held at `now`; 0 while it does not.
+    float laneHeldFor(float now) const { return lane.heldFor(now); }
 
   private:
     HeldTimer lane, priority;

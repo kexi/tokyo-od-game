@@ -6202,8 +6202,10 @@ int main(int argc, char** argv) try {
     Trace::begin({}, root, mode);
     const Catalog catalog(root);
     if (trips) {
+        const bool timed = argc >= 7 && *argv[6] != '\0';
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 80,
-                        argc >= 6 ? std::atoi(argv[5]) : 1);
+                        argc >= 6 ? std::atoi(argv[5]) : 1,
+                        timed ? std::optional<float>(std::strtof(argv[6], nullptr)) : std::nullopt);
         Trace::end(0);
         return 0;
     }

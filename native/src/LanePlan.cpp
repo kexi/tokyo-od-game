@@ -982,6 +982,14 @@ bool turningLeftSoon(const Graph& graph, const Match& m, Point p, Point facing, 
     return false;
 }
 
+bool countedInBusLane(const Graph& graph, const Match& m, Point p, Point facing, RuleClock at,
+                      const Route* route, float routeAt) {
+    const bool isInLane = inBusLane(graph, m, facing, rules::busLaneCode, at);
+    if (!isInLane)
+        return false;
+    return !turningLeftSoon(graph, m, p, facing, route, routeAt);
+}
+
 bool busBehind(Point car, Point facing, std::span<const BusSeen> buses) {
     const Point side = left(facing);
     return std::any_of(buses.begin(), buses.end(), [&](const BusSeen& bus) {
@@ -999,7 +1007,7 @@ BusLaneLaw::Events BusLaneLaw::step(const Graph& graph, const BusLaneSample& s,
     const auto& m = s.road;
     const bool isLeftSoon = turningLeftSoon(graph, m, s.p, s.facing, s.route, s.routeAt);
     const bool isInLane =
-        s.kmh > law::busLaneMinKmh && !isLeftSoon && inBusLane(graph, m, s.facing, rules::busLaneCode, s.at);
+        s.kmh > law::busLaneMinKmh && countedInBusLane(graph, m, s.p, s.facing, s.at, s.route, s.routeAt);
     const bool isInPriority = s.kmh > law::busPriorityMinKmh && !isLeftSoon &&
                               inBusLane(graph, m, s.facing, rules::busPriorityCode, s.at);
     const bool isBusBehind = isInPriority && busBehind(s.p, s.facing, buses);

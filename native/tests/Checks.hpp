@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 
 namespace tokyo {
@@ -43,9 +44,10 @@ void checkGround(const tokyo::Catalog& catalog);
 void checkGroundSurface(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
-// `firstTrip` of each departure on: the ones before are drawn and not driven.
+// `firstTrip` of each departure on: the ones before are drawn and not driven. At `hour` (the rules in force
+// then, such as the 路線バス等専用通行帯 of 7:00–9:30), 13:00 without one.
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
-                     int firstTrip = 1);
+                     int firstTrip = 1, std::optional<float> hour = {});
 void checkPoles();
 // The made-up chains' fronts, signs and canopies, their pages and a City's walls (ChainSpots.cpp).
 void checkChainSpots(const tokyo::Catalog& catalog, const tokyo::Assets& assets);

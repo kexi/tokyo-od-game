@@ -527,20 +527,17 @@ void Game::checkLaneUse(const Match& m) {
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
 }
-void Game::checkBusLanes(const Match& m) {
+const Route* Game::busLaneRoute() const {
     // The route to the destination, as checkLaneUse reads it (busLane.ts reads the navigation's route), and
     // the autopilot's way with no destination while it drives it: its plan moves back into the leftmost lane
     // LEFT_TURN_PREP_M before a left turn (Graph::follow's `busLanesAt`), 左折の準備 there. Why not that
     // way once let go: it stays until the next plan, and `along` no longer moves on it (checkLaneUse).
     const bool guided = (mission || automatic) && !guide.route.empty();
-    const BusLaneSample sample{m,
-                               driver.car.p,
-                               direction(),
-                               driver.speed * 3.6f,
-                               seconds,
-                               ruleClock(),
-                               guided ? &guide.route : nullptr,
-                               guide.along};
+    return guided ? &guide.route : nullptr;
+}
+void Game::checkBusLanes(const Match& m) {
+    const BusLaneSample sample{m,       driver.car.p, direction(),    driver.speed * 3.6f,
+                               seconds, ruleClock(),  busLaneRoute(), guide.along};
     vector<BusSeen> buses;
     for (const auto& other : traffic.cars) {
         const bool isBus = other.pose.model == "bus";
@@ -931,6 +928,8 @@ namespace {
 constexpr float pilotNose = 2.16f;
 // How often the pilot looks ahead for walls (speedPastWalls).
 constexpr int lookTicks = Game::frequency / 10;
+// How far (m/s) under a speed the law reads the pilot aims, for the car overshooting the speed it is given.
+constexpr float underLimit = .31f;
 } // namespace
 float Game::stopAhead() const {
     for (const auto& entry : guide.lines) {
@@ -1116,6 +1115,24 @@ float Game::keepBehind() const {
     }
     return cap;
 }
+// 路線バス等専用通行帯 (第20条の2第1項): where the rule counts the car in the leftmost lane
+// (countedInBusLane), the autopilot keeps to BUS_LANE_MIN_KMH, which the rule does not count, until it is
+// across in lane 1. The lane plan takes lane 1 there (RouteLanes::busLanesAt), but it starts the move where
+// the car is: setting off from the kerb, the plan's slope leaves 16–17.5 m counted in the leftmost lane,
+// 2.26 s with the way clear and over BUS_LANE_HELD_MS behind a car pulling away slowly (the b10 review: a car
+// at 10 km/h 10 m ahead held it 4.5 s). Why not a plan that leaves the lane sooner: the slope is the move the
+// lane-change checks allow, and a car ahead sets the speed whatever the plan. Why not hold back only once the
+// time has nearly run: slowing from speed takes most of the 3 s itself. The Web's autopilot keeps to the
+// leftmost lane and is booked there (knowledge/mac-bus-lane-law.md).
+float Game::keepOutOfBusLane() const {
+    const Point facing = direction();
+    const auto m = lawRoad(driver.car.p, facing);
+    const bool counted =
+        countedInBusLane(city->graph, m, driver.car.p, facing, ruleClock(), busLaneRoute(), guide.along);
+    if (!counted)
+        return std::numeric_limits<float>::infinity();
+    return law::busLaneMinKmh / 3.6f - underLimit;
+}
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
     // belt fastened the same way, so taking it off with the pilot on does not leave it off.
@@ -1135,7 +1152,8 @@ void Game::pilot(float dt) {
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f, keepBehind()});
+    const float wanted = std::min(
+        {request, safe, limit > 0 ? limit / 3.6f - underLimit : 6.5f, keepBehind(), keepOutOfBusLane()});
     const bool look = ticks % lookTicks == 0;
     if (look)
         wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();

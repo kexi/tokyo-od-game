@@ -2,8 +2,10 @@
 #include "Game.hpp"
 #include "Tiles.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 
 using namespace tokyo;
@@ -56,6 +58,8 @@ float heldTime(const string& id) {
         return law::keepLeftHeldS;
     if (id == "laneUse")
         return law::laneUseHeldMs / 1000;
+    if (id == "busLane")
+        return law::busLaneHeldMs / 1000;
     return law::slowHeldMs / 1000;
 }
 
@@ -137,8 +141,9 @@ bool nextTurnRight(const Route& route, float s) {
     return false;
 }
 
-void depart(Game& game, Point start, Point dir, Point goal, int weather) {
+void depart(Game& game, Point start, Point dir, Point goal, int weather, std::optional<float> hour) {
     game.prefs.weather = weather;
+    game.prefs.clock = hour;
     game.prefs.traffic = false;
     game.prefs.rules = true;
     game.prefs.muted = true;
@@ -154,16 +159,18 @@ bool planned(const Game& game) {
     return game.automatic && !game.guide.route.empty();
 }
 // Whether the trip counts as one, without driving it.
-bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal,
+            std::optional<float> hour) {
     Game game(catalog, city);
-    depart(game, start, dir, goal, weathers[0].setting);
+    depart(game, start, dir, goal, weathers[0].setting, hour);
     return planned(game);
 }
 
-Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
+Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather,
+              std::optional<float> hour) {
     Outcome result;
     Game game(catalog, city);
-    depart(game, start, dir, goal, weather);
+    depart(game, start, dir, goal, weather, hour);
     if (!planned(game))
         return result;
     result.started = true;
@@ -217,8 +224,9 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
         const std::pair<const char*, float> held[] = {
-            {"speed", holds.speed},       {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
-            {"keepLeft", holds.keepLeft}, {"slow", holds.slow},       {"laneUse", game.laneUseHeld()}};
+            {"speed", holds.speed},         {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
+            {"keepLeft", holds.keepLeft},   {"slow", holds.slow},       {"laneUse", game.laneUseHeld()},
+            {"busLane", game.busLaneHeld()}};
         rightLaneM = game.laneUseRightLane() ? rightLaneM + game.driver.groundSpeed() * dt : 0;
         const bool isFurther = rightLaneM > result.rightLaneM;
         if (isFurther) {
@@ -316,7 +324,8 @@ constexpr FixedTrip fixedTrips[] = {
 // after those. A change tuned on some trips is tried on later ones (`firstTrip`;
 // knowledge/mac-accident-law.md). slowRoadTrips counts the trips whose route runs on a 徐行 road: on the
 // saved surveys none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
-void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip) {
+void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip,
+                     std::optional<float> hour) {
     Stream stream(catalog, tiles, true);
     // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
     // longest each one's condition held over every trip, with where.
@@ -431,7 +440,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                       << '\n';
             continue;
         }
-        const City city(catalog, place.p, std::move(data), 780, 1);
+        // The rules of `hour` (prefs.clock and the city's rulesAt alike), 13:00 when none is given.
+        const int minutes = hour ? int(std::lround(*hour * 60)) : 780;
+        const City city(catalog, place.p, std::move(data), minutes, 1);
         const auto& graph = city.graph;
         vector<int> usable;
         for (size_t i = 0; i < graph.roads.size(); ++i) {
@@ -455,12 +466,12 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             const Point dir = from.direction(sign);
             const bool before = done + 1 < firstTrip;
             if (before) {
-                done += starts(catalog, city, p, dir, goal);
+                done += starts(catalog, city, p, dir, goal, hour);
                 continue;
             }
             bool counted = false;
             for (const auto& weather : weathers) {
-                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                const auto run = drive(catalog, city, p, dir, goal, weather.setting, hour);
                 if (!run.started)
                     break;
                 if (!counted) {
@@ -493,7 +504,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             const Point p = project(fixed.lon, fixed.lat), goal = project(fixed.goalLon, fixed.goalLat);
             const Point dir = heading(float((180. - fixed.bearing) * rad));
             for (const auto& weather : weathers) {
-                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                const auto run = drive(catalog, city, p, dir, goal, weather.setting, hour);
                 const string trip = string("the fixed trip ") + fixed.name;
                 require(run.started, (trip + " is planned").c_str());
                 ++fixedRuns;
@@ -528,6 +539,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     {"trips", trips},
                     {"slowRoadTrips", slowRoadTrips},
                     {"fixedTripRuns", fixedRuns},
+                    {"hour", hour ? Json(*hour) : Json(nullptr)},
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
