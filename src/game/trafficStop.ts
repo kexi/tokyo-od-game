@@ -125,7 +125,9 @@ export const SHOT_PATROL_S = 3.2;
 export const OFFICER_WALK_SPEED = 1.3;
 /** The officer's door to the driver's window, roughly (patrol car 7.5 m behind). */
 export const WALK_M = 7.2;
-export const SHOT_WALK_S = WALK_M / OFFICER_WALK_SPEED + 0.6;
+/** The shot holds this long after the officer reaches the window. */
+export const WALK_SETTLE_S = 0.6;
+export const SHOT_WALK_S = WALK_M / OFFICER_WALK_SPEED + WALK_SETTLE_S;
 export const FAREWELL_S = 3.5;
 
 export type StopPhase = "patrolShot" | "walk" | "window" | "farewell" | "done";

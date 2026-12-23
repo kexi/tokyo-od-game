@@ -1,4 +1,4 @@
-# 行政処分 (src/game/sanctions.ts SUSPENSION, SHORTENED and DISQUALIFICATION): the days of suspension per
+# 行政処分 (src/game/sanctions.ts SUSPENSION, SHORTENED and REVOCATION_YEARS): the days of suspension per
 # 累積点数 and 前歴, the days a 停止処分者講習 takes off, and the years of a revocation. The 6 and 15 the
 # HUD once wrote out are checked against src/game/traffic.ts SUSPENSION_POINTS and REVOCATION_POINTS.
 read_rules(sanctionTs game/sanctions)
@@ -85,13 +85,25 @@ string(APPEND sanctionHeader
     "struct Shortened {\n    int days, off;\n};\n"
     "inline constexpr Shortened shortened[] = {${shortenedRows}};\n")
 
-string(REGEX MATCH "export const DISQUALIFICATION = [{] baseYears: ([0-9]+), priorCap: ([0-9]+) [}] as const;" found "${sanctionTs}")
+# REVOCATION_YEARS, the 欠格期間 by 前歴 (the last for every 前歴 past it, as decideSanction indexes it):
+# read whole, every comma-separated number counted.
+string(REGEX MATCH "\nconst REVOCATION_YEARS = [[]([0-9, ]+)[]];" found "${sanctionTs}")
 if(NOT found)
-    message(FATAL_ERROR "Cannot read DISQUALIFICATION from src/game/sanctions.ts")
+    message(FATAL_ERROR "Cannot read REVOCATION_YEARS from src/game/sanctions.ts")
 endif()
+set(revocationBody "${CMAKE_MATCH_1}")
+string(REGEX MATCHALL "[0-9]+" revocationYears "${revocationBody}")
+string(REGEX REPLACE "[^,]" "" revocationCommas "${revocationBody}")
+string(LENGTH "${revocationCommas}" revocationCommaCount)
+list(LENGTH revocationYears revocationCount)
+math(EXPR revocationExpected "${revocationCommaCount} + 1")
+if(NOT revocationCount EQUAL revocationExpected)
+    message(FATAL_ERROR "Cannot read every entry of REVOCATION_YEARS in src/game/sanctions.ts")
+endif()
+string(REPLACE ";" ", " revocationRow "${revocationYears}")
 string(APPEND sanctionHeader
-    "// sanctions.ts DISQUALIFICATION: a revocation's 欠格期間 is baseYears + min(前歴, priorCap) years.\n"
-    "inline constexpr int baseYears = ${CMAKE_MATCH_1}, priorCap = ${CMAKE_MATCH_2};\n")
+    "// sanctions.ts REVOCATION_YEARS: a revocation's 欠格期間 by 前歴, the last for every 前歴 past it.\n"
+    "inline constexpr int revocationYears[] = {${revocationRow}};\n")
 
 string(REGEX MATCH "export const DAYS_PER_YEAR = ([0-9]+);" found "${sanctionTs}")
 if(NOT found)

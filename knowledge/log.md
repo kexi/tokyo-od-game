@@ -3,6 +3,8 @@
 ## 2026-12-23
 
 - **Creation**: [Mac 版の違反の記録と運転のアドバイス](mac-violation-records.md)（② 02-3）。traffic.ts の Detector・ViolationStatus、violationStore.ts の KEEP と括り出した SAVE_INTERVAL_MS、law.ts の WEEKDAYS、drivingTips.ts の TIPS を RecordRules.cmake で読み、違反の記録の画面・履歴の保存・1 日の終わりのアドバイスを移した。[行政処分と 1 日の終わり](mac-licence-sanctions.md) の「アドバイス・違反の記録」の行を更新。
+- **Correction**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)。main の ③ B1 が欠格年数を `REVOCATION_YEARS = [1, 2, 3]` として PursuitRules.cmake で読むようになったので、② 02-2 の `DISQUALIFICATION` をやめ、SanctionRules.cmake も同じ表を読むようにした（値は同じ）。
+- **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
 - **Update**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2 のレビュー対応）。停止中は Web の main.ts isDriving と同じく走行中の法令の検査を止めた（Web では無免許運転が計上されないことの申し送り、携帯電話・事故が残りの停止日数を上書きしうるのは Web と同じで判断待ち）。1 日の終わりを開いた直後 0.5 秒のクリックを受け付けない理由、DAYS_PER_YEAR、cmake の数の照合、`day_end_drawn` を足した。
 - **Creation**: [Mac 版の行政処分と 1 日の終わり](mac-licence-sanctions.md)（② 02-2）。sanctions.ts の表と欠格年数を名前付きにして SanctionRules.cmake で読み、ja.ts の文言を WordingRules.cmake で読む。NextDay を 1 日の終わり → 翌日への 2 段にし、点数は処分の執行でだけ 0、前歴と停止日数を保存。計画と違った所（列挙の末尾、Record.day の代わりに Game::days、携帯電話の冷却 30 秒）と Web と違う所（その場の執行、course の記録、全件検挙）。
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。
