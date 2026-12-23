@@ -4,7 +4,7 @@ import { classifyTurn, type Turn } from "./navigation";
 /**
  * 合図 (道路交通法 第53条): a turn or a lane change needs the indicator for its side to have been on
  * within the last SIGNAL_RECENT_MS (it cancels itself as the wheel comes back, so "on now" is too
- * strict). main.ts judges a turn 25 m past the junction, a lane change as it is counted.
+ * strict). A turn is judged 25 m past the junction (junctionTurn.ts), a lane change as it is counted.
  *
  * All times are the game's clock (frameClock.ts gameStep), the one the car moves by. Why not the
  * wall clock (as before): at frames over MAX_FRAME_S the car covers a sixth of the road in the
@@ -39,13 +39,13 @@ export function isSignalOmitted(side: SignalSide | null, now: number, memory: In
   return now - memory[side] > SIGNAL_RECENT_MS;
 }
 
-/** A turn at a junction is judged this far past the junction's node (main.ts). */
+/** A turn at a junction is judged this far past the junction's node (junctionTurn.ts). */
 export const TURN_JUDGED_M = 25;
 
-/** A junction is watched (TurnWatch) from this far before its node, along the street (m, main.ts). */
+/** A junction is watched (TurnWatch) from this far before its node, along the street (m, junctionTurn.ts). */
 export const TURN_WATCH_M = 20;
 
-/** The watch starts only while the car runs along the street: |forward · street| above this (main.ts). */
+/** The watch starts only while the car runs along the street: |forward · street| above this (junctionTurn.ts). */
 export const TURN_WATCH_ALIGN = 0.7;
 
 /** A lane is counted for the 合図 of a lane change only above this speed (km/h, main.ts). */
@@ -55,8 +55,8 @@ export const LANE_COUNT_KMH = 15;
 export const SIGNAL_COOLDOWN_MS = 15000;
 
 /**
- * A junction the car is going through (main.ts turnAt): the approach's direction, the node, and
- * when the watch began (game ms, 20 m before the node).
+ * A junction the car is going through (junctionTurn.ts JunctionTurns): the approach's direction, the
+ * node, and when the watch began (game ms, 20 m before the node).
  */
 export type TurnWatch = { tIn: Vector3; node: Vector3; since: number };
 

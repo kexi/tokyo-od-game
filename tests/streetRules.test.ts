@@ -1,6 +1,7 @@
 import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
+import { JunctionTurns } from "../src/game/junctionTurn";
 import { RuleEngine, streetRules, type RuleControl } from "../src/rules/engine";
 import type { HornRule } from "../src/rules/street/horn";
 import { LaneChangeRule } from "../src/rules/street/laneChange";
@@ -107,12 +108,15 @@ function drive(
   let prev: Vector3 | null = null;
   let now = opts.start ?? 10_000;
   let hornAt = -Infinity;
+  const junctions = new JunctionTurns();
   for (const s of steps) {
     if (s.horn) hornAt = now;
     const car = at(s.x, s.y);
     const forward = (s.forward ?? NORTH).clone();
     const hit = graph.nearest(car, 30);
     const road = hit && Math.abs(hit.lateral) < hit.seg.line.width / 2 + 1.5 ? hit : null;
+    if (prev === null || prev.distanceTo(car) >= 30) junctions.reset();
+    junctions.step(graph, road, car, forward, now);
     const ctx: RuleContext = {
       now,
       clock,
@@ -129,6 +133,7 @@ function drive(
       limit: road ? speedLimit(road.seg) : null,
       limitKind: road ? road.seg.limitKind : null,
       isTurning: s.isTurning ?? false,
+      movementFrom: (seg, dir) => junctions.movementFrom({ seg, dir }),
       route: null,
       routeAt: 0,
       others: s.others ?? [],
@@ -338,6 +343,57 @@ describe("指定通行区分違反 (第35条第1項)", () => {
     ];
     const events = drive(t.graph, engine(), steps, { applied: { laneUse: [use] } });
     expect(kinds(events)).toEqual(["laneDirection"]);
+  });
+});
+
+describe("指定通行区分違反 and the street's own curve past the junction", () => {
+  // North over a side street at y = 0; the main street then curves left by 60° 18 m further.
+  const curved = () =>
+    new RoadGraph(
+      [
+        line(
+          [
+            [0, -300],
+            [0, 0],
+          ],
+          7,
+        ),
+        line(
+          [
+            [0, 0],
+            [0, 18],
+            [-69.3, 58],
+          ],
+          7,
+        ),
+        line(
+          [
+            [0, 0],
+            [100, 0],
+          ],
+          4,
+        ),
+      ],
+      frame,
+    );
+  const drivenBy = (lanes: LaneUse["lanes"]) => {
+    const graph = curved();
+    const seg = graph.nearest(at(0, -150), 3)!.seg;
+    const dir = seg.pts[seg.pts.length - 1].z < seg.pts[0].z ? 1 : -1;
+    const use: LaneUse = { seg, dir, node: dir === 1 ? seg.to : seg.from, lanes, source: "osm" };
+    const onward = at(-0.866, 0.5).sub(at(0, 0)).normalize();
+    const steps: Step[] = [...north(0, -60, 18, 25)];
+    for (let d = 1; d < 30; d += 1.4)
+      steps.push({ x: -d * 0.866, y: 18 + d * 0.5, kmh: 25, forward: onward });
+    return kinds(drive(graph, engine(), steps, { applied: { laneUse: [use] } }));
+  };
+
+  it("is not booked for following the curve from a lane marked straight on", () => {
+    expect(drivenBy([["through"]])).toEqual([]);
+  });
+
+  it("is booked for going straight over from a lane marked left only", () => {
+    expect(drivenBy([["left"]])).toEqual(["laneDirection"]);
   });
 });
 
