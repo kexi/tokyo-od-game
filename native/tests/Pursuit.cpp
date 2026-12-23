@@ -192,6 +192,13 @@ void checkEscalation() {
     require(!ends(run(covered, ESCAPE_HOLD_S_2 - 1, far), End::escaped),
             "the area is held for ESCAPE_HOLD_S[2]");
     require(ends(run(covered, 2, far), End::escaped), "and then the driver is away");
+    Escalation recount;
+    run(recount, STAGE_AT_2 + 0.1, going());
+    run(recount, 2, far);
+    run(recount, 0.3, going());
+    require(!ends(run(recount, ESCAPE_HOLD_S_2 - 1, far), End::escaped),
+            "a unit back within LOST_M starts the hold afresh");
+    require(ends(run(recount, 2, far), End::escaped), "and the full hold out of sight after it ends it");
 
     Escalation watched;
     run(watched, STAGE_AT_3 + 1, going());
@@ -1339,11 +1346,20 @@ void checkChase(const Catalog& catalog) {
                     game.pendingPoints() ==
                         charge(law::Kind::signal).points + charge(law::Kind::seatBelt).points,
                 "got away: the plate was read, so the records wait for the post");
-        require(log.rows("pursuit_criminal").size() == 1 && !game.police.enforcing(),
+        require(log.rows("pursuit_criminal").size() == 1 && !game.police.dealing() &&
+                    game.police.unit(game.police.units.front().car)->state == Police::State::cruising,
                 "the change is logged once and the units go back on patrol");
+        require(game.police.identify && game.police.identify->left == IDENTIFY_S_plain &&
+                    game.police.enforcing(),
+                "the driver is named IDENTIFY_S.plain later (no Y on the Mac), and the police are busy "
+                "until then (pursuitDirector.ts busy)");
         game.keys = {};
         game.keys.handbrake = true;
+        game.police.identifyNow();
         run(game, .5f);
+        require(!game.police.identify && !game.police.enforcing() &&
+                    game.ticket(red)->status == Status::Notice && game.record.points == 0,
+                "named: a signal and a seat belt are no arrest case, so they still wait for the post");
         game.action(Action::NextDay);
         require(game.screen == Screen::DayEnd &&
                     game.record.points == game.ticket(red)->points + game.ticket(belt)->points &&
@@ -1570,6 +1586,308 @@ void checkChase(const Catalog& catalog) {
     }
 }
 
+// The siren (spatialAudio.ts siren and scheduleSiren, spatialMath.ts dopplerFactor): its pitch cycle, its
+// fall-off, the Doppler factor, and the voice Sound.cpp plays rendered without an audio device.
+void checkSiren() {
+    const float span = POLICE_SIREN_highHz - POLICE_SIREN_lowHz;
+    require(std::abs(sirenHz(0) - POLICE_SIREN_lowHz) < 1e-3f, "the siren starts low (450 Hz)");
+    require(std::abs(sirenHz(POLICE_SIREN_riseS) - POLICE_SIREN_highHz) < 1e-2f,
+            "and is up to 1200 Hz POLICE_SIREN.riseS in");
+    require(std::abs(sirenHz(POLICE_SIREN_cycleS) - POLICE_SIREN_lowHz) < 1e-2f,
+            "and back down at POLICE_SIREN.cycleS, where the next cycle starts");
+    require(std::abs(sirenHz(POLICE_SIREN_riseS / 2) - (POLICE_SIREN_lowHz + span / 2)) < 1e-2f,
+            "rising in a straight line");
+    require(sirenHz(POLICE_SIREN_cycleS + 1) == sirenHz(1), "over and over");
+
+    require(sirenGain(SIREN_ref) == SIREN_LEVEL && sirenGain(1) == SIREN_LEVEL,
+            "the siren is at LEVEL.siren within PLACE.siren.ref (20 m), its loudest");
+    require(sirenGain(100) < sirenGain(50) && sirenGain(50) < sirenGain(SIREN_ref),
+            "farther, quieter (the inverse law)");
+    require(sirenGain(SIREN_range) > 0 && sirenGain(SIREN_range + 1) == 0 && sirenGain(5000) == 0,
+            "heard out to PLACE.siren.range and not past it (Emitter.update's isHeard): no more nor less");
+
+    const Point still{};
+    require(doppler({0, 100}, {0, -20}, {0, 0}, still) > 1, "a siren coming closer sounds higher");
+    require(doppler({0, 100}, {0, 20}, {0, 0}, still) < 1, "going away, lower");
+    require(doppler({0, 100}, {0, 0}, {0, 0}, still) == 1, "neither moving, as it is");
+    require(doppler({0, .1f}, {0, -30}, {0, 0}, still) == 1, "right on top of the listener, no shift");
+    require(doppler({0, 100}, {0, -330}, {0, 0}, {0, 330}) == DOPPLER_MAX,
+            "near the speed of sound it is clamped (DOPPLER_MAX)");
+
+    // The voice: the pitch it plays at three moments of its cycle, by its zero crossings over 40 ms.
+    constexpr float rate = 48000;
+    SirenVoice voice(rate);
+    const auto pitchAt = [&](double from) {
+        constexpr double window = .04;
+        while (voice.t < from - window / 2)
+            voice.next(1);
+        int crossings = 0;
+        float last = voice.next(1);
+        for (int i = 1; i < int(window * rate); ++i) {
+            const float sample = voice.next(1);
+            crossings += (sample >= 0) != (last >= 0) ? 1 : 0;
+            last = sample;
+        }
+        return float(crossings) / 2 / float(window);
+    };
+    const float early = pitchAt(.03);
+    const float top = pitchAt(POLICE_SIREN_riseS);
+    require(std::abs(early - sirenHz(.03)) < sirenHz(.03) * .06f,
+            "the voice plays about 450 Hz at the start");
+    require(std::abs(top - POLICE_SIREN_highHz) < POLICE_SIREN_highHz * .04f,
+            "and about 1200 Hz at the top of its cycle");
+    float loudest = 0;
+    for (int i = 0; i < int(rate); ++i)
+        loudest = std::max(loudest, std::abs(voice.next(1)));
+    require(loudest > .8f && loudest < 1.6f, "a square wave through the low-pass: about full scale");
+    SirenVoice slower(rate);
+    for (int i = 0; i < 100; ++i)
+        slower.next(.8f);
+    require(std::abs(slower.t - 100 / rate) < 1e-6,
+            "the Doppler factor bends the pitch, not the cycle's clock");
+}
+
+// 緊急配備, the radio, the escape at stage 2, the identification after a getaway and the sirens heard
+// (pursuitDirector.ts onStage, updateRadio, finish, escaped, updateIdentify; main.ts updatePolice's sirens),
+// on the bundled roads, where the backup has streets to come on.
+void checkManhunt(const Catalog& catalog) {
+    using Status = Ticket::Status;
+    const City city(catalog, {}, {}, 780, 0);
+    constexpr float dt = 1.f / Game::frequency;
+    const auto fresh = [](Game& game) {
+        game.setScreen(Screen::Road);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.driver.belt = true;
+        game.police.enabled = true;
+    };
+    const auto put = [&](Game& game, Police::Kind kind, float offsetM) {
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        const auto id =
+            game.police.placeNear({city, game.traffic, player, game.seconds}, kind, offsetM, false);
+        require(id.has_value(), "the fixture: a unit put on the player's lane");
+        return *id;
+    };
+    const auto run = [&](Game& game, float seconds) {
+        for (int tick = 0; tick < int(seconds * Game::frequency); ++tick)
+            game.update(dt);
+    };
+    for (const char* name : BACKUP_KINDS)
+        require(Police::kindNamed(name).has_value(), "every kind BACKUP_KINDS names is a Police::Kind");
+
+    // Standing to be stopped: no stage, no backup, whatever the time.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -30);
+        game.book(charge(law::Kind::signal), 0);
+        game.police.holdStop(STAGE_AT_2 + 10);
+        game.keys.handbrake = true;
+        run(game, STAGE_AT_2 + 2);
+        require(game.police.chase && game.police.chase->esc.stage == 1 &&
+                    game.police.chase->unitIds.size() == 1 && log.rows("pursuit_stage").empty() &&
+                    game.police.radioLines.empty(),
+                "a driver who is not fleeing calls in no 緊急配備");
+    }
+
+    // Fleeing STAGE_AT.2 s: 緊急配備.
+    const LogCapture log;
+    Game game(catalog, city);
+    fresh(game);
+    const int leadId = put(game, Police::Kind::patrol, -30);
+    const int red = game.book(charge(law::Kind::signal), 0);
+    game.keys.handbrake = true;
+    game.police.advance(game, STAGE_AT_2 + .1);
+    game.speech.clear();
+    run(game, .05f);
+    const auto stages = log.rows("pursuit_stage");
+    require(stages.size() == 1 && stages[0].value("pursuitStage", 0) == 2 &&
+                game.police.chase->esc.stage == 2,
+            "fleeing past STAGE_AT.2 the pursuit reaches stage 2, logged once");
+    const int called = stages[0].value("backupUnits", -1);
+    require(called == int(MANHUNT_UNITS) && game.police.units.size() == 1 + MANHUNT_UNITS,
+            "the 緊急配備 calls in MANHUNT_UNITS units where the streets have room (the bundled roads do)");
+    const auto& unitIds = game.police.chase->unitIds;
+    for (size_t i = 1; i < game.police.units.size(); ++i) {
+        const auto& backup = game.police.units[i];
+        require(backup.kind == *Police::kindNamed(BACKUP_KINDS[i - 1]),
+                "the first kinds of BACKUP_KINDS, in order");
+        require(backup.state == Police::State::pursuing && backup.managed &&
+                    std::ranges::count(backup.seen, red) == 1 && std::ranges::count(unitIds, backup.car) == 1,
+                "each joins the pursuit with what the lead saw");
+        require(Police::carOf(game.traffic, backup)->beacons, "its lights on at once (policePatrol.ts join)");
+    }
+    require(game.notice == text::notify_manhunt, "the notice says the police close in (notify.manhunt)");
+    const string dispatch = text::fill(text::radio_dispatch, {{"place", game.address}});
+    require(game.police.radioLines == std::vector<string>{dispatch} &&
+                game.police.chase->radio.size() == std::size(RADIO_ACK_UNITS),
+            "the radio says the dispatch at once, the acknowledgements wait");
+    require(!game.speech.empty() && game.speech.back().text == dispatch &&
+                game.speech.back().rate == RADIO_FALLBACK_rate &&
+                game.speech.back().volume == RADIO_FALLBACK_volume,
+            "and the voice reads it (main.ts radioVoice)");
+
+    // The sirens: every unit pursuing with its lights on, nearest first.
+    const auto heard = game.sirens();
+    require(heard.size() == game.police.units.size() && heard.front().distance <= heard.back().distance,
+            "every pursuing unit sounds its siren, nearest first");
+    const auto* leadUnit = game.police.unit(leadId);
+    const auto leadSiren = std::ranges::find(heard, leadId, &Police::Siren::unit);
+    require(leadSiren != heard.end() &&
+                std::abs(leadSiren->hz - sirenHz(game.seconds - leadUnit->lightsAt) * leadSiren->doppler) <
+                    1e-2f &&
+                leadSiren->gain == sirenGain(leadSiren->distance),
+            "each at the pitch of its own cycle (from its lights on), bent by its Doppler factor");
+
+    // Out of LOST_M of every unit: not got away before ESCAPE_HOLD_S.2, counted afresh when one comes back.
+    // Why the units put away rather than the car driven off: the escape is about the distances the pursuit
+    // reads, and a drive would leave stage 2 (STAGE_AT.3) before the hold is out.
+    const auto awayFor = [&](float seconds, bool oneNear) {
+        for (int tick = 0; tick < int(seconds * Game::frequency) && game.police.chase; ++tick) {
+            const std::array<Point, 3> sides{Point{LOST_M + 30, 0}, Point{0, LOST_M + 30},
+                                             Point{-(LOST_M + 30), 0}};
+            size_t i = 0;
+            for (const int id : game.police.chase->unitIds) {
+                auto* car = Police::carOf(game.traffic, *game.police.unit(id));
+                const bool near = oneNear && i == 0;
+                car->pose.p =
+                    game.driver.car.p + (near ? Point{0, -(LOST_M - 100)} : sides[i % sides.size()]);
+                ++i;
+            }
+            game.update(dt);
+        }
+    };
+    awayFor(2, false);
+    awayFor(.3f, true);
+    awayFor(ESCAPE_HOLD_S_2 - 1, false);
+    require(game.police.chase.has_value() && game.police.chase->esc.stage == 2,
+            "at stage 2 out of sight ESCAPE_HOLD_S.2 − 1 s after one unit came back within LOST_M: still on "
+            "(the count started afresh)");
+    require(game.police.radioLines.size() == size_t(RADIO_LINES) && game.police.chase->radio.empty(),
+            "meanwhile the radio said its lines, the panel keeping the latest RADIO_LINES");
+    awayFor(2, false);
+    require(!game.police.chase && game.police.lastEnd == pursuit::End::escaped,
+            "out of sight ESCAPE_HOLD_S.2 on end: escaped");
+    // The step that ended it ran the wait on by its own seconds, as pursuitDirector.update calls
+    // updateIdentify after updateChase.
+    require(game.police.radioLines.back() == text::radio_lost && game.police.identify &&
+                game.police.identify->left <= IDENTIFY_S_plain &&
+                game.police.identify->left > IDENTIFY_S_plain - .1 && game.police.enforcing() &&
+                !game.police.dealing(),
+            "the radio loses the car, and the identification waits IDENTIFY_S.plain with the police busy");
+    require(game.sirens().empty(), "the units back on patrol sound no siren");
+
+    // The identification's wait runs with no pursuit or stop on, and stops while one is.
+    const double before = game.police.identify->left;
+    run(game, 2);
+    const double after = game.police.identify->left;
+    require(std::abs((before - after) - 2) < .1, "the wait runs down with play");
+    run(game, RADIO_CLEAR_MS_lost / 1000);
+    require(game.police.radioLines.empty(), "the radio's panel goes RADIO_CLEAR_MS.lost after the getaway");
+    // The 移動 and the like wait, but not the Mac's own refusals (no stop to leave).
+    game.action(Action::Reset);
+    require(game.notice == text::toast_enforcingBusy, "復帰 waits for the identification too");
+    game.police.identifyNow();
+    run(game, .05f);
+    const auto named = log.rows("pursuit_identified");
+    require(named.size() == 1 && named[0].value("laterKind", "") == "laterVisit" && !game.police.identify &&
+                !game.police.enforcing() && game.notice == text::notify_identified,
+            "at 0 the driver is named once (notify.identified): a red run is a later visit");
+    require(game.ticket(red)->status == Status::Notice, "and its record still waits for the post");
+    run(game, 1);
+    require(log.rows("pursuit_identified").size() == 1, "once");
+
+    // A grave case named: caught at once (laterArrest). The wait holds while a new pursuit is on.
+    {
+        const LogCapture grave;
+        Game other(catalog, city);
+        fresh(other);
+        put(other, Police::Kind::patrol, -30);
+        other.book(charge(law::Kind::seatBelt), 0);
+        const int ram = other.book(charge(law::Kind::obstruction), 0);
+        other.police.end(other, pursuit::End::escaped);
+        require(other.police.identify && other.ticket(ram)->status == Status::Notice,
+                "the fixture: got away with 公務執行妨害 noticed");
+        const double waiting = other.police.identify->left;
+        put(other, Police::Kind::patrol, 20);
+        other.book(charge(law::Kind::signal), 0);
+        require(other.police.chase.has_value(), "the fixture: a new pursuit");
+        other.police.holdStop(10);
+        other.keys.handbrake = true;
+        run(other, 2);
+        require(other.police.identify->left == waiting, "the identification waits while a pursuit is on");
+        other.police.end(other, pursuit::End::pulledOver);
+        run(other, SHOT_PATROL_S + .5f);
+        require(!other.police.stop && other.police.identify && other.police.identify->left < waiting &&
+                    other.police.identify->left > waiting - 2,
+                "and not while the stop is on either; then it runs again");
+        other.police.identifyNow();
+        run(other, .05f);
+        const auto rows = grave.rows("pursuit_identified");
+        require(rows.size() == 1 && rows[0].value("laterKind", "") == "laterArrest" &&
+                    other.ticket(ram)->status == Status::Caught &&
+                    other.ticket(ram)->by == Ticket::Detector::Patrol,
+                "an ARREST_KINDS case is a later arrest: its records are caught now");
+    }
+
+    // The radio: one line every RADIO_GAP_S, never sooner.
+    {
+        Game other(catalog, city);
+        fresh(other);
+        put(other, Police::Kind::patrol, -30);
+        other.book(charge(law::Kind::signal), 0);
+        other.keys.handbrake = true;
+        other.police.advance(other, STAGE_AT_2 + .1);
+        run(other, .05f);
+        require(other.police.radioLines.size() == 1, "the fixture: the dispatch said");
+        run(other, RADIO_GAP_S - .2f);
+        require(other.police.radioLines.size() == 1, "nothing more on the radio before RADIO_GAP_S is out");
+        run(other, .3f);
+        require(other.police.radioLines.size() == 2 &&
+                    other.police.radioLines.back() ==
+                        text::fill(text::radio_ack, {{"n", std::to_string(int(RADIO_ACK_UNITS[0]))}}),
+                "then the first unit acknowledges, RADIO_GAP_S after");
+        run(other, RADIO_GAP_S - .4f);
+        require(other.police.radioLines.size() == 2, "and the next waits RADIO_GAP_S again");
+    }
+    // The radio after a stop: radio.caught, gone RADIO_CLEAR_MS.caught later; the stop sounds no siren.
+    {
+        Game other(catalog, city);
+        fresh(other);
+        put(other, Police::Kind::patrol, -30);
+        other.book(charge(law::Kind::signal), 0);
+        other.keys.handbrake = true;
+        other.police.end(other, pursuit::End::pulledOver);
+        require(other.police.radioLines.back() == text::radio_caught && other.police.stop,
+                "a car stopped: the radio says so (radio.caught)");
+        require(other.sirens().empty(), "the units at the stop are ticketing: no siren");
+        run(other, RADIO_CLEAR_MS_caught / 1000 + .2f);
+        require(other.police.radioLines.empty(), "the panel goes RADIO_CLEAR_MS.caught later");
+    }
+    // An unmarked car tailing with its beacon off sounds nothing either; where a siren sounds from.
+    {
+        Game other(catalog, city);
+        fresh(other);
+        put(other, Police::Kind::unmarked, -25);
+        other.book(charge(law::Kind::signal), 0);
+        require(other.sirens().empty(), "an unmarked car's quiet tail has no siren");
+        const Point facing{0, 1};
+        Traffic traffic;
+        traffic.cars.push_back(officialCar(left(facing) * 10, "police_patrol", 5));
+        traffic.cars.push_back(officialCar(left(facing) * -12, "police_patrol", 6));
+        Police police;
+        police.units.push_back({.car = 5, .state = Police::State::pursuing});
+        police.units.push_back({.car = 6, .state = Police::State::pursuing});
+        const auto sides = police.sirens(traffic, {0, 0}, facing, {}, 1);
+        require(
+            sides.size() == 2 && std::abs(sides[0].pan + 1) < 1e-4f && std::abs(sides[1].pan - 1) < 1e-4f,
+            "a unit to the left of where the camera looks sounds from the left, one to the right from the "
+            "right");
+    }
+}
+
 } // namespace
 
 void checkPursuit(const Catalog& catalog) {
@@ -1585,4 +1903,6 @@ void checkPursuit(const Catalog& catalog) {
     checkPatrols(catalog);
     checkPatrolsInTraffic(catalog);
     checkChase(catalog);
+    checkSiren();
+    checkManhunt(catalog);
 }

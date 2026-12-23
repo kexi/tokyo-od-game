@@ -6,6 +6,7 @@ tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-21T00:00:00Z }
+updated: { by: claude-opus-5-5, at: 2026-12-22T23:05:00Z }
 verified:
   - { by: "process:vitest-street-rules-b2", at: 2026-12-20T23:27:00Z }
   - { by: "process:drive-tests-b2", at: 2026-12-20T23:33:00Z }
@@ -63,7 +64,7 @@ Web の Segment は、道路の線（RoadLine）1 本を、ほかの線と共有
 - 禁止区間でない・5 km/h 以下・向き 0.8 以下・曲がり中のどれかなら記憶を捨てる。曲がり中は合図の判定の `isInTurn`（`SignalLaw::turning`、合図の判定の後に読む。main.ts が `turnAt` を更新した後に読むのと同じ）。
 - 同じ列を同じ向きに、車線から車線へ（縁の外・中央線の向こうからではなく）変わったら記録する。
 - 飛んだ時（`LAW_JUMP_M`）も記憶を捨てる（laneChange.ts の `jump`）。
-- 自動運転の線またぎは記録せず `laneChangesWaived` に数えるだけ（6ff3d39d の暫定。b9 で経路が車線を計画したら戻す）。
+- 自動運転の線またぎも記録する。6ff3d39d の暫定（数えるだけ）は、b9 で経路が車線を計画するようにして戻した（[車線の計画と通行帯違反](mac-lane-plan.md)）。b9 の 6 回目のレビューの後に残した例外（回り道の無い届かない曲がり・継ぎ目の曲線の中だけ数えるだけにする `Game::laneChangesWaived`、ログ `lane_change_waived`）も、7 回目のレビューの後に決め事（laneChangeWaived を 0 にし 6ff3d39d を戻す）どおり外した。Web と同じく、回り道の無い経路が線をまたげば記録する。
 
 ## 転回禁止
 

@@ -66,6 +66,16 @@ OvertakeEvents OvertakeLaw::step(const Graph& graph, const OvertakeSample& s,
     return events;
 }
 
+vector<int> OvertakeLaw::passable(float now) const {
+    vector<int> ids;
+    for (const auto& [id, record] : seen) {
+        const bool recent = now - record.behindAt < law::overtakeWindowMs / 1000;
+        if (recent && record.along > 0)
+            ids.push_back(id);
+    }
+    return ids;
+}
+
 void OvertakeLaw::judge(const Graph& graph, const OvertakeSample& s, float since, OvertakeEvents& events) {
     if (!s.road)
         return;
