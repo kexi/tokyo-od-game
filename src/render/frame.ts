@@ -23,8 +23,10 @@ import {
   KEEP_PICTURE,
   KEEP_SAMPLES,
 } from "../gpu";
-import { renderOutput, screenUV, texture, vec4 } from "../gpu/shader";
+import { renderOutput, screenUV, texture } from "../gpu/shader";
 import { graded, loadGrade } from "./grade";
+import { advanceFilm, grained, throughLens } from "./lens";
+import { GRAPHICS } from "../device";
 
 /**
  * A full-screen effect on the street: the world as the main camera drew it, before anything close to
@@ -228,6 +230,7 @@ export class FrameComposer {
     const r = this.renderer;
     for (const reader of this.frameReaders) if (reader.isActive()) reader.read(this.target.texture);
     r.setRenderTarget(null);
+    advanceFilm(GRAPHICS.settings.film === "on");
     this.output.input.value = this.target.texture;
     this.output.quad.render(r);
   }
@@ -273,7 +276,9 @@ export class FrameComposer {
     // sun probe writes 0 there to mark the sun (lensFlare.ts). renderOutput treats its input as
     // premultiplied (unpremultiply, tone-map, premultiply again), so the frame's own alpha would
     // multiply the colour by it, and the probe showed as a black square on the sun. Read as opaque.
-    material.fragmentNode = graded(renderOutput(vec4(input.rgb, 1), toneMapping) as Node<"vec4">);
+    // フィルムの質感 (lens.ts): the lens's fringes and fall-off on the linear frame, the grain on the
+    // finished colour.
+    material.fragmentNode = grained(graded(renderOutput(throughLens(input), toneMapping) as Node<"vec4">));
     material.blending = NoBlending;
     material.depthTest = false;
     material.depthWrite = false;
