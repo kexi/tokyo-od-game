@@ -55,7 +55,7 @@ record-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/city-live >.qa/mac/city-live.jsonl
     @out/drive --check-schema response .qa/mac/city-live.jsonl
-    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=9 -DBUS_HELD=ON -P native/tests/CheckRoute.cmake
 
 # 保存済み地図の8経路で到着・停車位置・接触・違反を検査する
 check-mac-routes tiles=".qa/mac/tiles": build-mac

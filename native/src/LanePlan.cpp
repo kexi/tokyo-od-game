@@ -388,8 +388,9 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // asked for, and going straight on through it the car keeps lane 1. Why not on a road of one lane that
     // way: busLane.ts judges none.
     // In the leftmost lanes of the fallback (`leftmostTo`) the right lane before a turn is not drawn, so a
-    // bus lane there is kept out of too.
-    const auto isKerbWanted = [&](size_t j) { return leftmostTo || want[j] == 0; };
+    // bus lane there is kept out of too; but not across a yellow lane line, which the fallback does not plan
+    // round (the move would book 進路変更禁止 instead).
+    const auto isKerbWanted = [&](size_t j) { return leftmostTo ? !samples[j].banned : want[j] == 0; };
     vector<char> offBus(n, 0);
     const auto leftSoon = [&](size_t j) {
         const auto* next = turnFrom(samples[j].step);
@@ -499,7 +500,11 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             want[j] = offBus[j] ? 1 : want[j];
     }
     const bool busOnly = leftmostTo.has_value();
-    const float fromLane = busOnly ? 0.f : startLane;
+    // The fallback is drawn from the kerb lane, but from the car's lane where it sets off already off a bus
+    // lane (a fallback planned again on the way, in lane 1): from the kerb lane the path would move back and
+    // forth.
+    const bool setsOffOutOfBus = busOnly && offBus[0];
+    const float fromLane = busOnly && !setsOffOutOfBus ? 0.f : startLane;
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
     vector<char> held(n, 0);
@@ -507,7 +512,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // after, or breaks inside the stretch) with room to move across before the next turn: drivePath.ts keeps
     // none there, so they are left out of `rightHeld` below and 通行帯違反 judges them.
     vector<char> heldPastRoom(n, 0);
-    forced[0] = busOnly ? 0 : firstLane;
+    forced[0] = busOnly && !setsOffOutOfBus ? 0 : firstLane;
     const auto laneAt = [&](size_t j) {
         const int lane = forced[j] >= 0 ? forced[j] : want[j];
         return std::clamp(lane, 0, samples[j].lanes - 1);

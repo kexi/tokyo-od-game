@@ -3624,6 +3624,21 @@ void checkBusLane(const Catalog& catalog) {
             "the same metres with no left turn ahead are one");
     require(drive(rush, 0, rushHourAt, 200 - law::busLeftTurnPrepM + .5f, 20, 3.4f, westbound(-150)) == 1,
             "and with a right turn ahead, one: only a turn to the left is 左折の準備");
+    {
+        // The avenue's approach cut into pieces of 19.5 m (as this build cuts streets at bends): mid-street,
+        // every piece's own end is within JUNCTION_M, the street's (the chain's) is not.
+        auto roads = pieces({0, -400}, {0, 200}, 2 * 7 + .55f, 2, 19.5f, 50);
+        for (auto& road : roads)
+            road.addSection(rules::busLaneCode, rushHour, dot(road.direction(), {0, 1}) > 0 ? 1 : -1);
+        roads.push_back(street({0, 200}, {0, 400}, 2 * 7 + .55f, 2, 50));
+        roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+        roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+        const auto cut = network(roads);
+        require(drive(cut, 0, rushHourAt, -300, 20, 4) == 1,
+                "on a street of short pieces, 4 s in the leftmost lane mid-street is one: the end within "
+                "JUNCTION_M "
+                "is the street's, not the piece's");
+    }
     require(drive(busAvenue(rules::busLaneCode, rushHour, -1), 0, rushHourAt, -300, 20, 4) == 0,
             "a one-sided row that covers the way south does not hold for the way north");
     {
