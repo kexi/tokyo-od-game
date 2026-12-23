@@ -319,6 +319,16 @@
         "hud": {
           "type": "boolean"
         },
+        "orbisFlash": {
+          "type": "object",
+          "description": "Fire lane `lane`'s strobe of the オービス `siteId` (state.orbis, inspect orbis) and the screen's burst, recording nothing: the Web's flash() staged for a picture. step then moves it on (white for the first fifth of 0.42 s, then red fading). unknown_orbis when the City has no such device or lane",
+          "properties": {
+            "siteId": { "type": "integer" },
+            "lane": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["siteId", "lane"],
+          "additionalProperties": false
+        },
         "toolbar": {
           "type": "boolean",
           "description": "設定 › ツールバー: the buttons down the right of the HUD (state.toolbar). Hidden from the driver's seat whatever it is"
@@ -435,6 +445,12 @@
           "type": "boolean",
           "default": false,
           "description": "With spot: onto the deck itself, an entrance's too (都市高速へ)."
+        },
+        "speedKmh": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "description": "Land already moving forward at this speed (km/h): a run past a オービス or a speed rule without the straight road a standing start needs. Pedals, as after any warp, are released."
         }
       },
       "required": ["op"],

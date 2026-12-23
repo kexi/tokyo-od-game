@@ -9,6 +9,7 @@ import {
   Vector3,
   type Scene,
 } from "../gpu";
+import { SHINES } from "../render/untonemapped";
 import { pointAt } from "./junctionView";
 import type { Route, Turn } from "./navigation";
 
@@ -112,8 +113,8 @@ export class RouteArrows {
       emissiveIntensity: 0.9,
       roughness: 0.35,
       metalness: 0,
-      transparent: true,
-      opacity: 0.92,
+      // Not of the street: its shade, the light off its walls and its reflections leave them alone.
+      opacity: SHINES,
     });
     this.chevrons = new InstancedMesh(chevronGeometry(), this.material, COUNT);
     this.chevrons.frustumCulled = false;

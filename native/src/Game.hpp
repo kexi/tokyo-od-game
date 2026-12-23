@@ -6,6 +6,7 @@
 #include "ExpresswayWarp.hpp"
 #include "Graphics.hpp"
 #include "Ground.hpp"
+#include "LanePlan.hpp"
 #include "LawRules.hpp"
 #include "Licence.hpp"
 #include "Link.hpp"
@@ -202,7 +203,8 @@ struct Ticket {
     // record (Uncaught). Spot is the Mac's own: caught as committed, while no patrol is on the road to
     // see it (B2 of the police port; B4 keeps it for a game with the police off).
     enum class Status : uint8_t { Uncaught, Caught, Notice };
-    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking };
+    // Orbis and OrbisPortable: photographed by a fixed or a 可搬式 オービス (traffic.ts Detector).
+    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking, Orbis, OrbisPortable };
     Status status = Status::Uncaught;
     Detector by = Detector::None;
     // 1 on from the first of the run (Game::commit); Game::ticket finds a record by it. Why not an index
@@ -464,6 +466,31 @@ struct Game {
     vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
+    // The オービス (checkOrbis): when each device last fired by its id (orbis.ts fired, its 15 s cooldown),
+    // the strobes lit and when (orbis.ts flashes; Frame::flashes), the day's shots and the last, and when
+    // the screen's burst began (main.ts flashScreen), all in game seconds. One struct among the vectors, as
+    // TicketView: spread over Game's floats and ints it would cost padding.
+    struct OrbisWatch {
+        struct Lit {
+            std::int64_t site = 0;
+            int lane = 0;
+            float at = 0;
+        };
+        struct Shot {
+            std::int64_t site = 0;
+            orbis::Kind kind = orbis::Kind::Pole;
+            int lane = 0, limit = 0;
+            float kmh = 0, at = 0;
+        };
+        std::map<std::int64_t, float> fired;
+        vector<Lit> flashes;
+        std::optional<Shot> last;
+        float screenAt = -1e9f;
+        // committed: the ledger id of the last record a photo booked itself (photograph), whose commit with
+        // no cooldown holds back no later photo, as the Web's commit(photo, now, 0) sets none.
+        int shots = 0, committed = 0;
+    };
+    OrbisWatch orbisWatch;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, subtitle;
@@ -511,8 +538,6 @@ struct Game {
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
-    // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
-    int laneChangesWaived = 0;
     // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
     int stampCount = 0;
     // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
@@ -521,8 +546,10 @@ struct Game {
     // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
     // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
     ground::Style groundStyle = ground::Style::Photo;
-    // How long each street rule's condition has held at this look (checkRules).
+    // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
+    float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
     struct Touch {
@@ -687,6 +714,13 @@ struct Game {
     // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
     // traffic.ts notice; not that name: Game::notice is the subtitle's text.
     void noticeTicket(int id, Ticket::Detector by);
+    // Fires lane `lane`'s strobe of the device `site` and the screen's burst (orbis.ts flash, main.ts
+    // flashScreen): nothing is recorded, so configure orbisFlash stages it as the Web's flash() does.
+    void flashOrbis(std::int64_t site, int lane);
+    // The device of the City with that id, fixed or 可搬式; null for none.
+    const orbis::Site* orbisSite(std::int64_t id) const;
+    // How far through FLASH_MS lane `lane` of device `site` is lit, 0 to below 1; none when it is not.
+    std::optional<float> orbisFlash(std::int64_t site, int lane) const;
     // The 反則金 procedure no longer applies (`why`): a record with a 反則金 becomes criminal and the
     // 反則金 already counted is taken back. Points stay; a record without a 反則金 is left as it is.
     bool toCriminal(int id, const string& why);
@@ -741,6 +775,16 @@ struct Game {
     float replayProgress() const;
     // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
     far::FarFrame farLights() const;
+    // The road under `p` facing `d` as the rules locate it (Graph::locate), or the autopilot's route's
+    // where that is a one-way carriageway it faces against (its step at `along`, the car's own by default).
+    // Public for the tests.
+    Match lawLocate(Point p, Point d, std::optional<float> along = {}) const;
+    // Whether 通行帯違反 would take the car as in the right lane but for its speed (LaneUseLaw::inRightLane)
+    // at `along` on the route to the destination, heading along it, as the car now is otherwise. Public for
+    // check-mac-trips, which reads a route so as planned: the autopilot can give a trip up short of a stretch
+    // its lanes hold the right lane on. With `judged`, a copy of that route (the same steps) is read instead:
+    // check-mac-trips clears its Route::rightHeld to measure how far that hold keeps the check off.
+    bool laneUseRightLaneAt(float along, const Route* judged = nullptr) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
 
@@ -792,6 +836,8 @@ struct Game {
     // 車両横断禁止・警笛鳴らせ: the left half and the street entered (SectionLaw.hpp).
     NoCrossingLaw noCrossingLaw;
     HornLaw hornLaw;
+    // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
+    LaneUseLaw laneUseLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
@@ -812,7 +858,9 @@ struct Game {
     // the autopilot's tap before a 警笛鳴らせ goes on sounding.
     float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
-    Match lawRoad(Point p, Point d) const;
+    Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
+    // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
+    float keepBehind() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
@@ -836,6 +884,8 @@ struct Game {
     void checkSections(const Match& m, bool jumped);
     // 追越し禁止 and はみ出し禁止 against the traffic's cars, on the road `m` (lawRoad).
     void checkOvertaking(const Match& m, bool jumped);
+    // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
+    void checkLaneUse(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
@@ -853,7 +903,6 @@ struct Game {
     // taken) and goes back.
     void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
     void closeTicket();
-    Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
     struct Stood {
@@ -900,6 +949,15 @@ struct Game {
     void endDay();
     // 翌日へ (main.ts #day-next): the 行政処分 carried out, a day of suspension served, the next date.
     void nextDay();
+    // The オービス the car's move from `before` crossed (main.ts's orbis.check): within CHECK_REACH of the
+    // camera line and on its layer, over the threshold in a covered lane, not fired in COOLDOWN_MS. Each
+    // flashes and photographs. Judged as checkRules judges (not with the rules off, on foot, in a taxi or
+    // with the licence suspended), every tick of the move.
+    void checkOrbis(const Pose& before);
+    // The photo of `site` at `kmh` in `lane` (main.ts's orbis hit): the 速度超過 of the excess as an
+    // uncaught record whose 出頭通知書 comes by post (noticeTicket, by orbis or orbisPortable), or the
+    // speed check's open record of the last PHOTO_JOINS_MS rewritten to it; logs orbis_fired.
+    void photograph(const orbis::Site& site, int lane, float kmh);
     // main.ts executeSanction: the licence handed in for the pending 処分, the points cleared, a 前歴 more.
     void executeSanction();
     void talk();

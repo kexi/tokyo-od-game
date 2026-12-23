@@ -3,7 +3,7 @@ import { wearFittings } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
-import { CAR_DIRT, dirtyPaint } from "./carPaint";
+import { bodyMirrorsSky, CAR_DIRT, dirtyPaint } from "./carPaint";
 
 /**
  * Blender-built vehicles other than the player's car (scripts/blender/{bus,truck,motorbike,
@@ -80,6 +80,7 @@ export async function loadVehicleModels(): Promise<void> {
           for (const m of [o.material].flat()) {
             if (m instanceof MeshStandardMaterial && m.map) m.map.anisotropy = 4;
             wearFittings(m);
+            bodyMirrorsSky(m);
           }
         });
         templates.set(kind, { scene: gltf.scene, size });
