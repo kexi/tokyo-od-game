@@ -5,14 +5,14 @@ description: 路線バス等専用通行帯（符号 1112）と優先通行帯�
 tags: [traffic-law, roads, testing]
 status: draft
 stale_after: 2027-06-01T00:00:00Z
-generated: { by: claude-opus-5-5, at: 2026-12-23T16:30:00Z }
+generated: { by: claude-opus-5-5, at: 2026-12-23T19:45:00Z }
 verified:
-  - { by: "process:test-mac-b10", at: 2026-12-23T15:29:00Z }
-  - { by: "process:lint-mac-b10", at: 2026-12-23T15:38:00Z }
-  - { by: "process:measure-offline-routes-b10", at: 2026-12-23T15:53:00Z }
-  - { by: "process:check-mac-routes-b10", at: 2026-12-23T16:00:00Z }
-  - { by: "process:check-mac-trips-b10", at: 2026-12-23T16:13:00Z }
-  - { by: "process:check-mac-weather-b10", at: 2026-12-23T16:24:00Z }
+  - { by: "process:check-mac-routes-b10-r2", at: 2026-12-23T19:05:00Z }
+  - { by: "process:check-mac-weather-b10-r2", at: 2026-12-23T19:12:00Z }
+  - { by: "process:measure-offline-routes-b10-r2", at: 2026-12-23T19:24:00Z }
+  - { by: "process:check-mac-trips-b10-r2", at: 2026-12-23T19:24:00Z }
+  - { by: "process:test-mac-b10-r2", at: 2026-12-23T19:35:00Z }
+  - { by: "process:lint-mac-b10-r2", at: 2026-12-23T19:41:00Z }
 sources:
   - { resource: src/rules/street/busLane.ts }
   - { resource: src/rules/street/busPriority.ts }
@@ -96,5 +96,10 @@ sources:
   - `checkBusPriorityMoveOut`: 20 km/h と 6 km/h では合図と半車線の移動が 5 秒を超え、30 km/h では収まる。
   - `checkBusLanePlan`: 時刻を渡した計画は専用通行帯の道を交差点まで車線 1、`busHeld` に 300 m 超の片がある。時刻なし・10:00 は左端。左折の前は 50 m 手前まで車線 1、交差点の 30 m 手前では左端に数えられる。優先通行帯も車線 1。 壁の戻しの経路も専用通行帯の上は車線 1（時刻なしなら左端のまま）。
   - `checkPilotBusLane`: 自動運転で左端から出発して 400 m の専用通行帯を車線 1 で走り（右の車線 30 秒超）記録 0、左端に数えられる前に右の合図が SIGNAL_LEAD 出ている。左折する経路、左折で専用通行帯の道に入る経路（曲線が車線 1 に着く）、優先通行帯でバスを左端の線の 20 m 後ろに付け続けた経路も記録 0 で着く。
+  - `checkPilotBusLaneYellow`（b10 のレビューの後）: 左折で専用通行帯の道に入り、交差点の 0〜40 m・40〜80 m 先・無しの黄色の線で、曲線が車線 1 に着いて区間を車線 1 のまま走り記録 0（レビューの作った道 A。前は 0〜40 m・40〜80 m で `busLane`）。南へ行く道が 13 m 東へずれて南向き 5 車線の一方通行（入口から黄色の線と 1112）に入る所で `laneChange` 0（`turnsAway` を外すと 1 件になることを一時のビルドで確かめた）。片側 1 車線から 2 車線の一方通行に入る継ぎ目（レビューの C）は、黄色の線だけ・1112 だけなら記録 0 で一方通行を走り、両方あって回り道がある時は回り道で着いて記録 0、回り道が無い時は左端のまま `laneChange` 0（専用通行帯は記録される。残る課題）。壁の戻しの経路（レビューの B2）は黄色の線の区間を車線 1 のまま通り、手でなぞって `laneChange`・`busLane` とも 0。
+  - `checkPilotBusLaneFollow`: 行き先なしの自動運転が 1112 の道を 40 秒、車線 1 で走り記録 0（レビューの D。前は 6.7 秒で `busLane`）。自動運転で車線 1 に移った後に手放し、手で車線 1 を 26 秒走ると通行帯違反 1 件（自動運転を使わない時と同じ。レビューの E）。
+  - `checkBusLaneEdges`: 逆向きのバス・5 km/h 以下は 0 件、7 km/h で 8 秒は 1 件。優先通行帯で左折・斜め左まで 45 m は 0 件、右折まで 45 m・左折まで 55 m は 1 件。専用通行帯の左端を 70 秒続けて走ると 2 件（冷却 60 秒）。
 - **走行（check-mac-routes）**: 台本の時刻（13:00）の 8 経路は有効な専用通行帯を通らなかった（`route_planned` の `busHeldM` が全部 0）。日本橋浜町の 7:00〜9:30 の区間（regs 14553-6451）を 7:46（月曜）に通る経路を 1 本足し（地図はこのワークツリーの .qa/mac/tiles に `--live` で 60 枚録った）、到着 9・違反 0・接触 0。`CheckRoute.cmake` の `BUS_HELD` で、自動運転の経路のどれかが `busHeldM > 0` であることも確かめる（この走行では 518 m）。
-- **最後の木で（1b562cf7 に origin/main を取り込んだ後。測った時刻は UTC）**: build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨の両方で city-routes の到着 9（同じ `BUS_HELD`）。measure-offline-routes は到着 19・違反 0（b9 の記録は 18）。東京タワー発 2-1・2-3・2-6 の壁の戻しの経路は `busHeldM` 444 m・285 m で、六本木二丁目の `busLane` 3 件は消えた。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、街路の記録・合図なし・進路変更禁止・その他の記録が全部 0。
+- **レビューの行程を実際の地図で（4b9342db の直し、origin/main を取り込む前のビルド）**: タイルはスクラッチの写しに `--live` で録り、ワークツリーの .qa/mac/tiles は触っていない。大橋二丁目（13:00）は到着・違反 0（前は 502 秒に `busLane`）。上馬四丁目は到着・違反 0（前は `laneChange`、計画は回り道をして `busHeldM` 140 → 84 m）。勝どき二丁目（17:46）は `busLane` 0（前は 59.7 秒）、296.5 秒の接触と未到着は対照（`busLanesAt` を外した一時のビルド）でも 298.6 秒に出る。青葉台四丁目の行き先なしは 60 秒走って違反 0（`busHeldM` 346 m）。7:46・8:16 の 2 行程は上の「交差点の渋滞での解除」。
+- **前の版の最後の木で（1b562cf7 に origin/main を取り込んだ後。測った時刻は UTC）**: build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）・lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨の両方で city-routes の到着 9（同じ `BUS_HELD`）。measure-offline-routes は到着 19・違反 0（b9 の記録は 18）。東京タワー発 2-1・2-3・2-6 の壁の戻しの経路は `busHeldM` 444 m・285 m で、六本木二丁目の `busLane` 3 件は消えた。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、街路の記録・合図なし・進路変更禁止・その他の記録が全部 0。
+- **最後の木で（b10 のレビューの直しに origin/main 65873294 を取り込んだ後。測った時刻は UTC）**: e30ceb1f で build-mac・test-mac（ctest 29 件）・lint-mac（clang-tidy、警告 0）が通る。次の走行は 1 つ前の 0eda1c99（e30ceb1f との差はテストのループ変数を整数にしただけ）で測った: lint-schema が通る。check-mac-routes は到着 9・違反 0・`busHeldM > 0` の自動運転の経路 2 本。check-mac-route・check-mac-departures・check-mac-expressway も通る。check-mac-weather は小雨・雨とも通る。measure-offline-routes は到着 19・違反 0。check-mac-trips（1〜80 番、800 行程）は晴れ・雨とも到着 616、進路変更禁止・合図なし・その他の記録・`rightHeld` の上限超えが全部 0（b9 の受け入れと同じ数）。
