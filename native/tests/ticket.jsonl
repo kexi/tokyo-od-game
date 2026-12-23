@@ -19,6 +19,8 @@
 {"op":"expect","path":"/ticket/totalFine","eq":18000}
 {"op":"expect","path":"/ticket/mustAccept","eq":false}
 {"op":"expect","path":"/ticket/part","eq":0}
+{"op":"expect","path":"/ticket/offset","eq":0}
+{"op":"expect","path":"/ticket/stops","gte":2}
 {"op":"expect","path":"/ticket/rows/5/code","eq":"06"}
 {"op":"expect","path":"/ticket/rows/5/checked","eq":true}
 {"op":"expect","path":"/ticket/rows/0/checked","eq":false}
@@ -26,8 +28,12 @@
 {"op":"expect","path":"/ticket/items/0/fine","eq":18000}
 {"op":"expect","path":"/ticket/clock","eq":"6/15(月) 13:00"}
 {"op":"action","name":"down","requestId":"scroll"}
+{"op":"expect","path":"/ticket/part","eq":1}
+{"op":"expect","path":"/ticket/offset","gte":1}
+{"op":"action","name":"up","requestId":"scroll-back"}
+{"op":"expect","path":"/ticket/part","eq":0}
+{"op":"expect","path":"/ticket/offset","eq":0}
 {"op":"action","name":"down"}
-{"op":"expect","path":"/ticket/part","eq":2}
 {"op":"action","name":"pause","requestId":"pause-over-ticket"}
 {"op":"expect","path":"/screen","eq":"review"}
 {"op":"action","name":"ticket","index":0,"requestId":"open-again"}

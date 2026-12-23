@@ -425,12 +425,14 @@ struct Game {
     // 交通切符 while it is up (showTicket): the records it shows, as they were when it opened (copies: one
     // from an earlier run has no ledger id to find it by); the page it was opened over, which taking it or
     // 戻る returns to, and the page of 違反の記録 given back then (setScreen starts every page at 0); the
-    // part of the form in view (↑ ↓, 0 to ticketParts - 1); whether it must be taken (the roadside's
-    // ticket, the 出頭's: neither Esc nor a pause leaves it), and who caught its records, cited as it is
-    // taken (main.ts #ticket-accept's law.cite). One struct among the vectors: its fields spread over
-    // Game's ints, Screens and flags put Game over clang-tidy's padding limit.
+    // stops of the window onto the paper (ticketStops: how far down it is at each, worked out as it opens
+    // from the form and the window's height) and the one in view (↑ ↓, 0 to stops.size() - 1); whether it
+    // must be taken (the roadside's ticket, the 出頭's: neither Esc nor a pause leaves it), and who caught
+    // its records, cited as it is taken (main.ts #ticket-accept's law.cite). One struct among the vectors:
+    // its fields spread over Game's ints, Screens and flags put Game over clang-tidy's padding limit.
     struct TicketView {
         vector<Ticket> records;
+        vector<float> stops;
         Screen from = Screen::Road;
         int part = 0, page = 0;
         bool mustAccept = false;
@@ -473,9 +475,6 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0;
-    // The parts of 交通切符 ↑ ↓ step through: the head, 反則行為の種別, the records' lines, 供述書, the
-    // 納付書.
-    static constexpr int ticketParts = 5;
     // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
     // 翌日へ; none on every other screen.
     Sanction pending;
@@ -568,6 +567,10 @@ struct Game {
     // recording, and 違反の記録 is neither over 1 日の終わり (whose 処分 a replay, left for the road, would
     // skip) nor opened on the title (whose replay would leave for the road without the start).
     bool replayable(const Ticket& record) const;
+    // 切符を見る (違反の記録's card): 違反の記録 is up, the record has a ticket (ticketable), and the page is
+    // not over 1 日の終わり, whose record takes ↑ ↓ alone. The card's button, state.review's ticketable and
+    // the API's refusal all ask this, so none offers what another would not open.
+    bool ticketOffered(const Ticket& record) const;
     // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
     // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.
     std::optional<size_t> replayFrame(const Ticket& record) const;

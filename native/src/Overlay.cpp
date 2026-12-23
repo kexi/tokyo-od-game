@@ -1088,7 +1088,7 @@ struct Overlay::Painter {
             paint.paragraph(replayGoneLine(), replay.x, replay.y + 16, replay.w, 12, 17, dim);
         // 切符を見る under it: the record's form (the Mac's own way to it). Not over 1 日の終わり, whose
         // record takes ↑ ↓ alone (Game::action).
-        const bool ticketed = ticketable(t) && !game.dayEndOpen();
+        const bool ticketed = game.ticketOffered(t);
         if (ticketed)
             button({replay.x, replay.y + replay.h + 10, replay.w, replay.h}, "切符を見る", Action::ViewTicket,
                    "", false, number - 1);
@@ -1133,16 +1133,20 @@ struct Overlay::Painter {
         const auto& picture = kept.picture.layout;
         auto* image = kept.picture.image.get();
         const bool held = game.ticketView.mustAccept;
-        const auto b = box(std::min(w - 75, ticketPaperWidth + 68), std::min(h - 40, 820.f));
+        // Why not the HUD's height less a margin, as other panels: Game steps the window by the stops it
+        // worked out for this height (ticketStops), and logicalSize keeps the HUD tall enough for it.
+        const auto b = box(std::min(w - 75, ticketPaperWidth + 68), ticketPanelHeight);
         panel(b, words::ticket_title, "", !held);
-        const float x = b.x + 34, top = b.y + 84, width = b.w - 68;
-        const float foot = held ? 148 : 44;
-        const Rect view{x, top, width, b.y + b.h - foot - top};
+        const float x = b.x + 34, top = b.y + ticketWindowTop, width = b.w - 68;
+        const Rect view{x, top, width, ticketWindowHeight(held)};
         const float fit = std::min(1.f, view.w / picture.w);
         const float paperH = picture.h * fit, reach = std::max(0.f, paperH - view.h);
-        const int part = clamp(game.ticketView.part, 0, int(picture.parts.size()) - 1);
+        const auto& stops = game.ticketView.stops;
+        const bool stopped = !stops.empty();
         const float offset =
-            picture.parts.empty() ? 0 : clamp(picture.parts[size_t(part)] * fit - 8, 0.f, reach);
+            stopped ? clamp(stops[size_t(clamp(game.ticketView.part, 0, int(stops.size()) - 1))] * fit, 0.f,
+                            reach)
+                    : 0;
         paint.rect(view, ink, .6f, 6);
         paint.save();
         paint.clip(view, 6);

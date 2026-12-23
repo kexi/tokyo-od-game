@@ -1259,7 +1259,7 @@ Json reviewState(const Game& g) {
                          {"detail", t.detail},
                          {"snapshot", t.snapshot},
                          {"replayable", g.replayable(t)},
-                         {"ticketable", ticketable(t)}});
+                         {"ticketable", g.ticketOffered(t)}});
     }
     return {
         {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
@@ -1286,6 +1286,8 @@ Json ticketState(const Game& g) {
             {"totalFine", sheet.totalFine ? Json(*sheet.totalFine) : Json(nullptr)},
             {"mustAccept", g.ticketView.mustAccept},
             {"part", g.ticketView.part},
+            {"stops", g.ticketView.stops.size()},
+            {"offset", g.ticketView.stops.empty() ? 0.f : g.ticketView.stops[size_t(g.ticketView.part)]},
             {"clock", sheet.clock},
             {"place", sheet.place},
             {"rows", std::move(rows)},
@@ -2044,12 +2046,17 @@ Json Automation::execute(const Json& request) {
         if (recordMissing)
             throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
                                             "record's number in 違反の記録)");
-        // 切符を見る the same: a record that is not there, or one without a ticket (not caught, or the
-        // owner's 放置違反金), would leave 違反の記録 up unasked.
+        // 切符を見る the same: away from 違反の記録, or over 1 日の終わり, the card offers none; a record
+        // that is not there, or one without a ticket (not caught, or the owner's 放置違反金), would leave
+        // 違反の記録 up unasked (Game::ticketOffered).
         const bool isTicket = name == "ticket";
+        const bool ticketScreen = g.screen == Screen::Review && !g.dayEndOpen();
+        if (isTicket && !ticketScreen)
+            throw Failure("wrong_screen", "Open 違反の記録 (review) first, not over 1 日の終わり");
         const auto all = isTicket ? g.records() : vector<Ticket>{};
-        const bool ticketMissing = isTicket && (!request.contains("index") || index < 0 ||
-                                                index >= int(all.size()) || !ticketable(all[size_t(index)]));
+        const bool ticketMissing =
+            isTicket && (!request.contains("index") || index < 0 || index >= int(all.size()) ||
+                         !g.ticketOffered(all[size_t(index)]));
         if (ticketMissing)
             throw Failure("unknown_record",
                           "ticket needs the index of a caught record of 違反の記録 (review.total "

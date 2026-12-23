@@ -3,6 +3,7 @@
 #include "Stamp.hpp"
 #include "TicketArt.hpp"
 #include "TicketRules.hpp"
+#include <algorithm>
 #include <cmath>
 
 namespace tokyo {
@@ -124,7 +125,7 @@ struct Form {
     // Where the ruled table ends, learnt by the measuring pass: its ground (.t-grid-container's white at
     // 50 %) is laid before the rows are drawn over it.
     float gridBottom = 0;
-    static constexpr float padX = 16, padY = 14, frame = 2;
+    static constexpr float padX = st::documentPadXPx, padY = st::documentPadYPx, frame = st::edgePx;
     static constexpr float x0 = padX + frame, inner = ticketPaperWidth - 2 * x0;
 
     void text(const string& value, float x, float baseline, float size, unsigned colour,
@@ -269,7 +270,7 @@ struct Form {
             const auto& row = sheet.rows[size_t(i)];
             const float x = left + padIn + float(i % 3) * (columnW + gapX);
             const float base = starts[size_t(i / 3)] + rowH / 2 + st::checkPx * .36f;
-            const float opacity = row.checked ? 1 : .65f;
+            const float opacity = row.checked ? 1 : st::uncheckedOpacity;
             const unsigned colour = row.checked ? checked : print;
             float at = x;
             text(row.code, at, base, st::checkCodePx, colour, Font::Mono, Start, 0, opacity * .7f);
@@ -607,6 +608,28 @@ TicketLayout layTicket(const TicketSheet& sheet) {
     const auto form = measured(sheet);
     return {ticketPaperWidth, std::ceil(form.y), form.parts};
 }
+vector<float> ticketStops(const TicketLayout& layout, float window) {
+    const float reach = std::max(0.f, layout.h - window);
+    vector<float> wanted;
+    wanted.reserve(layout.parts.size() + 1);
+    for (const float part : layout.parts)
+        wanted.push_back(std::clamp(part - 8, 0.f, reach));
+    wanted.push_back(reach);
+    // Why 48 units kept from one stop to the next: the line the window ended on is still seen at its top,
+    // as a page key's scroll keeps some of the last page.
+    const float stride = std::max(1.f, window - 48);
+    vector<float> stops{0};
+    for (const float at : wanted) {
+        while (at - stops.back() > stride)
+            stops.push_back(stops.back() + stride);
+        const bool apart = at - stops.back() >= 1;
+        if (apart)
+            stops.push_back(at);
+        else if (stops.size() > 1)
+            stops.back() = at; // Less than a unit on: the same stop, moved so the last is the paper's foot.
+    }
+    return stops;
+}
 TicketPicture drawTicketPicture(const TicketSheet& sheet, float ratio) {
     const auto measure = measured(sheet);
     TicketPicture picture;
@@ -618,7 +641,12 @@ TicketPicture drawTicketPicture(const TicketSheet& sheet, float ratio) {
     // The paper and its 2 px edge (.ticket-blue / .ticket-red), the corners rounded by 3 px, and the
     // highlight of its background-image's first radial-gradient.
     paint.rect({0, 0, size.w, size.h}, sheet.red ? st::paperRed : st::paperBlue, 1, 3);
-    paint.glow({size.w * .1f, size.h * .2f}, size.w * .4f, 0xffffff, .35f);
+    if (sheet.red)
+        paint.glow({size.w * st::glowRedXPc / 100, size.h * st::glowRedYPc / 100},
+                   size.w * st::glowRedRadiusPc / 100, 0xffffff, st::glowRedAlpha);
+    else
+        paint.glow({size.w * st::glowBlueXPc / 100, size.h * st::glowBlueYPc / 100},
+                   size.w * st::glowBlueRadiusPc / 100, 0xffffff, st::glowBlueAlpha);
     paint.border({1, 1, size.w - 2, size.h - 2}, sheet.red ? st::edgeRed : st::edgeBlue, 1, 2, 3);
     const auto ink = inksOf(sheet);
     Form form{sheet,     &paint,     ink.print, ink.hand, ink.checked,

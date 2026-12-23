@@ -1402,7 +1402,7 @@
                     "type": "boolean"
                   },
                   "ticketable": {
-                    "description": "切符を見る is offered: the record was caught and is not the owner's 放置違反金. Then action ticket with the record's number opens its 交通切符, unless 違反の記録 is over 1 日の終わり. Older traces omit this property.",
+                    "description": "切符を見る is offered: the record was caught and is not the owner's 放置違反金, and 違反の記録 is not over 1 日の終わり. Then action ticket with the record's number opens its 交通切符. Older traces omit this property.",
                     "type": "boolean"
                   }
                 },
@@ -1433,7 +1433,7 @@
           "additionalProperties": false
         },
         "ticket": {
-          "description": "交通切符 (index.html #ticket-dialog, ticketForm.ts) while shown: a 赤切符 (red, a criminal record among them) or a 青切符, its 告知番号 (from the records' keys, the same for the same records), the totals (totalFine null on a 赤切符), whether it must be taken (the 出頭's; accept takes it, and neither back nor a pause leaves it), the part of the form in view (up and down, 0 to 4), 違反日時 and 違反場所, the 14 rows of 反則行為の種別 (note: the speed beside a ticked 速度超過) and the records' lines (fine null: 非反則（裁判手続）); null on every other screen. Older traces omit this property.",
+          "description": "交通切符 (index.html #ticket-dialog, ticketForm.ts) while shown: a 赤切符 (red, a criminal record among them) or a 青切符, its 告知番号 (from the records' keys, the same for the same records), the totals (totalFine null on a 赤切符), whether it must be taken (the 出頭's; accept takes it, and neither back nor a pause leaves it), the stop of the window onto the paper in view (part, up and down, 0 to stops - 1; ticketStops: one near each of the form's parts as far as the window reaches, more between two further apart than the window, the last at the paper's foot) and how far down the paper it is (offset, in the HUD's logical units), 違反日時 and 違反場所, the 14 rows of 反則行為の種別 (note: the speed beside a ticked 速度超過) and the records' lines (fine null: 非反則（裁判手続）); null on every other screen. Older traces omit this property.",
           "type": ["object", "null"],
           "properties": {
             "red": { "type": "boolean" },
@@ -1441,7 +1441,9 @@
             "totalPoints": { "type": "integer", "minimum": 0 },
             "totalFine": { "type": ["integer", "null"], "minimum": 0 },
             "mustAccept": { "type": "boolean" },
-            "part": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "part": { "type": "integer", "minimum": 0 },
+            "stops": { "type": "integer", "minimum": 1 },
+            "offset": { "type": "number", "minimum": 0 },
             "clock": { "type": "string" },
             "place": { "type": "string" },
             "rows": {
@@ -1483,6 +1485,8 @@
             "totalFine",
             "mustAccept",
             "part",
+            "stops",
+            "offset",
             "clock",
             "place",
             "rows",

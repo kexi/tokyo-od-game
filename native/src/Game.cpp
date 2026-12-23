@@ -706,9 +706,14 @@ void Game::showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector 
     ticketView.mustAccept = mustAccept;
     ticketView.by = by;
     ticketView.part = 0;
+    ticketView.stops =
+        ticketStops(layTicket(buildTicket(ticketView.records)), ticketWindowHeight(mustAccept));
     setScreen(Screen::Ticket);
     ticketView.from = from;
     ticketView.page = page;
+}
+bool Game::ticketOffered(const Ticket& record) const {
+    return screen == Screen::Review && !dayEndOpen() && ticketable(record);
 }
 bool Game::issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detector by) {
     vector<Ticket> chosen;
@@ -727,6 +732,7 @@ void Game::closeTicket() {
             if (t.id > 0)
                 cite(t.id, ticketView.by);
     ticketView.records.clear();
+    ticketView.stops.clear();
     ticketView.mustAccept = false;
     ticketView.by = Ticket::Detector::None;
     setScreen(ticketView.from);
@@ -833,7 +839,8 @@ void Game::action(Action a, int n) {
     if (screen == Screen::Ticket) {
         const bool scrolls = a == Up || a == Down;
         if (scrolls) {
-            ticketView.part = clamp(ticketView.part + (a == Down ? 1 : -1), 0, ticketParts - 1);
+            const int last = std::max(0, int(ticketView.stops.size()) - 1);
+            ticketView.part = clamp(ticketView.part + (a == Down ? 1 : -1), 0, last);
             return;
         }
         const bool closes = a == Accept || ((a == Back || a == Pause) && !ticketView.mustAccept);
@@ -989,13 +996,10 @@ void Game::action(Action a, int n) {
         break;
     }
     case ViewTicket: {
-        // 違反の記録's card alone asks for it, with the record's number in records(); a record caught
-        // and not the owner's 放置違反金 (ticketable). Not over 1 日の終わり, whose record takes ↑ ↓ alone.
-        if (screen != Screen::Review)
-            break;
+        // 違反の記録's card alone asks for it, with the record's number in records() (ticketOffered).
         const auto all = records();
         const bool known = n >= 0 && n < int(all.size());
-        if (!known || !ticketable(all[size_t(n)]))
+        if (!known || !ticketOffered(all[size_t(n)]))
             break;
         showTicket({all[size_t(n)]}, false, Ticket::Detector::None);
         break;

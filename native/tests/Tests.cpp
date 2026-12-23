@@ -5915,6 +5915,17 @@ void checkTicketForm(const Catalog& catalog, const City& city) {
         placed = placed && !code.empty() && (rowsListing.contains(kind) == (code != "99"));
     }
     require(once && placed, "no kind is in two rows, and every kind of the law lands in one row");
+    // And the other way: a kind spelt wrong in TICKET_ROWS would tick no record and leave its own to その他.
+    bool known = true;
+    for (const auto& row : ticket::rows) {
+        for (const auto kind : row.kinds)
+            known = known && (kind == "speed" || lawKind(kind).has_value());
+        const bool sole = !row.soleKind.empty();
+        if (sole)
+            known = known && !row.soleLabel.empty() &&
+                    std::ranges::find(row.kinds, row.soleKind) != row.kinds.end();
+    }
+    require(known, "every kind a row lists is a kind of the law, and a row's soleKind is one of its own");
 
     // Who gets 切符を見る: caught, and not the owner's 放置違反金.
     auto order = caught(law::Kind::parking, 7);
@@ -5925,17 +5936,46 @@ void checkTicketForm(const Catalog& catalog, const City& city) {
     require(ticketable(phone) && !ticketable(order) && !ticketable(open),
             "a caught record has its ticket; an uncaught one and the 放置違反金 have none");
 
-    // The form drawn: the paper's colour away from its highlight, a part for each ↑ ↓ step.
+    // The form drawn: the paper's colour away from its highlight, a start for each of its 5 parts.
     const auto drawn = layTicket(blue);
     const auto drawnRed = layTicket(red);
     const auto inOrder = [](const TicketLayout& l) {
-        return l.parts.size() == size_t(Game::ticketParts) &&
-               std::is_sorted(l.parts.begin(), l.parts.end()) && l.parts.front() == 0 &&
-               l.parts.back() < l.h && l.w == ticketPaperWidth;
+        return l.parts.size() == 5 && std::is_sorted(l.parts.begin(), l.parts.end()) &&
+               l.parts.front() == 0 && l.parts.back() < l.h && l.w == ticketPaperWidth;
     };
     require(
         inOrder(drawn) && inOrder(drawnRed) && drawn.h > 600 && drawnRed.h > 600,
         "the form is laid out whole on the Web dialog's width, with a start for each of its parts in order");
+    // Where ↑ ↓ stop, for a short form and one of many records, in either window.
+    vector<Ticket> many;
+    many.reserve(40);
+    // Enough lines that the 明細 alone is taller than the window, so stops are put between two parts.
+    for (int i = 0; i < 40; ++i)
+        many.push_back(caught(i % 2 ? law::Kind::phone : law::Kind::seatBelt, 40 + i));
+    const auto drawnMany = layTicket(buildTicket(many));
+    const auto stepsWell = [](const TicketLayout& l, float window) {
+        const auto stops = ticketStops(l, window);
+        bool apart = stops.front() == 0 && stops.back() == std::max(0.f, l.h - window);
+        for (size_t i = 1; i < stops.size(); ++i)
+            apart = apart && stops[i] - stops[i - 1] >= 1 && stops[i] - stops[i - 1] <= window - 48 + .01f;
+        return apart;
+    };
+    bool stepped = true;
+    for (const bool held : {false, true})
+        for (const auto* l : {&drawn, &drawnRed, &drawnMany})
+            stepped = stepped && stepsWell(*l, ticketWindowHeight(held));
+    // The places the parts alone would give, to tell the stops put between them.
+    const auto partPlaces = [](const TicketLayout& l, float window) {
+        const float reach = std::max(0.f, l.h - window);
+        std::set<float> places{reach};
+        for (const float part : l.parts)
+            places.insert(std::clamp(part - 8, 0.f, reach));
+        return places.size();
+    };
+    const float heldWindow = ticketWindowHeight(true);
+    require(
+        stepped && ticketStops(drawnMany, heldWindow).size() > partPlaces(drawnMany, heldWindow),
+        "each stop is below the last, none further on than the window shows, the last at the paper's foot");
     const auto paperAt = [&](const Game& game, Overlay& ui) {
         vector<uint8_t> pixels(1100 * 860 * 4);
         ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
@@ -5978,13 +6018,29 @@ void checkTicketForm(const Catalog& catalog, const City& city) {
         game.action(Action::Title);
         require(game.screen == Screen::Ticket,
                 "neither Esc, a pause nor the title leaves the ticket to be taken");
+        // Each ↓ moves the window down the paper and the screen with it, until the paper's foot; ↑ from
+        // there moves it back at once.
+        const auto screenAt = [&] {
+            vector<uint8_t> pixels(1100 * 860 * 4);
+            ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
+            return pixels;
+        };
+        const int stops = int(game.ticketView.stops.size());
+        auto shown = screenAt();
+        bool moved = stops > 1 && screenAt() == shown;
+        for (int i = 1; i < stops; ++i) {
+            const float before = game.ticketView.stops[size_t(game.ticketView.part)];
+            game.action(Action::Down);
+            auto now = screenAt();
+            moved = moved && game.ticketView.part == i && game.ticketView.stops[size_t(i)] > before &&
+                    now != shown;
+            shown = std::move(now);
+        }
         game.action(Action::Down);
-        game.action(Action::Down);
-        game.action(Action::Down);
-        game.action(Action::Down);
-        game.action(Action::Down);
-        require(game.ticketView.part == Game::ticketParts - 1,
-                "↓ steps through the parts and stops at the last");
+        const bool stayed = game.ticketView.part == stops - 1 && screenAt() == shown;
+        game.action(Action::Up);
+        moved = moved && stayed && game.ticketView.part == stops - 2 && screenAt() != shown;
+        require(moved, "every ↓ moves the form on screen until its foot, and ↑ from there moves it back");
         game.action(Action::Accept);
         require(game.screen == Screen::Road && game.ticketView.records.empty() && !game.ticketView.mustAccept,
                 "切符を受け取る goes back to the road");
@@ -6029,8 +6085,40 @@ void checkTicketForm(const Catalog& catalog, const City& city) {
         game.action(Action::NextDay);
         game.action(Action::Review);
         game.action(Action::ViewTicket, 0);
-        require(game.screen == Screen::Review && game.dayEndOpen(),
-                "over 1 日の終わり the record opens no ticket, its 処分 still pending");
+        require(game.screen == Screen::Review && game.dayEndOpen() && !game.ticketOffered(game.records()[0]),
+                "over 1 日の終わり the record offers and opens no ticket, its 処分 still pending");
+    }
+    // The roadside's ticket (Game::issueTicket): the ledger's uncaught records, cited as caught by the one
+    // who stopped the car once it is taken, and not before.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        const int a = game.commit(charge(law::Kind::phone), 0);
+        const int b = game.commit(charge(law::Kind::seatBelt), 0);
+        const int before = game.record.points;
+        const int unknown[] = {9999};
+        require(a > 0 && b > 0 && !game.issueTicket(unknown, true, Ticket::Detector::Patrol) &&
+                    game.screen == Screen::Road,
+                "records not in the ledger open no ticket");
+        const int ids[] = {a, b};
+        require(game.issueTicket(ids, true, Ticket::Detector::Patrol) && game.screen == Screen::Ticket &&
+                    game.ticketView.records.size() == 2 &&
+                    buildTicket(game.ticketView.records).totalPoints ==
+                        lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points &&
+                    game.ticket(a)->status == Ticket::Status::Uncaught,
+                "the roadside's ticket lists the records with their points, still uncaught while it is up");
+        game.action(Action::Back);
+        require(game.screen == Screen::Ticket, "Esc does not leave the roadside's ticket");
+        game.action(Action::Accept);
+        const auto* first = game.ticket(a);
+        const auto* second = game.ticket(b);
+        require(game.screen == Screen::Road && first->status == Ticket::Status::Caught &&
+                    second->status == Ticket::Status::Caught && first->by == Ticket::Detector::Patrol &&
+                    second->by == Ticket::Detector::Patrol &&
+                    game.record.points ==
+                        before + lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points,
+                "taking it cites both records as the patrol's, their points counted");
     }
 }
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
