@@ -28,7 +28,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
-import { untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
+import { SHINES, untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
 import { isExpresswayClass, parseOrbis, type OrbisEntry, type OrbisSign } from "./orbisData";
 import { dayKey, planPortable, type GameDay, type School } from "./portableOrbis";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
@@ -70,6 +70,18 @@ const HEADING_DEG = 45; // the most the car's move may turn from the lanes to be
 const COVER_KERB = 0.5; // m outside the kerb lane the device still covers
 const COVER_FAR = 0.3; // m past the far lane the device still covers
 const CHECK_REACH = 60; // m round a device's line within which a car is checked against it
+// How build() stands the parts (and native/src/Orbis.cpp the same), and their colliders.
+const BEAM_PAST = 0.5; // m the gantry's beam reaches past the far lane's edge
+const POST_INSET = 0.3; // m in from either end of the beam where the walkway's railing posts start and stop
+const POST_END = 0.05; // m in from the beam's far end where its last railing post stands
+const PORTAL_SPAN = 12; // m of beam past which a one-way carriageway's gantry takes a second pole
+const POLE_POST_OUT = 0.8; // m out of the carriageway's edge where a pole device's post stands
+const GANTRY_HEIGHT = 7.1; // m: the gantry pole's collider
+const GANTRY_RADIUS = 0.2;
+const POLE_POST_HEIGHT = 5; // m: the pole device's post's collider
+const POLE_POST_RADIUS = 0.1;
+const SIGN_HEIGHT = 6.1; // m: the 予告看板's post's collider
+const SIGN_RADIUS = 0.08;
 
 export type OrbisSite = {
   entry: OrbisEntry;
@@ -469,7 +481,7 @@ export class OrbisDevices {
   feet: ReadonlyArray<{ x: number; z: number }> = [];
   // The lens shows its instance colour as it is (the WebGL `toneMapped: false`, which
   // WebGPURenderer ignores: render/untonemapped.ts).
-  private readonly lensMaterial = new UntonemappedBasicMaterial();
+  private readonly lensMaterial = new UntonemappedBasicMaterial({ opacity: SHINES });
   private readonly glowMaterial = glowMaterial();
 
   constructor(
@@ -711,26 +723,26 @@ export class OrbisDevices {
       const left = leftOf(site.travel, 1);
       const lanesAt: Matrix4[] = [];
       if (site.kind === "gantry") {
-        const base = site.line.clone().addScaledVector(left, site.kerb + 1);
+        const base = site.line.clone().addScaledVector(left, site.kerb + POLE_OUT);
         base.y = ground(base);
         lists.pole.push(basis(site.travel, base));
-        poles.push({ pos: base, height: 7.1, radius: 0.2 });
+        poles.push({ pos: base, height: GANTRY_HEIGHT, radius: GANTRY_RADIUS });
         // Across to half a metre past the last lane; a second pole on a one-way carriageway's far
         // kerb when the span is long (on a two-way road the far side is the oncoming traffic).
-        const far = site.laneEdge - site.lanes * site.laneWidth - 0.5;
-        const length = site.kerb + 1 - far;
+        const far = site.laneEdge - site.lanes * site.laneWidth - BEAM_PAST;
+        const length = site.kerb + POLE_OUT - far;
         const beamAt = base.clone().setY(base.y + k.beamY);
         lists.beam.push(basis(site.travel, beamAt, length));
         const right = leftOf(site.travel, -1);
-        for (let x = 0.3; x < length - 0.3; x += k.postSpacing)
+        for (let x = POST_INSET; x < length - POST_INSET; x += k.postSpacing)
           lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, x)));
-        lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, length - 0.05)));
-        const isPortal = site.seg.oneway !== 0 && length > 12;
+        lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, length - POST_END)));
+        const isPortal = site.seg.oneway !== 0 && length > PORTAL_SPAN;
         if (isPortal) {
-          const farBase = site.line.clone().addScaledVector(left, -site.kerb - 1);
+          const farBase = site.line.clone().addScaledVector(left, -site.kerb - POLE_OUT);
           farBase.y = base.y;
           lists.pole.push(basis(site.travel.clone().negate(), farBase));
-          poles.push({ pos: farBase, height: 7.1, radius: 0.2 });
+          poles.push({ pos: farBase, height: GANTRY_HEIGHT, radius: GANTRY_RADIUS });
         }
         for (let lane = 0; lane < site.lanes; lane++) {
           const at = site.line
@@ -740,11 +752,11 @@ export class OrbisDevices {
           lanesAt.push(basis(site.travel, at));
         }
       } else {
-        const base = site.line.clone().addScaledVector(left, site.kerb + 0.8);
+        const base = site.line.clone().addScaledVector(left, site.kerb + POLE_POST_OUT);
         base.y = ground(base);
         const m = basis(site.travel, base);
         lists.polePost.push(m);
-        poles.push({ pos: base, height: 5, radius: 0.1 });
+        poles.push({ pos: base, height: POLE_POST_HEIGHT, radius: POLE_POST_RADIUS });
         const [ux, uy, uz] = k.poleUnit;
         lanesAt.push(m.clone().multiply(new Matrix4().makeTranslation(ux, uy, uz)));
       }
@@ -761,7 +773,7 @@ export class OrbisDevices {
       const at = w.pos.clone().setY(0);
       at.y = ground(at);
       lists.sign.push(basis(w.travel, at));
-      poles.push({ pos: at, height: 6.1, radius: 0.08 });
+      poles.push({ pos: at, height: SIGN_HEIGHT, radius: SIGN_RADIUS });
     }
     this.instanced(k.pole, lists.pole);
     this.instanced(k.beam, lists.beam);

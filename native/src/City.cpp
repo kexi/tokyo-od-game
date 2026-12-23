@@ -6,6 +6,7 @@
 #include "ExpresswayRules.hpp"
 #include "LaneClearance.hpp"
 #include "LawRules.hpp"
+#include "Models.hpp"
 #include "RampJoin.hpp"
 #include "Traffic.hpp"
 #include <bit>
@@ -857,6 +858,12 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
             warpPlaces.push_back({display(row.at(2).get<string>()), kind, "", "", row.at(1).get<double>(),
                                   row.at(0).get<double>()});
     orbis = orbis::parse(police.value("orbis", Json::array()));
+    {
+        // The glTF's JSON alone (Glb keeps the binary as a view): no mesh is decoded here.
+        const auto model = readBytes(root / "models/orbis.glb");
+        const Glb glb(model);
+        orbisKit = orbis::readKit(glb.doc.at("nodes").at(glb.find("Orbis")).value("extras", Json::object()));
+    }
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
     // The expressway's spots last, found by 高速 / 都市高速 / expressway too (main.ts expresswayPlaces);
@@ -1144,6 +1151,10 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     // Stood after the posts took their sites round them, before the kerbside fills in round both.
     poles::install(*this);
+    // After the posts and the 電柱, whose places they leave as they were (the Web's signals and lamps do
+    // not keep off the devices either), before the shop signs, the kerbside and the trees, which keep off
+    // them (main.ts chainSpots, signboards and streetTrees take orbis.feet).
+    orbis::install(*this, catalog.orbisKit);
     // After the posts and the 電柱 (a pole sign keeps off them), before the kerbside, which keeps off
     // the signs' walls and the store fronts (Kerbside.cpp mount).
     chain::place(*this, catalog);

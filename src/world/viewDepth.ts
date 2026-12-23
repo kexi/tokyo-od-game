@@ -1,5 +1,5 @@
 import type { Node, TextureNode } from "../gpu";
-import { abs, float, max, min, screenSize, screenUV, select, vec2, vec4 } from "../gpu/shader";
+import { abs, float, floor, fract, max, min, screenSize, screenUV, select, vec2, vec4 } from "../gpu/shader";
 
 /**
  * What the street passes that work from the frame's depth share (streetAir.ts, contactShade.ts): the
@@ -48,9 +48,10 @@ export function alike(a: F, b: F): F {
 
 /**
  * The average over the sixteen offsets of a march, of the pixels at one depth (to be called inside
- * Fn). `march` holds what was marched in rgb and how deep the pixel lies (m) in alpha.
+ * Fn). `march` holds what was marched in rgb and how deep the pixel lies (m) in alpha. `stride`: pixels
+ * between the ones averaged; 4 over an average already taken spreads it to sixteen by sixteen.
  */
-export function averageOffsets(march: TextureNode): Node<"vec4"> {
+export function averageOffsets(march: TextureNode, stride = 1): Node<"vec4"> {
   const pixel = vec2(1).div(screenSize);
   const at = (x: number, y: number) => march.sample(screenUV.add(pixel.mul(vec2(x, y)))).level(float(0));
   const here = at(0, 0).w.toVar();
@@ -68,11 +69,40 @@ export function averageOffsets(march: TextureNode): Node<"vec4"> {
   const sum = vec4(0).toVar();
   for (let y = -1; y <= 2; y++)
     for (let x = -1; x <= 2; x++) {
-      const texel = at(x, y).toVar();
-      const flat = nearness.add(across.mul(x)).add(down.mul(y));
+      const texel = at(x * stride, y * stride).toVar();
+      const flat = nearness.add(across.mul(x * stride)).add(down.mul(y * stride));
       const apart = float(1).div(texel.w).sub(flat).mul(here);
       const same = float(1).div(apart.mul(apart).mul(SAME_SURFACE).add(1));
       sum.addAssign(vec4(texel.rgb, 1).mul(same.add(OTHER_SURFACE)));
     }
   return vec4(sum.rgb.div(max(sum.w, 1e-6)), here) as Node<"vec4">;
+}
+
+/**
+ * What a march at a fraction of the picture's size says of this pixel of the picture (to be called
+ * inside Fn): of the four pixels of the march round it, by how near they are on the picture and in depth.
+ * `averaged`: averageOffsets' picture; `here`: the pixel's own depth (m); `divisor`: picture pixels
+ * per pixel of the march.
+ */
+export function fromMarch(averaged: TextureNode, here: F, divisor: F): Node<"vec3"> {
+  const count = screenSize.div(divisor);
+  const at = screenUV.mul(count).sub(0.5).toVar();
+  const corner = floor(at).toVar();
+  const part = fract(at).toVar();
+  const sum = vec4(0).toVar();
+  for (const [dx, dy] of [
+    [0, 0],
+    [1, 0],
+    [0, 1],
+    [1, 1],
+  ]) {
+    const texel = averaged
+      .sample(corner.add(vec2(dx + 0.5, dy + 0.5)).div(count))
+      .level(float(0))
+      .toVar();
+    const near = (dx ? part.x : part.x.oneMinus()).mul(dy ? part.y : part.y.oneMinus());
+    const weight = near.add(1e-3).mul(alike(texel.w, here).add(1e-4));
+    sum.addAssign(vec4(texel.rgb, 1).mul(weight));
+  }
+  return sum.rgb.div(max(sum.w, 1e-6)) as Node<"vec3">;
 }

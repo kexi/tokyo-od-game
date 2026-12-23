@@ -32,6 +32,8 @@ void checkStageThree(const tokyo::Catalog& catalog);
 void checkStageThreeModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // オービス: placing police.json's devices and their 予告看板 on the roads, and the camera line (Orbis.cpp).
 void checkOrbis(const tokyo::Catalog& catalog);
+// オービス stood: the parts' layout, the models Assets imports, and the feet a real City reserves and walls.
+void checkOrbisModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).
 void checkGraphics(const tokyo::Catalog& catalog);
 // The toolbar and the key table it reads its keycaps from (Settings.cpp).

@@ -260,6 +260,26 @@
                 "description": "The record it comes from (osm:node/<id>; empty in older data).",
                 "type": "string"
               },
+              "poles": {
+                "description": "The posts it stands on: a gantry's pole (two across a long one-way span) or a pole device's post, with their foot and top heights.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "lat": { "type": "number" },
+                    "lon": { "type": "number" },
+                    "baseM": { "type": "number" },
+                    "topM": { "type": "number" }
+                  },
+                  "required": ["lat", "lon", "baseM", "topM"],
+                  "additionalProperties": false
+                }
+              },
+              "beamLengthM": {
+                "description": "A gantry's beam from its pole to half a metre past the far lane; null for a pole device.",
+                "type": ["number", "null"],
+                "minimum": 0
+              },
               "distanceM": { "type": "number", "minimum": 0 }
             },
             "required": [
@@ -277,6 +297,8 @@
               "laneEdgeM",
               "laneWidthM",
               "origin",
+              "poles",
+              "beamLengthM",
               "distanceM"
             ],
             "additionalProperties": false

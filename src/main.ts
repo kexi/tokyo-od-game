@@ -309,9 +309,11 @@ import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
+import { AutoExposure } from "./world/autoExposure";
 import { LensFlare } from "./world/lensFlare";
 import { ContactShade } from "./world/contactShade";
 import { StreetAir } from "./world/streetAir";
+import { StreetBounce } from "./world/streetBounce";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
@@ -923,13 +925,25 @@ async function main(): Promise<void> {
   const streetAir = new StreetAir(renderer, composer.target);
   // 隙間の陰: the skylight things standing close keep off each other.
   const contactShade = new ContactShade(renderer, composer.target);
+  // 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade.
+  const streetBounce = new StreetBounce(renderer, composer.target, scene);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(contactShade, streetAir, bloom, lensFlare, blur);
+  // light between the buildings is put right, the gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetBounce, contactShade, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
+  // 明るさの自動調整: the exposure follows the street in the picture, as a camera's does.
+  const autoExposure = new AutoExposure(renderer);
+  composer.streetReaders.push(autoExposure);
+  env.eye = autoExposure;
   const sunDir = new Vector3();
   /** The lights the street passes show, this frame (call before the frame is drawn). */
   const placeLights = () => {
+    streetBounce.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      day: (1 - env.nightFactor) * env.openness,
+      street: vehicle.position().y,
+    });
     contactShade.update(camera, {
       sun: env.sun,
       sky: env.hemi,
@@ -4811,7 +4825,11 @@ async function main(): Promise<void> {
     // orbits over the start, and would show it).
     scene.remove(gallery);
     renderer.setRenderTarget(null);
-    pending.push(cockpit.precompile(renderer, composer, scene, camera.aspect), composer.precompile());
+    pending.push(
+      cockpit.precompile(renderer, composer, scene, camera.aspect),
+      composer.precompile(),
+      autoExposure.precompile(),
+    );
     // What the first violation would build in its frame: the bystanders' phones, the shots' probe.
     if (!isPrewarmOff) pending.push(...prewarmWitnesses());
     try {

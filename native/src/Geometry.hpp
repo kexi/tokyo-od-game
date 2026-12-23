@@ -36,6 +36,11 @@ inline Mat pose(Point p, float y, float angle) {
 inline Mat resize(Mat m, float x, float y, float z) {
     return simd_mul(m, scale(F3{x, y, z}));
 }
+// A part standing at `p` (height `y`) for the traffic going along `travel`: its model's +Z back at that
+// traffic and +X to the right of it, as the guide boards' (GuideArt.cpp) and the オービス's (orbis.ts basis).
+inline Mat facingTraffic(Point p, float y, Point travel) {
+    return pose(p, y, yawOf(-travel));
+}
 
 struct Mesh {
     vector<Vertex> vertices;
