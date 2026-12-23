@@ -5120,7 +5120,9 @@ void checkRecords(const Catalog& catalog, const City& city) {
             t.status = i == 0   ? Ticket::Status::Caught
                        : i == 1 ? Ticket::Status::Notice
                                 : Ticket::Status::Uncaught;
-            t.by = i == 1 ? Ticket::Detector::Parking : Ticket::Detector::None;
+            t.by = i == 0   ? Ticket::Detector::Accident
+                   : i == 1 ? Ticket::Detector::Parking
+                            : Ticket::Detector::None;
             t.procedure = i == 2 ? "逃げた" : "";
             // Taken into the third record's points, by the ledger's id as Game::absorb leaves it.
             t.absorbedBy = i == 0 ? 3 : 0;
@@ -5217,6 +5219,36 @@ void checkRecords(const Catalog& catalog, const City& city) {
         require(all.size() == 1 && all[0].key == first.tickets[0].key && fromEarlierRuns(all) == 1 &&
                     !next.keepHistory(path) && fs::last_write_time(path) == written,
                 "the next launch lists the earlier launch's record as an earlier run's, and writes nothing");
+    }
+    {
+        // The ledger changing a record after it was booked is written too: 刑事 and 吸収 (traffic.ts
+        // toCriminal and absorb), the saved absorbedBy the absorbing record's key.
+        fs::remove(path);
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        const int crash = game.commit(charge(law::Kind::safeDriving), 0);
+        game.seconds += 100;
+        const int injury = game.commit(injuryTicket(30), 0);
+        require(crash > 0 && injury > 0 && game.keepHistory(path) && !game.historyDirty,
+                "two records booked are written");
+        require(game.toCriminal(crash, "逃げた") && game.historyDirty,
+                "the ledger taking a record out of the 反則金 procedure marks the history to be written");
+        require(game.keepHistory(path), "the record out of the 反則金 procedure is written");
+        const std::array absorbed{crash};
+        game.absorb(absorbed, injury);
+        require(game.historyDirty && game.keepHistory(path), "a record absorbed is written");
+        const auto rows = readJson(path).at("records");
+        const auto row =
+            std::ranges::find_if(rows, [&](const Json& r) { return r.at("id") == game.ticket(crash)->key; });
+        require(row != rows.end() && row->at("procedure") == "逃げた" &&
+                    row->at("absorbedBy") == game.ticket(injury)->key,
+                "the saved record keeps its procedure and points at the absorbing record by its key");
+        // A record saved before the ledger named its detectors reads as caught on the spot.
+        auto old = recordJson(*game.ticket(injury));
+        old["status"] = "caught";
+        old.erase("by");
+        const auto read = recordFrom(old);
+        require(read && read->by == Ticket::Detector::Spot, "a caught record saved without by reads as spot");
     }
     {
         // A file this build cannot read whole is moved aside, its bytes kept, and never written over.

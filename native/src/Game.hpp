@@ -372,7 +372,8 @@ struct Game {
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
-    // A record was booked or moved since the history was last written (keepHistory, which Platform.cpp
+    // A record was booked, the ledger changed one (cite, noticeTicket, toCriminal, absorb) or a day moved
+    // them since the history was last written (keepHistory, which Platform.cpp
     // calls at most every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the
     // wall clock (the desktop); else from the game's moment, so the API's answers repeat. historyBlocked:
     // the saved file was unreadable and could not be moved aside, so this run never writes over it. Here
@@ -525,7 +526,7 @@ struct Game {
     vector<Ticket> records() const;
     // The desktop's 違反の記録 on disk (Violations.cpp; none through the API, so its answers repeat):
     // loadHistory reads the earlier launches' records at `path` into history once, at launch; keepHistory
-    // writes them and today's back when a record was booked or moved since (historyDirty), and says
+    // writes them and today's back when a record was booked or changed since (historyDirty), and says
     // whether it wrote. A write that fails is logged and not tried again until the next record, as the
     // Web ignores its failures.
     void loadHistory(const fs::path& path);

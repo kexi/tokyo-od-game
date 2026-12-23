@@ -189,6 +189,10 @@ std::optional<Ticket> recordFrom(const Json& row) {
             if (!by)
                 return std::nullopt;
             t.by = *by;
+        } else if (t.status == Ticket::Status::Caught) {
+            // Saved before the ledger named its detectors: every such record was caught as booked, on the
+            // spot. Why not the Web's accident for a caught record without one: the accidents said so.
+            t.by = Ticket::Detector::Spot;
         }
         t.procedure = row.value("procedure", string());
         t.absorbedByKey = row.value("absorbedBy", string());

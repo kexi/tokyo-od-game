@@ -5,7 +5,8 @@
 namespace tokyo {
 // 違反の記録 (src/game/violationReview.ts, violationStore.ts, drivingTips.ts): the lines a record is
 // shown with, its form in the saved history, and the 運転のヒント. The wording is ja.ts's (Wording.hpp),
-// the tables traffic.ts's, violationStore.ts's and drivingTips.ts's (RecordRules.hpp).
+// the tables violationStore.ts's and drivingTips.ts's (RecordRules.hpp); the status and the detector are
+// the ledger's (Ticket::Status, Ticket::Detector) and its status line statusText.
 
 // main.ts clockLabel: "M/D(曜) HH:MM" in the game's moment. Never "・祝": native keeps no holiday calendar.
 string recordClock(const Moment& moment);
@@ -36,8 +37,9 @@ string tipFor(std::string_view kind);
 // drivingTips.ts adviceFor: one tip per kind, the most frequent first and ties in the order they came.
 vector<string> adviceFor(const vector<Ticket>& today);
 
-// A record as the history saves it, and back; none for one this build cannot read whole (a kind or a
-// status the tables do not have, a field of the wrong type), so the rest of the file still loads and
+// A record as the history saves it, and back; none for one this build cannot read whole (a kind the
+// table does not have, a status or a detector the ledger does not, a field of the wrong type), so the
+// rest of the file still loads and
 // the row is written back as it was (ViolationStore::Loaded::unread).
 Json recordJson(const Ticket& ticket);
 std::optional<Ticket> recordFrom(const Json& row);
@@ -47,7 +49,7 @@ std::optional<Ticket> recordFrom(const Json& row);
 // has no browser storage, and the records hold no picture yet (② 02-4 brings the screen).
 struct ViolationStore {
     // What a launch read: the records it can show, the rows it cannot read (a kind, a status or a
-    // detector the tables do not have, a field of the wrong type) as they were in the file, and whether
+    // detector this build does not have, a field of the wrong type) as they were in the file, and whether
     // the file must be left alone (it was unreadable and could not be moved aside).
     struct Loaded {
         vector<Ticket> records;
