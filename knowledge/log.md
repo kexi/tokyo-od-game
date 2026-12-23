@@ -2,6 +2,7 @@
 
 ## 2026-12-24
 
+- **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。`check-mac-trips` のオンで残る合図不履行（山手通りの手前）は、自動運転ではなく、道のカーブを交差点の左折と数える判定の誤りで、Web 版も同じだと分かった。「折れてすぐ右折する交差点」と書いていたのを訂正し、直すのに要ることを書いた（コードは変えていない）。
 - **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-3 のレビュー対応）。撮影が速度の判定の記録を引き継ぐとき、時刻表示・場所・緯度経度が走り込みの時点のまま残っていた誤りを訂正（Web と同じく撮影時のものに）。HUD 層のグローと郵便の行を、drive-tests（`orbis_flash_drawn`・`day_end_drawn` の `mail`）と check-mac-orbis で守るようにした。
 - **Update**: [Web 版の道路計算を Mac の JavaScriptCore で動かした比較](shared-road-computation.md)。main の車線の計画（b9）を取り込んだ後の 800 本・8 経路・車の向きを測り直した。Web 版の道で出た進路変更禁止と右の車線の走り続けを車線の計画の側で直し、残る合図の 1 件と `check-mac-trips` がオンで落ちることを書いた。
 - **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
