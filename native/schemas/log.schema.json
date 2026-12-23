@@ -17,7 +17,7 @@
     "caught": {
       "type": "integer",
       "minimum": 0,
-      "description": "Of today's violations, those 検挙 (day_end): all of them while every ticket is booked at once."
+      "description": "Of today's violations, those 検挙 (day_end), the 出頭通知書 delivered at its end among them."
     },
     "notices": {
       "type": "integer",
@@ -27,7 +27,7 @@
     "records": {
       "type": "integer",
       "minimum": 0,
-      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn), on the 交通切符 drawn (ticket_drawn) or whose screen was kept (violation_shot)."
+      "description": "pursuit_end: the records of the case. 違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn), on the 交通切符 drawn (ticket_drawn) or whose screen was kept (violation_shot)."
     },
     "red": {
       "type": "boolean",
@@ -840,7 +840,7 @@
       "type": "number"
     },
     "ticketId": {
-      "description": "violation, violation_cited, violation_noticed: the ledger's id of the record, 1 on from the first of the run.",
+      "description": "violation, violation_cited, violation_noticed, pursuit_dangerous_injury: the ledger's id of the record, 1 on from the first of the run.",
       "type": "integer",
       "minimum": 1
     },
@@ -857,8 +857,64 @@
       "enum": ["spot", "post"]
     },
     "totalPoints": {
-      "description": "violation_cited: the points caught so far, this one included.",
+      "description": "violation_cited: the points caught so far, this one included; stop_ticket: the points caught once the case was ticketed.",
       "type": "integer"
+    },
+    "ticketIds": {
+      "description": "patrol_pursuit, pursuit_begin: what the unit saw; pursuit_end, stop_begin, stop_ticket: the case's records; pursuit_criminal: the records it made criminal (the ledger's ids).",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "article67": {
+      "description": "pursuit_begin: a 第67条 stop (the unit saw the car driven while the licence is suspended).",
+      "type": "boolean"
+    },
+    "pursuitStage": {
+      "description": "pursuit_stage: the stage reached; pursuit_end: the stage it ended at (pursuitEscalation.ts PursuitStage).",
+      "enum": [1, 2, 3]
+    },
+    "pursuitEnd": {
+      "description": "pursuit_end, stop_begin: how the pursuit ended (pursuitEscalation.ts PursuitEnd).",
+      "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
+    },
+    "fled": {
+      "description": "pursuit_end: the driver did not stop when called.",
+      "type": "boolean"
+    },
+    "why": {
+      "description": "pursuit_criminal: the procedure.* text of i18n/ja.ts the records left the 反則金 procedure by.",
+      "enum": ["procedure.fled", "procedure.unlicensed"]
+    },
+    "item": {
+      "description": "pursuit_dangerous_injury: 自動車運転死傷処罰法 第2条's item (4: the numeric high speed, 10: a red signal).",
+      "enum": [4, 10]
+    },
+    "deliberate": {
+      "description": "pursuit_unit_hit: judged a ram on purpose (pursuitLaw.ts isDeliberateRam).",
+      "type": "boolean"
+    },
+    "speedKmh": {
+      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "disposal": {
+      "description": "stop_begin, stop_ticket, stop_end: what the case comes to (pursuitLaw.ts Disposal: 青切符, 赤切符, 任意同行, 逮捕).",
+      "enum": ["blue", "red", "voluntary", "arrest"]
+    },
+    "safe": {
+      "description": "stop_begin: stopped safely, at the kerb, in the left lane (trafficStop.ts judgePullOver).",
+      "type": "boolean"
+    },
+    "issues": {
+      "description": "stop_begin: what was wrong with where the car stopped (trafficStop.ts StopIssue).",
+      "type": "array",
+      "items": {
+        "enum": ["junction", "crossing", "noStopping", "notAtKerb", "rightLane"]
+      }
     },
     "unitId": {
       "description": "police_spawn, police_route, police_off_duty: the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
@@ -866,7 +922,7 @@
       "minimum": 1
     },
     "unitKind": {
-      "description": "police_spawn, police_route, police_off_duty: パトカー, 覆面パトカー or 白バイ (policePatrol.ts PatrolKind).",
+      "description": "police_spawn, police_route, police_off_duty, patrol_pursuit, pursuit_begin, pursuit_unit_hit: パトカー, 覆面パトカー or 白バイ (policePatrol.ts PatrolKind).",
       "enum": ["patrol", "unmarked", "shirobai"]
     },
     "gapM": {
@@ -2082,6 +2138,32 @@
       "additionalProperties": false,
       "description": "オービス within reach left out: on a viaduct, or with no road of their class near (orbis_placed)."
     },
+    "signFeet": {
+      "type": "object",
+      "properties": {
+        "moved": { "type": "integer", "minimum": 0 },
+        "dropped": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["moved", "dropped"],
+      "additionalProperties": false,
+      "description": "予告看板 whose foot at the kerb stood within LANE_CLEAR of a lane at grade: moved along the road off them, or left out where no step of CLEAR_STEPS was clear (orbis_placed; Mac only)."
+    },
+    "strobes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Strobe windows of the オービス stood, one a lane (orbis_stood)."
+    },
+    "orbisPosts": {
+      "type": "object",
+      "properties": {
+        "reserved": { "type": "integer", "minimum": 0 },
+        "walled": { "type": "integer", "minimum": 0 },
+        "inLanes": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["reserved", "walled", "inLanes"],
+      "additionalProperties": false,
+      "description": "The オービス's posts and 予告看板's posts: reserved among the street posts (roadside ones), given walls (all but those reaching what is over them and the inLanes ones), and roadside ones left within LANE_CLEAR of a lane at grade, which get no walls (orbis_stood)."
+    },
     "utilityPoles": {
       "type": "integer",
       "minimum": 0
@@ -2094,7 +2176,14 @@
         "event": { "enum": ["orbis_placed"] },
         "level": { "const": "info" }
       },
-      "required": ["sites", "signs", "portable", "orbisSkipped", "durationUs"]
+      "required": ["sites", "signs", "portable", "orbisSkipped", "signFeet", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_stood"] },
+        "level": { "const": "info" }
+      },
+      "required": ["pieces", "strobes", "orbisPosts", "durationUs"]
     },
     {
       "properties": {
@@ -2526,6 +2615,126 @@
         }
       },
       "required": ["unitId", "unitKind", "reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["patrol_pursuit"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "article67", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_fleeing"]
+        },
+        "level": {
+          "const": "info"
+        }
+      }
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_stage"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitStage"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_end"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitEnd", "fled", "pursuitStage", "records", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_criminal"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["why", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_dangerous_injury"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["item", "points", "ticketId"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_unit_hit"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "deliberate", "speedKmh"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitEnd", "disposal", "safe", "issues", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_ticket"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["disposal", "ticketIds", "totalPoints"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_end"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["disposal"]
     },
     {
       "properties": {

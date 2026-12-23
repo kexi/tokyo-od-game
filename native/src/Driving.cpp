@@ -156,23 +156,34 @@ string statusText(const Ticket& ticket) {
     }();
     return text::fill(text::review_caught, {{"by", by}});
 }
-void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
-    // Every violation is stamped as it happens (main.ts book); the notice below stays as well.
-    if (enter(ticket, cooldown, incidentMps, by))
-        stamp(stampRules::violationWord, shortLabel(ticket.name));
+string ticketLine(const Ticket& ticket) {
+    return ticket.name + "　" + std::to_string(ticket.points) + " 点" +
+           (ticket.criminal ? "　" + fineText(ticket)
+            : ticket.fine   ? "　" + fineText(ticket)
+                            : "");
 }
-bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps,
-                 Ticket::Detector by) {
+int Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
+    // Every violation is stamped as it happens, caught or not (main.ts book); the notice below stays as well.
+    const int id = enter(ticket, cooldown, incidentMps, by);
+    if (id)
+        stamp(stampRules::violationWord, shortLabel(ticket.name));
+    return id;
+}
+int Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
     const int id = commit(ticket, cooldown, incidentMps);
     if (!id)
-        return false;
+        return 0;
+    // main.ts book: with the police on the road a record counts once someone catches it, an accident's by
+    // the accident; the rest are the units' to see (Police::booked). Why not for 放置駐車 (Parking): the
+    // 監視員 caught it, and Web's chargeOwner and the 出頭 never go through the patrols.
+    const bool watched = police.enabled && by != Ticket::Detector::Parking;
+    if (watched) {
+        police.booked(*this, id, by == Ticket::Detector::Accident);
+        return id;
+    }
     cite(id, by);
-    say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
-            (ticket.criminal ? "　" + fineText(ticket)
-             : ticket.fine   ? "　" + fineText(ticket)
-                             : ""),
-        true, 5);
-    return true;
+    say(ticketLine(ticket), true, 5);
+    return id;
 }
 int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
@@ -864,8 +875,9 @@ void Game::navigate() {
         nav.distance = nav.remaining;
     }
     if (nav.turn && nav.distance < 92 && seconds - lastSpoken > 10) {
-        spoken = "およそ" + std::to_string(int(std::round(nav.distance / 10) * 10)) + "メートル先、" +
-                 nav.text + "です。";
+        speak({"およそ" + std::to_string(int(std::round(nav.distance / 10) * 10)) + "メートル先、" +
+                   nav.text + "です。",
+               1, 1, 1, true});
         lastSpoken = seconds;
     }
 }
@@ -1162,16 +1174,31 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
             row["participant"]["massKg"] = hit->index ? traffic.cars[*hit->index].mass() : parked->mass();
     }
     log("contact", std::move(row));
+    // main.ts onAccident tells the pursuit of every accident (a stop right after one is a crash stop).
+    if (accidental)
+        police.crashed(seconds);
     const bool violation = prefs.rules && accidental && !inTaxi();
     if (!violation) {
         say("接触しました　後退または R で復帰", true);
         return;
     }
     constexpr float cooldown = law::accidentCooldownMs / 1000;
-    book(charge(law::Kind::safeDriving), cooldown, own, Ticket::Detector::Accident);
+    const int careless = book(charge(law::Kind::safeDriving), cooldown, own, Ticket::Detector::Accident);
     if (!person)
         return;
-    book(injuryTicket(victim * 3.6f), cooldown, own, Ticket::Detector::Accident);
+    const int injury = book(injuryTicket(victim * 3.6f), cooldown, own, Ticket::Detector::Accident);
+    // In a pursuit: 過失運転致傷 or 危険運転致傷 (pursuitDirector.ts onInjury), and no accident report. Why
+    // not the report: it is modal here (Screen::Report stops the tick), so the pursuit could never end as
+    // the crash it is; the car stands where the blow stopped it (contacts halts it) and the chase ends so.
+    if (police.chase) {
+        vector<int> records;
+        for (const int id : {careless, injury})
+            if (id)
+                records.push_back(id);
+        police.injured(*this, own * 3.6f, injury, records);
+        automatic = false;
+        return;
+    }
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;
@@ -1210,6 +1237,23 @@ void Game::contacts(const Pose& before) {
             return;
         }
         const bool dynamic = participant && hit->index.has_value();
+        // A police unit's car (main.ts collision drain): was it hit on purpose? Judged on the blow as it
+        // begins, before collide changes either speed, once per CONTACT_COOLDOWN_MS a unit.
+        const auto* struck = dynamic ? &traffic.cars[*hit->index] : nullptr;
+        auto* officers = struck && struck->official && prefs.rules ? police.unit(struck->id) : nullptr;
+        const bool fresh = officers && seconds >= officers->touchedUntil;
+        if (fresh) {
+            officers->touchedUntil = seconds + pursuit::rules::CONTACT_COOLDOWN_MS / 1000;
+            const Point ahead = heading(car.yaw);
+            const Point toUnit = unit(struck->pose.p - car.p);
+            const auto angle = float(std::acos(clamp(dot(toUnit, ahead), -1.f, 1.f)) / rad);
+            pursuit::UnitImpact impact;
+            impact.playerKmh = entering * 3.6f;
+            impact.unitKmh = struck->speed * 3.6f * dot(heading(struck->pose.yaw), ahead);
+            impact.angleDeg = angle;
+            impact.throttle = keys.throttle;
+            police.unitHit(*this, struck->id, impact);
+        }
         const auto& patch = participant ? hit->patch : *wall;
         const Impact impact = driver.collide(patch, dynamic ? &traffic.cars[*hit->index] : nullptr);
         reportContact(entering, impact, patch.what, participant ? hit : std::nullopt);
@@ -1356,8 +1400,15 @@ void Game::tick(float dt) {
             say("救護が完了しました");
             replaceOnRoad();
         }
-    } else
+    } else if (police.holdCar())
+        // Stopped at the roadside for the police (pursuitDirector.ts holdCar), as the accident's wait holds
+        // it: nothing the keys do moves it until the stop is over.
+        driver.halt();
+    else
         movement(dt);
+    // The town loading under a car it stopped (movement): the car did not stop for the police.
+    if (refresh)
+        police.holdStop(Police::reloadHoldS);
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
@@ -1373,6 +1424,8 @@ void Game::tick(float dt) {
         police.update({*city, traffic, user, seconds});
         traffic.tick(*city, user, seconds, flowTime, automatic ? &guide : nullptr,
                      prefs.rain(environment.weather), prefs.traffic);
+        // The pursuit on the same step as the units it reads: its stages count the traffic's seconds.
+        police.direct(*this, flowTime);
         flowTime = 0;
     }
     // By the tick, not the frame: a recorded run turns them the same whatever its frames.
@@ -1414,6 +1467,12 @@ void Game::tick(float dt) {
                 stopGuide();
                 say("時間切れ　N で次のミッションへ", true);
             }
+        }
+        const bool policeDone = dayEndDue && !police.enforcing();
+        if (policeDone) {
+            dayEndDue = false;
+            previous = Screen::Road;
+            setScreen(Screen::Record);
         }
         if ((mission || automatic) && routeTime <= 0) {
             const bool leftRoute =
