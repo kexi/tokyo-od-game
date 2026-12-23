@@ -351,7 +351,8 @@ void addJunctions(const Graph& graph, const Route& route, float along, vector<Si
         // route reads straight on there, while the car, still rounding the first turn, is judged on it
         // (95.7° right) and was booked. autoDriver.ts laneSignal signals each maneuver, classified at its
         // node, from SIGNAL_BEFORE before it, so the node's own side is shown up to the node, ahead of the
-        // next turn's span (spans earlier in the list take precedence, pilotSide). Why only turns of
+        // next turn's span (the nearer node's span takes precedence, and of one node's the earlier in the
+        // list, pilotSide). Why only turns of
         // TURN_DEGREES or more at the node: a slight kink straightened out is driven as the route reads.
         const Turn atNode = turnClass(turn.nodeDegrees);
         const bool undone = atNode == Turn::Left || atNode == Turn::Right || atNode == Turn::Uturn;
@@ -514,6 +515,21 @@ bool comesFirst(const SignalSpan& span, const SignalSpan& than, float at) {
         return ahead;
     return ahead ? span.at < than.at : span.at > than.at;
 }
+
+// Two turns' nodes this close along the route are one junction, found by both the replay and
+// addJunctions: the earlier in the list (the replay, measured as the check does) is shown. Why not compare
+// node ids: the replay's turn carries the node's point only, and both are its projection on the route,
+// apart by rounding, while two junctions of one route lie metres apart.
+constexpr float sameNodeM = 1;
+
+// Of two turns whose spans cover the same point, the one to signal (autoDriver.ts laneSignal: the first
+// maneuver along the route): the nearer node, shown until it is judged, then the next. Why not the first
+// in the list: addJunctions' spans follow the replay's, and where the replay found the right turn 22 m
+// past a left one but not the left (its path cut the bend a lane further in), the right indicator was on
+// through the left turn and booked as 左折の合図なし (check-mac-trips 161 to 240, departure 5, trip 183).
+bool turnsFirst(const SignalSpan& span, const SignalSpan& than) {
+    return span.at < than.at - sameNodeM;
+}
 } // namespace
 
 int pilotSide(const vector<SignalSpan>& spans, float at, int drift) {
@@ -524,7 +540,9 @@ int pilotSide(const vector<SignalSpan>& spans, float at, int drift) {
         auto& first = covering[span.cause];
         const bool laterChange =
             covers && first && span.cause == SignalSpan::Changing && comesFirst(span, *first, at);
-        if ((covers && !first) || laterChange)
+        const bool nearerTurn =
+            covers && first && span.cause == SignalSpan::Turning && turnsFirst(span, *first);
+        if ((covers && !first) || laterChange || nearerTurn)
             first = &span;
         const bool aroundCrossing = span.cause == SignalSpan::Changing && span.at - crossingBeforeM <= at &&
                                     at <= span.at + crossingAfterM;

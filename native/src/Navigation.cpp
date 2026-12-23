@@ -544,7 +544,26 @@ Route Graph::trace(const vector<Step>& steps, float start, float end, const Lane
         const float trim = clamp(
             std::max(std::sqrt(turn) * (7.f + std::max(aOffset, bOffset)) + std::min(4.f, shift * 1.8f), jog),
             2.25f, bendTrimM);
-        const float before = std::max(0.f, b.at - trim), after = std::min(total, b.at + trim);
+        // A turn the lanes cannot reach (LanePlan::blocked) that the route still takes, there being no way
+        // round: the bend sets off where the last yellow lane line within it ends, so the curve from the lane
+        // held crosses no yellow line (東京駅・丸の内, edge 5756, check-mac-trips: booked as 進路変更禁止 8 m
+        // before the node). The Web draws the curve from bendTrim before the node and books it there; native
+        // differs because its routes round such a turn are lost where the Web's are not (a building standing
+        // in the kerb lane of the way round, Guidance::planDrive's wall check, and a way round past the
+        // loaded streets, Game::movement). Why not the whole bend after the node: the bend into a turn off a
+        // street with no yellow line within it is drawn as before. The turn is taken from the lane held, not
+        // the right lane (第34条第2項), which no check of either build judges (knowledge/mac-lane-plan.md).
+        const bool isBlockedTurn =
+            !straightOn && a.lanes &&
+            std::find(a.lanes->blocked.begin(), a.lanes->blocked.end(), a.index) != a.lanes->blocked.end();
+        float lineEnd = 0;
+        for (size_t k = i; isBlockedTurn && k-- > 0 && legs[k].finish() > b.at - trim;) {
+            if (!banned(legs[k]))
+                continue;
+            lineEnd = legs[k].finish();
+            break;
+        }
+        const float before = std::max({0.f, b.at - trim, lineEnd}), after = std::min(total, b.at + trim);
         const bool overlaps = !bends.empty() && before <= bends.back().end;
         // Two bends that overlap are split halfway between them unless one curve would be long. A jog
         // through a short piece of a wide street (靖国通り, 8 m between a right turn in and a left turn
@@ -781,7 +800,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
     }
     // A route whose turn its lanes cannot reach without crossing a yellow lane line (進路変更禁止, the plan's
     // `blocked`) is planned again without that move, LANE_REPLANS times at most (navigation.ts planRoute);
-    // the last route stands, its turn still blocked, where no other is found.
+    // the last route stands, its turn still blocked, where no other is found, drawn with the plan so that its
+    // curve sets off past the yellow line (trace).
     Route route;
     for (int attempt = 0; attempt <= int(law::laneReplans); ++attempt) {
         const auto steps = search();
@@ -797,7 +817,7 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         const auto plan =
             planLanes(*this, steps, start.along, end, routeTurns(*this, tried), settled ? nearest : inLane,
                       isWalled ? std::optional(size_t(wall - steps.begin())) : std::nullopt);
-        if (plan.moves)
+        if (plan.moves || !plan.blocked.empty())
             tried = trace(steps, start.along, end, &plan);
         // Why not take a route that ends farther from the goal: where the goal cannot be reached this search
         // returns the route that gets nearest, where the Web's finds none and keeps the route before (a

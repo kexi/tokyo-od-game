@@ -187,10 +187,12 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // moves to lane 1, which lies over the kerb lane of the two of edge 5468, and went on into their lane 1 by
 // its number, across the line (the b9 review's 7th round; both goals). From 銀座四丁目, the kerb lanes of two
 // yellow-lined pieces of one avenue lie 3.25 m apart (edge 3710 into 3709), and the kerb lane held by its
-// number crossed the line at the joint. From 東京駅・丸の内, a right turn off edge 5756 (four lanes, yellow
-// up to the junction) has no way round the car can drive (the detour meets a wall in both its planned and its
-// leftmost lanes): the route keeps it (Route::laneBlocked), and the crossing in its curve is booked as on the
-// Web, once.
+// number crossed the line at the joint. From 東京駅・丸の内, set off in the kerb lane inside yellow lines
+// that run up to a right turn off edge 5756 (four lanes), there is no way round the car can drive (the 1,724
+// m detour meets a building in the kerb lane of edge 6744 in both its planned and its leftmost lanes, and
+// goes past the streets loaded here): the route keeps the turn (Route::laneBlocked), its curve set off where
+// the lines end (Graph::trace), and was booked once for 進路変更禁止 in that curve before it was (the b9
+// review's 8th round).
 struct FixedTrip {
     const char* name;
     const char* start;
@@ -211,7 +213,7 @@ constexpr FixedTrip fixedTrips[] = {
     {"ginza-3709", "銀座四丁目", 35.666531266592045, 139.76040639231596, 211.98014780729363,
      35.66524467943055, 139.75938902761914, false, 0},
     {"marunouchi-5756", "東京駅・丸の内", 35.6769643745606, 139.75617461848063, 206.74, 35.676912547545655,
-     139.7552672996924, true, 1},
+     139.7552672996924, true, 0},
 };
 } // namespace
 
@@ -349,6 +351,17 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     slowRoadTrips += run.slowRoad;
                 }
                 record(tallies[weather.name], si, done, weather, run, p, dir, goal);
+                // Each random trip's outcome, so two builds' runs can be compared trip by trip.
+                std::cout << Json{{"event", "pilot_trip_driven"},
+                                  {"start", si},
+                                  {"trip", done},
+                                  {"weather", weather.name},
+                                  {"arrived", run.arrived},
+                                  {"seconds", run.seconds},
+                                  {"laneBlocked", run.laneBlocked},
+                                  {"bookings", run.bookings.size()}}
+                                 .dump()
+                          << '\n';
             }
         }
         for (const auto& fixed : fixedTrips) {

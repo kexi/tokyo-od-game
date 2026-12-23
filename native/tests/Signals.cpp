@@ -2727,13 +2727,52 @@ void checkLaneBlockedReplan(const Catalog& catalog) {
         require(kept.laneBlocked && distance(kept.path.back(), westbound(-150)) < Route::arrivalRadius,
                 "with no way round, the route still takes the turn its lane cannot reach, marked laneBlocked "
                 "(navigation.ts keeps the last route of its re-plans)");
+        // Whether the route stays in the kerb lane's lines every 10 cm along the yellow lane lines up to
+        // `lineEnd` (the lane laneAtSide reads there under one half).
+        const auto keepsKerbLane = [&](const City& on, const Route& route, float lineEnd) {
+            for (int step = 0; float(step) * .1f < route.length(); ++step) {
+                const Point p = route.sample(float(step) * .1f);
+                const bool along = p.z > -350 && p.z < lineEnd;
+                if (!along)
+                    continue;
+                const auto m = on.graph.locate(p, 15, {0, 1});
+                const bool outside =
+                    !m || laneAtSide(on.graph.roads[m.step.edge], m.step.sign, m.side) >= .5f;
+                if (outside)
+                    return false;
+            }
+            return true;
+        };
+        require(keepsKerbLane(noWayRound, kept, 200),
+                "and its curve into the turn sets off where the yellow lane lines end at the junction, so it "
+                "leaves the kerb lane across none of them (native: the Web's curve sets off before the node "
+                "and is booked)");
         Game alone(catalog, noWayRound);
         prepare(alone);
         const auto across = pilotTo(alone, start, {0, 1}, westbound(-150), 150);
         const bool reached = distance(across.at.back(), westbound(-150)) < Route::arrivalRadius;
-        require(reached && countKind(alone, law::Kind::laneChange) == 1 && alone.tickets.size() == 1,
-                "and the autopilot driving it across the yellow lane line in that turn's curve is booked for "
-                "進路変更禁止, as the Web's autopilot is on the route its planRoute keeps");
+        require(reached && alone.tickets.empty(),
+                "and the autopilot drives it to the goal booked for nothing (no 進路変更禁止 in that turn's "
+                "curve, the check-mac-trips trip marunouchi-5756)");
+        // The lines end 3 m before the junction, an unlined piece between: the bend sets off at their end,
+        // not bendTrim before the node inside them.
+        const float width = 3 * 7 + .55f;
+        auto lined = street({0, -350}, {0, 197}, width, 3, 50);
+        lined.noChange = true;
+        const auto shortGap =
+            network({street({0, -400}, {0, -350}, width, 3, 50), lined,
+                     street({0, 197}, {0, 200}, width, 3, 50), street({0, 200}, {0, 400}, width, 3, 50),
+                     street({0, 200}, {-200, 200}, 7, 1), street({0, 200}, {200, 200}, 7, 1)});
+        const auto gapped = shortGap.graph.plan(start, {0, 1}, westbound(-150));
+        require(gapped.laneBlocked && keepsKerbLane(shortGap, gapped, 197),
+                "where an unlined piece of 3 m lies between the yellow lane lines and the junction, the bend "
+                "into the turn the lanes cannot reach sets off at the lines' end");
+        Game gappedGame(catalog, shortGap);
+        prepare(gappedGame);
+        const auto gappedTrace = pilotTo(gappedGame, start, {0, 1}, westbound(-150), 150);
+        require(distance(gappedTrace.at.back(), westbound(-150)) < Route::arrivalRadius &&
+                    gappedGame.tickets.empty(),
+                "and the autopilot drives it booked for nothing");
     }
     {
         // Lines from z = 120: the plan's rightmost lane, moved into before them, is walled at z = 170, and
@@ -2939,7 +2978,8 @@ void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
         // Set off in the kerb lane inside the lines (no room to move before them): the route goes on in it by
         // where it lies (Clear), or the kerb lane goes on over no lane past the stretch's end and the move is
         // marked laneBlocked (Blocked). Unchecked: the kerb lane goes on over no lane of the next yellow
-        // piece, and the route crosses the line there unflagged (knowledge/mac-lane-plan.md, a known gap).
+        // piece, and the route crosses the line there unflagged (knowledge/mac-lane-plan.md, a known gap that
+        // a start within changeM + BAN_LEAD before the lines has too).
         enum class Inside { Clear, Blocked, Unchecked } inside;
     };
     const auto twoWay = [](int lanes, float median) {
@@ -3172,6 +3212,41 @@ void checkDividedCarriageways(const Catalog& catalog) {
             "a car going the wrong way 3.5 m from the carriageway's centre line is booked for 逆走 (第8条)");
 }
 
+// pilotSide over turns whose spans overlap (autoDriver.ts laneSignal: the first maneuver along the route).
+void checkTurnSpanOrder(const Catalog& catalog) {
+    {
+        // check-mac-trips 161 to 240, departure 5, trip 183, as the spans were listed: the replay's right
+        // turn at 1,362.6 m first, then addJunctions' left turn at 1,340.9 m, which the replay missed.
+        const vector<SignalSpan> spans{{1332.6f, 1386.f, 1362.6f, 1, SignalSpan::Turning},
+                                       {1310.9f, 1360.9f, 1340.9f, -1, SignalSpan::Turning}};
+        require(pilotSide(spans, 1320, 0) == -1 && pilotSide(spans, 1335, 0) == -1 &&
+                    pilotSide(spans, 1355, 0) == -1,
+                "where two turns' spans overlap, the nearer node's side is shown until that turn is judged, "
+                "whichever span is listed first");
+        require(pilotSide(spans, 1365, 0) == 1 && pilotSide(spans, 1380, 0) == 1,
+                "and the next turn's once it is judged");
+    }
+    {
+        // One junction found by the replay (listed first) and by addJunctions, its node projected 0.4 m
+        // apart.
+        const vector<SignalSpan> spans{{70, 120, 100, -1, SignalSpan::Turning},
+                                       {70.4f, 120, 100.4f, 1, SignalSpan::Turning}};
+        require(pilotSide(spans, 90, 0) == -1, "of one node's spans the earlier in the list (the replay's, "
+                                               "measured as the check does) is shown");
+    }
+    // Right, left and right again, the junctions 22 m apart: each turn is signalled its own way as the car
+    // comes to it, and the autopilot is booked for nothing.
+    const auto city = network({street({0, -200}, {0, 0}, 7, 1), street({0, 0}, {0, 200}, 7, 1),
+                               street({0, 0}, {-22, 0}, 7, 1), street({-22, 0}, {-22, -200}, 7, 1),
+                               street({-22, 0}, {-22, 22}, 7, 1), street({-22, 22}, {-22, 222}, 7, 1),
+                               street({-22, 22}, {-222, 22}, 7, 1)});
+    Game g(catalog, city);
+    const Point goal{-150, 23.75f};
+    const auto trace = pilotTo(g, {1.75f, -120}, {0, 1}, goal);
+    require(distance(trace.at.back(), goal) < Route::arrivalRadius && g.tickets.empty(),
+            "right, left and right within 50 m are driven to the goal booked for no 合図");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -3191,6 +3266,7 @@ void checkSignals(const Catalog& catalog) {
     checkLaneRecount(catalog);
     checkLaneEnds(catalog);
     checkSegmentedPreview(catalog);
+    checkTurnSpanOrder(catalog);
     checkSharpLeftPlan(catalog);
     checkUturnLinkPlan();
     checkLaneChangeBan(catalog);

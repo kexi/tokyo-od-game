@@ -485,11 +485,11 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         if (isCut(b, laneAtEnd))
             block(samples[b].step);
         // Why not plan round a later piece that a lane held with no room to move before the stretch (set off
-        // inside it) goes on over no lane of, as round a joint at its end (`isCut`): a route planned again
-        // from inside a yellow-lined avenue on the way (check-mac-routes 東京タワー → 銀座四丁目) went round
-        // off the recorded streets, and 81 to 160 of check-mac-trips arrived once less. Set off in the kerb
-        // lane inside the b9 review's built road, the route crosses the line at that joint unflagged (a known
-        // gap).
+        // inside it, or within changeM + BAN_LEAD before it) goes on over no lane of, as round a joint at its
+        // end (`isCut`): a route planned again from inside a yellow-lined avenue on the way (check-mac-routes
+        // 東京タワー → 銀座四丁目) went round off the recorded streets, and 81 to 160 of check-mac-trips
+        // arrived once less. Set off so in the kerb lane of the b9 review's built road (60 m and 20 m before
+        // the lines too), the route crosses the line at that joint unflagged (a known gap).
         if (isStuck) {
             // Kept up to the next turn: no change between the yellow line and the junction either.
             const float until = nextTurn ? nextTurn->s : total;
