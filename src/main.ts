@@ -313,6 +313,7 @@ import { AutoExposure } from "./world/autoExposure";
 import { LensFlare } from "./world/lensFlare";
 import { ContactShade } from "./world/contactShade";
 import { StreetAir } from "./world/streetAir";
+import { StreetMirror } from "./world/streetMirror";
 import { StreetBounce } from "./world/streetBounce";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
@@ -927,9 +928,11 @@ async function main(): Promise<void> {
   const contactShade = new ContactShade(renderer, composer.target);
   // 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade.
   const streetBounce = new StreetBounce(renderer, composer.target, scene);
+  // 街の映り込み: what the picture shows, in wet roads, glass and paint, in the place of the sky.
+  const streetMirror = new StreetMirror(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // light between the buildings is put right, the gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(streetBounce, contactShade, streetAir, bloom, lensFlare, blur);
+  // light between the buildings is put right, the gaps lose their skylight, smooth things reflect the street as it now is, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetBounce, contactShade, streetMirror, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
   // 明るさの自動調整: the exposure follows the street in the picture, as a camera's does.
   const autoExposure = new AutoExposure(renderer);
@@ -949,6 +952,7 @@ async function main(): Promise<void> {
       sky: env.hemi,
       hasShadows: renderer.shadowMap.enabled,
     });
+    streetMirror.update(camera, scene.environment, scene.environmentIntensity);
     streetAir.update(camera, {
       sun: env.sun,
       hasShadows: renderer.shadowMap.enabled,

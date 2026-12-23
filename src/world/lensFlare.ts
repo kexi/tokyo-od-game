@@ -57,7 +57,7 @@ import { retireObject } from "../render/retire";
  *
  * Whether the sun is seen at all is measured, not guessed:
  * 1. A probe, a small disc at the sun's place 30 km out, is drawn with the world right after the
- *    sky. It writes only the frame's alpha (to 0; the street leaves alpha at 1, lit lamps at 2: untonemapped.ts SHINES), depth-tested
+ *    sky. It writes only the frame's alpha (to 0; the street leaves alpha at 1 once streetMirror.ts has read its share of the sky there, lit lamps at 2: untonemapped.ts SHINES), depth-tested
  *    against the street: wherever the sun is behind a building, a tree, a car or the terrain, the
  *    occluder overwrites it. Semi-transparent things (rain streaks, glass) leave a share of it.
  * 2. After the whole frame is drawn — the interior and the windscreen included — a reader samples
