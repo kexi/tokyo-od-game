@@ -155,14 +155,10 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         }
         for (; seen < game.tickets.size(); ++seen) {
             const auto& ticket = game.tickets[seen];
-            Json row = {{"law", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
-                        {"kind", ticket.name},
-                        {"detail", ticket.detail},
-                        {"at", ticket.seconds},
-                        {"x", game.driver.car.p.x},
-                        {"z", game.driver.car.p.z},
-                        {"pilotSignal", game.pilotSignal},
-                        {"road", roadAt(city.graph, game)}};
+            Json row = {{"law", lawKey(ticket.kind)},      {"kind", ticket.name},
+                        {"detail", ticket.detail},         {"at", ticket.seconds},
+                        {"x", game.driver.car.p.x},        {"z", game.driver.car.p.z},
+                        {"pilotSignal", game.pilotSignal}, {"road", roadAt(city.graph, game)}};
             if (ticket.signal) {
                 const auto& s = *ticket.signal;
                 const auto value = [](const auto& v) { return v ? Json(*v) : Json(nullptr); };

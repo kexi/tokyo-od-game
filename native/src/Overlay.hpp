@@ -53,6 +53,7 @@ class Overlay {
     void forgetGame() {
         stampPictures.reset();
         dayEndShown = false;
+        reviewShown = false;
     }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
@@ -77,6 +78,8 @@ class Overlay {
     // stamp_drawn. Why not key it by Game::dayEndAt: two day ends opened with no time between (a script,
     // a reset) share it.
     bool dayEndShown = false;
+    // 違反の記録 was drawn last time, so review_drawn is logged already (once each time it opens).
+    bool reviewShown = false;
     struct Painter;
 };
 } // namespace tokyo
