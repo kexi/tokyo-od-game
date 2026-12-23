@@ -839,7 +839,8 @@
             "wideMap",
             "notes",
             "graphics",
-            "dayEnd"
+            "dayEnd",
+            "review"
           ]
         },
         "speedKmh": {
@@ -1348,6 +1349,11 @@
               "type": "integer",
               "minimum": 1
             },
+            "key": {
+              "description": "The record's key in 違反の記録 (traffic.ts commit's id: savedAt's ms zero-padded to 15, '-', the ledger's id padded to 4). Through the API savedAt is the game's moment, so a replay answers the same. Older traces omit it.",
+              "type": "string",
+              "pattern": "^[0-9]{15}-[0-9]{4,}$"
+            },
             "status": {
               "description": "The ledger (src/game/traffic.ts ViolationStatus): caught counts its points and 反則金, notice waits for the post, uncaught counts nothing. Older traces omit it.",
               "enum": ["uncaught", "caught", "notice"]
@@ -1415,6 +1421,94 @@
           },
           "required": ["kind", "days", "shortened", "years", "courseTaken"],
           "additionalProperties": false
+        },
+        "review": {
+          "description": "違反の記録 (index.html #violations) while shown: every record (earlier days and runs, then today's), of them those from earlier runs, the index of the first card on the page and its cards (up to 2); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "earlier": { "type": "integer", "minimum": 0 },
+            "first": { "type": "integer", "minimum": 0 },
+            "records": {
+              "type": "array",
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "description": "The record's key in 違反の記録 (lastTicket's key). No ledger id: a record of an earlier launch has none. A saved row whose id has another shape is not read (Violations.cpp keyShaped), so every card has this one.",
+                    "type": "string",
+                    "pattern": "^[0-9]{15}-[0-9]{4,}$"
+                  },
+                  "name": { "type": "string" },
+                  "kind": {
+                    "description": "VIOLATIONS key in src/game/traffic.ts, or speed.",
+                    "type": "string"
+                  },
+                  "article": { "type": "string" },
+                  "points": { "type": "integer", "minimum": 0 },
+                  "fine": { "type": "integer", "minimum": 0 },
+                  "criminal": { "type": "boolean" },
+                  "status": { "enum": ["uncaught", "caught", "notice"] },
+                  "by": {
+                    "description": "Who caught it (lastTicket's by): spot is the Mac's own, none while uncaught.",
+                    "enum": ["none", "spot", "patrol", "accident", "parking"]
+                  },
+                  "clock": {
+                    "description": "The game's clock as the HUD writes it (6/15(月) 13:00).",
+                    "type": "string"
+                  },
+                  "place": { "type": "string" },
+                  "speedKmh": { "type": "number", "minimum": 0 },
+                  "limit": {
+                    "description": "The limit in force (km/h), 0 when none was known.",
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "limitKind": {
+                    "description": "sign (規制速度) or statutory (法定速度); null without a limit.",
+                    "enum": ["sign", "statutory", null]
+                  },
+                  "detail": { "type": "string" },
+                  "snapshot": {
+                    "description": "The screen at that moment is kept (shots/<key>.jpg beside the history, or in the output folder of a --serve --window session; never through the windowless API, which keeps none).",
+                    "type": "boolean"
+                  },
+                  "replayable": {
+                    "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 opened neither over 1 日の終わり nor on the title. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "key",
+                  "name",
+                  "kind",
+                  "article",
+                  "points",
+                  "fine",
+                  "criminal",
+                  "status",
+                  "by",
+                  "clock",
+                  "place",
+                  "speedKmh",
+                  "limit",
+                  "limitKind",
+                  "detail",
+                  "snapshot",
+                  "replayable"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["total", "earlier", "first", "records"],
+          "additionalProperties": false
+        },
+        "advice": {
+          "description": "1 日の終わり's 運転のアドバイス (drivingTips.ts adviceFor, dayEnd.clean without a violation) while it is shown, every tip though the page draws as many as fit; null on every other screen. Older traces omit this property.",
+          "type": ["array", "null"],
+          "items": { "type": "string", "minLength": 1 }
         },
         "notice": {
           "type": "string"

@@ -8,6 +8,7 @@ stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
 updated: { by: claude, at: 2026-12-22T15:55:00Z }
 verified:
+  - { by: "process:serve-window-violation-shot-durationus-6-shots", at: 2026-12-23T03:50:00Z }
   - { by: "process:toolbar-on-foot-unique-ids-fail-first-and-api-walk", at: 2026-12-22T15:50:00Z }
   - { by: "process:drive-tests-toolbar-picture-hover-press-pixels-and-fail-first", at: 2026-12-22T14:46:00Z }
   - { by: "process:toolbar-wide-everywhere-captures-4x3-16x10-1100-16x9-eyeball", at: 2026-12-22T14:47:00Z }
@@ -300,6 +301,16 @@ Web の右下のボタン列（`src/game/toolbar.ts` の ITEMS、33 個）を HU
 API: `state.toolbar`（`visible`、`wide`、表示中のボタンの `id`（Web の名前）・`key`・`active`・中心の `x`・`y`（click の 0〜1、最後の capture の大きさで計算））、`state.options.toolbar`、`configure` の `toolbar`、`action` の `toolbar`。隠れている間 `buttons` は空（押せる所が無い）。
 
 確かめたこと（T1）: `just test-mac`（drive-tests の `checkToolbar`: 元の switch との全組一致、keyCap が keyAction の逆引き、出さない id、1920 × 1080・1100 × 860・1440 × 1080・1728 × 1080・2560 × 1080 の論理サイズでボタンが画面内・互いに・速度計のクリック域・天気と得点と警告のプレート・案内・通知の最大幅・状態表示と重ならない、天気のセル中心が toolbar.jsonl のクリック位置、表示条件、スイッチごとの明るさ、天気にポインタを乗せた描画とツールチップの文、描画したクリック域と OFF で下部 4 ボタンが戻る、保存と古い保存。`api-toolbar`: start → 表示・wide・7 番目が天気でキー Y・自動運転のキー J → 天気のセルを click で小雨 → 運転席で隠れる → `toolbar:false` → `action` の `toolbar` で戻る。既存の drive.jsonl・ginza.jsonl などは無変更で通った）。撮影: 昼・夜雨（ハザード・ライト・ワイパー・消音・地図が点灯）・運転席（出ない）を `.qa/mac/tiles` の東京駅前で撮って目で見た。レビュー後（全ボタンの条件を直した後）、雨でハザード・ワイパー・消音・地図が点いた状態を 1440 × 1080・1728 × 1080・1100 × 860・1920 × 1080 で撮り、どれも 29 個 3 列で、速度計・プレート・通知と重ならず、キーキャップが読めることを目で見た。
+
+## 違反の瞬間の画面の追加描画（② 02-4、2026-12-23）
+
+違反を計上したフレームで、HUD なしの絵をもう 1 回描いて読み戻し、480 × 270 の JPEG（品質 0.7）にする（Render.cpp `keepShots`、記録は [違反の記録](mac-violation-records.md)）。窓の大きさのまま描いて CPU で縮める。480 × 270 で描くと `resize` が描画先と窓の drawable をその大きさで作り直し、次のフレームで窓の大きさに戻すので、GPU の待ちと確保が 2 回ずつ入るため（この案は計測していない。コードからの判断）。
+
+計測（M2 Max、`--serve --window` の 1920 × 1080、交通なし、昼、東京駅前の `.qa/mac/tiles`。ログ `violation_shot`）: 6 枚で、描画と読み戻し `drawUs` 9.6〜28.0 ms（最初の 1 枚が最も重い）、縮小・JPEG・書き込みを足した `durationUs` 13.5〜32.7 ms（後半は毎回 4.0〜4.7 ms）、JPEG は 38〜41 KB。同じ場面の通常の capture の GPU は 3.8〜4.9 ms で、描画の大半は読み戻しのための完了待ちと CPU 側の命令作成。
+
+計測の経路: 上の 6 枚は API の `--serve --window`（`Automation::shoot`）で、窓も 1920 × 1080 だったので描画先の作り直しは入っていない。デスクトップのループ（Platform.cpp）と、解像度 200%（2560 × 1440）の値はまだ測っていない。② 02-4 のレビューで、`Automation::shoot` が窓の大きさでなく 1920 × 1080 固定で描いていたため、1080p 以外の窓では撮るたびに描画先と drawable を 2 回作り直していた（ログ `drawable_resized` が 2560 × 1440 → 1920 × 1080 → 2560 × 1440）。`display()` と同じく `window->size(renderTarget(...))` の大きさで描くよう直した。直した後に同じ経路で解像度 200%（2560 × 1440）の窓で 2 件撮ると、撮影の前後に `drawable_resized` は出ず、`drawUs` 31.9・16.2 ms、`durationUs` 37.8・22.0 ms だった（交通なし、昼、ほかの worktree のビルドと並走の可能性あり）。レビューの別の計測（同じ経路・1080p・ほかの worktree のビルドと並走）では `drawUs` 27.9〜30.0 ms・`durationUs` 32.2〜34.2 ms だった。
+
+判断: 違反 1 件につき 1 フレームだけ 16.6 ms の予算を超えることがある。同じ種類の違反には数秒以上の間隔（cooldown）があり、続けて毎フレーム起きることはないので、このまま入れた。次のフレームへ遅らせても重さは変わらず、絵が違反の瞬間からずれるだけなので遅らせない（Web も違反のフレームで grab する）。縮小と JPEG の約 4 ms は別スレッドへ移せるが、記録への反映（`keptShot`）をメインスレッドへ戻す仕組みが要るので見送った（Web は worker で encode する。差として残す）。
 
 ## 描画の比較
 

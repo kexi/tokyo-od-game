@@ -107,7 +107,11 @@ enum class Action {
     Toolbar,
     Elevation,
     // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
-    Course
+    Course,
+    // 違反の記録を見る (main.ts openReview: #review-open and 1 日の終わり's #day-review).
+    Review,
+    // A record's リプレイで見る (violationReview.ts): the record's number in Game::records() as the argument.
+    ReplayRecord
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -132,7 +136,9 @@ enum class Screen {
     Notes,
     Graphics,
     // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
-    DayEnd
+    DayEnd,
+    // 違反の記録 (index.html #violations, violationReview.ts renderReview): every record, two cards a page.
+    Review
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -202,6 +208,24 @@ struct Ticket {
     string procedure{};
     // 合図不履行: the indicators and the move it was judged on (logged as `signal`).
     std::optional<SignalRecord> signal{};
+    // 違反の記録 (traffic.ts ViolationRecord): the key in the saved history (savedAt's ms zero-padded to 15,
+    // "-", the ledger's id padded to 4, so the keys sort by time) and the run it was booked in
+    // (Trace::id()). Why a key apart from `id`: the Web's id is this string, which the history keeps
+    // across launches, while the ledger's id above starts again at 1 each run. Then ViolationContext:
+    // the game's clock as the HUD writes it ("6/15(月) 13:00"), the town and street. absorbedByKey: the
+    // saved history's absorbedBy (the absorbing record's key), read for a record of an earlier launch,
+    // which has no ledger id to point by; ViolationStore::save fills it from absorbedBy for this run's.
+    string key{}, session{}, clock{}, place{}, absorbedByKey{};
+    // When it was booked, in ms since the epoch: the wall clock on the desktop, the game's moment through
+    // the API (Game::recordTime), so a replay answers the same.
+    int64_t savedAt = 0;
+    double lat = 0, lon = 0;
+    // The limit in force where it happened (km/h, 0 none) and whether a sign posts it (規制速度) or the
+    // law (法定速度): Road::posted.
+    int limit = 0;
+    bool limitPosted = false;
+    // The screen at that moment is kept (main.ts takeShots' context.snapshot): Game::shotPath holds it.
+    bool snapshot = false;
 };
 // The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
 const char* statusName(Ticket::Status status);
@@ -355,6 +379,13 @@ struct Game {
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
+    // A record was booked, the ledger changed one (cite, noticeTicket, toCriminal, absorb) or a day moved
+    // them since the history was last written (keepHistory, which Platform.cpp
+    // calls at most every record::saveIntervalMs as main.ts's setInterval). realClock: savedAt from the
+    // wall clock (the desktop); else from the game's moment, so the API's answers repeat. historyBlocked:
+    // the saved file was unreadable and could not be moved aside, so this run never writes over it. Here
+    // in the gap before parked, not among the flags: there they put Game over clang-tidy's padding limit.
+    bool historyDirty = false, realClock = false, historyBlocked = false;
     std::optional<Driver> parked;
     std::optional<Place> relocation;
     Place home;
@@ -378,7 +409,9 @@ struct Game {
     string deckId;
     MapScreen mapScreen;
     Navigation nav;
-    Screen screen = Screen::Title, previous = Screen::Road;
+    // reviewFrom: the page 違反の記録 was opened over, which its 戻る returns to. Why not `previous`: it
+    // holds only the road, the pause or the title, and the record opens from 走行記録 and 1 日の終わり.
+    Screen screen = Screen::Title, previous = Screen::Road, reviewFrom = Screen::Record;
     Controls keys;
     // The rows of the lists: a negative id is a listed start (-1 - index), an id from spotBase on a
     // spot of catalog.expressway, any other a place of catalog.places. Why a third range and not the
@@ -386,6 +419,16 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // 違反の記録 before today's tickets, oldest first: the earlier launches' (loadHistory on the
+    // desktop; none through the API) and this run's earlier days (nextDay moves the tickets here).
+    vector<Ticket> history;
+    // The saved rows this build could not read (ViolationStore::Loaded::unread), written back as they were.
+    vector<Json> historyUnread;
+    // 違反の瞬間の画面 (main.ts takeShots): the folder the records' pictures are kept in (shots beside the
+    // history; empty through the API and the smoke test, which keep none), and the keys of the records
+    // booked since the last frame, whose picture the desktop takes from the frame it draws next.
+    fs::path shotFolder;
+    vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
@@ -485,6 +528,41 @@ struct Game {
     }
     // Under the loading screen: the world is held, and no key or click reaches it.
     bool covered() const { return environment.arrival && environment.arrival->opaque(); }
+    // 1 日の終わり is up: on it, or 違反の記録 opened from it (still the modal, its 処分 pending).
+    bool dayEndOpen() const {
+        return screen == Screen::DayEnd || (screen == Screen::Review && reviewFrom == Screen::DayEnd);
+    }
+    // 違反の記録's cards a page (two on the 1100 × 860 canvas), the first of them `selected`.
+    static constexpr int reviewCards = 2;
+    // The replay's recording: a frame every 1 / replayHz s, the last replayFrames of them (24 s). Why not
+    // the Web's 5 minutes (replay.ts) or its clip per violation: the map round a far place is not kept to
+    // draw it again (② keeps those for a batch of its own, once the frames' memory is measured).
+    static constexpr int replayFrames = 240, replayHz = 10;
+    static_assert(frequency % replayHz == 0, "the recording takes a frame every whole number of ticks");
+    // Where a record's picture is kept, empty with no shotFolder.
+    fs::path shotPath(const Ticket& record) const;
+    // The desktop kept the picture of the record of `key` (snapshot, so 違反の記録 draws it).
+    void keptShot(const string& key);
+    // リプレイで見る (main.ts openReview): the record was booked in this run and its moment is in the
+    // recording, and 違反の記録 is neither over 1 日の終わり (whose 処分 a replay, left for the road, would
+    // skip) nor opened on the title (whose replay would leave for the road without the start).
+    bool replayable(const Ticket& record) const;
+    // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
+    // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.
+    std::optional<size_t> replayFrame(const Ticket& record) const;
+    // The recording as it is now, oldest first (the tests read the frames' clocks).
+    const std::deque<Frame>& recording() const { return replay; }
+    // Every record in the order 違反の記録 lists them: the history, then today's (main.ts openReview).
+    vector<Ticket> records() const;
+    // The desktop's 違反の記録 on disk (Violations.cpp; none through the API, so its answers repeat):
+    // loadHistory reads the earlier launches' records at `path` into history once, at launch; keepHistory
+    // writes them and today's back when a record was booked or changed since (historyDirty), and says
+    // whether it wrote. A write that fails is logged and not tried again until the next record, as the
+    // Web ignores its failures.
+    void loadHistory(const fs::path& path);
+    bool keepHistory(const fs::path& path);
+    // 運転のアドバイス for today's tickets (drivingTips.ts adviceFor), dayEnd.clean when there are none.
+    vector<string> advice() const;
     // 1 日の終わり's 今日の記録 (main.ts endDay stats): the day's distance, its tickets and their fines (the
     // day's alone, not record.fines' sum of every day), the 累積点数 and 前歴.
     vector<DayRow> dayRecord() const;
@@ -611,7 +689,10 @@ struct Game {
     // left lane, the way it runs, held; else the nearest street.
     void replaceOnRoad();
     double pendingTicks = 0;
-    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0;
+    // Ticks until the recording's next frame. Why not a float countdown of 1 / replayHz s: 0.1 less 12 ×
+    // 1/120 in float leaves a sliver above 0, so a frame came every 13 ticks (9.2 Hz, 26 s for 240 frames).
+    int historyTicks = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
     // The direction the camera looks along (heading), as frame() places it.
@@ -697,6 +778,10 @@ struct Game {
     // 携帯電話, as the phone's page is opened.
     void checkPhone();
     uint32_t serial = 0;
+    // savedAt for a record booked now (realClock above).
+    int64_t recordTime() const;
+    // 違反の記録を見る: opened over the page it was asked from, on its last page (main.ts openReview).
+    void openReview();
     Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
@@ -762,6 +847,10 @@ struct Game {
 bool keyPassed(const Game& game, Action act);
 // The Web build's VIOLATIONS table (src/game/traffic.ts), read into LawRules.hpp at build time.
 const law::Spec& lawSpec(law::Kind kind);
+// The kind as the Web names it: its VIOLATIONS key, or "speed" (the logs, the history, the tips, the API).
+string lawKey(law::Kind kind);
+// The kind named so (lawKey), if the table has it.
+std::optional<law::Kind> lawKind(std::string_view key);
 Ticket charge(law::Kind kind, string detail = {});
 Ticket speedTicket(int excess, bool expressway);
 Ticket injuryTicket(float victimKmh);

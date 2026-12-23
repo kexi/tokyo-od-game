@@ -24,6 +24,31 @@
       "minimum": 0,
       "description": "出頭通知書 that came by post at the day's end (day_end)."
     },
+    "records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn) or whose screen was kept (violation_shot)."
+    },
+    "skippedRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records of the saved history this build could not read whole: not shown, but written back as they were at the next save (violations_loaded)."
+    },
+    "unreadableRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows of the saved history this build could not read, written back unchanged beside its records (violations_saved)."
+    },
+    "drawUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Microseconds the extra draw of the frame with its readback took, before it was scaled and encoded (violation_shot)."
+    },
+    "movedTo": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The name the unreadable history file was moved aside to, beside it, before the history started afresh (violations_unreadable)."
+    },
     "sanction": {
       "enum": ["none", "suspension", "revocation"],
       "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
@@ -1103,7 +1128,7 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot)."
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
@@ -2127,6 +2152,45 @@
     {
       "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
       "required": ["sanction", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },
+      "required": ["records", "skippedRecords", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["review_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_saved"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "unreadableRecords", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_unreadable", "violations_save_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violation_shot"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "width", "height", "bytes", "drawUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["screen_grab_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
     },
     {
       "properties": {

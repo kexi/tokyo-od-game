@@ -196,7 +196,7 @@ void checkImpactTickets(const Catalog& catalog) {
                 ticket.speedKmh > 35.9f && ticket.speedKmh <= 36,
             "the ticket records the speed before momentum is transferred");
     require(ticket.status == Ticket::Status::Caught && ticket.by == Ticket::Detector::Accident &&
-                ticket.id > 0,
+                ticket.id > 0 && !ticket.key.empty(),
             "the police at the accident catch its record at once, so its points count (main.ts book)");
     game.keys.handbrake = true;
     for (int i = 0; i < 2 * Game::frequency; ++i)
@@ -212,6 +212,8 @@ void checkImpactTickets(const Catalog& catalog) {
     require(game.tickets.empty() && points > 0 && !decideSanction(points, 0).any() &&
                 game.record.points == points && game.record.fines == fines,
             "the next drive starts with no previous ticket, the points and fines carried over below a 処分");
+    require(game.history.size() == 1 && game.history.front().kind == law::Kind::safeDriving,
+            "the day's ticket goes on into 違反の記録");
 }
 
 void checkConsecutiveContacts(const Catalog& catalog) {

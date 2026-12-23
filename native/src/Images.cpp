@@ -1,6 +1,8 @@
 #include "Core.hpp"
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
+#include <algorithm>
+#include <fstream>
 #include <memory>
 
 namespace tokyo {
@@ -122,5 +124,62 @@ void writeImage(const fs::path& file, const Picture& image) {
     CFRelease(dest);
     if (!saved)
         throw std::runtime_error("Cannot finish " + file.string());
+}
+Picture scaledImage(const Picture& image, int width, int height) {
+    const bool sized = image && width > 0 && height > 0 && width <= 8192 && height <= 8192;
+    if (!sized)
+        throw std::runtime_error("Invalid image size");
+    const auto whole = wrap(image);
+    if (!whole)
+        throw std::runtime_error("Cannot wrap image");
+    return draw(whole.get(), width, height, kCGInterpolationHigh);
+}
+namespace {
+Bytes jpegBytes(const Picture& image, float quality) {
+    if (!image)
+        throw std::runtime_error("Empty image");
+    auto data = CFDataCreateMutable(nullptr, 0);
+    auto dest = CGImageDestinationCreateWithData(data, CFSTR("public.jpeg"), 1, nullptr);
+    if (!dest) {
+        CFRelease(data);
+        throw std::runtime_error("No JPEG encoder");
+    }
+    const auto cg = wrap(image);
+    const double level = std::clamp(double(quality), 0., 1.);
+    auto number = CFNumberCreate(nullptr, kCFNumberDoubleType, &level);
+    const void* keys[] = {kCGImageDestinationLossyCompressionQuality};
+    const void* values[] = {number};
+    auto options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                      &kCFTypeDictionaryValueCallBacks);
+    CGImageDestinationAddImage(dest, cg.get(), options);
+    const bool encoded = CGImageDestinationFinalize(dest);
+    CFRelease(options);
+    CFRelease(number);
+    CFRelease(dest);
+    Bytes bytes;
+    if (encoded) {
+        const auto* begin = CFDataGetBytePtr(data);
+        bytes.assign(begin, begin + CFDataGetLength(data));
+    }
+    CFRelease(data);
+    if (!encoded)
+        throw std::runtime_error("Cannot encode JPEG");
+    return bytes;
+}
+} // namespace
+void writeJpeg(const fs::path& file, const Picture& image, float quality) {
+    const auto bytes = jpegBytes(image, quality);
+    if (!file.parent_path().empty())
+        fs::create_directories(file.parent_path());
+    // Through a temporary file, as the history: a crash mid-write leaves no half picture under the name.
+    fs::path tmp = file;
+    tmp += ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+        if (!out)
+            throw std::runtime_error("Cannot write " + file.string());
+    }
+    fs::rename(tmp, file);
 }
 } // namespace tokyo

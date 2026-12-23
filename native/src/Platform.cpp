@@ -4,6 +4,7 @@
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
+#include "RecordRules.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"
@@ -912,7 +913,8 @@ struct Input {
                 } else if (inside && kind == 22) {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
-                        game.screen == Screen::Notes || game.screen == Screen::Record) {
+                        game.screen == Screen::Notes || game.screen == Screen::Record ||
+                        game.screen == Screen::Review) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else
@@ -1147,8 +1149,12 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     Journey drive(catalog, renderer, std::move(region));
     auto& game = drive.game;
     const string gpu = renderer.deviceName();
+    // Beside drive.json; none for the smoke test, so it never writes into the player's history.
+    const fs::path recordPath = smoke ? fs::path{} : savePath.parent_path() / "violations.json";
     if (!smoke)
         game.restore(savePath);
+    game.loadHistory(recordPath);
+    game.realClock = true;
     // What the renderer was made with, should the save have changed between the two reads.
     game.graphicsLoaded = launched;
     // The desktop plays today in Japan; the API keeps its fixed day for reproducible runs.
@@ -1170,7 +1176,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     bool active = false;
     bool pendingFrame = true;
     int frame = 0, frames = 0;
-    float time = 0, redraw = 0, save = 0;
+    float time = 0, redraw = 0, save = 0, recordsDue = 0;
     auto last = Clock::now();
     const auto firstFrameDeadline = last + 5s;
     auto screen = game.screen;
@@ -1210,6 +1216,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             if (game.playing())
                 game.action(Action::Pause);
             persist(game, savePath);
+            game.keepHistory(recordPath);
             pendingFrame = true;
         }
         active = focused;
@@ -1277,6 +1284,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         auto view = game.frame();
         if (loads)
             drive.updateGround(view.camera.eye);
+        // Under the loading screen the frame is not the moment's: the shots wait for the first shown.
+        const bool shotsDue = !game.shotsDue.empty() && !game.covered();
+        if (shotsDue)
+            keepShots(renderer, drive.region->scene, game, view, width, height);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;
@@ -1321,6 +1332,11 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             persist(game, savePath);
             save = 0;
         }
+        recordsDue += dt;
+        if (recordsDue * 1000 >= float(record::saveIntervalMs)) {
+            game.keepHistory(recordPath);
+            recordsDue = 0;
+        }
         if (!smoke) {
             const auto cap = game.playing() ? 16666us : 33333us;
             std::this_thread::sleep_until(now + cap);
@@ -1328,6 +1344,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     }
     renderer.wait();
     persist(game, savePath);
+    game.keepHistory(recordPath);
     send<void>(window.window, "orderOut:", Obj{});
     return 0;
 }

@@ -8,6 +8,7 @@
 #include "StampArt.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
+#include "Violations.hpp"
 #include "Wording.hpp"
 #include <chrono>
 #include <unordered_set>
@@ -74,6 +75,33 @@ struct StampPictures {
         }
     };
     vector<Entry> entries;
+};
+// 違反の記録's pictures by the record's key, the last `capacity` read (a page shows two). Why kept: the HUD
+// draws the page again at 30 Hz, and reading and decoding the JPEG each time would cost that much. A
+// picture that cannot be read is kept as none, so the card says 画面なし without trying again each frame.
+struct ShotPictures {
+    struct Entry {
+        string key;
+        std::shared_ptr<CGImage> image;
+    };
+    static constexpr size_t capacity = 8;
+    vector<Entry> entries;
+    const Entry& get(const string& key, const fs::path& path) {
+        const auto it =
+            std::find_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.key == key; });
+        if (it != entries.end())
+            return *it;
+        std::shared_ptr<CGImage> image;
+        try {
+            image = imageOf(decodeImage(readBytes(path)));
+        } catch (const std::exception&) {
+            // 画面なし: a picture an older run's crash cut short, or removed by hand.
+        }
+        if (entries.size() >= capacity)
+            entries.erase(entries.begin());
+        entries.push_back({key, std::move(image)});
+        return entries.back();
+    }
 };
 struct Overlay::Painter {
     Overlay& ui;
@@ -837,7 +865,7 @@ struct Overlay::Painter {
                    End);
     }
     void record() {
-        const auto b = box(704, 668);
+        const auto b = box(704, 732);
         const auto x = b.x + 34, y = b.y;
         panel(b, "走行記録",
               "総走行距離  " + metres(float(game.record.distance)) + "　　 目的地に到着  " +
@@ -877,10 +905,11 @@ struct Overlay::Painter {
             game.record.suspendedDays > 0 || decideSanction(game.record.points, game.record.prior).any();
         paint.text(licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, false), x,
                    y + 547, 18, warned ? red : accent, Font::Strong);
-        button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
+        button({x, y + 577, 636, 52}, words::hud_reviewOpen, Action::Review);
+        button({x, y + 641, 636, 57}, "今日の運転を終える", Action::NextDay);
     }
-    // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record and the 行政処分, then
-    // 翌日へ. Its 運転のアドバイス and 違反の記録を見る come with the record screen (② 02-3).
+    // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record, the 行政処分,
+    // 運転のアドバイス and 違反の記録を見る, then 翌日へ.
     void dayEnd() {
         const auto began = std::chrono::steady_clock::now();
         layDayEnd();
@@ -893,15 +922,45 @@ struct Overlay::Painter {
                                                  std::chrono::steady_clock::now() - began)
                                                  .count()}});
     }
+    // 運転のアドバイス's tips, each broken into its lines at `width`, as many whole tips as fit in `room`
+    // (logical units). Why not every tip as the Web's list: #day-end scrolls, and the HUD's page cannot;
+    // the API's state.advice keeps them all.
+    struct Advice {
+        vector<vector<string>> tips;
+        float height = 0;
+    };
+    static constexpr float adviceSize = 14, adviceLine = 22, adviceGap = 6;
+    Advice layAdvice(float width, float room) const {
+        Advice out;
+        for (const auto& tip : game.advice()) {
+            auto lines = Canvas::breakLines("・" + tip, width, adviceSize);
+            const float height = float(lines.size()) * adviceLine + adviceGap;
+            // The first tip always: the page still fits 860 with a suspension and a tip of three lines.
+            const bool fits = out.tips.empty() || out.height + height <= room;
+            if (!fits)
+                break;
+            out.height += height;
+            out.tips.push_back(std::move(lines));
+        }
+        return out;
+    }
     void layDayEnd() {
         const auto& pending = game.pending;
         const bool told = pending.any();
         const bool offered = pending.kind == Sanction::Kind::Suspension;
         // The 行政処分 section (heading and up to 3 lines) only with a 処分, the course's row only with a
-        // suspension.
-        const auto b = box(660, 472 + (told ? 120.f : 0.f) + (offered ? 60.f : 0.f));
+        // suspension; 運転のアドバイス (its heading and as many tips as the page has room for) and
+        // 違反の記録を見る always. Wider than the Web's dialog: a tip on one or two lines, not four.
+        // The course's button reaches 176 below the section's heading; the next heading stands 36 under it.
+        const float sanctionHeight = offered ? 212.f : told ? 120.f : 0.f;
+        // Then the advice's heading (its first line 38 below) and 違反の記録を見る 22 under the last tip's
+        // baseline.
+        const float boxWidth = 760, fixed = 472 + sanctionHeight + 78;
+        const float width = boxWidth - 68;
+        const auto advice = layAdvice(width, std::max(adviceLine, h - 40 - fixed));
+        const auto b = box(boxWidth, fixed + advice.height);
         panel(b, words::dayEnd_title, "", false);
-        const float x = b.x + 34, right = b.x + b.w - 34, width = b.w - 68;
+        const float x = b.x + 34, right = b.x + b.w - 34;
         const auto heading = [&](const char* text, float top) {
             paint.text(text, x, top, 15, dim, Font::Strong);
             paint.rect({x, top + 10, width, .6f}, white, .15f);
@@ -929,8 +988,106 @@ struct Overlay::Painter {
                 idle(course, words::dialog_takeCourse);
             else if (offered)
                 button(course, words::dialog_takeCourse, Action::Course);
+            y += sanctionHeight;
         }
+        heading(words::dayEnd_advice, y);
+        float line = y + 38;
+        for (const auto& tip : advice.tips) {
+            for (const auto& text : tip) {
+                paint.text(text, x, line, adviceSize, white);
+                line += adviceLine;
+            }
+            line += adviceGap;
+        }
+        button({x, b.y + b.h - 146, width, 48}, words::hud_reviewOpen, Action::Review);
         button({x, b.y + b.h - 86, width, 57}, words::dayEnd_next, Action::NextDay, "", true);
+    }
+    // 違反の記録 (index.html #violations, violationReview.ts renderReview): the summary, then two of the
+    // records a page, each with the screen at that moment (画面なし without one) and リプレイで見る, its
+    // name, the article with its 違反点数 and 反則金, when, where, how fast, what and how it stands.
+    void review() {
+        const auto began = std::chrono::steady_clock::now();
+        const auto all = game.records();
+        layReview(all);
+        // Once each time it opens, as day_end_drawn: the HUD draws it again at 30 Hz while it is up.
+        if (ui.reviewShown)
+            return;
+        ui.reviewShown = true;
+        log("review_drawn", {{"records", all.size()},
+                             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                std::chrono::steady_clock::now() - began)
+                                                .count()}});
+    }
+    void layReview(const vector<Ticket>& all) {
+        const int total = int(all.size());
+        const auto b = box(std::min(w - 75, 1012.f), total ? 790.f : 260.f);
+        panel(b, words::review_title);
+        const float x = b.x + 34, width = b.w - 68;
+        const int earlier = fromEarlierRuns(all);
+        paint.paragraph(reviewSummary(total - earlier, earlier, game.record.points, game.record.fines), x,
+                        b.y + 92, width, 14, 21, dim);
+        if (!total) {
+            paint.paragraph(words::review_empty, x, b.y + 170, width, 16, 26, white);
+            return;
+        }
+        const int first = clamp(game.selected, 0, std::max(0, total - Game::reviewCards));
+        const float cardHeight = 286;
+        for (int i = first; i < std::min(first + Game::reviewCards, total); ++i)
+            card(all[size_t(i)], i + 1,
+                 {x, b.y + 140 + float(i - first) * (cardHeight + 14), width, cardHeight});
+        paint.text(num(first + 1) + " — " + num(std::min(first + Game::reviewCards, total)) + "  /  " +
+                       num(total),
+                   x, b.y + b.h - 22, 13, dim, Font::Mono);
+        paint.text("↑ ↓ またはスクロールで移動", b.x + b.w - 34, b.y + b.h - 22, 13, dim, Font::Normal, End);
+    }
+    // The record's picture as last read from its file; null without one (none kept, or unreadable).
+    CGImageRef shotPicture(const Ticket& t) {
+        if (!t.snapshot)
+            return nullptr;
+        const auto path = game.shotPath(t);
+        if (path.empty())
+            return nullptr;
+        if (!ui.shotPictures)
+            ui.shotPictures = std::make_shared<ShotPictures>();
+        return ui.shotPictures->get(t.key, path).image.get();
+    }
+    void card(const Ticket& t, int number, Rect r) {
+        paint.rect(r, muted, .55f, 12);
+        // .violation-shot: the screen at that moment, 240 wide at 16:9 as style.css has it.
+        const Rect shot{r.x + 16, r.y + 18, 240, 135};
+        paint.rect(shot, ink, .9f, 8);
+        auto* picture = shotPicture(t);
+        if (picture) {
+            // Its corners cut by the frame's radius, as .violation-shot's border-radius with overflow hidden.
+            paint.save();
+            paint.clip(shot, 8);
+            paint.picture(picture, shot, 1);
+            paint.restore();
+        } else
+            paint.text(words::review_noShot, shot.midX(), shot.midY() + 5, 14, dim, Font::Normal, Middle);
+        paint.border(shot, white, .12f, 1, 8);
+        // リプレイで見る under the picture, as the Web's button under the card's lines. Why its
+        // 「記録が残って いません」 at once rather than after a press: the Mac knows already, and the 24 s
+        // pass quickly. Over 1 日の終わり and on the title neither (Game::replayable): there the recording
+        // may still hold the moment, and the line would say otherwise.
+        const Rect replay{shot.x, shot.y + shot.h + 14, shot.w, 38};
+        const bool refusedHere = game.dayEndOpen() || game.onTitle();
+        if (game.replayable(t))
+            button(replay, words::review_replay, Action::ReplayRecord, "", false, number - 1);
+        else if (!refusedHere)
+            paint.paragraph(replayGoneLine(), replay.x, replay.y + 16, replay.w, 12, 17, dim);
+        const float x = shot.x + shot.w + 24, width = r.x + r.w - 20 - x;
+        float y = r.y + 40;
+        // The title in the HUD's red and the status dim, as style.css's #ff8a8a heading and .sub line.
+        paint.text(num(number) + ". " + t.name, x, y, 18, red, Font::Strong, Start, width);
+        y += 28;
+        y += paint.paragraph(articleLine(t), x, y, width, 13, 19, dim) + 30;
+        for (const auto& fact : reviewFacts(t)) {
+            paint.text(fact.label, x, y, 13, dim, Font::Strong);
+            paint.text(fact.value, x + 58, y, 14, white, Font::Normal, Start, width - 58);
+            y += 26;
+        }
+        paint.text(statusText(t), x, y + 8, 14, dim, Font::Strong, Start, width);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);
@@ -1196,10 +1353,12 @@ struct Overlay::Painter {
         paint.restore();
     }
     void page() {
-        // Any other page drawn ends the day end shown, so the next one is logged again.
-        const bool onDayEnd = game.screen == Screen::DayEnd;
-        if (!onDayEnd)
+        // Any other page drawn ends the day end shown, so the next one is logged again. 違反の記録 opened
+        // over it does not: back from the record it is the same day end, not a new one.
+        if (!game.dayEndOpen())
             ui.dayEndShown = false;
+        if (game.screen != Screen::Review)
+            ui.reviewShown = false;
         switch (game.screen) {
         case Screen::Title:
             title();
@@ -1246,6 +1405,9 @@ struct Overlay::Painter {
             break;
         case Screen::DayEnd:
             dayEnd();
+            break;
+        case Screen::Review:
+            review();
             break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);

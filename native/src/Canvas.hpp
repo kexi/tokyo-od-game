@@ -9,6 +9,24 @@ constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x
 // Seal: the 判子's 明朝 (style.css .stamp: "Hiragino Mincho ProN" at weight 900, which its W6 draws).
 enum class Font { Normal, Strong, Number, Display, Mono, Seal };
 enum Align { Start, Middle, End };
+// A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
+// the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
+inline std::shared_ptr<CGImage> imageOf(const Picture& picture) {
+    if (!picture)
+        return nullptr;
+    auto data = CFDataCreate(nullptr, picture.rgba.data(), CFIndex(picture.rgba.size()));
+    auto provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    auto rgb = CGColorSpaceCreateDeviceRGB();
+    constexpr auto info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                          static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+    auto* image =
+        CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, rgb,
+                      info, provider, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(provider);
+    return image ? std::shared_ptr<CGImage>(image, CGImageRelease) : nullptr;
+}
 class Canvas {
     CGContextRef ctx = nullptr;
     static CTFontRef face(Font style, float size) {
@@ -322,17 +340,15 @@ class Canvas {
         return float(width);
     }
     // `value` broken into lines no wider than `width` (CoreText's line breaking, which keeps a Japanese
-    // sentence's 禁則), the first baseline at y and the next every `lineHeight`; returns how far below y the
-    // last baseline lies. Why lines through text() rather than a CTFrame: the canvas is flipped, and a
-    // frame would set its lines bottom up from a path in the unflipped space.
-    float paragraph(const string& value, float x, float y, float width, float size, float lineHeight,
-                    unsigned c = white, Font font = Font::Normal) {
+    // sentence's 禁則). Apart from paragraph so a page can be laid out by its lines before it is drawn.
+    static vector<string> breakLines(const string& value, float width, float size, Font font = Font::Normal) {
+        vector<string> lines;
         if (value.empty() || width <= 0)
-            return 0;
+            return lines;
         const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
                                                     value.size(), kCFStringEncodingUTF8, false);
         if (!string)
-            return 0;
+            return lines;
         const void* keys[] = {kCTFontAttributeName};
         const void* values[] = {face(font, size)};
         auto style = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
@@ -340,12 +356,10 @@ class Canvas {
         auto content = CFAttributedStringCreate(nullptr, string, style);
         auto setter = CTTypesetterCreateWithAttributedString(content);
         const CFIndex length = CFStringGetLength(string);
-        float below = -lineHeight;
         for (CFIndex from = 0; from < length;) {
             const CFIndex count = std::max<CFIndex>(1, CTTypesetterSuggestLineBreak(setter, from, width));
             const auto piece = CFStringCreateWithSubstring(nullptr, string, CFRangeMake(from, count));
-            below += lineHeight;
-            text(utf8(piece), x, y + below, size, c, font);
+            lines.push_back(utf8(piece));
             CFRelease(piece);
             from += count;
         }
@@ -353,7 +367,17 @@ class Canvas {
         CFRelease(content);
         CFRelease(style);
         CFRelease(string);
-        return std::max(0.f, below);
+        return lines;
+    }
+    // `value` in breakLines' lines, the first baseline at y and the next every `lineHeight`; returns how far
+    // below y the last baseline lies. Why lines through text() rather than a CTFrame: the canvas is flipped,
+    // and a frame would set its lines bottom up from a path in the unflipped space.
+    float paragraph(const string& value, float x, float y, float width, float size, float lineHeight,
+                    unsigned c = white, Font font = Font::Normal) {
+        const auto lines = breakLines(value, width, size, font);
+        for (size_t i = 0; i < lines.size(); ++i)
+            text(lines[i], x, y + float(i) * lineHeight, size, c, font);
+        return lines.empty() ? 0.f : float(lines.size() - 1) * lineHeight;
     }
     // A CFString as UTF-8.
     static std::string utf8(CFStringRef value) {

@@ -989,6 +989,12 @@ void checkStreetRuleBookings(const Catalog& catalog) {
     require(speedTickets.size() == 1 && speedTickets.front().kind == law::Kind::speed &&
                 speedTickets.front().name == law::speedLabelBefore + std::string("12") + law::speedLabelAfter,
             "12.5 km/h over a 40 km/h limit through Game is 速度超過 by 12 km/h");
+    require(speedTickets.front().limit == 40 && !speedTickets.front().limitPosted,
+            "a speed ticket keeps the limit of the road it was judged on, statutory without a sign");
+    posted.posted = true;
+    const auto [signTickets, signCounts] = drive(posted, 52.5f / 3.6f, 4);
+    require(signTickets.size() == 1 && signTickets.front().limit == 40 && signTickets.front().limitPosted,
+            "on a road whose sign posts the limit the speed ticket's limit is 規制速度");
 }
 
 // Against a one-way street crossed by two-way streets every 40–60 m, as back streets run: the junctions
