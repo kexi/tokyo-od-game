@@ -1437,7 +1437,7 @@
           "type": ["object", "null"],
           "properties": {
             "red": { "type": "boolean" },
-            "number": { "type": "string", "pattern": "^第 .+-[0-9]{6} 号$" },
+            "number": { "type": "string", "pattern": "^第 (青|赤)-[0-9]{6} 号$" },
             "totalPoints": { "type": "integer", "minimum": 0 },
             "totalFine": { "type": ["integer", "null"], "minimum": 0 },
             "mustAccept": { "type": "boolean" },

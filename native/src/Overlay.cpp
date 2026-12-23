@@ -1370,7 +1370,11 @@ struct Overlay::Painter {
             return;
         }
         shakenPage();
-        stamps();
+        // 交通切符 is the Web's modal #ticket-dialog, in the top layer above #stamps: the 出頭's seal lands
+        // behind it, and is seen once the ticket is taken if it has not faded by then.
+        const bool behindTicket = game.screen == Screen::Ticket;
+        if (!behindTicket)
+            stamps();
         if (!arrival)
             return;
         paint.beginLayer(arrival->opacity());
@@ -1435,8 +1439,12 @@ struct Overlay::Painter {
             ui.dayEndShown = false;
         if (game.screen != Screen::Review)
             ui.reviewShown = false;
-        if (game.screen != Screen::Ticket)
+        // Drawn anew each time it opens: a record of the same key may have changed since (absorb,
+        // toCriminal).
+        if (game.screen != Screen::Ticket) {
             ui.ticketShown = false;
+            ui.ticketPictures.reset();
+        }
         switch (game.screen) {
         case Screen::Title:
             title();

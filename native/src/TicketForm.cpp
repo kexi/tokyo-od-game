@@ -254,11 +254,21 @@ struct Form {
         const float top = y;
         const int count = int(sheet.rows.size());
         const int lines = (count + 2) / 3;
-        rect({left, top, width, 10 + float(lines) * rowH}, 0xffffff, .35f);
+        // Where each line of three begins: a line with a speed beside its 速度超過 takes a second line for
+        // it.
+        vector<float> starts(size_t(lines) + 1, top + 5);
+        for (int line = 0; line < lines; ++line) {
+            bool noted = false;
+            for (int i = line * 3; i < std::min(count, line * 3 + 3); ++i)
+                noted = noted || !sheet.rows[size_t(i)].note.empty();
+            starts[size_t(line) + 1] = starts[size_t(line)] + rowH * (noted ? 2 : 1);
+        }
+        const float bottom = starts.back() + 5;
+        rect({left, top, width, bottom - top}, 0xffffff, .35f);
         for (int i = 0; i < count; ++i) {
             const auto& row = sheet.rows[size_t(i)];
             const float x = left + padIn + float(i % 3) * (columnW + gapX);
-            const float base = top + 5 + float(i / 3) * rowH + rowH / 2 + st::checkPx * .36f;
+            const float base = starts[size_t(i / 3)] + rowH / 2 + st::checkPx * .36f;
             const float opacity = row.checked ? 1 : .65f;
             const unsigned colour = row.checked ? checked : print;
             float at = x;
@@ -279,20 +289,21 @@ struct Form {
                 }
             }
             at += side + 4;
+            const float labelX = at;
             const Font font = row.checked ? Font::Strong : Font::Normal;
             text(row.label, at, base, st::checkPx, colour, font, Start, 0, opacity);
             at += Canvas::textWidth(row.label, st::checkPx, font) + 4;
             const string article = "(" + row.article + ")";
             text(article, at, base, st::checkArticlePx, colour, font, Start, 0, opacity * .85f);
-            at += Canvas::textWidth(article, st::checkArticlePx, font) + 2;
-            // The speed narrowed to its column. Why not let it run on as the Web's nowrap span does: there it
-            // runs over the next column's code and box.
+            // The speed on a line of its own under the row's name. Why not beside it as the Web's nowrap
+            // span: there it runs over the next column's code and box, and narrowed to the column it is
+            // unreadable.
             const bool noted = !row.note.empty();
             if (noted)
-                text("[" + row.note + "]", at, base, st::checkNotePx, hand, Font::Hand, Start,
-                     x + columnW - at);
+                text("[" + row.note + "]", labelX, base + rowH, st::checkNotePx, hand, Font::Hand, Start,
+                     x + columnW - labelX);
         }
-        y = top + 10 + float(lines) * rowH;
+        y = bottom;
         line({left, y}, {left + width, y}, print, 1);
     }
     // 現認・告知された具体的違反事実及び適用条文: one line a record and the total.

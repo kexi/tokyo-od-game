@@ -141,8 +141,8 @@ enum class Screen {
     DayEnd,
     // 違反の記録 (index.html #violations, violationReview.ts renderReview): every record, two cards a page.
     Review,
-    // 交通切符 (index.html #ticket-dialog, ticketForm.ts): the form of Game::ticketRecords; a modal while
-    // it must be taken (切符を受け取る alone leaves it).
+    // 交通切符 (index.html #ticket-dialog, ticketForm.ts): the form of Game::ticketView's records; a modal
+    // while it must be taken (切符を受け取る alone leaves it).
     Ticket
 };
 struct Controls {
