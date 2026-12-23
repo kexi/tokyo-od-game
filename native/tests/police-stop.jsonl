@@ -21,6 +21,7 @@
 {"op":"expect","path":"/police/pursuit/guide/0/done","eq":true}
 {"op":"expect","path":"/police/pursuit/guide/2/done","eq":true}
 {"op":"action","name":"hazard","requestId":"hazards-on"}
+{"op":"until","path":"/police/pursuit/guide/3/done","eq":true,"maxTicks":8,"requestId":"hazards-done"}
 {"op":"until","path":"/police/pursuit","eq":null,"maxTicks":1200,"requestId":"pursuit-over"}
 {"op":"expect","path":"/police/lastEnd","eq":"pulledOver"}
 {"op":"expect","path":"/police/stop/pursuitEnd","eq":"pulledOver"}

@@ -337,7 +337,8 @@ void Game::resetTraffic() {
 }
 std::optional<int> Game::placePolice(Police::Kind kind, float offsetM, bool lights) {
     const auto user = trafficPlayer();
-    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights);
+    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights,
+                            walking ? 0 : driver.layer);
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);

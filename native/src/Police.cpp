@@ -316,18 +316,22 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
     return std::nullopt;
 }
 
-std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights) {
+std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights,
+                                     std::optional<int> layer) {
     const auto began = Clock::now();
     const auto& user = world.user.car;
     const Point facing = heading(user.yaw);
     const auto& graph = world.city.graph;
     // On the road under the player, the player's way, as far left of its axis as the player is: the
-    // same lane wherever the road runs straight.
-    const auto here = graph.locate(user.p, 10, facing, user.height);
+    // same lane wherever the road runs straight. Given the player's layer, the road at the player's
+    // height on it (Game::environmentUpdate's lookup): why not the street first there, it put a unit
+    // asked for on a deck down on the street under it.
+    const bool onLayer = layer.has_value();
+    const auto here = graph.locate(user.p, 10, facing, user.height, !onLayer, layer);
     if (!here)
         return std::nullopt;
     const Point wanted = user.p + facing * offsetM;
-    const auto there = graph.locate(wanted, 10, facing, user.height);
+    const auto there = graph.locate(wanted, 10, facing, user.height, !onLayer, layer);
     if (!there)
         return std::nullopt;
     const auto& road = graph.roads[size_t(there.step.edge)];
@@ -353,7 +357,7 @@ std::optional<int> Police::placeNear(const World& world, Kind kind, float offset
     units.push_back({.car = id, .kind = kind, .forceLights = lights});
     auto* car = carOf(world.traffic, units.back());
     // The player's way along the street, as the town's cars follow theirs (Traffic::spawn).
-    auto path = graph.follow(p, dir, 450, probe.pose.height, true);
+    auto path = graph.follow(p, dir, 450, probe.pose.height, true, road.layer());
     if (!path.empty()) {
         car->guide.install(world.city, std::move(path), shape);
         car->guide.checkBarriers(world.city, shape);

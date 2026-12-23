@@ -1971,10 +1971,11 @@ void checkStopScene(const Catalog& catalog) {
             game.update(dt);
         return done();
     };
-    // A patrol 30 m behind sees `kind`, the car stands on the handbrake: the stop begins. `flee`: the pursuit
-    // jumped on as if fled (the API's advance) and ended as given up. `lead`: seconds driven (standing)
-    // before, so the recording holds the moment of the violation.
-    const auto stopped = [&](Game& game, law::Kind kind, bool flee = false, float lead = 0) {
+    // A unit of `unitKind` 30 m behind on the car's layer sees `kind`, the car stands on the handbrake: the
+    // stop begins. `flee`: the pursuit jumped on as if fled (the API's advance) and ended as given up.
+    // `lead`: seconds driven (standing) before, so the recording holds the moment of the violation.
+    const auto stopped = [&](Game& game, law::Kind kind, bool flee = false, float lead = 0,
+                             Police::Kind unitKind = Police::Kind::patrol) {
         game.setScreen(Screen::Road);
         game.prefs.rules = true;
         game.prefs.traffic = false;
@@ -1983,8 +1984,8 @@ void checkStopScene(const Catalog& catalog) {
         run(game, lead);
         game.police.enabled = true;
         const Traffic::Player player{game.driver.car, game.driver.speed};
-        const auto unitId = game.police.placeNear({*game.city, game.traffic, player, game.seconds},
-                                                  Police::Kind::patrol, -30, false);
+        const auto unitId = game.police.placeNear({*game.city, game.traffic, player, game.seconds}, unitKind,
+                                                  -30, false, game.driver.layer);
         require(unitId.has_value(), "the fixture: a unit put on the player's lane");
         const int id = game.book(charge(kind), 0);
         game.keys.handbrake = true;
@@ -2108,6 +2109,15 @@ void checkStopScene(const Catalog& catalog) {
         run(game, FAREWELL_WAIT_S - .2f);
         require(game.police.stop && !game.police.stop->farewell,
                 "the farewell waits FAREWELL_WAIT_S for an answer");
+        require(runUntil(game, 1, [&] { return game.police.stop->farewell; }),
+                "the fixture: the officer leaves");
+        run(game, FAREWELL_SHOT_S - .1f);
+        require(game.police.stop && game.police.shotCamera(game),
+                "the shot stays on the officer walking back for FAREWELL_SHOT_S");
+        run(game, .2f);
+        require(game.police.stop && game.police.stop->shot == Police::Shot::none &&
+                    !game.police.shotCamera(game),
+                "then the chase camera is back while the stop still goes on");
         require(runUntil(game, FAREWELL_GIVE_UP_S + 1, [&] { return !game.police.stop; }),
                 "then it goes on without one, and the officer is back at the door within FAREWELL_GIVE_UP_S");
         require(game.police.unit(unitId)->state == Police::State::leaving && !game.driver.hazards &&
@@ -2209,40 +2219,72 @@ void checkStopScene(const Catalog& catalog) {
                 "and it plays: the replay of the moment, the stop waiting for it");
     }
 
-    // Stopped on an expressway's deck 8 m up: the officer walks and stands on the deck beside the car, and
-    // the shots look at it there, not at the ground under the deck.
-    {
-        City deck;
-        Road road;
-        road.a = {0, -400};
-        road.b = {0, 400};
-        road.width = 12;
-        road.limit = 80;
-        road.deck = true;
-        road.y0 = road.y1 = 8;
-        deck.graph.build({road});
-        deck.indexRoadSurfaces();
-        Game game(catalog, deck);
-        game.driver.layer = 1;
-        game.driver.car.height = 8;
-        stopped(game, law::Kind::signal);
-        require(game.deck && std::abs(game.driver.car.height - 8) < .2f, "the fixture: the car on the deck");
+    // Stopped on a road at its own level, with the street at grade along the same line (an expressway's deck
+    // 8 m over it, an underpass 6 m under it): the patrol car is put down behind on the car's road, and the
+    // officer walks and stands on it beside the car, the shots looking at both there, not at the street.
+    const auto ownLevel = [&](float level, int layer, const char* where) {
+        City twoLevels;
+        Road street;
+        street.a = {0, -400};
+        street.b = {0, 400};
+        street.width = 12;
+        street.limit = 40;
+        Road raised = street;
+        raised.limit = 80;
+        raised.y0 = raised.y1 = level;
+        raised.deck = layer > 0;
+        raised.underpass = layer < 0;
+        twoLevels.graph.build({street, raised});
+        twoLevels.indexRoadSurfaces();
+        Game game(catalog, twoLevels);
+        game.driver.layer = layer;
+        game.driver.car.height = level;
+        const auto [unitId, id] = stopped(game, law::Kind::signal);
+        const string at(where);
+        const auto& car = game.driver.car;
+        require((layer > 0 ? game.deck : game.underpass) && std::abs(car.height - level) < .2f,
+                ("the fixture: the car on the " + at).c_str());
+        const auto* patrol = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(patrol && std::abs(patrol->pose.height - car.height) < .5f,
+                ("the patrol car is put down behind on the " + at + ", not on the street").c_str());
+        const auto patrolShot = game.police.shotCamera(game);
+        require(patrolShot && std::abs(patrolShot->target.y - (patrol->pose.height + physics::rideHeight +
+                                                               SHOT_PATROL_aimUp)) < .01f,
+                ("the patrol car's shot looks at it on the " + at).c_str());
         require(runUntil(game, 15,
                          [&] { return game.police.stop->officer.state == Police::Officer::State::walk; }),
                 "the fixture: the officer is out");
         run(game, .5f);
+        require(std::abs(patrol->pose.height - car.height) < .5f,
+                ("the patrol car stays on the " + at + " while it holds").c_str());
         const auto walking = officerDrawn(game);
-        require(walking && std::abs(walking->height - game.driver.car.height) < .5f,
-                "the walking officer is drawn on the deck, at the car's height");
+        require(walking && std::abs(walking->height - car.height) < .5f,
+                ("the walking officer is drawn on the " + at + ", at the car's height").c_str());
         game.police.stop->shot = Police::Shot::walk;
         const auto camera = game.police.shotCamera(game);
         require(camera && std::abs(camera->target.y - (walking->height + SHOT_WALK_aimUp)) < .01f,
-                "the walk's shot aims at the officer on the deck");
+                ("the walk's shot aims at the officer on the " + at).c_str());
         require(runUntil(game, 15, [&] { return game.police.stop->shot == Police::Shot::window; }),
                 "the fixture: at the window");
         const auto standing = officerDrawn(game);
-        require(standing && std::abs(standing->height - game.driver.car.height) < .5f,
-                "and stands at the window on the deck");
+        require(standing && std::abs(standing->height - car.height) < .5f,
+                ("and stands at the window on the " + at).c_str());
+    };
+    ownLevel(8, 1, "deck");
+    ownLevel(-6, -1, "underpass");
+
+    // Stopped by a 白バイ: its rider walks up in the 乗車服 (officer-rider) and speaks as the 白バイ隊員.
+    {
+        Game game(catalog, city);
+        stopped(game, law::Kind::signal, false, 0, Police::Kind::shirobai);
+        require(game.police.stop->rider, "the fixture: a 白バイ's stop");
+        require(runUntil(game, 20, [&] { return stepOf(game).has_value(); }), "the fixture: the talk begins");
+        const auto rider = officerDrawn(game);
+        require(rider && rider->model == "officer-rider" &&
+                    std::abs(rider->height - game.driver.car.height) < .5f,
+                "the 白バイ隊員 is drawn at the window in the 乗車服");
+        game.action(Action::Accept);
+        require(game.police.stop->speaker == text::stop_speaker_rider, "and speaks as the 白バイ隊員");
     }
 
     // The pull-over guide goes with the pursuit: the police cleared (switched off, the API's clear), none

@@ -485,15 +485,17 @@ void Police::endStop(Game& game) {
 
 float Police::officerHeight(const Game& game, Point p) {
     const auto& car = game.driver.car;
-    if (!game.deck)
+    const bool cut = game.form == RoadForm::Cut || game.form == RoadForm::Tunnel;
+    const bool ownLevel = game.deck || game.underpass || cut;
+    if (!ownLevel)
         return game.footHeight(p);
-    // On a deck the officer stands on it, beside the car. Why not Game::footHeight there (the Web's
-    // groundAt, main.ts groundY without nearY): it reads the ground and the street bridges alone, so on an
-    // expressway the officer stood metres under the deck and the walk's and the window's shots showed the
-    // pavement only (knowledge/mac-police.md).
-    const auto* road = game.city->supportingRoad(p, car.height);
-    const bool onDeck = road && road->deck;
-    return onDeck ? road->height(p) + road->pavementLift() : car.height;
+    // On a deck, in a cutting or a tunnel the officer stands on that road, beside the car. Why not
+    // Game::footHeight there (the Web's groundAt, main.ts groundY without nearY): it reads the ground and
+    // the street bridges alone, so on an expressway the officer stood metres under the deck, in an
+    // underpass metres over the car on the ground above, and the walk's and the window's shots showed the
+    // pavement or the sky (knowledge/mac-police.md).
+    const auto* road = game.city->supportingRoad(p, car.height, game.driver.layer);
+    return road ? road->height(p) + road->pavementLift() : car.height;
 }
 
 std::optional<Camera> Police::shotCamera(const Game& game) const {

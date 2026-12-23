@@ -9,6 +9,7 @@
 #include "PursuitScene.hpp"
 #include "Rooftops.hpp"
 #include "Signboards.hpp"
+#include <chrono>
 #include <functional>
 
 namespace tokyo {
@@ -571,7 +572,16 @@ Assets::Assets(const Catalog& catalog) {
                                "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
-    loadStageThree(*this, root);
+    {
+        // The 段階 3 bake (the officers' poses above all) timed alone: models_ready gives counts only.
+        const auto began = std::chrono::steady_clock::now();
+        const size_t before = models.size();
+        loadStageThree(*this, root);
+        log("pursuit_models_baked", {{"models", models.size() - before},
+                                     {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                        std::chrono::steady_clock::now() - began)
+                                                        .count()}});
+    }
     Import guide(*this, root, "models/guide_signs.glb");
     for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuidePost", "GuideBoard"})
         guide.part(member, member);

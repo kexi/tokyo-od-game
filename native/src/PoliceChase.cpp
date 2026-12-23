@@ -696,8 +696,11 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
             spot = at;
     }
     if (spot && car) {
-        // pursuitDirector.ts placeAt: put down there facing the car's way, standing.
-        const auto m = game.city->graph.locate(*spot, 10, back, player.height);
+        // pursuitDirector.ts placeAt: put down there facing the car's way, standing. On the road at the
+        // car's height on its layer (Game::environmentUpdate's lookup). Why not the Web's groundAt (the
+        // ground) or locate's street first: on a deck over a street the patrol car stood on the street under
+        // it, and the patrol car's shot showed the deck's pavement only (knowledge/mac-police.md).
+        const auto m = game.city->graph.locate(*spot, 10, back, player.height, false, game.driver.layer);
         const auto& road = m ? &game.city->graph.roads[size_t(m.step.edge)] : nullptr;
         car->pose.p = *spot;
         car->pose.yaw = player.yaw;

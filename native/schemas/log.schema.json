@@ -2857,6 +2857,13 @@
     },
     {
       "properties": {
+        "event": { "enum": ["pursuit_models_baked"] },
+        "level": { "const": "info" }
+      },
+      "required": ["models", "durationUs"]
+    },
+    {
+      "properties": {
         "event": {
           "enum": ["scene_ready"]
         },

@@ -528,7 +528,9 @@ struct Overlay::Painter {
         namespace text = pursuit::text;
         const float size = rules::GUIDE_PANEL_fontSize;
         const float width = std::min(rules::GUIDE_PANEL_width, w - rules::GUIDE_PANEL_margin);
-        constexpr float padX = 12, padY = 9;
+        const float padX = rules::GUIDE_PANEL_padX, padY = rules::GUIDE_PANEL_padY;
+        // The line height is the Mac's: the Web's is the browser's `normal` for its font, which no rule
+        // names.
         const float lineHeight = std::round(size * 1.5f);
         const float textWidth = width - 2 * padX;
         struct Row {
@@ -546,12 +548,12 @@ struct Overlay::Painter {
             for (auto& part : Canvas::breakLines(line, textWidth, size))
                 rows.push_back({std::move(part), step.done});
         }
-        const float height = 2 * padY + lineHeight * float(rows.size() + 1) + 4;
+        const float height = 2 * padY + lineHeight * float(rows.size() + 1) + rules::GUIDE_HEADER_below;
         const Rect r{w * .5f - width / 2, std::max(top, rules::GUIDE_PANEL_top), width, height};
-        plate(r, 12, .87f);
+        plate(r, rules::GUIDE_PANEL_radius, .87f);
         float y = r.y + padY + size;
         paint.text(text::stop_guide_title, r.x + padX, y, size, white, Font::Strong, Start, textWidth);
-        y += lineHeight + 4;
+        y += lineHeight + rules::GUIDE_HEADER_below;
         for (const auto& row : rows) {
             paint.text(row.text, r.x + padX, y, size, row.done ? rules::GUIDE_DONE : white, Font::Normal,
                        Start, textWidth);

@@ -554,6 +554,20 @@ string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_top = float(${CM
     "inline constexpr float GUIDE_PANEL_width = float(${CMAKE_MATCH_2});\n"
     "inline constexpr float GUIDE_PANEL_margin = float(${CMAKE_MATCH_3});\n"
     "inline constexpr float GUIDE_PANEL_fontSize = float(${CMAKE_MATCH_4});\n")
+# Its box is a .panel (the corner, and the padding above and beside), the title the gap under it.
+string(REGEX MATCH "\n[.]panel [{][^}]*border-radius: ([0-9]+)px;[ \r\n]*padding: ([0-9]+)px ([0-9]+)px;[ \r\n]*[}]"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .panel from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_radius = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float GUIDE_PANEL_padY = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float GUIDE_PANEL_padX = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#stop-guide header [{][ \r\n]*font-weight: [0-9]+;[ \r\n]*margin-bottom: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-guide header from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float GUIDE_HEADER_below = float(${CMAKE_MATCH_1});\n")
 string(REGEX MATCH "\n#stop-guide li[.]done [{][ \r\n]*color: #([0-9a-fA-F]+);" found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-guide li.done from style.css")
@@ -582,7 +596,9 @@ endif()
 string(APPEND pursuitHeader "inline constexpr float DIALOGUE_LINE_above = float(${CMAKE_MATCH_1});\n"
     "inline constexpr float DIALOGUE_LINE_below = float(${CMAKE_MATCH_2});\n"
     "inline constexpr float DIALOGUE_LINE_height = float(${CMAKE_MATCH_3});\n")
-string(REGEX MATCH "\n#stop-dialogue [.]stop-shot [{][^}]*width: ([0-9]+)px;[^}]*border-radius: ([0-9]+)px;[ \r\n]*margin-bottom: ([0-9]+)px;"
+# Why each declaration in its place, not [^}]* between them: max-width would be read as the width once it
+# is in px.
+string(REGEX MATCH "\n#stop-dialogue [.]stop-shot [{][ \r\n]*display: block;[ \r\n]*width: ([0-9]+)px;[ \r\n]*max-width: 100%;[ \r\n]*border-radius: ([0-9]+)px;[ \r\n]*margin-bottom: ([0-9]+)px;"
     found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-dialogue .stop-shot from style.css")

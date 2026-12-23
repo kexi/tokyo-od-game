@@ -197,8 +197,11 @@ class Police {
     // SPAWN_TRIES spots instead (main.ts spawnPatrol's tries in one frame).
     void update(const World& world);
     // A unit of `kind` on the player's lane `offsetM` ahead (behind when negative), routed the player's
-    // way; its id, none when the spot is taken or off the streets.
-    std::optional<int> placeNear(const World& world, Kind kind, float offsetM, bool lights);
+    // way; its id, none when the spot is taken or off the streets. `layer`: the player's (Driver::layer),
+    // so a unit asked for on a deck or in a cutting is put on that road, not on the street over or under
+    // it; none looks for the street first (Graph::locate's preferGround).
+    std::optional<int> placeNear(const World& world, Kind kind, float offsetM, bool lights,
+                                 std::optional<int> layer = {});
     // Every unit and its car gone (logged police_off_duty with `reason`).
     void clear(Traffic& traffic, const char* reason);
     // A new survey numbered its roads afresh: every unit plans again from where it stands, to the street
@@ -239,8 +242,9 @@ class Police {
     bool primary(Game& game) { return choose(game, 0); }
     // The stop's shot as the camera (pursuitScene.ts placeCamera), none when the chase camera goes on.
     std::optional<Camera> shotCamera(const Game& game) const;
-    // Where the stop's officer at `p` stands (m up): on the street the walkway's height (Game::footHeight);
-    // with the car on a deck, that deck's pavement, or the car's own height where the officer is off it.
+    // Where the stop's officer at `p` stands (m up): on the street and a street bridge the walkway's height
+    // (Game::footHeight); with the car on a road at its own level (a deck, a cutting, a tunnel), that road's
+    // pavement on the car's layer, or the car's own height where the officer is off it.
     static float officerHeight(const Game& game, Point p);
     // The stop's phase for the API: the patrol shot, the walk, the window, the farewell.
     pursuit::Phase phase() const;
