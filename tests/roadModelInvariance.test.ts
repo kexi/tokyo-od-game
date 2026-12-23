@@ -91,8 +91,9 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * street line of 7.5 m and more that OSM gives as one carriageway, with the opposite one on its
  * right, runs one way (regulations.ts dividedCarriageways). Against the rows before (main
  * 273a9717): the one-way and with it the lanes changed on 13 segments at 丸の内, 2 at 渋谷 and 6 at
- * 芝公園; at 芝公園 one sign and one stop line against a new one-way went. No limit,
- * rule code or closure moved, and no more than one route or autopilot row a place.
+ * 芝公園; with them 4 stop lines at 丸の内 and 3 at 芝公園 changed side, and one sign at 芝公園 went.
+ * No limit, rule code or closure moved, and no route or autopilot drive. The darwin baseline
+ * (fingerprints.json, discrete.json) was retaken.
  *
  * When the snapshot may be updated (`vitest -u` together with ROAD_MODEL_UPDATE=1, on darwin; it
  * rewrites tests/fixtures/road-model/fingerprints.json and discrete.json too): only for a change

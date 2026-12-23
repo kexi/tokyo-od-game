@@ -1212,8 +1212,43 @@ string token(const Json& row, const char* key, const string& fallback) {
 }
 } // namespace
 namespace {
-// The police units (Police.hpp): where each is, how far from the player's car and how fast. pursuit, stop
-// and story stay null and enforcing false until the batches that run them (knowledge/mac-police.md).
+// The pursuit on the car (Police::Chase): its stage, whether the driver fled and since when, the nearest of
+// its units and whether they see the car, the lead and the rest; null when none.
+Json pursuitState(const Game& g) {
+    const auto& c = g.police.chase;
+    if (!c)
+        return nullptr;
+    float nearest = pursuit::none;
+    for (const int id : c->unitIds)
+        if (const auto* unit = g.police.unit(id))
+            if (const auto* car = Police::carOf(g.traffic, *unit))
+                nearest = std::min(nearest, distance(car->pose.p, g.driver.car.p));
+    return {{"stage", c->esc.stage},
+            {"fleeing", c->esc.fleeing},
+            {"elapsedS", rounded(c->esc.elapsed)},
+            {"fledS", rounded(c->esc.fledFor)},
+            {"nearestM", std::isfinite(nearest) ? Json(rounded(nearest)) : Json(nullptr)},
+            {"inSight", c->inSight},
+            {"leadId", c->lead},
+            {"unitIds", c->unitIds}};
+}
+// The stop at the roadside (Police::Stop): how the pursuit ended, what the case comes to, how the car was
+// stopped, the seconds since and the unit behind; null when none.
+Json stopState(const Game& g) {
+    const auto& s = g.police.stop;
+    if (!s)
+        return nullptr;
+    return {{"pursuitEnd", Police::name(s->end)},
+            {"disposal", Police::name(s->disposal)},
+            {"fled", s->fled},
+            {"safe", s->verdict.safe},
+            {"elapsedS", rounded(s->t)},
+            {"unitId", s->unit},
+            {"ticketIds", s->records}};
+}
+// The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
+// the stop on the car, how the last pursuit ended and whether the police deal with the car. story stays
+// null until B8 brings it (knowledge/mac-police.md).
 Json policeState(const Game& g) {
     auto units = Json::array();
     for (const auto& unit : g.police.units) {
@@ -1231,10 +1266,11 @@ Json policeState(const Game& g) {
     }
     return {{"enabled", g.police.enabled},
             {"units", std::move(units)},
-            {"pursuit", nullptr},
-            {"stop", nullptr},
+            {"pursuit", pursuitState(g)},
+            {"stop", stopState(g)},
             {"story", nullptr},
-            {"enforcing", false}};
+            {"lastEnd", g.police.lastEnd ? Json(Police::name(*g.police.lastEnd)) : Json(nullptr)},
+            {"enforcing", g.police.enforcing()}};
 }
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
 Json orbisState(const Game& g) {
@@ -1274,27 +1310,46 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
         return a.at("distanceM") < b.at("distanceM");
     };
     auto sites = Json::array();
-    for (const auto* list : {&city.orbis.fixed, &city.orbis.portable})
+    const auto& fixed = city.orbis.fixed;
+    for (const auto* list : {&fixed, &city.orbis.portable})
         for (const auto& site : *list) {
             const float gap = distance(site.line, here);
             if (gap > radius)
                 continue;
             const Geo geo = unproject(site.line);
-            sites.push_back({{"siteId", site.id},
-                             {"kind", orbis::kindName(site.kind)},
-                             {"lanes", site.lanes},
-                             {"limitKmh", site.limit},
-                             {"thresholdKmh", site.threshold},
-                             {"expressway", site.expressway},
-                             {"layer", site.layer},
-                             {"lat", geo.lat},
-                             {"lon", geo.lon},
-                             {"bearing", rounded(orbis::bearingOf(site.travel))},
-                             {"kerbM", rounded(site.kerb)},
-                             {"laneEdgeM", rounded(site.laneEdge)},
-                             {"laneWidthM", rounded(site.laneWidth)},
-                             {"origin", site.origin},
-                             {"distanceM", rounded(gap)}});
+            // The posts the layout stood for it: a fixed device's index in `fixed` (Orbis.hpp Post::site).
+            auto poles = Json::array();
+            const bool isFixed = list == &fixed;
+            const auto index = size_t(&site - list->data());
+            for (const auto& post : city.orbis.layout.posts) {
+                const bool isOwn = isFixed && post.site == index;
+                if (!isOwn)
+                    continue;
+                const Geo foot = unproject(post.p);
+                poles.push_back({{"lat", foot.lat},
+                                 {"lon", foot.lon},
+                                 {"baseM", rounded(post.foot)},
+                                 {"topM", rounded(post.top)}});
+            }
+            const bool hasBeam = site.kind == orbis::Kind::Gantry;
+            sites.push_back(
+                {{"siteId", site.id},
+                 {"kind", orbis::kindName(site.kind)},
+                 {"lanes", site.lanes},
+                 {"limitKmh", site.limit},
+                 {"thresholdKmh", site.threshold},
+                 {"expressway", site.expressway},
+                 {"layer", site.layer},
+                 {"lat", geo.lat},
+                 {"lon", geo.lon},
+                 {"bearing", rounded(orbis::bearingOf(site.travel))},
+                 {"kerbM", rounded(site.kerb)},
+                 {"laneEdgeM", rounded(site.laneEdge)},
+                 {"laneWidthM", rounded(site.laneWidth)},
+                 {"origin", site.origin},
+                 {"poles", std::move(poles)},
+                 {"beamLengthM", hasBeam ? Json(rounded(orbis::beamLength(site))) : Json(nullptr)},
+                 {"distanceM", rounded(gap)}});
         }
     auto signs = Json::array();
     for (const auto& sign : city.orbis.warnings) {
@@ -1595,9 +1650,37 @@ Json Automation::policeCommand(const Json& request) {
         g.police.clear(g.traffic, "cleared");
         return Json::object();
     }
+    // A unit that sees the car witnesses a violation of the kind (main.ts debug pursuit start): booked as
+    // the game books it, so the pursuit begins as in play.
+    if (request.contains("witness")) {
+        const auto kind = lawKind(request.at("witness").get<string>());
+        if (!kind)
+            throw Failure("invalid_value", "witness needs a VIOLATIONS key of src/game/traffic.ts");
+        const auto id = g.police.witness(g, *kind);
+        if (!id)
+            throw Failure("police_no_witness", "No police unit sees the car (or the police are off)");
+        return {{"ticketId", *id}};
+    }
+    // The pursuit jumped on as if the driver had fled this long, the stop check held DEBUG_HOLD_S
+    // (pursuitDirector.debugAdvance); or ended now one way (debugEnd).
+    if (request.contains("advance")) {
+        if (!g.police.advance(g, request.at("advance").get<double>()))
+            throw Failure("police_no_pursuit", "No pursuit to advance");
+        return Json::object();
+    }
+    if (request.contains("end")) {
+        const auto how = Police::endNamed(request.at("end").get<string>());
+        if (!how)
+            throw Failure("invalid_value",
+                          "end needs pulledOver, gaveUp, boxedIn, crashed, checkpoint or escaped");
+        if (!g.police.end(g, *how))
+            throw Failure("police_no_pursuit", "No pursuit to end");
+        return Json::object();
+    }
     const auto kind = Police::kindNamed(request.value("spawn", ""));
     if (!kind)
-        throw Failure("invalid_value", "police needs spawn (patrol, unmarked or shirobai) or clear");
+        throw Failure("invalid_value",
+                      "police needs spawn (patrol, unmarked or shirobai), witness, advance, end or clear");
     constexpr float defaultBehindM = 30;
     const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
                                                     : -request.value("behindM", defaultBehindM);

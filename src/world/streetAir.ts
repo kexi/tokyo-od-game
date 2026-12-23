@@ -16,7 +16,6 @@ import {
   type WebGPURenderer,
 } from "../gpu";
 import {
-  abs,
   atan,
   cos,
   dot,
@@ -56,6 +55,7 @@ import type { StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";
 import { HAZE_G } from "./airModel";
 import { ATMOSPHERE, FOG_UNIFORMS } from "./atmosphere";
+import { alike, averageOffsets, metresAhead, offsetNode } from "./viewDepth";
 import { luminaireNode, STREET_LIGHT_UNIFORMS } from "./streetLights";
 
 /**
@@ -109,14 +109,6 @@ const GLOW_FULL = 0.004;
 /** The first metres (m) of a headlamp's march, and how far it goes. */
 const BEAM_FROM = 0.6;
 const BEAM_REACH = 90;
-/** Depths (m) further than this are the sky, all alike (half float holds up to 65504). */
-const SKY_DEPTH = 60_000;
-
-/** How sharply two depths are told apart, on their relative difference squared: half the weight at 2.6 %. */
-const SAME_SURFACE = 1500;
-/** What a pixel of another surface still counts: a corner with no like neighbour would show its one offset. */
-const OTHER_SURFACE = 0.03;
-
 type Mode = Exclude<GraphicsSettings["streetAir"], "off">;
 /** 画質 › 光の筋と灯りのにじみ: the picture's size over the march's, and the samples a ray takes. */
 export const MODES: Record<Mode, { divisor: number; shaft: number; glow: number; beam: number }> = {
@@ -142,13 +134,6 @@ export function shaftWeight(lit: number, extra: number, fade: number): number {
 /** The streets' haze over the weather's, as a multiple of the latter: 0 once the weather's own is thicker. */
 export function streetHaze(extinction: number, visibility: number): number {
   return Math.max(0, 3.912 / visibility / Math.max(extinction, 1e-9) - 1);
-}
-
-/** The offset (0–1) of a pixel's samples: sixteen different ones in every 4 × 4 pixels. */
-export function sampleOffset(x: number, y: number): number {
-  const cross = x ^ y;
-  const rank = ((cross & 1) << 3) + ((y & 1) << 2) + (cross & 2) + ((y & 2) >> 1);
-  return (rank + 0.5) / 16;
 }
 
 type F = Node<"float">;
@@ -345,7 +330,7 @@ export class StreetAir implements StreetPass {
         // longer way it gets its own share.
         const share = min(min(here, SHAFT_REACH).div(max(min(air.w, SHAFT_REACH), 0.1)), 1);
         // The floor: with sky here and walls all round, the four's own average, not none.
-        const weight = near.add(1e-3).mul(this.alike(air.w, here).add(1e-4));
+        const weight = near.add(1e-3).mul(alike(air.w, here).add(1e-4));
         sum.addAssign(vec4(air.rgb.mul(share), 1).mul(weight));
       }
       const light = sum.rgb.div(max(sum.w, 1e-6));
@@ -355,45 +340,12 @@ export class StreetAir implements StreetPass {
 
   /** How far ahead of the camera (m) a depth lies. */
   private metres(depth: F): F {
-    const ahead = this.lens.y.div(max(depth.add(this.lens.x), this.lens.y.div(SKY_DEPTH)));
-    return min(ahead, SKY_DEPTH);
-  }
-
-  /** How far two depths (m) are of one surface: 1 when alike, next to nothing 10 % apart. */
-  private alike(a: F, b: F): F {
-    const apart = abs(a.sub(b)).div(max(min(a, b), 0.1));
-    return float(1).div(apart.mul(apart).mul(SAME_SURFACE).add(1));
+    return metresAhead(depth, this.lens);
   }
 
   /** The average over the sixteen offsets of the march, of the pixels at one depth. */
   private buildSmooth(): V4 {
-    return Fn(() => {
-      const pixel = vec2(1).div(screenSize);
-      const at = (x: number, y: number) =>
-        this.rawTexture.sample(screenUV.add(pixel.mul(vec2(x, y)))).level(float(0));
-      const here = at(0, 0).w.toVar();
-      const nearness = float(1).div(here).toVar();
-      // How: 1/depth runs evenly across a flat surface on the picture, so its slope tells the rest of a
-      // wall seen at a slant from what stands before or behind it. The gentler of the two sides: one
-      // may already lie on another surface.
-      const slope = (dx: number, dy: number) => {
-        const after = float(1).div(at(dx, dy).w).sub(nearness).toVar();
-        const before = nearness.sub(float(1).div(at(-dx, -dy).w)).toVar();
-        return select(abs(after).lessThan(abs(before)), after, before).toVar();
-      };
-      const across = slope(1, 0);
-      const down = slope(0, 1);
-      const sum = vec4(0).toVar();
-      for (let y = -1; y <= 2; y++)
-        for (let x = -1; x <= 2; x++) {
-          const texel = at(x, y).toVar();
-          const flat = nearness.add(across.mul(x)).add(down.mul(y));
-          const apart = float(1).div(texel.w).sub(flat).mul(here);
-          const same = float(1).div(apart.mul(apart).mul(SAME_SURFACE).add(1));
-          sum.addAssign(vec4(texel.rgb, 1).mul(same.add(OTHER_SURFACE)));
-        }
-      return vec4(sum.rgb.div(max(sum.w, 1e-6)), here);
-    })();
+    return Fn(() => averageOffsets(this.rawTexture))();
   }
 
   private buildMarch(): V4 {
@@ -529,13 +481,4 @@ function phaseNode(c: F): F {
     .div(x)
     .mul((1 - g2) / (4 * Math.PI));
   return mix(forward, float(1 / (4 * Math.PI)), EVEN_SHARE);
-}
-
-/** sampleOffset at whole-pixel coordinates. */
-function offsetNode(pixel: Node<"vec2">): F {
-  const x = pixel.x.toUint();
-  const y = pixel.y.toUint();
-  const cross = x.bitXor(y).toVar();
-  const rank = cross.bitAnd(1).mul(8).add(y.bitAnd(1).mul(4)).add(cross.bitAnd(2)).add(y.bitAnd(2).div(2));
-  return rank.toFloat().add(0.5).div(16);
 }

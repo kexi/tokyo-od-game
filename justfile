@@ -226,6 +226,12 @@ check-mac-seasons: build-mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
 
+# 同梱の地図で第二京浜のオービスのストロボの窓を夜と昼に正面から撮り、休止色が Web の暗い赤（LENS_REST）で光らないことを画素で検査する
+check-mac-orbis: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/orbis-capture.jsonl --logs .qa/mac/orbis-capture-logs >.qa/mac/orbis-capture.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/orbis-capture.jsonl -DLOG=.qa/mac/orbis-capture-logs/latest.jsonl -P native/tests/CheckOrbisCapture.cmake
+
 # 保存済みの地図の出発地の水で、API の潮位（平均・+0.9 m・−1.2 m）どおりに水面の高さが変わるかを検査し、芝の古川の水際を +0.9 m と −1.2 m で撮って水面が画面上で護岸を上下するかを画素で検査する
 check-mac-tide tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
@@ -340,7 +346,7 @@ check-mac-graphics tiles=".qa/mac/tiles": build-mac
     out/drive --check-schema log .qa/logs/latest.jsonl
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-farlights
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-orbis check-mac-farlights
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 

@@ -448,6 +448,14 @@ describe("divided roads whose two carriageways GSI draws as two lines", () => {
     expect(graph.segments.map((seg) => seg.oneway)).toEqual([1, -1]);
   });
 
+  it("takes a way of its direction alone (no lanes or width), but no lanes from it", () => {
+    const bare = [eastbound, westbound].map((row) => [0, 0, 1, 0, 0, ...row.slice(5)]);
+    const graph = new RoadGraph([street(north), street(south)], frame, () => {});
+    applyRegulations(graph, { ...empty(), roadlanes: bare }, frame);
+    expect(graph.segments.map((seg) => seg.onewayRule?.dir)).toEqual([1, -1]);
+    expect(graph.segments.map((seg) => seg.section?.basis)).toEqual(["width", "width"]);
+  });
+
   it("leaves a one-way without an opposite carriageway on its right two-way", () => {
     expect(dirs([street(north)], [eastbound])).toEqual([0]);
     // The two would keep right: not one divided road.
