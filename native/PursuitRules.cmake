@@ -139,7 +139,9 @@ endif()
 # beacon flash, masses.ts's specs and crews. The bodies: a 白バイ's is BIKE_BODY above; the cars keep
 # the traffic's car body, as the Web's patrol cars keep the default physics car (policePatrol.ts).
 read_rules(autoDriverTs game/autoDriver)
-pursuit_number(autoDriverTs EMERGENCY_CREEP_KMH)
+foreach(key EMERGENCY_CREEP_KMH BLOCKED_GIVE_UP)
+    pursuit_number(autoDriverTs ${key})
+endforeach()
 read_rules(vehicleModelsTs game/vehicleModels)
 pursuit_number(vehicleModelsTs BEACON_FLASH_MS)
 read_rules(massesTs physics/masses)

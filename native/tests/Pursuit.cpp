@@ -630,26 +630,29 @@ Traffic::Driver officialCar(Point p, const char* model, int id) {
 // The units' cars in the traffic's pool (Traffic.cpp): kept by a new survey and by the 車・歩行者 switch,
 // never pruned for distance, through a red at a crawl with the beacon on, and a 白バイ's body a bike's.
 void checkUnitCars(const Catalog& catalog) {
-    const auto road = straightRoad();
+    // The bundled roads round Tokyo Station, where a reset spawns the town (the straight test road's
+    // single line takes none).
+    const City road(catalog, {}, {}, 780, 0);
     Game game(catalog, road);
     auto& traffic = game.traffic;
-    traffic.cars.push_back(officialCar({0, 60}, "police_patrol", 900));
-    traffic.cars.back().guide.install(road, road.graph.follow({0, 60}, {0, 1}, 200));
+    const Pose& player = game.driver.car;
+    const Point ahead = player.p + heading(player.yaw) * 60;
+    traffic.cars.push_back(officialCar(ahead, "police_patrol", 900));
+    traffic.cars.back().guide.install(road, road.graph.follow(ahead, heading(player.yaw), 200));
     require(!traffic.cars.back().guide.route.empty(), "the fixture: the unit has a route");
-    const Pose player;
     const Traffic::Player user{player, 0};
-    traffic.reset(road, user);
+    traffic.reset(road, user, {}, trafficDensity(defaultGraphics()));
     const auto* kept = traffic.find(900);
     require(kept && kept->official && kept->guide.route.empty(),
             "a new survey's reset keeps a unit's car and empties its route (the road numbers change)");
+    require(traffic.cars.size() > 1, "the fixture: the reset spawned town cars beside the unit");
     require(std::ranges::none_of(traffic.cars,
                                  [](const Traffic::Driver& car) { return car.id <= 900 && car.id != 900; }),
             "the town's cars spawned after the reset are numbered after the unit's");
     traffic.clearAmbient();
     require(traffic.cars.size() == 1 && traffic.cars[0].id == 900 && traffic.people.empty(),
             "the 車・歩行者 switch turned off takes the town's cars and people, not the unit");
-    traffic.cars[0].pose.p = {0, 380};
-    traffic.cars.push_back(officialCar({2000, 0}, "police_unmarked", 901));
+    traffic.cars.push_back(officialCar(player.p + Point{2000, 0}, "police_unmarked", 901));
     traffic.replenish = 0;
     traffic.tick(road, user, 0, 1.f / 30, nullptr, 0, false);
     require(traffic.find(901) && traffic.find(900),
@@ -767,6 +770,11 @@ void checkPatrols(const Catalog& catalog) {
     car = Police::carOf(game.traffic, game.police.units[0]);
     require(log.rows("police_route").size() == routes + 1 && car->guide.remaining() > CRUISE_ARRIVED_M,
             "a unit near its route's end plans to the next street");
+    car->wait = BLOCKED_GIVE_UP + 1;
+    step();
+    car = Police::carOf(game.traffic, game.police.units[0]);
+    require(log.rows("police_route").size() == routes + 2 && car->wait == 0,
+            "a unit standing BLOCKED_GIVE_UP s plans to another street (autoDriver.ts whenBlocked)");
 
     // A new survey: every unit plans again from where it stands and drives on.
     const City rebuilt(catalog, {}, {}, 780, 0);

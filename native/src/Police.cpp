@@ -9,11 +9,15 @@ using Clock = std::chrono::steady_clock;
 long long microsSince(Clock::time_point began) {
     return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count();
 }
-// A street a unit stands on or patrols to (policePatrol.ts isPatrolStreet and its width): at grade, open,
-// and SPAWN.widthM wide by its 幅員 (envelope, the GSI width the Web's line.width is).
+// A street a unit stands on or patrols to (policePatrol.ts isPatrolStreet and its width): on the ground as
+// roadClass.ts isOnGround has it (level 0, carried by the ground: no bridge deck, tunnel or cutting; an
+// embankment is ground there), open, and SPAWN.widthM wide by its 幅員 (envelope, the Web's line.width).
 bool patrolStreet(const Road& road) {
-    const bool atGrade = road.layer() == 0 && !road.deck && !road.connector;
-    return atGrade && !road.closed() && road.envelope() >= SPAWN_widthM;
+    const auto form = road.form();
+    const bool carried = form == RoadForm::Street || form == RoadForm::Embankment;
+    const bool onGround =
+        road.layer() == 0 && !road.deck && !road.connector && !road.raisedStreet() && carried;
+    return onGround && !road.closed() && road.envelope() >= SPAWN_widthM;
 }
 // The middle of a street from junction to junction (Graph::chainSpans, the Web's Segment, whose
 // graph.sample(seg, seg.length / 2) the Web takes): the road it falls on and how far from that road's a.
@@ -188,7 +192,11 @@ bool Police::cruise(const World& world, Unit& unit, Traffic::Driver& car) {
     if (streets.empty())
         return false;
     car.guide.planDrive(world.city, car.pose, 0, RouteGoal(streets[draw() % streets.size()]));
-    const bool planned = !car.guide.route.empty() && car.guide.route.length() > CRUISE_ARRIVED_M;
+    // planDrive keeps its first try when every detour is blocked too: a unit sent along it would stand at
+    // the barrier for good, as a town car is never spawned on one (Traffic::spawn).
+    const bool planned =
+        !car.guide.route.empty() && car.guide.route.length() > CRUISE_ARRIVED_M && !car.guide.blockedAt;
+    car.wait = 0;
     if (planned) {
         car.guide.along = car.guide.route.project(car.pose.p, 0, 12);
         car.routeOffset = car.pose.p - car.guide.route.sample(car.guide.along);
@@ -346,7 +354,11 @@ void Police::update(const World& world) {
         car->held = unit.state == State::ticketing;
         car->beacons = unit.forceLights || (engaged && now >= unit.lightsAt);
         const bool arrived = car->guide.route.empty() || car->guide.remaining() < CRUISE_ARRIVED_M;
-        if (engaged || !arrived || planned)
+        // Standing BLOCKED_GIVE_UP s (autoDriver.ts whenBlocked): another street from where it is. Why
+        // not leave it to the town's 70 s prune: the units are kept from it, and one stuck behind a car
+        // that never moves would wait there until the player drove 1100 m away.
+        const bool stuck = car->wait > BLOCKED_GIVE_UP;
+        if (engaged || !(arrived || stuck) || planned)
             continue;
         planned = true;
         if (!cruise(world, unit, *car))
