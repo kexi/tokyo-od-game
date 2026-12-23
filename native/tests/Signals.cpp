@@ -3850,7 +3850,8 @@ void checkPilotBusLane(const Catalog& catalog) {
     }
     // Setting off from the kerb at 7:46 behind a car `gap` m ahead (centre to centre) in the leftmost lane,
     // going `kmh` or pulling away from rest at `accel` m/s² (to 50 km/h): the 専用通行帯 tickets, and the
-    // longest its condition held. Driven until the pilot is 200 m on, past where it has moved across.
+    // longest its condition held, and whether it got 200 m on (past where it has moved across) still driving,
+    // booked for nothing and with no accident.
     const auto behind = [&](float gap, float kmh, float accel) {
         Game g(catalog, rush);
         prepare(g);
@@ -3872,7 +3873,8 @@ void checkPilotBusLane(const Catalog& catalog) {
             g.update(dt);
             held = std::max(held, g.busLaneHeld());
         }
-        return std::pair{countKind(g, law::Kind::busLane), held};
+        const bool clean = g.automatic && g.position().z >= start.z + 200 && g.tickets.empty() && !g.accident;
+        return std::tuple{countKind(g, law::Kind::busLane), held, clean};
     };
     // The b10 review's cars: 10–16 km/h 8–12 m ahead and pulling away at 1–1.5 m/s² 12–14 m ahead held the
     // condition 3.4–4.5 s and were booked before the pilot kept to BUS_LANE_MIN_KMH in the leftmost lane.
@@ -3881,10 +3883,11 @@ void checkPilotBusLane(const Catalog& catalog) {
     };
     for (const auto lead : {Lead{10, 10, 0}, Lead{8, 12, 0}, Lead{12, 11, 0}, Lead{8, 16, 0}, Lead{16, 6, 0},
                             Lead{12, 0, 1.5f}, Lead{14, 0, 1}}) {
-        const auto [tickets, held] = behind(lead.gap, lead.kmh, lead.accel);
-        require(tickets == 0 && held < .75f * law::busLaneHeldMs / 1000,
-                "setting off from the kerb of a 専用通行帯 behind a slow car, the pilot is booked for "
-                "nothing and the rule's condition holds under 3/4 of BUS_LANE_HELD_MS");
+        const auto [tickets, held, clean] = behind(lead.gap, lead.kmh, lead.accel);
+        require(
+            tickets == 0 && held < .75f * law::busLaneHeldMs / 1000 && clean,
+            "setting off from the kerb of a 専用通行帯 behind a slow car, the pilot gets 200 m on booked for "
+            "nothing, with no accident, and the rule's condition holds under 3/4 of BUS_LANE_HELD_MS");
     }
     {
         // A 優先通行帯 all day with a bus kept 20 m behind the car in the leftmost lane's line.
