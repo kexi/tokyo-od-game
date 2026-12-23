@@ -8,8 +8,8 @@
 #include <vector>
 
 // The guarantees of tests/pursuit.test.ts, group by group (the ledger's two cases move with B2; the
-// translations and Y have no Mac side). Numbers are built from the generated rules, so a value changed
-// in the TS moves both builds' tests together instead of failing here.
+// translations and Y have no Mac side). Numbers near a threshold are built from the generated rules, so
+// a value changed in the TS moves both builds' tests together instead of failing here.
 using namespace tokyo;
 using namespace tokyo::pursuit;
 using namespace tokyo::pursuit::rules;
@@ -21,7 +21,7 @@ using PursuitEvent = pursuit::Event;
 CaseRecord caseOf(const Ticket& ticket) {
     return {ticket.kind, ticket.points, ticket.fine, ticket.criminal};
 }
-const StopSite safeSite{false, false, false, 0.4f, false};
+const StopSite safeSite{false, false, false, KERB_GAP_M / 3, false};
 
 bool has(const std::vector<Issue>& issues, Issue issue) {
     return std::find(issues.begin(), issues.end(), issue) != issues.end();
@@ -39,34 +39,35 @@ void checkPullOver() {
     // 第44条's places are named before anything else.
     StopSite junction = safeSite;
     junction.junction = true;
-    const auto atJunction = judgePullOver({junction, true, true, 5, End::pulledOver});
+    const auto atJunction = judgePullOver({junction, true, true, PROMPT_S / 3, End::pulledOver});
     require(!atJunction.safe && pullOverRemark(atJunction, false) == Key::stop_remark_junction,
             "a stop in a junction is unsafe and named so");
     StopSite crossing = safeSite;
     crossing.crossing = true;
     crossing.kerbGap = KERB_GAP_M + 1.8f;
-    const auto atCrossing = judgePullOver({crossing, true, true, 5, End::pulledOver});
+    const auto atCrossing = judgePullOver({crossing, true, true, PROMPT_S / 3, End::pulledOver});
     require(atCrossing.issues == std::vector{Issue::crossing, Issue::notAtKerb},
             "a crossing away from the kerb lists both, crossing first");
     require(pullOverRemark(atCrossing, false) == Key::stop_remark_crossing,
             "the crossing is named before the kerb");
     StopSite posted = safeSite;
     posted.noStopping = true;
-    require(pullOverRemark(judgePullOver({posted, true, true, 5, End::pulledOver}), false) ==
+    require(pullOverRemark(judgePullOver({posted, true, true, PROMPT_S / 3, End::pulledOver}), false) ==
                 Key::stop_remark_noStopping,
             "a 駐停車禁止 section is named");
     StopSite right = safeSite;
     right.kerbGap = KERB_GAP_M + 2.8f;
     right.rightLane = true;
-    require(judgePullOver({right, true, true, 5, End::pulledOver}).issues == std::vector{Issue::rightLane},
+    require(judgePullOver({right, true, true, PROMPT_S / 3, End::pulledOver}).issues ==
+                std::vector{Issue::rightLane},
             "a right lane is the issue, not the kerb it cannot reach");
 
     StopSite wide = safeSite;
     wide.kerbGap = KERB_GAP_M + 1.3f;
-    require(pullOverRemark(judgePullOver({wide, true, false, 8, End::pulledOver}), false) ==
+    require(pullOverRemark(judgePullOver({wide, true, false, PROMPT_S / 2, End::pulledOver}), false) ==
                 Key::stop_remark_notAtKerb,
             "the kerb is asked for kindly");
-    require(pullOverRemark(judgePullOver({safeSite, false, true, 8, End::pulledOver}), false) ==
+    require(pullOverRemark(judgePullOver({safeSite, false, true, PROMPT_S / 2, End::pulledOver}), false) ==
                 Key::stop_remark_noSignal,
             "the signal is asked for kindly");
 
@@ -111,10 +112,10 @@ bool ends(const std::vector<PursuitEvent>& events, End end) {
 
 // escalation timing (pursuitEscalation.ts)
 void checkEscalation() {
-    require(!isFleeing(GRACE_S - 1, FLEE_KMH + 35, 30), "not fleeing within the grace");
-    require(isFleeing(GRACE_S, FLEE_KMH + 15, 30), "going on after the grace is fleeing");
-    require(!isFleeing(GRACE_S, FLEE_KMH - 10, 30), "slowing down is pulling over");
-    require(isFleeing(GRACE_S * STILL_MOVING_GRACES, STILL_MOVING_KMH + 5, 30),
+    require(!isFleeing(GRACE_S - 1, FLEE_KMH + 35, STOP_GAP_M + 8), "not fleeing within the grace");
+    require(isFleeing(GRACE_S, FLEE_KMH + 15, STOP_GAP_M + 8), "going on after the grace is fleeing");
+    require(!isFleeing(GRACE_S, FLEE_KMH - 10, STOP_GAP_M + 8), "slowing down is pulling over");
+    require(isFleeing(GRACE_S * STILL_MOVING_GRACES, STILL_MOVING_KMH + 5, STOP_GAP_M + 8),
             "still moving at twice the grace is fleeing");
     require(isFleeing(3, FLEE_KMH - 5, PULL_AWAY_M + 10), "pulling away is fleeing at once");
 
@@ -271,7 +272,8 @@ void checkLaw() {
     require(!chaseInjuryCharge({true, redKmh, slowRoad, RED_LINK_MS * 1.5f}).dangerous,
             "a red long before the crash is not the one that led to it");
 
-    const UnitImpact at{true, RAM_straightKmh + 15, 0, RAM_straightDeg / 3, 0.9f, 0};
+    const UnitImpact at{true, RAM_straightKmh + 15, 0, RAM_straightDeg / 3, (1 + RAM_straightThrottle) / 2,
+                        0};
     require(isDeliberateRam(at), "straight at a unit, accelerator down, closing fast is on purpose");
     UnitImpact off = at;
     off.engaged = false;
@@ -286,11 +288,13 @@ void checkLaw() {
             "not with no officers on duty, the foot off, at an angle, or the unit running into the player");
     const UnitImpact again{true, RAM_againKmh + 2, 0, RAM_againDeg - 5, RAM_againThrottle + 0.1f, 1};
     require(isDeliberateRam(again), "hitting again counts on looser terms");
-    require(isDrivingAtOfficer({true, AT_OFFICER_kmh + 15, 0.97f, AT_OFFICER_reachM - 1}),
+    require(isDrivingAtOfficer(
+                {true, AT_OFFICER_kmh + 15, (1 + AT_OFFICER_headingDot) / 2, AT_OFFICER_reachM - 1}),
             "fast and straight at an officer within reach");
-    require(!isDrivingAtOfficer({true, AT_OFFICER_kmh + 15, 0.6f, AT_OFFICER_reachM - 1}),
-            "not when swerving");
-    require(!isDrivingAtOfficer({true, AT_OFFICER_kmh - 10, 0.99f, 1}), "not when slow");
+    require(
+        !isDrivingAtOfficer({true, AT_OFFICER_kmh + 15, AT_OFFICER_headingDot - 0.3f, AT_OFFICER_reachM - 1}),
+        "not when swerving");
+    require(!isDrivingAtOfficer({true, AT_OFFICER_kmh - 10, 1, AT_OFFICER_reachM / 3}), "not when slow");
 
     const float reckless = slowRoad + RECKLESS_OVER_KMH + 15;
     ChaseConduct speeding;

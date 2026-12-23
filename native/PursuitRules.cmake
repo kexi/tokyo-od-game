@@ -14,9 +14,9 @@ read_rules(storyTs game/arrestStory)
 read_rules(sanctionsTs game/sanctions)
 
 set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\nnamespace tokyo::pursuit::rules {\n")
-# `const KEY = 12;` (or 2.5, 6_000) of a source, as a C++ float.
+# `const KEY = 12;` (or 2.5, 6_000, 1e-6) of a source, as a C++ float.
 function(pursuit_number source key)
-    string(REGEX MATCH "const ${key} = (-?[0-9_]+([.][0-9]+)?);" found "${${source}}")
+    string(REGEX MATCH "const ${key} = (-?[0-9_]+([.][0-9]+)?(e-?[0-9]+)?);" found "${${source}}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read ${key} from ${source}")
     endif()
@@ -146,7 +146,7 @@ string(APPEND pursuitHeader "inline constexpr float DOOR_CAR[] = {${CMAKE_MATCH_
 
 # ---- pursuitScene.ts
 pursuit_object(pursuitSceneTs HELI HELI)
-foreach(key ROTOR_HZ SPOT_RADIUS)
+foreach(key ROTOR_HZ SPOT_RADIUS STILL_HEADING_SQ)
     pursuit_number(pursuitSceneTs ${key})
 endforeach()
 
@@ -224,12 +224,10 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitH
 # functions can return which sentence (two keys may say the same thing).
 set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
     notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy hud.pursuit
-    ticket.intro ticket.noteRed ticket.noteBlue violationDetail.fled violationDetail.unlicensed
-    violationDetail.chaseInjury violationDetail.dangerousSpeed violationDetail.dangerousRed
-    violationDetail.chaseReckless violationDetail.rammed violationDetail.droveAtOfficer)
+    ticket.intro ticket.noteRed ticket.noteBlue)
 # Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
-foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] notify[.]seenBy[.] notify[.]escaped[.]
-        arrest[.]hitAndRun)
+foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] violationDetail[.] notify[.]seenBy[.]
+        notify[.]escaped[.] arrest[.]hitAndRun)
     string(REGEX MATCHALL "\"${group}[^\";]+\":" found "${words}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read the ${group} texts from i18n/ja")

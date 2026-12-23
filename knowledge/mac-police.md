@@ -8,7 +8,7 @@ stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-23T00:00:00Z }
 verified:
   - { by: "process:drive-tests checkPursuit（ctest drive-tests）", at: 2026-12-23T00:00:00Z }
-  - { by: "process:vitest tests/pursuit.test.ts ほか 5 件・tsc --noEmit", at: 2026-12-23T00:00:00Z }
+  - { by: "process:vitest 全件（just run-tests）・tsc --noEmit", at: 2026-12-23T00:00:00Z }
 sources:
   - { resource: src/game/pursuitEscalation.ts }
   - { resource: src/game/pursuitLaw.ts }
@@ -43,7 +43,7 @@ native/src/Pursuit.hpp・Pursuit.cpp は Core.hpp と生成ヘッダ（LawRules.
 | game/trafficStop.ts       | PROMPT_S・KERB_GAP_M・SHOT_PATROL_S・OFFICER_WALK_SPEED・WALK_M・WALK_SETTLE_S・FAREWELL_S。SHOT_WALK_S は TS と同じ式で作り、TS の式が変わったら止まる                                                                                                    |
 | game/policePatrol.ts      | UNMARKED_TAIL_MS・SIGHT・SIGHT_NEAR・FIELD_DEG・LOST・STOPPED・CALLOUT_EVERY                                                                                                                                                                               |
 | game/pursuitDirector.ts   | RADIO_GAP_S・SPOT_CLEAR_M・FAREWELL_WAIT_S、表 IDENTIFY_S・CHECKPOINT_AHEAD、BEHIND_M（配列）、DOOR の 2 つの Vector3                                                                                                                                      |
-| game/pursuitScene.ts      | 表 HELI（alt・ahead・sway・swayRate・speed・from・arrive・approach・ease）、ROTOR_HZ・SPOT_RADIUS                                                                                                                                                          |
+| game/pursuitScene.ts      | 表 HELI（alt・ahead・sway・swayRate・speed・from・arrive・approach・ease）、ROTOR_HZ・SPOT_RADIUS・STILL_HEADING_SQ                                                                                                                                        |
 | game/arrestStory.ts       | PANEL_MS・LONG_MS                                                                                                                                                                                                                                          |
 | game/sanctions.ts         | SUSPENSION（前歴 4 段 × 3 段階と取消の点数）、SHORTENED、REVOCATION_YEARS                                                                                                                                                                                  |
 
@@ -53,7 +53,7 @@ ms の値は ms のまま出す（RED_LINK_MS・UNMARKED_TAIL_MS・CALLOUT_EVERY
 
 ### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
 
-統括の決め（式の中の数を cmake の正規表現で読むより、TS で名前を付けて export する方を優先する）に従い、計画が「文脈つきの正規表現で読む」とした数を TS で名前付きにした。関係する vitest（pursuit・pursuitDirector・traffic・gameClock・autoRecovery の 99 件）と tsc が通ることを確かめた。
+統括の決め（式の中の数を cmake の正規表現で読むより、TS で名前を付けて export する方を優先する）に従い、計画が「文脈つきの正規表現で読む」とした数を TS で名前付きにした。vitest の全件（just run-tests、371 ファイル・5573 件）と tsc が通ることを確かめた。
 
 - pursuitEscalation.ts isFleeing の `GRACE_S * 2` と `> 5` → STILL_MOVING_GRACES・STILL_MOVING_KMH
 - pursuitLaw.ts dangerousSpeedOver の 60/50/60 → DANGEROUS_SPEED_SPLIT_KMH・DANGEROUS_OVER_LOW_KMH・DANGEROUS_OVER_HIGH_KMH
@@ -63,12 +63,11 @@ ms の値は ms のまま出す（RED_LINK_MS・UNMARKED_TAIL_MS・CALLOUT_EVERY
 - policePatrol.ts FIELD の 75 度 → FIELD_DEG
 - pursuitScene.ts stepHeli の 0.6 と 1.5 → HELI.approach・HELI.ease
 - sanctions.ts decideSanction の `1 + Math.min(prior, 2)` → REVOCATION_YEARS、`Math.min(prior, 3)` → `SUSPENSION.length - 1`（cmake は両方の式が残っていることも確かめる）
-
-名前を付けずに残したもの: heliStation の `1e-6`（向きの無い車で正規化を避ける数値の守りで、ゲームの規則ではない。Mac も同じ守りを持つ）。
+- pursuitScene.ts heliStation の `1e-6`（向きの無い車の判定）→ STILL_HEADING_SQ
 
 ### 文言（i18n/ja.ts → PoliceTexts.hpp、`tokyo::pursuit::text`）
 
-police._・radio._・stop._・story._・procedure._・incident._・notify.seenBy._・notify.escaped._・arrest.hitAndRun* の全キーと、notify.uncaught・manhunt・heli・checkpoint・fledProcedure・article67・identified、toast.rammed・hitAndRun・enforcingBusy、hud.pursuit、ticket.intro・noteRed・noteBlue、violationDetail の警察の 8 キー（fled・unlicensed・chaseInjury・dangerousSpeed・dangerousRed・chaseReckless・rammed・droveAtOfficer）を、キーの「.」を「_」にした文字列定数にした（153 キー）。読み方は AtlasRules.cmake の atlas_text（引用符ごと照合、次の行に続く値も読む、`\` と `;` を拒む、先頭の絵文字と空白は落とす、それ以外の絵文字があれば止まる）。radio.title と hud.pursuit は先頭の絵文字が落ちる。police.said（「🚓「{line}」」）は文の中の絵文字なので読まない（呼ぶ側が鉤括弧で囲む）。
+`police.*`・`radio.*`・`stop.*`・`story.*`・`procedure.*`・`incident.*`・`violationDetail.*`・`notify.seenBy.*`・`notify.escaped.*`・`arrest.hitAndRun*` の全キーと、notify.uncaught・manhunt・heli・checkpoint・fledProcedure・article67・identified、toast.rammed・hitAndRun・enforcingBusy、hud.pursuit、ticket.intro・noteRed・noteBlue を、キーの「.」を「_」にした文字列定数にした（201 キー）。violationDetail は LawRules.hpp も一部を別の名前で持つが、どちらも生成した定数で、C++ に値を写してはいない。読み方は AtlasRules.cmake の atlas_text（引用符ごと照合、次の行に続く値も読む、`\` と `;` を拒む、先頭の絵文字と空白は落とす、それ以外の絵文字があれば止まる）。radio.title と hud.pursuit は先頭の絵文字が落ちる。police.said（「🚓「{line}」」）は文の中の絵文字なので読まない（呼ぶ側が鉤括弧で囲む）。
 
 純粋関数は文そのものでなく `text::Key` を返す（Web が MessageKey を返すのと同じ）。2 つのキーが同じ文になっても区別でき、テストはキーで比べる。`text::of(Key)` が文を返す。差し込み（{place} など）は `text::fill(文, {{名前, 値}})` で、Web の interpolate と同じく `\{(\w+)\}` だけを埋め、値の無い差し込みは書かれたまま残し、埋めた値はもう一度埋めない。
 
@@ -95,6 +94,6 @@ police._・radio._・stop._・story._・procedure._・incident._・notify.seenBy
 
 ### 確かめたこと
 
-- native/tests/Pursuit.cpp の checkPursuit（drive-tests から呼ぶ）。tests/pursuit.test.ts の止め方の判定・段階の時刻・処理（台帳を触る 2 件を除く）・物語・会話・isEnforcing を同じ順に移した。数は生成した定数から組む（例: 逃げ切りの保持は ESCAPE_HOLD_S_2 − 1 秒では終わらず、+2 秒で終わる）。足した検査: holdStop の間は停止を判定しない、ヘリは止まった車と 50 km/h の車の station へ 30 秒以内に着く、向きの無い車では +z 側に置く、sees の前方・近く・後ろ・切符中、fill の差し込み・値を埋め直さない・`{{n}}`、行政処分の段と取消と前歴の上限、stampOf の差し込み。
+- native/tests/Pursuit.cpp の checkPursuit（drive-tests から呼ぶ）。tests/pursuit.test.ts の止め方の判定・段階の時刻・処理（台帳を触る 2 件を除く）・物語・会話・isEnforcing を同じ順に移した。閾値の近くの数は生成した定数から組む（例: 逃げ切りの保持は ESCAPE_HOLD_S_2 − 1 秒では終わらず、+2 秒で終わる）。足した検査: holdStop の間は停止を判定しない、ヘリは止まった車と 50 km/h の車の station へ 30 秒以内に着く、向きの無い車では +z 側に置く、sees の前方・近く・後ろ・切符中、fill の差し込み・値を埋め直さない・`{{n}}`、行政処分の段と取消と前歴の上限、stampOf の差し込み。
 - 移さなかった vitest: 翻訳（Mac は日本語だけ）と Y（⑯ が口を用意する）。台帳を触る 2 件（逃走で反則金が外れる toCriminal、危険運転致傷が事故の点数を吸収する absorb）は B2 で移す。
 - 既存の native/tests/*.jsonl は変えていない（B1 はゲームから呼ばない）。

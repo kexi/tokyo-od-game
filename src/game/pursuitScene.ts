@@ -60,6 +60,8 @@ export const HELI = {
 } as const;
 const ROTOR_HZ = 4.6; // main rotor revolutions a second (the tail turns 5× as fast)
 const SPOT_RADIUS = 7; // m: the searchlight's pool on the street
+/** A heading shorter than this (squared) is none: the helicopter keeps station along +z. */
+const STILL_HEADING_SQ = 1e-6;
 
 type HeliParts = {
   root: Group;
@@ -189,7 +191,7 @@ export function heliStation(
   out = new Vector3(),
 ): Vector3 {
   const f = new Vector3(forward.x, 0, forward.z);
-  if (f.lengthSq() < 1e-6) f.set(0, 0, 1);
+  if (f.lengthSq() < STILL_HEADING_SQ) f.set(0, 0, 1);
   f.normalize();
   const side = HELI.sway * Math.sin(t * HELI.swayRate);
   return out.set(

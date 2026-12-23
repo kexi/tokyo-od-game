@@ -505,8 +505,8 @@ bool sees(Point patrol, float yaw, Point p, bool ticketing) {
 }
 
 Air heliStation(Point car, Point forward, float ground, double t) {
-    // unit() keeps a still car's zero heading finite; the Web picks +z there, so do the same.
-    const bool isStill = squared(forward) < 1e-6f;
+    // unit() would keep a still car's zero heading finite but pointing nowhere; the Web picks +z.
+    const bool isStill = squared(forward) < STILL_HEADING_SQ;
     const Point f = isStill ? Point{0, 1} : unit(forward);
     const float side = HELI_sway * float(std::sin(t * HELI_swayRate));
     return {car.x + f.x * HELI_ahead + f.z * side, ground + HELI_alt, car.z + f.z * HELI_ahead - f.x * side};
