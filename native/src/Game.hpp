@@ -110,7 +110,10 @@ enum class Action {
     // 違反の記録を見る (main.ts openReview: #review-open and 1 日の終わり's #day-review).
     Review,
     // A record's リプレイで見る (violationReview.ts): the record's number in Game::records() as the argument.
-    ReplayRecord
+    ReplayRecord,
+    // A record's 切符を見る (the Mac's own, on 違反の記録's card): the record's number in records(). Why
+    // not Ticket: under `using enum Action` it would hide the struct Ticket.
+    ViewTicket
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -137,7 +140,10 @@ enum class Screen {
     // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
     DayEnd,
     // 違反の記録 (index.html #violations, violationReview.ts renderReview): every record, two cards a page.
-    Review
+    Review,
+    // 交通切符 (index.html #ticket-dialog, ticketForm.ts): the form of Game::ticketRecords; a modal while
+    // it must be taken (切符を受け取る alone leaves it).
+    Ticket
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -416,6 +422,21 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // 交通切符 while it is up (showTicket): the records it shows, as they were when it opened (copies: one
+    // from an earlier run has no ledger id to find it by); the page it was opened over, which taking it or
+    // 戻る returns to, and the page of 違反の記録 given back then (setScreen starts every page at 0); the
+    // part of the form in view (↑ ↓, 0 to ticketParts - 1); whether it must be taken (the roadside's
+    // ticket, the 出頭's: neither Esc nor a pause leaves it), and who caught its records, cited as it is
+    // taken (main.ts #ticket-accept's law.cite). One struct among the vectors: its fields spread over
+    // Game's ints, Screens and flags put Game over clang-tidy's padding limit.
+    struct TicketView {
+        vector<Ticket> records;
+        Screen from = Screen::Road;
+        int part = 0, page = 0;
+        bool mustAccept = false;
+        Ticket::Detector by = Ticket::Detector::None;
+    };
+    TicketView ticketView;
     // 違反の記録 before today's tickets, oldest first: the earlier launches' (loadHistory on the
     // desktop; none through the API) and this run's earlier days (nextDay moves the tickets here).
     vector<Ticket> history;
@@ -452,6 +473,9 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0;
+    // The parts of 交通切符 ↑ ↓ step through: the head, 反則行為の種別, the records' lines, 供述書, the
+    // 納付書.
+    static constexpr int ticketParts = 5;
     // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
     // 翌日へ; none on every other screen.
     Sanction pending;
@@ -614,6 +638,10 @@ struct Game {
     int commit(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
     // Caught on the spot (現認・事故): its points and 反則金 join the record now, once (violation_cited).
     void cite(int id, Ticket::Detector by);
+    // 交通切符 of the ledger's records `ids` (main.ts openTicket): what the police port hands over at the
+    // roadside, its records cited as caught by `by` once the ticket is taken. Whether one opened (none
+    // for ids the ledger does not have).
+    bool issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detector by);
     // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
     // traffic.ts notice; not that name: Game::notice is the subtitle's text.
     void noticeTicket(int id, Ticket::Detector by);
@@ -776,6 +804,10 @@ struct Game {
     int64_t recordTime() const;
     // 違反の記録を見る: opened over the page it was asked from, on its last page (main.ts openReview).
     void openReview();
+    // 交通切符 of `records` over the current page; closeTicket takes it (citing them when it must be
+    // taken) and goes back.
+    void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
+    void closeTicket();
     Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.

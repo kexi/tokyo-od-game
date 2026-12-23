@@ -827,7 +827,8 @@
             "notes",
             "graphics",
             "dayEnd",
-            "review"
+            "review",
+            "ticket"
           ]
         },
         "speedKmh": {
@@ -1399,6 +1400,10 @@
                   "replayable": {
                     "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 opened neither over 1 日の終わり nor on the title. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
                     "type": "boolean"
+                  },
+                  "ticketable": {
+                    "description": "切符を見る is offered: the record was caught and is not the owner's 放置違反金. Then action ticket with the record's number opens its 交通切符, unless 違反の記録 is over 1 日の終わり. Older traces omit this property.",
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -1425,6 +1430,64 @@
             }
           },
           "required": ["total", "earlier", "first", "records"],
+          "additionalProperties": false
+        },
+        "ticket": {
+          "description": "交通切符 (index.html #ticket-dialog, ticketForm.ts) while shown: a 赤切符 (red, a criminal record among them) or a 青切符, its 告知番号 (from the records' keys, the same for the same records), the totals (totalFine null on a 赤切符), whether it must be taken (the 出頭's; accept takes it, and neither back nor a pause leaves it), the part of the form in view (up and down, 0 to 4), 違反日時 and 違反場所, the 14 rows of 反則行為の種別 (note: the speed beside a ticked 速度超過) and the records' lines (fine null: 非反則（裁判手続）); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "red": { "type": "boolean" },
+            "number": { "type": "string", "pattern": "^第 .+-[0-9]{6} 号$" },
+            "totalPoints": { "type": "integer", "minimum": 0 },
+            "totalFine": { "type": ["integer", "null"], "minimum": 0 },
+            "mustAccept": { "type": "boolean" },
+            "part": { "type": "integer", "minimum": 0, "maximum": 4 },
+            "clock": { "type": "string" },
+            "place": { "type": "string" },
+            "rows": {
+              "type": "array",
+              "minItems": 14,
+              "maxItems": 14,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "code": { "type": "string", "pattern": "^[0-9]{2}$" },
+                  "label": { "type": "string", "minLength": 1 },
+                  "checked": { "type": "boolean" },
+                  "note": { "type": "string" }
+                },
+                "required": ["code", "label", "checked", "note"],
+                "additionalProperties": false
+              }
+            },
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": { "type": "string" },
+                  "article": { "type": "string" },
+                  "points": { "type": "integer", "minimum": 0 },
+                  "fine": { "type": ["integer", "null"], "minimum": 0 }
+                },
+                "required": ["name", "article", "points", "fine"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "red",
+            "number",
+            "totalPoints",
+            "totalFine",
+            "mustAccept",
+            "part",
+            "clock",
+            "place",
+            "rows",
+            "items"
+          ],
           "additionalProperties": false
         },
         "advice": {

@@ -27,7 +27,11 @@
     "records": {
       "type": "integer",
       "minimum": 0,
-      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn) or whose screen was kept (violation_shot)."
+      "description": "違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn), on the 交通切符 drawn (ticket_drawn) or whose screen was kept (violation_shot)."
+    },
+    "red": {
+      "type": "boolean",
+      "description": "交通切符 drawn as a 赤切符 (a criminal record among them), else a 青切符 (ticket_drawn)."
     },
     "skippedRecords": {
       "type": "integer",
@@ -2135,6 +2139,13 @@
         "level": { "const": "info" }
       },
       "required": ["records", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["ticket_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "red", "durationUs"]
     },
     {
       "properties": {

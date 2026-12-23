@@ -914,7 +914,7 @@ struct Input {
                     const auto delta = send<double>(event, "scrollingDeltaY");
                     if ((game.typing() && u < .51f) || game.screen == Screen::Credits ||
                         game.screen == Screen::Notes || game.screen == Screen::Record ||
-                        game.screen == Screen::Review) {
+                        game.screen == Screen::Review || game.screen == Screen::Ticket) {
                         if (delta != 0)
                             game.action(delta > 0 ? Action::Up : Action::Down);
                     } else

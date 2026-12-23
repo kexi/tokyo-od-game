@@ -1,13 +1,17 @@
 ---
 type: Reference
 title: 交通切符（青切符・赤切符）の様式と実物デザイン再現
-description: 道路交通法施行規則別記様式第25（交通反則告知書）および迅速処理共用書式（赤切符）の実物レイアウト、項目構成、色調、カーボン複写質感の知見とゲーム内再現方針。
+description: 道路交通法施行規則別記様式第25（交通反則告知書）および迅速処理共用書式（赤切符）の実物レイアウト、項目構成、色調、カーボン複写質感の知見とゲーム内再現方針。Mac 版の描き方（TS と CSS からビルド時に読む表、出頭と違反の記録からの入口、決定的な告知番号）と Web との差（② 02-5）。
 tags: [traffic-law]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: gemini-3-7-flash, at: 2026-10-05T02:40:00Z }
 verified:
   - { by: process:vitest, at: 2026-10-05T02:40:00Z }
+  - { by: "process:ticket-html-golden-diff-02-5", at: 2026-12-23T06:26:00Z }
+  - { by: "process:drive-tests-02-5", at: 2026-12-23T06:45:00Z }
+  - { by: "process:api-ticket-script-02-5", at: 2026-12-23T06:40:00Z }
+  - { by: "process:ticket-captures-02-5", at: 2026-12-23T06:45:00Z }
 sources:
   - id: mpa-hansoku-doc
     resource: https://www.keishicho.metro.tokyo.lg.jp/menkyo/torishimari/tetsuzuki/hansoku.html
@@ -20,6 +24,10 @@ sources:
   - id: dtl-red-ticket
     resource: 道路交通法違反事件迅速処理のための共用書式（交通事件原票・告知票・免許証保管証）
     title: 交通事件原票・告知票（赤切符）実務共用書式
+  - { resource: src/game/ticketForm.ts }
+  - { resource: src/style.css }
+  - { resource: native/TicketRules.cmake }
+  - { resource: native/src/TicketForm.cpp }
 ---
 
 # 交通切符の実物様式とデザイン知見
@@ -102,3 +110,46 @@ sources:
    - 地名や人名など動的データはすべて `esc()` で HTML エスケープを徹底。
 3. **レスポンシブ対応**:
    - 1600x900 の PC 画面で美しく収まり、スマホ（幅 360px〜）でも用紙比率を崩さずスクロール/縮小して閲覧可能にする。
+
+---
+
+## 4. Mac 版の描き方と Web との差（② 02-5）
+
+### (1) 値の出どころ
+
+- 種別 14 行・各行の kind・様式の活字・記入欄の架空の既定値・法定速度 60 km/h は `src/game/ticketForm.ts` の `TICKET_ROWS`・`TICKET_TEXT`・`TICKET_DEFAULTS`・`TICKET_STATUTORY_KMH` を `native/TicketRules.cmake` がビルド時に読む。14 行でない、kind が 2 行に重なる、「その他」（kinds が空の行）が 1 行でない、のどれでも configure が止まる。
+- そのため 2026-12 に Web 側でテンプレートに埋まっていた文字列を表へ移した。移し替えの前後で 5 通りの切符の HTML を書き出して diff し、違いが次の 1 点だけであることを確かめた。
+- 「その他」は、以前は自分の kind の一覧（isHandled）を別に持っていて、`signalFlashing` が抜けていた。そのため点滅の信号無視が行 02 と行 99 の両方に ☑ されていた。今は「どの行にも無い kind」から導く（Web・Mac 共通。`tests/ticketForm.test.ts` で保証）。
+- 色（用紙・枠・活字・手書きのインク・札・☑ の行・角印・指印・金額・警告）、字の大きさ、表の列の幅は `style.css` の切符の節から読む。余白・罫線の太さ・行の間隔は Mac 側に置く。理由は、flex の並べ方の隙間を 1 つずつ読んでも、2 つの版が似る度合いは変わらないから。
+
+### (2) Web と違う所と理由
+
+- **出頭で切符を開く**: 放置車両確認標章の「出頭する」で、その記録の青切符が受け取るまで閉じない形で開く。これは Mac 独自で、Web の `#parking-appear` は book するだけで切符を出さない。Web の切符は路側停止（pursuitDirector.ts）でだけ出るが、Mac にはまだ走るパトカーが無い。そこで、受け取りを見せる入口として出頭を使った。「放置違反金を納める」は所有者への命令で点数も無いので、切符を出さない。
+- **違反の記録から切符を見る**: カードの「切符を見る」も Mac 独自。対象は検挙済みで放置違反金でない記録だけ。1 日の終わりの上で開いた記録では出さない（そのモーダルは ↑↓ だけを受け、処分が保留のまま他の画面へ出ないようにするため）。
+- **路側停止の口**: 警察項目のために `Game::issueTicket(台帳の id, mustAccept, 検挙者)` を開けた。受け取ると、Web の `#ticket-accept` と同じく記録を `cite` する。添字ではなく id にしたのは、`tickets` が伸び、翌日に空になるため。
+- **前置きの文**: `ticket.intro`（「警察官が窓の横に来ました」）は出さない。出頭にも閲覧にも合わないため。受け取る形のときだけ `ticket.noteBlue`／`noteRed` を出す。
+- **告知番号**: Web は毎回乱数（`Math.random`）。Mac は記録の鍵の FNV-1a から 6 桁を決める。同じ記録は同じ番号になり、撮った画像を回をまたいで比べられる。
+- **手書きフォント**: Web は Yomogi を CDN から読む。Mac はフォントを同梱しないので、Web の CSS 自身の代わりのフォント（ヒラギノ角ゴ W3、`Font::Hand`）にインク色 #082154／#5c0d18 で描く。
+- **記号**: ☑・□・ミシン目の ┈・バーコードの縦線は文字で組まず、線で描く。ヒラギノに無い字は代わりのフォントで組まれ、行ごとに枠の大きさが変わるため。バーコードの縞は `TICKET_TEXT.barcode` の `|` と空白の並びどおり。
+- **速度の併記**: 速度超過の行の「[実測 km/h（制限：超過）]」は、その列の幅に縮めて収める。Web の nowrap の span は次の列の番号と枠に重なる。
+- **送り方**: 用紙は開いたときに 1 回だけ絵にする（`TicketPictures`、`ticket_drawn` に `durationUs`。実測は約 32 ms、1 回だけ）。毎フレームは、その絵をパネルの中で clip して貼る。↑↓ は自由スクロールではなく、頭・種別・明細・供述書・納付書の 5 か所へ送る。理由は、Game は HUD の大きさを知らず、画素での上限を持てないため。違反の記録の `selected` は使わず `ticketPart` を別に持つ。閉じると、違反の記録の同じページへ戻る（`setScreen` は毎回 `selected` を 0 にする）。
+- **合成**: 乗算合成（mix-blend-mode）や紙のざらつきは無い。用紙の左上の明るみ（background-image の 1 つ目の radial-gradient）だけを glow で描く。
+- **英語・中国語の要約**: `renderTicketSummaryHtml` は移さない。Mac は日本語固定のため。
+
+### (3) 確かめ方
+
+- 単体（`drive-tests` の `checkTicketForm`）で次を確かめる。
+  - 携帯電話 1 件が、行 06 だけの青切符で 3 点・18,000 円になる。
+  - 非反則の速度超過を含むと赤切符になり、合計の反則金が無くなり、行 01 に実測と超過が並ぶ。
+  - 制限速度が分からないときは 60 km/h を基準にする。
+  - 行 02 の名前が点滅かどうかで変わり、行 99 にも ☑ されない。
+  - 表に無い kind は行 99 に入る。
+  - 同じ記録は同じ番号になる。
+  - kind の重なりが無く、法令の全 kind がどれか 1 行に当たる。
+  - 用紙の色が青と赤で style.css のとおりになる。
+  - 出頭では受け取りのボタンだけが出て、Esc・一時停止・リンクでは閉じない。
+  - 放置違反金では切符が出ない。
+  - 閉じると違反の記録の同じページへ戻る。
+  - 1 日の終わりの上では開かない。
+- API（`native/tests/ticket.jsonl`、ctest の `api-ticket`）は、違反の記録から開いた携帯電話の切符の合計・行 06・送り・戻りを確かめる。
+- 撮影で目で見て確かめた（2026-12-23）: 青（上・納付書まで送った所）、赤（上・出頭通知票）、出頭からの受け取る形。Web の同じ切符と画面で並べる比較は、この環境で Chrome を開けないため行わず、ソースの照合に留めた。

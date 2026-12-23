@@ -8,6 +8,7 @@
 #include "Optics.hpp"
 #include "Platform.hpp"
 #include "PolePosters.hpp"
+#include "TicketForm.hpp"
 #include "Toolbar.hpp"
 #include "Townscape.hpp"
 #include "Violations.hpp"
@@ -26,7 +27,7 @@ struct Failure : std::runtime_error {
 constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
                                    "locations", "phone",    "help",   "credits",  "parking",
                                    "report",    "record",   "replay", "startMap", "wideMap",
-                                   "notes",     "graphics", "dayEnd", "review"};
+                                   "notes",     "graphics", "dayEnd", "review",   "ticket"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1257,10 +1258,38 @@ Json reviewState(const Game& g) {
                          {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
                          {"detail", t.detail},
                          {"snapshot", t.snapshot},
-                         {"replayable", g.replayable(t)}});
+                         {"replayable", g.replayable(t)},
+                         {"ticketable", ticketable(t)}});
     }
     return {
         {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
+}
+// 交通切符 while it is shown: 赤 or 青, its number, the totals (no fine on a 赤切符), whether it must be
+// taken, the part in view, the 14 rows of 反則行為の種別 and the records' lines; null on every other screen.
+Json ticketState(const Game& g) {
+    if (g.screen != Screen::Ticket)
+        return nullptr;
+    const auto sheet = buildTicket(g.ticketView.records);
+    auto rows = Json::array();
+    for (const auto& row : sheet.rows)
+        rows.push_back(
+            {{"code", row.code}, {"label", row.label}, {"checked", row.checked}, {"note", row.note}});
+    auto items = Json::array();
+    for (const auto& item : sheet.items)
+        items.push_back({{"name", item.name},
+                         {"article", item.article},
+                         {"points", item.points},
+                         {"fine", item.fine ? Json(*item.fine) : Json(nullptr)}});
+    return {{"red", sheet.red},
+            {"number", sheet.number},
+            {"totalPoints", sheet.totalPoints},
+            {"totalFine", sheet.totalFine ? Json(*sheet.totalFine) : Json(nullptr)},
+            {"mustAccept", g.ticketView.mustAccept},
+            {"part", g.ticketView.part},
+            {"clock", sheet.clock},
+            {"place", sheet.place},
+            {"rows", std::move(rows)},
+            {"items", std::move(items)}};
 }
 Json stampState(const Game& g) {
     Json last = nullptr;
@@ -1440,6 +1469,7 @@ Json Automation::state() const {
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},
             {"review", reviewState(g)},
+            {"ticket", ticketState(g)},
             {"advice", g.screen == Screen::DayEnd ? Json(g.advice()) : Json(nullptr)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
@@ -2014,6 +2044,16 @@ Json Automation::execute(const Json& request) {
         if (recordMissing)
             throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
                                             "record's number in 違反の記録)");
+        // 切符を見る the same: a record that is not there, or one without a ticket (not caught, or the
+        // owner's 放置違反金), would leave 違反の記録 up unasked.
+        const bool isTicket = name == "ticket";
+        const auto all = isTicket ? g.records() : vector<Ticket>{};
+        const bool ticketMissing = isTicket && (!request.contains("index") || index < 0 ||
+                                                index >= int(all.size()) || !ticketable(all[size_t(index)]));
+        if (ticketMissing)
+            throw Failure("unknown_record",
+                          "ticket needs the index of a caught record of 違反の記録 (review.total "
+                          "records; not the owner's 放置違反金)");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())
