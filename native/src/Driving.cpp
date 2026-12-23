@@ -231,34 +231,6 @@ void Game::checkSegments(const Match& m, bool turning, bool jumped) {
     // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
     if (!events.laneChange)
         return;
-    // Why not against the autopilot in the curve of a move its route's lanes cannot reach (a right turn or a
-    // joint off a yellow lane line, set off in the kerb lane inside it) where Graph::plan found no way round:
-    // the crossing is the route's, not a driver's, and before the lane plan (b9) the autopilot was booked for
-    // none (6ff3d39d). Graph::plan plans every other such route round them, as the Web's planRoute does,
-    // whose autopilot drives the one left across the line and is booked. Why within bendTrimM of where the
-    // route enters the step after: trace starts the curve up to that far before the node, and the step's
-    // first point lies on the curve.
-    const auto& route = guide.route;
-    const auto isInBlockedCurve = [&] {
-        for (const Step into : route.laneBlockedInto) {
-            const auto first = std::find(route.source.begin(), route.source.end(), into);
-            const bool isOnRoute = first != route.source.end();
-            if (!isOnRoute)
-                continue;
-            const float at = route.at[size_t(first - route.source.begin())];
-            const bool isNear = std::abs(guide.along - at) <= bendTrimM;
-            if (isNear)
-                return true;
-        }
-        return false;
-    };
-    const bool isWaived = automatic && route.laneBlocked && isInBlockedCurve();
-    if (isWaived) {
-        ++laneChangesWaived;
-        log("lane_change_waived",
-            {{"routeEdge", m.step.edge}, {"routeAlongM", guide.along}, {"gameTime", seconds}});
-        return;
-    }
     book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {

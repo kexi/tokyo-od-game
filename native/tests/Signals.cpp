@@ -892,9 +892,8 @@ void checkLaneChangeBan(const Catalog& catalog) {
     g.guide.signals = previewSignals(city.graph, g.guide.route, SignalLaw{}, 0);
     for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick)
         g.update(dt);
-    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): off the
-    // curve of a move a laneBlocked route cannot reach (Game::checkSegments; this path is not laneBlocked),
-    // the autopilot is let off nothing, as on the Web.
+    // A path across the line installed by hand, which planDrive never draws (checkPilotLaneBan): the
+    // autopilot is let off nothing, as on the Web.
     require(countKind(g, law::Kind::laneChange) == 1,
             "the pilot's own crossing of a yellow lane line is booked");
 }
@@ -2683,10 +2682,9 @@ void checkLaneBlockedReplan(const Catalog& catalog) {
         prepare(alone);
         const auto across = pilotTo(alone, start, {0, 1}, westbound(-150), 150);
         const bool reached = distance(across.at.back(), westbound(-150)) < Route::arrivalRadius;
-        require(
-            reached && alone.tickets.empty() && alone.laneChangesWaived >= 1,
-            "and the autopilot driving it across the yellow lane line in that turn's curve is not booked for "
-            "進路変更禁止: the crossing is counted (Game::laneChangesWaived)");
+        require(reached && countKind(alone, law::Kind::laneChange) == 1 && alone.tickets.size() == 1,
+                "and the autopilot driving it across the yellow lane line in that turn's curve is booked for "
+                "進路変更禁止, as the Web's autopilot is on the route its planRoute keeps");
     }
     {
         // Lines from z = 120: the plan's rightmost lane, moved into before them, is walled at z = 170, and
@@ -2812,8 +2810,7 @@ void checkLaneFallbackStart() {
 // in line with its middle lane (岩本町), set off in the kerb lane 30 m before the lines (秋葉原, edge 5455
 // into 5473): the 70 m a move to the middle lane takes do not fit, so the kerb lane is held to the joint,
 // which it does not go on over (LanePlan::blocked). With a street east at the joint going round to the alley
-// at z = 300, Graph::plan takes it. Without, the autopilot's crossing in the joint's curve is counted, not
-// booked; off such a route it is booked (checkLaneChangeBan).
+// at z = 300, Graph::plan takes it. Without, the autopilot's crossing in the joint's curve is booked.
 City alleyAfterLines(bool wayRound) {
     const float width = 5 * 3.5f + .55f;
     auto plain = street({0, -400}, {0, 0}, width, 5, 50);
@@ -2860,7 +2857,7 @@ void checkLaneJointReplan(const Catalog& catalog) {
         prepare(g);
         const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
         const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
-        require(arrived && g.tickets.empty() && g.laneChangesWaived == 0,
+        require(arrived && g.tickets.empty(),
                 "and the autopilot drives the way round booked for nothing, crossing no yellow lane line");
     }
     const auto alone = alleyAfterLines(false);
@@ -2872,9 +2869,8 @@ void checkLaneJointReplan(const Catalog& catalog) {
         prepare(g);
         const auto trace = pilotTo(g, start, {0, 1}, goal, 200);
         const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
-        require(
-            arrived && g.tickets.empty() && g.laneChangesWaived >= 1,
-            "the autopilot driving it is not booked for the crossing in the joint's curve, which is counted");
+        require(arrived && countKind(g, law::Kind::laneChange) == 1 && g.tickets.size() == 1,
+                "the autopilot driving it is booked for 進路変更禁止 in the joint's curve");
     }
 }
 

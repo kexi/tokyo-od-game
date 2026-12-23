@@ -89,8 +89,6 @@ struct Outcome {
     // The route first planned: no way round a turn its lanes cannot reach (Route::laneBlocked), and planned
     // in the leftmost lanes before a wall (Route::leftmostEnd).
     bool laneBlocked = false, laneFallback = false;
-    // The 進路変更禁止 crossings not booked against the autopilot (Game::laneChangesWaived).
-    int laneChangesWaived = 0;
 };
 
 void depart(Game& game, Point start, Point dir, Point goal, int weather) {
@@ -177,7 +175,6 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     }
     result.seconds = game.seconds;
     result.arrived = game.record.trips == 1;
-    result.laneChangesWaived = game.laneChangesWaived;
     return result;
 }
 
@@ -192,14 +189,15 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // yellow-lined pieces of one avenue lie 3.25 m apart (edge 3710 into 3709), and the kerb lane held by its
 // number crossed the line at the joint. From 東京駅・丸の内, a right turn off edge 5756 (four lanes, yellow
 // up to the junction) has no way round the car can drive (the detour meets a wall in both its planned and its
-// leftmost lanes): the route keeps it (Route::laneBlocked) and the crossing in its curve is counted, not
-// booked (Game::laneChangesWaived).
+// leftmost lanes): the route keeps it (Route::laneBlocked), and the crossing in its curve is booked as on the
+// Web, once.
 struct FixedTrip {
     const char* name;
     const char* start;
     double lat, lon, bearing, goalLat, goalLon;
     bool laneBlocked;
-    int laneChangesWaived;
+    // The 進路変更禁止 bookings it comes to; none for anything else.
+    int laneChanges;
 };
 constexpr FixedTrip fixedTrips[] = {
     {"akihabara-5455", "秋葉原駅", 35.69493780267928, 139.77749833502816, 72.14, 35.69514105515191,
@@ -237,7 +235,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         std::map<string, int> touches{{"wall", 0}, {"post", 0}, {"ground", 0}};
         int untold = 0;
         float fastestKmh = 0;
-        int arrivals = 0, omissions = 0, laneChanges = 0, waived = 0, others = 0;
+        int arrivals = 0, omissions = 0, laneChanges = 0, others = 0;
         std::map<string, int> street{{"speed", 0},    {"noEntry", 0}, {"closedRoad", 0},
                                      {"keepLeft", 0}, {"slow", 0},    {"laneUse", 0}};
         std::map<string, Json> longest;
@@ -249,7 +247,6 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
     const auto record = [&](Tally& tally, size_t si, const Json& trip, const auto& weather,
                             const Outcome& run, Point p, Point dir, Point goal) {
         tally.arrivals += run.arrived;
-        tally.waived += run.laneChangesWaived;
         for (const auto& [id, s] : run.longest) {
             const bool held = run.longestAt.contains(id);
             const bool longer =
@@ -368,28 +365,21 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 auto& tally = fixedTallies[weather.name];
                 const Tally before = tally;
                 record(tally, si, fixed.name, weather, run, p, dir, goal);
+                std::cout << Json{{"event", "pilot_fixed_trip"},      {"name", fixed.name},
+                                  {"weather", weather.name},          {"arrived", run.arrived},
+                                  {"seconds", run.seconds},           {"laneBlocked", run.laneBlocked},
+                                  {"laneFallback", run.laneFallback}, {"bookings", run.bookings.size()}}
+                                 .dump()
+                          << '\n';
                 require(run.laneBlocked == fixed.laneBlocked,
                         (trip + (fixed.laneBlocked ? " keeps the move its lanes cannot reach (no way round)"
                                                    : " is planned with no move its lanes cannot reach"))
                             .c_str());
                 require(run.arrived, (trip + " arrives").c_str());
-                require(run.laneChangesWaived == fixed.laneChangesWaived,
-                        (trip + " has its expected count of crossings not booked").c_str());
-                const bool isClean = tally.omissions == before.omissions &&
-                                     tally.laneChanges == before.laneChanges &&
-                                     tally.others == before.others && tally.street == before.street;
-                require(isClean, (trip + " is booked for nothing").c_str());
-                std::cout << Json{{"event", "pilot_fixed_trip"},
-                                  {"name", fixed.name},
-                                  {"weather", weather.name},
-                                  {"arrived", run.arrived},
-                                  {"seconds", run.seconds},
-                                  {"laneBlocked", run.laneBlocked},
-                                  {"laneFallback", run.laneFallback},
-                                  {"bookings", run.bookings.size()},
-                                  {"laneChangeWaived", run.laneChangesWaived}}
-                                 .dump()
-                          << '\n';
+                const bool isExpected = tally.laneChanges - before.laneChanges == fixed.laneChanges &&
+                                        tally.omissions == before.omissions &&
+                                        tally.others == before.others && tally.street == before.street;
+                require(isExpected, (trip + " is booked for its expected 進路変更禁止 only").c_str());
             }
         }
         std::cout << Json{{"event", "pilot_trips_start"},
@@ -406,15 +396,13 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
-        summary[weather.name] = {{"arrivals", tally.arrivals},      {"signalOmission", tally.omissions},
-                                 {"laneChange", tally.laneChanges}, {"laneChangeWaived", tally.waived},
-                                 {"otherBookings", tally.others},   {"streetBookings", tally.street},
-                                 {"longestHeldS", tally.longest},   {"touches", tally.touches},
-                                 {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
+        summary[weather.name] = {{"arrivals", tally.arrivals},         {"signalOmission", tally.omissions},
+                                 {"laneChange", tally.laneChanges},    {"otherBookings", tally.others},
+                                 {"streetBookings", tally.street},     {"longestHeldS", tally.longest},
+                                 {"touches", tally.touches},           {"touchesUntold", tally.untold},
+                                 {"fastestTouchKmh", tally.fastestKmh}};
         const auto& fixed = fixedTallies[weather.name];
-        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals},
-                                          {"laneChange", fixed.laneChanges},
-                                          {"laneChangeWaived", fixed.waived}};
+        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals}, {"laneChange", fixed.laneChanges}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
@@ -429,9 +417,6 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 "the autopilot gives every 合図 the check asks of it, in clear weather and rain");
         require(tally.laneChanges == 0,
                 "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
-        // Nor does a random trip cross a yellow lane line in a move its route cannot reach unbooked: only
-        // the fixed trip with no way round (marunouchi-5756) does.
-        require(tally.waived == 0, "the autopilot crosses no yellow lane line unbooked on a random trip");
         // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a
         // turn's curve, or at the edge of its lane, was passed unseen (Guidance::install), 9 times in
         // these trips before.

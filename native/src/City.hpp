@@ -481,8 +481,6 @@ struct Route {
     // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo): the step after the first
     // turn past the walled one, where the route is planned again in the planned lanes (Game::tick).
     Step leftmostEnd{};
-    // With laneBlocked, the steps the moves its lanes cannot reach go into (Game::checkSegments).
-    vector<Step> laneBlockedInto;
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     Point sample(float s, size_t& next) const;

@@ -811,11 +811,6 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         route.laneBlocked = !plan.blocked.empty() || plan.crossesAtStart;
         const bool endsFallback = isWalled && plan.leftmostEnd < steps.size();
         route.leftmostEnd = endsFallback ? steps[plan.leftmostEnd] : Step{};
-        for (const size_t at : plan.blocked) {
-            const bool hasNext = at + 1 < steps.size();
-            if (hasNext)
-                route.laneBlockedInto.push_back(steps[at + 1]);
-        }
         if (!route.laneBlocked)
             break;
         bool isNew = false;
