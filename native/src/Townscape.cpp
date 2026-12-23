@@ -1,5 +1,6 @@
 #include "Townscape.hpp"
 #include "City.hpp"
+#include "FacadeRules.hpp"
 #include "FrameView.hpp"
 #include <map>
 
@@ -347,9 +348,226 @@ Json rooftops(const City& city, Point center, float radius, size_t limit) {
             {"offRoof", offRoof},         {"overlaps", overlaps}, {"underDeck", decks},
             {"items", std::move(items)}};
 }
+// Whether something in a drawn building (under its roof, Building::roofAt, and over its foot) stands
+// between heights `low` and `high` at `p`.
+bool inDrawnBetween(const City& city, Point p, float low, float high) {
+    bool inside = false;
+    city.buildingGrid.visit(p, 0, [&](int index) {
+        const auto& b = city.buildings[size_t(index)];
+        if (inside || b.open || b.bottom >= high)
+            return;
+        const auto roof = b.roofAt(p);
+        inside = roof && *roof > low;
+    });
+    return inside;
+}
+// A view of a sign from the street: its faces look along the street, so from down the street and out
+// over it at eye height, clear of buildings and walls, within the area the City has drawn.
+std::optional<Json> signView(const City& city, const signboard::Panel& panel) {
+    const float out = float(signboard::SIGNBOARD_SIZE_wallGap) + panel.width * .5f;
+    const Point target = panel.p + panel.out * out;
+    const F3 aim = xyz(target, (panel.bottom + panel.top) * .5f);
+    const Point along = left(panel.out);
+    for (const float reach : {16.f, 24.f, 34.f})
+        for (const float turn : {.95f, -.95f, 1.15f, -1.15f, .7f, -.7f}) {
+            const Point dir = panel.out * std::cos(turn) + along * std::sin(turn);
+            const Point eye = target + dir * reach;
+            if (distance(eye, city.center) >= 449)
+                continue;
+            const float cameraY = city.surfaceHeight(eye) + 1.5f;
+            bool visible = !city.nearCut(eye, .25f) && city.ceiling(eye, .15f) > cameraY &&
+                           !city.blocked(eye, cameraY, .6f) && !city.inBuilding(eye, cameraY);
+            for (float offset = reach; visible && offset > 1.2f; offset -= .25f) {
+                const auto p = target + dir * offset;
+                const float y = mix(aim.y, cameraY, offset / reach);
+                visible = y >= city.surfaceHeight(p) + .04f && !inDrawnBetween(city, p, y, y) &&
+                          !city.blocked(p, y, .075f);
+            }
+            if (visible)
+                return Json{{"eye", geodetic(xyz(eye, cameraY))},
+                            {"lookAt", geodetic(aim)},
+                            {"fov", 49},
+                            {"showCar", false}};
+        }
+    return std::nullopt;
+}
+// The 袖看板 round the point: the buildings the rule gave them and what they got, and the signs lower than
+// 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m
+// from the wall or 1 m over any street's edge, in a drawn building, beside a post or a chain's pole sign,
+// within the wires' clearance, under a deck, and the buildings showing a shop twice (all 0 when right), each
+// measured afresh and not by the plan's own probes: the roads' own pieces, the buildings' faces, the posts'
+// feet and the chains' parts, the 電柱's wire runs and the guide signs' boards, and the decks', raised
+// streets' and railways' widths (a raised street over the sign's lower edge).
+Json signboards(const City& city, Point center, float radius, size_t limit, bool allSites) {
+    std::map<string, int> skipped;
+    for (size_t i = 1; i < size_t(signboard::Skip::Count); ++i)
+        skipped[signboard::name(signboard::Skip(i))] = 0;
+    int buildings = 0, placed = 0, columns = 0, hidden = 0;
+    for (const auto& site : city.signSites) {
+        if (distance(center, site.p) > radius)
+            continue;
+        ++buildings;
+        placed += int(site.columns > 0);
+        columns += site.columns;
+        hidden += site.hidden;
+        if (site.skip != signboard::Skip::none)
+            ++skipped[signboard::name(site.skip)];
+    }
+    int panels = 0, lit = 0, lowEdges = 0, overTop = 0, tooFarOut = 0, inBuilding = 0, postClashes = 0,
+        wireClashes = 0, underDeck = 0;
+    // The wires over the street, read afresh from the 電柱's runs and the guide signs' boards and not from
+    // the planner's own list: every wire between two poles, and each guide sign's pole to its board's far
+    // edge.
+    vector<std::pair<Point, Point>> wires;
+    for (const auto& run : poles::wireRuns(city.street.utility))
+        wires.emplace_back(run.a, run.b);
+    for (const auto& board : city.street.guides)
+        wires.emplace_back(board.pole, board.center() - left(board.travel) * (GuideBoard::width * .5f));
+    Grid wireLines(16);
+    for (size_t j = 0; j < wires.size(); ++j)
+        wireLines.add(int(j), wires[j].first, wires[j].second);
+    std::map<uint32_t, vector<int>> faces;
+    vector<std::pair<float, size_t>> nearby;
+    const auto residential = [](int zone) {
+        const bool known = zone > 0 && size_t(zone) < std::size(district::zones);
+        return known &&
+               std::find(std::begin(signboard::RESIDENTIAL_ZONES), std::end(signboard::RESIDENTIAL_ZONES),
+                         district::zones[size_t(zone)]) != std::end(signboard::RESIDENTIAL_ZONES);
+    };
+    for (size_t i = 0; i < city.signboards.size(); ++i) {
+        const auto& panel = city.signboards[i];
+        const float gap = distance(center, panel.p);
+        if (gap > radius)
+            continue;
+        nearby.emplace_back(gap, i);
+        ++panels;
+        lit += int(panel.lit);
+        faces[panel.building].push_back(panel.face);
+        const auto& b = city.buildings[panel.building];
+        const Point tip = panel.tip();
+        const float ground = city.surfaceHeight(tip);
+        lowEdges += int(panel.bottom < ground + float(signboard::LOWEST_EDGE_shared) - 1e-3f);
+        const double cap = residential(b.record.zoneIndex) ? signboard::HIGHEST_EDGE_residential
+                                                           : signboard::HIGHEST_EDGE_other;
+        overTop += int(panel.top > b.top + 1e-3f || panel.top > ground + float(cap) + 1e-3f);
+        bool far = distance(panel.p, tip) > float(signboard::PROJECTION_FROM_BUILDING) + 1e-3f;
+        city.graph.edges.visit(tip, 50, [&](int r) {
+            const auto& road = city.graph.roads[size_t(r)];
+            // Any street's carriageway, a bridge's or a tunnel's on the ground too (as the planner's whyNot).
+            const bool street = signboard::isCarriageway(road);
+            const float over = road.envelope() * .5f - distance(tip, nearest(tip, road.a, road.b));
+            far = far || (street && over > float(signboard::PROJECTION_OVER_ROAD) + 1e-3f);
+        });
+        tooFarOut += int(far);
+        // Along the sign from its gap off the wall to its tip, at its lower and upper edges.
+        bool indoors = false;
+        for (int k = 0; k <= 4 && !indoors; ++k) {
+            const float t = float(signboard::SIGNBOARD_SIZE_wallGap) + panel.width * float(k) / 4;
+            indoors = inDrawnBetween(city, panel.p + panel.out * t, panel.bottom + .05f, panel.top - .05f);
+        }
+        inBuilding += int(indoors);
+        bool clash = false;
+        city.street.feet.visit(tip, 5, [&](int j) {
+            const auto& post = city.street.posts[size_t(j)];
+            const bool isSignal = post.kind == "signal" || post.kind == "walkSignal";
+            const double clear =
+                isSignal ? signboard::SIGNBOARD_CLEARANCE_signal : signboard::SIGNBOARD_CLEARANCE_furniture;
+            clash = clash || signboard::distanceToSegment(post.p, panel.p, tip) < clear - 1e-3;
+        });
+        // The made-up chains' pole signs and the parts cars hit, which a sign keeps off as a post.
+        for (const auto& spot : city.chainSpots)
+            for (const auto& part : spot.parts) {
+                const bool stands =
+                    part.solid || part.face == chain::Cell::pole || part.face == chain::Cell::panel;
+                const bool near = stands && distance(part.p, tip) < 8;
+                clash = clash || (near && signboard::distanceToSegment(part.p, panel.p, tip) <
+                                              signboard::SIGNBOARD_CLEARANCE_furniture - 1e-3);
+            }
+        postClashes += int(clash);
+        bool wired = false;
+        wireLines.visit(tip, 5, [&](int j) {
+            const auto& [a, b] = wires[size_t(j)];
+            wired = wired ||
+                    signboard::segmentsApart(panel.p, tip, a, b) < signboard::SIGNBOARD_CLEARANCE_wire - 1e-3;
+        });
+        wireClashes += int(wired);
+        bool deck = false;
+        city.viaducts.visit(tip, 30, [&](int r) {
+            const auto& road = city.graph.roads[size_t(r)];
+            deck =
+                deck || distance(tip, nearest(tip, road.a, road.b)) < road.width * .5f + rules::PARAPET_WIDTH;
+        });
+        city.streetDecks.visit(tip, 2, [&](int r) {
+            const auto& road = city.graph.roads[size_t(r)];
+            const Point q = nearest(tip, road.a, road.b);
+            deck = deck || (distance(tip, q) < road.deckSpan() * .5f && road.height(q) > panel.bottom);
+        });
+        city.spans.visit(tip, RailSpan::halfWidth, [&](int r) {
+            const auto& rail = city.rails[size_t(r)];
+            deck = deck || distance(tip, nearest(tip, rail.a, rail.b)) < RailSpan::halfWidth;
+        });
+        underDeck += int(deck);
+    }
+    int twice = 0;
+    for (auto& [building, list] : faces) {
+        std::sort(list.begin(), list.end());
+        twice += int(std::adjacent_find(list.begin(), list.end()) != list.end());
+    }
+    std::sort(nearby.begin(), nearby.end());
+    auto items = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        if (items.size() >= limit)
+            break;
+        const auto& panel = city.signboards[i];
+        const Point middle =
+            panel.p + panel.out * (float(signboard::SIGNBOARD_SIZE_wallGap) + panel.width * .5f);
+        const float ground = city.surfaceHeight(panel.tip());
+        const auto kind = std::min(size_t(panel.kind), std::size(district::shopKinds) - 1);
+        auto& row =
+            items.emplace_back(Json{{"distanceM", tidy(gap)},
+                                    {"position", geodetic(xyz(middle, (panel.bottom + panel.top) * .5f))},
+                                    {"widthM", tidy(panel.width)},
+                                    {"bottomM", tidy(panel.bottom - ground)},
+                                    {"topM", tidy(panel.top - ground)},
+                                    {"storey", panel.storey},
+                                    {"face", panel.face},
+                                    {"kind", string(district::shopKinds[kind].name)},
+                                    {"lit", panel.lit},
+                                    {"bearing", std::fmod(540. - yawOf(panel.out) / rad, 360.)}});
+        if (const auto view = signView(city, panel))
+            row["view"] = *view;
+    }
+    Json result{{"buildings", buildings},
+                {"placed", placed},
+                {"columns", columns},
+                {"panels", panels},
+                {"lit", lit},
+                {"hidden", hidden},
+                {"skipped", skipped},
+                {"lowEdges", lowEdges},
+                {"overTop", overTop},
+                {"tooFarOut", tooFarOut},
+                {"inBuilding", inBuilding},
+                {"postClashes", postClashes},
+                {"wireClashes", wireClashes},
+                {"underDeck", underDeck},
+                {"sameShopTwice", twice},
+                {"items", std::move(items)}};
+    if (!allSites)
+        return result;
+    auto sites = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        const auto& panel = city.signboards[i];
+        const auto cm = [](float v) { return std::lround(v * 100); };
+        sites.push_back({cm(panel.p.x), cm(panel.p.z), panel.storey, panel.face, int(panel.lit), panel.seed});
+    }
+    result["sites"] = std::move(sites);
+    return result;
+}
 } // namespace
-Json townscapeAudit(const City& city, Point center, float radius, size_t limit) {
+Json townscapeAudit(const City& city, Point center, float radius, size_t limit, bool signSites) {
     return {{"chainSpots", chainSpots(city, center, radius, limit)},
-            {"rooftops", rooftops(city, center, radius, limit)}};
+            {"rooftops", rooftops(city, center, radius, limit)},
+            {"signboards", signboards(city, center, radius, limit, signSites)}};
 }
 } // namespace tokyo

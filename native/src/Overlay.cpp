@@ -1,10 +1,14 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
+#include "GroundRules.hpp"
 #include "Keys.hpp"
+#include "Licence.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "StampArt.hpp"
 #include "Toolbar.hpp"
 #include "ToolbarRules.hpp"
+#include "Wording.hpp"
 #include <chrono>
 #include <unordered_set>
 
@@ -18,12 +22,6 @@ string num(int n) {
 }
 string on(bool enabled) {
     return enabled ? "ON" : "OFF";
-}
-string filled(string text, const string& key, const string& value) {
-    const auto at = text.find(key);
-    if (at != string::npos)
-        text.replace(at, key.size(), value);
-    return text;
 }
 } // namespace
 Logical logicalSize(int width, int height) {
@@ -59,6 +57,23 @@ struct ToolbarPicture {
     string key;
     string settled; // the key without the pointer
     std::shared_ptr<CGImage> image;
+};
+// The seals' pictures, each with the seal it shows and the HUD's width and scale it was drawn for.
+// Why not the seal's number alone: the API's reset puts a new Game under the same Overlay, and its first
+// seal is number 0 again with other words, so the number would hand it the old game's picture.
+struct StampPictures {
+    struct Entry {
+        int index = 0;
+        string main, sub;
+        float born = 0;
+        bool severe = false;
+        float w = 0, ratio = 0;
+        StampPicture picture;
+        bool shows(const Stamp& s) const {
+            return index == s.index && main == s.main && sub == s.sub && born == s.born && severe == s.severe;
+        }
+    };
+    vector<Entry> entries;
 };
 struct Overlay::Painter {
     Overlay& ui;
@@ -375,7 +390,7 @@ struct Overlay::Painter {
         paint.circle(left + 20, 49, 4, game.environment.loading ? yellow : accent);
         paint.text(game.address, left + 34, 55, 18, white, Font::Strong, Start, 251);
         string lower = game.street.empty() ? "一般道" : game.street;
-        if (game.showGround)
+        if (game.showElevation)
             lower += "  ・  標高 " + num(int(std::round(game.driver.car.height))) + " m";
         paint.text(lower, left + 18, 83, 13, dim, Font::Normal, Start, 268);
         region({left, 26, 299, 74}, Action::Warp);
@@ -444,15 +459,35 @@ struct Overlay::Painter {
             button({centerX, row, unit - 6, 38}, "視点", Action::Camera, cap(Action::Camera));
             button({centerX + unit, row, unit - 6, 38}, "操作", Action::Help, cap(Action::Help));
         }
-        if (game.record.points >= 6) {
+        // The licence's standing from the 行政処分 table (SanctionRules.hpp), the days left while suspended.
+        const string line =
+            licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, true);
+        if (!line.empty()) {
             plate({w - 245, 129, 217, 39}, 11);
-            paint.text(game.record.points >= 15 ? "免許取消の対象" : "免許停止の対象", w - 136, 155, 14, red,
-                       Font::Strong, Middle);
+            paint.text(line, w - 136, 155, 14, red, Font::Strong, Middle, 197);
         }
         if (game.environment.loading)
             loaded({left + 12, 96, 275, 2.5f});
+        sources();
         if (toolbarVisible(game))
             toolbar();
+    }
+    // index.html #attribution: GSI asks for its credit while its tiles are shown, and OpenStreetMap's goes
+    // with the map, so it stays in view under the bottom buttons while the surveyed town (GSI's vector
+    // tiles) or a photo is drawn. Why with the HUD and not over a picture with it hidden (`): that key is
+    // the Mac's own for clean pictures, and the view tables' captures without the HUD stay as they were.
+    void sources() {
+        const bool shown = game.city->survey.online() || game.environment.groundPhoto;
+        if (!shown)
+            return;
+        constexpr float size = 11, padding = 8;
+        // Between the small map (to x 239) and the speedometer (from w − 240).
+        const float width = std::min(
+            w - 520.f, Canvas::textWidth(rules::ground::hudCredit, size, Font::Normal) + padding * 2);
+        const Rect r = {w * .5f - width / 2, h - 21, width, 17};
+        paint.rect(r, 0x0c1422, .55f, 6);
+        paint.text(rules::ground::hudCredit, w * .5f, r.y + 12.5f, size, dim, Font::Normal, Middle,
+                   width - padding * 2);
     }
     // The toolbar (toolbar.ts): a button per action with its key on a keycap, as #hud-toolbar draws it.
     // Why not Painter::button: its margins leave a 120-wide button three characters of label.
@@ -726,7 +761,7 @@ struct Overlay::Painter {
         const float cellsEnd = above + rows * pitch;
         const auto r = box(723, cellsEnd + note + 94);
         panel(r, graphics::settingsLabel,
-              filled(graphics::runningLabel, "{backend}", game.environment.hardware));
+              fill(graphics::runningLabel, {{"backend", game.environment.hardware}}));
         for (size_t i = 0; i < cells.size(); ++i) {
             const auto& cell = cells[i];
             const Rect b = {r.x + 32 + float(i % 2) * 337, r.y + above + float(i / 2) * pitch, 321,
@@ -772,7 +807,7 @@ struct Overlay::Painter {
             {"X   R", "出発地変更・道路に復帰"},
             {"T   Y", "時間帯・天気"},
             {"0   5", "スクリーンショット・リプレイ"},
-            {"8   2", "消音・標高表示"},
+            {"8   2   6", "消音・地面の写真・標高"},
             {"P   ESC", "一時停止・戻る"},
             {"1   I", "操作方法・出典"},
             {"⌃ ⌘ F", "フルスクリーン"}};
@@ -823,16 +858,79 @@ struct Overlay::Painter {
             const auto& t = game.tickets[n - 1 - i - game.selected];
             const float row = y + 288 + i * 38;
             paint.text(duration(t.seconds), x, row, 14, dim, Font::Mono);
-            paint.text(t.name, x + 90, row, 15, white, Font::Strong);
+            // The ledger under the name, as the Web's review lists each record's status line: what
+            // counts (検挙) apart from what nobody saw. Why not a column: the row has no width to spare.
+            const bool caught = t.status == Ticket::Status::Caught;
+            const bool noticed = t.status == Ticket::Status::Notice;
+            paint.text(t.name, x + 90, row - 5, 15, white, Font::Strong);
+            paint.text(statusText(t), x + 90, row + 11, 11,
+                       caught    ? red
+                       : noticed ? yellow
+                                 : dim,
+                       Font::Normal, Start, 205);
             paint.text(num(int(std::round(t.speedKmh))) + " km/h", x + 368, row, 14, dim, Font::Mono, End);
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
         }
-        const string note = game.record.points >= 15  ? "免許取消"
-                            : game.record.points >= 6 ? "免許停止"
-                                                      : "安全運転を続けましょう";
-        paint.text(note, x, y + 547, 18, game.record.points >= 6 ? red : accent, Font::Strong);
+        // As the HUD's plate: the days left while suspended, else what the points stand at.
+        const bool warned =
+            game.record.suspendedDays > 0 || decideSanction(game.record.points, game.record.prior).any();
+        paint.text(licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, false), x,
+                   y + 547, 18, warned ? red : accent, Font::Strong);
         button({x, y + 577, 636, 57}, "今日の運転を終える", Action::NextDay);
+    }
+    // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record and the 行政処分, then
+    // 翌日へ. Its 運転のアドバイス and 違反の記録を見る come with the record screen (② 02-3).
+    void dayEnd() {
+        const auto began = std::chrono::steady_clock::now();
+        layDayEnd();
+        // Once a day end: the HUD draws it again at 30 Hz while it is up, the world standing still.
+        if (ui.dayEndShown)
+            return;
+        ui.dayEndShown = true;
+        log("day_end_drawn", {{"sanction", sanctionName(game.pending.kind)},
+                              {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                 std::chrono::steady_clock::now() - began)
+                                                 .count()}});
+    }
+    void layDayEnd() {
+        const auto& pending = game.pending;
+        const bool told = pending.any();
+        const bool offered = pending.kind == Sanction::Kind::Suspension;
+        // The 行政処分 section (heading and up to 3 lines) only with a 処分, the course's row only with a
+        // suspension.
+        const auto b = box(660, 472 + (told ? 120.f : 0.f) + (offered ? 60.f : 0.f));
+        panel(b, words::dayEnd_title, "", false);
+        const float x = b.x + 34, right = b.x + b.w - 34, width = b.w - 68;
+        const auto heading = [&](const char* text, float top) {
+            paint.text(text, x, top, 15, dim, Font::Strong);
+            paint.rect({x, top + 10, width, .6f}, white, .15f);
+        };
+        float y = b.y + 108;
+        heading(words::dayEnd_mailTitle, y);
+        paint.text(told ? words::dayEnd_mailSanction : words::dayEnd_noMail, x, y + 38, 15, white,
+                   Font::Normal, Start, width);
+        y += 80;
+        heading(words::dayEnd_record, y);
+        const auto rows = game.dayRecord();
+        for (size_t i = 0; i < rows.size(); ++i) {
+            const float row = y + 40 + float(i) * 32;
+            paint.text(rows[i].label, x, row, 14, dim);
+            paint.text(rows[i].value, right, row, 15, white, Font::Strong, End, width - 140);
+        }
+        y += 40 + float(rows.size()) * 32 + 16;
+        if (told) {
+            heading(words::dayEnd_sanction, y);
+            paint.paragraph(sanctionText(pending, game.record.points, game.record.prior, game.courseTaken), x,
+                            y + 38, width, 15, 25, white);
+            const Rect course{x, y + 128, width, 48};
+            // Taken, the button stays, disabled, as #day-course does.
+            if (offered && game.courseTaken)
+                idle(course, words::dialog_takeCourse);
+            else if (offered)
+                button(course, words::dialog_takeCourse, Action::Course);
+        }
+        button({x, b.y + b.h - 86, width, 57}, words::dayEnd_next, Action::NextDay, "", true);
     }
     void credits() {
         auto b = box(std::min(w - 75, 1012.f), 725);
@@ -978,10 +1076,11 @@ struct Overlay::Painter {
         else if (!m.chosen)
             line = wide ? atlas::text::wideMap_hint : atlas::text::startMap_hint;
         else if (wide)
-            line = filled(filled(atlas::text::wideMap_chosen, "{place}", m.chosen->name), "{far}",
-                          far({.lat = m.chosen->lat, .lon = m.chosen->lon}));
+            line =
+                fill(atlas::text::wideMap_chosen,
+                     {{"place", m.chosen->name}, {"far", far({.lat = m.chosen->lat, .lon = m.chosen->lon})}});
         else
-            line = filled(atlas::text::startMap_chosen, "{place}", m.chosen->name);
+            line = fill(atlas::text::startMap_chosen, {{"place", m.chosen->name}});
         // On 広域地図 the results open over the line's row: a tail of it showing past the list reads as
         // noise, so the line waits until the list is closed.
         const bool underList = wide && !m.results.empty();
@@ -1031,21 +1130,76 @@ struct Overlay::Painter {
     }
     void render() {
         const auto& arrival = game.environment.arrival;
-        if (!arrival) {
-            page();
-            return;
-        }
         // Not the page under it: its buttons would still take clicks.
-        if (arrival->opaque()) {
+        const bool covered = arrival && arrival->opaque();
+        if (covered) {
             cover(*arrival);
             return;
         }
-        page();
+        shakenPage();
+        stamps();
+        if (!arrival)
+            return;
         paint.beginLayer(arrival->opacity());
         cover(*arrival);
         paint.endLayer();
     }
+    // The seals over the page (the Web's #stamps covers it), oldest first, each from its picture.
+    void stamps() {
+        if (!ui.stampPictures)
+            ui.stampPictures = std::make_shared<StampPictures>();
+        auto& kept = ui.stampPictures->entries;
+        // A seal gone is dropped with its picture.
+        std::erase_if(kept, [&](const StampPictures::Entry& e) {
+            return std::none_of(game.stamps.begin(), game.stamps.end(),
+                                [&](const Stamp& s) { return e.shows(s); });
+        });
+        for (const auto& s : game.stamps) {
+            auto it = std::find_if(kept.begin(), kept.end(),
+                                   [&](const StampPictures::Entry& e) { return e.shows(s); });
+            const bool missing = it == kept.end();
+            if (missing) {
+                const auto began = std::chrono::steady_clock::now();
+                kept.push_back(
+                    {s.index, s.main, s.sub, s.born, s.severe, w, ratio, drawStampPicture(s, w, ratio)});
+                it = std::prev(kept.end());
+                // Once a seal: a new size of the HUD draws its picture again below, unlogged.
+                log("stamp_drawn", {{"seal", s.main},
+                                    {"severe", s.severe},
+                                    {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                       std::chrono::steady_clock::now() - began)
+                                                       .count()}});
+            }
+            const bool resized = it->w != w || it->ratio != ratio;
+            if (resized) {
+                it->picture = drawStampPicture(s, w, ratio);
+                it->w = w;
+                it->ratio = ratio;
+            }
+            paintStamp(paint, s, it->picture, game.menuTime - s.born, w, h, ui.still);
+        }
+    }
+    // The page jolted as a seal lands, the seals themselves held still (the Web shakes #scene under
+    // #stamps). Why the HUD and not the 3D view the Web shakes: the view is the Metal frame, and moving
+    // it would take an offset through the frame, the optics uniforms and the resolve pass for 0.22 s
+    // of 3 px (knowledge/mac-stamp.md). The buttons' regions stay put: they are logical rectangles.
+    void shakenPage() {
+        const Point shake = stampViewShake(game.stamps, game.menuTime, ui.still);
+        const bool shaking = shake.x != 0 || shake.z != 0;
+        if (!shaking) {
+            page();
+            return;
+        }
+        paint.save();
+        paint.translate(shake.x, shake.z);
+        page();
+        paint.restore();
+    }
     void page() {
+        // Any other page drawn ends the day end shown, so the next one is logged again.
+        const bool onDayEnd = game.screen == Screen::DayEnd;
+        if (!onDayEnd)
+            ui.dayEndShown = false;
         switch (game.screen) {
         case Screen::Title:
             title();
@@ -1090,6 +1244,9 @@ struct Overlay::Painter {
         case Screen::WideMap:
             atlasScreen();
             break;
+        case Screen::DayEnd:
+            dayEnd();
+            break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);
             paint.text("REPLAY", w * .5f - 217, h - 70, 16, accent, Font::Mono);
@@ -1114,6 +1271,10 @@ void Overlay::draw(const Game& game, int width, int height, bool editing, uint8_
     context.render();
 }
 bool Overlay::activate(Game& game, float u, float v) const {
+    // A click just after 1 日の終わり opened is the second half of the one that opened it (Game.hpp
+    // dayEndAt): taken here, so it neither presses a button nor starts a drag.
+    if (game.dayEndSettling())
+        return true;
     const auto button = hit(u, v);
     if (button.action == Action::None)
         return false;

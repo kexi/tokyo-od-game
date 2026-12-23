@@ -6,7 +6,7 @@ import {
   PROJECTION_OVER_ROAD,
 } from "../law/signboardStandards";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
-import { SHOP_KINDS, ZONES } from "./districtRules";
+import { SHOP_KINDS, STOREY_ROUND, ZONES } from "./districtRules";
 import { hash } from "./facadeData";
 import { hasRoadside } from "./roadClass";
 import { DECK_REACH, type RoadGraph, type Segment } from "./roads";
@@ -191,15 +191,18 @@ const FACING = 0.8;
 const probe = new Vector3();
 const onRoad = new Vector3();
 
-/** Walls turning less than this from the one before go on as one front (cosine: 5°). */
-const STRAIGHT = Math.cos((5 * Math.PI) / 180);
+/** Walls turning less than this (degrees) from the one before go on as one front. */
+const STRAIGHT_DEG = 5;
+const STRAIGHT = Math.cos((STRAIGHT_DEG * Math.PI) / 180);
+/** Wall ends meet where they round to the same 1 / JOIN_PER_M m (5 cm). */
+const JOIN_PER_M = 20;
 
 /**
  * The walls with the pieces of one straight front joined: LOD1 cuts a front where a neighbour or a survey
  * point meets it, and a sign belongs at the building's corner, not at such a cut.
  */
 export function wholeWalls(walls: readonly Wall[]): Wall[] {
-  const key = (x: number, z: number) => `${Math.round(x * 20)},${Math.round(z * 20)}`;
+  const key = (x: number, z: number) => `${Math.round(x * JOIN_PER_M)},${Math.round(z * JOIN_PER_M)}`;
   const from = new Map(walls.map((w) => [key(w.ax, w.az), w]));
   const isStraightOn = (w: Wall, next: Wall): boolean => {
     const [ux, uz, vx, vz] = [w.bx - w.ax, w.bz - w.az, next.bx - next.ax, next.bz - next.az];
@@ -426,6 +429,24 @@ export function explainWalls(
 /** Columns on one building keep this far apart (m). */
 const COLUMNS_APART = 4;
 
+/**
+ * The salts of a building's own draws (facadeData.ts hash): the signs' width, the corner a column
+ * starts at, the storeys left empty, the walk through the shops (its step and its first) and each
+ * shop's own hours. Named so the Mac edition reads the same numbers (native/SignboardRules.cmake).
+ */
+export const SIGN_DRAWS = {
+  width: 0x71d7,
+  corner: 0xe4d,
+  empty: 0x3e17,
+  step: 0xfa7,
+  first: 0xface,
+  hours: 0x40c5,
+} as const;
+/** The signs' width sought: SIGNBOARD_SIZE.width times least + range × the building's draw. */
+const WIDTH_DRAW = { least: 0.85, range: 0.3 } as const;
+/** A storey's draws are numbered `storey + column × STOREY_STRIDE`, so the columns' never meet. */
+const STOREY_STRIDE = 64;
+
 /** The building's columns of signs, and why it got fewer than its rule asked for. */
 export function planColumns(
   building: SignBuilding,
@@ -442,8 +463,8 @@ export function planColumns(
   const walls = streetWalls(wholeWalls(building.walls), graph, around.isPaving);
   const columns: SignColumn[] = [];
   let skip: SignSkip | null = walls.length === 0 ? "no-street" : null;
-  const wanted = size.width * (0.85 + 0.3 * hash(building.seed, 0x71d7));
-  const startsAtB = hash(building.seed, 0xe4d) < 0.5;
+  const wanted = size.width * (WIDTH_DRAW.least + WIDTH_DRAW.range * hash(building.seed, SIGN_DRAWS.width));
+  const startsAtB = hash(building.seed, SIGN_DRAWS.corner) < 0.5;
   for (const { wall, length, ox, oz, setback } of walls) {
     // Out of the wall by 1.5 m at most, over the road's edge by 1 m at most.
     const reach = Math.min(PROJECTION_FROM_BUILDING.value, setback + PROJECTION_OVER_ROAD.value);
@@ -517,7 +538,7 @@ export function panelsOf(
   const limit = RESIDENTIAL_ZONES.has(building.zone) ? residential : other;
   const highest = Math.min(base + building.tallM, street + limit);
   const out: SignPanel[] = [];
-  const storeys = Math.floor(building.tallM / building.storeyM + 0.25);
+  const storeys = Math.floor(building.tallM / building.storeyM + STOREY_ROUND);
   // A storey too low over the street does not use up a sign: a shop-house's one sign goes up to the
   // first storey with room for it.
   let left = building.panels;
@@ -529,7 +550,8 @@ export function panelsOf(
     if (isTooLow) continue;
     left--;
     const isEmpty =
-      building.panels > 1 && hash(building.seed ^ 0x3e17, storey + column * 64) < EMPTY_PANEL_SHARE.value;
+      building.panels > 1 &&
+      hash(building.seed ^ SIGN_DRAWS.empty, storey + column * STOREY_STRIDE) < EMPTY_PANEL_SHARE.value;
     if (isEmpty) continue;
     out.push({ storey, bottom, top });
   }
@@ -538,6 +560,9 @@ export function panelsOf(
 
 /** More storeys than any building with signs has (SIGNBOARD_MAX_HEIGHT over the least drawn storey). */
 const SIGNBOARD_MAX_STOREYS = 18;
+
+/** The steps faceOf walks the shops by: primes, so most share no factor with the shops' count. */
+const FACE_STEPS = [5, 7, 11, 13, 17, 19, 23];
 
 /** 商業地域 and 近隣商業地域: where the bars' signs are used. */
 const NIGHT_ZONES = new Set(
@@ -559,15 +584,15 @@ export function faceOf(
   // A walk through them by a step that shares no factor with their count meets each once before any
   // twice.
   const n = allowed.length;
-  const steps = [5, 7, 11, 13, 17, 19, 23].filter((s) => n % s !== 0);
-  const step = steps[Math.floor(hash(building.seed, 0xfa7) * steps.length)];
-  const first = Math.floor(hash(building.seed, 0xface) * n);
+  const steps = FACE_STEPS.filter((s) => n % s !== 0);
+  const step = steps[Math.floor(hash(building.seed, SIGN_DRAWS.step) * steps.length)];
+  const first = Math.floor(hash(building.seed, SIGN_DRAWS.first) * n);
   return allowed[(first + (storey + column * SIGNBOARD_MAX_STOREYS) * step) % n];
 }
 
 /** The shop's own ±30 min on its kind's hours (districtRules.ts isShopOpen's `shift`). */
 export function hoursShift(seed: number, column: number, storey: number): number {
-  return hash(seed ^ 0x40c5, storey + column * 64) - 0.5;
+  return hash(seed ^ SIGN_DRAWS.hours, storey + column * STOREY_STRIDE) - 0.5;
 }
 
 /** SHOP_KINDS index of each face's kind. */

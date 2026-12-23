@@ -5,6 +5,7 @@
 #include "KerbsideRules.hpp"
 #include "PolePosters.hpp"
 #include "Rooftops.hpp"
+#include "Signboards.hpp"
 #include <functional>
 
 namespace tokyo {
@@ -303,6 +304,13 @@ Assets::Assets(const Catalog& catalog) {
         const auto sheet = decodeImage(readBytes(root / "assets/chainspots/textures/chainspots.png"));
         for (size_t row = 0; row < catalog.chains.brands.size(); ++row)
             addImage("chain:" + std::to_string(row), chain::page(sheet, catalog.chains.sheet, int(row)));
+    }
+    // The 袖看板's faces, a few to a page (Signboards.hpp page), before the guide signs' pages too. At full
+    // size: a page takes the faces' own pixels, not the sheet squeezed to 512 px.
+    if (!catalog.signShops.kinds.empty()) {
+        const auto sheet = decodeImage(readBytes(root / "assets/signboards/textures/signboards.png"));
+        for (int i = 0; i < signboard::pageCount(catalog.signShops); ++i)
+            addImage(signboard::pageName(i), signboard::page(sheet, catalog.signShops, i));
     }
     textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");

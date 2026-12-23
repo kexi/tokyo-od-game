@@ -12,6 +12,7 @@
 #include "ReleaseNotes.hpp"
 #include "Rooftops.hpp"
 #include "Seasons.hpp"
+#include "Signboards.hpp"
 #include "StreetPlan.hpp"
 #include "StreetRules.hpp"
 #include "VehicleRules.hpp"
@@ -79,6 +80,8 @@ struct Catalog {
     // (data/chainspots.json), whose fronts each City judges round its centre (ChainSpots.cpp).
     chain::Chains chains;
     vector<chain::Site> chainSites;
+    // The 袖看板's made-up shops (assets/signboards/shops.json): each face's kind and the sheet.
+    signboard::Shops signShops;
     // The version line from release.txt (ReleaseInfo.cmake); empty without it.
     string release;
     // リリースノート's lines, newest version first (ReleaseNotes.hpp); empty without release-notes/.
@@ -635,6 +638,10 @@ struct City {
     // The 屋上の設備 on the roofs round the centre (Rooftops.cpp), planned once the buildings are cut under
     // the decks and the railway stands.
     vector<rooftop::Item> rooftops;
+    // The 袖看板 round the centre (Signboards.cpp): the buildings the rule gave them and what each got, and
+    // every sign, lit by the City's hour. Planned after the made-up chains' pole signs, which they keep off.
+    vector<signboard::Site> signSites;
+    vector<signboard::Panel> signboards;
     Grid aprons{8};
     Kerbs kerbs;
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,

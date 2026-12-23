@@ -191,16 +191,214 @@
   "definitions": {
     "townscape": {
       "type": "object",
-      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies, and the 屋上の設備",
+      "description": "What the City stood round the point (Townscape.cpp): the made-up chains' fronts, signs and canopies, the 屋上の設備 and the 袖看板",
       "properties": {
         "chainSpots": {
           "$ref": "#/definitions/chainSpotAudit"
         },
         "rooftops": {
           "$ref": "#/definitions/rooftopAudit"
+        },
+        "signboards": {
+          "$ref": "#/definitions/signboardAudit"
         }
       },
-      "required": ["chainSpots", "rooftops"],
+      "required": ["chainSpots", "rooftops", "signboards"],
+      "additionalProperties": false
+    },
+    "signboardAudit": {
+      "type": "object",
+      "description": "The 袖看板 within the radius (Signboards.cpp): the buildings the rule gave them, those hanging a column, the columns, the signs and the lit ones, the columns a neighbour leaves out, the buildings short of their rule by the reason, and the signs lower than 4.5 m over the ground under their tip, over their wall's top or the 条例's height, farther out than 1.5 m from the wall or 1 m over a street's edge, in a drawn building, beside a post (the chains' pole signs and solid parts included), within the wires' clearance (the 電柱's runs and the guide signs' boards) or under a deck, and the buildings showing a shop twice (the last nine 0 when right)",
+      "properties": {
+        "buildings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "placed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "panels": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "lit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "hidden": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "object",
+          "properties": {
+            "no-street": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "narrow": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "carriageway": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "furniture": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "wires": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "deck": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": ["no-street", "narrow", "carriageway", "furniture", "wires", "deck"],
+          "additionalProperties": false
+        },
+        "lowEdges": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "overTop": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tooFarOut": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "inBuilding": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "postClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wireClashes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "underDeck": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sameShopTwice": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/signboardItem"
+          }
+        },
+        "sites": {
+          "type": "array",
+          "description": "With signSites: every sign within the radius, nearest first, as [x cm, z cm, storey, face, lit 0 or 1, its building's seed].",
+          "items": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "required": [
+        "buildings",
+        "placed",
+        "columns",
+        "panels",
+        "lit",
+        "hidden",
+        "skipped",
+        "lowEdges",
+        "overTop",
+        "tooFarOut",
+        "inBuilding",
+        "postClashes",
+        "wireClashes",
+        "underDeck",
+        "sameShopTwice",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "signboardItem": {
+      "type": "object",
+      "properties": {
+        "distanceM": {
+          "type": "number",
+          "minimum": 0
+        },
+        "position": {
+          "$ref": "#/definitions/tpPoint",
+          "description": "The sign's middle"
+        },
+        "widthM": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How far the sign stands out, from its gap off the wall"
+        },
+        "bottomM": {
+          "type": "number",
+          "description": "Its lower edge over the ground under its tip"
+        },
+        "topM": {
+          "type": "number",
+          "description": "Its upper edge over the ground under its tip"
+        },
+        "storey": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "1 for the second floor"
+        },
+        "face": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Its shop: a face of assets/signboards/shops.json"
+        },
+        "kind": {
+          "enum": ["convenience", "food", "bar", "retail", "cafe", "service"]
+        },
+        "lit": {
+          "type": "boolean",
+          "description": "Its shop is open at the City's hour (lit from inside at night)"
+        },
+        "bearing": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 360,
+          "description": "The way it stands out from its wall"
+        },
+        "view": {
+          "$ref": "#/definitions/targetView"
+        }
+      },
+      "required": [
+        "distanceM",
+        "position",
+        "widthM",
+        "bottomM",
+        "topM",
+        "storey",
+        "face",
+        "kind",
+        "lit",
+        "bearing"
+      ],
       "additionalProperties": false
     },
     "rooftopAudit": {
@@ -627,7 +825,8 @@
             "startMap",
             "wideMap",
             "notes",
-            "graphics"
+            "graphics",
+            "dayEnd"
           ]
         },
         "speedKmh": {
@@ -890,6 +1089,30 @@
         "weather": {
           "type": "string"
         },
+        "ground": {
+          "type": "object",
+          "description": "The aerial photo on the city's ground: the style (configure ground) and what the last picture drew of it, settled before that capture (0 before any, and after a switch until the next)",
+          "properties": {
+            "style": { "enum": ["none", "photo", "plateau", "pattern"] },
+            "chunks": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Chunks (z15 tiles) of the 5 × 5 round the eye drawn with a photo of the style"
+            },
+            "tiles": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Their photo tiles (z16 to z18)"
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Of those, the tiles that could not be had (the backing grey #5d6b6e)"
+            }
+          },
+          "required": ["style", "chunks", "tiles", "missing"],
+          "additionalProperties": false
+        },
         "rainMmH": {
           "type": "number",
           "minimum": 0,
@@ -1011,6 +1234,16 @@
         "violations": {
           "type": "integer"
         },
+        "uncaught": {
+          "description": "Records of this drive nobody caught yet (the ledger's uncaught; they count no points). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "pendingPoints": {
+          "description": "Points of the records photographed and waiting for the 出頭通知書 (the ledger's notice). Older traces omit this property.",
+          "type": "integer",
+          "minimum": 0
+        },
         "lastViolation": {
           "type": "string"
         },
@@ -1031,9 +1264,78 @@
             "criminal": {
               "description": "非反則行為: a criminal fine instead of a 反則金 (fine is then 0).",
               "type": "boolean"
+            },
+            "id": {
+              "description": "The ledger's id of the record, 1 on from the first of the run (the logs' ticketId). Older traces omit it.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "description": "The ledger (src/game/traffic.ts ViolationStatus): caught counts its points and 反則金, notice waits for the post, uncaught counts nothing. Older traces omit it.",
+              "enum": ["uncaught", "caught", "notice"]
+            },
+            "by": {
+              "description": "Who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road. none while uncaught. Older traces omit it.",
+              "enum": ["none", "spot", "patrol", "accident", "parking"]
             }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
+          "additionalProperties": false
+        },
+        "stamp": {
+          "description": "判子 (src/game/stamp.ts): count stamped this run, live on the screen now, and the newest of those (null when none is shown). Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "count": { "type": "integer", "minimum": 0 },
+            "live": { "type": "integer", "minimum": 0 },
+            "last": {
+              "type": ["object", "null"],
+              "properties": {
+                "text": {
+                  "description": "The large word: a violation's short name, or 確認標章 / 放置違反金 …",
+                  "type": "string"
+                },
+                "sub": { "description": "The small line under it, empty for a violation", "type": "string" },
+                "severe": { "type": "boolean" },
+                "ageS": {
+                  "description": "Seconds since it was stamped, on the menu clock (it runs while paused)",
+                  "type": "number",
+                  "minimum": 0
+                },
+                "dx": { "description": "Offset from the screen's centre, CSS px", "type": "number" },
+                "dy": { "type": "number" },
+                "angleDeg": { "type": "number" }
+              },
+              "required": ["text", "sub", "severe", "ageS", "dx", "dy", "angleDeg"],
+              "additionalProperties": false
+            }
+          },
+          "required": ["count", "live", "last"],
+          "additionalProperties": false
+        },
+        "licence": {
+          "description": "行政処分 (src/game/sanctions.ts): 前歴, the days of suspension still to serve, the days ended in this run, and the 処分 the 累積点数 stand at now. Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "prior": { "type": "integer", "minimum": 0 },
+            "suspendedDays": { "type": "integer", "minimum": 0 },
+            "day": { "type": "integer", "minimum": 0 },
+            "standing": { "enum": ["none", "suspension", "revocation"] }
+          },
+          "required": ["prior", "suspendedDays", "day", "standing"],
+          "additionalProperties": false
+        },
+        "dayEnd": {
+          "description": "1 日の終わり (main.ts endDay) while shown: the pending 行政処分 (days after the 停止処分者講習 once taken, shortened then 0); null on every other screen. Older traces omit this property.",
+          "type": ["object", "null"],
+          "properties": {
+            "kind": { "enum": ["none", "suspension", "revocation"] },
+            "days": { "type": "integer", "minimum": 0 },
+            "shortened": { "type": "integer", "minimum": 0 },
+            "years": { "type": "integer", "minimum": 0 },
+            "courseTaken": { "type": "boolean" }
+          },
+          "required": ["kind", "days", "shortened", "years", "courseTaken"],
           "additionalProperties": false
         },
         "notice": {
@@ -1351,6 +1653,7 @@
         "traffic",
         "online",
         "weather",
+        "ground",
         "rainMmH",
         "expressway",
         "glass",

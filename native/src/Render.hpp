@@ -1,5 +1,6 @@
 #pragma once
 #include "Geometry.hpp"
+#include "Ground.hpp"
 #include <memory>
 namespace CA {
 class MetalLayer;
@@ -62,6 +63,12 @@ class Renderer {
     Upload prepareScene(const Scene& scene) const;
     void setScene(const Scene& scene, Upload&& upload);
     void setScene(const Scene& scene);
+    // A chunk's aerial photo as a texture, from its levels (ground::mipChain): only the immutable device and
+    // a fresh texture, so any thread may call it, as prepareScene.
+    ground::Handle prepareGround(std::span<const Picture> levels) const;
+    // Draws the window's photos from the next frame on (render thread). Each handle comes from this
+    // renderer's prepareGround. A frame in flight keeps the photos it was drawn with until it is done.
+    void setGround(const ground::Snapshot& snapshot);
     Hud hud(Overlay& ui, const Game& game, int width, int height, bool editing = false);
     [[nodiscard]] bool present(const Scene& scene, const City& city, const Frame& frame, int width,
                                int height, const Hud& overlay);
@@ -81,6 +88,13 @@ class Renderer {
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
+// Brings the layer to the eye at once and hands its photos to the renderer: each chunk it asks for is
+// fetched through the stream (Pattern needs none; Photo and Plateau without one stay unasked) until it asks
+// for none, and imagery_loaded / ground_settled are logged. `now` is the game's seconds (Layer::retryAfter).
+// The API's captures and the checks use it, not the desktop's fetches in the background, so a picture and a
+// replay never depend on when a fetch ends.
+ground::Snapshot settleGround(Renderer& renderer, ground::Layer& layer, Stream* stream, Point eye,
+                              ground::Style style, int maxZoom, double now);
 int compareRenderers(const Catalog& catalog, std::span<char*> args);
 int benchmark(const Catalog& catalog, std::span<char*> args);
 } // namespace tokyo

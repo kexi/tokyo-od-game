@@ -2,6 +2,7 @@
 #include "Apple.hpp"
 #include "Collision.hpp"
 #include "FrameView.hpp"
+#include "GroundRules.hpp"
 #include "Kerbs.hpp"
 #include "Keys.hpp"
 #include "Optics.hpp"
@@ -21,9 +22,9 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",     "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",  "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
+                                   "phone",  "help",     "credits", "parking",  "report",   "record",
+                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1204,6 +1205,45 @@ string token(const Json& row, const char* key, const string& fallback) {
     return valid ? value : fallback;
 }
 } // namespace
+namespace {
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+// The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
+// ended in this run (Game::days).
+Json licenceState(const Game& g) {
+    const auto standing = decideSanction(g.record.points, g.record.prior);
+    return {{"prior", g.record.prior},
+            {"suspendedDays", g.record.suspendedDays},
+            {"day", g.days},
+            {"standing", sanctionName(standing.kind)}};
+}
+// 1 日の終わり while it is shown: the pending 処分 (days after the 講習 once taken), else null.
+Json dayEndState(const Game& g) {
+    if (g.screen != Screen::DayEnd)
+        return nullptr;
+    const auto& p = g.pending;
+    return {{"kind", sanctionName(p.kind)},
+            {"days", p.days},
+            {"shortened", p.shortened},
+            {"years", p.years},
+            {"courseTaken", g.courseTaken}};
+}
+Json stampState(const Game& g) {
+    Json last = nullptr;
+    const bool shown = !g.stamps.empty();
+    if (shown) {
+        const auto& s = g.stamps.back();
+        const auto place = stampPlace(s.index);
+        last = {{"text", s.main},
+                {"sub", s.sub},
+                {"severe", s.severe},
+                {"ageS", rounded(g.menuTime - s.born)},
+                {"dx", place.dx},
+                {"dy", place.dy},
+                {"angleDeg", place.angleDeg}};
+    }
+    return {{"count", g.stampCount}, {"live", g.stamps.size()}, {"last", std::move(last)}};
+}
+} // namespace
 Json Automation::state() const {
     const auto& g = *game;
     const auto& d = g.driver;
@@ -1211,6 +1251,9 @@ Json Automation::state() const {
     const auto pos = g.position();
     const Geo geo = unproject(pos);
     const auto now = g.moment();
+    // The last picture's counts are of the style it drew: once the style has changed since (configure, the
+    // action ground, the toolbar's 地面), none are of the style asked for until the next picture.
+    const bool groundSettled = groundLayer.style() == g.groundStyle;
     Json lastTicket = nullptr;
     const bool issued = !g.tickets.empty();
     if (issued) {
@@ -1222,7 +1265,10 @@ Json Automation::state() const {
                       {"fine", ticket.fine},
                       {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
                       {"article", ticket.article},
-                      {"criminal", ticket.criminal}};
+                      {"criminal", ticket.criminal},
+                      {"id", ticket.id},
+                      {"status", statusName(ticket.status)},
+                      {"by", detectorName(ticket.by)}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -1302,6 +1348,11 @@ Json Automation::state() const {
             {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"ground",
+             {{"style", ground::name(g.groundStyle)},
+              {"chunks", groundSettled ? groundShown.chunks : 0},
+              {"tiles", groundSettled ? groundShown.tiles : 0},
+              {"missing", groundSettled ? groundShown.missing : 0}}},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"water",
@@ -1347,6 +1398,11 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"uncaught", g.uncaught()},
+            {"pendingPoints", g.pendingPoints()},
+            {"stamp", stampState(g)},
+            {"licence", licenceState(g)},
+            {"dayEnd", dayEndState(g)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},
@@ -1413,7 +1469,13 @@ void Automation::reset() {
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
     initial->prefs.speech = false;
+    // No photo unless asked for (configure ground): the saved recordings and the view tables were made
+    // without one, and they keep drawing as they did.
+    initial->groundStyle = ground::Style::None;
+    groundLayer = {};
+    groundShown = {};
     scene.reset();
+    ui.forgetGame();
     game = std::move(initial);
     city = std::move(next);
     matchLaunch();
@@ -1464,9 +1526,12 @@ void Automation::prepareRenderer() {
     const bool relaunch = renderer && !window && antialiasOn(rendererGraphics) != antialiasOn(wanted);
     if (relaunch) {
         renderer->wait();
-        // The scene's buffers were made for the old renderer's device and materials.
+        // The scene's buffers were made for the old renderer's device and materials, and so were the
+        // photos' textures: the layer asks for every chunk again.
         scene.reset();
         renderer.reset();
+        groundLayer = {};
+        groundShown = {};
     }
     const bool upload = !renderer || !scene || scene->coverage.empty();
     if (!renderer) {
@@ -1505,9 +1570,20 @@ void Automation::display() {
     width = w;
     height = h;
     prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
     const auto hud = renderer->hud(ui, *game, w, h);
-    renderer->draw(*scene, *city, game->frame(), w, h, &hud);
+    renderer->draw(*scene, *city, frame, w, h, &hud);
     dirty = false;
+}
+void Automation::syncGround(F3 eye) {
+    // The game's clock, not the wall's: a chunk that came without a tile is asked for again a minute of
+    // the game later, in a replay as in the recording.
+    const double now = double(game->ticks) / Game::frequency;
+    groundShown = settleGround(*renderer, groundLayer, stream.get(), {eye.x, eye.z}, game->groundStyle,
+                               rules::ground::maxZoom[ground::drawnView], now);
+    game->environment.groundPhoto = std::any_of(groundShown.handles.begin(), groundShown.handles.end(),
+                                                [](const ground::Handle& h) { return bool(h); });
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
@@ -1520,6 +1596,8 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // Round the eye of this picture (its view's, when it has one), not the car.
+    syncGround(frame.camera.eye);
     // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
     // replay draws what the recording drew.
     layMap(w, h);
@@ -1652,6 +1730,17 @@ void Automation::configure(const Json& request) {
         const auto& tide = request.at("tideM");
         g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
     }
+    if (request.contains("ground")) {
+        const auto name = request.at("ground").get<string>();
+        const auto style = ground::styleNamed(name);
+        if (!style)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        // The counts are those of the next picture's style: none until it is drawn.
+        const bool switched = *style != g.groundStyle;
+        if (switched)
+            groundShown = {};
+        g.groundStyle = *style;
+    }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
@@ -1748,8 +1837,9 @@ Json Automation::execute(const Json& request) {
         const bool trees = request.value("trees", false);
         // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
         if (audit)
-            result["townscape"] = townscapeAudit(*city, g.position(), request.value("radius", 80.f),
-                                                 request.value("limit", 30u));
+            result["townscape"] =
+                townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                               request.value("limit", 30u), request.value("signSites", false));
         if (!audit && !trees)
             return result;
         if (!scene) {

@@ -1,5 +1,6 @@
 #include "Sound.hpp"
 #include "Runtime.hpp"
+#include "StampRules.hpp"
 #include <AudioToolbox/AudioToolbox.h>
 #include <atomic>
 
@@ -12,6 +13,10 @@ constexpr float radian = 2 * pi / rate;
 struct Mix {
     std::atomic<float> gain = 0, rpm = 0, speed = 0, rain = 0, horn = 0, skid = 0, traffic = 0, load = 0;
     std::atomic<int> blink = 0;
+    // The 判子 that landed last (its number + 1) and whether it was severe; the thud's own gain.
+    std::atomic<int> stamp = 0;
+    std::atomic<bool> stampSevere = false;
+    std::atomic<float> thudGain = 0;
 };
 } // namespace
 struct Sound::Impl {
@@ -22,7 +27,13 @@ struct Sound::Impl {
     std::array<float, 2> low{}, mid{};
     uint32_t rng = 8731;
     int blink = 0;
+    // The audio thread's: the stamp it last thudded for, and the thud's time (s, negative when silent).
+    int stamp = 0;
+    float thudTime = -1;
+    bool thudSevere = false;
     bool speaking = false;
+    // The main thread's: the number of the last stamp handed to the audio thread.
+    int thudded = -1;
     float noise() {
         rng = rng * 1664525 + 1013904223;
         return (float(rng >> 8) / 8388608.f) - 1;
@@ -34,6 +45,12 @@ struct Sound::Impl {
         if (blink != mix.blink) {
             blink = mix.blink;
             tap = 1;
+        }
+        const float thudGain = mix.thudGain;
+        if (stamp != mix.stamp) {
+            stamp = mix.stamp;
+            thudSevere = mix.stampSevere;
+            thudTime = 0;
         }
         for (int i = 0; i < samples; ++i) {
             volume += (gain - volume) * .003f;
@@ -56,6 +73,13 @@ struct Sound::Impl {
             const float signal = horn * .095f * (std::sin(hornPhase) + std::sin(horn2));
             const float tick = noise() * tap * .18f;
             tap *= .994f;
+            float thud = 0;
+            if (thudTime >= 0) {
+                thud = stampThud(thudTime, thudSevere, noise()) * thudGain;
+                thudTime += 1 / rate;
+                if (thudTime >= stampRules::stopS)
+                    thudTime = -1;
+            }
             for (int j = 0; j < 2; ++j) {
                 const float v = noise();
                 low[j] += .025f * (v - low[j]);
@@ -63,7 +87,10 @@ struct Sound::Impl {
                 const float road = low[j] * (tire * .56f + traffic * .14f) +
                                    mid[j] * (rain * .066f + skid * .11f) + v * rain * .012f;
                 const float pass = std::sin(trafficPhase + low[j]) * .035f * traffic;
-                buffer[2 * i + j] = clamp((motor + road + signal + tick + pass) * volume, -.78f, .78f);
+                const float drive = clamp((motor + road + signal + tick + pass) * volume, -.78f, .78f);
+                // The thud apart from the drive's volume: that is 0 off the road (mix.gain), and the
+                // 確認標章 and the 放置違反金 are stamped there.
+                buffer[2 * i + j] = clamp(drive + thud, -1.f, 1.f);
             }
         }
     }
@@ -116,6 +143,19 @@ struct Sound::Impl {
         mix.skid = std::max(d.skid * saturate(speed / 9), game.keys.handbrake ? saturate(speed / 14) : 0.f);
         mix.gain = sound ? game.prefs.volume * .095f : 0;
         mix.rain = game.prefs.rain(game.environment.weather);
+        // 音量's steps (0–10) as the Web's 0–1 volume. The Web's thud goes straight to the destination,
+        // past its volume and mute: here muted is silent (knowledge/mac-stamp.md).
+        mix.thudGain = listen ? float(game.prefs.volume) / 10 : 0.f;
+        for (const auto& s : game.stamps) {
+            const float since = game.menuTime - s.born - stampLand();
+            // Only as it lands: a seal that landed while the sound was off is not thudded late.
+            const bool landing = since >= 0 && since < stampRules::stopS && s.index > thudded;
+            if (!landing)
+                continue;
+            thudded = s.index;
+            mix.stampSevere = s.severe;
+            mix.stamp = s.index + 1;
+        }
         float local = 0;
         for (const auto& car : game.traffic.cars) {
             const float range = distance(game.position(), car.pose.p);

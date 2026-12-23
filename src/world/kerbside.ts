@@ -50,6 +50,7 @@ import {
   pavementWalk,
   planKerbsideSteps,
   sizeOf,
+  specOf,
   type FenceSlot,
   type Fit,
   type FrontageSlot,
@@ -66,6 +67,10 @@ import {
   type Wall,
 } from "./kerbsidePlan";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
+import { partClass, type ClashPart } from "./signClash/rules";
+
+/** What does not stand on the ground by itself (the clash rules judge what stands). */
+const NOT_STANDING: ReadonlySet<KerbKind> = new Set([...HUNG, "mirrorFace"]);
 import { leftOf, type RoadGraph } from "./roads";
 import { TREE_PIT } from "./streetTreeSpec";
 
@@ -1115,6 +1120,36 @@ export class Kerbside {
         onRoad: place.kerb !== null,
       })),
     );
+  }
+
+  /**
+   * What stands off the carriageway now as the clash rules' boxes (src/world/signClash, family
+   * "kerbside"). Left out: what is meant to be on the carriageway (parked cars, roadworks) and what
+   * hangs on a wall or a pole.
+   */
+  debugClashParts(): ClashPart[] {
+    return this.things().flatMap((t, i) => {
+      if (t.onRoad || NOT_STANDING.has(t.kind)) return [];
+      const spec = KERBSIDE_SPEC[specOf(t.kind)];
+      const halfWidth = spec.width / 2;
+      const halfLength = ("length" in spec ? spec.length : spec.depth) / 2;
+      const sin = Math.sin(t.yaw);
+      const cos = Math.cos(t.yaw);
+      return [
+        {
+          sign: `${t.kind}-${i}`,
+          family: "kerbside" as const,
+          role: "item",
+          cls: partClass("item"),
+          centre: { x: t.x, y: t.y + spec.height / 2, z: t.z },
+          half: [
+            { x: cos * halfWidth, y: 0, z: -sin * halfWidth },
+            { x: 0, y: spec.height / 2, z: 0 },
+            { x: sin * halfLength, y: 0, z: cos * halfLength },
+          ] as const,
+        },
+      ];
+    });
   }
 
   /** What is drawn now, for the performance notes. */

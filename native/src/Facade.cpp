@@ -146,4 +146,23 @@ Illumination lighting(float hour, bool dayOff) {
     return {{rate(officeHours), rate(homeHours), rate(mixedHours), rate(worksHours)},
             float(share(shopHours))};
 }
+bool isShopOpen(size_t kind, double hour, bool dayOff, double shift) {
+    const auto& k = shopKinds[std::min(kind, std::size(shopKinds) - 1)];
+    const bool isAlwaysOpen = k.closes - k.opens >= 24;
+    if (isAlwaysOpen)
+        return true;
+    const bool isClosedToday = dayOff && k.closedOnDaysOff;
+    if (isClosedToday)
+        return false;
+    const double opens = k.opens + shift, closes = k.closes + shift;
+    const bool isBeforeOpening = hour < opens;
+    const double h = isBeforeOpening ? hour + 24 : hour;
+    return h >= opens && h < closes;
+}
+std::optional<size_t> shopKind(std::string_view name) {
+    for (size_t i = 0; i < std::size(shopKinds); ++i)
+        if (shopKinds[i].name == name)
+            return i;
+    return std::nullopt;
+}
 } // namespace tokyo::district

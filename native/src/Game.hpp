@@ -5,14 +5,17 @@
 #include "DeckHold.hpp"
 #include "ExpresswayWarp.hpp"
 #include "Graphics.hpp"
+#include "Ground.hpp"
 #include "LanePlan.hpp"
 #include "LawRules.hpp"
+#include "Licence.hpp"
 #include "Link.hpp"
 #include "Overtake.hpp"
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
 #include "RainGlass.hpp"
 #include "SectionLaw.hpp"
+#include "Stamp.hpp"
 #include "StreetLaw.hpp"
 #include "Tide.hpp"
 #include "Traffic.hpp"
@@ -101,7 +104,10 @@ enum class Action {
     Expressway,
     RainGlass,
     Notes,
-    Toolbar
+    Toolbar,
+    Elevation,
+    // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
+    Course
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -124,7 +130,9 @@ enum class Screen {
     StartMap,
     WideMap,
     Notes,
-    Graphics
+    Graphics,
+    // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
+    DayEnd
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -162,7 +170,11 @@ struct Preferences {
 };
 struct Record {
     double distance = 0;
-    int points = 0, fines = 0, score = 0, trips = 0;
+    // points: the 累積点数, cleared only when a 行政処分 is carried out (main.ts executeSanction); fines
+    // the sum of every day. prior: the 前歴 (処分 carried out); suspendedDays: the days of suspension
+    // still to serve, one less each new day. Saved, as points are: the Web keeps all four in memory
+    // alone, but a Mac that kept the points and forgot the 前歴 would judge them against the wrong tier.
+    int points = 0, fines = 0, score = 0, trips = 0, prior = 0, suspendedDays = 0;
     std::set<int> visited;
 };
 struct Ticket {
@@ -173,9 +185,29 @@ struct Ticket {
     string article{}, detail{};
     // 非反則行為: settled by a criminal fine, not a 反則金 (fine stays 0).
     bool criminal = false;
+    // The ledger (traffic.ts ViolationRecord): a violation counts once someone catches it (Caught), or
+    // when the 出頭通知書 it was photographed for comes (Notice); until then it is the driver's own
+    // record (Uncaught). Spot is the Mac's own: caught as committed, while no patrol is on the road to
+    // see it (B2 of the police port; B4 keeps it for a game with the police off).
+    enum class Status : uint8_t { Uncaught, Caught, Notice };
+    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking };
+    Status status = Status::Uncaught;
+    Detector by = Detector::None;
+    // 1 on from the first of the run (Game::commit); Game::ticket finds a record by it. Why not an index
+    // or a pointer: tickets is a vector that grows and is cleared by a new day.
+    int id = 0;
+    // The record whose points include this one's (危険運転致傷 takes in the accident's); 0 for none.
+    int absorbedBy = 0;
+    // Why it left the 反則金 procedure (a procedure.* text of PoliceTexts.hpp), empty while it has not.
+    string procedure{};
     // 合図不履行: the indicators and the move it was judged on (logged as `signal`).
     std::optional<SignalRecord> signal{};
 };
+// The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
+const char* statusName(Ticket::Status status);
+const char* detectorName(Ticket::Detector by);
+// The record screen's line for the ledger (violationReview.ts statusText): 検挙（誰）, 後日の通知, 未検挙.
+string statusText(const Ticket& ticket);
 struct Driver {
     Pose car;
     Point positionRemainder;
@@ -253,6 +285,9 @@ struct Environment {
     std::optional<arrival::Cover> arrival;
     string hardware;
     float fps = 0;
+    // An aerial photo is drawn on the ground (the desktop's Journey and the API's syncGround say so), for
+    // the HUD's sources line.
+    bool groundPhoto = false;
 };
 // スタート地点を地図で選ぶ and 広域地図 (AtlasGame.cpp): the view of the flat map, the places on it and
 // the one chosen. The map's size on screen is laid out by the Overlay and handed over by layMap.
@@ -349,6 +384,8 @@ struct Game {
     static constexpr int spotBase = 1'000'000;
     vector<int> choices;
     vector<Ticket> tickets;
+    // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
+    vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, spoken, subtitle;
@@ -373,11 +410,31 @@ struct Game {
     float viewSwing = 0;
     float mapScale = 1, taxiDistance = 0;
     int selected = 0, start = 0, camera = 0, limit = 0;
+    // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
+    // 翌日へ; none on every other screen.
+    Sanction pending;
+    // When 1 日の終わり was opened (menuTime). For dayEndSettleS after it a click on it is not taken: its
+    // 翌日へ lies where 走行記録's 今日の運転を終える was, and a double click would carry the 処分 out
+    // (and save it) before the page was read or its 講習 offered. Why not move 翌日へ instead: a
+    // click on the record's buttons as last drawn, before the HUD is drawn again, is NextDay too.
+    // Why the clicks alone and not every NextDay: no key leads from 走行記録 to 翌日へ, and the API's
+    // newDay is the script's own choice.
+    float dayEndAt = -1e9f;
+    static constexpr float dayEndSettleS = .5f;
+    bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
     std::optional<law::Kind> penalty;
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
+    // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
+    int stampCount = 0;
+    // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
+    // names one record for the whole trace (ticketId in the logs).
+    int ticketCount = 0;
+    // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
+    // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
+    ground::Style groundStyle = ground::Style::Photo;
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
@@ -395,8 +452,13 @@ struct Game {
     // A car put on a deck standing, held until the accelerator lets it go (DeckHold.hpp).
     DeckHold deckHold = DeckHold::None;
     bool posted = false, deck = false, underpass = false, streetBridge = false, automatic = false,
-         walking = false, stations = false, showGround = false;
+         walking = false, stations = false;
+    // The 標高 after the street's name (Elevation, 6 / F6): the Mac's own. Why not on Ground (2 / F2) as it
+    // was: the Web's 2 switches the ground's photo, and so does the Mac's now.
+    bool showElevation = false;
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
+    // 1 日の終わり's 停止処分者講習 was taken (once a day end, main.ts disables its button).
+    bool courseTaken = false;
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
@@ -420,6 +482,9 @@ struct Game {
     }
     // Under the loading screen: the world is held, and no key or click reaches it.
     bool covered() const { return environment.arrival && environment.arrival->opaque(); }
+    // 1 日の終わり's 今日の記録 (main.ts endDay stats): the day's distance, its tickets and their fines (the
+    // day's alone, not record.fines' sum of every day), the 累積点数 and 前歴.
+    vector<DayRow> dayRecord() const;
     bool inTaxi() const { return parked.has_value(); }
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
@@ -446,6 +511,9 @@ struct Game {
     // traffic_spawned.
     void resetTraffic();
     void setScreen(Screen next);
+    // stamp.ts Stamps.stamp: a seal slammed on the screen at menuTime. A violation (main 違反 with a
+    // detail) is stamped with its own name as the large word and no small line.
+    void stamp(const string& main, const string& detail = {}, bool severe = false);
     void changeCity(const City& next, bool relocate = false, Match arrival = {});
     // The autopilot's tap of the horn before a 警笛鳴らせ is sounding (Sound.cpp plays it).
     bool pilotHornSounding() const { return pilotHorn > 0; }
@@ -462,6 +530,27 @@ struct Game {
     // stalls could hold it for minutes.
     void giveUpArrival();
     void say(string text, bool alert = false, float duration = 3.3f);
+    // The ledger (traffic.ts TrafficLaw). commit records a violation the driver committed, uncaught and
+    // counting nothing, unless the rules are off, the driver rides a taxi or the same kind was recorded
+    // within `cooldown` s; it returns the record's id, 0 when none was made. Logged as `violation`.
+    int commit(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt);
+    // Caught on the spot (現認・事故): its points and 反則金 join the record now, once (violation_cited).
+    void cite(int id, Ticket::Detector by);
+    // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
+    // traffic.ts notice; not that name: Game::notice is the subtitle's text.
+    void noticeTicket(int id, Ticket::Detector by);
+    // The 反則金 procedure no longer applies (`why`): a record with a 反則金 becomes criminal and the
+    // 反則金 already counted is taken back. Points stay; a record without a 反則金 is left as it is.
+    bool toCriminal(int id, const string& why);
+    // `into` (危険運転致傷) is scored instead of `ids` (the accident's records): their points and 反則金
+    // come off the totals and they point at it. Already absorbed records and `into` itself are skipped.
+    void absorb(std::span<const int> ids, int into);
+    // The record of `id`, null when there is none (a new day cleared it, or 0).
+    const Ticket* ticket(int id) const;
+    // Records nobody caught yet, and the points the 出頭通知書 on their way will bring (state uncaught
+    // and pendingPoints).
+    int uncaught() const;
+    int pendingPoints() const;
     void setLive(Live live);
     void orbitBy(float dx, float dy);
     void zoomBy(float delta);
@@ -537,6 +626,9 @@ struct Game {
     Touches lastImpact;
     float forget = 0, lastSpoken = 0, stationary = 0;
     float phoneTime = 0, replayTime = 0;
+    // When getting in while suspended was last warned (menuTime; main.ts unlicensedWarnedAt): a second
+    // press within suspendedAskS gets in.
+    float unlicensedWarnedAt = -1e9f;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
     StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
@@ -635,7 +727,15 @@ struct Game {
     // 信号無視 and 指定場所一時不停止等 at the stop lines the car's centre crossed since `before`; `m` is
     // the road under it. None is judged where there is no `before` (the car jumped).
     void checkStopLines(std::optional<Point> before, const Match& m);
-    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt);
+    // Books a violation and stamps its name (main.ts book): committed and cited at once by `by`, until
+    // the patrols that see it come (B4 of the police port).
+    void book(const Ticket& charge, float cooldown = 15, std::optional<float> incidentMps = std::nullopt,
+              Ticket::Detector by = Ticket::Detector::Spot);
+    // book without the stamp; whether the ticket was entered (not refused by the rules, the taxi or the
+    // cooldown). The 放置違反金 enters its ticket so and stamps its own seal (main.ts chargeOwner).
+    bool enter(const Ticket& charge, float cooldown, std::optional<float> incidentMps = std::nullopt,
+               Ticket::Detector by = Ticket::Detector::Spot);
+    Ticket* findTicket(int id);
     void startMission(bool trip);
     Traffic::Player trafficPlayer() const;
     float footHeight(Point p) const;
@@ -647,7 +747,12 @@ struct Game {
     void visit();
     void arrive();
     void environmentUpdate();
+    // 今日の運転を終える (main.ts endDay): the 行政処分 decided, day_end logged, 1 日の終わり shown.
+    void endDay();
+    // 翌日へ (main.ts #day-next): the 行政処分 carried out, a day of suspension served, the next date.
     void nextDay();
+    // main.ts executeSanction: the licence handed in for the pending 処分, the points cleared, a 前歴 more.
+    void executeSanction();
     void talk();
     void pauseAt(Screen next);
     bool mapAction(Action action, int parameter);

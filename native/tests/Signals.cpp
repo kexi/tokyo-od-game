@@ -252,6 +252,7 @@ void checkForgetting(const Catalog& catalog) {
             "placed again on the road, the car has given no indicator yet");
     require(drive([](Game& g) {
                 g.action(Action::NextDay);
+                g.action(Action::NextDay);
                 g.relocation.reset();
                 g.setScreen(Screen::Road);
             }) == 1,
@@ -1169,6 +1170,23 @@ void checkSeatBelt(const Catalog& catalog) {
     const auto worn = seat.game();
     SeatDrive::hold(*worn, 11, 1);
     require(worn->tickets.empty(), "with the belt fastened nothing is booked");
+    // main.ts isDriving: while the licence is suspended the street and cabin rules are not judged.
+    const auto suspended = seat.game();
+    suspended->driver.belt = false;
+    suspended->record.prior = 1;
+    suspended->record.suspendedDays = 89;
+    SeatDrive::hold(*suspended, 11, 2);
+    require(suspended->tickets.empty(), "a suspended driver without the belt is not booked for it");
+    suspended->action(Action::Phone);
+    require(countKind(*suspended, law::Kind::phone) == 1,
+            "but the phone, booked outside the Web's driving checks, still is");
+    suspended->action(Action::Back);
+    suspended->action(Action::NextDay);
+    require(suspended->screen == Screen::DayEnd && !suspended->pending.any(),
+            "3 points at 前歴 1 bring no new 処分");
+    suspended->action(Action::NextDay);
+    require(suspended->record.suspendedDays == 88 && suspended->record.prior == 1,
+            "so the day served is the only one taken off the suspension");
 }
 
 void checkBeltKept(const Catalog& catalog) {
@@ -1622,6 +1640,9 @@ void checkParkedCar(const Catalog& catalog) {
         require(g->penalty == law::Kind::parking && g->notice == law::parkingTicketedToast &&
                     g->tickets.empty(),
                 "the sticker alone records nothing yet");
+        require(g->stampCount == 1 && g->stamps.size() == 1 && g->stamps.back().main == "確認標章" &&
+                    g->stamps.back().sub == "駐車禁止場所",
+                "the 確認標章 is stamped as the 監視員 put it on the car (main.ts patrolEvent ticketed)");
         g->foot = {2, 4};
         g->action(Action::Door);
         require(g->screen == Screen::Parking, "back at the car the driver is asked how to answer it");
@@ -1637,6 +1658,20 @@ void checkParkedCar(const Catalog& catalog) {
             "coming forward books the 放置駐車違反 with its points and 反則金");
     require(paid->tickets.size() == 1 && paid->record.points == 0 && paid->record.fines == spec.fine,
             "the 放置違反金 costs the same and no points");
+    const auto byParking = [](const Game& g) {
+        const auto& t = g.tickets.back();
+        return t.status == Ticket::Status::Caught && t.by == Ticket::Detector::Parking;
+    };
+    require(byParking(*appeared) && byParking(*paid),
+            "both answers are caught at once by the parking enforcement (Detector::Parking), never uncaught");
+    // One seal each after the 確認標章: the 放置違反金 its sum alone (main.ts chargeOwner, not book), the
+    // appearance the violation's short name.
+    require(paid->stampCount == 2 && paid->stamps.back().main == "放置違反金" &&
+                paid->stamps.back().sub == grouped(spec.fine) + "円",
+            "paying stamps the 放置違反金 with its sum, once");
+    require(appeared->stampCount == 2 && appeared->stamps.back().main == shortLabel(spec.label) &&
+                appeared->stamps.back().sub.empty(),
+            "coming forward stamps the violation's own name, once");
     {
         auto g = leftAt(catalog, city, car, {2, 30});
         g->prefs.rules = false;
@@ -1666,11 +1701,24 @@ void checkParkedCar(const Catalog& catalog) {
         wait(*again, stickerS(car) + 1);
         require(again->penalty == law::Kind::parking, "the place is judged again on the survey built anew");
     }
+    // Under 駐停車禁止 (65) the 確認標章 names that place: the literal words, so a misread
+    // noStoppingWord fails as well as the branch turned round.
+    {
+        auto stopping = street({0, -200}, {0, 200}, 7, 1);
+        stopping.addSection(rules::noStoppingCode);
+        const auto banned = network({stopping});
+        auto g = leftAt(catalog, banned, car, {2, 30});
+        wait(*g, stickerS(car) + 1);
+        require(g->penalty == law::Kind::parkingNoStop && g->stamps.size() == 1 &&
+                    g->stamps.back().main == "確認標章" && g->stamps.back().sub == "駐停車禁止場所",
+                "a car left where stopping is banned is stamped 確認標章／駐停車禁止場所");
+    }
     // The next day starts with neither the sticker nor the pair on their round.
     {
         auto day = leftAt(catalog, city, car, {2, 30});
         wait(*day, stickerS(car) + 1);
         require(day->penalty == law::Kind::parking, "the sticker went on the day before");
+        day->action(Action::NextDay);
         day->action(Action::NextDay);
         require(!day->penalty, "the next day there is no sticker on the car");
     }
@@ -1678,6 +1726,7 @@ void checkParkedCar(const Catalog& catalog) {
         // Mid-check when the day ends, and the next day begun at home (the survey built there anew).
         auto day = leftAt(catalog, city, car, {2, 30});
         wait(*day, arrivalS(car) + 5);
+        day->action(Action::NextDay);
         day->action(Action::NextDay);
         day->setScreen(Screen::Road);
         day->changeCity(city, true);

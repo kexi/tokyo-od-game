@@ -132,4 +132,12 @@ describe("行政処分 (施行令 別表第三)", () => {
     expect(decideSanction(4, 1)).toMatchObject({ kind: "suspension", days: 60 });
     expect(decideSanction(10, 1)).toMatchObject({ kind: "revocation" });
   });
+
+  it("lengthens the 欠格期間 by 前歴 up to 3 years and judges any 前歴 past 3 as 3", () => {
+    expect(decideSanction(15, 0)).toEqual({ kind: "revocation", years: 1 });
+    expect(decideSanction(10, 1)).toEqual({ kind: "revocation", years: 2 });
+    expect(decideSanction(5, 2)).toEqual({ kind: "revocation", years: 3 });
+    expect(decideSanction(4, 7)).toEqual({ kind: "revocation", years: 3 });
+    expect(decideSanction(3, 7)).toEqual({ kind: "suspension", days: 150, shortened: 70 });
+  });
 });

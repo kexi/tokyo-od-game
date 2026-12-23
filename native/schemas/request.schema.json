@@ -123,6 +123,7 @@
             "replay",
             "stats",
             "newDay",
+            "course",
             "medical",
             "police",
             "appear",
@@ -133,6 +134,7 @@
             "select",
             "hud",
             "ground",
+            "elevation",
             "resetView",
             "paint",
             "traffic",
@@ -278,6 +280,10 @@
         },
         "weather": {
           "enum": ["clear", "drizzle", "rain"]
+        },
+        "ground": {
+          "enum": ["none", "photo", "plateau", "pattern"],
+          "description": "The aerial photo on the city's ground (地面: the Web's F2 / 2): none (the API's default: the paving alone), GSI's 全国最新写真 (photo) or PLATEAU's オルソ画像 2023 (plateau), fetched through the session's stream (--live or --tiles; without one nothing is fetched), or a made-up pattern for checks without the network. Fetched before each capture, round its eye"
         },
         "time": {
           "enum": ["morning", "day", "dusk", "night"],
@@ -576,6 +582,10 @@
         "poleSites": {
           "type": "boolean",
           "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
+        },
+        "signSites": {
+          "type": "boolean",
+          "description": "Add every 袖看板 within radius to townscape.signboards.sites, to compare two Cities sign by sign."
         },
         "trees": {
           "type": "boolean",

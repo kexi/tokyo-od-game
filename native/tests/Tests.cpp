@@ -25,7 +25,9 @@
 #include "ReleaseNotes.hpp"
 #include "Resolution.hpp"
 #include "RoadPaint.hpp"
+#include "SanctionRules.hpp"
 #include "Seasons.hpp"
+#include "StampRules.hpp"
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
@@ -503,7 +505,7 @@ void checkCabinLayout(const fs::path& root) {
                 std::abs(physics::rideHeight + cabin.eye.y - ground) < .002f,
             "the driver's eye is cockpit.glb's DriverEye, 1.211 m above the road at the ride height");
     const auto& glass = cabin.glass;
-    require(std::abs(glass.size.x - 1.4719f) < 1e-4f && std::abs(glass.size.y - .837f) < 1e-4f &&
+    require(std::abs(glass.size.x - 1.472f) < 1e-4f && std::abs(glass.size.y - .8371f) < 1e-4f &&
                 std::abs(simd_length(glass.normal) - 1) < .001f &&
                 std::abs(simd_dot(glass.u, glass.v)) < .001f,
             "the windshield's frame comes from its extras");
@@ -514,7 +516,7 @@ void checkCabinLayout(const fs::path& root) {
                 simd_distance(glass.v, F3{0, .4525f, -.8917f}) < 1e-3f,
             "the windshield's corner and axes match the glass the rain shader draws on");
     const auto& right = cabin.blades[0];
-    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.53f) < 1e-4f &&
+    require(std::abs(right.sweepDeg - 82) < 1e-4f && std::abs(right.parkDeg - 3.52f) < 1e-4f &&
                 std::abs(right.rIn - .145f) < 1e-4f && std::abs(right.rOut - .795f) < 1e-4f &&
                 cabin.blades[1].sweepDeg == 84,
             "the wiper blades are read right then left, as rainGlass.ts lists them");
@@ -1905,6 +1907,8 @@ void checkGameClock(const Catalog& catalog, City& city) {
             "choosing a preset drops the set hour");
     game.firstDay = {2026, 12, 31};
     game.action(Action::NextDay);
+    require(game.days == 0 && game.screen == Screen::DayEnd, "1 日の終わり comes before the date moves on");
+    game.action(Action::NextDay);
     const auto next = game.moment();
     require(game.days == 1 && next.date == Date{2027, 1, 1} && next.weekday == 5 && next.hour == 17.45f,
             "ending the day moves to the next date, across the year, and keeps the chosen hour");
@@ -1952,6 +1956,9 @@ void checkClockApi(const Catalog& catalog) {
     require(shape.at("ok") == false && shape.at("error").at("code") == "invalid_request",
             "the schema asks for YYYY-MM-DD");
     send(R"({"op":"configure","date":"2026-12-31","hour":9.5})");
+    const auto dayEnd = send(R"({"op":"action","name":"newDay"})");
+    require(now(dayEnd).at("screen") == "dayEnd" && now(dayEnd).at("date") == "2026-12-31",
+            "newDay first shows 1 日の終わり on the same date");
     const auto next = send(R"({"op":"action","name":"newDay"})");
     require(next.at("ok") == true && now(next).at("date") == "2027-01-01" && now(next).at("weekday") == 5 &&
                 now(next).at("hour") == 9.5,
@@ -4739,6 +4746,368 @@ void checkGeoid(const fs::path& root) {
     require(std::abs(edge - geoid.values[size_t(geoid.nLat - 1) * size_t(geoid.nLon)]) < 1e-9,
             "outside the grid the undulation is the nearest corner's, as geoid.ts clamps");
 }
+// 行政処分 and 1 日の終わり (② 02-2): sanctions.ts decideSanction's table, the day end's two steps, the
+// course, the days served, the save, the wording filled and the buttons drawn.
+void checkSanctions(const Catalog& catalog, const City& city) {
+    using enum Sanction::Kind;
+    const auto is = [](Sanction s, Sanction::Kind kind, int days, int shortened = 0, int years = 0) {
+        return s.kind == kind && s.days == days && s.shortened == shortened && s.years == years;
+    };
+    require(is(decideSanction(5, 0), None, 0) && is(decideSanction(6, 0), Suspension, 30, 29) &&
+                is(decideSanction(9, 0), Suspension, 60, 30) &&
+                is(decideSanction(12, 0), Suspension, 90, 45) &&
+                is(decideSanction(15, 0), Revocation, 0, 0, 1),
+            "without 前歴 6, 9 and 12 points suspend for 30, 60 and 90 days and 15 revoke for a year");
+    require(
+        is(decideSanction(4, 1), Suspension, 60, 30) && is(decideSanction(10, 1), Revocation, 0, 0, 2) &&
+            is(decideSanction(4, 2), Suspension, 150, 70) && is(decideSanction(5, 2), Revocation, 0, 0, 3) &&
+            is(decideSanction(3, 3), Suspension, 150, 70) && is(decideSanction(4, 3), Revocation, 0, 0, 3),
+        "前歴 lowers the thresholds and lengthens the 欠格期間 up to 3 years");
+    require(is(decideSanction(3, 7), Suspension, 150, 70) && is(decideSanction(4, 7), Revocation, 0, 0, 3),
+            "any 前歴 past 3 is judged as 3");
+    require(fill("{a} と {b}、{a}", {{"a", "x"}, {"b", "y"}}) == "x と y、x" && daysText(29) == "29 日" &&
+                yenText(12000) == "12,000 円",
+            "fill replaces every {name}, as i18n.t does, and the days and yen are written as the Web's");
+    const auto filledWords = {sanctionText(decideSanction(6, 0), 6, 0, false),
+                              sanctionText(decideSanction(15, 0), 15, 0, false),
+                              sanctionText(decideSanction(6, 0), 6, 0, true)};
+    bool whole = true;
+    for (const auto& text : filledWords)
+        whole = whole && !text.empty() && text.find('{') == string::npos;
+    for (const auto& row : dayRows(1234, 2, 9000, 6, 1))
+        whole = whole && row.value.find('{') == string::npos;
+    require(whole, "every {name} of the loaded wording is filled");
+    const auto rows = dayRows(1234, 2, 9000, 6, 1);
+    require(rows.size() == 4 && rows[0].value == "1.2 km" &&
+                rows[1].value == "2 件（検挙 2 件・未検挙 0 件）" && rows[2].value == "9,000 円" &&
+                rows[3].value == "6 点（前歴 1 回）",
+            "今日の記録 reads as the Web's #day-stats, every ticket 検挙");
+    require(sanctionText(decideSanction(6, 0), 6, 0, false)
+                    .starts_with("免許停止 30 日（累積 6 点・前歴 0 回）") &&
+                sanctionText(Sanction{Suspension, 1, 0, 0}, 6, 0, true) ==
+                    "講習を受けました。免許停止は 1 日になりました。",
+            "the suspension and the course read as ja.ts dayEnd.suspension and dayEnd.courseTaken");
+    require(licenceLine(5, 0, 0, true).empty() && licenceLine(5, 0, 0, false) == "安全運転を続けましょう" &&
+                licenceLine(4, 1, 0, true) == "免許停止の対象" && licenceLine(4, 1, 0, false) == "免許停止" &&
+                licenceLine(10, 1, 0, true) == "免許取消の対象" &&
+                licenceLine(10, 1, 0, false) == "免許取消" &&
+                licenceLine(0, 1, 29, true) == "免許停止中　あと 29 日" &&
+                licenceLine(20, 1, 29, false) == "免許停止中　あと 29 日",
+            "the HUD's plate and 走行記録's line follow the table with 前歴 and give the days left while "
+            "suspended");
+
+    // 6 points: 1 日の終わり, then 翌日へ carries the suspension out and serves its first day.
+    const auto dayAt = [&](int points, bool course) {
+        auto game = std::make_unique<Game>(catalog, city);
+        game->record.points = points;
+        game->action(Action::NextDay);
+        if (course)
+            game->action(Action::Course);
+        return game;
+    };
+    {
+        LogCapture logs;
+        auto game = dayAt(6, false);
+        require(game->screen == Screen::DayEnd && is(game->pending, Suspension, 30, 29) && game->days == 0,
+                "ending the day at 6 points shows 1 日の終わり with a 30-day suspension pending");
+        game->action(Action::Back);
+        game->action(Action::Pause);
+        require(game->screen == Screen::DayEnd, "neither Esc nor a pause leaves 1 日の終わり");
+        game->action(Action::NextDay);
+        require(game->screen == Screen::Title && game->record.suspendedDays == 29 &&
+                    game->record.prior == 1 && game->record.points == 0 && !game->pending.any() &&
+                    game->days == 1,
+                "翌日へ carries out the suspension, serves one day of it and clears the points");
+        const auto ended = logs.rows("day_end");
+        const auto carried = logs.rows("sanction");
+        require(ended.size() == 1 && ended[0].at("points") == 6 && ended[0].at("sanction") == "suspension" &&
+                    carried.size() == 1 && carried[0].at("suspendedDays") == 30 &&
+                    carried[0].at("course") == false && carried[0].at("prior") == 1,
+                "day_end and sanction are logged with the Web's fields");
+        for (int i = 0; i < 31; ++i) {
+            game->action(Action::NextDay);
+            game->action(Action::NextDay);
+        }
+        require(game->record.suspendedDays == 0 && game->record.prior == 1,
+                "a day of suspension is served each day and the count stops at 0");
+    }
+    {
+        LogCapture logs;
+        auto game = dayAt(6, true);
+        require(is(game->pending, Suspension, 1, 0) && game->courseTaken,
+                "the course takes 29 days off the 30");
+        game->action(Action::Course);
+        require(game->pending.days == 1, "the course is taken once");
+        game->action(Action::NextDay);
+        require(game->record.suspendedDays == 0 && game->record.prior == 1 && game->record.points == 0,
+                "a 1-day suspension after the course is served by the next day");
+        const auto carried = logs.rows("sanction");
+        require(carried.size() == 1 && carried[0].at("course") == true && carried[0].at("suspendedDays") == 1,
+                "sanction logs the course taken and the 1 day it left (the Mac's, not the Web's false)");
+    }
+    {
+        // 反則金など is the day's: the fines of earlier days stay in record.fines alone.
+        Game game(catalog, city);
+        game.record.fines = 50000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 9000;
+        game.tickets.push_back(Ticket{});
+        game.tickets.back().fine = 6000;
+        const auto rows = game.dayRecord();
+        require(rows[1].value.starts_with("2 件") && rows[2].value == "15,000 円",
+                "今日の記録 counts and sums today's tickets, not every day's fines");
+    }
+    {
+        auto game = dayAt(5, false);
+        require(game->screen == Screen::DayEnd && !game->pending.any(), "5 points bring no 処分");
+        game->action(Action::Course);
+        require(!game->courseTaken, "without a suspension there is no course to take");
+        game->action(Action::NextDay);
+        require(game->record.points == 5 && game->record.prior == 0,
+                "points below a 処分 carry over to the next day");
+    }
+    {
+        auto game = dayAt(15, false);
+        require(is(game->pending, Revocation, 0, 0, 1), "15 points revoke the licence for a year");
+        game->action(Action::NextDay);
+        require(game->record.suspendedDays == 364, "a revocation keeps the car out of reach for 365 days");
+    }
+
+    // The buttons of 1 日の終わり: 翌日へ always, the course with a suspension only, disabled once taken.
+    const auto buttonsOn = [&](const Game& game) {
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        std::map<Action, int> count;
+        for (const auto& b : ui.regions())
+            ++count[b.action];
+        return count;
+    };
+    {
+        auto suspension = dayAt(6, false);
+        auto drawn = buttonsOn(*suspension);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 1 && drawn[Action::Back] == 0,
+                "a suspension offers the course and 翌日へ, and no 戻る");
+        suspension->action(Action::Course);
+        drawn = buttonsOn(*suspension);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0,
+                "once taken the course cannot be pressed");
+        const auto none = dayAt(5, false);
+        drawn = buttonsOn(*none);
+        require(drawn[Action::NextDay] == 1 && drawn[Action::Course] == 0, "without a 処分 only 翌日へ");
+    }
+
+    // day_end_drawn: once each time 1 日の終わり opens, not at each of its 30 Hz redraws, and again for the
+    // next one though no time has passed between them.
+    {
+        LogCapture logs;
+        Game game(catalog, city);
+        game.record.points = 6;
+        Overlay ui;
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        game.action(Action::NextDay);
+        ui.draw(game, 1920, 1080);
+        const auto drawn = logs.rows("day_end_drawn");
+        require(drawn.size() == 2 && drawn[0].at("sanction") == "suspension" &&
+                    drawn[1].at("sanction") == "none" && drawn[0].contains("durationUs"),
+                "day_end_drawn is logged once per day end, with its 処分 and the time it took");
+    }
+
+    // A double click on 今日の運転を終える: its second half lands on 1 日の終わり's 翌日へ, laid where that
+    // button was, and must not carry the 処分 out before the page is read.
+    {
+        Game game(catalog, city);
+        game.action(Action::Start);
+        game.record.points = 6;
+        game.action(Action::Stats);
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        const auto canvas = ui.canvas();
+        const auto at = [&](Action action) {
+            const auto& buttons = ui.regions();
+            const auto b = std::find_if(buttons.begin(), buttons.end(),
+                                        [&](const Button& button) { return button.action == action; });
+            require(b != buttons.end(), "the button is drawn");
+            return std::pair{b->bounds.midX() / canvas.w, b->bounds.midY() / canvas.h};
+        };
+        const auto [u, v] = at(Action::NextDay);
+        ui.activate(game, u, v);
+        require(game.screen == Screen::DayEnd, "今日の運転を終える opens 1 日の終わり");
+        ui.activate(game, u, v);
+        ui.draw(game, 1920, 1080);
+        const auto [nextU, nextV] = at(Action::NextDay);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::DayEnd && game.pending.any() && game.record.prior == 0,
+                "a click right after it opens, on the old buttons or the new, carries nothing out");
+        game.update(Game::dayEndSettleS + .1f);
+        ui.draw(game, 1920, 1080);
+        const auto [courseU, courseV] = at(Action::Course);
+        ui.activate(game, courseU, courseV);
+        ui.activate(game, nextU, nextV);
+        require(game.screen == Screen::Title && game.record.prior == 1 && game.record.suspendedDays == 0,
+                "once settled its buttons are pressed: the course, then 翌日へ");
+    }
+
+    // A suspended driver: told at 発進, and asked twice before getting in.
+    {
+        Game game(catalog, city);
+        game.record.suspendedDays = 29;
+        game.action(Action::Start);
+        require(game.notice == "免許停止中（あと 29 日）。今日はタクシーか歩きで出かけましょう",
+                "発進 while suspended tells toast.suspendedToday");
+        game.walking = true;
+        game.foot = game.driver.car.p + Point{1, 0};
+        game.action(Action::Door);
+        require(game.walking && game.notice.starts_with("免許停止中です（あと 29 日）") &&
+                    game.notice.ends_with("もう一度 Q"),
+                "the first press warns of 無免許運転 with the door's key and leaves the driver outside");
+        game.action(Action::Door);
+        require(!game.walking, "a second press within the warning gets in");
+        game.walking = true;
+        game.notice.clear();
+        game.menuTime += sanction::suspendedAskS + .1f;
+        game.action(Action::Door);
+        require(game.walking && game.notice.starts_with("免許停止中です（あと 29 日）"),
+                "past the warning's time the next press is warned again");
+    }
+
+    // Saved and restored: 前歴 and the days left; a save from before them reads none.
+    {
+        const auto folder = fs::temp_directory_path() / ("tod-sanction-" + std::to_string(::getpid()));
+        fs::remove_all(folder);
+        fs::create_directories(folder);
+        const auto path = folder / "drive.json";
+        Game before(catalog, city);
+        before.record.prior = 2;
+        before.record.suspendedDays = 88;
+        before.record.points = 3;
+        before.save(path);
+        Game after(catalog, city);
+        after.restore(path);
+        require(after.record.prior == 2 && after.record.suspendedDays == 88 && after.record.points == 3,
+                "前歴 and the days of suspension come back from the save");
+        std::ofstream(path) << R"({"version": 1, "points": 4})";
+        Game old(catalog, city);
+        old.record.prior = 9;
+        old.restore(path);
+        require(old.record.points == 4 && old.record.prior == 0 && old.record.suspendedDays == 0,
+                "a save from before the 行政処分 has no 前歴 and no suspension");
+        fs::remove_all(folder);
+    }
+}
+// 判子 (stamp.ts, style.css): the Web's names, places, slam, fade and thud, the menu clock it runs on,
+// the face it is set in, and that it is drawn over the page.
+void checkStamps(const Catalog& catalog, const City& city) {
+    require(
+        shortLabel("信号無視（赤色等）") == "信号無視" && shortLabel("右折禁止違反") == "右折禁止違反" &&
+            shortLabel(" 通行区分（左側）違反（逆走） ") == "通行区分違反" &&
+            shortLabel("免許（仮") == "免許（仮",
+        "shortLabel drops each bracketed qualifier and trims, an unclosed bracket kept as /（.*?）/g does");
+    require(grouped(12000) == "12,000" && grouped(900) == "900" && grouped(1234567) == "1,234,567",
+            "the 放置違反金's sum is written with thousands separators, as toLocaleString");
+    const auto place = [](int n, float dx, float dy, float angle) {
+        const auto p = stampPlace(n);
+        return p.dx == dx && p.dy == dy && p.angleDeg == angle;
+    };
+    require(place(0, -110, -60, -14) && place(1, 27, 29, -13) && place(2, -56, -2, -12),
+            "successive seals land where the Web's land (stamp.ts stampPlace)");
+    const auto near = [](float a, float b) { return std::abs(a - b) < .01f; };
+    const auto at = [](float age, bool severe = false) { return stampPose(age, severe); };
+    require(near(at(0).scale, 2.6f) && near(at(0).opacity, 0),
+            "a seal starts large and unseen (stamp-slam 0 %)");
+    require(near(at(.112f).scale, .94f) && near(at(.112f).opacity, 1),
+            "it reaches the paper at 35 % of the 0.32 s slam, a little small and whole");
+    require(near(at(.32f).scale, 1) && near(at(.32f).opacity, .92f), "it rests at its size and at 0.92");
+    require(near(at(2.2f).opacity, .92f) && at(2.6f).opacity < .92f && at(2.6f).opacity > 0 &&
+                at(3).opacity == 0 && at(2.99f).opacity < .05f,
+            "a seal fades from 2.2 s and is gone at 3 s");
+    require(near(at(3.6f, true).opacity, .92f) && at(4, true).opacity < .92f && at(4.4f, true).opacity == 0,
+            "a severe seal stays to 3.6 s and is gone at 4.4 s");
+    require(stampPose(0, false, true).scale == 1 && stampPose(0, false, true).opacity == 1 &&
+                stampPose(2.6f, false, true).opacity < 1,
+            "with reduced motion a seal appears at once and still fades");
+    require(stampShake(-.01f) == Point{} && stampShake(.22f) == Point{} && near(stampShake(.055f).x, 3) &&
+                near(stampShake(.055f).z, 4) && near(stampShake(.11f).x, -3),
+            "the view shakes through the stamp-shake keyframes for 0.22 s after the landing");
+    float loud = 0, loudSevere = 0;
+    bool finite = true;
+    for (int i = 0; i < 12000; ++i) {
+        const float t = float(i) / 48000, normal = stampThud(t, false, 0), severe = stampThud(t, true, 0);
+        finite =
+            finite && std::isfinite(normal) && std::isfinite(severe) && std::isfinite(stampThud(t, true, 1));
+        loud = std::max(loud, std::abs(normal));
+        loudSevere = std::max(loudSevere, std::abs(severe));
+    }
+    require(finite && loudSevere > loud && loud > .3f && loud <= .6f,
+            "the thud is finite and a severe one strikes harder (gain 0.9 against 0.6)");
+    require(stampThud(.25f, true, 1) == 0 && stampThud(.3f, false, 1) == 0 && stampThud(-.01f, false, 1) == 0,
+            "the thud is silent from the oscillator's stop at 0.25 s");
+
+    Game game(catalog, city);
+    game.screen = Screen::Paused;
+    game.stamp(stampRules::violationWord, "信号無視");
+    game.stamp(stampRules::parkingTagWord, stampRules::noParkingWord);
+    require(game.stamps.size() == 2 && game.stampCount == 2 && game.stamps[0].main == "信号無視" &&
+                game.stamps[0].sub.empty() && game.stamps[1].main == "確認標章" &&
+                game.stamps[1].sub == "駐車禁止場所" && game.stamps[1].index == 1,
+            "a violation is stamped with its own name alone; any other seal keeps its small line");
+    for (int i = 0; i < 29; ++i)
+        game.update(.1f);
+    require(game.stamps.size() == 2, "the seals stay until their 3 s are up");
+    for (int i = 0; i < 2; ++i)
+        game.update(.1f);
+    require(game.stamps.empty() && game.stampCount == 2,
+            "paused, the menu clock still carries the seals to their end and removes them");
+
+    require(sealFontName() == "HiraMinProN-W6", "the seal is set in ヒラギノ明朝 W6");
+    require(
+        !resolvedFontName("TokyoOpenDrive-NoSuchFace").empty() &&
+            resolvedFontName("TokyoOpenDrive-NoSuchFace") != "TokyoOpenDrive-NoSuchFace",
+        "CoreText substitutes a face it does not have, so the resolved name is what tells the seal's face");
+
+    // Drawn over the page: a road with the HUD off draws nothing else in red.
+    game.screen = Screen::Road;
+    game.prefs.hud = false;
+    constexpr int width = 1100, height = 860;
+    vector<uint8_t> pixels(size_t(width) * height * 4);
+    const auto reds = [&] {
+        Overlay ui;
+        ui.draw(game, width, height, false, pixels.data(), size_t(width) * 4);
+        int count = 0;
+        for (int y = height / 2 - 250; y < height / 2 + 250; ++y)
+            for (int x = width / 2 - 350; x < width / 2 + 350; ++x) {
+                const auto* p = &pixels[(size_t(y) * width + x) * 4];
+                count += p[3] > 100 && p[0] > 120 && p[1] < 60 && p[2] < 60;
+            }
+        return count;
+    };
+    require(reds() == 0, "without a seal no red is drawn there");
+    game.stamp(stampRules::violationWord, "信号無視");
+    game.stamps.back().born -= 1;
+    require(reds() > 1500, "a resting seal draws its red frame and word around the centre");
+
+    // Another game's seal under the same number, drawn by the same Overlay (the API's reset makes a new
+    // Game and keeps the Overlay): it shows its own words, as an Overlay that never saw the first.
+    Game other(catalog, city);
+    other.screen = Screen::Road;
+    other.prefs.hud = false;
+    other.stamp(stampRules::violationWord, "携帯電話使用等");
+    other.stamps.back().born = game.stamps.back().born;
+    other.stamps.back().index = game.stamps.back().index;
+    other.menuTime = game.menuTime;
+    const size_t pitch = size_t(width) * 4;
+    vector<uint8_t> first(pixels.size()), kept(pixels.size()), fresh(pixels.size());
+    Overlay shared;
+    shared.draw(game, width, height, false, first.data(), pitch);
+    shared.draw(other, width, height, false, kept.data(), pitch);
+    Overlay unseen;
+    unseen.draw(other, width, height, false, fresh.data(), pitch);
+    require(kept == fresh && kept != first,
+            "a seal is drawn from its own picture, not one kept for another seal of the same number");
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -4765,6 +5134,8 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkFarGround(catalog, city);
     checkCockpitCamera(catalog, city);
     checkPlay(catalog, city);
+    checkStamps(catalog, city);
+    checkSanctions(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);
@@ -4824,6 +5195,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The 袖看板's checks alone, for working on them.
+    if (option == "--check-signboards") {
+        checkSignboards(catalog, Assets(catalog));
+        Trace::end(0);
+        return 0;
+    }
     if (measuring) {
         if (offline)
             measureOfflineRoutes(catalog);
@@ -4854,6 +5231,7 @@ int main(int argc, char** argv) try {
     checkFarLights(catalog);
     checkFarStreamReplay(catalog);
     checkFarStreamRing(catalog);
+    checkGround(catalog);
     checkSkylinePrune();
     checkSkylineReplay(catalog);
     checkSkylineMemory();
@@ -4868,10 +5246,12 @@ int main(int argc, char** argv) try {
     checkWipers();
     checkRainRate();
     checkRainGlass();
+    checkPursuit(catalog);
     checkGlassWiring(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
     checkTreeModels(assets);
+    checkGroundSurface(catalog, assets.textures);
     {
         Placement display{};
         for (const string model : {"GoodsFruit", "GoodsWagon"}) {
@@ -4931,6 +5311,7 @@ int main(int argc, char** argv) try {
     checkPoleCity(catalog);
     checkChainSpots(catalog, assets);
     checkRooftops(catalog, assets);
+    checkSignboards(catalog, assets);
     checkExpresswaySpots(catalog);
     checkExpresswayWarp(catalog);
     checkRampJoin(catalog);

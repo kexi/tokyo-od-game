@@ -24,11 +24,19 @@ tokyo::City straightRoad(float width = 12);
 void measurePhysics(const tokyo::Catalog& catalog);
 void measureOfflineRoutes(const tokyo::Catalog& catalog);
 void checkRainGlass();
+// 警察's pure rules: stages, the law, the stop, the story, sight and the helicopter, and the ledger of
+// Game (Pursuit.cpp).
+void checkPursuit(const tokyo::Catalog& catalog);
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).
 void checkGraphics(const tokyo::Catalog& catalog);
 // The toolbar and the key table it reads its keycaps from (Settings.cpp).
 void checkToolbar(const tokyo::Catalog& catalog);
 void checkArrival(const tokyo::Catalog& catalog, const tokyo::City& city);
+// The aerial photo on the ground without the GPU: rules, window, mapping, pictures, state, fetch
+// (Ground.cpp).
+void checkGround(const tokyo::Catalog& catalog);
+// The city's ground's top is Terrain, laid out as the paving was (Ground.cpp).
+void checkGroundSurface(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
 // `firstTrip` of each departure on: the ones before are drawn and not driven.
@@ -40,6 +48,9 @@ void checkChainSpots(const tokyo::Catalog& catalog, const tokyo::Assets& assets)
 // The 屋上の設備: the Web's rules and plans from tests/fixtures/rooftops.json, the roof read from a
 // building, the decks they keep out of, the models and a City's Scene (Rooftops.cpp).
 void checkRooftops(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
+// The 袖看板: the Web's rules and plans from tests/fixtures/signboards.json, the walls turned outwards, the
+// decks, the shops, a City's plan, the faces' pages and the signs a Scene bakes (Signboards.cpp).
+void checkSignboards(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 void checkPoleCity(const tokyo::Catalog& catalog);
 // The expressway's named places and ramp chains from the shipped tiles (ExpresswaySpots.cpp).
 void checkExpresswaySpots(const tokyo::Catalog& catalog);

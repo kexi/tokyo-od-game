@@ -2,6 +2,10 @@
 #include "Game.hpp"
 #include "Optics.hpp"
 #include "Powertrain.hpp"
+#include "Pursuit.hpp"
+#include "StampRules.hpp"
+#include <algorithm>
+#include <utility>
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -86,30 +90,103 @@ string lawSpecKey(law::Kind kind) {
     return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
 }
 } // namespace
-void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
+void Game::stamp(const string& main, const string& detail, bool severe) {
+    const bool isViolation = main == stampRules::violationWord && !detail.empty();
+    stamps.push_back(
+        {isViolation ? detail : main, isViolation ? "" : detail, menuTime, stampCount++, severe});
+}
+const char* statusName(Ticket::Status status) {
+    switch (status) {
+    case Ticket::Status::Caught:
+        return "caught";
+    case Ticket::Status::Notice:
+        return "notice";
+    default:
+        return "uncaught";
+    }
+}
+const char* detectorName(Ticket::Detector by) {
+    switch (by) {
+    case Ticket::Detector::Spot:
+        return "spot";
+    case Ticket::Detector::Patrol:
+        return "patrol";
+    case Ticket::Detector::Accident:
+        return "accident";
+    case Ticket::Detector::Parking:
+        return "parking";
+    default:
+        return "none";
+    }
+}
+string statusText(const Ticket& ticket) {
+    namespace text = pursuit::text;
+    if (ticket.status == Ticket::Status::Notice)
+        return text::review_notice;
+    if (ticket.status != Ticket::Status::Caught)
+        return text::review_uncaught;
+    // violationReview.ts names the accident when nobody is recorded (v.by ?? "accident"). Spot has no
+    // Web word: 現認 is what the Web's comment calls a ticket on the spot (traffic.ts Detector).
+    const auto by = [&]() -> string {
+        switch (ticket.by) {
+        case Ticket::Detector::Spot:
+            return "現認";
+        case Ticket::Detector::Patrol:
+            return text::review_by_patrol;
+        case Ticket::Detector::Parking:
+            return text::review_by_parking;
+        default:
+            return text::review_by_accident;
+        }
+    }();
+    return text::fill(text::review_caught, {{"by", by}});
+}
+void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
+    // Every violation is stamped as it happens (main.ts book); the notice below stays as well.
+    if (enter(ticket, cooldown, incidentMps, by))
+        stamp(stampRules::violationWord, shortLabel(ticket.name));
+}
+bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps,
+                 Ticket::Detector by) {
+    const int id = commit(ticket, cooldown, incidentMps);
+    if (!id)
+        return false;
+    cite(id, by);
+    say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
+            (ticket.criminal ? "　" + fineText(ticket)
+             : ticket.fine   ? "　" + fineText(ticket)
+                             : ""),
+        true, 5);
+    return true;
+}
+int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
-        return;
+        return 0;
     const string key = lawSpecKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
-        return;
+        return 0;
     violations[key] = seconds;
-    record.points += ticket.points;
-    record.fines += ticket.fine;
     // Resolving an impact may already have stopped or deflected the car.
     // Keep the speed at the event, even after the player drives away.
     const float kmh = incidentMps.value_or(driver.groundSpeed()) * 3.6f;
     auto booked = ticket;
     booked.seconds = seconds;
     booked.speedKmh = kmh;
+    booked.id = ++ticketCount;
+    booked.status = Ticket::Status::Uncaught;
+    booked.by = Ticket::Detector::None;
     tickets.push_back(booked);
-    say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
-            (ticket.criminal ? "　" + fineText(ticket)
-             : ticket.fine   ? "　" + fineText(ticket)
-                             : ""),
-        true, 5);
-    Json row = {{"kind", ticket.name}, {"law", key},      {"at", seconds}, {"points", ticket.points},
-                {"fine", ticket.fine}, {"town", address}, {"kmh", kmh},    {"limit", limit},
-                {"pilot", automatic}};
+    Json row = {{"kind", ticket.name},
+                {"law", key},
+                {"at", seconds},
+                {"points", ticket.points},
+                {"fine", ticket.fine},
+                {"town", address},
+                {"kmh", kmh},
+                {"limit", limit},
+                {"pilot", automatic},
+                {"ticketId", booked.id},
+                {"ticketStatus", statusName(booked.status)}};
     if (!ticket.detail.empty())
         row["detail"] = ticket.detail;
     if (ticket.signal) {
@@ -126,6 +203,94 @@ void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incid
                          {"sideM", record.sideM}};
     }
     log("violation", std::move(row));
+    return booked.id;
+}
+Ticket* Game::findTicket(int id) {
+    // The const lookup's record, which this Game owns and may change.
+    return const_cast<Ticket*>(std::as_const(*this).ticket(id));
+}
+const Ticket* Game::ticket(int id) const {
+    const auto it =
+        std::find_if(tickets.begin(), tickets.end(), [id](const Ticket& t) { return t.id == id; });
+    const bool found = id > 0 && it != tickets.end();
+    return found ? &*it : nullptr;
+}
+void Game::cite(int id, Ticket::Detector by) {
+    auto* entry = findTicket(id);
+    const bool counted = !entry || entry->status == Ticket::Status::Caught;
+    if (counted)
+        return;
+    entry->status = Ticket::Status::Caught;
+    entry->by = by;
+    record.points += entry->points;
+    record.fines += entry->fine;
+    log("violation_cited", {{"ticketId", id},
+                            {"kind", entry->name},
+                            {"law", lawSpecKey(entry->kind)},
+                            {"by", detectorName(by)},
+                            {"via", "spot"},
+                            {"points", entry->points},
+                            {"totalPoints", record.points}});
+}
+void Game::noticeTicket(int id, Ticket::Detector by) {
+    auto* entry = findTicket(id);
+    const bool open = entry && entry->status == Ticket::Status::Uncaught;
+    if (!open)
+        return;
+    entry->status = Ticket::Status::Notice;
+    entry->by = by;
+    log("violation_noticed", {{"ticketId", id},
+                              {"kind", entry->name},
+                              {"law", lawSpecKey(entry->kind)},
+                              {"by", detectorName(by)}});
+}
+bool Game::toCriminal(int id, const string& why) {
+    auto* entry = findTicket(id);
+    // A 反則金 to lose: not a points-only record (座席ベルト), nor one already criminal.
+    const bool penalty = entry && entry->fine > 0 && !entry->criminal;
+    if (!penalty)
+        return false;
+    if (entry->status == Ticket::Status::Caught)
+        record.fines -= entry->fine;
+    // The Web's fine: null, which the Mac's Ticket says as criminal with no fine.
+    entry->fine = 0;
+    entry->criminal = true;
+    entry->procedure = why;
+    return true;
+}
+void Game::absorb(std::span<const int> ids, int into) {
+    // The Web passes the absorbing record itself and its caller stops on none (pursuitDirector.ts); an id
+    // may be 0 (commit's "nothing recorded"), and taking the points off without an absorbedBy would lose
+    // them.
+    const bool known = ticket(into) != nullptr;
+    if (!known)
+        return;
+    for (const int id : ids) {
+        auto* entry = findTicket(id);
+        const bool skipped = !entry || id == into || entry->absorbedBy != 0;
+        if (skipped)
+            continue;
+        if (entry->status == Ticket::Status::Caught) {
+            record.points -= entry->points;
+            record.fines -= entry->fine;
+        }
+        entry->points = 0;
+        // traffic.ts absorb leaves fine: null, which decideDisposal reads as criminal; so does criminal.
+        entry->fine = 0;
+        entry->criminal = true;
+        entry->absorbedBy = into;
+    }
+}
+int Game::uncaught() const {
+    return int(std::count_if(tickets.begin(), tickets.end(),
+                             [](const Ticket& t) { return t.status == Ticket::Status::Uncaught; }));
+}
+int Game::pendingPoints() const {
+    int sum = 0;
+    for (const auto& t : tickets)
+        if (t.status == Ticket::Status::Notice)
+            sum += t.points;
+    return sum;
 }
 SignalRecord Game::signalRecord(const SignalSample& sample) const {
     SignalRecord record;
@@ -363,6 +528,9 @@ void Game::checkParked() {
         return;
     case ParkingPatrol::Event::Ticketed:
         penalty = leftCar.ban;
+        // main.ts stamps the 確認標章 as the patrol puts it on the car, before the driver is back.
+        stamp(stampRules::parkingTagWord,
+              penalty == law::Kind::parkingNoStop ? stampRules::noStoppingWord : stampRules::noParkingWord);
         say(law::parkingTicketedToast, true, 6);
         return;
     }
@@ -403,7 +571,12 @@ void Game::checkPhone() {
         book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
 }
 void Game::checkRules() {
-    if (!prefs.rules || walking || inTaxi()) {
+    // main.ts isDriving leaves out a suspended licence: none of the street and cabin rules below are
+    // judged then, while the phone and accidents (booked outside this) still are. Why not keep judging
+    // them as a stricter Mac: every point booked while suspended decides a new 処分 at the day's end,
+    // whose days replace (never add to) those still to serve (knowledge/mac-licence-sanctions.md).
+    const bool suspended = record.suspendedDays > 0;
+    if (!prefs.rules || walking || inTaxi() || suspended) {
         streetLaw.reset();
         // A lane or heading read before the checks stopped would be compared with one read after.
         segmentLaw.reset();
@@ -946,10 +1119,10 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
         return;
     }
     constexpr float cooldown = law::accidentCooldownMs / 1000;
-    book(charge(law::Kind::safeDriving), cooldown, own);
+    book(charge(law::Kind::safeDriving), cooldown, own, Ticket::Detector::Accident);
     if (!person)
         return;
-    book(injuryTicket(victim * 3.6f), cooldown, own);
+    book(injuryTicket(victim * 3.6f), cooldown, own, Ticket::Detector::Accident);
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;
@@ -1231,6 +1404,9 @@ void Game::tick(float dt) {
 }
 void Game::update(float elapsed) {
     menuTime += elapsed;
+    // On menuTime, which runs on every screen: the phone pauses the game right after it books, and
+    // `seconds` would hold its seal on the screen.
+    std::erase_if(stamps, [this](const Stamp& s) { return menuTime - s.born >= stampGone(s.severe); });
     if (screen == Screen::Replay) {
         replayTime += elapsed;
         if (replayTime * 10 >= replay.size())

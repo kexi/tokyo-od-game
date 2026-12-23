@@ -33,6 +33,7 @@ import { isExpresswayClass, parseOrbis, type OrbisEntry, type OrbisSign } from "
 import { dayKey, planPortable, type GameDay, type School } from "./portableOrbis";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import { sharedDraco } from "../render/draco";
+import { wearPortable, weatherOrbis } from "./propWear";
 import { isExpressway as isExpresswayRoad } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { retireObject } from "../render/retire";
@@ -478,6 +479,7 @@ export class OrbisDevices {
 
   private async loadModel(): Promise<void> {
     const gltf = await this.loader().loadAsync(`${import.meta.env.BASE_URL}models/orbis.glb`);
+    weatherOrbis(gltf.materials);
     const part = partsOf(gltf.scene, "orbis.glb");
     const extras = gltf.scene.getObjectByName("Orbis")?.userData ?? {};
     const sign = part("WarningSign");
@@ -510,6 +512,7 @@ export class OrbisDevices {
   private async loadPortableModel(): Promise<void> {
     try {
       const gltf = await this.loader().loadAsync(`${import.meta.env.BASE_URL}models/portable_orbis.glb`);
+      wearPortable(gltf.materials);
       const part = partsOf(gltf.scene, "portable_orbis.glb");
       const lens = part("PortableLens")[0].geometry;
       lens.computeBoundingBox();

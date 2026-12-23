@@ -22,6 +22,7 @@ import { warn } from "../log";
 import { animateHuman, disposeHuman, type HumanModel } from "../world/human";
 import { phasePerMetre } from "../world/gait";
 import { createOfficer, dressFor, loadOfficerModels, type OfficerKind } from "../world/officer";
+import { wearBoard, wearCheckpoint, wearHeli } from "../world/propWear";
 import { leftOf } from "../world/roads";
 import type { StoryPanel } from "./arrestStory";
 import { ART_H, ART_W, drawPanel, type ArtWords } from "./storyArt";
@@ -54,9 +55,13 @@ export const HELI = {
   speed: 50, // m/s at most
   from: 650, // m further ahead (and up) when it is called in
   arrive: 40, // m from its station: on station
+  approach: 0.6, // 1/s: the speed it wants per metre still to go
+  ease: 1.5, // 1/s: how fast its velocity turns toward that
 } as const;
 const ROTOR_HZ = 4.6; // main rotor revolutions a second (the tail turns 5× as fast)
 const SPOT_RADIUS = 7; // m: the searchlight's pool on the street
+/** A heading shorter than this (squared) is none: the helicopter keeps station along +z. */
+const STILL_HEADING_SQ = 1e-6;
 
 type HeliParts = {
   root: Group;
@@ -81,12 +86,14 @@ export async function loadPursuitModels(): Promise<void> {
       g.scene.traverse((o) => {
         if (o instanceof Mesh) o.castShadow = true;
       });
+      wearHeli(g.materials);
       heliTemplate = g.scene;
     })
     .catch((error: unknown) => warn("heli_model_failed", { error: String(error) }));
   const props = loader
     .loadAsync(`${import.meta.env.BASE_URL}models/checkpoint.glb`)
     .then((g) => {
+      wearCheckpoint(g.materials);
       const map = new Map<string, Object3D>();
       for (const name of ["Cone", "ConeBar", "Baton", "Sign", "Lamp"]) {
         const o = g.scene.getObjectByName(name);
@@ -184,7 +191,7 @@ export function heliStation(
   out = new Vector3(),
 ): Vector3 {
   const f = new Vector3(forward.x, 0, forward.z);
-  if (f.lengthSq() < 1e-6) f.set(0, 0, 1);
+  if (f.lengthSq() < STILL_HEADING_SQ) f.set(0, 0, 1);
   f.normalize();
   const side = HELI.sway * Math.sin(t * HELI.swayRate);
   return out.set(
@@ -200,9 +207,9 @@ export function heliStation(
  */
 export function stepHeli(pos: Vector3, velocity: Vector3, desired: Vector3, dt: number): number {
   const toGo = desired.clone().sub(pos);
-  const want = toGo.clone().multiplyScalar(0.6);
+  const want = toGo.clone().multiplyScalar(HELI.approach);
   if (want.length() > HELI.speed) want.setLength(HELI.speed);
-  velocity.lerp(want, Math.min(1, dt * 1.5));
+  velocity.lerp(want, Math.min(1, dt * HELI.ease));
   pos.addScaledVector(velocity, dt);
   return desired.distanceTo(pos);
 }
@@ -460,7 +467,9 @@ class Checkpoint {
         const list = [o.material].flat() as Material[];
         const mapped = list.map((m) => {
           if (m.name !== "SignFace") return m;
-          return new MeshStandardMaterial({ map: signTexture(), roughness: 0.6 });
+          const face = new MeshStandardMaterial({ map: signTexture(), roughness: 0.6 });
+          wearBoard(face);
+          return face;
         });
         o.material = Array.isArray(o.material) ? mapped : mapped[0];
       });

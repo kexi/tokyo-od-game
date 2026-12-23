@@ -1,4 +1,5 @@
 import { Group, Mesh, MeshStandardMaterial, SpotLight, type Material, type Object3D } from "../gpu";
+import { wearFittings } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { CAR_RIDE_HEIGHT, WHEEL_LAYOUT } from "../physics/carBody";
 import rules from "../physics/vehicleRules.json";
@@ -54,6 +55,7 @@ let templates: Templates | null = null;
 export async function loadCarModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/car.glb`);
+  for (const m of gltf.materials) wearFittings(m);
   const find = (name: string) => {
     const o = gltf.scene.getObjectByName(name);
     if (!o) throw new Error(`car.glb has no ${name}`);

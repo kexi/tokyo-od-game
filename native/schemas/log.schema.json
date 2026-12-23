@@ -4,6 +4,44 @@
   "type": "object",
   "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
   "properties": {
+    "distanceM": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Metres driven today, rounded (day_end)."
+    },
+    "violations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Violations booked today (day_end)."
+    },
+    "caught": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of today's violations, those 検挙 (day_end): all of them while every ticket is booked at once."
+    },
+    "notices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "出頭通知書 that came by post at the day's end (day_end)."
+    },
+    "sanction": {
+      "enum": ["none", "suspension", "revocation"],
+      "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
+    },
+    "suspendedDays": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Days of suspension to serve once the 行政処分 is carried out (sanction)."
+    },
+    "course": {
+      "type": "boolean",
+      "description": "Whether the 停止処分者講習 shortened the suspension (sanction)."
+    },
+    "prior": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "前歴 after the 行政処分 was carried out (sanction)."
+    },
     "judged": {
       "type": "integer",
       "minimum": 0,
@@ -150,6 +188,88 @@
       "type": "integer",
       "minimum": 0,
       "description": "Of them, the parts that would stand in or under an expressway deck or a railway and are not drawn (rooftops_planned)."
+    },
+    "signedBuildings": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the 袖看板 rule gave signs that hang at least one column (signboards_placed)."
+    },
+    "signColumns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 hung round the City's centre (signboards_placed)."
+    },
+    "signPanels": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 hung round the City's centre, one a storey (signboards_placed)."
+    },
+    "signPanelsLit": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs whose shop is open at the City's hour, lit from inside at night (signboards_placed)."
+    },
+    "signsDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 baked into the scene's chunks, each with its shop's face (signboards_drawn)."
+    },
+    "signsLitDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs drawn lit from inside at night, their shop open at the City's hour (signboards_drawn)."
+    },
+    "signVertices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Vertices the 袖看板 and their arms add to the scene's chunks (signboards_drawn)."
+    },
+    "signSkipped": {
+      "type": "object",
+      "properties": {
+        "no-street": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "furniture": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wires": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["no-street", "narrow", "carriageway", "furniture", "wires", "deck"],
+      "additionalProperties": false,
+      "description": "Buildings that got fewer columns of 袖看板 than their rule asked for, by the last reason met (signboardPlan.ts SignSkip; signboards_placed)."
+    },
+    "signHidden": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 left out because a neighbouring building stands where the sign reaches (the Mac's own guard; signboards_placed)."
+    },
+    "signTwins": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (signboards_placed)."
+    },
+    "signOpenWalls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the rule gave 袖看板 left out because their walls do not close into rings turned outwards (signWalls isClosed; the Mac's walls are the vertical faces' feet; signboards_placed)."
     },
     "ts": {
       "type": "string",
@@ -682,6 +802,27 @@
     "kmh": {
       "type": "number"
     },
+    "ticketId": {
+      "description": "violation, violation_cited, violation_noticed: the ledger's id of the record, 1 on from the first of the run.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "ticketStatus": {
+      "description": "violation: the ledger's status as it was recorded (src/game/traffic.ts ViolationStatus).",
+      "enum": ["uncaught", "caught", "notice"]
+    },
+    "by": {
+      "description": "violation_cited, violation_noticed: who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road.",
+      "enum": ["none", "spot", "patrol", "accident", "parking"]
+    },
+    "via": {
+      "description": "violation_cited: on the spot, or by the post a 出頭通知書 came with.",
+      "enum": ["spot", "post"]
+    },
+    "totalPoints": {
+      "description": "violation_cited: the points caught so far, this one included.",
+      "type": "integer"
+    },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
       "type": "string"
@@ -899,6 +1040,14 @@
       "type": "boolean",
       "description": "Whether the toolbar shows every button in the wide columns (toolbar_drawn)."
     },
+    "seal": {
+      "type": "string",
+      "description": "The 判子's large word (stamp_drawn)."
+    },
+    "severe": {
+      "type": "boolean",
+      "description": "Whether the 判子 is the severe one, larger and longer on screen (stamp_drawn)."
+    },
     "slots": {
       "type": "integer",
       "minimum": 0,
@@ -932,7 +1081,48 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "The far ground's mesh and photos in memory (far_ground_ready)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded)."
+    },
+    "style": {
+      "enum": ["none", "photo", "plateau", "pattern"],
+      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed, ground_settled, ground_streamed)."
+    },
+    "missing": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "An aerial photo chunk's tiles that could not be had: the backing grey shows there (imagery_loaded)."
+    },
+    "eastRed": {
+      "type": "number",
+      "description": "Mean red of the aerial pattern's east part of a chunk seen from above (ground_verified)"
+    },
+    "westRed": { "type": "number", "description": "The same of its west part" },
+    "southGreen": { "type": "number", "description": "Mean green of its south part" },
+    "northGreen": { "type": "number", "description": "The same of its north part" },
+    "plainWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "A frame's executions and draws without the aerial photo (ground_verified)"
+    },
+    "laidWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same on the next frame with its pattern: more, the reflections' cube drawn again"
+    },
+    "plainLuma": {
+      "type": "number",
+      "description": "Mean luma of the view without the aerial photo (ground_verified)"
+    },
+    "laidLuma": { "type": "number", "description": "The same with its pattern" },
+    "asked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Aerial photo chunks the layer asked for while settling before a picture (ground_settled), or in the desktop's spell of loading in the background (ground_streamed)."
+    },
+    "uploadUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Time the renderer took to make the aerial photo chunks' textures of a spell of loading (ground_streamed)."
     },
     "photosFailed": {
       "type": "integer",
@@ -1907,6 +2097,26 @@
       "required": ["buttons", "wide", "durationUs"]
     },
     {
+      "properties": { "event": { "enum": ["stamp_drawn"] }, "level": { "const": "info" } },
+      "required": ["seal", "severe", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end"] }, "level": { "const": "info" } },
+      "required": ["distanceM", "violations", "caught", "notices", "points", "sanction"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
+      "required": ["sanction", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["sanction"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["suspension", "revocation"] }
+      },
+      "required": ["kind", "suspendedDays", "course", "prior"]
+    },
+    {
       "properties": {
         "event": {
           "enum": ["session_start"]
@@ -2095,6 +2305,28 @@
     {
       "properties": {
         "event": {
+          "enum": ["violation_cited"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by", "via", "points", "totalPoints"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["violation_noticed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["contact"]
         },
         "level": {
@@ -2182,6 +2414,74 @@
         }
       },
       "required": ["reason", "tilesFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "zoom", "x", "y", "tiles", "missing", "bytes", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "style", "zoom", "x", "y", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_settled"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_streamed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "uploadUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "chunks",
+        "samples",
+        "eastRed",
+        "westRed",
+        "southGreen",
+        "northGreen",
+        "plainLuma",
+        "laidLuma",
+        "plainWork",
+        "laidWork",
+        "backend",
+        "durationUs"
+      ]
     },
     {
       "properties": {
@@ -2634,7 +2934,8 @@
             "link_rejected",
             "link_listener_failed",
             "map_tile_skipped",
-            "chain_spot_skipped"
+            "chain_spot_skipped",
+            "signboard_shops_skipped"
           ]
         },
         "level": {
@@ -2975,6 +3276,39 @@
         "roofPartsHidden",
         "durationUs"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "buildings",
+        "signedBuildings",
+        "signColumns",
+        "signPanels",
+        "signPanelsLit",
+        "signSkipped",
+        "signHidden",
+        "signTwins",
+        "signOpenWalls",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["signsDrawn", "signsLitDrawn", "signVertices", "durationUs"]
     }
   ],
   "definitions": {

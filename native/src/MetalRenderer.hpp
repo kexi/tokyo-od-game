@@ -1,5 +1,6 @@
 #pragma once
 #include "Apple.hpp"
+#include "Ground.hpp"
 #include "Optics.hpp"
 #include "RainGlass.hpp"
 #include "Render.hpp"
@@ -24,8 +25,11 @@ struct Uniforms {
     F2 display;
     district::WindowRates windows;
     F4 car, travel, controls, cityGrid;
+    // The aerial photo's window: ground::Mapping's u and v, and x 1 with a photo drawn (Drive.metal
+    // groundCoord).
+    F4 groundU, groundV, groundMix;
 };
-static_assert(sizeof(Uniforms) == 224 && offsetof(Uniforms, windows) == 152);
+static_assert(sizeof(Uniforms) == 272 && offsetof(Uniforms, windows) == 152);
 struct Lighting {
     std::array<F4, 96> lamps;
     std::array<F4, 192> contacts;
@@ -102,6 +106,10 @@ struct Resources {
         const int level = optics::ghostLevelFrom(firstLevel);
         return level >= 0 ? points[size_t(level)].get() : sunSeen.get();
     }
+    // The aerial photo's texture of each slot of the window (Ground.hpp), noGround where a slot has none:
+    // every pass that draws the city binds all of them, so the shader validation finds no slot unbound.
+    Ref<MTL::Texture> noGround;
+    std::array<MTL::Texture*, ground::slots> groundTextures{};
     int samples = 1;
     // The side of `shadow` in texels: 画質 › 影's size, the last one drawn with when it is off.
     int shadowSize = graphics::defaultShadowMap;

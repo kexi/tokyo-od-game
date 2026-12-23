@@ -23,6 +23,7 @@ struct AtlasLayout {
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
 class AtlasTiles;
 struct ToolbarPicture;
+struct StampPictures;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -45,6 +46,14 @@ class Overlay {
     std::pair<float, float> atlasSize() const { return {atlas.w, atlas.h}; }
     // The 標準地図 tiles the map screens draw; none draws the play area alone.
     AtlasTiles* tiles = nullptr;
+    // macOS's 視差効果を減らす (the Web's prefers-reduced-motion): the seals neither slam nor shake.
+    bool still = false;
+    // A new Game under this Overlay (the API's reset): its seals and its 1 日の終わり are drawn and logged
+    // anew, even one that repeats the old game's to the moment.
+    void forgetGame() {
+        stampPictures.reset();
+        dayEndShown = false;
+    }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
     Rect canvas() const { return {0, 0, w, h}; }
@@ -61,7 +70,13 @@ class Overlay {
     float scale = 1;
     // The toolbar's buttons drawn once, until one of them changes (Overlay.cpp).
     std::shared_ptr<ToolbarPicture> toolbarPicture;
+    // The seals drawn once each (Overlay.cpp); stamp_drawn is logged as a seal is first drawn.
+    std::shared_ptr<StampPictures> stampPictures;
     int toolbarRedraws = 0;
+    // 1 日の終わり was drawn last time, so day_end_drawn is logged already: once each time it opens, as
+    // stamp_drawn. Why not key it by Game::dayEndAt: two day ends opened with no time between (a script,
+    // a reset) share it.
+    bool dayEndShown = false;
     struct Painter;
 };
 } // namespace tokyo

@@ -95,7 +95,7 @@ import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
-import { Stamps, shortLabel } from "./game/stamp";
+import { STAMP_WORDS, Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
@@ -124,6 +124,8 @@ import { OrbisDevices } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
+import { loadChainParts } from "./world/chainParts";
+import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
 import { classifyTurn, planRoute } from "./game/navigation";
@@ -295,6 +297,7 @@ import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
 import { LensFlare } from "./world/lensFlare";
+import { StreetAir } from "./world/streetAir";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
@@ -354,7 +357,7 @@ import { Darkroom } from "./game/darkroom";
 import { DueQueue } from "./game/frameSlices";
 import { frameStats, longFramesDuring, perf, round, watchFrames } from "./game/perf";
 import { adviceFor } from "./game/drivingTips";
-import { decideSanction } from "./game/sanctions";
+import { DAYS_PER_YEAR, decideSanction } from "./game/sanctions";
 import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
@@ -473,6 +476,8 @@ const categoryLabel = (id: string, fallback: string): string => {
 };
 /** "3 日" / "3 days" / "1 day": a count of days with its unit, for the slots that take one. */
 const daysText = (n: number) => i18n.t(n === 1 ? "hud.dayOne" : "hud.days", { n: formatNumber(n) });
+/** A suspended driver is warned on getting in; a second press within this long (ms) gets in. */
+const SUSPENDED_ASK_MS = 5000;
 /** "2 点" / "2 points" / "1 point". */
 const pointsCount = (n: number) => i18n.t(n === 1 ? "hud.pointOne" : "hud.points", { n: formatNumber(n) });
 
@@ -764,6 +769,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStreetGear(),
     loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
@@ -899,13 +905,21 @@ async function main(): Promise<void> {
   const bloom = new Bloom(renderer, () => bloomSettings(env.nightFactor, env.overcast));
   // レンズフレア: the sun's ghosts when the frame shows the sun (its probe reads the finished frame).
   const lensFlare = new LensFlare(renderer, scene, bloom);
+  // 光の筋と灯りのにじみ: the sun and the lamps in the air of the street.
+  const streetAir = new StreetAir(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(bloom, lensFlare, blur);
+  // air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
   const sunDir = new Vector3();
-  /** The sun for the lens flare, this frame (call before the frame is drawn). */
-  const placeFlare = () =>
+  /** The lights the street passes show, this frame (call before the frame is drawn). */
+  const placeLights = () => {
+    streetAir.update(camera, {
+      sun: env.sun,
+      hasShadows: renderer.shadowMap.enabled,
+      openness: env.openness,
+      headlamps: vehicle.headlights,
+    });
     lensFlare.update(camera, {
       direction: sunDir.copy(env.sun.position).sub(env.sun.target.position).normalize(),
       elevation: env.sunElevation,
@@ -913,6 +927,7 @@ async function main(): Promise<void> {
       color: env.sun.color,
       night: env.nightFactor,
     });
+  };
   const viewDir = new Vector3();
   let lastViewYaw = 0;
   cockpit.showOnDisplay(carNavi.canvas);
@@ -1967,7 +1982,10 @@ async function main(): Promise<void> {
     onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
-  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  if (!isChainSpotsOff) {
+    void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+    void loadChainParts().then((parts) => chainSpots.setModels(parts));
+  }
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);
@@ -4395,7 +4413,7 @@ async function main(): Promise<void> {
       return;
     }
     // Nothing physically stops a suspended driver; the law does. Ask twice.
-    if (law.state.suspended && performance.now() - unlicensedWarnedAt > 5000) {
+    if (law.state.suspended && performance.now() - unlicensedWarnedAt > SUSPENDED_ASK_MS) {
       unlicensedWarnedAt = performance.now();
       // The key from the layout (the hint said F, the phone's key, from before 乗降 moved to Q).
       toast(i18n.t("toast.suspendedWarn", { days: daysText(suspendedDays), key: doorKey() }), "#ff6b6b");
@@ -4821,7 +4839,7 @@ async function main(): Promise<void> {
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
     blur.stop();
-    placeFlare();
+    placeLights();
     composer.begin();
     composer.drawWorld(scene, camera, true);
     composer.street(true);
@@ -4925,7 +4943,7 @@ async function main(): Promise<void> {
     if (paused) {
       // Through the cockpit as in play: a plain render would leave the interior (its own layer) out.
       blur.stop();
-      placeFlare();
+      placeLights();
       cockpit.render(composer, renderer, scene, camera, false);
       composer.present();
       return;
@@ -5603,7 +5621,12 @@ async function main(): Promise<void> {
         if (record) law.notice(record, isPortable ? "orbisPortable" : "orbis");
         // The photo is a violation on record (book() stamps the others): its seal too.
         if (committed)
-          stamps.stamp("違反", shortLabel(committed.label), false, stampReading(committed.label));
+          stamps.stamp(
+            STAMP_WORDS.violation,
+            shortLabel(committed.label),
+            false,
+            stampReading(committed.label),
+          );
         flashScreen();
         social.note("orbis", env.now().getTime());
         log(
@@ -5692,8 +5715,8 @@ async function main(): Promise<void> {
       pendingParking = place === "noStopping" ? VIOLATIONS.parkingNoStop : VIOLATIONS.parking;
       const isNoStopping = place === "noStopping";
       stamps.stamp(
-        "確認標章",
-        isNoStopping ? "駐停車禁止場所" : "駐車禁止場所",
+        STAMP_WORDS.parkingTag,
+        isNoStopping ? STAMP_WORDS.noStopping : STAMP_WORDS.noParking,
         false,
         inPlayersWords(isNoStopping ? "stamp.reading.noStopping" : "stamp.reading.noParking"),
       );
@@ -6046,7 +6069,7 @@ async function main(): Promise<void> {
       size.y,
     );
     if (isDrawn) {
-      placeFlare();
+      placeLights();
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
@@ -6205,7 +6228,7 @@ async function main(): Promise<void> {
     const carPos = vehicle.position();
     // Every violation is stamped as it happens, caught or not: the seal says what the driver did;
     // whether anyone saw it is the notice's line (and the ticket's, later).
-    stamps.stamp("違反", shortLabel(booked.label), false, stampReading(booked.label));
+    stamps.stamp(STAMP_WORDS.violation, shortLabel(booked.label), false, stampReading(booked.label));
     input.pad.rumble("stamp");
     perf.time("violation.pursuit", () => pursuitDirector.onViolation(booked));
     perf.time("violation.police", () => {
@@ -6653,7 +6676,7 @@ async function main(): Promise<void> {
         );
         if (fled) {
           p.seen.push(fled);
-          stamps.stamp("違反", shortLabel(fled.label), false, stampReading(fled.label));
+          stamps.stamp(STAMP_WORDS.violation, shortLabel(fled.label), false, stampReading(fled.label));
         }
       }
       for (const r of p.seen) law.notice(r, "patrol");
@@ -6902,8 +6925,8 @@ async function main(): Promise<void> {
     if (pendingParking) {
       const order = law.chargeOwner(pendingParking, gameNow());
       stamps.stamp(
-        "放置違反金",
-        `${(order.fine ?? 0).toLocaleString()}円`,
+        STAMP_WORDS.parkingFine,
+        `${(order.fine ?? 0).toLocaleString()}${STAMP_WORDS.yen}`,
         false,
         inPlayersWords("stamp.reading.parkingFine", { fine: formatNumber(order.fine ?? 0) }),
       );
@@ -7849,7 +7872,7 @@ async function main(): Promise<void> {
   /** The 処分 is carried out: the licence is handed in, points cleared, and it becomes 前歴. */
   const executeSanction = (sanction: ReturnType<typeof decideSanction>, withCourse: boolean) => {
     if (sanction.kind === "suspension") suspendedDays = sanction.days - (withCourse ? sanction.shortened : 0);
-    else if (sanction.kind === "revocation") suspendedDays = 365 * sanction.years;
+    else if (sanction.kind === "revocation") suspendedDays = DAYS_PER_YEAR * sanction.years;
     prior++;
     law.state.points = 0;
     law.state.suspended = suspendedDays > 0;
@@ -8857,7 +8880,7 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
-          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // 標識の貫通のルール X1–X8 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
           // standing now: the decks everywhere, the buildings within `radius` of the car (their
           // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
           signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
@@ -8869,9 +8892,14 @@ async function main(): Promise<void> {
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
+                ...utilityPoles.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
+                ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,
+              streets: roadGraph ? { graph: roadGraph, kerb: control.kerb } : null,
+              railSlabsAt: (x, z) => railViaducts.slabsAt(x, z),
               world,
               colliders: buildings.tileColliders(),
               frame,
