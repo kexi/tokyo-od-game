@@ -50,7 +50,7 @@ import { GRAPHICS } from "../device";
 import type { GraphicsSettings } from "../graphics";
 import type { StreetPass } from "../render/frame";
 import { sceneExposure } from "../render/toneMap";
-import { alike, averageOffsets, metresAhead, offsetNode, SKY_DEPTH } from "./viewDepth";
+import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from "./viewDepth";
 
 /**
  * 隙間の陰 (ambient occlusion): the skylight that things standing close keep off each other — under a
@@ -88,9 +88,12 @@ const MAX_PIXELS = 90;
  * only part of the skylight, the sky's map the rest.
  */
 export const SUN_OVER_SKY = 0.82;
-/** Exposed light from which a pixel is taken to shine by itself (a lamp, a signal): no shade on it. */
-const SHINES_FROM = 1.5;
-const SHINES_FULL = 4;
+/**
+ * Exposed light from which a pixel is taken to shine by itself (a lamp, a signal: 1.0–3.8,
+ * world/bloom.ts): no shade on it. Sunlit white paint comes near it, and has next to no shade to lose.
+ */
+const SHINES_FROM = 1;
+const SHINES_FULL = 2.2;
 /**
  * How far (m) a thing must stand out of the surface before it holds the sky off, and from which it
  * does so wholly. The road's paint is drawn 2.5 cm above the asphalt (ribbon.ts PAINT_LIFT): with a
@@ -129,6 +132,17 @@ export function sunRatio(sun: number, sky: number): number {
  */
 export function leftOfLight(open: number, sunlight: number): number {
   return 1 - (STRENGTH * (1 - open)) / (1 + sunlight);
+}
+
+/**
+ * How far (0–1) a pixel of the frame shines by itself: what is bright, and the lamps that say so in
+ * the alpha (untonemapped.ts SHINES). A lamp a pixel or two across fills a part of its pixels only,
+ * but gives most of their light: a third of the pixel is taken as the whole.
+ */
+export function shiningNode(frame: V4, exposure: F): F {
+  const brightest = max(frame.r, max(frame.g, frame.b)).mul(exposure);
+  const marked = clamp(frame.a.sub(1).mul(3), 0, 1);
+  return max(smoothstep(SHINES_FROM, SHINES_FULL, brightest), marked);
 }
 
 function quadMaterial(name: string, fragment: V4): NodeMaterial {
@@ -258,29 +272,8 @@ export class ContactShade implements StreetPass {
     return Fn(() => {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
-      // The four pixels of the march round this one, by how near they are on the picture and in depth.
-      const count = screenSize.div(this.divisor);
-      const at = screenUV.mul(count).sub(0.5).toVar();
-      const corner = floor(at).toVar();
-      const part = fract(at).toVar();
-      const sum = vec2(0, 0).toVar();
-      for (const [dx, dy] of [
-        [0, 0],
-        [1, 0],
-        [0, 1],
-        [1, 1],
-      ]) {
-        const texel = this.smoothTexture
-          .sample(corner.add(vec2(dx + 0.5, dy + 0.5)).div(count))
-          .level(float(0))
-          .toVar();
-        const near = (dx ? part.x : part.x.oneMinus()).mul(dy ? part.y : part.y.oneMinus());
-        const weight = near.add(1e-3).mul(alike(texel.w, here).add(1e-4));
-        sum.addAssign(vec2(texel.r, 1).mul(weight));
-      }
-      const left = sum.x.div(max(sum.y, 1e-6));
-      const brightest = max(base.r, max(base.g, base.b)).mul(this.exposure);
-      const shining = smoothstep(SHINES_FROM, SHINES_FULL, brightest);
+      const left = fromMarch(this.smoothTexture, here, this.divisor).r;
+      const shining = shiningNode(base as V4, this.exposure);
       return vec4(base.rgb.mul(mix(left, 1, shining)), base.a);
     })() as V4;
   }

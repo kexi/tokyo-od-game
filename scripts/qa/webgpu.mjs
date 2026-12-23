@@ -310,6 +310,60 @@ async function checkContactShade() {
   return results;
 }
 
+/** A lit lamp in the shade of its street keeps its light, dim as it is by day; the wall beside it does not. */
+async function checkLampsShine() {
+  const gpu = await import("./src/gpu/index.ts");
+  const { readPixels } = await import("./src/render/renderer.ts");
+  const { FrameComposer } = await import("./src/render/frame.ts");
+  const { SHINES, UntonemappedBasicMaterial } = await import("./src/render/untonemapped.ts");
+  const { GRAPHICS } = await import("./src/device.ts");
+  const { ContactShade } = await import("./src/world/contactShade.ts");
+  const { StreetBounce } = await import("./src/world/streetBounce.ts");
+  const r = new gpu.WebGPURenderer({ canvas: document.createElement("canvas"), antialias: true });
+  await r.init();
+  r.setSize(256, 128);
+  const composer = new FrameComposer(r);
+  const scene = new gpu.Scene();
+  const put = (size, at, material) => {
+    const box = new gpu.Mesh(new gpu.BoxGeometry(...size), material);
+    box.position.set(...at);
+    box.castShadow = true;
+    scene.add(box);
+  };
+  const wall = new gpu.MeshBasicMaterial({ color: 0x888888 });
+  put([200, 1, 200], [0, -0.5, 0], wall);
+  put([12, 40, 200], [-9, 20, 0], wall);
+  put([12, 40, 200], [9, 20, 0], wall);
+  put([6, 40, 1], [0, 20, -4], wall);
+  put([0.6, 0.6, 0.1], [0, 1, -3.4], new UntonemappedBasicMaterial({ color: 0x902010, opacity: SHINES }));
+  const camera = new gpu.PerspectiveCamera(40, 2, 0.5, 60_000);
+  camera.position.set(0, 1, 2);
+  camera.lookAt(0, 1, -3);
+  camera.updateMatrixWorld();
+  const sun = new gpu.DirectionalLight(0xffffff, 0);
+  sun.position.set(0, 600, 0);
+  const sky = new gpu.HemisphereLight(0xffffff, 0x444444, 1);
+  const shade = new ContactShade(r, composer.target);
+  const bounce = new StreetBounce(r, composer.target, scene);
+  composer.streetPasses.push(bounce, shade);
+  const shots = [];
+  for (const [streetBounce, contactShade] of [
+    ["off", "off"],
+    ["on", "high"],
+  ]) {
+    Object.assign(GRAPHICS.settings, { streetBounce, contactShade });
+    shade.update(camera, { sun, sky, hasShadows: false });
+    bounce.update(camera, { sun, sky, day: 1, street: 0 });
+    composer.begin();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
+    const px = await readPixels(r, composer.toDisplay(composer.target.texture, 256, 128), 256, 128);
+    const at = (x, y) => Array.from(px.slice((y * 256 + x) * 4, (y * 256 + x) * 4 + 3));
+    shots.push({ lamp: at(128, 64), wall: at(158, 64) });
+  }
+  return shots;
+}
+
 /** Whether a mesh that asks (src/gpu/occlusion.ts) is told that it shows: beside a wall, behind it, half behind it, and beside it again. */
 async function checkOcclusion() {
   const gpu = await import("./src/gpu/index.ts");
@@ -380,6 +434,11 @@ try {
     // Paint is no board lying on the road, and a pole lays no wide band on the wall behind it.
     assert.ok(paint > 0.95 && behindPole > 0.95, where);
   }
+  const [plain, shaded] = await browser.evaluate(`(${checkLampsShine.toString()})()`);
+  const lamps = JSON.stringify({ plain, shaded });
+  // The grain moves a pixel by a few steps.
+  assert.ok(Math.abs(plain.lamp[0] - shaded.lamp[0]) < 8, `lamp: ${lamps}`);
+  assert.ok(shaded.wall[0] < plain.wall[0] - 15, `wall by the lamp: ${lamps}`);
   const occlusion = await browser.evaluate(`(${checkOcclusion.toString()})()`);
   for (const seen of occlusion) assert.deepEqual(seen, [true, false, true, true], "hidden meshes");
   await browser.evaluate(
@@ -387,7 +446,9 @@ try {
   );
   await browser.sleep(300);
   assert.deepEqual(await browser.evaluate("window.faults"), []);
-  process.stdout.write(JSON.stringify({ ...result, sky, air, shade, occlusion }) + "\n");
+  process.stdout.write(
+    JSON.stringify({ ...result, sky, air, shade, lamps: { plain, shaded }, occlusion }) + "\n",
+  );
 } finally {
   await browser.close();
 }

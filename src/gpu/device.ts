@@ -325,6 +325,22 @@ export class WebGPURenderer {
     if (root instanceof QuadMesh) this.draw(root, camera, "quad", keep, root.sun ?? undefined);
     else this.draw(root, camera, "mesh", keep, sun);
   }
+  /**
+   * The depth of what casts shadows under `root`, seen from `camera`, into the depth of `target` (made
+   * with `readsDepth`, one sample): with the shadow map's own pipelines, so nothing new is compiled.
+   */
+  renderCasters(root: Object3D, camera: Camera, target: RenderTarget) {
+    if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();
+    camera.updateWorldMatrix(true, false);
+    this.find(root, camera);
+    const sunMap = this.shadow;
+    this.shadow = this.images.get(target.texture).depth;
+    try {
+      this.draw(root, camera, "shadow", KEEP_ALL);
+    } finally {
+      this.shadow = sunMap;
+    }
+  }
   private pass(
     encoder: GPUCommandEncoder,
     kind: PassKind,
