@@ -20,6 +20,10 @@ export type GraphicsSettings = {
   bloom: "off" | "low" | "high";
   /** The sun's ghosts, halo and starburst when it is seen (and the lamps' ghosts at night). */
   lensFlare: "off" | "on";
+  /** フィルムの質感: colour fringes, darker corners, grain and the red glow round bright lights (render/lens.ts). */
+  film: "off" | "on";
+  /** 隙間の陰: the skylight kept off under cars, along walls, between things (contactShade.ts). */
+  contactShade: "off" | "low" | "high";
   /** Shafts of sunlight between the buildings, lamps glowing in the haze and rain (streetAir.ts). */
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
@@ -120,6 +124,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     ],
   },
   {
+    key: "contactShade",
+    label: "graphics.contactShade",
+    options: [
+      { value: "high", label: "graphics.high" },
+      { value: "low", label: "graphics.low" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
     key: "streetAir",
     label: "graphics.streetAir",
     options: [
@@ -140,6 +153,14 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
   {
     key: "lensFlare",
     label: "graphics.lensFlare",
+    options: [
+      { value: "on", label: "graphics.on" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "film",
+    label: "graphics.film",
     options: [
       { value: "on", label: "graphics.on" },
       { value: "off", label: "graphics.off" },
@@ -313,8 +334,10 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "4096",
     motionBlur: "light",
     bloom: "high",
+    contactShade: "high",
     streetAir: "high",
     lensFlare: "on",
+    film: "on",
     grading: "on",
     reflections: "high",
     windows: "rooms",
@@ -336,8 +359,10 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "2048",
     motionBlur: "light",
     bloom: "high",
+    contactShade: "high",
     streetAir: "high",
     lensFlare: "on",
+    film: "on",
     grading: "on",
     reflections: "high",
     windows: "rooms",
@@ -359,8 +384,10 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "1024",
     motionBlur: "light",
     bloom: "low",
+    contactShade: "low",
     streetAir: "low",
     lensFlare: "off",
+    film: "on",
     grading: "on",
     reflections: "low",
     windows: "lit",
@@ -382,8 +409,10 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     shadows: "off",
     motionBlur: "off",
     bloom: "off",
+    contactShade: "off",
     streetAir: "off",
     lensFlare: "off",
+    film: "off",
     grading: "off",
     reflections: "off",
     windows: "flat",

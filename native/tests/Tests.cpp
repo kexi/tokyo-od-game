@@ -4779,10 +4779,10 @@ void checkSanctions(const Catalog& catalog, const City& city) {
     bool whole = true;
     for (const auto& text : filledWords)
         whole = whole && !text.empty() && text.find('{') == string::npos;
-    for (const auto& row : dayRows(1234, 2, 9000, 6, 1))
+    for (const auto& row : dayRows(1234, 2, 2, 0, 9000, 6, 1))
         whole = whole && row.value.find('{') == string::npos;
     require(whole, "every {name} of the loaded wording is filled");
-    const auto rows = dayRows(1234, 2, 9000, 6, 1);
+    const auto rows = dayRows(1234, 2, 2, 0, 9000, 6, 1);
     require(rows.size() == 4 && rows[0].value == "1.2 km" &&
                 rows[1].value == "2 件（検挙 2 件・未検挙 0 件）" && rows[2].value == "9,000 円" &&
                 rows[3].value == "6 点（前歴 1 回）",
@@ -4851,16 +4851,18 @@ void checkSanctions(const Catalog& catalog, const City& city) {
                 "sanction logs the course taken and the 1 day it left (the Mac's, not the Web's false)");
     }
     {
-        // 反則金など is the day's: the fines of earlier days stay in record.fines alone.
+        // 反則金など is the day's caught tickets': the fines of earlier days stay in record.fines alone, and
+        // a record nobody caught counts as 未検挙 with no 反則金 (main.ts endDay).
         Game game(catalog, city);
         game.record.fines = 50000;
-        game.tickets.push_back(Ticket{});
-        game.tickets.back().fine = 9000;
-        game.tickets.push_back(Ticket{});
-        game.tickets.back().fine = 6000;
+        for (const int fine : {9000, 6000, 7000}) {
+            game.tickets.push_back(Ticket{});
+            game.tickets.back().fine = fine;
+            game.tickets.back().status = fine == 7000 ? Ticket::Status::Uncaught : Ticket::Status::Caught;
+        }
         const auto rows = game.dayRecord();
-        require(rows[1].value.starts_with("2 件") && rows[2].value == "15,000 円",
-                "今日の記録 counts and sums today's tickets, not every day's fines");
+        require(rows[1].value == "3 件（検挙 2 件・未検挙 1 件）" && rows[2].value == "15,000 円",
+                "今日の記録 counts today's tickets, caught and not, and sums the caught ones' fines");
     }
     {
         auto game = dayAt(5, false);

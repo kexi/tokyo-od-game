@@ -3,11 +3,16 @@
 // cruise from street to street and go off duty far from the player (src/game/policePatrol.ts and main.ts
 // updatePolice). Their cars are Traffic::Driver of the traffic's pool marked official, so contacts,
 // spacing and the overtaking law see them as any car; this class decides where they go and when their
-// beacons flash. The pursuit and the stop that use them come in later batches (knowledge/mac-police.md).
+// beacons flash. The pursuit after a violation it saw and how it ends are run here too (pursuitDirector.ts,
+// PoliceChase.cpp); the roadside scene, the backup and the helicopter come in later batches
+// (knowledge/mac-police.md).
+#include "Data.hpp"
+#include "Pursuit.hpp"
 #include "Traffic.hpp"
 #include <optional>
 
 namespace tokyo {
+struct Game;
 class Police {
   public:
     enum class Kind { patrol, unmarked, shirobai };
@@ -46,7 +51,51 @@ class Police {
         float retryAt = 0;
         // The ledger's ids of what it saw and will ticket.
         vector<int> seen;
+        // Game seconds before which a pursuing unit plans no new way to the car (CHASE_REPLAN.everyMs),
+        // and before which a touch of the player's car counts as the same contact (CONTACT_COOLDOWN_MS).
+        float chaseAt = 0, touchedUntil = -1e9f;
+        // The goal its last way to the car was planned for, and whether that way stops short of it by more
+        // than STOP_GAP_M (the car stands off the roads: under a viaduct, in a yard). Reset with chaseAt.
+        std::optional<Point> chaseGoal;
+        bool chaseShort = false;
     };
+    // pursuitDirector.ts Chase: the unit that called the car over (lead) and every unit on it, the stages,
+    // how the driver drives while chased, and where the car was last seen. Logs under `span` (pursuit).
+    struct Chase {
+        int lead = 0;
+        vector<int> unitIds;
+        pursuit::Escalation esc;
+        pursuit::ChaseConduct conduct;
+        // main.ts startPursuit made the first call.
+        int calls = 1;
+        Point lastSeen;
+        // A unit is within LOST_M: what the car does now is seen (and joins the case).
+        bool inSight = true;
+        // A 第67条 stop (the unit saw the car driven while the licence is suspended) and its 停止命令違反.
+        bool article67 = false, ignoredBooked = false;
+        // Game seconds of the last 信号無視 and 速度超過 booked (what 危険運転致傷 reads) and of the hits on
+        // a unit (RAM.again).
+        std::optional<float> lastRedAt, lastSpeedingAt;
+        vector<float> hits;
+        Trace span;
+    };
+    // The roadside stop until B7 brings its scene (pursuitDirector.ts beginStop to endStop): the unit
+    // behind the car, the case and what it comes to, and the seconds since it began. Logs under `span`.
+    struct Stop {
+        int unit = 0;
+        pursuit::End end = pursuit::End::pulledOver;
+        bool fled = false;
+        int stage = 0;
+        vector<int> records;
+        pursuit::Disposal disposal = pursuit::Disposal::blue;
+        pursuit::PullOverVerdict verdict;
+        float t = 0;
+        Trace span;
+    };
+    std::optional<Chase> chase;
+    std::optional<Stop> stop;
+    // How the last pursuit ended (state police.lastEnd).
+    std::optional<pursuit::End> lastEnd;
     // Patrols come by (spawn on their own). Off for a new Game: the tests that build one keep their
     // traffic as it was; the desktop turns it on, the API with configure police.
     bool enabled = false;
@@ -69,8 +118,41 @@ class Police {
     // Every unit and its car gone (logged police_off_duty with `reason`).
     void clear(Traffic& traffic, const char* reason);
     // A new survey numbered its roads afresh: every unit plans again from where it stands, to the street
-    // it was heading for.
+    // it was heading for. A pursuit holds its stop check meanwhile (holdStop).
     void cityChanged(Traffic& traffic);
+
+    // ---- the pursuit and the stop (PoliceChase.cpp, pursuitDirector.ts)
+    // The police deal with the player (pursuitEscalation.ts isEnforcing): 移動, 復帰 and the like wait.
+    bool enforcing() const;
+    // The car is held where it stopped (pursuitDirector.ts holdCar).
+    bool holdCar() const { return stop.has_value(); }
+    // main.ts book's police part for the record `id` just committed: an accident's is caught by the
+    // accident (and joins a case on), one the pursuit or the stop sees joins the case, one a unit sees
+    // starts a pursuit; else it stays uncaught. Says which in the subtitle.
+    void booked(Game& game, int id, bool accident);
+    // Every step after update: the units' lights and calls, the pursuit, the stop. `dt`: the traffic
+    // step's seconds (the escalation's clock, held with the game).
+    void direct(Game& game, float dt);
+    // The car was put down, or the town is loading under it: a stop is not judged for `seconds`, as a car
+    // the game holds has not stopped for the police (pursuitEscalation.ts holdStop).
+    void holdStop(double seconds);
+    // A stop not judged for this long after the town was put under the car: the Mac's own (the Web's
+    // town streams in under a car that keeps driving, the Mac's stops it, Driving.cpp movement).
+    static constexpr double reloadHoldS = 2;
+    // The player's car struck the unit's car (main.ts collision drain → pursuitDirector.onUnitHit).
+    void unitHit(Game& game, int unit, const pursuit::UnitImpact& impact);
+    // Any accident (pursuitDirector.onCrash), and a person hurt in it (onInjury): in a pursuit,
+    // 過失運転致傷 or 危険運転致傷 with the accident's records `accident` (the injury's `injury`).
+    void crashed(float now);
+    void injured(Game& game, float kmh, int injury, std::span<const int> accident);
+    // The API's police op: a unit that sees the car witnesses `kind` (none: no unit sees it); the pursuit
+    // jumped on as if fleeing `seconds` (pursuitDirector.debugAdvance); the pursuit ended now `end`.
+    std::optional<int> witness(Game& game, law::Kind kind);
+    bool advance(Game& game, double seconds);
+    bool end(Game& game, pursuit::End end);
+    static const char* name(pursuit::End end);
+    static std::optional<pursuit::End> endNamed(const string& text);
+    static const char* name(pursuit::Disposal disposal);
     const Unit* unit(int id) const;
     Unit* unit(int id);
     // The car of a unit, null when the traffic lost it.
@@ -87,10 +169,20 @@ class Police {
     static std::optional<Kind> kindNamed(const string& text);
 
   private:
+    // Metres the goal of a pursuing unit may drift and still be the goal its last way was planned for. The
+    // Mac's own (the Web asks its worker every CHASE_REPLAN.everyMs whatever the goal did). Why not 0: a car
+    // held on the handbrake settles by millimetres, and each would buy a plan.
+    static constexpr float chaseGoalStillM = .5f;
     // The police's own draws, apart from Traffic::sequence so a unit never moves the town's cars.
     uint32_t sequence = 0;
     // When the next patrol is due (game seconds); none until the first update after enabling.
     std::optional<float> dueAt;
+    // Game seconds of the player's last accident (pursuitDirector.ts lastCrashAt): a stop right after one
+    // is a crash stop.
+    float lastCrashAt = -1e9f;
+    // Game seconds of the last deliberate ram (unitHit): the accident Game::contacts books on the same step
+    // writes toast.rammed after its own line, which would otherwise replace it at once.
+    std::optional<float> rammedAt;
     uint32_t draw() { return hash32(++sequence + 0x9e3779b9u); }
     // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route
     // (logged police_spawn_missed with the time the tries took).
@@ -102,5 +194,29 @@ class Police {
     bool clearAt(const World& world, Point p, Point dir, const Traffic::Driver& body) const;
     int addCar(const World& world, Kind kind, Point p, float height, float yaw);
     void offDuty(Traffic& traffic, size_t index, const char* reason);
+    // A pursuing unit's way to `goal`: whatever part of it can be planned (AutoDriver.plan toward the car,
+    // which never gives up on a goal it cannot reach); false when none.
+    static bool chaseTo(const World& world, Traffic::Driver& car, Point goal);
+    // policePatrol.ts witness: the unit chases the car (an unmarked car tails it quietly first); whether
+    // the pursuit shows now.
+    bool spotted(Unit& unit, int id, float now);
+    // main.ts startPursuit and pursuitDirector.begin.
+    void startPursuit(Game& game, Unit& unit);
+    void callout(Game& game, const Unit& unit);
+    void updateChase(Game& game, float dt);
+    void fleeing(Game& game);
+    void finish(Game& game, pursuit::End end);
+    vector<int> caseRecords() const;
+    // `elapsed`: the pursuit's seconds, how long the driver took to stop (trafficStop.ts secondsToStop).
+    void beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed, vector<int> records);
+    void updateStop(Game& game, float dt);
+    void endStop(Game& game);
+    void criminal(Game& game, const vector<int>& records, const char* why, const char* key,
+                  const Trace& span);
+    // The unit back on patrol (giveUp) or driving off after the ticket (release), its case dropped.
+    void giveUp(Traffic& traffic, Unit& unit);
+    void release(Traffic& traffic, Unit& unit, float now);
+    // The unit stops where it is with its lights on (policePatrol.ts hold).
+    void hold(Traffic& traffic, Unit& unit, float now);
 };
 } // namespace tokyo

@@ -11,7 +11,6 @@ import { GRAPHICS } from "../src/device";
 import { ATMOSPHERE } from "../src/world/atmosphere";
 import { litLens, STREET_LIGHT_UNIFORMS } from "../src/world/streetLights";
 import {
-  sampleOffset,
   SHADE_TAKEN,
   SHAFT_FADE_FROM,
   SHAFT_REACH,
@@ -21,6 +20,7 @@ import {
   StreetAir,
   streetHaze,
 } from "../src/world/streetAir";
+import { sampleOffset } from "../src/world/viewDepth";
 
 describe("the sunlight of the streets' air", () => {
   it("takes a share of the haze's sunlight back in the shade, and adds the streets' own haze in the sun", () => {
