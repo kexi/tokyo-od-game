@@ -400,6 +400,11 @@ export function laneOfOffset(seg: Segment, leftOfTravel: number, n = seg.lanes):
 /** How far past a painted line, in lane widths, a point on it is counted (laneOfOffset). */
 const ON_LINE = 1e-9;
 
+/** How far inside its painted lines laneBand keeps a path by default, in metres. */
+export const LANE_BAND_MARGIN = 0.5;
+/** The most of a lane's width laneBand's margin takes on a narrow lane (a quarter). */
+export const LANE_BAND_MAX_SHARE = 0.25;
+
 /**
  * The offsets (metres left of the centreline) a path in `lane` may take on this segment, kept
  * `margin` inside its painted lines so that rounding never puts it over one.
@@ -408,10 +413,10 @@ export function laneBand(
   seg: Segment,
   lane: number,
   n = seg.lanes,
-  margin = 0.5,
+  margin = LANE_BAND_MARGIN,
 ): { min: number; max: number } {
   const w = laneWidth(seg, n);
-  const inset = Math.min(margin, w / 4);
+  const inset = Math.min(margin, w * LANE_BAND_MAX_SHARE);
   const left = laneLeftEdge(seg) - lane * w;
   return { min: left - w + inset, max: left - inset };
 }

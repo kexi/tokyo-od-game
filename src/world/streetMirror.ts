@@ -63,13 +63,19 @@ import { averageOffsets, fromMarch, metresAhead, offsetNode, SKY_DEPTH } from ".
  *    it meets something in the picture, the difference between that light and the sky's map there is
  *    kept; where it leaves the picture or meets only sky, nothing changes.
  * 3. The street gets that difference times its share. So the sky's reflection is exchanged for the
- *    street's, not added to it.
+ *    street's, not added to it. The share is the strongest colour's: the others' is worked out from the
+ *    colour the pixel was drawn in (buildTint), and what the passes before this one have since taken
+ *    off the sky's reflection is not taken again. Why not go by the share alone: blue paint lost all
+ *    its red, and a tinted glass front went black (on the Mac, 2026-12-24).
  *
- * Rough surfaces: the surface is tilted towards and away from the eye by the pattern of offsets the
- * march has anyway, which draws the lights on a wet road out into upright streaks, as it is seen.
+ * Rough surfaces: ground is tilted towards and away from the eye by the pattern of offsets the march
+ * has anyway, which draws the lights on a wet road out into upright streaks, as it is seen. Why the
+ * ground alone: walls and car bodies reflect by their glass and clear coat, and on a curved body the
+ * tilts do not average out: it showed them as blocks of four pixels.
  *
- * Lamps that say they shine (untonemapped.ts SHINES) are not reflected: the wet road's own shading has
- * their streaks already (streetLights.ts).
+ * What says that it shines (untonemapped.ts SHINES) is not reflected: the wet road's own shading has the
+ * lamps' streaks already (streetLights.ts), and the arrows of the route guidance are not there to be
+ * reflected. A ray goes on past them; where it ends on their edge, what stands beside them is taken.
  */
 
 type Mode = Exclude<GraphicsSettings["streetMirror"], "off">;
@@ -91,6 +97,13 @@ const THICK_SHARE = 0.03;
 const BRIGHTEST = 12;
 /** How far a rough surface is tilted, over its roughness squared. **Look value**: a streak a few times as long as wide. */
 const TILT = 1.6;
+/** How squarely a surface faces up (the cosine) for it to be ground: not to the first, wholly from the second. */
+const GROUND_FROM = 0.8;
+const GROUND_FULL = 0.95;
+/** The most of a pixel's light that is taken from it: what is dark in the reflection still has its colour. */
+const MOST_TAKEN = 0.85;
+/** Where something that is not reflected is looked past: this far to its sides, of the picture's height. */
+const BESIDE = [0.03, -0.03, 0.08, -0.08];
 
 /** How far up and down the picture a rough surface's light is spread (pixels of the march at 540 of them, over the roughness squared). */
 const STREAK = 110;
@@ -136,6 +149,8 @@ export class StreetMirror implements StreetPass {
   private readonly raw = lightTarget();
   private readonly even = lightTarget();
   private readonly smooth = lightTarget();
+  /** What of the share each colour reflects (paint and tinted glass colour it), and in alpha how deep the pixel lies (m). */
+  private readonly tint = lightTarget();
   private readonly depth: DepthNode;
   private readonly right = uniform(new Vector3());
   private readonly up = uniform(new Vector3());
@@ -153,6 +168,10 @@ export class StreetMirror implements StreetPass {
   private readonly rawTexture = texture(this.raw.texture);
   private readonly evenTexture = texture(this.even.texture);
   private readonly smoothTexture = texture(this.smooth.texture);
+  private readonly tintTexture = texture(this.tint.texture);
+  private readonly tintQuad: QuadMesh;
+  /** The street as it was drawn, before the passes ahead of this one shaded it. Why safe: `prepare` alone reads it, before the last pass writes there. */
+  private readonly drawn: TextureNode;
   private readonly marchQuad: QuadMesh;
   private readonly evenQuad: QuadMesh;
   private readonly smoothQuad: QuadMesh;
@@ -162,10 +181,12 @@ export class StreetMirror implements StreetPass {
     street: RenderTarget,
   ) {
     this.depth = new DepthNode(street);
+    this.drawn = texture(street.texture);
     // Stand-ins until the first frame.
     this.street = texture(this.smooth.texture);
     this.skyMap = texture(this.smooth.texture);
     this.marchQuad = new QuadMesh(quadMaterial("march", this.buildMarch()));
+    this.tintQuad = new QuadMesh(quadMaterial("tint", this.buildTint()));
     this.evenQuad = new QuadMesh(quadMaterial("even", Fn(() => averageOffsets(this.rawTexture))() as V4));
     this.smoothQuad = new QuadMesh(quadMaterial("streak", this.buildStreak()));
   }
@@ -192,8 +213,10 @@ export class StreetMirror implements StreetPass {
     const march = r.compileAsync(this.marchQuad, this.marchQuad.camera);
     r.setRenderTarget(this.even);
     const even = r.compileAsync(this.evenQuad, this.evenQuad.camera);
+    r.setRenderTarget(this.tint);
+    const tint = r.compileAsync(this.tintQuad, this.tintQuad.camera);
     r.setRenderTarget(this.smooth);
-    await Promise.all([march, even, r.compileAsync(this.smoothQuad, this.smoothQuad.camera)]);
+    await Promise.all([march, even, tint, r.compileAsync(this.smoothQuad, this.smoothQuad.camera)]);
   }
 
   prepare(street: Texture): void {
@@ -206,6 +229,7 @@ export class StreetMirror implements StreetPass {
     this.raw.setSize(width, height);
     this.even.setSize(width, height);
     this.smooth.setSize(width, height);
+    this.tint.setSize(width, height);
     this.steps.value = STEPS[setting];
     this.exposure.value = sceneExposure(r);
     this.street.value = street;
@@ -215,6 +239,8 @@ export class StreetMirror implements StreetPass {
     this.placeCamera(this.camera);
     r.setRenderTarget(this.raw);
     this.marchQuad.render(r);
+    r.setRenderTarget(this.tint);
+    this.tintQuad.render(r);
     r.setRenderTarget(this.even);
     this.evenQuad.render(r);
     r.setRenderTarget(this.smooth);
@@ -240,7 +266,9 @@ export class StreetMirror implements StreetPass {
       const isStreet = here.lessThan(SKY_DEPTH * 0.5).toVar();
       const light = base.rgb.toVar();
       If(isStreet.and(share.greaterThan(0.01)), () => {
-        light.addAssign(fromMarch(this.smoothTexture, here, this.divisor).mul(share));
+        const change = fromMarch(this.smoothTexture, here, this.divisor).toVar();
+        const tint = fromMarch(this.tintTexture, here, this.divisor);
+        light.assign(max(light.add(change.mul(tint).mul(share)), light.mul(1 - MOST_TAKEN)));
       });
       // The share has been used: from here the alpha marks only the sun (0) and the lamps (2) again.
       const mark = select(isStreet, max(base.a, 1), base.a);
@@ -295,8 +323,13 @@ export class StreetMirror implements StreetPass {
 
   /** The share of the sky's light a pixel of the march reflects, as its material left it. */
   private shareAt(pixel: V2): F {
-    const uv = pixel.add(0.5).div(screenSize);
-    return clamp(this.street.sample(uv).level(float(0)).a.oneMinus(), 0, 1);
+    return clamp(this.own(this.street, pixel).a.oneMinus(), 0, 1);
+  }
+
+  /** A pixel of the march in the picture: the very one its depth is read at, not mixed with what lies beside its edge. */
+  private own(picture: TextureNode, pixel: V2): V4 {
+    const uv = pixel.mul(this.divisor).add(0.5).div(screenSize.mul(this.divisor));
+    return picture.sample(uv).level(float(0)) as V4;
   }
 
   /** smoothness in the shader. */
@@ -320,11 +353,11 @@ export class StreetMirror implements StreetPass {
         const here = this.placeAt(pixel);
         const toEye = normalize(here.negate());
         const share = this.shareAt(pixel);
-        const rough = this.smoothnessOf(share, dot(this.facing(pixel, here), toEye))
-          .oneMinus()
-          .toVar();
+        const facing = this.facing(pixel, here).toVar() as V3;
+        const rough = this.smoothnessOf(share, dot(facing, toEye)).oneMinus().toVar();
         const apart = rough
           .mul(rough)
+          .mul(this.groundOf(facing))
           .mul(STREAK / STREAK_TAPS)
           .mul(screenSize.y.div(540))
           .toVar();
@@ -354,6 +387,38 @@ export class StreetMirror implements StreetPass {
       });
       return vec4(light, own.w);
     })() as V4;
+  }
+
+  /**
+   * The share each pixel left is its strongest colour's. How: no colour can have reflected more of the
+   * sky than the pixel was drawn with, so blue paint shows by its little red that it reflects little of it.
+   */
+  private buildTint(): V4 {
+    return Fn(() => {
+      const pixel = floor(screenUV.mul(screenSize)).toVar() as V2;
+      const here = this.placeAt(pixel);
+      const ahead = here.z.negate().toVar();
+      const share = this.shareAt(pixel).toVar();
+      const tint = vec3(1).toVar();
+      const depth = float(SKY_DEPTH).toVar();
+      If(share.greaterThan(0.025).and(ahead.lessThan(FADE_TO)), () => {
+        depth.assign(ahead);
+        const facing = this.facing(pixel, here).toVar() as V3;
+        const toEye = normalize(here.negate()).toVar() as V3;
+        const square = dot(facing, toEye).toVar();
+        const way = facing.mul(square.mul(2)).sub(toEye) as V3;
+        const sky = this.skyFrom(way, this.smoothnessOf(share, square).oneMinus()).mul(share);
+        const drawn = this.own(this.drawn, pixel).rgb;
+        tint.assign(min(drawn.div(max(sky, vec3(1e-4))), vec3(1)));
+      });
+      return vec4(tint, depth);
+    })() as V4;
+  }
+
+  /** How far a surface (view space) is ground (0–1), which alone is rough and wet at once. */
+  private groundOf(facing: V3): F {
+    const upward = dot(facing, vec3(this.right.y, this.up.y, this.back.y));
+    return smoothstep(GROUND_FROM, GROUND_FULL, upward);
   }
 
   private buildMarch(): V4 {
@@ -390,7 +455,8 @@ export class StreetMirror implements StreetPass {
     const tilt = offset
       .sub(0.5)
       .mul(2 * TILT)
-      .mul(roughness.mul(roughness));
+      .mul(roughness.mul(roughness))
+      .mul(this.groundOf(facing));
     const tilted = normalize(facing.add(lean.mul(tilt))).toVar();
     const way = tilted.mul(dot(tilted, toEye).mul(2)).sub(toEye).toVar() as V3;
     // The ray must leave the surface, tilted or not.
@@ -418,37 +484,54 @@ export class StreetMirror implements StreetPass {
     const rayDepth = (t: F) => float(1).div(mix(near, far, t));
     const shownDepth = (t: F) => this.placeAt(floor(from.add(line.mul(t))) as V2).z.negate();
     const found = float(0).toVar();
+    const isFront = float(1).toVar();
     const before = float(0).toVar();
     const after = float(0).toVar();
+    const beside = float(0).toVar();
     Loop({ start: int(0), end: this.steps.toInt(), type: "int", condition: "<" }, ({ i }) => {
       If(found.lessThan(0.5), () => {
         // Closer together at first: what stands on the road meets its reflection there.
         const k = i.toFloat().add(along).add(0.1).div(this.steps.add(0.1));
         const t = pow(k, float(1.6)).mul(share).toVar();
-        const ray = rayDepth(t).toVar();
-        const shown = shownDepth(t).toVar();
-        const passed = abs(ray.sub(rayDepth(before)));
-        const thick = max(passed.mul(1.2), ray.mul(THICK_SHARE).add(THICK));
-        const behind = ray.sub(shown).toVar();
-        If(behind.greaterThan(0).and(behind.lessThan(thick)), () => {
-          found.assign(1);
+        const isBehind = rayDepth(t).greaterThan(shownDepth(t)).toVar();
+        // How: where the ray goes from before to behind what is shown, the crossing is made exact first.
+        // On a surface that runs on, the two depths meet there; behind the edge of something near they
+        // stay apart, and the ray goes on. Why not judge the step itself: along the far side of a street
+        // one step passes metres of wall, and every other ray went through it.
+        If(isBehind.and(isFront.greaterThan(0.5)), () => {
           after.assign(t);
+          Loop({ start: int(0), end: int(REFINE), type: "int", condition: "<" }, () => {
+            const middle = before.add(after).mul(0.5).toVar();
+            const isPast = rayDepth(middle).greaterThan(shownDepth(middle)).toVar();
+            after.assign(select(isPast, middle, after));
+            before.assign(select(isPast, before, middle));
+          });
+          const ray = rayDepth(after).toVar();
+          const isMet = ray.sub(shownDepth(after)).lessThan(ray.mul(THICK_SHARE).add(THICK));
+          // On past what is not reflected: the ray looks for what stands behind it.
+          const place = from.add(line.mul(after)).div(screenSize);
+          const isPassed = this.street.sample(place).level(float(0)).a.greaterThan(1.05);
+          found.assign(select(isMet.and(isPassed.not()), float(1), float(0)));
+          beside.assign(before);
         });
-        If(found.lessThan(0.5), () => {
+        isFront.assign(select(isBehind, float(0), float(1)));
+        If(isFront.greaterThan(0.5), () => {
           before.assign(t);
         });
       });
     });
     const change = vec3(0).toVar();
-    If(found.greaterThan(0.5), () => {
-      Loop({ start: int(0), end: int(REFINE), type: "int", condition: "<" }, () => {
-        const middle = before.add(after).mul(0.5).toVar();
-        const isBehind = rayDepth(middle).greaterThan(shownDepth(middle)).toVar();
-        after.assign(select(isBehind, middle, after));
-        before.assign(select(isBehind, before, middle));
-      });
+    // Gone behind something and never seen again: what lies beside its edge is the likeliest there.
+    const isLost = found.lessThan(0.5).and(isFront.lessThan(0.5)).toVar();
+    after.assign(select(isLost, beside, after));
+    If(found.greaterThan(0.5).or(isLost), () => {
       const at = from.add(line.mul(after)).div(screenSize).toVar();
       const seen = this.street.sample(at).level(float(0)).toVar();
+      for (const aside of BESIDE)
+        If(seen.a.greaterThan(1.05), () => {
+          const across = float(aside).mul(screenSize.y.div(screenSize.x));
+          seen.assign(this.street.sample(at.add(vec2(across, 0))).level(float(0)));
+        });
       const most = max(seen.r, max(seen.g, seen.b)).mul(this.exposure);
       const light = max(seen.rgb, vec3(0)).mul(min(float(BRIGHTEST).div(max(most, 1e-4)), 1));
       // Near the picture's edge the reflection gives way to the sky's before it breaks off.
@@ -457,7 +540,11 @@ export class StreetMirror implements StreetPass {
       // A ray back towards the eye meets the backs of things, which the picture does not show.
       const forward = smoothstep(0.3, 0.75, way.z).oneMinus();
       const sure = inside.mul(isLamp.oneMinus()).mul(forward);
-      change.assign(light.sub(this.skyFrom(way, roughness)).mul(sure));
+      // The passes before this one took their shade off the sky's reflection too: that much less is left of it.
+      const drawn = this.own(this.drawn, pixel).rgb;
+      const now = this.own(this.street, pixel).rgb;
+      const left = min(now.div(max(drawn, vec3(1e-5))), vec3(1));
+      change.assign(light.sub(this.skyFrom(way, roughness).mul(left)).mul(sure));
     });
     return change as V3;
   }
