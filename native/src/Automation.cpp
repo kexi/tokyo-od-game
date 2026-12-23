@@ -1231,6 +1231,9 @@ Json Automation::state() const {
     const auto pos = g.position();
     const Geo geo = unproject(pos);
     const auto now = g.moment();
+    // The last picture's counts are of the style it drew: once the style has changed since (configure, the
+    // action ground, the toolbar's 地面), none are of the style asked for until the next picture.
+    const bool groundSettled = groundLayer.style() == g.groundStyle;
     Json lastTicket = nullptr;
     const bool issued = !g.tickets.empty();
     if (issued) {
@@ -1324,9 +1327,9 @@ Json Automation::state() const {
             {"weather", skies[g.prefs.weather]},
             {"ground",
              {{"style", ground::name(g.groundStyle)},
-              {"chunks", groundShown.chunks},
-              {"tiles", groundShown.tiles},
-              {"missing", groundShown.missing}}},
+              {"chunks", groundSettled ? groundShown.chunks : 0},
+              {"tiles", groundSettled ? groundShown.tiles : 0},
+              {"missing", groundSettled ? groundShown.missing : 0}}},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
             {"water",
@@ -1552,6 +1555,8 @@ void Automation::syncGround(F3 eye) {
     const double now = double(game->ticks) / Game::frequency;
     groundShown = settleGround(*renderer, groundLayer, stream.get(), {eye.x, eye.z}, game->groundStyle,
                                rules::ground::maxZoom[ground::drawnView], now);
+    game->environment.groundPhoto = std::any_of(groundShown.handles.begin(), groundShown.handles.end(),
+                                                [](const ground::Handle& h) { return bool(h); });
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");

@@ -1,5 +1,6 @@
 #include "Platform.hpp"
 #include "AtlasTiles.hpp"
+#include "GroundRules.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
@@ -87,12 +88,30 @@ struct Journey {
     bool online = false, warping = false, driven = false;
     // The moment the installed or pending region was built for: its timed regulations and weekday.
     Moment built{};
+    // The aerial photo on the ground: its 25 chunks round the eye and their fetches in the background. Apart
+    // from the region, which is built again every few hundred metres, and from game.refresh, which builds
+    // the traffic again too: a photo outlives both, and a switch of style rebuilds neither. After the
+    // stream: ~Journey cancels it, so the loader's fetch under way ends at once and the join is short.
+    ground::Layer groundLayer;
+    ground::Loader groundLoader{
+        [this](const ground::Request& request) {
+            const auto pool = autoreleasePool();
+            return request.style == ground::Style::Pattern ? ground::loadPattern(request)
+                                                           : ground::load(stream, request);
+        },
+        [this](std::span<const Picture> levels) { return renderer.prepareGround(levels); }};
+    // Declared after the layer and the loader it steps, so it is destroyed before them.
+    ground::Feed groundFeed{groundLayer, groundLoader,
+                            [this](const ground::Snapshot& shot) { renderer.setGround(shot); }};
+    // The layer's clock (Layer::retryAfter): the wall's, as the other fetches' retries are.
+    Clock::time_point groundEpoch = Clock::now();
     Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first)
         : catalog(catalog), renderer(renderer), stream(catalog), region(std::move(first)),
           game(catalog, region->city) {
         renderer.setScene(region->scene, std::move(region->upload));
     }
     ~Journey() {
+        groundLoader.stop();
         stream.cancel();
         if (live.valid())
             live.wait();
@@ -310,12 +329,23 @@ struct Journey {
             start(p, game.streaming());
         }
     }
+    // The photo round the eye (ground::Feed): every loading frame, the window's own clock. Not in update():
+    // that returns early while a region is pending, every few hundred metres. With the fetches turned off
+    // nothing is queued (and what was queued is given up), but what is loaded stays drawn and a switch of
+    // style still shows the old photo.
+    void updateGround(F3 eye) {
+        const double now = std::chrono::duration<double>(Clock::now() - groundEpoch).count();
+        const auto shot = groundFeed.advance({eye.x, eye.z}, game.groundStyle, game.streaming(),
+                                             rules::ground::maxZoom[ground::drawnView], now);
+        game.environment.groundPhoto = std::any_of(shot.handles.begin(), shot.handles.end(),
+                                                   [](const ground::Handle& h) { return bool(h); });
+    }
     // Only the bundled roads are here, and the surveyed streets and buildings are still to come.
     bool wantsStreets() const { return game.streaming() && !game.city->survey.online() && retry <= 0; }
     // Something is loading or has to: the window keeps going for it even behind another one.
     bool busy() const {
         const bool ground = horizon.valid() || horizonArrived || wantsHorizon() || skyline.valid() ||
-                            skylineArrived || wantsSkyline();
+                            skylineArrived || wantsSkyline() || groundLoader.busy();
         return pending.valid() || game.relocation || wantsStreets() || ground || game.environment.arrival;
     }
     // The loading screen (Arrival.hpp) over a start whose town is not in, and over every warp. Why a
@@ -1243,6 +1273,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             redraw = 1.f / 30;
         }
         auto view = game.frame();
+        if (loads)
+            drive.updateGround(view.camera.eye);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;

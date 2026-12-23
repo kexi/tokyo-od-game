@@ -20,8 +20,8 @@ struct KeyBinding {
     Shift shift = Shift::Any;
 };
 // In the order keyCap searches: the number keys before their F-key twins, so a keycap reads 1, 2, 5,
-// 8, 9 and 0 as the Web's on a Mac (input.ts keyFor with DIGIT_ACTIONS), and 広域地図 before ミニマップ on
-// the same O.
+// 8, 9 and 0 as the Web's on a Mac (input.ts keyFor with DIGIT_ACTIONS), 6 (標高, the Mac's own) alike,
+// and 広域地図 before ミニマップ on the same O.
 inline constexpr KeyBinding keyBindings[] = {
     {36, "Enter", Action::Accept},
     {76, "Enter", Action::Accept},
@@ -59,6 +59,8 @@ inline constexpr KeyBinding keyBindings[] = {
     {122, "F1", Action::Help},
     {19, "2", Action::Ground},
     {120, "F2", Action::Ground},
+    {22, "6", Action::Elevation},
+    {97, "F6", Action::Elevation},
     {23, "5", Action::Replay},
     {96, "F5", Action::Replay},
     {28, "8", Action::Sound},
