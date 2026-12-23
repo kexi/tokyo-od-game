@@ -1391,7 +1391,15 @@
                     "description": "sign (規制速度) or statutory (法定速度); null without a limit.",
                     "enum": ["sign", "statutory", null]
                   },
-                  "detail": { "type": "string" }
+                  "detail": { "type": "string" },
+                  "snapshot": {
+                    "description": "The screen at that moment is kept (shots/<key>.jpg beside the history, or in the output folder of a --serve --window session; never through the windowless API, which keeps none).",
+                    "type": "boolean"
+                  },
+                  "replayable": {
+                    "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 opened neither over 1 日の終わり nor on the title. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
+                    "type": "boolean"
+                  }
                 },
                 "required": [
                   "key",
@@ -1408,7 +1416,9 @@
                   "speedKmh",
                   "limit",
                   "limitKind",
-                  "detail"
+                  "detail",
+                  "snapshot",
+                  "replayable"
                 ],
                 "additionalProperties": false
               }

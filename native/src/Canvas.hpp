@@ -9,6 +9,24 @@ constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x
 // Seal: the 判子's 明朝 (style.css .stamp: "Hiragino Mincho ProN" at weight 900, which its W6 draws).
 enum class Font { Normal, Strong, Number, Display, Mono, Seal };
 enum Align { Start, Middle, End };
+// A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
+// the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
+inline std::shared_ptr<CGImage> imageOf(const Picture& picture) {
+    if (!picture)
+        return nullptr;
+    auto data = CFDataCreate(nullptr, picture.rgba.data(), CFIndex(picture.rgba.size()));
+    auto provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    auto rgb = CGColorSpaceCreateDeviceRGB();
+    constexpr auto info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                          static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+    auto* image =
+        CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, rgb,
+                      info, provider, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(provider);
+    return image ? std::shared_ptr<CGImage>(image, CGImageRelease) : nullptr;
+}
 class Canvas {
     CGContextRef ctx = nullptr;
     static CTFontRef face(Font style, float size) {

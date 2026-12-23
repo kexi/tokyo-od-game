@@ -1255,7 +1255,9 @@ Json reviewState(const Game& g) {
                          {"speedKmh", rounded(t.speedKmh)},
                          {"limit", t.limit},
                          {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
-                         {"detail", t.detail}});
+                         {"detail", t.detail},
+                         {"snapshot", t.snapshot},
+                         {"replayable", g.replayable(t)}});
     }
     return {
         {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
@@ -1508,6 +1510,11 @@ void Automation::reset() {
     // No photo unless asked for (configure ground): the saved recordings and the view tables were made
     // without one, and they keep drawing as they did.
     initial->groundStyle = ground::Style::None;
+    // 違反の瞬間の画面 only in a session with a window (--serve --window, to look at as the desktop's): into
+    // the session's own output folder, never the player's. Why none without one: a scenario's state
+    // would then hold whether a picture was written, which its replay would not repeat.
+    if (options.window)
+        initial->shotFolder = options.output / "shots";
     groundLayer = {};
     groundShown = {};
     scene.reset();
@@ -1592,6 +1599,20 @@ void Automation::prepareRenderer() {
     }
     game->environment.hardware =
         renderer->deviceName() + "  /  " + (renderer->backend() == "metal4" ? "Metal 4" : "Metal");
+}
+void Automation::shoot() {
+    if (game->shotsDue.empty())
+        return;
+    prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
+    // At the size the window draws (display() reads it the same way). Why not fullHD always: at any other
+    // resolution the renderer's targets and the window's drawable would be made for 1080p and then again for
+    // the window on the next frame, which keepShots draws at the window's size to avoid.
+    int w = fullHD.width, h = fullHD.height;
+    if (window)
+        std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
+    keepShots(*renderer, *scene, *game, frame, w, h);
 }
 void Automation::display() {
     if (!window || done)
@@ -1986,6 +2007,13 @@ Json Automation::execute(const Json& request) {
             throw Failure("unknown_graphics", "graphicsItem needs an index from 0 to below " +
                                                   std::to_string(graphics::itemCount) +
                                                   " (the 画質 rows in GRAPHICS_ITEMS' order)");
+        // The same for リプレイで見る: a record that is not there would leave the screen as it is unasked.
+        const bool isReplayRecord = name == "replayRecord";
+        const bool recordMissing =
+            isReplayRecord && (!request.contains("index") || index < 0 || index >= int(g.records().size()));
+        if (recordMissing)
+            throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
+                                            "record's number in 違反の記録)");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())
@@ -2009,6 +2037,8 @@ Json Automation::execute(const Json& request) {
             for (int i = 0; i < count; ++i) {
                 g.update(1.f / Game::frequency);
                 sync();
+                // The moment's frame, as the desktop takes it after the tick that booked the record.
+                shoot();
             }
         }
     } else
@@ -2122,6 +2152,7 @@ Json Automation::process(std::string_view line) {
         log("api_request", {{"op", op}, {"command", request}});
         dirty = true;
         const auto result = execute(request);
+        shoot();
         response["ok"] = true;
         response["result"] = result;
         response["state"] = state();

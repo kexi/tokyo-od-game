@@ -206,6 +206,10 @@ int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> inci
     booked.limitPosted = judgedLimit ? ticket.limitPosted : limit > 0 && posted;
     tickets.push_back(booked);
     historyDirty = true;
+    // main.ts pendingShots: the screen of the frame drawn next, which the desktop takes (Platform.cpp).
+    const bool keepsShots = !shotFolder.empty();
+    if (keepsShots)
+        shotsDue.push_back(booked.key);
     Json row = {{"kind", ticket.name},
                 {"law", key},
                 {"at", seconds},
@@ -1293,7 +1297,6 @@ void Game::tick(float dt) {
         far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
-    historyTime -= dt;
     if (statusTime <= 0) {
         statusTime = .155f;
         environmentUpdate();
@@ -1336,10 +1339,10 @@ void Game::tick(float dt) {
                            {"pilot", automatic},
                            {"tickets", tickets.size()}});
     }
-    if (historyTime <= 0) {
-        historyTime = .1f;
+    if (--historyTicks <= 0) {
+        historyTicks = frequency / replayHz;
         replay.push_back(frame());
-        if (replay.size() > 240)
+        if (replay.size() > size_t(replayFrames))
             replay.pop_front();
     }
 }
@@ -1350,7 +1353,7 @@ void Game::update(float elapsed) {
     std::erase_if(stamps, [this](const Stamp& s) { return menuTime - s.born >= stampGone(s.severe); });
     if (screen == Screen::Replay) {
         replayTime += elapsed;
-        if (replayTime * 10 >= replay.size())
+        if (replayTime * replayHz >= float(replay.size()))
             replayTime = 0;
         return;
     }
@@ -1370,7 +1373,7 @@ void Game::update(float elapsed) {
         pendingTicks = 0;
 }
 float Game::replayProgress() const {
-    return replay.empty() ? 0 : replayTime * 10 / replay.size();
+    return replay.empty() ? 0 : replayTime * replayHz / float(replay.size());
 }
 float Game::viewAngle() const {
     const int mode = screen == Screen::Title ? 0 : camera;
@@ -1435,7 +1438,7 @@ Frame Game::frame() const {
         // GRAPHICS.settings. Why not keep the recorded rows: lowering the 画質 to watch a replay
         // would draw it at the old cost, and a recording across a change would switch the shadow
         // map and the reflection cube half way through.
-        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
+        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * replayHz))];
         recorded.blurOn = false;
         recorded.effects = effects();
         recorded.glass = prefs.rainGlass() ? &glassRain : nullptr;

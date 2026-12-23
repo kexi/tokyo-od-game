@@ -11,7 +11,8 @@ set(wordingKeys
     dialog.takeCourse toast.suspendedToday toast.suspendedWarn hud.days hud.dayOne unit.yen
     dayEnd.advice dayEnd.clean hud.reviewOpen review.title review.empty review.noShot review.articleLine
     review.when review.where review.speed review.what review.procedure review.kmh review.kmhSign
-    review.kmhStatutory violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier)
+    review.kmhStatutory violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier
+    review.replay)
 foreach(key IN LISTS wordingKeys)
     atlas_text(text "${key}")
     string(REPLACE "." "_" name "${key}")

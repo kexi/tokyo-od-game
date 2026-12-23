@@ -76,6 +76,33 @@ struct StampPictures {
     };
     vector<Entry> entries;
 };
+// 違反の記録's pictures by the record's key, the last `capacity` read (a page shows two). Why kept: the HUD
+// draws the page again at 30 Hz, and reading and decoding the JPEG each time would cost that much. A
+// picture that cannot be read is kept as none, so the card says 画面なし without trying again each frame.
+struct ShotPictures {
+    struct Entry {
+        string key;
+        std::shared_ptr<CGImage> image;
+    };
+    static constexpr size_t capacity = 8;
+    vector<Entry> entries;
+    const Entry& get(const string& key, const fs::path& path) {
+        const auto it =
+            std::find_if(entries.begin(), entries.end(), [&](const Entry& e) { return e.key == key; });
+        if (it != entries.end())
+            return *it;
+        std::shared_ptr<CGImage> image;
+        try {
+            image = imageOf(decodeImage(readBytes(path)));
+        } catch (const std::exception&) {
+            // 画面なし: a picture an older run's crash cut short, or removed by hand.
+        }
+        if (entries.size() >= capacity)
+            entries.erase(entries.begin());
+        entries.push_back({key, std::move(image)});
+        return entries.back();
+    }
+};
 struct Overlay::Painter {
     Overlay& ui;
     const Game& game;
@@ -976,8 +1003,8 @@ struct Overlay::Painter {
         button({x, b.y + b.h - 86, width, 57}, words::dayEnd_next, Action::NextDay, "", true);
     }
     // 違反の記録 (index.html #violations, violationReview.ts renderReview): the summary, then two of the
-    // records a page, each with its screen's frame (画面なし until ② 02-4 keeps the picture), its name, the
-    // article with its 違反点数 and 反則金, when, where, how fast, what and how it stands.
+    // records a page, each with the screen at that moment (画面なし without one) and リプレイで見る, its
+    // name, the article with its 違反点数 and 反則金, when, where, how fast, what and how it stands.
     void review() {
         const auto began = std::chrono::steady_clock::now();
         const auto all = game.records();
@@ -1013,13 +1040,42 @@ struct Overlay::Painter {
                    x, b.y + b.h - 22, 13, dim, Font::Mono);
         paint.text("↑ ↓ またはスクロールで移動", b.x + b.w - 34, b.y + b.h - 22, 13, dim, Font::Normal, End);
     }
+    // The record's picture as last read from its file; null without one (none kept, or unreadable).
+    CGImageRef shotPicture(const Ticket& t) {
+        if (!t.snapshot)
+            return nullptr;
+        const auto path = game.shotPath(t);
+        if (path.empty())
+            return nullptr;
+        if (!ui.shotPictures)
+            ui.shotPictures = std::make_shared<ShotPictures>();
+        return ui.shotPictures->get(t.key, path).image.get();
+    }
     void card(const Ticket& t, int number, Rect r) {
         paint.rect(r, muted, .55f, 12);
         // .violation-shot: the screen at that moment, 240 wide at 16:9 as style.css has it.
         const Rect shot{r.x + 16, r.y + 18, 240, 135};
         paint.rect(shot, ink, .9f, 8);
+        auto* picture = shotPicture(t);
+        if (picture) {
+            // Its corners cut by the frame's radius, as .violation-shot's border-radius with overflow hidden.
+            paint.save();
+            paint.clip(shot, 8);
+            paint.picture(picture, shot, 1);
+            paint.restore();
+        } else
+            paint.text(words::review_noShot, shot.midX(), shot.midY() + 5, 14, dim, Font::Normal, Middle);
         paint.border(shot, white, .12f, 1, 8);
-        paint.text(words::review_noShot, shot.midX(), shot.midY() + 5, 14, dim, Font::Normal, Middle);
+        // リプレイで見る under the picture, as the Web's button under the card's lines. Why its
+        // 「記録が残って いません」 at once rather than after a press: the Mac knows already, and the 24 s
+        // pass quickly. Over 1 日の終わり and on the title neither (Game::replayable): there the recording
+        // may still hold the moment, and the line would say otherwise.
+        const Rect replay{shot.x, shot.y + shot.h + 14, shot.w, 38};
+        const bool refusedHere = game.dayEndOpen() || game.onTitle();
+        if (game.replayable(t))
+            button(replay, words::review_replay, Action::ReplayRecord, "", false, number - 1);
+        else if (!refusedHere)
+            paint.paragraph(replayGoneLine(), replay.x, replay.y + 16, replay.w, 12, 17, dim);
         const float x = shot.x + shot.w + 24, width = r.x + r.w - 20 - x;
         float y = r.y + 40;
         // The title in the HUD's red and the status dim, as style.css's #ff8a8a heading and .sub line.

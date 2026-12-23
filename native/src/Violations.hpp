@@ -32,6 +32,12 @@ int fromEarlierRuns(const vector<Ticket>& records);
 // The line under 違反の記録's title (main.ts openReview): n of this run, earlier of the runs before.
 string reviewSummary(int n, int earlier, int points, int fines);
 
+// The folder the records' pictures are kept in beside the history at `history` (shots/<key>.jpg), empty
+// with no history.
+fs::path shotsBeside(const fs::path& history);
+// ja.ts review.replayGone with the Mac's recording (Game::replayFrames at replayHz) as its span.
+string replayGoneLine();
+
 // drivingTips.ts tipFor: the kind's tip, else the kind without its trailing digits', else tips.default.
 string tipFor(std::string_view kind);
 // drivingTips.ts adviceFor: one tip per kind, the most frequent first and ties in the order they came.

@@ -90,7 +90,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"rainGlass", Action::RainGlass},
                                           {"toolbar", Action::Toolbar},
                                           {"course", Action::Course},
-                                          {"review", Action::Review}};
+                                          {"review", Action::Review},
+                                          {"replayRecord", Action::ReplayRecord}};
 
 namespace {
 string describeAction(Action action) {
@@ -465,6 +466,7 @@ void Game::setLive(Live live) {
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     replay.clear();
+    historyTicks = 0;
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
     // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
@@ -682,6 +684,11 @@ void Game::openReview() {
     if (screen == Screen::Review)
         return;
     reviewFrom = screen;
+    // As pauseAt: what lies under it, so onTitle() reads the title or the road it was opened on. Why not
+    // leave `previous`: opened straight from the road or the title (the API's review), it would still hold
+    // the page before, and replayable() would offer the replay on the title or refuse it on the road.
+    if (screen == Screen::Road || screen == Screen::Paused || screen == Screen::Title)
+        previous = screen;
     setScreen(Screen::Review);
     // On its last page, the newest records in sight. Why not the Web's top: its list opens at the oldest
     // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.
@@ -730,6 +737,12 @@ void Game::nextDay() {
     history.insert(history.end(), tickets.begin(), tickets.end());
     tickets.clear();
     historyDirty = true;
+    // The new day's replay starts empty. Why: a record of the day before, replayed from 違反の記録 opened on
+    // the title, would leave its replay for the road without the start (and the desktop builds the new
+    // day's City, whose survey the old frames were not drawn on).
+    replay.clear();
+    historyTicks = 0;
+    replayTime = 0;
     violations.clear();
     forgetSignals();
     // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
@@ -861,7 +874,7 @@ void Game::action(Action a, int n) {
             relocation = home;
             warpSpan.reset();
         } else if (screen == Screen::Replay)
-            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
+            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / replayHz);
         else if (screen == Screen::Review)
             selected = clamp(selected + delta, 0, std::max(0, rows() - reviewCards));
         else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
@@ -905,6 +918,22 @@ void Game::action(Action a, int n) {
     case Review:
         openReview();
         break;
+    case ReplayRecord: {
+        // 違反の記録's card alone asks for it, with the record's number in records().
+        if (screen != Screen::Review)
+            break;
+        const auto all = records();
+        const bool known = n >= 0 && n < int(all.size());
+        const auto from = known ? replayFrame(all[size_t(n)]) : std::nullopt;
+        if (!from)
+            break;
+        // The middle of the frame: frame() reads it back as size_t(replayTime * replayHz), where the
+        // frame's own start could round down to the one before.
+        replayTime = (float(*from) + .5f) / replayHz;
+        previous = Screen::Road;
+        setScreen(Screen::Replay);
+        break;
+    }
     case Credits:
         pauseAt(Screen::Credits);
         break;

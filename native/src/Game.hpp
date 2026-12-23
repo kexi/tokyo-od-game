@@ -108,7 +108,9 @@ enum class Action {
     // 1 日の終わり's 停止処分者講習を受ける (main.ts #day-course).
     Course,
     // 違反の記録を見る (main.ts openReview: #review-open and 1 日の終わり's #day-review).
-    Review
+    Review,
+    // A record's リプレイで見る (violationReview.ts): the record's number in Game::records() as the argument.
+    ReplayRecord
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -221,6 +223,8 @@ struct Ticket {
     // law (法定速度): Road::posted.
     int limit = 0;
     bool limitPosted = false;
+    // The screen at that moment is kept (main.ts takeShots' context.snapshot): Game::shotPath holds it.
+    bool snapshot = false;
 };
 // The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
 const char* statusName(Ticket::Status status);
@@ -417,6 +421,11 @@ struct Game {
     vector<Ticket> history;
     // The saved rows this build could not read (ViolationStore::Loaded::unread), written back as they were.
     vector<Json> historyUnread;
+    // 違反の瞬間の画面 (main.ts takeShots): the folder the records' pictures are kept in (shots beside the
+    // history; empty through the API and the smoke test, which keep none), and the keys of the records
+    // booked since the last frame, whose picture the desktop takes from the frame it draws next.
+    fs::path shotFolder;
+    vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
@@ -522,6 +531,24 @@ struct Game {
     }
     // 違反の記録's cards a page (two on the 1100 × 860 canvas), the first of them `selected`.
     static constexpr int reviewCards = 2;
+    // The replay's recording: a frame every 1 / replayHz s, the last replayFrames of them (24 s). Why not
+    // the Web's 5 minutes (replay.ts) or its clip per violation: the map round a far place is not kept to
+    // draw it again (② keeps those for a batch of its own, once the frames' memory is measured).
+    static constexpr int replayFrames = 240, replayHz = 10;
+    static_assert(frequency % replayHz == 0, "the recording takes a frame every whole number of ticks");
+    // Where a record's picture is kept, empty with no shotFolder.
+    fs::path shotPath(const Ticket& record) const;
+    // The desktop kept the picture of the record of `key` (snapshot, so 違反の記録 draws it).
+    void keptShot(const string& key);
+    // リプレイで見る (main.ts openReview): the record was booked in this run and its moment is in the
+    // recording, and 違反の記録 is neither over 1 日の終わり (whose 処分 a replay, left for the road, would
+    // skip) nor opened on the title (whose replay would leave for the road without the start).
+    bool replayable(const Ticket& record) const;
+    // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
+    // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.
+    std::optional<size_t> replayFrame(const Ticket& record) const;
+    // The recording as it is now, oldest first (the tests read the frames' clocks).
+    const std::deque<Frame>& recording() const { return replay; }
     // Every record in the order 違反の記録 lists them: the history, then today's (main.ts openReview).
     vector<Ticket> records() const;
     // The desktop's 違反の記録 on disk (Violations.cpp; none through the API, so its answers repeat):
@@ -656,7 +683,10 @@ struct Game {
     // left lane, the way it runs, held; else the nearest street.
     void replaceOnRoad();
     double pendingTicks = 0;
-    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0, historyTime = 0;
+    float viewYaw = 0, turnReset = 0, flowTime = 0, statusTime = 0, routeTime = 0;
+    // Ticks until the recording's next frame. Why not a float countdown of 1 / replayHz s: 0.1 less 12 ×
+    // 1/120 in float leaves a sliver above 0, so a frame came every 13 ticks (9.2 Hz, 26 s for 240 frames).
+    int historyTicks = 0;
     float lastViewAngle = 0;
     int lastViewMode = -1;
     // The direction the camera looks along (heading), as frame() places it.

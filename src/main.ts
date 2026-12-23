@@ -262,7 +262,7 @@ import {
   type ViolationRecord,
   violationSpan,
 } from "./game/traffic";
-import { renderReview } from "./game/violationReview";
+import { REPLAY_LEAD_MS, renderReview, SHOT_HEIGHT, SHOT_QUALITY, SHOT_WIDTH } from "./game/violationReview";
 import { loadViolations, SAVE_INTERVAL_MS, saveViolations, ViolationSync } from "./game/violationStore";
 import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip } from "./game/replayClip";
 import { buildActor } from "./game/replayActors";
@@ -6151,7 +6151,9 @@ async function main(): Promise<void> {
   const takeShots = () => {
     if (pendingShots.length === 0) return;
     const records = pendingShots.splice(0);
-    const grabbing = perf.time("screen.grab", () => darkroom.grab(renderer.domElement, 480, 270, 0.7));
+    const grabbing = perf.time("screen.grab", () =>
+      darkroom.grab(renderer.domElement, SHOT_WIDTH, SHOT_HEIGHT, SHOT_QUALITY),
+    );
     void (darkroom.inline ? grabbing : perf.span("screen.encode", grabbing))
       .then((url) => {
         if (!url) return;
@@ -8063,7 +8065,7 @@ async function main(): Promise<void> {
         return true;
       }
       $<HTMLDialogElement>("#violations").close();
-      startReplay(Math.max(recorder.start, r.at - 6000));
+      startReplay(Math.max(recorder.start, r.at - REPLAY_LEAD_MS));
       return true;
     });
     const s = law.state;
