@@ -1,0 +1,326 @@
+#include "Orbis.hpp"
+#include "City.hpp"
+#include "Data.hpp"
+#include "OrbisRules.hpp"
+#include <chrono>
+
+namespace tokyo::orbis {
+namespace {
+using namespace rules;
+
+struct Hit {
+    int edge = -1;
+    Point q;
+};
+// The road a point belongs to (orbis.ts matchRoad): the nearest of its class within `radius` that runs along
+// `bearing` (either way) when one is given. Two guards the Web has no need of: a road in a tunnel is left out
+// (native draws no device inside one, and the Web's graph has no tunnel pieces near the devices), and with a
+// bearing the road must have lanes that way (native counts lanes per way and a one-way piece has none back;
+// the Web's segment has one count for both ways).
+std::optional<Hit> matchRoad(const Graph& graph, Point p, float radius, bool expressway,
+                             std::optional<Point> bearing) {
+    std::optional<Hit> best;
+    float bestGap = radius;
+    graph.edges.visit(p, radius, [&](int i) {
+        const auto& road = graph.roads[size_t(i)];
+        const bool isOtherClass = road.deck != expressway || road.tunnel;
+        if (isOtherClass)
+            return;
+        const auto q = nearest(p, road.a, road.b);
+        const float gap = distance(p, q);
+        if (gap >= bestGap)
+            return;
+        if (bearing) {
+            const float along = dot(road.direction(), *bearing);
+            const bool isAligned = std::abs(along) >= ALIGNED_COS;
+            if (!isAligned || road.lanes(along >= 0 ? 1 : -1) == 0)
+                return;
+        }
+        bestGap = gap;
+        best = Hit{i, q};
+    });
+    return best;
+}
+// A street at grade (roadClass.ts usesGroundSurface): what a kerb pole must keep out of. Why not every road
+// of layer 0: a street bridge or a raised street passes over the pavement it would stand on.
+bool groundStreet(const Road& road) {
+    return !road.deck && !road.underpass && !road.bridge && !road.tunnel && road.elevation == 0;
+}
+// How far along its chain (the Web's Segment: the street from junction to junction) a point of `edge` lies.
+float chainAlong(const Graph& graph, int edge, Point q) {
+    const auto& road = graph.roads[size_t(edge)];
+    const auto link = graph.chainOf(edge);
+    const float into = distance(road.a, q);
+    return link.start + (link.sign > 0 ? into : road.length() - into);
+}
+struct OnRoad {
+    int edge = -1;
+    Point p;
+};
+// The road and point `s` metres along `chain` its way (the Web's graph.sample of a segment).
+OnRoad chainPoint(const Graph& graph, int chain, float s) {
+    const auto& span = graph.chainSpans[size_t(chain)];
+    for (const int id : span.roads) {
+        const auto link = graph.chainOf(id);
+        const auto& road = graph.roads[size_t(id)];
+        const bool isLast = id == span.roads.back();
+        if (s > link.start + road.length() && !isLast)
+            continue;
+        const float into = clamp(s - link.start, 0.f, road.length());
+        return {id, road.start(link.sign) + road.direction(link.sign) * into};
+    }
+    return {};
+}
+// Whether `p` is on the carriageway (half its width + CLEAR_MARGIN) of a street at grade off `chain`
+// (roads.ts carriagewaysAt with `except`).
+bool onOtherCarriageway(const Graph& graph, Point p, int chain) {
+    bool found = false;
+    constexpr float reach = 40;
+    graph.edges.visit(p, reach, [&](int i) {
+        const auto& road = graph.roads[size_t(i)];
+        const bool isOwn = graph.chainOf(i).chain == chain;
+        if (found || isOwn || !groundStreet(road))
+            return;
+        found = distance(p, nearest(p, road.a, road.b)) < road.width * .5f + CLEAR_MARGIN;
+    });
+    return found;
+}
+// The along-distance nearest `s` where the kerb pole is out of every other carriageway (orbis.ts clearSpot):
+// devices mapped at a junction move off it, CLEAR_STEPS either way; `s` itself when none is clear. Native
+// also skips a piece with no lanes the way `way` goes (the Web's segment has its count both ways).
+float clearSpot(const Graph& graph, int chain, float s, int way) {
+    const float length = graph.chainSpans[size_t(chain)].length;
+    for (const float step : CLEAR_STEPS) {
+        const float d = s + step;
+        if (d < 1 || d > length - 1)
+            continue;
+        const auto at = chainPoint(graph, chain, d);
+        const auto& road = graph.roads[size_t(at.edge)];
+        const int sign = way * graph.chainOf(at.edge).sign;
+        if (road.lanes(sign) == 0)
+            continue;
+        const Point pole = at.p + left(road.direction(sign)) * (road.width * .5f + POLE_OUT);
+        if (!onOtherCarriageway(graph, pole, chain))
+            return d;
+    }
+    return s;
+}
+bool isOneway(const Road& road) {
+    return (road.forward == 0) != (road.backward == 0);
+}
+float heightAt(const City& city, const Road& road, Point p) {
+    return road.deck ? road.height(p) : city.surfaceHeight(p);
+}
+Site siteAt(const City& city, const Entry& entry, int chain, float s, int way) {
+    const auto& graph = city.graph;
+    const auto at = chainPoint(graph, chain, s);
+    const auto& road = graph.roads[size_t(at.edge)];
+    const int sign = way * graph.chainOf(at.edge).sign;
+    Site site;
+    site.id = entry.id;
+    site.edge = at.edge;
+    site.sign = sign;
+    site.along = distance(road.start(sign), at.p);
+    site.line = at.p;
+    site.travel = road.direction(sign);
+    site.lanes = road.lanes(sign);
+    site.kind = float(site.lanes) >= GANTRY_LANES ? Kind::Gantry : Kind::Pole;
+    site.layer = road.layer();
+    site.limit = road.limit;
+    site.threshold = int(entry.expressway ? SPEED_OVER_EXPRESSWAY : SPEED_OVER);
+    site.kerb = road.width * .5f;
+    site.laneEdge = road.laneSpan() * .5f;
+    site.laneWidth = road.laneWidth(sign);
+    site.y = heightAt(city, road, at.p);
+    site.expressway = entry.expressway;
+    site.oneway = isOneway(road);
+    site.origin = entry.origin;
+    return site;
+}
+bool hasClass(const string& road) {
+    return std::any_of(std::begin(EXPRESSWAY_CLASSES), std::end(EXPRESSWAY_CLASSES),
+                       [&](const char* name) { return road == name; });
+}
+bool isNumber(const Json& row, const char* key) {
+    const auto it = row.find(key);
+    return it != row.end() && it->is_number();
+}
+} // namespace
+
+Point bearingTravel(double degrees) {
+    return {float(std::sin(degrees * rad)), float(-std::cos(degrees * rad))};
+}
+double bearingOf(Point travel) {
+    return std::fmod(540. - yawOf(travel) / rad, 360.);
+}
+const char* kindName(Kind kind) {
+    switch (kind) {
+    case Kind::Gantry:
+        return "gantry";
+    case Kind::Pole:
+        return "pole";
+    case Kind::Portable:
+        return "portable";
+    }
+    return "pole";
+}
+
+vector<Entry> parse(const Json& orbis) {
+    vector<Entry> entries;
+    if (!orbis.is_array())
+        return entries;
+    for (const auto& row : orbis) {
+        const bool isEntry = row.is_object() && isNumber(row, "lon") && isNumber(row, "lat") &&
+                             row.contains("signs") && row.at("signs").is_array();
+        if (!isEntry)
+            continue;
+        Entry entry;
+        entry.id = isNumber(row, "id") ? row.at("id").get<std::int64_t>() : 0;
+        entry.lon = row.at("lon").get<double>();
+        entry.lat = row.at("lat").get<double>();
+        entry.p = project(entry.lon, entry.lat);
+        if (isNumber(row, "bearing"))
+            entry.travel = bearingTravel(row.at("bearing").get<double>());
+        entry.road = row.value("road", "");
+        entry.expressway = hasClass(entry.road);
+        entry.elevated = row.value("elevated", false);
+        entry.name = row.value("name", "");
+        entry.origin = row.value("origin", "");
+        for (const auto& sign : row.at("signs")) {
+            const bool isPoint =
+                sign.is_array() && sign.size() >= 5 &&
+                std::all_of(sign.begin(), sign.begin() + 5, [](const Json& v) { return v.is_number(); });
+            if (!isPoint)
+                continue;
+            entry.signs.push_back({project(sign[0].get<double>(), sign[1].get<double>()),
+                                   bearingTravel(sign[2].get<double>()), sign[3].get<float>(),
+                                   bearingTravel(sign[4].get<double>())});
+        }
+        entries.push_back(std::move(entry));
+    }
+    return entries;
+}
+
+vector<Site> planSites(const City& city, std::span<const Entry> entries, float reach) {
+    const auto& graph = city.graph;
+    vector<Site> sites;
+    for (const auto& entry : entries) {
+        const bool isOut = entry.elevated || distance(entry.p, city.center) > reach;
+        if (isOut)
+            continue;
+        const auto hit = matchRoad(graph, entry.p, MATCH, entry.expressway, entry.travel);
+        if (!hit)
+            continue;
+        const auto& road = graph.roads[size_t(hit->edge)];
+        // OSM's direction when known, else a one-way's, else the side of the road it stands at (left-hand
+        // traffic passes the kerb it stands by), else both.
+        vector<int> signs;
+        const float side = dot(entry.p - hit->q, left(road.direction()));
+        if (entry.travel)
+            signs = {dot(road.direction(), *entry.travel) >= 0 ? 1 : -1};
+        else if (isOneway(road))
+            signs = {road.forward > 0 ? 1 : -1};
+        else if (std::abs(side) >= SIDE_LATERAL)
+            signs = {side > 0 ? 1 : -1};
+        else
+            signs = {1, -1};
+        const auto link = graph.chainOf(hit->edge);
+        const float s = chainAlong(graph, hit->edge, hit->q);
+        for (const int sign : signs) {
+            const int way = sign * link.sign;
+            sites.push_back(siteAt(city, entry, link.chain, clearSpot(graph, link.chain, s, way), way));
+        }
+    }
+    return sites;
+}
+
+vector<Warning> planWarnings(const City& city, std::span<const Entry> entries, std::span<const Site> sites,
+                             float reach) {
+    const auto& graph = city.graph;
+    vector<Warning> warnings;
+    for (const auto& entry : entries) {
+        if (entry.elevated)
+            continue;
+        vector<const Site*> own;
+        for (const auto& site : sites)
+            if (site.id == entry.id)
+                own.push_back(&site);
+        const bool isUnmatched = distance(entry.p, city.center) <= reach && own.empty();
+        if (isUnmatched)
+            continue;
+        for (const auto& sign : entry.signs) {
+            // With the device placed, only the points for the directions it was given.
+            const bool isFor = own.empty() || std::any_of(own.begin(), own.end(), [&](const Site* site) {
+                                   return dot(sign.deviceTravel, site->travel) > SIGN_FOR_COS;
+                               });
+            if (!isFor || distance(sign.p, city.center) > reach)
+                continue;
+            const auto hit = matchRoad(graph, sign.p, SIGN_MATCH, entry.expressway, sign.travel);
+            if (!hit)
+                continue;
+            const auto& road = graph.roads[size_t(hit->edge)];
+            const Point travel = road.direction(dot(road.direction(), sign.travel) >= 0 ? 1 : -1);
+            const Point p = hit->q + left(travel) * (road.width * .5f + SIGN_OUT);
+            warnings.push_back({p, travel, heightAt(city, road, p), sign.before, entry.id});
+        }
+    }
+    return warnings;
+}
+
+Plan plan(const City& city, std::span<const Entry> entries, float reach) {
+    const auto began = std::chrono::steady_clock::now();
+    Plan out;
+    out.fixed = planSites(city, entries, reach);
+    out.warnings = planWarnings(city, entries, out.fixed, reach);
+    for (const auto& entry : entries) {
+        if (distance(entry.p, city.center) > reach)
+            continue;
+        const bool isPlaced = std::any_of(out.fixed.begin(), out.fixed.end(),
+                                          [&](const Site& site) { return site.id == entry.id; });
+        out.elevated += int(entry.elevated);
+        out.unmatched += int(!entry.elevated && !isPlaced);
+    }
+    auto placed = Json::array();
+    for (const auto& site : out.fixed)
+        placed.push_back({{"siteId", site.id},
+                          {"kind", kindName(site.kind)},
+                          {"lanes", site.lanes},
+                          {"limitKmh", site.limit}});
+    const auto spent = std::chrono::steady_clock::now() - began;
+    log("orbis_placed",
+        {{"sites", std::move(placed)},
+         {"signs", out.warnings.size()},
+         {"portable", Json::array()},
+         {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    return out;
+}
+
+std::optional<int> crossing(const Site& site, Point prev, Point cur) {
+    const float before = dot(prev - site.line, site.travel), after = dot(cur - site.line, site.travel);
+    const bool isCrossing = before < 0 && after >= 0;
+    if (!isCrossing)
+        return std::nullopt;
+    const Point move = cur - prev;
+    const float metres = length(move);
+    // A respawn or warp is not a drive past; and the car must be heading along the lanes.
+    const bool isHeadingAlong =
+        metres < JUMP && dot(move, site.travel) / metres >= std::cos(HEADING_DEG * rad);
+    if (!isHeadingAlong)
+        return std::nullopt;
+    const Point q = prev + move * (-before / (after - before)) - site.line;
+    const float fromKerb = site.laneEdge - dot(q, left(site.travel));
+    const bool isCovered =
+        fromKerb >= -COVER_KERB && fromKerb <= float(site.lanes) * site.laneWidth + COVER_FAR;
+    if (!isCovered)
+        return std::nullopt;
+    return std::clamp(int(std::floor(fromKerb / site.laneWidth)), 0, site.lanes - 1);
+}
+
+std::optional<int> photographs(const Site& site, Point prev, Point cur, float kmh) {
+    const bool isOver = kmh - float(site.limit) >= float(site.threshold);
+    if (!isOver)
+        return std::nullopt;
+    return crossing(site, prev, cur);
+}
+} // namespace tokyo::orbis

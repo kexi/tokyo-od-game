@@ -601,6 +601,10 @@
           "type": "boolean",
           "description": "List what stands at each 都市高速 entrance of the loaded region: the checks, the boards and the ETC gate, nearest first."
         },
+        "orbis": {
+          "type": "boolean",
+          "description": "List the オービス the City placed and their 予告看板, nearest first: within radius when it is given, else all of them (at most limit of each)."
+        },
         "water": {
           "type": "boolean",
           "description": "Describe the nearest water within radius: its mean level, share of the tide, spring high water and surface at the game's tide."
