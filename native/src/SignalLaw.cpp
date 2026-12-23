@@ -335,6 +335,36 @@ vector<RouteTurn> routeTurns(const Graph& graph, const Route& route) {
     return turns;
 }
 
+vector<RouteTurn> laneTurnsOn(const Graph& graph, const Route& route) {
+    if (!route.laneTurns)
+        return {};
+    const auto driven = routeTurns(graph, route);
+    vector<RouteTurn> turns;
+    size_t next = 0;
+    for (auto turn : *route.laneTurns) {
+        // In order, not by node alone: a route can pass one node twice (a way round a banned turn).
+        auto found = driven.begin() + std::ptrdiff_t(next);
+        while (found != driven.end() && found->node != turn.node)
+            ++found;
+        const bool isOnRoute = found != driven.end();
+        const Point p = graph.nodes[turn.node].p;
+        if (isOnRoute) {
+            turn.at = found->at;
+            turn.judgedAt = found->judgedAt;
+            next = size_t(found - driven.begin()) + 1;
+        } else if (!route.empty()) {
+            // Past the end: as far beyond it as the node. Why not drop the turn: the plan's right lane leads
+            // up to the end for it, and the check would book that lane as 通行帯違反 with no turn ahead.
+            const float judgedPast = turn.judgedAt - turn.at;
+            const bool isPast = next == driven.size();
+            turn.at = isPast ? route.length() + distance(route.path.back(), p) : route.project(p);
+            turn.judgedAt = turn.at + judgedPast;
+        }
+        turns.push_back(turn);
+    }
+    return turns;
+}
+
 namespace {
 void addJunctions(const Graph& graph, const Route& route, float along, vector<SignalSpan>& spans) {
     for (const auto& turn : routeTurns(graph, route)) {

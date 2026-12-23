@@ -2610,6 +2610,110 @@ void checkLaneUse(const Catalog& catalog) {
         "the right lane of a one-way street of two lanes is none (laneUse.ts judges two-way streets only)");
 }
 
+// The autopilot to `goal`, rules on and no traffic: the longest time the 通行帯違反 condition held on any
+// tick (the timer starts again at 10 km/h or less, so the time at the end is no measure), whether it arrived,
+// and the route as it set off.
+struct LaneUseDrive {
+    float longest = 0;
+    bool arrived = false;
+    Route route;
+    size_t tickets = 0;
+};
+LaneUseDrive pilotLaneUse(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+    Game g(catalog, city);
+    prepare(g);
+    g.reset(start, dir);
+    g.setScreen(Screen::Road);
+    g.guideTo({goal, "終点", "point", ""});
+    g.action(Action::Pilot);
+    require(g.automatic && !g.guide.route.empty(), "the test route can be driven by the pilot");
+    LaneUseDrive drive;
+    drive.route = g.guide.route;
+    for (int tick = 0; tick < 120 * Game::frequency && g.automatic; ++tick) {
+        g.update(dt);
+        drive.longest = std::max(drive.longest, g.laneUseHeld());
+    }
+    drive.arrived = distance(g.driver.car.p, goal) < Route::arrivalRadius;
+    drive.tickets = g.tickets.size();
+    return drive;
+}
+
+// The 通行帯違反 check reads the turns the lane plan got ready for (Route::laneTurns), wherever the route
+// that is driven ends or how it reads them.
+void checkLaneUsePlanTurns(const Catalog& catalog) {
+    {
+        // A street of two lanes each way north, turning right at z = 200 with the goal 3 m into the side
+        // street: City::prepareArrival ends the route on the approach, short of the junction, after the plan
+        // has moved into the right lane for the turn. The junctions are indexed as City::build indexes them,
+        // which is what prepareArrival keeps the stop out of.
+        auto city = avenueWithTurn(2);
+        for (size_t i = 0; i < city.graph.nodes.size(); ++i) {
+            const auto& node = city.graph.nodes[i];
+            const Point half{node.radius + 4, node.radius + 4};
+            if (node.junction())
+                city.junctions.add(int(i), node.p - half, node.p + half);
+        }
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto drive =
+            pilotLaneUse(catalog, city, {road.laneOffset(north, 0), -100}, {0, 1}, westbound(-3));
+        const auto isRight = [](const RouteTurn& turn) { return turn.turn == Turn::Right; };
+        const auto driven = routeTurns(city.graph, drive.route);
+        const auto& listed = drive.route.turns;
+        const bool trimmed = std::none_of(driven.begin(), driven.end(), isRight) &&
+                             std::any_of(listed.begin(), listed.end(), isRight) &&
+                             drive.route.path.back().z < 200 - 7;
+        require(trimmed,
+                "the route ends on the approach, short of the right turn its lanes get ready for, and "
+                "lists that turn past its end");
+        const auto lanes = approachLanes(city, drive.route);
+        require(
+            lanesWhere(lanes, 200 - 60, drive.route.path.back().z - 1, [](float lane) { return lane > .9f; }),
+            "and its lanes keep the right lane up to its end");
+        require(drive.arrived && drive.tickets == 0 && drive.longest == 0,
+                "the pilot keeps the right lane up to a goal just past a right turn without the 通行帯違反 "
+                "condition ever holding: the turn the right lane gets ready for is ahead");
+    }
+    {
+        // An avenue of three lanes each way north to a junction at z = 200, going on 3° right for 20 m and
+        // then 27° further right: 25 m past the node the route drawn in the leftmost lanes heads 22.2° right
+        // of the approach (a slight right turn, which the plan gets the right lane ready for), the route
+        // drawn in the planned lanes, back from the right lane to the leftmost through the junction, 21.8°
+        // (straight on).
+        constexpr float firstDegrees = 3, secondDegrees = 27, apart = 20;
+        const float r = float(rad);
+        const Point junction{0, 200};
+        const Point bend = junction + Point{-std::sin(firstDegrees * r), std::cos(firstDegrees * r)} * apart;
+        const float onward = (firstDegrees + secondDegrees) * r;
+        const Point away = Point{-std::sin(onward), std::cos(onward)};
+        const float width = 3 * 7 + .55f;
+        const auto city =
+            network({street({0, -400}, junction, width, 3, 50), street(junction, bend, width, 3, 50),
+                     street(bend, bend + away * 200, width, 3, 50), street(junction, {-200, 200}, 7, 1),
+                     street(junction, {200, 200}, 7, 1)});
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto drive = pilotLaneUse(catalog, city, {road.laneOffset(north, 0), -100}, {0, 1},
+                                        bend + away * 120 + left(away) * 1.75f);
+        const auto at = [&](const vector<RouteTurn>& turns) {
+            const auto found = std::find_if(turns.begin(), turns.end(), [&](const RouteTurn& turn) {
+                return distance(city.graph.nodes[turn.node].p, junction) < 1;
+            });
+            return found == turns.end() ? Turn::Uturn : found->turn;
+        };
+        const bool split = at(routeTurns(city.graph, drive.route)) == Turn::Straight &&
+                           at(drive.route.turns) == Turn::SlightRight;
+        require(split, "the route in its planned lanes reads the junction as straight on, while the turns it "
+                       "lists for the 通行帯違反 check keep the slight right turn the plan got ready for");
+        const auto lanes = approachLanes(city, drive.route);
+        require(lanesWhere(lanes, 200 - 45, 200 - 25, [](float lane) { return lane > 1.9f; }),
+                "and the plan keeps the right lane before it");
+        require(drive.arrived && drive.tickets == 0 && drive.longest == 0,
+                "the pilot in the right lane before that junction is getting ready to turn right as its plan "
+                "says: the 通行帯違反 condition never holds, and it is booked for nothing");
+    }
+}
+
 void checkPilotLanePlan(const Catalog& catalog) {
     for (const float bannedFrom : {1e9f, 120.f}) {
         const auto city = avenueWithTurn(3, bannedFrom);
@@ -3307,6 +3411,7 @@ void checkSignals(const Catalog& catalog) {
     checkLaneJointReplan(catalog);
     checkLaneCarriedAcrossJoints(catalog);
     checkLaneUse(catalog);
+    checkLaneUsePlanTurns(catalog);
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);
     checkDividedCarriageways(catalog);

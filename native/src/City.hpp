@@ -477,6 +477,15 @@ struct Route {
     vector<float> at;
     // The junctions it goes through, in order (Guidance::install fills them for the installed route).
     vector<RouteTurn> turns;
+    // Graph::plan's lanes: the junctions the lane plan was given (routeTurns on the route traced without a
+    // plan), the turns its right lane gets ready for; none for a route planned without lanes.
+    // Guidance::install lists these, at where the installed route passes each node, as `turns` for the
+    // 通行帯違反 check, so that the check and the plan read one list as laneUse.ts and laneFor read
+    // route.maneuvers. Why not routeTurns on the installed route: City::prepareArrival can end it before a
+    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49), and
+    // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
+    // -22.1° without the plan, -20.7° with).
+    std::optional<vector<RouteTurn>> laneTurns;
     // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
     // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one
     // (LanePlan::crossesAtStart): the route still takes it.

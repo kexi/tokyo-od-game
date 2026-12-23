@@ -178,6 +178,11 @@ struct SignalSpan {
 vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, SignalLaw law, float along);
 // Each junction of three roads or more `route` goes through, judged as the 合図 check judges it.
 vector<RouteTurn> routeTurns(const Graph& graph, const Route& route);
+// Route::laneTurns (the junctions Graph::plan's lane plan was given), each where `route` passes its node: the
+// class the plan read, the place (`at`, `judgedAt`) on this route, matched to routeTurns on it in order. A
+// turn past the end of `route` (City::prepareArrival ended it short of the node) is put that far past the
+// end.
+vector<RouteTurn> laneTurnsOn(const Graph& graph, const Route& route);
 // The indicator the autopilot shows at `at` along its route (autoDriver.ts steerFor): a turn's; else
 // a merge's, unless past its node a move across shows its own side; else `drift` (a move across to
 // the path, ignored in a turn); else a lane change's.
