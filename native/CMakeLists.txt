@@ -114,7 +114,7 @@ endforeach()
 
 add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
-    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
+    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp src/WebRoads.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp src/Police.cpp src/TicketForm.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
@@ -123,7 +123,7 @@ target_include_directories(drive PUBLIC src)
 target_include_directories(drive SYSTEM PUBLIC "${CACHE_DIR}" "${draco_src}/src" "${CMAKE_BINARY_DIR}")
 target_link_libraries(drive PUBLIC Apple::MetalCpp draco::draco nlohmann_json_schema_validator "-framework AppKit"
     "-framework CoreGraphics" "-framework CoreText" "-framework ImageIO"
-    "-framework CoreML" "-framework AudioToolbox" "-framework AVFAudio" "-framework GameController" "-framework CoreFoundation" objc curl z)
+    "-framework CoreML" "-framework AudioToolbox" "-framework AVFAudio" "-framework GameController" "-framework CoreFoundation" "-framework JavaScriptCore" objc curl z)
 target_precompile_headers(drive PRIVATE <nlohmann/json.hpp>)
 
 set_source_files_properties(src/Sky.cpp src/GpuDriven.cpp PROPERTIES COMPILE_OPTIONS "-fblocks")
@@ -208,7 +208,12 @@ add_custom_target(package-mac ALL
     COMMAND "${CMAKE_COMMAND}" "-DOUT=${resources}/build.txt" "-DVERSION=${PROJECT_VERSION}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/BuildId.cmake"
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${APP}.app/Contents/MacOS/${APP}" "${DRIVE_OUTPUT_DIR}/drive"
-    COMMAND /usr/bin/codesign --force --sign - --timestamp=none "${bundle}"
+    # The web's road computation for --web-roads (just build-web-roads writes both files), and the
+    # entitlement JavaScriptCore compiles with.
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ROOT}/.cache/shared-roads/web-roads.js"
+        "${ROOT}/.cache/shared-roads/web-roads.json" "${resources}"
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "${bundle}"
     DEPENDS TokyoOpenDrive "${icon}" VERBATIM)
 
 if(TARGET install-sky)
@@ -221,10 +226,21 @@ add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp test
 target_link_libraries(drive-tests PRIVATE drive)
 # The Web's rooftop rules and plans the unit checks compare with (tests/fixtures/rooftops.json).
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
+add_custom_command(TARGET drive-tests POST_BUILD
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "$<TARGET_FILE:drive-tests>"
+    VERBATIM)
+# The memory the web's road computation takes under --web-roads, run after run (just measure-web-roads).
+add_executable(web-roads EXCLUDE_FROM_ALL tools/WebRoads.cpp)
+target_link_libraries(web-roads PRIVATE drive)
+add_custom_command(TARGET web-roads POST_BUILD
+    COMMAND /usr/bin/codesign --force --sign - --timestamp=none
+        --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/tools/SharedRoads.entitlements" "$<TARGET_FILE:web-roads>"
+    VERBATIM)
 # A developer's comparison of this app's streets with the web game's own computation, run in the system's
-# JavaScriptCore (just compare-shared-roads). Neither the app nor its library links that framework.
+# JavaScriptCore (just compare-shared-roads).
 add_executable(shared-roads EXCLUDE_FROM_ALL tools/SharedRoads.cpp)
-target_link_libraries(shared-roads PRIVATE drive "-framework JavaScriptCore")
+target_link_libraries(shared-roads PRIVATE drive)
 # JavaScriptCore compiles nothing in a process without this entitlement, as the app is signed today: the
 # plain tool times the interpreter, the copy the JIT.
 add_custom_command(TARGET shared-roads POST_BUILD

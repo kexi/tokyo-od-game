@@ -167,6 +167,9 @@ struct DEM {
     void fillBlanks();
     float height(Point p) const;
 };
+namespace web {
+struct Network;
+}
 struct Survey {
     vector<std::shared_ptr<const Block>> blocks;
     // PLATEAU's road tiles over the inner 5×5 (Stream::load), the inner nine of them also in `blocks`:
@@ -175,6 +178,9 @@ struct Survey {
     vector<std::shared_ptr<const Block>> poleRoads;
     vector<std::shared_ptr<const DEM>> terrain;
     vector<std::shared_ptr<const vector<Building>>> models;
+    // The web game's streets of the inner nine tiles (--web-roads, WebRoads.hpp); none without the option,
+    // and where they could not be computed.
+    std::shared_ptr<const web::Network> web;
     float height(Point p) const;
     int buildingCount() const;
     bool online() const { return !blocks.empty(); }
@@ -291,6 +297,18 @@ struct Road {
     int closure = 0;
     // The chunk of City::decks a deck piece was cut from; -1 off the expressway and on a connector.
     int chunk = -1;
+    // A piece of the web's street of that number (Survey::web), -1 for a native road: the metres along the
+    // street its ends stand at, and the inner points of the street they are (WebRoads.hpp Piece).
+    int web = -1, vertexA = -1, vertexB = -1;
+    float webFrom = 0, webTo = 0;
+    // Ends the piece at p, which lies on it, as its first part or as the rest.
+    void cutWeb(Point p, bool rest) {
+        if (web < 0)
+            return;
+        const float at = mix(webFrom, webTo, fraction(p, a, b));
+        (rest ? webFrom : webTo) = at;
+        (rest ? vertexA : vertexB) = -1;
+    }
     bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
     Point direction(int sign = 1) const { return unit(b - a) * sign; }

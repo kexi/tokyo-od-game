@@ -6,8 +6,12 @@ default:
 configure-mac:
     env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
 
+# Web 版の道路計算を、Mac 版の試作 --web-roads が読む 1 ファイルにまとめる（Web 版の道路の計算が変わったときだけ作り直す）
+build-web-roads:
+    @test -f .cache/shared-roads/web-roads.js -a -f .cache/shared-roads/web-roads.json -a -z "$(find src scripts/sharedRoads -name '*.ts' -newer .cache/shared-roads/web-roads.json -print -quit 2>/dev/null)" || pnpm exec tsx scripts/sharedRoads/build.ts .cache/shared-roads/web-roads.js
+
 # Metal 版を out/Tokyo Open Drive.app にまとめ、ローカル署名する
-build-mac:
+build-mac: build-web-roads
     test -f .cache/mac/build/build.ninja || just configure-mac
     env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target package-mac
 
@@ -290,6 +294,11 @@ compare-shared-roads name="ginza" lat="35.67039" lon="139.76759" tiles=".qa/shar
     @mkdir -p .qa/shared-roads
     .cache/mac/build/shared-roads-jit "out/Tokyo Open Drive.app/Contents/Resources" {{ quote(tiles) }} .cache/shared-roads/roads.js {{ lat }} {{ lon }} .qa/shared-roads/{{ name }}.json --fetch {{ flags }} 2>.qa/shared-roads/{{ name }}.log || { tail -n 2 .qa/shared-roads/{{ name }}.log >&2; exit 1; }
     uv run scripts/sharedRoads/compare.py .qa/shared-roads {{ name }}=.qa/shared-roads/{{ name }}.json
+
+# 試作 --web-roads の道路計算を 1 か所のまわりで繰り返し、時間とメモリ（実行前・最大・後）を JSON で出力する（保存済みの地図が要る）
+measure-web-roads lat="35.6740" lon="139.7702" runs="7" tiles=".qa/mac/tiles": build-mac
+    @env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target web-roads >&2
+    @.cache/mac/build/web-roads "out/Tokyo Open Drive.app/Contents/Resources" {{ quote(tiles) }} {{ lat }} {{ lon }} {{ runs }} 2>/dev/null
 
 # Core ML の演算割り当て、天空遮蔽の CPU 版との誤差と速度を調べる
 check-ane: build-mac

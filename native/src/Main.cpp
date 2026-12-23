@@ -10,6 +10,7 @@
 #include "Render.hpp"
 #include "Sky.hpp"
 #include "Tiles.hpp"
+#include "WebRoads.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <mach-o/dyld.h>
@@ -1050,6 +1051,7 @@ int preview(const Catalog& catalog, const fs::path& folder, bool online) {
 }
 } // namespace
 int run(int argc, char** argv) {
+    argc = web::takeOption(argc, argv);
     const fs::path resources = resourceFolder();
     const string option = argc > 1 ? argv[1] : "";
     if (option == "--api" || option == "--cli" || option == "--script" || option == "--serve" ||

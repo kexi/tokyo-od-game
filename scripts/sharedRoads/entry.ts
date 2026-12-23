@@ -1,5 +1,6 @@
 // The web game's road computation behind one global function, for a bare JavaScriptCore context (the
-// Mac's developer tool native/tools/SharedRoads.cpp; `just compare-shared-roads`). It only wires the
+// Mac's --web-roads prototype, native/src/WebRoads.cpp, op "streets", and its developer tool
+// native/tools/SharedRoads.cpp, op "compute"; `just compare-shared-roads`). It only wires the
 // game's own modules together: the tiles are decoded by roadTiles.ts and pavements.ts, the network is
 // computeRoadNetwork's and the lines are planMarkings', so what comes out is what the web game lays.
 //
@@ -14,7 +15,7 @@ import { AreaIndex, type AreaFile } from "../../src/geo/areas";
 import { LocalFrame } from "../../src/geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../../src/geo/tiles";
 import { Vector3 } from "../../src/gpu/math";
-import type { GameClock } from "../../src/time/ruleTime";
+import { isAllDay, type GameClock } from "../../src/time/ruleTime";
 import { expresswayRoadInput } from "../../src/world/expresswayRoads";
 import {
   decodeLod1Tile,
@@ -24,7 +25,10 @@ import {
   WARD_TILES_LOD1,
   type RoadAreaPolygon,
 } from "../../src/world/pavements";
+import { carriagewayWidth } from "../../src/world/laneChange";
 import type { RegulationData } from "../../src/world/regulations";
+import { isExpressway } from "../../src/world/roadClass";
+import type { RoadLine } from "../../src/world/roads";
 import { gapsOf, planMarkings, type MarkingPlan } from "../../src/world/roadMarkings";
 import {
   computeRoadNetwork,
@@ -53,7 +57,17 @@ type ComputeRequest = {
   /** Also give each point's lon / lat and the raw GSI centrelines, for the comparison only. */
   detail: boolean;
 };
-type Request = SourcesRequest | ComputeRequest;
+/** The streets round a middle z16 tile for the Mac app: nothing in the answer depends on the hour. */
+type StreetsRequest = Pick<ComputeRequest, "gsi" | "tran" | "regs"> & {
+  op: "streets";
+  x: number;
+  y: number;
+  /** Collects the garbage at once (the host's JSGarbageCollect), where the memory is to be kept down. */
+  collect?: () => void;
+};
+/** The folders of PLATEAU's road tiles by ward, by LOD. */
+type FoldersRequest = { op: "folders" };
+type Request = SourcesRequest | ComputeRequest | StreetsRequest | FoldersRequest;
 
 /** main.ts asks for the wards within this box round the point. */
 const WARD_BOX = { lon: 0.012, lat: 0.01 } as const;
@@ -81,6 +95,18 @@ function sources({ lat, lon, areas }: SourcesRequest) {
 }
 
 const vectorTile = (bytes: ArrayBuffer) => new VectorTile(new Pbf(new Uint8Array(bytes)));
+
+const linesOf = (gsi: TileBytes[]): RoadLine[] =>
+  gsi.flatMap(({ x, y, bytes }) => (bytes.byteLength > 0 ? roadLinesOfTile(vectorTile(bytes), x, y) : []));
+const areasOf = (tran: ComputeRequest["tran"], lod: 1 | 2): RoadAreaPolygon[] =>
+  uniquePolygons(
+    tran
+      .filter((t) => t.lod === lod && t.bytes.byteLength > 0)
+      .flatMap(({ x, y, bytes }) => {
+        const tile = vectorTile(bytes);
+        return lod === 1 ? decodeLod1Tile(tile, x, y) : decodeTranTile(tile, x, y).roads;
+      }),
+  );
 
 const emptyRegulations = (): RegulationData => ({
   speed: [],
@@ -183,20 +209,9 @@ function compute(request: ComputeRequest) {
     last = now;
   };
 
-  const lines = gsi.flatMap(({ x, y, bytes }) =>
-    bytes.byteLength > 0 ? roadLinesOfTile(vectorTile(bytes), x, y) : [],
-  );
+  const lines = linesOf(gsi);
   lap("decodeGsiMs");
-  const areasOf = (lod: 1 | 2): RoadAreaPolygon[] =>
-    uniquePolygons(
-      tran
-        .filter((t) => t.lod === lod && t.bytes.byteLength > 0)
-        .flatMap(({ x, y, bytes }) => {
-          const tile = vectorTile(bytes);
-          return lod === 1 ? decodeLod1Tile(tile, x, y) : decodeTranTile(tile, x, y).roads;
-        }),
-    );
-  const roadAreas = [...areasOf(2), ...areasOf(1)];
+  const roadAreas = [...areasOf(tran, 2), ...areasOf(tran, 1)];
   lap("decodePlateauMs");
   const regulations = regulationsOf(regs);
   const hasExpressway = expressway.length > 0;
@@ -244,15 +259,102 @@ function compute(request: ComputeRequest) {
   return { marks, text };
 }
 
+/** Degrees to 1e-8 (a millimetre) and metres to a millimetre: shorter text, and no reader sees finer. */
+const deg = (v: number) => Math.round(v * 1e8) / 1e8;
+const mm = (v: number) => Math.round(v * 1e3) / 1e3;
+const KINDS = { highway: 3, national: 0, prefectural: 1, local: 2, narrow: 2 } as const;
+/** [kind, offset, from, to, isYellow, width, dash, gap] of a painted line (roadMarkings.ts MarkingLine). */
+const wireLine = (l: MarkingPlan["lines"][number]) => [
+  l.kind,
+  mm(l.offset),
+  mm(l.from),
+  mm(l.to),
+  l.colour === "yellow" ? 1 : 0,
+  l.width,
+  l.dash?.length ?? 0,
+  l.dash?.gap ?? 0,
+];
+
 /**
- * The one entry. "sources" answers with the tiles to pass, "compute" with
- * `{"marks":…}\n{network, now, plans, …}`: the timings are on their own line, as the network's text is
- * finished before the time it took is known.
+ * The streets as the Mac's Road pieces need them (native/src/WebRoads.cpp): the laid centreline and the
+ * GSI line it came from, the section, the one-way rule with its hours, and the painted lines with the rule
+ * in force and without it. Why both plans: the app builds its city again every five game minutes, and only
+ * the one-way in force changes which lines there are. Why GSI's 高速道路 lines are taken out first: the Mac
+ * keeps its own expressway, and the web drops them too once its expressway is joined in (joinExpressway).
+ */
+function streetsRound({ x, y, gsi, tran, regs, collect }: StreetsRequest) {
+  const marks: Record<string, number> = {};
+  let last = performance.now();
+  const lap = (name: string) => {
+    const now = performance.now();
+    marks[name] = now - last;
+    last = now;
+  };
+  const lat = tileYToLat(y + 0.5, ROAD_TILE_ZOOM);
+  const lon = tileXToLon(x + 0.5, ROAD_TILE_ZOOM);
+  const origin = { lat, lon, h: GEOID_M };
+  const lines = linesOf(gsi).filter((line) => !isExpressway(line));
+  const network = (() => {
+    const roadAreas = [...areasOf(tran, 2), ...areasOf(tran, 1)];
+    lap("decodeMs");
+    collect?.();
+    const areas = roadAreas.length > 0 ? { roadAreas } : {};
+    return computeRoadNetwork({ lines, regs: regulationsOf(regs), origin, ...areas });
+  })();
+  lap("computeMs");
+  collect?.();
+  const frame = new LocalFrame(lat, lon, GEOID_M);
+  const { graph, applied } = restoreRoadNetwork(network, frame);
+  const at = new Vector3();
+  const streets = graph.segments.map((seg) => {
+    const { line, onewayRule: rule, section } = seg;
+    const always = rule !== null && isAllDay(rule.time);
+    const plan = (oneway: 0 | 1 | -1) => {
+      seg.oneway = oneway;
+      return planMarkings(graph, seg, applied).lines.map(wireLine);
+    };
+    const pts = seg.pts.flatMap((p) => {
+      const g = frame.toGeodetic(at.copy(p));
+      return [deg(g.lon), deg(g.lat)];
+    });
+    return {
+      pts,
+      cum: seg.cum.map(mm),
+      gsi: line.coords.map(deg),
+      nodes: [seg.from, seg.to],
+      width: line.width,
+      kind: KINDS[line.kind],
+      bridge: line.bridge ?? false,
+      tunnel: line.tunnel ?? false,
+      lanes: seg.lanes,
+      section: section
+        ? [section.carriageway, section.shoulderL, section.shoulderR, section.median]
+        : [carriagewayWidth(seg), 0, 0, 0],
+      ...(rule ? { oneway: rule.dir, time: [rule.time.on, rule.time.off] } : {}),
+      noOvertake: seg.noOvertake,
+      noLaneChange: seg.noLaneChange,
+      ...(seg.plateau ? { shift: mm(seg.plateau.shift), lod: seg.plateau.source === "lod1" ? 1 : 2 } : {}),
+      lines: plan(rule?.dir ?? 0),
+      ...(rule && !always ? { linesBothWays: plan(0) } : {}),
+      gaps: gapsOf(graph, seg, applied?.crossings ?? []).map((g) => g.map(mm)),
+    };
+  });
+  lap("plansMs");
+  const text = JSON.stringify({ streets });
+  lap("stringifyMs");
+  return { marks, text };
+}
+
+/**
+ * The one entry. "sources" answers with the tiles to pass, "compute" and "streets" with
+ * `{"marks":…}\n{…}`: the timings are on their own line, as the network's text is finished before the
+ * time it took is known.
  */
 function sharedRoads(request: Request): string {
   const isSources = request.op === "sources";
   if (isSources) return JSON.stringify(sources(request));
-  const { marks, text } = compute(request);
+  if (request.op === "folders") return JSON.stringify({ lod1: WARD_TILES_LOD1, lod2: WARD_TILES });
+  const { marks, text } = request.op === "streets" ? streetsRound(request) : compute(request);
   return `${JSON.stringify(marks)}\n${text}`;
 }
 (globalThis as { sharedRoads?: typeof sharedRoads }).sharedRoads = sharedRoads;

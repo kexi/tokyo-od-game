@@ -1,6 +1,9 @@
 // Bundles scripts/sharedRoads/entry.ts into one classic script a bare JavaScriptCore context can run:
-// `tsx scripts/sharedRoads/build.ts <out.js>` (just build-shared-roads).
+// `tsx scripts/sharedRoads/build.ts <out.js>` (just build-shared-roads, just build-web-roads). Beside it
+// goes <out>.json, the PLATEAU road tiles' folders by ward, which the host needs to fetch them.
+import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
+import { createContext, runInContext } from "node:vm";
 import { build } from "vite";
 
 const out = resolve(process.argv[2] ?? ".cache/shared-roads/roads.js");
@@ -28,3 +31,8 @@ await build({
     },
   },
 });
+
+// Asked of the bundle itself. Why not imported from pavements.ts: that module needs the game's assets.
+const context = createContext({ performance });
+runInContext(readFileSync(out, "utf8"), context);
+writeFileSync(out.replace(/\.js$/, ".json"), String(runInContext('sharedRoads({ op: "folders" })', context)));

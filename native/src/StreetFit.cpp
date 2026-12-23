@@ -4,8 +4,9 @@
 namespace tokyo {
 namespace {
 using namespace rules;
+// A street the fit may measure and move. The web's are laid on PLATEAU's carriageway already.
 bool groundRoad(const Road& road) {
-    return road.layer() == 0 && !road.bridge && !road.underground;
+    return road.layer() == 0 && !road.bridge && !road.underground && road.web < 0;
 }
 struct Measurement {
     float offset = 0, width = 0, median = 0;

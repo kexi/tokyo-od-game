@@ -8,6 +8,7 @@
 #include "LawRules.hpp"
 #include "RampJoin.hpp"
 #include "Traffic.hpp"
+#include "WebRoads.hpp"
 #include <bit>
 #include <chrono>
 #include <ctime>
@@ -437,11 +438,103 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     }
 }
 
+// The ground's height at each end of a street's piece.
+void lay(const City& city, Road& piece) {
+    piece.y0 = city.ground(piece.a);
+    piece.y1 = city.ground(piece.b);
+}
+// The web's streets (--web-roads) as Road pieces, in place of the native ones of the tiles they cover. The
+// line, the section, the way and the paint are the web's. The name, the limit, the sections with their
+// hours and the closures are matched as ever, on each stretch of the GSI line the street was drawn from.
+// `bridges`: the raised streets, some of whose ends the web lays on the ground (roadTiles.ts
+// isBridgeEndOverBank); those stay native.
+void layWebStreets(const City& city, Sources& source, std::span<const Road> bridges,
+                   vector<web::Joint>& joints) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto& network = *city.survey.web;
+    int vertices = 0, skipped = 0;
+    size_t pieces = 0;
+    for (size_t id = 0; id < network.streets.size(); ++id) {
+        const auto& street = network.streets[id];
+        const auto& line = street.source;
+        const auto middle = mix(line[(line.size() - 1) / 2], line[(line.size() - 1) / 2 + 1], .5f);
+        const bool isRaised =
+            street.bridge && std::any_of(bridges.begin(), bridges.end(), [&](const Road& r) {
+                return distance(middle, nearest(middle, r.a, r.b)) < .5f;
+            });
+        if (isRaised) {
+            ++skipped;
+            continue;
+        }
+        vector<std::optional<Road>> matched(line.size() - 1);
+        const auto ruled = [&](Point p) {
+            size_t best = 0;
+            float gap = std::numeric_limits<float>::max();
+            for (size_t i = 0; i + 1 < line.size(); ++i) {
+                const float d = distance(p, nearest(p, line[i], line[i + 1]));
+                if (d >= gap)
+                    continue;
+                gap = d;
+                best = i;
+            }
+            auto& road = matched[best];
+            if (!road) {
+                road.emplace();
+                road->a = line[best];
+                road->b = line[best + 1];
+                road->width = street.width;
+                road->guideClass = street.roadClass;
+                road->bridge = street.bridge;
+                road->tunnel = street.tunnel;
+                source.match(*road);
+            }
+            return *road;
+        };
+        const int way = street.oneWayAt(source.clock);
+        const int directions = way ? 1 : 2;
+        const float lanes = float(directions * street.lanes);
+        const float median = way ? 0.f : street.median;
+        for (const auto& piece : web::piecesOf(street, network.middle, vertices, joints)) {
+            Road r = ruled((piece.a + piece.b) * .5f);
+            r.a = piece.a;
+            r.b = piece.b;
+            r.web = int(id);
+            r.webFrom = piece.from;
+            r.webTo = piece.to;
+            r.vertexA = piece.vertexA;
+            r.vertexB = piece.vertexB;
+            r.surveyWidth = street.width;
+            r.width = street.carriageway;
+            r.forward = way < 0 ? 0 : street.lanes;
+            r.backward = way > 0 ? 0 : street.lanes;
+            r.median = median;
+            // laneChange.ts sectionOf: the lanes share what the shoulders and the median leave.
+            r.paintWidth = (street.carriageway - street.shoulderL - street.shoulderR - median) / lanes;
+            r.fitShift = street.shift;
+            r.noOvertake = street.noOvertake;
+            r.noChange = street.noLaneChange;
+            lay(city, r);
+            source.segments.push_back(std::move(r));
+            ++pieces;
+        }
+    }
+    const auto spent = std::chrono::steady_clock::now() - began;
+    log("web_roads_laid",
+        {{"tile", network.middle.url()},
+         {"streets", network.streets.size() - size_t(skipped)},
+         {"raised", skipped},
+         {"pieces", pieces},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+}
+
 void streets(City& city, Sources& source) {
     std::set<string> covered;
     Grid live(50);
     vector<Road> raw, raised;
     vector<RoadEdge> edges;
+    // Whether each of `raw` lies in a tile whose streets the web gives.
+    vector<bool> fromWeb;
+    const auto* laid = city.survey.web.get();
     auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0,
                       int kind = -1) {
         if (distance(a, b) < .6f)
@@ -481,7 +574,9 @@ void streets(City& city, Sources& source) {
                 for (size_t i = 1; i < line.size(); ++i)
                     insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation, f.roadClass);
         }
+        fromWeb.resize(raw.size(), laid && laid->covers(block->tile));
     }
+    const size_t atGrade = raw.size();
     for (auto& bridge : streetBridges(raised, raw, [&](Point p) { return city.ground(p); })) {
         live.add(int(raw.size()), bridge.a, bridge.b);
         raw.push_back(std::move(bridge));
@@ -521,7 +616,39 @@ void streets(City& city, Sources& source) {
             }
         }
     const std::span<const Road> survey(raw.data(), surveyed);
+    fromWeb.resize(raw.size(), false);
+    // The native streets and bridges that meet the web's bend to them. All of `raw` still serves the lanes'
+    // evidence and the streets without a tile above, so those come out as they do without the web's.
+    vector<web::Shift> shifts(raw.size());
+    if (laid) {
+        vector<web::Joint> joints;
+        layWebStreets(city, source, survey.subspan(atGrade), joints);
+        vector<Road> kept;
+        vector<size_t> ids;
+        for (size_t id = 0; id < surveyed; ++id)
+            if (!fromWeb[id]) {
+                kept.push_back(raw[id]);
+                ids.push_back(id);
+            }
+        const auto moved = web::shiftsTo(kept, joints);
+        float largest = 0;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            shifts[ids[i]] = moved[i];
+            largest = std::max({largest, length(moved[i].a), length(moved[i].b)});
+        }
+        const auto open = web::unjoined(kept, laid->middle, joints);
+        auto at = Json::array();
+        for (const auto p : open)
+            at.push_back({p.x, p.z});
+        log("web_roads_joined", {{"tile", laid->middle.url()},
+                                 {"roads", kept.size()},
+                                 {"unattached", open.size()},
+                                 {"openEnds", std::move(at)},
+                                 {"maxShiftM", largest}});
+    }
     for (size_t id = 0; id < raw.size(); ++id) {
+        if (fromWeb[id])
+            continue;
         auto line = raw[id];
         source.match(line);
         const bool measured = id < surveyed;
@@ -535,6 +662,13 @@ void streets(City& city, Sources& source) {
             const bool raisedSpan = line.elevation > 0;
             piece.y0 = raisedSpan ? line.height(piece.a) : city.ground(piece.a);
             piece.y1 = raisedSpan ? line.height(piece.b) : city.ground(piece.b);
+            if (laid) {
+                const auto& shift = shifts[id];
+                piece.a += mix(shift.a, shift.b, float(i) / cuts);
+                piece.b += mix(shift.a, shift.b, float(i + 1) / cuts);
+                if (!raisedSpan)
+                    lay(city, piece);
+            }
             piece.landA = line.landA && i == 0;
             piece.landB = line.landB && i + 1 == cuts;
             source.segments.push_back(std::move(piece));
@@ -1087,6 +1221,29 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     joinFeet(*this, source.segments);
     graph.build(std::move(source.segments), polygons);
     graph.rulesAt = source.clock;
+    if (survey.web)
+        for (const auto& r : graph.roads) {
+            if (r.web < 0)
+                continue;
+            // Where each node of the web's streets lay on GSI's line (Graph::surveyed), as after the native
+            // fit.
+            const auto& line = survey.web->streets[size_t(r.web)].source;
+            for (const int id : {r.from, r.to}) {
+                auto& node = graph.nodes[size_t(id)];
+                float gap = std::numeric_limits<float>::max();
+                for (size_t i = 1; i < line.size(); ++i) {
+                    const auto q = nearest(node.p, line[i - 1], line[i]);
+                    const float d = distance(node.p, q);
+                    if (d >= gap)
+                        continue;
+                    gap = d;
+                    node.adjustment = node.p - q;
+                }
+            }
+            graph.fit.matched += int(survey.web->streets[size_t(r.web)].fitted);
+            graph.fit.shifted += int(std::abs(r.fitShift) >= rules::FIT_MIN_SHIFT);
+            graph.fit.maxShift = std::max(graph.fit.maxShift, std::abs(r.fitShift));
+        }
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
         if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)
