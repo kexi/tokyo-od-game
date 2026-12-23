@@ -2887,6 +2887,11 @@ void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
         const char* name;
         Road before, after;
         bool afterBanned;
+        // Set off in the kerb lane inside the lines (no room to move before them): the route goes on in it by
+        // where it lies (Clear), or the kerb lane goes on over no lane past the stretch's end and the move is
+        // marked laneBlocked (Blocked). Unchecked: the kerb lane goes on over no lane of the next yellow
+        // piece, and the route crosses the line there unflagged (knowledge/mac-lane-plan.md, a known gap).
+        enum class Inside { Clear, Blocked, Unchecked } inside;
     };
     const auto twoWay = [](int lanes, float median) {
         auto road = street({}, {}, float(lanes) * 7 + median + .55f, lanes, 50);
@@ -2901,14 +2906,17 @@ void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
     const Shape shapes[] = {
         // 銀座 (edge 3710 into 3709): three lanes each way going on as three each way about a 7 m median, its
         // lane 1 (8.75 m left) over the kerb lane before, its kerb lane 3.5 m further out.
-        {"three lanes each way going on yellow about a median", twoWay(3, 0), twoWay(3, 7), true},
+        {"three lanes each way going on yellow about a median", twoWay(3, 0), twoWay(3, 7), true,
+         Shape::Inside::Clear},
         // The b9 review's built road: four lanes each way going on yellow as two each way on the same axis,
         // whose kerb lane (5.25 m left) lies over lane 2 before: the kerb lane before goes on over none.
-        {"four lanes each way going on yellow as two", twoWay(4, 0), twoWay(2, 0), true},
+        {"four lanes each way going on yellow as two", twoWay(4, 0), twoWay(2, 0), true,
+         Shape::Inside::Unchecked},
         // 秋葉原 (edge 5455 into 5468): a one-way street of five lanes going on past its yellow lines as one
         // of three, whose kerb lane (3.5 m left) lies over lane 1 before: the kerb lane before goes on over
         // none, and lane 1 by its number would be the middle lane after, 3.5 m right.
-        {"five lanes one way going on past the lines as three", oneWay(5), oneWay(3), false},
+        {"five lanes one way going on past the lines as three", oneWay(5), oneWay(3), false,
+         Shape::Inside::Blocked},
     };
     for (const auto& shape : shapes) {
         const auto piece = [](Road road, float from, float to, bool banned) {
@@ -2950,6 +2958,25 @@ void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
         const bool arrived = distance(trace.at.back(), goalAhead) < Route::arrivalRadius;
         require(arrived && g.tickets.empty(),
                 (name + ": the autopilot drives it to the goal booked for nothing").c_str());
+        if (shape.inside == Shape::Inside::Unchecked)
+            continue;
+        const Point inside{road.laneOffset(north, 0), 50};
+        const auto fromInside = city.graph.plan(inside, {0, 1}, goalAhead);
+        const bool isBlocked = shape.inside == Shape::Inside::Blocked;
+        require(
+            fromInside.laneBlocked == isBlocked,
+            (name + (isBlocked ? ": set off in the kerb lane inside the lines, the joint past them is a move "
+                                 "its lane cannot reach (laneBlocked)"
+                               : ": set off in the kerb lane inside the lines, the route goes on in it by "
+                                 "where it lies"))
+                .c_str());
+        if (isBlocked)
+            continue;
+        Game inner(catalog, city);
+        prepare(inner);
+        const auto innerTrace = pilotTo(inner, inside, {0, 1}, goalAhead, 120);
+        require(distance(innerTrace.at.back(), goalAhead) < Route::arrivalRadius && inner.tickets.empty(),
+                (name + ": and the autopilot drives it from there booked for nothing").c_str());
     }
 }
 

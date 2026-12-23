@@ -404,6 +404,18 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             if (isWithin && isCutKerb)
                 block(samples[b].step);
         }
+        // Into or along a stretch, the kerb lanes of two pieces that lie a lane or more apart (銀座, edge
+        // 3710 into 3709): the kerb lane drawn on moves across the next piece's yellow line at the joint.
+        for (const auto& [a, b] : holds)
+            for (size_t j = std::max<size_t>(a, 1); j <= b; ++j) {
+                const bool isJoint = samples[j].step != samples[j - 1].step && samples[j].step < judgedEnd;
+                if (!isJoint)
+                    continue;
+                const auto onto = across(j - 1, 0), back = landing(j - 1, 0);
+                const bool isKerbShifted = (onto && *onto != 0) || (back && *back != 0);
+                if (isKerbShifted)
+                    block(samples[j - 1].step);
+            }
         // Set off in another lane within the room a move to the kerb lane takes before a yellow lane line (or
         // inside one), the route drawn from the kerb lane has the car move across the line at once.
         const float reach = changeM(0, firstLane) + law::banLeadM;
@@ -458,11 +470,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         // the lane that does is the one wanted at its end: there is no changing after it. So too where it
         // goes on over no lane of a later piece of the stretch (a yellow-lined avenue of four lanes that goes
         // on as one of two in line with its lane 2, the b9 review's built road): the lane wanted at the end,
-        // carried back to the first piece by where it lies, is moved into before the yellow line. Why not
-        // plan round such a piece where there is no room for that (set off inside the stretch), as round a
-        // joint at its end (`isCut`): over 28 joints where kerb lanes do not line up at or inside a stretch
-        // (the b9 review's 7th round), it made 12 more of 68 trips laneBlocked, none booked either way, and a
-        // way round found would be a detour for a joint where SegmentLaw counts the lanes afresh.
+        // carried back to the first piece by where it lies, is moved into before the yellow line.
         const auto broken = breakIn(arrive, a, b);
         const auto landed = goesOnIn(b, carryLane(arrive, a, b)) ? std::nullopt : landing(b);
         const bool lands = landed.has_value() || broken.has_value();
@@ -476,6 +484,12 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const int laneAtEnd = carryLane(lane, a, b);
         if (isCut(b, laneAtEnd))
             block(samples[b].step);
+        // Why not plan round a later piece that a lane held with no room to move before the stretch (set off
+        // inside it) goes on over no lane of, as round a joint at its end (`isCut`): a route planned again
+        // from inside a yellow-lined avenue on the way (check-mac-routes 東京タワー → 銀座四丁目) went round
+        // off the recorded streets, and 81 to 160 of check-mac-trips arrived once less. Set off in the kerb
+        // lane inside the b9 review's built road, the route crosses the line at that joint unflagged (a known
+        // gap).
         if (isStuck) {
             // Kept up to the next turn: no change between the yellow line and the junction either.
             const float until = nextTurn ? nextTurn->s : total;
@@ -540,8 +554,10 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // this build's surveyed roads meet off each other's lanes. Where a 進路変更禁止 avenue of six lanes goes
     // on 17 m after its yellow lines as a street of two in line with its lane 2 (晴海,
     // measure-offline-routes), the move across two lanes was pulled back into the stretch and its joint's
-    // curve carried it over the yellow line; where one goes on from a divided carriageway to an undivided
-    // one, its kerb lane lies over the next's lane 1.
+    // curve carried it over the yellow line. Out of a stretch the held lane goes on by where it lies only at
+    // the stretch's own end joint and only into the lane it lies over (`shift` below), so a move across after
+    // it starts past that joint (check-mac-trips 1 to 160, where departure 0's yellow stretch from a divided
+    // carriageway into an undivided one was booked so before, book none).
     const auto byNumber = [&](size_t j) {
         const bool joint = samples[j].step != samples[j - 1].step;
         const bool getsReady = preparing[j - 1] && preparing[j] && !held[j - 1] && !held[j];
