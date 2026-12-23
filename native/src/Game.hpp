@@ -114,7 +114,10 @@ enum class Action {
     ReplayRecord,
     // A record's 切符を見る (the Mac's own, on 違反の記録's card): the record's number in records(). Why
     // not Ticket: under `using enum Action` it would hide the struct Ticket.
-    ViewTicket
+    ViewTicket,
+    // The roadside stop's answer at the window (pursuitScene.ts choose): the choice's number on the
+    // dialogue panel as the argument; Accept is its first (choosePrimary).
+    Choose
 };
 extern const std::map<string, Action> actions;
 // The action of a key (a virtual key code) in either layout; with Shift, O opens 広域地図 where O
@@ -241,6 +244,9 @@ struct Speech {
     float volume = 1, rate = 1, pitch = 1;
     bool guidance = false;
 };
+// The key that does a step of the pull-over guide (pursuitDirector.ts updateGuide's hint): the left
+// indicator, the hazards; none for the steps no key does.
+std::optional<Action> guideAction(pursuit::text::Key key);
 // The ledger's words in the logs and the API (traffic.ts ViolationStatus and Detector).
 const char* statusName(Ticket::Status status);
 const char* detectorName(Ticket::Detector by);
@@ -593,6 +599,9 @@ struct Game {
     // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
     // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.
     std::optional<size_t> replayFrame(const Ticket& record) const;
+    // The roadside stop's 「そのときの映像を見る」 (main.ts showClip): the replay from the record's moment
+    // over the road, left for the road again (戻る); false when the recording no longer holds it.
+    bool showReplayOf(const Ticket& record);
     // The recording as it is now, oldest first (the tests read the frames' clocks).
     const std::deque<Frame>& recording() const { return replay; }
     // Every record in the order 違反の記録 lists them: the history, then today's (main.ts openReview).

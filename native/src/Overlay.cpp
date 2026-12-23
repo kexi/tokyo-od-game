@@ -440,6 +440,84 @@ struct Overlay::Painter {
         }
     }
 
+    // The pull-over guide (#stop-guide, pursuitScene.ts showGuide): its title, then each step, ✓ in green
+    // when done, else ○ and the key that does it. `top`: below the pursuit chip, and no higher than the
+    // Web's.
+    void stopGuide(float top) {
+        namespace rules = pursuit::rules;
+        namespace text = pursuit::text;
+        const float size = rules::GUIDE_PANEL_fontSize;
+        const float width = std::min(rules::GUIDE_PANEL_width, w - 32);
+        constexpr float padX = 12, padY = 9;
+        const float lineHeight = std::round(size * 1.5f);
+        const float textWidth = width - 2 * padX;
+        struct Row {
+            string text;
+            bool done;
+        };
+        vector<Row> rows;
+        for (const auto& step : game.police.guide) {
+            const auto action = guideAction(step.key);
+            const string how =
+                action ? text::fill(text::stop_guide_key, {{"key", string(keyCap(*action, game.prefs.ccd))}})
+                       : "";
+            const string mark = step.done ? rules::GUIDE_MARK_done : rules::GUIDE_MARK_open;
+            const string line = mark + " " + string(text::of(step.key)) + how;
+            for (auto& part : Canvas::breakLines(line, textWidth, size))
+                rows.push_back({std::move(part), step.done});
+        }
+        const float height = 2 * padY + lineHeight * float(rows.size() + 1) + 4;
+        const Rect r{w * .5f - width / 2, std::max(top, rules::GUIDE_PANEL_top), width, height};
+        plate(r, 12, .87f);
+        float y = r.y + padY + size;
+        paint.text(text::stop_guide_title, r.x + padX, y, size, white, Font::Strong, Start, textWidth);
+        y += lineHeight + 4;
+        for (const auto& row : rows) {
+            paint.text(row.text, r.x + padX, y, size, row.done ? rules::GUIDE_DONE : white, Font::Normal,
+                       Start, textWidth);
+            y += lineHeight;
+        }
+    }
+    // The talk at the window (#stop-dialogue, pursuitScene.ts showDialogue): who speaks, the line wrapped,
+    // and the answers as buttons, the first taking Enter; the border by the officer's tone.
+    void stopDialogue() {
+        namespace rules = pursuit::rules;
+        const auto* step = game.police.dialogue();
+        if (!step)
+            return;
+        const auto& s = *game.police.stop;
+        const float width = std::min(rules::DIALOGUE_PANEL_width, w - 32);
+        constexpr float pad = 14, speakerSize = 13, lineSize = 16, buttonH = 38;
+        const float lineHeight = std::round(lineSize * 1.6f);
+        const auto lines = Canvas::breakLines(s.line, width - 2 * pad, lineSize);
+        const float height = pad + speakerSize + 6 + lineHeight * float(lines.size()) + 10 + buttonH + pad;
+        const Rect r{w * .5f - width / 2, h - rules::DIALOGUE_PANEL_bottom - height, width, height};
+        const bool polite = pursuit::politeAtWindow(s.verdict, s.windowOpened, s.fled);
+        const auto tone = pursuit::toneOf(s.fled, polite);
+        plate(r, 12, .9f);
+        if (tone != pursuit::Tone::plain)
+            paint.border(r,
+                         tone == pursuit::Tone::kind ? rules::DIALOGUE_TONE_kind : rules::DIALOGUE_TONE_stern,
+                         1, 1, 12);
+        float y = r.y + pad + speakerSize;
+        paint.text(s.speaker, r.x + pad, y, speakerSize, accent, Font::Strong, Start, width - 2 * pad);
+        y += 6;
+        for (const auto& line : lines) {
+            y += lineHeight;
+            paint.text(line, r.x + pad, y - lineHeight * .3f, lineSize, white, Font::Normal, Start,
+                       width - 2 * pad);
+        }
+        y += 10;
+        float x = r.x + pad;
+        for (size_t i = 0; i < step->choices.size(); ++i) {
+            const string label =
+                string(Police::label(step->choices[i])) + (i == 0 ? rules::PRIMARY_CHOICE_SUFFIX : "");
+            const float bw = std::min(width - 2 * pad, 40.f + float(label.size()) * 5.2f);
+            button({x, y, bw, buttonH}, label, Action::Choose, "", i == 0, int(i));
+            x += bw + 8;
+        }
+    }
+
     void driving() {
         const bool pilot = game.automatic;
         const bool seat = game.camera == 1 && !game.walking;
@@ -512,6 +590,9 @@ struct Overlay::Painter {
         }
         if (!game.police.radioLines.empty())
             radioPanel(left);
+        if (!game.police.guide.empty())
+            stopGuide(noticeY + 51 + 40 + 10);
+        stopDialogue();
         const float centerX = w * .5f;
         const float unit = std::min(121.f, (w - 550) / 4);
         const float row = bottom - 38;

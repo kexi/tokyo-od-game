@@ -1260,7 +1260,7 @@ void checkChase(const Catalog& catalog) {
                 "the stop holds the car whatever the accelerator says");
         game.keys.throttle = 0;
         game.keys.handbrake = true;
-        run(game, .8f);
+        require(answerStop(game, 60), "the fixture: the stop answered through to its end");
         require(!game.police.stop && !game.police.enforcing() && game.ticket(id)->status == Status::Caught &&
                     game.ticket(id)->by == Detector::Patrol &&
                     game.record.points == charge(law::Kind::signal).points,
@@ -1395,7 +1395,9 @@ void checkChase(const Catalog& catalog) {
         run(game, .5f);
         require(!game.mission && game.screen == Screen::Road && game.dayEndDue && game.police.enforcing(),
                 "home during a pursuit does not open 走行記録 over it (main.ts dayEndDue)");
-        require(runUntil(game, 30, [&] { return game.screen == Screen::Record; }) &&
+        require(runUntil(game, 30, [&] { return game.police.stop.has_value(); }) && answerStop(game, 60),
+                "the fixture: the car pulled over and the stop answered");
+        require(runUntil(game, 5, [&] { return game.screen == Screen::Record; }) &&
                     !game.police.enforcing() && !game.dayEndDue,
                 "once the police are done 走行記録 opens");
     }
@@ -1469,8 +1471,7 @@ void checkChase(const Catalog& catalog) {
         require(mine >= 1 && mine <= int((game.seconds - began) / everyS) + 1,
                 "standing short of the car it plans no more than every CHASE_REPLAN.everyMs (not 30 times a "
                 "second)");
-        run(game, SHOT_PATROL_S + .5f);
-        require(!game.police.enforcing() && game.ticket(id)->status == Status::Caught,
+        require(answerStop(game, 60) && !game.police.enforcing() && game.ticket(id)->status == Status::Caught,
                 "the stop tickets the case and the police are done");
     }
 
@@ -1819,7 +1820,11 @@ void checkManhunt(const Catalog& catalog) {
         run(other, 2);
         require(other.police.identify->left == waiting, "the identification waits while a pursuit is on");
         other.police.end(other, pursuit::End::pulledOver);
-        run(other, SHOT_PATROL_S + .5f);
+        // The traffic step the stop ends on runs the wait once (pursuitDirector.ts update: updateIdentify
+        // after updateStop): a tenth of a second is more than one.
+        require(answerStop(other, 60) && other.police.identify->left > waiting - .1,
+                "the fixture: the stop over, the identification still where it was");
+        run(other, .5f);
         require(!other.police.stop && other.police.identify && other.police.identify->left < waiting &&
                     other.police.identify->left > waiting - 2,
                 "and not while the stop is on either; then it runs again");
@@ -1890,6 +1895,274 @@ void checkManhunt(const Catalog& catalog) {
 
 } // namespace
 
+namespace {
+Road streetFrom(Point a, Point b, float width, int lanes) {
+    Road road;
+    road.a = a;
+    road.b = b;
+    road.width = width;
+    road.forward = road.backward = lanes;
+    road.limit = 40;
+    return road;
+}
+City networkOf(vector<Road> roads) {
+    City city;
+    city.graph.build(std::move(roads));
+    city.indexRoadSurfaces();
+    return city;
+}
+// A car standing at `p` heading north (+z).
+Pose northAt(Point p) {
+    Pose car;
+    car.p = p;
+    return car;
+}
+StopSite siteAt(const City& city, Point p) {
+    return Police::stopSite(city, northAt(p), city.graph.rulesAt);
+}
+
+// main.ts stopSite on the Mac's streets: each fault stands where the Web's would, and none at the kerb of a
+// plain straight street.
+void checkStopSite() {
+    // A 7 m street north, one lane each way: its left kerb 3.5 m east of the axis.
+    const auto plain = networkOf({streetFrom({0, -200}, {0, 200}, 7, 1)});
+    const auto kerbside = siteAt(plain, {2.2f, 0});
+    require(!kerbside.junction && !kerbside.crossing && !kerbside.noStopping && !kerbside.rightLane &&
+                kerbside.kerbGap <= KERB_GAP_M,
+            "at the kerb of a straight street nothing is wrong with the place");
+    require(judgePullOver({kerbside, true, true, 1, End::pulledOver}).safe, "and the stop there is safe");
+    const auto middle = siteAt(plain, {.3f, 0});
+    require(middle.kerbGap > KERB_GAP_M && !middle.rightLane,
+            "in the middle of its lane the car is too far from the kerb (notAtKerb)");
+    // Two lanes each way: the inner one is right of the leftmost.
+    const auto wide = networkOf({streetFrom({0, -200}, {0, 200}, 14, 2)});
+    require(siteAt(wide, {1.6f, 0}).rightLane && !siteAt(wide, {5.2f, 0}).rightLane,
+            "in the inner of two lanes the car stands in the right lane, in the outer it does not");
+    // A T junction at the origin (a 14 m avenue from +x): within its side edge + NO_STOPPING_M.
+    const auto tee = networkOf({streetFrom({0, -200}, {0, 0}, 7, 1), streetFrom({0, 0}, {0, 200}, 7, 1),
+                                streetFrom({0, 0}, {200, 0}, 14, 2)});
+    require(siteAt(tee, {2.2f, -11}).junction && !siteAt(tee, {2.2f, -30}).junction,
+            "4 m short of a junction's side edge counts, 23 m short does not");
+    // A crosswalk at z = 0.5.
+    auto crossed = networkOf({streetFrom({0, -200}, {0, 200}, 7, 1)});
+    crossed.crossings.push_back({{-3.5f, .5f}, {3.5f, .5f}, -1, crossed.graph.locate({0, .5f}, 5).step.edge});
+    require(siteAt(crossed, {2.2f, -5.5f}).crossing && siteAt(crossed, {2.2f, 6.5f}).crossing &&
+                !siteAt(crossed, {2.2f, -12}).crossing,
+            "just before and just past a crosswalk count, well before it does not");
+    // 駐停車禁止 (65) posted.
+    auto posted = streetFrom({0, -200}, {0, 200}, 7, 1);
+    posted.addSection(tokyo::rules::noStoppingCode);
+    require(siteAt(networkOf({posted}), {2.2f, 0}).noStopping && !kerbside.noStopping,
+            "where 駐停車禁止 is posted the place is wrong, on the unmarked street it is not");
+}
+
+// The roadside stop's scene (PoliceStop.cpp, pursuitDirector.ts updateStop to endStop) on the straight test
+// road.
+void checkStopScene(const Catalog& catalog) {
+    using Status = Ticket::Status;
+    const auto city = straightRoad();
+    constexpr float dt = 1.f / Game::frequency;
+    const auto run = [&](Game& game, float seconds) {
+        for (int tick = 0; tick < int(seconds * Game::frequency); ++tick)
+            game.update(dt);
+    };
+    const auto runUntil = [&](Game& game, float seconds, const auto& done) {
+        for (int tick = 0; tick < int(seconds * Game::frequency) && !done(); ++tick)
+            game.update(dt);
+        return done();
+    };
+    // A patrol 30 m behind sees `kind`, the car stands on the handbrake: the stop begins. `flee`: the pursuit
+    // jumped on as if fled (the API's advance) and ended as given up.
+    const auto stopped = [&](Game& game, law::Kind kind, bool flee = false) {
+        game.setScreen(Screen::Road);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.driver.belt = true;
+        game.police.enabled = true;
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        const auto unitId = game.police.placeNear({city, game.traffic, player, game.seconds},
+                                                  Police::Kind::patrol, -30, false);
+        require(unitId.has_value(), "the fixture: a unit put on the player's lane");
+        const int id = game.book(charge(kind), 0);
+        game.keys.handbrake = true;
+        if (flee) {
+            game.police.advance(game, 1);
+            game.police.end(game, End::gaveUp);
+        }
+        require(runUntil(game, 20, [&] { return game.police.stop.has_value(); }),
+                "the fixture: the stop began");
+        return std::pair{*unitId, id};
+    };
+    const auto stepOf = [](const Game& game) {
+        const auto* step = game.police.dialogue();
+        return step ? std::optional(step->id) : std::nullopt;
+    };
+
+    // The arrival: the patrol car's shot SHOT_PATROL_S, the officer walking up from the door, then the
+    // window.
+    {
+        Game game(catalog, city);
+        const auto [unitId, id] = stopped(game, law::Kind::signal);
+        auto& s = *game.police.stop;
+        require(s.shot == Police::Shot::patrol && s.officer.state == Police::Officer::State::gone &&
+                    game.police.phase() == Phase::patrolShot,
+                "the stop opens on the patrol car's shot, nobody out yet");
+        run(game, SHOT_PATROL_S - s.t - .05f);
+        require(game.police.stop->officer.state == Police::Officer::State::gone,
+                "nobody gets out within SHOT_PATROL_S");
+        run(game, .1f);
+        const auto& o = game.police.stop->officer;
+        require(o.state == Police::Officer::State::walk && game.police.stop->shot == Police::Shot::walk &&
+                    Police::carOf(game.traffic, *game.police.unit(unitId))->officerOut,
+                "then the officer gets out of the patrol car and walks up: the walk's shot");
+        const auto& car = game.driver.car;
+        const Point right = -left(heading(car.yaw));
+        require(dot(o.at - car.p, right) > 0, "out of the driver's door on the right");
+        require(!stepOf(game), "no talk before the window");
+        require(runUntil(game, 15, [&] { return game.police.stop->shot == Police::Shot::window; }) &&
+                    game.police.stop->officer.state == Police::Officer::State::stand,
+                "at the window the officer stands and the window's shot begins");
+        const auto& at = game.police.stop->officer.at;
+        require(std::abs(dot(at - car.p, right) - (-WINDOW_AT_x)) < .05f &&
+                    std::abs(dot(at - car.p, heading(car.yaw)) - WINDOW_AT_z) < .05f,
+                "by the driver's window (WINDOW_AT)");
+        require(stepOf(game) == StepId::knock, "and the talk begins with the knock");
+        // Every shot looks from the car's right, outside the buildings (none on this road), at the car's
+        // side.
+        for (const auto shot : {Police::Shot::patrol, Police::Shot::walk, Police::Shot::window}) {
+            game.police.stop->shot = shot;
+            const auto camera = game.police.shotCamera(game);
+            const Point eye{camera->eye.x, camera->eye.z};
+            require(dot(eye - car.p, right) > 0 && !city.blocked(eye, camera->eye.y, .2f),
+                    (string("the ") + Police::name(shot) +
+                     " shot's camera stands on the car's right, in the open")
+                        .c_str());
+        }
+        game.police.stop->shot = Police::Shot::window;
+        require(!game.frame().cockpit && game.frame().showCar, "the shots show the car from outside");
+        require(game.ticket(id)->status == Status::Uncaught, "nothing is caught before the ticket");
+    }
+
+    // 青切符 answered with the first answers: knock, licence, offence, confirm, the ticket, the farewell.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        const auto [unitId, id] = stopped(game, law::Kind::signal);
+        runUntil(game, 20, [&] { return stepOf(game).has_value(); });
+        vector<StepId> seen;
+        while (const auto step = stepOf(game)) {
+            seen.push_back(*step);
+            if (*step == StepId::farewell)
+                break;
+            game.action(Action::Accept);
+            if (game.screen == Screen::Replay) {
+                game.action(Action::Back);
+                run(game, .05f);
+            }
+            if (game.screen == Screen::Ticket) {
+                require(game.police.stop->waiting == Police::Wait::ticket &&
+                            game.ticket(id)->status == Status::Uncaught,
+                        "the ticket is up, the record not caught until it is taken");
+                game.action(Action::Accept);
+                require(game.ticket(id)->status == Status::Caught &&
+                            game.ticket(id)->by == Ticket::Detector::Patrol &&
+                            game.record.points == charge(law::Kind::signal).points,
+                        "taking the ticket catches the record: its points count");
+            }
+        }
+        using enum StepId;
+        require(seen == vector{knock, licence, offence, confirm, dispose, StepId::farewell},
+                "a 青切符 goes knock, licence, offence, confirm, the ticket, the farewell");
+        require(log.rows("stop_ticket").size() == 1, "the ticket taken is logged once");
+        // The farewell unanswered: FAREWELL_WAIT_S, then the officer walks back and the stop ends.
+        game.action(Action::Hazard);
+        require(game.driver.hazards, "the fixture: hazards on");
+        run(game, FAREWELL_WAIT_S - .2f);
+        require(game.police.stop && !game.police.stop->farewell,
+                "the farewell waits FAREWELL_WAIT_S for an answer");
+        require(runUntil(game, FAREWELL_GIVE_UP_S + 1, [&] { return !game.police.stop; }),
+                "then it goes on without one, and the officer is back at the door within FAREWELL_GIVE_UP_S");
+        require(game.police.unit(unitId)->state == Police::State::leaving && !game.driver.hazards &&
+                    !game.police.enforcing() &&
+                    !Police::carOf(game.traffic, *game.police.unit(unitId))->officerOut,
+                "over: nobody of it in the street, the patrol leaving, the hazards off, the police done");
+        require(game.frame().cockpit == (game.camera == 1) && !game.police.shotCamera(game),
+                "and the view is the driver's again");
+    }
+
+    // 「納得できません」: how to contest it, once, then on.
+    {
+        Game game(catalog, city);
+        stopped(game, law::Kind::signal);
+        runUntil(game, 20, [&] { return stepOf(game) == StepId::confirm || stepOf(game) == StepId::knock; });
+        while (stepOf(game) != StepId::confirm) {
+            const auto* step = game.police.dialogue();
+            // seen rather than watch: the replay is answerStop's concern.
+            game.action(Action::Choose, int(step->choices.size()) - 1);
+        }
+        const auto& choices = game.police.dialogue()->choices;
+        require(choices[1] == Choice::disagree, "the fixture: 納得できません is the second answer");
+        game.action(Action::Choose, 1);
+        require(stepOf(game) == StepId::objection, "納得できません hears how to contest it");
+        game.action(Action::Accept);
+        require(stepOf(game) == StepId::dispose, "and the talk goes on to the ticket");
+        require(!game.police.choose(game, 5), "an answer not on the panel is none");
+    }
+
+    // After a flight: the stricter knock and remark, a 赤切符 in the stricter words, and no farewell.
+    {
+        Game game(catalog, city);
+        const auto [unitId, id] = stopped(game, law::Kind::signal, true);
+        require(game.police.stop->fled && game.police.stop->disposal == Disposal::red,
+                "the fixture: given up after a flight, a 赤切符");
+        runUntil(game, 20, [&] { return stepOf(game).has_value(); });
+        require(game.police.stop->line == text::stop_line_knockFled,
+                "the officer knocks hard (stop.line.knockFled)");
+        game.action(Action::Accept);
+        require(game.police.stop->line.starts_with(text::stop_remark_fled),
+                "and asks why the car did not stop");
+        while (stepOf(game) && stepOf(game) != StepId::dispose)
+            game.action(Action::Choose, int(game.police.dialogue()->choices.size()) - 1);
+        const string strict(text::stop_line_redFled);
+        require(game.police.stop->line.starts_with(strict.substr(0, strict.find('{'))),
+                "the 赤切符 in the stricter words (stop.line.redFled)");
+        game.action(Action::Accept);
+        require(game.screen == Screen::Ticket, "the 赤切符 is handed over");
+        game.action(Action::Accept);
+        require(!game.police.stop && game.ticket(id)->status == Status::Caught,
+                "taken, the stop is over with no farewell (B8's story follows)");
+    }
+
+    // No pursuit beside a stop: a violation in it joins its case.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        stopped(game, law::Kind::signal);
+        const int more = game.book(charge(law::Kind::seatBelt), 0);
+        require(!game.police.chase && std::ranges::count(game.police.stop->records, more) == 1 &&
+                    log.rows("pursuit_begin").size() == 1,
+                "a violation during the stop joins its case and starts no pursuit");
+        require(answerStop(game, 60) && log.rows("pursuit_overlap").empty(),
+                "never a pursuit beside the stop");
+    }
+}
+} // namespace
+
+bool answerStop(Game& game, float seconds) {
+    constexpr float dt = 1.f / Game::frequency;
+    for (int tick = 0; tick < int(seconds * Game::frequency) && game.police.stop; ++tick) {
+        if (game.screen == Screen::Ticket || game.screen == Screen::Replay) {
+            game.action(game.screen == Screen::Ticket ? Action::Accept : Action::Back);
+            continue;
+        }
+        if (game.police.dialogue())
+            game.action(Action::Accept);
+        game.update(dt);
+    }
+    return !game.police.stop;
+}
+
 void checkPursuit(const Catalog& catalog) {
     checkPullOver();
     checkEscalation();
@@ -1903,6 +2176,8 @@ void checkPursuit(const Catalog& catalog) {
     checkPatrols(catalog);
     checkPatrolsInTraffic(catalog);
     checkChase(catalog);
+    checkStopSite();
+    checkStopScene(catalog);
     checkSiren();
     checkManhunt(catalog);
 }

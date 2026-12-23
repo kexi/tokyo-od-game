@@ -1405,7 +1405,11 @@ void Game::tick(float dt) {
                            {"pilot", automatic},
                            {"tickets", tickets.size()}});
     }
-    if (--historyTicks <= 0) {
+    // The roadside stop is not recorded: its 「そのときの映像を見る」 replays the moment it was stopped for,
+    // which the stop's own frames would push out of the 24 s the recording keeps. The Mac's own (the Web
+    // keeps 5 minutes and a clip per violation: Game::replayFrames).
+    const bool recorded = !police.stop;
+    if (recorded && --historyTicks <= 0) {
         historyTicks = frequency / replayHz;
         replay.push_back(frame());
         if (replay.size() > size_t(replayFrames))
@@ -1588,7 +1592,15 @@ Frame Game::view() const {
     const bool cutSinceTick = viewMode() != lastViewMode;
     result.yawRate = cutSinceTick ? 0 : viewSwing;
     result.blurOn = playing() && !walking && !inTaxi();
-    if (walking) {
+    // The roadside stop's shots own the view (pursuitDirector.ts filming): the car seen from outside, the
+    // cockpit off. Each shot is a cut, its camera still or backing off slowly: no turn to blur.
+    const auto shot = police.shotCamera(*this);
+    if (shot) {
+        result.camera = *shot;
+        result.showCar = true;
+        result.cockpit = false;
+        result.yawRate = 0;
+    } else if (walking) {
         const float stride = std::sin(walkPhase) * .52f;
         result.walkers.push_back({foot, y, walkYaw, stride, 1, rgb(0x295a83)});
         result.camera = {xyz(p - d * (zoom * 4.3f), y + 2.15f + tilt * 3), xyz(p + d * 3, y + 1.35f), 55};

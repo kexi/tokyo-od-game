@@ -384,8 +384,7 @@ void checkCheckpointPlay(const Catalog& catalog) {
                 game.police.lastEnd == End::checkpoint,
             "a car that stops in the zone is caught at the 検問");
         require(game.police.heli.state == HeliState::out, "the helicopter flies off as the pursuit ends");
-        run(game, SHOT_PATROL_S + 1);
-        require(!game.police.stop && !game.police.checkpoint, "the stop over, the 検問 is taken down");
+        require(answerStop(game, 60) && !game.police.checkpoint, "the stop over, the 検問 is taken down");
     }
     // Driving at the officer is 公務執行妨害, once; slowly or past them it is not.
     const auto atOfficer = [&](float kmh, float offset) {

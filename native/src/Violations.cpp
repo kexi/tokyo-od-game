@@ -395,6 +395,16 @@ std::optional<size_t> Game::replayFrame(const Ticket& record) const {
         std::find_if(replay.begin(), replay.end(), [&](const Frame& f) { return f.clock >= from; });
     return size_t(it == replay.end() ? replay.size() - 1 : it - replay.begin());
 }
+bool Game::showReplayOf(const Ticket& record) {
+    const auto from = replayFrame(record);
+    if (!from)
+        return false;
+    // The middle of the frame, as ReplayRecord: frame() reads it back as size_t(replayTime * replayHz).
+    replayTime = (float(*from) + .5f) / replayHz;
+    previous = Screen::Road;
+    setScreen(Screen::Replay);
+    return true;
+}
 string replayGoneLine() {
     return fill(record::replayGone, {{"seconds", std::to_string(Game::replayFrames / Game::replayHz)}});
 }

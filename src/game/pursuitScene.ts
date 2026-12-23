@@ -26,7 +26,7 @@ import { wearBoard, wearCheckpoint, wearHeli } from "../world/propWear";
 import { leftOf } from "../world/roads";
 import type { StoryPanel } from "./arrestStory";
 import { ART_H, ART_W, drawPanel, type ArtWords } from "./storyArt";
-import type { ChoiceId, GuideStep, Tone } from "./trafficStop";
+import { OFFICER_WALK_SPEED, type ChoiceId, type GuideStep, type Tone } from "./trafficStop";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 
@@ -675,6 +675,15 @@ class Checkpoint {
   }
 }
 
+/** The officer's walk counts as there within this many metres of where it heads. */
+const WALK_THERE_M = 0.01;
+/**
+ * The officer at the window (StopOfficer.update): the body bent toward it by `lean` (rad, about x), and
+ * while writing the ticket the right arm and forearm (`armR`, `forearmR`) and the left (`armL`,
+ * `forearmL`) turned about x to hold up the pad.
+ */
+const AT_WINDOW = { lean: 0.12, armR: -0.7, forearmR: -1.2, armL: -0.5, forearmL: -1.3 } as const;
+
 /** The officer of the roadside stop: out of the patrol car, along the car's right, to the window. */
 class StopOfficer {
   model: HumanModel | null = null;
@@ -730,16 +739,16 @@ class StopOfficer {
     if (!m || this.state === "gone") return;
     const isWalking = this.state === "walk" || this.state === "back";
     if (isWalking) {
-      this.walked = Math.min(this.length, this.walked + dt * 1.3);
+      this.walked = Math.min(this.length, this.walked + dt * OFFICER_WALK_SPEED);
       const k = this.length > 0 ? this.walked / this.length : 1;
       const p = this.from.clone().lerp(this.to, k);
       p.y = groundAt(p.x, p.z) ?? p.y;
       m.root.position.copy(p);
       const dir = this.to.clone().sub(this.from);
       m.root.rotation.y = Math.atan2(dir.x, dir.z);
-      this.phase += dt * 1.3 * phasePerMetre(1.3);
-      animateHuman(m, this.phase, 1.3, false);
-      const isThere = this.walked >= this.length - 0.01;
+      this.phase += dt * OFFICER_WALK_SPEED * phasePerMetre(OFFICER_WALK_SPEED);
+      animateHuman(m, this.phase, OFFICER_WALK_SPEED, false);
+      const isThere = this.walked >= this.length - WALK_THERE_M;
       if (isThere && this.state === "walk") {
         this.state = "stand";
         m.root.rotation.y = this.faceYaw;
@@ -749,12 +758,12 @@ class StopOfficer {
     }
     animateHuman(m, 0, 0, false);
     // At the window: a little bent toward it; writing, the right hand comes up with the pad.
-    m.body.rotation.x = 0.12;
+    m.body.rotation.x = AT_WINDOW.lean;
     if (writing) {
-      m.arms[0].rotation.set(-0.7, 0, 0);
-      m.forearms[0].rotation.set(-1.2, 0, 0);
-      m.arms[1].rotation.set(-0.5, 0, 0);
-      m.forearms[1].rotation.set(-1.3, 0, 0);
+      m.arms[0].rotation.set(AT_WINDOW.armR, 0, 0);
+      m.forearms[0].rotation.set(AT_WINDOW.forearmR, 0, 0);
+      m.arms[1].rotation.set(AT_WINDOW.armL, 0, 0);
+      m.forearms[1].rotation.set(AT_WINDOW.forearmL, 0, 0);
     }
   }
 
@@ -776,6 +785,37 @@ class StopOfficer {
 
 /** The camera shots of the roadside stop. */
 export type Shot = "patrol" | "walk" | "window" | null;
+/**
+ * Where each shot's camera stands in the player's car's frame (x its left, y up, z forward; m) and what
+ * it looks at. patrol: from just behind the car, backing off `drift` m/s, at the patrol car `aimUp` m up
+ * (none: the point `none…` in the car's frame). walk: ahead of the car on its right, at the officer
+ * `aimUp` m up. window: out on the right, at the point `mix` of the way from the window (`window…`) to the
+ * officer's head (`headUp` m up; none: `none…`).
+ */
+const SHOT_PATROL = {
+  x: -0.7,
+  y: 1.45,
+  z: -3.1,
+  drift: 0.15,
+  aimUp: 0.9,
+  noneX: 0,
+  noneY: 1,
+  noneZ: -10,
+} as const;
+const SHOT_WALK = { x: -2.7, y: 1.55, z: 4.4, aimUp: 1.3, noneX: -1.2, noneY: 1.2, noneZ: -2 } as const;
+const SHOT_WINDOW = {
+  x: -3.6,
+  y: 1.7,
+  z: 2.2,
+  windowX: -0.85,
+  windowY: 1.15,
+  windowZ: 0.3,
+  headUp: 1.55,
+  noneX: -1.6,
+  noneY: 1.6,
+  noneZ: 0.3,
+  mix: 0.5,
+} as const;
 export type ShotSubjects = {
   car: Vector3;
   carQuat: Quaternion;
@@ -849,21 +889,30 @@ export class PursuitScene {
       new Vector3(x, y, z).applyQuaternion(s.carQuat).add(s.car);
     const t = (performance.now() - this.shotStart) / 1000;
     if (this.shot === "patrol") {
-      const eye = local(-0.7, 1.45, -3.1 - t * 0.15);
+      const P = SHOT_PATROL;
+      const eye = local(P.x, P.y, P.z - t * P.drift);
       camera.position.copy(eye);
-      camera.lookAt(s.patrol ? s.patrol.clone().add(new Vector3(0, 0.9, 0)) : local(0, 1, -10));
+      camera.lookAt(
+        s.patrol ? s.patrol.clone().add(new Vector3(0, P.aimUp, 0)) : local(P.noneX, P.noneY, P.noneZ),
+      );
       return true;
     }
     if (this.shot === "walk") {
-      camera.position.copy(local(-2.7, 1.55, 4.4));
-      const at = s.officer ? s.officer.clone().add(new Vector3(0, 1.3, 0)) : local(-1.2, 1.2, -2);
+      const W = SHOT_WALK;
+      camera.position.copy(local(W.x, W.y, W.z));
+      const at = s.officer
+        ? s.officer.clone().add(new Vector3(0, W.aimUp, 0))
+        : local(W.noneX, W.noneY, W.noneZ);
       camera.lookAt(at);
       return true;
     }
-    const window = local(-0.85, 1.15, 0.3);
-    const head = s.officer ? s.officer.clone().add(new Vector3(0, 1.55, 0)) : local(-1.6, 1.6, 0.3);
-    camera.position.copy(local(-3.6, 1.7, 2.2));
-    camera.lookAt(window.lerp(head, 0.5));
+    const V = SHOT_WINDOW;
+    const window = local(V.windowX, V.windowY, V.windowZ);
+    const head = s.officer
+      ? s.officer.clone().add(new Vector3(0, V.headUp, 0))
+      : local(V.noneX, V.noneY, V.noneZ);
+    camera.position.copy(local(V.x, V.y, V.z));
+    camera.lookAt(window.lerp(head, V.mix));
     return true;
   }
 

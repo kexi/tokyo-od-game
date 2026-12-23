@@ -266,6 +266,23 @@ std::optional<Police::Siren> Police::rotor(Point listener, float listenerY, Poin
 void Police::render(Frame& frame, const Game& game) const {
     const double ms = double(game.seconds) * 1000;
     const bool dark = night(game);
+    // The roadside stop's officer (pursuitScene.ts StopOfficer): walking in the walk's baked pose, or at the
+    // window bent toward it, the pad up while the ticket is written (the dispose step).
+    if (stop && stop->officer.state != Officer::State::gone) {
+        const auto& o = stop->officer;
+        const string model = o.rider ? string("officer-rider") : string("officer-") + pursuit::name(o.dress);
+        WalkerPose drawn{o.at, game.footHeight(o.at), o.yaw, 0, 1, F4{1, 1, 1, 1}, model};
+        const bool walking = o.state == Officer::State::walk || o.state == Officer::State::back;
+        if (walking)
+            drawn.walk = pursuit::walkPose(o.phase);
+        else {
+            drawn.lean = AT_WINDOW_lean;
+            const bool atDispose =
+                stop->at < stop->steps.size() && stop->steps[stop->at].id == pursuit::StepId::dispose;
+            drawn.writing = atDispose;
+        }
+        frame.walkers.push_back(std::move(drawn));
+    }
     if (heli.active()) {
         HeliPose drawn;
         // three.js's rotation (pitch, yaw, 0) in YXZ order: turned to its heading, then the nose dipped.

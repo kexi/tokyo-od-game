@@ -93,7 +93,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"course", Action::Course},
                                           {"review", Action::Review},
                                           {"replayRecord", Action::ReplayRecord},
-                                          {"ticket", Action::ViewTicket}};
+                                          {"ticket", Action::ViewTicket},
+                                          {"choose", Action::Choose}};
 
 namespace {
 string describeAction(Action action) {
@@ -778,11 +779,19 @@ bool Game::issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detect
     return true;
 }
 void Game::closeTicket() {
-    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed).
-    if (ticketView.mustAccept)
+    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed), under
+    // the stop's span when a stop waits for it; then the stop's talk goes on (pursuitDirector.ts openTicket's
+    // onAccept).
+    if (ticketView.mustAccept) {
+        const auto* span = police.ticketSpan();
+        std::optional<TraceResume> scope;
+        if (span)
+            scope.emplace(*span);
         for (const auto& t : ticketView.records)
             if (t.id > 0)
                 cite(t.id, ticketView.by);
+    }
+    const bool stopWaits = police.ticketSpan() != nullptr;
     ticketView.records.clear();
     ticketView.stops.clear();
     ticketView.mustAccept = false;
@@ -790,6 +799,8 @@ void Game::closeTicket() {
     setScreen(ticketView.from);
     if (ticketView.from == Screen::Review)
         selected = ticketView.page;
+    if (stopWaits)
+        police.ticketTaken(*this);
 }
 vector<DayRow> Game::dayRecord() const {
     // main.ts endDay: the 反則金 of what was caught, and how many of the day's records nobody caught.
@@ -955,6 +966,8 @@ void Game::action(Action a, int n) {
         case Screen::Road:
             if (walking)
                 talk();
+            else
+                police.primary(*this);
             return;
         case Screen::StartMap:
         case Screen::WideMap:
@@ -1221,6 +1234,9 @@ void Game::action(Action a, int n) {
     case Hazard:
         driver.hazards = !driver.hazards;
         driver.indicator = 0;
+        break;
+    case Choose:
+        police.choose(*this, n);
         break;
     case Belt:
         driver.belt = !driver.belt;

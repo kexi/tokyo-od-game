@@ -189,15 +189,26 @@ struct Pose {
     }
     void rollWheels(float along, float across, float turn, bool handbrake = false);
 };
+// How the Mac's walkers swing their limbs: the leg's turn at the top of its swing (rad), how far the cycle
+// goes on per metre walked (rad), and the arm's share of the leg's turn, against it. The Mac's own: Why not
+// the Web's gait.ts (the foot standing on the ground while the hip and knee follow): no Mac walker has it
+// yet, and one walker of the other kind beside the pedestrians would stand out more than the swing does.
+inline constexpr float walkSwing = .48f, walkPhasePerMetre = 5.15f, walkArmShare = .75f;
 struct WalkerPose {
     Point p;
     float height, yaw, stride, scale;
     F4 tint;
     string model = "human";
-    // An officer (model officer-<dress>, Assets.cpp) waving the light: the wave's baked pose
-    // (pursuit::wavePose), -1 for none, and the light's glow (its PropLampX).
+    // An officer (model officer-<dress> or officer-rider, Assets.cpp) waving the light: the wave's baked
+    // pose (pursuit::wavePose), -1 for none, and the light's glow (its PropLampX).
     int wave = -1;
     float glow = 0;
+    // An officer of the roadside stop (pursuitScene.ts StopOfficer): walking in the baked pose `walk`
+    // (pursuit::walkPose), -1 standing; standing, bent `lean` (rad) toward the window and `writing` the
+    // ticket.
+    int walk = -1;
+    float lean = 0;
+    bool writing = false;
 };
 // A model the game puts down whole (the 検問's cones, bar, board and lamps): its matrix, and the tint and
 // lights an Object carries (a lamp's glow in lights.x, Drive.metal PropLampX).

@@ -923,6 +923,10 @@
       "description": "stop_begin: stopped safely, at the kerb, in the left lane (trafficStop.ts judgePullOver).",
       "type": "boolean"
     },
+    "stop": {
+      "description": "pursuit_overlap: a roadside stop was on beside the pursuit, which was dropped (pursuitDirector.ts update).",
+      "type": "boolean"
+    },
     "issues": {
       "description": "stop_begin: what was wrong with where the car stopped (trafficStop.ts StopIssue).",
       "type": "array",
@@ -2763,6 +2767,17 @@
         }
       },
       "required": ["disposal"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_overlap"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["stop"]
     },
     {
       "properties": {

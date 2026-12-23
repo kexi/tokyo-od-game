@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の警察（追跡・路肩の停止・物語・行政処分の規則の移植）
-description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。B5 では段階 2 の緊急配備（応援 2 台）・警察無線・パトカーのサイレン・逃げ切った後の特定（120 秒）を入れた。B6 では段階 3 の警察ヘリ（飛来・定位置・見通し・夜のサーチライトの光だまり・ローター音）と検問（chain をたどる置き場所・資材・「検問中」の看板・誘導灯を振る警察官・車線をふさぐパトカー・区域・公務執行妨害）を入れた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
+description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。B5 では段階 2 の緊急配備（応援 2 台）・警察無線・パトカーのサイレン・逃げ切った後の特定（120 秒）を入れた。B6 では段階 3 の警察ヘリ（飛来・定位置・見通し・夜のサーチライトの光だまり・ローター音）と検問（chain をたどる置き場所・資材・「検問中」の看板・誘導灯を振る警察官・車線をふさぐパトカー・区域・公務執行妨害）を入れた。B7 では路肩の停止の場面（止まる手順の案内・パトカーのカット・運転席のドアから窓まで歩く警察官・窓のカット・窓口の会話と答え・違反の瞬間のリプレイ・切符を受け取って検挙・見送り）を入れ、仮の停止を置き換えた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
 tags: [traffic-law, i18n, testing, logging, audio, rendering, assets]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -45,7 +45,14 @@ verified:
       by: "process:B6 のレビュー対応。drive-tests --check-stage-three（2+1 車線・分離帯・一方通行の検問の幅、frame と objectsFor の資材・警察官・光だまり、灯の材質、ローター）と、検査の対象を 1 つずつ壊すと落ちること、body.ts を書き換えた cmake -P、Metal の撮影（ヘリの近く・夜の光だまりの有り無し・看板）",
       at: 2026-12-24T00:00:00Z,
     }
+  - {
+      by: "process:B7。drive-tests checkStopSite・checkStopScene と B4 の検査の書き直し、ctest police-chase-api（police-stop.jsonl・police-chase.jsonl のログの順・スキーマ・再生の一致）、just check-mac-police-routes、Metal の撮影（案内・3 カット・会話・青切符と赤切符・白バイ隊員・夏服）",
+      at: 2026-12-24T00:00:00Z,
+    }
 sources:
+  - { resource: native/src/PoliceStop.cpp }
+  - { resource: native/tests/police-chase.jsonl }
+  - { resource: src/style.css }
   - { resource: src/game/pursuitEscalation.ts }
   - { resource: src/game/pursuitLaw.ts }
   - { resource: src/game/trafficStop.ts }
@@ -318,7 +325,7 @@ Web の pursuitDirector.ts の追跡の部分（begin・callout・witness・onVi
 - 追跡中の人身事故（Game::reportContact）: 安全運転義務違反と人身事故を記録した後、Police::injured が過失運転致傷か危険運転致傷（chaseInjuryCharge）を記録し、事故の画面（Screen::Report）は開かない。危険運転致傷は traffic.ts の DANGEROUS_POINTS と dangerousInjuryViolation の名前と条文の型を cmake で読んで作り、事故の記録と MEANS_WINDOW_MS 以内の信号無視（第10号）か速度超過（第4号）を absorb し、procedure.absorbed を付ける（`pursuit_dangerous_injury`）。事故はすべて Police::crashed に時刻を渡す（逃走中に CRASH_RECENT_S 以内に止まれば crashed）。
 - 体当たり（Game::contacts）: 相手が official の車なら、ぶつかる前の自車の速さ・相手の進行方向成分・相手への角度・アクセルを Police::unitHit に渡す（車ごとに CONTACT_COOLDOWN_MS は 1 回）。isDeliberateRam なら公務執行妨害と器物損壊を記録して toast.rammed（`pursuit_unit_hit`）。判定は ON/OFF（prefs.rules、Mac のゴッドモード）が OFF なら呼ばない（Web はゴッドモードで呼ばない）。
 
-### 仮の路肩の停止（B7 で置き換える）
+### 仮の路肩の停止（B7 で置き換えた）
 
 - 最寄りの車を自車の後ろ BEHIND_M のうち、半径 SPOT_CLEAR_M に他の車（自車・駐車中の自車を含む）が無い最初の位置へ、自車の向きで置く。無ければその場で hold。他の車も hold（ticketing、灯を点けて止まる）。
 - 停止の場所を測る（main.ts stopSite）: 交差点・横断歩道・駐停車禁止は放置駐車の判定（ParkingLaw.cpp）から noStoppingAt として切り出して使い、縁石までは車道の半分 − 中心からの横ずれ − 自車の半幅、右の車線は片側 2 車線以上で左端の車線でないこと。左の合図は Game::indicatorSeen が SIGNALLED_WITHIN_MS 以内。judgePullOver と decideDisposal を決めて `stop_begin` に出す。拡声器の police.callStay（逃げた後は callStayFled）。
@@ -532,3 +539,72 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 - ctest police-chase-api に police-chase.jsonl を足した: 夜・4 月で段階 3、ヘリ in、検問 aheadM 220〜440・交通整理、無線の列 2 以上、until で orbit（約 12 秒）、heightM 70〜90、rotorM、end=checkpoint で lastEnd checkpoint・ヘリ out・停止の pursuitEnd checkpoint、停止の後に検問が null。ログの順（pursuit_stage:2 → pursuit_checkpoint → pursuit_stage:3 → pursuit_end:checkpoint → 停止）と再生で全要求の state が一致する。
 - 撮影（Metal、丸の内二丁目の同梱道路、昼と夜）: 検問のコーンのテーパー・バー・看板（「検問中」が正しい向き）・赤色灯・夏服の警察官が誘導灯を右手で振る・横向きのパトカー（灯が点く）。夜は赤色灯と誘導灯が赤く光る。ヘリは機体・ローター・灯が描かれ（上空からの視点）、追従カメラの上端近くに小さく映る。夜は車の位置の路面に光だまり。画像に実在の標章・組織名は無い（パトカーの「PATROL」はモデル自身の文字）。
 - レビュー対応の撮影（Metal、同梱道路、4 月、out/drive --api で state.police.heli.at の南東 40 m・12 m 上から）: 昼も夜も機体・5 枚の主ローター・尾部ローター・前傾が描かれる。夜の orbit で車の 18 m 南・30 m 上から撮ると車のまわりに光だまりがあり、end=escaped の 1 秒後の同じ視点では消える（車のまわりの 600 × 300 px の平均輝度 0.368 → 0.306）。夜の看板（checkpoint.views.board）は白地が周りの路面と同じように暗く、Sign のときのにじみは無い。
+
+## B7: 路肩の停止（案内・止め方の判定・歩いて来る警察官と 3 カット・窓口の会話・切符）
+
+Web の pursuitDirector.ts の updateGuide・updateStop・showStep・lineParams・choose・resume・dispose・doorOf・leaveStop・endStop と、pursuitScene.ts の StopOfficer・placeCamera・showGuide・showDialogue・choosePrimary を、新しい native/src/PoliceStop.cpp に Police のメンバー関数として移した。停止の始まり（beginStop）は PoliceChase.cpp のまま、B4 の仮の処理（3.2 秒後に字幕で検挙）をこの場面に置き換えた。ログの stop_begin・stop_ticket・stop_end の形は変えていない。
+
+### 場面の進み方（Police::Stop）
+
+- 始まり: B4 と同じく最寄りの車を後ろの空いた位置へ置き、他の車は hold。dialogueSteps（処分・映像の有無・無免許）を決め、カットは patrol。
+- 0〜SHOT_PATROL_S: パトカーのカット。その後、警察官（白バイなら隊員）が DOOR（車は右 1.3 m・前 0.3 m、白バイは右 0.9 m）から WINDOW_AT（自車の右 1.55 m・前 0.35 m）まで OFFICER_WALK_SPEED で歩き、カットは walk。着いたら（WALK_THERE_M）窓を向いて立ち（Web の p.yaw + π/2）、カットは window にして会話を始める。巡回車の officerOut を立て、質量（TrafficContacts.cpp）を車は 1 人、白バイは 0 人にする（policePatrol.ts setOfficerOut）。
+- 会話: showStep が今の段の文（knock は逃げた後 stop.line.knockFled、licence は pullOverRemark を前に付ける、dispose の赤切符は逃げた後 stop.line.redFled、farewell は丁寧なら stop.line.farewellKind）を読み上げの列に入れ、Stop の speaker・line に置く。lineParams の {list}・{place}・{charges} は B4 と同じ。choose は afterChoice で進め、「納得できません」は異議の段を 1 回だけ挟む。
+- 処分: 青切符と赤切符は Game::issueTicket（② の交通切符、受け取るまで閉じない、検挙者 patrol）を開き、Game::closeTicket が停止の span の下で全記録を cite してから Police::ticketTaken を呼ぶ（Web の openTicket の onAccept）。そこで stop_ticket。青切符は見送りへ、赤切符は停止を終える。任意同行と逮捕はその場で cite して stop_ticket、停止を終える（物語は B8）。
+- 見送り: 見送りの文から FAREWELL_WAIT_S 答えが無ければ進む。警察官はドアへ歩いて戻り、着くか FAREWELL_GIVE_UP_S を過ぎたら終わる。FAREWELL_SHOT_S でカットを外す。終わりに警察官（Stop の中に持つので停止と一緒に消える）・関わった車の leaving・ハザード・検問を片付ける。
+- 追跡と停止は同時に持たない。重なったら追跡を捨てて `pursuit_overlap`（warn、`stop`）を出す（Web と同じ守り。finish が追跡を消してから停止を始め、停止中の startPursuit は加わるだけなので、ふつうは起きない）。停止中の新しい違反は事件に加わり、追跡は始まらない（B4 から）。
+- 止まった場所の計測（main.ts stopSite）は Police::stopSite として公開し、案内・判定・API・検査が同じものを使う。
+
+### 案内（Police::guide、pursuitDirector.ts updateGuide）
+
+- 追跡の毎更新で guideSteps を作る: 左ウインカーが GUIDE_SIGNALLING_MS 以内（Game::indicatorSeen）、縁石まで KERB_GAP_M 以内、交差点・横断歩道・駐停車禁止でない、GUIDE_STOPPED_KMH 未満、ハザード。簡単操作が無いので easy は常に false で、ウインカーとハザードの項目にキー（keyCap）を添える（stop.guide.key）。finish で消す。
+- 画面は #stop-guide の幅・文字の大きさ・済んだ項目の緑を style.css から、✓ と ○ を showGuide から読む。置く高さは Web の top（190 px）と、Mac の通知と追跡チップの下の大きい方（B6 でチップを通知の下へ動かしたため）。
+
+### カット（Police::shotCamera、pursuitScene.ts placeCamera）
+
+- Web の local(x, y, z) は車体の quaternion と位置（地面から CAR_RIDE_HEIGHT 上）なので、Mac は Pose::body()（rideHeight と傾き込み）に同じ x・y・z を掛ける（Web と Mac のモデルの +X は同じく車の左）。パトカーのカットは巡回車の体の位置（地面 + rideHeight）+ aimUp、歩きと窓は警察官の足元（footHeight）+ aimUp・headUp を見る。数は SHOT_PATROL・SHOT_WALK・SHOT_WINDOW。
+- Game::view の視点の分岐の前で差し替え、cockpit を切り、自車を外から描き、yawRate を 0 にする（カットごとに切り替わり、パトカーのカットのゆっくりした後退だけで回らないので、ぶれを掛けない）。交通切符を開いている間も同じカット。
+- パトカーのカットの後退は停止の t（ゲームの秒）で進める。Web は performance.now() だが、Mac は一時停止で止まり、再生（--replay）でも同じ絵になる。
+
+### 窓口の会話の画面と操作
+
+- #stop-dialogue の下端・幅と kind・stern の枠の色を style.css から読み、話者・文（折り返し）・答えのボタンを描く。先頭のボタンに showDialogue の「（Enter）」を付ける（PursuitRules.cmake が TS から読む）。ボタンは Action::Choose（引数は答えの番号）。Enter（Accept）は Screen::Road で歩いていなければ Police::primary（choosePrimary）。
+- API: `action` の `choose`（`index`）。会話が出ていなければ `no_dialogue`、無い番号は `unknown_choice`。state.police.pursuit.guide と state.police.stop の phase・shot・step・speaker・line・choices・tone・waiting・verdict・officer を足した。計画の `end` と `t` は、既存の `pursuitEnd` と `elapsedS`（今の検査と再生の比較が読む）のまま残した。
+
+### 窓口のリプレイ（統括の決め: ③ に含める）
+
+- 停止を始めたとき、事件の記録のどれかの瞬間が録画の輪（24 秒）に残っていれば dialogueSteps の hasClip を立て、違反の説明の段に「そのときの映像を見る」を出す。選ぶとその記録の瞬間から Screen::Replay を開き（Game::showReplayOf。違反の記録の「リプレイで見る」と同じ）、戻る（Back）で道路へ戻った次の更新で次の段へ進む（Web の resume）。開くときに瞬間が輪から外れていれば、すぐ次の段へ。
+- 停止の間は録画を止める（Game::tick）。Mac の輪は 24 秒しか持たず、停止の場面（パトカーのカットと歩きだけで約 9 秒）を録るとその瞬間が押し出されるため。Web は 5 分の録画と違反ごとのクリップを持つ。停止の場面そのものはリプレイに残らない。
+
+### 警察官の姿（Assets.cpp、PursuitScene.cpp）
+
+- 地域の服装（officer-patrol）と白バイ隊員（police_rider.glb の BASE_RIDER、officer-rider、officer.ts と同じく服装の色替えをしない）を足した。夏服は検問と共用。服装は dressFor(月, false)。
+- 停止の警察官のために、服装ごとに固い部品だけ（`-rigid`）、上半身の立ち姿と切符を書く姿（`-upper-stand`・`-upper-write`、AT_WINDOW の腕）、歩きの 16 通り（`-walk-<n>`、上下の体を同じ姿勢で焼く）を読み込み時に焼く。窓では体ごと AT_WINDOW.lean だけ前へ傾ける（Web の body.rotation.x、足元を軸）。切符を書く姿は処分の段の間。
+- 歩きの姿勢は Mac の歩行者と同じ振り（脚の振りの角 walkSwing、1 m あたりの位相 walkPhasePerMetre、腕は脚の walkArmShare 倍で逆向き。Geometry.hpp に名前を付け、TrafficContacts.cpp と Assets.cpp の歩行者もそれを使う）。Web は animateHuman の歩容（gait.ts: 足が地面に着いたまま腰と膝が付いて行く IK）。Mac の歩行者はまだその歩容を持たず、警察官だけ別の歩き方にすると並んだときに目立つため。歩容を移すときは歩行者と一緒に変える。
+
+### Web と違う所と理由
+
+| 所                     | Web                                      | Mac                                     | 理由                                                                |
+| ---------------------- | ---------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| 歩く姿                 | animateHuman と gait.ts の歩容           | 歩行者と同じ振りを 16 通り焼く          | Mac の歩行者に歩容が無い。警察官だけ変えない                        |
+| 停止の間の録画         | 5 分を録り続け、違反ごとのクリップ       | 停止の間は録らない                      | 24 秒の輪から違反の瞬間が押し出され、窓口の映像が見られなくなる     |
+| カットの時計           | performance.now()                        | 停止の t（ゲームの秒）                  | 一時停止で止まり、再生で同じになる                                  |
+| 警察官の声             | 警察官の位置から聞こえる声               | 読み上げの列に音量 1 で                 | Mac の読み上げに位置が無い（拡声器は B4 の距離の減衰のまま）        |
+| 白バイの乗車姿         | 隊員が降りてもバイクのモデルに乗ったまま | 同じ（降りた隊員と 2 人に見える）       | Web と同じにした。直すなら police_shirobai.glb の乗員を外す別の作業 |
+| 案内の置き場所         | top 190 px                               | 190 px と通知・追跡チップの下の大きい方 | Mac は通知とチップがそこにある                                      |
+| 簡単操作               | 自動のウインカー・ハザードと「（自動）」 | 無い（常にキーを示す）                  | Mac に操作補助の設定が無い                                          |
+| 赤切符・任意同行・逮捕 | 物語へ                                   | 検挙して停止を終える                    | 物語は B8                                                           |
+| API の停止の状態       | （計画は end・t）                        | pursuitEnd・elapsedS のまま             | 既存の台本と再生の比較が読む                                        |
+
+### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
+
+- pursuitDirector.ts: 窓の位置の −1.55・0.35 → WINDOW_AT、見送りの 1.2・9 → FAREWELL_SHOT_S・FAREWELL_GIVE_UP_S、案内の 1500・1 → GUIDE_SIGNALLING_MS・GUIDE_STOPPED_KMH、案内の縁石の 1.2 → trafficStop.ts の KERB_GAP_M（同じ値）
+- pursuitScene.ts: カットの数 → SHOT_PATROL・SHOT_WALK・SHOT_WINDOW、窓での傾きと切符を書く腕 → AT_WINDOW、歩き終わりの 0.01 → WALK_THERE_M、StopOfficer の 1.3 → trafficStop.ts の OFFICER_WALK_SPEED（同じ値）
+- PursuitRules.cmake は updateGuide の `site.kerbGap <= KERB_GAP_M`、StopOfficer の `dt * OFFICER_WALK_SPEED`、showDialogue の先頭の答えの「（Enter）」、showGuide の ✓・○、officer.ts の BASE_RIDER、style.css の #stop-guide と #stop-dialogue も読む。
+- tsc --noEmit と vitest（pursuit・pursuitDirector・officer）が通ることを確かめた。
+
+### 確かめたこと
+
+- native/tests/Pursuit.cpp（drive-tests）の checkStopSite: 直線の縁石では何も立たず安全、車線の中ほどは縁石から遠い、片側 2 車線の内側は右の車線、T 字路の側端 + 5 m の内は交差点、横断歩道の手前と先は横断歩道、駐停車禁止の規制は駐停車禁止。
+- checkStopScene（直線の検査道路）: SHOT_PATROL_S まではパトカーのカットで誰も降りず、その後に警察官が右のドアから歩き（officerOut）、窓（WINDOW_AT）に着くと window のカットとノック。3 つのカットの視点は自車の右で、建物の中に無い。カットの間は運転席を描かない。先頭の答えだけで青切符は ノック → 免許証 → 説明 → 確認 → 処分 → 見送り の順、切符が開いている間は未検挙、受け取ると検挙で点数が付き、stop_ticket は 1 回。見送りに答えなければ FAREWELL_WAIT_S まで待ってから進み、FAREWELL_GIVE_UP_S 以内に終わり、巡回車は leaving、ハザードは消え、取締りは終わり、視点は運転者に戻る。「納得できません」で異議が 1 回、無い番号の答えは受けない。逃げた後は stop.line.knockFled・stop.remark.fled・stop.line.redFled で、赤切符を受け取ると見送りなしで終わる。停止中の違反は事件に加わり、追跡は始まらず、pursuit_overlap は出ない。B4 の検査（3.2 秒後に検挙を待っていたもの）は、answerStop（先頭の答えで最後まで答える）で同じことを確かめる形に直した。
+- ctest police-chase-api: police-stop.jsonl を、4 月・昼に座席ベルトを見られ、左ウインカーで案内の 1 と 3 が済み、ハザードを点けて止まり（判定は合図あり・ハザードあり）、patrolShot → walk（地域の服）→ window・stand → ノック → 免許証 → 説明（映像を選ぶと replay、戻ると確認へ）→ 確認 → 処分（未検挙）→ 切符の画面 → 受け取ると検挙・1 点 → 見送り（丁寧な kind）→ 2400 tick 以内に停止が無くなり、取締りもハザードも終わる、の順に書き直した。続けて信号無視で止まり、「確認しました」・「納得できません」→ 異議 → 処分 → 切符 → 見送りに答えて終わる。police-chase.jsonl は検問での停止を逮捕として、厳しいノック・説明・処分まで答える。ログの stop_ は stop_begin・stop_ticket・stop_end の順（2 回）、両方の流れのスキーマ、再生で全要求の state が一致。just check-mac-police-routes（保存済みタイル）も通った（自動運転の 2 行程は止められず、巡回車は 13 台来た）。
+- 撮影（Metal、丸の内二丁目の同梱道路、4 月と 7 月の昼）: 追跡中の案内（済んだ 3 項目が緑、ハザードのキー）、パトカーのカット（自車のすぐ後ろから灯の点いたパトカー）、歩きのカット（地域の服の警察官が自車の右を歩く）、窓のカット（窓の横で少し前へ傾いて立つ）、答えのボタン（丁寧なら緑の枠）、青切符と赤切符の画面（窓のカットの上）、白バイ隊員の歩き、夏服で切符を書く姿と逃げた後の赤い枠。画像に実在の標章・組織名は無い。

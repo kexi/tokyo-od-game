@@ -4,8 +4,9 @@
 // updatePolice). Their cars are Traffic::Driver of the traffic's pool marked official, so contacts,
 // spacing and the overtaking law see them as any car; this class decides where they go and when their
 // beacons flash. The pursuit after a violation it saw, its 緊急配備 and radio, how it ends and the driver
-// identified after a getaway are run here too (pursuitDirector.ts, PoliceChase.cpp), and stage 3's helicopter
-// and 検問 (PoliceScene.cpp); the roadside scene comes in a later batch (knowledge/mac-police.md).
+// identified after a getaway are run here too (pursuitDirector.ts, PoliceChase.cpp), stage 3's helicopter
+// and 検問 (PoliceScene.cpp), and the roadside stop's scene: the guide, the officer walking up, the three
+// shots and the talk at the window (PoliceStop.cpp; knowledge/mac-police.md).
 #include "Data.hpp"
 #include "Pursuit.hpp"
 #include "PursuitScene.hpp"
@@ -14,6 +15,7 @@
 
 namespace tokyo {
 struct Game;
+struct Speech;
 class Police {
   public:
     enum class Kind { patrol, unmarked, shirobai };
@@ -102,10 +104,29 @@ class Police {
         float aheadM = 0, placedAt = 0;
         int unit = 0;
     };
-    // The roadside stop until B7 brings its scene (pursuitDirector.ts beginStop to endStop): the unit
-    // behind the car, the case and what it comes to, and the seconds since it began. Logs under `span`.
+    // The officer of the roadside stop (pursuitScene.ts StopOfficer), in the world's coordinates: out of
+    // the patrol car's driver door (the 白バイ's side), along the car's right to its window, and back.
+    struct Officer {
+        enum class State { gone, walk, stand, back };
+        State state = State::gone;
+        // The 白バイ's rider (police_rider.glb) or an officer on foot in `dress`.
+        bool rider = false;
+        pursuit::Dress dress = pursuit::Dress::patrol;
+        Point from, to, at;
+        // Metres walked of `length`, the heading it walks or stands at (a model's yaw), the heading it
+        // turns to at the window, and its walk cycle (rad).
+        float walked = 0, length = 0, yaw = 0, faceYaw = 0, phase = 0;
+    };
+    // The camera shots of the stop (pursuitScene.ts Shot).
+    enum class Shot { none, patrol, walk, window };
+    // What the stop waits for at the window: the ticket being taken (Screen::Ticket), the moment's replay.
+    enum class Wait { none, ticket, clip };
+    // The roadside stop (pursuitDirector.ts Stop, beginStop to endStop): the unit behind the car, the case
+    // and what it comes to, how the car was stopped, the seconds since it began, the talk at the window and
+    // the officer. Logs under `span`.
     struct Stop {
         int unit = 0;
+        bool rider = false;
         pursuit::End end = pursuit::End::pulledOver;
         bool fled = false;
         int stage = 0;
@@ -113,6 +134,20 @@ class Police {
         pursuit::Disposal disposal = pursuit::Disposal::blue;
         pursuit::PullOverVerdict verdict;
         float t = 0;
+        vector<pursuit::DialogueStep> steps;
+        size_t at = 0;
+        bool windowOpened = false, started = false, farewell = false;
+        Wait waiting = Wait::none;
+        // Seconds into the farewell, and the stop's t when the farewell line was said (its answer is taken
+        // as given FAREWELL_WAIT_S later).
+        float farewellT = 0;
+        std::optional<float> farewellAskedT;
+        Officer officer;
+        Shot shot = Shot::none;
+        // The stop's t when the shot was cut to (the patrol shot backs off from then).
+        float shotAt = 0;
+        // What is on the dialogue panel: who speaks and the line (empty while none shows).
+        string speaker, line;
         Trace span;
     };
     // After a getaway (pursuitDirector.ts Identify): the seconds of play until the plate and the town's
@@ -143,6 +178,8 @@ class Police {
     std::optional<float> radioClearAt;
     // How the last pursuit ended (state police.lastEnd).
     std::optional<pursuit::End> lastEnd;
+    // The pull-over guide while the pursuit is on (pursuitDirector.ts updateGuide), empty when none shows.
+    vector<pursuit::GuideStep> guide;
     // Patrols come by (spawn on their own). Off for a new Game: the tests that build one keep their
     // traffic as it was; the desktop turns it on, the API with configure police.
     bool enabled = false;
@@ -181,6 +218,34 @@ class Police {
                          float now) const;
     // The car is held where it stopped (pursuitDirector.ts holdCar).
     bool holdCar() const { return stop.has_value(); }
+
+    // ---- the roadside stop's scene (PoliceStop.cpp)
+    // main.ts stopSite: where `car` stands for the officer's judging of the stop (trafficStop.ts).
+    static pursuit::StopSite stopSite(const City& city, const Pose& car, RuleClock at);
+    // The ticket of the stop was taken (Game::closeTicket, after it cited the records): the talk goes on.
+    void ticketTaken(Game& game);
+    // The span a stop waiting for its ticket logs under (the ticket's citing joins it), null when none waits.
+    const Trace* ticketSpan() const;
+    // The step of the talk at the window whose choices show now; null while none does (the shots before
+    // the window, the ticket or the replay up, the farewell).
+    const pursuit::DialogueStep* dialogue() const;
+    // The driver's answer: the `option`-th choice of the step showing (pursuitScene.ts choose). False when
+    // none shows or it has no such choice.
+    bool choose(Game& game, int option);
+    // Enter: the first choice (pursuitScene.ts choosePrimary).
+    bool primary(Game& game) { return choose(game, 0); }
+    // The stop's shot as the camera (pursuitScene.ts placeCamera), none when the chase camera goes on.
+    std::optional<Camera> shotCamera(const Game& game) const;
+    // The stop's phase for the API: the patrol shot, the walk, the window, the farewell.
+    pursuit::Phase phase() const;
+    static const char* name(Shot shot);
+    static const char* name(Officer::State state);
+    static const char* name(pursuit::Phase phase);
+    static const char* name(pursuit::StepId step);
+    static const char* name(pursuit::Choice choice);
+    static const char* name(pursuit::Issue issue);
+    // A choice's words on its button (CHOICE_KEY).
+    static std::string_view label(pursuit::Choice choice);
     // The helicopter's rotor heard at `listener` (`listenerY` m up) moving `velocity` with the camera along
     // `facing` (a siren's fields, unit 0), none while it is away.
     std::optional<Siren> rotor(Point listener, float listenerY, Point facing, Point velocity) const;
@@ -300,6 +365,26 @@ class Police {
     void beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed, vector<int> records);
     void updateStop(Game& game, float dt);
     void endStop(Game& game);
+    // pursuitDirector.ts updateGuide: the four steps of pulling over and which are done.
+    void updateGuide(const Game& game);
+    // pursuitDirector.ts showStep: the officer's line for the current step (said, and on the panel).
+    void showStep(Game& game);
+    // The ticket (blue, red) or what follows it (pursuitDirector.ts dispose); `cite` the records caught.
+    void dispose(Game& game);
+    void cited(Game& game);
+    // The farewell: the officer walks back to the patrol car's door (pursuitDirector.ts leaveStop).
+    void leaveStop(Game& game);
+    // The patrol car's driver door (the 白バイ's side) on the ground (pursuitDirector.ts doorOf).
+    Point doorOf(const Game& game, const Stop& s) const;
+    // The officer one step on (StopOfficer.update).
+    static void walkOfficer(Officer& officer, float dt);
+    // The first of `records` whose moment the replay still holds (the stop's 「そのときの映像を見る」), none
+    // when no moment is kept.
+    static std::optional<int> clipOf(const Game& game, const vector<int>& records);
+    // An officer's line from the loudspeaker of the car at `from` (main.ts officerSay): its loudness falls
+    // off as spatialAudio.ts loudnessAt has it, the cabin's insulation left out (the Mac has no cabin
+    // acoustics).
+    static Speech loudspeaker(const Game& game, Point from, std::string_view line);
     void criminal(Game& game, const vector<int>& records, const char* why, const char* key,
                   const Trace& span);
     // The unit back on patrol (giveUp) or driving off after the ticket (release), its case dropped.
