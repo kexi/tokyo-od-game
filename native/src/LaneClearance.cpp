@@ -255,7 +255,7 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
         const auto attemptRoute = [&](RouteLanes lanes) {
             lanes.busLanesAt = clock;
             auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked, lanes)
-                             : graph.follow(car.p, d, 720, car.height, false, layer);
+                             : graph.follow(car.p, d, 720, car.height, false, layer, lanes.busLanesAt);
             const bool endsOnStreet = goal && !goal->onDeck;
             if (endsOnStreet)
                 city.prepareArrival(path, goal->p);

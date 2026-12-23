@@ -416,6 +416,8 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             offBus[j] = 1;
     }
     const bool keepsOutOfBus = std::any_of(offBus.begin(), offBus.end(), [](char off) { return off != 0; });
+    // The fallback's yellow-lined stretches held in lane 1 off a bus lane (below).
+    vector<char> keptOffBus(n, 0);
     // Guidance::planDrive's fallback, drawn in the leftmost lane of every road: the turns up to and through
     // the first past the walled step that a yellow lane line running up to them leaves out of reach of the
     // kerb lane (the curve sets off across the line), and the ends of the stretches there the kerb lane does
@@ -495,6 +497,22 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             want[j] = offBus[j];
             preparing[j] = 0;
         }
+        // A yellow-lined stretch entered off a bus lane in lane 1 (straight on, no turn into it) is kept in
+        // the lane it lies over all along: the move back to the kerb lane waits for its end. Why not the kerb
+        // lane there as the rest of the fallback: it was moved into inside the stretch, across the line and
+        // along the bus lane (the b10 review's built road, booked 進路変更禁止 and 専用通行帯). Entered in
+        // the kerb lane, it stays in it (the move out would cross the line).
+        for (const auto& [a, b] : holds) {
+            const bool entersOffBus = a > 0 && offBus[a - 1] && !turnAt[a - 1];
+            if (!entersOffBus)
+                continue;
+            int carried = want[a - 1];
+            for (size_t j = a; j <= b; ++j) {
+                carried = carryLane(carried, j - 1, j);
+                want[j] = carried;
+                keptOffBus[j] = 1;
+            }
+        }
     } else {
         for (size_t j = 0; j < n; ++j)
             want[j] = offBus[j] ? 1 : want[j];
@@ -512,10 +530,34 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // after, or breaks inside the stretch) with room to move across before the next turn: drivePath.ts keeps
     // none there, so they are left out of `rightHeld` below and 通行帯違反 judges them.
     vector<char> heldPastRoom(n, 0);
+    for (size_t j = 0; j < n; ++j)
+        held[j] = keptOffBus[j];
     forced[0] = busOnly && !setsOffOutOfBus ? 0 : firstLane;
     const auto laneAt = [&](size_t j) {
         const int lane = forced[j] >= 0 ? forced[j] : want[j];
         return std::clamp(lane, 0, samples[j].lanes - 1);
+    };
+    // Whether every piece within TURN_JUDGED_M past the node sample `node` ends its step at leaves the
+    // approach by more than the slight turns' bound (turnClass), so that the turn is judged all the way
+    // there (SignalLaw::turning) and a curve across lanes within its bend counts no lane change
+    // (SegmentLaw::changedLane skips the turn). The approach is the way TURN_WATCH_M before the node, where
+    // the 合図 check starts watching the junction (its `in`). Why not the step into the node: a street
+    // heading south that jogs 13 m east into an avenue heading south is a left turn of 88° at the node and
+    // straight on (17°) to the check, which counted the curve's move across the avenue's yellow line
+    // (北区王子三丁目, 8:16).
+    const auto turnsAway = [&](size_t node) {
+        size_t watch = node;
+        while (watch > 0 && samples[node].s - samples[watch - 1].s <= law::turnWatchM)
+            --watch;
+        const Step in = steps[samples[watch].step];
+        const Point inDir = graph.roads[in.edge].direction(in.sign);
+        for (size_t k = node + 1; k < n && samples[k].s - samples[node].s <= law::turnJudgedM; ++k) {
+            const Step out = steps[samples[k].step];
+            const bool isStraight = dot(inDir, graph.roads[out.edge].direction(out.sign)) > straightOnCos;
+            if (isStraight)
+                return false;
+        }
+        return true;
     };
     // The route distance before which the lanes are settled (the last stretch's end).
     float anchor = 0;
@@ -541,15 +583,46 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
                 ++zone;
         }
         // Turned into, the lane the curve reaches first: from the centre line after a right turn, from
-        // the kerb after a left one, so any other would cross the yellow lines on the way.
+        // the kerb after a left one, so any other would cross the yellow lines on the way. Turned left (or
+        // slightly left) onto a bus lane in force whose lines start at the junction (offBus), lane 1 where
+        // the curve gets there while the turn is judged (`turnsAway`), else the turn is planned round and,
+        // with no way round, taken into the kerb lane as before (the Web's lane, the bus lane booked: a known
+        // gap). Why not the kerb lane always: held along the bus lane for the stretch and the move after it,
+        // the pilot was booked (国道246 大橋二丁目, 26 m of lines past a left turn, b10 review). Why not lane
+        // 1 always: jogged 13 m east off a street heading south into a one-way avenue of five lanes heading
+        // south (88° at the node, 17° from the way 20 m back), the curve moved across the line where the turn
+        // is not judged, and was booked 進路変更禁止 (北区王子三丁目, 8:16).
         std::optional<int> turnedInto;
         if (entry) {
             const bool fromCentre = entry->turn == Turn::Right || entry->turn == Turn::Uturn;
-            turnedInto = fromCentre ? count - 1 : entry->turn == Turn::Left ? 0 : planned;
+            const bool isLeft = entry->turn == Turn::Left;
+            const bool isLeftward = isLeft || entry->turn == Turn::SlightLeft;
+            const bool intoBus = isLeftward && offBus[a];
+            const bool curvesInto = intoBus && turnsAway(a - 1);
+            if (intoBus && !curvesInto)
+                block(entry->step);
+            turnedInto = fromCentre ? count - 1 : curvesInto ? 1 : intoBus || isLeft ? 0 : planned;
         }
         // The lanes below are counted on the stretch's first piece (a) and carried to its last (b) and
         // around it by where they lie (carryLane).
-        const size_t before = zone > 0 ? zone - 1 : 0;
+        size_t before = zone > 0 ? zone - 1 : 0;
+        // Past a turn the room before the stretch starts at, off a bus lane in force: from the lane the
+        // curve ends in (the plan's lane past the turn, Graph::trace), not the lane before the turn carried
+        // through it by its number. Why not so after every turn: elsewhere it is b9's reckoning, and the
+        // lane the curve ends in before a right turn ahead is the right lane (drivePath.ts laneFor), which
+        // would change what the stretches hold. From the kerb lane of the side street the plan kept the
+        // car along the bus lane for 40 m of lines from 40 m past a left turn (国道246 大橋二丁目, b10
+        // review).
+        if (turnBefore && !entry && samples[before].step <= turnBefore->step) {
+            size_t past = before;
+            while (past < a && samples[past].step <= turnBefore->step)
+                ++past;
+            const bool curvesOffBus = past < a && offBus[past];
+            if (curvesOffBus) {
+                zone = past;
+                before = past;
+            }
+        }
         const int arrive = turnedInto ? *turnedInto
                            : a == 0   ? firstLane
                                       : carryLane(laneAt(before), before, a);
@@ -566,7 +639,26 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const float roomAfter = (nextTurn ? nextTurn->s : total) - samples[b].s - law::turnRoomM;
         const bool isRoomBefore = a > 0 && !entry && (turnBefore || samples[a].s - need >= anchor);
         const bool isKept = exitWant == arrive || (!lands && roomAfter >= need);
-        const int lane = isKept || !isRoomBefore ? arrive : exitWant;
+        int lane = isKept || !isRoomBefore ? arrive : exitWant;
+        // Off a bus lane in force, a lane the road before the stretch has none under (it widens at the
+        // joint, the stretch's lane 1 lying over the opposing lane): the move into it would be made inside
+        // the stretch, across its yellow line, and the kerb lane is the bus lane, so the joint is planned
+        // round, and where there is no way round the route keeps the lane it arrives in (the Web's, the
+        // bus lane booked: a known gap). Why not for every stretch: elsewhere `isRoomBefore` is b9's, and a
+        // lane wanted without a bus lane is the one the curve or the yellow line keeps. The pilot was booked
+        // 進路変更禁止 going on from a street of one lane each way into a one-way carriageway of two with
+        // lines under 1112 (上馬四丁目, b10 review), none without the row.
+        const bool isBusStretch =
+            std::any_of(offBus.begin() + std::ptrdiff_t(a), offBus.begin() + std::ptrdiff_t(b) + 1,
+                        [](char off) { return off; });
+        if (isBusStretch && a > 0 && !entry && lane != arrive) {
+            const int approachLane = carryLane(lane, a, a - 1);
+            const bool isReachable = carryLane(approachLane, a - 1, a) == lane;
+            if (!isReachable) {
+                block(samples[a - 1].step);
+                lane = arrive;
+            }
+        }
         const bool isStuck = !isKept && !isRoomBefore;
         const int laneAtEnd = carryLane(lane, a, b);
         if (isCut(b, laneAtEnd))
@@ -825,10 +917,11 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
     // road of two lanes each way the plan would be booked either way, 通行帯違反 of the 専用通行帯 after 3 s
     // in the leftmost lane or of this rule after 20 s in the right one, and 第20条の2 keeps ordinary cars out
     // of the first. Why only the plan's pieces and not wherever a bus lane holds: by hand the check stays the
-    // Web's.
+    // Web's. Why only while the pilot drives (`busHeld`, not the route's): let go, the route stays until the
+    // next plan, and the right lane driven by hand beside the bus lane went unbooked (b10 review).
     const bool isBusHeld =
-        sample.route &&
-        std::any_of(sample.route->busHeld.begin(), sample.route->busHeld.end(), [&](const RoadSpan& span) {
+        sample.busHeld &&
+        std::any_of(sample.busHeld->begin(), sample.busHeld->end(), [&](const RoadSpan& span) {
             return span.step == m.step && m.along >= span.from && m.along <= span.to;
         });
     // isLaneChangeBanned: kept in the lane by a yellow lane line (第26条の2第3項).

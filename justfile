@@ -50,14 +50,14 @@ check-mac-route tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/survey-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
 
-# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路を走り地図を記録する
+# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路と日本橋浜町の専用通行帯の1経路（計9経路）を走り地図を記録する
 record-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/city-live >.qa/mac/city-live.jsonl
     @out/drive --check-schema response .qa/mac/city-live.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=9 -DBUS_HELD=ON -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の8経路で到着・停車位置・接触・違反を検査する
+# 保存済み地図の9経路で到着・停車位置・接触・違反と専用通行帯を避けた経路を検査する
 check-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
@@ -71,7 +71,7 @@ check-mac-police-routes tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/police-routes.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/police-routes/latest.jsonl -DMIN_POLICE_SPAWNS=6 -P native/tests/CheckRoute.cmake
 
-# 小雨・雨の各10経路で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
+# 小雨・雨の各11経路（銀座往復と市内9経路）で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
 check-mac-weather tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DTILES={{ quote(tiles) }} -P native/tests/CheckWeather.cmake
 

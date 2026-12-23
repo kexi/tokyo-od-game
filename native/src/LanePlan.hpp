@@ -93,6 +93,9 @@ struct LaneUseSample {
     // The route being followed and how far along it the car is; none without a route.
     const Route* route = nullptr;
     float routeAt = 0;
+    // The pieces the autopilot's route keeps out of a bus lane in force (Route::busHeld), while the pilot
+    // drives it; none by hand.
+    const vector<RoadSpan>* busHeld = nullptr;
 };
 class LaneUseLaw {
   public:

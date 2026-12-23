@@ -585,8 +585,10 @@ struct Graph {
     // The route to `goal` without the steps `blocked`, across the lanes as `lanes` says.
     Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
                std::span<const Step> blocked = {}, RouteLanes lanes = {}) const;
+    // With `busLanesAt` (the autopilot's way with no destination), in the lanes the lane plan takes off the
+    // bus lanes in force then, where it keeps out of any.
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
-                 std::optional<int> layer = {}) const;
+                 std::optional<int> layer = {}, std::optional<RuleClock> busLanesAt = {}) const;
     // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`
     // plans (LanePlan.hpp); without a plan in the leftmost lane of every road.
     Route trace(const vector<Step>& steps, float start, float end, const LanePlan* lanes = nullptr) const;

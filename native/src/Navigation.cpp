@@ -791,7 +791,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
     };
     // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions judged as
     // the 合図 check judges them, from the lane the car is in. Why only here, not for follow(): it draws the
-    // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for.
+    // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for (but
+    // for the bus lanes in force the pilot keeps out of, follow's own `busLanesAt`).
     const float inLane = laneAtSide(roads[start.step.edge], start.step.sign, start.side);
     const float nearest = std::round(inLane);
     const bool settled = std::abs(inLane - nearest) < laneSettledShare;
@@ -856,8 +857,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
     return route;
 }
 
-Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous,
-                    std::optional<int> layer) const {
+Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous, std::optional<int> layer,
+                    std::optional<RuleClock> busLanesAt) const {
     const auto start = routeStart(*this, p, dir, y, 45, layer);
     if (!start)
         return {};
@@ -876,6 +877,27 @@ Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous,
         remaining -= r.length();
         steps.push_back(next);
     }
-    return trace(steps, start.along, std::min(remaining, roads[steps.back().edge].length()));
+    const float end = std::min(remaining, roads[steps.back().edge].length());
+    auto route = trace(steps, start.along, end);
+    if (!busLanesAt)
+        return route;
+    // The autopilot's way with no destination keeps out of the bus lanes in force as a planned route does
+    // (decision 1 of the law port makes no exception for it): the lane plan on its turns, taken only where it
+    // keeps out of one. Why not the plan everywhere: elsewhere this way is drawn in the leftmost lanes as
+    // before, the right lane before a turn included, which no destination asks for. Along a 専用通行帯 in
+    // force the pilot with no destination was booked after 6.7 s in the leftmost lane (b10 review).
+    auto turns = routeTurns(*this, route);
+    const float inLane = laneAtSide(roads[start.step.edge], start.step.sign, start.side);
+    const float nearest = std::round(inLane);
+    const bool settled = std::abs(inLane - nearest) < laneSettledShare;
+    const auto plan = planLanes(*this, steps, start.along, end, turns, settled ? nearest : inLane,
+                                std::nullopt, busLanesAt);
+    if (plan.busHeld.empty())
+        return route;
+    auto planned = trace(steps, start.along, end, &plan);
+    planned.laneTurns = std::move(turns);
+    planned.rightHeld = plan.rightHeld;
+    planned.busHeld = plan.busHeld;
+    return planned;
 }
 } // namespace tokyo

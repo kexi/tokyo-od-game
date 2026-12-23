@@ -516,14 +516,23 @@ void Game::checkLaneUse(const Match& m) {
     // navigate() no longer moves `along` on it, so a right turn near where it was let go would keep the
     // right lane 右折の準備 wherever the car went.
     const bool guided = mission && !guide.route.empty();
-    const LaneUseSample sample{
-        m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
+    const bool piloted = automatic && !guide.route.empty();
+    const LaneUseSample sample{m,
+                               direction(),
+                               driver.speed * 3.6f,
+                               seconds,
+                               guided ? &guide.route : nullptr,
+                               guide.along,
+                               piloted ? &guide.route.busHeld : nullptr};
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
 }
 void Game::checkBusLanes(const Match& m) {
-    // The route to the destination, as checkLaneUse reads it (busLane.ts reads the navigation's route).
-    const bool guided = mission && !guide.route.empty();
+    // The route to the destination, as checkLaneUse reads it (busLane.ts reads the navigation's route), and
+    // the autopilot's way with no destination while it drives it: its plan moves back into the leftmost lane
+    // LEFT_TURN_PREP_M before a left turn (Graph::follow's `busLanesAt`), 左折の準備 there. Why not that
+    // way once let go: it stays until the next plan, and `along` no longer moves on it (checkLaneUse).
+    const bool guided = (mission || automatic) && !guide.route.empty();
     const BusLaneSample sample{m,
                                driver.car.p,
                                direction(),
@@ -551,7 +560,8 @@ bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
     const Route& route = judged ? *judged : guide.route;
     const Point p = route.sample(along), d = route.tangent(along);
     LaneUseLaw rule;
-    rule.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &route, along});
+    rule.step(city->graph,
+              {lawRoad(p, d, along), d, 0, seconds, &route, along, automatic ? &route.busHeld : nullptr});
     return rule.inRightLane();
 }
 void Game::pilotHornAhead() {
