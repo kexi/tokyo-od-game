@@ -17,6 +17,8 @@ type ImageResource = {
   version: number;
   msaa?: GPUTexture;
   depth?: GPUTexture;
+  /** The depth for a shader to read (RenderTarget readsDepth). */
+  depthView?: GPUTextureView;
 };
 
 const mipShader = `
@@ -117,13 +119,15 @@ export class Images {
         const sampleCount = target.samples;
         if (sampleCount > 1)
           entry.msaa = this.device.createTexture({ size, format, sampleCount, usage: attachment });
-        if (target.depthBuffer)
+        if (target.depthBuffer) {
           entry.depth = this.device.createTexture({
             size,
             format: "depth32float",
             sampleCount,
-            usage: attachment,
+            usage: target.readsDepth ? attachment | GPUTextureUsage.TEXTURE_BINDING : attachment,
           });
+          if (target.readsDepth) entry.depthView = entry.depth.createView();
+        }
       }
       this.cache.set(t, entry);
       this.count++;

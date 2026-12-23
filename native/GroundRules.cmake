@@ -57,6 +57,36 @@ endif()
 string(REPLACE "{name}" "${groundPhotoName}" groundPhotoToast "${groundToast}")
 string(REPLACE "{name}" "${groundOrthoName}" groundOrthoToast "${groundToast}")
 
+# The sources: PLATEAU's service the orthophoto comes from (credits.link.plateauService, as credits.plateau.fetch
+# names it), and the line the play screen keeps in view (index.html #attribution up to its 出典・ライセンス
+# button: the credit GSI asks for while its tiles are shown, and OpenStreetMap's), its tags and comments
+# taken out.
+atlas_text(groundService credits.link.plateauService)
+set(groundIndexHtml "${ROOT}/index.html")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${groundIndexHtml}")
+file(READ "${groundIndexHtml}" groundIndex)
+set(creditOpen "<div id=\"attribution\">")
+string(FIND "${groundIndex}" "${creditOpen}" creditAt)
+if(creditAt LESS 0)
+    message(FATAL_ERROR "Cannot find #attribution in index.html")
+endif()
+string(LENGTH "${creditOpen}" creditOpenLength)
+math(EXPR creditAt "${creditAt} + ${creditOpenLength}")
+string(SUBSTRING "${groundIndex}" ${creditAt} -1 groundCredit)
+string(FIND "${groundCredit}" "<button" creditEnd)
+if(creditEnd LESS 0)
+    message(FATAL_ERROR "Cannot find the 出典・ライセンス button in index.html #attribution")
+endif()
+string(SUBSTRING "${groundCredit}" 0 ${creditEnd} groundCredit)
+string(REGEX REPLACE "<!--[^>]*-->" "" groundCredit "${groundCredit}")
+string(REGEX REPLACE "<[^>]*>" "" groundCredit "${groundCredit}")
+string(REGEX REPLACE "[ \t\r\n]+" " " groundCredit "${groundCredit}")
+string(REGEX REPLACE " *｜ *$" "" groundCredit "${groundCredit}")
+string(STRIP "${groundCredit}" groundCredit)
+if(NOT groundCredit MATCHES "^地理院タイル.*OpenStreetMap contributors$" OR groundCredit MATCHES "[\"\\;<>]")
+    message(FATAL_ERROR "index.html #attribution does not read as the GSI and OpenStreetMap credit: ${groundCredit}")
+endif()
+
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/GroundRules.hpp" CONTENT "#pragma once
 #include \"FarLightRules.hpp\"
 namespace tokyo::rules::ground {
@@ -76,5 +106,9 @@ inline constexpr int anisotropy = ${anisotropy};
 inline constexpr int maxZoom[3] = {${maxZooms}};
 // The switch's toast for each style (toast.ground, toast.groundPhoto / toast.groundPlateau).
 inline constexpr char photoToast[] = \"${groundPhotoToast}\", orthoToast[] = \"${groundOrthoToast}\";
+// The orthophoto's name (toast.groundPlateau) and PLATEAU's service it comes from, for the sources screen.
+inline constexpr char orthoName[] = \"${groundOrthoName}\", service[] = \"${groundService}\";
+// The sources the driving HUD keeps in view (index.html #attribution).
+inline constexpr char hudCredit[] = \"${groundCredit}\";
 }
 " @ONLY)

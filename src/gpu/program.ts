@@ -6,6 +6,7 @@ import {
   ShaderInputs,
   Writer,
   type Node,
+  DepthNode,
   raw,
   texture,
   wgslType,
@@ -371,6 +372,10 @@ export function program(
     ([name, k]) => "var " + name + ":" + wgslType(raw(k, "")) + ";",
   ).join("\n");
   const bindings = inputs.textures.map((node, i) => {
+    if (node instanceof DepthNode) {
+      const samples = node.target.samples > 1 ? "multisampled_" : "";
+      return `@group(1) @binding(${i * 2}) var tex${i}:texture_depth_${samples}2d;`;
+    }
     const dimension = node.dimension === "2d-array" ? "2d_array" : node.dimension;
     return `@group(1) @binding(${i * 2}) var tex${i}:texture_${dimension}<f32>;
  @group(1) @binding(${i * 2 + 1}) var smp${i}:sampler;`;

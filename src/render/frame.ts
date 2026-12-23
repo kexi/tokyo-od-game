@@ -19,6 +19,7 @@ import {
   type ToneMapping,
   type WebGPURenderer,
   KEEP_ALL,
+  KEEP_DEPTH,
   KEEP_PICTURE,
   KEEP_SAMPLES,
 } from "../gpu";
@@ -40,6 +41,10 @@ export type StreetPass = {
    * parts filtered down and up a chain of smaller targets). It may bind other targets.
    */
   prepare?(street: Texture): void;
+  /** Whether it reads the street's depth (`FrameComposer.target` through shader.ts DepthNode). */
+  readonly readsDepth?: boolean;
+  /** Builds the pipelines of its own work before it first runs. It may bind other targets. */
+  precompile?(): Promise<void>;
 };
 
 /**
@@ -53,11 +58,17 @@ export type FrameReader = {
 };
 
 /** One format for all scene cameras keeps the HDR and reversed depth pipelines reusable. */
-export function sceneTarget(renderer: WebGPURenderer, width: number, height: number): RenderTarget {
+export function sceneTarget(
+  renderer: WebGPURenderer,
+  width: number,
+  height: number,
+  readsDepth = false,
+): RenderTarget {
   return new RenderTarget(width, height, {
     type: HalfFloatType,
     samples: renderer.samples,
     depthBuffer: true,
+    readsDepth,
   });
 }
 
@@ -89,7 +100,7 @@ export function holdShadows<T>(fn: () => T): T {
  * The frame, drawn into one linear HDR target and tone-mapped to the canvas once at the end:
  *
  *   world (main camera, near 0.5 m)
- *   → street passes, on the street only: bloom → lens flare → motion blur
+ *   → street passes, on the street only: the air's light (shafts, lamps in haze) → bloom → lens flare → motion blur
  *   → drawn over it with the near camera (2 cm): the wiper arms
  *   → a copy for the windscreen water (street + wipers), with water on the glass
  *   → the interior (near camera, depth cleared), then the glass refracting the copy
@@ -122,7 +133,7 @@ export class FrameComposer {
   private readonly developTargets = new Map<string, RenderTarget>();
 
   constructor(private readonly renderer: WebGPURenderer) {
-    this.target = sceneTarget(renderer, 1, 1);
+    this.target = sceneTarget(renderer, 1, 1, true);
     void loadGrade();
     this.output = this.outputQuad(renderer.toneMapping);
     this.develop = this.outputQuad(renderer.toneMapping);
@@ -145,8 +156,8 @@ export class FrameComposer {
   }
 
   /**
-   * The world from the main camera, over a cleared target. Its depth is not kept: whatever is drawn
-   * over it starts on a cleared depth buffer (drawOver), and the street passes read colour only.
+   * The world from the main camera, over a cleared target. Its depth is kept only for a street pass
+   * that reads it: whatever is drawn over it starts on a cleared depth buffer (drawOver).
    * `isLast`: nothing is drawn over the street after its passes (any view but the driver's seat).
    */
   drawWorld(scene: Object3D, camera: Camera, isLast = false): void {
@@ -155,8 +166,10 @@ export class FrameComposer {
     const autoClear = r.autoClear;
     r.autoClear = true;
     // The last street pass covers the target: the world's own samples are read by no one then.
-    const isCovered = isLast || this.activePasses().length > 0;
-    r.render(scene, camera, isCovered ? KEEP_PICTURE : KEEP_SAMPLES);
+    const active = this.activePasses();
+    const isCovered = isLast || active.length > 0;
+    const isDepthRead = active.some((p) => p.readsDepth);
+    r.render(scene, camera, isDepthRead ? KEEP_DEPTH : isCovered ? KEEP_PICTURE : KEEP_SAMPLES);
     r.autoClear = autoClear;
   }
 
@@ -248,6 +261,7 @@ export class FrameComposer {
       r.setRenderTarget(this.target);
       return [KEEP_PICTURE, KEEP_SAMPLES].map((keep) => r.compileAsync(quad, quad.camera, quad, keep));
     });
+    for (const pass of this.streetPasses) if (pass.precompile) pending.push(pass.precompile());
     r.setRenderTarget(null);
     await Promise.all(pending);
   }

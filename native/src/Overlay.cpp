@@ -1,5 +1,6 @@
 #include "AtlasTiles.hpp"
 #include "CabinRules.hpp"
+#include "GroundRules.hpp"
 #include "Keys.hpp"
 #include "Licence.hpp"
 #include "LoadingScreen.hpp"
@@ -390,7 +391,7 @@ struct Overlay::Painter {
         paint.circle(left + 20, 49, 4, game.environment.loading ? yellow : accent);
         paint.text(game.address, left + 34, 55, 18, white, Font::Strong, Start, 251);
         string lower = game.street.empty() ? "一般道" : game.street;
-        if (game.showGround)
+        if (game.showElevation)
             lower += "  ・  標高 " + num(int(std::round(game.driver.car.height))) + " m";
         paint.text(lower, left + 18, 83, 13, dim, Font::Normal, Start, 268);
         region({left, 26, 299, 74}, Action::Warp);
@@ -468,8 +469,26 @@ struct Overlay::Painter {
         }
         if (game.environment.loading)
             loaded({left + 12, 96, 275, 2.5f});
+        sources();
         if (toolbarVisible(game))
             toolbar();
+    }
+    // index.html #attribution: GSI asks for its credit while its tiles are shown, and OpenStreetMap's goes
+    // with the map, so it stays in view under the bottom buttons while the surveyed town (GSI's vector
+    // tiles) or a photo is drawn. Why with the HUD and not over a picture with it hidden (`): that key is
+    // the Mac's own for clean pictures, and the view tables' captures without the HUD stay as they were.
+    void sources() {
+        const bool shown = game.city->survey.online() || game.environment.groundPhoto;
+        if (!shown)
+            return;
+        constexpr float size = 11, padding = 8;
+        // Between the small map (to x 239) and the speedometer (from w − 240).
+        const float width = std::min(
+            w - 520.f, Canvas::textWidth(rules::ground::hudCredit, size, Font::Normal) + padding * 2);
+        const Rect r = {w * .5f - width / 2, h - 21, width, 17};
+        paint.rect(r, 0x0c1422, .55f, 6);
+        paint.text(rules::ground::hudCredit, w * .5f, r.y + 12.5f, size, dim, Font::Normal, Middle,
+                   width - padding * 2);
     }
     // The toolbar (toolbar.ts): a button per action with its key on a keycap, as #hud-toolbar draws it.
     // Why not Painter::button: its margins leave a 120-wide button three characters of label.
@@ -789,7 +808,7 @@ struct Overlay::Painter {
             {"X   R", "出発地変更・道路に復帰"},
             {"T   Y", "時間帯・天気"},
             {"0   5", "スクリーンショット・リプレイ"},
-            {"8   2", "消音・標高表示"},
+            {"8   2   6", "消音・地面の写真・標高"},
             {"P   ESC", "一時停止・戻る"},
             {"1   I", "操作方法・出典"},
             {"⌃ ⌘ F", "フルスクリーン"}};
