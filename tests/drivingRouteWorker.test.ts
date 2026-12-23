@@ -340,6 +340,51 @@ describe("driver waiting for a route", () => {
   });
 });
 
+describe("a patrol looking for its next street", () => {
+  it("does not ask again on every reply that there is no way", async () => {
+    await RAPIER.init();
+    const { PolicePatrol } = await import("../src/game/policePatrol");
+    // One street to stand on, and one 400 m off that nothing leads to.
+    const lines: RoadLine[] = [
+      { coords: [139.76, 35.68, 139.76, 35.6802], kind: "local", width: 8, oneway: 0 },
+      { coords: [139.7645, 35.68, 139.7645, 35.682], kind: "local", width: 8, oneway: 0 },
+    ];
+    const graph = new RoadGraph(lines, frame);
+    const { world: base } = fixture();
+    let asked = 0;
+    const planner = {
+      plan: async () => {
+        asked++;
+        return null;
+      },
+      cancel() {},
+    } as unknown as DrivingRoutePlanner;
+    const world: DriveWorld = { ...base, graph, planner };
+    const unit = new PolicePatrol(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      () => 0,
+      () => 0,
+    );
+    const driver = (unit as unknown as { driver: AutoDriver }).driver;
+    const { pos, dir } = graph.sample(graph.segments[0], 5);
+    const yaw = Math.atan2(dir.x, dir.z);
+    unit.car.teleport(pos.clone(), yaw);
+    driver.place(pos.clone(), yaw);
+    // Ten metres of a way left: it has as good as arrived.
+    driver.plan({ ...world, planner: undefined }, graph.sample(graph.segments[0], 15).pos);
+    const player = { position: pos.clone(), speed: 0 };
+    for (let step = 0; step < 600; step++) {
+      unit.update(1 / 60, world, { hasCollider: false, night: false }, player, (step * 1000) / 60);
+      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    // Ten seconds, one every two.
+    expect(asked).toBe(5);
+    unit.dispose();
+  });
+});
+
 describe("a patrol closing in on the car it chases", () => {
   let PolicePatrol: typeof import("../src/game/policePatrol").PolicePatrol;
   // The module import is slow under load; inside the test it ate the 5 s test limit once.
@@ -377,6 +422,45 @@ describe("a patrol closing in on the car it chases", () => {
     }
     expect(worker.sent).toHaveLength(1);
     expect(driver.route!.points.at(-1)!.distanceTo(player.position)).toBeLessThan(3);
+
+    // Standing still it is not planned for again; moving off at 10 m/s, only once it is 2 m on.
+    const plan = vi.spyOn(driver, "plan");
+    for (let step = 31; step <= 60; step++) unit.update(1 / 60, world, ground, player, step * 16);
+    expect(plan).not.toHaveBeenCalled();
+    for (let step = 0; step < 60; step++) {
+      player.position.copy(world.graph.sample(seg, 30 + step / 6).pos);
+      unit.update(1 / 60, world, ground, player, (61 + step) * 16);
+    }
+    expect(plan.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(plan.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(driver.route!.points.at(-1)!.distanceTo(player.position)).toBeLessThan(5);
+    unit.dispose();
+  });
+
+  it("does not plan on every frame for a car standing off the roads", async () => {
+    const { world } = fixture();
+    const unit = new PolicePatrol(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      () => 0,
+      () => 0,
+    );
+    const driver = (unit as unknown as { driver: AutoDriver }).driver;
+    const seg = world.graph.segments[0];
+    const { pos, dir } = world.graph.sample(seg, 20);
+    const yaw = Math.atan2(dir.x, dir.z);
+    unit.car.teleport(pos.clone(), yaw);
+    driver.place(pos.clone(), yaw);
+    const beside = world.graph.sample(seg, 30).pos.add(new Vector3(-dir.z * 60, 0, dir.x * 60));
+    const player = { position: beside, speed: 0 };
+    unit.join(player.position);
+    const plan = vi.spyOn(driver, "plan");
+    const alone: DriveWorld = { ...world, planner: undefined };
+    const ground = { hasCollider: false, night: false };
+    // Two turns of CHASE_REPLAN.everyMs and the first way.
+    for (let step = 0; step < 240; step++) unit.update(1 / 60, alone, ground, player, 1 + (step * 1000) / 60);
+    expect(plan.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(plan.mock.calls.length).toBeLessThanOrEqual(4);
     unit.dispose();
   });
 });

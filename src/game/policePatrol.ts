@@ -49,6 +49,10 @@ const CALLOUT_EVERY = 9000; // ms between loudspeaker calls
  * within `closingM` (m) of its route's end.
  */
 export const CHASE_REPLAN = { everyMs: 2000, closingM: 15 } as const;
+/** Within closingM it plans again only once the car has moved this far (m) from where the last way led. */
+const CLOSING_MOVED_M = 2;
+/** A way that ends farther than this (m) from the car stops short of it: the car stands off the roads. */
+const CLOSING_SHORT_M = 25;
 
 /** Units on patrol around the player at most, the first one due this long (ms) into the drive and the next every PATROL_EVERY_MS. */
 export const MAX_PATROLS = 3;
@@ -78,6 +82,12 @@ export const PATROL_PAINT = 0xf4f4f2;
 export const CRUISE = { nearM: 300, farM: 900, reachM: 900 } as const;
 /** Within this many metres of the route's end it picks the next street to patrol to. */
 export const CRUISE_ARRIVED_M = 20;
+/**
+ * A unit that found no way to its next street, or none worth driving, looks for another after this long
+ * (ms). Why not at once: from a street that leads nowhere nearly every one is out of reach, and one unit
+ * asked up to 25 times a second, 919 times in three minutes of 銀座 for 7 routes.
+ */
+const CRUISE_RETRY_MS = 2000;
 /** How long (ms) a unit released after a stop drives on as leaving before it patrols again. */
 export const LEAVE_MS = 20000;
 /** A 白バイ's physics body: half its width and half its length (m). */
@@ -115,6 +125,10 @@ export class PolicePatrol {
   target: Vector3 | null = null;
   /** The game's clock (ms) when it was sent off after a stop (null: not since it last engaged). */
   releasedAt: number | null = null;
+  /** Where the last way of a pursuit was planned to. */
+  private readonly chaseGoal = new Vector3(Infinity, 0, 0);
+  /** No next street is looked for before this (the game's clock, ms). */
+  private cruiseAgainAt = -Infinity;
   /** A newly placed car with no legal route goes off duty after the asynchronous reply. */
   routeUnavailable = false;
 
@@ -310,16 +324,26 @@ export class PolicePatrol {
       // Follow the car: re-plan toward it as it moves (a managed unit toward where it was seen).
       const goal = this.managed && this.target ? this.target : player.position;
       const drive = { ...world, isEmergency: true };
-      // Within 15 m of the route's end it is planned again on every frame, at once, as before the
-      // route worker: each new route is that short again. Why not ask the worker there too: the car
-      // holds the brake until a reply, the next frame asks again, and it stood 15 m short of the car
-      // it chased, posting a request every few frames (tests/drivingRouteWorker.test.ts).
-      const isClosingIn = this.driver.route !== null && this.driver.remaining < CHASE_REPLAN.closingM;
-      const isDue = !this.driver.planning && (!this.driver.route || now % CHASE_REPLAN.everyMs < dt * 1000);
+      // Within 15 m of the route's end it is planned again at once, on the page, as the car moves on:
+      // each new route is that short again. Why not ask the worker there too: the car holds the brake
+      // until a reply, the next frame asks again, and it stood 15 m short of the car it chased, posting
+      // a request every few frames (tests/drivingRouteWorker.test.ts). Why not on every frame: for a
+      // goal that has not moved the answer is the way it already drives, and following a car through
+      // 銀座 the search was 18 % of the page's time. A way that stops short waits for its turn below:
+      // the next one would end where it did.
+      const route = this.driver.route;
+      const isNearEnd = route !== null && this.driver.remaining < CHASE_REPLAN.closingM;
+      const isShort = isNearEnd && route.points.at(-1)!.distanceTo(goal) > CLOSING_SHORT_M;
+      const isClosingIn = isNearEnd && !isShort;
+      const hasMoved = this.chaseGoal.distanceTo(goal) > CLOSING_MOVED_M;
+      const isDue = !this.driver.planning && (!route || now % CHASE_REPLAN.everyMs < dt * 1000);
       const hasPlanner = world.planner !== undefined;
-      if (isClosingIn) this.driver.plan(drive, goal);
-      else if (isDue && hasPlanner) void this.driver.planAsync(drive, goal);
-      else if (isDue) this.driver.plan(drive, goal);
+      const isPlanning = isClosingIn ? hasMoved : isDue;
+      if (isPlanning) {
+        this.chaseGoal.copy(goal);
+        if (isClosingIn || !hasPlanner) this.driver.plan(drive, goal);
+        else void this.driver.planAsync(drive, goal);
+      }
       // The unmarked car's beacon comes up when its tail is done: that is when the pursuit shows.
       const isLightsUp = now >= this.lightsAt;
       if (this.kind === "unmarked" && isLightsUp && this.lastCallout < this.lightsAt) event = "pursuit";
@@ -343,7 +367,10 @@ export class PolicePatrol {
     if (this.state === "cruising" || this.state === "leaving") {
       const isArrived =
         !this.driver.planning && (!this.driver.route || this.driver.remaining < CRUISE_ARRIVED_M);
-      if (isArrived) this.cruise(world, player.position);
+      if (isArrived && now >= this.cruiseAgainAt) {
+        this.cruiseAgainAt = now + CRUISE_RETRY_MS;
+        this.cruise(world, player.position);
+      }
     }
     this.car.setCoasting(!ground.hasCollider);
     const pose = { position: this.car.position(), yaw: this.car.yaw(), speed: this.car.forwardSpeed() };
