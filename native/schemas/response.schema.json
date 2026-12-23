@@ -1268,9 +1268,39 @@
                   "additionalProperties": false
                 }
               ]
+            },
+            "shots": {
+              "description": "Photos the オービス took today (a new day starts again at 0), with or without a record.",
+              "type": "integer",
+              "minimum": 0
+            },
+            "lastShot": {
+              "description": "The last photo today, or null.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "siteId": { "type": "integer" },
+                    "kind": { "enum": ["gantry", "pole", "portable"] },
+                    "lane": { "description": "0 by the kerb.", "type": "integer", "minimum": 0 },
+                    "speedKmh": { "type": "number", "minimum": 0 },
+                    "limitKmh": { "type": "integer", "minimum": 0 },
+                    "seconds": { "description": "Game seconds it was taken at.", "type": "number" }
+                  },
+                  "required": ["siteId", "kind", "lane", "speedKmh", "limitKmh", "seconds"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "flash": {
+              "description": "How far through its 0.42 s the newest strobe still lit is (white below 0.2, then red fading), or null when none is lit.",
+              "type": ["number", "null"],
+              "minimum": 0,
+              "maximum": 1
             }
           },
-          "required": ["fixed", "signs", "portable", "nearest"],
+          "required": ["fixed", "signs", "portable", "nearest", "shots", "lastShot", "flash"],
           "additionalProperties": false
         },
         "police": {
@@ -1897,7 +1927,7 @@
             },
             "by": {
               "description": "Who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road. none while uncaught. Older traces omit it.",
-              "enum": ["none", "spot", "patrol", "accident", "parking"]
+              "enum": ["none", "spot", "patrol", "accident", "parking", "orbis", "orbisPortable"]
             }
           },
           "required": ["name", "seconds", "speedKmh", "points", "fine"],
@@ -1989,7 +2019,7 @@
                   "status": { "enum": ["uncaught", "caught", "notice"] },
                   "by": {
                     "description": "Who caught it (lastTicket's by): spot is the Mac's own, none while uncaught.",
-                    "enum": ["none", "spot", "patrol", "accident", "parking"]
+                    "enum": ["none", "spot", "patrol", "accident", "parking", "orbis", "orbisPortable"]
                   },
                   "clock": {
                     "description": "The game's clock as the HUD writes it (6/15(月) 13:00).",

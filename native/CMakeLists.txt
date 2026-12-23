@@ -59,6 +59,17 @@ decimal(YIELD_TIME pilot "const YIELD_TIME = ([0-9]+[.][0-9]+);")
 foreach(key TURN_EXIT_M TURN_LOOK_M)
     extract(${key} pilot "const ${key} = ([0-9]+);")
 endforeach()
+# 第50条 (autoDriver.ts junctions): the junctions looked at, behind and ahead of the car; how far over
+# the box's start counts as inside it; how slow a vehicle beyond is standing; the room past the box
+# beyond the car's own length; how far short of the box it stops. The box's least half (autoTraffic.ts
+# junctionsAhead).
+foreach(key BOX_BEHIND_M BOX_AHEAD_M BOX_SLOW_MPS BOX_SHORT_M)
+    extract(${key} pilot "export const ${key} = ([0-9]+);")
+endforeach()
+foreach(key BOX_INSIDE_M BOX_ROOM_M)
+    decimal(${key} pilot "export const ${key} = ([0-9]+[.][0-9]+);")
+endforeach()
+extract(BOX_HALF_MIN_M driving "export const BOX_HALF_MIN_M = ([0-9]+);")
 string(REGEX MATCH "value: [{] clearM: ([0-9]+), marginS: ([0-9.]+), reachM: ([0-9]+), cars: (true|false) [}]" turn "${traffic}")
 if(NOT turn)
     message(FATAL_ERROR "Missing RIGHT_TURN_YIELD in traffic-ai")
@@ -115,7 +126,7 @@ endforeach()
 
 add_library(drive STATIC
     src/Atlas.cpp src/AtlasGame.cpp src/AtlasTiles.cpp src/AtlasPaint.cpp src/Vehicle.cpp src/Suspension.cpp src/Collision.cpp src/TrafficContacts.cpp src/TrafficSpacing.cpp
-    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
+    src/Benchmark.cpp src/BuildingRecords.cpp src/Cabin.cpp src/RainGlass.cpp src/City.cpp src/Clock.cpp src/Closures.cpp src/Game.cpp src/Graphics.cpp src/Driving.cpp src/SignalLaw.cpp src/StreetLaw.cpp src/SectionLaw.cpp src/Overtake.cpp src/LanePlan.cpp src/ParkingLaw.cpp src/Facade.cpp src/FarLights.cpp src/FarGround.cpp src/FarSkyline.cpp src/Geometry.cpp src/Ground.cpp src/GuidePlan.cpp src/GuideArt.cpp src/AreaMap.cpp src/RoadPaint.cpp src/Kerbs.cpp src/Models.cpp src/Tiles.cpp src/Traffic.cpp src/TrafficControl.cpp
     src/Navigation.cpp src/LaneClearance.cpp src/Expressway.cpp src/DeckCuts.cpp src/ExpresswayMesh.cpp src/ExpresswaySpots.cpp src/ExpresswayWarp.cpp src/Entrance.cpp src/EntranceBoards.cpp src/EntranceBoardArt.cpp src/RampJoin.cpp src/Crossings.cpp src/Footpaths.cpp src/Underpass.cpp src/UnderpassMesh.cpp src/StreetFit.cpp src/StreetBridges.cpp src/Structures.cpp src/Stream.cpp src/Fetch.cpp src/Images.cpp src/Assets.cpp src/Log.cpp src/Schemas.cpp src/Automation.cpp src/FrameView.cpp src/Commands.cpp src/Link.cpp src/LocalSocket.cpp src/Sky.cpp
     src/Render.cpp src/GpuDriven.cpp src/Optics.cpp src/Overlay.cpp src/Keys.cpp src/Toolbar.cpp src/LoadingScreen.cpp src/Sound.cpp src/Platform.cpp src/Kerbside.cpp src/Pavement.cpp src/SidewalkPlan.cpp src/StreetChains.cpp src/StreetPlan.cpp src/UtilityPoles.cpp src/PolePosters.cpp src/ChainSpots.cpp src/Rooftops.cpp src/Signboards.cpp src/Townscape.cpp src/Waterways.cpp src/RiverCrossings.cpp src/Seasons.cpp src/Tide.cpp src/ReleaseNotes.cpp src/Stamp.cpp src/Licence.cpp src/Violations.cpp src/Pursuit.cpp src/PursuitScene.cpp src/Police.cpp src/PoliceChase.cpp src/PoliceScene.cpp src/PoliceStop.cpp src/TicketForm.cpp src/Orbis.cpp)
 target_compile_features(drive PUBLIC cxx_std_20)
@@ -298,8 +309,9 @@ add_test(NAME pilot-police-trace COMMAND "${CMAKE_COMMAND}" "-DAPP=$<TARGET_FILE
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckRoute.cmake")
 set_tests_properties(pilot-police-trace PROPERTIES DEPENDS pilot-ginza-police)
 
-# Without downloaded streets, the pilot must stop at a blocked road,
-# a repeated approach or a queue that cannot clear.
+# Without downloaded streets, the pilot must stop at a blocked road or a
+# repeated approach, and from 東京駅 toward 西新宿 still drive itself after
+# 900 s with 2,500 m or more behind it, unbooked and untouched.
 add_test(NAME pilot-partial COMMAND TokyoOpenDrive --script "${CMAKE_CURRENT_SOURCE_DIR}/tests/partial-routes.jsonl"
     --logs "${CMAKE_CURRENT_BINARY_DIR}/pilot-partial-logs")
 

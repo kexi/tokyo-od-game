@@ -30,7 +30,7 @@ bool keyShaped(std::string_view key) {
 }
 std::optional<Ticket::Detector> detectorNamed(std::string_view name) {
     using enum Ticket::Detector;
-    for (const auto by : {None, Spot, Patrol, Accident, Parking})
+    for (const auto by : {None, Spot, Patrol, Accident, Parking, Orbis, OrbisPortable})
         if (name == detectorName(by))
             return by;
     return std::nullopt;

@@ -290,6 +290,8 @@ struct Frame {
     vector<Prop> props;
     std::optional<HeliPose> heli;
     std::optional<F4> spotlight;
+    // The オービス's strobes lit at this frame (Game::view), by device id and lane.
+    vector<orbis::Flash> flashes;
     std::optional<Point> destination;
     Effects effects;
 };
