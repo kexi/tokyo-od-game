@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { KEY, LEAST_STOPS, MOST_STOPS, stopsFor, streetLuminance } from "../src/world/autoExposure";
+import {
+  BRIGHT_KEY,
+  DARK_KEY,
+  LEAST_STOPS,
+  MOST_STOPS,
+  stopsFor,
+  streetLuminance,
+} from "../src/world/autoExposure";
 
 /** A picture of `count` pixels, each of a luminance (as the shader stores it: its log2 from −12, over 20 stops). */
 function picture(...parts: Array<[count: number, luminance: number]>): Uint8Array {
@@ -18,9 +25,11 @@ describe("明るさの自動調整 (world/autoExposure.ts)", () => {
   });
 
   it("leaves a sunny street alone and lifts one in the shade, within bounds", () => {
-    expect(stopsFor(KEY, 1, 1)).toBeCloseTo(0, 9);
-    expect(stopsFor(KEY / 1.15, 1.15, 1)).toBeCloseTo(0, 9);
-    const shade = stopsFor(KEY / 2, 1, 1);
+    for (const shown of [DARK_KEY, 0.12, BRIGHT_KEY]) {
+      expect(stopsFor(shown, 1, 1)).toBeCloseTo(0, 9);
+      expect(stopsFor(shown / 1.15, 1.15, 1)).toBeCloseTo(0, 9);
+    }
+    const shade = stopsFor(DARK_KEY / 2, 1, 1);
     // Part of the way: a street in the shade stays darker than one in the sun.
     expect(shade).toBeGreaterThan(0.4);
     expect(shade).toBeLessThan(1);

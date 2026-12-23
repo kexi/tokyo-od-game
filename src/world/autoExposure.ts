@@ -49,10 +49,16 @@ const STOPS = 20;
 /** The shares of the pixels left out, the darkest and the brightest (the sky). */
 const DARK_SHARE = 0.1;
 const BRIGHT_SHARE = 0.35;
-/** How bright the street is to come out (exposed luminance). Look value: a sunny open street's own. */
-export const KEY = 0.14;
+/**
+ * How bright the street is to come out (exposed luminance): between the two the exposure stays as it
+ * is. Look values: a sunny open street's own at the bright end; the dark end so that a street in the
+ * shade comes out about as bright as it did before the bounce light took the sky off it. (One key of
+ * 0.14 lifted shaded streets of 丸の内 a quarter above that, and a rainy day lost its gloom.)
+ */
+export const DARK_KEY = 0.095;
+export const BRIGHT_KEY = 0.14;
 /** How much of the difference is made up: all of it would make every street alike. Look value. */
-const FOLLOWS = 0.65;
+const FOLLOWS = 0.6;
 /** The exposure moves by no more than this many stops, down and up. */
 export const LEAST_STOPS = -0.35;
 export const MOST_STOPS = 1.2;
@@ -76,7 +82,9 @@ export function streetLuminance(bytes: Uint8Array): number | null {
 
 /** The stops to add to the exposure `base` for a street of this luminance; `day`: 1 by day, 0 at night. */
 export function stopsFor(luminance: number, base: number, day: number): number {
-  const apart = Math.log2(KEY / Math.max(luminance * base, 1e-6)) * FOLLOWS;
+  const shown = Math.max(luminance * base, 1e-6);
+  const key = Math.min(Math.max(shown, DARK_KEY), BRIGHT_KEY);
+  const apart = Math.log2(key / shown) * FOLLOWS;
   return Math.min(Math.max(apart, LEAST_STOPS), MOST_STOPS) * day;
 }
 
