@@ -472,6 +472,7 @@ struct Game {
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
     struct Touch {
@@ -692,11 +693,11 @@ struct Game {
     // 車両横断禁止・警笛鳴らせ: the left half and the street entered (SectionLaw.hpp).
     NoCrossingLaw noCrossingLaw;
     HornLaw hornLaw;
+    // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
+    LaneUseLaw laneUseLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
-    // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
-    LaneUseLaw laneUseLaw;
     std::optional<Point> lawPrevious;
     // 放置駐車 (ParkingLaw.hpp): the 駐車監視員, and what the car left behind stands on. Why judged once
     // and kept, not every tick as main.ts does: the car does not move while its driver is away, and once

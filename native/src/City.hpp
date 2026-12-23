@@ -458,6 +458,11 @@ struct RouteTurn {
     // The road in or out is the expressway's (a deck): drivePath.ts plans no lane for such a turn.
     bool expressway = false;
 };
+// A piece of the road of one step, by how far along it from its start that way (Match::along).
+struct RoadSpan {
+    Step step;
+    float from = 0, to = 0;
+};
 struct LanePlan;
 // How Graph::plan lays a route across the lanes.
 struct RouteLanes {
@@ -486,6 +491,10 @@ struct Route {
     // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
     // -22.1° without the plan, -20.7° with).
     std::optional<vector<RouteTurn>> laneTurns;
+    // Graph::plan's lanes: where the plan has the car in the right lane of a road before a 進路変更禁止
+    // stretch to move across ahead of its yellow line for the turn to the right past it
+    // (LanePlan::rightHeld). The 通行帯違反 check takes the right lane there as 右折の準備 as well.
+    vector<RoadSpan> rightHeld;
     // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
     // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one
     // (LanePlan::crossesAtStart): the route still takes it.

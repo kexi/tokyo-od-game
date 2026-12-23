@@ -39,6 +39,12 @@ struct LanePlan {
     bool crossesAtStart = false;
     // Some lane is other than the leftmost somewhere: without, trace draws the route as before.
     bool moves = false;
+    // Where the lanes are held in the rightmost lane of a road of two lanes or more before a 進路変更禁止
+    // stretch that leads to a turn to the right (the room the widest move across its first street takes
+    // before the yellow line, drivePath.ts planLanes' needWidest), each step's piece once. That room can
+    // reach back past RIGHT_TURN_PREP_M of the turn onto a two-way road (a one-way avenue of six lanes after
+    // one of two each way, 148 m before its yellow lines: check-mac-trips 168 from the seventh departure).
+    vector<RoadSpan> rightHeld;
     float laneAt(size_t step, float s) const;
 };
 // The plan for `steps` from `start` along the first to `end` along the last, as Graph::trace lays
@@ -80,8 +86,13 @@ class LaneUseLaw {
     void reset() { timer.reset(); }
     // How long the condition has held at `now`, in seconds.
     float heldFor(float now) const { return timer.heldFor(now); }
+    // Whether the condition held at the last look but for the speed. check-mac-trips measures how far the car
+    // goes while it holds: the time alone starts again at every stop (a red light), and at a cruise faster
+    // than 10 km/h it is no measure of what a slower one would be booked for.
+    bool inRightLane() const { return rightLane; }
 
   private:
     HeldTimer timer;
+    bool rightLane = false;
 };
 } // namespace tokyo

@@ -506,6 +506,25 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             carried = carryLane(carried, j, j - 1);
             forced[j - 1] = carried;
         }
+        // The approach held in the rightmost lane for a turn to the right past the stretch (`rightHeld`). Why
+        // not keep the car out of the right lane of a two-way road beyond RIGHT_TURN_PREP_M instead: on
+        // check-mac-trips 168 from the seventh departure that leaves 62 m of the six-lane avenue to move four
+        // lanes across before the yellow line, which takes 140 m, so the turn would be blocked and the route
+        // planned round it.
+        const bool readiesRight = !entry && preparing[b];
+        bool inSpan = false;
+        for (size_t j = zone; readiesRight && j < a; ++j) {
+            const bool isRightmost = samples[j].lanes >= 2 && forced[j] == samples[j].lanes - 1;
+            const size_t step = samples[j].step;
+            const float along = (step ? 0 : start) + samples[j].s - legStart[step];
+            auto& spans = plan.rightHeld;
+            const bool extends = inSpan && isRightmost && spans.back().step == steps[step];
+            inSpan = isRightmost;
+            if (extends)
+                spans.back().to = along;
+            else if (isRightmost)
+                spans.push_back({steps[step], along, along});
+        }
         carried = lane;
         for (size_t j = a; j <= b; ++j) {
             carried = j > a ? carryLane(carried, j - 1, j) : lane;
@@ -636,6 +655,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
 }
 
 bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
+    rightLane = false;
     const auto& m = sample.road;
     if (!m) {
         timer.reset();
@@ -645,9 +665,8 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
     const auto counted = countedLane(graph, m, sample.facing);
     const int lanes = road.lanes(counted.counting);
     const bool twoWay = road.forward > 0 && road.backward > 0;
-    const bool judged = lanes >= 2 && twoWay && sample.kmh > law::laneUseMinKmh &&
-                        std::abs(counted.align) > law::laneUseAlign;
-    if (!judged) {
+    const bool judgedWay = lanes >= 2 && twoWay && std::abs(counted.align) > law::laneUseAlign;
+    if (!judgedWay) {
         timer.reset();
         return false;
     }
@@ -662,11 +681,28 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
             break;
         }
     }
-    const bool isPreparingRight =
-        ahead && ahead->at - sample.routeAt < law::rightTurnPrepM && preparesRight(ahead->turn);
+    // Or where the lane plan holds the right lane for it, moving across ahead of a yellow line before it
+    // (Route::rightHeld). Why not RIGHT_TURN_PREP_M alone, as laneUse.ts: the plan's room before the line
+    // (drivePath.ts needWidest) reaches further back, and the autopilot driving it at 10 to 12.5 km/h through
+    // a green light was booked (check-mac-trips 168 from the seventh departure, 69.3 m). The Web has that
+    // gap too.
+    const bool isHeldRight =
+        sample.route && std::any_of(sample.route->rightHeld.begin(), sample.route->rightHeld.end(),
+                                    [&](const RoadSpan& span) {
+                                        return span.step == m.step && m.along >= span.from &&
+                                               m.along <= span.to;
+                                    });
+    const bool isTurnNear = ahead && ahead->at - sample.routeAt < law::rightTurnPrepM;
+    const bool isPreparingRight = ahead && (isTurnNear || isHeldRight) && preparesRight(ahead->turn);
     // isLaneChangeBanned: kept in the lane by a yellow lane line (第26条の2第3項).
     const bool banned = road.noChange && lanes >= 2;
     const bool isRightLane = counted.lane == lanes - 1 && !isPreparingRight && !banned;
+    rightLane = isRightLane;
+    const bool isAtSpeed = sample.kmh > law::laneUseMinKmh;
+    if (!isAtSpeed) {
+        timer.reset();
+        return false;
+    }
     return timer.held(isRightLane, sample.now, law::laneUseHeldMs / 1000);
 }
 } // namespace tokyo

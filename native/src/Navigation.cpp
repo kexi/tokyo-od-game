@@ -830,6 +830,7 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
             break;
         route = std::move(tried);
         route.laneTurns = std::move(turns);
+        route.rightHeld = plan.rightHeld;
         route.laneBlocked = !plan.blocked.empty() || plan.crossesAtStart;
         const bool endsFallback = isWalled && plan.leftmostEnd < steps.size();
         route.leftmostEnd = endsFallback ? steps[plan.leftmostEnd] : Step{};

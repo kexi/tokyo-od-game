@@ -84,6 +84,10 @@ struct Outcome {
     // The longest each street rule's condition held (Game::streetHolds), and where.
     std::map<string, float> longest;
     std::map<string, Point> longestAt;
+    // The furthest the car went at a stretch in the right lane as 通行帯違反 judges it but for the speed
+    // (LaneUseLaw::inRightLane), and where it was then.
+    float rightLaneM = 0;
+    Point rightLaneAt;
     // Whether the route runs on a 徐行 road at all.
     bool slowRoad = false;
     // The route first planned: no way round a turn its lanes cannot reach (Route::laneBlocked), and planned
@@ -129,6 +133,7 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
                city.graph.roads[step.edge].inForce(rules::slowCode, game.ruleClock());
     });
     size_t seen = 0;
+    float rightLaneM = 0;
     for (int tick = 0; tick < int(tripSeconds * Game::frequency) && game.automatic; ++tick) {
         const auto before = game.touches();
         const float speedKmh = game.driver.groundSpeed() * 3.6f;
@@ -146,6 +151,12 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         const std::pair<const char*, float> held[] = {
             {"speed", holds.speed},       {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
             {"keepLeft", holds.keepLeft}, {"slow", holds.slow},       {"laneUse", game.laneUseHeld()}};
+        rightLaneM = game.laneUseRightLane() ? rightLaneM + game.driver.groundSpeed() * dt : 0;
+        const bool isFurther = rightLaneM > result.rightLaneM;
+        if (isFurther) {
+            result.rightLaneM = rightLaneM;
+            result.rightLaneAt = game.driver.car.p;
+        }
         for (const auto& [id, s] : held) {
             const bool longer = s > 0 && s > result.longest[id];
             if (!longer)
@@ -188,7 +199,11 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // m detour meets a building in the kerb lane of edge 6744 in both its planned and its leftmost lanes, and
 // goes past the streets loaded here): the route keeps the turn (Route::laneBlocked), its curve set off where
 // the lines end (Graph::trace), and was booked once for 進路変更禁止 in that curve before it was (the b9
-// review's 8th round).
+// review's 8th round). From 秋葉原駅 too (168 of 161 to 240 there), the lanes move into the right lane of a
+// two-way street of two lanes each way (edges 5607 to 5647) 148 m before the yellow lines of the one-way
+// avenue of six lanes after it, for the turn to the right past them: 69.5 m in that lane further than
+// RIGHT_TURN_PREP_M from the turn, booked as 通行帯違反 when driven at 10 to 12.5 km/h through a green light,
+// until the check took the lanes' hold there as 右折の準備 (Route::rightHeld; the b9 review after ec459b10).
 struct FixedTrip {
     const char* name;
     const char* start;
@@ -210,6 +225,8 @@ constexpr FixedTrip fixedTrips[] = {
      35.66524467943055, 139.75938902761914, false, 0},
     {"marunouchi-5756", "東京駅・丸の内", 35.6769643745606, 139.75617461848063, 206.74, 35.676912547545655,
      139.7552672996924, true, 0},
+    {"akihabara-5647", "秋葉原駅", 35.697203555574404, 139.77890620601147, 2.185027148044128,
+     35.6939454821437, 139.78057826070844, false, 0},
 };
 } // namespace
 
@@ -237,14 +254,30 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         std::map<string, int> street{{"speed", 0},    {"noEntry", 0}, {"closedRoad", 0},
                                      {"keepLeft", 0}, {"slow", 0},    {"laneUse", 0}};
         std::map<string, Json> longest;
+        // The furthest Outcome::rightLaneM over every trip, with where and the trip for out/drive --script.
+        Json rightLane = {{"metres", 0}};
     };
     // The random trips' tallies, and the fixed trips' apart: each fixed trip is held to its own outcome.
     std::map<string, Tally> tallies, fixedTallies;
     int trips = 0, missing = 0, slowRoadTrips = 0, fixedRuns = 0;
+    // The trip for out/drive --script: its warp and route ops.
+    const auto script = [](Point p, Point dir, Point goal) {
+        const auto a = unproject(p), b = unproject(goal);
+        const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
+        return std::pair{Json{{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}},
+                         Json{{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}};
+    };
     // Adds a trip driven in `weather` to `tally`, and prints where it touched or was booked.
     const auto record = [&](Tally& tally, size_t si, const Json& trip, const auto& weather,
                             const Outcome& run, Point p, Point dir, Point goal) {
         tally.arrivals += run.arrived;
+        const bool isFurther = run.rightLaneM > float(tally.rightLane.at("metres"));
+        if (isFurther) {
+            const auto [warp, route] = script(p, dir, goal);
+            tally.rightLane = {
+                {"metres", run.rightLaneM}, {"start", si},  {"trip", trip},  {"x", run.rightLaneAt.x},
+                {"z", run.rightLaneAt.z},   {"warp", warp}, {"route", route}};
+        }
         for (const auto& [id, s] : run.longest) {
             const bool held = run.longestAt.contains(id);
             const bool longer =
@@ -282,8 +315,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         if (run.bookings.empty())
             return;
         // The same trip for out/drive --script, with the other traffic of the game.
-        const auto a = unproject(p), b = unproject(goal);
-        const double bearing = std::fmod(540. - yawOf(dir) / rad, 360.);
+        const auto [warp, route] = script(p, dir, goal);
         std::cout << Json{{"event", "pilot_trip_booked"},
                           {"start", si},
                           {"trip", trip},
@@ -293,8 +325,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                           {"goal", {goal.x, goal.z}},
                           {"arrived", run.arrived},
                           {"seconds", run.seconds},
-                          {"warp", {{"op", "warp"}, {"lat", a.lat}, {"lon", a.lon}, {"bearing", bearing}}},
-                          {"route", {{"op", "route"}, {"lat", b.lat}, {"lon", b.lon}}},
+                          {"warp", warp},
+                          {"route", route},
                           {"bookings", run.bookings}}
                          .dump()
                   << '\n';
@@ -355,6 +387,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                   {"arrived", run.arrived},
                                   {"seconds", run.seconds},
                                   {"laneBlocked", run.laneBlocked},
+                                  {"rightLaneM", run.rightLaneM},
                                   {"bookings", run.bookings.size()}}
                                  .dump()
                           << '\n';
@@ -405,13 +438,20 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];
-        summary[weather.name] = {{"arrivals", tally.arrivals},         {"signalOmission", tally.omissions},
-                                 {"laneChange", tally.laneChanges},    {"otherBookings", tally.others},
-                                 {"streetBookings", tally.street},     {"longestHeldS", tally.longest},
-                                 {"touches", tally.touches},           {"touchesUntold", tally.untold},
+        summary[weather.name] = {{"arrivals", tally.arrivals},
+                                 {"signalOmission", tally.omissions},
+                                 {"laneChange", tally.laneChanges},
+                                 {"otherBookings", tally.others},
+                                 {"streetBookings", tally.street},
+                                 {"longestHeldS", tally.longest},
+                                 {"furthestRightLaneM", tally.rightLane},
+                                 {"touches", tally.touches},
+                                 {"touchesUntold", tally.untold},
                                  {"fastestTouchKmh", tally.fastestKmh}};
         const auto& fixed = fixedTallies[weather.name];
-        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals}, {"laneChange", fixed.laneChanges}};
+        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals},
+                                          {"laneChange", fixed.laneChanges},
+                                          {"furthestRightLaneM", fixed.rightLane}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
@@ -447,5 +487,16 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 require(seconds < heldShare * heldTime(id),
                         ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
             }
+        // Nor goes in the right lane that 通行帯違反 judges for 3/4 of the way a car just over
+        // LANE_USE_MIN_KMH covers in LANE_USE_HELD_MS, whatever its speed and stops. Why not the time alone:
+        // the autopilot cruises faster, and a red light starts the time again, so 69.3 m held on
+        // check-mac-trips 168 from the seventh departure read 4.89 s, and was booked when driven at 10
+        // to 12.5 km/h through a green.
+        const float bookedM = law::laneUseMinKmh / 3.6f * law::laneUseHeldMs / 1000;
+        for (const Tally* held : {&tally, static_cast<const Tally*>(&fixedTallies[weather.name])})
+            require(
+                float(held->rightLane.at("metres")) < heldShare * bookedM,
+                "the autopilot goes in the right lane 通行帯違反 judges for under 3/4 of the way it takes to "
+                "be booked");
     }
 }
