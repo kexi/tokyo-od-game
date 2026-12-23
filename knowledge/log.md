@@ -4,6 +4,7 @@
 
 - **Update**: [道路反映のフレーム分割](road-streaming-performance.md)。走行中の組み立てが 60 fps の通りを 30 fps に留めていた決め方を直した（長いフレームの割合は長いままの時だけ、同じフレームの仕事は予算を分け合う）
 - **Update**: [街路樹](street-trees.md) の「路肩の小物との間」。変わった木の周りの小物だけを判定し直す
+- **Update**: [道路反映のフレーム分割](road-streaming-performance.md) に「1 回で終わらせていた長い段」を追加（穴に掛かる三角形・点字ブロック・路肩の計画などを軽くして区切る）
 - **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
 
 ## 2026-12-23

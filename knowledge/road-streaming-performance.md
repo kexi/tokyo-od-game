@@ -42,12 +42,18 @@ sources:
   - id: qa
     resource: ../scripts/qa/perf-road-streaming.mjs, ../scripts/qa/perf-road-worker.mjs
     title: 反映終了後までフレームを計測する手順
+<<<<<<< HEAD
   - id: frame-share
     resource: ../src/game/frameWork.ts, ../tests/frameWork.test.ts
     title: 走行中の 1 フレームの量（2026-12-24）
   - id: frame-share-mac
     resource: ../.qa/frame-budget/results.md
     title: Mac での走行の前後（2026-12-24、ローカル保存、負荷平均 4〜27）
+=======
+  - id: long-steps
+    resource: ../.qa/frame-budget/stages.md
+    title: Mac で数えた長い段（2026-12-24、ローカル保存）
+>>>>>>> claude/long-road-steps
   - id: covered
     resource: warp-arrival.md, ../src/game/frameWork.ts, ../tests/frameWork.test.ts, ../.qa/perf/2026-12-06T20-53-05-572Z-streaming/report.json
     title: 移動・スタートの読み込み画面の下の急ぎモードと、その後の perf-road-streaming（ローカル保存）
@@ -91,6 +97,7 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 
 移動先の座標系で道路網を入れ直す install は、4 ms のスライスで 143〜212 回 yield し、着地を median 19.1 s まで待たせていた。急ぎモードでは 19〜27 回になり、原点変更は median 2.9 s で終わる（負荷 30〜61 の同じマシンで交互に 3 組）。覆いの外では動作を変えていない。変更後の perf-road-streaming（UTC 2026-12-06T20:53 の `20-53-05`、負荷約 56）での yield 数は、通常更新 134〜148 回、原点変更 141 回。2 つのワープ（未読込地域、古いワープの上書き）は覆いの下で 24 / 19 回だった。例外・道路処理失敗・スキーマエラーは 0 件。coldWarp の最長 1016.6 ms は、覆いの下での仕上げの最初の描画（新しい街の GPU 初回処理）で、画面には出ない。このスクリプトの計測窓は覆いの間も含むため、ワープの最長フレームは以前の値と比べられない。[^covered]
 
+<<<<<<< HEAD
 # 走行中の 1 フレームの量（2026-12-24 追記）
 
 走行中の組み立てが、60 fps で走れる通りを 30 fps に落としうる決め方が 2 つあったので直した。[^frame-share]
@@ -111,6 +118,23 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 | 道路の依頼から舗装の終わりまで       |        15.4 秒 |        15.9 秒 |
 
 組み立ての無いフレームでもメインスレッドが 16.6〜17.6 ms かかり、60 fps の枠を使い切っている。だから 4 ms の配り方だけでは足りず、いつもの処理と、反映に約 80 ms・舗装に約 120 ms かかる長い段を軽くする必要がある。
+=======
+# 1 回で終わらせていた長い段（2026-12-24 追記）
+
+Mac（M2 Max、銀座四丁目 → 昭和通り、60 km/h で 90 秒、読み込み 4 回、負荷平均 17〜21）で、`FrameWork` の中の 1 段が 12 ms を超えた物を数えた。4 ms の予算があっても、段の中で区切らなければ 1 フレームに全部が乗る。[^long-steps]
+
+| 段                                               | 前の中央値 ms | 直し方                                                                       |
+| ------------------------------------------------ | ------------: | ---------------------------------------------------------------------------- |
+| 点字ブロック（`tactileSteps`）                   |           112 | 横断歩道ごとに区切る                                                         |
+| 車道から穴に掛かる三角形を除く（`dropCutSteps`） |       57 / 71 | 穴の箱を 64 m の升目で引く（前は全部の箱と順に比べた）。2,000 枚ごとに区切る |
+| 穴に掛かる歩道を除く（`touchesLonLat`）          |            59 | 箱が離れている穴は、点ごとに調べない                                         |
+| 作り置きの歩道が使えるかの確認（`isTaken`）      |            50 | 1 回だけ調べて覚え、50 枚ごとに区切る                                        |
+| 舗装の Worker へ送る標高の範囲（`tilesUnder`）   |            49 | 全部の点でなく、範囲の四隅だけを緯度経度に直す                               |
+| 路肩の計画（`thinned`、場所の表）                |       38 / 18 | 200〜500 か所ごとに区切る                                                    |
+| 舗装の形をつなぐ（`joined`）                     |            26 | 種類ごとに区切る                                                             |
+
+結果の形は変えていない（穴の判定は、点ごとの遅い判定と同じ答えになることをテストで比べている）。直した後の時間は、Mac でこれから測る。残っている長い段: 信号の組み立て（`setNetwork`、37 ms）、標識の柱（`sharedPoles`、16 ms）、街路樹の計画の `sightLines`（32 ms）、地形の当たりの作成（40〜81 ms）。
+>>>>>>> claude/long-road-steps
 
 # 正しさと見つかった不具合
 
@@ -146,6 +170,10 @@ M2 Max、Headless Chrome154、WebGPU、ultra、1280×800・DPR1、東京駅・�
 
 [^covered]: 読み込み画面の下の急ぎモード（32 ms、強制 yield を無視）と、変更後の perf-road-streaming
 
+<<<<<<< HEAD
 [^frame-share]: 走行中の 1 フレームの量の実装とテスト
 
 [^frame-share-mac]: Mac での走行の前後（2026-12-24）
+=======
+[^long-steps]: Mac で数えた長い段（2026-12-24）
+>>>>>>> claude/long-road-steps

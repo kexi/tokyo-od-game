@@ -497,9 +497,9 @@ export function* planKerbsideSteps(
   yield;
   const mirrors = yield* planMirrors(graph, input.junctions ?? []);
   // Each set on its own: the main places stand as they did before the small things came.
-  const main = thinned(found);
+  const main = yield* thinned(found);
   const stores = main.flatMap(storesOf);
-  const frontage = [...main, ...thinned(small)];
+  const frontage = [...main, ...(yield* thinned(small))];
   for (const slot of stations.length > 0 ? frontage : [])
     slot.isByStation = stations.some(
       (p) => Math.hypot(p.x - slot.x, p.z - slot.z) < STATION_NEAR.value.within,
@@ -617,17 +617,21 @@ function addFrontage(
  * judged against all the others, not against those kept so far: the result does not depend on the order
  * the streets come in (which changes with the tiles loaded).
  */
-function thinned(slots: FrontageSlot[]): FrontageSlot[] {
+function* thinned(slots: FrontageSlot[]): Generator<void, FrontageSlot[]> {
   const grid = new PointGrid();
   for (const slot of slots) grid.add(slot);
-  return slots.filter((slot) =>
-    (grid.within(slot.x, slot.z, FRONTAGE_APART) as FrontageSlot[]).every(
+  const kept: FrontageSlot[] = [];
+  for (const [i, slot] of slots.entries()) {
+    if (i % 200 === 0) yield;
+    const isKept = (grid.within(slot.x, slot.z, FRONTAGE_APART) as FrontageSlot[]).every(
       (other) =>
         other.seg === slot.seg ||
         slot.seed < other.seed ||
         (slot.seed === other.seed && slot.key < other.key),
-    ),
-  );
+    );
+    if (isKept) kept.push(slot);
+  }
+  return kept;
 }
 
 /** Where the middle of the nearest lane's traffic leaves off: a kerb car's right side stays outside it. */

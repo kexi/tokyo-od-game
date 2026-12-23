@@ -548,11 +548,11 @@ const TACTILE_LIFT = 0.006;
  */
 const TACTILE_END_LEAST = 5;
 
-export function tactileQuads(
+export function* tactileSteps(
   cuts: KerbCutDowns,
   isPaving: (x: number, z: number) => boolean,
   groundAt: (x: number, z: number) => number | null,
-): { pos: number[]; uv: number[]; idx: number[]; blocks: TactileBlock[] } {
+): Generator<void, { pos: number[]; uv: number[]; idx: number[]; blocks: TactileBlock[] }> {
   const out = { pos: [] as number[], uv: [] as number[], idx: [] as number[], blocks: [] as TactileBlock[] };
   // Laid blocks by 1 m cell, with their crossing: at a corner two crossings' blocks would lie over
   // each other (a crossing's own lie side by side, TACTILE_BLOCK apart).
@@ -571,6 +571,7 @@ export function tactileQuads(
   type End = { crossing: number; blocks: Array<{ b: TactileBlock; corners: Array<[number, number]> }> };
   const ends: End[] = [];
   for (const [crossing, c] of cuts.cuts.entries()) {
+    yield;
     let end: End = { crossing, blocks: [] };
     let way = "";
     for (const b of crossingBlocks(c)) {
@@ -586,6 +587,7 @@ export function tactileQuads(
   }
   const fullestFirst = ends.toSorted((a, b) => b.blocks.length - a.blocks.length);
   for (const { crossing, blocks } of fullestFirst) {
+    yield;
     // A few blocks left at the 歩道's edge read as strays, not as a crossing's end (Mac: 54 of 843).
     if (blocks.length < TACTILE_END_LEAST) continue;
     if (blocks.some(({ b }) => isOverLaid(b, crossing))) continue;
@@ -768,7 +770,15 @@ export class Pavements {
     const isTaken = (pieces: PolygonPieces | null): pieces is PolygonPieces =>
       pieces !== null &&
       pieces.open.every((o, i) => !isPavingAt(pieces.probes[2 * i], pieces.probes[2 * i + 1]) === (o === 1));
-    const due = [...polys.keys()].filter((n) => outlines[n][0].length >= 3 && !isTaken(earlier[n]));
+    const due: number[] = [];
+    for (const n of polys.keys()) {
+      if (n % 50 === 0) yield;
+      if (outlines[n][0].length < 3) continue;
+      if (isTaken(earlier[n])) continue;
+      due.push(n);
+      earlier[n] = null;
+    }
+    if (isStale()) return false;
     // Those on ground that stays (no deck) built in the paving Worker meanwhile, when there is one.
     const built = new Map<number, PieceData>();
     const compute = this.compute;
@@ -796,7 +806,7 @@ export class Pavements {
       const outline = outlines[n];
       if (outline[0].length < 3) continue;
       let pieces = earlier[n];
-      if (isTaken(pieces)) counts.reused++;
+      if (pieces) counts.reused++;
       else {
         const data =
           built.get(n) ??
@@ -811,12 +821,15 @@ export class Pavements {
     yield;
     const ofKind = (kind: PavementKind) => laid.filter((p) => p.kind === kind).map((p) => p.top);
     const byKind = { sidewalk: joined(ofKind("sidewalk")), island: joined(ofKind("island")) };
+    yield;
     const kerb = joined(laid.map((p) => p.kerb));
+    yield;
     const kerbTop = joined(laid.map((p) => p.kerbTop));
+    yield;
     const collider = joined(laid.map((p) => ({ ...p.collider, uv: NO_UV })));
     // The 横断歩道's 誘導用ブロック, those wholly on the paving, on its top.
     yield;
-    const tactile = tactileQuads(cuts, isPavingAt, (x, z) => this.groundAt(x, z));
+    const tactile = yield* tactileSteps(cuts, isPavingAt, (x, z) => this.groundAt(x, z));
     const parts: Array<{ geometry: BufferGeometry; material: StreetMaterial }> = [];
     for (const [builder, material] of [
       [byKind.sidewalk, this.materials.sidewalk],
