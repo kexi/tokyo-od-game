@@ -1327,27 +1327,46 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
         return a.at("distanceM") < b.at("distanceM");
     };
     auto sites = Json::array();
-    for (const auto* list : {&city.orbis.fixed, &city.orbis.portable})
+    const auto& fixed = city.orbis.fixed;
+    for (const auto* list : {&fixed, &city.orbis.portable})
         for (const auto& site : *list) {
             const float gap = distance(site.line, here);
             if (gap > radius)
                 continue;
             const Geo geo = unproject(site.line);
-            sites.push_back({{"siteId", site.id},
-                             {"kind", orbis::kindName(site.kind)},
-                             {"lanes", site.lanes},
-                             {"limitKmh", site.limit},
-                             {"thresholdKmh", site.threshold},
-                             {"expressway", site.expressway},
-                             {"layer", site.layer},
-                             {"lat", geo.lat},
-                             {"lon", geo.lon},
-                             {"bearing", rounded(orbis::bearingOf(site.travel))},
-                             {"kerbM", rounded(site.kerb)},
-                             {"laneEdgeM", rounded(site.laneEdge)},
-                             {"laneWidthM", rounded(site.laneWidth)},
-                             {"origin", site.origin},
-                             {"distanceM", rounded(gap)}});
+            // The posts the layout stood for it: a fixed device's index in `fixed` (Orbis.hpp Post::site).
+            auto poles = Json::array();
+            const bool isFixed = list == &fixed;
+            const auto index = size_t(&site - list->data());
+            for (const auto& post : city.orbis.layout.posts) {
+                const bool isOwn = isFixed && post.site == index;
+                if (!isOwn)
+                    continue;
+                const Geo foot = unproject(post.p);
+                poles.push_back({{"lat", foot.lat},
+                                 {"lon", foot.lon},
+                                 {"baseM", rounded(post.foot)},
+                                 {"topM", rounded(post.top)}});
+            }
+            const bool hasBeam = site.kind == orbis::Kind::Gantry;
+            sites.push_back(
+                {{"siteId", site.id},
+                 {"kind", orbis::kindName(site.kind)},
+                 {"lanes", site.lanes},
+                 {"limitKmh", site.limit},
+                 {"thresholdKmh", site.threshold},
+                 {"expressway", site.expressway},
+                 {"layer", site.layer},
+                 {"lat", geo.lat},
+                 {"lon", geo.lon},
+                 {"bearing", rounded(orbis::bearingOf(site.travel))},
+                 {"kerbM", rounded(site.kerb)},
+                 {"laneEdgeM", rounded(site.laneEdge)},
+                 {"laneWidthM", rounded(site.laneWidth)},
+                 {"origin", site.origin},
+                 {"poles", std::move(poles)},
+                 {"beamLengthM", hasBeam ? Json(rounded(orbis::beamLength(site))) : Json(nullptr)},
+                 {"distanceM", rounded(gap)}});
         }
     auto signs = Json::array();
     for (const auto& sign : city.orbis.warnings) {

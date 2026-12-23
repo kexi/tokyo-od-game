@@ -184,10 +184,10 @@ check-mac-chiba tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 5 規則（速度超過・逆走・通行止め・右側通行・徐行）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ）
+# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ）
 check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1": build-mac-tests
     @mkdir -p .qa/mac
-    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
 # 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
@@ -221,6 +221,12 @@ check-mac-seasons: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
+
+# 同梱の地図で第二京浜のオービスのストロボの窓を夜と昼に正面から撮り、休止色が Web の暗い赤（LENS_REST）で光らないことを画素で検査する
+check-mac-orbis: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/orbis-capture.jsonl --logs .qa/mac/orbis-capture-logs >.qa/mac/orbis-capture.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/orbis-capture.jsonl -DLOG=.qa/mac/orbis-capture-logs/latest.jsonl -P native/tests/CheckOrbisCapture.cmake
 
 # 保存済みの地図の出発地の水で、API の潮位（平均・+0.9 m・−1.2 m）どおりに水面の高さが変わるかを検査し、芝の古川の水際を +0.9 m と −1.2 m で撮って水面が画面上で護岸を上下するかを画素で検査する
 check-mac-tide tiles=".qa/mac/tiles": build-mac
@@ -320,7 +326,7 @@ check-mac-graphics tiles=".qa/mac/tiles": build-mac
     out/drive --check-schema log .qa/logs/latest.jsonl
 
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-farlights
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-orbis check-mac-farlights
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 

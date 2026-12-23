@@ -1220,6 +1220,348 @@ void checkStoppedPlayer(const City& city) {
 }
 } // namespace
 
+// 第50条 (Traffic::boxSpeed): a car of the traffic does not enter a junction box where a slow vehicle past
+// it, a car of the traffic or the player's, leaves it no room beyond; boxes too close for the car to stand
+// between are one.
+void checkJunctionBox() {
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 7;
+        r.forward = r.backward = 1;
+        r.limit = 40;
+        return r;
+    };
+    // A street north crossed at z = 0 and, with `second`, again at that z.
+    const auto town = [&](std::optional<float> second) {
+        auto city = std::make_unique<City>();
+        vector<Road> roads{street({0, -200}, {0, 0}), street({-200, 0}, {0, 0}), street({0, 0}, {200, 0})};
+        if (second) {
+            const float z = *second;
+            roads.insert(roads.end(), {street({0, 0}, {0, z}), street({0, z}, {0, 200}),
+                                       street({-200, z}, {0, z}), street({0, z}, {200, z})});
+        } else {
+            roads.push_back(street({0, 0}, {0, 200}));
+        }
+        city->graph.build(roads);
+        city->indexRoadSurfaces();
+        return city;
+    };
+    // Each box is ± half the crossing street (3.5 m) from its node. The car north from z = -60, behind a car
+    // of the traffic or the player standing in its lane with its centre at `standing` z; where its back
+    // and front are after 25 s.
+    struct Span {
+        float back, front;
+    };
+    const auto run = [&](const City& city, float standing, bool player) {
+        Traffic traffic;
+        traffic.replenish = 60;
+        Traffic::Driver car;
+        car.id = 1;
+        car.pose.model = "traffic";
+        car.limit = 1;
+        car.guide.install(city, city.graph.plan({1.75f, -60}, {0, 1}, {1.75f, 190}), car.dimensions(), false);
+        car.pose.p = car.guide.route.sample(0);
+        car.pose.yaw = yawOf(car.guide.direction());
+        const auto& route = car.guide.route;
+        const float at = route.project({0, standing});
+        Pose stander;
+        stander.p = route.sample(at);
+        stander.yaw = yawOf(route.tangent(at));
+        Pose observer;
+        observer.p = {100, -100};
+        if (!player) {
+            Traffic::Driver stopped;
+            stopped.id = 2;
+            stopped.pose = stander;
+            stopped.pose.model = "traffic";
+            traffic.cars.push_back(stopped);
+        }
+        traffic.cars.push_back(std::move(car));
+        const Pose& user = player ? stander : observer;
+        for (int tick = 0; tick < 25 * 30; ++tick)
+            traffic.tick(city, {user, 0}, float(tick) / 30, 1.f / 30);
+        const auto& moved = traffic.cars.back();
+        const float half = moved.dimensions().halfLength;
+        return Span{moved.pose.p.z - half, moved.pose.p.z + half};
+    };
+    const auto single = town(std::nullopt);
+    for (const bool player : {false, true}) {
+        require(run(*single, 6.7f, player).front < -3.5f,
+                "a car stops short of the junction box where the vehicle standing past it leaves no room "
+                "beyond (a car of the traffic and the player's)");
+        require(run(*single, 15, player).front > 3.5f,
+                "and goes through it where the room beyond holds it, stopping behind that vehicle");
+    }
+    // Two junctions whose boxes leave less than the car and the metre before the line between them: a car
+    // standing a metre past the second leaves no room, and the car stops short of the first, not with its
+    // back in it (it stopped at z 0.10 … 4.50 and 3.10 … 7.50 when the boxes were judged one by one).
+    for (const float second : {9.f, 12.f}) {
+        const auto twice = town(second);
+        const float past = second + 3.5f + 1 + 2.25f;
+        for (const bool player : {false, true})
+            require(run(*twice, past, player).front < -3.5f,
+                    "a car stops short of the first of two junction boxes too close to stand between, where "
+                    "the vehicle past the second leaves no room beyond");
+    }
+    // Far enough apart to stand between, it goes through the first and stops short of the second.
+    const auto apart = town(30);
+    const auto between = run(*apart, 30 + 3.5f + 1 + 2.25f, false);
+    require(
+        between.back > 3.5f && between.front < 30 - 3.5f,
+        "a car goes through a junction box and stops between it and the next, where the room between holds "
+        "it");
+}
+
+// Traffic::yieldToPlayer (convergingSpeed): a car of the traffic behind and beside the player's car, whose
+// route turns across into where that car stands (both turning right off a one-way street of two lanes, the
+// player's from the right lane and the traffic's from the left, 蔵前四丁目), stops clear of its body.
+void checkConvergingTurn() {
+    auto oneWay = Road{};
+    oneWay.a = {0, -200};
+    oneWay.b = {0, 0};
+    oneWay.width = 7.55f;
+    oneWay.forward = 2;
+    oneWay.backward = 0;
+    oneWay.limit = 40;
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 7;
+        r.forward = r.backward = 1;
+        r.limit = 40;
+        return r;
+    };
+    City city;
+    city.graph.build({oneWay, street({0, 0}, {0, 200}), street({0, 0}, {-200, 0}), street({0, 0}, {200, 0})});
+    city.indexRoadSurfaces();
+    const auto& graph = city.graph;
+    const auto& road = graph.roads[size_t(graph.locate({0, -100}, 5).step.edge)];
+    // Left is +x going +z: lane 0 is the kerb lane, lane 1 the right one; the right turn goes to -x, into
+    // the lane at z = +1.75.
+    const auto own = graph.plan({road.laneOffset(1, 1), -40}, {0, 1}, {-150, 1.75f});
+    // The player's car stands part of the way into its turn, as for oncoming traffic (蔵前: it stopped
+    // there).
+    const float stand = own.project({road.laneOffset(1, 1), -6}) + 3;
+    // The least margin round the player's body the traffic's car comes within (m, in 5 cm steps).
+    const auto least = [&](float from) {
+        // The traffic's car turns from the kerb lane on a 12 m arc (no lane plan for the traffic,
+        // Graph::follow), from `from` z.
+        const float x0 = road.laneOffset(1, 0), radius = 12, bend = 1.75f - radius;
+        Route path;
+        const auto add = [&](Point p, Point d) { path.append(p, graph.locate(p, 5, d).step); };
+        for (int z = int(from); float(z) < bend; ++z)
+            add({x0, float(z)}, {0, 1});
+        for (int k = 0; k <= 12; ++k) {
+            const float a = float(k) / 12 * float(pi) * .5f;
+            add({x0 - radius + radius * std::cos(a), bend + radius * std::sin(a)},
+                {-std::sin(a), std::cos(a)});
+        }
+        for (int k = 1; x0 - radius - float(k) > -150; ++k)
+            add({x0 - radius - float(k), 1.75f}, {-1, 0});
+        Traffic traffic;
+        traffic.replenish = 60;
+        Traffic::Driver car;
+        car.id = 1;
+        car.pose.model = "traffic";
+        car.limit = .4f;
+        car.guide.install(city, std::move(path), car.dimensions(), false);
+        car.pose.p = car.guide.route.sample(0);
+        car.pose.yaw = yawOf(car.guide.direction());
+        car.speed = 4.4f;
+        traffic.cars.push_back(std::move(car));
+        const auto& other = traffic.cars.front();
+        Pose player;
+        float closest = 2;
+        for (int tick = 0; tick < 20 * 30; ++tick) {
+            const float t = float(tick) / 30;
+            player.p = own.sample(stand);
+            player.yaw = yawOf(own.tangent(stand));
+            traffic.tick(city, {player, 0}, t, 1.f / 30);
+            for (int step = 1; float(step) * .05f < closest; ++step) {
+                const float margin = float(step) * .05f;
+                const VehicleBody wider{playerBody.halfLength + margin, playerBody.halfWidth + margin};
+                if (BodySweep(other.pose, other.pose, other.dimensions()).vehicle(player, wider)) {
+                    closest = margin;
+                    break;
+                }
+            }
+        }
+        return closest;
+    };
+    // Without the look the car came on until its next step met the body, 0.20–0.25 m from it.
+    for (const float from : {-40.f, -36.f, -32.f, -28.f, -24.f, -20.f})
+        require(least(from) > .3f,
+                "a car of the traffic turning right from the kerb lane behind the player's car "
+                "standing in its right turn from the right lane stops 0.3 m or more clear of it");
+}
+
+// Traffic::boxRingReleases: of cars standing for each other round a ring, held by 第50条 or behind the next,
+// one held by 第50条 (the lowest id) is let into its box; cars waiting in a line that ends at a car standing
+// for another reason stay held, and a ring with none held by 第50条 is left.
+void checkBoxRing() {
+    vector<Traffic::Driver> cars(5);
+    for (size_t i = 0; i < cars.size(); ++i)
+        cars[i].id = int(i) + 1;
+    // Held by 第50条 alone (its 0 under the rest) for the car `on`.
+    const auto held = [](int on) {
+        Traffic::BoxWait wait;
+        wait.box = 0;
+        wait.waitsOn = on;
+        return wait;
+    };
+    vector<Traffic::BoxWait> waits(cars.size());
+    waits[0] = held(2);
+    waits[1] = held(1);
+    auto released = Traffic::boxRingReleases(cars, waits);
+    require(released == vector<size_t>{0},
+            "of two cars each held by 第50条 for the other, the one with the lower id is let into its box");
+    waits[1] = held(3);
+    waits[2] = held(1);
+    waits[3] = held(1);
+    released = Traffic::boxRingReleases(cars, waits);
+    require(
+        released == vector<size_t>{0},
+        "a ring of three is broken at one car, and a car waiting on the ring from outside it is not let in");
+    waits[2] = held(5);
+    waits[4].ahead = 0;
+    waits[4].waitsOn = 1;
+    released = Traffic::boxRingReleases(cars, waits);
+    require(released.empty(),
+            "cars held in a line that ends at a car stopped for another reason (its following) stay held");
+    waits[2] = held(0);
+    require(Traffic::boxRingReleases(cars, waits).empty(), "nor where the line ends at the player's car");
+    // Standing behind the car `on` (its following at 0 under the rest).
+    const auto behind = [](int on) {
+        Traffic::BoxWait wait;
+        wait.ahead = 0;
+        wait.aheadOn = on;
+        return wait;
+    };
+    std::fill(waits.begin(), waits.end(), Traffic::BoxWait{});
+    waits[0] = behind(2);
+    waits[1] = held(3);
+    waits[2] = behind(4);
+    waits[3] = behind(1);
+    require(Traffic::boxRingReleases(cars, waits) == vector<size_t>{1},
+            "in a ring of cars standing behind each other with one held by 第50条 (1-3's junction), that one "
+            "is let in");
+    waits[1] = behind(3);
+    require(Traffic::boxRingReleases(cars, waits).empty(),
+            "a ring of cars standing behind each other with none held by 第50条 is left as it is");
+}
+
+// Traffic::boxSpeed: a vehicle behind a car of the traffic whose route turns back across its own way in the
+// junction (a U-turn) is not taken for one past the box on the way back: the car goes into the box.
+void checkBoxBehindUturn() {
+    const auto street = [](Point a, Point b) {
+        Road r;
+        r.a = a;
+        r.b = b;
+        r.width = 7;
+        r.forward = r.backward = 1;
+        r.limit = 40;
+        return r;
+    };
+    City city;
+    city.graph.build({street({0, -200}, {0, 0}), street({0, 0}, {0, 200}), street({-200, 0}, {0, 0}),
+                      street({0, 0}, {200, 0})});
+    city.indexRoadSurfaces();
+    const auto& graph = city.graph;
+    // North along x = 1.75 from z = -40 to z = 2 in the box, round a half circle to x = 0.2 and back south,
+    // the car at z = -6.5 along it: the way back passes 1.55 m from a car standing 4.7 m behind it, the
+    // way there right under that car (put in by hand, the U-turn tighter than the lanes, as 平河町二丁目's
+    // routes were).
+    Route path;
+    const auto add = [&](Point p, Point d) { path.append(p, graph.locate(p, 5, d).step); };
+    for (int step = 0; step < 84; ++step)
+        add({1.75f, -40 + float(step) * .5f}, {0, 1});
+    for (int k = 0; k <= 12; ++k) {
+        const float a = float(k) / 12 * float(pi);
+        add({.975f + .775f * std::cos(a), 2 + .775f * std::sin(a)}, {-std::cos(a), std::sin(a)});
+    }
+    for (int step = 0; step < 204; ++step)
+        add({.2f, 2 - float(step) * .5f}, {0, -1});
+    Traffic traffic;
+    traffic.replenish = 60;
+    Traffic::Driver behind;
+    behind.id = 2;
+    behind.pose.model = "traffic";
+    behind.pose.p = {1.75f, -11.2f};
+    behind.pose.yaw = yawOf({0, 1});
+    traffic.cars.push_back(behind);
+    Traffic::Driver car;
+    car.id = 1;
+    car.pose.model = "traffic";
+    car.guide.install(city, std::move(path), car.dimensions(), false);
+    car.guide.along = car.guide.route.project({1.75f, -6.5f}, 0, 40);
+    car.pose.p = car.guide.route.sample(car.guide.along);
+    car.pose.yaw = yawOf({0, 1});
+    traffic.cars.push_back(std::move(car));
+    Pose observer;
+    observer.p = {100, -100};
+    require(
+        traffic.boxSpeed(traffic.cars.back(), {observer, 0}) == 100,
+        "a car whose route turns back in the junction does not stop short of the box for a car behind it");
+}
+
+// Traffic::yieldToPlayer (convergingSpeed): a car of the traffic ahead of the player's standing car, its
+// centre past the player's, moving across into the player's lane in front of it, is not held for it (the
+// player waits for that car; holding the car too left both standing, measure-offline-routes 1-3).
+void checkConvergingAhead() {
+    auto oneWay = Road{};
+    oneWay.a = {0, -200};
+    oneWay.b = {0, 200};
+    oneWay.width = 7.55f;
+    oneWay.forward = 2;
+    oneWay.backward = 0;
+    oneWay.limit = 40;
+    City city;
+    city.graph.build({oneWay});
+    city.indexRoadSurfaces();
+    const auto& graph = city.graph;
+    const auto& road = graph.roads[size_t(graph.locate({0, 0}, 5).step.edge)];
+    // Left is +x going +z: the player stands in the right lane at z = 0; the car 1.9 m ahead and 2.3 m to
+    // its left, 17° right of it (1-3), going across into the right lane over 7.5 m and on north there.
+    const float lane = road.laneOffset(1, 1);
+    Pose player;
+    player.p = {lane, 0};
+    player.yaw = yawOf({0, 1});
+    const Point from{lane + 2.3f, 1.9f}, joins{lane, 1.9f + 2.3f / std::tan(17 * float(rad))};
+    Route path;
+    for (int k = 0; k <= 15; ++k) {
+        const Point p = mix(from, joins, float(k) / 15);
+        path.append(p, graph.locate(p, 5, {0, 1}).step);
+    }
+    for (int metre = 1; joins.z + float(metre) < 150; ++metre) {
+        const Point p{lane, joins.z + float(metre)};
+        path.append(p, graph.locate(p, 5, {0, 1}).step);
+    }
+    Traffic traffic;
+    traffic.replenish = 60;
+    Traffic::Driver car;
+    car.id = 1;
+    car.pose.model = "traffic";
+    car.limit = .4f;
+    car.guide.install(city, std::move(path), car.dimensions(), false);
+    car.pose.p = car.guide.route.sample(0);
+    car.pose.yaw = yawOf(car.guide.direction());
+    traffic.cars.push_back(std::move(car));
+    const auto& other = traffic.cars.front();
+    bool touched = false;
+    for (int tick = 0; tick < 5 * 30; ++tick) {
+        traffic.tick(city, {player, 0}, float(tick) / 30, 1.f / 30);
+        touched |=
+            BodySweep(other.pose, other.pose, other.dimensions()).vehicle(player, playerBody).has_value();
+    }
+    require(
+        other.guide.along > 5 && !touched,
+        "a car of the traffic ahead of the standing player's car, moving across into its lane in front of "
+        "it, goes on without touching it");
+}
+
 void checkCollisions(const Catalog& catalog, City& city) {
     checkWalls(catalog, city);
     checkImpulses();
@@ -1246,6 +1588,11 @@ void checkCollisions(const Catalog& catalog, City& city) {
     checkPlayerSpace();
     checkMergingTraffic(city);
     checkYieldingVehicle();
+    checkJunctionBox();
+    checkConvergingTurn();
+    checkConvergingAhead();
+    checkBoxRing();
+    checkBoxBehindUturn();
     checkTurningClearance();
     checkBarriers(catalog);
     checkPedestrianTurn();

@@ -74,6 +74,9 @@ struct Catalog {
     vector<Point> tollBooths;
     // The オービス of police.json (`orbis`), each City placing those round its centre (Orbis.cpp).
     vector<orbis::Entry> orbis;
+    // orbis.glb's layout figures (its root's extras), which the City needs before any model is imported:
+    // the Web reads them with the model, but here the strobes' poses are planned with the City.
+    orbis::Kit orbisKit;
     // roadNames.ts routeName over operatorWords.
     std::optional<string> routeName(const string& text) const;
     // The kind of each species of data/trees/meta.json, by its number in the tree tiles; none for
@@ -443,12 +446,69 @@ struct RouteGoal {
     RouteGoal(Point point, bool deck = false) : p(point), onDeck(deck) {}
     RouteGoal(float x, float z) : p{x, z} {}
 };
+// classifyTurn (src/game/navigation.ts): the class of a move from the approach to the way out.
+enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };
+// A junction a route goes through, judged as the 合図 check judges it (routeTurns, SignalLaw.cpp): the
+// road that arrives at its node against the route's heading TURN_JUDGED_M past it.
+struct RouteTurn {
+    // Where along the route the node falls, and where the turn is judged (the route's end where it ends
+    // before that: `judged` false).
+    float at = 0, judgedAt = 0;
+    int node = -1;
+    // + left, and its class: as judged, or where the route ends first, as at the node.
+    float degrees = 0;
+    Turn turn = Turn::Straight;
+    // The road in against the road out at the node (navigation.ts classifyTurn on the segments' tangents).
+    float nodeDegrees = 0;
+    bool judged = true;
+    // The road in or out is the expressway's (a deck): drivePath.ts plans no lane for such a turn.
+    bool expressway = false;
+};
+// A piece of the road of one step, by how far along it from its start that way (Match::along).
+struct RoadSpan {
+    Step step;
+    float from = 0, to = 0;
+};
+struct LanePlan;
+// How Graph::plan lays a route across the lanes.
+struct RouteLanes {
+    // In the lanes the lane plan takes (LanePlan.hpp), planned again round a turn they cannot reach; without,
+    // in the leftmost lane of every road as drawn (a walk: navigation.ts plans no lanes on foot).
+    bool planned = true;
+    // The leftmost lane of every road (Guidance::planDrive's fallback where the planned lanes meet a wall on
+    // this step), only the turns up to and through the first past it planned again round; none if it is
+    // not on the route.
+    Step leftmostTo{};
+};
 struct Route {
     static constexpr float arrivalRadius = 22;
     static constexpr float approachRadius = 180;
     vector<Step> steps, source;
     Ring path;
     vector<float> at;
+    // The junctions it goes through, in order (Guidance::install fills them for the installed route).
+    vector<RouteTurn> turns;
+    // Graph::plan's lanes: the junctions the lane plan was given (routeTurns on the route traced without a
+    // plan), the turns its right lane gets ready for; none for a route planned without lanes.
+    // Guidance::install lists these, at where the installed route passes each node, as `turns` for the
+    // 通行帯違反 check, so that the check and the plan read one list as laneUse.ts and laneFor read
+    // route.maneuvers. Why not routeTurns on the installed route: City::prepareArrival can end it before a
+    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49), and
+    // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
+    // -22.1° without the plan, -20.7° with).
+    std::optional<vector<RouteTurn>> laneTurns;
+    // Graph::plan's lanes: where the plan holds the car in the right lane of a two-way road off a
+    // 進路変更禁止 stretch's yellow line, before it or past it up to a turn too near to move across before
+    // (LanePlan::rightHeld). The 通行帯違反 check does not take the right lane there as one, whichever way
+    // the next turn goes.
+    vector<RoadSpan> rightHeld;
+    // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
+    // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one
+    // (LanePlan::crossesAtStart): the route still takes it.
+    bool laneBlocked = false;
+    // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo): the step after the first
+    // turn past the walled one, where the route is planned again in the planned lanes (Game::tick).
+    Step leftmostEnd{};
     float length() const { return at.empty() ? 0 : at.back(); }
     Point sample(float s) const;
     Point sample(float s, size_t& next) const;
@@ -514,11 +574,14 @@ struct Graph {
                   std::span<const Point> painted);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
+    // The route to `goal` without the steps `blocked`, across the lanes as `lanes` says.
     Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
-               std::span<const Step> blocked = {}) const;
+               std::span<const Step> blocked = {}, RouteLanes lanes = {}) const;
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
                  std::optional<int> layer = {}) const;
-    Route trace(const vector<Step>& steps, float start, float end) const;
+    // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`
+    // plans (LanePlan.hpp); without a plan in the leftmost lane of every road.
+    Route trace(const vector<Step>& steps, float start, float end, const LanePlan* lanes = nullptr) const;
 };
 
 struct RailSpan {

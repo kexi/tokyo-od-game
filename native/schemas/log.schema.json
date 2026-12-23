@@ -1855,6 +1855,14 @@
       "type": "number",
       "minimum": 0
     },
+    "laneBlocked": {
+      "type": "boolean",
+      "description": "The route takes a turn or a joint its lanes cannot reach without crossing a yellow lane line, with no way round found (Route::laneBlocked; route_planned)."
+    },
+    "laneFallback": {
+      "type": "boolean",
+      "description": "The route is drawn in the leftmost lanes past a wall the planned lanes met, planned again past the turn after it (Route::leftmostEnd; route_planned)."
+    },
     "crosswalkGapM": {
       "type": "number",
       "maximum": 100
@@ -2139,6 +2147,32 @@
       "additionalProperties": false,
       "description": "オービス within reach left out: on a viaduct, or with no road of their class near (orbis_placed)."
     },
+    "signFeet": {
+      "type": "object",
+      "properties": {
+        "moved": { "type": "integer", "minimum": 0 },
+        "dropped": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["moved", "dropped"],
+      "additionalProperties": false,
+      "description": "予告看板 whose foot at the kerb stood within LANE_CLEAR of a lane at grade: moved along the road off them, or left out where no step of CLEAR_STEPS was clear (orbis_placed; Mac only)."
+    },
+    "strobes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Strobe windows of the オービス stood, one a lane (orbis_stood)."
+    },
+    "orbisPosts": {
+      "type": "object",
+      "properties": {
+        "reserved": { "type": "integer", "minimum": 0 },
+        "walled": { "type": "integer", "minimum": 0 },
+        "inLanes": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["reserved", "walled", "inLanes"],
+      "additionalProperties": false,
+      "description": "The オービス's posts and 予告看板's posts: reserved among the street posts (roadside ones), given walls (all but those reaching what is over them and the inLanes ones), and roadside ones left within LANE_CLEAR of a lane at grade, which get no walls (orbis_stood)."
+    },
     "utilityPoles": {
       "type": "integer",
       "minimum": 0
@@ -2151,7 +2185,14 @@
         "event": { "enum": ["orbis_placed"] },
         "level": { "const": "info" }
       },
-      "required": ["sites", "signs", "portable", "orbisSkipped", "durationUs"]
+      "required": ["sites", "signs", "portable", "orbisSkipped", "signFeet", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_stood"] },
+        "level": { "const": "info" }
+      },
+      "required": ["pieces", "strobes", "orbisPosts", "durationUs"]
     },
     {
       "properties": {
@@ -2392,7 +2433,7 @@
           "const": "info"
         }
       },
-      "required": ["length", "steps", "pilot", "stops"]
+      "required": ["length", "steps", "pilot", "stops", "laneBlocked", "laneFallback"]
     },
     {
       "properties": {
