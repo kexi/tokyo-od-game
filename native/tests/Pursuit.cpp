@@ -920,12 +920,15 @@ void checkPatrols(const Catalog& catalog) {
     game.police.enabled = false;
     const int stuckId = game.police.units[0].car;
     car->pose.p = car->pose.p + heading(car->pose.yaw) * (.4f * ownLength);
+    car->guide.stoppingFor = int(stopSign - stops.begin());
     car->wait = BLOCKED_GIVE_UP + 1;
     step();
     const auto gone = log.rows("police_off_duty");
-    require(!game.police.unit(stuckId) && !game.traffic.find(stuckId) && !gone.empty() &&
-                gone.back().value("reason", "") == "stuck" && gone.back().value("unitId", 0) == stuckId,
-            "within its own length of where it planned anew, it goes off duty, logged stuck");
+    require(
+        !game.police.unit(stuckId) && !game.traffic.find(stuckId) && !gone.empty() &&
+            gone.back().value("reason", "") == "stuck" && gone.back().value("unitId", 0) == stuckId,
+        "within its own length of where it planned anew, short of a 一時停止 too, it goes off duty, logged "
+        "stuck");
     require(!game.police.units.empty(), "the fixture: units are left");
 
     // A new survey: every unit plans again from where it stands, to the street it was heading for, and

@@ -189,7 +189,7 @@ Web の PolicePatrol（policePatrol.ts の spawn・cruise・update の巡回の�
   - 数えるのは、青でない信号が止めていない間の停止だけ（Unit::blockedFor。Web の blockedFor は「追い越せない前の車」だけを数え、赤信号を数えない）。Guidance::stoppingFor が信号のある停止線を指し、その灯が青でない間の Traffic の wait の伸びは足さない。車が動けば（wait が 0 に戻れば）、または経路を引けば 0 から数え直す。
   - 以前は「stoppingFor が立っていれば数えない」としていた。stoppingFor は 65 m 以内の未通過の一時停止にも、前を塞ぐものに関係なく立ち続ける。そのため一時停止の手前で塞がれた車は、引き直しも退出もせず立ち続けた（レビューの再現: 一時停止の線の 6 m 手前で自車に塞がれたパトカーが、190 秒以上 police_route も police_off_duty も出さずに立っていた）。一時停止の線は車を 30 秒も止めないので、今は数える。
   - 「最後の赤から後の wait」で数えなかったのは、wait が動くまで伸び続けるため。赤の間の wait を差し引く形を一度試したら、65 m 以内に信号のある所で壁に当たった車（保存済みタイルの unit 134）が、青が BLOCKED_GIVE_UP より短いので一度も数えに届かず、826 秒立ち続けた。今は青の間の停止を足し合わせるので、84 秒で去る。
-  - 赤の列は、停止線の 65 m 以内なら 2 台目より後ろも赤の間は数えない（speedFor は前の車に関係なく 65 m 以内の線を読む）。65 m より後ろの列は数えるが、青で列が進めば 0 に戻る。
+  - 赤の列は、停止線の 65 m 以内なら 2 台目より後ろも赤の間は数えない（speedFor は前の車に関係なく 65 m 以内の線を読む）。65 m より後ろの列は赤の間も数える。青で列が車長ほども進めば 0 に戻るが、スクランブルの 55 秒の赤と列の出足が重なると、一度引き直し、まれに stuck で去りうる。
   - 自車の視界に入る近さ（LINGER.nearM 以内で自車の後ろでない）か、自車に止められている（constraint が player）間は、stuck で去らずに引き直す。main.ts は居残りの車も見えなくなってから去らせ、Web の巡回車は自車の近くで消えない。自車はいずれ動く。
     police_off_duty には車の x・z と constraint（Traffic::Driver::constraint）を付けた。壁か列か自車かを記録から見分けるため。
 - 巡回の道: roadClass.ts isOnGround と同じく、レベル 0 で地面に載る道（橋の床版・トンネル・切り通しでない。Mac の盛土は Web では ground なので含める）だけ。
@@ -238,6 +238,6 @@ Web の PolicePatrol（policePatrol.ts の spawn・cruise・update の巡回の�
 - レビュー対応 2 回目の再現（保存済みタイル、2 秒の step と state を 450 回）:
   - 既定の出発地・車と歩行者 ON: unit 134 は (416.6, 400.0) で 84 秒止まって stuck（constraint traffic）で去り、次の巡回車が出た。ほかの車が 15 m 以内に留まった最長は 30 秒。
   - 出発地 1・2・3 の ON と、出発地 0・2 の OFF: stuck は 0 件。15 m 以内に留まった最長は 32 秒。去ったのは no_route が 1 本に 1 件以下。police_spawn の durationUs は最大 10.6 ms、police_route は最大 10.4 ms。
-  - 一時停止の線（id 106）の 6 m 手前に自車を止め、25 m 後ろにパトカーを置いた: 自車に止められている（constraint player）ので去らず、約 30 秒ごとに引き直した（200 秒で police_route 6 件）。以前は police_spawn の 1 件だけで立ち続けた。
-  - check-mac-police-routes は前回と同じ（13 台、far 6・stuck 1、planDrive 65 回で最大 9.3 ms）。同梱道路の pilot-ginza-police も同じ（20 台、far 2・no_route 12）。police_spawn_missed は同梱道路で 6 回出て、どれも 4 か所を試し 5.8〜9.5 ms だった。
+  - 一時停止の線（id 106）の 6 m 手前に自車を止め、25 m 後ろにパトカーを置いた: 自車に止められている（constraint player）ので去らず、約 30 秒ごとに引き直した（200 秒で police_route 6 件）。以前は police_spawn の 1 件だけで立ち続けた。同じ所でパトカーを 12 m 後ろ（自車に止められる）、覆面を 25 m 後ろ（パトカーに止められる、constraint traffic）に置くと、覆面は 1 回引き直したあと stuck で去り、パトカーは残って引き直し続けた。
+  - check-mac-police-routes は前回と同じ（2 回着き 361.2 s・294.2 s、13 台、far 6・stuck 1、planDrive 65 回で中央値 1.3 ms・最大 8.8 ms）。同梱道路の pilot-ginza-police も同じ（20 台、far 2・no_route 12）。police_spawn_missed は同梱道路で 6 回出て、どれも 4 か所を試し 5.7〜8.8 ms だった。候補の道が 1 本も無いときは `tries` 0 で PATROL_EVERY_MS ごとに出る。
 - 撮影（Metal、hud なしの近景）: パトカー・覆面・白バイの昼と夜。20 tick（1/6 秒）後に左右の灯が入れ替わる。白バイに隊員が乗っている。覆面はグリルの灯が光る（屋根の反転灯は Web も動かさない）。
