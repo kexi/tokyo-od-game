@@ -9,6 +9,7 @@
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
 #include "Projection.hpp"
+#include "PursuitRules.hpp"
 #include "SkyFilter.hpp"
 #include <bit>
 #include <chrono>
@@ -72,7 +73,12 @@ void gpu::gatherLights(Lighting& lights, Uniforms& args, const Scene& scene, con
     };
     for (const auto& car : frame.traffic) {
         const bool large = car.model == "truck10t" || car.model == "bus";
-        contact(car.p, car.height, car.yaw, large ? 1.23f : .98f, large ? 5.35f : 2.16f, car.lights.y);
+        // A 白バイ's shadow under its bike-sized body (Traffic::Driver::dimensions), not a car's.
+        const bool bike = car.model == "police_shirobai";
+        using namespace pursuit::rules;
+        const float radius = large ? 1.23f : bike ? BIKE_BODY_halfWidth : .98f;
+        const float length = large ? 5.35f : bike ? BIKE_BODY_halfLength : 2.16f;
+        contact(car.p, car.height, car.yaw, radius, length, car.lights.y);
     }
     for (const auto& person : frame.walkers)
         contact(person.p, person.height, person.yaw, .41f, .45f, 0);

@@ -11,6 +11,7 @@
 #include "Overtake.hpp"
 #include "ParkingLaw.hpp"
 #include "PhysicsRules.hpp"
+#include "Police.hpp"
 #include "RainGlass.hpp"
 #include "SectionLaw.hpp"
 #include "Stamp.hpp"
@@ -337,6 +338,8 @@ struct Game {
     float tideNow() const;
     Driver driver;
     Traffic traffic;
+    // The police units on the road (Police.hpp), their cars in traffic's pool.
+    Police police;
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
@@ -484,6 +487,9 @@ struct Game {
     // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
     // traffic_spawned.
     void resetTraffic();
+    // The API's police op: a unit `offsetM` along the player's lane (behind when negative),
+    // Police::placeNear.
+    std::optional<int> placePolice(Police::Kind kind, float offsetM, bool lights);
     void setScreen(Screen next);
     // stamp.ts Stamps.stamp: a seal slammed on the screen at menuTime. A violation (main 違反 with a
     // detail) is stamped with its own name as the large word and no small line.

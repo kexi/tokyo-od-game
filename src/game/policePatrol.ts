@@ -45,6 +45,34 @@ const LOST = 450; // m: the car got away (the plate was read, so a notice follow
 const STOPPED = 2.5; // s the pursued car must stand still near the patrol
 const CALLOUT_EVERY = 9000; // ms between loudspeaker calls
 
+/** Units on patrol around the player at most, the first one due this long (ms) into the drive and the next every PATROL_EVERY_MS. */
+export const MAX_PATROLS = 3;
+export const PATROL_FIRST_MS = 15000;
+export const PATROL_EVERY_MS = 12000;
+/** The draw (0–1) under which a new unit is a パトカー, else under which a 白バイ, else a 覆面パトカー. */
+export const PATROL_KIND_AT = { patrol: 0.5, shirobai: 0.8 } as const;
+/** A unit not dealing with the player goes off duty this far (m) from them. */
+export const OFF_DUTY_M = 1100;
+/**
+ * A unit sent off after a stop still within LINGER_NEAR_M of the player LINGER_AFTER_MS later goes off
+ * duty once out of view, or after LINGER_MAX_MS whatever (main.ts updatePolice).
+ */
+export const LINGER = { afterMs: 8000, nearM: 60, maxMs: 20000 } as const;
+/** Where a unit is put: a street at least this wide and long, its middle this far from the player. */
+export const SPAWN = { widthM: 5.5, lengthM: 40, nearM: 250, farM: 450 } as const;
+/** Where it patrols to: a street's middle this far from the unit, and within reach of the player. */
+export const CRUISE = { nearM: 300, farM: 900, reachM: 900 } as const;
+/** Within this many metres of the route's end it picks the next street to patrol to. */
+export const CRUISE_ARRIVED_M = 20;
+/** How long (ms) a unit released after a stop drives on as leaving before it patrols again. */
+export const LEAVE_MS = 20000;
+/** A 白バイ's physics body: half its width and half its length (m). */
+export const BIKE_BODY = { halfWidth: 0.42, halfLength: 1.1 } as const;
+
+/** The kind of a new unit for a draw `r` in [0, 1). */
+export const patrolKind = (r: number): PatrolKind =>
+  r < PATROL_KIND_AT.patrol ? "patrol" : r < PATROL_KIND_AT.shirobai ? "shirobai" : "unmarked";
+
 /** Each unmarked car of a drive has another colour than the last. */
 let unmarkedCars = 0;
 
@@ -96,8 +124,8 @@ export class PolicePatrol {
       world,
       {
         color: 0xf4f4f2,
-        halfWidth: isBike ? 0.42 : undefined,
-        halfLength: isBike ? 1.1 : undefined,
+        halfWidth: isBike ? BIKE_BODY.halfWidth : undefined,
+        halfLength: isBike ? BIKE_BODY.halfLength : undefined,
       },
       kind,
     );
@@ -137,9 +165,10 @@ export class PolicePatrol {
   /** Put the patrol on a street 250–450 m from `near`, cruising. */
   spawn(graph: RoadGraph, world: DriveWorld, near: Vector3): boolean {
     const streets = graph.segments.filter((seg) => {
-      if (!isPatrolStreet(seg.line) || seg.line.width < 5.5 || seg.length < 40 || seg.closed) return false;
+      const isTooSmall = seg.line.width < SPAWN.widthM || seg.length < SPAWN.lengthM;
+      if (!isPatrolStreet(seg.line) || isTooSmall || seg.closed) return false;
       const d = graph.sample(seg, seg.length / 2).pos.distanceTo(near);
-      return d > 250 && d < 450;
+      return d > SPAWN.nearM && d < SPAWN.farM;
     });
     const seg: Segment | undefined = streets[Math.floor(Math.random() * streets.length)];
     if (!seg) return false;
@@ -238,7 +267,7 @@ export class PolicePatrol {
     this.target = null;
     this.releasedAt = this.clock();
     this.state = "leaving";
-    this.leaveUntil = this.clock() + 20000;
+    this.leaveUntil = this.clock() + LEAVE_MS;
     this.cruise(world, near);
   }
 
@@ -298,7 +327,8 @@ export class PolicePatrol {
       this.state = "cruising";
     }
     if (this.state === "cruising" || this.state === "leaving") {
-      const isArrived = !this.driver.planning && (!this.driver.route || this.driver.remaining < 20);
+      const isArrived =
+        !this.driver.planning && (!this.driver.route || this.driver.remaining < CRUISE_ARRIVED_M);
       if (isArrived) this.cruise(world, player.position);
     }
     this.car.setCoasting(!ground.hasCollider);
@@ -326,15 +356,15 @@ export class PolicePatrol {
     return event;
   }
 
-  /** A random street 500–900 m away to patrol toward. */
+  /** A random street 300–900 m away to patrol toward. */
   private cruise(world: DriveWorld, near: Vector3): boolean {
     const graph = world.graph;
     const here = this.car.position();
     const streets = graph.segments.filter((seg) => {
-      if (!isPatrolStreet(seg.line) || seg.line.width < 5.5 || seg.closed) return false;
+      if (!isPatrolStreet(seg.line) || seg.line.width < SPAWN.widthM || seg.closed) return false;
       const p = graph.sample(seg, seg.length / 2).pos;
       const d = p.distanceTo(here);
-      return d > 300 && d < 900 && p.distanceTo(near) < 900;
+      return d > CRUISE.nearM && d < CRUISE.farM && p.distanceTo(near) < CRUISE.reachM;
     });
     const seg = streets[Math.floor(Math.random() * streets.length)];
     if (!seg) return false;

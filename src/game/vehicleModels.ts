@@ -222,9 +222,12 @@ export function createVehicle(kind: VehicleKind, look?: number): VehicleInstance
   };
 }
 
+/** ms each half of the 赤色の警光灯 stays lit before the other takes over. */
+export const BEACON_FLASH_MS = 160;
+
 /** 赤色の警光灯 flashing (alternating halves) or off. */
 export function setBeacons(v: VehicleInstance, isOn: boolean, now: number): void {
-  const phase = Math.floor(now / 160) % 2;
+  const phase = Math.floor(now / BEACON_FLASH_MS) % 2;
   v.beacons.forEach((side, i) => {
     for (const m of side) m.emissiveIntensity = isOn && phase === i ? 2.5 : 0;
   });

@@ -319,6 +319,10 @@ void Game::resetTraffic() {
                                                std::chrono::steady_clock::now() - began)
                                                .count()}});
 }
+std::optional<int> Game::placePolice(Police::Kind kind, float offsetM, bool lights) {
+    const auto user = trafficPlayer();
+    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights);
+}
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
     noticeTime = duration;
@@ -456,6 +460,9 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
+    // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
+    // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
+    police.cityChanged(traffic);
     replay.clear();
     // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
     signalLaw.forgetLane();
@@ -661,6 +668,7 @@ void Game::nextDay() {
     penalty.reset();
     patrol = {};
     leftCar = {};
+    police.clear(traffic, "cleared");
     accident.reset();
     setScreen(Screen::Title);
     didMove = false;
@@ -1074,7 +1082,7 @@ void Game::action(Action a, int n) {
         if (prefs.traffic)
             resetTraffic();
         else
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
         overtakeLaw.forgetCars();
         break;
     case Layout:
@@ -1498,7 +1506,7 @@ void Game::restore(const fs::path& path) {
         // rather than on the first start or new town, so the title's street already shows it.
         const bool isDensityStale = prefs.traffic && traffic.density != trafficDensity(prefs.graphics);
         if (!prefs.traffic)
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
         else if (isDensityStale)
             resetTraffic();
     } catch (const std::exception& e) {

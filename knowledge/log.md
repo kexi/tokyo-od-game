@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B3）。巡回するパトカー・覆面・白バイを Traffic に official で同居させ、Police.cpp が出現・巡回・離脱・赤色灯を受け持つ。Traffic::reset・tick の ambient・clearAmbient・speedFor の emergency、Surface の BeaconL・BeaconR と lights.w の 4 の倍数、chainSpans で道の中点を取る理由、planDrive の所要時間、API の police 操作と police-api・pilot-ginza-police
 - **Update**: [Mac 版の警察](mac-police.md)（③ B2）。検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れた。点数と反則金は cite で加わり、book は記録の直後に cite する形で今の挙動を保つ。Web に無い検挙者 spot（現認）を足した理由、absorb の fine: null を criminal で表すこと、`violation_cited`・`violation_noticed` と API の uncaught・pendingPoints、記録画面の状態の行、確かめた結果
 - **Creation**: [Mac 版の警察](mac-police.md)（③ B1）。追跡・路肩の停止・物語・行政処分の閾値と表と台詞を PursuitRules.cmake で TS から読み、純粋ロジックと checkPursuit を入れた。式の中の名前の無い数（isFleeing・dangerousSpeedOver・isDeliberateRam・isDrivingAtOfficer・SHOT_WALK_S・FIELD・stepHeli・decideSanction）を TS で名前付きにした。種類は law::Kind、文言は text::Key で返す
 - **Update**: [Mac 版の地面の航空写真](mac-ground-imagery.md) の 11-C をレビューで直した。デスクトップの写真の並び（受け取り・窓・手放す・積む・setGround）を Journey から `ground::Feed` に移し、偽の取得で 1 フレームずつ回す検査と、消すと落ちることの確認（変異）を足した。通信 OFF の間は要求を作らないようにし、読み込みのひと続きの終わりに `ground_streamed` を出す。出典の検査を足し、PLATEAU の配信範囲の外で warn が毎分出る件を未決に書いた。

@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の警察（追跡・路肩の停止・物語・行政処分の規則の移植）
-description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
+description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
 tags: [traffic-law, i18n, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -11,6 +11,10 @@ verified:
   - { by: "process:vitest 全件（just run-tests）・tsc --noEmit", at: 2026-12-23T00:00:00Z }
   - {
       by: "process:drive-tests checkLedger・checkImpactTickets、api-test（drive.jsonl の台帳の検査と再生の一致）、記録画面の撮影",
+      at: 2026-12-23T00:00:00Z,
+    }
+  - {
+      by: "process:drive-tests checkUnitCars・checkPatrols、ctest police-api・pilot-ginza-police・pilot-police-trace、Metal の撮影（昼・夜・左右の灯の入れ替わり）",
       at: 2026-12-23T00:00:00Z,
     }
 sources:
@@ -31,6 +35,13 @@ sources:
   - { resource: src/game/traffic.ts }
   - { resource: src/game/violationReview.ts }
   - { resource: native/src/Driving.cpp }
+  - { resource: src/main.ts }
+  - { resource: src/game/autoDriver.ts }
+  - { resource: src/game/vehicleModels.ts }
+  - { resource: src/physics/masses.ts }
+  - { resource: native/src/Police.hpp }
+  - { resource: native/src/Police.cpp }
+  - { resource: native/src/Traffic.cpp }
 ---
 
 # Mac 版の警察
@@ -142,3 +153,59 @@ Web の TrafficLaw（traffic.ts の commit・cite・notice・toCriminal・absorb
 - native/tests/drive.jsonl: 座席ベルトの違反の後に `/lastTicket/status` caught・`/lastTicket/by` spot・`/lastTicket/id` 1・`/points` 1・`/uncaught` 0・`/pendingPoints` 0。再生との一致と、記録と再生の両方のログで `violation_cited` がちょうど 1 行（by spot・ticketId 1・totalPoints 1）であることは CheckApi.cmake（api-test）が数える。
 - native/tests/Signals.cpp の放置駐車: 出頭も放置違反金も、記録は検挙済みで検挙者は Parking。
 - 記録画面の撮影（座席ベルトの違反の後に action stats）: 「座席ベルト装着義務違反」の下に「検挙（現認）」が赤で出て、速度・点数・反則金の列と重ならない。未検挙と後日の通知の行はゲームの中で作れない（B4・④ が作る）ので撮っていない。
+
+## B3: 巡回するパトカー・覆面・白バイ
+
+Web の PolicePatrol（policePatrol.ts の spawn・cruise・update の巡回の部分）と main.ts updatePolice（出現の間隔、離脱）を、新しい native/src/Police.hpp・Police.cpp に移した。Game が `police` を持ち、Game::tick の 30 Hz の交通の更新の直前に Police::update を呼ぶ。追跡・停止（pursuing・ticketing）は状態の名前と赤色灯・徐行の口だけを用意し、B4 から使う。
+
+### 車体は交通の入れ物に同居させる
+
+警察の車は Traffic::Driver に `official` を立てて Traffic::cars に入れた（計画の既定、統括の決め）。接触（Contact::index）・車間（safeSpeed）・追越しの判定（OvertakeLaw）が cars を見るので、手を入れずに警察の車にも効く。Traffic 側の変更は次のとおり。
+
+- Traffic::reset（街の差し替えのたび）は official の車を残し、経路を空にする（新しい測量で道路の番号が変わる）。残した車の id より後から一般車に番号を振る（Police::Unit は車を id で指す）。一般車の台数の上限（carsAtReset・carsKept）は official を数えない（Web の巡回車は交通の台数の外にある）。
+- Traffic::tick に `ambient` を足した。「車・歩行者」が OFF のときは false で、歩行者を動かさず、車も歩行者も補充しない。Game::tick はこの tick を `prefs.traffic || police.enabled || 警察の車がある` のときに回す。frame の描画も同じ条件。
+- 補充の経路の継ぎ足し（graph.follow）と、455 m と経路の終わりでの間引きは official を飛ばす（間引きは経路が空の official を 50 m の外で消してしまう）。
+- 「車・歩行者」の切り替えと記録の読み込みの全消去 2 か所は clearAmbient（official を残す）にした。
+- Guidance::speedFor に `emergency` を足した。赤（と止まれる黄）で止まる 2 か所（停止線の手前と、鼻先が線を越えている場合）で、止まる代わりに autoDriver.ts の徐行（EMERGENCY_CREEP_KMH）までに抑え、先の線も読み続ける。一時停止は今までどおり止まる。Web の creep は毎フレーム立て直すので、止まれと言う灯が前にある間だけ効く。Mac も同じにした。
+- `held` は目標 0（制動灯）、`beacons` は Traffic::render が BEACON_FLASH_MS ごとに左右の灯を交互に点ける（Web の setBeacons）。
+- 車体: 白バイは policePatrol.ts の BIKE_BODY（半幅 0.42・半長 1.1）。パトカーと覆面は一般車と同じ車体（Web も既定の物理の車体のまま）。出力と質量は masses.ts の patrol・unmarked・shirobai（白バイの curbKg は「266 + 25」の 2 数を足す）に、乗員（パトカーは警察官 2 人、白バイは隊員 1 人。OFFICER_KG・RIDER_KG の式ごと読む）を足す。
+- 接地影は白バイだけ BIKE_BODY の大きさ。
+
+### 出現・巡回・離脱（Police.cpp）
+
+- 出現: 有効になってから PATROL_FIRST_MS 後、以後 PATROL_EVERY_MS ごとに、MAX_PATROLS 台まで。種別は patrolKind の順（PATROL_KIND_AT）。自車から中点が SPAWN.nearM〜farM の、SPAWN.lengthM 以上・幅員 SPAWN.widthM 以上・地上・通行止めでない道の左車線の中ほどに置く。向きは一方通行ならその向き、でなければ乱数の 1 ビット。8 m 以内に車・自車・駐車中の自車があるか壁に当たる所は避け、4 回まで試す。経路が引けない所には出さない（ログも出さない）。
+- 巡回: 自分から CRUISE.nearM〜farM で自車から CRUISE.reachM 以内の道の中点へ Guidance::planDrive で向かう。残りが CRUISE_ARRIVED_M を切ったら次を選ぶ。planDrive は同期なので、1 回の交通の更新で計画するのは 1 台まで。
+- 離脱: 自車から OFF_DUTY_M 超（far）、経路が引けない（no_route）、停止の後に解放された車が LINGER の時間を過ぎても近くに居る（lingering。解放は B7 から）。
+- 街の差し替え: Game::changeCity の最初（移動の着地で早く戻る前）に Police::cityChanged が全車の経路を空にし、次の更新から 1 台ずつ引き直す。車と検問はワールド座標で持つので、差し替えで位置は変わらない。
+- 新しい日で全車を消す。Game::reset・resetOnRoad（R・事故の後）では残す。
+- 既定: Game は無効（Game を直接作るテストの交通を変えない）。デスクトップの起動で有効、API は `configure police=true`。
+
+### Web と違う所と理由
+
+| 所                       | Web                                                        | Mac                                                                                        | 理由                                                                                                                                                                                                                                         |
+| ------------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 乱数                     | Math.random                                                | Police だけの連番を hash32 に通す                                                          | 既存の収録（Traffic::sequence の並び）を変えず、同じ操作で同じ所に出す（police-api が 2 回の実行で確かめる）                                                                                                                                 |
+| 道の単位                 | Segment（交差点から交差点）                                | Graph::chainSpans（同じ単位）の中点。Road は使わない                                       | Mac の Road は 1 本の道を短く切った片で、最初は SPAWN.lengthM（40 m）を超える Road が同梱の道路に 1 本も無く、巡回車が出なかった                                                                                                             |
+| 道の候補の順             | graph.segments の順                                        | chainSpans の順（測量の順）                                                                | 候補の順が乱数の当たり先を決める。格子の探索の順に頼らない                                                                                                                                                                                   |
+| 経路                     | AutoDriver（経路の作業スレッド）と Rapier の物理の車       | Guidance::planDrive（同期）と交通の車の動き                                                | 交通の車と同じ動きにすると接触・車間をそのまま共用できる。planDrive は同梱道路の自動運転 2 往復で中央値 0.9 ms・90% 3.6 ms・最大 9.1 ms（90 回）。120 Hz の 1 tick（8.3 ms）を最大で 1 回超えるが、30 Hz の交通の更新に 1 台だけなので許した |
+| 居残りの「見えていない」 | 画面の視錐台に入っていない（isSeen）                       | 自車の向きに対して後ろ                                                                     | 警察の更新は描画より前に走り、API のセッションは描画しない。後ろはルームミラー以外のどの視点にも入らない                                                                                                                                     |
+| 覆面の色                 | 1 台ごとに塗装の色を変える（unmarkedCars）                 | モデルの色のまま                                                                           | Mac の一括読み込み（Assets.cpp whole）は材質ごとの色替えを持たない。BodyPaint の材質名は car.glb と truck10t.glb だけに当てている                                                                                                            |
+| 警光灯の明るさ           | emissiveIntensity 2.5                                      | 発光 (3.8, 0.03, 0.012)（制動灯と同じ強さ）                                                | 方向指示器の 5 で同じ色相にすると昼の撮影でサーモン色に見えた                                                                                                                                                                                |
+| 警光灯の位相の渡し方     | 材質ごとの emissive                                        | Object.lights.w に 4（左）か 8（右）を足す。シェーダーは 4 の倍数を灯、余りを後退灯に読む  | Object は 96 バイトで tint・lights の 4 成分とも使用済み。後退中の警察の車は無い                                                                                                                                                             |
+| Surface の並び           | なし                                                       | BeaconL・BeaconR を InteriorMirror の後に足し、車内の判定を Cabin〜InteriorMirror に絞った | 末尾に足すと `k>=Cabin` の車内の扱い（アルファ 0）に入ってしまう                                                                                                                                                                             |
+| API の police 操作       | なし（開発用の spawnUnit は pursuitDirector から呼ぶだけ） | 自車の車線の前後に置く・灯を点ける・全部消す                                               | 検査と撮影のため。置いた車は自車の向きに graph.follow の経路で走り、終わると巡回に移る                                                                                                                                                       |
+
+### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
+
+- main.ts updatePolice の MAX_PATROLS と 15000・12000・0.5/0.8・1100・8000/60/20000 → policePatrol.ts の MAX_PATROLS・PATROL_FIRST_MS・PATROL_EVERY_MS・PATROL_KIND_AT（と patrolKind）・OFF_DUTY_M・LINGER へ移して export
+- policePatrol.ts spawn の 5.5・40・250・450 → SPAWN、cruise の 300・900・900 → CRUISE、到着の 20 → CRUISE_ARRIVED_M、release の 20000 → LEAVE_MS、白バイの 0.42・1.1 → BIKE_BODY
+- autoDriver.ts の `15 / 3.6` → EMERGENCY_CREEP_KMH、vehicleModels.ts setBeacons の 160 → BEACON_FLASH_MS
+- cmake は patrolKind の分岐の順（patrol → shirobai → unmarked）が変わったら止まる。vitest の全件（371 ファイル・5573 件）と tsc が通ることを確かめた
+
+### 確かめたこと
+
+- native/tests/Pursuit.cpp の checkUnitCars: reset は official を残して経路を空にし、一般車はその後の番号になる。clearAmbient は一般車と歩行者だけを消す。455 m より遠い official は間引かれない。ambient なしの tick は補充も乱数も進めない。白バイの車体は BIKE_BODY で車より小さく、パトカーの質量は車両重量と警察官 2 人。信号のある交差点で、赤の停止線の 1 m 手前の車は止まりに行き、emergency の車は止まらず徐行の速さになり、40 m 手前からも徐行を超えない。
+- checkPatrols（同梱道路）: 無効なら 60 秒で何も出ない。有効にすると PATROL_FIRST_MS 後に 1 台、Traffic::sequence を進めない、SPAWN の距離（車線の分の ±30 m）、経路を持って出る、地上の開いた道に立つ、同じ乱数で同じ所に出る、次は PATROL_EVERY_MS 後、MAX_PATROLS を超えない、経路の終わりで次の道を引く、changeCity で経路が空になり 1 台ずつ引き直して走り続ける、OFF_DUTY_M 超で車ごと去り far で記録される、clear で全部消える。
+- ctest police-api（police.jsonl を 2 回）: 「車・歩行者」OFF でも 30 m 後ろのパトカーが 5 km/h を超える、覆面と白バイ（灯つき）が加わって 3 台、action reset の後も 3 台、clear で 0 台。police_spawn・police_off_duty が 3 件ずつ、応答とログがスキーマどおり、2 回の実行で units が一致。
+- ctest pilot-ginza-police・pilot-police-trace: 東京駅⇄銀座四丁目の自動運転を巡回つきで走り、接触・違反なしに 2 回着く（着いた時刻は巡回なしと同じ 498.6 s・455.4 s）。巡回車は 25 台出て、19 台が去った（far 4・no_route 15。同梱道路は切れ目が多く、経路の引けない道が多い）。
+- 撮影（Metal、hud なしの近景）: パトカー・覆面・白バイの昼と夜。20 tick（1/6 秒）後に左右の灯が入れ替わる。白バイに隊員が乗っている。覆面はグリルの灯が光る（屋根の反転灯は Web も動かさない）。

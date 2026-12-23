@@ -237,6 +237,14 @@ float Traffic::Driver::mass() const {
     const bool truck = pose.model == "truck10t";
     if (truck)
         return truck10t.curbKg + adultKg + float(load * truckPayloadKg);
+    // The crew policePatrol.ts setOfficerOut puts aboard: two officers in a car, the rider on a 白バイ.
+    using namespace pursuit::rules;
+    if (pose.model == "police_patrol")
+        return patrol_SPEC.curbKg + 2 * OFFICER_KG;
+    if (pose.model == "police_unmarked")
+        return unmarked_SPEC.curbKg + 2 * OFFICER_KG;
+    if (pose.model == "police_shirobai")
+        return shirobai_SPEC.curbKg + RIDER_KG;
     return (pose.model == "taxi" ? jpnTaxi : sedan).curbKg + adultKg;
 }
 

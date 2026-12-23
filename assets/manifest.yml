@@ -343,7 +343,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使わず、汎用の盾と PATROL、架空の番号にした）
     license: repo
-    used_by: [src/game/vehicleModels.ts]
+    used_by: [src/game/vehicleModels.ts, native/src/Assets.cpp]
     inputs: [police-vehicle-textures, police-saloon-textures, car-textures]
     docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
@@ -364,7 +364,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。架空の番号）
     license: repo
-    used_by: [src/game/vehicleModels.ts]
+    used_by: [src/game/vehicleModels.ts, native/src/Assets.cpp]
     inputs: [police-vehicle-textures, police-saloon-textures, car-textures]
     docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 
@@ -390,7 +390,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。実在の標章・文字は使っていない）
     license: repo
-    used_by: [src/game/vehicleModels.ts]
+    used_by: [src/game/vehicleModels.ts, native/src/Assets.cpp]
     inputs: [police-vehicle-textures, bike-textures, police-officer-textures, human-textures, car-textures]
     docs: [knowledge/vehicle-models.md, knowledge/police-vehicles-blender.md]
 

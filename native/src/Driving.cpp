@@ -1225,9 +1225,14 @@ void Game::tick(float dt) {
     driver.advanceWipers(dt);
     rainOnGlass();
     flowTime += dt;
-    if (prefs.traffic && flowTime >= 1 / 30.f) {
-        traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
-                     prefs.rain(environment.weather));
+    // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
+    // its pool, and only the town's cars and people wait for 車・歩行者.
+    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial();
+    if (flows && flowTime >= 1 / 30.f) {
+        const auto user = trafficPlayer();
+        police.update({*city, traffic, user, seconds});
+        traffic.tick(*city, user, seconds, flowTime, automatic ? &guide : nullptr,
+                     prefs.rain(environment.weather), prefs.traffic);
         flowTime = 0;
     }
     // By the tick, not the frame: a recorded run turns them the same whatever its frames.
@@ -1404,7 +1409,7 @@ Frame Game::frame() const {
         return recorded;
     }
     Frame result = view();
-    if (prefs.traffic)
+    if (prefs.traffic || traffic.hasOfficial())
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);

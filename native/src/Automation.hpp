@@ -48,6 +48,8 @@ class Automation {
     void sync();
     void reset();
     void configure(const Json& request);
+    // op police: a unit put beside the player for a check or a capture, or every unit cleared.
+    Json policeCommand(const Json& request);
     std::unique_ptr<City> load(Point p, const Moment& when, bool requireGround = true);
     Place place(const Json& request) const;
 

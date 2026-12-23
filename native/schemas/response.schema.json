@@ -104,6 +104,11 @@
         "view": {
           "$ref": "#/definitions/view"
         },
+        "unitId": {
+          "description": "police spawn: the unit put (its car's id in the traffic).",
+          "type": "integer",
+          "minimum": 1
+        },
         "objects": {
           "type": "array",
           "items": {
@@ -129,6 +134,14 @@
                 "description": "Additional front-band allowance relative to a parallel passenger car.",
                 "type": "number",
                 "minimum": 0
+              },
+              "official": {
+                "description": "A car of the police (Traffic::Driver official), not the town's.",
+                "type": "boolean"
+              },
+              "unitKind": {
+                "description": "The police unit the car is, when it is one.",
+                "enum": ["patrol", "unmarked", "shirobai"]
               },
               "path": {
                 "description": "Upcoming traffic path in local metres with itinerary enabled.",
@@ -1080,6 +1093,71 @@
             }
           },
           "required": ["cars", "pedestrians"],
+          "additionalProperties": false
+        },
+        "police": {
+          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. pursuit, stop and story stay null and enforcing false until the batches that run them. Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Patrols come by on their own (configure police; the desktop's default).",
+              "type": "boolean"
+            },
+            "units": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "description": "The unit's car in the traffic (inspect's id, the logs' unitId).",
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "kind": {
+                    "enum": ["patrol", "unmarked", "shirobai"]
+                  },
+                  "state": {
+                    "description": "policePatrol.ts PatrolState.",
+                    "enum": ["cruising", "pursuing", "ticketing", "leaving"]
+                  },
+                  "x": {
+                    "type": "number"
+                  },
+                  "z": {
+                    "type": "number"
+                  },
+                  "gapM": {
+                    "description": "Metres from the player's car, rounded to 0.001.",
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "speedKmh": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "lights": {
+                    "description": "Its 赤色の警光灯 flashing.",
+                    "type": "boolean"
+                  }
+                },
+                "required": ["id", "kind", "state", "x", "z", "gapM", "speedKmh", "lights"],
+                "additionalProperties": false
+              }
+            },
+            "pursuit": {
+              "type": "null"
+            },
+            "stop": {
+              "type": "null"
+            },
+            "story": {
+              "type": "null"
+            },
+            "enforcing": {
+              "type": "boolean"
+            }
+          },
+          "required": ["enabled", "units", "pursuit", "stop", "story", "enforcing"],
           "additionalProperties": false
         },
         "online": {

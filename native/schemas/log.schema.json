@@ -785,6 +785,20 @@
       "description": "violation_cited: the points caught so far, this one included.",
       "type": "integer"
     },
+    "unitId": {
+      "description": "police_spawn, police_route, police_off_duty: the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "unitKind": {
+      "description": "police_spawn, police_route, police_off_duty: パトカー, 覆面パトカー or 白バイ (policePatrol.ts PatrolKind).",
+      "enum": ["patrol", "unmarked", "shirobai"]
+    },
+    "gapM": {
+      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put.",
+      "type": "number",
+      "minimum": 0
+    },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
       "type": "string"
@@ -2261,6 +2275,43 @@
         }
       },
       "required": ["ticketId", "kind", "law", "by"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_spawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "x", "z", "gapM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_route"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "length", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_off_duty"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned; lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "enum": ["far", "no_route", "lingering", "cleared"]
+        }
+      },
+      "required": ["unitId", "unitKind", "reason"]
     },
     {
       "properties": {
