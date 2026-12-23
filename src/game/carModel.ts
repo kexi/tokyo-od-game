@@ -4,7 +4,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import { CAR_RIDE_HEIGHT, WHEEL_LAYOUT } from "../physics/carBody";
 import rules from "../physics/vehicleRules.json";
 import { sharedDraco } from "../render/draco";
-import { CAR_DIRT, dirtyPaint } from "./carPaint";
+import { bodyMirrorsSky, CAR_DIRT, dirtyPaint } from "./carPaint";
 
 /**
  * Cars modelled in Blender by scripts/blender/car.py (public/models/car.glb): a detailed compact
@@ -55,7 +55,10 @@ let templates: Templates | null = null;
 export async function loadCarModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/car.glb`);
-  for (const m of gltf.materials) wearFittings(m);
+  for (const m of gltf.materials) {
+    wearFittings(m);
+    bodyMirrorsSky(m);
+  }
   const find = (name: string) => {
     const o = gltf.scene.getObjectByName(name);
     if (!o) throw new Error(`car.glb has no ${name}`);

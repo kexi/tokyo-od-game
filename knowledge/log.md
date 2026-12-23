@@ -8,6 +8,7 @@
 ## 2026-12-23
 
 - **Update**: [Mac 版のオービス](mac-orbis.md)（④ 04-3）。走る車の撮影（checkOrbis）、ストロボの窓の白→赤（Frame に載せてリプレイでも光る）、HUD 層のグローと画面の閃光（style.css の放射グラデーションと ease-out）、記録を未検挙から出頭通知へ（統括の決め、点数は ③ B4 の郵便で）。Web と違う所（層のガード、記録の重複を先に探す、検挙済みの記録は書き換えない、撮影の後 20 秒は速度の判定が記録しない、グローは HUD で遮られない）と、CMake の正規表現が 9 グループまでで閃光が裏返った落とし穴
+- **Creation**: [街の映り込み](street-mirror.md)。濡れた路面・ガラスに、空の代わりに画面に写っている街を映すパスを足した（画質「街の映り込み」、最高・高であり）
 - **Update**: [Mac 版の警察](mac-police.md)（③ B5）。段階 2 の緊急配備（BACKUP_KINDS の先頭 2 種を spawnPatrol で出して join、MAX_PATROLS の外）、警察無線（4.5 秒に 1 件、欄と読み上げ、停止・逃げ切りで消すのはゲーム秒）、逃げ切りの保持に応援の距離が入ること、逃げ切った後の特定（120 秒、追跡・停止の間は止める、laterArrest は検挙）、特定の待ちの間に止める操作の範囲（Police::dealing）、パトカーのサイレン（sirenHz・sirenGain・doppler と SirenVoice、近い 2 台）、API の identify と state.police の radio・identify・audio、名前の無かった数を TS で名前付きにした一覧、Web と違う所、確かめたこと（耳での確認は残り）
 - **Update**: [川・運河・海の水面](rivers-and-water.md)。建物に隠れて見えない水面のために反射（街の描き直し）を描くのをやめた。GPU の隠れ問い合わせで判定する
 - **Update**: [Mac 版の車線の計画と通行帯違反](mac-lane-plan.md) を 12 回目のレビューで直した（b9）。区間の後の保持を `Route::rightHeld` に入れるのは Web と同じく次の曲がりまでに移る余地が無い時（`roomAfter < need`、長さは need + TURN_ROOM 未満）だけにし、native だけの `lands` で次の曲がりまで保つ所は通行帯違反の判定に数えさせる（作った道で 1,019 m が判定されていなかった）。check-mac-trips に範囲が判定を外した距離（`furthestRightHeldM`、先の曲がりの向きで分ける）と上限を足し、lint-mac の FloatLoopCounter を直した。（訂正）`process:lint-mac-b9-r11` はコミットしたツリーで成り立たなかったので外した。1-149 の「原因は見ていない」に訂正を付け、出発地 0 の計画上 43 m を 0-407（区間の後の保持で右端から左折）と書き直した。

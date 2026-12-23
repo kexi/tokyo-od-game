@@ -106,6 +106,11 @@ export class WebGPURenderer {
   private context!: GPUCanvasContext;
   private format!: GPUTextureFormat;
   private ratio = 1;
+  /**
+   * While set, opaque lit materials write 1 − the share of the reflected sky they took into the
+   * target's alpha instead of their own (world/streetMirror.ts).
+   */
+  marksMirrors = false;
   private clearColor = new Color(0);
   private alpha = 1;
   private target: RenderTarget | null = null;
@@ -585,6 +590,7 @@ export class WebGPURenderer {
       this.pipelines.shared,
       sun,
       useShadows,
+      this.marksMirrors,
     );
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frame);
     const group = this.frameGroup(useShadows ? this.shadow! : this.placeholder, env);
