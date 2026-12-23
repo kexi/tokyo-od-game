@@ -36,6 +36,7 @@ import {
   type RoadNetworkInput,
 } from "../../src/world/roadNetworkData";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "../../src/world/roadTiles";
+import { stitchTileSeams } from "../../src/world/tileSeams";
 
 /** Which PLATEAU and GSI tiles the game would ask for round a point (main.ts refreshRoads). */
 type SourcesRequest = { op: "sources"; lat: number; lon: number; areas: string };
@@ -96,8 +97,11 @@ function sources({ lat, lon, areas }: SourcesRequest) {
 
 const vectorTile = (bytes: ArrayBuffer) => new VectorTile(new Pbf(new Uint8Array(bytes)));
 
+/** RoadTiles.around's lines: each tile's own, and those a tile edge cut joined again. */
 const linesOf = (gsi: TileBytes[]): RoadLine[] =>
-  gsi.flatMap(({ x, y, bytes }) => (bytes.byteLength > 0 ? roadLinesOfTile(vectorTile(bytes), x, y) : []));
+  stitchTileSeams(
+    gsi.flatMap(({ x, y, bytes }) => (bytes.byteLength > 0 ? roadLinesOfTile(vectorTile(bytes), x, y) : [])),
+  );
 const areasOf = (tran: ComputeRequest["tran"], lod: 1 | 2): RoadAreaPolygon[] =>
   uniquePolygons(
     tran
