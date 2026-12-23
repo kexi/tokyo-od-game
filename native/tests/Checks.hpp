@@ -27,6 +27,9 @@ void checkRainGlass();
 // 警察's pure rules: stages, the law, the stop, the story, sight and the helicopter, and the ledger of
 // Game (Pursuit.cpp).
 void checkPursuit(const tokyo::Catalog& catalog);
+// 警察's stage 3: the helicopter, the 検問 and its officer (PursuitScene.cpp), and their models.
+void checkStageThree(const tokyo::Catalog& catalog);
+void checkStageThreeModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // オービス: placing police.json's devices and their 予告看板 on the roads, and the camera line (Orbis.cpp).
 void checkOrbis(const tokyo::Catalog& catalog);
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).

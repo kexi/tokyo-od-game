@@ -42,6 +42,10 @@ void gpu::gatherLights(Lighting& lights, Uniforms& args, const Scene& scene, con
     bool ordered = false;
     const auto range = [&](F4 lamp) { return squared(eye - Point{lamp.x, lamp.z}); };
     const auto closer = [&](F4 a, F4 b) { return range(a) < range(b); };
+    // The helicopter's searchlight on the car at night (pursuitScene.ts Heli.light's pool) first: it is at
+    // the car, and a full set of street lamps would otherwise have to be ordered to find room for it.
+    if (frame.spotlight)
+        nearby[count++] = *frame.spotlight;
     for (const auto& lamp : scene.lamps) {
         const float reach = lamp.w < .5f ? 104.f : 124.f;
         if (range(lamp) > reach * reach)

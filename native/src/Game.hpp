@@ -664,6 +664,8 @@ struct Game {
     // The police sirens heard where the camera follows (Police::sirens): the player's car, or the player on
     // foot, looking the way the view looks. Sound plays the nearest two; the API's state reports them.
     vector<Police::Siren> sirens() const;
+    // The police helicopter's rotor heard there (Police::rotor), none while it is away.
+    std::optional<Police::Siren> rotor() const;
     // The post at the end of the day (traffic.ts deliverNotices): the 出頭通知書 turn their records caught,
     // their points and 反則金 counted (violation_cited via post). The records it delivered.
     vector<int> deliverNotices();

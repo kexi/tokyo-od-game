@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-24
+
+- **Update**: [Mac 版の警察](mac-police.md)（③ B6）。段階 3 の警察ヘリ（pursuit::Heli の飛来・定位置・飛び去り、壁の線分で見る見通し、夜の光だまりを 1 灯で出す理由、ローター音）と検問（Graph の chain でたどる置き場所、中心線・右端と halfWidth、資材と区域、本物のパトカーで車線をふさぐ、公務執行妨害、片付け）、Frame の props・heli・spotlight、Import::bare と pivots、PropLampX〜W、警察官の一枚皮の体を読み込み時に 16 通り焼く理由と服装、API の heli・checkpoint、名前の無かった数を TS で名前付きにした一覧、Web と違う所、確かめたこと
+
 ## 2026-12-23
 
 - **Update**: [Mac 版の警察](mac-police.md)（③ B5）。段階 2 の緊急配備（BACKUP_KINDS の先頭 2 種を spawnPatrol で出して join、MAX_PATROLS の外）、警察無線（4.5 秒に 1 件、欄と読み上げ、停止・逃げ切りで消すのはゲーム秒）、逃げ切りの保持に応援の距離が入ること、逃げ切った後の特定（120 秒、追跡・停止の間は止める、laterArrest は検挙）、特定の待ちの間に止める操作の範囲（Police::dealing）、パトカーのサイレン（sirenHz・sirenGain・doppler と SirenVoice、近い 2 台）、API の identify と state.police の radio・identify・audio、名前の無かった数を TS で名前付きにした一覧、Web と違う所、確かめたこと（耳での確認は残り）

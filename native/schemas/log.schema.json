@@ -881,6 +881,11 @@
       "type": "integer",
       "minimum": 0
     },
+    "aheadM": {
+      "description": "pursuit_checkpoint: metres along the streets from the car to the 検問 set up at stage 3 (CHECKPOINT_AHEAD of pursuitDirector.ts, plus its margin).",
+      "type": "integer",
+      "minimum": 0
+    },
     "laterKind": {
       "description": "pursuit_identified: what the identified driver's case comes to (pursuitLaw.ts laterDisposal): a visit and a summons, or an arrest.",
       "enum": ["laterArrest", "laterVisit"]
@@ -926,7 +931,7 @@
       }
     },
     "unitId": {
-      "description": "police_spawn, police_route, police_off_duty: the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
+      "description": "police_spawn, police_route, police_off_duty, pursuit_checkpoint (the patrol car across the lane): the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
       "type": "integer",
       "minimum": 1
     },
@@ -2626,6 +2631,17 @@
         }
       },
       "required": ["pursuitStage"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_checkpoint"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["aheadM", "durationUs"]
     },
     {
       "properties": {

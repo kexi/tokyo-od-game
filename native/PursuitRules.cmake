@@ -13,7 +13,7 @@ read_rules(pursuitSceneTs game/pursuitScene)
 read_rules(storyTs game/arrestStory)
 read_rules(sanctionsTs game/sanctions)
 
-set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\n#include \"PhysicsRules.hpp\"\nnamespace tokyo::pursuit::rules {\n")
+set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\n#include \"PhysicsRules.hpp\"\n#include <string_view>\nnamespace tokyo::pursuit::rules {\n")
 # `const KEY = 12;` (or 2.5, 6_000, 1e-6) of a source, as a C++ float.
 function(pursuit_number source key)
     string(REGEX MATCH "const ${key} = (-?[0-9_]+([.][0-9]+)?(e-?[0-9]+)?);" found "${${source}}")
@@ -256,9 +256,10 @@ endforeach()
 pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
 # 緊急配備 (B5): the kinds called in (the first MANHUNT_UNITS of BACKUP_KINDS), the units answering on the
 # radio and how long the radio stays up after the end.
-foreach(key MANHUNT_UNITS)
+foreach(key MANHUNT_UNITS HELI_SIGHT_MS)
     pursuit_number(directorTs ${key})
 endforeach()
+pursuit_object(directorTs CHECKPOINT_ROUTE CHECKPOINT_ROUTE)
 pursuit_numbers(directorTs RADIO_ACK_UNITS)
 pursuit_object(directorTs RADIO_CLEAR_MS RADIO_CLEAR_MS)
 pursuit_block(backupKinds directorTs BACKUP_KINDS "[" "]")
@@ -293,6 +294,10 @@ string(APPEND pursuitHeader "inline constexpr char STOP_LINE_NONE[] = \"${CMAKE_
 # ---- main.ts stopSite: how far from the car the street a pull-over is judged on may lie.
 read_rules(mainTs main)
 pursuit_number(mainTs STOP_SITE_REACH_M)
+pursuit_number(mainTs PURSUIT_NIGHT_FACTOR)
+# main.ts lineOfSight, which the helicopter's sight of the car takes (pursuitDirector.ts host.sight).
+pursuit_number(mainTs EYE_HEIGHT)
+pursuit_object(mainTs SIGHT_LINE SIGHT_LINE)
 # main.ts radioVoice's speechSynthesis line (the Mac speaks the radio with AVSpeechUtterance).
 pursuit_object(mainTs RADIO_FALLBACK RADIO_FALLBACK)
 if(NOT mainTs MATCHES "u[.]rate = RADIO_FALLBACK[.]rate;[ \r\n]+u[.]volume = RADIO_FALLBACK[.]volume;")
@@ -313,9 +318,66 @@ string(APPEND pursuitHeader "inline constexpr float DOOR_CAR[] = {${CMAKE_MATCH_
 
 # ---- pursuitScene.ts
 pursuit_object(pursuitSceneTs HELI HELI)
-foreach(key ROTOR_HZ SPOT_RADIUS STILL_HEADING_SQ RADIO_LINES)
+foreach(key ROTOR_HZ SPOT_RADIUS STILL_HEADING_SQ RADIO_LINES TAIL_ROTOR_RATIO)
     pursuit_number(pursuitSceneTs ${key})
 endforeach()
+# 段階 3 (B6): how the helicopter comes and goes and its lamps, where the 検問's pieces stand and the zone it
+# ends in, and the officer's wave of the light.
+pursuit_object(pursuitSceneTs HELI_FLIGHT HELI_FLIGHT)
+pursuit_object(pursuitSceneTs HELI_LAMPS HELI_LAMPS)
+pursuit_object(pursuitSceneTs CHECKPOINT_LAYOUT CHECKPOINT_LAYOUT)
+pursuit_object(pursuitSceneTs BATON_WAVE BATON_WAVE)
+pursuit_object(pursuitSceneTs BATON_GRIP BATON_GRIP)
+if(NOT pursuitSceneTs MATCHES "baton[.]rotation[.]set[(]Math[.]PI, 0, 0[)];")
+    message(FATAL_ERROR "Checkpoint.place in pursuitScene.ts no longer turns the light half round about x in the hand")
+endif()
+# The 検問's board (signTexture): its picture's layout, its two colours and its words, top to bottom.
+pursuit_object(pursuitSceneTs SIGN_ART SIGN_ART)
+string(REGEX MATCH "const SIGN_INK = [{] ground: \"#([0-9a-f]+)\", red: \"#([0-9a-f]+)\" [}] as const;" found "${pursuitSceneTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SIGN_INK from pursuitScene.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned SIGN_INK_ground = 0x${CMAKE_MATCH_1}u;\n"
+    "inline constexpr unsigned SIGN_INK_red = 0x${CMAKE_MATCH_2}u;\n")
+string(REGEX MATCH "const SIGN_WORDS = \"([^\"]+)\";" found "${pursuitSceneTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read SIGN_WORDS from pursuitScene.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr char SIGN_WORDS[] = \"${CMAKE_MATCH_1}\";\n")
+# The rotor's tone (spatialAudio.ts ROTOR_TONE_HZ, low-passed at SIREN_CUTOFF_HZ.rotor).
+pursuit_number(spatialAudioTs ROTOR_TONE_HZ)
+if(NOT spatialAudioTs MATCHES "f[.]setValueAtTime[(]ROTOR_TONE_HZ, t[)];")
+    message(FATAL_ERROR "scheduleSiren in spatialAudio.ts no longer plays the rotor at ROTOR_TONE_HZ")
+endif()
+
+# ---- officer.ts and human.ts: the 夏服's months (dressFor), the joints' pivots (human.ts PIVOTS: each relative
+# to the joint it hangs from, the left side's; the right is mirrored in x) and how a person standing holds them.
+read_rules(officerTs world/officer)
+pursuit_object(officerTs SUMMER_MONTHS SUMMER_MONTHS)
+# The parts a foot officer always shows (BASE_FOOT) and the one-skin bodies among the parts (BODIES), as
+# OFFICER_ string arrays (the dresses' own parts are police.glb's extras, read with the model).
+foreach(list BASE_FOOT BODIES)
+    pursuit_block(block officerTs ${list} "[" "]")
+    string(REGEX MATCHALL "\"[A-Za-z]+\"" names "${block}")
+    set(rest "${block}")
+    foreach(name IN LISTS names)
+        string(REPLACE "${name}" "" rest "${rest}")
+    endforeach()
+    if(NOT names OR NOT rest MATCHES "^[ \r\n,]*$")
+        message(FATAL_ERROR "Cannot read all of ${list} in officer.ts, left: ${rest}")
+    endif()
+    string(REPLACE ";" ", " names "${names}")
+    string(APPEND pursuitHeader "inline constexpr std::string_view OFFICER_${list}[] = {${names}};\n")
+endforeach()
+read_rules(humanTs world/human)
+foreach(joint shoulder elbow hip knee ankle)
+    string(REGEX MATCH "\n  ${joint}: [[](-?[0-9.]+), (-?[0-9.]+), (-?[0-9.]+)[]]," found "${humanTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read PIVOTS.${joint} from human.ts")
+    endif()
+    string(APPEND pursuitHeader "inline constexpr float PIVOT_${joint}[] = {${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}};\n")
+endforeach()
+pursuit_object(humanTs STANDING STANDING)
 
 # ---- arrestStory.ts
 foreach(key PANEL_MS LONG_MS)

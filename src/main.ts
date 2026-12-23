@@ -2712,13 +2712,15 @@ async function main(): Promise<void> {
   // Who can really see the car: a ray from the eye through the fixed colliders (terrain, buildings,
   // the landmarks' walls) to the car's middle, stopping short of the car itself.
   const EYE_HEIGHT = 1.5;
+  /** The ray aims this far (m) above the car's place, sees anything nearer than `near`, and stops `short` of it. */
+  const SIGHT_LINE = { target: 0.6, near: 3, short: 2.5 } as const;
   const lineOfSight = (from: Vector3, to: Vector3): boolean => {
     const o = { x: from.x, y: from.y + EYE_HEIGHT, z: from.z };
-    const d = { x: to.x - o.x, y: to.y + 0.6 - o.y, z: to.z - o.z };
+    const d = { x: to.x - o.x, y: to.y + SIGHT_LINE.target - o.y, z: to.z - o.z };
     const length = Math.hypot(d.x, d.y, d.z);
-    if (length < 3) return true;
+    if (length < SIGHT_LINE.near) return true;
     const ray = new RAPIER.Ray(o, { x: d.x / length, y: d.y / length, z: d.z / length });
-    return world.castRay(ray, length - 2.5, true, FIXED_ONLY, GROUND_QUERY_GROUPS) === null;
+    return world.castRay(ray, length - SIGHT_LINE.short, true, FIXED_ONLY, GROUND_QUERY_GROUPS) === null;
   };
   pedestrians.lineOfSight = lineOfSight;
   // The opening drive is set once the car stands on its street.
@@ -6715,6 +6717,8 @@ async function main(): Promise<void> {
   let playerThrottle = 0;
   /** How far (m) from the car the street a pull-over is judged on may lie. */
   const STOP_SITE_REACH_M = 15;
+  /** The night factor past which the pursuit is at night (the helicopter's searchlight, the 検問's lamps). */
+  const PURSUIT_NIGHT_FACTOR = 0.35;
   /** The police radio's line through speechSynthesis (no spatial voice): a little quicker and quieter. */
   const RADIO_FALLBACK = { rate: 1.1, volume: 0.6 } as const;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
@@ -6800,7 +6804,7 @@ async function main(): Promise<void> {
       traffic.positions().filter((q) => q.distanceTo(p) < r).length,
     groundAt: (x, z) => groundY(x, z),
     sight: (from, to) => lineOfSight(from, to),
-    night: () => env.nightFactor > 0.35,
+    night: () => env.nightFactor > PURSUIT_NIGHT_FACTOR,
     month: () => tokyoDate(env.now()).m,
     place: () => [wardName === "—" ? "" : wardName, townName].filter(Boolean).join(" "),
     graph: () => roadGraph,
