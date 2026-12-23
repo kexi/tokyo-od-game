@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-24
+
+- **Update**: [運転経路の Worker](driving-route-worker-performance.md)。巡回のパトカーが、経路の見つからない行き先を返答のたびに頼み直していたのを、2 秒に 1 回にした
+
 ## 2026-12-23
 
 - **Update**: [運転経路の Worker](driving-route-worker-performance.md)。追跡の最後の 15 m の再計画を、毎フレームから目標が 2 m 動いた時だけに減らした（銀座の雨の夜でページの時間の 18 % だった）
