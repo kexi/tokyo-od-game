@@ -24,6 +24,10 @@ export type GraphicsSettings = {
   film: "off" | "on";
   /** 隙間の陰: the skylight kept off under cars, along walls, between things (contactShade.ts). */
   contactShade: "off" | "low" | "high";
+  /** 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade (streetBounce.ts). */
+  streetBounce: "off" | "on";
+  /** 明るさの自動調整: the exposure follows how bright the street in the picture is, by day (autoExposure.ts). */
+  autoExposure: "off" | "on";
   /** Shafts of sunlight between the buildings, lamps glowing in the haze and rain (streetAir.ts). */
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
@@ -129,6 +133,22 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
     options: [
       { value: "high", label: "graphics.high" },
       { value: "low", label: "graphics.low" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "streetBounce",
+    label: "graphics.streetBounce",
+    options: [
+      { value: "on", label: "graphics.on" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "autoExposure",
+    label: "graphics.autoExposure",
+    options: [
+      { value: "on", label: "graphics.on" },
       { value: "off", label: "graphics.off" },
     ],
   },
@@ -335,6 +355,8 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "high",
     contactShade: "high",
+    streetBounce: "on",
+    autoExposure: "on",
     streetAir: "high",
     lensFlare: "on",
     film: "on",
@@ -360,6 +382,8 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "high",
     contactShade: "high",
+    streetBounce: "on",
+    autoExposure: "on",
     streetAir: "high",
     lensFlare: "on",
     film: "on",
@@ -385,6 +409,8 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "light",
     bloom: "low",
     contactShade: "low",
+    streetBounce: "off",
+    autoExposure: "on",
     streetAir: "low",
     lensFlare: "off",
     film: "on",
@@ -410,6 +436,8 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     motionBlur: "off",
     bloom: "off",
     contactShade: "off",
+    streetBounce: "off",
+    autoExposure: "off",
     streetAir: "off",
     lensFlare: "off",
     film: "off",

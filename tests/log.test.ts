@@ -73,6 +73,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
   renderer_ready: { backend: "WebGPU", depth: "reversed", samples: 4, toneMap: "agx" },
   gpu_error: { error: "invalid shader" },
   grade_lut_failed: { error: "Error: x" },
+  auto_exposure_read_failed: { error: "Error: x" },
   gpu_device_lost: { reason: null, error: "device lost" },
   pipelines_compiled: { durationMs: 1840 },
   pipelines_skipped: { setting: "off" },
