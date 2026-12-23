@@ -411,6 +411,35 @@ struct Overlay::Painter {
         region({x - 103, y - 107, 206, 215}, Action::Camera);
     }
 
+    // The police radio (#police-radio, pursuitScene.ts radio): its title and latest lines, wrapped, the blue
+    // bar on its left, its bottom RADIO_PANEL_bottom above the window's as the Web's (just over the map).
+    // Why the HUD's left margin and not the Web's 12 px: the map and the location plate below and above it
+    // stand at the Mac's margin, and the panel lines up with them. The padding is the Mac plate's own.
+    void radioPanel(float left) {
+        namespace rules = pursuit::rules;
+        const float size = rules::RADIO_PANEL_fontSize;
+        const float width = std::min(rules::RADIO_PANEL_width, w - 2 * left);
+        constexpr float padX = 12, padY = 9;
+        const float lineHeight = std::round(size * 1.5f);
+        const float textWidth = width - 2 * padX - rules::RADIO_PANEL_border;
+        vector<string> lines;
+        for (const auto& said : game.police.radioLines)
+            for (auto& line : Canvas::breakLines(said, textWidth, size))
+                lines.push_back(std::move(line));
+        const float height = 2 * padY + lineHeight * float(lines.size() + 1) + 4;
+        const Rect r{left, h - rules::RADIO_PANEL_bottom - height, width, height};
+        plate(r, 12, .87f);
+        paint.rect({r.x, r.y + 6, rules::RADIO_PANEL_border, r.h - 12}, rules::RADIO_PANEL_blue);
+        const float x = r.x + padX + rules::RADIO_PANEL_border;
+        float y = r.y + padY + size;
+        paint.text(pursuit::text::radio_title, x, y, size, dim, Font::Strong, Start, textWidth);
+        y += lineHeight + 4;
+        for (const auto& line : lines) {
+            paint.text(line, x, y, size, white, Font::Normal, Start, textWidth);
+            y += lineHeight;
+        }
+    }
+
     void driving() {
         const bool pilot = game.automatic;
         const bool seat = game.camera == 1 && !game.walking;
@@ -481,6 +510,8 @@ struct Overlay::Painter {
             paint.border(r, blue ? rules::CHIP_BLUE : rules::CHIP_RED, 1, 2, 11);
             paint.text(chip, r.midX(), r.y + 26, 15, white, Font::Strong, Middle, width - 28);
         }
+        if (!game.police.radioLines.empty())
+            radioPanel(left);
         const float centerX = w * .5f;
         const float unit = std::min(121.f, (w - 550) / 4);
         const float row = bottom - 38;

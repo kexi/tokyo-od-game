@@ -1,6 +1,7 @@
-// 警察 (item ③): the pursuit after a violation a unit saw, and how it ends (src/game/pursuitDirector.ts with
-// main.ts book, startPursuit and the units' events of updatePatrol). The roadside scene is B7's: until then
-// a stop holds the car SHOT_PATROL_S, says what the case comes to and tickets it (knowledge/mac-police.md).
+// 警察 (item ③): the pursuit after a violation a unit saw, its 緊急配備 and radio, how it ends and the driver
+// identified after a getaway (src/game/pursuitDirector.ts with main.ts book, startPursuit and the units'
+// events of updatePatrol). The roadside scene is B7's: until then a stop holds the car SHOT_PATROL_S, says
+// what the case comes to and tickets it (knowledge/mac-police.md).
 #include "Game.hpp"
 #include "ParkingLaw.hpp"
 #include <algorithm>
@@ -140,7 +141,39 @@ bool Police::enforcing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
     // The Mac has no ticket dialog, arrest screen nor ひき逃げ chase yet (B7–B9): those stay false.
-    return pursuit::isEnforcing({engaged, chase || stop, false, false, false});
+    return pursuit::isEnforcing({engaged, chase || stop || identify, false, false, false});
+}
+bool Police::dealing() const {
+    const bool engaged = std::ranges::any_of(
+        units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
+    return engaged || chase || stop;
+}
+vector<Police::Siren> Police::sirens(const Traffic& traffic, Point listener, Point facing, Point velocity,
+                                     float now) const {
+    vector<Siren> heard;
+    for (const auto& u : units) {
+        // main.ts updatePolice: the siren with the lights, while pursuing (not while ticketing at the stop).
+        const bool sounding = u.state == State::pursuing && now >= u.lightsAt;
+        const auto* car = sounding ? carOf(traffic, u) : nullptr;
+        if (!car)
+            continue;
+        const Point to = car->pose.p - listener;
+        const float d = length(to);
+        const float factor =
+            pursuit::doppler(car->pose.p, heading(car->pose.yaw) * car->speed, listener, velocity);
+        // Where it sounds from across the view: its bearing's sine off the way the camera looks.
+        const float pan = d > 0 ? -dot(to, left(facing)) / d : 0.f;
+        heard.push_back(
+            {u.car, d, pursuit::sirenGain(d), pan, factor, pursuit::sirenHz(now - u.lightsAt) * factor});
+    }
+    std::ranges::sort(heard, {}, &Siren::distance);
+    return heard;
+}
+bool Police::identifyNow() {
+    if (!identify)
+        return false;
+    identify->left = 0;
+    return true;
 }
 void Police::holdStop(double seconds) {
     if (chase)
@@ -313,6 +346,13 @@ void Police::callout(Game& game, const Unit& unit) {
 
 void Police::direct(Game& game, float dt) {
     const float now = game.seconds;
+    // pursuitDirector.ts finish and escaped's setTimeout: the radio's panel goes some seconds after the end.
+    // Why game seconds and not the clock's: a pause holds the pursuit, and the panel with it.
+    const bool radioDone = radioClearAt && now >= *radioClearAt;
+    if (radioDone) {
+        radioLines.clear();
+        radioClearAt.reset();
+    }
     // policePatrol.ts update's events: an unmarked car's beacon up after its tail (the pursuit shows then),
     // and the loudspeaker every CALLOUT_EVERY once the lights are on.
     for (auto& unit : units) {
@@ -332,6 +372,7 @@ void Police::direct(Game& game, float dt) {
         updateStop(game, dt);
     else if (chase)
         updateChase(game, dt);
+    updateIdentify(game, dt);
 }
 
 void Police::updateChase(Game& game, float dt) {
@@ -402,15 +443,112 @@ void Police::updateChase(Game& game, float dt) {
             return;
         if (event.type == pursuit::Event::Type::fleeing)
             fleeing(game);
-        else if (event.type == pursuit::Event::Type::stage) {
-            // 緊急配備 and the helicopter come with B5 and B6: the stage is logged alone.
-            const TraceResume scope(chase->span);
-            log("pursuit_stage", {{"pursuitStage", event.stage}});
-        } else {
+        else if (event.type == pursuit::Event::Type::stage)
+            onStage(game, event.stage);
+        else {
             finish(game, event.end);
             return;
         }
     }
+    updateRadio(game);
+}
+
+void Police::onStage(Game& game, int stage) {
+    const TraceResume scope(chase->span);
+    if (stage != 2) {
+        // The helicopter and the 検問 come with B6: stage 3 is logged alone.
+        log("pursuit_stage", {{"pursuitStage", stage}});
+        return;
+    }
+    // 緊急配備: the first MANHUNT_UNITS of BACKUP_KINDS where spawnPatrol finds a spot, each with what the
+    // lead saw, pursuing toward where the car was last seen. Apart from MAX_PATROLS, as main.ts spawnUnit
+    // never asks it. Why copies and no reference across the spawn: it grows units and the traffic's cars.
+    const auto* lead = unit(chase->lead);
+    const vector<int> seen = lead ? lead->seen : vector<int>{};
+    const Point target = chase->lastSeen;
+    const auto user = game.trafficPlayer();
+    const World world{*game.city, game.traffic, user, game.seconds};
+    int called = 0;
+    for (size_t i = 0; i < size_t(MANHUNT_UNITS) && i < std::size(BACKUP_KINDS); ++i) {
+        const auto kind = kindNamed(BACKUP_KINDS[i]);
+        const auto id = kind ? spawnPatrol(world, *kind) : std::nullopt;
+        if (!id)
+            continue;
+        auto& backup = *unit(*id);
+        backup.seen = seen;
+        join(game.traffic, backup, target, game.seconds);
+        chase->unitIds.push_back(*id);
+        ++called;
+    }
+    chase->radio.push_back(pursuit::text::fill(text::radio_dispatch, {{"place", game.address}}));
+    for (const float n : RADIO_ACK_UNITS)
+        chase->radio.push_back(pursuit::text::fill(text::radio_ack, {{"n", std::to_string(int(n))}}));
+    game.say(text::notify_manhunt, true, 5);
+    log("pursuit_stage", {{"pursuitStage", stage}, {"backupUnits", called}});
+}
+
+void Police::join(Traffic& traffic, Unit& unit, Point target, float now) {
+    unit.state = State::pursuing;
+    unit.managed = true;
+    unit.releasedAt.reset();
+    unit.target = target;
+    unit.lightsAt = now;
+    unit.lastCallout = now;
+    // The cruise spawnPatrol gave it is dropped (driver.cancelPlanning): the pursuing branch of update plans
+    // its way to the target on its next turn.
+    unit.cruiseTarget.reset();
+    unit.replan = false;
+    unit.stuckAt.reset();
+    unit.blockedFor = unit.countedWait = 0;
+    unit.chaseAt = 0;
+    unit.chaseGoal.reset();
+    unit.chaseShort = false;
+    if (auto* car = carOf(traffic, unit)) {
+        car->guide = Guidance{};
+        car->routeOffset = {};
+        // Lit from this step, as update would light it on the next (the Web's lightsOn is read, not set).
+        car->beacons = car->emergency = true;
+    }
+}
+
+void Police::updateRadio(Game& game) {
+    auto& c = *chase;
+    const float now = game.seconds;
+    const bool due = !c.radio.empty() && now - c.radioAt >= RADIO_GAP_S;
+    if (!due)
+        return;
+    string line = std::move(c.radio.front());
+    c.radio.erase(c.radio.begin());
+    c.radioAt = now;
+    showRadio(game, std::move(line));
+}
+
+void Police::showRadio(Game& game, string line) {
+    // main.ts radioVoice's speechSynthesis line, the Mac's AVSpeechUtterance (no spatial voice).
+    game.speak({line, RADIO_FALLBACK_volume, RADIO_FALLBACK_rate, 1});
+    radioLines.push_back(std::move(line));
+    while (radioLines.size() > size_t(RADIO_LINES))
+        radioLines.erase(radioLines.begin());
+}
+
+void Police::updateIdentify(Game& game, float dt) {
+    if (!identify || chase || stop)
+        return;
+    identify->left -= dt;
+    if (identify->left > 0)
+        return;
+    const Identify named = std::move(*identify);
+    identify.reset();
+    const auto kind = pursuit::laterDisposal(caseOf(game, named.records));
+    game.say(text::notify_identified, true, 6);
+    const TraceResume scope(named.span);
+    log("pursuit_identified",
+        {{"laterKind", kind == pursuit::Later::laterArrest ? "laterArrest" : "laterVisit"},
+         {"ticketIds", idsOf(named.records)}});
+    // The story of the visit or the arrest comes with B8; a grave case is caught now all the same.
+    if (kind == pursuit::Later::laterArrest)
+        for (const int id : named.records)
+            game.cite(id, Ticket::Detector::Patrol);
 }
 
 void Police::fleeing(Game& game) {
@@ -471,16 +609,25 @@ void Police::finish(Game& game, pursuit::End end) {
         criminal(game, records, text::procedure_fled, "procedure.fled", c.span);
     const auto* lead = unit(c.lead);
     const Kind leadKind = lead ? lead->kind : Kind::patrol;
+    const float now = game.seconds;
     if (end == pursuit::End::escaped) {
-        // The plate was read: the offences come as notices, and the units go back on patrol.
+        // The plate was read: the offences come as notices, the units go back on patrol, and the driver is
+        // named IDENTIFY_S.plain later (the Mac has no Y to post it: never IDENTIFY_S.posted).
         for (const int id : records)
             game.noticeTicket(id, Ticket::Detector::Patrol);
         for (const int id : c.unitIds)
             if (auto* u = unit(id))
                 giveUp(game.traffic, *u);
+        showRadio(game, text::radio_lost);
+        radioClearAt = now + RADIO_CLEAR_MS_lost / 1000;
         game.say(escapedKey(leadKind), true, 6);
+        identify = Identify{IDENTIFY_S_plain, records, c.esc.stage, c.span};
         return;
     }
+    // The radio says no more of what was waiting: the car stopped.
+    c.radio.clear();
+    showRadio(game, text::radio_caught);
+    radioClearAt = now + RADIO_CLEAR_MS_caught / 1000;
     chase = std::move(c);
     beginStop(game, end, fled, chase->esc.stage, chase->esc.elapsed, records);
 }

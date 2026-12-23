@@ -307,6 +307,35 @@ Air heliStation(Point car, Point forward, float ground, double t);
 // One step of the flight toward `desired`; returns the distance left.
 float stepHeli(Air& position, Air& velocity, Air desired, float dt);
 
+// ---------------------------------------------------------------- the siren (spatialAudio.ts,
+// spatialMath.ts)
+
+// The パトカー's 「ウー」 `t` seconds into its sounding: up from POLICE_SIREN.lowHz to highHz in riseS, back
+// down by cycleS, over and over (scheduleSiren's ramps).
+float sirenHz(double t);
+// Its level heard `distance` m off: LEVEL.siren × inverseGain(PLACE.siren) within the range, nothing past it
+// (Emitter.update's isHeard).
+float sirenGain(float distance);
+// f′/f of a source at `source` moving `sourceVelocity` (m/s) heard at `listener` moving `listenerVelocity`
+// (spatialMath.ts dopplerFactor, on the ground plane).
+float doppler(Point source, Point sourceVelocity, Point listener, Point listenerVelocity);
+// One siren's sound, sample by sample: the square wave at sirenHz × the Doppler factor through the low-pass
+// at SIREN_CUTOFF_HZ.tone (spatialAudio.ts siren's oscillator and BiquadFilterNode). Apart from Sound.cpp so
+// drive-tests can render it without an audio device.
+class SirenVoice {
+  public:
+    explicit SirenVoice(float sampleRate);
+    // The next sample (about ±1) and the clock on by one sample.
+    float next(float dopplerFactor);
+    // Seconds into the cycle.
+    double t = 0;
+
+  private:
+    float rate, phase = 0;
+    float b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
+    float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+};
+
 namespace text {
 // A ja.ts sentence with its {name}s filled in (i18n.t's interpolation).
 std::string fill(std::string_view sentence,
