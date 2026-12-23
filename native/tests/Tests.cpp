@@ -5490,6 +5490,17 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
                 "リプレイで見る shows the recording from that frame");
         game.action(Action::Back);
         require(game.screen == Screen::Road, "back from the replay goes to the road");
+        // From the title (タイトルへ keeps the recording): not offered, so 戻る cannot reach the road
+        // unstarted.
+        game.action(Action::Title);
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        require(game.screen == Screen::Review && !game.replayable(game.tickets[0]),
+                "a record opened on the title is not replayable");
+        game.action(Action::Back);
+        game.action(Action::Back);
+        game.action(Action::Start);
         // Over 1 日の終わり: not offered, and the action leaves the modal up.
         game.action(Action::NextDay);
         game.action(Action::Review);

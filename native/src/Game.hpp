@@ -540,8 +540,8 @@ struct Game {
     // The desktop kept the picture of the record of `key` (snapshot, so 違反の記録 draws it).
     void keptShot(const string& key);
     // リプレイで見る (main.ts openReview): the record was booked in this run and its moment is in the
-    // recording, and 違反の記録 is not over 1 日の終わり (whose 処分 a replay, left for the road, would
-    // skip).
+    // recording, and 違反の記録 is neither over 1 日の終わり (whose 処分 a replay, left for the road, would
+    // skip) nor opened on the title (whose replay would leave for the road without the start).
     bool replayable(const Ticket& record) const;
     // The recording's frame リプレイで見る starts at: record::replayLeadMs before the record, not before the
     // first frame (main.ts: max(recorder.start, at - 6000)); none when it is not replayable.

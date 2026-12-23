@@ -1397,7 +1397,7 @@
                     "type": "boolean"
                   },
                   "replayable": {
-                    "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 not opened over 1 日の終わり. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
+                    "description": "リプレイで見る is offered: booked in this run, its moment still in the replay's last 24 s, and 違反の記録 opened neither over 1 日の終わり nor on the title. Then action replayRecord with the record's number (first plus its place on the page) opens the replay from 6 s before it.",
                     "type": "boolean"
                   }
                 },

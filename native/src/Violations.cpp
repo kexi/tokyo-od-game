@@ -359,9 +359,10 @@ void Game::keptShot(const string& key) {
                 t.snapshot = true;
 }
 bool Game::replayable(const Ticket& record) const {
-    // From the record over 1 日の終わり it would leave the modal for the road with its 処分 pending.
+    // From the record over 1 日の終わり it would leave the modal for the road with its 処分 pending, and from
+    // one opened on the title (タイトルへ keeps the recording) for the road without the start.
     const bool thisRun = record.session == Trace::id();
-    if (!thisRun || replay.empty() || dayEndOpen())
+    if (!thisRun || replay.empty() || dayEndOpen() || onTitle())
         return false;
     // main.ts: r.at within recorder.start … recorder.end. The last frame may be up to one step older
     // than a record booked just after it was taken.
