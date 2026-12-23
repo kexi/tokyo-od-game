@@ -378,9 +378,16 @@ void Game::photograph(const orbis::Site& site, int lane, float kmh) {
             return t.kind == photo.kind && t.status == Ticket::Status::Uncaught &&
                    seconds - t.seconds < orbis::rules::PHOTO_JOINS_MS / 1000;
         });
-        // Object.assign(open, photo, { context }): what it is and what it costs become the photo's; an
-        // uncaught record counts nothing yet, so the totals stay.
+        // Object.assign(open, photo, { context }): what it is and what it costs become the photo's, and so do
+        // the clock, the place and the point of the context, as commit stamps them; its moment and key stay
+        // (they are not of the photo). An uncaught record counts nothing yet, so the totals stay. Why not
+        // keep the run-up's place: that is up to 20 s back down the road, not where the camera took it.
         if (open != tickets.rend()) {
+            open->clock = recordClock(moment());
+            open->place = recordPlace(address, street);
+            const Geo geo = unproject(position());
+            open->lat = geo.lat;
+            open->lon = geo.lon;
             open->name = photo.name;
             open->points = photo.points;
             open->fine = photo.fine;

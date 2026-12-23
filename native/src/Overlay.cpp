@@ -1019,7 +1019,9 @@ struct Overlay::Painter {
         if (ui.dayEndShown)
             return;
         ui.dayEndShown = true;
+        // The post's lines as drawn, so a test without a screen reads which way each notice came.
         log("day_end_drawn", {{"sanction", sanctionName(game.pending.kind)},
+                              {"mail", mailLines(game.pending.any())},
                               {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                  std::chrono::steady_clock::now() - began)
                                                  .count()}});

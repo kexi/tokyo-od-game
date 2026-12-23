@@ -36,6 +36,10 @@ verified:
       by: "process:drive-tests checkPhotographs・checkRealPhotographs、ctest api-orbis（走り込みと orbisFlash）、--replay での撮影の再現、just check-mac-orbis（白・赤の窓と画面の閃光の画素）、ctest 全 28 件",
       at: 2026-12-23T00:00:00Z,
     }
+  - {
+      by: "process:drive-tests checkPhotographs（引き継ぎの場所、Overlay::draw の orbis_flash_drawn、day_end_drawn の mail、記録の保存と読み戻し）、just check-mac-orbis の orbis_flash_drawn の検査",
+      at: 2026-12-24T00:00:00Z,
+    }
 ---
 
 # Mac 版のオービス
@@ -134,13 +138,20 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 ### 04-3 で確かめたこと（2026-12-23）
 
 - drive-tests の checkPhotographs（合成の 2 車線の道、制限 50、2 km の装置）: 85 km/h で車線 1 を通ると撮影 1 回・車線 1・記録 1 件（出頭通知、検知者 orbis、6 点・反則金なし・刑事）、`record.points` は 0 で `pendingPoints` が 6、`orbis_fired` が記録の key を持つ、判子が出る。15 秒以内のもう一度は撮らず、16 秒後は撮って 2 件目。日の終わりに 2 件とも郵便で届いて検挙になり 12 点。翌日へ送ると撮影数・クールダウン・ストロボが消える。窓は車線 0 だけ光り、Frame に ID と車線で載り、0.42 秒で消える。79 km/h、逆向き、対向の半分、判定 OFF、徒歩、タクシー、床版の装置の線を地上でまたぐ、ではどれも撮らない。未検挙の速度超過の記録があれば 1 件のまま撮影の内容（6 点、撮影の速度、出頭通知）になり、その 20 秒以内のもう一度の撮影は記録を作らない。検挙済みなら変えず `violationId` が null。色（白・赤・休止）、グローの不透明度、閃光の 0.95 → 0、止めの並び、グローの位置がモデルの窓の前 0.15 m。
-- checkRealPhotographs: 第二京浜（4204247709）の 15 m 手前から 95 km/h で撮る。羽田線（5658394129、床版、制限 60）は 95 では撮らず 101 で撮る。
+- checkRealPhotographs: 第二京浜（4204247709）の 15 m 手前から 95 km/h で撮り、85 km/h（アクセルを離す）では撮らない（制限は標識の 50 でなく法定の 60。50 なら 85 は 35 超過で撮られる）。羽田線（5658394129、床版、制限 60）は 95 では撮らず 101 で撮る。
 - checkStood: 第二京浜の街で、車線 0 の閃光は ID で引いた 1 つの窓だけを白くし、無い ID の閃光は何も光らせない。
 - api-orbis: 第二京浜の門型の 40 m 手前に `speedKmh` 85 で着いてアクセルを踏むと 1.6 秒で撮られる（97 km/h、制限 60、車線 0、`durationUs` 約 200）。記録は 1 件で `by` orbis・`status` notice・6 点、`pendingPoints` 6。止まって 2 秒後も撮影数 1・`flash` null。`orbisFlash` の 4 ティック後に `flash` 0.05〜0.2、記録は増えない。最後に `newDay` で日を終えると `pendingPoints` 0・`points` 6・`lastTicket` は `caught` / `orbis`（`violation_cited` の `via` が `post`）。応答とログ（`orbis_fired`）がスキーマに合い、`--replay` で同じ撮影（同じ装置・車線・速度・key）が再現する。
 - `just check-mac-orbis`（Metal、第二京浜の中央の車線の窓を 3 m 手前から）: 白 夜 (0.960, 0.963, 0.970)・昼 (0.906, 0.910, 0.918)、赤（t 0.4）夜 (0.939, 0.196, 0.116)・昼 (0.871, 0.131, 0.087)、休止は 04-2 と同じ。30 m 手前のゲームの視点で閃光の中心の輝度は夜 0.856（無しでは 0.30）、隅は閃光の無いときと同じ 0.143。broken の値: CSS の外側の止めを 1 つの正規表現の 10 番目以降のグループで読んでいた時（CMake の正規表現は 9 グループまで。読めずに位置 0・不透明度 0 になった）は、中心 0.32・隅 0.64 で閃光が裏返った。そのため読みを 2 つの正規表現に分け、止めが中心から並ぶことを単体テストで守る。
 - 撮った絵を目視: 白の窓、赤の窓、昼と夜の閃光（中心が白く 45% で淡い赤、隅は掛からない）とグロー（30 m 先の門型の窓の上の小さな赤い光）。
 - まだ確かめていないこと: 駒沢通りの東行き（4196797453）の制限が標識の 40 でなく法定の 60 になっている件（04-1）は直していない（撮る速さが 90 km/h になる）。走行記録の検知者の表示は 04-5。描画の前後の benchmark は取っていない（グローと閃光は光っている 0.42 秒だけ HUD に描き、ふだんの 1 フレームは変わらない）。
 - 1 日の終わりと違反の記録を撮って目視: 郵便の行「出頭通知書（速度違反自動取締装置で撮影）：速度超過（37km/h超過）／違反点数 6 点」が枠に収まり、違反の記録のカードに「検挙（オービス）」と内容「速度違反自動取締装置（オービス）で撮影: 97 km/h（制限 60 km/h）」。
+
+### 04-3 のレビュー対応（引き継ぎの場所・グローと郵便の検査、2026-12-24）
+
+- 訂正: 撮影が速度の判定の未検挙の記録を引き継ぐとき、Mac は区分・点数・制限・速度だけを書き換え、記録の時刻表示（`clock`）・場所（`place`）・緯度経度は走り込みの時点（最大 20 秒手前、97 km/h で約 540 m）のまま残していた。Web は `Object.assign(open, photo, { context })` で context を丸ごと撮影時のものにするので、`commit` と同じ式（`recordClock(moment())`・`recordPlace(address, street)`・`unproject(position())`）で入れ直した。記録の瞬間（`seconds`）と key は Web と同じく走り込みのまま。checkPhotographs が、25 m 手前で付けた記録の点が撮影後に装置の線から 5 m 以内になり、key と瞬間は変わらないことを確かめる。
+- HUD 層のグローと画面の閃光は、GPU なしの drive-tests で守る: 撮影の直後に `Overlay::draw` を HUD あり・なしで 2 回ずつ呼び、`orbis_flash_drawn` が 1 行だけ `glows` 1・`burst` true で出ることを確かめる。`just check-mac-orbis` も、閃光の撮影 2 枚（`burst-white-night` / `burst-white-day`）の `orbis_flash_drawn` に `glows` ≥ 1 と `burst` を要求する。閃光の画素だけでは、数 m のグローが消えても中心の白に紛れて落ちないため。broken の値: ログの `glows` を 0 にすると「The burst's frame must draw the strobe's glow」で止まる。
+- 1 日の終わりの郵便の行を `day_end_drawn` の `mail`（描いた行の並び）に出し、checkPhotographs が 2 枚の出頭通知とも `dayEnd.byOrbis` の文言で、`dayEnd.byPlate` が無いことを確かめる。ほかの画面のない検査からも郵便の中身を読めるようにするため。
+- 違反の記録の保存と読み戻し（`recordJson` → `recordFrom`）で、検知者 `orbis`・`orbisPortable` と出頭通知の状態がそのまま戻ることも確かめる。
 
 ### HUD に描く手間（`orbis_flash_drawn`）
 

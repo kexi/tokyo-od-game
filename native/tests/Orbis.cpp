@@ -5,7 +5,10 @@
 #include "Geometry.hpp"
 #include "LogCapture.hpp"
 #include "OrbisRules.hpp"
+#include "Overlay.hpp"
 #include "StreetRules.hpp"
+#include "Violations.hpp"
+#include "Wording.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -364,6 +367,14 @@ void checkPhotographs(const Catalog& catalog) {
                 "orbis_fired names the device, the lane and the record");
         require(logs.rows("violation_noticed").size() == 1, "the notice is logged");
         require(!game.stamps.empty(), "the photo stamps its violation as book() does");
+        // The history keeps who found it: an オービス's record, fixed or 可搬式, reads back as it was saved.
+        for (const auto by : {Ticket::Detector::Orbis, Ticket::Detector::OrbisPortable}) {
+            auto saved = photo;
+            saved.by = by;
+            const auto read = recordFrom(recordJson(saved));
+            require(read && read->by == by && read->status == Ticket::Status::Notice,
+                    "an オービス's record keeps its detector and its notice through the history");
+        }
 
         // Within the cooldown the same device keeps still; after it, it fires again on a record of its own.
         driveUp(game, site, 1, over + 5);
@@ -381,6 +392,18 @@ void checkPhotographs(const Catalog& catalog) {
                                      return t.status == Ticket::Status::Caught;
                                  });
         require(isDelivered, "the day's end delivers the photos' notices and counts their points");
+        // The post says each came from the オービス's photo, not from the plate (dayEnd.byOrbis).
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        const auto drawn = logs.rows("day_end_drawn");
+        const auto& mail = drawn.empty() ? Json::array() : drawn.back().at("mail");
+        const auto says = [&](const char* how) {
+            return std::ranges::count_if(mail, [&](const Json& line) {
+                return line.get<std::string>().find(how) != std::string::npos;
+            });
+        };
+        require(says(words::dayEnd_byOrbis) == 2 && says(words::dayEnd_byPlate) == 0,
+                "1 日の終わり's post names the オービス for both notices, not the plate");
         game.action(Action::NextDay);
         require(game.orbisWatch.shots == 0 && game.orbisWatch.fired.empty() &&
                     game.orbisWatch.flashes.empty() && !game.orbisWatch.last,
@@ -396,6 +419,19 @@ void checkPhotographs(const Catalog& catalog) {
         const auto frame = game.frame();
         require(frame.flashes.size() == 1 && frame.flashes[0].site == site.id && frame.flashes[0].lane == 0,
                 "the frame carries it by the device's id and lane");
+        // The HUD draws the lit window's glow and the screen's burst, with the HUD shown or not (the glow is
+        // the scene's on the Web, the burst a page over everything), and logs them once a burst.
+        for (const bool hud : {true, false}) {
+            LogCapture logs;
+            game.prefs.hud = hud;
+            Overlay ui;
+            ui.draw(game, 1920, 1080);
+            ui.draw(game, 1920, 1080);
+            const auto drawn = logs.rows("orbis_flash_drawn");
+            require(drawn.size() == 1 && drawn[0].at("glows") == 1 && drawn[0].at("burst") == true,
+                    "the photo's frame draws one glow and the burst, logged once");
+        }
+        game.prefs.hud = true;
         run(game, FLASH_MS / 1000 + .05f);
         require(game.orbisWatch.flashes.empty() && game.frame().flashes.empty(),
                 "and lets it go after 0.42 s");
@@ -449,6 +485,7 @@ void checkPhotographs(const Catalog& catalog) {
         driveUp(game, site, 1, over + 5, 25);
         const int id = game.commit(speedTicket(10, false), law::speedCooldownMs / 1000);
         require(id > 0, "an open record of the run-up");
+        const auto runUp = game.tickets.front();
         LogCapture logs;
         run(game, 1.5f);
         require(game.orbisWatch.shots == 1 && game.tickets.size() == 1, "the photo takes it over");
@@ -457,6 +494,13 @@ void checkPhotographs(const Catalog& catalog) {
                     taken.by == Ticket::Detector::Orbis && taken.points == 6 && taken.speedKmh > over,
                 "at the speed the camera measured, by post");
         require(game.record.points == 0, "and counts nothing yet");
+        // The context is the photo's (Object.assign's { context }): its point is at the camera's line, not
+        // 25 m back where the speed check booked it; its moment and key stay the run-up's.
+        const auto at = project(taken.lon, taken.lat);
+        const auto booked = project(runUp.lon, runUp.lat);
+        require(distance(at, site.line) < 5 && distance(booked, site.line) > 15,
+                "the record's point becomes the camera's");
+        require(taken.key == runUp.key && taken.seconds == runUp.seconds, "its key and moment stay");
         const auto fired = logs.rows("orbis_fired");
         require(fired.size() == 1 && fired[0].at("violationId") == taken.key, "orbis_fired names it");
         // Past this device's cooldown but within the speed check's 20 s: the record it took over still holds
@@ -525,20 +569,24 @@ void checkPhotographs(const Catalog& catalog) {
     require(catalog.orbisKit.lensCentre[2] > 0, "the window faces the traffic (+Z)");
 }
 
-// The real devices fire as police.json places them: 第二京浜's at 95 km/h (limit 50), 羽田線's on its deck
-// not at 95 but at 101 (limit 60, 40 over on the expressway).
+// The real devices fire as police.json places them: 第二京浜's at 95 km/h but not at 85 (limit 60, the
+// legal one; 85 would be 35 over a 50), 羽田線's on its deck not at 95 but at 101 (limit 60, 40 over on the
+// expressway).
 void checkRealPhotographs(const Catalog& catalog) {
-    const auto fires = [&](const City& city, std::int64_t id, float kmh) {
+    const auto fires = [&](const City& city, std::int64_t id, float kmh, bool coasting = false) {
         const auto& fixed = city.orbis.fixed;
         const auto site = std::find_if(fixed.begin(), fixed.end(), [&](const Site& s) { return s.id == id; });
         require(site != fixed.end(), "the device is placed");
         Game game(catalog, city);
         driveUp(game, *site, 0, kmh, 15);
+        if (coasting)
+            game.keys.throttle = 0;
         run(game, 1);
         return game.orbisWatch.shots == 1;
     };
     const City keihin(catalog, project(139.7024, 35.58212), Survey{}, 780, 1);
     require(fires(keihin, 4204247709LL, 95), "第二京浜's gantry takes 95 km/h");
+    require(!fires(keihin, 4204247709LL, 85, true), "but not 85: its limit is 60");
     const City haneda(catalog, project(139.74611, 35.5793), Survey{}, 780, 1);
     require(!fires(haneda, 5658394129LL, 95), "羽田線's does not take 95 km/h");
     require(fires(haneda, 5658394129LL, 101), "but takes 101");

@@ -57,6 +57,12 @@
       "enum": ["none", "suspension", "revocation"],
       "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
     },
+    "mail": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "description": "day_end_drawn: the post's lines as drawn (a 出頭通知書 each with how it was found, the 行政処分's notice, or nothing came)."
+    },
     "suspendedDays": {
       "type": "integer",
       "minimum": 0,
@@ -898,7 +904,7 @@
       "type": "boolean"
     },
     "speedKmh": {
-      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded).",
+      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded); orbis_fired: the speed photographed, rounded.",
       "type": "integer",
       "minimum": 0
     },
@@ -2145,11 +2151,6 @@
       "type": "integer",
       "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs)."
     },
-    "speedKmh": {
-      "type": "integer",
-      "minimum": 0,
-      "description": "orbis_fired: the speed photographed, rounded."
-    },
     "limitKmh": {
       "type": "integer",
       "minimum": 0,
@@ -2255,7 +2256,8 @@
       "properties": {
         "event": { "enum": ["warp_landed"] },
         "level": { "const": "info" },
-        "kind": { "enum": ["street", "expressway"] }
+        "kind": { "enum": ["street", "expressway"] },
+        "lane": { "enum": ["left", "right"] }
       },
       "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw", "durationUs"]
     },
@@ -2340,7 +2342,7 @@
     },
     {
       "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
-      "required": ["sanction", "durationUs"]
+      "required": ["sanction", "mail", "durationUs"]
     },
     {
       "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },
