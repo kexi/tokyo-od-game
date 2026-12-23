@@ -6707,6 +6707,8 @@ async function main(): Promise<void> {
   let playerThrottle = 0;
   /** How far (m) from the car the street a pull-over is judged on may lie. */
   const STOP_SITE_REACH_M = 15;
+  /** The police radio's line through speechSynthesis (no spatial voice): a little quicker and quieter. */
+  const RADIO_FALLBACK = { rate: 1.1, volume: 0.6 } as const;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
   const stopSite = (): StopSite => {
     const p = vehicle.position();
@@ -6838,8 +6840,8 @@ async function main(): Promise<void> {
       }
       const u = localUtterance(i18n.t(key, params));
       if (!u) return;
-      u.rate = 1.1;
-      u.volume = 0.6;
+      u.rate = RADIO_FALLBACK.rate;
+      u.volume = RADIO_FALLBACK.volume;
       speechSynthesis.speak(u);
     },
     rotor: (on, anchor) => audio.spatial.siren(pursuitScene.heli, on, anchor, "rotor"),

@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の警察（追跡・路肩の停止・物語・行政処分の規則の移植）
-description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
+description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。B5 では段階 2 の緊急配備（応援 2 台）・警察無線・パトカーのサイレン・逃げ切った後の特定（120 秒）を入れた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
 tags: [traffic-law, i18n, testing, logging, audio]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -33,6 +33,10 @@ verified:
       by: "process:drive-tests checkChase（直線の検査道路）、ctest police-chase-api（police-stop.jsonl・police-flee.jsonl のログの順と再生の一致）、Metal の撮影（追跡チップ・覆面の灯・記録画面・1 日の終わりの郵便）",
       at: 2026-12-23T00:00:00Z,
     }
+  - {
+      by: "process:drive-tests checkSiren・checkManhunt（同梱道路）、ctest police-chase-api（police-flee.jsonl の 2 回目の走行）、Metal の撮影（無線の欄・応援の灯）",
+      at: 2026-12-23T00:00:00Z,
+    }
 sources:
   - { resource: src/game/pursuitEscalation.ts }
   - { resource: src/game/pursuitLaw.ts }
@@ -62,6 +66,8 @@ sources:
   - { resource: native/tests/police-stop.jsonl }
   - { resource: native/tests/police-flee.jsonl }
   - { resource: src/game/spatialAudio.ts }
+  - { resource: src/game/spatialMath.ts }
+  - { resource: native/src/Sound.cpp }
 ---
 
 # Mac 版の警察
@@ -364,3 +370,79 @@ Game::spoken（1 件で上書き）を Speech の列（文・音量・速さ・�
   - 体当たりの後、字幕は toast.rammed で終わる（同じ更新の事故の行に続く）。
 - Escalation（pursuitEscalation.ts の写し）は変えていない。道路から離れた場合の扱いは、渡す最寄りの距離（PoliceChase.cpp updateChase）で行う。
 - 撮影（Metal、後方視点）: 追跡チップ（赤と青の縁の点滅）と後ろから来るパトカー、6 秒後に灯を上げた覆面（グリルの赤色灯）、記録画面の「後日、出頭の通知が届きます」の 2 行と「罰金（刑事手続）」、1 日の終わりのポストの「出頭通知書（ナンバーから特定）」2 行と「2 件（検挙 2 件・未検挙 0 件）」。記録画面と 1 日の終わりは、違反のスタンプが消えてから（`until /stamp/live eq 0`）撮った（スタンプが重なると状態の行が読めないため）。
+
+## B5: 緊急配備（応援 2 台）・警察無線・サイレン・段階ごとの逃げ切り・逃げ切った後の特定
+
+Web の pursuitDirector.ts の onStage（段階 2）・updateRadio・finish と escaped の無線・updateIdentify・debugIdentifyNow、policePatrol.ts の join、spatialAudio.ts の siren（パトカーの「ウー」）と spatialMath.ts の dopplerFactor を移した。ヘリと検問（段階 3）は B6、特定の後の物語は B8。
+
+### 緊急配備（Police::onStage、段階 2）
+
+- 逃走中で追跡開始から STAGE_AT.2（30 秒）に達した更新で、BACKUP_KINDS の先頭 MANHUNT_UNITS 種（白バイ・パトカー）を B3 の spawnPatrol で出す。場所は巡回車と同じ（自車から SPAWN.nearM〜farM＝250〜450 m の道の中点、SPAWN_TRIES＝4 回まで選び直す）。計画は「200〜450 m」と書いていたが、Web の spawnUnit は policePatrol.ts spawn（SPAWN の 250〜450 m）を使うので、それに合わせた。MAX_PATROLS の枠は見ない（main.ts spawnUnit が見ないのと同じ）。ふだんの巡回の出現は今までどおり units の数で MAX_PATROLS を見るので、応援がいる間は新しい巡回車が出にくい（Web も同じ）。
+- 出た車は先頭車の seen を写して join する: pursuing・managed・灯と呼びかけの時刻を今に、spawnPatrol が引いた巡回の経路と目的地を捨て（driver.cancelPlanning に当たる）、追跡の分岐が次の番で lastSeen への経路を引く。灯は同じ更新から点ける（Web の lightsOn は状態から読む値で、Mac の update は次の更新で点けるため）。応援の police_spawn・police_route は追跡の span の下に出る。応援には patrol_pursuit を出さない（Web の join は出さない）。
+- 無線の列に radio.dispatch（{place} は Game::address）と radio.ack（{n} は RADIO_ACK_UNITS の 12・7）を積み、字幕 notify.manhunt、ログ `pursuit_stage` に `backupUnits`（出た台数。場所が無ければ 0〜1）を足した（Mac 独自のキー）。段階 3 はログだけ（B6）。
+- 応援の車が lastSeen に着くまでは長い。保存されていない同梱道路の丸の内二丁目では、250〜450 m 先に出た 2 台への経路が 1100〜1500 m（一方通行と中央分離帯の回り道）で、赤信号の 65 m 手前から EMERGENCY_CREEP_KMH（15 km/h）で徐行する（B3 の speedFor、autoDriver.ts と同じ）ので、75 秒で 160 m まで寄った（API で 5 秒ごとに state を読んだ）。
+
+### 警察無線（Police::updateRadio・showRadio）
+
+- 追跡の列から RADIO_GAP_S（4.5 秒）に 1 件ずつ取り出し、画面左の欄（pursuitScene.ts radio）に足して読み上げの列に入れる。欄は最新の RADIO_LINES（3）行を残す。読み上げは main.ts radioVoice の speechSynthesis の側（RADIO_FALLBACK の rate 1.1・volume 0.6）。Web の voice.enabled の側（PCM の声を自車の位置から）は Mac に無い。
+- 追跡の終わりに、停止なら列を捨てて radio.caught（RADIO_CLEAR_MS.caught＝6 秒で欄を消す）、逃げ切りなら radio.lost（RADIO_CLEAR_MS.lost＝8 秒）。Web の消去は setTimeout（実時間）だが、Mac はゲーム秒で数える（一時停止で追跡も止まるので、欄も一緒に止める）。Web と同じく、消す予定は後から来た行で取り消さない。
+- 欄（Overlay.cpp radioPanel）: 見出し radio.title（先頭の 📻 は atlas_text が落とす）・「演出」を含む、文は CoreText で折り返す。下端は #police-radio の bottom（250 px）、幅 380 px、文字 12 px、左の縁の青と太さは style.css から読む。左は Web の 12 px でなく Mac の HUD の余白（28 px）にした（地図と地名の札がその余白に立ち、欄がそれとそろう）。下端 250 px は Mac の地図（下から 28 px・高さ 211 px）のすぐ上に来る。
+
+### 段階ごとの逃げ切り
+
+Escalation（B1、pursuitEscalation.ts）の逃げ切りの保持（ESCAPE_HOLD_S＝段階 1 は即時、2 は 25 秒、3 は 40 秒）はそのまま。B4 から updateChase は追跡の全車（unitIds）の最寄りの距離を渡しているので、応援を unitIds に足せば応援の距離も数える。1 台でも LOST_M（450 m）以内に戻ると lostFor が 0 に戻る。
+
+### 逃げ切った後の特定（Police::updateIdentify）
+
+- escaped で Identify（残り IDENTIFY_S.plain＝120 秒、事件の記録、段階、追跡の span）を作る。Y が無いので posted の 60 秒（IDENTIFY_S.posted）にはならない。
+- 追跡か停止がある間は数えない（pursuitDirector.ts updateIdentify）。0 になった更新で字幕 notify.identified、ログ `pursuit_identified`（`laterKind`・`ticketIds`、追跡の span の下）。laterDisposal が laterArrest（ARREST_KINDS か無免許を含む）なら全記録を Patrol で cite する。物語（後日の訪問・後日の逮捕）と、後日の逮捕の後の一日の終わりは B8。notify.identified の文は「Y の動画から」を含むが、Web も posted に関わらず同じ文を出すので、そのまま使った。
+- 逃げ切った更新の中で updateIdentify も走る（Web も updateChase の後に updateIdentify を呼ぶ）ので、作った直後の残りは 120 − その更新の秒数になる。API の police 操作の直後（更新なし）は 120 ちょうど。
+- 特定の待ちの間も enforcing（Web の busy）。ただし B4 で足した Mac 独自の拒否（自動運転・タクシー・自宅へ・車と歩行者）は、巡回車か追跡か停止が車に関わっている間（Police::dealing）だけにした。特定の待ちには離れる停止が無く、それらを 120 秒止める理由が無いため。Web が止める移動・復帰・ドア・タイトルへ・今日の運転を終える・判定は特定の待ちでも止める。
+
+### サイレン（Pursuit.hpp の sirenHz・sirenGain・doppler・SirenVoice、Police::sirens、Sound.cpp）
+
+- 鳴らすのは pursuing で灯が点いている車だけ（main.ts updatePolice の `p.state === "pursuing" && p.lightsOn`）。停止の ticketing と覆面の静かな尾行（灯を上げる前）は鳴らさない。Game::sirens が聞く位置（自車か歩行中の自分）と視点の向き（Game::viewAngle）と自車の速度を Police::sirens に渡し、近い順に返す。
+- 音程: POLICE_SIREN（450 Hz から riseS＝1.5 秒で 1200 Hz、cycleS＝2.6 秒で 450 Hz に戻る）。各車の周期は灯が点いた時刻から数える。ドップラーは spatialMath.ts dopplerFactor の式（SPEED_OF_SOUND・DOPPLER_MIN・MAX・DOPPLER_ON_TOP_M・DOPPLER_FLOOR）を地面の平面で移した（Web は高さも含む 3 次元。車どうしの高さの差は小さい）。
+- 音量: LEVEL.siren（0.14）× inverseGain（PLACE.siren の ref 20 m・rolloff 0.8）、range（900 m）より遠いと 0（Emitter.update の isHeard）。PannerNode の maxDistance は range の 4 倍なので届かない。計画は「900 m より先は増えも減りもしない」と書いていたが、Web は 0 にするので 0 にした（増えも減りもしないのは同じ）。
+- 音: 矩形波を SIREN_CUTOFF_HZ.tone（2400 Hz）の低域通過（Audio EQ Cookbook の 2 次、Q は WebAudio の既定の 1 dB）に通す SirenVoice を、Sound.cpp の音声スレッドが近い 2 台ぶん鳴らす（等パワーのパン。Web は HRTF の PannerNode）。音量は音量設定の 1/10 を掛け、走行音の音量（道路の外で 0）とは別にする（スタンプの音と同じ）。一時停止・消音・道路の画面の外（game.playing() が偽）では 0。2 台に絞った理由は Sound.cpp のコメント。
+- Web の車内の遮音・空気の吸収（air フィルタ）・HRTF は移していない（Mac に車内の音響が無い。拡声器と同じ扱い）。
+
+### API
+
+- `police` 操作に `identify`（true で特定の待ちを 0 にし、次の更新で特定する。待ちが無ければ `police_no_identify`）。
+- `state.police.radio` = { lines（欄の文、隠れているときは空）, queued（追跡の列に残る数）}、`state.police.identify` = { leftS } か null、`state.police.audio` = { sirens（鳴っている台数）, nearestM, hz（最寄りの音程 × ドップラー）}。音は撮れないので、鳴っている数と音程を状態で見る。
+- `enforcing` は特定の待ちも含む。
+
+### Web と違う所と理由
+
+| 所                   | Web                                                  | Mac                                                   | 理由                                                                    |
+| -------------------- | ---------------------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| 無線の欄を消す時刻   | setTimeout（実時間 6 秒・8 秒）                      | ゲーム秒                                              | 一時停止で追跡が止まるので、欄も止める                                  |
+| 無線の声             | PCM の声（voice.enabled）か speechSynthesis          | AVSpeechUtterance に RADIO_FALLBACK の rate・volume   | Mac に PCM の声が無い                                                   |
+| 特定の時間           | Y に投稿されていれば 60 秒、それ以外 120 秒          | 常に 120 秒                                           | Mac に Y が無い（⑯ が口を用意してから結線）                             |
+| 特定の後             | 物語（後日の訪問・後日の逮捕）、逮捕なら一日の終わり | 字幕とログ、laterArrest の検挙まで                    | 物語は B8                                                               |
+| 特定の待ちの間の操作 | isEnforcing の一覧                                   | 同じ。B4 の Mac 独自の拒否は Police::dealing の間だけ | 特定の待ちには離れる停止が無い                                          |
+| サイレンの空間化     | HRTF の PannerNode、車内の遮音、空気の吸収           | 等パワーのパン、近い 2 台                             | Mac の音声は自前の合成（AudioQueue）。3 台目は逆数則で 2 台の下に隠れる |
+| ドップラー           | 3 次元                                               | 地面の平面                                            | Mac の車の位置は Point（x・z）。高さの差は小さい                        |
+| 無線の欄の左端       | 12 px                                                | HUD の余白 28 px                                      | 地図と地名の札にそろえる                                                |
+| pursuit_stage        | { stage }                                            | { pursuitStage, backupUnits }                         | 出た応援の台数を同梱道路の検査で数える（0 でも失敗にしない）            |
+
+### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
+
+- pursuitDirector.ts onStage の `BACKUP_KINDS.slice(0, 2)` → MANHUNT_UNITS、radio.ack の `n: 12`・`n: 7` → RADIO_ACK_UNITS、finish・escaped の setTimeout の 6000・8000 → RADIO_CLEAR_MS（caught・lost）
+- pursuitScene.ts radio の `> 3` → RADIO_LINES
+- spatialAudio.ts scheduleSiren の 450・1200・1.5・2.6 → POLICE_SIREN（lowHz・highHz・riseS・cycleS）、siren の低域通過の 260・2400 → SIREN_CUTOFF_HZ（rotor・tone）
+- spatialMath.ts dopplerFactor の 0.5・0.25 → DOPPLER_ON_TOP_M・DOPPLER_FLOOR
+- main.ts radioVoice の `u.rate = 1.1`・`u.volume = 0.6` → RADIO_FALLBACK
+- PursuitRules.cmake は PLACE.siren・LEVEL.siren・BACKUP_KINDS も読み、式の形（`BACKUP_KINDS.slice(0, MANHUNT_UNITS)`、isHeard、dopplerFactor の分母、radioVoice の RADIO_FALLBACK）が変われば止まる。#police-radio の bottom・max-width・font-size・border-left も style.css から読む。
+- tsc --noEmit と vitest（spatialAudio・pursuit・pursuitDirector）が通ることを確かめた。
+
+### 確かめたこと
+
+- native/tests/Pursuit.cpp の checkSiren: sirenHz は 0 秒で 450、riseS で 1200、cycleS で 450、途中は直線、周期で繰り返す。sirenGain は ref 以内で LEVEL.siren（最大）、遠いほど小さく、range までは 0 でなく、その先は 0 のまま。doppler は近づくと 1 より上、離れると下、真上で 1、音速近くで DOPPLER_MAX。SirenVoice を 48 kHz で描き、零交差から始めの約 450 Hz（±6%）と頂点の約 1200 Hz（±4%）、振幅がほぼ全幅、ドップラーが周期の時計を変えないこと。
+- checkEscalation に、段階 2 で一度 450 m 以内に戻ると保持が数え直されることを足した。
+- checkManhunt（同梱道路）: 止まろうとしている車（逃走でない）は 32 秒たっても段階 2 にならず応援も無線も無い。逃走で段階 2 になると pursuit_stage が 1 回、応援が MANHUNT_UNITS 台（BACKUP_KINDS の順）、各車が先頭の記録を持ち pursuing・managed・追跡の unitIds にあり灯が点く。字幕 notify.manhunt、無線は dispatch を即時、ack は列に残り、読み上げは RADIO_FALLBACK。全車のサイレンが近い順に鳴り、音程は各車の周期 × ドップラー。全車を 480 m 外に置くと、2 秒の後に 1 台を 350 m に戻してからの 24 秒では逃げ切らず、さらに 2 秒で escaped。そのとき無線は最新 3 行、radio.lost、特定の待ちは IDENTIFY_S.plain からその更新の秒数を引いた値、enforcing で dealing でない、サイレン無し。待ちは遊んだ秒数だけ減り、8 秒後に欄が消え、復帰は toast.enforcingBusy で断られる。identifyNow の次の更新で pursuit_identified（laterVisit）が 1 回だけ出て、信号無視は後日通知のまま。公務執行妨害を含む事件は、新しい追跡と停止の間は待ちが減らず、特定で laterArrest、記録が Patrol で検挙される。停止なら radio.caught が出て 6 秒で消え、停止中の車と覆面の尾行は鳴らない。視点の左の車は左（pan −1）、右の車は右（+1）から鳴る。
+- checkChase の逃げ切りの検査を、特定の待ちの間は enforcing（dealing ではない）、特定の後に翌日へ、の形に直した。
+- ctest police-chase-api（police-flee.jsonl）: 1 回目の逃げ切りの後に enforcing・identify.leftS 120・無線の列 0、police identify で特定（laterVisit）して翌日の郵便。続けて reset した 2 回目で advance 13・18 の後に段階 2、無線の列 2、サイレン 1 台以上、逃げ切りで identify.leftS 115〜120・サイレン 0、特定で enforcing が false。ログの順に pursuit_stage:2 と pursuit_identified:laterVisit が入り、pursuit_stage の backupUnits と追跡の span の下の police_spawn の数が一致する（同梱道路で 2 台）。再生で全要求の state が一致する。
+- 撮影（Metal）: 後方視点と運転席で無線の欄（見出し「警察無線（演出）」、折り返した dispatch と ack 2 行）が地図の上に地図とそろって出る。段階 2 の約 75 秒後に、応援のパトカーと白バイがそれぞれ灯を点けて道を走っているのを上から撮った（応援は 160〜180 m 先で、自車と同じ画に入らない）。
+- サイレンを耳では確かめていない（この担当は音を聞けない）。音程と音量の式と、音声スレッドの SirenVoice の音程は drive-tests で確かめた。just run-mac で逃走し、近づくと大きく高くなり、停止すると止むことを耳で確かめるのは残っている。

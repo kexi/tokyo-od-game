@@ -905,7 +905,7 @@
       "additionalProperties": false
     },
     {
-      "description": "A police unit put on the player's lane for a check or a capture (spawn), a violation a unit that sees the car witnesses (witness), the pursuit jumped on (advance) or ended (end), or every unit taken off (clear).",
+      "description": "A police unit put on the player's lane for a check or a capture (spawn), a violation a unit that sees the car witnesses (witness), the pursuit jumped on (advance) or ended (end), the identification after a getaway brought on (identify), or every unit taken off (clear).",
       "type": "object",
       "properties": {
         "requestId": {
@@ -951,6 +951,10 @@
         "end": {
           "description": "The pursuit ended now this way (pursuitDirector.debugEnd); police_no_pursuit without one.",
           "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
+        },
+        "identify": {
+          "description": "The wait for the identification after a getaway run out now: the driver is named on the next step (pursuitDirector.debugIdentifyNow); police_no_identify without one.",
+          "const": true
         }
       },
       "required": ["op"],

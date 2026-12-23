@@ -1251,11 +1251,72 @@
               "oneOf": [{ "type": "null" }, { "$ref": "#/definitions/pursuitEnd" }]
             },
             "enforcing": {
-              "description": "pursuitEscalation.ts isEnforcing: a unit pursues or tickets the car, or a pursuit or a stop is on (移動, 復帰 and the like are refused).",
+              "description": "pursuitEscalation.ts isEnforcing: a unit pursues or tickets the car, a pursuit or a stop is on, or the identification after a getaway waits (移動, 復帰 and the like are refused).",
               "type": "boolean"
+            },
+            "radio": {
+              "description": "The police radio (演出): the lines on its panel (pursuitScene.ts radio, the latest RADIO_LINES, empty when hidden) and those still waiting in the pursuit, said one every RADIO_GAP_S.",
+              "type": "object",
+              "properties": {
+                "lines": {
+                  "type": "array",
+                  "items": { "type": "string" }
+                },
+                "queued": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": ["lines", "queued"],
+              "additionalProperties": false
+            },
+            "identify": {
+              "description": "After a getaway: the seconds of play until the driver is named (IDENTIFY_S.plain at first, held while a pursuit or a stop is on); null when none waits.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "leftS": { "type": "number" }
+                  },
+                  "required": ["leftS"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "audio": {
+              "description": "The sirens heard where the camera follows (units pursuing with their lights on): how many, how far the nearest is and the pitch it is heard at (sirenHz × the Doppler factor); null distance and pitch with none.",
+              "type": "object",
+              "properties": {
+                "sirens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "nearestM": {
+                  "type": ["number", "null"],
+                  "minimum": 0
+                },
+                "hz": {
+                  "type": ["number", "null"],
+                  "minimum": 0
+                }
+              },
+              "required": ["sirens", "nearestM", "hz"],
+              "additionalProperties": false
             }
           },
-          "required": ["enabled", "units", "pursuit", "stop", "story", "lastEnd", "enforcing"],
+          "required": [
+            "enabled",
+            "units",
+            "pursuit",
+            "stop",
+            "story",
+            "lastEnd",
+            "enforcing",
+            "radio",
+            "identify",
+            "audio"
+          ],
           "additionalProperties": false
         },
         "online": {

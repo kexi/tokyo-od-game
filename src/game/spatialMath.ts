@@ -13,6 +13,10 @@ export type Quat = { x: number; y: number; z: number; w: number };
 // each come to about 1.18.
 export const DOPPLER_MIN = 0.75;
 export const DOPPLER_MAX = 1.33;
+/** Closer than this (m) the direction between source and listener is taken as undefined: no shift. */
+export const DOPPLER_ON_TOP_M = 0.5;
+/** The divisor c − v_s is kept at least this share of c (a source near the speed of sound). */
+export const DOPPLER_FLOOR = 0.25;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
@@ -26,12 +30,16 @@ export function dopplerFactor(src: Vec3, srcVel: Vec3, lis: Vec3, lisVel: Vec3, 
   const dz = lis.z - src.z;
   const d = Math.hypot(dx, dy, dz);
   // Right on top of each other the direction is undefined (and flips every frame).
-  const isOnTop = d < 0.5;
+  const isOnTop = d < DOPPLER_ON_TOP_M;
   if (isOnTop) return 1;
   const towardListener = (srcVel.x * dx + srcVel.y * dy + srcVel.z * dz) / d;
   const towardSource = -(lisVel.x * dx + lisVel.y * dy + lisVel.z * dz) / d;
   // A source near the speed of sound would divide by ~0; the clamp below catches the rest.
-  return clamp((c + towardSource) / Math.max(c * 0.25, c - towardListener), DOPPLER_MIN, DOPPLER_MAX);
+  return clamp(
+    (c + towardSource) / Math.max(c * DOPPLER_FLOOR, c - towardListener),
+    DOPPLER_MIN,
+    DOPPLER_MAX,
+  );
 }
 
 /** The pitch ratio as an AudioParam detune (cents). */
