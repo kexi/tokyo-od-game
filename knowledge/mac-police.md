@@ -472,8 +472,8 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 
 ### 検問（Police::setCheckpoint、pursuit::CheckpointSite）
 
-- 自車が高架の上（game.deck か driver.layer が 0 でない）なら置かない。Web は 15 m 以内に高架の面があるかで見るが、それだと高架の下の街路でも置けない。
-- 道は Graph の chain（交差点から交差点、Web の Segment）でたどる。車の道の chain の残りを travelled にし、交差点ごとに出口（高架でない・幅 CHECKPOINT_ROUTE.minWidth 以上・通行止めでない、同じ chain は除く）のうち入る向きと最もまっすぐなものを選ぶ。travelled + その chain の長さが CHECKPOINT_AHEAD.min 以上になった chain に、min − travelled + past（endMargin〜長さ − endMargin）の所で置く。足りなければ travelled を足し、max を超えたら置かない。手数は CHECKPOINT_ROUTE.steps まで。Mac の Road は曲がり角ごとに切れているので、Road ではなく chain で数えないと 30 手で 420 m に届かない。
+- 自車が地上に無ければ置かない（Web は nearestOnSurface で車の乗っている面を探し、それが isOnGround でなければ置かない）。Mac は車の下の道の形（Game::form が Street か Embankment）、game.deck・streetBridge・driver.layer で同じことを見る（高架・橋・切り通し・トンネルでは置かない）。
+- 道は Graph の chain（交差点から交差点、Web の Segment）でたどる。車の道の chain の残りを travelled にし、交差点ごとに出口（高架でない・幅員（envelope、Web の line.width）CHECKPOINT_ROUTE.minWidth 以上・通行止めでない・一方通行なら入れる向き（roads.ts exits）、同じ chain は除く）のうち入る向きと最もまっすぐなものを選ぶ。travelled + その chain の長さが CHECKPOINT_AHEAD.min 以上になった chain に、min − travelled + past（endMargin〜長さ − endMargin）の所で置く。足りなければ travelled を足し、max を超えたら置かない。手数は CHECKPOINT_ROUTE.steps まで。行き止まりでは置かない: Web の exits は行き止まりで来た道を返すので、Web は引き返して車の後ろに置いてしまう（Mac の違い）。Mac の Road は曲がり角ごとに切れているので、Road ではなく chain で数えないと 30 手で 420 m に届かない。
 - 中心は、対面通行なら中心線（Road::centreLine）、一方通行なら車道の右端。走る側の幅（laneSpan の半分、一方通行は全部）を halfWidth（最小 CHECKPOINT_ROUTE.minHalf）とする。資材の位置は CheckpointSite::pieces（CHECKPOINT_LAYOUT: コーン 5 本のテーパー、コーン 2 本とバー、看板、赤色灯 2 基）、警察官（officer）、パトカー（carSpot・carYaw）、区域（contains）。高さは置いたときに 1 回だけ Game::footHeight で読む。
 - 車線をふさぐパトカーは、SPOT_CLEAR_M 以内に他の車・自車・駐車中の自車が無ければ、B3 の addCar で置く本物の巡回車（Kind::patrol、ticketing で held、managed、追跡の unitIds）。当たれば B4 の体当たりの判定が掛かり、追跡の最寄りの距離にも入る（Web と同じ）。逃げ切りでは他の車と一緒に巡回に戻り、停止の終わりで走り去る。
 - 区域で止まると Escalation の atCheckpoint で checkpoint で終わる。警察官へ向かって AT_OFFICER の速さ・向き・距離で走ると公務執行妨害を 1 回（checkOfficer、追跡ごと）。
@@ -502,7 +502,7 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 | ------------ | ----------------------------------------- | ---------------------------------------------------- | ---------------------------------------- |
 | ヘリの見通し | 物理の固定コライダーへの光線 1 本         | 壁の線分に 2 m おきの点（半径 1 m）、屋根と上の高架  | Mac に物理の世界が無い                   |
 | サーチライト | 加算合成の円錐と路面の円盤                | 車の SPOT_RADIUS 上の 1 灯（光だまりだけ）           | 加算のパスが無い                         |
-| 高架の判定   | 15 m 以内に高架の面                       | 自車が高架の上か                                     | 高架の下の街路でも置けるように           |
+| 行き止まり   | 来た道を引き返して車の後ろに置く          | 置かない                                             | 検問が車の後ろに立つのは意図に合わない   |
 | 道のたどり方 | Segment                                   | Graph の chain（同じ意味）                           | Road は曲がり角で切れている              |
 | 警察官の体   | シェーダーで関節ごとに曲げる              | 読み込み時に 16 通りを焼く                           | Object に関節の行が載らない              |
 | 服装の月     | 実際の日付（tokyoDate）                   | Game::moment()（デスクトップは起動日、API は固定日） | Mac のゲームの日付がそれ                 |
@@ -520,6 +520,6 @@ Web の pursuitDirector.ts の onStage（段階 3）・setCheckpoint・checkOffi
 
 ### 確かめたこと
 
-- native/tests/PursuitScene.cpp（drive-tests）: Heli は止まった車でも 50 km/h でも 30 秒以内に orbit、leave で out になり消える、呼ばれなければ off のまま。灯の点滅。CheckpointSite の資材の数と向き、区域の端、赤色灯の点滅、dressFor（4 月は交通整理、7 月は夏服）。body の曲げ（元の姿勢では動かない、前腕の頂点は前腕の枠に乗る、誘導灯は BATON_GRIP、振ると手が上がる、wavePose が 1 周期で回る）。十字路の街で検問が 220〜420 m 先のまっすぐな道に置かれ、パトカーは追跡の unitIds の ticketing の車、`pursuit_checkpoint` は 1 回、ヘリは in、無線に 2 件。行き止まり・高架の上では置かない、まっすぐが通行止めなら曲がる道に、幅 4 m 未満の道は選ばない、パトカーの場所に車があれば置かない、服装は日付の月。区域で止まると checkpoint、ヘリは out、停止の後に検問が片付く。警察官に速く近く向かうと公務執行妨害が 1 件だけ、遅いか離れていれば無し。ゲームの中でヘリが 30 秒以内に orbit、遮るものが無ければ見える、追従カメラから 15 度以下、frame に入る、逃げ切りでヘリは out・検問は片付き、やがて消える。壁があると見えない。モデル（ヘリ 4 部品・検問 5 部品・軸・服装 2 種と振り 16 通り）。
+- native/tests/PursuitScene.cpp（drive-tests）: Heli は止まった車でも 50 km/h でも 30 秒以内に orbit、leave で out になり消える、呼ばれなければ off のまま。灯の点滅。CheckpointSite の資材の数と向き、区域の端、赤色灯の点滅、dressFor（4 月は交通整理、7 月は夏服）。body の曲げ（元の姿勢では動かない、前腕の頂点は前腕の枠に乗る、誘導灯は BATON_GRIP、振ると手が上がる、wavePose が 1 周期で回る）。十字路の街で検問が 220〜420 m 先のまっすぐな道に置かれ、パトカーは追跡の unitIds の ticketing の車、`pursuit_checkpoint` は 1 回、ヘリは in、無線に 2 件。行き止まり・高架の上では置かない、まっすぐが通行止めなら曲がる道に、幅 4 m 未満の道と逆向きの一方通行は選ばない、パトカーの場所に車があれば置かない、服装は日付の月。区域で止まると checkpoint、ヘリは out、停止の後に検問が片付く。警察官に速く近く向かうと公務執行妨害が 1 件だけ、遅いか離れていれば無し。ゲームの中でヘリが 30 秒以内に orbit、遮るものが無ければ見える、追従カメラから 15 度以下、frame に入る、逃げ切りでヘリは out・検問は片付き、やがて消える。全車が LOST_M の外で止まっていても、ヘリが見ていれば ESCAPE_HOLD_S[3] を過ぎても逃げ切りにならず、壁があると見えずに escaped になる。モデル（ヘリ 4 部品・検問 5 部品・軸・服装 2 種と振り 16 通り）。
 - ctest police-chase-api に police-chase.jsonl を足した: 夜・4 月で段階 3、ヘリ in、検問 aheadM 220〜440・交通整理、無線の列 2 以上、until で orbit（約 12 秒）、heightM 70〜90、rotorM、end=checkpoint で lastEnd checkpoint・ヘリ out・停止の pursuitEnd checkpoint、停止の後に検問が null。ログの順（pursuit_stage:2 → pursuit_checkpoint → pursuit_stage:3 → pursuit_end:checkpoint → 停止）と再生で全要求の state が一致する。
 - 撮影（Metal、丸の内二丁目の同梱道路、昼と夜）: 検問のコーンのテーパー・バー・看板（「検問中」が正しい向き）・赤色灯・夏服の警察官が誘導灯を右手で振る・横向きのパトカー（灯が点く）。夜は赤色灯と誘導灯が赤く光る。ヘリは機体・ローター・灯が描かれ（上空からの視点）、追従カメラの上端近くに小さく映る。夜は車の位置の路面に光だまり。画像に実在の標章・組織名は無い（パトカーの「PATROL」はモデル自身の文字）。

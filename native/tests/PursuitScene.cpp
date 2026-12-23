@@ -34,7 +34,8 @@ Road street(Point a, Point b, float width = 12) {
 // ahead (2 degrees off), one turning off at 45 degrees and one to the west; `ahead` changes the straight
 // one (closed, narrow), `crossroads` false leaves the car's street a dead end.
 struct Layout {
-    bool crossroads = true, closedAhead = false, narrowAhead = false, deckUnder = false;
+    bool crossroads = true, closedAhead = false, narrowAhead = false, deckUnder = false,
+         wrongWayAhead = false;
 };
 City checkpointCity(const Layout& layout) {
     std::vector<Road> roads{street({0, -200}, {0, 100})};
@@ -46,6 +47,9 @@ City checkpointCity(const Layout& layout) {
         auto ahead = street({0, 100}, {17.5f, 600});
         ahead.closure = layout.closedAhead ? 1 : 0;
         ahead.width = layout.narrowAhead ? CHECKPOINT_ROUTE_minWidth - 1 : 12;
+        // One way, toward the crossroads: the walk may not go on along it.
+        if (layout.wrongWayAhead)
+            ahead.forward = 0;
         roads.push_back(ahead);
         roads.push_back(street({0, 100}, {300, 400}));
         roads.push_back(street({0, 100}, {-300, 100}));
@@ -250,6 +254,15 @@ void checkCheckpointPlaced(const Catalog& catalog) {
         require(game.police.checkpoint && game.police.checkpoint->site.along.z < .9f,
                 "a street narrower than CHECKPOINT_ROUTE.minWidth is not taken");
     }
+    {
+        Layout wrongWay;
+        wrongWay.wrongWayAhead = true;
+        const auto city = checkpointCity(wrongWay);
+        Game game(catalog, city);
+        toStageThree(game, city);
+        require(game.police.checkpoint && game.police.checkpoint->site.along.z < .9f,
+                "a one-way street is not taken against its way (roads.ts exits)");
+    }
     // The patrol car's spot taken: the 検問 goes up without it.
     {
         const auto city = checkpointCity({});
@@ -347,6 +360,31 @@ void checkHeliInGame(const Catalog& catalog) {
                 "a getaway sends the helicopter off and takes the 検問 down");
         require(runUntil(game, 60, [&] { return !game.police.heli.active(); }), "and it is gone");
     }
+    // Every unit far off and standing: the helicopter's sight alone keeps the pursuit on; hidden, the car
+    // gets away after ESCAPE_HOLD_S[3].
+    const auto unitsAway = [](Game& game) {
+        for (auto& unit : game.police.units) {
+            unit.state = Police::State::ticketing;
+            if (auto* body = Police::carOf(game.traffic, unit)) {
+                // Off its route too: a car on one is put back on it each step.
+                body->guide = Guidance{};
+                body->routeOffset = {};
+                body->speed = 0;
+                body->pose.p = game.driver.car.p + Point{0, -(LOST_M + 600)};
+            }
+        }
+        game.keys.handbrake = true;
+    };
+    {
+        Game game(catalog, open);
+        toStageThree(game, open);
+        require(runUntil(game, 30, [&] { return game.police.heli.state == HeliState::orbit; }),
+                "the fixture: on station");
+        unitsAway(game);
+        run(game, ESCAPE_HOLD_S_3 + 2);
+        require(game.police.chase && game.police.chase->heliSees,
+                "while the helicopter sees the car, the units far off do not lose it");
+    }
     // A building between the helicopter and the car hides it.
     auto walled = checkpointCity({});
     walled.addWall({-500, 60}, {500, 60}, 0, 300);
@@ -357,6 +395,10 @@ void checkHeliInGame(const Catalog& catalog) {
                 "the fixture: on station");
         run(game, HELI_SIGHT_MS / 1000 + .1f);
         require(!game.police.chase->heliSees, "a building in the way hides the car from the helicopter");
+        unitsAway(game);
+        require(runUntil(game, ESCAPE_HOLD_S_3 + 2, [&] { return game.police.lastEnd.has_value(); }) &&
+                    game.police.lastEnd == End::escaped,
+                "hidden from the helicopter, the car gets away from the units far off");
     }
 }
 } // namespace

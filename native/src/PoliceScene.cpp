@@ -67,11 +67,11 @@ void Police::stageThree(Game& game) {
 bool Police::setCheckpoint(Game& game) {
     const auto began = Clock::now();
     const auto& car = game.driver.car;
-    // Up on the expressway there is no street ahead to set it on: none until the car comes down. Why the
-    // car's own deck and layer, not the Web's search for a deck within 15 m: a street under a viaduct would
-    // find the deck above it and never get one.
-    const bool onDeck = game.deck || game.driver.layer != 0;
-    if (onDeck)
+    // Not on the ground (roadClass.ts isOnGround of the surface the car is on, nearestOnSurface): up on the
+    // expressway, on a bridge, in a cutting or a tunnel there is no street ahead to set it on.
+    const bool carried = game.form == RoadForm::Street || game.form == RoadForm::Embankment;
+    const bool onGround = carried && !game.deck && !game.streetBridge && game.driver.layer == 0;
+    if (!onGround)
         return false;
     const auto& graph = game.city->graph;
     const Point forward = heading(car.yaw);
@@ -95,14 +95,17 @@ bool Police::setCheckpoint(Game& game) {
             return false;
         const int endRoad = way > 0 ? span.roads.back() : span.roads.front();
         const Point into = graph.roads[size_t(endRoad)].direction(way * graph.chainOf(endRoad).sign);
-        // The straightest way on, of the exits a 検問 may stand on: wide enough and open.
+        // The straightest way on, of the exits a 検問 may stand on: wide enough (its 幅員, the Web's
+        // line.width), open, and entered the way a one-way street goes (roads.ts exits). Why none at a dead
+        // end, where the Web's exits gives back the street the walk came along: the walk would turn round
+        // and set the 検問 up behind the car.
         std::optional<Step> best;
         float bestScore = -2;
         for (const auto& leg : graph.nodes[size_t(node)].out) {
             const auto& road = graph.roads[size_t(leg.edge)];
             const bool sameStreet = graph.chainOf(leg.edge).chain == chain;
-            const bool usable =
-                roadsideStreet(road) && road.width >= CHECKPOINT_ROUTE_minWidth && !road.closed();
+            const bool usable = roadsideStreet(road) && road.envelope() >= CHECKPOINT_ROUTE_minWidth &&
+                                !road.closed() && road.lanes(leg.sign) > 0;
             if (sameStreet || !usable)
                 continue;
             const float score = dot(road.direction(leg.sign), into);

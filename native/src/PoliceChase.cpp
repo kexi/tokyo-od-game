@@ -695,8 +695,11 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
         if (nearer)
             near = u;
     }
-    if (!near)
+    if (!near) {
+        // No unit to stop the car: nobody stays at the 検問 either.
+        checkpoint.reset();
         return;
+    }
     auto* car = carOf(game.traffic, *near);
     const Point back = heading(player.yaw);
     const auto clear = [&](Point at) {
