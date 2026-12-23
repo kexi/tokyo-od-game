@@ -30,6 +30,8 @@
 #include "Seasons.hpp"
 #include "StampRules.hpp"
 #include "StreetRules.hpp"
+#include "TicketForm.hpp"
+#include "TicketRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
 #include "Violations.hpp"
@@ -5825,6 +5827,300 @@ void checkStamps(const Catalog& catalog, const City& city) {
     require(kept == fresh && kept != first,
             "a seal is drawn from its own picture, not one kept for another seal of the same number");
 }
+// 交通切符 (② 02-5): the sheet built from the records as ticketForm.ts renders it, the form drawn, and the
+// ways to it (the 出頭 and 違反の記録's 切符を見る).
+void checkTicketForm(const Catalog& catalog, const City& city) {
+    const auto caught = [](law::Kind kind, int serial) {
+        auto t = charge(kind);
+        t.status = Ticket::Status::Caught;
+        t.by = Ticket::Detector::Spot;
+        t.key = recordKey(1781496000000 + serial, serial);
+        t.clock = "6/15(月) 13:00";
+        t.place = "千代田区丸の内二丁目";
+        return t;
+    };
+    const auto checkedCodes = [](const TicketSheet& sheet) {
+        vector<string> codes;
+        for (const auto& row : sheet.rows)
+            if (row.checked)
+                codes.push_back(row.code);
+        return codes;
+    };
+    const auto phone = caught(law::Kind::phone, 1);
+    const auto& phoneSpec = lawSpec(law::Kind::phone);
+    const vector<Ticket> phoneOnly{phone};
+    const auto blue = buildTicket(phoneOnly);
+    require(!blue.red && checkedCodes(blue) == vector<string>{"06"} && blue.totalPoints == phoneSpec.points &&
+                blue.totalFine == phoneSpec.fine && blue.number.starts_with("第 青-") &&
+                blue.rows.size() == 14,
+            "one 携帯電話 makes a 青切符 ticking row 06 alone, with its points and 反則金 as the totals");
+    require(blue.clock == "6/15(月) 13:00" && blue.noticeDate == "6/15(月)" && blue.place == phone.place &&
+                blue.appearancePlace == ticket::defaults::appearancePlaceBlue && blue.items.size() == 1 &&
+                blue.items[0].fine == phoneSpec.fine,
+            "違反日時 and 違反場所 are the first record's, 告知日 the clock before its space");
+    require(buildTicket(phoneOnly).number == blue.number &&
+                buildTicket(vector<Ticket>{caught(law::Kind::phone, 2)}).number != blue.number,
+            "the 告知番号 is the same for the same records and another for another record");
+
+    // A criminal 速度超過 beside a 携帯電話: a 赤切符, no total 反則金, the speed beside row 01.
+    // 速度超過 is not of the law table (its points and fine depend on how far over): made as the speed check
+    // books it.
+    auto speeding = caught(law::Kind::phone, 3);
+    speeding.kind = law::Kind::speed;
+    speeding.article = "道路交通法 第22条";
+    speeding.detail.clear();
+    speeding.name = "速度超過（35km/h超過）";
+    speeding.criminal = true;
+    speeding.fine = 0;
+    speeding.points = 6;
+    speeding.speedKmh = 85.4f;
+    speeding.limit = 50;
+    speeding.limitPosted = true;
+    const auto red = buildTicket(vector<Ticket>{speeding, phone});
+    require(red.red && !red.totalFine && red.totalPoints == 6 + phoneSpec.points &&
+                red.number.starts_with("第 赤-") && checkedCodes(red) == vector<string>{"01", "06"} &&
+                red.rows[0].note == "85 km/h（50km/h制限：35km/h超過）" && !red.items[0].fine &&
+                red.items[1].fine == phoneSpec.fine &&
+                red.appearancePlace == ticket::defaults::appearancePlaceRed,
+            "a criminal record makes it a 赤切符 without a total 反則金, its speed against the limit beside "
+            "row 01");
+    speeding.limit = 0;
+    require(buildTicket(vector<Ticket>{speeding}).rows[0].note == "85 km/h（法定：25km/h超過）",
+            "with no limit known the speed is measured against the 法定 60 km/h");
+
+    auto flashing = caught(law::Kind::signalFlashing, 4);
+    const auto flashingOnly = buildTicket(vector<Ticket>{flashing});
+    const auto both = buildTicket(vector<Ticket>{flashing, caught(law::Kind::signal, 5)});
+    require(
+        flashingOnly.rows[1].label == "信号無視（点滅）" && both.rows[1].label == "信号無視（赤色等）" &&
+            checkedCodes(flashingOnly) == vector<string>{"02"},
+        "row 02 reads 信号無視（点滅） when every record it ticks is one, and the 点滅 is not also その他");
+    const auto horn = buildTicket(vector<Ticket>{caught(law::Kind::hornMisuse, 6)});
+    require(checkedCodes(horn) == vector<string>{"99"}, "a kind no row lists ticks その他 (99)");
+
+    // Every kind of the law in one row at most, the rest in その他.
+    std::map<string, int> rowsListing;
+    for (const auto& row : ticket::rows)
+        for (const auto kind : row.kinds)
+            ++rowsListing[string(kind)];
+    bool once = true;
+    for (const auto& [kind, count] : rowsListing)
+        once = once && count == 1;
+    vector<string> kinds{"speed"};
+    for (const auto& spec : law::table)
+        kinds.push_back(lawKey(spec.kind));
+    bool placed = true;
+    for (const auto& kind : kinds) {
+        const auto code = rowCode(kind);
+        placed = placed && !code.empty() && (rowsListing.contains(kind) == (code != "99"));
+    }
+    require(once && placed, "no kind is in two rows, and every kind of the law lands in one row");
+    // And the other way: a kind spelt wrong in TICKET_ROWS would tick no record and leave its own to その他.
+    bool known = true;
+    for (const auto& row : ticket::rows) {
+        for (const auto kind : row.kinds)
+            known = known && (kind == "speed" || lawKind(kind).has_value());
+        const bool sole = !row.soleKind.empty();
+        if (sole)
+            known = known && !row.soleLabel.empty() &&
+                    std::ranges::find(row.kinds, row.soleKind) != row.kinds.end();
+    }
+    require(known, "every kind a row lists is a kind of the law, and a row's soleKind is one of its own");
+
+    // Who gets 切符を見る: caught, and not the owner's 放置違反金.
+    auto order = caught(law::Kind::parking, 7);
+    order.by = Ticket::Detector::Parking;
+    order.points = 0;
+    auto open = phone;
+    open.status = Ticket::Status::Uncaught;
+    require(ticketable(phone) && !ticketable(order) && !ticketable(open),
+            "a caught record has its ticket; an uncaught one and the 放置違反金 have none");
+
+    // The form drawn: the paper's colour away from its highlight, a start for each of its 5 parts.
+    const auto drawn = layTicket(blue);
+    const auto drawnRed = layTicket(red);
+    const auto inOrder = [](const TicketLayout& l) {
+        return l.parts.size() == 5 && std::is_sorted(l.parts.begin(), l.parts.end()) &&
+               l.parts.front() == 0 && l.parts.back() < l.h && l.w == ticketPaperWidth;
+    };
+    require(
+        inOrder(drawn) && inOrder(drawnRed) && drawn.h > 600 && drawnRed.h > 600,
+        "the form is laid out whole on the Web dialog's width, with a start for each of its parts in order");
+    // Where ↑ ↓ stop, for a short form and one of many records, in either window.
+    vector<Ticket> many;
+    many.reserve(40);
+    // Enough lines that the 明細 alone is taller than the window, so stops are put between two parts.
+    for (int i = 0; i < 40; ++i)
+        many.push_back(caught(i % 2 ? law::Kind::phone : law::Kind::seatBelt, 40 + i));
+    const auto drawnMany = layTicket(buildTicket(many));
+    const auto stepsWell = [](const TicketLayout& l, float window) {
+        const auto stops = ticketStops(l, window);
+        bool apart = stops.front() == 0 && stops.back() == std::max(0.f, l.h - window);
+        for (size_t i = 1; i < stops.size(); ++i)
+            apart = apart && stops[i] - stops[i - 1] >= 1 && stops[i] - stops[i - 1] <= window - 48 + .01f;
+        return apart;
+    };
+    bool stepped = true;
+    for (const bool held : {false, true})
+        for (const auto* l : {&drawn, &drawnRed, &drawnMany})
+            stepped = stepped && stepsWell(*l, ticketWindowHeight(held));
+    // The places the parts alone would give, to tell the stops put between them.
+    const auto partPlaces = [](const TicketLayout& l, float window) {
+        const float reach = std::max(0.f, l.h - window);
+        std::set<float> places{reach};
+        for (const float part : l.parts)
+            places.insert(std::clamp(part - 8, 0.f, reach));
+        return places.size();
+    };
+    const float heldWindow = ticketWindowHeight(true);
+    require(
+        stepped && ticketStops(drawnMany, heldWindow).size() > partPlaces(drawnMany, heldWindow),
+        "each stop is below the last, none further on than the window shows, the last at the paper's foot");
+    const auto paperAt = [&](const Game& game, Overlay& ui) {
+        vector<uint8_t> pixels(1100 * 860 * 4);
+        ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
+        // Inside the paper's right margin, near the top of the window onto it.
+        const size_t at = (size_t(150) * 1100 + 964) * 4;
+        return (unsigned(pixels[at]) << 16) | (unsigned(pixels[at + 1]) << 8) | unsigned(pixels[at + 2]);
+    };
+    const auto near = [](unsigned a, unsigned b) {
+        for (int shift : {16, 8, 0})
+            if (std::abs(int((a >> shift) & 255) - int((b >> shift) & 255)) > 6)
+                return false;
+        return true;
+    };
+
+    // The 出頭: the record's 青切符 to be taken; neither Esc nor a pause leaves it, 切符を受け取る does.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        game.penalty = law::Kind::parking;
+        game.setScreen(Screen::Parking);
+        game.action(Action::Appear);
+        require(game.screen == Screen::Ticket && game.ticketView.mustAccept &&
+                    game.ticketView.records.size() == 1 &&
+                    game.ticketView.records[0].kind == law::Kind::parking &&
+                    game.ticketView.from == Screen::Road,
+                "coming forward opens the record's 交通切符, to be taken");
+        Overlay ui;
+        const auto colour = paperAt(game, ui);
+        std::map<Action, int> buttons;
+        for (const auto& b : ui.regions())
+            ++buttons[b.action];
+        require(near(colour, ticket::style::paperBlue) && buttons[Action::Accept] == 1 &&
+                    buttons[Action::Back] == 0,
+                "the 青切符 is on its blue paper with 切符を受け取る alone");
+        Link link;
+        require(game.openLink(link) == "busy", "a link waits until the ticket is taken");
+        game.action(Action::Back);
+        game.action(Action::Pause);
+        game.action(Action::Title);
+        require(game.screen == Screen::Ticket,
+                "neither Esc, a pause nor the title leaves the ticket to be taken");
+        // Each ↓ moves the window down the paper and the screen with it, until the paper's foot; ↑ from
+        // there moves it back at once.
+        const auto screenAt = [&] {
+            vector<uint8_t> pixels(1100 * 860 * 4);
+            ui.draw(game, 1100, 860, false, pixels.data(), 1100 * 4);
+            return pixels;
+        };
+        const int stops = int(game.ticketView.stops.size());
+        auto shown = screenAt();
+        bool moved = stops > 1 && screenAt() == shown;
+        for (int i = 1; i < stops; ++i) {
+            const float before = game.ticketView.stops[size_t(game.ticketView.part)];
+            game.action(Action::Down);
+            auto now = screenAt();
+            moved = moved && game.ticketView.part == i && game.ticketView.stops[size_t(i)] > before &&
+                    now != shown;
+            shown = std::move(now);
+        }
+        game.action(Action::Down);
+        const bool stayed = game.ticketView.part == stops - 1 && screenAt() == shown;
+        game.action(Action::Up);
+        moved = moved && stayed && game.ticketView.part == stops - 2 && screenAt() != shown;
+        require(moved, "every ↓ moves the form on screen until its foot, and ↑ from there moves it back");
+        game.action(Action::Accept);
+        require(game.screen == Screen::Road && game.ticketView.records.empty() && !game.ticketView.mustAccept,
+                "切符を受け取る goes back to the road");
+    }
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        game.penalty = law::Kind::parking;
+        game.setScreen(Screen::Parking);
+        game.action(Action::Pay);
+        require(game.screen == Screen::Road && game.ticketView.records.empty() && game.tickets.size() == 1,
+                "the 放置違反金 is an order to the owner, with no ticket");
+        game.action(Action::Review);
+        game.action(Action::ViewTicket, 0);
+        require(game.screen == Screen::Review, "nor does 違反の記録 offer one for it");
+    }
+    // 違反の記録's 切符を見る: the record's form, 戻る back to the page it was opened from.
+    {
+        Game game(catalog, city);
+        for (int i = 0; i < 4; ++i)
+            game.history.push_back(caught(i % 2 ? law::Kind::phone : law::Kind::seatBelt, 10 + i));
+        game.history.push_back(speeding);
+        game.action(Action::Stats);
+        game.action(Action::Review);
+        game.action(Action::Up);
+        const int page = game.selected;
+        game.action(Action::ViewTicket, 4);
+        require(game.screen == Screen::Ticket && !game.ticketView.mustAccept &&
+                    game.ticketView.records.size() == 1 && game.ticketView.records[0].criminal,
+                "切符を見る opens the record's form, not to be taken");
+        Overlay ui;
+        require(near(paperAt(game, ui), ticket::style::paperRed),
+                "the criminal record's 赤切符 is on its red paper");
+        game.action(Action::Pause);
+        require(game.screen == Screen::Review && game.selected == page && game.reviewFrom == Screen::Record,
+                "Esc goes back to 違反の記録 on the page it was opened from");
+        game.action(Action::ViewTicket, 99);
+        require(game.screen == Screen::Review, "a record that is not there opens nothing");
+        game.action(Action::Back);
+        game.record.points = 6;
+        game.action(Action::NextDay);
+        game.action(Action::Review);
+        game.action(Action::ViewTicket, 0);
+        require(game.screen == Screen::Review && game.dayEndOpen() && !game.ticketOffered(game.records()[0]),
+                "over 1 日の終わり the record offers and opens no ticket, its 処分 still pending");
+    }
+    // The roadside's ticket (Game::issueTicket): the ledger's uncaught records, cited as caught by the one
+    // who stopped the car once it is taken, and not before.
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.setScreen(Screen::Road);
+        const int a = game.commit(charge(law::Kind::phone), 0);
+        const int b = game.commit(charge(law::Kind::seatBelt), 0);
+        const int before = game.record.points;
+        const int unknown[] = {9999};
+        require(a > 0 && b > 0 && !game.issueTicket(unknown, true, Ticket::Detector::Patrol) &&
+                    game.screen == Screen::Road,
+                "records not in the ledger open no ticket");
+        const int ids[] = {a, b};
+        require(game.issueTicket(ids, true, Ticket::Detector::Patrol) && game.screen == Screen::Ticket &&
+                    game.ticketView.records.size() == 2 &&
+                    buildTicket(game.ticketView.records).totalPoints ==
+                        lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points &&
+                    game.ticket(a)->status == Ticket::Status::Uncaught,
+                "the roadside's ticket lists the records with their points, still uncaught while it is up");
+        game.action(Action::Back);
+        require(game.screen == Screen::Ticket, "Esc does not leave the roadside's ticket");
+        game.action(Action::Accept);
+        const auto* first = game.ticket(a);
+        const auto* second = game.ticket(b);
+        require(game.screen == Screen::Road && first->status == Ticket::Status::Caught &&
+                    second->status == Ticket::Status::Caught && first->by == Ticket::Detector::Patrol &&
+                    second->by == Ticket::Detector::Patrol &&
+                    game.record.points ==
+                        before + lawSpec(law::Kind::phone).points + lawSpec(law::Kind::seatBelt).points,
+                "taking it cites both records as the patrol's, their points counted");
+    }
+}
 void checkCity(const Catalog& catalog, Survey survey, const Materials& materials) {
     City city(catalog, {}, std::move(survey));
     const auto match = city.spawn({});
@@ -5855,6 +6151,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
     checkSanctions(catalog, city);
     checkRecords(catalog, city);
     checkViolationMoment(catalog, city);
+    checkTicketForm(catalog, city);
     checkLinks(catalog, city);
     checkGameClock(catalog, city);
     checkGameTide(catalog, city);
