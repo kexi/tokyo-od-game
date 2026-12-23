@@ -509,14 +509,15 @@ void Game::checkLaneUse(const Match& m) {
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
 }
-bool Game::laneUseRightLaneAt(float along) const {
+bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
     const bool guided = mission && !guide.route.empty();
     if (!guided)
         return false;
-    const Point p = guide.route.sample(along), d = guide.route.tangent(along);
-    LaneUseLaw judged;
-    judged.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &guide.route, along});
-    return judged.inRightLane();
+    const Route& route = judged ? *judged : guide.route;
+    const Point p = route.sample(along), d = route.tangent(along);
+    LaneUseLaw rule;
+    rule.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &route, along});
+    return rule.inRightLane();
 }
 void Game::pilotHornAhead() {
     // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off

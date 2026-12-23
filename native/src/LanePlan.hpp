@@ -42,7 +42,8 @@ struct LanePlan {
     // Where the lanes are held in the rightmost lane of a two-way road of two lanes or more off a
     // 進路変更禁止 stretch's yellow line: in the room before it (the room the widest move across its first
     // street takes, drivePath.ts planLanes' needWidest), or kept on past it up to the next turn with no room
-    // to move across between, each step's piece once. That room can reach back past RIGHT_TURN_PREP_M of a
+    // to move across between as drivePath.ts reckons it (under need + TURN_ROOM; not where only this build's
+    // `lands` keeps it), each step's piece once. That room can reach back past RIGHT_TURN_PREP_M of a
     // turn to the right (a one-way avenue of six lanes after one of two each way, 148 m before its yellow
     // lines: check-mac-trips 168 from the seventh departure), and the lane wanted at the stretch's end,
     // carried back by where it lies, can be the right lane with a left turn ahead (257 from the sixth).

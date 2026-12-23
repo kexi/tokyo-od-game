@@ -94,12 +94,48 @@ struct Outcome {
     // yellow lines of edge 12659, which 257 from there drove (the b9 review after 28c84982).
     float plannedRightLaneM = 0;
     Point plannedRightLaneAt;
+    // Along that route too, the furthest Route::rightHeld keeps 通行帯違反 off a right lane it would take
+    // otherwise, each where the next turn does not get ready to the right ([0]) and where it does ([1]),
+    // and where; with the most any such hold can come to on the route (rightHeldBound).
+    float rightHeldM[2] = {0, 0};
+    Point rightHeldAt[2];
+    float rightHeldBoundM = 0;
     // Whether the route runs on a 徐行 road at all.
     bool slowRoad = false;
     // The route first planned: no way round a turn its lanes cannot reach (Route::laneBlocked), and planned
     // in the leftmost lanes before a wall (Route::leftmostEnd).
     bool laneBlocked = false, laneFallback = false;
 };
+
+// The most Route::rightHeld can hold the right lane in one run along `route`: the room the widest move across
+// a stretch of yellow lane lines on it takes (LanePlan's needWidest, the most the room before one comes to)
+// and TURN_ROOM (the hold past one runs only where the room to the next turn is under its own need, so
+// under need + TURN_ROOM). Why not the held road's own lanes: the room before a stretch is the stretch's,
+// and reaches back onto a narrower two-way road (69 m on a road of two lanes each way before a six-lane
+// avenue, 168 from the seventh departure).
+float rightHeldBound(const Graph& graph, const Route& route) {
+    float widest = 0;
+    for (const auto step : route.steps) {
+        const bool onGraph = step.edge >= 0 && size_t(step.edge) < graph.roads.size();
+        if (!onGraph)
+            continue;
+        const auto& road = graph.roads[size_t(step.edge)];
+        const int lanes = road.lanes(step.sign);
+        const bool isStretch = road.noChange && lanes >= 2;
+        if (isStretch)
+            widest = std::max(widest, float(lanes - 1) * road.laneWidth(step.sign) / law::laneSlope);
+    }
+    return widest + law::banLeadM + law::turnRoomM;
+}
+// Whether the route's next turn past `s` that is not straight on gets ready to the right.
+bool nextTurnRight(const Route& route, float s) {
+    for (const auto& turn : route.turns) {
+        const bool beyond = turn.turn != Turn::Straight && turn.at > s;
+        if (beyond)
+            return preparesRight(turn.turn);
+    }
+    return false;
+}
 
 void depart(Game& game, Point start, Point dir, Point goal, int weather) {
     game.prefs.weather = weather;
@@ -139,12 +175,29 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
                city.graph.roads[step.edge].inForce(rules::slowCode, game.ruleClock());
     });
     const auto& route = game.guide.route;
-    for (float s = 0, run = 0; s < route.length(); s += 1) {
-        run = game.laneUseRightLaneAt(s) ? run + 1 : 0;
-        const bool isFurther = run > result.plannedRightLaneM;
+    // The route as the check would read it without the plan's holds.
+    Route unheld = route;
+    unheld.rightHeld.clear();
+    const bool isHeld = !route.rightHeld.empty();
+    result.rightHeldBoundM = rightHeldBound(city.graph, route);
+    const int metres = int(route.length());
+    int run = 0, heldRun = 0;
+    for (int metre = 0; metre < metres; ++metre) {
+        const float s = float(metre);
+        const bool isRight = game.laneUseRightLaneAt(s);
+        run = isRight ? run + 1 : 0;
+        const bool isExempt = isHeld && !isRight && game.laneUseRightLaneAt(s, &unheld);
+        heldRun = isExempt ? heldRun + 1 : 0;
+        const int way = nextTurnRight(route, s) ? 1 : 0;
+        const bool isFurtherHeld = float(heldRun) > result.rightHeldM[way];
+        if (isFurtherHeld) {
+            result.rightHeldM[way] = float(heldRun);
+            result.rightHeldAt[way] = route.sample(s);
+        }
+        const bool isFurther = float(run) > result.plannedRightLaneM;
         if (!isFurther)
             continue;
-        result.plannedRightLaneM = run;
+        result.plannedRightLaneM = float(run);
         result.plannedRightLaneAt = route.sample(s);
     }
     size_t seen = 0;
@@ -279,6 +332,10 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         // The furthest Outcome::rightLaneM and plannedRightLaneM over every trip, with where and the trip for
         // out/drive --script.
         Json rightLane = {{"metres", 0}}, plannedRightLane = {{"metres", 0}};
+        // The furthest Outcome::rightHeldM over every trip, before a turn not to the right and before one to
+        // the right, each with that trip's bound; and the trips whose hold went past their bound.
+        Json rightHeld = {{"notRight", {{"metres", 0}}}, {"toRight", {{"metres", 0}}}};
+        int rightHeldOver = 0;
     };
     // The random trips' tallies, and the fixed trips' apart: each fixed trip is held to its own outcome.
     std::map<string, Tally> tallies, fixedTallies;
@@ -304,6 +361,14 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         };
         further(tally.rightLane, run.rightLaneM, run.rightLaneAt);
         further(tally.plannedRightLane, run.plannedRightLaneM, run.plannedRightLaneAt);
+        for (int way = 0; way < 2; ++way) {
+            auto& furthest = tally.rightHeld[way ? "toRight" : "notRight"];
+            const bool isFurther = run.rightHeldM[way] > float(furthest.at("metres"));
+            further(furthest, run.rightHeldM[way], run.rightHeldAt[way]);
+            if (isFurther)
+                furthest["boundM"] = run.rightHeldBoundM;
+            tally.rightHeldOver += run.rightHeldM[way] > run.rightHeldBoundM;
+        }
         for (const auto& [id, s] : run.longest) {
             const bool held = run.longestAt.contains(id);
             const bool longer =
@@ -415,6 +480,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                   {"laneBlocked", run.laneBlocked},
                                   {"rightLaneM", run.rightLaneM},
                                   {"plannedRightLaneM", run.plannedRightLaneM},
+                                  {"rightHeldM", {run.rightHeldM[0], run.rightHeldM[1]}},
                                   {"bookings", run.bookings.size()}}
                                  .dump()
                           << '\n';
@@ -473,6 +539,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                  {"longestHeldS", tally.longest},
                                  {"furthestRightLaneM", tally.rightLane},
                                  {"furthestPlannedRightLaneM", tally.plannedRightLane},
+                                 {"furthestRightHeldM", tally.rightHeld},
+                                 {"rightHeldOverBound", tally.rightHeldOver},
                                  {"touches", tally.touches},
                                  {"touchesUntold", tally.untold},
                                  {"fastestTouchKmh", tally.fastestKmh}};
@@ -480,7 +548,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals},
                                           {"laneChange", fixed.laneChanges},
                                           {"furthestRightLaneM", fixed.rightLane},
-                                          {"furthestPlannedRightLaneM", fixed.plannedRightLane}};
+                                          {"furthestPlannedRightLaneM", fixed.plannedRightLane},
+                                          {"furthestRightHeldM", fixed.rightHeld},
+                                          {"rightHeldOverBound", fixed.rightHeldOver}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
@@ -530,6 +600,13 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             require(float(held->plannedRightLane.at("metres")) < heldShare * bookedM,
                     "and so do the lanes of each route as first planned, where the autopilot gives it up "
                     "short of the end too");
+            // Where the plan's hold keeps the check off the right lane (Route::rightHeld), no run of it goes
+            // past the room the widest move across the route's yellow lines takes and TURN_ROOM, whichever
+            // way the next turn goes: a hold kept on to the next turn however far (this build's `lands`)
+            // went 1,019 m unjudged on the b9 review's built road.
+            require(held->rightHeldOver == 0,
+                    "the lanes of each route as first planned hold the right lane off 通行帯違反 no further "
+                    "than the widest move across its yellow lines and TURN_ROOM");
         }
     }
 }

@@ -716,8 +716,9 @@ struct Game {
     // Whether 通行帯違反 would take the car as in the right lane but for its speed (LaneUseLaw::inRightLane)
     // at `along` on the route to the destination, heading along it, as the car now is otherwise. Public for
     // check-mac-trips, which reads a route so as planned: the autopilot can give a trip up short of a stretch
-    // its lanes hold the right lane on.
-    bool laneUseRightLaneAt(float along) const;
+    // its lanes hold the right lane on. With `judged`, a copy of that route (the same steps) is read instead:
+    // check-mac-trips clears its Route::rightHeld to measure how far that hold keeps the check off.
+    bool laneUseRightLaneAt(float along, const Route* judged = nullptr) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
 

@@ -426,6 +426,10 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // planLanes: the lane each point is held in (-1: the plain plan), and the points of a stretch.
     vector<int> forced(n, -1);
     vector<char> held(n, 0);
+    // Points held past a stretch only by this build's `lands` (the lane kept does not go on into the road
+    // after, or breaks inside the stretch) with room to move across before the next turn: drivePath.ts keeps
+    // none there, so they are left out of `rightHeld` below and 通行帯違反 judges them.
+    vector<char> heldPastRoom(n, 0);
     forced[0] = firstLane;
     const auto laneAt = [&](size_t j) {
         const int lane = forced[j] >= 0 ? forced[j] : want[j];
@@ -491,49 +495,59 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         // arrived once less. Set off so in the kerb lane of the b9 review's built road (60 m and 20 m before
         // the lines too), the route crosses the line at that joint unflagged (a known gap).
         if (isStuck) {
-            // Kept up to the next turn: no change between the yellow line and the junction either.
+            // Kept up to the next turn: no change between the yellow line and the junction either. Held so
+            // with no room after (drivePath.ts's own `isKept`: roomAfter < need), the hold is shorter than
+            // need + TURN_ROOM; held for `lands` alone, it can run on to any turn.
+            const bool isPastRoom = roomAfter >= need;
             const float until = nextTurn ? nextTurn->s : total;
             int carried = laneAtEnd;
             for (size_t j = b + 1; j < n && samples[j].s < until; ++j) {
                 carried = carryLane(carried, j - 1, j);
                 forced[j] = carried;
                 held[j] = 1;
+                heldPastRoom[j] = isPastRoom;
             }
         }
-        // In that lane from the start of the approach, so any change is over before the yellow line.
+        // In that lane from the start of the approach, so any change is over before the yellow line. These
+        // points are this stretch's, whatever an earlier one's hold past it left there.
         int carried = lane;
         for (size_t j = a; !entry && j > zone; --j) {
             carried = carryLane(carried, j, j - 1);
             forced[j - 1] = carried;
+            heldPastRoom[j - 1] = 0;
         }
         carried = lane;
         for (size_t j = a; j <= b; ++j) {
             carried = j > a ? carryLane(carried, j - 1, j) : lane;
             forced[j] = carried;
             held[j] = 1;
+            heldPastRoom[j] = 0;
         }
         anchor = samples[b].s;
     }
     // Where the stretches hold the car in the rightmost lane of a two-way road of two lanes or more off their
     // yellow lines (`rightHeld`): in the room before one (moved into, or carried back by where it lies from
-    // the lane wanted at its end), or kept on past one up to the next turn (`isStuck`). Each step's piece
-    // once. Why not only before a turn to the right past the stretch (`preparing[b]`, as after the b9
-    // review's 10th round): a two-way avenue of four lanes each way that goes on as a one-way one of four
-    // with yellow lines along the same axis, whose lane 1 lies over its rightmost lane, was held there 58 m
-    // from the right turn into it with a left turn 303 m on (check-mac-trips 257 from the sixth departure,
-    // edges 12667 to 12671), and turned left from the right lane 40 m past a stretch's end (193 from the
-    // seventh). Why not keep the car out of that lane instead (hold it only for the move across before the
-    // line, or a lane left of it): by the reckoning alone, unrun, it leaves too little room to move across
-    // before the line (62 m for four lanes of the six-lane avenue of 168 from the seventh, which takes 140
-    // m), so the turn would be blocked and the route planned round it, and the arrivals and stops would
-    // change. Why not the departure's own lane (`forced[0]`): it is where the car is, not a lane the plan
-    // takes.
+    // the lane wanted at its end), or kept on past one up to the next turn with no room to move across
+    // between (`isStuck` as drivePath.ts has it, under need + TURN_ROOM). Each step's piece once. Why not
+    // the hold past one for `lands` alone (`heldPastRoom`): it runs on to the next turn however far, and a
+    // one-way avenue of four lanes with yellow lines turned right into that goes on as a two-way road of
+    // two each way kept its right lane 1,019 m to a left turn unjudged (the b9 review's 12th round). Why not
+    // only before a turn to the right past the stretch (`preparing[b]`, as after the b9 review's 10th round):
+    // a two-way avenue of four lanes each way that goes on as a one-way one of four with yellow lines along
+    // the same axis, whose lane 1 lies over its rightmost lane, was held there 58 m from the right turn into
+    // it with a left turn 303 m on (check-mac-trips 257 from the sixth departure, edges 12667 to 12671), and
+    // turned left from the right lane 40 m past a stretch's end (193 from the seventh). Why not keep the car
+    // out of that lane instead (hold it only for the move across before the line, or a lane left of it): by
+    // the reckoning alone, unrun, it leaves too little room to move across before the line (62 m for four
+    // lanes of the six-lane avenue of 168 from the seventh, which takes 140 m), so the turn would be blocked
+    // and the route planned round it, and the arrivals and stops would change. Why not the departure's own
+    // lane (`forced[0]`): it is where the car is, not a lane the plan takes.
     bool inSpan = false;
     for (size_t j = 1; j < n; ++j) {
         const size_t step = samples[j].step;
         const auto& road = graph.roads[steps[step].edge];
         const bool twoWay = road.forward > 0 && road.backward > 0;
-        const bool isRightmost = forced[j] >= 0 && samples[j].lanes >= 2 && twoWay &&
+        const bool isRightmost = forced[j] >= 0 && !heldPastRoom[j] && samples[j].lanes >= 2 && twoWay &&
                                  forced[j] == samples[j].lanes - 1 && !samples[j].banned;
         const float along = (step ? 0 : start) + samples[j].s - legStart[step];
         auto& spans = plan.rightHeld;

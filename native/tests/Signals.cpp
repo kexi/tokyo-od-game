@@ -2833,6 +2833,102 @@ void checkLaneUsePlanTurns(const Catalog& catalog) {
                     1,
                 "the right lane of that street further back, where the plan does not hold it, is still one");
     }
+    // Turned right into off a side street from the west at z = 0, an avenue `lanes` each way north has
+    // yellow lane lines on its first `linesTo` metres (`lineLanes` of them one-way, as the avenue if 0) and
+    // a left turn `turnZ` on; by hand from the side street along the route the destination is guided on
+    // (in the avenue's right lane from z = -300 if `rightLane`), `metres` from `start` at `kmh`.
+    const auto turnedIntoLines = [&](int lanes, int lineLanes, float linesTo, float turnZ) {
+        const float width = float(lanes) * 7 + .55f;
+        auto lined = lineLanes ? street({0, 0}, {0, linesTo}, float(lineLanes) * 3.5f + .55f, lineLanes, 50)
+                               : street({0, 0}, {0, linesTo}, width, lanes, 50);
+        lined.noChange = true;
+        if (lineLanes)
+            lined.backward = 0;
+        return network({street({0, -400}, {0, 0}, width, lanes, 50), lined,
+                        street({0, linesTo}, {0, turnZ}, width, lanes, 50), street({-200, 0}, {0, 0}, 7, 1),
+                        street({0, 0}, {200, 0}, 7, 1), street({0, turnZ}, {200, turnZ}, 7, 1),
+                        street({0, turnZ}, {-200, turnZ}, 7, 1)});
+    };
+    struct HandDrive {
+        int booked;
+        Route route;
+    };
+    const auto byHand = [&](const City& city, Point goal, Point start, Point dir, float metres, float kmh,
+                            std::optional<int> rightLane) {
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        Game g(catalog, city);
+        prepare(g);
+        g.driver.car.p = start;
+        g.driver.car.yaw = yawOf(dir);
+        g.guideTo({goal, "終点", "point", ""});
+        Route path = g.guide.route;
+        if (rightLane) {
+            path = {};
+            for (int metre = 0; metre < 200; ++metre)
+                path.append({road.laneOffset(north, *rightLane), -300 + float(metre)});
+        }
+        const float from = path.project(start);
+        g.driver.car.p = path.sample(from);
+        g.driver.car.yaw = yawOf(path.tangent(from));
+        driveAlong(g, path, from, from + metres, kmh, noIndicator);
+        return HandDrive{countKind(g, law::Kind::laneUse), g.guide.route};
+    };
+    {
+        // Three lanes each way with yellow lines up to z = 60 and the left turn 90 m past them: turned right
+        // into, the car is in the rightmost lane, and the move to the kerb lane (two lanes, 80 m with
+        // BAN_LEAD) does not fit before the turn's TURN_ROOM, so the plan keeps that lane up to the turn
+        // (drivePath.ts's `isStuck`, check-mac-trips 193 from the seventh departure). 90 m in it at 10.5 km/h
+        // is past LANE_USE_HELD_MS.
+        constexpr float linesTo = 60, turnZ = 150;
+        const auto city = turnedIntoLines(3, 0, linesTo, turnZ);
+        const Point goal{150, turnZ - 1.75f};
+        const auto driven = byHand(city, goal, {-150, -1.75f}, {1, 0}, 150 + turnZ - 10, 10.5f, {});
+        const auto& route = driven.route;
+        const bool turnsRightThenLeft = route.turns.size() >= 2 && route.turns.front().turn == Turn::Right &&
+                                        route.turns.back().turn == Turn::Left;
+        require(turnsRightThenLeft && !route.laneBlocked,
+                "the route turns right into the avenue and left 90 m past its yellow lane lines");
+        require(lanesWhere(approachLanes(city, route), linesTo + 5, turnZ - 25,
+                           [](float lane) { return lane > 1.9f; }),
+                "with no room to move across between, it holds the rightmost lane from the lines' end up to "
+                "the left turn");
+        require(driven.booked == 0,
+                "driven by hand at 10.5 km/h, that hold past the lines, shorter than the move "
+                "and TURN_ROOM, is no 通行帯違反");
+        require(!route.rightHeld.empty(), "for the plan lists it as a hold of the right lane off the lines");
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        require(
+            byHand(city, goal, {road.laneOffset(north, 0), -300}, {0, 1}, 15 / 3.6f * 21.5f, 15, 2).booked ==
+                1,
+            "the right lane of that avenue further back, where the plan does not hold it, is still one");
+    }
+    {
+        // A one-way avenue of four lanes with yellow lines up to z = 60, turned right into, going on along
+        // its axis as a two-way road of two lanes each way with a left turn 1,040 m on (the b9 review's 12th
+        // round): the rightmost lane, turned into, lies over the oncoming side past the lines, so the plan
+        // keeps the car in the road's right lane up to the turn (this build's `lands`; the route has no way
+        // round, Route::laneBlocked), though there is room to move across. That hold is not one
+        // drivePath.ts makes, and 通行帯違反 judges it.
+        constexpr float linesTo = 60, turnZ = 1100;
+        const auto city = turnedIntoLines(2, 4, linesTo, turnZ);
+        const Point goal{150, turnZ - 1.75f};
+        const auto driven = byHand(city, goal, {-150, -1.75f}, {1, 0}, 150 + 170, 10.5f, {});
+        const auto& route = driven.route;
+        require(route.laneBlocked && lanesWhere(approachLanes(city, route), linesTo + 20, 170,
+                                                [](float lane) { return lane > .9f; }),
+                "turned right into the yellow-lined one-way avenue, the route keeps the right lane of the "
+                "two-way road after it");
+        const bool isHeldOnward =
+            std::any_of(route.rightHeld.begin(), route.rightHeld.end(), [&](const RoadSpan& span) {
+                const auto& road = city.graph.roads[size_t(span.step.edge)];
+                return road.forward > 0 && road.backward > 0 && road.lanes(span.step.sign) == 2;
+            });
+        require(!isHeldOnward, "the plan's hold of the right lane off the lines does not reach on into the "
+                               "two-way road towards the turn");
+        require(driven.booked == 1, "driven by hand at 10.5 km/h, that right lane is 通行帯違反");
+    }
 }
 
 void checkPilotLanePlan(const Catalog& catalog) {
