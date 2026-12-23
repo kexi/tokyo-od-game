@@ -1,9 +1,11 @@
 cmake_minimum_required(VERSION 3.24)
 # What the pursuit guarantees through the API without a GPU. police-stop.jsonl: a patrol behind sees the
 # seat belt, pursues, the driver pulls over, and the stop tickets it. police-flee.jsonl: a red run joins the
-# case, the driver flees and gets away; the red run alone becomes criminal, both records wait for the post
-# and the day's end delivers them. The logs say so in the order it happened, both streams follow their
-# schemas, and a replay of each trace answers every request with the same state.
+# case, the driver flees and gets away; the red run alone becomes criminal, the driver is named (a later
+# visit: nothing caught), both records wait for the post and the day's end delivers them; then, after a
+# reset, a flight long enough for stage 2 (緊急配備: the radio, the sirens, the backup the bundled roads
+# have room for), got away and named again. The logs say so in the order it happened, both streams follow
+# their schemas, and a replay of each trace answers every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-chase")
 file(REMOVE_RECURSE "${dir}")
 file(MAKE_DIRECTORY "${dir}")
@@ -31,6 +33,12 @@ function(events_of file out)
                     string(JSON via GET "${row}" via)
                     set(event "${event}:${via}")
                 endif()
+            elseif(event STREQUAL "pursuit_stage")
+                string(JSON stage GET "${row}" pursuitStage)
+                set(event "${event}:${stage}")
+            elseif(event STREQUAL "pursuit_identified")
+                string(JSON later GET "${row}" laterKind)
+                set(event "${event}:${later}")
             elseif(event STREQUAL "pursuit_criminal")
                 string(JSON why GET "${row}" why)
                 string(JSON ids GET "${row}" ticketIds)
@@ -51,10 +59,31 @@ endif()
 
 events_of("${dir}/flee-logs/latest.jsonl" fleeEvents)
 set(fleeExpected pursuit_begin patrol_pursuit pursuit_fleeing pursuit_end:escaped pursuit_criminal:procedure.fled:[2]
-    violation_noticed:patrol violation_noticed:patrol violation_cited:patrol:post violation_cited:patrol:post)
+    violation_noticed:patrol violation_noticed:patrol pursuit_identified:laterVisit
+    violation_cited:patrol:post violation_cited:patrol:post
+    pursuit_begin patrol_pursuit pursuit_fleeing pursuit_stage:2 pursuit_end:escaped
+    pursuit_criminal:procedure.fled:[2] violation_noticed:patrol violation_noticed:patrol pursuit_identified:laterVisit)
 if(NOT fleeEvents STREQUAL fleeExpected)
     message(FATAL_ERROR "police-flee.jsonl logged\n  ${fleeEvents}\nnot\n  ${fleeExpected}")
 endif()
+# The 緊急配備's backup: as many as spawnPatrol found a clear spot with a route for on the bundled roads
+# (0 is no failure: the bundled roads round the start may have no room), and the count the stage logged.
+file(STRINGS "${dir}/flee-logs/latest.jsonl" fleeRows ENCODING UTF-8)
+set(backupLogged "")
+set(backupSpawned 0)
+foreach(row IN LISTS fleeRows)
+    string(JSON event GET "${row}" event)
+    string(JSON span ERROR_VARIABLE noSpan GET "${row}" spanId)
+    if(event STREQUAL "pursuit_stage")
+        string(JSON backupLogged GET "${row}" backupUnits)
+    elseif(event STREQUAL "police_spawn" AND span MATCHES "^pursuit-")
+        math(EXPR backupSpawned "${backupSpawned} + 1")
+    endif()
+endforeach()
+if(backupLogged STREQUAL "" OR NOT backupLogged EQUAL backupSpawned OR backupSpawned GREATER 2)
+    message(FATAL_ERROR "The 緊急配備 logged backupUnits ${backupLogged}, ${backupSpawned} police_spawn under the pursuit")
+endif()
+message(STATUS "緊急配備 on the bundled roads: ${backupSpawned} backup units")
 
 # Both traces replayed (the police op's spawn, witness, advance and end among the requests): the same state
 # after every request.
