@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Creation**: [隙間の陰](contact-shade.md)。画質の目標の 2 つ目の移植として、車の下・壁ぎわの空の光を引く街のパスを足した（画質「隙間の陰」、最高・高 = 高、中 = 低、低 = なし）。深度の道具を streetAir.ts から viewDepth.ts へ分けた
 - **Creation**: [フィルムの質感](film-look.md)。画質の目標（AGENTS.md）の最初の移植として、色収差・周辺減光・粒子を出力のパスに、ハレーションをブルームに足した。画質の項目「フィルムの質感」（最高・高・中であり）
 - **Create**: [Mac 版のオービス](mac-orbis.md)（④ 04-1）。police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板を道路網へ置く計画（描画なし）と撮影の判定の純関数。orbis.ts の式の中の数を名前付きの const にして OrbisRules.cmake で読む。Web と違う所（範囲・トンネル・向きごとの車線・walkUpstream を移さない・ログの orbisSkipped・inspect の radius）と、同梱の expressway タイルで置けない首都高
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応 2 回目）。stuck の数え方を、青でない信号が止めていない間の停止の合計にした（一時停止の手前で塞がれた車が立ち続けた誤りの訂正と、赤の分を差し引く形で信号の近くの壁の車が 826 秒立った試行）。自車の視界と自車に止められている間は去らせない。Game::resetTraffic の後も同じ目的地へ引き直す。police_spawn_missed を足した。到着で次の道を引けない車を no_route で去らせる違いを表に足した

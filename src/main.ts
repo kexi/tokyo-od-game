@@ -308,6 +308,7 @@ import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
 import { LensFlare } from "./world/lensFlare";
+import { ContactShade } from "./world/contactShade";
 import { StreetAir } from "./world/streetAir";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
@@ -918,13 +919,20 @@ async function main(): Promise<void> {
   const lensFlare = new LensFlare(renderer, scene, bloom);
   // 光の筋と灯りのにじみ: the sun and the lamps in the air of the street.
   const streetAir = new StreetAir(renderer, composer.target);
+  // 隙間の陰: the skylight things standing close keep off each other.
+  const contactShade = new ContactShade(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // air takes the light, the lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(streetAir, bloom, lensFlare, blur);
+  // gaps lose their skylight, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(contactShade, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
   const sunDir = new Vector3();
   /** The lights the street passes show, this frame (call before the frame is drawn). */
   const placeLights = () => {
+    contactShade.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      hasShadows: renderer.shadowMap.enabled,
+    });
     streetAir.update(camera, {
       sun: env.sun,
       hasShadows: renderer.shadowMap.enabled,
