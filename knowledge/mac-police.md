@@ -560,7 +560,7 @@ Web の pursuitDirector.ts の updateGuide・updateStop・showStep・lineParams�
 
 ### 案内（Police::guide、pursuitDirector.ts updateGuide）
 
-- 違反のスタンプ（斜めの赤い印）は案内のパネルの上に重なることがある（現認の直後の数秒）。Web も #stamps（z-index 40、画面の中央）が #stop-guide より上の層なので重なり得る。Web と同じ重ね順のまま。
+- 違反のスタンプ（斜めの赤い印）は案内のパネルの上に重なることがある（現認の直後の数秒）。style.css を読んだ限り、Web も #stamps（position: fixed、z-index 40、画面の中央）が #stop-guide（HUD の中の .panel。z-index の指定は無い）の上に重なり得る（Web の画面では確かめていない）。Web と同じ重ね順のまま。
 - 警察を消したとき（Police::clear: API の configure police=false と police clear、日の替わり）も案内を消す（Web は追跡を捨てる所で showGuide(null)）。切符の画面が開いていればそれは残り、受け取ると巡回車の検挙になる（渡された後なので）。
 - 追跡の毎更新で guideSteps を作る: 左ウインカーが GUIDE_SIGNALLING_MS 以内（Game::indicatorSeen）、縁石まで KERB_GAP_M 以内、交差点・横断歩道・駐停車禁止でない、GUIDE_STOPPED_KMH 未満、ハザード。簡単操作が無いので easy は常に false で、ウインカーとハザードの項目にキー（keyCap）を添える（stop.guide.key）。finish で消す。
 - 画面は #stop-guide の幅・文字の大きさ・済んだ項目の緑を style.css から、✓ と ○ を showGuide から読む。置く高さは Web の top（190 px）と、Mac の通知と追跡チップの下の大きい方（B6 でチップを通知の下へ動かしたため）。
