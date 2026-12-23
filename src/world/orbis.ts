@@ -55,6 +55,21 @@ const SPEED_OVER = 30; // 一般道: the 赤切符 range fixed cameras are set f
 const SPEED_OVER_EXPRESSWAY = 40;
 const COOLDOWN_MS = 15000;
 const FLASH_MS = 420;
+// The rest have names so native/OrbisRules.cmake reads each as `const NAME = value;`.
+const ALIGNED_COS = 0.7; // a road runs along a bearing (either way) at this cosine or more
+const SIDE_LATERAL = 2; // m off the centreline: the side of a two-way road a device stands at
+const GANTRY_LANES = 2; // lanes covered from which the device is a gantry, not a pole
+/** Along-distances (m) clearSpot tries, nearest first. */
+const CLEAR_STEPS = [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21, 24, -24, 27, -27, 30, -30];
+const POLE_OUT = 1; // m out of the carriageway's edge (the GSI 幅員) where the kerb pole stands
+const CLEAR_MARGIN = 0.3; // m past another carriageway's edge the kerb pole keeps out of
+const SIGN_OUT = 0.9; // m out of the carriageway's edge where a 予告看板 stands
+const SIGN_FOR_COS = 0.5; // a sign point warns of a site whose travel it meets at this cosine or more
+const JUMP = 40; // m: a move this long across the line is a respawn or warp, not a drive past
+const HEADING_DEG = 45; // the most the car's move may turn from the lanes to be driving along them
+const COVER_KERB = 0.5; // m outside the kerb lane the device still covers
+const COVER_FAR = 0.3; // m past the far lane the device still covers
+const CHECK_REACH = 60; // m round a device's line within which a car is checked against it
 
 export type OrbisSite = {
   entry: OrbisEntry;
@@ -117,7 +132,7 @@ function matchRoad(
     const r = graph.nearestOn(seg, p);
     if (r.dist >= bestD) continue;
     const dir = graph.sample(seg, r.s).dir.clone();
-    const isAligned = bearing === null || Math.abs(dir.dot(bearing)) >= 0.7;
+    const isAligned = bearing === null || Math.abs(dir.dot(bearing)) >= ALIGNED_COS;
     if (!isAligned) continue;
     bestD = r.dist;
     best = { seg, s: r.s, lateral: r.lateral, dir };
@@ -163,7 +178,7 @@ export function planSites(
       ? [hit.dir.dot(bearing) >= 0 ? 1 : -1]
       : seg.oneway !== 0
         ? [seg.oneway]
-        : Math.abs(hit.lateral) >= 2
+        : Math.abs(hit.lateral) >= SIDE_LATERAL
           ? [hit.lateral > 0 ? 1 : -1]
           : [1, -1];
     for (const dir of dirs) {
@@ -177,7 +192,7 @@ export function planSites(
         dir,
         line: pos.clone(),
         travel: along.clone().multiplyScalar(dir),
-        kind: lanes >= 2 ? "gantry" : "pole",
+        kind: lanes >= GANTRY_LANES ? "gantry" : "pole",
         lanes,
         kerb: seg.line.width / 2,
         laneEdge,
@@ -198,14 +213,12 @@ export function planSites(
 function clearSpot(graph: RoadGraph, seg: Segment, s: number, dir: 1 | -1): number {
   const at = (d: number) => {
     const { pos, dir: along } = graph.sample(seg, d);
-    return pos.add(leftOf(along.multiplyScalar(dir), seg.line.width / 2 + 1));
+    return pos.add(leftOf(along.multiplyScalar(dir), seg.line.width / 2 + POLE_OUT));
   };
-  for (const step of [
-    0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21, 24, -24, 27, -27, 30, -30,
-  ]) {
+  for (const step of CLEAR_STEPS) {
     const d = s + step;
     if (d < 1 || d > seg.length - 1) continue;
-    if (graph.carriagewaysAt(at(d), 0.3, seg).length === 0) return d;
+    if (graph.carriagewaysAt(at(d), CLEAR_MARGIN, seg).length === 0) return d;
   }
   return Math.min(Math.max(s, 0), seg.length);
 }
@@ -272,7 +285,7 @@ export function planWarnings(
   const kerbSide = (seg: Segment, s: number, dir: 1 | -1) => {
     const { pos, dir: along } = graph.sample(seg, s);
     const travel = along.clone().multiplyScalar(dir);
-    return { pos: pos.add(leftOf(travel, seg.line.width / 2 + 0.9)), travel };
+    return { pos: pos.add(leftOf(travel, seg.line.width / 2 + SIGN_OUT)), travel };
   };
   for (const entry of entries) {
     if (entry.elevated) continue;
@@ -280,7 +293,8 @@ export function planWarnings(
     const device = frame.toLocal(entry.lat, entry.lon, frame.origin.h);
     const isUnmatched = Math.hypot(device.x, device.z) <= range && own.length === 0;
     if (isUnmatched) continue;
-    const isFor = (sign: OrbisSign, site: OrbisSite) => bearingVector(sign[4]).dot(site.travel) > 0.5;
+    const isFor = (sign: OrbisSign, site: OrbisSite) =>
+      bearingVector(sign[4]).dot(site.travel) > SIGN_FOR_COS;
     for (const site of own) {
       const hasPoints = entry.signs.some((sg) => isFor(sg, site));
       if (hasPoints) continue;
@@ -322,7 +336,8 @@ export function crossing(site: OrbisSite, prev: Vector3, cur: Vector3): number |
   const move = Math.hypot(mx, mz);
   // A respawn or warp is not a drive past; and the car must be heading along the lanes.
   const isHeadingAlong =
-    move < 40 && (mx * site.travel.x + mz * site.travel.z) / move >= Math.cos(Math.PI / 4);
+    move < JUMP &&
+    (mx * site.travel.x + mz * site.travel.z) / move >= Math.cos((HEADING_DEG * Math.PI) / 180);
   if (!isHeadingAlong) return null;
   const f = -a0 / (a1 - a0);
   const qx = prev.x + mx * f - site.line.x;
@@ -330,7 +345,7 @@ export function crossing(site: OrbisSite, prev: Vector3, cur: Vector3): number |
   const left = leftOf(site.travel, 1);
   const lateral = qx * left.x + qz * left.z;
   const fromKerb = site.laneEdge - lateral;
-  const isCovered = fromKerb >= -0.5 && fromKerb <= site.lanes * site.laneWidth + 0.3;
+  const isCovered = fromKerb >= -COVER_KERB && fromKerb <= site.lanes * site.laneWidth + COVER_FAR;
   if (!isCovered) return null;
   return Math.min(site.lanes - 1, Math.max(0, Math.floor(fromKerb / site.laneWidth)));
 }
@@ -568,7 +583,7 @@ export class OrbisDevices {
     const hits: OrbisHit[] = [];
     [...this.sites, ...this.portable].forEach((site, i) => {
       // On the ground plane: the line is at y = 0, the car at the terrain's height.
-      if (Math.hypot(site.line.x - cur.x, site.line.z - cur.z) > 60) return;
+      if (Math.hypot(site.line.x - cur.x, site.line.z - cur.z) > CHECK_REACH) return;
       const lane = photographs(site, prev, cur, kmh);
       const isCooling = now - (this.fired.get(site.entry.id) ?? -Infinity) < COOLDOWN_MS;
       if (lane === null || isCooling) return;
