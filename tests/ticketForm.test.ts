@@ -34,6 +34,9 @@ describe("ticketForm", () => {
     expect(html).toContain("信号無視（赤色等）");
     expect(html).toContain("¥9,000");
     expect(html).toContain("反則金仮納付書");
+    // The game names no real organisation (AGENTS.md): the 納付書 says 歳入代理店 alone.
+    expect(html).toContain("（歳入代理店用）");
+    expect(html).not.toContain("日本銀行");
     expect(html).toContain("港区新橋一丁目");
     expect(html).toContain("道路交通法 第7条");
   });
