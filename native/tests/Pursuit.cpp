@@ -1,6 +1,7 @@
 #include "Pursuit.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "LogCapture.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -511,8 +512,13 @@ void checkLedger(const Catalog& catalog) {
     require(signal.fine > 0 && !signal.criminal && belt.fine == 0 && belt.points > 0,
             "the fixtures: a 反則行為 and a points-only record");
 
+    const LogCapture log;
     const int red = game.commit(signal, 0);
     const Ticket* record = game.ticket(red);
+    const auto booked = log.rows("violation");
+    require(booked.size() == 1 && booked.back().value("ticketId", 0) == red &&
+                booked.back().value("ticketStatus", "") == "uncaught" && log.rows("violation_cited").empty(),
+            "commit logs one violation naming its record, uncaught, and no citation");
     require(red == 1 && record && record->status == Status::Uncaught && record->by == Detector::None &&
                 game.record.points == 0 && game.record.fines == 0 && game.uncaught() == 1,
             "commit alone records the violation, uncaught, and counts neither points nor a 反則金");
@@ -523,10 +529,18 @@ void checkLedger(const Catalog& catalog) {
                 game.record.points == signal.points && game.record.fines == signal.fine &&
                 game.uncaught() == 0,
             "cite counts the points and the 反則金");
+    const auto cited = log.rows("violation_cited");
+    require(cited.size() == 1 && cited.back().value("ticketId", 0) == red &&
+                cited.back().value("by", "") == "patrol" && cited.back().value("via", "") == "spot" &&
+                cited.back().value("points", -1) == signal.points &&
+                cited.back().value("totalPoints", -1) == signal.points &&
+                cited.back().value("law", "") == lawSpec(law::Kind::signal).id,
+            "cite logs one violation_cited with who caught it, its points and the total");
     game.cite(red, Detector::Accident);
     require(game.record.points == signal.points && game.record.fines == signal.fine &&
                 game.ticket(red)->by == Detector::Patrol,
             "a second cite counts nothing and keeps who caught it");
+    require(log.rows("violation_cited").size() == 1, "a second cite logs nothing");
 
     const int seat = game.commit(belt, 0);
     game.noticeTicket(seat, Detector::Patrol);
@@ -534,8 +548,13 @@ void checkLedger(const Catalog& catalog) {
                 game.pendingPoints() == belt.points && game.uncaught() == 0,
             "a notice waits for the post: no points yet, pending instead");
     require(statusText(*game.ticket(seat)) == text::review_notice, "the record screen says the notice comes");
+    const auto noticed = log.rows("violation_noticed");
+    require(noticed.size() == 1 && noticed.back().value("ticketId", 0) == seat &&
+                noticed.back().value("by", "") == "patrol" && log.rows("violation_cited").size() == 1,
+            "a notice logs one violation_noticed and no citation");
     game.noticeTicket(red, Detector::Accident);
     require(game.ticket(red)->status == Status::Caught, "only an uncaught record moves to a notice");
+    require(log.rows("violation_noticed").size() == 1, "a notice to a caught record logs nothing");
 
     require(game.toCriminal(red, text::procedure_fled), "the flight takes the 反則金 off a 反則行為");
     record = game.ticket(red);
@@ -566,6 +585,11 @@ void checkLedger(const Catalog& catalog) {
                 text::fill(text::review_caught, {{"by", text::review_by_accident}}),
             "the record screen names the accident's police");
     const std::array ids{a, b};
+    crash.absorb(ids, 0);
+    crash.absorb(ids, c + 1);
+    require(crash.record.points == careless.points + injury.points && crash.ticket(a)->absorbedBy == 0 &&
+                crash.ticket(a)->points == careless.points,
+            "absorbing into no record (commit's 0, or an unknown id) takes nothing off");
     crash.absorb(ids, c);
     crash.cite(c, Detector::Patrol);
     require(crash.record.points == danger.points && crash.record.fines == 0,

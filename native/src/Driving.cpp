@@ -258,6 +258,12 @@ bool Game::toCriminal(int id, const string& why) {
     return true;
 }
 void Game::absorb(std::span<const int> ids, int into) {
+    // The Web passes the absorbing record itself and its caller stops on none (pursuitDirector.ts); an id
+    // may be 0 (commit's "nothing recorded"), and taking the points off without an absorbedBy would lose
+    // them.
+    const bool known = ticket(into) != nullptr;
+    if (!known)
+        return;
     for (const int id : ids) {
         auto* entry = findTicket(id);
         const bool skipped = !entry || id == into || entry->absorbedBy != 0;

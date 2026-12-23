@@ -1564,6 +1564,12 @@ void checkParkedCar(const Catalog& catalog) {
             "coming forward books the 放置駐車違反 with its points and 反則金");
     require(paid->tickets.size() == 1 && paid->record.points == 0 && paid->record.fines == spec.fine,
             "the 放置違反金 costs the same and no points");
+    const auto byParking = [](const Game& g) {
+        const auto& t = g.tickets.back();
+        return t.status == Ticket::Status::Caught && t.by == Ticket::Detector::Parking;
+    };
+    require(byParking(*appeared) && byParking(*paid),
+            "both answers are caught at once by the parking enforcement (Detector::Parking), never uncaught");
     // One seal each after the 確認標章: the 放置違反金 its sum alone (main.ts chargeOwner, not book), the
     // appearance the violation's short name.
     require(paid->stampCount == 2 && paid->stamps.back().main == "放置違反金" &&
