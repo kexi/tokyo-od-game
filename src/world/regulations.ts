@@ -6,13 +6,13 @@ import { warn, type LogFields } from "../log";
 import { anchors, M_LAT, M_LON, reversed } from "./anchors";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { CLOSURE, MAX_CLOSURE_AREA_KM2, readClosureRow, ringAreaKm2, type ClosureKind } from "./closures";
-import { inForce, readTime, timeNote, type GameClock, type RuleTime } from "./ruleTime";
+import { ALWAYS, inForce, readTime, timeNote, type GameClock, type RuleTime } from "./ruleTime";
 import { auxPlatesFor, type AuxPlate } from "../signs/auxPlates";
 import { SIGN } from "../signs/game";
 import { SIGN_KERB } from "../signs/mountAssumptions";
 import { isEnterable, takesJarticRules } from "./roadClass";
-import { resolveSection, streetRoom, type LaneEvidence } from "./laneChange";
-import { ROAD_LANES_COLUMN } from "./roadLanesData";
+import { resolveSection, STREET, streetRoom, type LaneEvidence } from "./laneChange";
+import { isDirectionOnly, ROAD_LANES_COLUMN } from "./roadLanesData";
 import { OSM_ONEWAY_REACH, WHOLE_ROAD_81_REACH } from "./streetAssumptions";
 
 /**
@@ -560,7 +560,16 @@ export function applyRegulations(
   // Street index, shared by the OSM lane matcher (mutual nearest) and the point features below.
   let segs = new LineGrid<Segment>();
   for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
-  const osmLanes = osmLaneMatcher(graph, data, frame, segs);
+  const osmWays = osmWayGrid(graph, data, frame);
+  const osmLanes = osmLaneMatcher(osmWays?.laned ?? null, segs);
+  const jarticOneway = new Map<Segment, { dir: 1 | -1; time: RuleTime }>();
+  for (const seg of graph.segments) {
+    if (!takesJarticRules(seg.line)) continue;
+    const rule = jarticOnewayOf(graph, seg, oneways);
+    if (rule) jarticOneway.set(seg, rule);
+  }
+  const known = new Map([...jarticOneway].map(([seg, rule]) => [seg, rule.dir]));
+  const divided = dividedCarriageways(graph, osmWays, segs, known);
   // One matcher a code, in the order the data first lists the codes: seg.rules keeps that order.
   const sectionMatchers = new Map<number, SectionMatcher>();
   for (const r of data.sections) {
@@ -584,7 +593,9 @@ export function applyRegulations(
     // lanes its own data gave the segment (RoadGraph: OSM maxspeed, line.section).
     if (!takesJarticRules(seg.line)) continue;
     // Back to what the line itself says (GSI lines: no limit, one lane), then JARTIC on top.
-    seg.onewayRule = null;
+    const carriageway = divided.get(seg);
+    seg.onewayRule =
+      jarticOneway.get(seg) ?? (carriageway === undefined ? null : { dir: carriageway, time: ALWAYS });
     seg.limit = seg.line.limit ?? null;
     seg.limitKind = seg.line.limit === undefined ? "statutory" : "sign";
     seg.noOvertake = false;
@@ -597,8 +608,6 @@ export function applyRegulations(
     // not its 4.3 m underpass: the 81 line runs over it, within the usual reach already. Why not
     // leave bridges out as well: a rider would then get off and push at every bridge.
     const isPavedGround = !seg.line.tunnel && seg.line.width >= PAVED_FROM_WIDTH;
-    let votes = 0;
-    let rule: RuleTime | null = null;
     const limitVotes = new Map<number, number>();
     let overtakeVotes = 0;
     let laneChangeVotes = 0;
@@ -612,11 +621,6 @@ export function applyRegulations(
       graph.sample(seg, seg.length * f, pos, dir);
       samples.push({ x: pos.x, z: pos.z, dx: dir.x, dz: dir.z });
       const isParallel = (dx: number, dz: number) => Math.abs(dx * dir.x + dz * dir.z) > PARALLEL;
-      const ow = oneways.nearest(pos.x, pos.z, MATCH_DIST, isParallel);
-      if (ow) {
-        votes += Math.sign(ow.dx * dir.x + ow.dz * dir.z);
-        rule = ow.owner;
-      }
       const lim = limits.nearest(pos.x, pos.z, MATCH_DIST, isParallel);
       if (lim) limitVotes.set(lim.owner, (limitVotes.get(lim.owner) ?? 0) + 1);
       // Lane-level sections may be digitised on either carriageway half: allow half the width.
@@ -651,7 +655,6 @@ export function applyRegulations(
       }
     }
     const majority = Math.ceil(fractions.length / 2);
-    if (rule && Math.abs(votes) >= majority) seg.onewayRule = { dir: votes > 0 ? 1 : -1, time: rule };
     for (const [closure, n] of closureVotes) if (n >= majority) seg.closures.push(closure);
     seg.noOvertake = overtakeVotes >= majority;
     seg.noLaneChange = laneChangeVotes >= majority;
@@ -966,6 +969,216 @@ function nearGraph(
   };
 }
 
+/** JARTIC's 一方通行 along a segment, where most of its sample points find the line. */
+function jarticOnewayOf(
+  graph: RoadGraph,
+  seg: Segment,
+  oneways: LineGrid<RuleTime>,
+): { dir: 1 | -1; time: RuleTime } | null {
+  const samples = samplesOf(graph, seg);
+  let votes = 0;
+  let time: RuleTime | null = null;
+  for (const { x, z, dx, dz } of samples) {
+    const hit = oneways.nearest(x, z, MATCH_DIST, (ex, ez) => Math.abs(ex * dx + ez * dz) > PARALLEL);
+    if (!hit) continue;
+    votes += Math.sign(hit.dx * dx + hit.dz * dz);
+    time = hit.owner;
+  }
+  const isMost = time !== null && Math.abs(votes) >= Math.ceil(samples.length / 2);
+  return isMost ? { dir: votes > 0 ? 1 : -1, time: time! } : null;
+}
+
+/**
+ * The OSM street ways of `roadlanes` near the graph: all of them, those with lanes or a width (the
+ * lane matcher's: a way of its direction alone is no evidence of lanes), and the one-way ones for a
+ * wider reach.
+ */
+type OsmWays = Record<"all" | "laned" | "oneways", LineGrid<OsmWayLanes>>;
+
+/** The OSM street ways round the graph; null where the area has none. */
+function osmWayGrid(graph: RoadGraph, data: RegulationData, frame: LocalFrame): OsmWays | null {
+  const hasData = data.roadlanes.length > 0;
+  if (!hasData) return null;
+  const C = ROAD_LANES_COLUMN;
+  const all = new LineGrid<OsmWayLanes>();
+  const laned = new LineGrid<OsmWayLanes>();
+  const oneways = new LineGrid<OsmWayLanes>(DIVIDED_REACH_M);
+  // Only the ways near the graph: the z14 tiles reach far beyond the 3×3 z16 roads, and turning
+  // every vertex into the local frame was most of the matcher's cost (review perf).
+  const isNear = nearGraph(graph, frame, DIVIDED_REACH_M);
+  for (const r of data.roadlanes) {
+    if (!isNear(r, C.coords)) continue;
+    const lanes = {
+      forward: r[C.forward],
+      backward: r[C.backward],
+      oneway: r[C.oneway] === 1,
+      width: r[C.widthDm] / 10,
+      layer: r[C.layer],
+    };
+    const line = toLocal(frame, r, C.coords);
+    all.add(lanes, line);
+    if (!isDirectionOnly(r)) laned.add(lanes, line);
+    if (lanes.oneway) oneways.add(lanes, line);
+  }
+  return { all, laned, oneways };
+}
+
+/** How far apart (m, centreline to centreline) the two carriageways of a divided road may run. */
+const DIVIDED_REACH_M = 60;
+/**
+ * The narrowest 幅員 taken for a carriageway of a divided road: two lanes and their 路肩 (構造令 第6条
+ * divides roads of four lanes and more). Why not narrower: a narrow one-way street is one by a
+ * 一方通行 sign, which JARTIC would list, and the next street of a grid of them, a block away, passes
+ * for the opposite carriageway.
+ */
+const DIVIDED_FROM_WIDTH_M = 2 * STREET.laneWidth + 2 * STREET.shoulder;
+
+/**
+ * The carriageways of divided roads that GSI draws as two lines (行幸通り, 昭和通り beside its
+ * underpass, 環七): GSI's lines carry no direction and JARTIC lists no 一方通行 there (the median
+ * makes it one, not a sign), so both sides came out two-way, with cars driving against the traffic.
+ * A segment runs one way where, at most of its sample points,
+ * - an OSM way that is one-way lies on its line (MATCH_DIST) with this segment as its nearest, and no
+ *   one-way way against it lies within the segment's own width (that is one GSI line for both sides);
+ * - the opposite carriageway, an OSM way that is one-way against it, lies on its right within
+ *   DIVIDED_REACH_M (Japan drives on the left), with another street line on it (else GSI draws one
+ *   line where OSM draws two, and the traffic against it would have no street left).
+ * Never walks along the street (knowledge/oneway-divided-streets.md, why). `known`: JARTIC's directions.
+ */
+function dividedCarriageways(
+  graph: RoadGraph,
+  ways: OsmWays | null,
+  streets: LineGrid<Segment>,
+  known: ReadonlyMap<Segment, 1 | -1>,
+): Map<Segment, 1 | -1> {
+  const out = new Map<Segment, 1 | -1>();
+  if (!ways) return out;
+  const own = new Map<Segment, 1 | -1>();
+  for (const seg of graph.segments) {
+    const isAsked =
+      takesJarticRules(seg.line) &&
+      seg.line.oneway === 0 &&
+      seg.line.width >= DIVIDED_FROM_WIDTH_M &&
+      !known.has(seg);
+    if (!isAsked) continue;
+    const dir = osmDirectionOf(graph, seg, ways.all, streets);
+    if (dir !== 0) own.set(seg, dir);
+  }
+  for (const [seg, dir] of own) {
+    const samples = samplesOf(graph, seg);
+    const beside = samples.filter(({ x, z, dx, dz }) => {
+      const isOpposite = (ex: number, ez: number) => (ex * dx + ez * dz) * dir < -PARALLEL;
+      const other = ways.oneways.nearest(x, z, DIVIDED_REACH_M, isOpposite);
+      // The other carriageway has this one on its right as well (lateral: left +).
+      const isOnTheRight = other !== null && other.lateral < 0;
+      if (!isOnTheRight) return false;
+      const isParallel = (ex: number, ez: number) => Math.abs(ex * other.dx + ez * other.dz) > PARALLEL;
+      const [wx, wz] = [x - other.lateral * other.dz, z + other.lateral * other.dx];
+      const line = streets.nearest(wx, wz, MATCH_DIST, isParallel);
+      return line !== null && line.owner !== seg;
+    });
+    if (beside.length >= Math.ceil(samples.length / 2)) out.set(seg, dir);
+  }
+  carryStraightOn(graph, known, out);
+  leaveNodesOpen(graph, known, out);
+  return out;
+}
+
+/**
+ * Gives a carriageway's direction to the piece of the same street straight on from it, where the two
+ * meet alone (GSI cuts its lines at any change of a street's attributes, and OSM's ways have gaps):
+ * the piece would stay two-way and send cars into the carriageway against it. One piece on and no
+ * further, so that the answer stays the piece's and its neighbour's (no walk along the street).
+ */
+function carryStraightOn(
+  graph: RoadGraph,
+  known: ReadonlyMap<Segment, 1 | -1>,
+  given: Map<Segment, 1 | -1>,
+): void {
+  const carried = new Map<Segment, 1 | -1>();
+  for (const ids of graph.nodes.values()) {
+    if (ids.length !== 2) continue;
+    const pair = ids.map((id) => graph.segments[id]);
+    for (const [from, to] of [pair, pair.toReversed()]) {
+      const dir = given.get(from);
+      const isOpen =
+        dir !== undefined &&
+        from !== to &&
+        !given.has(to) &&
+        !known.has(to) &&
+        takesJarticRules(to.line) &&
+        to.line.oneway === 0 &&
+        to.line.width >= DIVIDED_FROM_WIDTH_M;
+      if (!isOpen) continue;
+      const isHeadToTail = from.from === to.to || from.to === to.from;
+      carried.set(to, isHeadToTail ? dir : dir === 1 ? -1 : 1);
+    }
+  }
+  for (const [seg, dir] of carried) given.set(seg, dir);
+}
+
+/**
+ * Takes back the directions that would leave a node nothing to leave by, or to come in by (OSM and
+ * JARTIC disagree there). A segment taken back is two-way, which closes no node, so once is enough.
+ */
+function leaveNodesOpen(
+  graph: RoadGraph,
+  known: ReadonlyMap<Segment, 1 | -1>,
+  given: Map<Segment, 1 | -1>,
+): void {
+  const closed = new Set<Segment>();
+  for (const [node, ids] of graph.nodes) {
+    const segs = ids.map((id) => graph.segments[id]);
+    const isLeaving = (seg: Segment) => {
+      const dir = given.get(seg) ?? known.get(seg) ?? seg.line.oneway;
+      return dir === 0 ? null : (dir === 1) === (seg.from === node);
+    };
+    const ways = segs.map(isLeaving);
+    const isClosed = segs.length > 1 && ways[0] !== null && ways.every((way) => way === ways[0]);
+    if (isClosed) for (const seg of segs) if (given.has(seg)) closed.add(seg);
+  }
+  for (const seg of closed) given.delete(seg);
+}
+
+/** A segment's sample points, where the lines of the data are matched onto it. */
+function samplesOf(graph: RoadGraph, seg: Segment): LaneSample[] {
+  const fractions = seg.length < SHORT_SEGMENT_M ? SHORT_SEGMENT_FRACTIONS : SEGMENT_FRACTIONS;
+  return fractions.map((f) => {
+    const { pos, dir } = graph.sample(seg, seg.length * f);
+    return { x: pos.x, z: pos.z, dx: dir.x, dz: dir.z };
+  });
+}
+
+/** The way the one OSM one-way on a segment's line runs at most of its sample points; 0: none, or both. */
+function osmDirectionOf(
+  graph: RoadGraph,
+  seg: Segment,
+  ways: LineGrid<OsmWayLanes>,
+  streets: LineGrid<Segment>,
+): 1 | -1 | 0 {
+  const samples = samplesOf(graph, seg);
+  const isBridge = seg.line.bridge === true;
+  let votes = 0;
+  for (const { x, z, dx, dz } of samples) {
+    const wayAlong = (sense: 1 | -1, reach: number) => {
+      const hit = ways.nearest(x, z, reach, (ex, ez) => sense * (ex * dx + ez * dz) > PARALLEL);
+      const isOnItsLevel = hit !== null && (hit.owner.layer === 0 || (hit.owner.layer > 0 && isBridge));
+      return isOnItsLevel && hit.owner.oneway ? hit : null;
+    };
+    const wide = Math.min(GRID_REACH, Math.max(MATCH_DIST, seg.line.width / 2));
+    const [along, against] = [wayAlong(1, wide), wayAlong(-1, wide)];
+    const hit = along ?? against;
+    const isOneCarriageway = hit !== null && (along === null || against === null) && hit.dist <= MATCH_DIST;
+    if (!isOneCarriageway) continue;
+    const isParallel = (ex: number, ez: number) => Math.abs(ex * hit.dx + ez * hit.dz) > PARALLEL;
+    const [wx, wz] = [x - hit.lateral * hit.dz, z + hit.lateral * hit.dx];
+    const isMutual = streets.nearest(wx, wz, MATCH_DIST, isParallel)?.owner === seg;
+    if (isMutual) votes += along ? 1 : -1;
+  }
+  const isMost = Math.abs(votes) >= Math.ceil(samples.length / 2);
+  return isMost ? (votes > 0 ? 1 : -1) : 0;
+}
+
 /**
  * Matches the OSM street ways of `roadlanes` onto the segments, as the JARTIC lines are (votes at
  * 20/50/80 % of the segment, parallel within 25°). A way carrying both directions lies on the
@@ -979,34 +1192,15 @@ function nearGraph(
  * resolveSection.
  */
 function osmLaneMatcher(
-  graph: RoadGraph,
-  data: RegulationData,
-  frame: LocalFrame,
+  ways: LineGrid<OsmWayLanes> | null,
   streets: LineGrid<Segment>,
 ): (
   seg: Segment,
   samples: readonly LaneSample[],
 ) => Pick<LaneEvidence, "osm" | "osmWidth" | "osmSeparation"> {
   const none = { osm: null, osmWidth: null, osmSeparation: null };
-  // No street lanes in the area: no grids to build (the regulation pass runs on every rebuild).
-  const hasData = data.roadlanes.length > 0;
-  if (!hasData) return () => none;
-  const C = ROAD_LANES_COLUMN;
-  const ways = new LineGrid<OsmWayLanes>();
-  // Only the ways near the graph: the z14 tiles reach far beyond the 3×3 z16 roads, and turning
-  // every vertex into the local frame was most of the matcher's cost (review perf).
-  const isNear = nearGraph(graph, frame, GRID_REACH);
-  for (const r of data.roadlanes) {
-    if (!isNear(r, C.coords)) continue;
-    const lanes = {
-      forward: r[C.forward],
-      backward: r[C.backward],
-      oneway: r[C.oneway] === 1,
-      width: r[C.widthDm] / 10,
-      layer: r[C.layer],
-    };
-    ways.add(lanes, toLocal(frame, r, C.coords));
-  }
+  // No street lanes in the area: nothing to match (the regulation pass runs on every rebuild).
+  if (!ways) return () => none;
   return (seg, samples) => {
     const reach = Math.min(GRID_REACH, seg.line.width / 2 + OSM_ONEWAY_REACH.value);
     const isBridge = seg.line.bridge === true;
