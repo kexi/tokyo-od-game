@@ -1552,7 +1552,12 @@ void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& 
             .count();
     };
     try {
-        const auto picture = renderer.draw(scene, *game.city, frame, width, height, nullptr, true);
+        // The flare as shown, its reading left where it was. Why not the frame's own settle (1 before the
+        // window sets it): the extra draw would overwrite the settled reading with a raw one, and the frame
+        // shown after it would lose the lens flare's 0.08 s (a pole crossing the sun would blank it).
+        auto held = frame;
+        held.flareSettle = 0;
+        const auto picture = renderer.draw(scene, *game.city, held, width, height, nullptr, true);
         if (!picture)
             throw std::runtime_error("Metal screen grab");
         const auto drawUs = since(began);

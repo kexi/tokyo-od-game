@@ -683,6 +683,11 @@ void Game::openReview() {
     if (screen == Screen::Review)
         return;
     reviewFrom = screen;
+    // As pauseAt: what lies under it, so onTitle() reads the title or the road it was opened on. Why not
+    // leave `previous`: opened straight from the road or the title (the API's review), it would still hold
+    // the page before, and replayable() would offer the replay on the title or refuse it on the road.
+    if (screen == Screen::Road || screen == Screen::Paused || screen == Screen::Title)
+        previous = screen;
     setScreen(Screen::Review);
     // On its last page, the newest records in sight. Why not the Web's top: its list opens at the oldest
     // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.

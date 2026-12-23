@@ -1057,18 +1057,24 @@ struct Overlay::Painter {
         const Rect shot{r.x + 16, r.y + 18, 240, 135};
         paint.rect(shot, ink, .9f, 8);
         auto* picture = shotPicture(t);
-        if (picture)
+        if (picture) {
+            // Its corners cut by the frame's radius, as .violation-shot's border-radius with overflow hidden.
+            paint.save();
+            paint.clip(shot, 8);
             paint.picture(picture, shot, 1);
-        else
+            paint.restore();
+        } else
             paint.text(words::review_noShot, shot.midX(), shot.midY() + 5, 14, dim, Font::Normal, Middle);
         paint.border(shot, white, .12f, 1, 8);
         // リプレイで見る under the picture, as the Web's button under the card's lines. Why its
         // 「記録が残って いません」 at once rather than after a press: the Mac knows already, and the 24 s
-        // pass quickly. Over 1 日の終わり neither (Game::replayable).
+        // pass quickly. Over 1 日の終わり and on the title neither (Game::replayable): there the recording
+        // may still hold the moment, and the line would say otherwise.
         const Rect replay{shot.x, shot.y + shot.h + 14, shot.w, 38};
+        const bool refusedHere = game.dayEndOpen() || game.onTitle();
         if (game.replayable(t))
             button(replay, words::review_replay, Action::ReplayRecord, "", false, number - 1);
-        else if (!game.dayEndOpen())
+        else if (!refusedHere)
             paint.paragraph(replayGoneLine(), replay.x, replay.y + 16, replay.w, 12, 17, dim);
         const float x = shot.x + shot.w + 24, width = r.x + r.w - 20 - x;
         float y = r.y + 40;

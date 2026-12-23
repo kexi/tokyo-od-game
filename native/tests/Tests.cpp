@@ -5533,6 +5533,15 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
                 "リプレイで見る shows the recording from that frame");
         game.action(Action::Back);
         require(game.screen == Screen::Road, "back from the replay goes to the road");
+        // Straight from the title (the API's review, no 走行記録 between) with the road the page before:
+        // not offered either, and 戻る lands on the title.
+        game.action(Action::Title);
+        game.action(Action::Review);
+        game.action(Action::ReplayRecord, 0);
+        const bool refused = game.screen == Screen::Review && !game.replayable(game.tickets[0]);
+        game.action(Action::Back);
+        require(refused && game.screen == Screen::Title,
+                "a record opened straight from the title is not replayable, and 戻る returns to the title");
         // From the title (タイトルへ keeps the recording): not offered, so 戻る cannot reach the road
         // unstarted.
         game.action(Action::Title);
@@ -5563,6 +5572,26 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
         require(game.screen == Screen::Review, "a record out of the recording opens no replay");
         require(replayGoneLine() == "記録が残っていません（直近 24 秒のみ）",
                 "the button says the Mac's 24 s, not the Web's 5 minutes");
+    }
+    // Straight from the road after a page on the title: the page before does not make the road the title.
+    // The belt's record, booked with no page opened (the phone's opens one, which sets what lies under it).
+    {
+        Game game(catalog, city);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.driver.belt = false;
+        game.action(Action::Stats);
+        game.action(Action::Back);
+        game.action(Action::Start);
+        drive(game, 10);
+        game.driver.speed = 5;
+        drive(game, 2);
+        game.action(Action::Review);
+        const bool offered = game.screen == Screen::Review && game.tickets.size() == 1 && !game.onTitle() &&
+                             game.replayable(game.tickets[0]);
+        game.action(Action::ReplayRecord, 0);
+        require(offered && game.screen == Screen::Replay,
+                "a record opened straight from the road after a page on the title is replayable");
     }
 
     // The pictures on disk: read back by their files, dropped with the records past KEEP, others' kept.

@@ -1393,7 +1393,7 @@
                   },
                   "detail": { "type": "string" },
                   "snapshot": {
-                    "description": "The screen at that moment is kept (shots/<key>.jpg beside the history; never through the API, which keeps none).",
+                    "description": "The screen at that moment is kept (shots/<key>.jpg beside the history, or in the output folder of a --serve --window session; never through the windowless API, which keeps none).",
                     "type": "boolean"
                   },
                   "replayable": {
