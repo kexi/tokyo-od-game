@@ -236,6 +236,7 @@ export const en: Messages = {
   "graphics.bloom": "Glow (bloom)",
   "graphics.streetAir": "Light shafts and lamp haze",
   "graphics.lensFlare": "Lens flare",
+  "graphics.film": "Film look",
   "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",
   "graphics.windows": "Windows at night",

@@ -244,6 +244,7 @@ export const ja = {
   "graphics.bloom": "光のにじみ（ブルーム）",
   "graphics.streetAir": "光の筋と灯りのにじみ",
   "graphics.lensFlare": "レンズフレア",
+  "graphics.film": "フィルムの質感",
   "graphics.grading": "色調整（カラーグレーディング）",
   "graphics.motionBlur": "ブラー（速度と旋回）",
   "graphics.windows": "夜の窓",
