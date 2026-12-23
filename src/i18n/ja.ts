@@ -240,6 +240,7 @@ export const ja = {
   "graphics.resolution1": "中（等倍）",
   "graphics.resolution075": "低（0.75倍）",
   "graphics.shadows": "影",
+  "graphics.streetMirror": "街の映り込み（濡れた路面・ガラス・車体）",
   "graphics.reflections": "空の映り込み",
   "graphics.bloom": "光のにじみ（ブルーム）",
   "graphics.contactShade": "隙間の陰（車の下・壁ぎわ）",

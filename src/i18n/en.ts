@@ -232,6 +232,7 @@ export const en: Messages = {
   "graphics.resolution1": "Medium (1×)",
   "graphics.resolution075": "Low (0.75×)",
   "graphics.shadows": "Shadows",
+  "graphics.streetMirror": "Street reflections (wet roads, glass, paint)",
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
   "graphics.contactShade": "Contact shade (under cars, along walls)",

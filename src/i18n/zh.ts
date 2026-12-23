@@ -220,6 +220,7 @@ export const zh: Messages = {
   "graphics.resolution1": "中（1 倍）",
   "graphics.resolution075": "低（0.75 倍）",
   "graphics.shadows": "阴影",
+  "graphics.streetMirror": "街道倒影（湿路面、玻璃、车身）",
   "graphics.reflections": "天空反射",
   "graphics.bloom": "光晕（Bloom）",
   "graphics.contactShade": "缝隙阴影（车底、墙边）",

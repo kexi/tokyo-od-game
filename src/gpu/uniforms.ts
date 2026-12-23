@@ -101,6 +101,7 @@ export function frameData(
   shared: UniformLayout,
   sun?: DirectionalLight,
   shadows = false,
+  marksMirrors = false,
 ) {
   a.fill(0);
   camera.matrixWorldInverse.toArray(a);
@@ -159,6 +160,7 @@ export function frameData(
     }
     n++;
   }
+  a[47] = Number(marksMirrors);
   a[75] = n;
   writeUniforms(a, SHARED_OFFSET, shared);
 }

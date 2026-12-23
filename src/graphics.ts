@@ -32,6 +32,8 @@ export type GraphicsSettings = {
   streetAir: "off" | "low" | "high";
   /** 色調整: on = the AgX tone map and its colour table, off = ACES alone (render/toneMap.ts). */
   grading: "off" | "on";
+  /** 街の映り込み: the street itself in wet roads, glass and paint, where the picture shows it (streetMirror.ts). */
+  streetMirror: "off" | "low" | "high";
   /** The sky in reflections (car paint, glass, wet roads): off = a fixed studio light. */
   reflections: "off" | "low" | "high";
   /** Night windows: one flat colour, lit with variety, or rooms behind them (interior mapping). */
@@ -115,6 +117,15 @@ export const GRAPHICS_ITEMS: GraphicsItem[] = [
       { value: "4096", label: "graphics.ultra" },
       { value: "2048", label: "graphics.high" },
       { value: "1024", label: "graphics.medium" },
+      { value: "off", label: "graphics.off" },
+    ],
+  },
+  {
+    key: "streetMirror",
+    label: "graphics.streetMirror",
+    options: [
+      { value: "high", label: "graphics.high" },
+      { value: "low", label: "graphics.low" },
       { value: "off", label: "graphics.off" },
     ],
   },
@@ -361,6 +372,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     film: "on",
     grading: "on",
+    streetMirror: "high",
     reflections: "high",
     windows: "rooms",
     farLights: "full",
@@ -388,6 +400,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "on",
     film: "on",
     grading: "on",
+    streetMirror: "low",
     reflections: "high",
     windows: "rooms",
     farLights: "full",
@@ -415,6 +428,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     film: "on",
     grading: "on",
+    streetMirror: "off",
     reflections: "low",
     windows: "lit",
     farLights: "full",
@@ -442,6 +456,7 @@ export const PRESETS: Record<GraphicsPreset, Pick<GraphicsSettings, PresetKey>> 
     lensFlare: "off",
     film: "off",
     grading: "off",
+    streetMirror: "off",
     reflections: "off",
     windows: "flat",
     farLights: "simple",

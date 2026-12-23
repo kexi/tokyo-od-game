@@ -144,6 +144,7 @@ const lighting = (marked: boolean) => `
  let R=reflect(-V,N);
  let fresnel=f0+(max(vec3f(1.-rough),f0)-f0)*pow(1.-saturate(dot(V,N)),5.);
  var indirectDiffuse=diffuse*(sky/3.14159265+irradiance(N));
+ var mirrored=max(fresnel.r,max(fresnel.g,fresnel.b))*(1.-.5*rough);
  var indirectSpecular=environment(R,rough)*fresnel*(1.-.5*rough);
  let L=frame.sun.xyz;
  let direct=frame.sunlight.rgb*saturate(dot(N,L))*visibility(io.world,geomNormal);
@@ -328,6 +329,7 @@ export function program(
    directDiffuse*=gain; indirectDiffuse*=gain;
    directSpecular=directSpecular*gain+coat*direct*ggx(geomNormal,V,L,gloss,vec3f(.04));
    indirectSpecular=indirectSpecular*gain+coat*reflectance*environment(reflect(-V,geomNormal),gloss);
+   mirrored=mirrored*gain+coat*reflectance;
  }
  if(any(params[9].rgb>vec3f(0))){
    let invR=1./max(.07,params[9].w*params[9].w);
@@ -336,13 +338,16 @@ export function program(
    directSpecular+=params[9].rgb*direct*distribution/max(.1,4.*(saturate(dot(N,V))+saturate(dot(N,L))-saturate(dot(N,V))*saturate(dot(N,L))));
  }
  `);
-        if (!m.specularLit) f.line("directSpecular=vec3f(0);indirectSpecular=vec3f(0);");
+        if (!m.specularLit) f.line("directSpecular=vec3f(0);indirectSpecular=vec3f(0);mirrored=0.;");
         const emission = m.emissiveNode
           ? f.emit(m.emissiveNode)
           : "params[5].rgb" + (m.emissiveMap ? "*" + f.emit(texture(m.emissiveMap)) + ".rgb" : "");
         f.line("let lit=directDiffuse+directSpecular+indirectDiffuse+indirectSpecular+" + emission + ";");
       } else f.line("let lit=albedo.rgb;");
       f.line("var result=vec4f(" + f.emit(m.setupLighting(builder)) + ",albedo.a);");
+      // How much of the reflected sky an opaque surface took, for world/streetMirror.ts (marksMirrors).
+      if (m instanceof MeshStandardMaterial && !m.transparent)
+        f.line("if(frame.ground.w>0.){result.a=1.-saturate(mirrored);}");
     }
     if (fog && m.fog && !quad) f.line("result=" + f.emit(fog) + ";");
     if (display && !quad) f.line("result=displayColor(result);");
