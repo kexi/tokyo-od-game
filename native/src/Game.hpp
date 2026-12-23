@@ -501,6 +501,9 @@ struct Game {
     // Why the clicks alone and not every NextDay: no key leads from 走行記録 to 翌日へ, and the API's
     // newDay is the script's own choice.
     float dayEndAt = -1e9f;
+    // Home was reached while the police were dealing with the car (main.ts dayEndDue): 走行記録 opens once
+    // they are done (Driving.cpp), not over a pursuit or a stop the closed road screen would freeze.
+    bool dayEndDue = false;
     static constexpr float dayEndSettleS = .5f;
     bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).

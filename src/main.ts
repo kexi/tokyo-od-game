@@ -6705,10 +6705,12 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(() => pursuitScene.relabel());
   /** The driver's accelerator this frame (pressed while boxed in tells that from stopping). */
   let playerThrottle = 0;
+  /** How far (m) from the car the street a pull-over is judged on may lie. */
+  const STOP_SITE_REACH_M = 15;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
   const stopSite = (): StopSite => {
     const p = vehicle.position();
-    const hit = roadGraph?.nearest(p, 15, isSurfaceStreet) ?? null;
+    const hit = roadGraph?.nearest(p, STOP_SITE_REACH_M, isSurfaceStreet) ?? null;
     const none = { junction: false, crossing: false, noStopping: false, kerbGap: Infinity, rightLane: false };
     if (!hit) return none;
     const { junction, crossing, posted } = noStoppingAt(hit);

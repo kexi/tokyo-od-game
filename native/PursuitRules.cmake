@@ -224,6 +224,24 @@ foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S DEBUG_HOLD_S OTHERS_NEAR_M 
     pursuit_number(directorTs ${key})
 endforeach()
 pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
+# lineParams: how many offences and crimes the stop's line names, how the Japanese joins them, and {list}
+# with none (the Mac speaks the ja table only).
+pursuit_object(directorTs STOP_LINE_MAX STOP_LINE_MAX)
+string(REGEX MATCH "\n  ja: [{] offences: \"([^\"]+)\", charges: \"([^\"]+)\" [}],\n" found "${directorTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read STOP_LINE_JOIN.ja from pursuitDirector.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr char STOP_LINE_JOIN_offences[] = \"${CMAKE_MATCH_1}\";\n"
+    "inline constexpr char STOP_LINE_JOIN_charges[] = \"${CMAKE_MATCH_2}\";\n")
+string(REGEX MATCH "\nconst STOP_LINE_NONE = \"([^\"]+)\";" found "${directorTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read STOP_LINE_NONE from pursuitDirector.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr char STOP_LINE_NONE[] = \"${CMAKE_MATCH_1}\";\n")
+
+# ---- main.ts stopSite: how far from the car the street a pull-over is judged on may lie.
+read_rules(mainTs main)
+pursuit_number(mainTs STOP_SITE_REACH_M)
 pursuit_object(directorTs CHECKPOINT_AHEAD CHECKPOINT_AHEAD)
 pursuit_numbers(directorTs BEHIND_M)
 # DOOR: the officer's door in the patrol car's frame (x right, z forward, as three.js's Vector3).

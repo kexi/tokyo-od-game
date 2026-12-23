@@ -172,12 +172,12 @@ export function isDeliberateRam(i: UnitImpact): boolean {
   return isStraightAt || isAgain;
 }
 
-/** isDrivingAtOfficer's thresholds: km/h, cosine to the officer, metres. */
 /**
  * main.ts: a body the player's car touched counts no new contact for this long (ms), so a blow is judged
  * once (onUnitHit's ram among them) rather than on every physics step it lasts.
  */
 export const CONTACT_COOLDOWN_MS = 3000;
+/** isDrivingAtOfficer's thresholds: km/h, cosine to the officer, metres. */
 export const AT_OFFICER = { kmh: 25, headingDot: 0.9, reachM: 3 } as const;
 /**
  * Driving at an officer standing in the road (the 検問, the roadside stop): heading straight at them

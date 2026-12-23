@@ -244,6 +244,15 @@ const CHECKPOINT_AHEAD = { min: 220, max: 420 } as const;
 export const BEHIND_M = [7.5, 10, 13, 16.5, 20] as const;
 /** Clearance (m) around a spot a car is put at. */
 export const SPOT_CLEAR_M = 4.5;
+/** The stop's line names at most this many offences ({list}) and crimes ({charges}). */
+const STOP_LINE_MAX = { offences: 4, charges: 3 } as const;
+/** How the stop's line joins the offences ({list}) and the crimes ({charges}), by locale. */
+const STOP_LINE_JOIN = {
+  ja: { offences: "、", charges: "・" },
+  en: { offences: "; ", charges: ", " },
+} as const;
+/** {list} when there is no offence to name. */
+const STOP_LINE_NONE = "—";
 /** The farewell's 「ありがとうございました」 is taken as said after this long (s). */
 const FAREWELL_WAIT_S = 10;
 /** The officer at the patrol car's driver door, in its frame (right-hand drive: −X). */
@@ -948,15 +957,16 @@ export class PursuitDirector {
     const list = s.records
       .filter((r) => !r.absorbedBy)
       .map((r) => i18n.t("stop.offenceItem", { label: violationName(r.label), article: lawRef(r.article) }));
-    const items = list.slice(0, 4).join(i18n.getLocale() === "en" ? "; " : "、");
+    const join = STOP_LINE_JOIN[i18n.getLocale() === "en" ? "en" : "ja"];
+    const items = list.slice(0, STOP_LINE_MAX.offences).join(join.offences);
     const place = s.records[0]?.context?.place?.split("（")[0]?.trim() ?? this.host.place();
     const charges = s.records
       .filter((r) => r.fine === null && !r.absorbedBy)
       .map((r) => violationName(r.label))
-      .slice(0, 3)
-      .join(i18n.getLocale() === "en" ? ", " : "・");
+      .slice(0, STOP_LINE_MAX.charges)
+      .join(join.charges);
     void step;
-    return { list: items || "—", place, charges: charges || items };
+    return { list: items || STOP_LINE_NONE, place, charges: charges || items };
   }
 
   private choose(id: ChoiceId): void {

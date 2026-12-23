@@ -1365,6 +1365,97 @@ void checkChase(const Catalog& catalog) {
                 "past LOST_M in stage 1 the car got away at once: a notice, no points");
     }
 
+    // Home reached while the police deal with the car: 走行記録 waits until they are done.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -30);
+        game.book(charge(law::Kind::signal), 0);
+        Place home;
+        home.p = game.driver.car.p;
+        home.name = "自宅";
+        game.guideTo(home, false, true);
+        game.keys.handbrake = true;
+        run(game, .5f);
+        require(!game.mission && game.screen == Screen::Road && game.dayEndDue && game.police.enforcing(),
+                "home during a pursuit does not open 走行記録 over it (main.ts dayEndDue)");
+        require(runUntil(game, 30, [&] { return game.screen == Screen::Record; }) &&
+                    !game.police.enforcing() && !game.dayEndDue,
+                "once the police are done 走行記録 opens");
+    }
+
+    // The loudspeaker and the voice's queue.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::patrol, -30);
+        game.speech.clear();
+        game.book(charge(law::Kind::signal), 0);
+        require(game.speech.size() == 1 && game.speech.back().text == text::police_callStop &&
+                    game.speech.back().volume > 0 && game.speech.back().volume <= 1 &&
+                    game.speech.back().rate == SPEECH_FALLBACK_rate && !game.speech.back().guidance,
+                "the pursuit begins with police.callStop from the loudspeaker, in the officer's voice");
+        // The stop judged later: the car stands while the calls come.
+        game.police.holdStop(60);
+        game.keys.handbrake = true;
+        const float every = CALLOUT_EVERY / 1000;
+        run(game, .1f);
+        require(
+            game.speech.size() == 2,
+            "the lead unit's first call follows at once (policePatrol.ts lastCallout starts at -Infinity)");
+        run(game, every - .2f);
+        require(game.speech.size() == 2, "and no other before CALLOUT_EVERY is out");
+        run(game, .3f);
+        require(game.speech.size() == 3, "then one call every CALLOUT_EVERY");
+        run(game, every - .3f);
+        // The car put beyond the range (the traffic keeps the unit's car on its route).
+        const auto* body = Police::carOf(game.traffic, *game.police.unit(unitId));
+        game.driver.car.p = body->pose.p + Point{0, LOUDSPEAKER_range + 10};
+        run(game, .4f);
+        require(game.speech.size() == 4 && game.speech.back().volume == 0,
+                "a call from beyond the loudspeaker's range is not heard (volume 0)");
+        // The queue: the oldest dropped past speechKept, a stopped guidance's lines taken out.
+        game.speech.clear();
+        for (size_t i = 0; i < Game::speechKept + 2; ++i)
+            game.speak({std::to_string(i), 1, 1, 1, i % 2 == 0});
+        require(game.speech.size() == Game::speechKept && game.speech.front().text == "2",
+                "the voice keeps speechKept lines, the oldest dropped first");
+        game.stopGuide();
+        require(std::ranges::none_of(game.speech, &Speech::guidance) &&
+                    game.speech.size() == Game::speechKept / 2,
+                "a guidance stopped takes its own lines out of the queue and leaves the rest in order");
+    }
+
+    // The car stops off the roads, farther than STOP_GAP_M from the nearest road the unit can drive.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::patrol, -30);
+        game.driver.car.p = {35, game.driver.car.p.z + 20};
+        game.driver.halt();
+        game.keys.handbrake = true;
+        const int id = game.book(charge(law::Kind::signal), 0);
+        require(game.police.chase.has_value(), "the fixture: the patrol saw the car stop off the road");
+        const float began = game.seconds;
+        require(runUntil(game, 30, [&] { return !game.police.chase; }) &&
+                    game.police.lastEnd == pursuit::End::pulledOver,
+                "a unit standing at the end of the nearest way the roads give, the car in sight, ends the "
+                "pursuit as if within STOP_GAP_M (no pursuit that holds every action for good)");
+        const auto* body = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(body && game.police.stop, "the stop follows, as on the road");
+        const auto routes = log.rows("police_route");
+        const auto mine =
+            std::ranges::count_if(routes, [&](const auto& row) { return row.value("unitId", 0) == unitId; });
+        const float everyS = CHASE_REPLAN_everyMs / 1000;
+        require(mine >= 1 && mine <= int((game.seconds - began) / everyS) + 1,
+                "standing short of the car it plans no more than every CHASE_REPLAN.everyMs (not 30 times a "
+                "second)");
+        run(game, SHOT_PATROL_S + .5f);
+        require(!game.police.enforcing() && game.ticket(id)->status == Status::Caught,
+                "the stop tickets the case and the police are done");
+    }
+
     // Driving at a unit on purpose, and a scrape.
     const auto ram = [&](float gapM, float throttle) {
         auto game = std::make_unique<Game>(catalog, city);
@@ -1385,6 +1476,8 @@ void checkChase(const Catalog& catalog) {
         require(!hits.empty() && hits.front().value("deliberate", false) &&
                     count(*game, law::Kind::obstruction) == 1 && count(*game, law::Kind::propertyDamage) == 1,
                 "accelerating straight into a unit is 公務執行妨害 and 器物損壊, once each");
+        require(game->notice.ends_with(text::toast_rammed),
+                "the ram's toast.rammed stays on the line after the accident's notice of the same step");
     }
     {
         const LogCapture log;

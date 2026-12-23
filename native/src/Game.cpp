@@ -700,6 +700,7 @@ vector<int> Game::deliverNotices() {
 void Game::endDay() {
     // main.ts endDay: the post first, so the 行政処分 counts what it brought.
     mailed = deliverNotices();
+    dayEndDue = false;
     pending = decideSanction(record.points, record.prior);
     courseTaken = false;
     const int count = int(tickets.size());
@@ -814,6 +815,7 @@ void Game::nextDay() {
         executeSanction();
     pending = {};
     mailed.clear();
+    dayEndDue = false;
     courseTaken = false;
     if (record.suspendedDays > 0)
         --record.suspendedDays;
@@ -1663,7 +1665,10 @@ void Game::arrive() {
     const bool waitingToExit = inTaxi();
     if (waitingToExit)
         return;
-    if (returning) {
+    // main.ts: home while the police deal with the car ends the day once they are done.
+    const bool held = returning && police.enforcing();
+    dayEndDue = held;
+    if (returning && !held) {
         previous = Screen::Road;
         setScreen(Screen::Record);
     }

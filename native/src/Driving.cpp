@@ -1374,6 +1374,12 @@ void Game::tick(float dt) {
                 say("時間切れ　N で次のミッションへ", true);
             }
         }
+        const bool policeDone = dayEndDue && !police.enforcing();
+        if (policeDone) {
+            dayEndDue = false;
+            previous = Screen::Road;
+            setScreen(Screen::Record);
+        }
         if ((mission || automatic) && routeTime <= 0) {
             const bool leftRoute =
                 guide.route.empty() || distance(position(), guide.route.sample(guide.along)) > 11;

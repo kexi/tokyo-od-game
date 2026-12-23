@@ -54,6 +54,10 @@ class Police {
         // Game seconds before which a pursuing unit plans no new way to the car (CHASE_REPLAN.everyMs),
         // and before which a touch of the player's car counts as the same contact (CONTACT_COOLDOWN_MS).
         float chaseAt = 0, touchedUntil = -1e9f;
+        // The goal its last way to the car was planned for, and whether that way stops short of it by more
+        // than STOP_GAP_M (the car stands off the roads: under a viaduct, in a yard). Reset with chaseAt.
+        std::optional<Point> chaseGoal;
+        bool chaseShort = false;
     };
     // pursuitDirector.ts Chase: the unit that called the car over (lead) and every unit on it, the stages,
     // how the driver drives while chased, and where the car was last seen. Logs under `span` (pursuit).
@@ -165,6 +169,10 @@ class Police {
     static std::optional<Kind> kindNamed(const string& text);
 
   private:
+    // Metres the goal of a pursuing unit may drift and still be the goal its last way was planned for. The
+    // Mac's own (the Web asks its worker every CHASE_REPLAN.everyMs whatever the goal did). Why not 0: a car
+    // held on the handbrake settles by millimetres, and each would buy a plan.
+    static constexpr float chaseGoalStillM = .5f;
     // The police's own draws, apart from Traffic::sequence so a unit never moves the town's cars.
     uint32_t sequence = 0;
     // When the next patrol is due (game seconds); none until the first update after enabling.
@@ -172,6 +180,9 @@ class Police {
     // Game seconds of the player's last accident (pursuitDirector.ts lastCrashAt): a stop right after one
     // is a crash stop.
     float lastCrashAt = -1e9f;
+    // Game seconds of the last deliberate ram (unitHit): the accident Game::contacts books on the same step
+    // writes toast.rammed after its own line, which would otherwise replace it at once.
+    std::optional<float> rammedAt;
     uint32_t draw() { return hash32(++sequence + 0x9e3779b9u); }
     // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route
     // (logged police_spawn_missed with the time the tries took).
