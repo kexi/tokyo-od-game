@@ -6,6 +6,7 @@
 #include "ExpresswayWarp.hpp"
 #include "Graphics.hpp"
 #include "Ground.hpp"
+#include "LanePlan.hpp"
 #include "LawRules.hpp"
 #include "Licence.hpp"
 #include "Link.hpp"
@@ -511,8 +512,6 @@ struct Game {
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
-    // The 進路変更禁止 crossings the autopilot made and was not booked for (checkSignals).
-    int laneChangesWaived = 0;
     // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
     int stampCount = 0;
     // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
@@ -521,8 +520,10 @@ struct Game {
     // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
     // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
     ground::Style groundStyle = ground::Style::Photo;
-    // How long each street rule's condition has held at this look (checkRules).
+    // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
+    float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
     struct Touch {
@@ -736,6 +737,16 @@ struct Game {
     float replayProgress() const;
     // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
     far::FarFrame farLights() const;
+    // The road under `p` facing `d` as the rules locate it (Graph::locate), or the autopilot's route's
+    // where that is a one-way carriageway it faces against (its step at `along`, the car's own by default).
+    // Public for the tests.
+    Match lawLocate(Point p, Point d, std::optional<float> along = {}) const;
+    // Whether 通行帯違反 would take the car as in the right lane but for its speed (LaneUseLaw::inRightLane)
+    // at `along` on the route to the destination, heading along it, as the car now is otherwise. Public for
+    // check-mac-trips, which reads a route so as planned: the autopilot can give a trip up short of a stretch
+    // its lanes hold the right lane on. With `judged`, a copy of that route (the same steps) is read instead:
+    // check-mac-trips clears its Route::rightHeld to measure how far that hold keeps the check off.
+    bool laneUseRightLaneAt(float along, const Route* judged = nullptr) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
 
@@ -787,6 +798,8 @@ struct Game {
     // 車両横断禁止・警笛鳴らせ: the left half and the street entered (SectionLaw.hpp).
     NoCrossingLaw noCrossingLaw;
     HornLaw hornLaw;
+    // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
+    LaneUseLaw laneUseLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
@@ -807,7 +820,9 @@ struct Game {
     // the autopilot's tap before a 警笛鳴らせ goes on sounding.
     float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
-    Match lawRoad(Point p, Point d) const;
+    Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
+    // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
+    float keepBehind() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
@@ -831,6 +846,8 @@ struct Game {
     void checkSections(const Match& m, bool jumped);
     // 追越し禁止 and はみ出し禁止 against the traffic's cars, on the road `m` (lawRoad).
     void checkOvertaking(const Match& m, bool jumped);
+    // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
+    void checkLaneUse(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
@@ -848,7 +865,6 @@ struct Game {
     // taken) and goes back.
     void showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by);
     void closeTicket();
-    Point lastSample{};
     // Where and when the car last stood still (stopLine.ts lastStop): what a 一時停止 asks. By place, not by
     // stop line: a new survey numbers its lines afresh, and the stop just made there still counts.
     struct Stood {

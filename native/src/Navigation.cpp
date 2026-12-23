@@ -1,5 +1,6 @@
 #include "City.hpp"
 #include "Collision.hpp"
+#include "LanePlan.hpp"
 #include "LawRules.hpp"
 #include "SignalLaw.hpp"
 #include "StreetChains.hpp"
@@ -7,6 +8,15 @@
 #include <unordered_set>
 
 namespace tokyo {
+// A narrow, undivided road has no painted centre line. Reserving the
+// nominal shoulders as well can put opposing paths inside each other.
+// Use the paved width for guidance only, leaving kerb and paint untouched.
+float drivingOffset(const Road& road, int sign) {
+    const auto lane = road.laneOffset(sign);
+    const bool shared = road.layer() == 0 && road.forward == 1 && road.backward == 1 && road.median == 0 &&
+                        road.width >= 4.1f && road.width < 5.5f;
+    return shared ? std::max(lane, std::min(1.065f, road.width * .25f)) : lane;
+}
 namespace {
 // A left turn sharper than this (degrees, from the way in to the way out) is charged as a detour
 // when a route is planned. trace() bends such a turn tighter than the car can turn (about 6 m at
@@ -28,17 +38,22 @@ constexpr float sharpLeftCost = 1200;
 // How far back along a route a junction can lie and still be judged on the piece being added: the
 // path folds back on itself in a hairpin, so the straight TURN_JUDGED_M can be longer along it.
 constexpr float reachBackM = 3 * law::turnJudgedM;
-// The furthest trace() starts bending into a piece before its node.
-constexpr float bendTrimM = 16;
-// A narrow, undivided road has no painted centre line. Reserving the
-// nominal shoulders as well can put opposing paths inside each other.
-// Use the paved width for guidance only, leaving kerb and paint untouched.
-float drivingOffset(const Road& road, int sign) {
-    const auto lane = road.laneOffset(sign);
-    const bool shared = road.layer() == 0 && road.forward == 1 && road.backward == 1 && road.median == 0 &&
-                        road.width >= 4.1f && road.width < 5.5f;
-    return shared ? std::max(lane, std::min(1.065f, road.width * .25f)) : lane;
-}
+// Where the route goes on about straight from one road to the next, the shift between their lanes is
+// drawn no steeper than this sideways per metre on average (an S of 20° at most). Why: where the kerb
+// lane of a one-way street goes on as the kerb lane of an avenue 38 m wide, the lanes lie 8.8 m apart,
+// and the S of about 10 m that the trim below gave was a 45° jog no car follows; the car, still turned
+// 44° across the avenue, ran over the yellow lines of a closed street beside it as along it (日比谷,
+// check-mac-trips) and was booked for 進路変更禁止. Why not LANE_SLOPE, as drivePath.ts eases every change
+// of offset: an S of 88 m there would run into the bends of the junctions around it. It is a limit of
+// this build's car and path, not a threshold of the rule, so it is not read from TS.
+constexpr float jogSlope = .35f;
+
+// A car this share of a lane width or less off a lane's centre starts its route in that lane, the route
+// drawn from the lane's centre as before there was a lane plan; further off (moving across, as a survey
+// is swapped mid-change) from where it is, so the route does not first swing it back. Why not always from
+// where it is: every start a few centimetres off the centre would be drawn afresh. It is a choice of this
+// build's planner, not a threshold of the rule, so it is not read from TS.
+constexpr float laneSettledShare = .2f;
 // A tile boundary can cut a line between two surveyed vertices. Split before snapping endpoints,
 // otherwise a side street (or a neighbouring tile) can be drawn connected but never routed into.
 vector<Road> split(const vector<Road>& raw) {
@@ -430,7 +445,7 @@ float Route::project(Point p, float lower, float upper) const {
     return result;
 }
 
-Route Graph::trace(const vector<Step>& steps, float start, float end) const {
+Route Graph::trace(const vector<Step>& steps, float start, float end, const LanePlan* lanes) const {
     Route route;
     if (steps.empty())
         return route;
@@ -441,10 +456,16 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         Step step() const { return {edge, sign}; }
         float at, from, to;
         Point dir;
+        // The leftmost lane's offset, and the plan of the lanes along it (none: always that one).
         float offset;
+        const LanePlan* lanes;
+        size_t index;
         float finish() const { return at + to - from; }
+        float offsetAt(float s) const {
+            return lanes ? laneOffsetAt(*road, sign, lanes->laneAt(index, s), offset) : offset;
+        }
         Point sample(float s) const {
-            return road->start(sign) + dir * (from + clamp(s - at, 0.f, to - from)) + left(dir) * offset;
+            return road->start(sign) + dir * (from + clamp(s - at, 0.f, to - from)) + left(dir) * offsetAt(s);
         }
     };
     vector<Leg> legs;
@@ -456,12 +477,26 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         const float from = i ? 0 : start, to = i + 1 == steps.size() ? end : r.length();
         if (to <= from)
             continue;
-        legs.push_back({&r, id, s, total, from, to, r.direction(s), drivingOffset(r, s)});
+        legs.push_back({&r, id, s, total, from, to, r.direction(s), drivingOffset(r, s), lanes, i});
         total += to - from;
     }
     if (legs.empty())
         return {};
     route.append(legs.front().sample(0), legs.front().step());
+    // Along leg `k` up to `s`: a point at each knot of its lane plan on the way. Why the knots and not
+    // only the leg's ends: a lane change on a straight street of one road would be drawn as a line
+    // from end to end of it.
+    float drawn = 0;
+    const auto drawTo = [&](size_t k, float s) {
+        const auto& leg = legs[k];
+        const bool planned = leg.lanes && leg.index < leg.lanes->steps.size();
+        if (planned)
+            for (const auto& knot : leg.lanes->steps[leg.index])
+                if (knot.s > std::max(drawn, leg.at) && knot.s < s)
+                    route.append(leg.sample(knot.s), leg.step());
+        route.append(leg.sample(s), leg.step());
+        drawn = s;
+    };
     // A junction often spans several very short road fragments. Trim the entrance and exit by
     // distance along the street, so an inside lane cannot fold backwards at a fragment boundary.
     struct Bend {
@@ -490,13 +525,46 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
         // A rounded unit vector can have a squared norm just above one.
         // A NaN trim on a width change reverses the previous bend's interval.
         const float turn = 1 - clamp(dot(a.dir, b.dir), -1.f, 1.f);
-        const float shift = std::abs(a.offset - b.offset);
+        // The lanes at the joint: a lane plan can change them anywhere along a leg.
+        const float aOffset = a.offsetAt(b.at), bOffset = b.offsetAt(b.at);
+        const float shift = std::abs(aOffset - bOffset);
         if (turn < .013f && shift < .18f)
             continue;
-        const float trim =
-            clamp(std::sqrt(turn) * (7.f + std::max(a.offset, b.offset)) + std::min(4.f, shift * 1.8f), 2.25f,
-                  bendTrimM);
-        const float before = std::max(0.f, b.at - trim), after = std::min(total, b.at + trim);
+        // Within the slight turns' bound (classifyTurn) of straight on.
+        static const float straightOnTurn = 1 - std::cos(law::slightDegrees * float(rad));
+        const bool straightOn = turn < straightOnTurn;
+        // Not into or out of a 進路変更禁止 stretch: the longer S would carry the move across its yellow
+        // lines (晴海, three lanes widening to six, measure-offline-routes), where the short one keeps
+        // it at the joint.
+        const auto banned = [](const Leg& leg) {
+            return leg.road->noChange && leg.road->lanes(leg.sign) >= 2;
+        };
+        const bool eased = straightOn && !banned(a) && !banned(b);
+        const float jog = eased ? shift / (2 * jogSlope) : 0.f;
+        const float trim = clamp(
+            std::max(std::sqrt(turn) * (7.f + std::max(aOffset, bOffset)) + std::min(4.f, shift * 1.8f), jog),
+            2.25f, bendTrimM);
+        // A turn the lanes cannot reach (LanePlan::blocked) that the route still takes, there being no way
+        // round: the bend sets off where the last yellow lane line within it ends, so the curve from the lane
+        // held crosses no yellow line (東京駅・丸の内, edge 5756, check-mac-trips: booked as 進路変更禁止 8 m
+        // before the node). The Web draws the curve from bendTrim before the node and books it there; native
+        // differs because its routes round such a turn are lost where the Web's are not (a building standing
+        // in the kerb lane of the way round, Guidance::planDrive's wall check, and a way round past the
+        // loaded streets, Game::movement). Why not the whole bend after the node: the bend into a turn off a
+        // street with no yellow line within it is drawn as before. The turn is taken from the lane held, not
+        // the right lane (第34条第2項), as before and on the Web, which no check of either build judges
+        // (knowledge/mac-lane-plan.md).
+        const bool isBlockedTurn =
+            !straightOn && a.lanes &&
+            std::find(a.lanes->blocked.begin(), a.lanes->blocked.end(), a.index) != a.lanes->blocked.end();
+        float lineEnd = 0;
+        for (size_t k = i; isBlockedTurn && k-- > 0 && legs[k].finish() > b.at - trim;) {
+            if (!banned(legs[k]))
+                continue;
+            lineEnd = legs[k].finish();
+            break;
+        }
+        const float before = std::max({0.f, b.at - trim, lineEnd}), after = std::min(total, b.at + trim);
         const bool overlaps = !bends.empty() && before <= bends.back().end;
         // Two bends that overlap are split halfway between them unless one curve would be long. A jog
         // through a short piece of a wide street (靖国通り, 8 m between a right turn in and a left turn
@@ -521,15 +589,15 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
     size_t j = 0;
     for (const auto& bend : bends) {
         while (j + 1 < legs.size() && legs[j].finish() < bend.begin) {
-            route.append(legs[j].sample(legs[j].finish()), legs[j].step());
+            drawTo(j, legs[j].finish());
             ++j;
         }
         size_t cursor = j;
         const auto a = legs[j].sample(bend.begin), u = legs[j].dir;
+        drawTo(j, bend.begin);
         while (j + 1 < legs.size() && legs[j].finish() < bend.end)
             ++j;
         const auto b = legs[j].sample(bend.end), v = legs[j].dir;
-        route.append(a, legs[cursor].step());
         const float span = distance(a, b);
         const float handle = span * (.33f + .068f * (1 - dot(u, v)));
         const auto c = a + u * handle, d = b - v * handle;
@@ -542,14 +610,15 @@ Route Graph::trace(const vector<Step>& steps, float start, float end) const {
             route.append(mix(mix(mix(a, c, h), mix(c, d, h), h), mix(mix(c, d, h), mix(d, b, h), h), h),
                          legs[cursor].step());
         }
+        drawn = bend.end;
     }
     for (; j < legs.size(); ++j)
-        route.append(legs[j].sample(legs[j].finish()), legs[j].step());
+        drawTo(j, legs[j].finish());
     return route;
 }
 
 Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> layer,
-                  std::span<const Step> blocked) const {
+                  std::span<const Step> blocked, RouteLanes lanes) const {
     const auto start = routeStart(*this, p, dir, y, 60, layer);
     if (!start)
         return {};
@@ -562,7 +631,7 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
     };
     auto key = [](Step step) { return 2 * step.edge + slot(step); };
     auto stepAt = [](int k) { return Step{k / 2, k % 2 == 0 ? 1 : -1}; };
-    vector<Arrival> arrivals(roads.size() * 2);
+    vector<Arrival> arrivals;
     using Pair = std::pair<float, int>;
     std::priority_queue<Pair, vector<Pair>, std::greater<Pair>> queue;
 
@@ -663,39 +732,126 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         }
         return charged;
     };
-    visit(start.step, -1, start.along, 0);
-    while (!queue.empty()) {
-        const auto [cost, k] = queue.top();
-        queue.pop();
-        const bool finished = reached && cost >= best;
-        if (finished)
-            break;
-        if (cost > arrivals[k].cost)
-            continue;
-        const auto incoming = stepAt(k);
-        const auto& road = roads[incoming.edge];
-        const auto forward = road.direction(incoming.sign);
-        const auto& node = nodes[road.endNode(incoming.sign)];
-        for (auto step : node.out) {
-            const auto& r = roads[step.edge];
-            const float alignment = dot(forward, r.direction(step.sign));
-            const bool reverse = step.edge == incoming.edge ||
-                                 (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
-                                                        road.inForce(rules::noUturnCode, rulesAt)));
-            const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
-            if (reverse || !r.lanes(step.sign) || r.closed() || obstructed)
+    // Moves (the key of the step in, the key of the step out) a route of an earlier try may not make.
+    using Move = std::pair<int, int>;
+    vector<Move> bannedMoves;
+    // The cheapest route without the moves banned: its steps, from start.along to `end` along the last.
+    const auto search = [&]() -> vector<Step> {
+        arrivals.assign(roads.size() * 2, Arrival{});
+        queue = {};
+        best = std::numeric_limits<float>::max();
+        end = 0;
+        reached = false;
+        last = {};
+        via = -1;
+        visit(start.step, -1, start.along, 0);
+        while (!queue.empty()) {
+            const auto [cost, k] = queue.top();
+            queue.pop();
+            const bool finished = reached && cost >= best;
+            if (finished)
+                break;
+            if (cost > arrivals[k].cost)
                 continue;
-            const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
-            visit(step, k, 0, cost + turn + sharpTurns(k, step));
+            const auto incoming = stepAt(k);
+            const auto& road = roads[incoming.edge];
+            const auto forward = road.direction(incoming.sign);
+            const auto& node = nodes[road.endNode(incoming.sign)];
+            for (auto step : node.out) {
+                const auto& r = roads[step.edge];
+                const float alignment = dot(forward, r.direction(step.sign));
+                const bool reverse = step.edge == incoming.edge ||
+                                     (alignment < -.78f && (r.inForce(rules::noUturnCode, rulesAt) ||
+                                                            road.inForce(rules::noUturnCode, rulesAt)));
+                // Turned round onto a street marked 転回禁止 through a link a few metres long (between the
+                // two one-way carriageways of a divided street, a right turn at each end of it): the car
+                // comes round onto it still facing back, and the U-turn check reads the flip of its heading
+                // on it (駒形, measure-offline-routes, from the right lane the lane plan takes). Why not
+                // leave it to `reverse`: that sees the turn at one node, and each of the two is under 141°.
+                // Why the turn over TURN_WATCH_M and not the whole way: going round a block is no U-turn.
+                const float turned = turnedIn(k) + turnDegrees(forward, r.direction(step.sign));
+                const bool turnsRound =
+                    std::abs(turned) > law::uturnDegrees && r.inForce(rules::noUturnCode, rulesAt);
+                const bool obstructed = std::find(blocked.begin(), blocked.end(), step) != blocked.end();
+                const bool banned = std::find(bannedMoves.begin(), bannedMoves.end(), Move{k, key(step)}) !=
+                                    bannedMoves.end();
+                if (reverse || turnsRound || !r.lanes(step.sign) || r.closed() || obstructed || banned)
+                    continue;
+                const float turn = 9.f * (1 - alignment) + (node.signal >= 0 ? 5.f : 0.f);
+                visit(step, k, 0, cost + turn + sharpTurns(k, step));
+            }
         }
+        if (!last)
+            return {};
+        vector<Step> steps{last};
+        for (int k = via; k >= 0; k = arrivals[k].via)
+            steps.push_back(stepAt(k));
+        std::reverse(steps.begin(), steps.end());
+        return steps;
+    };
+    // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions judged as
+    // the 合図 check judges them, from the lane the car is in. Why only here, not for follow(): it draws the
+    // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for.
+    const float inLane = laneAtSide(roads[start.step.edge], start.step.sign, start.side);
+    const float nearest = std::round(inLane);
+    const bool settled = std::abs(inLane - nearest) < laneSettledShare;
+    if (!lanes.planned) {
+        const auto steps = search();
+        return steps.empty() ? Route{} : trace(steps, start.along, end);
     }
-    if (!last)
-        return {};
-    vector<Step> steps{last};
-    for (int k = via; k >= 0; k = arrivals[k].via)
-        steps.push_back(stepAt(k));
-    std::reverse(steps.begin(), steps.end());
-    return trace(steps, start.along, end);
+    // A route whose turn its lanes cannot reach without crossing a yellow lane line (進路変更禁止, the plan's
+    // `blocked`) is planned again without that move, LANE_REPLANS times at most (navigation.ts planRoute);
+    // the last route stands, its turn still blocked, where no other is found, drawn with the plan so that its
+    // curve sets off past the yellow line (trace).
+    Route route;
+    for (int attempt = 0; attempt <= int(law::laneReplans); ++attempt) {
+        const auto steps = search();
+        const bool isFound = !steps.empty();
+        if (!isFound)
+            break;
+        auto tried = trace(steps, start.along, end);
+        const bool isDrawn = !tried.path.empty();
+        if (!isDrawn)
+            break;
+        const auto wall = std::find(steps.begin(), steps.end(), lanes.leftmostTo);
+        const bool isWalled = lanes.leftmostTo && wall != steps.end();
+        auto turns = routeTurns(*this, tried);
+        const auto plan = planLanes(*this, steps, start.along, end, turns, settled ? nearest : inLane,
+                                    isWalled ? std::optional(size_t(wall - steps.begin())) : std::nullopt);
+        if (plan.moves || !plan.blocked.empty())
+            tried = trace(steps, start.along, end, &plan);
+        // Why not take a route that ends farther from the goal: where the goal cannot be reached this search
+        // returns the route that gets nearest, where the Web's finds none and keeps the route before (a
+        // right turn banned off the only way to the goal ended the route at the junction).
+        const float gap = distance(tried.path.back(), goal);
+        const bool isFarther =
+            attempt > 0 && gap >= Route::arrivalRadius && gap > distance(route.path.back(), goal);
+        if (isFarther)
+            break;
+        route = std::move(tried);
+        route.laneTurns = std::move(turns);
+        route.rightHeld = plan.rightHeld;
+        route.laneBlocked = !plan.blocked.empty() || plan.crossesAtStart;
+        const bool endsFallback = isWalled && plan.leftmostEnd < steps.size();
+        route.leftmostEnd = endsFallback ? steps[plan.leftmostEnd] : Step{};
+        if (!route.laneBlocked)
+            break;
+        bool isNew = false;
+        for (const size_t at : plan.blocked) {
+            const bool hasNext = at + 1 < steps.size();
+            if (!hasNext)
+                continue;
+            const Move move{key(steps[at]), key(steps[at + 1])};
+            const bool known = std::find(bannedMoves.begin(), bannedMoves.end(), move) != bannedMoves.end();
+            if (known)
+                continue;
+            bannedMoves.push_back(move);
+            isNew = true;
+        }
+        if (!isNew)
+            break;
+    }
+    return route;
 }
 
 Route Graph::follow(Point p, Point dir, float metres, float y, bool continuous,
