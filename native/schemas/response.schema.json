@@ -66,6 +66,9 @@
             "$ref": "#/definitions/entranceMarks"
           }
         },
+        "orbis": {
+          "$ref": "#/definitions/orbisAudit"
+        },
         "water": {
           "description": "inspect water: the nearest water within radius, or null without any",
           "type": ["object", "null"],
@@ -214,6 +217,94 @@
     "disposal": {
       "description": "pursuitLaw.ts Disposal: 青切符, 赤切符, 任意同行 or 逮捕.",
       "enum": ["blue", "red", "voluntary", "arrest"]
+    },
+    "orbisAudit": {
+      "description": "inspect orbis: the オービス the City placed and their 予告看板, nearest first.",
+      "type": "object",
+      "properties": {
+        "sites": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "siteId": { "description": "The device's OSM node id (past 2^31).", "type": "integer" },
+              "kind": { "enum": ["gantry", "pole", "portable"] },
+              "lanes": { "type": "integer", "minimum": 0 },
+              "limitKmh": { "type": "integer", "minimum": 0 },
+              "thresholdKmh": { "type": "integer", "minimum": 0 },
+              "expressway": { "type": "boolean" },
+              "layer": {
+                "description": "Road::layer: -1 an underpass, 0 a street, 1 the expressway.",
+                "type": "integer",
+                "minimum": -1,
+                "maximum": 1
+              },
+              "lat": { "type": "number" },
+              "lon": { "type": "number" },
+              "bearing": {
+                "description": "The travel it enforces, degrees clockwise from north.",
+                "type": "number",
+                "minimum": 0,
+                "maximum": 360
+              },
+              "kerbM": {
+                "description": "The kerb, left of travel from the camera line's centre.",
+                "type": "number"
+              },
+              "laneEdgeM": {
+                "description": "The left edge line the lanes are counted from, left of travel.",
+                "type": "number"
+              },
+              "laneWidthM": { "type": "number", "minimum": 0 },
+              "origin": {
+                "description": "The record it comes from (osm:node/<id>; empty in older data).",
+                "type": "string"
+              },
+              "distanceM": { "type": "number", "minimum": 0 }
+            },
+            "required": [
+              "siteId",
+              "kind",
+              "lanes",
+              "limitKmh",
+              "thresholdKmh",
+              "expressway",
+              "layer",
+              "lat",
+              "lon",
+              "bearing",
+              "kerbM",
+              "laneEdgeM",
+              "laneWidthM",
+              "origin",
+              "distanceM"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "signs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "siteId": { "description": "The device it warns of.", "type": "integer" },
+              "lat": { "type": "number" },
+              "lon": { "type": "number" },
+              "bearing": { "type": "number", "minimum": 0, "maximum": 360 },
+              "beforeM": {
+                "description": "How far before the device it stands (the data's 1500 or 200).",
+                "type": "number",
+                "minimum": 0
+              },
+              "distanceM": { "type": "number", "minimum": 0 }
+            },
+            "required": ["siteId", "lat", "lon", "bearing", "beforeM", "distanceM"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["sites", "signs"],
+      "additionalProperties": false
     },
     "townscape": {
       "type": "object",
@@ -1109,6 +1200,55 @@
             }
           },
           "required": ["cars", "pedestrians"],
+          "additionalProperties": false
+        },
+        "orbis": {
+          "description": "The オービス the City placed round its centre (Orbis.cpp): fixed devices, 予告看板 and 可搬式 units, and the device nearest the car. Older traces omit this property.",
+          "type": "object",
+          "properties": {
+            "fixed": { "type": "integer", "minimum": 0 },
+            "signs": { "type": "integer", "minimum": 0 },
+            "portable": { "type": "integer", "minimum": 0 },
+            "nearest": {
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "siteId": { "description": "The device's OSM node id (past 2^31).", "type": "integer" },
+                    "kind": { "enum": ["gantry", "pole", "portable"] },
+                    "lanes": { "type": "integer", "minimum": 0 },
+                    "limitKmh": { "type": "integer", "minimum": 0 },
+                    "thresholdKmh": {
+                      "description": "km/h over the limit that fires it.",
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "distanceM": { "type": "number", "minimum": 0 },
+                    "bearing": {
+                      "description": "The travel it enforces, degrees clockwise from north.",
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 360
+                    },
+                    "expressway": { "type": "boolean" }
+                  },
+                  "required": [
+                    "siteId",
+                    "kind",
+                    "lanes",
+                    "limitKmh",
+                    "thresholdKmh",
+                    "distanceM",
+                    "bearing",
+                    "expressway"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["fixed", "signs", "portable", "nearest"],
           "additionalProperties": false
         },
         "police": {

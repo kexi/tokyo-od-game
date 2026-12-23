@@ -224,6 +224,7 @@ export const zh: Messages = {
   "graphics.bloom": "光晕（Bloom）",
   "graphics.streetAir": "光束与灯光晕染",
   "graphics.lensFlare": "镜头光晕",
+  "graphics.film": "胶片质感",
   "graphics.grading": "调色",
   "graphics.motionBlur": "动态模糊（速度与转弯）",
   "graphics.windows": "夜间窗户",
