@@ -181,28 +181,39 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
     return result;
 }
 
-// Trips placed by hand on the recorded streets, driven with the random ones from their departure: each starts
-// in the kerb lane short of where a 進路変更禁止 yellow lane line ends (the b9 review's scan, 35 m or so
-// before the line's end). From 秋葉原駅, a one-way street of five lanes goes on past its yellow lines as a
+// Trips placed by hand on the recorded streets, driven with the random ones from their departure, each with
+// what it must come to. From 秋葉原駅, a one-way street of five lanes goes on past its yellow lines as a
 // street of one in line with its lane 2 (edge 5455 into 5473), and a right turn off edge 5070 is planned
-// again onto a street that narrows from five lanes to two the same way: the route crossed the lines at the
-// joint, booked as 進路変更禁止, until such a joint was planned round as a turn the lanes cannot reach
-// (LanePlan::blocked). From 東京駅・丸の内, a right turn off edge 5756 (four lanes, yellow up to the
-// junction) has no way round the car can drive (the detour meets a wall in both its planned and its leftmost
-// lanes): the route keeps it (Route::laneBlocked) and the crossing in its curve is counted, not booked
-// (Game::laneChangesWaived).
+// again onto a street that narrows from five lanes to two the same way: set off in the kerb lane 35 m or so
+// before the lines' end, the route crossed the lines at the joint, booked as 進路変更禁止, until such a joint
+// was planned round as one the lanes cannot reach (LanePlan::blocked). Set off 10 m further back, the route
+// moves to lane 1, which lies over the kerb lane of the two of edge 5468, and went on into their lane 1 by
+// its number, across the line (the b9 review's 7th round; both goals). From 銀座四丁目, the kerb lanes of two
+// yellow-lined pieces of one avenue lie 3.25 m apart (edge 3710 into 3709), and the kerb lane held by its
+// number crossed the line at the joint. From 東京駅・丸の内, a right turn off edge 5756 (four lanes, yellow
+// up to the junction) has no way round the car can drive (the detour meets a wall in both its planned and its
+// leftmost lanes): the route keeps it (Route::laneBlocked) and the crossing in its curve is counted, not
+// booked (Game::laneChangesWaived).
 struct FixedTrip {
     const char* name;
     const char* start;
     double lat, lon, bearing, goalLat, goalLon;
+    bool laneBlocked;
+    int laneChangesWaived;
 };
 constexpr FixedTrip fixedTrips[] = {
     {"akihabara-5455", "秋葉原駅", 35.69493780267928, 139.77749833502816, 72.14, 35.69514105515191,
-     139.77874542301072},
+     139.77874542301072, false, 0},
     {"akihabara-5070", "秋葉原駅", 35.69523479466855, 139.77600218717336, 343.87, 35.6956123658712,
-     139.77661798669772},
+     139.77661798669772, false, 0},
+    {"akihabara-5468", "秋葉原駅", 35.694910747093815, 139.77739311019508, 72.26246750405147,
+     35.69544389066352, 139.77881841086187, false, 0},
+    {"akihabara-5468-near", "秋葉原駅", 35.694910747093815, 139.77739311019508, 72.26246750405147,
+     35.695140535825495, 139.77874241665322, false, 0},
+    {"ginza-3709", "銀座四丁目", 35.666531266592045, 139.76040639231596, 211.98014780729363,
+     35.66524467943055, 139.75938902761914, false, 0},
     {"marunouchi-5756", "東京駅・丸の内", 35.6769643745606, 139.75617461848063, 206.74, 35.676912547545655,
-     139.7552672996924},
+     139.7552672996924, true, 1},
 };
 } // namespace
 
@@ -231,12 +242,12 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                      {"keepLeft", 0}, {"slow", 0},    {"laneUse", 0}};
         std::map<string, Json> longest;
     };
-    std::map<string, Tally> tallies;
+    // The random trips' tallies, and the fixed trips' apart: each fixed trip is held to its own outcome.
+    std::map<string, Tally> tallies, fixedTallies;
     int trips = 0, missing = 0, slowRoadTrips = 0, fixedRuns = 0;
-    // Adds a trip driven in `weather` to its tally, and prints where it touched or was booked.
-    const auto record = [&](size_t si, const Json& trip, const auto& weather, const Outcome& run, Point p,
-                            Point dir, Point goal) {
-        auto& tally = tallies[weather.name];
+    // Adds a trip driven in `weather` to `tally`, and prints where it touched or was booked.
+    const auto record = [&](Tally& tally, size_t si, const Json& trip, const auto& weather,
+                            const Outcome& run, Point p, Point dir, Point goal) {
         tally.arrivals += run.arrived;
         tally.waived += run.laneChangesWaived;
         for (const auto& [id, s] : run.longest) {
@@ -340,7 +351,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     ++trips;
                     slowRoadTrips += run.slowRoad;
                 }
-                record(si, done, weather, run, p, dir, goal);
+                record(tallies[weather.name], si, done, weather, run, p, dir, goal);
             }
         }
         for (const auto& fixed : fixedTrips) {
@@ -351,9 +362,23 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             const Point dir = heading(float((180. - fixed.bearing) * rad));
             for (const auto& weather : weathers) {
                 const auto run = drive(catalog, city, p, dir, goal, weather.setting);
-                require(run.started, (string("the fixed trip ") + fixed.name + " is planned").c_str());
+                const string trip = string("the fixed trip ") + fixed.name;
+                require(run.started, (trip + " is planned").c_str());
                 ++fixedRuns;
-                record(si, fixed.name, weather, run, p, dir, goal);
+                auto& tally = fixedTallies[weather.name];
+                const Tally before = tally;
+                record(tally, si, fixed.name, weather, run, p, dir, goal);
+                require(run.laneBlocked == fixed.laneBlocked,
+                        (trip + (fixed.laneBlocked ? " keeps the move its lanes cannot reach (no way round)"
+                                                   : " is planned with no move its lanes cannot reach"))
+                            .c_str());
+                require(run.arrived, (trip + " arrives").c_str());
+                require(run.laneChangesWaived == fixed.laneChangesWaived,
+                        (trip + " has its expected count of crossings not booked").c_str());
+                const bool isClean = tally.omissions == before.omissions &&
+                                     tally.laneChanges == before.laneChanges &&
+                                     tally.others == before.others && tally.street == before.street;
+                require(isClean, (trip + " is booked for nothing").c_str());
                 std::cout << Json{{"event", "pilot_fixed_trip"},
                                   {"name", fixed.name},
                                   {"weather", weather.name},
@@ -386,9 +411,15 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                  {"otherBookings", tally.others},   {"streetBookings", tally.street},
                                  {"longestHeldS", tally.longest},   {"touches", tally.touches},
                                  {"touchesUntold", tally.untold},   {"fastestTouchKmh", tally.fastestKmh}};
+        const auto& fixed = fixedTallies[weather.name];
+        summary["fixed"][weather.name] = {{"arrivals", fixed.arrivals},
+                                          {"laneChange", fixed.laneChanges},
+                                          {"laneChangeWaived", fixed.waived}};
     }
     std::cout << summary.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
+    require(fixedRuns == int(std::size(fixedTrips) * std::size(weathers)),
+            "every fixed trip is driven from its departure, in clear weather and rain");
     // The touches too slight to book (Game::touches) are reported, not required to be none: over the first
     // 480 trips four remain, all at one wall in 千葉 where a car waiting on its route turns into it at
     // 0.1 km/h (knowledge/mac-accident-law.md).
@@ -398,6 +429,9 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 "the autopilot gives every 合図 the check asks of it, in clear weather and rain");
         require(tally.laneChanges == 0,
                 "the autopilot is not booked for 進路変更禁止, in clear weather and rain");
+        // Nor does a random trip cross a yellow lane line in a move its route cannot reach unbooked: only
+        // the fixed trip with no way round (marunouchi-5756) does.
+        require(tally.waived == 0, "the autopilot crosses no yellow lane line unbooked on a random trip");
         // Every stop line the check has it cross is one its route planned for: a light or a 止まれ on a
         // turn's curve, or at the edge of its lane, was passed unseen (Guidance::install), 9 times in
         // these trips before.
@@ -413,10 +447,11 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
         // Nor does it come near: each condition holds for under heldShare of its time. Why not the
         // bookings alone: the jog across 靖国通り (checkJogAcrossAvenue) held 右側通行 for 1.82 s of 2.0 s in
         // clear weather, unbooked, and 2.02 s in rain.
-        for (const auto& [id, row] : tally.longest) {
-            const float seconds = row.at("seconds");
-            require(seconds < heldShare * heldTime(id),
-                    ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
-        }
+        for (const Tally* held : {&tally, static_cast<const Tally*>(&fixedTallies[weather.name])})
+            for (const auto& [id, row] : held->longest) {
+                const float seconds = row.at("seconds");
+                require(seconds < heldShare * heldTime(id),
+                        ("the autopilot holds the street rule " + id + " for under 3/4 of its time").c_str());
+            }
     }
 }

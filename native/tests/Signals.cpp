@@ -2878,6 +2878,85 @@ void checkLaneJointReplan(const Catalog& catalog) {
     }
 }
 
+// LanePlan: along a 進路変更禁止 stretch of pieces whose lanes do not line up by their numbers, and out of
+// one into a road whose lanes do not, the route goes on in the lane where it lies (drivePath.ts laneBands),
+// so it is not laneBlocked and the autopilot set off in the kerb lane 300 m before the yellow lines drives it
+// to the goal unbooked, the route moving sideways nowhere at the joint. Each avenue runs north (left is +x)
+// from z = -400: plain to z = 0, yellow to z = 150, then the second piece (yellow, or plain past a stretch's
+// end).
+void checkLaneCarriedAcrossJoints(const Catalog& catalog) {
+    constexpr float jointZ = 150;
+    constexpr Point goalAhead{0, 450};
+    struct Shape {
+        const char* name;
+        Road before, after;
+        bool afterBanned;
+    };
+    const auto twoWay = [](int lanes, float median) {
+        auto road = street({}, {}, float(lanes) * 7 + median + .55f, lanes, 50);
+        road.median = median;
+        return road;
+    };
+    const auto oneWay = [](int lanes) {
+        auto road = street({}, {}, float(lanes) * 3.5f + .55f, lanes, 50);
+        road.backward = 0;
+        return road;
+    };
+    const Shape shapes[] = {
+        // 銀座 (edge 3710 into 3709): three lanes each way going on as three each way about a 7 m median, its
+        // lane 1 (8.75 m left) over the kerb lane before, its kerb lane 3.5 m further out.
+        {"three lanes each way going on yellow about a median", twoWay(3, 0), twoWay(3, 7), true},
+        // The b9 review's built road: four lanes each way going on yellow as two each way on the same axis,
+        // whose kerb lane (5.25 m left) lies over lane 2 before: the kerb lane before goes on over none.
+        {"four lanes each way going on yellow as two", twoWay(4, 0), twoWay(2, 0), true},
+        // 秋葉原 (edge 5455 into 5468): a one-way street of five lanes going on past its yellow lines as one
+        // of three, whose kerb lane (3.5 m left) lies over lane 1 before: the kerb lane before goes on over
+        // none, and lane 1 by its number would be the middle lane after, 3.5 m right.
+        {"five lanes one way going on past the lines as three", oneWay(5), oneWay(3), false},
+    };
+    for (const auto& shape : shapes) {
+        const auto piece = [](Road road, float from, float to, bool banned) {
+            road.a = {0, from};
+            road.b = {0, to};
+            road.noChange = banned;
+            return road;
+        };
+        const auto city = network({piece(shape.before, -400, 0, false), piece(shape.before, 0, jointZ, true),
+                                   piece(shape.after, jointZ, 300, shape.afterBanned),
+                                   piece(shape.after, 300, 500, false)});
+        const auto& road = roadAt(city, {0, -100});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point start{road.laneOffset(north, 0), -300};
+        const auto route = city.graph.plan(start, {0, 1}, goalAhead);
+        const string name = shape.name;
+        require(!route.laneBlocked && distance(route.path.back(), goalAhead) < Route::arrivalRadius,
+                (name + ": the route from the kerb lane is not laneBlocked").c_str());
+        // The route's sideways position each half metre over the yellow lines and the joint.
+        std::optional<float> lastX;
+        float jump = 0;
+        for (int step = 0; float(step) * .5f < route.length(); ++step) {
+            const Point p = route.sample(float(step) * .5f);
+            const bool along = p.z > 1 && p.z < jointZ + 10;
+            if (!along) {
+                lastX.reset();
+                continue;
+            }
+            if (lastX)
+                jump = std::max(jump, std::abs(p.x - *lastX));
+            lastX = p.x;
+        }
+        require(
+            jump < .1f,
+            (name + ": along the yellow lines and across the joint the route keeps where it lies").c_str());
+        Game g(catalog, city);
+        prepare(g);
+        const auto trace = pilotTo(g, start, {0, 1}, goalAhead, 120);
+        const bool arrived = distance(trace.at.back(), goalAhead) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                (name + ": the autopilot drives it to the goal booked for nothing").c_str());
+    }
+}
+
 // Game::keepBehind: under 追越し禁止 the autopilot moving to the right lane before a right turn does not draw
 // level with the slow car it was following in the kerb lane where that lane is nearer than the rule's
 // beside (OvertakeLaw, overtakeBesideM), and passes it where it is farther.
@@ -3078,6 +3157,7 @@ void checkSignals(const Catalog& catalog) {
     checkLaneFallbackReplan(catalog);
     checkLaneFallbackStart();
     checkLaneJointReplan(catalog);
+    checkLaneCarriedAcrossJoints(catalog);
     checkLaneUse(catalog);
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);

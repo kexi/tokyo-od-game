@@ -263,18 +263,22 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const Step inStep = steps[samples[j].step], outStep = steps[samples[j + 1].step];
         return Joint{graph.roads[inStep.edge], inStep.sign, graph.roads[outStep.edge], outStep.sign};
     };
-    // Whether `lane` of the approach lies over one of the next road's lanes at the joint, so that the
-    // car can go on in it and change lanes later.
-    const auto goesOnIn = [&](size_t j, int lane) {
+    // The next road's lane that `lane` of the approach lies over at the joint sample j ends its step at
+    // (none off its lanes, or at a turn).
+    const auto across = [&](size_t j, int lane) -> std::optional<int> {
         const auto joint = jointAt(j);
         if (!joint)
-            return true;
+            return std::nullopt;
         const auto& [in, inSign, out, outSign] = *joint;
         const float offset = laneOffsetAt(in, inSign, float(lane), drivingOffset(in, inSign));
         const Point p = in.end(inSign) + left(in.direction(inSign)) * offset;
         const int onto = laneOf(out, outSign, dot(p - out.start(outSign), left(out.direction(outSign))));
-        return onto >= 0 && onto < out.lanes(outSign);
+        const bool over = onto >= 0 && onto < out.lanes(outSign);
+        return over ? std::optional(onto) : std::nullopt;
     };
+    // Whether `lane` of the approach lies over one of the next road's lanes at the joint, so that the
+    // car can go on in it and change lanes later.
+    const auto goesOnIn = [&](size_t j, int lane) { return !jointAt(j) || across(j, lane).has_value(); };
     // The lane of the approach that the lane planned on the next road (or `onto` of it) starts in, where it
     // starts over one of the approach's lanes. A one-way street of five lanes that goes on as an alley of one
     // in line with its middle lane (岩本町, check-mac-trips) is left from that lane: from the kerb lane the
@@ -290,6 +294,42 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const int lane = laneOf(in, inSign, dot(start - in.start(inSign), left(in.direction(inSign))));
         const bool over = lane >= 0 && lane < in.lanes(inSign);
         return over ? std::optional(lane) : std::nullopt;
+    };
+    // The lane at sample `to` that `lane` at sample `from` goes on into by where it lies (drivePath.ts
+    // laneBands: laneOfOffset on the next segment), joint by joint, forward or back. Where it lies over no
+    // lane of the next road, or the joint is a turn, by its number. Why not by its number everywhere: the
+    // kerb lanes of two yellow-lined pieces of one avenue lie 3.25 m apart where it widens (銀座, edge 3710
+    // into 3709), and a lane held by its number moved across the line at the joint.
+    const auto carryLane = [&](int lane, size_t from, size_t to) {
+        for (size_t j = from + 1; j <= to; ++j) {
+            const bool joint = samples[j].step != samples[j - 1].step;
+            if (!joint)
+                continue;
+            const auto onto = across(j - 1, lane);
+            lane = onto ? *onto : std::clamp(lane, 0, samples[j].lanes - 1);
+        }
+        for (size_t j = from; j > to; --j) {
+            const bool joint = samples[j].step != samples[j - 1].step;
+            if (!joint)
+                continue;
+            const auto back = landing(j - 1, lane);
+            lane = back ? *back : std::clamp(lane, 0, samples[j - 1].lanes - 1);
+        }
+        return lane;
+    };
+    // The sample ending the first joint within samples a to b that `lane` at a, carried by where it lies,
+    // goes on over no lane of the road after (none if it goes on over every one).
+    const auto breakIn = [&](int lane, size_t a, size_t b) -> std::optional<size_t> {
+        for (size_t j = a + 1; j <= b; ++j) {
+            const bool joint = samples[j].step != samples[j - 1].step;
+            if (!joint)
+                continue;
+            const auto onto = across(j - 1, lane);
+            if (!onto)
+                return j - 1;
+            lane = *onto;
+        }
+        return std::nullopt;
     };
     const int firstLane = int(std::lround(clamp(startLane, 0.f, float(samples[0].lanes - 1))));
     // The metres a change of `lanes` lanes takes on the street of sample j.
@@ -408,34 +448,54 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             const bool fromCentre = entry->turn == Turn::Right || entry->turn == Turn::Uturn;
             turnedInto = fromCentre ? count - 1 : entry->turn == Turn::Left ? 0 : planned;
         }
-        const int arrive = turnedInto ? *turnedInto : a == 0 ? firstLane : laneAt(zone > 0 ? zone - 1 : 0);
+        // The lanes below are counted on the stretch's first piece (a) and carried to its last (b) and
+        // around it by where they lie (carryLane).
+        const size_t before = zone > 0 ? zone - 1 : 0;
+        const int arrive = turnedInto ? *turnedInto
+                           : a == 0   ? firstLane
+                                      : carryLane(laneAt(before), before, a);
         // Where the lane it arrives in does not go on into the road after the stretch (a narrower one),
-        // the lane that does is the one wanted at its end: there is no changing after it.
-        const auto landed = goesOnIn(b, arrive) ? std::nullopt : landing(b);
-        const bool lands = landed.has_value();
-        const int exitWant = lands ? *landed : planned;
+        // the lane that does is the one wanted at its end: there is no changing after it. So too where it
+        // goes on over no lane of a later piece of the stretch (a yellow-lined avenue of four lanes that goes
+        // on as one of two in line with its lane 2, the b9 review's built road): the lane wanted at the end,
+        // carried back to the first piece by where it lies, is moved into before the yellow line. Why not
+        // plan round such a piece where there is no room for that (set off inside the stretch), as round a
+        // joint at its end (`isCut`): over 28 joints where kerb lanes do not line up at or inside a stretch
+        // (the b9 review's 7th round), it made 12 more of 68 trips laneBlocked, none booked either way, and a
+        // way round found would be a detour for a joint where SegmentLaw counts the lanes afresh.
+        const auto broken = breakIn(arrive, a, b);
+        const auto landed = goesOnIn(b, carryLane(arrive, a, b)) ? std::nullopt : landing(b);
+        const bool lands = landed.has_value() || broken.has_value();
+        const int exitWant = carryLane(landed ? *landed : planned, b, a);
         const float need = changeM(a, exitWant - arrive) + law::banLeadM;
         const float roomAfter = (nextTurn ? nextTurn->s : total) - samples[b].s - law::turnRoomM;
         const bool isRoomBefore = a > 0 && !entry && (turnBefore || samples[a].s - need >= anchor);
         const bool isKept = exitWant == arrive || (!lands && roomAfter >= need);
         const int lane = isKept || !isRoomBefore ? arrive : exitWant;
         const bool isStuck = !isKept && !isRoomBefore;
-        if (isCut(b, lane))
+        const int laneAtEnd = carryLane(lane, a, b);
+        if (isCut(b, laneAtEnd))
             block(samples[b].step);
         if (isStuck) {
             // Kept up to the next turn: no change between the yellow line and the junction either.
             const float until = nextTurn ? nextTurn->s : total;
+            int carried = laneAtEnd;
             for (size_t j = b + 1; j < n && samples[j].s < until; ++j) {
-                forced[j] = arrive;
+                carried = carryLane(carried, j - 1, j);
+                forced[j] = carried;
                 held[j] = 1;
             }
         }
         // In that lane from the start of the approach, so any change is over before the yellow line.
-        if (!entry)
-            for (size_t j = zone; j < a; ++j)
-                forced[j] = lane;
+        int carried = lane;
+        for (size_t j = a; !entry && j > zone; --j) {
+            carried = carryLane(carried, j, j - 1);
+            forced[j - 1] = carried;
+        }
+        carried = lane;
         for (size_t j = a; j <= b; ++j) {
-            forced[j] = lane;
+            carried = j > a ? carryLane(carried, j - 1, j) : lane;
+            forced[j] = carried;
             held[j] = 1;
         }
         anchor = samples[b].s;
@@ -475,18 +535,35 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // eased in metres, as drivePath eases it. Across a joint where the route gets ready for a turn to the
     // right on both sides, a lane goes on by where it lies. Why not by its number there: where a
     // right-turn lane is added at a joint, the right lane of two (1.75 m left of the axis) is lane 1 of
-    // three 5.25 m left, and the path swung 3 m left before the turn and back. Elsewhere, and into or out
-    // of a stretch a lane is held in, it goes on by its number, kerb lane to kerb lane. Why not by where it
-    // lies everywhere, as drivePath carries its offset: this build's surveyed roads meet off each other's
-    // lanes. Where a 進路変更禁止 avenue of six lanes goes on 17 m after its yellow lines as a street of
-    // two in line with its lane 2 (晴海, measure-offline-routes), the move across two lanes was pulled
-    // back into the stretch and its joint's curve carried it over the yellow line; where one goes on from
-    // a divided carriageway to an undivided one, its kerb lane lies over the next's lane 1.
+    // three 5.25 m left, and the path swung 3 m left before the turn and back. Elsewhere it goes on by its
+    // number, kerb lane to kerb lane. Why not by where it lies everywhere, as drivePath carries its offset:
+    // this build's surveyed roads meet off each other's lanes. Where a 進路変更禁止 avenue of six lanes goes
+    // on 17 m after its yellow lines as a street of two in line with its lane 2 (晴海,
+    // measure-offline-routes), the move across two lanes was pulled back into the stretch and its joint's
+    // curve carried it over the yellow line; where one goes on from a divided carriageway to an undivided
+    // one, its kerb lane lies over the next's lane 1.
     const auto byNumber = [&](size_t j) {
         const bool joint = samples[j].step != samples[j - 1].step;
         const bool getsReady = preparing[j - 1] && preparing[j] && !held[j - 1] && !held[j];
         return joint && !getsReady;
     };
+    // Into, along and out of a stretch, where the held lanes lie over each other (carryLane), the lane goes
+    // on by where it lies: the lane counted on the road after is the one before plus `shift`. Why not by its
+    // number there: the stretch's lane 1 of five, chosen as the one that lies over the kerb lane of the two
+    // after it (秋葉原, edge 5455 into 5468), went on into their lane 1, 4.7 m right, and the path moved
+    // across the yellow line just before the joint; and 銀座's kerb lanes lie 3.25 m apart (edge 3710 into
+    // 3709).
+    vector<int> shift(n, 0);
+    for (size_t j = 1; j < n; ++j) {
+        const bool isHeldJoint =
+            byNumber(j) && !turnAt[j - 1] && forced[j - 1] >= 0 && (held[j - 1] || held[j]);
+        if (!isHeldJoint)
+            continue;
+        const auto onto = across(j - 1, laneAt(j - 1));
+        const bool isOver = onto && (forced[j] < 0 || *onto == laneAt(j));
+        if (isOver)
+            shift[j] = *onto - laneAt(j - 1);
+    }
     vector<float> lane(n);
     float offset = offsetOf(0, clamp(startLane, 0.f, float(samples[0].lanes - 1)));
     for (size_t j = 0; j < n; ++j) {
@@ -496,7 +573,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             offset = target;
         else if (j > 0) {
             if (byNumber(j))
-                offset = offsetOf(j, lane[j - 1]);
+                offset = offsetOf(j, lane[j - 1] + float(shift[j]));
             const float ease = law::laneSlope * (samples[j].s - samples[j - 1].s);
             offset = clamp(target, offset - ease, offset + ease);
         }
@@ -513,7 +590,7 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         float v = lane[k];
         const bool numbered = next && !turnAt[k] && k + 1 < n && byNumber(k + 1);
         if (numbered)
-            next = offsetOf(k, lane[k + 1]);
+            next = offsetOf(k, lane[k + 1] - float(shift[k + 1]));
         if (next) {
             const float ease = law::laneSlope * (nextS - samples[k].s);
             v = inBand(k, laneOfOffset(k, clamp(offsetOf(k, v), *next - ease, *next + ease)));
