@@ -24,3 +24,11 @@
 {"op":"police","clear":true,"requestId":"police-clear"}
 {"op":"expect","path":"/traffic/cars","eq":0}
 {"op":"state","requestId":"police-cleared"}
+{"op":"configure","police":false}
+{"op":"step","seconds":5}
+{"op":"police","spawn":"patrol","aheadM":40,"requestId":"patrol-after-still"}
+{"op":"step","seconds":0.05}
+{"op":"expect","path":"/police/units/0/gapM","gte":39,"lte":41}
+{"op":"expect","path":"/police/units/0/speedKmh","lte":3}
+{"op":"inspect","radius":100,"limit":5,"requestId":"after-still"}
+{"op":"police","clear":true,"requestId":"police-clear-still"}

@@ -1229,10 +1229,12 @@ void Game::tick(float dt) {
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
     rainOnGlass();
-    flowTime += dt;
     // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
     // its pool, and only the town's cars and people wait for 車・歩行者.
     const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial();
+    // Nothing flows, nothing to catch up: a car put down after a minute stood still would otherwise take
+    // the whole minute as its first step (and jump, or count it as standing).
+    flowTime = flows ? flowTime + dt : 0;
     if (flows && flowTime >= 1 / 30.f) {
         const auto user = trafficPlayer();
         police.update({*city, traffic, user, seconds});

@@ -185,6 +185,7 @@ void Police::cityChanged(Traffic& traffic) {
         // autoDriver.ts on a new graph plans again to its own target (needsGraphPlan): the unit keeps
         // heading for the street it chose rather than drawing another at every new survey.
         unit.replan = unit.cruiseTarget.has_value();
+        unit.retryAt = 0;
     }
 }
 
@@ -417,6 +418,16 @@ void Police::update(const World& world) {
         const bool stuck = unit.blockedFor > BLOCKED_GIVE_UP;
         if (engaged)
             continue;
+        // Sliding after a contact (Traffic::moveAfterImpact): it plans nothing until the hold is out, as
+        // the hold's end puts it back on its route or parks it.
+        const bool sliding = car->hold > 0;
+        if (sliding)
+            continue;
+        // Parked by the traffic after a contact that left it more than 5 m off its route or turned from it
+        // (moveAfterImpact), or one met with no route: Traffic::tick passes a parked car by, so its wait
+        // never grows and nothing above would ever count it. autoDriver.ts, off its route, plans again to
+        // its own target (isOffRoute → replan); so does the unit, from where it was left.
+        const bool stranded = car->parked;
         const bool stillThere =
             unit.stuckAt && distance(car->pose.p, *unit.stuckAt) < 2 * car->dimensions().halfLength;
         // Not off duty before the player's eyes (LINGER.nearM and in view, as main.ts lets a lingering
@@ -431,8 +442,9 @@ void Police::update(const World& world) {
             offDuty(world.traffic, i, "stuck");
             continue;
         }
-        const bool wantsRoute = unit.replan || arrived || stuck;
-        if (!wantsRoute || planned)
+        const bool wantsRoute = unit.replan || arrived || stuck || stranded;
+        const bool retryDue = now >= unit.retryAt;
+        if (!wantsRoute || !retryDue || planned)
             continue;
         planned = true;
         // planTo starts the car's wait afresh, and so the count.
@@ -440,20 +452,43 @@ void Police::update(const World& world) {
         const auto began = Clock::now();
         const auto goal = unit.cruiseTarget;
         const bool replanning = std::exchange(unit.replan, false);
-        if (replanning && goal) {
+        // What it had, put back when no route came and it may not go: planDrive leaves its failed try on
+        // the car and cruise draws another street. Why not go off duty (no_route) there as out of view:
+        // the patrol would vanish before the player's eyes, or from behind the player's bumper. Why not
+        // leave the failed try on: a route that stops short or runs into a barrier is no route to drive.
+        const Guidance had = car->guide;
+        const auto hadTarget = unit.cruiseTarget;
+        car->parked = false;
+        const auto stay = [&] {
+            car->guide = had;
+            unit.cruiseTarget = hadTarget;
+            car->parked = stranded;
+            unit.retryAt = now + BLOCKED_GIVE_UP;
+        };
+        const bool sameStreet = (replanning || stranded) && goal;
+        if (sameStreet) {
             const bool again = planTo(world, *car, *goal);
             logRoute(unit, *car, again, microsSince(began));
-            // The street can no longer be reached on the new survey: an empty route draws another next
-            // step (one route a step).
-            if (!again) {
-                car->guide = Guidance{};
-                unit.cruiseTarget.reset();
+            if (again)
+                continue;
+            if (!mayGo) {
+                stay();
+                continue;
             }
+            // The street can no longer be reached from here: an empty route draws another next step (one
+            // route a step).
+            car->guide = Guidance{};
+            unit.cruiseTarget.reset();
             continue;
         }
         unit.stuckAt = stuck ? std::optional(car->pose.p) : std::nullopt;
-        if (!cruise(world, unit, *car))
+        if (cruise(world, unit, *car))
+            continue;
+        if (mayGo) {
             offDuty(world.traffic, i, "no_route");
+            continue;
+        }
+        stay();
     }
 }
 } // namespace tokyo

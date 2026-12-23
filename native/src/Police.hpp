@@ -40,6 +40,10 @@ class Police {
         // (autoDriver.ts blockedFor counts a leader it may not pass, never the red), and the
         // Traffic::Driver::wait it was counted up to.
         float blockedFor = 0, countedWait = 0;
+        // Game seconds before which it plans no route: a plan that failed while it may not go (in the
+        // player's view or held by the player's car) leaves it as it was, and an arrived or parked car
+        // would otherwise ask again every step.
+        float retryAt = 0;
         // The ledger's ids of what it saw and will ticket.
         vector<int> seen;
     };

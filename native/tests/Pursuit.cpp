@@ -1012,6 +1012,144 @@ void checkPatrols(const Catalog& catalog) {
     game.police.clear(game.traffic, "cleared");
     require(game.police.units.empty() && !game.traffic.hasOfficial(), "clear takes every unit off");
 }
+// The patrols as Traffic::tick leaves them, not as a test writes them: a unit the player rams, and units
+// held in a queue, run through game.update alone.
+void checkPatrolsInTraffic(const Catalog& catalog) {
+    const City city(catalog, {}, {}, 780, 0);
+    constexpr float dt = 1.f / Game::frequency;
+    const auto fresh = [&](Game& game) {
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.setScreen(Screen::Road);
+        // No patrol comes on its own: the units put down are the only ones, and a step's one route theirs.
+        game.police.enabled = false;
+    };
+    const auto put = [&](Game& game, Police::Kind kind, float offsetM) {
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        return game.police.placeNear({city, game.traffic, player, game.seconds}, kind, offsetM, false);
+    };
+    const auto routesOf = [](const LogCapture& log, int id) {
+        return std::ranges::count_if(log.rows("police_route"),
+                                     [&](const auto& row) { return row.value("unitId", 0) == id; });
+    };
+    const auto offDutyOf = [](const LogCapture& log, int id) -> std::string {
+        for (const auto& row : log.rows("police_off_duty"))
+            if (row.value("unitId", 0) == id)
+                return row.value("reason", "");
+        return "";
+    };
+
+    // Rammed from behind at some 70 km/h: Traffic's hold slides it, and at the hold's end it is more than
+    // 5 m off its route, so Traffic parks it and its tick passes it by (no wait, no stuck).
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        game.keys.throttle = 1;
+        for (int tick = 0; tick < 5 * Game::frequency; ++tick)
+            game.update(dt);
+        const auto id = put(game, Police::Kind::patrol, 14);
+        require(id.has_value(), "the fixture: a patrol 14 m ahead of the player");
+        bool hit = false, parked = false;
+        for (int tick = 0; tick < 40 * Game::frequency && !parked; ++tick) {
+            const bool braking = tick > Game::frequency / 2;
+            game.keys.throttle = braking ? 0.f : 1.f;
+            game.keys.brake = braking ? 1.f : 0.f;
+            game.update(dt);
+            const auto* car = game.traffic.find(*id);
+            require(car != nullptr, "the rammed unit stays while it slides and stands");
+            hit = hit || car->hold > 0;
+            parked = car->parked && car->hold <= 0;
+        }
+        require(hit && parked,
+                "the fixture: the blow slides the unit and Traffic parks it at the hold's end");
+        const auto routesParked = routesOf(log, *id);
+        for (int tick = 0; tick < Game::frequency; ++tick)
+            game.update(dt);
+        require(routesOf(log, *id) == routesParked + 1,
+                "a unit Traffic parked after a contact plans again from where it was left (autoDriver.ts "
+                "isOffRoute → replan), rather than stand there unseen by every count");
+        for (int tick = 0; tick < 10 * Game::frequency; ++tick)
+            game.update(dt);
+        require(routesOf(log, *id) <= routesParked + 2,
+                "whether or not that route came, it does not plan again every step");
+        // The player turns away: the unit is out of view, and within one more BLOCKED_GIVE_UP it has
+        // either driven off or gone off duty.
+        const auto* car = game.traffic.find(*id);
+        require(car != nullptr, "before the player's eyes it does not vanish");
+        const Point left = car->pose.p;
+        const float ownLength = 2 * car->dimensions().halfLength;
+        game.driver.car.yaw += 3.14159265f;
+        game.keys = {};
+        for (int tick = 0; tick < int((BLOCKED_GIVE_UP + 3) * Game::frequency); ++tick)
+            game.update(dt);
+        const auto* after = game.traffic.find(*id);
+        const auto gone = offDutyOf(log, *id);
+        const bool drove = after && distance(after->pose.p, left) > ownLength;
+        require(drove || (!after && (gone == "no_route" || gone == "stuck")),
+                "out of view the rammed unit drives on or goes off duty, never stands for good");
+    }
+
+    // Queued behind the player's car: the patrol held by the player stays and plans again whatever the
+    // plans give, the unmarked held by the patrol (out of view, behind the player) goes.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const auto patrol = put(game, Police::Kind::patrol, -12);
+        const auto unmarked = put(game, Police::Kind::unmarked, -25);
+        require(patrol && unmarked, "the fixture: two units queued behind the player");
+        for (int tick = 0; tick < 120 * Game::frequency; ++tick)
+            game.update(dt);
+        const auto gone = offDutyOf(log, *unmarked);
+        require(!game.traffic.find(*unmarked) && (gone == "stuck" || gone == "no_route"),
+                "a unit standing in a queue out of the player's view goes off duty");
+        require(game.traffic.find(*patrol) && offDutyOf(log, *patrol).empty() && routesOf(log, *patrol) >= 2,
+                "the unit held by the player's car stays 120 s and keeps planning again");
+    }
+
+    // A street that can no longer be reached (planTo fails): before the player's eyes the unit keeps the
+    // route and the street it had, and asks again only BLOCKED_GIVE_UP later; out of view it lets the
+    // street go and draws another.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const auto id = put(game, Police::Kind::patrol, -12);
+        require(id.has_value(), "the fixture: a patrol behind the player");
+        auto* car = game.traffic.find(*id);
+        auto* unit = game.police.unit(*id);
+        Pose eye = car->pose;
+        eye.p = car->pose.p - heading(car->pose.yaw) * 10;
+        const auto had = car->guide.route.length();
+        const Point unreachable = car->pose.p + Point{20000, 20000};
+        unit->cruiseTarget = unreachable;
+        unit->replan = true;
+        const auto step = [&] {
+            const Traffic::Player player{eye, 0};
+            game.police.update({city, game.traffic, player, game.seconds});
+        };
+        step();
+        const auto rows = log.rows("police_route");
+        require(!rows.empty() && rows.back().value("unitId", 0) == *id && !rows.back().value("planned", true),
+                "the fixture: the plan to it fails");
+        require(game.police.unit(*id) && car->guide.route.length() == had && !car->parked &&
+                    unit->cruiseTarget == unreachable && unit->retryAt > game.seconds &&
+                    offDutyOf(log, *id).empty(),
+                "10 m before the player's eyes it stays with the route and the street it had, not the failed "
+                "try");
+        const auto routes = routesOf(log, *id);
+        unit->replan = true;
+        game.seconds += 1;
+        step();
+        require(routesOf(log, *id) == routes, "it asks for no route again before BLOCKED_GIVE_UP has passed");
+        eye.yaw += 3.14159265f;
+        game.seconds += BLOCKED_GIVE_UP;
+        step();
+        require(routesOf(log, *id) == routes + 1 && !unit->cruiseTarget && car->guide.route.empty(),
+                "behind the player it lets the street go, to draw another next step");
+    }
+}
 } // namespace
 
 void checkPursuit(const Catalog& catalog) {
@@ -1025,4 +1163,5 @@ void checkPursuit(const Catalog& catalog) {
     checkLedger(catalog);
     checkUnitCars(catalog);
     checkPatrols(catalog);
+    checkPatrolsInTraffic(catalog);
 }
