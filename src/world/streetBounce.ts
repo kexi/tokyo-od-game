@@ -314,7 +314,7 @@ export class StreetBounce implements StreetPass {
       const base = street.sample(screenUV).toVar();
       const here = metresAhead(this.depth.load(floor(screenUV.mul(screenSize))), this.lens).toVar();
       // A signal shines as brightly between buildings as in the open.
-      const shining = shiningNode(base.rgb as V3, this.exposure);
+      const shining = shiningNode(base as V4, this.exposure);
       const change = mix(fromMarch(this.smoothTexture, here, this.divisor), vec3(1), shining);
       return vec4(min(base.rgb.mul(change), vec3(HALF_MAX)), base.a);
     })() as V4;
