@@ -12,7 +12,7 @@ import { SIGN } from "../signs/game";
 import { SIGN_KERB } from "../signs/mountAssumptions";
 import { isEnterable, takesJarticRules } from "./roadClass";
 import { resolveSection, STREET, streetRoom, type LaneEvidence } from "./laneChange";
-import { ROAD_LANES_COLUMN } from "./roadLanesData";
+import { isDirectionOnly, ROAD_LANES_COLUMN } from "./roadLanesData";
 import { OSM_ONEWAY_REACH, WHOLE_ROAD_81_REACH } from "./streetAssumptions";
 
 /**
@@ -561,7 +561,7 @@ export function applyRegulations(
   let segs = new LineGrid<Segment>();
   for (const seg of graph.segments) if (takesJarticRules(seg.line)) segs.add(seg, seg.pts);
   const osmWays = osmWayGrid(graph, data, frame);
-  const osmLanes = osmLaneMatcher(osmWays?.all ?? null, segs);
+  const osmLanes = osmLaneMatcher(osmWays?.laned ?? null, segs);
   const jarticOneway = new Map<Segment, { dir: 1 | -1; time: RuleTime }>();
   for (const seg of graph.segments) {
     if (!takesJarticRules(seg.line)) continue;
@@ -988,8 +988,12 @@ function jarticOnewayOf(
   return isMost ? { dir: votes > 0 ? 1 : -1, time: time! } : null;
 }
 
-/** The OSM street ways of `roadlanes` near the graph, and the one-way ones alone for a wider reach. */
-type OsmWays = { all: LineGrid<OsmWayLanes>; oneways: LineGrid<OsmWayLanes> };
+/**
+ * The OSM street ways of `roadlanes` near the graph: all of them, those with lanes or a width (the
+ * lane matcher's: a way of its direction alone is no evidence of lanes), and the one-way ones for a
+ * wider reach.
+ */
+type OsmWays = Record<"all" | "laned" | "oneways", LineGrid<OsmWayLanes>>;
 
 /** The OSM street ways round the graph; null where the area has none. */
 function osmWayGrid(graph: RoadGraph, data: RegulationData, frame: LocalFrame): OsmWays | null {
@@ -997,6 +1001,7 @@ function osmWayGrid(graph: RoadGraph, data: RegulationData, frame: LocalFrame): 
   if (!hasData) return null;
   const C = ROAD_LANES_COLUMN;
   const all = new LineGrid<OsmWayLanes>();
+  const laned = new LineGrid<OsmWayLanes>();
   const oneways = new LineGrid<OsmWayLanes>(DIVIDED_REACH_M);
   // Only the ways near the graph: the z14 tiles reach far beyond the 3×3 z16 roads, and turning
   // every vertex into the local frame was most of the matcher's cost (review perf).
@@ -1012,9 +1017,10 @@ function osmWayGrid(graph: RoadGraph, data: RegulationData, frame: LocalFrame): 
     };
     const line = toLocal(frame, r, C.coords);
     all.add(lanes, line);
+    if (!isDirectionOnly(r)) laned.add(lanes, line);
     if (lanes.oneway) oneways.add(lanes, line);
   }
-  return { all, oneways };
+  return { all, laned, oneways };
 }
 
 /** How far apart (m, centreline to centreline) the two carriageways of a divided road may run. */

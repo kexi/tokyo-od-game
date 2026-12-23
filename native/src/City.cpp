@@ -375,6 +375,11 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
             continue;
         const int f = a[0], b = a[1];
         const bool one = a[2].get<int>() == 1;
+        // A one-way main road with only its direction mapped (roadLanesData.ts isDirectionOnly) is no
+        // evidence of its lanes.
+        const bool directionOnly = f == 0 && b == 0 && a[3] == 0;
+        if (directionOnly)
+            continue;
         source.add(a, 5, Rule::Lanes, std::max(f, 1), one ? 0 : std::max(b, 1), a[3].get<float>() * .1f);
     }
     const auto routes = read("routes");

@@ -4,6 +4,9 @@
  * neither writes the offsets by hand. A change of layout bumps ROAD_LANES_SCHEMA, which the build
  * writes into meta.json.
  *
+ * A one-way main road without lanes or width is a row of its direction alone (isDirectionOnly), which
+ * is no evidence of a lane count.
+ *
  * Row: [forward lanes, backward lanes (0 = not mapped), one-way 1/0, width dm (0 = none), OSM layer,
  * …lon, lat in the forward order].
  */
@@ -18,3 +21,9 @@ export const ROAD_LANES_COLUMN = {
   /** Where the coordinates start. */
   coords: 5,
 } as const;
+
+/** Whether a row maps only which way its one-way street runs: no lanes and no width. */
+export function isDirectionOnly(row: readonly number[]): boolean {
+  const C = ROAD_LANES_COLUMN;
+  return row[C.forward] === 0 && row[C.backward] === 0 && row[C.widthDm] === 0;
+}
