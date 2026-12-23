@@ -10,7 +10,7 @@ export type Sanction =
   | { kind: "revocation"; years: number };
 
 // [points from, days] per 前歴 (0, 1, 2, 3+); revocation at the last threshold. The last tier stands for
-// every 前歴 from its index on. Exported, with SHORTENED and DISQUALIFICATION, for the Mac edition's
+// every 前歴 from its index on. Exported, with SHORTENED (and REVOCATION_YEARS read too), for the Mac edition's
 // build (native/SanctionRules.cmake), which reads them rather than copying them.
 export const SUSPENSION: Array<{ steps: Array<[number, number]>; revoke: number }> = [
   {

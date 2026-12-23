@@ -35,8 +35,8 @@ sources:
 
 ## 値と文言の出どころ
 
-- sanctions.ts の式の中にあった数を、値を変えずに名前付きにした: `SUSPENSION`・`SHORTENED` を export し、前歴の段の `Math.min(prior, 3)` を `SUSPENSION.length - 1` にした。tests/traffic.test.ts に欠格年数と前歴 3 超の検査を足した。欠格年数ははじめ `1 + Math.min(prior, 2)` を `DISQUALIFICATION = { baseYears: 1, priorCap: 2 }` にしたが、main の ③ B1 が同じ値を `REVOCATION_YEARS = [1, 2, 3]`（前歴で引き、最後の段を使い続ける）として PursuitRules.cmake で読むので、② 02-3 で取り込んだときにそちらへ一本化した（訂正）。
-- native/SanctionRules.cmake が `SUSPENSION` を段ごとに読み（`steps: [...]` と `revoke: N` の数が合わなければ FATAL_ERROR、段の数がそろわなければ FATAL_ERROR）、`SHORTENED`・`REVOCATION_YEARS`（読めた数 = `,` の数 + 1 を照合）と traffic.ts の `SUSPENSION_POINTS`（6）・`REVOCATION_POINTS`（15）を読む。後の 2 つは 1 段目の最初の点数と取消の点数に static_assert で照合する。
+- sanctions.ts の式の中にあった数を、値を変えずに名前付きにした: `SUSPENSION`・`SHORTENED` を export し、欠格年数の `1 + Math.min(prior, 2)` は ③ B1 が先に `REVOCATION_YEARS = [1, 2, 3]` と名前を付けていたので、main を取り込んだ時にそれに合わせた（PursuitRules.cmake と同じ行を読む）、前歴の段の `Math.min(prior, 3)` を `SUSPENSION.length - 1` にした。tests/traffic.test.ts に欠格年数と前歴 3 超の検査を足した。
+- native/SanctionRules.cmake が `SUSPENSION` を段ごとに読み（`steps: [...]` と `revoke: N` の数が合わなければ FATAL_ERROR、段の数がそろわなければ FATAL_ERROR）、`SHORTENED`・`REVOCATION_YEARS` と traffic.ts の `SUSPENSION_POINTS`（6）・`REVOCATION_POINTS`（15）を読む。後の 2 つは 1 段目の最初の点数と取消の点数に static_assert で照合する。
 - 乗車の「2 回聞く」の 5 秒は main.ts の式の中にあったので `SUSPENDED_ASK_MS` に括り出し、同じ cmake で読む。取消の `365 * years` の 365 も sanctions.ts の `DAYS_PER_YEAR` にして main.ts と cmake が読む。
 - cmake は形の違う項目を黙って落とさない: 段ごとに「読めた `[a, b]` の数 = 内側の `[` の数」、`SHORTENED` は「読めた `a: b` の数 = `:` の数」を照合し、違えば FATAL_ERROR。数は文字で数える（CMake のリストは `[` の内側の `;` で切らないので、`[` を MATCHALL したリストの長さは 1 になる）。
 - 文言は native/WordingRules.cmake が AtlasRules.cmake の `atlas_text` で 1 キーずつ読む（折り返した値も読め、先頭の絵文字「📮」は落ちる）。`{name}` の差し替えは Licence.cpp の `fill()`（i18n.t と同じく全部の出現を替える）。前からあった Overlay.cpp の `filled` と AtlasGame.cpp の `replaced` は `fill()` にまとめた。

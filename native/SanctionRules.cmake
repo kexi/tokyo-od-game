@@ -85,25 +85,15 @@ string(APPEND sanctionHeader
     "struct Shortened {\n    int days, off;\n};\n"
     "inline constexpr Shortened shortened[] = {${shortenedRows}};\n")
 
-# REVOCATION_YEARS, the 欠格期間 by 前歴 (the last for every 前歴 past it, as decideSanction indexes it):
-# read whole, every comma-separated number counted.
-string(REGEX MATCH "\nconst REVOCATION_YEARS = [[]([0-9, ]+)[]];" found "${sanctionTs}")
+# Why REVOCATION_YEARS and not a base and a cap: ③ B1 named the years so in sanctions.ts (PursuitRules.cmake
+# reads the same row); one name in TS for both readers.
+string(REGEX MATCH "const REVOCATION_YEARS = [[]([0-9, ]+)[]];" found "${sanctionTs}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read REVOCATION_YEARS from src/game/sanctions.ts")
 endif()
-set(revocationBody "${CMAKE_MATCH_1}")
-string(REGEX MATCHALL "[0-9]+" revocationYears "${revocationBody}")
-string(REGEX REPLACE "[^,]" "" revocationCommas "${revocationBody}")
-string(LENGTH "${revocationCommas}" revocationCommaCount)
-list(LENGTH revocationYears revocationCount)
-math(EXPR revocationExpected "${revocationCommaCount} + 1")
-if(NOT revocationCount EQUAL revocationExpected)
-    message(FATAL_ERROR "Cannot read every entry of REVOCATION_YEARS in src/game/sanctions.ts")
-endif()
-string(REPLACE ";" ", " revocationRow "${revocationYears}")
 string(APPEND sanctionHeader
-    "// sanctions.ts REVOCATION_YEARS: a revocation's 欠格期間 by 前歴, the last for every 前歴 past it.\n"
-    "inline constexpr int revocationYears[] = {${revocationRow}};\n")
+    "// sanctions.ts REVOCATION_YEARS: a revocation's 欠格期間 by 前歴 (the last for every 前歴 past it).\n"
+    "inline constexpr int revocationYears[] = {${CMAKE_MATCH_1}};\n")
 
 string(REGEX MATCH "export const DAYS_PER_YEAR = ([0-9]+);" found "${sanctionTs}")
 if(NOT found)

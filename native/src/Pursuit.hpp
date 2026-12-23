@@ -7,6 +7,7 @@
 // the caller measures the world and acts on what these return (knowledge/mac-police.md).
 #include "Core.hpp"
 #include "LawRules.hpp"
+#include "Licence.hpp"
 #include "PoliceTexts.hpp"
 #include "PursuitRules.hpp"
 #include <cstddef>
@@ -229,12 +230,9 @@ Tone toneOf(bool fled, bool polite);
 
 // ---------------------------------------------------------------- the story (arrestStory.ts, sanctions.ts)
 
-struct Sanction {
-    enum class Kind { none, suspension, revocation };
-    Kind kind = Kind::none;
-    int days = 0, shortened = 0, years = 0;
-};
-Sanction decideSanction(int points, int prior);
+// The 行政処分 is Licence.hpp's tokyo::Sanction and decideSanction (② 02-2), seen here from the enclosing
+// namespace. Why not a second port: two decideSanction over one sanctions.ts made every caller that sees
+// both ambiguous, and two copies drift.
 
 enum class StoryKind { redSummons, voluntary, arrest, laterVisit, laterArrest };
 enum class Art {

@@ -365,7 +365,7 @@ void checkStory() {
                 std::vector(later.begin(), later.begin() + 3) == std::vector{plate, warrant, home},
             "a getaway's arrest starts with the identification and the warrant");
     StoryFacts revoked = facts();
-    revoked.sanction = {pursuit::Sanction::Kind::revocation, 0, 0, 1};
+    revoked.sanction = {Sanction::Kind::Revocation, 0, 0, 1};
     for (const auto kind : {StoryKind::redSummons, StoryKind::voluntary, StoryKind::arrest,
                             StoryKind::laterVisit, StoryKind::laterArrest})
         require(storyPanels(kind, revoked).back().caption == Key::story_end_revocation,
@@ -385,21 +385,19 @@ void checkStory() {
         done += running.update(1) == StoryEvent::done ? 1 : 0;
     require(done == 1, "running out reports done once");
 
-    // decideSanction: the first tier's steps, a revocation and the shortening, from the read table.
-    // pursuit:: written out: tokyo::Sanction and tokyo::decideSanction (Licence.hpp, ② 02-2) are the game's
-    // own, and both namespaces are used here.
+    // decideSanction (Licence.cpp, read by SanctionRules.cmake) against PursuitRules.cmake's reading of the
+    // same sanctions.ts: the first tier's steps, a revocation and the shortening, from the read table.
     const auto& first = SUSPENSION_STEPS[0];
-    require(pursuit::decideSanction(first[0].from - 1, 0).kind == pursuit::Sanction::Kind::none,
-            "under the first step: none");
-    const auto suspended = pursuit::decideSanction(first[0].from, 0);
-    require(suspended.kind == pursuit::Sanction::Kind::suspension && suspended.days == first[0].days &&
+    require(decideSanction(first[0].from - 1, 0).kind == Sanction::Kind::None, "under the first step: none");
+    const auto suspended = decideSanction(first[0].from, 0);
+    require(suspended.kind == Sanction::Kind::Suspension && suspended.days == first[0].days &&
                 suspended.shortened > 0,
             "the first step suspends, with its 講習 shortening");
-    require(pursuit::decideSanction(SUSPENSION_REVOKE[0], 0).kind == pursuit::Sanction::Kind::revocation &&
-                pursuit::decideSanction(SUSPENSION_REVOKE[0], 0).years == REVOCATION_YEARS[0],
+    require(decideSanction(SUSPENSION_REVOKE[0], 0).kind == Sanction::Kind::Revocation &&
+                decideSanction(SUSPENSION_REVOKE[0], 0).years == REVOCATION_YEARS[0],
             "the revocation threshold");
-    require(pursuit::decideSanction(SUSPENSION_REVOKE[3], 9).kind == pursuit::Sanction::Kind::revocation &&
-                pursuit::decideSanction(SUSPENSION_REVOKE[3], 9).years == REVOCATION_YEARS[2],
+    require(decideSanction(SUSPENSION_REVOKE[3], 9).kind == Sanction::Kind::Revocation &&
+                decideSanction(SUSPENSION_REVOKE[3], 9).years == REVOCATION_YEARS[2],
             "a longer 前歴 takes the last tier and the longest 欠格期間");
     const auto stamp = stampOf(suspended, first[0].from);
     require(stamp.stamp.find('{') == std::string::npos &&
