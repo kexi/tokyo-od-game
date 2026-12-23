@@ -3848,12 +3848,15 @@ void checkPilotBusLane(const Catalog& catalog) {
                 "turning left onto a 専用通行帯 street, the pilot's curve ends in lane 1, and it is booked "
                 "for nothing");
     }
-    // Setting off from the kerb at 7:46 behind a car `gap` m ahead (centre to centre) in the leftmost lane,
-    // going `kmh` or pulling away from rest at `accel` m/s² (to 50 km/h): the 専用通行帯 tickets, and the
-    // longest its condition held, and whether it got 200 m on (past where it has moved across) still driving,
-    // booked for nothing and with no accident.
-    const auto behind = [&](float gap, float kmh, float accel) {
-        Game g(catalog, rush);
+    // Setting off from the kerb of `city` at 7:46 behind a car `gap` m ahead (centre to centre) in the
+    // leftmost lane, going `kmh` or pulling away from rest at `accel` m/s² (to 50 km/h), with a bus kept
+    // `busGap` m behind the car on the leftmost lane's line if any: the tickets of `kind`, the longest the
+    // condition of the rule `kind` held, and whether it got 200 m on (past where it has moved across) still
+    // driving, booked for nothing and with no accident. The bus keeps to the leftmost lane's line, not the
+    // car's: the rule stops counting it once the car is across in lane 1.
+    const auto behind = [&](const City& city, law::Kind kind, float gap, float kmh, float accel,
+                            std::optional<float> busGap = std::nullopt) {
+        Game g(catalog, city);
         prepare(g);
         g.prefs.clock = rushHourAt;
         g.reset(start, {0, 1});
@@ -3864,17 +3867,28 @@ void checkPilotBusLane(const Catalog& catalog) {
         auto lead = northbound(7, road.laneOffset(north, 0), start.z + gap, kmh);
         lead.pose.model = "traffic";
         g.traffic.cars = {lead};
+        if (busGap) {
+            auto bus = northbound(8, road.laneOffset(north, 0), start.z - *busGap, 0);
+            bus.pose.model = "bus";
+            g.traffic.cars.push_back(bus);
+        }
+        const bool isLane = kind == law::Kind::busLane;
         float held = 0;
         for (int tick = 0; tick < 90 * Game::frequency && g.automatic && g.position().z < start.z + 200;
              ++tick) {
             auto& car = g.traffic.cars.front();
             car.speed = std::min(car.speed + accel * dt, 50 / 3.6f);
             car.pose.p.z += car.speed * dt;
+            if (busGap) {
+                auto& bus = g.traffic.cars.back();
+                bus.pose.p.z = g.driver.car.p.z - *busGap;
+                bus.speed = g.driver.speed;
+            }
             g.update(dt);
-            held = std::max(held, g.busLaneHeld());
+            held = std::max(held, isLane ? g.busLaneHeld() : g.busPriorityHeld());
         }
         const bool clean = g.automatic && g.position().z >= start.z + 200 && g.tickets.empty() && !g.accident;
-        return std::tuple{countKind(g, law::Kind::busLane), held, clean};
+        return std::tuple{countKind(g, kind), held, clean};
     };
     // The b10 review's cars: 10–16 km/h 8–12 m ahead and pulling away at 1–1.5 m/s² 12–14 m ahead held the
     // condition 3.4–4.5 s and were booked before the pilot kept to BUS_LANE_MIN_KMH in the leftmost lane.
@@ -3883,15 +3897,28 @@ void checkPilotBusLane(const Catalog& catalog) {
     };
     for (const auto lead : {Lead{10, 10, 0}, Lead{8, 12, 0}, Lead{12, 11, 0}, Lead{8, 16, 0}, Lead{16, 6, 0},
                             Lead{12, 0, 1.5f}, Lead{14, 0, 1}}) {
-        const auto [tickets, held, clean] = behind(lead.gap, lead.kmh, lead.accel);
+        const auto [tickets, held, clean] = behind(rush, law::Kind::busLane, lead.gap, lead.kmh, lead.accel);
         require(
             tickets == 0 && held < .75f * law::busLaneHeldMs / 1000 && clean,
             "setting off from the kerb of a 専用通行帯 behind a slow car, the pilot gets 200 m on booked for "
             "nothing, with no accident, and the rule's condition holds under 3/4 of BUS_LANE_HELD_MS");
     }
+    // The b10 review's third look: from the kerb of a 優先通行帯 behind a car at 7 km/h 10 m ahead, or one
+    // pulling away at 0.5 m/s², with a bus 10–18 m behind on the leftmost lane's line, the pilot was booked
+    // 5.4–5.5 s on, held to 7–10 km/h in the leftmost lane, before it kept to BUS_PRIORITY_MIN_KMH there.
+    const auto priority = busAvenue(rules::busPriorityCode);
+    for (const auto lead : {Lead{10, 7, 0}, Lead{10, 0, .5f}}) {
+        for (const float busGap : {10.f, 12.f, 18.f}) {
+            const auto [tickets, held, clean] =
+                behind(priority, law::Kind::busPriority, lead.gap, lead.kmh, lead.accel, busGap);
+            require(tickets == 0 && held < .75f * law::busMoveOutMs / 1000 && clean,
+                    "setting off from the kerb of a 優先通行帯 behind a slow car with a bus behind in the "
+                    "leftmost lane's line, the pilot gets 200 m on booked for nothing, with no accident, and "
+                    "the rule's condition holds under 3/4 of MOVE_OUT_MS");
+        }
+    }
     {
         // A 優先通行帯 all day with a bus kept 20 m behind the car in the leftmost lane's line.
-        const auto priority = busAvenue(rules::busPriorityCode);
         Game g(catalog, priority);
         prepare(g);
         g.reset(start, {0, 1});

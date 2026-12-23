@@ -184,7 +184,7 @@ check-mac-chiba tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ。hour を渡すとその時刻の規制で走る。例: 7.7667 でバスの専用通行帯が有効な 7:46。既定は 13:00）
+# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件（専用通行帯の左端に数えられる時間を含む）が閾値の 3/4 まで続かないことを検査する（交通を切って走るので優先通行帯は見ない。出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ。hour を渡すとその時刻の規制で走る。例: 7.7667 でバスの専用通行帯が有効な 7:46。既定は 13:00）
 check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1" hour="": build-mac-tests
     @mkdir -p .qa/mac
     @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} {{ quote(hour) }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }

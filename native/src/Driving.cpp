@@ -535,16 +535,19 @@ const Route* Game::busLaneRoute() const {
     const bool guided = (mission || automatic) && !guide.route.empty();
     return guided ? &guide.route : nullptr;
 }
-void Game::checkBusLanes(const Match& m) {
-    const BusLaneSample sample{m,       driver.car.p, direction(),    driver.speed * 3.6f,
-                               seconds, ruleClock(),  busLaneRoute(), guide.along};
+vector<BusSeen> Game::busesSeen() const {
     vector<BusSeen> buses;
     for (const auto& other : traffic.cars) {
         const bool isBus = other.pose.model == "bus";
         if (isBus)
             buses.push_back({other.pose.p, heading(other.pose.yaw)});
     }
-    const auto events = busLaneLaw.step(city->graph, sample, buses);
+    return buses;
+}
+void Game::checkBusLanes(const Match& m) {
+    const BusLaneSample sample{m,       driver.car.p, direction(),    driver.speed * 3.6f,
+                               seconds, ruleClock(),  busLaneRoute(), guide.along};
+    const auto events = busLaneLaw.step(city->graph, sample, busesSeen());
     if (events.busLane)
         book(charge(law::Kind::busLane, law::busLaneDetail), law::busLaneCooldownMs / 1000);
     if (events.busPriority)
@@ -1124,14 +1127,26 @@ float Game::keepBehind() const {
 // lane-change checks allow, and a car ahead sets the speed whatever the plan. Why not hold back only once the
 // time has nearly run: slowing from speed takes most of the 3 s itself. The Web's autopilot keeps to the
 // leftmost lane and is booked there (knowledge/mac-bus-lane-law.md).
+// 優先通行帯 (第20条の2第2項) the same way, to BUS_PRIORITY_MIN_KMH where that rule counts the car
+// (countedInBusPriority: a bus behind in its line): from the kerb behind a car at 7 km/h with a bus 10–18 m
+// behind, the pilot was held in the leftmost lane over MOVE_OUT_MS and booked (the b10 review's third look).
+// Why not whenever the car is in the leftmost lane of a 24: the rule counts nothing without a bus behind,
+// and crawling off every kerb of one would be slow for no rule. Why not moving out faster: the plan's slope
+// and SIGNAL_LEAD fix how soon the car is across (checkBusPriorityMoveOut).
 float Game::keepOutOfBusLane() const {
     const Point facing = direction();
     const auto m = lawRoad(driver.car.p, facing);
-    const bool counted =
-        countedInBusLane(city->graph, m, driver.car.p, facing, ruleClock(), busLaneRoute(), guide.along);
-    if (!counted)
-        return std::numeric_limits<float>::infinity();
-    return law::busLaneMinKmh / 3.6f - underLimit;
+    const auto at = ruleClock();
+    const Route* route = busLaneRoute();
+    const bool isCountedInLane =
+        countedInBusLane(city->graph, m, driver.car.p, facing, at, route, guide.along);
+    if (isCountedInLane)
+        return law::busLaneMinKmh / 3.6f - underLimit;
+    const bool isCountedInPriority =
+        countedInBusPriority(city->graph, m, driver.car.p, facing, at, route, guide.along, busesSeen());
+    if (isCountedInPriority)
+        return law::busPriorityMinKmh / 3.6f - underLimit;
+    return std::numeric_limits<float>::infinity();
 }
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the

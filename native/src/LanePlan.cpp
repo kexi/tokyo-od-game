@@ -586,12 +586,13 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         // the kerb after a left one, so any other would cross the yellow lines on the way. Turned left (or
         // slightly left) onto a bus lane in force whose lines start at the junction (offBus), lane 1 where
         // the curve gets there while the turn is judged (`turnsAway`), else the turn is planned round and,
-        // with no way round, taken into the kerb lane as before (the Web's lane, the bus lane booked: a known
-        // gap). Why not the kerb lane always: held along the bus lane for the stretch and the move after it,
-        // the pilot was booked (国道246 大橋二丁目, 26 m of lines past a left turn, b10 review). Why not lane
-        // 1 always: jogged 13 m east off a street heading south into a one-way avenue of five lanes heading
-        // south (88° at the node, 17° from the way 20 m back), the curve moved across the line where the turn
-        // is not judged, and was booked 進路変更禁止 (北区王子三丁目, 8:16).
+        // with no way round, taken into the kerb lane as before (the Web's lane; the pilot crawls along it at
+        // BUS_LANE_MIN_KMH, Game::keepOutOfBusLane, and is not booked). Why not the kerb lane always: held
+        // along the bus lane for the stretch and the move after it, the pilot was booked (国道246 大橋二丁目,
+        // 26 m of lines past a left turn, b10 review). Why not lane 1 always: jogged 13 m east off a street
+        // heading south into a one-way avenue of five lanes heading south (88° at the node, 17° from the way
+        // 20 m back), the curve moved across the line where the turn is not judged, and was booked
+        // 進路変更禁止 (北区王子三丁目, 8:16).
         std::optional<int> turnedInto;
         if (entry) {
             const bool fromCentre = entry->turn == Turn::Right || entry->turn == Turn::Uturn;
@@ -643,11 +644,12 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         // Off a bus lane in force, a lane the road before the stretch has none under (it widens at the
         // joint, the stretch's lane 1 lying over the opposing lane): the move into it would be made inside
         // the stretch, across its yellow line, and the kerb lane is the bus lane, so the joint is planned
-        // round, and where there is no way round the route keeps the lane it arrives in (the Web's, the
-        // bus lane booked: a known gap). Why not for every stretch: elsewhere `isRoomBefore` is b9's, and a
-        // lane wanted without a bus lane is the one the curve or the yellow line keeps. The pilot was booked
-        // 進路変更禁止 going on from a street of one lane each way into a one-way carriageway of two with
-        // lines under 1112 (上馬四丁目, b10 review), none without the row.
+        // round, and where there is no way round the route keeps the lane it arrives in (the Web's; the
+        // pilot crawls along it at BUS_LANE_MIN_KMH, Game::keepOutOfBusLane, and is not booked). Why not for
+        // every stretch: elsewhere `isRoomBefore` is b9's, and a lane wanted without a bus lane is the one
+        // the curve or the yellow line keeps. The pilot was booked 進路変更禁止 going on from a street of one
+        // lane each way into a one-way carriageway of two with lines under 1112 (上馬四丁目, b10 review),
+        // none without the row.
         const bool isBusStretch =
             std::any_of(offBus.begin() + std::ptrdiff_t(a), offBus.begin() + std::ptrdiff_t(b) + 1,
                         [](char off) { return off; });
@@ -990,6 +992,17 @@ bool countedInBusLane(const Graph& graph, const Match& m, Point p, Point facing,
     return !turningLeftSoon(graph, m, p, facing, route, routeAt);
 }
 
+bool countedInBusPriority(const Graph& graph, const Match& m, Point p, Point facing, RuleClock at,
+                          const Route* route, float routeAt, std::span<const BusSeen> buses) {
+    const bool isInLane = inBusLane(graph, m, facing, rules::busPriorityCode, at);
+    if (!isInLane)
+        return false;
+    const bool isLeftSoon = turningLeftSoon(graph, m, p, facing, route, routeAt);
+    if (isLeftSoon)
+        return false;
+    return busBehind(p, facing, buses);
+}
+
 bool busBehind(Point car, Point facing, std::span<const BusSeen> buses) {
     const Point side = left(facing);
     return std::any_of(buses.begin(), buses.end(), [&](const BusSeen& bus) {
@@ -1005,12 +1018,10 @@ bool busBehind(Point car, Point facing, std::span<const BusSeen> buses) {
 BusLaneLaw::Events BusLaneLaw::step(const Graph& graph, const BusLaneSample& s,
                                     std::span<const BusSeen> buses) {
     const auto& m = s.road;
-    const bool isLeftSoon = turningLeftSoon(graph, m, s.p, s.facing, s.route, s.routeAt);
     const bool isInLane =
         s.kmh > law::busLaneMinKmh && countedInBusLane(graph, m, s.p, s.facing, s.at, s.route, s.routeAt);
-    const bool isInPriority = s.kmh > law::busPriorityMinKmh && !isLeftSoon &&
-                              inBusLane(graph, m, s.facing, rules::busPriorityCode, s.at);
-    const bool isBusBehind = isInPriority && busBehind(s.p, s.facing, buses);
+    const bool isBusBehind = s.kmh > law::busPriorityMinKmh &&
+                             countedInBusPriority(graph, m, s.p, s.facing, s.at, s.route, s.routeAt, buses);
     Events events;
     events.busLane = lane.held(isInLane, s.now, law::busLaneHeldMs / 1000);
     events.busPriority = priority.held(isBusBehind, s.now, law::busMoveOutMs / 1000);

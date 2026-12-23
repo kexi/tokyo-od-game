@@ -136,6 +136,12 @@ bool countedInBusLane(const Graph& graph, const Match& m, Point p, Point facing,
 struct BusSeen {
     Point p, forward;
 };
+// Where the 優先通行帯 rule counts the car whatever its speed: in the leftmost lane of a 24 in force
+// (inBusLane), not 左折の準備, with a bus of `buses` behind it in its line (busBehind). BusLaneLaw judges
+// with it, and the autopilot keeps to BUS_PRIORITY_MIN_KMH there (Game::keepOutOfBusLane), as
+// countedInBusLane.
+bool countedInBusPriority(const Graph& graph, const Match& m, Point p, Point facing, RuleClock at,
+                          const Route* route, float routeAt, std::span<const BusSeen> buses);
 // One look of the two rules: the road as checkRules locates it (none off the carriageway), the car's centre,
 // heading and speed along its forward axis (km/h), game seconds, the moment the 規制 are read at, and the
 // route being followed with how far along it the car is (none without a route).
@@ -163,6 +169,8 @@ class BusLaneLaw {
     }
     // How long the 専用通行帯's condition has held at `now`; 0 while it does not.
     float laneHeldFor(float now) const { return lane.heldFor(now); }
+    // How long the 優先通行帯's condition has held at `now`; 0 while it does not.
+    float priorityHeldFor(float now) const { return priority.heldFor(now); }
 
   private:
     HeldTimer lane, priority;
