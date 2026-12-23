@@ -59,9 +59,12 @@ export const DARK_KEY = 0.095;
 export const BRIGHT_KEY = 0.14;
 /** How much of the difference is made up: all of it would make every street alike. Look value. */
 const FOLLOWS = 0.6;
-/** The exposure moves by no more than this many stops, down and up. */
+/**
+ * The exposure moves by no more than this many stops, down and up. At +1.2 the unlit lamps of a signal
+ * against the evening sky turned brown and its red stood out less, and a rainy day lost its gloom.
+ */
 export const LEAST_STOPS = -0.35;
-export const MOST_STOPS = 1.2;
+export const MOST_STOPS = 1;
 /** How fast it moves (s, to 63 %): the eye takes a glare quickly and the dark slowly. */
 const DOWN_S = 0.5;
 const UP_S = 1.4;
