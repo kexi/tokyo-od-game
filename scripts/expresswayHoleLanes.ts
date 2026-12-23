@@ -22,6 +22,7 @@ import { expresswayRoadInput } from "../src/world/expresswayRoads.ts";
 import { laneCentreOffset } from "../src/world/laneChange.ts";
 import { isExpressway } from "../src/world/roadClass.ts";
 import { leftOf, type RoadLine } from "../src/world/roads.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 import { gameStreetGraph, gsiTileReader, regulationReader, roadTileOf } from "./gameStreets.ts";
 import { HOLE_SITE_MARGIN_M } from "./expresswaySiteLanes.ts";
@@ -81,18 +82,19 @@ for (const [run, chunks] of files.byRun) {
       centre.push(frame.toLocal(c.st[i + ST.lat], c.st[i + ST.lon], 0).setY(0));
   }
   const [cx, cy] = roadTileOf(mid[ST.lon], mid[ST.lat]);
-  const lines: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   let isMissing = false;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const tile = await streetsOf(cx + dx, cy + dy);
       if (tile === null) isMissing = true;
-      else lines.push(...tile);
+      else ofTiles.push(...tile);
     }
   if (isMissing) {
     skipped++;
     continue;
   }
+  const lines = stitchTileSeams(ofTiles);
   const near = files.chunks.filter((c) => {
     for (let i = 0; i < c.st.length; i += STATION_STRIDE)
       if (haversine(mid[ST.lon], mid[ST.lat], c.st[i + ST.lon], c.st[i + ST.lat]) <= GRAPH_RADIUS_M)

@@ -14,5 +14,6 @@ Source extract: https://download.geofabrik.de/asia/japan/kanto-latest.osm.pbf (G
 - turnlanes/: way[highway~"trunk|primary|secondary|tertiary|unclassified|residential"] with
   turn:lanes, turn:lanes:forward or turn:lanes:backward, at the end of the way they apply to
 - roadlanes/: way[highway~"trunk|primary|secondary|tertiary|unclassified|residential|living_street"
-  (and their _link)][tunnel!~".+"][layer>=0] with lanes, lanes:forward, lanes:backward or width:
+  (and their _link)][tunnel!~".+"][layer>=0] with lanes, lanes:forward, lanes:backward or width,
+  and way[highway~"trunk|primary|secondary|tertiary"][oneway] without them (all lanes 0):
   lanes per direction, oneway, width and layer (scripts/roadLanes.ts)

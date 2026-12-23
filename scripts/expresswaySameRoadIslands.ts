@@ -25,6 +25,7 @@ import {
 import { isEnterable, isExpressway, sourceOf } from "../src/world/roadClass.ts";
 import { RoadGraph, type RoadLine, type Segment } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, widthBoundsOf, WIDTH_CLASSES } from "../src/world/roadTiles.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 import { gsiTileReader, roadTileOf } from "./gameStreets.ts";
 
@@ -111,13 +112,14 @@ const keyOfSegments = (segs: Segment[]) =>
 
 for (const centre of centres) {
   const [cx, cy] = centre.split("-").map(Number);
-  const tiles: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const t = await read(cx + dx, cy + dy);
       if (t === null) missingTiles.add(`${cx + dx}-${cy + dy}`);
-      else tiles.push(...t);
+      else ofTiles.push(...t);
     }
+  const tiles = stitchTileSeams(ofTiles);
   const lat = tileYToLat(cy + 0.5, ROAD_TILE_ZOOM);
   const lon = tileXToLon(cx + 0.5, ROAD_TILE_ZOOM);
   const near = files.chunks.filter((c) => {

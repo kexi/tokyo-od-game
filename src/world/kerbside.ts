@@ -592,13 +592,17 @@ export class Kerbside {
       station: null,
     };
     const add = (key: string, slots: Partial<Slots>, x: number, z: number) => {
-      const things = old.get(key)?.things ?? [];
-      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things };
+      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things: [] };
       places.set(key, place);
     };
-    for (const slot of plan.frontage) add(slot.key, { frontage: slot }, slot.x, slot.z);
+    for (const [i, slot] of plan.frontage.entries()) {
+      if (i % 500 === 0) yield;
+      add(slot.key, { frontage: slot }, slot.x, slot.z);
+    }
+    yield;
     for (const slot of plan.stores) add(slot.key, { store: slot }, slot.at.x, slot.at.z);
-    for (const slot of [...plan.kerb, ...plan.works]) {
+    for (const [i, slot] of [...plan.kerb, ...plan.works].entries()) {
+      if (i % 200 === 0) yield;
       const { pos } = graph.sample(slot.seg, slot.s);
       add(slot.key, { kerb: slot }, pos.x, pos.z);
     }
@@ -616,7 +620,12 @@ export class Kerbside {
     // By the station's point until it is judged: then where it stands (judge).
     for (const slot of plan.stations) add(slot.key, { station: slot }, slot.x, slot.z);
     for (const slot of plan.mirrors) add(slot.key, { mirror: slot }, slot.x, slot.z);
-    for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
+    // From here to the swap in one go: until then the old places are judged on, and change what stands at them.
+    for (const place of old.values()) {
+      const next = places.get(place.key);
+      if (next) next.things = place.things;
+      else this.empty(place);
+    }
     this.places = places;
     this.walks.clear();
     this.due.clear();
@@ -679,19 +688,22 @@ export class Kerbside {
 
   /** Trees came, went or moved at `spots` (StreetTreeDeps.onChange): the places that ask for their trunks (judge). */
   treesChanged(spots: ReadonlyArray<{ x: number; z: number }>): void {
-    const cell = (v: number) => Math.floor(v / ROWS_MEET_WITHIN);
-    const cells = new Map<string, Array<{ x: number; z: number }>>();
+    // A cell as one number: the places are some 25,000, and a string for each took 3 ms a time.
+    const cellOf = (x: number, z: number, i = 0, k = 0) =>
+      (Math.floor(x / ROWS_MEET_WITHIN) + i + 0x8000) * 0x10000 +
+      (Math.floor(z / ROWS_MEET_WITHIN) + k + 0x8000);
+    const cells = new Map<number, Array<{ x: number; z: number }>>();
     // Into the cells round it too, so that a place looks in its own alone.
     for (const spot of spots)
       for (let i = -1; i <= 1; i++)
         for (let k = -1; k <= 1; k++) {
-          const key = `${cell(spot.x) + i},${cell(spot.z) + k}`;
+          const key = cellOf(spot.x, spot.z, i, k);
           const near = cells.get(key);
           if (near) near.push(spot);
           else cells.set(key, [spot]);
         }
     for (const place of this.places.values()) {
-      const near = cells.get(`${cell(place.x)},${cell(place.z)}`);
+      const near = cells.get(cellOf(place.x, place.z));
       const isNear = near?.some((s) => Math.hypot(s.x - place.x, s.z - place.z) < ROWS_MEET_WITHIN) ?? false;
       if (isNear) this.due.add(place);
     }
