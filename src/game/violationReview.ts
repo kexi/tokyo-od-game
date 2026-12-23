@@ -4,6 +4,13 @@ import { lawRef, pointsText, recordClock, recordPlace, violationDetail, violatio
 import { keysWithPrefix, retranslate } from "../i18n/reverse";
 import type { Detector, ViolationRecord } from "./traffic";
 
+/** The screen kept with a record (main.ts takeShots): its size in px and its JPEG quality. */
+export const SHOT_WIDTH = 480;
+export const SHOT_HEIGHT = 270;
+export const SHOT_QUALITY = 0.7;
+/** リプレイで見る starts this long before the violation, never before the recording (main.ts openReview). */
+export const REPLAY_LEAD_MS = 6000;
+
 /** Who caught it, as the status line names them. */
 const CAUGHT_BY: Record<Detector, MessageKey> = {
   patrol: "review.by.patrol",

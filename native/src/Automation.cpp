@@ -10,6 +10,7 @@
 #include "PolePosters.hpp"
 #include "Toolbar.hpp"
 #include "Townscape.hpp"
+#include "Violations.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -22,9 +23,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",   "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd"};
+constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
+                                   "locations", "phone",    "help",   "credits",  "parking",
+                                   "report",    "record",   "replay", "startMap", "wideMap",
+                                   "notes",     "graphics", "dayEnd", "review"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1253,6 +1255,39 @@ Json dayEndState(const Game& g) {
             {"years", p.years},
             {"courseTaken", g.courseTaken}};
 }
+// 違反の記録 while it is shown: how many records, how many of them from earlier runs, the index of the first
+// card and the cards on the page; null on every other screen.
+Json reviewState(const Game& g) {
+    if (g.screen != Screen::Review)
+        return nullptr;
+    const auto all = g.records();
+    const int earlier = fromEarlierRuns(all);
+    auto cards = Json::array();
+    const int last = std::min(int(all.size()), g.selected + Game::reviewCards);
+    for (int i = g.selected; i < last; ++i) {
+        const auto& t = all[size_t(i)];
+        const string limitKind = limitKindName(t);
+        cards.push_back({{"key", t.key},
+                         {"name", t.name},
+                         {"kind", lawKey(t.kind)},
+                         {"article", t.article},
+                         {"points", t.points},
+                         {"fine", t.fine},
+                         {"criminal", t.criminal},
+                         {"status", statusName(t.status)},
+                         {"by", detectorName(t.by)},
+                         {"clock", t.clock},
+                         {"place", t.place},
+                         {"speedKmh", rounded(t.speedKmh)},
+                         {"limit", t.limit},
+                         {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
+                         {"detail", t.detail},
+                         {"snapshot", t.snapshot},
+                         {"replayable", g.replayable(t)}});
+    }
+    return {
+        {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
+}
 // The 判子: how many this run stamped, how many are on the screen, and the newest of them.
 Json stampState(const Game& g) {
     Json last = nullptr;
@@ -1290,10 +1325,11 @@ Json Automation::state() const {
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
                       {"fine", ticket.fine},
-                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"kind", lawKey(ticket.kind)},
                       {"article", ticket.article},
                       {"criminal", ticket.criminal},
                       {"id", ticket.id},
+                      {"key", ticket.key},
                       {"status", statusName(ticket.status)},
                       {"by", detectorName(ticket.by)}};
     }
@@ -1431,6 +1467,8 @@ Json Automation::state() const {
             {"stamp", stampState(g)},
             {"licence", licenceState(g)},
             {"dayEnd", dayEndState(g)},
+            {"review", reviewState(g)},
+            {"advice", g.screen == Screen::DayEnd ? Json(g.advice()) : Json(nullptr)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
             {"map", mapState()},
             {"arrival", g.arrived ? Json{{"place", g.arrived->place},
@@ -1517,6 +1555,11 @@ void Automation::reset() {
     // No photo unless asked for (configure ground): the saved recordings and the view tables were made
     // without one, and they keep drawing as they did.
     initial->groundStyle = ground::Style::None;
+    // 違反の瞬間の画面 only in a session with a window (--serve --window, to look at as the desktop's): into
+    // the session's own output folder, never the player's. Why none without one: a scenario's state
+    // would then hold whether a picture was written, which its replay would not repeat.
+    if (options.window)
+        initial->shotFolder = options.output / "shots";
     groundLayer = {};
     groundShown = {};
     scene.reset();
@@ -1601,6 +1644,20 @@ void Automation::prepareRenderer() {
     }
     game->environment.hardware =
         renderer->deviceName() + "  /  " + (renderer->backend() == "metal4" ? "Metal 4" : "Metal");
+}
+void Automation::shoot() {
+    if (game->shotsDue.empty())
+        return;
+    prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
+    // At the size the window draws (display() reads it the same way). Why not fullHD always: at any other
+    // resolution the renderer's targets and the window's drawable would be made for 1080p and then again for
+    // the window on the next frame, which keepShots draws at the window's size to avoid.
+    int w = fullHD.width, h = fullHD.height;
+    if (window)
+        std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
+    keepShots(*renderer, *scene, *game, frame, w, h);
 }
 void Automation::display() {
     if (!window || done)
@@ -2003,6 +2060,13 @@ Json Automation::execute(const Json& request) {
             throw Failure("unknown_graphics", "graphicsItem needs an index from 0 to below " +
                                                   std::to_string(graphics::itemCount) +
                                                   " (the 画質 rows in GRAPHICS_ITEMS' order)");
+        // The same for リプレイで見る: a record that is not there would leave the screen as it is unasked.
+        const bool isReplayRecord = name == "replayRecord";
+        const bool recordMissing =
+            isReplayRecord && (!request.contains("index") || index < 0 || index >= int(g.records().size()));
+        if (recordMissing)
+            throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
+                                            "record's number in 違反の記録)");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())
@@ -2026,6 +2090,8 @@ Json Automation::execute(const Json& request) {
             for (int i = 0; i < count; ++i) {
                 g.update(1.f / Game::frequency);
                 sync();
+                // The moment's frame, as the desktop takes it after the tick that booked the record.
+                shoot();
             }
         }
     } else
@@ -2139,6 +2205,7 @@ Json Automation::process(std::string_view line) {
         log("api_request", {{"op", op}, {"command", request}});
         dirty = true;
         const auto result = execute(request);
+        shoot();
         response["ok"] = true;
         response["result"] = result;
         response["state"] = state();
