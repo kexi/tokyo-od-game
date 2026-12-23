@@ -159,8 +159,12 @@ void Game::openWideMap() {
                        {"durationUs", sinceUs(began)}});
 }
 void Game::warpTo(const Place& place) {
-    // Why not the Web's refusal while being stopped (enforcing): the Mac has no police stop yet; the
-    // law port adds it here.
+    // main.ts warpTo refuses while the police deal with the car. Game::action turns the 移動 down before
+    // this already; here too, as the Web, so a way in that skips the action cannot carry the car away.
+    if (police.enforcing()) {
+        say(pursuit::text::toast_warpBusy, true);
+        return;
+    }
     if (inTaxi()) {
         say(atlas::text::toast_warpInTaxi);
         return;
