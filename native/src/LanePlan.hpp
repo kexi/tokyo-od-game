@@ -39,11 +39,13 @@ struct LanePlan {
     bool crossesAtStart = false;
     // Some lane is other than the leftmost somewhere: without, trace draws the route as before.
     bool moves = false;
-    // Where the lanes are held in the rightmost lane of a road of two lanes or more before a 進路変更禁止
-    // stretch that leads to a turn to the right (the room the widest move across its first street takes
-    // before the yellow line, drivePath.ts planLanes' needWidest), each step's piece once. That room can
-    // reach back past RIGHT_TURN_PREP_M of the turn onto a two-way road (a one-way avenue of six lanes after
-    // one of two each way, 148 m before its yellow lines: check-mac-trips 168 from the seventh departure).
+    // Where the lanes are held in the rightmost lane of a two-way road of two lanes or more off a
+    // 進路変更禁止 stretch's yellow line: in the room before it (the room the widest move across its first
+    // street takes, drivePath.ts planLanes' needWidest), or kept on past it up to the next turn with no room
+    // to move across between, each step's piece once. That room can reach back past RIGHT_TURN_PREP_M of a
+    // turn to the right (a one-way avenue of six lanes after one of two each way, 148 m before its yellow
+    // lines: check-mac-trips 168 from the seventh departure), and the lane wanted at the stretch's end,
+    // carried back by where it lies, can be the right lane with a left turn ahead (257 from the sixth).
     vector<RoadSpan> rightHeld;
     float laneAt(size_t step, float s) const;
 };
@@ -68,7 +70,8 @@ float laneAtSide(const Road& road, int sign, float side);
 
 // 通行帯違反 (src/rules/street/laneUse.ts, 第20条第1項): in the right lane of a two-way road of two lanes or
 // more each way, at speed and along it, neither getting ready for a turn to the right (the route's next
-// turn RIGHT_TURN_PREP_M or less ahead) nor kept there by a 進路変更禁止 yellow line.
+// turn RIGHT_TURN_PREP_M or less ahead) nor kept there by a 進路変更禁止 yellow line
+// (nor held there by the lane plan off one, Route::rightHeld).
 struct LaneUseSample {
     // The road as checkRules locates it (none off the carriageway), the car's heading and speed along
     // its forward axis, game seconds.
@@ -83,7 +86,10 @@ class LaneUseLaw {
   public:
     // Each look past LANE_USE_HELD_MS in that lane; Game::book keeps one per cooldown.
     bool step(const Graph& graph, const LaneUseSample& sample);
-    void reset() { timer.reset(); }
+    void reset() {
+        timer.reset();
+        rightLane = false;
+    }
     // How long the condition has held at `now`, in seconds.
     float heldFor(float now) const { return timer.heldFor(now); }
     // Whether the condition held at the last look but for the speed. check-mac-trips measures how far the car

@@ -2769,6 +2769,64 @@ void checkLaneUsePlanTurns(const Catalog& catalog) {
         require(std::get<0>(drive(-290, 15 / 3.6f * 21.5f, 15, true)) == 1,
                 "the right lane of that street further back, where the plan does not hold it, is still one");
     }
+    {
+        // A street of four lanes each way north to z = 0, turned right into at z = -80 off a side street from
+        // the west, going on along the same axis as a one-way avenue of four lanes with yellow lane lines up
+        // to z = 60 and then as a one-way street of two, whose kerb lane lies over the avenue's lane 1; it
+        // turns left at z = 300 (check-mac-trips 257 from the sixth departure: edges 12667 to 12704, 61 m
+        // from the right turn to the lines). The avenue's lane 1 is the one wanted at the lines' end, and
+        // carried back by where it lies it is the rightmost lane of the two-way street, which the plan holds
+        // from the right turn on (the room the widest move takes before the lines reaches past it), with a
+        // left turn ahead.
+        constexpr float turnedAt = -80, linesTo = 60, turnZ = 300;
+        auto lined = street({0, 0}, {0, linesTo}, 4 * 3.5f + .55f, 4, 50);
+        lined.backward = 0;
+        lined.noChange = true;
+        auto narrow = street({0, linesTo}, {0, turnZ}, 2 * 3.5f + .55f, 2, 50);
+        narrow.backward = 0;
+        const float avenueWidth = 4 * 7 + .55f;
+        const auto city =
+            network({street({0, -400}, {0, turnedAt}, avenueWidth, 4, 50),
+                     street({0, turnedAt}, {0, 0}, avenueWidth, 4, 50), lined, narrow,
+                     street({-200, turnedAt}, {0, turnedAt}, 7, 1), street({0, turnZ}, {200, turnZ}, 7, 1),
+                     street({0, turnZ}, {-200, turnZ}, 7, 1)});
+        const auto& road = roadAt(city, {0, -200});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point goal{150, turnZ - 1.75f};
+        // By hand along the route the destination is guided on from `start` heading `dir` (in the avenue's
+        // right lane from z = -300 if `rightLane`), at `kmh`, `metres` from where it starts.
+        const auto drive = [&](Point start, Point dir, float metres, float kmh, bool rightLane) {
+            Game g(catalog, city);
+            prepare(g);
+            g.driver.car.p = start;
+            g.driver.car.yaw = yawOf(dir);
+            g.guideTo({goal, "終点", "point", ""});
+            Route path = g.guide.route;
+            if (rightLane) {
+                path = {};
+                for (int metre = 0; metre < 200; ++metre)
+                    path.append({road.laneOffset(north, 3), -300 + float(metre)});
+            }
+            const float from = path.project(start);
+            g.driver.car.p = path.sample(from);
+            g.driver.car.yaw = yawOf(path.tangent(from));
+            driveAlong(g, path, from, from + metres, kmh, noIndicator);
+            return std::tuple{countKind(g, law::Kind::laneUse), g.guide.route};
+        };
+        const auto [booked, route] = drive({-150, turnedAt - 1.75f}, {1, 0}, 300, 10.5f, false);
+        const bool turnsRightThenLeft = route.turns.size() >= 2 && route.turns.front().turn == Turn::Right &&
+                                        route.turns.back().turn == Turn::Left;
+        require(turnsRightThenLeft, "the route turns right into the avenue and left at z = 300");
+        require(!route.rightHeld.empty() && lanesWhere(approachLanes(city, route), turnedAt + 15, -10,
+                                                       [](float lane) { return lane > 2.9f; }),
+                "it holds the rightmost lane of the two-way street from the right turn up to the yellow lane "
+                "lines, with only a left turn ahead");
+        require(booked == 0, "driven by hand at 10.5 km/h, the right lane the plan holds there for the lane "
+                             "wanted at the lines' end is no 通行帯違反");
+        require(std::get<0>(drive({road.laneOffset(north, 0), -300}, {0, 1}, 15 / 3.6f * 21.5f, 15, true)) ==
+                    1,
+                "the right lane of that street further back, where the plan does not hold it, is still one");
+    }
 }
 
 void checkPilotLanePlan(const Catalog& catalog) {

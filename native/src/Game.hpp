@@ -646,8 +646,14 @@ struct Game {
     // The far lights' streams now: how lit, how full, where the cars are along their slots (Frame::far).
     far::FarFrame farLights() const;
     // The road under `p` facing `d` as the rules locate it (Graph::locate), or the autopilot's route's
-    // where that is a one-way carriageway it faces against. Public for the tests.
-    Match lawLocate(Point p, Point d) const;
+    // where that is a one-way carriageway it faces against (its step at `along`, the car's own by default).
+    // Public for the tests.
+    Match lawLocate(Point p, Point d, std::optional<float> along = {}) const;
+    // Whether 通行帯違反 would take the car as in the right lane but for its speed (LaneUseLaw::inRightLane)
+    // at `along` on the route to the destination, heading along it, as the car now is otherwise. Public for
+    // check-mac-trips, which reads a route so as planned: the autopilot can give a trip up short of a stretch
+    // its lanes hold the right lane on.
+    bool laneUseRightLaneAt(float along) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
 
@@ -715,7 +721,7 @@ struct Game {
     // the autopilot's tap before a 警笛鳴らせ goes on sounding.
     float hornAt = -1e9f, pilotHorn = 0;
     // The road under `p` as the 合図 check locates it (checkRules), none off the carriageway.
-    Match lawRoad(Point p, Point d) const;
+    Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
     // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
     float keepBehind() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.

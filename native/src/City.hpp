@@ -491,9 +491,9 @@ struct Route {
     // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
     // -22.1° without the plan, -20.7° with).
     std::optional<vector<RouteTurn>> laneTurns;
-    // Graph::plan's lanes: where the plan has the car in the right lane of a road before a 進路変更禁止
-    // stretch to move across ahead of its yellow line for the turn to the right past it
-    // (LanePlan::rightHeld). The 通行帯違反 check takes the right lane there as 右折の準備 as well.
+    // Graph::plan's lanes: where the plan holds the car in the right lane of a two-way road off a
+    // 進路変更禁止 stretch's yellow line, before it or past it up to the next turn (LanePlan::rightHeld). The
+    // 通行帯違反 check does not take the right lane there as one, whichever way the next turn goes.
     vector<RoadSpan> rightHeld;
     // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
     // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one

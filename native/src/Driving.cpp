@@ -340,7 +340,7 @@ SignalRecord Game::signalRecord(const SignalSample& sample) const {
     record.sideM = sample.road.side;
     return record;
 }
-Match Game::lawLocate(Point p, Point d) const {
+Match Game::lawLocate(Point p, Point d, std::optional<float> along) const {
     const auto& graph = city->graph;
     const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
     // A street divided into two one-way carriageways: the autopilot in the right lane of its own (the
@@ -361,7 +361,7 @@ Match Game::lawLocate(Point p, Point d) const {
     const bool against = oneWay && dot(d, found.direction(found.forward ? 1 : -1)) < -.5f;
     if (!against)
         return m;
-    const Step step = guide.route.stepAt(guide.along);
+    const Step step = guide.route.stepAt(along.value_or(guide.along));
     // A route put in by hand has no steps to read the carriageway from: the nearest one stands.
     const bool hasStep = bool(step);
     if (!hasStep)
@@ -378,9 +378,9 @@ Match Game::lawLocate(Point p, Point d) const {
         return m;
     return {step, q, distance(p, q), distance(q, own.start(step.sign)), side};
 }
-Match Game::lawRoad(Point p, Point d) const {
+Match Game::lawRoad(Point p, Point d, std::optional<float> along) const {
     const auto& graph = city->graph;
-    const auto m = lawLocate(p, d);
+    const auto m = lawLocate(p, d, along);
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
@@ -504,6 +504,15 @@ void Game::checkLaneUse(const Match& m) {
         m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
+}
+bool Game::laneUseRightLaneAt(float along) const {
+    const bool guided = mission && !guide.route.empty();
+    if (!guided)
+        return false;
+    const Point p = guide.route.sample(along), d = guide.route.tangent(along);
+    LaneUseLaw judged;
+    judged.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &guide.route, along});
+    return judged.inRightLane();
 }
 void Game::pilotHornAhead() {
     // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off

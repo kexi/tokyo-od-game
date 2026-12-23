@@ -506,25 +506,6 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             carried = carryLane(carried, j, j - 1);
             forced[j - 1] = carried;
         }
-        // The approach held in the rightmost lane for a turn to the right past the stretch (`rightHeld`). Why
-        // not keep the car out of the right lane of a two-way road beyond RIGHT_TURN_PREP_M instead: on
-        // check-mac-trips 168 from the seventh departure that leaves 62 m of the six-lane avenue to move four
-        // lanes across before the yellow line, which takes 140 m, so the turn would be blocked and the route
-        // planned round it.
-        const bool readiesRight = !entry && preparing[b];
-        bool inSpan = false;
-        for (size_t j = zone; readiesRight && j < a; ++j) {
-            const bool isRightmost = samples[j].lanes >= 2 && forced[j] == samples[j].lanes - 1;
-            const size_t step = samples[j].step;
-            const float along = (step ? 0 : start) + samples[j].s - legStart[step];
-            auto& spans = plan.rightHeld;
-            const bool extends = inSpan && isRightmost && spans.back().step == steps[step];
-            inSpan = isRightmost;
-            if (extends)
-                spans.back().to = along;
-            else if (isRightmost)
-                spans.push_back({steps[step], along, along});
-        }
         carried = lane;
         for (size_t j = a; j <= b; ++j) {
             carried = j > a ? carryLane(carried, j - 1, j) : lane;
@@ -532,6 +513,36 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
             held[j] = 1;
         }
         anchor = samples[b].s;
+    }
+    // Where the stretches hold the car in the rightmost lane of a two-way road of two lanes or more off their
+    // yellow lines (`rightHeld`): in the room before one (moved into, or carried back by where it lies from
+    // the lane wanted at its end), or kept on past one up to the next turn (`isStuck`). Each step's piece
+    // once. Why not only before a turn to the right past the stretch (`preparing[b]`, as after the b9
+    // review's 10th round): a two-way avenue of four lanes each way that goes on as a one-way one of four
+    // with yellow lines along the same axis, whose lane 1 lies over its rightmost lane, was held there 58 m
+    // from the right turn into it with a left turn 303 m on (check-mac-trips 257 from the sixth departure,
+    // edges 12667 to 12671), and turned left from the right lane 40 m past a stretch's end (193 from the
+    // seventh). Why not keep the car out of that lane instead (hold it only for the move across before the
+    // line, or a lane left of it): by the reckoning alone, unrun, it leaves too little room to move across
+    // before the line (62 m for four lanes of the six-lane avenue of 168 from the seventh, which takes 140
+    // m), so the turn would be blocked and the route planned round it, and the arrivals and stops would
+    // change. Why not the departure's own lane (`forced[0]`): it is where the car is, not a lane the plan
+    // takes.
+    bool inSpan = false;
+    for (size_t j = 1; j < n; ++j) {
+        const size_t step = samples[j].step;
+        const auto& road = graph.roads[steps[step].edge];
+        const bool twoWay = road.forward > 0 && road.backward > 0;
+        const bool isRightmost = forced[j] >= 0 && samples[j].lanes >= 2 && twoWay &&
+                                 forced[j] == samples[j].lanes - 1 && !samples[j].banned;
+        const float along = (step ? 0 : start) + samples[j].s - legStart[step];
+        auto& spans = plan.rightHeld;
+        const bool extends = inSpan && isRightmost && spans.back().step == steps[step];
+        inSpan = isRightmost;
+        if (extends)
+            spans.back().to = along;
+        else if (isRightmost)
+            spans.push_back({steps[step], along, along});
     }
     // Turns approached in a held lane that does not go their way, judged at the point before the node
     // (drivePath.ts planLanes' approach, which has its レーン案内 too, data this build lacks), where a yellow
@@ -681,22 +692,24 @@ bool LaneUseLaw::step(const Graph& graph, const LaneUseSample& sample) {
             break;
         }
     }
-    // Or where the lane plan holds the right lane for it, moving across ahead of a yellow line before it
-    // (Route::rightHeld). Why not RIGHT_TURN_PREP_M alone, as laneUse.ts: the plan's room before the line
-    // (drivePath.ts needWidest) reaches further back, and the autopilot driving it at 10 to 12.5 km/h through
-    // a green light was booked (check-mac-trips 168 from the seventh departure, 69.3 m). The Web has that
-    // gap too.
+    const bool isTurnNear = ahead && ahead->at - sample.routeAt < law::rightTurnPrepM;
+    const bool isPreparingRight = isTurnNear && preparesRight(ahead->turn);
+    // Where the lane plan holds the right lane off a 進路変更禁止 stretch's yellow line (Route::rightHeld),
+    // whichever way the next turn goes, the right lane is none either. Why not RIGHT_TURN_PREP_M and the
+    // turn's way alone, as laneUse.ts: the plan's room before the line (drivePath.ts needWidest) reaches
+    // further back, and the lane it lands in at the stretch's end can be the right lane of the two-way road
+    // before it with a left turn ahead. The autopilot driving the first at 10 to 12.5 km/h through a green
+    // light was booked (check-mac-trips 168 from the seventh departure, 69.3 m), and so was its route driven
+    // by hand at 10.3 km/h along the second (257 from the sixth, 64.7 m). The Web has that gap too.
     const bool isHeldRight =
         sample.route && std::any_of(sample.route->rightHeld.begin(), sample.route->rightHeld.end(),
                                     [&](const RoadSpan& span) {
                                         return span.step == m.step && m.along >= span.from &&
                                                m.along <= span.to;
                                     });
-    const bool isTurnNear = ahead && ahead->at - sample.routeAt < law::rightTurnPrepM;
-    const bool isPreparingRight = ahead && (isTurnNear || isHeldRight) && preparesRight(ahead->turn);
     // isLaneChangeBanned: kept in the lane by a yellow lane line (第26条の2第3項).
     const bool banned = road.noChange && lanes >= 2;
-    const bool isRightLane = counted.lane == lanes - 1 && !isPreparingRight && !banned;
+    const bool isRightLane = counted.lane == lanes - 1 && !isPreparingRight && !isHeldRight && !banned;
     rightLane = isRightLane;
     const bool isAtSpeed = sample.kmh > law::laneUseMinKmh;
     if (!isAtSpeed) {
