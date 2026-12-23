@@ -3,6 +3,7 @@
 #include "Optics.hpp"
 #include "Pursuit.hpp"
 #include "StampRules.hpp"
+#include "Violations.hpp"
 #include <algorithm>
 #include <utility>
 
@@ -84,11 +85,25 @@ string fineText(const Ticket& ticket) {
         return "反則金なし";
     return std::to_string(ticket.fine) + " 円";
 }
-namespace {
-string lawSpecKey(law::Kind kind) {
+string lawKey(law::Kind kind) {
     return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
 }
-} // namespace
+std::optional<law::Kind> lawKind(std::string_view key) {
+    if (key == "speed")
+        return law::Kind::speed;
+    for (const auto& spec : law::table)
+        if (key == spec.id)
+            return spec.kind;
+    return std::nullopt;
+}
+int64_t Game::recordTime() const {
+    if (realClock)
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    // The game's minute and the seconds into the run: the same in a replay, and later for a later booking.
+    return momentMs(moment()) + int64_t(std::llround(double(seconds) * 1000));
+}
 void Game::stamp(const string& main, const string& detail, bool severe) {
     const bool isViolation = main == stampRules::violationWord && !detail.empty();
     stamps.push_back(
@@ -161,7 +176,7 @@ bool Game::enter(const Ticket& ticket, float cooldown, std::optional<float> inci
 int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
         return 0;
-    const string key = lawSpecKey(ticket.kind);
+    const string key = lawKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
         return 0;
     violations[key] = seconds;
@@ -174,7 +189,23 @@ int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> inci
     booked.id = ++ticketCount;
     booked.status = Ticket::Status::Uncaught;
     booked.by = Ticket::Detector::None;
+    // traffic.ts commit and main.ts violationContext: the record's key, run, clock, place and limit. The
+    // key's serial is the ledger's id: both count the run's records, as the Web's one recordCount.
+    booked.savedAt = recordTime();
+    booked.key = recordKey(booked.savedAt, booked.id);
+    booked.session = Trace::id();
+    booked.clock = recordClock(moment());
+    booked.place = recordPlace(address, street);
+    const Geo geo = unproject(position());
+    booked.lat = geo.lat;
+    booked.lon = geo.lon;
+    // A speed ticket carries the limit of the road it was judged on. Why not the HUD's limit for it too:
+    // that is looked up every 0.155 s, so just past a change of road it can still be the last road's.
+    const bool judgedLimit = ticket.limit > 0;
+    booked.limit = judgedLimit ? ticket.limit : limit;
+    booked.limitPosted = judgedLimit ? ticket.limitPosted : limit > 0 && posted;
     tickets.push_back(booked);
+    historyDirty = true;
     Json row = {{"kind", ticket.name},
                 {"law", key},
                 {"at", seconds},
@@ -221,11 +252,13 @@ void Game::cite(int id, Ticket::Detector by) {
         return;
     entry->status = Ticket::Status::Caught;
     entry->by = by;
+    // 違反の記録 keeps the ledger's state: the next save writes it (keepHistory).
+    historyDirty = true;
     record.points += entry->points;
     record.fines += entry->fine;
     log("violation_cited", {{"ticketId", id},
                             {"kind", entry->name},
-                            {"law", lawSpecKey(entry->kind)},
+                            {"law", lawKey(entry->kind)},
                             {"by", detectorName(by)},
                             {"via", "spot"},
                             {"points", entry->points},
@@ -238,10 +271,9 @@ void Game::noticeTicket(int id, Ticket::Detector by) {
         return;
     entry->status = Ticket::Status::Notice;
     entry->by = by;
-    log("violation_noticed", {{"ticketId", id},
-                              {"kind", entry->name},
-                              {"law", lawSpecKey(entry->kind)},
-                              {"by", detectorName(by)}});
+    historyDirty = true;
+    log("violation_noticed",
+        {{"ticketId", id}, {"kind", entry->name}, {"law", lawKey(entry->kind)}, {"by", detectorName(by)}});
 }
 bool Game::toCriminal(int id, const string& why) {
     auto* entry = findTicket(id);
@@ -255,6 +287,7 @@ bool Game::toCriminal(int id, const string& why) {
     entry->fine = 0;
     entry->criminal = true;
     entry->procedure = why;
+    historyDirty = true;
     return true;
 }
 void Game::absorb(std::span<const int> ids, int into) {
@@ -278,6 +311,7 @@ void Game::absorb(std::span<const int> ids, int into) {
         entry->fine = 0;
         entry->criminal = true;
         entry->absorbedBy = into;
+        historyDirty = true;
     }
 }
 int Game::uncaught() const {
@@ -577,10 +611,11 @@ void Game::checkRules() {
     const auto street = streetLaw.step(
         streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
     if (street.speed) {
-        const int limitKmh = graph.roads[m.step.edge].limit;
-        book(speedTicket(int(std::floor(driver.speed * 3.6f - float(limitKmh))),
-                         graph.roads[m.step.edge].deck),
-             law::speedCooldownMs / 1000);
+        const auto& road = graph.roads[m.step.edge];
+        auto ticket = speedTicket(int(std::floor(driver.speed * 3.6f - float(road.limit))), road.deck);
+        ticket.limit = road.limit;
+        ticket.limitPosted = road.posted;
+        book(ticket, law::speedCooldownMs / 1000);
     }
     if (street.noEntry)
         book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);

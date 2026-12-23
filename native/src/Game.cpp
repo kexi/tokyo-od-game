@@ -6,6 +6,7 @@
 #include "SanctionRules.hpp"
 #include "StampRules.hpp"
 #include "TreeRules.hpp"
+#include "Violations.hpp"
 #include "Wording.hpp"
 #include <chrono>
 #include <ctime>
@@ -88,7 +89,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"expressway", Action::Expressway},
                                           {"rainGlass", Action::RainGlass},
                                           {"toolbar", Action::Toolbar},
-                                          {"course", Action::Course}};
+                                          {"course", Action::Course},
+                                          {"review", Action::Review}};
 
 namespace {
 string describeAction(Action action) {
@@ -261,6 +263,8 @@ int Game::rows() const {
         return int(catalog.notes.size());
     if (screen == Screen::Record)
         return int(tickets.size());
+    if (screen == Screen::Review)
+        return int(history.size() + tickets.size());
     return int(catalog.starts.size());
 }
 Place Game::item(int row) const {
@@ -382,7 +386,7 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 }
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
-    if (screen == Screen::Report || screen == Screen::Parking || screen == Screen::DayEnd) {
+    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen()) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
@@ -663,6 +667,26 @@ void Game::endDay() {
     setScreen(Screen::DayEnd);
     dayEndAt = menuTime;
 }
+vector<Ticket> Game::records() const {
+    auto all = history;
+    all.insert(all.end(), tickets.begin(), tickets.end());
+    return all;
+}
+vector<string> Game::advice() const {
+    auto tips = adviceFor(tickets);
+    if (tips.empty())
+        tips.emplace_back(words::dayEnd_clean);
+    return tips;
+}
+void Game::openReview() {
+    if (screen == Screen::Review)
+        return;
+    reviewFrom = screen;
+    setScreen(Screen::Review);
+    // On its last page, the newest records in sight. Why not the Web's top: its list opens at the oldest
+    // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.
+    selected = std::max(0, rows() - reviewCards);
+}
 vector<DayRow> Game::dayRecord() const {
     int fines = 0;
     for (const auto& t : tickets)
@@ -702,7 +726,10 @@ void Game::nextDay() {
                       {"hour", now.hour},
                       {"reason", "next_day"}});
     stopGuide();
+    // The day's tickets go on into 違反の記録 (the Web keeps the session's log and the saved history).
+    history.insert(history.end(), tickets.begin(), tickets.end());
     tickets.clear();
+    historyDirty = true;
     violations.clear();
     forgetSignals();
     // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
@@ -766,6 +793,7 @@ void Game::action(Action a, int n) {
         case Screen::Notes:
         case Screen::Record:
         case Screen::Replay:
+        case Screen::Review:
             action(Back);
             return;
         case Screen::Phone:
@@ -793,9 +821,22 @@ void Game::action(Action a, int n) {
         return;
     if (screen == Screen::Parking && a != Pay && a != Appear)
         return;
-    // 1 日の終わり is the Web's modal dialog: neither Esc nor the window losing focus leaves it.
-    if (screen == Screen::DayEnd && a != NextDay && a != Course)
+    // 1 日の終わり is the Web's modal dialog: neither Esc nor the window losing focus leaves it. Its
+    // 違反の記録を見る opens the record over it (#violations over #day-end).
+    if (screen == Screen::DayEnd && a != NextDay && a != Course && a != Review)
         return;
+    if (screen == Screen::Review) {
+        // 閉じる and Esc go back to the page it was opened over, the day end's 処分 still pending.
+        if (a == Back || a == Pause) {
+            setScreen(reviewFrom);
+            return;
+        }
+        // Over 1 日の終わり only the record's own keys: another page opened from here would leave the
+        // modal through `previous` with its 処分 never carried out.
+        const bool scrolls = a == Up || a == Down;
+        if (reviewFrom == Screen::DayEnd && !scrolls)
+            return;
+    }
     if (a == Back || a == Pause) {
         if (playing()) {
             previous = Screen::Road;
@@ -821,6 +862,8 @@ void Game::action(Action a, int n) {
             warpSpan.reset();
         } else if (screen == Screen::Replay)
             replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
+        else if (screen == Screen::Review)
+            selected = clamp(selected + delta, 0, std::max(0, rows() - reviewCards));
         else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
             selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
         return;
@@ -858,6 +901,9 @@ void Game::action(Action a, int n) {
         break;
     case Stats:
         pauseAt(Screen::Record);
+        break;
+    case Review:
+        openReview();
         break;
     case Credits:
         pauseAt(Screen::Credits);
@@ -1175,6 +1221,9 @@ void Game::action(Action a, int n) {
         if (!penalty)
             break;
         auto ticket = charge(*penalty);
+        // Both ways caught by the 駐車監視員 (parking). Why not the Web's: there only the 放置違反金
+        // (traffic.ts chargeOwner) is caught "parking", and the 出頭 goes through book() and stays 未検挙
+        // unless a patrol saw it. The Mac has no patrol to see it yet, so the 出頭 names who found the car.
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.
             const string act = "放置駐車違反";
