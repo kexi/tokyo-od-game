@@ -11,8 +11,11 @@
 #include "Wording.hpp"
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <optional>
+#include <string>
+#include <tuple>
 #include <vector>
 
 // The guarantees of tests/orbis.test.ts (placement, detection, OSM's sign points) on a synthetic City, the
@@ -740,12 +743,15 @@ void checkLayout(const Kit& kit) {
 void checkModels(const Assets& assets) {
     for (size_t part = 0; part < partCount; ++part) {
         const auto* name = modelName(Part(part));
-        require(assets.models.contains(name) && !assets.models.at(name).empty(), "every part of orbis.glb");
+        require(assets.models.contains(name) && !assets.models.at(name).empty(),
+                "every part of orbis.glb and portable_orbis.glb");
     }
-    const auto& lens = assets.models.at(lensModel);
-    require(!lens.empty() && std::all_of(lens.vertices.begin(), lens.vertices.end(),
-                                         [](const Vertex& v) { return v.kind == Light; }),
-            "the strobe window is a light");
+    for (const char* window : {lensModel, portableLensModel}) {
+        const auto& lens = assets.models.at(window);
+        require(!lens.empty() && std::all_of(lens.vertices.begin(), lens.vertices.end(),
+                                             [](const Vertex& v) { return v.kind == Light; }),
+                "the strobe windows, fixed and 可搬式, are lights");
+    }
     const auto& sign = assets.models.at(modelName(Part::Sign)).vertices;
     require(std::any_of(sign.begin(), sign.end(),
                         [](const Vertex& v) { return v.kind == tokyo::Sign && v.texture != 0; }),
@@ -842,6 +848,299 @@ void checkStood(const Catalog& catalog, const Assets& assets) {
     }
     require(white == 1, "the flash lights its lane's window white, and only that one");
 }
+// ---- 可搬式オービス (tests/portableOrbis.test.ts on a synthetic grid) ----
+
+// The Web's hash32 of the shared keys (tests/fixtures/portable-orbis.json through OrbisRules.cmake).
+#include "PortableFixture.inc"
+
+constexpr double gridLat = 35.68, gridLon = 139.76;
+constexpr Date gridDay{2026, 10, 5};
+// portableOrbis.test.ts city(): a residential grid 1.6 km square round (gridLat, gridLon), streets every
+// 100 m both ways, 5 m wide at 30 km/h (statutory, not posted), every fourth east–west street one-way
+// eastbound, a 16 m 国道 through the middle north–south; a road from crossing to crossing, so each street
+// between two is a chain of its own. `clipWest`: the westmost x loaded (−800 all). `edit` changes each road
+// before the graph is built.
+City grid(float clipWest = -800, const std::function<void(Road&)>& edit = {}) {
+    const Point c = project(gridLon, gridLat);
+    std::vector<Road> roads;
+    const auto add = [&](Point a, Point b, float width, int guideClass, int limit, int backward) {
+        Road road;
+        road.a = c + a;
+        road.b = c + b;
+        road.width = width;
+        road.forward = 1;
+        road.backward = backward;
+        road.limit = limit;
+        road.guideClass = guideClass;
+        if (edit)
+            edit(road);
+        roads.push_back(road);
+    };
+    for (int k = 0; k <= 16; ++k) {
+        const float z = -800.f + 100.f * float(k);
+        const bool isOneway = k % 4 == 0;
+        for (int x = -800; x < 800; x += 100)
+            if (float(x) >= clipWest)
+                add({float(x), z}, {float(x + 100), z}, 5, 3, 30, isOneway ? 0 : 1);
+    }
+    for (int x = -800; x <= 800; x += 100) {
+        if (float(x) < clipWest)
+            continue;
+        const bool isNational = x == 0;
+        for (int k = 0; k < 16; ++k) {
+            const float z = -800.f + 100.f * float(k);
+            add({float(x), z}, {float(x), z + 100}, isNational ? 16 : 5, isNational ? 0 : 3,
+                isNational ? 60 : 30, 1);
+        }
+    }
+    City city;
+    city.center = c;
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    return city;
+}
+bool isEastWest(const Road& road) {
+    return std::abs(road.b.z - road.a.z) < 1;
+}
+// A unit as a record free of the graph: its cell and where it stands, to the centimetre.
+struct Unit {
+    std::string key;
+    long x = 0, z = 0;
+    bool operator==(const Unit&) const = default;
+};
+std::vector<Unit> summary(const std::vector<Site>& sites) {
+    std::vector<Unit> out;
+    for (const auto& site : sites) {
+        const Point at = site.stand.value_or(site.line);
+        out.push_back({site.origin, std::lround(at.x * 100), std::lround(at.z * 100)});
+    }
+    std::ranges::sort(out, {}, &Unit::key);
+    return out;
+}
+// The distance from `p` to the nearest end of its chain's way (a junction or a dead end).
+float fromChainEnds(const City& city, const Site& site) {
+    const auto& graph = city.graph;
+    const auto& span = graph.chainSpans[size_t(graph.chainOf(site.edge).chain)];
+    return std::min(distance(site.line, graph.nodes[size_t(span.first)].p),
+                    distance(site.line, graph.nodes[size_t(span.last)].p));
+}
+
+// hash32, unitOf and the day's key are the Web's to the bit (the fixture the TS test checks too).
+void checkPortableHash() {
+    for (const auto& row : fixtureHashes)
+        require(hash32(row.key) == row.hash, "hash32 is the Web's for every key of the fixture");
+    for (const auto& cell : fixtureCells) {
+        const std::string key =
+            std::string(cell.day) + "|" + std::to_string(cell.i) + "|" + std::to_string(cell.j);
+        require(hash32(key) == cell.hash && hash32(key + "|dir") == cell.dir,
+                "a cell's key and its |dir draw hash as the Web's");
+        require(unitOf(key + "|u") == double(cell.u) / 4294967296. &&
+                    unitOf(key + "|v") == double(cell.v) / 4294967296.,
+                "unitOf is the Web's hash / 2^32, to the bit");
+    }
+    require(std::size(fixtureCells) > 0, "the fixture has cells");
+    require(formatDate(gridDay) == "2026-10-05", "the day's key is YYYY-MM-DD (portableOrbis.ts dayKey)");
+}
+
+// portableOrbis.test.ts placement: the same for a day whatever window of streets is loaded, off the
+// carriageway at the left kerb of residential streets, facing a one-way's way all day, and none where they
+// must not stand.
+void checkPortablePlacement() {
+    const auto city = grid();
+    const auto sites = planPortable(city, gridDay, {});
+    require(!sites.empty(), "a day puts units on the grid");
+    require(summary(planPortable(city, gridDay, {})) == summary(sites),
+            "the same on every rebuild of the day");
+    require(summary(planPortable(grid(), gridDay, {})) == summary(sites), "and on a City built again");
+    require(summary(planPortable(city, addDays(gridDay, 1), {})) != summary(sites),
+            "another day, other places");
+
+    // Another window (the western 500 m not loaded): every unit of its cells stands where the whole grid's
+    // does.
+    const auto east = grid(-300);
+    int compared = 0;
+    for (int d = 1; d <= 30; ++d) {
+        const Date day{2026, 10, d};
+        const auto all = summary(planPortable(city, day, {}));
+        for (const auto& unit : summary(planPortable(east, day, {}))) {
+            const auto same = std::ranges::find(all, unit.key, &Unit::key);
+            require(same != all.end() && *same == unit,
+                    "a cell's unit stands in the same place in any window");
+            ++compared;
+        }
+    }
+    require(compared > 10, "the windows share enough units to compare");
+
+    for (const auto& site : sites) {
+        const auto& road = city.graph.roads[size_t(site.edge)];
+        require(site.kind == Kind::Portable && site.threshold == int(portable::threshold) && site.lanes == 1,
+                "a 可搬式 unit: one lane, 15 over");
+        require(road.guideClass == 3 && road.width == 5, "on a residential street");
+        require(fromChainEnds(city, site) >= float(portable::clear) - 1e-3f,
+                "15 m or more from either junction");
+        require(site.id < 0, "a negative id, apart from the OSM node ids");
+        require(site.origin.starts_with("game:portable/2026-10-05|"), "its cell's key");
+        const Point offset = *site.stand - site.line;
+        require(std::abs(dot(offset, left(site.travel)) - (road.width * .5f + float(portable::kerbGap))) <
+                        1e-3f &&
+                    std::abs(dot(offset, site.travel)) < 1e-3f,
+                "the tripod stands just beyond the carriageway at the left kerb");
+        require(city.roadGap(*site.stand) > 0, "out of every carriageway");
+        if (onewayAllDay(road) != 0)
+            require(dot(site.travel, road.direction(onewayAllDay(road))) > .999f,
+                    "a one-way's unit faces its way");
+        // A car that way past it in the lane crosses its line; the other way not.
+        const Point a = site.line - site.travel * 4.f, b = site.line + site.travel * 4.f;
+        require(crossing(site, a, b) == 0 && !crossing(site, b, a), "it takes the traffic it looks back at");
+    }
+
+    // 通行止め round the clock: no unit there; for the school run's hours only: as before.
+    const auto closedNorth = grid(-800, [&](Road& road) {
+        const bool isNorth = std::max(road.a.z, road.b.z) <= project(gridLon, gridLat).z;
+        road.closure = 1;
+        road.closedAllDay = isNorth;
+    });
+    int south = 0;
+    for (int d = 1; d <= 28; ++d)
+        for (const auto& site : planPortable(closedNorth, {2026, 10, d}, {})) {
+            const auto& road = closedNorth.graph.roads[size_t(site.edge)];
+            require(!road.closedAllDay, "none on a street closed round the clock");
+            ++south;
+        }
+    require(south > 10, "a closure of some hours keeps its units");
+
+    // A one-way of some hours only: built in its hours (one-way, timedOneWay) or out of them (two-way), the
+    // units are the same.
+    const auto timed = [&](bool inHours) {
+        return grid(-800, [&](Road& road) {
+            const bool isLocalEastWest = road.guideClass == 3 && isEastWest(road);
+            if (!isLocalEastWest)
+                return;
+            road.forward = inHours ? 0 : 1;
+            road.backward = 1;
+            road.timedOneWay = inHours;
+        });
+    };
+    require(summary(planPortable(timed(true), gridDay, {})) ==
+                summary(planPortable(timed(false), gridDay, {})),
+            "a one-way of some hours faces the same way at 8:00 and at 15:00");
+
+    // 国道, wide or fast streets: none, nor on a graph of only those.
+    for (const auto& site : sites)
+        require(city.graph.roads[size_t(site.edge)].guideClass != 0, "never on the 国道");
+    for (const auto& edit : std::vector<std::function<void(Road&)>>{[](Road& r) { r.guideClass = 0; },
+                                                                    [](Road& r) { r.width = 13.5f; },
+                                                                    [](Road& r) { r.limit = 50; }})
+        require(planPortable(grid(-800, edit), gridDay, {}).empty(),
+                "none on a graph of 国道, wide or fast roads");
+    require(plan(city, {}, wide).portable.empty() && !plan(city, {}, wide).day,
+            "a City with no day has no units");
+    const auto planned = plan(city, {}, wide, gridDay);
+    require(planned.day == gridDay && summary(planned.portable) == summary(sites),
+            "with its day, the day's units");
+}
+
+// portableOrbis.test.ts density and preferences: about 3 a day on the grid's ~20 whole cells, more by a
+// 小学校 and on posted 30 km/h streets.
+void checkPortableDensity() {
+    const auto city = grid();
+    size_t total = 0, most = 0;
+    for (int k = 0; k < 365; ++k) {
+        const auto count = planPortable(city, addDays({2026, 1, 1}, k), {}).size();
+        total += count;
+        most = std::max(most, count);
+    }
+    const double mean = double(total) / 365;
+    require(mean > 2.4 && mean < 3.6, "about 3 units a day (~20 whole cells × 0.15)");
+    require(most <= 10, "never on every street");
+
+    const Point c = project(gridLon, gridLat);
+    const auto posted = grid(-800, [](Road& road) {
+        if (road.guideClass == 3 && isEastWest(road))
+            road.posted = true;
+    });
+    const Point school = c + Point{-400, -400};
+    const auto bySchool = [&](const Site& site) {
+        return distance(site.line, school) < float(portable::schoolRadius);
+    };
+    int postedEW = 0, plainEW = 0, units = 0, near = 0, without = 0;
+    for (int k = 0; k < 300; ++k) {
+        const Date day{2027, 1 + k / 28, 1 + k % 28};
+        for (const auto& site : planPortable(posted, day, {}))
+            postedEW += int(isEastWest(posted.graph.roads[size_t(site.edge)]));
+        for (const auto& site : planPortable(city, day, {})) {
+            ++units;
+            plainEW += int(isEastWest(city.graph.roads[size_t(site.edge)]));
+            without += int(bySchool(site));
+        }
+        for (const auto& site : planPortable(city, day, std::span(&school, 1)))
+            near += int(bySchool(site));
+    }
+    require(double(plainEW) / units < .6, "half the streets run east–west");
+    require(double(postedEW) / units > .65, "posted 30 km/h wins them a clear majority");
+    require(double(near) > double(without) * 1.5, "cells by a 小学校 get a unit more often");
+}
+
+// portableOrbis.test.ts judgement and record: 15 over is photographed (the fixed devices: 30), a 反則行為
+// with its 反則金 below 30 over and a 非反則行為 from 30, by the 可搬式 unit, waiting for its notice by post.
+void checkPortablePhotographs(const Catalog& catalog) {
+    auto city = grid();
+    city.orbis.portable = planPortable(city, gridDay, {});
+    city.orbis.day = gridDay;
+    city.orbis.layout = layout(city, city.orbis, catalog.orbisKit);
+    const auto& site = city.orbis.portable.at(0);
+    require(site.limit == 30, "a 30 km/h street");
+    const Point a = site.line - site.travel * 4.f, b = site.line + site.travel * 4.f;
+    require(!photographs(site, a, b, 44) && photographs(site, a, b, 45) == 0 && !photographs(site, b, a, 80),
+            "15 km/h over is photographed, 14 not, the other way never");
+    city.center = site.line;
+    // From 4 m before the line, so the speed there stays in its band (20 m of the throttle held adds 15
+    // km/h).
+    for (const auto& [kmh, isBlue] : {std::pair{47.f, true}, std::pair{63.f, false}}) {
+        Game game(catalog, city);
+        driveUp(game, site, 0, kmh, 4);
+        run(game, 1.f);
+        require(game.orbisWatch.shots == 1 && game.tickets.size() == 1,
+                "the unit photographs the run past it");
+        const auto& photo = game.tickets.front();
+        require(photo.by == Ticket::Detector::OrbisPortable && photo.status == Ticket::Status::Notice,
+                "by the 可搬式 unit, waiting for its notice");
+        require(game.orbisWatch.last && game.orbisWatch.last->kind == Kind::Portable,
+                "the last shot is the unit's");
+        const int excess = int(std::floor(game.orbisWatch.last->kmh - float(site.limit)));
+        const auto expected = speedTicket(excess, false);
+        require(excess >= int(portable::threshold) && (excess < 30) == isBlue, "the run is in its band");
+        require(photo.points == expected.points && photo.fine == expected.fine && (photo.fine > 0) == isBlue,
+                "below 30 over a 反則金 and its points, from 30 the 非反則行為's 6 points and none");
+    }
+}
+
+// The units laid out and stood: the tripod on the street (on the kerb's top on a 歩道), its window lit by
+// its flash, its post among the street's after the others and walled (src/world/orbis.ts colliders).
+void checkPortableStood(const Catalog& catalog) {
+    auto city = grid();
+    city.orbis.portable = planPortable(city, gridDay, {});
+    city.orbis.day = gridDay;
+    install(city, catalog.orbisKit);
+    const auto& out = city.orbis.layout;
+    const auto units = std::ranges::count(out.pieces, Part::Portable, &Piece::part);
+    require(size_t(units) == city.orbis.portable.size(), "a tripod a unit");
+    require(std::ranges::count_if(out.strobes, [](const Strobe& s) { return s.portable; }) == units,
+            "a strobe window a unit");
+    for (const auto& strobe : out.strobes) {
+        const auto* site = city.orbis.site(strobe.site);
+        require(site && site->kind == Kind::Portable, "a window finds its unit through Plan::site");
+    }
+    const auto tripods =
+        std::ranges::count(city.street.posts, std::string("orbisPortable"), &StreetPost::kind);
+    require(tripods == units, "each tripod among the street posts as orbisPortable");
+    for (const auto& post : out.posts) {
+        require(std::abs(post.top - post.foot - PORTABLE_HEIGHT) < 1e-4f && post.radius == PORTABLE_RADIUS,
+                "the tripod's collider is the Web's 1.7 m by 0.3 m");
+        require(city.blocked(post.p, post.foot + 1, post.radius + .05f), "the tripod is solid");
+    }
+}
+
 } // namespace
 
 // A 予告看板 under a viaduct (install): no walls when its top reaches the deck's underside, which a car on
@@ -871,6 +1170,7 @@ void checkOrbisModels(const Catalog& catalog, const Assets& assets) {
     checkDeckWalls(catalog.orbisKit);
     checkModels(assets);
     checkStood(catalog, assets);
+    checkPortableStood(catalog);
 }
 
 void checkOrbis(const Catalog& catalog) {
@@ -886,4 +1186,8 @@ void checkOrbis(const Catalog& catalog) {
     checkFeetEverywhere(catalog);
     checkPhotographs(catalog);
     checkRealPhotographs(catalog);
+    checkPortableHash();
+    checkPortablePlacement();
+    checkPortableDensity();
+    checkPortablePhotographs(catalog);
 }

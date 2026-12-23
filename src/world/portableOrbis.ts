@@ -44,7 +44,26 @@ export const PORTABLE = {
   schoolRadius: 250,
   /** Cells nearer than this to the loaded streets' edge are left out (their streets are cut). */
   edge: 40,
+  /** Carriageway widths (m) of the streets a unit may stand on. */
+  minWidth: 3.5,
+  maxWidth: 13,
+  /** Metres of street beyond the two `clear` ends a piece must have. */
+  spare: 5,
+  /** A limit (km/h) at or below which a street counts as nearer: posted, or statutory. */
+  slowLimit: 30,
+  /** What the distance to the search point is multiplied by: posted 30, statutory 30, a zone's limit, by a 小学校. */
+  posted30Factor: 0.5,
+  slowFactor: 0.75,
+  zoneFactor: 0.8,
+  schoolFactor: 0.5,
+  /** The margin (m) the unit keeps out of other streets' carriageways. */
+  standClear: 0.3,
+  /** Narrower two-way streets have no centre line (m). */
+  centreLineWidth: 5.5,
 } as const;
+
+/** Metres along the street tried in turn when the first place is in another street's carriageway. */
+export const PORTABLE_STEPS = [0, 6, -6, 12, -12, 18, -18] as const;
 
 export type GameDay = { y: number; m: number; d: number };
 /** places.json `schools`: [lon, lat, kind (0 school, 1 kindergarten, 2 childcare), name]. */
@@ -73,7 +92,7 @@ export function hash32(text: string): number {
   return h >>> 0;
 }
 
-const unitOf = (text: string) => hash32(text) / 2 ** 32;
+export const unitOf = (text: string) => hash32(text) / 2 ** 32;
 
 /**
  * The one-way that holds all day (JARTIC), else 0. Why not `seg.oneway`: it follows the game's
@@ -91,8 +110,8 @@ export function isPortableStreet(seg: Segment): boolean {
   // Not where cars may never go (歩行者用道路, 通行止め round the clock); a school-run closure
   // for some hours is where these units are used most (警視庁速度管理指針).
   const isOpen = !seg.line.bridge && !seg.closures.some((c) => isAllDay(c.time));
-  const fits = seg.line.width >= 3.5 && seg.line.width <= 13;
-  const isLong = seg.length >= 2 * PORTABLE.clear + 5;
+  const fits = seg.line.width >= PORTABLE.minWidth && seg.line.width <= PORTABLE.maxWidth;
+  const isLong = seg.length >= 2 * PORTABLE.clear + PORTABLE.spare;
   return isResidential && isOpen && fits && isLong && speedLimit(seg) <= PORTABLE.maxLimit;
 }
 
@@ -223,11 +242,14 @@ function placeInCell(
     const p = graph.sample(seg, s).pos;
     if (!inQuad(quad, p)) continue;
     // Posted 30 km/h (JARTIC 区間・区域) and school routes count as nearer, so they win more often.
-    const isPosted30 = seg.limit !== null && seg.limit <= 30;
-    const isSlow = speedLimit(seg) <= 30;
+    const isPosted30 = seg.limit !== null && seg.limit <= PORTABLE.slowLimit;
+    const isSlow = speedLimit(seg) <= PORTABLE.slowLimit;
     const isZone = seg.limitKind === "zone";
     const isSchoolRoute = schools.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < PORTABLE.schoolRadius);
-    const factor = (isPosted30 ? 0.5 : isSlow ? 0.75 : 1) * (isZone ? 0.8 : 1) * (isSchoolRoute ? 0.5 : 1);
+    const factor =
+      (isPosted30 ? PORTABLE.posted30Factor : isSlow ? PORTABLE.slowFactor : 1) *
+      (isZone ? PORTABLE.zoneFactor : 1) *
+      (isSchoolRoute ? PORTABLE.schoolFactor : 1);
     // Centimetres: a re-anchored frame moves the numbers by far less, so ties fall the same way.
     const score = Math.round(Math.hypot(p.x - target.x, p.z - target.z) * factor * 100);
     const isBetter = !best || score < best.score || (score === best.score && tieBreak(p, best, graph));
@@ -238,14 +260,15 @@ function placeInCell(
   const oneway = onewayAllDay(seg);
   const dir: 1 | -1 = oneway !== 0 ? oneway : unitOf(`${key}|dir`) < 0.5 ? 1 : -1;
   // Out of other streets' carriageways (a parallel or crossing street close by): step along.
-  for (const step of [0, 6, -6, 12, -12, 18, -18]) {
+  for (const step of PORTABLE_STEPS) {
     const s = best.s + step;
     if (s < PORTABLE.clear || s > seg.length - PORTABLE.clear) continue;
     const { pos, dir: along } = graph.sample(seg, s);
     const travel = along.clone().multiplyScalar(dir);
     const stand = pos.clone().add(leftOf(travel, seg.line.width / 2 + PORTABLE.kerbGap));
     const isClear =
-      graph.carriagewaysAt(stand, 0.3, seg).length === 0 && graph.carriagewaysAt(pos, 0, seg).length === 0;
+      graph.carriagewaysAt(stand, PORTABLE.standClear, seg).length === 0 &&
+      graph.carriagewaysAt(pos, 0, seg).length === 0;
     if (isClear) return { seg, s, dir, line: pos, travel, stand };
   }
   return null;
@@ -265,7 +288,7 @@ function finish(pick: Pick, frame: LocalFrame, key: string): OrbisSite {
   const bearing = Math.round(((Math.atan2(travel.x, -travel.z) * 180) / Math.PI + 360) % 360);
   // Narrow two-way streets have no centre line: cars use the whole carriageway, and the camera
   // sees it (one lane from the left edge line to the right one).
-  const hasCentreLine = seg.line.width >= 5.5;
+  const hasCentreLine = seg.line.width >= PORTABLE.centreLineWidth;
   const isWhole = onewayAllDay(seg) !== 0 || !hasCentreLine;
   const span = isWhole ? carriagewayWidth(seg) - 2 * shoulderOf(seg) : laneWidth(seg, 1);
   return {

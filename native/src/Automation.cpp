@@ -1324,9 +1324,11 @@ Json orbisState(const Game& g) {
     if (!watch.flashes.empty())
         if (const auto t = g.orbisFlash(watch.flashes.back().site, watch.flashes.back().lane))
             flash = rounded(*t);
-    return {{"fixed", plan.fixed.size()}, {"signs", plan.warnings.size()}, {"portable", plan.portable.size()},
-            {"nearest", std::move(near)}, {"shots", watch.shots},          {"lastShot", std::move(last)},
-            {"flash", std::move(flash)}};
+    return {
+        {"fixed", plan.fixed.size()},       {"signs", plan.warnings.size()},
+        {"portable", plan.portable.size()}, {"day", plan.day ? Json(formatDate(*plan.day)) : Json(nullptr)},
+        {"nearest", std::move(near)},       {"shots", watch.shots},
+        {"lastShot", std::move(last)},      {"flash", std::move(flash)}};
 }
 // inspect orbis: every device and 予告看板 of the City within `radius` of the car (all of them without one),
 // nearest first, at most `limit` of each.
@@ -1344,12 +1346,13 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
             if (gap > radius)
                 continue;
             const Geo geo = unproject(site.line);
-            // The posts the layout stood for it: a fixed device's index in `fixed` (Orbis.hpp Post::site).
+            // The posts the layout stood for it: its index in `fixed`, then `portable` (Orbis.hpp
+            // Post::site).
             auto poles = Json::array();
             const bool isFixed = list == &fixed;
-            const auto index = size_t(&site - list->data());
+            const auto index = size_t(&site - list->data()) + (isFixed ? 0 : fixed.size());
             for (const auto& post : city.orbis.layout.posts) {
-                const bool isOwn = isFixed && post.site == index;
+                const bool isOwn = post.site == index;
                 if (!isOwn)
                     continue;
                 const Geo foot = unproject(post.p);
@@ -1359,6 +1362,14 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
                                  {"topM", rounded(post.top)}});
             }
             const bool hasBeam = site.kind == orbis::Kind::Gantry;
+            Json stand = nullptr;
+            if (site.stand) {
+                const Geo at = unproject(*site.stand);
+                const auto foot = std::ranges::find_if(
+                    city.orbis.layout.posts, [&](const orbis::Post& post) { return post.site == index; });
+                const float base = foot != city.orbis.layout.posts.end() ? foot->foot : site.y;
+                stand = {{"lat", at.lat}, {"lon", at.lon}, {"baseM", rounded(base)}};
+            }
             sites.push_back(
                 {{"siteId", site.id},
                  {"kind", orbis::kindName(site.kind)},
@@ -1374,6 +1385,7 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
                  {"laneEdgeM", rounded(site.laneEdge)},
                  {"laneWidthM", rounded(site.laneWidth)},
                  {"origin", site.origin},
+                 {"stand", std::move(stand)},
                  {"poles", std::move(poles)},
                  {"beamLengthM", hasBeam ? Json(rounded(orbis::beamLength(site))) : Json(nullptr)},
                  {"distanceM", rounded(gap)}});
@@ -1770,7 +1782,7 @@ std::unique_ptr<City> Automation::load(Point p, const Moment& when, bool require
     Survey data;
     if (stream)
         data = stream->load(p);
-    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday, when.date);
     if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
@@ -1806,7 +1818,10 @@ void Automation::sync() {
     if (g.prefs.weather == 3)
         g.prefs.weather = 0;
     const bool moving = distance(g.position(), city->center) > 300;
-    if (!g.relocation && !g.refresh && !moving)
+    // A new game day (翌日へ) moves the 可搬式 units (orbis.ts followDay): the City is built again for it, as
+    // the desktop's is when its date changes (Platform.cpp changeTime).
+    const bool isNewDay = city->orbis.day && *city->orbis.day != g.moment().date;
+    if (!g.relocation && !g.refresh && !moving && !isNewDay)
         return;
     const bool relocate = g.relocation.has_value();
     // Lighting and weekday changes reuse the same survey. Recentring on the parked car can

@@ -1,7 +1,7 @@
 ---
 type: Reference
-title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボの移植）
-description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
+title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボ、可搬式の移植）
+description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
 tags: [traffic-law, roads, assets, rendering, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -38,6 +38,10 @@ verified:
     }
   - {
       by: "process:drive-tests checkPhotographs（引き継ぎの場所、Overlay::draw の orbis_flash_drawn、day_end_drawn の mail、記録の保存と読み戻し）、just check-mac-orbis の orbis_flash_drawn の検査",
+      at: 2026-12-24T00:00:00Z,
+    }
+  - {
+      by: "process:drive-tests checkPortableHash・checkPortablePlacement・checkPortableDensity・checkPortablePhotographs・checkPortableStood、ctest api-orbis（orbis-portable.jsonl と CheckOrbis.cmake）、ctest 29 件、pilot のログと measure-offline-routes の変更前との比較、API の capture（同梱データと --tiles）の目視",
       at: 2026-12-24T00:00:00Z,
     }
 ---
@@ -158,3 +162,37 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - 閃光 1 回の最初の HUD のフレームで、グローと閃光を描いた時間（間の HUD を除く）を `orbis_flash_drawn`（`glows`・`burst`・`durationUs`）に 1 回出す。1920 × 1080 の HUD で 12〜14 ms で、ほとんどが画面全体の放射グラデーション（CG が画素ごとに色を出す。単体で測って 13 ms）。光っている 0.35 秒（HUD は 30 Hz なので約 10 回）だけの手間で、ふだんのフレームには掛からない。
 - 試して採らなかった手: 縮めて描いた絵を引き伸ばす（22 ms、遅くなる）、同じ大きさの絵を作り置いて透明度で重ねる（14 ms、変わらない）、画素を手で回す（5 ms。Canvas の座標変換を迂回するので採らなかった）。
 - broken の値: 最初の版は `Canvas::radial` が最後の止めの外も塗る指定（kCGGradientDrawsAfterEndLocation）で、透明でも HUD 全体を塗っていた。80 px のグロー 1 つが 16 ms、閃光と合わせて 25〜51 ms。最後の止めが透明なら外を塗らないようにして 0.2 ms になった。
+
+## 04-4: 可搬式オービス
+
+- ゲームの日は F-clock の `Game::moment().date` を使う（計画の GameDay・jstToday・dayOffset は作らない）。デスクトップの `Region` と API の `Automation::load` が `City(…, minutes, weekday, date)` に渡し、`orbis::plan` が `planPortable` を呼ぶ。日付なしで組む City（drive-tests の合成の街・Benchmark・Sky・`verify`）は可搬式を置かない（Web も context が無ければ置かない）。
+- 統括の決め（F-clock）で API は `date` 未指定でも 2026-06-15 なので、API の街には既定で可搬式が立つ。計画の「API は日付なしなら可搬式なし」は採れない。そのため orbis.jsonl の `/orbis/portable eq 0` を `/orbis/day eq 2026-06-15` と `/orbis/portable gte 1` に、東京駅の `/orbis/nearest eq null` を `/orbis/nearest/kind eq portable` に書き換えた。`state.orbis.nearest` は 04-3 から可搬式も含むため。
+- 日が変わったら組み直す: デスクトップは Platform.cpp の `changeTime`（日付の変化で `start`）が既にある。API は「翌日へ」で日付が進んでも街を組み直さなかったので、`Automation::sync` が `city->orbis.day` と `moment().date` の違いでも組み直すようにした（Web の followDay。5 秒ごとの見直しと `orbis.ts` の 5000 ms は不要）。
+- 値は TS から読む（OrbisRules.cmake）。`PORTABLE` の全キーを double で `rules::portable` に出す（セルの大きさは float にすると Web と別の格子になるため）。式の中にあった数（幅 3.5〜13、`2 × clear + 5` の 5、30 km/h、係数 0.5・0.75・0.8・0.5、他の車道との余白 0.3、中央線の境 5.5）は `PORTABLE` に名前を付けて足し、ずらし幅は `PORTABLE_STEPS`、三脚の当たり 1.7 m・0.3 m は `orbis.ts` の `PORTABLE_HEIGHT`・`PORTABLE_RADIUS` にした（値は変えていない）。
+- hash32・unitOf・dayKey（`formatDate`）は Web とビット一致。`tests/fixtures/portable-orbis.json`（`scripts/portableOrbisFixture.ts` が TS の実装で書く。hash は整数で持ち、両方が 2^32 で割る）を vitest（`portableOrbis.test.ts`）と drive-tests（OrbisRules.cmake が `PortableFixture.inc` にする）の両方で検査する。
+- Road に `zoned`（制限が区域から、Web の limitKind "zone"）・`closedAllDay`（終日の通行止め、Sources が時刻に依らず別の Closures に持つ）・`timedOneWay`（一方通行が時間帯つきの JARTIC 行から。`match()` と `laneEvidence` の票で伝える）を足した。`RuleTime::allDay` は ruleTime.ts isAllDay と同じ（`off` が空で、`on` が空か 0–1440 毎日を含む）。
+- 描画は `portable_orbis.glb` の PortableUnit（`Part::Portable`、`PortableOrbisUnit`）と PortableLens（`PortableOrbisLens`、Light）。窓の中心は PortableLens のアクセサの min/max の中点（Web の lensCentre）。Strobe と Post の `site` は fixed の後に portable を続けた添字で、`Plan::site` が引く（Assets.cpp・Overlay.cpp・Automation.cpp の 3 か所）。三脚の足は歩道の上なら `Kerbs::roadLift + kerbs.height`（Web の kerbAt）だけ上げる。
+
+### 04-4 の Web と違う所
+
+| 違い                                                                                                                                                                       | 理由                                                                                                                                                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web の Segment の代わりに chain（交差点間の片の列）で長さ・両端 15 m・ずらしを数え、候補は片ごとに属性（幅・制限・種別）を見る。ずらした先の片も生活道路であることを求める | native の Road は 18 m 以下の片で、1 本の chain の中で幅や制限が変わりうる。Web の Segment は 1 本 1 属性                                                                                                                                                            |
+| ずらしと向きの基準を「選んだ片の chain の向きを東向き（真南北なら南向き）にそろえたもの」にした                                                                            | Web は segment の点の並びで数える。native の chain の向きはグラフを歩いた順で、窓が変わると裏返りうる。窓を 300 m ずらしても同じ所に立つこと（portableOrbis.test.ts:81）を守るため                                                                                   |
+| 幅の判定は測量の幅（`Road::envelope`、GSI の幅）で見る                                                                                                                     | 時間帯の一方通行が効いている間は `resolveLanes` が描く幅を変えるので、8 時と 15 時で置ける道が変わってしまう                                                                                                                                                         |
+| 立つ横位置は「車道の半幅、PLATEAU の車道部がその外まであればその端」+ 0.55 m。車道部が 3 m（REACH_OUT）より先まで続けば置かない                                            | Mac は測量の車道部を舗装として描き、歩道の無い道では GSI の幅より広い。Web の式のままだと三脚がアスファルトの上に立った（東京駅の南の撮影で確かめた）                                                                                                                |
+| 交差部・車道部・交差点の箱（`junctionGap < 0`）・壁（`City::blocked`、半径 0.3 m）に掛かる位置は飛ばす                                                                     | 太い道に出る角では PLATEAU が隅を広げ、交差点の中心から 15 m でもまだ曲がり角の舗装だった。歩道の狭い所では三脚が建物に半分入った（いずれも撮影で確かめた）                                                                                                          |
+| 範囲の外接箱から高架の街路とトンネルを外す                                                                                                                                 | Web の isOnGround と同じ扱いにするため（native の hasRoadside は deck と layer しか見ない）                                                                                                                                                                          |
+| 1 つの街に 15〜30 台                                                                                                                                                       | 範囲が `City::radius`（1450 m）の正方で、Web の 3 × 3 タイル（約 1.5 km）の約 4 倍の面積。セルの確率は Web のまま                                                                                                                                                    |
+| 時間帯の一方通行の道で、時間内は車線幅（`laneWidth`）が変わる。オフラインの道路網は時間帯の一方通行の行をその時間にしか道にしないので、8 時と 15 時で道そのものが違いうる  | 立つ所と向きは時刻に依らない値で決めるが、窓の覆う幅と同梱の道は既存の時刻の扱いのまま                                                                                                                                                                               |
+| 同じ日でも街の中心が違うと、同じセルの台が 1 m ほど動くか、置かれないことがある                                                                                            | PLATEAU の面（車道部・歩道部）と道のフィットは読み込んだタイルで変わる。東京駅を中心にした街と、その台の手前へ warp して組んだ街で、-716882566 は 1 m 動き、別の台は車道部のガードで消えた。Web とは道も位置も一致しない（計画どおり、セルと探索点だけを一致させる） |
+| 三脚に当たりを付けた（Web と同じ 1.7 m・0.3 m）                                                                                                                            | 統括の決め（④）。計画の既定案は「付けない」だった                                                                                                                                                                                                                    |
+| 路端の備品（自転車など）は三脚を点として避けるので、脚に掛かることがある                                                                                                   | Web も `orbis.feet` を点で渡す。Mac も同じにした                                                                                                                                                                                                                     |
+
+### 04-4 で確かめたこと（2026-12-24）
+
+- drive-tests（portableOrbis.test.ts の合成の街、1.6 km 四方・100 m 間隔・幅 5・30 km/h・4 本に 1 本の東行き一方通行・中央に 16 m の国道）: fixture の hash32・unitOf が全件一致、`formatDate({2026,10,5})` が `2026-10-05`。同じ日に 2 回・街を組み直しても同じ、翌日は違う。西の 500 m を読まない窓でも 30 日の共通のセルの台が同じ所（比べた台 > 10）。どの台も Portable・1 車線・15 超過・負の ID・`game:portable/2026-10-05|…`、交差点から 15 m 以上、左の車道端 + 0.55 m、どの車道にも掛からない、一方通行の向き、取締方向に通ると車線 0 で撮り逆は撮らない。北半分を終日通行止め（南は時間帯だけ）にすると北には置かず南に 28 日で 10 台超。時間帯の一方通行を時間内・時間外で組んでも同じ。国道・幅 13.5 m・制限 50 だけの街は 0 台。日付なしは 0 台。365 日の平均が 2.4〜3.6 台・最大 10 台以下。東西を標識の 30 にすると東西が 65% 超、小学校の近くは 1.5 倍超。47 km/h と 63 km/h で通ると `orbisPortable` の出頭通知で、点数と反則金が速度の区分どおり（30 未満は反則金あり、30 以上は 6 点で無し）。三脚・窓・`orbisPortable` の柱が台ごとに 1 つ、当たりが付く。
+- ctest の api-orbis（[CheckOrbis.cmake](../native/tests/CheckOrbis.cmake)）: orbis.jsonl は「翌日へ」の後に `/orbis/day` が 2026-06-16・撮影数 0（API でも日で組み直す）。orbis-portable.jsonl は 2026-10-05 の東京駅の街に可搬式（19 台）、10-06 で別の配置、10-05 に戻すと同じ ID と三脚の位置、-274407566 の手前 13 m から 50 km/h で入ると 62 km/h で撮られ `orbisPortable`・`notice`。応答とログがスキーマに合う。
+- 既存のシナリオ: 変更前の 04-3 の先端（origin/main を取り込んだ cb2d35f2）でビルドした ctest の pilot-ginza・pilot-partial・pilot-ginza-police のログと比べ、違うのは `orbis_placed`・`orbis_stood`（可搬式の分）とセッションの見出しだけだった（`api_response` 133 行・`route_planned` 53 行・`city_ready` が同じ）。measure-offline-routes（日付なしの街。区域・通行止め・一方通行のフラグを足した道路網の確かめ）の結果の JSON は変更前とバイト単位で同じで、CheckRoute（到着 16 以上）も通る。ctest 29 件が通る。
+- 撮影（API の capture、同梱データと保存済みのタイル `--tiles .qa/mac/tiles`）: 同梱データで東京駅の北の 6 m の道の -274407566 を 15 m 手前・横・窓の正面から見て、三脚が左の歩道の車道寄りに立ち、測定部が来る車の方を向く。`orbisFlash` の 4 ティック後に窓が白い。車からの視点（`hud: true`）で昼と夜に三脚の窓のグローと画面の閃光が出る。保存済みのタイルで -1265488239（4.3 m の道、歩道あり）が歩道の上に立ち（足の高さ 3.25 m は歩道の面）、建物にも車道にも入らない。車道部のガードを入れる前は -716882566 が太い道に出る角のアスファルトに立っていた（その後この窓では置かれない）。
+- 計画の手間（`orbis_placed` の `durationUs`。固定式だけの変更前は 1〜6 µs）: 全部の片（1 つの街に約 2 万）を回すと 1 つの街で 0.8〜6.8 ms だったので、セルの周りの片だけ（`Graph::edges`）を見るようにして 0.4〜1.5 ms（api-orbis の 14 の街、置いた台は同じ）。街はデスクトップでは別のスレッドで組むので、走りのフレームには掛からない。描く部品は 1 つの街に 15〜30 個の三脚と窓が増えるだけで、描画の前後の benchmark は取っていない。
