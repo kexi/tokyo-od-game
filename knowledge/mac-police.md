@@ -1,8 +1,8 @@
 ---
 type: Reference
 title: Mac 版の警察（追跡・路肩の停止・物語・行政処分の規則の移植）
-description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
-tags: [traffic-law, i18n, testing]
+description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
+tags: [traffic-law, i18n, testing, logging, audio]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-23T00:00:00Z }
@@ -27,6 +27,10 @@ verified:
     }
   - {
       by: "process:追突された巡回車の再現（同梱道路と保存済みタイル）、drive-tests checkPatrolsInTraffic（game.update だけで回す追突・列・届かない目的地）、ctest police-api の流れの止まった後の検査、出発地 3 の経路の計画の計測",
+      at: 2026-12-23T00:00:00Z,
+    }
+  - {
+      by: "process:drive-tests checkChase（直線の検査道路）、ctest police-chase-api（police-stop.jsonl・police-flee.jsonl のログの順と再生の一致）、Metal の撮影（追跡チップ・覆面の灯・記録画面・1 日の終わりの郵便）",
       at: 2026-12-23T00:00:00Z,
     }
 sources:
@@ -54,6 +58,10 @@ sources:
   - { resource: native/src/Police.hpp }
   - { resource: native/src/Police.cpp }
   - { resource: native/src/Traffic.cpp }
+  - { resource: native/src/PoliceChase.cpp }
+  - { resource: native/tests/police-stop.jsonl }
+  - { resource: native/tests/police-flee.jsonl }
+  - { resource: src/game/spatialAudio.ts }
 ---
 
 # Mac 版の警察
@@ -259,3 +267,82 @@ Web の PolicePatrol（policePatrol.ts の spawn・cruise・update の巡回の�
   - 出発地 3 の経路の計画（保存済みタイル、`warp start=3`、`configure police=false traffic=false`、パトカーを 12 m 後ろ・覆面を 14 m 前に置き 2 秒の step を 300 回。load average 約 4、12 コア、Release）: police_route は 24 回で中央値 4.6〜4.8 ms。上位は 3 回とも同じ要求で 18.7〜19.9 ms が 3 件（planned true の 1374 m と 1379 m、planned false の 1205 m）、続いて 10.8〜11.9 ms。レビューの計測（load average 約 5.9 で 18.7〜19.5 ms）と合う。上の「レビュー対応 2 回目」の最大 10.4 ms は出発地 0〜2 の値で、上限ではなかった。
   - pilot-ginza-police（同梱道路）は修正の後も 20 台・far 2・no_route 12・到着 498.6 s と 455.85 s で、前と同じ。
 - 撮影（Metal、hud なしの近景）: パトカー・覆面・白バイの昼と夜。20 tick（1/6 秒）後に左右の灯が入れ替わる。白バイに隊員が乗っている。覆面はグリルの灯が光る（屋根の反転灯は Web も動かさない）。
+
+## B4: 現認で検挙し、追跡（段階 1）と終わり方を入れる
+
+Web の pursuitDirector.ts の追跡の部分（begin・callout・witness・onViolation・updateChase・finish・escaped・onInjury・onUnitHit・debugAdvance・debugEnd）と、main.ts の book・startPursuit・updatePatrol の事件（覆面の灯・呼びかけ）を、新しい native/src/PoliceChase.cpp に Police のメンバー関数として移した。Police は Game を前方宣言だけで知り、Game は `friend class Police` で台帳と book を渡す（Web の PursuitHost が pursuitDirector に book を渡すのと同じ）。Police::direct を Game::tick の交通の更新（30 Hz）の直後に呼び、段階の時計はその更新の秒数で進む。Screen::Road でしか tick されないので、一時停止とリプレイの間は追跡も止まる。
+
+### 現認（Police::booked、main.ts book）
+
+- 警察が有効なとき、Game::enter は記録（commit）の後に Police::booked へ渡し、自分では検挙しない。放置駐車（Detector::Parking）だけは今までどおりその場で検挙する（監視員が見つけたもので、Web の chargeOwner と出頭は巡回車を通らない）。警察が無効なとき（API の既定、Game を直接作るテスト）は B2 のまま記録と同時に検挙する。
+- booked の順は main.ts book と同じ。
+  1. 追跡中なら onViolation（信号無視と速度超過の時刻、ChaseConduct の違反の種類）。
+  2. 接触の事故（安全運転義務違反と人身事故、Detector::Accident）は事故として検挙し、追跡か停止の最中なら事件にも加える。
+  3. 停止の最中、または追跡中で警察が見ている（450 m 以内）なら事件に加える（未検挙のまま、停止で検挙）。字幕は点数と反則金の行。
+  4. 見ている巡回車があれば、その車の seen に加えて追跡を始める（覆面は灯を上げるまで待つ）。見ている車は、取り締まり中の車、なければ最寄りの車が見ていればその車、それ以外は最初に見ていた車（main.ts の `police` と同じ選び方）。字幕は notify.seenBy.*。自動運転を解除したときは toast.autopilotOff を同じ行に続ける（Mac の字幕は 1 行）。
+  5. 誰も見ていなければ notify.uncaught の字幕だけ。点数は付かない。
+- Game::book は記録の id を返すようにした（危険運転致傷の吸収と API の witness が id を使う）。
+
+### 追跡
+
+- 始まり（main.ts startPursuit と pursuitDirector.begin）: 拡声器の police.callStop、自動運転の解除、追跡チップ、ログ `pursuit_begin` と `patrol_pursuit`。追跡の span（`pursuit-<n>`）は Trace を値で持ち、以後の追跡のログは TraceResume でその下に出す（移動の WarpSpan と同じ形）。停止の span（`stop-<n>`）はその子。Web と同じく pursuit_begin が patrol_pursuit より先に出る。
+- 巡回車の事件（policePatrol.ts update）: pursuing の車は、灯が点いてから CALLOUT_EVERY ごとに呼びかける。先頭車なら calloutKey の文、覆面は灯を上げた時点で追跡が始まる（それまでは追跡が無く、停止も判定しない）。
+- 経路（Police::update の追跡の分岐）: 目標は追跡の lastSeen（追跡が始まる前の覆面は自車）。CHASE_REPLAN.everyMs ごとと、経路の残りが closingM を切って、かつ経路の終わりが目標から離れたときに引き直す。1 回の交通の更新で引くのは 1 台まで（巡回車の経路と合わせて）。Police::chaseTo は届かない目標にも途中までの経路を採る（AutoDriver.plan で車を追う Web と同じく、追跡はあきらめない）。
+- 毎更新（updateChase）: 居なくなった車を外し、先頭が居なくなれば次へ、誰も居なければ escaped。最寄りの距離と BOXED_RANGE_M 以内の台数を Escalation に渡し、450 m 以内なら lastSeen を更新して全車の目標にする。周囲 OTHERS_NEAR_M の車（警察の車を除く）と歩行者を ChaseConduct に渡し、条件を満たせば安全運転義務違反（violationDetail.chaseReckless）を 1 回記録する。段階 2・3 の event は `pursuit_stage` を出すだけ（応援・ヘリ・検問は B5・B6）。
+- 逃走: notify.fledProcedure、`pursuit_fleeing`。第67条の停止（事件に unlicensed）なら停止命令違反を 1 回記録する（Mac に免許停止中の運転が無いので、API の witness でしか通らない）。
+- 終わり（finish）: `pursuit_end`。逃げていれば反則金のある記録を toCriminal（procedure.fled、`pursuit_criminal`）。Game::toCriminal が反則金のある記録だけを変えるので、fledRecords の絞り込みと同じ結果になる。
+  - escaped: 全記録を後日通知（Detector::Patrol）、車両は巡回へ（giveUp）、notify.escaped.*。
+  - それ以外: 仮の路肩の停止へ。
+- 追跡中の人身事故（Game::reportContact）: 安全運転義務違反と人身事故を記録した後、Police::injured が過失運転致傷か危険運転致傷（chaseInjuryCharge）を記録し、事故の画面（Screen::Report）は開かない。危険運転致傷は traffic.ts の DANGEROUS_POINTS と dangerousInjuryViolation の名前と条文の型を cmake で読んで作り、事故の記録と MEANS_WINDOW_MS 以内の信号無視（第10号）か速度超過（第4号）を absorb し、procedure.absorbed を付ける（`pursuit_dangerous_injury`）。事故はすべて Police::crashed に時刻を渡す（逃走中に CRASH_RECENT_S 以内に止まれば crashed）。
+- 体当たり（Game::contacts）: 相手が official の車なら、ぶつかる前の自車の速さ・相手の進行方向成分・相手への角度・アクセルを Police::unitHit に渡す（車ごとに CONTACT_COOLDOWN_MS は 1 回）。isDeliberateRam なら公務執行妨害と器物損壊を記録して toast.rammed（`pursuit_unit_hit`）。判定は ON/OFF（prefs.rules、Mac のゴッドモード）が OFF なら呼ばない（Web はゴッドモードで呼ばない）。
+
+### 仮の路肩の停止（B7 で置き換える）
+
+- 最寄りの車を自車の後ろ BEHIND_M のうち、半径 SPOT_CLEAR_M に他の車（自車・駐車中の自車を含む）が無い最初の位置へ、自車の向きで置く。無ければその場で hold。他の車も hold（ticketing、灯を点けて止まる）。
+- 停止の場所を測る（main.ts stopSite）: 交差点・横断歩道・駐停車禁止は放置駐車の判定（ParkingLaw.cpp）から noStoppingAt として切り出して使い、縁石までは車道の半分 − 中心からの横ずれ − 自車の半幅、右の車線は片側 2 車線以上で左端の車線でないこと。左の合図は Game::indicatorSeen が SIGNALLED_WITHIN_MS 以内。judgePullOver と decideDisposal を決めて `stop_begin` に出す。拡声器の police.callStay（逃げた後は callStayFled）。
+- 停止の間は自車を動かさない（Game::tick が movement の代わりに halt する。事故の待ちと同じ形）。
+- SHOT_PATROL_S 後に、dialogueSteps の処理の段の文（逃げた後の赤切符は stop.line.redFled、{list}・{place}・{charges} は lineParams と同じ）を警察官の名前つきで字幕と読み上げに出し、全記録を検挙（Detector::Patrol、停止の span の下で `violation_cited`）、`stop_ticket`、`stop_end`。関わった車（managed と停止の車）を leaving（LEAVE_MS）にし、ハザードを消す。任意同行と逮捕も、このバッチでは検挙して解放するだけ（物語は B8）。
+
+### 1 日の終わりの郵便（traffic.ts deliverNotices）
+
+B4 で初めて、未検挙と後日通知のまま残る記録がゲームの中で生まれる（逃げ切り・誰も見ていない違反）。B2 の申し送りどおり、今日の運転を終える（Game::endDay）で後日通知を検挙に変え（`violation_cited` の `via: post`）、点数と反則金を加えてから行政処分を決める。1 日の終わりの「ポスト」に出頭通知書（ナンバーから特定）の行を出し、今日の記録の違反の行は検挙と未検挙を数え、反則金は検挙された分だけを足す（main.ts endDay）。`day_end` の `caught` と `notices` も実数にした。未検挙のまま翌日へ行った記録は、Web と同じく未検挙のまま違反の記録に残る。
+
+### 取締り中の操作（pursuitEscalation.ts isEnforcing）
+
+Police::enforcing（取り締まり中の車があるか、追跡か停止がある）の間、Game::action は復帰・ドア・移動・ここへ移動・ここから出発・タイトルへ・今日の運転を終える・自宅へ・タクシー・自動運転・判定・車と歩行者を受け付けず、toast.enforcingBusy（移動の 3 つは toast.warpBusy）を言う。リンク（tokyo-open-drive://）の移動も同じく断る。一時停止は効き、tick が止まるので追跡も止まる。地図の上の操作（ここへ移動・ここから出発）は mapAction が先に受けるので、その前で断る。
+
+### 読み上げの列（Game::speech）
+
+Game::spoken（1 件で上書き）を Speech の列（文・音量・速さ・高さ・案内かどうか）に替え、Sound.cpp が溜まった分を順に AVSpeechUtterance にする（合成器が順に話す）。拡声器の音量は spatialAudio.ts loudnessAt の式（PLACE.loudspeaker の ref・rolloff・range と SPEECH_FALLBACK.boost）、速さと高さは SPEECH_FALLBACK（main.ts officerSay の speechSynthesis の代わり）。AVSpeechUtterance の速さは 0.5 が既定なので 0.5 × rate を渡す。列は speechKept 件で古い方から捨てる（音を切っている間と API では誰も取り出さない）。案内を止めると案内の文だけを列から消す（以前の spoken.clear と同じ）。
+
+### Web と違う所と理由
+
+| 所               | Web                                        | Mac                                                                                          | 理由                                                                                                           |
+| ---------------- | ------------------------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 停止の場面       | 窓口まで歩く警察官・3 カット・会話・切符   | SHOT_PATROL_S 後に処分の一言を字幕で言って検挙                                               | B7 の範囲。ログの形（stop_begin・stop_ticket・stop_end）は B7 で変えない                                       |
+| 追跡中の人身事故 | 事故対応は非モーダル（emergency.ts）       | 事故の画面を開かず、追跡を crashed で終わらせる                                              | Mac の事故の画面は tick を止めるので、開くと追跡が終われない。ひき逃げを含む事故対応の非モーダル化は B9        |
+| 近づいた後の経路 | 経路の残り 15 m 未満なら毎フレーム引き直す | 経路の終わりが目標から離れたときだけ                                                         | 止まった車の後ろでは経路はもう車で終わっていて、30 Hz で引き直すと更新の時間とログ（police_route）が増えるだけ |
+| 取締り中の操作   | 自動運転は ON にできる                     | 自動運転・タクシー・自宅へ・車と歩行者も断る                                                 | どれも停止から車を離すか、運転者を降ろすか、追跡中の車の交通を消す                                             |
+| 体当たりの速さ   | 接触の物理ステップの後の速さ（afterKmh）   | ぶつかる前の速さ（Game::contacts の entering）                                               | Mac の接触は collide で速さを変えるので、その前を読む                                                          |
+| 拡声器の音量     | 車内なら遮音（cabinAcoustics）を掛ける     | 掛けない                                                                                     | Mac に車内の遮音が無い                                                                                         |
+| 追跡チップの位置 | 上から 140 px                              | 字幕の下（51 px 下）                                                                         | Mac の字幕がその高さにあり、呼びかけの字幕がチップを隠す。色と点滅の周期は style.css から読む                  |
+| 停止の場所の縁石 | PLATEAU の歩道と車道の端の近い方           | 車道の端（Road::laneSpan の半分）                                                            | Mac の停止の場所には PLATEAU の歩道の判定を渡していない。B7 で窓口の判定と合わせて見直す                       |
+| 読み込み中の停止 | 街は走る車の下に流れ込む                   | 読み込みで止められている間と街の差し替えの後 Police::reloadHoldS（2 秒）は止まったと数えない | Mac は 1100 m で車を止めて読み込む（Driving.cpp movement）。止められただけの車を「止まった」と数えない         |
+| 字幕             | notify のログと toast が別                 | 1 行の字幕に続けて書く                                                                       | Mac の HUD の字幕は 1 行                                                                                       |
+
+### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
+
+- policePatrol.ts update の `now % 2000` と `remaining < 15` → CHASE_REPLAN（everyMs・closingM）
+- pursuitDirector.ts の `debug flee()` の DEBUG_HOLD_S を export、othersNear の 30 → OTHERS_NEAR_M、危険運転致傷の 20000 → MEANS_WINDOW_MS、体当たりの 60000 → HITS_WINDOW_MS、停止の合図の 12000 → SIGNALLED_WITHIN_MS
+- main.ts の接触の冷却 `now + 3000`（2 か所）→ pursuitLaw.ts の CONTACT_COOLDOWN_MS（main.ts が import）
+- main.ts officerSay の `u.rate = 0.95`・`u.pitch = 0.8` と spatialAudio.ts loudnessAt の `* 1.6` → spatialAudio.ts の SPEECH_FALLBACK（rate・pitch・boost）
+- traffic.ts の DANGEROUS_POINTS を export（cmake は dangerousInjuryViolation の名前と条文の型も読み、形が変われば止まる）
+- tsc --noEmit と vitest（pursuit・policePatrol・spatialAudio・traffic の関係するテスト）が通ることを確かめた。
+
+### 確かめたこと
+
+- native/tests/Pursuit.cpp の checkChase（直線の検査道路、巡回車は置いたものだけ）: 警察が無効なら即検挙。見ている車が無ければ未検挙で点数なし・追跡なし・notify.uncaught。30 m 後ろのパトカーが見れば追跡が始まり、記録は seen に入って未検挙、ログは 1 回ずつ。取締り中は復帰・ドア・自動運転・移動が効かず toast.warpBusy。止まると pulledOver で 7.5 m 後ろに付き、停止の間はアクセルでも動かず、SHOT_PATROL_S 後に検挙（patrol）・点数・leaving・stop の 3 つのログ。終わればドアが効く。覆面は UNMARKED_TAIL_MS まで灯を点けず追跡も出ず、その後に始まる。GRACE_S を過ぎて FLEE_KMH を超えて走ると逃走、escaped で信号無視だけが刑事（procedure.fled）・座席ベルトはそのまま、どちらも後日通知・点数 0、1 日の終わりの郵便で検挙されて点数が加わる。段階 1 で 450 m 離れるとすぐ escaped。16 m 前の止まったパトカーへ全開で当たると公務執行妨害と器物損壊が 1 件ずつ、6 m を 0.15 で当たると付かない。追跡中に人に当たると過失運転致傷が加わり事故の画面は出ない。逃走中に信号無視の後で人に当たると危険運転致傷（第10号）が信号無視の点数を吸収し、止まると crashed。読み込み中は 6 秒止まっていても終わらず、読み込みが終われば pulledOver。7.5 m の位置の近くに車が居れば 10 m に付く。
+- ctest police-chase-api（tests/CheckPoliceChase.cmake）: police-stop.jsonl のログが pursuit_begin → patrol_pursuit → pursuit_end（pulledOver）→ stop_begin → violation_cited（patrol・spot）→ stop_ticket → stop_end の順、police-flee.jsonl が pursuit_begin → patrol_pursuit → pursuit_fleeing → pursuit_end（escaped）→ pursuit_criminal（procedure.fled・[2]）→ violation_noticed × 2 → violation_cited（post）× 2 の順。応答とログがスキーマどおり、police-stop の再生で全要求の state が一致する。
+- 計画の police-stop.jsonl は `action belt` の後に座席ベルトの違反を待っていたが、law b3 から運転はベルトなしで始まり belt は締める操作なので、ベルトを締めずに走って違反させる形にした。
+- 既存の drive.jsonl などは警察が無効なので変えていない。measure-offline-routes は警察なしで回す（統括の決め）。
+- 撮影（Metal、後方視点）: 追跡チップ（赤と青の縁の点滅）と後ろから来るパトカー、6 秒後に灯を上げた覆面（グリルの赤色灯）、記録画面の「後日、出頭の通知が届きます」と「未検挙（誰にも見られていない）」の行、1 日の終わりの「出頭通知書（ナンバーから特定）：信号無視（赤色等）／違反点数 2 点」。

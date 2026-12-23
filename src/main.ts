@@ -281,6 +281,8 @@ import {
 } from "./game/policePatrol";
 import { PursuitDirector } from "./game/pursuitDirector";
 import { isEnforcing } from "./game/pursuitEscalation";
+import { CONTACT_COOLDOWN_MS } from "./game/pursuitLaw";
+import { SPEECH_FALLBACK } from "./game/spatialAudio";
 import { loadPursuitModels, PursuitScene } from "./game/pursuitScene";
 import type { StopSite } from "./game/trafficStop";
 import {
@@ -5120,7 +5122,7 @@ async function main(): Promise<void> {
     // as in PR B1 (a scrape is not let off).
     const ridersHurt =
       bicycles?.hurtByBlows(blows, vehicle.chassis, pedestrians, (handle, impact) => {
-        contactCooldown.set(handle, now + 3000);
+        contactCooldown.set(handle, now + CONTACT_COOLDOWN_MS);
         noteTrafficContact(handle, impact.carSpeed * 3.6, impact, true);
       }) ?? [];
     for (const hit of ridersHurt) {
@@ -5173,7 +5175,7 @@ async function main(): Promise<void> {
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
       if (isCoolingDown) return;
-      contactCooldown.set(other, now + 3000);
+      contactCooldown.set(other, now + CONTACT_COOLDOWN_MS);
       const kmh = afterKmh[contactStep];
       // A police unit: was it hit on purpose? (pursuitLaw.ts decides, conservatively.)
       const unit = patrols.find((u) => u.car.chassis.handle === other);
@@ -6541,8 +6543,8 @@ async function main(): Promise<void> {
     if (audio.muted) return;
     const u = localUtterance(i18n.t(key, params));
     if (!u) return;
-    u.rate = 0.95;
-    u.pitch = 0.8;
+    u.rate = SPEECH_FALLBACK.rate;
+    u.pitch = SPEECH_FALLBACK.pitch;
     // speechSynthesis cannot be routed through WebAudio: only its volume follows the distance.
     u.volume = from ? audio.spatial.loudnessAt(from.position, style) : 1;
     speechSynthesis.speak(u);

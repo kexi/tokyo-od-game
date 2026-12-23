@@ -250,7 +250,15 @@ const FAREWELL_WAIT_S = 10;
 const DOOR = { car: new Vector3(-1.3, 0, 0.3), bike: new Vector3(-0.9, 0, 0) } as const;
 const BACKUP_KINDS: PatrolKind[] = ["shirobai", "patrol", "unmarked"];
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
-const DEBUG_HOLD_S = 12;
+export const DEBUG_HOLD_S = 12;
+/** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
+export const OTHERS_NEAR_M = 30;
+/** 危険運転致傷 takes in the red run or the speeding booked within this long (ms) before it. */
+export const MEANS_WINDOW_MS = 20000;
+/** Hits on a unit within this long (ms) before count as the earlier ones (pursuitLaw.ts RAM.again). */
+export const HITS_WINDOW_MS = 60000;
+/** The left indicator within this long (ms) before the stop counts as signalled (judgePullOver). */
+export const SIGNALLED_WITHIN_MS = 12000;
 
 export class PursuitDirector {
   chase: Chase | null = null;
@@ -399,7 +407,7 @@ export class PursuitDirector {
     if (!record) return;
     // The 特定違反行為 points stand for the accident's (and the red run or the speed it came from).
     const means = this.host.law.state.log.filter((r) => {
-      const isRecent = now - r.at < 20000;
+      const isRecent = now - r.at < MEANS_WINDOW_MS;
       const isMeans = charge.item === 10 ? r.kind === "signal" : r.kind === "speed";
       return isRecent && isMeans;
     });
@@ -425,7 +433,7 @@ export class PursuitDirector {
     const c = this.chase;
     const engaged = c !== null || (this.stop !== null && this.stop.unit === unit);
     const now = this.host.now();
-    const earlier = c ? c.hits.filter((t) => now - t < 60000).length : 0;
+    const earlier = c ? c.hits.filter((t) => now - t < HITS_WINDOW_MS).length : 0;
     c?.hits.push(now);
     const deliberate = isDeliberateRam({ ...impact, engaged, earlierHits: earlier });
     log(
@@ -518,7 +526,7 @@ export class PursuitDirector {
       fleeing: c.esc.fleeing,
       kmh: p.speedKmh,
       limit: this.host.limit(),
-      othersNear: this.host.othersNear(p.position, 30),
+      othersNear: this.host.othersNear(p.position, OTHERS_NEAR_M),
     });
     if (c.conduct.take()) this.host.book(VIOLATIONS.safeDriving, inJapanese("violationDetail.chaseReckless"));
     this.checkOfficer(c, p);
@@ -810,7 +818,7 @@ export class PursuitDirector {
     const disposal = decideDisposal({ records, fled, caught: isCaught(end) });
     const verdict = judgePullOver({
       site: this.host.stopSite(),
-      signalled: this.host.leftSignalAgo() < 12000,
+      signalled: this.host.leftSignalAgo() < SIGNALLED_WITHIN_MS,
       hazards: this.host.hazards(),
       secondsToStop: c.esc.elapsed,
       end,

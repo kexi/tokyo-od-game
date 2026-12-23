@@ -111,6 +111,50 @@ pursuit_object(pursuitLawTs RAM RAM)
 pursuit_object(pursuitLawTs AT_OFFICER AT_OFFICER)
 pursuit_kinds(pursuitLawTs DANGEROUS_KINDS)
 pursuit_kinds(pursuitLawTs ARREST_KINDS)
+pursuit_number(pursuitLawTs CONTACT_COOLDOWN_MS)
+
+# ---- traffic.ts: 危険運転致傷 (dangerousInjuryViolation), its points by the injury's 付加点数 and the label
+# and article it fills in (`危険運転致傷（${injury}）`, `…第2条第${item}号`), as the text around each slot.
+read_rules(trafficLawTs game/traffic)
+pursuit_block(dangerousRows trafficLawTs DANGEROUS_POINTS "{" "};")
+string(REGEX MATCHALL "([0-9]+): [[]([0-9]+), \"([^\"]+)\"[]]" dangerousPairs "${dangerousRows}")
+set(dangerousTable "")
+set(rest "${dangerousRows}")
+foreach(pair IN LISTS dangerousPairs)
+    string(REGEX MATCH "^([0-9]+): [[]([0-9]+), \"([^\"]+)\"[]]$" found "${pair}")
+    string(APPEND dangerousTable "    {${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, \"${CMAKE_MATCH_3}\"},\n")
+    string(REPLACE "${pair}" "" rest "${rest}")
+endforeach()
+if(NOT dangerousPairs OR NOT rest MATCHES "^[ \r\n,]*$")
+    message(FATAL_ERROR "Cannot read all of DANGEROUS_POINTS in traffic.ts, left: ${rest}")
+endif()
+string(APPEND pursuitHeader "struct DangerousPoints {\n    int injury, points;\n    const char* label;\n};\n"
+    "inline constexpr DangerousPoints DANGEROUS_POINTS[] = {\n${dangerousTable}};\n")
+string(REGEX MATCH "DANGEROUS_POINTS[[]injuryPoints[]] [?][?] DANGEROUS_POINTS[[]([0-9]+)[]];[ \r\n]*return [{][ \r\n]*kind: \"dangerousInjury\",[ \r\n]*label: `([^`$]*)[$][{]injury[}]([^`$]*)`,[ \r\n]*article: `([^`$]*)[$][{]item[}]([^`$]*)`,"
+    found "${trafficLawTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the label and article of dangerousInjuryViolation in traffic.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr int DANGEROUS_FALLBACK_INJURY = ${CMAKE_MATCH_1};\n"
+    "inline constexpr char DANGEROUS_LABEL_BEFORE[] = \"${CMAKE_MATCH_2}\";\n"
+    "inline constexpr char DANGEROUS_LABEL_AFTER[] = \"${CMAKE_MATCH_3}\";\n"
+    "inline constexpr char DANGEROUS_ARTICLE_BEFORE[] = \"${CMAKE_MATCH_4}\";\n"
+    "inline constexpr char DANGEROUS_ARTICLE_AFTER[] = \"${CMAKE_MATCH_5}\";\n")
+
+# ---- spatialAudio.ts: the loudspeaker's fall-off (PLACE.loudspeaker) and the speech fallback's voice,
+# which the Mac's AVSpeechUtterance speaks every officer's line with (main.ts officerSay).
+read_rules(spatialAudioTs game/spatialAudio)
+string(REGEX MATCH "\n  loudspeaker: [{] ref: ([0-9.]+), rolloff: ([0-9.]+), range: ([0-9.]+) [}]," found "${spatialAudioTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read PLACE.loudspeaker from spatialAudio.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr float LOUDSPEAKER_ref = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float LOUDSPEAKER_rolloff = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float LOUDSPEAKER_range = float(${CMAKE_MATCH_3});\n")
+pursuit_object(spatialAudioTs SPEECH_FALLBACK SPEECH_FALLBACK)
+if(NOT spatialAudioTs MATCHES "inverseGain[(]d, place[.]ref, place[.]rolloff[)] [*] loss [*] SPEECH_FALLBACK[.]boost")
+    message(FATAL_ERROR "loudnessAt in spatialAudio.ts no longer scales inverseGain by SPEECH_FALLBACK.boost")
+endif()
 
 # ---- trafficStop.ts
 foreach(key PROMPT_S KERB_GAP_M SHOT_PATROL_S OFFICER_WALK_SPEED WALK_M WALK_SETTLE_S FAREWELL_S)
@@ -132,7 +176,7 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read PATROL_PAINT from policePatrol.ts")
 endif()
 string(APPEND pursuitHeader "inline constexpr unsigned PATROL_PAINT = ${CMAKE_MATCH_1}u;\n")
-foreach(table PATROL_KIND_AT LINGER SPAWN CRUISE BIKE_BODY)
+foreach(table PATROL_KIND_AT LINGER SPAWN CRUISE BIKE_BODY CHASE_REPLAN)
     pursuit_object(patrolTs ${table} ${table})
 endforeach()
 # patrolKind draws a パトカー under PATROL_KIND_AT.patrol, a 白バイ under .shirobai, else a 覆面: stop if
@@ -175,7 +219,8 @@ foreach(crew OFFICER_KG RIDER_KG)
 endforeach()
 
 # ---- pursuitDirector.ts
-foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S)
+foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S DEBUG_HOLD_S OTHERS_NEAR_M MEANS_WINDOW_MS HITS_WINDOW_MS
+        SIGNALLED_WITHIN_MS)
     pursuit_number(directorTs ${key})
 endforeach()
 pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
@@ -267,13 +312,33 @@ if(NOT sanctionsTs MATCHES "SUSPENSION[[]Math[.]min[(]prior, SUSPENSION[.]length
    OR NOT sanctionsTs MATCHES "REVOCATION_YEARS[[]Math[.]min[(]prior, REVOCATION_YEARS[.]length - 1[)][]]")
     message(FATAL_ERROR "decideSanction in sanctions.ts no longer takes the last row for a longer 前歴")
 endif()
+# ---- style.css: the pursuit chip (#pursuit-chip), its border's red and the blue it flashes to
+# (@keyframes pursuit-flash at 50%), and the flash's period (steps(2): each colour half of it).
+set(chipCssPath "${ROOT}/src/style.css")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${chipCssPath}")
+file(READ "${chipCssPath}" chipCss)
+string(REGEX MATCH "\n#pursuit-chip [{][^}]*border: [0-9]+px solid #([0-9a-fA-F]+);[^}]*animation: pursuit-flash ([0-9.]+)s steps[(]2[)] infinite;"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the border and the flash of #pursuit-chip from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned CHIP_RED = 0x${CMAKE_MATCH_1}u;\n"
+    "inline constexpr float CHIP_FLASH_S = float(${CMAKE_MATCH_2});\n")
+string(REGEX MATCH "\n@keyframes pursuit-flash [{][ \r\n]*50% [{][ \r\n]*border-color: #([0-9a-fA-F]+);[ \r\n]*[}][ \r\n]*[}]"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read @keyframes pursuit-flash from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned CHIP_BLUE = 0x${CMAKE_MATCH_1}u;\n")
+
 string(APPEND pursuitHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)
 
 # ---- The sentences (i18n/ja.ts), one constant per key with "." as "_", and a Key for each so the pure
 # functions can return which sentence (two keys may say the same thing).
 set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
-    notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy hud.pursuit
+    notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy toast.warpBusy
+    toast.autopilotOff hud.pursuit
     ticket.intro ticket.noteRed ticket.noteBlue review.caught review.notice review.uncaught)
 # Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
 foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] violationDetail[.] notify[.]seenBy[.]

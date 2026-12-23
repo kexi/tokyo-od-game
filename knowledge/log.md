@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **Update**: [Mac 版の警察](mac-police.md)（③ B4）。違反を現認で検挙する形に切り替えた（Police::booked）。追跡（PoliceChase.cpp）の始まり・呼びかけ・段階 1・6 つの終わり方、逃走で反則金が外れる記録、逃げ切りの後日通知と 1 日の終わりの郵便（Game::deliverNotices と郵便の行）、体当たり・追跡中の人身事故（事故の画面を開かない理由）、取締り中に受けない操作、仮の路肩の停止（3.2 秒で検挙）、読み上げの列（Game::speech）、名前の無かった数を TS で名前付きにした一覧、Web と違う所、確かめたこと
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応 2 回目）。stuck の数え方を、青でない信号が止めていない間の停止の合計にした（一時停止の手前で塞がれた車が立ち続けた誤りの訂正と、赤の分を差し引く形で信号の近くの壁の車が 826 秒立った試行）。自車の視界と自車に止められている間は去らせない。Game::resetTraffic の後も同じ目的地へ引き直す。police_spawn_missed を足した。到着で次の道を引けない車を no_route で去らせる違いを表に足した
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3 のレビュー対応）。引き直しても動けない巡回車を stuck で去らせる（壁に当たって 828 秒立ち続けた車の再現と、修正後に約 70 秒で去ったこと）。目的地に届かない経路を引けたと数えない。街の差し替えの後は同じ目的地へ引き直す。出現の候補の police_route を出さない。police_route の planned。SPAWN_TRIES・SPAWN_CLEAR_M・PATROL_PAINT を TS で名前付きにした。MIN_POLICE_SPAWNS と check-mac-police-routes で、警察ありの経路検査が巡回車の出現も確かめるようにした。planDrive の所要時間を測り直した
 - **Update**: [Mac 版の警察](mac-police.md)（③ B3）。巡回するパトカー・覆面・白バイを Traffic に official で同居させ、Police.cpp が出現・巡回・離脱・赤色灯を受け持つ。Traffic::reset・tick の ambient・clearAmbient・speedFor の emergency、Surface の BeaconL・BeaconR と lights.w の 4 の倍数、chainSpans で道の中点を取る理由、planDrive の所要時間、API の police 操作と police-api・pilot-ginza-police

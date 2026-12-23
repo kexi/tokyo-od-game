@@ -81,14 +81,16 @@ string licenceLine(int points, int prior, int suspendedDays, bool plate) {
     }
     return plate ? "" : "安全運転を続けましょう";
 }
-vector<DayRow> dayRows(double metres, int violations, int fines, int points, int prior) {
+vector<DayRow> dayRows(double metres, int violations, int caught, int uncaught, int fines, int points,
+                       int prior) {
     char km[32];
     std::snprintf(km, sizeof km, "%.1f", metres / 1000);
-    const string count = std::to_string(violations);
     return {
         {words::dayEnd_distance, fill(words::dayEnd_km, {{"km", km}})},
         {words::dayEnd_violations,
-         fill(words::dayEnd_violationCount, {{"n", count}, {"caught", count}, {"uncaught", "0"}})},
+         fill(words::dayEnd_violationCount, {{"n", std::to_string(violations)},
+                                             {"caught", std::to_string(caught)},
+                                             {"uncaught", std::to_string(uncaught)}})},
         {words::dayEnd_fines, yenText(fines)},
         {words::dayEnd_points, fill(words::dayEnd_pointsValue,
                                     {{"points", std::to_string(points)}, {"prior", std::to_string(prior)}})},

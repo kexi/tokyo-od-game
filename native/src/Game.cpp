@@ -341,6 +341,11 @@ void Game::say(string text, bool alert, float duration) {
     noticeTime = duration;
     warn = alert;
 }
+void Game::speak(Speech line) {
+    speech.push_back(std::move(line));
+    while (speech.size() > speechKept)
+        speech.pop_front();
+}
 void Game::setScreen(Screen next) {
     // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
     const bool leavesWideMap = screen == Screen::WideMap && next != Screen::WideMap;
@@ -397,6 +402,11 @@ string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
     if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen()) {
         say("いまはリンクを開けません", true);
+        return "busy";
+    }
+    // A place to go to is a 移動 (main.ts warpTo refuses it while the police deal with the car).
+    if (police.enforcing()) {
+        say(pursuit::text::toast_warpBusy, true);
         return "busy";
     }
     if (link.moment && (*link.moment != prefs.moment || prefs.clock)) {
@@ -664,16 +674,37 @@ void Game::resetOnRoad(const Match& spawn) {
     environmentUpdate();
     settleView();
 }
+vector<int> Game::deliverNotices() {
+    vector<int> delivered;
+    for (auto& t : tickets) {
+        if (t.status != Ticket::Status::Notice)
+            continue;
+        t.status = Ticket::Status::Caught;
+        record.points += t.points;
+        record.fines += t.fine;
+        historyDirty = true;
+        delivered.push_back(t.id);
+        log("violation_cited", {{"ticketId", t.id},
+                                {"kind", t.name},
+                                {"law", lawKey(t.kind)},
+                                {"by", detectorName(t.by)},
+                                {"via", "post"},
+                                {"points", t.points},
+                                {"totalPoints", record.points}});
+    }
+    return delivered;
+}
 void Game::endDay() {
+    // main.ts endDay: the post first, so the 行政処分 counts what it brought.
+    mailed = deliverNotices();
     pending = decideSanction(record.points, record.prior);
     courseTaken = false;
-    // Every ticket the Mac books is 検挙 at once and nothing comes by post yet (③ brings both), so caught
-    // is the day's count and notices 0.
     const int count = int(tickets.size());
+    const auto caught = std::ranges::count(tickets, Ticket::Status::Caught, &Ticket::status);
     log("day_end", {{"distanceM", int(std::round(dayDistance))},
                     {"violations", count},
-                    {"caught", count},
-                    {"notices", 0},
+                    {"caught", caught},
+                    {"notices", mailed.size()},
                     {"points", record.points},
                     {"sanction", sanctionName(pending.kind)}});
     // The car stands as it is: off the road screen the world is not stepped (the Web freezes it).
@@ -706,10 +737,15 @@ void Game::openReview() {
     selected = std::max(0, rows() - reviewCards);
 }
 vector<DayRow> Game::dayRecord() const {
-    int fines = 0;
-    for (const auto& t : tickets)
-        fines += t.fine;
-    return dayRows(dayDistance, int(tickets.size()), fines, record.points, record.prior);
+    // main.ts endDay: the 反則金 of what was caught, and how many of the day's records nobody caught.
+    int fines = 0, caught = 0, uncaught = 0;
+    for (const auto& t : tickets) {
+        const bool isCaught = t.status == Ticket::Status::Caught;
+        fines += isCaught ? t.fine : 0;
+        caught += isCaught ? 1 : 0;
+        uncaught += t.status == Ticket::Status::Uncaught ? 1 : 0;
+    }
+    return dayRows(dayDistance, int(tickets.size()), caught, uncaught, fines, record.points, record.prior);
 }
 void Game::executeSanction() {
     using enum Sanction::Kind;
@@ -732,6 +768,7 @@ void Game::nextDay() {
     if (pending.any())
         executeSanction();
     pending = {};
+    mailed.clear();
     courseTaken = false;
     if (record.suspendedDays > 0)
         --record.suspendedDays;
@@ -797,6 +834,18 @@ void Game::action(Action a, int n) {
     if (swallowed) {
         if (a == Back)
             giveUpArrival();
+        return;
+    }
+    // pursuitEscalation.ts isEnforcing: while the police deal with the car, nothing that would end it half
+    // way (main.ts refuses 移動, 復帰, getting out, タイトルへ and the day's end, and ゴッドモード, the Mac's
+    // 判定). Pause gets through: the pursuit stops with the tick. Why the autopilot, the taxi, 自宅へ and
+    // 車・歩行者 as well (the Web lets its autopilot be switched on): each would drive the car away from
+    // the stop, take the driver out of it, or take the units' traffic away under the pursuit.
+    const bool warps = a == Warp || a == WarpHere || a == StartHere;
+    const bool endsIt = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Home ||
+                        a == Taxi || a == Pilot || a == Rules || a == Traffic;
+    if (endsIt && police.enforcing()) {
+        say(warps ? pursuit::text::toast_warpBusy : pursuit::text::toast_enforcingBusy, true);
         return;
     }
     if (onAtlas() && mapAction(a, n))
@@ -1472,9 +1521,10 @@ void Game::talk() {
     const auto delta = place.p - foot;
     constexpr const char* bearings[] = {"北", "北東", "東", "南東", "南", "南西", "西", "北西"};
     const auto index = (int(std::round(std::atan2(delta.x, -delta.z) * 4 / pi)) + 8) % 8;
-    spoken =
+    const string answer =
         place.name + "なら、この先の" + bearings[index] + "へ " + metres(length(delta)) + " ほどですよ。";
-    say(spoken, false, 6);
+    speak({answer});
+    say(answer, false, 6);
 }
 void Game::guideTo(const Place& place, bool timed, bool returning) {
     const auto d = distance(position(), place.p);
@@ -1484,7 +1534,7 @@ void Game::guideTo(const Place& place, bool timed, bool returning) {
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();
     say(place.name + " へ案内します");
-    spoken = place.name + "へ向かいます。";
+    speak({place.name + "へ向かいます。", 1, 1, 1, true});
     lastSpoken = seconds;
 }
 void Game::stopGuide() {
@@ -1492,7 +1542,7 @@ void Game::stopGuide() {
     guide = {};
     automatic = false;
     nav = {};
-    spoken.clear();
+    std::erase_if(speech, [](const Speech& line) { return line.guidance; });
 }
 void Game::startMission(bool trip) {
     vector<int> list;
@@ -1539,7 +1589,7 @@ void Game::arrive() {
         setScreen(Screen::Record);
     }
     say(name + " に到着しました" + (bonus > 0 ? "　+" + std::to_string(bonus) + " pt" : ""), false, 6);
-    spoken = "目的地に到着しました。";
+    speak({"目的地に到着しました。", 1, 1, 1, true});
 }
 void Game::visit() {
     for (size_t i = 0; i < catalog.places.size(); ++i) {

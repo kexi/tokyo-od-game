@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -1150,6 +1151,298 @@ void checkPatrolsInTraffic(const Catalog& catalog) {
                 "behind the player it lets the street go, to draw another next step");
     }
 }
+// The pursuit after a violation a unit saw (PoliceChase.cpp, pursuitDirector.ts) on the straight test road,
+// whose single street is too short and too near for a patrol to come by on its own: the units are put.
+void checkChase(const Catalog& catalog) {
+    using Status = Ticket::Status;
+    using Detector = Ticket::Detector;
+    const auto city = straightRoad();
+    constexpr float dt = 1.f / Game::frequency;
+    const auto fresh = [](Game& game) {
+        game.setScreen(Screen::Road);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.driver.belt = true;
+        game.police.enabled = true;
+    };
+    const auto put = [&](Game& game, Police::Kind kind, float offsetM) {
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        const auto id =
+            game.police.placeNear({city, game.traffic, player, game.seconds}, kind, offsetM, false);
+        require(id.has_value(), "the fixture: a unit put on the player's lane");
+        return *id;
+    };
+    const auto run = [&](Game& game, float seconds) {
+        for (int tick = 0; tick < int(seconds * Game::frequency); ++tick)
+            game.update(dt);
+    };
+    // Until `done` or `seconds` of play, at most.
+    const auto runUntil = [&](Game& game, float seconds, const auto& done) {
+        for (int tick = 0; tick < int(seconds * Game::frequency) && !done(); ++tick)
+            game.update(dt);
+        return done();
+    };
+    const auto count = [](const Game& game, law::Kind kind) {
+        return std::ranges::count(game.tickets, kind, &Ticket::kind);
+    };
+
+    {
+        Game game(catalog, city);
+        fresh(game);
+        game.police.enabled = false;
+        const int id = game.book(charge(law::Kind::signal), 0);
+        require(game.ticket(id)->status == Status::Caught && game.ticket(id)->by == Detector::Spot &&
+                    game.record.points == charge(law::Kind::signal).points,
+                "with the police off a violation is caught as it is committed, as before B4");
+    }
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const int id = game.book(charge(law::Kind::signal), 0);
+        require(game.ticket(id)->status == Status::Uncaught && game.record.points == 0 &&
+                    !game.police.chase && !game.police.enforcing() && log.rows("pursuit_begin").empty(),
+                "with nobody to see it a violation stays uncaught, counts nothing and starts no pursuit");
+        require(game.notice == pursuit::text::fill(text::notify_uncaught, {{"label", game.ticket(id)->name}}),
+                "the notice says nobody caught it (notify.uncaught)");
+    }
+
+    // A patrol 30 m behind sees a red-light run; the driver pulls over.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::patrol, -30);
+        const int id = game.book(charge(law::Kind::signal), 0);
+        const auto* unit = game.police.unit(unitId);
+        require(game.police.chase && game.police.chase->lead == unitId &&
+                    unit->state == Police::State::pursuing && std::ranges::count(unit->seen, id) == 1 &&
+                    game.police.enforcing(),
+                "a patrol that sees the violation pursues the car and keeps the record to ticket");
+        require(game.ticket(id)->status == Status::Uncaught && game.record.points == 0,
+                "the record waits uncaught for the stop");
+        require(log.rows("pursuit_begin").size() == 1 && log.rows("patrol_pursuit").size() == 1,
+                "the pursuit is logged once as it begins");
+        // 移動, 復帰, getting out and the autopilot wait while the police deal with the car.
+        const Point before = game.driver.car.p;
+        game.action(Action::Reset);
+        game.action(Action::Door);
+        game.action(Action::Pilot);
+        game.action(Action::Warp);
+        require(game.driver.car.p == before && !game.walking && !game.automatic &&
+                    game.screen == Screen::Road && game.notice == text::toast_warpBusy,
+                "取り締まり中: 復帰, getting out, the autopilot and 移動 are refused");
+        game.keys.handbrake = true;
+        require(runUntil(game, 20, [&] { return !game.police.chase; }) &&
+                    game.police.lastEnd == pursuit::End::pulledOver && game.police.stop,
+                "standing within STOP_GAP_M of the patrol for STOP_HOLD_S ends the pursuit as pulledOver");
+        const auto* behind = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(game.police.unit(unitId)->state == Police::State::ticketing &&
+                    std::abs(distance(behind->pose.p, game.driver.car.p) - BEHIND_M[0]) < .5f,
+                "the patrol stops just behind the car, on the first clear spot (BEHIND_M)");
+        game.keys.handbrake = false;
+        game.keys.throttle = 1;
+        const Point held = game.driver.car.p;
+        run(game, SHOT_PATROL_S - .3f);
+        require(game.driver.car.p == held && game.police.stop,
+                "the stop holds the car whatever the accelerator says");
+        game.keys.throttle = 0;
+        game.keys.handbrake = true;
+        run(game, .8f);
+        require(!game.police.stop && !game.police.enforcing() && game.ticket(id)->status == Status::Caught &&
+                    game.ticket(id)->by == Detector::Patrol &&
+                    game.record.points == charge(law::Kind::signal).points,
+                "the stop tickets the case: caught by the patrol, its points counted");
+        require(game.police.unit(unitId)->state == Police::State::leaving,
+                "the patrol drives off after the ticket (leaving)");
+        const auto ticketed = log.rows("stop_ticket");
+        require(log.rows("stop_begin").size() == 1 && ticketed.size() == 1 &&
+                    log.rows("stop_end").size() == 1 && ticketed.back().value("disposal", "") == "blue",
+                "stop_begin, stop_ticket (青切符) and stop_end, once each");
+        game.action(Action::Door);
+        require(game.walking, "once the police are done the driver may get out again");
+    }
+
+    // An unmarked car tails quietly first.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::unmarked, -25);
+        game.book(charge(law::Kind::signal), 0);
+        game.keys.handbrake = true;
+        run(game, UNMARKED_TAIL_MS / 1000 - .5f);
+        require(!game.police.chase && log.rows("pursuit_begin").empty() &&
+                    !Police::carOf(game.traffic, *game.police.unit(unitId))->beacons &&
+                    game.police.unit(unitId)->state == Police::State::pursuing && game.police.enforcing(),
+                "an unmarked car tails UNMARKED_TAIL_MS with its beacon off before the pursuit shows");
+        run(game, 1);
+        require(game.police.chase && log.rows("pursuit_begin").size() == 1 &&
+                    Police::carOf(game.traffic, *game.police.unit(unitId))->beacons,
+                "then its beacon comes up and the pursuit begins");
+    }
+
+    // Driving on past the grace is fleeing: the 反則金 goes, and getting away sends the notices.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -30);
+        const int belt = game.book(charge(law::Kind::seatBelt), 0);
+        const int red = game.book(charge(law::Kind::signal), 0);
+        const auto fleeing = [&] {
+            const float kmh = game.driver.speed * 3.6f;
+            game.keys.throttle = kmh < FLEE_KMH + 10 ? .6f : 0.f;
+            return game.police.chase && game.police.chase->esc.fleeing;
+        };
+        require(runUntil(game, GRACE_S + 3, fleeing) && log.rows("pursuit_fleeing").size() == 1,
+                "going on over FLEE_KMH past GRACE_S is fleeing");
+        game.police.end(game, pursuit::End::escaped);
+        require(game.ticket(red)->criminal && game.ticket(red)->fine == 0 &&
+                    game.ticket(red)->procedure == text::procedure_fled && !game.ticket(belt)->criminal,
+                "the flight takes the 反則金 procedure off the 反則行為 alone (procedure.fled)");
+        require(game.ticket(red)->status == Status::Notice && game.ticket(belt)->status == Status::Notice &&
+                    game.record.points == 0 &&
+                    game.pendingPoints() ==
+                        charge(law::Kind::signal).points + charge(law::Kind::seatBelt).points,
+                "got away: the plate was read, so the records wait for the post");
+        require(log.rows("pursuit_criminal").size() == 1 && !game.police.enforcing(),
+                "the change is logged once and the units go back on patrol");
+        game.keys = {};
+        game.keys.handbrake = true;
+        run(game, .5f);
+        game.action(Action::NextDay);
+        require(game.screen == Screen::DayEnd &&
+                    game.record.points == game.ticket(red)->points + game.ticket(belt)->points &&
+                    game.mailed.size() == 2 && game.ticket(red)->status == Status::Caught,
+                "the day's post brings the notices: caught, their points counted (deliverNotices)");
+    }
+
+    // Lost 450 m behind in stage 1: escaped at once.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::patrol, -30);
+        const int id = game.book(charge(law::Kind::signal), 0);
+        Police::carOf(game.traffic, *game.police.unit(unitId))->pose.p = {0, -390};
+        game.driver.car.p = {0, LOST_M - 390 + 20};
+        run(game, .2f);
+        require(game.police.lastEnd == pursuit::End::escaped && !game.police.chase &&
+                    game.ticket(id)->status == Status::Notice && game.record.points == 0,
+                "past LOST_M in stage 1 the car got away at once: a notice, no points");
+    }
+
+    // Driving at a unit on purpose, and a scrape.
+    const auto ram = [&](float gapM, float throttle) {
+        auto game = std::make_unique<Game>(catalog, city);
+        fresh(*game);
+        put(*game, Police::Kind::patrol, -30);
+        game->book(charge(law::Kind::seatBelt), 0);
+        const int ahead = put(*game, Police::Kind::patrol, gapM);
+        game->police.unit(ahead)->state = Police::State::ticketing;
+        game->keys.throttle = throttle;
+        runUntil(*game, 8, [&] { return game->touches().vehicle.at > 0; });
+        game->keys = {};
+        return game;
+    };
+    {
+        const LogCapture log;
+        const auto game = ram(16, 1);
+        const auto hits = log.rows("pursuit_unit_hit");
+        require(!hits.empty() && hits.front().value("deliberate", false) &&
+                    count(*game, law::Kind::obstruction) == 1 && count(*game, law::Kind::propertyDamage) == 1,
+                "accelerating straight into a unit is 公務執行妨害 and 器物損壊, once each");
+    }
+    {
+        const LogCapture log;
+        const auto game = ram(6, .15f);
+        const auto hits = log.rows("pursuit_unit_hit");
+        require(!hits.empty() && !hits.front().value("deliberate", true) &&
+                    count(*game, law::Kind::obstruction) == 0,
+                "a slow touch is no ram");
+    }
+
+    // A person struck in a pursuit: no accident report; fleeing, the pursuit ends as a crash.
+    const auto strike = [&](Game& game, float kmh) {
+        game.driver.speed = kmh / 3.6f;
+        auto& person = game.traffic.people.emplace_back();
+        person.id = 61;
+        person.pose.p = person.start =
+            game.driver.car.p + Point{0, playerBody.halfLength + pedestrianRadius + .0001f};
+        person.end = person.start - Point{0, 8};
+        game.update(dt);
+    };
+    {
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -20);
+        game.book(charge(law::Kind::seatBelt), 0);
+        strike(game, 20);
+        require(count(game, law::Kind::injury) == 1 && count(game, law::Kind::negligentInjury) == 1 &&
+                    game.screen == Screen::Road && !game.accident,
+                "a person hurt in a pursuit is 過失運転致傷 on top of the injury, with no accident report");
+    }
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -20);
+        game.book(charge(law::Kind::seatBelt), 0);
+        game.police.chase->esc.fleeing = true;
+        const int red = game.book(charge(law::Kind::signal), 0);
+        strike(game, 25);
+        const auto dangerous = std::ranges::find(game.tickets, law::Kind::dangerousInjury, &Ticket::kind);
+        require(dangerous != game.tickets.end() && dangerous->article.ends_with("第10号") &&
+                    game.ticket(red)->absorbedBy == dangerous->id && game.ticket(red)->points == 0 &&
+                    log.rows("pursuit_dangerous_injury").size() == 1,
+                "fleeing through a red into a person is 危険運転致傷 (第2条第10号), taking in the red run's "
+                "points");
+        game.keys.handbrake = true;
+        require(runUntil(game, 20, [&] { return !game.police.chase; }) &&
+                    game.police.lastEnd == pursuit::End::crashed,
+                "standing right after the blow ends the flight as crashed");
+    }
+
+    // The town loading under the car: a car the game holds has not stopped for the police.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        put(game, Police::Kind::patrol, -20);
+        game.book(charge(law::Kind::signal), 0);
+        game.keys.handbrake = true;
+        for (int tick = 0; tick < 6 * Game::frequency; ++tick) {
+            game.refresh = true;
+            game.update(dt);
+        }
+        require(game.police.chase.has_value(), "standing while the town loads is not pulling over");
+        game.refresh = false;
+        require(runUntil(game, Police::reloadHoldS + STOP_HOLD_S + 2, [&] { return !game.police.chase; }) &&
+                    game.police.lastEnd == pursuit::End::pulledOver,
+                "once it has loaded, standing on is");
+    }
+
+    // The patrol stops on the first clear spot behind: the nearest taken, the next.
+    {
+        Game game(catalog, city);
+        fresh(game);
+        const int unitId = put(game, Police::Kind::patrol, -30);
+        Traffic::Driver standing;
+        standing.pose.model = "car";
+        standing.pose.p = game.driver.car.p - heading(game.driver.car.yaw) * 5;
+        standing.parked = true;
+        standing.id = ++game.traffic.nextId;
+        game.traffic.cars.push_back(standing);
+        game.book(charge(law::Kind::signal), 0);
+        game.keys.handbrake = true;
+        require(runUntil(game, 20, [&] { return game.police.stop.has_value(); }),
+                "the fixture: the car pulled over");
+        const auto* behind = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(std::abs(distance(behind->pose.p, game.driver.car.p) - BEHIND_M[1]) < .5f,
+                "a car within SPOT_CLEAR_M of the nearest spot puts the patrol at the next");
+    }
+}
+
 } // namespace
 
 void checkPursuit(const Catalog& catalog) {
@@ -1164,4 +1457,5 @@ void checkPursuit(const Catalog& catalog) {
     checkUnitCars(catalog);
     checkPatrols(catalog);
     checkPatrolsInTraffic(catalog);
+    checkChase(catalog);
 }
