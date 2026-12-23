@@ -271,7 +271,7 @@ void Police::render(Frame& frame, const Game& game) const {
     if (stop && stop->officer.state != Officer::State::gone) {
         const auto& o = stop->officer;
         const string model = o.rider ? string("officer-rider") : string("officer-") + pursuit::name(o.dress);
-        WalkerPose drawn{o.at, game.footHeight(o.at), o.yaw, 0, 1, F4{1, 1, 1, 1}, model};
+        WalkerPose drawn{o.at, officerHeight(game, o.at), o.yaw, 0, 1, F4{1, 1, 1, 1}, model};
         const bool walking = o.state == Officer::State::walk || o.state == Officer::State::back;
         if (walking)
             drawn.walk = pursuit::walkPose(o.phase);

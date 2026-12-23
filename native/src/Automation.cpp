@@ -2445,9 +2445,13 @@ Json Automation::execute(const Json& request) {
         // The stop's answer the same: with no talk at the window on the panel, or an answer it does not
         // offer, nothing would change unasked.
         const bool isChoose = name == "choose";
-        const auto* step = isChoose ? g.police.dialogue() : nullptr;
+        // Over the street alone (Game::action): paused, the panel is under the pause and waits.
+        const bool onStreet = g.screen == Screen::Road;
+        const auto* step = isChoose && onStreet ? g.police.dialogue() : nullptr;
         if (isChoose && !step)
-            throw Failure("no_dialogue", "No talk at the window shows now (police.stop.step with choices)");
+            throw Failure(
+                "no_dialogue",
+                "No talk at the window shows now on the road screen (police.stop.step with choices)");
         const bool choiceMissing =
             isChoose && (!request.contains("index") || index < 0 || index >= int(step->choices.size()));
         if (choiceMissing)

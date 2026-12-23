@@ -344,6 +344,17 @@ const pursuit::DialogueStep* Police::dialogue() const {
     return &s.steps[s.at];
 }
 
+std::optional<int> Police::offenceShot(const Game& game) const {
+    const auto* step = dialogue();
+    const bool explaining = step && step->id == pursuit::StepId::offence;
+    if (!explaining)
+        return std::nullopt;
+    for (const int id : stop->records)
+        if (const auto* t = game.ticket(id); t && t->snapshot)
+            return id;
+    return std::nullopt;
+}
+
 bool Police::choose(Game& game, int option) {
     const auto* step = dialogue();
     const bool known = step && option >= 0 && option < int(step->choices.size());
@@ -472,6 +483,19 @@ void Police::endStop(Game& game) {
     game.driver.hazards = false;
 }
 
+float Police::officerHeight(const Game& game, Point p) {
+    const auto& car = game.driver.car;
+    if (!game.deck)
+        return game.footHeight(p);
+    // On a deck the officer stands on it, beside the car. Why not Game::footHeight there (the Web's
+    // groundAt, main.ts groundY without nearY): it reads the ground and the street bridges alone, so on an
+    // expressway the officer stood metres under the deck and the walk's and the window's shots showed the
+    // pavement only (knowledge/mac-police.md).
+    const auto* road = game.city->supportingRoad(p, car.height);
+    const bool onDeck = road && road->deck;
+    return onDeck ? road->height(p) + road->pavementLift() : car.height;
+}
+
 std::optional<Camera> Police::shotCamera(const Game& game) const {
     if (!stop || stop->shot == Shot::none)
         return std::nullopt;
@@ -481,7 +505,7 @@ std::optional<Camera> Police::shotCamera(const Game& game) const {
     const auto officerAt = [&](float up) -> std::optional<F3> {
         if (s.officer.state == Officer::State::gone)
             return std::nullopt;
-        return F3{s.officer.at.x, game.footHeight(s.officer.at) + up, s.officer.at.z};
+        return F3{s.officer.at.x, officerHeight(game, s.officer.at) + up, s.officer.at.z};
     };
     Camera camera;
     if (s.shot == Shot::patrol) {

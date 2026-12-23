@@ -545,26 +545,56 @@ string(APPEND pursuitHeader "inline constexpr float RADIO_PANEL_bottom = float($
 # The pull-over guide (#stop-guide) and the conversation at the window (#stop-dialogue, B7): the guide's top
 # and widest, its type and the green of a step done; the dialogue's bottom and width, and the borders of the
 # kind and the stern tone.
-string(REGEX MATCH "\n#stop-guide [{][ \r\n]*left: 50%;[ \r\n]*top: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*max-width: min[(]([0-9]+)px, [^;]+;[ \r\n]*font-size: ([0-9]+)px;"
+string(REGEX MATCH "\n#stop-guide [{][ \r\n]*left: 50%;[ \r\n]*top: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*max-width: min[(]([0-9]+)px, calc[(]100vw - ([0-9]+)px[)][)];[ \r\n]*font-size: ([0-9]+)px;"
     found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-guide from style.css")
 endif()
 string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_top = float(${CMAKE_MATCH_1});\n"
     "inline constexpr float GUIDE_PANEL_width = float(${CMAKE_MATCH_2});\n"
-    "inline constexpr float GUIDE_PANEL_fontSize = float(${CMAKE_MATCH_3});\n")
+    "inline constexpr float GUIDE_PANEL_margin = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float GUIDE_PANEL_fontSize = float(${CMAKE_MATCH_4});\n")
 string(REGEX MATCH "\n#stop-guide li[.]done [{][ \r\n]*color: #([0-9a-fA-F]+);" found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-guide li.done from style.css")
 endif()
 string(APPEND pursuitHeader "inline constexpr unsigned GUIDE_DONE = 0x${CMAKE_MATCH_1}u;\n")
-string(REGEX MATCH "\n#stop-dialogue [{][ \r\n]*left: 50%;[ \r\n]*bottom: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*width: min[(]([0-9]+)px,"
+string(REGEX MATCH "\n#stop-dialogue [{][ \r\n]*left: 50%;[ \r\n]*bottom: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*width: min[(]([0-9]+)px, calc[(]100vw - ([0-9]+)px[)][)];"
     found "${chipCss}")
 if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-dialogue from style.css")
 endif()
 string(APPEND pursuitHeader "inline constexpr float DIALOGUE_PANEL_bottom = float(${CMAKE_MATCH_1});\n"
-    "inline constexpr float DIALOGUE_PANEL_width = float(${CMAKE_MATCH_2});\n")
+    "inline constexpr float DIALOGUE_PANEL_width = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_PANEL_margin = float(${CMAKE_MATCH_3});\n")
+# Inside it: the speaker's type, the line's margins above and below and its line height, the moment's
+# picture (.stop-shot: its width, corner and the gap under it) and the gap between the answers.
+string(REGEX MATCH "\n#stop-dialogue [.]stop-speaker [{][^}]*font-size: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-speaker from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_SPEAKER_fontSize = float(${CMAKE_MATCH_1});\n")
+string(REGEX MATCH "\n#stop-dialogue [.]stop-line [{][ \r\n]*margin: ([0-9]+)px 0 ([0-9]+)px;[ \r\n]*line-height: ([0-9.]+);"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-line from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_LINE_above = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float DIALOGUE_LINE_below = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_LINE_height = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#stop-dialogue [.]stop-shot [{][^}]*width: ([0-9]+)px;[^}]*border-radius: ([0-9]+)px;[ \r\n]*margin-bottom: ([0-9]+)px;"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-shot from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_SHOT_width = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float DIALOGUE_SHOT_radius = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_SHOT_below = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#stop-dialogue [.]stop-choices [{][^}]*gap: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-choices from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_CHOICES_gap = float(${CMAKE_MATCH_1});\n")
 foreach(tone kind stern)
     string(REGEX MATCH "\n#stop-dialogue\\[data-tone=\"${tone}\"\\] [{][ \r\n]*border-color: #([0-9a-fA-F]+);" found "${chipCss}")
     if(NOT found)

@@ -1238,7 +1238,9 @@ void Game::action(Action a, int n) {
         driver.indicator = 0;
         break;
     case Choose:
-        police.choose(*this, n);
+        // Only over the street: paused (or under any other screen) the talk waits, as its buttons do.
+        if (screen == Screen::Road)
+            police.choose(*this, n);
         break;
     case Belt:
         driver.belt = !driver.belt;

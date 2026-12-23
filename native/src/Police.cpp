@@ -175,9 +175,13 @@ void Police::clear(Traffic& traffic, const char* reason) {
         offDuty(traffic, units.size() - 1, reason);
     dueAt.reset();
     // No unit left to chase or stop the car: what they saw stays as it was (uncaught), and a getaway's
-    // notices wait for the post without anyone naming the driver.
+    // notices wait for the post without anyone naming the driver. A ticket already handed over (the stop's
+    // Screen::Ticket up) is the exception: it stays up, and taking it still catches its records by the
+    // patrol (Game::closeTicket), as it was given before they went.
     chase.reset();
     stop.reset();
+    // The pull-over guide with the pursuit (pursuitDirector.ts showGuide(null) wherever it is dropped).
+    guide.clear();
     identify.reset();
     radioLines.clear();
     radioClearAt.reset();

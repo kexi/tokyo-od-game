@@ -229,6 +229,9 @@ class Police {
     // The step of the talk at the window whose choices show now; null while none does (the shots before
     // the window, the ticket or the replay up, the farewell).
     const pursuit::DialogueStep* dialogue() const;
+    // The record whose picture the offence step shows between its line and its answers (pursuitDirector.ts
+    // showStep's snapshot): the first of the case's with one kept, none on any other step or without one.
+    std::optional<int> offenceShot(const Game& game) const;
     // The driver's answer: the `option`-th choice of the step showing (pursuitScene.ts choose). False when
     // none shows or it has no such choice.
     bool choose(Game& game, int option);
@@ -236,6 +239,9 @@ class Police {
     bool primary(Game& game) { return choose(game, 0); }
     // The stop's shot as the camera (pursuitScene.ts placeCamera), none when the chase camera goes on.
     std::optional<Camera> shotCamera(const Game& game) const;
+    // Where the stop's officer at `p` stands (m up): on the street the walkway's height (Game::footHeight);
+    // with the car on a deck, that deck's pavement, or the car's own height where the officer is off it.
+    static float officerHeight(const Game& game, Point p);
     // The stop's phase for the API: the patrol shot, the walk, the window, the farewell.
     pursuit::Phase phase() const;
     static const char* name(Shot shot);
