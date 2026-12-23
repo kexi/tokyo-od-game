@@ -368,6 +368,8 @@ void Police::direct(Game& game, float dt) {
         else if (calls && unit.managed)
             callout(game, unit);
     }
+    // pursuitDirector.ts update: the helicopter flies whatever else is on, off after the pursuit too.
+    updateHeli(game, dt);
     if (stop)
         updateStop(game, dt);
     else if (chase)
@@ -413,7 +415,12 @@ void Police::updateChase(Game& game, float dt) {
         const bool asNearAsRoadsGo = u.chaseShort && atGoal && arrived && standing && d < LOST_M;
         counted = std::min(counted, asNearAsRoadsGo ? 0.f : d);
     }
-    c.inSight = nearest < LOST_M;
+    // The helicopter keeps the car in sight unless buildings or a deck come between (asked twice a second).
+    if (now - c.heliCheckAt > HELI_SIGHT_MS / 1000) {
+        c.heliCheckAt = now;
+        c.heliSees = heli.state == pursuit::HeliState::orbit && heliSight(game, heli.position);
+    }
+    c.inSight = nearest < LOST_M || c.heliSees;
     if (c.inSight)
         c.lastSeen = car;
     for (const int id : c.unitIds)
@@ -425,6 +432,8 @@ void Police::updateChase(Game& game, float dt) {
     input.throttle = game.keys.throttle;
     input.nearestUnit = counted;
     input.unitsClose = close;
+    input.heliSees = c.heliSees;
+    input.atCheckpoint = checkpoint && checkpoint->site.contains(car);
     input.sinceCrash = now - lastCrashAt;
     const auto events = c.esc.update(input);
     // The traffic and the people a fleeing driver puts in danger (pursuitDirector.ts othersNear): the town's,
@@ -438,6 +447,9 @@ void Police::updateChase(Game& game, float dt) {
     c.conduct.observe(dt, {c.esc.fleeing, std::abs(kmh), limit, others});
     if (c.conduct.take())
         game.book(charge(law::Kind::safeDriving, text::violationDetail_chaseReckless), 0);
+    if (!chase)
+        return;
+    checkOfficer(game);
     for (const auto& event : events) {
         if (!chase)
             return;
@@ -454,9 +466,12 @@ void Police::updateChase(Game& game, float dt) {
 }
 
 void Police::onStage(Game& game, int stage) {
+    if (stage == 3) {
+        stageThree(game);
+        return;
+    }
     const TraceResume scope(chase->span);
     if (stage != 2) {
-        // The helicopter and the 検問 come with B6: stage 3 is logged alone.
         log("pursuit_stage", {{"pursuitStage", stage}});
         return;
     }
@@ -610,7 +625,10 @@ void Police::finish(Game& game, pursuit::End end) {
     const auto* lead = unit(c.lead);
     const Kind leadKind = lead ? lead->kind : Kind::patrol;
     const float now = game.seconds;
+    heli.leave();
     if (end == pursuit::End::escaped) {
+        // The 検問 is taken down; its patrol car goes back on patrol with the rest.
+        checkpoint.reset();
         // The plate was read: the offences come as notices, the units go back on patrol, and the driver is
         // named IDENTIFY_S.plain later (the Mac has no Y to post it: never IDENTIFY_S.posted).
         for (const int id : records)
@@ -677,8 +695,11 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
         if (nearer)
             near = u;
     }
-    if (!near)
+    if (!near) {
+        // No unit to stop the car: nobody stays at the 検問 either.
+        checkpoint.reset();
         return;
+    }
     auto* car = carOf(game.traffic, *near);
     const Point back = heading(player.yaw);
     const auto clear = [&](Point at) {
@@ -815,6 +836,8 @@ void Police::endStop(Game& game) {
         const TraceResume scope(s.span);
         log("stop_end", {{"disposal", name(s.disposal)}});
     }
+    // Whatever way the stop ended, the 検問 is taken down (pursuitDirector.ts endStop).
+    checkpoint.reset();
     // Every unit of it drives on, siren off (pursuitDirector.ts endStop: the managed ones and the stop's).
     for (auto& u : units)
         if (u.managed || u.car == s.unit)

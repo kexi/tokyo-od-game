@@ -182,6 +182,9 @@ void Police::clear(Traffic& traffic, const char* reason) {
     radioLines.clear();
     radioClearAt.reset();
     rammedAt.reset();
+    // Nobody left for the helicopter to follow nor the 検問 to stop: both gone at once.
+    checkpoint.reset();
+    heli = {};
 }
 void Police::cityChanged(Traffic& traffic) {
     for (auto& unit : units) {
