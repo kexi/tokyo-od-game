@@ -13,10 +13,10 @@ struct Hit {
     Point q;
 };
 // The road a point belongs to (orbis.ts matchRoad): the nearest of its class within `radius` that runs along
-// `bearing` (either way) when one is given. Two guards the Web has no need of: a road in a tunnel is left out
-// (native draws no device inside one, and the Web's graph has no tunnel pieces near the devices), and with a
-// bearing the road must have lanes that way (native counts lanes per way and a one-way piece has none back;
-// the Web's segment has one count for both ways).
+// `bearing` (either way) when one is given. Two guards of the Mac's own: a road in a tunnel is left out (a
+// device of the street above must not be put on the bore under it; whether the Web's graph ever offers one is
+// unchecked), and with a bearing the road must have lanes that way (native counts lanes per way and a one-way
+// piece has none back; the Web's segment has one count for both ways).
 std::optional<Hit> matchRoad(const Graph& graph, Point p, float radius, bool expressway,
                              std::optional<Point> bearing) {
     std::optional<Hit> best;
