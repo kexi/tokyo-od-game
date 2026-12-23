@@ -203,7 +203,8 @@ struct Ticket {
     // record (Uncaught). Spot is the Mac's own: caught as committed, while no patrol is on the road to
     // see it (B2 of the police port; B4 keeps it for a game with the police off).
     enum class Status : uint8_t { Uncaught, Caught, Notice };
-    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking };
+    // Orbis and OrbisPortable: photographed by a fixed or a 可搬式 オービス (traffic.ts Detector).
+    enum class Detector : uint8_t { None, Spot, Patrol, Accident, Parking, Orbis, OrbisPortable };
     Status status = Status::Uncaught;
     Detector by = Detector::None;
     // 1 on from the first of the run (Game::commit); Game::ticket finds a record by it. Why not an index
@@ -468,6 +469,31 @@ struct Game {
     vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
+    // The オービス (checkOrbis): when each device last fired by its id (orbis.ts fired, its 15 s cooldown),
+    // the strobes lit and when (orbis.ts flashes; Frame::flashes), the day's shots and the last, and when
+    // the screen's burst began (main.ts flashScreen), all in game seconds. One struct among the vectors, as
+    // TicketView: spread over Game's floats and ints it would cost padding.
+    struct OrbisWatch {
+        struct Lit {
+            std::int64_t site = 0;
+            int lane = 0;
+            float at = 0;
+        };
+        struct Shot {
+            std::int64_t site = 0;
+            orbis::Kind kind = orbis::Kind::Pole;
+            int lane = 0, limit = 0;
+            float kmh = 0, at = 0;
+        };
+        std::map<std::int64_t, float> fired;
+        vector<Lit> flashes;
+        std::optional<Shot> last;
+        float screenAt = -1e9f;
+        // committed: the ledger id of the last record a photo booked itself (photograph), whose commit with
+        // no cooldown holds back no later photo, as the Web's commit(photo, now, 0) sets none.
+        int shots = 0, committed = 0;
+    };
+    OrbisWatch orbisWatch;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, subtitle;
@@ -689,6 +715,13 @@ struct Game {
     // Photographed: the 出頭通知書 comes by post; only an uncaught record moves (violation_noticed).
     // traffic.ts notice; not that name: Game::notice is the subtitle's text.
     void noticeTicket(int id, Ticket::Detector by);
+    // Fires lane `lane`'s strobe of the device `site` and the screen's burst (orbis.ts flash, main.ts
+    // flashScreen): nothing is recorded, so configure orbisFlash stages it as the Web's flash() does.
+    void flashOrbis(std::int64_t site, int lane);
+    // The device of the City with that id, fixed or 可搬式; null for none.
+    const orbis::Site* orbisSite(std::int64_t id) const;
+    // How far through FLASH_MS lane `lane` of device `site` is lit, 0 to below 1; none when it is not.
+    std::optional<float> orbisFlash(std::int64_t site, int lane) const;
     // The 反則金 procedure no longer applies (`why`): a record with a 反則金 becomes criminal and the
     // 反則金 already counted is taken back. Points stay; a record without a 反則金 is left as it is.
     bool toCriminal(int id, const string& why);
@@ -917,6 +950,15 @@ struct Game {
     void endDay();
     // 翌日へ (main.ts #day-next): the 行政処分 carried out, a day of suspension served, the next date.
     void nextDay();
+    // The オービス the car's move from `before` crossed (main.ts's orbis.check): within CHECK_REACH of the
+    // camera line and on its layer, over the threshold in a covered lane, not fired in COOLDOWN_MS. Each
+    // flashes and photographs. Judged as checkRules judges (not with the rules off, on foot, in a taxi or
+    // with the licence suspended), every tick of the move.
+    void checkOrbis(const Pose& before);
+    // The photo of `site` at `kmh` in `lane` (main.ts's orbis hit): the 速度超過 of the excess as an
+    // uncaught record whose 出頭通知書 comes by post (noticeTicket, by orbis or orbisPortable), or the
+    // speed check's open record of the last PHOTO_JOINS_MS rewritten to it; logs orbis_fired.
+    void photograph(const orbis::Site& site, int lane, float kmh);
     // main.ts executeSanction: the licence handed in for the pending 処分, the points cleared, a 前歴 more.
     void executeSanction();
     void talk();

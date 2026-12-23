@@ -76,6 +76,9 @@ struct Warning {
 struct Kit {
     float beamY = 0, deckTop = 0, postSpacing = 0;
     std::array<float, 3> poleUnit{};
+    // The strobe window's centre in the lane unit's frame (orbis.ts lensCentre: the StrobeLens mesh's
+    // bounds), where the glow goes; the Catalog reads it from the model's accessor (not the root's extras).
+    std::array<float, 3> lensCentre{};
 };
 // The Kit from the root node's extras; throws when one is missing (the model would be drawn wrong).
 Kit readKit(const Json& extras);
@@ -99,6 +102,9 @@ struct Strobe {
     float y = 0;
     size_t site = 0;
     int lane = 0;
+    // Where its glow is drawn (orbis.ts flash): the kit's lensCentre GLOW_FORWARD in front of the window.
+    Point glow;
+    float glowY = 0;
 };
 // A post standing on the ground: a gantry's pole, a pole device's post or a 予告看板's. `site` is its
 // device's index in Plan::fixed, none for a sign. `roadside`: on a street (a deck's stand among no street
@@ -161,5 +167,34 @@ void install(City& city, const Kit& kit);
 std::optional<int> crossing(const Site& site, Point prev, Point cur);
 // The lane photographed at `kmh`: crossing, at least `threshold` km/h over the limit.
 std::optional<int> photographs(const Site& site, Point prev, Point cur, float kmh);
+
+// A lane's strobe firing (orbis.ts flash): the device's id, the lane and how far through FLASH_MS it is,
+// 0 to below 1. Why the id and not an index: a City built again while it flashes keeps the same devices
+// under other indices.
+struct Flash {
+    std::int64_t site = 0;
+    int lane = 0;
+    float t = 0;
+};
+// A colour of linear RGB (0..1 each).
+using Linear = std::array<float, 3>;
+// 0xRRGGBB as linear RGB, by the 2.2 power the strobe window's resting tint already takes (Assets.cpp
+// lightTint), so the end of a flash meets the window at rest.
+Linear linear(unsigned colour);
+// The window's colour at `t` of its flash (orbis.ts update): LENS_WHITE for the first FLASH_WHITE, then
+// LENS_RED fading to LENS_REST (lerped in linear RGB, as three's Color.lerp); LENS_REST from 1 on.
+Linear strobeColour(float t);
+// The glow's colour and opacity at `t` (orbis.ts update's sprite material): white at full opacity for the
+// first FLASH_WHITE, then red fading out; none from 1 on.
+struct Glow {
+    Linear colour{};
+    float opacity = 0;
+};
+Glow glowAt(float t);
+// The glow's sprite across, in metres: the fixed devices' and the smaller 可搬式 one's (orbis.ts lensOf).
+float glowSize(Kind kind);
+// The screen's red-white burst `since` seconds after a photo (style.css .orbis-flash): its opacity from
+// SCREEN_FLASH_FROM to SCREEN_FLASH_TO over SCREEN_FLASH_S along CSS's ease-out; 0 outside it.
+float screenFlashOpacity(float since);
 } // namespace orbis
 } // namespace tokyo

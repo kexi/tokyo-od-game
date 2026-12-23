@@ -5,28 +5,103 @@
 # variable is written out again by CMakeLists.txt (VehicleRules.hpp) and other items edit StreetRules.cmake.
 read_rules(orbisTs world/orbis)
 set(orbisHeader "#pragma once\nnamespace tokyo::orbis::rules {\n")
-# `const KEY = 12;` (or 0.7) of orbis.ts, as a C++ float. Why only named values: a literal read out of an
-# expression breaks without a word when the expression is rewritten, a renamed const stops the build.
+# `const KEY = 12;` (or 0.7, or exported) of orbis.ts, as a C++ float. Why only named values: a literal read out
+# of an expression breaks without a word when the expression is rewritten, a renamed const stops the build.
 function(orbis_number key)
-    string(REGEX MATCH "\nconst ${key} = (-?[0-9_]+([.][0-9]+)?);" found "${orbisTs}")
+    string(REGEX MATCH "\n(export )?const ${key} = (-?[0-9_]+([.][0-9]+)?);" found "${orbisTs}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read ${key} from src/world/orbis.ts")
     endif()
-    string(REPLACE "_" "" value "${CMAKE_MATCH_1}")
+    string(REPLACE "_" "" value "${CMAKE_MATCH_2}")
     set(orbisHeader "${orbisHeader}inline constexpr float ${key} = float(${value});\n" PARENT_SCOPE)
 endfunction()
 foreach(key MATCH SIGN_MATCH SPEED_OVER SPEED_OVER_EXPRESSWAY COOLDOWN_MS FLASH_MS ALIGNED_COS SIDE_LATERAL
         GANTRY_LANES POLE_OUT CLEAR_MARGIN SIGN_OUT SIGN_FOR_COS JUMP HEADING_DEG COVER_KERB COVER_FAR CHECK_REACH
         BEAM_PAST POST_INSET POST_END PORTAL_SPAN POLE_POST_OUT GANTRY_HEIGHT GANTRY_RADIUS POLE_POST_HEIGHT
-        POLE_POST_RADIUS SIGN_HEIGHT SIGN_RADIUS)
+        POLE_POST_RADIUS SIGN_HEIGHT SIGN_RADIUS FLASH_WHITE GLOW_FIXED GLOW_PORTABLE GLOW_FORWARD
+        PHOTO_JOINS_MS)
     orbis_number(${key})
 endforeach()
-# The strobe window's resting colour (`const LENS_REST = new Color(0x2a0909);`), as 0xRRGGBB.
-string(REGEX MATCH "\nconst LENS_REST = new Color[(](0x[0-9a-fA-F]+)[)];" found "${orbisTs}")
+# The strobe window's colours at rest, in its white burst and its red (`const LENS_REST = new Color(0x2a0909);`),
+# as 0xRRGGBB.
+foreach(key LENS_REST LENS_WHITE LENS_RED)
+    string(REGEX MATCH "\nconst ${key} = new Color[(](0x[0-9a-fA-F]+)[)];" found "${orbisTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from src/world/orbis.ts")
+    endif()
+    string(APPEND orbisHeader "inline constexpr unsigned ${key} = ${CMAKE_MATCH_1}u;\n")
+endforeach()
+# The glow texture's stops (`const GLOW_STOPS = [[offset, r, g, b, alpha], …] as const;`), each as
+# {offset, r, g, b, alpha} with r, g, b in 0–255. Every entry must be five numbers, so a stop written another
+# way stops the build instead of dropping out.
+string(REGEX MATCH "\nconst GLOW_STOPS = \\[([^;]*)\\] as const;" found "${orbisTs}")
 if(NOT found)
-    message(FATAL_ERROR "Cannot read LENS_REST from src/world/orbis.ts")
+    message(FATAL_ERROR "Cannot read GLOW_STOPS from src/world/orbis.ts")
 endif()
-string(APPEND orbisHeader "inline constexpr unsigned LENS_REST = ${CMAKE_MATCH_1}u;\n")
+set(glowStops "${CMAKE_MATCH_1}")
+string(REGEX REPLACE "[ \t\r\n]" "" glowStops "${glowStops}")
+string(REGEX REPLACE "\\[-?[0-9.]+,-?[0-9.]+,-?[0-9.]+,-?[0-9.]+,-?[0-9.]+\\]" "" rest "${glowStops}")
+string(REPLACE "," "" rest "${rest}")
+if(NOT rest STREQUAL "" OR glowStops STREQUAL "")
+    message(FATAL_ERROR "Cannot read GLOW_STOPS: '${glowStops}' is not a list of [offset, r, g, b, alpha]")
+endif()
+string(REPLACE "[" "{" glowStops "${glowStops}")
+string(REPLACE "]" "}" glowStops "${glowStops}")
+string(APPEND orbisHeader "struct GlowStop {\n    float at, r, g, b, alpha;\n};\n"
+    "inline constexpr GlowStop GLOW_STOPS[] = {${glowStops}};\n")
+# The screen's red-white burst (style.css .orbis-flash and @keyframes orbis-flash): the gradient's centre in
+# % of the screen, its stops (#rrggbb or rgba at a % of the radius to the farthest corner, CSS's default
+# size), the animation's seconds and the opacity it fades from and to.
+file(READ "${ROOT}/src/style.css" orbisCss)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ROOT}/src/style.css")
+string(REGEX MATCH "\n[.]orbis-flash {[^}]*}" flashRule "${orbisCss}")
+# Two matches: CMake keeps no more than nine groups of one. The centre, the inner and the middle stop first.
+string(REGEX MATCH
+    "background: radial-gradient[(]circle at ([0-9.]+)% ([0-9.]+)%, #([0-9a-fA-F]+) ([0-9.]+)%, #([0-9a-fA-F]+) ([0-9.]+)%, "
+    found "${flashRule}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .orbis-flash's radial-gradient from src/style.css")
+endif()
+# x, y, inner colour and %, middle colour and %, kept before the next match.
+foreach(i RANGE 1 6)
+    set(flash${i} "${CMAKE_MATCH_${i}}")
+endforeach()
+# The outer stop: rgba and %, the last of the gradient.
+string(REGEX MATCH "%, rgba[(]([0-9]+), ([0-9]+), ([0-9]+), ([0-9.]+)[)] ([0-9.]+)%[)];" found "${flashRule}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .orbis-flash's outer stop from src/style.css")
+endif()
+foreach(i RANGE 1 5)
+    math(EXPR at "${i} + 6")
+    set(flash${at} "${CMAKE_MATCH_${i}}")
+endforeach()
+# #fff is #ffffff: CSS's three-digit form doubles each digit.
+foreach(i 3 5)
+    if(flash${i} MATCHES "^([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$")
+        set(flash${i} "${CMAKE_MATCH_1}${CMAKE_MATCH_1}${CMAKE_MATCH_2}${CMAKE_MATCH_2}${CMAKE_MATCH_3}${CMAKE_MATCH_3}")
+    endif()
+    if(NOT flash${i} MATCHES "^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$")
+        message(FATAL_ERROR ".orbis-flash's colour ${flash${i}} is neither #rgb nor #rrggbb")
+    endif()
+endforeach()
+string(APPEND orbisHeader
+    "inline constexpr float FLASH_CENTRE_X = float(${flash1}) / 100, FLASH_CENTRE_Y = float(${flash2}) / 100;\n"
+    "struct ScreenStop {\n    float at;\n    unsigned colour;\n    float alpha;\n};\n"
+    "inline constexpr ScreenStop SCREEN_STOPS[] = {{float(${flash4}) / 100, 0x${flash3}u, 1},\n"
+    "    {float(${flash6}) / 100, 0x${flash5}u, 1},\n"
+    "    {float(${flash11}) / 100, (${flash7}u << 16) | (${flash8}u << 8) | ${flash9}u, float(${flash10})}};\n")
+string(REGEX MATCH "\n  animation: orbis-flash ([0-9.]+)s ease-out forwards;" found "${flashRule}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .orbis-flash's animation from src/style.css")
+endif()
+string(APPEND orbisHeader "inline constexpr float SCREEN_FLASH_S = float(${CMAKE_MATCH_1});\n")
+string(REGEX MATCH "\n@keyframes orbis-flash {\n  from {\n    opacity: ([0-9.]+);\n  }\n  to {\n    opacity: ([0-9.]+);\n  }\n}"
+    found "${orbisCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read @keyframes orbis-flash from src/style.css")
+endif()
+string(APPEND orbisHeader
+    "inline constexpr float SCREEN_FLASH_FROM = float(${CMAKE_MATCH_1}), SCREEN_FLASH_TO = float(${CMAKE_MATCH_2});\n")
 # What Drive.metal's lit() emits for a Light vertex of tint t, t² × LIGHT_EMISSION: the strobe window's tint is
 # its colour put back through it (Assets.cpp lightTint). Mac only, but read out of the shader so that a new
 # factor there moves the tint with it instead of turning the window another colour without a word.
