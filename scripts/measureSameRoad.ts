@@ -34,6 +34,7 @@ import {
 } from "../src/world/expresswayRoads.ts";
 import { RoadGraph, type RoadLine, vertexKey } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, WIDTH_CLASSES, widthBoundsOf } from "../src/world/roadTiles.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 import { gsiTileReader, roadTileOf } from "./gameStreets.ts";
 
@@ -294,18 +295,19 @@ for (const c of siteChunks) {
 let skippedForMissingTiles = 0;
 for (const [key] of groups) {
   const [cx, cy] = key.split("-").map(Number);
-  const tiles: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   let isMissing = false;
   for (let dy = -1; dy <= 1; dy++)
     for (let dx = -1; dx <= 1; dx++) {
       const t = await streetsOf(cx + dx, cy + dy);
       if (t === null) isMissing = true;
-      else tiles.push(...t);
+      else ofTiles.push(...t);
     }
   if (isMissing) {
     skippedForMissingTiles++;
     continue;
   }
+  const tiles = stitchTileSeams(ofTiles);
   const lat = tileYToLat(cy + 0.5, ROAD_TILE_ZOOM);
   const lon = tileXToLon(cx + 0.5, ROAD_TILE_ZOOM);
   const near = files.chunks.filter((c) => {
@@ -446,7 +448,7 @@ for (const [key] of groups) {
   for (let dy = -THROUGH_REACH_TILES; dy <= THROUGH_REACH_TILES; dy++)
     for (let dx = -THROUGH_REACH_TILES; dx <= THROUGH_REACH_TILES; dx++)
       wideTiles.push(...((await streetsOf(cx + dx, cy + dy)) ?? []));
-  const cutLines = joinExpressway(wideTiles, xw, () => {});
+  const cutLines = joinExpressway(stitchTileSeams(wideTiles), xw, () => {});
   // Each side of what the rule takes out: the point where the piece left there starts (null where it
   // takes the line out to that end).
   const sideNodes = new Map<number, [Vector3 | null, Vector3 | null]>();
