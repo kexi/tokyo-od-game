@@ -61,6 +61,7 @@ sources:
   - タイルがどの地域のものかは、タイルの中心にいちばん近い箱で決める（`tileRegion`。境は東経 140.0° あたり）。記録で決めないので、`--region` 無しで作り直したフォルダーにも後から足せる。
   - フォルダーのその地域のタイルを消して新しいタイルを書き、`tiles` は「ほかの地域のタイル（順番そのまま）＋その地域のタイル」にする。新しいタイルのうちほかの地域の箱に近いもの（23 区の方へ延びる長い規制の線・公園）は書かない（`leftOut`）。抽出の時刻・JARTIC の月は `regions.<id>` に残す。ゲームは `tiles` だけを読む（src/world/regulations.ts）。
   - 1 ファイルの一覧（police.json・places.json・destinations.json・chainspots.json・guide-places.json・station-plazas.json）は、その地域の箱の中の行を入れ替え、ほかの行の中身は残す。新しい行も箱の中のものだけを足す（police.json の 府中・江東・鮫洲の試験場は箱の外なので、千葉の回で二重にならない）。並びを保つ一覧（destinations.json・chainspots.json）は全体を並べ直すので、千葉の行が間に入り 23 区の行の番号はずれる（番号はどこにも保存されていない）。guide-places.json では千葉の箱の中にある「千葉」の行が末尾へ移る。
+  - 1 種類の行だけを後から足す時は、作り直した千葉のタイルをそのまま使わず、前の行の後ろに新しい行だけを足した（roadlanes の向きだけの行、2026-12-24。[道路モデル](road-model.md)）。抽出が新しいと、ほかの行も動くため。この足し方はスクリプトに無いので、次に `make-region-data` を掛けると全部の行が新しい抽出になる。
   - `tests/regionData.test.ts`: 2 回掛けても同じ、作り直したフォルダーへの追加、箱に近い方への割り振り、引数。
 - 対応したスクリプト: regulations.ts（regs・signals・junctions・footbridges・turnlanes・roadlanes・police.json・places.json）、landuse.ts、chain-spots.ts、destinations.ts、station-plazas.ts（station-plazas.json、2026-12-20 に足した）、guide-signs.ts（routes・guide-places.json・字形の charset.txt は前の文字に足す）。far-roads.ts は routes・roadlanes の全タイルから作るので、そのまま掛け直した（前の 915 本は全部そのまま、56 本が増えた）。
 - 確かめ: `git status public/data` で 23 区のタイルの変更が 0（変わったのは meta.json と LICENSE.txt の文言だけ）。police.json・places.json・farlights/roads.json は前の行が先頭からそのまま並ぶ（police.json の stations 60 → 63 など）。areas.json は東京都の町丁 3,149 件がバイト一致、geoid.json は東京の格子点の値が一致（格子を東へ 140.25° まで延長、15 → 21 列）。
