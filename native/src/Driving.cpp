@@ -1783,7 +1783,9 @@ void Game::tick(float dt) {
         }
     } else if (police.holdCar())
         // Stopped at the roadside for the police (pursuitDirector.ts holdCar), as the accident's wait holds
-        // it: nothing the keys do moves it until the stop is over.
+        // it: nothing the keys do moves it until the stop is over. Why at once for a story that begins on the
+        // move (after an identification) and not on the handbrake as the Web's: the panel covers the road, so
+        // the car would slide, unseen and unsteered, into whatever is ahead (knowledge/mac-police.md).
         driver.halt();
     else
         movement(dt);
@@ -1800,7 +1802,9 @@ void Game::tick(float dt) {
     rainOnGlass();
     // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
     // its pool, and only the town's cars and people wait for 車・歩行者.
-    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial();
+    // A story told runs on the same step (Police::direct): it would otherwise hold the car for good with the
+    // police off and no unit left (the API's story).
+    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial() || police.story;
     // Nothing flows, nothing to catch up: a car put down after a minute stood still would otherwise take
     // the whole minute as its first step (and jump, or count it as standing).
     flowTime = flows ? flowTime + dt : 0;

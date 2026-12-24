@@ -973,6 +973,49 @@
       "description": "pursuit_overlap: a roadside stop was on beside the pursuit, which was dropped (pursuitDirector.ts update).",
       "type": "boolean"
     },
+    "story": {
+      "description": "pursuit_overlap: a story was being told beside the pursuit, which was dropped (pursuitDirector.ts update).",
+      "type": "boolean"
+    },
+    "storyKind": {
+      "description": "story_begin, story_panel: which story is told (arrestStory.ts StoryKind).",
+      "enum": ["redSummons", "voluntary", "arrest", "laterVisit", "laterArrest"]
+    },
+    "panels": {
+      "description": "story_begin: how many panels the story has (arrestStory.ts storyPanels).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "art": {
+      "description": "story_panel: the panel's picture (arrestStory.ts PanelArt).",
+      "enum": [
+        "arrested",
+        "patrolSeat",
+        "redTicket",
+        "court",
+        "fine",
+        "station",
+        "interview",
+        "transfer",
+        "detention",
+        "release",
+        "tvNews",
+        "yFeed",
+        "licence",
+        "plate",
+        "home",
+        "warrant"
+      ]
+    },
+    "index": {
+      "description": "story_panel: the panel shown, 0 first.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "later": {
+      "description": "arrest_shown: the driver was named after a getaway (arrest.taglineLater), not caught there and then.",
+      "type": "boolean"
+    },
     "issues": {
       "description": "stop_begin: what was wrong with where the car stopped (trafficStop.ts StopIssue).",
       "type": "array",
@@ -2885,13 +2928,46 @@
     {
       "properties": {
         "event": {
+          "enum": ["story_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["storyKind", "panels"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["story_panel"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["storyKind", "art", "index", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["arrest_shown"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["later", "points"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["pursuit_overlap"]
         },
         "level": {
           "const": "warn"
         }
       },
-      "required": ["stop"]
+      "required": ["stop", "story"]
     },
     {
       "properties": {

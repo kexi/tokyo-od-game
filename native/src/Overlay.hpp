@@ -26,6 +26,7 @@ struct ToolbarPicture;
 struct StampPictures;
 struct ShotPictures;
 struct TicketPictures;
+struct StoryPicture;
 struct Button {
     Rect bounds;
     Action action = Action::None;
@@ -59,6 +60,8 @@ class Overlay {
         dayEndShown = false;
         reviewShown = false;
         ticketShown = false;
+        storyLogged.clear();
+        storyPicture.reset();
     }
     // The last drawn screen's buttons and its virtual canvas (the tests check the layout).
     const vector<Button>& regions() const { return buttons; }
@@ -91,6 +94,10 @@ class Overlay {
     bool reviewShown = false;
     // 交通切符 was drawn last time, so ticket_drawn is logged already (once each time it opens).
     bool ticketShown = false;
+    // The story's panel as last drawn (Overlay.cpp).
+    std::shared_ptr<StoryPicture> storyPicture;
+    // The story's span and panel last logged as story_panel (once a panel shown).
+    string storyLogged;
     // The game second of the オービス's burst last logged (orbis_flash_drawn, once a photo or orbisFlash).
     float flashLogged = -1e9f;
     struct Painter;

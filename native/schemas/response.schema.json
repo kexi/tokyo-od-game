@@ -986,7 +986,8 @@
             "graphics",
             "dayEnd",
             "review",
-            "ticket"
+            "ticket",
+            "arrest"
           ]
         },
         "speedKmh": {
@@ -1344,7 +1345,7 @@
           "additionalProperties": false
         },
         "police": {
-          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. The pursuit and the stop on the car (PoliceChase.cpp); story stays null until B8 brings it. Older traces omit this property.",
+          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. The pursuit and the stop on the car (PoliceChase.cpp) and the story told after them (PoliceStory.cpp). Older traces omit this property.",
           "type": "object",
           "properties": {
             "enabled": {
@@ -1608,7 +1609,42 @@
               ]
             },
             "story": {
-              "type": "null"
+              "description": "The story told after a 赤切符, a 任意同行, an arrest or a getaway (pursuitDirector.ts storyFor), null when none is: its kind, the panel shown (0 first) of count, the panel's picture and caption, and how far through the panel it is.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "enum": ["redSummons", "voluntary", "arrest", "laterVisit", "laterArrest"] },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "count": { "type": "integer", "minimum": 1 },
+                    "art": {
+                      "enum": [
+                        "arrested",
+                        "patrolSeat",
+                        "redTicket",
+                        "court",
+                        "fine",
+                        "station",
+                        "interview",
+                        "transfer",
+                        "detention",
+                        "release",
+                        "tvNews",
+                        "yFeed",
+                        "licence",
+                        "plate",
+                        "home",
+                        "warrant"
+                      ]
+                    },
+                    "caption": { "type": "string", "minLength": 1 },
+                    "progress": { "type": "number", "minimum": 0, "maximum": 1 }
+                  },
+                  "required": ["kind", "index", "count", "art", "caption", "progress"],
+                  "additionalProperties": false
+                }
+              ]
             },
             "lastEnd": {
               "description": "How the last pursuit ended, null before any.",
@@ -1823,7 +1859,7 @@
         },
         "toolbar": {
           "type": "object",
-          "description": "The toolbar (toolbar.ts): whether the HUD draws it (the road with the HUD and options.toolbar on, not from the driver's seat nor under an opaque loading screen), whether every button shows in the wide columns (wherever they fit between the plates and the speedometer, which the HUD's 1100 × 860 or more always leaves room for), and the buttons drawn, in order, none while hidden",
+          "description": "The toolbar (toolbar.ts): whether the HUD draws it (the road with the HUD and options.toolbar on, not from the driver's seat, under an opaque loading screen nor under a story's panel), whether every button shows in the wide columns (wherever they fit between the plates and the speedometer, which the HUD's 1100 × 860 or more always leaves room for), and the buttons drawn, in order, none while hidden",
           "properties": {
             "visible": {
               "type": "boolean"

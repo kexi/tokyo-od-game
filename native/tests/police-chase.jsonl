@@ -40,6 +40,13 @@
 {"op":"expect","path":"/police/stop/step","eq":"dispose"}
 {"op":"expect","path":"/police/stop/choices/0/id","eq":"next"}
 {"op":"action","name":"accept","requestId":"arrested"}
+{"op":"expect","path":"/police/story/kind","eq":"arrest"}
+{"op":"expect","path":"/police/story/index","eq":0}
+{"op":"expect","path":"/police/story/art","eq":"arrested"}
+{"op":"expect","path":"/police/stop/disposal","eq":"arrest"}
+{"op":"action","name":"back","requestId":"story-skipped"}
+{"op":"expect","path":"/police/story","eq":null}
 {"op":"expect","path":"/police/stop","eq":null}
+{"op":"expect","path":"/screen","eq":"dayEnd"}
 {"op":"expect","path":"/police/checkpoint","eq":null}
 {"op":"state","requestId":"taken-down"}

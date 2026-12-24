@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { Vector3 } from "../gpu/math";
+import { Matrix4, Quaternion, Vector3 } from "../gpu/math";
 import { steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 
 /**
@@ -546,10 +546,32 @@ export function rapierClearance(
     RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC |
     RAPIER.QueryFilterFlags.EXCLUDE_KINEMATIC |
     RAPIER.QueryFilterFlags.EXCLUDE_SENSORS;
+  /** The box's turn with the ground there under it, by its height a body's half length and width off. */
+  const lying = (x: number, z: number, yaw: number, ground: number): Quaternion => {
+    const f = { x: Math.sin(yaw), z: Math.cos(yaw) };
+    const at = (ahead: number, left: number) =>
+      groundAt(x + f.x * ahead + f.z * left, z + f.z * ahead - f.x * left) ?? ground;
+    const rise = (at(HALF_LENGTH, 0) - at(-HALF_LENGTH, 0)) / (2 * HALF_LENGTH);
+    const bank = (at(0, HALF_WIDTH) - at(0, -HALF_WIDTH)) / (2 * HALF_WIDTH);
+    const front = new Vector3(f.x, rise, f.z).normalize();
+    const up = front
+      .clone()
+      .cross(new Vector3(f.z, bank, -f.x))
+      .normalize();
+    return new Quaternion().setFromRotationMatrix(
+      new Matrix4().makeBasis(up.clone().cross(front), up, front),
+    );
+  };
   return (x, z, yaw) => {
     const ground = groundAt(x, z);
     if (ground === null) return true;
-    const rotation = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
-    return world.intersectionWithShape({ x, y: ground + 0.95, z }, rotation, box, flags) === null;
+    const level = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+    if (world.intersectionWithShape({ x, y: ground + 0.95, z }, level, box, flags) === null) return true;
+    // Level, it may have touched the slope itself (a street banked by 0.3 or more in 西新宿 read as walled,
+    // 2026-12, and the car swung 1.2 m aside for nothing): asked again lying as the car would there.
+    const turn = lying(x, z, yaw, ground);
+    const up = new Vector3(0, 0.95, 0).applyQuaternion(turn);
+    const centre = { x: x + up.x, y: ground + up.y, z: z + up.z };
+    return world.intersectionWithShape(centre, turn, box, flags) === null;
   };
 }
