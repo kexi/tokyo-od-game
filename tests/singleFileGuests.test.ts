@@ -389,11 +389,10 @@ describe("a car backing out", () => {
     const t = backingOut(NARROW + 2);
     try {
       const { car, graph } = t;
-      const { mass } = car as unknown as { mass: { shoved: boolean } };
-      Object.defineProperty(mass, "shoved", { value: true, configurable: true, writable: true });
+      const { mass } = car as unknown as { mass: { shoved: boolean; vx: number } };
+      Object.assign(mass, { shoved: true, vx: 3 });
       t.step(t.player.guest);
       expect(car.backing).toBeNull();
-      mass.shoved = false;
       let before = car.seg;
       for (let i = 0; i < 60 * 40; i++) {
         t.step(null);
@@ -404,6 +403,24 @@ describe("a car backing out", () => {
         before = car.seg;
       }
       expect(isThrough(car.seg)).toBe(true);
+    } finally {
+      t.world.free();
+    }
+  });
+
+  it("brushed by the car it backs away from: goes on, and is clear of it", () => {
+    // Before: it stopped for the push, and the next push of the two touching bodies stopped it again.
+    const t = backingOut(80);
+    try {
+      const { car, player } = t;
+      const { mass } = car as unknown as { mass: { shoved: boolean; vx: number } };
+      const from = car.object.position.x;
+      for (let i = 0; i < 60 * 4; i++) {
+        mass.vx += 0.1;
+        mass.shoved = true;
+        t.step(player.guest);
+      }
+      expect(car.object.position.x - from).toBeGreaterThan(4);
     } finally {
       t.world.free();
     }

@@ -619,6 +619,8 @@ const TURN_OFF_M = 8;
 /** Backing out: how fast (m/s, a walking pace) and how soon it is at it (m/s²). */
 const BACK_OFF_MPS = 1.4;
 const BACK_OFF_ACCEL = 0.8;
+/** Pushed no faster than this (m/s; its own speed and a little more), it goes on backing. */
+const BACK_OFF_BRUSH_MPS = 2;
 /** Not half a place (m) on for this long (s), a car backing out gives it up and stands again. */
 const BACK_OFF_HELD_S = 12;
 const BACK_OFF_STEP = 0.5;
@@ -1127,6 +1129,11 @@ export class TrafficAI {
         this.cars.splice(i, 1);
         continue;
       }
+      // Backing out from a car it touches, a brush is no blow: it goes on, and is clear of it at once. Stopped
+      // by it, each push of the two resting bodies held it there anew, for good (西新宿, 136 s).
+      const isBrushed =
+        c.backing !== null && c.hold === 0 && Math.hypot(c.mass.vx, c.mass.vz) < BACK_OFF_BRUSH_MPS;
+      if (isBrushed) c.mass.shoved = false;
       const isShoved = c.mass.shoved || c.hold > 0;
       // Given up, and not only forgotten: the road it is on is the one it backed to, and with its route kept
       // it went on from that road's end into one that does not join it.
