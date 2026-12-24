@@ -175,9 +175,13 @@ void Police::clear(Traffic& traffic, const char* reason) {
         offDuty(traffic, units.size() - 1, reason);
     dueAt.reset();
     // No unit left to chase or stop the car: what they saw stays as it was (uncaught), and a getaway's
-    // notices wait for the post without anyone naming the driver.
+    // notices wait for the post without anyone naming the driver. A ticket already handed over (the stop's
+    // Screen::Ticket up) is the exception: it stays up, and taking it still catches its records by the
+    // patrol (Game::closeTicket), as it was given before they went.
     chase.reset();
     stop.reset();
+    // The pull-over guide with the pursuit (pursuitDirector.ts showGuide(null) wherever it is dropped).
+    guide.clear();
     identify.reset();
     radioLines.clear();
     radioClearAt.reset();
@@ -205,7 +209,8 @@ void Police::cityChanged(Traffic& traffic) {
 }
 
 bool Police::planTo(const World& world, Traffic::Driver& car, Point goal) {
-    car.guide.planDrive(world.city, car.pose, 0, RouteGoal(goal));
+    // From the road the car is on, whatever its level: the street's for a unit on the street.
+    car.guide.planDrive(world.city, car.pose, layerUnder(world, car), RouteGoal(goal));
     const auto& route = car.guide.route;
     // graph.plan answers an unreachable goal with the way toward it as far as it goes, and planDrive
     // keeps that first try: AutoDriver.plan instead fails, so the Web never sends a unit up a dead end.
@@ -220,22 +225,114 @@ bool Police::planTo(const World& world, Traffic::Driver& car, Point goal) {
     }
     return planned;
 }
-bool Police::chaseTo(const World& world, Traffic::Driver& car, Point goal) {
-    car.guide.planDrive(world.city, car.pose, 0, RouteGoal(goal));
-    const auto& route = car.guide.route;
+Police::Chased Police::chaseTo(const World& world, Traffic::Driver& car, Point goal, int goalLayer) {
+    // From the unit's own road to the car on its road, both at their levels. Why not from layer 0 to a
+    // street goal as a cruise is planned: a unit on a deck found every road of the deck 30 m off a goal on
+    // the street (Graph::plan's offLevel) and planned nothing within 30 m of a car stopped on the deck, so
+    // the pursuit never ended unless the car fled (the fourth review of ③ B7).
+    // The car's level only for a unit on that level (a deck's unit to a deck, an underpass's to it). Why
+    // not for a unit on another level too, to send it up a ramp: no road it reaches is near a goal off its
+    // level, so Graph::plan never ends early and walks every loaded road at each try. Street backups after
+    // a car on a deck took 18–69 ms each against 1.3–4.4 ms, for the same way on the street (the fifth
+    // review of ③ B7); that unit plans to the street under the car as it did before.
+    const int layer = layerUnder(world, car);
+    const bool sameLevel = layer == goalLayer;
+    car.guide.planDrive(world.city, car.pose, layer,
+                        sameLevel ? RouteGoal::onLevel(goal, goalLayer) : RouteGoal(goal));
     car.wait = 0;
-    if (route.empty())
-        return false;
-    car.guide.along = route.project(car.pose.p, 0, 12);
-    car.routeOffset = car.pose.p - route.sample(car.guide.along);
-    return true;
+    const auto settle = [&] {
+        const auto& route = car.guide.route;
+        car.guide.along = route.project(car.pose.p, 0, 12);
+        car.routeOffset = car.pose.p - route.sample(car.guide.along);
+    };
+    if (!car.guide.route.empty()) {
+        settle();
+        return Chased::planned;
+    }
+    // Off the ground (a deck past the loaded roads' exits, a cutting) the unit drives its own road toward
+    // the car, as a released unit does (update's offGround), when the car is along it ahead: up to
+    // STOP_GAP_M / 2 short of it, where the stop takes it. Why not its whole followM: a car stopped in
+    // another lane is passed by, and the unit drives off out of STOP_GAP_M. Why not on the street too: the
+    // street's plan reaches what the roads reach, and the stop already takes a unit standing as near as
+    // they go (updateChase's asNearAsRoadsGo).
+    const bool offGround = layer != 0;
+    const Point toward = goal - car.pose.p;
+    const float apartM = length(toward);
+    const bool apart = apartM > STOP_GAP_M / 2;
+    // Only toward a car ahead of the unit. Why not one behind it: on a one-way deck its own road does not
+    // lead back, and follow (routeStart) takes whatever road within 45 m faces the car (the other way's
+    // deck 7 m over it, the street under it), so the unit turned on the spot and rose to that road.
+    const Point dir = apart ? toward * (1 / apartM) : Point{};
+    const bool inFront = dot(dir, heading(car.pose.yaw)) > 0;
+    if (!offGround || !apart || !inFront)
+        return Chased::none;
+    if (driveAlong(world, car, dir, layer, true) <= 0)
+        return Chased::none;
+    if (!startsUnder(world, car, layer)) {
+        car.guide = Guidance{};
+        return Chased::none;
+    }
+    const auto& ahead = car.guide.route;
+    const float at = ahead.project(goal);
+    const bool alongside = distance(ahead.sample(at), goal) <= Route::arrivalRadius;
+    const float end = at - STOP_GAP_M / 2;
+    // Any way short of that end: why not only one longer than CRUISE_ARRIVED_M as a cruise's, a unit 22–31 m
+    // behind the car would stand there, held by the stop only as near as the roads go.
+    const bool worthDriving = alongside && end > 0;
+    if (!worthDriving || driveAlong(world, car, dir, layer, true, end) <= 0) {
+        car.guide = Guidance{};
+        return Chased::none;
+    }
+    return Chased::followed;
 }
-void Police::logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs) {
-    log("police_route", {{"unitId", unit.car},
-                         {"unitKind", name(unit.kind)},
-                         {"length", car.guide.route.length()},
-                         {"planned", planned},
-                         {"durationUs", durationUs}});
+float Police::driveAlong(const World& world, Traffic::Driver& car, Point dir, int layer, bool anyWay,
+                         float metres) {
+    const Point p = car.pose.p;
+    const auto shape = car.dimensions();
+    const auto& graph = world.city.graph;
+    auto path = graph.follow(p, dir, metres, car.pose.height, true, layer);
+    // follow's continuous way gives nothing on a road with no through road at its end (the last loaded
+    // chunk of a deck): anyWay takes the best aligned road on there, as far as it goes.
+    if (path.empty() && anyWay)
+        path = graph.follow(p, dir, metres, car.pose.height, false, layer);
+    if (path.empty())
+        return 0;
+    car.guide.install(world.city, std::move(path), shape);
+    car.guide.checkBarriers(world.city, shape);
+    car.guide.along = car.guide.route.project(p, 0, 3);
+    car.routeOffset = p - car.guide.route.sample(car.guide.along);
+    return car.guide.route.length();
+}
+bool Police::startsUnder(const World& world, const Traffic::Driver& car, int layer) {
+    // The first road of its route under the car: on its level, within its width and the height a car
+    // stands off its road (Navigation.cpp supports). Why not the very edge layerUnder finds: at a joint
+    // of the road's pieces locate and follow may take the pieces either side, and a unit told no way there
+    // would stand far from the car for good.
+    const auto& route = car.guide.route;
+    if (route.steps.empty())
+        return false;
+    const auto& road = world.city.graph.roads[size_t(route.steps.front().edge)];
+    const Point q = nearest(car.pose.p, road.a, road.b);
+    const bool onLevel = road.layer() == layer && std::abs(road.height(q) - car.pose.height) < 1.6f;
+    return onLevel && distance(car.pose.p, q) <= road.width * .5f + .4f;
+}
+int Police::layerUnder(const World& world, const Traffic::Driver& car) {
+    // The road nearest the car's height, whatever its layer: why not the street first (locate's
+    // preferGround), a car on a deck over a street would read the street's layer.
+    const auto& graph = world.city.graph;
+    const auto at = graph.locate(car.pose.p, 10, heading(car.pose.yaw), car.pose.height, false);
+    return at ? graph.roads[size_t(at.step.edge)].layer() : 0;
+}
+void Police::logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs,
+                      bool followed) {
+    Json values{{"unitId", unit.car},
+                {"unitKind", name(unit.kind)},
+                {"length", car.guide.route.length()},
+                {"planned", planned},
+                {"durationUs", durationUs}};
+    if (followed)
+        values["followed"] = true;
+    log("police_route", std::move(values));
 }
 bool Police::cruise(const World& world, Unit& unit, Traffic::Driver& car, bool logged) {
     // policePatrol.ts cruise: a street's middle CRUISE.nearM–farM from the unit and within reachM of the
@@ -312,18 +409,22 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
     return std::nullopt;
 }
 
-std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights) {
+std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights,
+                                     std::optional<int> layer) {
     const auto began = Clock::now();
     const auto& user = world.user.car;
     const Point facing = heading(user.yaw);
     const auto& graph = world.city.graph;
     // On the road under the player, the player's way, as far left of its axis as the player is: the
-    // same lane wherever the road runs straight.
-    const auto here = graph.locate(user.p, 10, facing, user.height);
+    // same lane wherever the road runs straight. Given the player's layer, the road at the player's
+    // height on it (Game::environmentUpdate's lookup): why not the street first there, it put a unit
+    // asked for on a deck down on the street under it.
+    const bool onLayer = layer.has_value();
+    const auto here = graph.locate(user.p, 10, facing, user.height, !onLayer, layer);
     if (!here)
         return std::nullopt;
     const Point wanted = user.p + facing * offsetM;
-    const auto there = graph.locate(wanted, 10, facing, user.height);
+    const auto there = graph.locate(wanted, 10, facing, user.height, !onLayer, layer);
     if (!there)
         return std::nullopt;
     const auto& road = graph.roads[size_t(there.step.edge)];
@@ -349,13 +450,7 @@ std::optional<int> Police::placeNear(const World& world, Kind kind, float offset
     units.push_back({.car = id, .kind = kind, .forceLights = lights});
     auto* car = carOf(world.traffic, units.back());
     // The player's way along the street, as the town's cars follow theirs (Traffic::spawn).
-    auto path = graph.follow(p, dir, 450, probe.pose.height, true);
-    if (!path.empty()) {
-        car->guide.install(world.city, std::move(path), shape);
-        car->guide.checkBarriers(world.city, shape);
-        car->guide.along = car->guide.route.project(p, 0, 3);
-        car->routeOffset = p - car->guide.route.sample(car->guide.along);
-    }
+    driveAlong(world, *car, dir, road.layer());
     car->beacons = lights;
     log("police_spawn", {{"unitId", id},
                          {"unitKind", name(kind)},
@@ -457,6 +552,8 @@ void Police::update(const World& world) {
         const bool pursuing = unit.state == State::pursuing;
         if (pursuing && !planned) {
             const Point goal = unit.target.value_or(focus);
+            // An unmarked car's quiet tail has no target yet (startPursuit sets it): the player's level.
+            const int goalLayer = unit.target ? unit.targetLayer : world.user.layer;
             const auto& route = car->guide.route;
             const bool closing = !route.empty() && !unit.chaseShort &&
                                  car->guide.remaining() < CHASE_REPLAN_closingM &&
@@ -469,10 +566,18 @@ void Police::update(const World& world) {
                 unit.chaseGoal = goal;
                 const auto began = Clock::now();
                 car->parked = false;
-                const bool found = chaseTo(world, *car, goal);
+                const auto chased = chaseTo(world, *car, goal, goalLayer);
+                const bool found = chased != Chased::none;
                 const Point end = found ? car->guide.route.path.back() : car->pose.p;
                 unit.chaseShort = distance(end, goal) > STOP_GAP_M;
-                logRoute(unit, *car, found, microsSince(began));
+                // With no way the traffic leaves the car where it is with the speed it had (Traffic::tick
+                // passes a car with no route by): standing, so the stop counts it as near as the roads go
+                // (updateChase's asNearAsRoadsGo). Why not judge standing by its movement there: the
+                // speed is what the siren, the lamps and the API read too, and a car that does not move
+                // is not driving.
+                if (!found)
+                    car->speed = 0;
+                logRoute(unit, *car, found, microsSince(began), chased == Chased::followed);
             }
         }
         if (engaged)
@@ -543,6 +648,31 @@ void Police::update(const World& world) {
         unit.stuckAt = stuck ? std::optional(car->pose.p) : std::nullopt;
         if (cruise(world, unit, *car))
             continue;
+        // On a road off the ground (an expressway's deck, an underpass), where no street to patrol to may
+        // be reached (the deck's exits beyond the loaded roads or CRUISE.farM), the unit drives on along
+        // its own road, as placeNear sends it. Why not off duty there as on the street: a unit released
+        // behind the car after a stop on the deck vanished on the next step, where on the street and in the
+        // Web it drives off as leaving (pursuitDirector.ts endStop → release). Planned from the deck's layer
+        // already (planTo): the street goal is what cannot be reached.
+        const int layer = layerUnder(world, *car);
+        const bool offGround = layer != 0;
+        if (offGround) {
+            const auto following = Clock::now();
+            car->guide = Guidance{};
+            unit.cruiseTarget.reset();
+            const bool drives =
+                driveAlong(world, *car, heading(car->pose.yaw), layer, true) > CRUISE_ARRIVED_M;
+            if (drives) {
+                logRoute(unit, *car, true, microsSince(following), true);
+                continue;
+            }
+            // Its road ends there too (the deck's last loaded chunk): sent off after a stop, it stays as it
+            // was until LINGER or OFF_DUTY_M takes it out of view, rather than vanishing behind the car.
+            if (unit.state == State::leaving) {
+                stay();
+                continue;
+            }
+        }
         if (mayGo) {
             offDuty(world.traffic, i, "no_route");
             continue;
