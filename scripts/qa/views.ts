@@ -6,7 +6,7 @@
 //
 //   just shoot-views signals                       (the next round; the dev server: just serve-dev)
 //   pnpm exec tsx scripts/qa/views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N]
-//     [--graphics JSON]  (画質の設定を上書きして撮る、例 '{"backend":"webgl","windows":"flat"}'; --out と)
+//     [--graphics JSON]  (画質の設定を上書きして撮る、例 '{"windows":"flat"}'; --out と)
 //
 // Output: .qa/views/<name>/round-NN/<shot>.jpg + .json, run.json, contact-sheet.jpg,
 // review-template.json. The round number is the one after the last complete round; an incomplete
@@ -50,8 +50,8 @@ const flag = (name: string) => {
 };
 /**
  * --pick x,y[;x,y…]: what each shot shows at those pixels of its 1280×720 frame (a ray from the
- * camera: the meshes hit nearest first, their names and parents, the face's vertex colour, an
- * instance's index, a PLATEAU wall's `facade` attribute and feature id), written into the shot's JSON as scene.picks (P2.7-5: to tell what a shape in
+ * camera: the meshes hit nearest first, their names and parents, the face's vertex colour, a
+ * PLATEAU wall's `facade` attribute and feature id), written into the shot's JSON as scene.picks (P2.7-5: to tell what a shape in
  * a frame is before mending it). Not meant for a review round: use it with --only and --out.
  */
 const picks: Array<[number, number]> = (flag("pick") ?? "")
@@ -72,7 +72,7 @@ const base = flag("base") || process.env.QA_URL || "http://localhost:5173/tokyo-
 const fixedPort = flag("port") ? Number(flag("port")) : null;
 /**
  * --graphics JSON: graphics settings (src/graphics.ts GraphicsSettings, any subset) stored before the
- * page loads, e.g. the WebGL 2 backend or the phones' 夜の窓 単色. Not meant for a review round (the
+ * page loads, e.g. the phones' 夜の窓 単色. Not meant for a review round (the
  * table's frames are judged at the defaults): use it with --out.
  */
 const graphics = flag("graphics") ? (JSON.parse(flag("graphics")!) as Record<string, string>) : null;
@@ -190,18 +190,19 @@ async function settle(b: Browser, seconds: number, quietS = 0): Promise<Settled>
 }
 
 /**
- * Waits until the renderer has drawn new frames since now (renderer.info.render.frame moves on
+ * Waits until the game has presented new frames since now (__game.presentedFrames moves on
  * twice), so the screenshot is of the placed camera. Why: a shot of 千葉駅東口 (ref-station-east,
  * 2026-12-19/20) came out as the title screen's aerial view, with the world settled and the camera
  * placed: the canvas still held the last frame drawn before the game started drawing. Three
- * requestAnimationFrame in settle() did not catch it; the renderer's own count does. Throws after
+ * requestAnimationFrame in settle() did not catch it. Why not renderer.info.render.frame (round 5):
+ * WebGPU leaves it null, so the wait passed at once (r6 embankment shots). Throws after
  * 10 s, so the shot fails (and is shot again) instead of keeping a wrong picture.
  */
 async function waitDrawn(b: Browser): Promise<void> {
   const drawn = await evaluateWithin<boolean>(
     b,
     `(async () => {
-      const count = () => __game.renderer?.info?.render?.frame ?? null;
+      const count = () => __game.presentedFrames ?? null;
       const from = count();
       if (from === null) return true;
       const until = performance.now() + 10000;
@@ -488,6 +489,11 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
     );
     if (held.error) throw new Error(held.error);
   } else await evaluateWithin(b, "__game.debug.signals.release()");
+  // The 踏切 held in a phase (state.crossingPhase), or running on the game's clock.
+  await evaluateWithin(
+    b,
+    `__game.debug.crossings?.force(${JSON.stringify(view.state?.crossingPhase ?? null)}) ?? null`,
+  );
   const car = await evaluateWithin<Vec3>(
     b,
     "(() => { const p = __game.vehicle.position(); return { x: p.x, y: p.y, z: p.z }; })()",
@@ -696,13 +702,10 @@ async function pickAt(b: Awaited<ReturnType<typeof launch>>, at: Array<[number, 
   return evaluateWithin(
     b,
     `(async () => {
-    const src = await (await fetch(new URL("src/main.ts", location.href))).text();
-    const i = src.indexOf("deps/three.js?v=");
-    const T = await import(new URL("node_modules/.vite/" + src.slice(i, i + 24), location.href).href);
+    const T = await import(new URL("src/gpu/index.ts", location.href).href);
     const G = __game;
     return ${JSON.stringify(at)}.map(([x, y]) => {
       const rc = new T.Raycaster();
-      rc.layers.enableAll();
       rc.setFromCamera(new T.Vector2((x / 1280) * 2 - 1, -((y / 720) * 2 - 1)), G.camera);
       const hits = rc.intersectObjects(G.scene.children, true).slice(0, 6).map((hit) => {
         const names = [];
@@ -714,7 +717,7 @@ async function pickAt(b: Awaited<ReturnType<typeof launch>>, at: Array<[number, 
         const facade = fa && hit.face ? [fa.getX(hit.face.a), Math.round(fa.getY(hit.face.a) * 100) / 100] : null;
         const fid = hit.object.geometry?.attributes?._batchid ?? hit.object.geometry?.attributes?._feature_id_0;
         const featureId = fid && hit.face ? fid.getX(hit.face.a) : null;
-        return { distance: Math.round(hit.distance * 100) / 100, names: names.join("<"), colour, instance: hit.instanceId ?? null, material: hit.object.material?.type ?? null, facade, featureId };
+        return { distance: Math.round(hit.distance * 100) / 100, names: names.join("<"), colour, material: hit.object.material?.type ?? null, facade, featureId };
       });
       return { x, y, hits };
     });

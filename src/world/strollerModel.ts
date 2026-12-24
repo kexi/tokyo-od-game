@@ -1,7 +1,8 @@
-import { Mesh, type Object3D } from "../gpu";
+import { type Material, Mesh, MeshStandardMaterial, type Object3D } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
+import { wearStroller } from "./propWear";
 
 /**
  * The stroller (A 形) pushed by some of the street crowd: public/models/stroller.glb from
@@ -16,6 +17,8 @@ import { sharedDraco } from "../render/draco";
 /** Arm angles of the push pose (rotation.x of UpperArm and Forearm; negative is forward). */
 export const PUSH_UPPER_ARM = -0.3;
 export const PUSH_FOREARM = -0.8;
+/** The arms turned out at the shoulders (x 0.185) so the hands hold the handle at its ends (x 0.235). */
+export const PUSH_ROLL = 0.105;
 /** human.py: the shoulder's height, the elbow below it and the hand's centre below the elbow (m). */
 export const SHOULDER_Y = 1.4;
 export const UPPER_ARM = 0.27;
@@ -43,6 +46,9 @@ export function pushHand(upper = PUSH_UPPER_ARM, fore = PUSH_FOREARM): { y: numb
   return { y: elbowY - FOREARM_REACH * Math.cos(a), z: elbowZ - FOREARM_REACH * Math.sin(a) };
 }
 
+/** How far each hand is from the middle in the push pose (the arms PUSH_ROLL out from the shoulders). */
+export const PUSH_HAND_X = 0.185 + (UPPER_ARM + FOREARM_REACH * Math.cos(PUSH_FOREARM)) * Math.sin(PUSH_ROLL);
+
 /**
  * How far in front of a person's feet the stroller's origin is (m, world), for a height scale: the
  * hands reach pushHand().z × height, and the handle is HANDLE_BACK behind the origin. The handle's
@@ -62,7 +68,30 @@ export type StrollerModel = {
   rearWheels: [Object3D, Object3D];
 };
 
-let template: Object3D | null = null;
+/** Looks a stroller can have: one is scraped on this side, the next on that. */
+const LOOKS = 5;
+let looks: Object3D[] = [];
+let made = 0;
+
+/** The template with its own copies of the materials, worn in the places of look `turn`. */
+function lookOf(template: Object3D, turn: number): Object3D {
+  const look = template.clone(true);
+  const own = new Map<Material, Material>();
+  const worn = (m: Material): Material => {
+    if (!(m instanceof MeshStandardMaterial)) return m;
+    let copy = own.get(m);
+    if (!copy) {
+      const c = m.clone();
+      wearStroller(c, turn);
+      own.set(m, (copy = c));
+    }
+    return copy;
+  };
+  look.traverse((o) => {
+    if (o instanceof Mesh) o.material = Array.isArray(o.material) ? o.material.map(worn) : worn(o.material);
+  });
+  return look;
+}
 
 /**
  * Loads stroller.glb once. A failure is logged and leaves strollers out (hasStrollerModel false): the
@@ -82,7 +111,7 @@ export async function loadStrollerModel(): Promise<void> {
       // the retiring of a stroller left standing must never dispose it.
       o.userData.shared = true;
     });
-    template = stroller;
+    looks = Array.from({ length: LOOKS }, (_, turn) => lookOf(stroller, turn));
   } catch (error) {
     warn("stroller_load_failed", { error: String(error) });
   }
@@ -90,13 +119,13 @@ export async function loadStrollerModel(): Promise<void> {
 
 /** Whether stroller.glb has loaded (createStroller works). */
 export function hasStrollerModel(): boolean {
-  return template !== null;
+  return looks.length > 0;
 }
 
-/** A stroller of its own (sharing the template's geometry and materials). */
+/** A stroller of its own (sharing its look's geometry and materials). */
 export function createStroller(): StrollerModel {
-  if (!template) throw new Error("loadStrollerModel() has not loaded stroller.glb");
-  const object = template.clone(true);
+  if (looks.length === 0) throw new Error("loadStrollerModel() has not loaded stroller.glb");
+  const object = looks[made++ % looks.length].clone(true);
   const part = (name: string) => {
     const o = object.getObjectByName(name);
     if (!o) throw new Error(`stroller.glb has no ${name}`);

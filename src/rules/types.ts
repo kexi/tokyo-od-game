@@ -1,8 +1,9 @@
 import type { Vector3 } from "../gpu";
-import type { Route } from "../game/navigation";
+import type { Route, Turn } from "../game/navigation";
 import type { Violation, ViolationKind } from "../game/traffic";
+import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { AppliedRegulations } from "../world/regulations";
-import type { RoadGraph, RoadHit } from "../world/roads";
+import type { RoadGraph, RoadHit, Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
 
 /**
@@ -38,11 +39,20 @@ export type RuleContext = {
   limitKind: "sign" | "zone" | "statutory" | null;
   /** The car is going round a turn at a junction (signalOmission.ts isInTurn): no lane is counted. */
   isTurning: boolean;
+  /**
+   * The way the car went at the junction `seg` (driven `dir`) ends at, by the street it left on
+   * (junctionTurn.ts JunctionTurns.movementFrom); null where the streets do not tell.
+   */
+  movementFrom?: (seg: Segment, dir: 1 | -1) => Turn | null;
   /** The navigation's route and how far along it the car is (m), for 右折の準備 (第20条第3項). */
   route: Route | null;
   routeAt: number;
   /** The other vehicles the traffic drives (adopted buses and bicycles included). */
   others: readonly RuleVehicle[];
+  /** The people on foot on, or about to step onto, a crossing near the car (第38条). */
+  walkers: readonly CrosswalkWalker[];
+  /** The car's middle is on a 歩道 (PLATEAU's or the planned one) and on no street's carriageway. */
+  onPavement: boolean;
   /** When the horn last sounded (game ms; −Infinity: not yet). */
   hornAt: number;
 };
@@ -58,7 +68,13 @@ export type RuleVehicle = {
   speed: number;
   /** vehicleModels.ts kind (null: an ordinary car): "bus", "bicycle", … */
   kind: string | null;
+  /** Half its length (m); an ordinary car's where absent. */
+  half?: number;
 };
+
+/** Half an ordinary car's length (m), for a vehicle whose own is not given. */
+const OTHER_HALF_M = 2.25;
+export const halfOf = (o: RuleVehicle): number => o.half ?? OTHER_HALF_M;
 
 /** What a rule found at a step. */
 export type RuleEvent =
@@ -106,6 +122,12 @@ export const RULE_IDS = [
   "busPriority",
   "horn",
   "noCrossing",
+  "railCrossing",
+  "crosswalk",
+  "boxBlocked",
+  "tailgating",
+  "junctionYield",
+  "sidewalkDriving",
 ] as const;
 export type RuleId = (typeof RULE_IDS)[number];
 

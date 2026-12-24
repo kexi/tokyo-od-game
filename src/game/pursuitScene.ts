@@ -20,11 +20,13 @@ import { GLTFLoader } from "../gpu/gltf";
 import * as i18n from "../i18n";
 import { warn } from "../log";
 import { animateHuman, disposeHuman, type HumanModel } from "../world/human";
+import { phasePerMetre } from "../world/gait";
 import { createOfficer, dressFor, loadOfficerModels, type OfficerKind } from "../world/officer";
+import { wearBoard, wearCheckpoint, wearHeli } from "../world/propWear";
 import { leftOf } from "../world/roads";
 import type { StoryPanel } from "./arrestStory";
 import { ART_H, ART_W, drawPanel, type ArtWords } from "./storyArt";
-import type { ChoiceId, GuideStep, Tone } from "./trafficStop";
+import { OFFICER_WALK_SPEED, type ChoiceId, type GuideStep, type Tone } from "./trafficStop";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 
@@ -53,9 +55,94 @@ export const HELI = {
   speed: 50, // m/s at most
   from: 650, // m further ahead (and up) when it is called in
   arrive: 40, // m from its station: on station
+  approach: 0.6, // 1/s: the speed it wants per metre still to go
+  ease: 1.5, // 1/s: how fast its velocity turns toward that
 } as const;
 const ROTOR_HZ = 4.6; // main rotor revolutions a second (the tail turns 5× as fast)
 const SPOT_RADIUS = 7; // m: the searchlight's pool on the street
+/** A heading shorter than this (squared) is none: the helicopter keeps station along +z. */
+const STILL_HEADING_SQ = 1e-6;
+/** The police radio panel keeps this many of its latest lines. */
+const RADIO_LINES = 3;
+/**
+ * How the helicopter comes and goes (Heli.enter, leave, update): it appears `enterClimb` m above its
+ * entry point; flying off it heads `leaveReach` m on and `leaveClimb` m up, and is gone `goneM` m from
+ * where it turned. Its nose follows its flight above `noseMps` m/s, else turns to the car, and dips
+ * with speed: a radian for every `pitchMps` m/s, at most `pitchMax`.
+ */
+const HELI_FLIGHT = {
+  enterClimb: 40,
+  leaveReach: 400,
+  leaveClimb: 30,
+  goneM: 800,
+  noseMps: 8,
+  pitchMps: 250,
+  pitchMax: 0.18,
+} as const;
+/** The tail rotor turns this many times as fast as the main rotor. */
+const TAIL_ROTOR_RATIO = 5;
+/**
+ * The helicopter's lamps (emissive intensities): the red anti-collision beacon on `beaconOnMs` of
+ * every `beaconMs`, the white strobe double-flashing (on `strobeOnMs`, again from `strobeAgainMs` to
+ * `strobeAgainUntilMs`) every `strobeMs`, the navigation lamps steady, the searchlight's lens lit.
+ */
+const HELI_LAMPS = {
+  beaconMs: 1000,
+  beaconOnMs: 120,
+  beacon: 3,
+  strobeMs: 1300,
+  strobeOnMs: 60,
+  strobeAgainMs: 180,
+  strobeAgainUntilMs: 240,
+  strobe: 4,
+  nav: 1.5,
+  lens: 6,
+} as const;
+/**
+ * Where the 検問's pieces stand, `a` m along the traffic (negative: before the patrol car) and `l` m
+ * left of the centreline (Checkpoint.place, carSpot, contains): the cones' taper from the kerb in to
+ * the middle, the bar on two cones, the board, the red lamps (blinking every `lampBlinkMs`), the
+ * officer, the patrol car across the lane, and the zone a car stops in to end at the 検問.
+ */
+const CHECKPOINT_LAYOUT = {
+  taperFrom: -16,
+  taperStep: 3,
+  taperCones: 5,
+  taperKerb: 0.5,
+  taperInner: 1.4,
+  barAt: -1.8,
+  barConeNear: 0.6,
+  barConeFar: 2.4,
+  barL: 1.5,
+  barLift: 0.66,
+  signAt: -30,
+  signKerb: 0.6,
+  lampNear: -3,
+  lampFar: 6,
+  lampKerb: 0.3,
+  lampBlinkMs: 500,
+  lampOn: 3,
+  lampOff: 0.3,
+  batonNight: 4,
+  batonDay: 2,
+  officerAt: -5,
+  officerMinL: 0.8,
+  officerShare: 0.35,
+  carAt: 1.5,
+  carMinL: 1.2,
+  carShare: 0.45,
+  zoneBefore: 25,
+  zoneAfter: 4,
+  zoneInside: 1,
+  zoneOutside: 1.5,
+} as const;
+/** Where the light sits in the right hand: this far down and forward of the elbow (the forearm's frame). */
+const BATON_GRIP = { y: -0.3, z: 0.02 } as const;
+/**
+ * The officer waving the light (Checkpoint.update): the right arm forward by `armX` and out by
+ * `base` + `swing` × sin(`rate` × t) radians, the forearm bent by `forearmX`.
+ */
+const BATON_WAVE = { armX: -0.5, base: 0.75, swing: 0.55, rate: 3.2, forearmX: -0.35 } as const;
 
 type HeliParts = {
   root: Group;
@@ -80,12 +167,14 @@ export async function loadPursuitModels(): Promise<void> {
       g.scene.traverse((o) => {
         if (o instanceof Mesh) o.castShadow = true;
       });
+      wearHeli(g.materials);
       heliTemplate = g.scene;
     })
     .catch((error: unknown) => warn("heli_model_failed", { error: String(error) }));
   const props = loader
     .loadAsync(`${import.meta.env.BASE_URL}models/checkpoint.glb`)
     .then((g) => {
+      wearCheckpoint(g.materials);
       const map = new Map<string, Object3D>();
       for (const name of ["Cone", "ConeBar", "Baton", "Sign", "Lamp"]) {
         const o = g.scene.getObjectByName(name);
@@ -183,7 +272,7 @@ export function heliStation(
   out = new Vector3(),
 ): Vector3 {
   const f = new Vector3(forward.x, 0, forward.z);
-  if (f.lengthSq() < 1e-6) f.set(0, 0, 1);
+  if (f.lengthSq() < STILL_HEADING_SQ) f.set(0, 0, 1);
   f.normalize();
   const side = HELI.sway * Math.sin(t * HELI.swayRate);
   return out.set(
@@ -199,9 +288,9 @@ export function heliStation(
  */
 export function stepHeli(pos: Vector3, velocity: Vector3, desired: Vector3, dt: number): number {
   const toGo = desired.clone().sub(pos);
-  const want = toGo.clone().multiplyScalar(0.6);
+  const want = toGo.clone().multiplyScalar(HELI.approach);
   if (want.length() > HELI.speed) want.setLength(HELI.speed);
-  velocity.lerp(want, Math.min(1, dt * 1.5));
+  velocity.lerp(want, Math.min(1, dt * HELI.ease));
   pos.addScaledVector(velocity, dt);
   return desired.distanceTo(pos);
 }
@@ -267,7 +356,7 @@ class Heli {
       this.parts.root.position
         .copy(station)
         .addScaledVector(f, HELI.from)
-        .setY(station.y + 40);
+        .setY(station.y + HELI_FLIGHT.enterClimb);
       this.velocity.set(0, 0, 0);
     }
     this.state = "in";
@@ -310,8 +399,8 @@ class Heli {
     const target = car?.position ?? null;
     const isLeaving = this.state === "out" || !car;
     if (isLeaving) {
-      this.desired.copy(root.position).addScaledVector(this.away, 400);
-      this.desired.y = root.position.y + 30;
+      this.desired.copy(root.position).addScaledVector(this.away, HELI_FLIGHT.leaveReach);
+      this.desired.y = root.position.y + HELI_FLIGHT.leaveClimb;
     } else {
       const ground = groundAt(car.position.x, car.position.z) ?? car.position.y;
       heliStation(car.position, car.forward, ground, this.t, this.desired);
@@ -319,20 +408,26 @@ class Heli {
     const left = stepHeli(root.position, this.velocity, this.desired, dt);
     const isArrived = this.state === "in" && left < HELI.arrive;
     if (isArrived) this.state = "orbit";
-    const isGone = this.state === "out" && root.position.distanceTo(this.leftFrom) > 800;
+    const isGone = this.state === "out" && root.position.distanceTo(this.leftFrom) > HELI_FLIGHT.goneM;
     if (isGone) this.hide();
     // Nose along the way it flies when fast, toward the car when on station; a little nose-down with speed.
     const flat = Math.hypot(this.velocity.x, this.velocity.z);
-    const look = flat > 8 || !target ? this.velocity : target.clone().sub(root.position);
-    root.rotation.set(Math.min(0.18, flat / 250), Math.atan2(look.x, look.z), 0, "YXZ");
+    const look = flat > HELI_FLIGHT.noseMps || !target ? this.velocity : target.clone().sub(root.position);
+    const pitch = Math.min(HELI_FLIGHT.pitchMax, flat / HELI_FLIGHT.pitchMps);
+    root.rotation.set(pitch, Math.atan2(look.x, look.z), 0, "YXZ");
     // Rotors, lamps: the red anti-collision beacon about once a second, the white strobe double-flashing.
     if (this.parts.mainRotor) this.parts.mainRotor.rotation.y += dt * ROTOR_HZ * Math.PI * 2;
-    if (this.parts.tailRotor) this.parts.tailRotor.rotation.x += dt * ROTOR_HZ * 5 * Math.PI * 2;
-    const beacon = now % 1000 < 120 ? 3 : 0;
-    const strobe = now % 1300 < 60 || (now % 1300 > 180 && now % 1300 < 240) ? 4 : 0;
+    if (this.parts.tailRotor)
+      this.parts.tailRotor.rotation.x += dt * ROTOR_HZ * TAIL_ROTOR_RATIO * Math.PI * 2;
+    const L = HELI_LAMPS;
+    const beacon = now % L.beaconMs < L.beaconOnMs ? L.beacon : 0;
+    const inStrobe = now % L.strobeMs;
+    const isStrobe =
+      inStrobe < L.strobeOnMs || (inStrobe > L.strobeAgainMs && inStrobe < L.strobeAgainUntilMs);
+    const strobe = isStrobe ? L.strobe : 0;
     for (const m of this.parts.anti) m.emissiveIntensity = beacon;
     for (const m of this.parts.strobe) m.emissiveIntensity = strobe;
-    for (const m of this.parts.nav) m.emissiveIntensity = 1.5;
+    for (const m of this.parts.nav) m.emissiveIntensity = L.nav;
     this.light(target, night && this.state === "orbit", groundAt);
   }
 
@@ -342,7 +437,7 @@ class Heli {
     on: boolean,
     groundAt: (x: number, z: number) => number | null,
   ): void {
-    for (const m of this.parts.lens) m.emissiveIntensity = on ? 6 : 0;
+    for (const m of this.parts.lens) m.emissiveIntensity = on ? HELI_LAMPS.lens : 0;
     this.beam.visible = on && target !== null;
     this.spot.visible = this.beam.visible;
     if (!on || !target) return;
@@ -371,22 +466,42 @@ class Heli {
   }
 }
 
+/**
+ * The board's face (signTexture): the picture's size, the red frame's inset and line width, the
+ * characters' size, their middle, the first one's baseline and the step down to the next.
+ */
+const SIGN_ART = {
+  width: 256,
+  height: 384,
+  inset: 10,
+  frame: 14,
+  size: 92,
+  x: 128,
+  top: 120,
+  step: 104,
+} as const;
+/** The board's white ground and the red of its frame and words. */
+const SIGN_INK = { ground: "#f6f6f2", red: "#c8262c" } as const;
+/** What the board says, top to bottom: it stands in Tokyo, so it is Japanese whatever the UI's language. */
+const SIGN_WORDS = "検問中";
+
 /** The board's face: 「検問中」 as a Japanese board says it (it stands in Tokyo, it is not UI). */
 function signTexture(): CanvasTexture {
   const c = document.createElement("canvas");
-  c.width = 256;
-  c.height = 384;
+  const A = SIGN_ART;
+  c.width = A.width;
+  c.height = A.height;
   const ctx = c.getContext("2d");
   if (ctx) {
-    ctx.fillStyle = "#f6f6f2";
-    ctx.fillRect(0, 0, 256, 384);
-    ctx.strokeStyle = "#c8262c";
-    ctx.lineWidth = 14;
-    ctx.strokeRect(10, 10, 236, 364);
-    ctx.fillStyle = "#c8262c";
-    ctx.font = '900 92px "Noto Sans JP", "Hiragino Sans", sans-serif';
+    ctx.fillStyle = SIGN_INK.ground;
+    ctx.fillRect(0, 0, A.width, A.height);
+    ctx.strokeStyle = SIGN_INK.red;
+    ctx.lineWidth = A.frame;
+    ctx.strokeRect(A.inset, A.inset, A.width - 2 * A.inset, A.height - 2 * A.inset);
+    ctx.fillStyle = SIGN_INK.red;
+    ctx.font = `900 ${A.size}px "Noto Sans JP", "Hiragino Sans", sans-serif`;
     ctx.textAlign = "center";
-    for (const [i, ch] of [..."検問中"].entries()) ctx.fillText(ch, 128, 120 + i * 104);
+    for (const [i, ch] of [...SIGN_WORDS].entries()) ctx.fillText(ch, A.x, A.top + i * A.step);
   }
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;
@@ -446,31 +561,38 @@ class Checkpoint {
     // The bar's length runs along its local X: turned so X points across the lane (to the left).
     const left = leftOf(this.along, 1);
     const across = Math.atan2(-left.z, left.x);
+    const C = CHECKPOINT_LAYOUT;
     // A taper of cones from the kerb toward the middle, ending at the patrol car's nose.
-    for (let k = 0; k < 5; k++) put("Cone", -16 + k * 3, halfWidth - 0.5 - k * ((halfWidth - 1.4) / 4), 0);
-    put("Cone", -1.8, 0.6, 0);
-    put("Cone", -1.8, 2.4, 0);
-    const bar = put("ConeBar", -1.8, 1.5, across);
-    if (bar) bar.position.y += 0.66;
-    const sign = put("Sign", -30, halfWidth - 0.6, facing);
+    const taperGaps = C.taperCones - 1;
+    for (let k = 0; k < C.taperCones; k++) {
+      const l = halfWidth - C.taperKerb - k * ((halfWidth - C.taperInner) / taperGaps);
+      put("Cone", C.taperFrom + k * C.taperStep, l, 0);
+    }
+    put("Cone", C.barAt, C.barConeNear, 0);
+    put("Cone", C.barAt, C.barConeFar, 0);
+    const bar = put("ConeBar", C.barAt, C.barL, across);
+    if (bar) bar.position.y += C.barLift;
+    const sign = put("Sign", C.signAt, halfWidth - C.signKerb, facing);
     if (sign) {
       sign.traverse((o) => {
         if (!(o instanceof Mesh)) return;
         const list = [o.material].flat() as Material[];
         const mapped = list.map((m) => {
           if (m.name !== "SignFace") return m;
-          return new MeshStandardMaterial({ map: signTexture(), roughness: 0.6 });
+          const face = new MeshStandardMaterial({ map: signTexture(), roughness: 0.6 });
+          wearBoard(face);
+          return face;
         });
         o.material = Array.isArray(o.material) ? mapped : mapped[0];
       });
     }
-    for (const a of [-3, 6]) put("Lamp", a, halfWidth - 0.3, facing);
+    for (const a of [C.lampNear, C.lampFar]) put("Lamp", a, halfWidth - C.lampKerb, facing);
     const lit = ownMaterials(this.group, ["LampRed", "BatonLight"]);
     this.lamps = lit.get("LampRed") ?? [];
     // The officer: the traffic dress (vest, white cap cover), facing the cars that come.
     const officer = createOfficer("foot", dressFor(month, true));
     if (officer) {
-      const p = this.point(-5, Math.max(0.8, halfWidth * 0.35));
+      const p = this.point(C.officerAt, Math.max(C.officerMinL, halfWidth * C.officerShare));
       officer.root.position.set(p.x, groundAt(p.x, p.z) ?? p.y, p.z);
       officer.root.rotation.y = facing;
       this.group.add(officer.root);
@@ -478,7 +600,7 @@ class Checkpoint {
       const baton = props?.get("Baton")?.clone(true) ?? null;
       if (baton) {
         // Held in the right hand, the light pointing on along the forearm.
-        baton.position.set(0, -0.3, 0.02);
+        baton.position.set(0, BATON_GRIP.y, BATON_GRIP.z);
         baton.rotation.set(Math.PI, 0, 0);
         officer.forearms[0].add(baton);
         this.baton = baton;
@@ -495,7 +617,8 @@ class Checkpoint {
 
   /** Where the patrol car stands across the lane, and its heading. */
   carSpot(): { at: Vector3; yaw: number } {
-    const at = this.point(1.5, Math.max(1.2, this.halfWidth * 0.45));
+    const C = CHECKPOINT_LAYOUT;
+    const at = this.point(C.carAt, Math.max(C.carMinL, this.halfWidth * C.carShare));
     const side = leftOf(this.along, 1);
     return { at, yaw: Math.atan2(side.x, side.z) };
   }
@@ -506,7 +629,8 @@ class Checkpoint {
     const d = p.clone().sub(this.at);
     const a = d.dot(this.along);
     const l = d.dot(leftOf(this.along, 1));
-    return a > -25 && a < 4 && l > -1 && l < this.halfWidth + 1.5;
+    const C = CHECKPOINT_LAYOUT;
+    return a > -C.zoneBefore && a < C.zoneAfter && l > -C.zoneInside && l < this.halfWidth + C.zoneOutside;
   }
 
   officerPosition(): Vector3 | null {
@@ -520,12 +644,14 @@ class Checkpoint {
     if (o) {
       animateHuman(o, 0, 0, false);
       // Waving the light: the right arm swings out and up across the body and back.
-      o.arms[0].rotation.set(-0.5, 0, -(0.75 + 0.55 * Math.sin(this.t * 3.2)));
-      o.forearms[0].rotation.set(-0.35, 0, 0);
+      const W = BATON_WAVE;
+      o.arms[0].rotation.set(W.armX, 0, -(W.base + W.swing * Math.sin(this.t * W.rate)));
+      o.forearms[0].rotation.set(W.forearmX, 0, 0);
     }
-    const blink = Math.floor(now / 500) % 2 === 0;
-    for (const m of this.lamps) m.emissiveIntensity = blink ? 3 : 0.3;
-    for (const m of this.lights) m.emissiveIntensity = night ? 4 : 2;
+    const C = CHECKPOINT_LAYOUT;
+    const blink = Math.floor(now / C.lampBlinkMs) % 2 === 0;
+    for (const m of this.lamps) m.emissiveIntensity = blink ? C.lampOn : C.lampOff;
+    for (const m of this.lights) m.emissiveIntensity = night ? C.batonNight : C.batonDay;
     if (this.baton) this.baton.visible = true;
   }
 
@@ -548,6 +674,15 @@ class Checkpoint {
     retireObject(this.group);
   }
 }
+
+/** The officer's walk counts as there within this many metres of where it heads. */
+const WALK_THERE_M = 0.01;
+/**
+ * The officer at the window (StopOfficer.update): the body bent toward it by `lean` (rad, about x), and
+ * while writing the ticket the right arm and forearm (`armR`, `forearmR`) and the left (`armL`,
+ * `forearmL`) turned about x to hold up the pad.
+ */
+const AT_WINDOW = { lean: 0.12, armR: -0.7, forearmR: -1.2, armL: -0.5, forearmL: -1.3 } as const;
 
 /** The officer of the roadside stop: out of the patrol car, along the car's right, to the window. */
 class StopOfficer {
@@ -604,16 +739,16 @@ class StopOfficer {
     if (!m || this.state === "gone") return;
     const isWalking = this.state === "walk" || this.state === "back";
     if (isWalking) {
-      this.walked = Math.min(this.length, this.walked + dt * 1.3);
+      this.walked = Math.min(this.length, this.walked + dt * OFFICER_WALK_SPEED);
       const k = this.length > 0 ? this.walked / this.length : 1;
       const p = this.from.clone().lerp(this.to, k);
       p.y = groundAt(p.x, p.z) ?? p.y;
       m.root.position.copy(p);
       const dir = this.to.clone().sub(this.from);
       m.root.rotation.y = Math.atan2(dir.x, dir.z);
-      this.phase += dt * 5.2;
-      animateHuman(m, this.phase, 1.3, false);
-      const isThere = this.walked >= this.length - 0.01;
+      this.phase += dt * OFFICER_WALK_SPEED * phasePerMetre(OFFICER_WALK_SPEED);
+      animateHuman(m, this.phase, OFFICER_WALK_SPEED, false);
+      const isThere = this.walked >= this.length - WALK_THERE_M;
       if (isThere && this.state === "walk") {
         this.state = "stand";
         m.root.rotation.y = this.faceYaw;
@@ -623,12 +758,12 @@ class StopOfficer {
     }
     animateHuman(m, 0, 0, false);
     // At the window: a little bent toward it; writing, the right hand comes up with the pad.
-    m.body.rotation.x = 0.12;
+    m.body.rotation.x = AT_WINDOW.lean;
     if (writing) {
-      m.arms[0].rotation.set(-0.7, 0, 0);
-      m.forearms[0].rotation.set(-1.2, 0, 0);
-      m.arms[1].rotation.set(-0.5, 0, 0);
-      m.forearms[1].rotation.set(-1.3, 0, 0);
+      m.arms[0].rotation.set(AT_WINDOW.armR, 0, 0);
+      m.forearms[0].rotation.set(AT_WINDOW.forearmR, 0, 0);
+      m.arms[1].rotation.set(AT_WINDOW.armL, 0, 0);
+      m.forearms[1].rotation.set(AT_WINDOW.forearmL, 0, 0);
     }
   }
 
@@ -650,6 +785,37 @@ class StopOfficer {
 
 /** The camera shots of the roadside stop. */
 export type Shot = "patrol" | "walk" | "window" | null;
+/**
+ * Where each shot's camera stands in the player's car's frame (x its left, y up, z forward; m) and what
+ * it looks at. patrol: from just behind the car, backing off `drift` m/s, at the patrol car `aimUp` m up
+ * (none: the point `none…` in the car's frame). walk: ahead of the car on its right, at the officer
+ * `aimUp` m up. window: out on the right, at the point `mix` of the way from the window (`window…`) to the
+ * officer's head (`headUp` m up; none: `none…`).
+ */
+const SHOT_PATROL = {
+  x: -0.7,
+  y: 1.45,
+  z: -3.1,
+  drift: 0.15,
+  aimUp: 0.9,
+  noneX: 0,
+  noneY: 1,
+  noneZ: -10,
+} as const;
+const SHOT_WALK = { x: -2.7, y: 1.55, z: 4.4, aimUp: 1.3, noneX: -1.2, noneY: 1.2, noneZ: -2 } as const;
+const SHOT_WINDOW = {
+  x: -3.6,
+  y: 1.7,
+  z: 2.2,
+  windowX: -0.85,
+  windowY: 1.15,
+  windowZ: 0.3,
+  headUp: 1.55,
+  noneX: -1.6,
+  noneY: 1.6,
+  noneZ: 0.3,
+  mix: 0.5,
+} as const;
 export type ShotSubjects = {
   car: Vector3;
   carQuat: Quaternion;
@@ -723,21 +889,30 @@ export class PursuitScene {
       new Vector3(x, y, z).applyQuaternion(s.carQuat).add(s.car);
     const t = (performance.now() - this.shotStart) / 1000;
     if (this.shot === "patrol") {
-      const eye = local(-0.7, 1.45, -3.1 - t * 0.15);
+      const P = SHOT_PATROL;
+      const eye = local(P.x, P.y, P.z - t * P.drift);
       camera.position.copy(eye);
-      camera.lookAt(s.patrol ? s.patrol.clone().add(new Vector3(0, 0.9, 0)) : local(0, 1, -10));
+      camera.lookAt(
+        s.patrol ? s.patrol.clone().add(new Vector3(0, P.aimUp, 0)) : local(P.noneX, P.noneY, P.noneZ),
+      );
       return true;
     }
     if (this.shot === "walk") {
-      camera.position.copy(local(-2.7, 1.55, 4.4));
-      const at = s.officer ? s.officer.clone().add(new Vector3(0, 1.3, 0)) : local(-1.2, 1.2, -2);
+      const W = SHOT_WALK;
+      camera.position.copy(local(W.x, W.y, W.z));
+      const at = s.officer
+        ? s.officer.clone().add(new Vector3(0, W.aimUp, 0))
+        : local(W.noneX, W.noneY, W.noneZ);
       camera.lookAt(at);
       return true;
     }
-    const window = local(-0.85, 1.15, 0.3);
-    const head = s.officer ? s.officer.clone().add(new Vector3(0, 1.55, 0)) : local(-1.6, 1.6, 0.3);
-    camera.position.copy(local(-3.6, 1.7, 2.2));
-    camera.lookAt(window.lerp(head, 0.5));
+    const V = SHOT_WINDOW;
+    const window = local(V.windowX, V.windowY, V.windowZ);
+    const head = s.officer
+      ? s.officer.clone().add(new Vector3(0, V.headUp, 0))
+      : local(V.noneX, V.noneY, V.noneZ);
+    camera.position.copy(local(V.x, V.y, V.z));
+    camera.lookAt(window.lerp(head, V.mix));
     return true;
   }
 
@@ -818,7 +993,7 @@ export class PursuitScene {
     const li = document.createElement("li");
     li.textContent = line;
     p.radioList.append(li);
-    while (p.radioList.children.length > 3) p.radioList.firstElementChild?.remove();
+    while (p.radioList.children.length > RADIO_LINES) p.radioList.firstElementChild?.remove();
   }
 
   // ---------- the story ----------

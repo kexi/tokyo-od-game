@@ -92,6 +92,8 @@ export function storeysOf(facts: BuildingFacts): number {
 
 /** The zones 東京都屋外広告物条例施行規則 caps at 33 m (指定区域 are not known to the game). */
 const CAPPED_ZONES = new Set<string>(["第1種住居地域", "第2種住居地域", "準住居地域"]);
+/** The zones a 屋上広告 stands in (rooftopAssumptions.ts BILLBOARD_ON). */
+const SIGN_ZONES = new Set<string>(["商業地域", "近隣商業地域"]);
 
 /** Whether a 屋上広告 of the part's height may stand on a roof `tallM` up in `zone`. */
 export function mayCarryRoofSign(tallM: number, zone: string): boolean {
@@ -140,7 +142,7 @@ export function rooftopRule(
   const acSmall = isAcOnRoof && !isLargeAc ? banks(AC_FLOOR_M2.value.small, AC_MOST.value.small) : 0;
 
   const zone = ZONES[facts.zone] ?? "";
-  const isSignZone = zone === "商業地域" || zone === "近隣商業地域";
+  const isSignZone = SIGN_ZONES.has(zone);
   const isSignHeight = facts.tallM >= BILLBOARD_ON.value.from && facts.tallM <= BILLBOARD_ON.value.to;
   const billboard =
     isSignZone && isSignHeight && mayCarryRoofSign(facts.tallM, zone) && random(3) < share.billboard;

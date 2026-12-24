@@ -1,6 +1,15 @@
+#include "Entrance.hpp"
+#include "EntranceRules.hpp"
 #include "FacadeRules.hpp"
 #include "Geometry.hpp"
+#include "GuideArt.hpp"
 #include "KerbsideRules.hpp"
+#include "OrbisRules.hpp"
+#include "PolePosters.hpp"
+#include "PursuitScene.hpp"
+#include "Rooftops.hpp"
+#include "Signboards.hpp"
+#include <chrono>
 #include <functional>
 
 namespace tokyo {
@@ -10,12 +19,33 @@ struct Material {
     Surface kind = Matte;
     int tex = 0;
 };
+// A street tree's vertex (the model's second UV, TREE_MARKS) for Drive.metal: a leaf card keeps its
+// turn to fall in w (leafFrom ... 1) and a grey of its shade, which the tree's season colours
+// (objectsFor); wood is -1 and the fine twigs -2 in w, both in the bark's colour. Why a grey: the
+// former green ground muddied the cherry's white and the ginkgo's yellow. The pit (TREE_MARKS.pit)
+// is not imported. Why the grey and the gain in the encoded space: lit opens albedo by pow 2.2.
+F4 treeMark(F2 marks) {
+    namespace trees = rules::trees;
+    const auto [order, shade] = std::pair{double(marks.x), double(marks.y)};
+    const bool leaf = order >= trees::leafFrom / 2;
+    if (leaf) {
+        const float grey =
+            float(std::pow((shade * trees::leafRange + trees::leafLeast) * trees::leafGain, 1 / 2.2));
+        return {grey, grey, grey, float(order)};
+    }
+    const bool twig = order <= trees::twigMark / 2 && order > (trees::pitMark + trees::twigMark) / 2;
+    return rgb(0x675244, twig ? -2.f : -1.f);
+}
+// The 検問's board's layer (GuideArt.cpp paintCheckpointSign), which checkpoint.glb's SignFace shows.
+const string checkpointSign = "checkpoint-sign";
 class Import {
     Assets& assets;
     string file;
     Bytes data;
     Glb model;
     std::map<int, Material> materials;
+    // The colours a dress puts on materials by name (officer.ts dressColour), over the file's own.
+    std::map<string, F4> dye;
     Material material(int index) {
         if (index < 0)
             return {};
@@ -39,7 +69,42 @@ class Import {
         }
         const string name = source.value("name", "");
         const bool vehicle = file == "models/car.glb" || file == "models/truck10t.glb";
-        if (name == "GuideFace") {
+        // The officers keep their own cloth (officer.ts: the file's materials, recoloured by dress only).
+        // Why not the pedestrians' names below: police.glb's Shirt, Pants and Skin are the uniform's, and
+        // a Clothing shirt would take the instance's tint.
+        const bool uniformed = file == "models/police.glb" || file == "models/police_rider.glb";
+        if (uniformed) {
+            if (dye.contains(name))
+                m.color = dye.at(name);
+            materials[index] = m;
+            return m;
+        }
+        // The helicopter's and the 検問's lamps, lit by the instance's lights (Drive.metal propLamp) in their
+        // emissive colour; the board's face shows its painted layer.
+        const bool stage3 = file == "models/police_heli.glb" || file == "models/checkpoint.glb";
+        const auto lamp = stage3 ? propLampOf(name) : std::nullopt;
+        if (lamp) {
+            m.kind = *lamp;
+            const auto& glow = arrayOf(source, "emissiveFactor");
+            if (glow.size() >= 3)
+                for (int i = 0; i < 3; ++i)
+                    m.color[i] = std::pow(glow[i].get<float>(), 1 / 2.2f);
+            materials[index] = m;
+            return m;
+        }
+        // The board's face lit as any painted part. Why not Sign, as the 予告看板 and the guide boards: their
+        // sheeting glows a little at night (Drive.metal), and pursuitScene.ts gives the board a plain
+        // material with the picture as its map and no emissive.
+        if (stage3 && name == "SignFace") {
+            m.kind = Matte;
+            m.color = rgb(0xffffff);
+            m.tex = assets.textures.find(checkpointSign);
+            materials[index] = m;
+            return m;
+        }
+        // The 予告看板's face prints like a guide board's: retroreflective sheeting with a little glow at
+        // night (orbis.ts's emissiveIntensity 0.18, Drive.metal's Sign).
+        if (name == "GuideFace" || (name == "SignFace" && file == "models/orbis.glb")) {
             m.kind = Sign;
             m.color = rgb(0xffffff);
         } else if (name == "Paint" && vehicle)
@@ -52,6 +117,11 @@ class Import {
             m.kind = BlinkerL;
         else if (name == "IndicatorR")
             m.kind = BlinkerR;
+        // The police models' 赤色の警光灯 halves (vehicleModels.ts beacons: BeaconL… and BeaconR…).
+        else if (name.starts_with("BeaconL"))
+            m.kind = BeaconL;
+        else if (name.starts_with("BeaconR"))
+            m.kind = BeaconR;
         else if (name == "Reverse")
             m.kind = ReverseLight;
         else if (name == "StreetTree")
@@ -88,6 +158,10 @@ class Import {
             else if (name.starts_with("Tint") || name == "StreetsideSigns")
                 m.kind = StreetPaint;
         }
+        // Every material of the rooftop parts takes its building's shade (rooftops.ts shadeOf), as the
+        // Web's one vertex-coloured material does; the instance's tint carries it (Geometry.cpp rooftops).
+        if (file == "models/rooftop_parts.glb")
+            m.kind = StreetPaint;
         if (file == "models/cockpit.glb") {
             m.kind = Cabin;
             if (name.starts_with("Gauge_") || name == "Needle")
@@ -113,6 +187,18 @@ class Import {
         }
         materials[index] = m;
         return m;
+    }
+    // pursuitScene.ts Heli.update and Checkpoint.update: which emissiveIntensity each lamp material takes.
+    static std::optional<Surface> propLampOf(const string& name) {
+        if (name == "AntiCollision" || name == "LampRed" || name == "BatonLight")
+            return PropLampX;
+        if (name == "Strobe")
+            return PropLampY;
+        if (name == "NavRed" || name == "NavGreen")
+            return PropLampZ;
+        if (name == "SearchLens")
+            return PropLampW;
+        return std::nullopt;
     }
     void add(Mesh& parentMesh, int index, Mat parent, bool taxi, int level) {
         if (level > 32)
@@ -152,17 +238,17 @@ class Import {
                 continue;
             const auto base = uint32_t(mesh.vertices.size());
             for (const auto& vertex : source.vertices) {
-                const F3 p = transform(matrix, vertex.pos);
-                F3 n = xyz(simd_mul(matrix, extend(vertex.normal, 0)));
+                // A one-skin body bent into the pose being baked (body.ts), in its own space.
+                const auto [local, normal] =
+                    bending ? pursuit::bend(*bending, vertex.pos, vertex.normal, vertex.marks)
+                            : std::pair{vertex.pos, vertex.normal};
+                const F3 p = transform(matrix, local);
+                F3 n = xyz(simd_mul(matrix, extend(normal, 0)));
                 if (simd_length_squared(n) < 1e-6f)
                     n = F3{0, 1, 0};
                 F4 color = m.color;
-                if (m.kind == Foliage) {
-                    const auto [order, shade] = std::pair{vertex.marks.x, vertex.marks.y};
-                    color = order < .02f
-                                ? rgb(0x675244, -1.f)
-                                : F4{shade * .7f + .27f, shade * .75f + .32f, shade * .61f + .21f, order};
-                }
+                if (m.kind == Foliage)
+                    color = treeMark(vertex.marks);
                 mesh.vertices.push_back({p, simd_normalize(n), color, vertex.uv, m.kind, uint32_t(m.tex)});
             }
             for (auto i : source.indices)
@@ -173,6 +259,31 @@ class Import {
   public:
     Import(Assets& store, const fs::path& root, string path)
         : assets(store), file(std::move(path)), data(readBytes(root / file)), model(data) {}
+    // While set, the parts imported are bent into this pose (officer.ts BODIES).
+    std::optional<pursuit::BodyRows> bending;
+    // Recolours the materials named for the parts imported from now on.
+    void dress(std::map<string, F4> colours) {
+        dye = std::move(colours);
+        materials.clear();
+    }
+    // The scene's extras (police.glb: its dresses and colours).
+    const Json& extras() const {
+        static const Json none = Json::object();
+        const auto& scene = model.doc.at("scenes").at(model.doc.value("scene", 0));
+        return scene.contains("extras") ? scene.at("extras") : none;
+    }
+    // A node as the Web clones and puts it (pursuitScene.ts put): without its own place and turn, which the
+    // caller gives; that place is kept as the part's pivot (Materials::pivots).
+    void bare(const string& out, const string& name) {
+        const int index = model.find(name);
+        const auto& node = model.doc.at("nodes").at(index);
+        const Mat own = model.matrix(node);
+        assets.textures.pivots[out] = xyz(own.columns[3]);
+        auto& mesh = assets.models[out];
+        add(mesh, index, simd_inverse(own), false, 0);
+        if (mesh.empty())
+            throw std::runtime_error("Model has no triangles " + name);
+    }
     void part(const string& out, const string& name, bool taxi = false) {
         auto& mesh = assets.models[out];
         add(mesh, model.find(name), matrix_identity_float4x4, taxi, 0);
@@ -190,10 +301,153 @@ class Import {
 int Assets::addImage(const string& name, std::span<const uint8_t> data) {
     if (textures.ids.contains(name))
         return textures.ids.at(name);
+    return addImage(name, decodeImage(data, 512));
+}
+int Assets::addImage(const string& name, Picture picture) {
     const int index = int(images.size());
-    images.push_back(decodeImage(data, 512));
+    images.push_back(std::move(picture));
     textures.ids[name] = index;
     return index;
+}
+namespace {
+// The stripes of an ETC gate's bar as a layer: the region over and over down a square. Why not stretched
+// over the whole layer as the other pictures: a bar is 7 cm of 512 rows, and from 20 m the mipmap those
+// ask for takes the stripes along it for one grey.
+Picture stackedStripes(const Picture& sheet, const std::array<int, 4>& px) {
+    const auto [x, y, w, h] = px;
+    Picture stack{w, w, Bytes(size_t(w) * size_t(w) * 4)};
+    const size_t row = size_t(w) * 4;
+    for (int line = 0; line < w; ++line) {
+        const auto from = size_t((y + line % h) * sheet.width + x) * 4;
+        std::copy_n(sheet.rgba.begin() + ptrdiff_t(from), row,
+                    stack.rgba.begin() + ptrdiff_t(size_t(line) * row));
+    }
+    return cropImage(stack, {0, 0, w, w}, 512);
+}
+// The bar 1 m long out along +x from its hinge, one row of the stripes on every side: entrance::barPose
+// gives it its length. A sign's surface, so the stripes show at night (the Web lets them glow a little).
+Mesh gateBar(uint32_t layer) {
+    using namespace rules::entrance;
+    constexpr float y = shape_barUp * .5f, z = shape_barAlong * .5f;
+    constexpr auto region = sheetRegions[size_t(entrance::Art::BarStripes)].px;
+    // The part of the stripes' length an end shows, as wide as the bar is there.
+    constexpr float end = shape_barAlong / bar_maxLengthM;
+    constexpr float inset = 1.f / 512, rows = float(region[3]) / float(region[2]);
+    Mesh mesh;
+    const auto face = [&](F3 topLeft, F3 topRight, F3 bottomRight, F3 bottomLeft, F3 normal, float span) {
+        mesh.quad(topLeft, topRight, bottomRight, bottomLeft, rgb(0xffffff), Sign, normal, layer);
+        const float left = inset, right = span - inset, top = inset, bottom = rows - inset;
+        const std::array<F2, 4> uv{{{left, top}, {right, top}, {right, bottom}, {left, bottom}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
+    };
+    face(F3{0, y, z}, F3{1, y, z}, F3{1, -y, z}, F3{0, -y, z}, F3{0, 0, 1}, 1);
+    face(F3{1, y, -z}, F3{0, y, -z}, F3{0, -y, -z}, F3{1, -y, -z}, F3{0, 0, -1}, 1);
+    face(F3{0, y, -z}, F3{1, y, -z}, F3{1, y, z}, F3{0, y, z}, F3{0, 1, 0}, 1);
+    face(F3{0, -y, z}, F3{1, -y, z}, F3{1, -y, -z}, F3{0, -y, -z}, F3{0, -1, 0}, 1);
+    face(F3{1, y, z}, F3{1, y, -z}, F3{1, -y, -z}, F3{1, -y, z}, F3{1, 0, 0}, end);
+    face(F3{0, y, -z}, F3{0, y, z}, F3{0, -y, z}, F3{0, -y, -z}, F3{-1, 0, 0}, end);
+    return mesh;
+}
+} // namespace
+namespace {
+// An officer standing, model `model` (the rigid parts and the legs' body standing), its upper body waving the
+// light in pursuit::wavePoses poses when `waves` (`<model>-upper-<pose>`, the 検問's), and when `stops` what
+// the roadside stop draws (pursuitScene.ts StopOfficer): the rigid parts alone (`<model>-rigid`), the upper
+// body standing and writing the ticket (`<model>-upper-stand`, `-upper-write`), and both bodies in
+// pursuit::walkPoses poses of the walk (`<model>-walk-<pose>`). `shown`: the parts officer.ts shownParts
+// gives, the bodies bent (body.ts).
+void bakeOfficer(Import& file, const string& model, const vector<string>& shown, bool waves, bool stops) {
+    using namespace pursuit::rules;
+    const auto isBody = [](const string& part) {
+        return std::ranges::find(OFFICER_BODIES, part) != std::end(OFFICER_BODIES);
+    };
+    std::optional<string> upper, lower;
+    for (const auto& part : shown) {
+        const bool body = isBody(part);
+        // The trunk that carries the arms waves; the legs' body stands.
+        const bool arms = body && part.starts_with("Upper");
+        if (arms) {
+            upper = part;
+            continue;
+        }
+        if (body)
+            lower = part;
+        file.bending = body ? std::optional(pursuit::rowsOf(pursuit::standing())) : std::nullopt;
+        file.part(model, part);
+        if (!body && stops)
+            file.part(model + "-rigid", part);
+    }
+    if (!upper || !lower)
+        throw std::runtime_error("The officer's model has no upper or no lower body for " + model);
+    const auto bent = [&](const string& out, const string& part, const pursuit::BodyPose& pose) {
+        file.bending = pursuit::rowsOf(pose);
+        file.part(out, part);
+    };
+    if (waves)
+        for (int pose = 0; pose < pursuit::wavePoses; ++pose)
+            bent(model + "-upper-" + std::to_string(pose), *upper, pursuit::waving(pursuit::wavePhase(pose)));
+    if (!stops) {
+        file.bending.reset();
+        return;
+    }
+    bent(model + "-upper-stand", *upper, pursuit::standing());
+    bent(model + "-upper-write", *upper, pursuit::writing());
+    for (int pose = 0; pose < pursuit::walkPoses; ++pose) {
+        const auto walk = pursuit::walking(pursuit::walkPhase(pose));
+        const string out = model + "-walk-" + std::to_string(pose);
+        bent(out, *lower, walk);
+        bent(out, *upper, walk);
+    }
+    file.bending.reset();
+}
+// One of the officer's dresses (officer.ts createOfficer, model `officer-<dress>`): the parts police.glb's
+// extras list for it, the cloth recoloured (dressColour). The 検問's dresses wave the light (`waves`), the
+// roadside stop's walk up to the window (`stops`).
+void loadOfficer(Import& police, pursuit::Dress dress, bool waves, bool stops) {
+    using namespace pursuit::rules;
+    const auto& extras = police.extras().at("police");
+    const auto& colours = extras.at("colors");
+    const auto colour = [&](const char* key) {
+        return rgb(unsigned(std::stoul(colours.at(key).get<string>().substr(1), nullptr, 16)));
+    };
+    std::map<string, F4> dye;
+    if (dress == pursuit::Dress::summer) {
+        dye["Shirt"] = colour("summerShirt");
+        dye["Pants"] = colour("summerTrousers");
+    }
+    if (dress != pursuit::Dress::traffic)
+        dye["Hands"] = colour("skin");
+    police.dress(std::move(dye));
+    vector<string> shown(std::begin(OFFICER_BASE_FOOT), std::end(OFFICER_BASE_FOOT));
+    for (const auto& part : extras.at("variants").at(pursuit::name(dress)).at("show"))
+        shown.push_back(part.get<string>());
+    bakeOfficer(police, string("officer-") + pursuit::name(dress), shown, waves, stops);
+}
+} // namespace
+// 段階 3 (pursuitScene.ts loadPursuitModels): the helicopter's parts to turn apart, the 検問's pieces as the
+// Web clones them, the board's face, the officer in the 交通整理 and 夏服 dresses with the light, and the
+// roadside stop's officer in the 地域 dress and the 白バイ's rider (police_rider.glb, the 乗車服 as it is:
+// officer.ts dresses the foot officer only). Before the guide boards' pages (firstGuide), which would write
+// over the board's layer.
+void Assets::loadStageThree(Assets& assets, const fs::path& root) {
+    assets.addImage(checkpointSign, paintCheckpointSign());
+    Import heli(assets, root, "models/police_heli.glb");
+    for (const string part : {"Body", "MainRotor", "TailRotor", "Searchlight"})
+        heli.bare("heli" + part, part);
+    Import props(assets, root, "models/checkpoint.glb");
+    for (const string part : {"Cone", "ConeBar", "Sign", "Lamp", "Baton"})
+        props.bare("checkpoint" + part, part);
+    Import police(assets, root, "models/police.glb");
+    // dressFor gives the 検問 交通整理 or 夏服, the roadside stop 地域 or 夏服: the 夏服 serves both, and
+    // each dress bakes only the poses of the scenes that wear it.
+    loadOfficer(police, pursuit::Dress::traffic, true, false);
+    loadOfficer(police, pursuit::Dress::summer, true, true);
+    loadOfficer(police, pursuit::Dress::patrol, false, true);
+    Import rider(assets, root, "models/police_rider.glb");
+    using namespace pursuit::rules;
+    bakeOfficer(rider, "officer-rider", {std::begin(OFFICER_BASE_RIDER), std::end(OFFICER_BASE_RIDER)}, false,
+                true);
 }
 Assets::Assets(const Catalog& catalog) {
     const auto& root = catalog.root;
@@ -207,7 +461,7 @@ Assets::Assets(const Catalog& catalog) {
     load("wear", "road/textures/marking_wear.png");
     for (const string name : district::textures) {
         const string prefix = "buildings/textures/facade_" + name;
-        load(name, prefix + ".png");
+        load(name, prefix + ".jpg");
         // Facades are opaque. Packing the window mask in alpha makes a
         // single sample sufficient in the city, mirror and reflection passes.
         const auto mask = decodeImage(readBytes(root / "assets" / (prefix + "_mask.png")), 512);
@@ -219,6 +473,33 @@ Assets::Assets(const Catalog& catalog) {
     }
     for (const auto& [key, path] : catalog.street.faces)
         load(key, path);
+    // The pictures at a 都市高速 entrance, a layer each. Why not the sheet as one layer, with the Web's
+    // UVs: a layer is 512 px square, which would leave the board 「はいっちゃだめ」 284 px across and bring
+    // its neighbours in over the 16 px between them, 4 px there.
+    {
+        using namespace rules::entrance;
+        const auto sheet = decodeImage(readBytes(root / "assets/expressway/entrance/entrance.png"));
+        if (sheet.width != sheet_width || sheet.height != sheet_height)
+            throw std::runtime_error("The entrance sheet's size changed");
+        const auto& stripes = sheetRegions[size_t(entrance::Art::BarStripes)];
+        for (const auto& region : sheetRegions)
+            addImage(region.name, &region == &stripes ? stackedStripes(sheet, region.px)
+                                                      : cropImage(sheet, region.px, 512));
+    }
+    // The made-up chains' art, a page each in the chains' order (ChainSpots.hpp page), before the guide
+    // signs' pages, which follow firstGuide.
+    if (!catalog.chains.brands.empty()) {
+        const auto sheet = decodeImage(readBytes(root / "assets/chainspots/textures/chainspots.png"));
+        for (size_t row = 0; row < catalog.chains.brands.size(); ++row)
+            addImage("chain:" + std::to_string(row), chain::page(sheet, catalog.chains.sheet, int(row)));
+    }
+    // The 袖看板's faces, a few to a page (Signboards.hpp page), before the guide signs' pages too. At full
+    // size: a page takes the faces' own pixels, not the sheet squeezed to 512 px.
+    if (!catalog.signShops.kinds.empty()) {
+        const auto sheet = decodeImage(readBytes(root / "assets/signboards/textures/signboards.png"));
+        for (int i = 0; i < signboard::pageCount(catalog.signShops); ++i)
+            addImage(signboard::pageName(i), signboard::page(sheet, catalog.signShops, i));
+    }
     textures.cabin = readCabin(root);
     Import car(*this, root, "models/car.glb");
     car.part("car", "CarHi");
@@ -230,8 +511,13 @@ Assets::Assets(const Catalog& catalog) {
     for (const auto& l : catalog.landmarks)
         Import(*this, root, l.model).part(l.model, l.node);
     Import trees(*this, root, "models/street_trees.glb");
-    for (const string tree : {"Round0", "Vase0", "Umbrella0", "Cone0", "Small0", "Round2", "Vase2", "Small2"})
-        trees.part(tree, tree);
+    // Every crown at the near and the far level. Why not the Web's middle level too: the Mac picks a
+    // level once, when the scene is built (Builder::trees), by the distance from the city's centre.
+    for (size_t form = 0; form < std::size(rules::trees::formNames); ++form)
+        for (const int level : {0, 2}) {
+            const auto node = season::treeNode(season::Form(form), level);
+            trees.part(node, node);
+        }
     Import signals(*this, root, "models/signals.glb");
     signals.part("signal", "SignalHead");
     signals.part("lamp", "SignalLamp");
@@ -251,6 +537,28 @@ Assets::Assets(const Catalog& catalog) {
     lens("pedGo", "ped_go");
     textures.vehicle = catalog.street.vehicle;
     textures.walking = catalog.street.walking;
+    // 電柱: the near parts by what every pole carries and what only some do, and the far one alone
+    // (UtilityPoles.cpp, src/world/utilityPoles.ts). Why not "pole": the signal post holds that name.
+    Import utility(*this, root, "models/utility_pole.glb");
+    for (const string part : {"PoleBody", "PoleHardware", "PoleInsulators"})
+        utility.part("utilityPole", part);
+    utility.part("utilityPoleBand", "PoleBand");
+    utility.part("utilityPoleTransformer", "PoleTransformer");
+    utility.part("utilityPoleClosure", "PoleClosure");
+    utility.part(poles::farModel, "PoleFar");
+    // The 貼り紙 and はり札 (PolePosters.cpp): every face of the sheet a layer, before the guide boards'
+    // pages, which overwrite the layers from firstGuide on. Why not two faces to a layer (the atlas is
+    // 512 px square, a flyer 256 × 384): the atlas repeats and mipmaps, and a face would take its
+    // neighbour's colours and see-through texels in along the edge they share. 24 layers, about 33 MB.
+    {
+        const auto sheet = decodeImage(readBytes(root / "assets/poles/textures/posters.png"));
+        for (int i = 0; i < poles::paperFaces; ++i)
+            addImage(poles::layerName(poles::PosterForm::Paper, i),
+                     poles::posterFace(sheet, poles::PosterForm::Paper, i));
+        for (int i = 0; i < poles::plateFaces; ++i)
+            addImage(poles::layerName(poles::PosterForm::Plate, i),
+                     poles::posterFace(sheet, poles::PosterForm::Plate, i));
+    }
     Import human(*this, root, "models/human.glb");
     for (const string name : {"Head", "Torso", "HairShort"})
         human.part("human", name);
@@ -260,11 +568,22 @@ Assets::Assets(const Catalog& catalog) {
         for (const string name : {"Thigh", "Shin"})
             human.part("leg" + side, name + side);
     }
-    for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "cockpit", "motorbike"})
+    for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "police_unmarked",
+                               "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
+    {
+        // The 段階 3 bake (the officers' poses above all) timed alone: models_ready gives counts only.
+        const auto began = std::chrono::steady_clock::now();
+        const size_t before = models.size();
+        loadStageThree(*this, root);
+        log("pursuit_models_baked", {{"models", models.size() - before},
+                                     {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                        std::chrono::steady_clock::now() - began)
+                                                        .count()}});
+    }
     Import guide(*this, root, "models/guide_signs.glb");
-    for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuideBoard"})
+    for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuidePost", "GuideBoard"})
         guide.part(member, member);
     textures.panel = std::move(models.extract("GuideBoard").mapped());
     Import street(*this, root, "models/kerbside.glb");
@@ -295,6 +614,28 @@ Assets::Assets(const Catalog& catalog) {
     }
     for (const string face : {"VendingDisplayA", "VendingDisplayB"})
         street.part(face, face);
+    Import roofs(*this, root, "models/rooftop_parts.glb");
+    for (const auto& part : rooftop::PARTS)
+        roofs.part(rooftop::modelOf(part), string(part.node));
+    // オービス (Orbis.cpp lays them out): before firstGuide, as the 予告看板's face adds a layer.
+    Import orbis(*this, root, "models/orbis.glb");
+    const std::pair<orbis::Part, const char*> orbisParts[] = {
+        {orbis::Part::Pole, "GantryPole"},   {orbis::Part::Beam, "GantryBeam"},
+        {orbis::Part::Post, "GantryPost"},   {orbis::Part::Unit, "LaneUnit"},
+        {orbis::Part::PolePost, "PolePost"}, {orbis::Part::Sign, "WarningSign"}};
+    for (const auto& [part, node] : orbisParts)
+        orbis.part(orbis::modelName(part), node);
+    orbis.part(orbis::lensModel, "StrobeLens");
+    // The 可搬式 unit (orbis.ts loadPortableModel): its tripod and case, and its window in the unit's frame.
+    Import portableOrbis(*this, root, "models/portable_orbis.glb");
+    portableOrbis.part(orbis::modelName(orbis::Part::Portable), "PortableUnit");
+    portableOrbis.part(orbis::portableLensModel, "PortableLens");
+    // The strobe window is a light with the instance's tint for its colour (objectsFor), as a signal's lens.
+    for (const char* lens : {orbis::lensModel, orbis::portableLensModel})
+        for (auto& v : models.at(lens).vertices) {
+            v.kind = Light;
+            v.texture = 0;
+        }
     textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
@@ -304,6 +645,7 @@ Assets::Assets(const Catalog& catalog) {
         const float x = .76f * side;
         arrow.quad(F3{0, 0, 0}, F3{x, 0, -.55f}, F3{x, 0, -.20f}, F3{0, 0, .35f}, color, Guide);
     }
+    models["gateBar"] = gateBar(uint32_t(textures.find(entrance::layerName(entrance::Art::BarStripes))));
     log("models_ready", {{"textures", images.size()}, {"models", models.size()}});
 }
 
@@ -331,7 +673,8 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
     auto body = car.body();
     const bool bus = car.model == "bus" || car.model == "truck10t" || car.model == "ambulance" ||
-                     car.model == "police_patrol" || car.model == "motorbike";
+                     car.model == "police_patrol" || car.model == "police_unmarked" ||
+                     car.model == "police_shirobai" || car.model == "motorbike";
     if (bus)
         body = simd_mul(pose(car.p, car.height, car.yaw), car.tilt());
     if (interior) {
@@ -361,6 +704,17 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
         list["wheel"].push_back({simd_mul(hub, rotate(wheel.spin, F3{1, 0, 0}))});
     }
 }
+// The tint of a Light vertex that shows `colour` (0xRRGGBB) on the screen as the Web's untonemapped material
+// shows it: Drive.metal's lit() emits tint² × LIGHT_EMISSION, so each channel is √(c^2.2 / LIGHT_EMISSION)
+// (0x2a0909 rests at about 0.07 red). For the オービス's strobe windows, at rest and lit (04-3).
+// Why not the colour itself, as a signal lens's: lit() would emit 0x2a0909 at 0.11 linear red, a glowing red
+// at night where the Web's window is dark. Why not touch the shader: surroundings() (the mirror and the
+// reflections' cube) adds tint × 3 instead, so there the window shows brighter (0.2 linear red), on a few
+// pixels; the signal lamps' tints share both terms as they are.
+F4 lightTint(const orbis::Linear& colour) {
+    const auto channel = [](float c) { return std::sqrt(c / orbis::rules::LIGHT_EMISSION); };
+    return {channel(colour[0]), channel(colour[1]), channel(colour[2]), 1};
+}
 } // namespace
 
 const string& Placement::modelAt(float hour) const {
@@ -373,22 +727,109 @@ const string& Placement::modelAt(float hour) const {
     return stand ? covered : model;
 }
 
-void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
-                const Materials& materials) {
-    objects.clear();
-    const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
-    for (const auto& prop : scene.props) {
-        if (squared(eye - prop.p) > prop.range * prop.range)
+Object dressed(const Placement& tree, float day) {
+    // For every tree when TreeDresses::refresh sees another scene or day (the renderers), else on each
+    // call without dresses (the checks, inspect). Why not baked into the scene: a new date would build
+    // the whole scene again; a tree's leaves are a dozen keys at most (knowledge/street-trees.md).
+    const auto leaves = season::leavesOn(tree.tree->leaf, day, tree.look);
+    const float own = season::ownShade(tree.look);
+    // Drive.metal opens a colour by pow 2.2: the Web's linear colour goes in closed.
+    const auto closed = [&](float v) { return std::pow(std::max(v * own, 0.f), 1 / 2.2f); };
+    auto object = tree.object;
+    object.tint = {closed(leaves.colour.x), closed(leaves.colour.y), closed(leaves.colour.z), leaves.share};
+    // Drive.metal's folded(): lights.x hides the fine twigs among the leaves, as the Web's TWIGS_UNDER.
+    object.lights.x = leaves.share >= float(rules::trees::twigsUnder) ? 1.f : 0.f;
+    return object;
+}
+
+void TreeDresses::refresh(const Scene& next, float today) {
+    const bool current = scene == next.serial && day == today;
+    if (current)
+        return;
+    const TraceSpan span("tree_dresses");
+    const auto started = std::chrono::steady_clock::now();
+    scene = next.serial;
+    day = today;
+    dress.assign(next.props.size(), {});
+    int trees = 0;
+    for (size_t i = 0; i < next.props.size(); ++i) {
+        if (!next.props[i].tree)
             continue;
-        const bool tree = prop.model.starts_with("Round") || prop.model.starts_with("Vase") ||
-                          prop.model.starts_with("Umbrella") || prop.model.starts_with("Small");
+        const auto object = dressed(next.props[i], today);
+        dress[i] = {object.tint, object.lights};
+        ++trees;
+    }
+    log("tree_dresses", {{"treesDressed", trees},
+                         {"dayOfYear", int(today)},
+                         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                            std::chrono::steady_clock::now() - started)
+                                            .count()}});
+}
+Object TreeDresses::of(size_t prop, const Placement& tree) const {
+    auto object = tree.object;
+    std::tie(object.tint, object.lights) = dress.at(prop);
+    return object;
+}
+
+void objectsFor(Instances& objects, const Scene& scene, const City& city, const Frame& frame,
+                const Materials& materials, TreeDresses* dresses) {
+    objects.clear();
+    if (dresses)
+        dresses->refresh(scene, frame.day);
+    const auto eye = Point{frame.camera.eye.x, frame.camera.eye.z};
+    // The group of the model the previous 電柱 or other non-tree prop drew. Props of one model come in
+    // runs (Geometry.cpp lays the 電柱 out a model at a time), so most props reuse it. Why not look every
+    // prop up in the map: with the far 電柱 that was 1,300 and more string-keyed searches a frame, most
+    // of what the poles added to the CPU's frame (knowledge/utility-poles.md).
+    const string* runModel = nullptr;
+    std::pmr::vector<Object>* group = nullptr;
+    for (size_t index = 0; index < scene.props.size(); ++index) {
+        const auto& prop = scene.props[index];
+        const float gap = squared(eye - prop.p);
+        const bool outside = gap > prop.range * prop.range || gap < prop.from * prop.from;
+        if (outside)
+            continue;
+        const bool tree = prop.tree.has_value();
         if (tree && frame.showCar && !frame.cockpit &&
             frame.camera.eye.y < prop.object.transform.columns[3].y + prop.radius + 3) {
             const auto line = nearest(prop.p, eye, frame.car.p);
             if (distance(prop.p, line) < clamp(prop.radius * .29f, 1.35f, 4.f))
                 continue;
         }
-        objects[prop.modelAt(frame.hour)].push_back(prop.object);
+        if (tree) {
+            objects[prop.model].push_back(dresses ? dresses->of(index, prop) : dressed(prop, frame.day));
+            continue;
+        }
+        const bool sameRun = runModel && prop.model == *runModel;
+        if (!sameRun) {
+            runModel = &prop.model;
+            // Placement::modelAt depends on the model and the hour alone, both fixed for the run.
+            group = &objects[prop.modelAt(frame.hour)];
+        }
+        group->push_back(prop.object);
+    }
+    // The rooftop parts within their reach (rooftops.ts ROOFTOP_LOD at the full setting): a cell's batch
+    // passed over whole when it is out of reach and taken whole when it is in, each part's group looked
+    // up once.
+    std::array<std::pmr::vector<Object>*, rooftop::partCount> roofGroups{};
+    for (const auto& batch : scene.rooftops) {
+        const float gap = distance(eye, batch.center);
+        if (gap > batch.reach + batch.radius)
+            continue;
+        auto*& group = roofGroups[size_t(batch.part)];
+        if (!group)
+            group = &objects[batch.model];
+        const bool isWhole = gap + batch.radius < batch.reach;
+        if (isWhole) {
+            group->insert(group->end(), batch.objects.begin(), batch.objects.end());
+            continue;
+        }
+        const float reach = batch.reach * batch.reach;
+        for (const auto& object : batch.objects) {
+            const Point at{object.transform.columns[3].x, object.transform.columns[3].z};
+            if (squared(eye - at) < reach)
+                group->push_back(object);
+        }
     }
     if (frame.showCar)
         addCar(objects, frame.car, frame.cockpit ? &frame : nullptr, materials.joints);
@@ -408,6 +849,32 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     for (const auto& person : frame.walkers) {
         if (distance(eye, person.p) > 175)
             continue;
+        // An officer: the dress standing, its upper body in the baked pose of the wave and the light in the
+        // hand of that same pose (pursuitScene.ts Checkpoint: the light rides the forearm).
+        if (person.wave >= 0) {
+            const auto m = pose(person.p, person.height, person.yaw);
+            objects[person.model].push_back({m});
+            objects[person.model + "-upper-" + std::to_string(person.wave)].push_back({m});
+            const auto rows = pursuit::rowsOf(pursuit::waving(pursuit::wavePhase(person.wave)));
+            objects["checkpointBaton"].push_back(
+                {simd_mul(m, pursuit::batonFrame(rows)), person.tint, F4{person.glow, 0, 0, 0}});
+            continue;
+        }
+        // The roadside stop's officer (pursuitScene.ts StopOfficer): walking, the rigid parts and both bodies
+        // in the walk's baked pose; standing at the window, bent toward it (the body's rotation.x about the
+        // feet), the upper body standing or writing the ticket.
+        if (person.model.starts_with("officer-")) {
+            auto m = pose(person.p, person.height, person.yaw);
+            if (person.walk >= 0) {
+                objects[person.model + "-rigid"].push_back({m});
+                objects[person.model + "-walk-" + std::to_string(person.walk)].push_back({m});
+                continue;
+            }
+            m = simd_mul(m, rotate(person.lean, F3{1, 0, 0}));
+            objects[person.model].push_back({m});
+            objects[person.model + (person.writing ? "-upper-write" : "-upper-stand")].push_back({m});
+            continue;
+        }
         const float s = person.scale;
         auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
         const bool riding = person.model == "bicycle";
@@ -423,7 +890,7 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
                                        simd_mul(rotate(angle, F3{1, 0, 0}), translate(F3{0, -y, 0})));
                 objects[name + side].push_back({simd_mul(m, matrix), person.tint});
             };
-            limb("arm", 1.4f, riding ? -.95f : -swing * .75f);
+            limb("arm", 1.4f, riding ? -.95f : -swing * walkArmShare);
             limb("leg", .86f, riding ? swing * .45f - .3f : swing);
         }
     }
@@ -446,7 +913,61 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         objects[model].push_back(
             {simd_mul(head.transform, translate(F3{lens.x, lens.y, lens.z})), rgb(lens.color)});
     }
+    for (const auto& prop : frame.props) {
+        const Point at{prop.transform.columns[3].x, prop.transform.columns[3].z};
+        // As far as the traffic's cars.
+        if (squared(eye - at) < 490 * 490)
+            objects[prop.model].push_back({prop.transform, prop.tint, prop.lights});
+    }
+    if (frame.heli) {
+        // pursuitScene.ts Heli.update: the main rotor turns about its mast (y), the tail rotor about its hub
+        // (x), and at night the searchlight is turned to the car (lookAt: its +Z toward the target).
+        const auto& h = *frame.heli;
+        const auto on = [&](const string& part, Mat turn) {
+            const F3 at = materials.pivots.contains(part) ? materials.pivots.at(part) : F3{};
+            objects[part].push_back(
+                {simd_mul(h.body, simd_mul(translate(at), turn)), F4{1, 1, 1, 1}, h.lights});
+        };
+        objects["heliBody"].push_back({h.body, F4{1, 1, 1, 1}, h.lights});
+        on("heliMainRotor", yaw(h.mainRotor));
+        on("heliTailRotor", rotate(h.tailRotor, F3{1, 0, 0}));
+        Mat aim = matrix_identity_float4x4;
+        if (h.searchlight) {
+            const F3 at =
+                materials.pivots.contains("heliSearchlight") ? materials.pivots.at("heliSearchlight") : F3{};
+            const F3 lamp = transform(h.body, at);
+            const F3 to = simd_normalize(*h.searchlight - lamp);
+            // The turn in the body's frame that takes the lamp's +Z onto the way to the car.
+            const F3 local = simd_normalize(xyz(simd_mul(simd_inverse(h.body), extend(to, 0))));
+            aim = simd_matrix4x4(simd_quaternion(F3{0, 0, 1}, local));
+        }
+        on("heliSearchlight", aim);
+    }
+    // The オービス's strobe windows at rest (orbis.ts LENS_REST), as far as a signal's lamp; a lit one in its
+    // flash's colour (orbis.ts update). Found by the device's id and the lane, not the strobe's index, so a
+    // City built again while one flashes lights the same window.
+    const F4 restTint = lightTint(orbis::linear(orbis::rules::LENS_REST));
+    for (const auto& strobe : city.orbis.layout.strobes) {
+        if (squared(eye - strobe.p) > 420 * 420)
+            continue;
+        const auto* site = city.orbis.site(strobe.site);
+        const auto id = site ? site->id : std::int64_t(0);
+        const auto lit = std::ranges::find_if(frame.flashes, [&](const orbis::Flash& f) {
+            return site && f.site == id && f.lane == strobe.lane;
+        });
+        const bool isLit = lit != frame.flashes.end();
+        const F4 tint = isLit ? lightTint(orbis::strobeColour(lit->t)) : restTint;
+        const char* lens = strobe.portable ? orbis::portableLensModel : orbis::lensModel;
+        objects[lens].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), tint});
+    }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});
+    for (const auto& transform : frame.gateBars) {
+        const Point hinge{transform.columns[3].x, transform.columns[3].z};
+        // As far as a signal's lamp.
+        const bool near = squared(eye - hinge) <= 420 * 420;
+        if (near)
+            objects["gateBar"].push_back({transform});
+    }
 }
 } // namespace tokyo

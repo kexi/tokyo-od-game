@@ -70,8 +70,15 @@ struct Size {
 Size chainLevel(int width, int height, int level);
 // The chain level the prefilter writes for a mode (its MODES divisor): 0 for 1/2, 1 for 1/4.
 int firstLevel(const BloomMode& mode);
-// The full-screen passes between the city and the resolve: the chain and the compose, which always runs.
-int postPasses(const BloomMode& mode);
+// The chain level the lamps' ghosts mirror (bloom.ts: levels[min(GHOST_LEVEL, levels − 1)] of the
+// mode's own run): 2 for 高 (1/8), 3 for 低 (1/16). -1 for a mode without a chain.
+int ghostLevel(const BloomMode& mode);
+// The ghost level of the chained mode whose prefilter writes firstLevel, or -1 if none does.
+int ghostLevelFrom(int firstLevel);
+// The full-screen passes between the city and the resolve: the sun's probe (always, so the compose
+// never reads a stale reading), the chain, the isolation of the lamps' ghosts when there are any, and
+// the compose, which always runs.
+int postPasses(const BloomMode& mode, bool ghosts);
 
 using rules::optics::BlurMode;
 inline constexpr int blurModeCount = int(std::size(rules::optics::blurModes));
@@ -97,6 +104,45 @@ std::optional<F2> vanishingPoint(const Camera& camera, const Pose& car, int widt
 Blur blurFor(const Frame& frame, int width, int height);
 // {active, radial, swing, focus: [u, v] or null} as the API reports it (state.optics, capture).
 Json describe(const Blur& blur);
+
+using rules::optics::FlareMode;
+inline constexpr int flareModeCount = int(std::size(rules::optics::flareModes));
+const FlareMode& flareMode(int index);
+// The option's index in the 画質 row, or -1 if no option has that name.
+int flareIndex(std::string_view name);
+bool flareOn(int index);
+// lensFlare.ts update: the share of the way the measured visibility moves towards this frame's reading
+// after dt seconds, min(1, dt / SETTLE_S). 0 for no time, 1 from SETTLE_S on.
+float flareSettle(float dt);
+// lensFlare.ts flareStrength: 0–1 from what the probe saw, the sun's elevation (degrees) and the rain.
+float flareStrength(float visibility, float elevation, float overcast);
+// lensFlare.ts sunOnScreen: where a direction lands on the picture (uv from the top left), and whether
+// it is in front of the eye and within the picture.
+struct SunOnScreen {
+    F2 uv{};
+    bool inView = false;
+};
+SunOnScreen sunOnScreen(F3 direction, const Camera& camera, int width, int height);
+// What the flare does this frame (lensFlare.ts update), from the CPU's values only: how much of the
+// sun is seen is measured on the GPU (the sunProbe pass) and multiplies cap there.
+struct Flare {
+    bool inView = false;   // 画質 あり, the sun above −1° and on the picture: the probe measures it
+    std::optional<F2> sun; // the sun in screen uv (origin top left) when in view
+    F2 ring{};             // the probe's ring of taps (TAP_RING × the probe's radius) in uv, x and y
+    float cap = 0;         // flareStrength(1, elevation, rain): the flare's strength for a sun seen whole
+    float ghosts = 0;      // the lamps' ghosts (LAMP_GHOSTS at night); 0 with the flare or the bloom off
+};
+// From the sun's direction and elevation (degrees), the rain, the night (1 − daylight, as the bloom's),
+// the camera and the settings. bloomOn: 光のにじみ has a chain (the lamps' ghosts are drawn from it).
+Flare flare(F3 sun, float elevation, float rain, float night, const Camera& camera, int width, int height,
+            bool on, bool bloomOn);
+Flare flareFor(const Frame& frame, int width, int height);
+// {inView, sunUv: [u, v] or null, cap, ghosts} as the API reports it (state.optics, capture).
+Json describe(const Flare& flare);
+// The direction to look along so that the sun lands near uv (origin top left) in a picture of that
+// vertical field of view (degrees) and aspect: the sun's heading turned and its elevation lowered by
+// the angles to that uv (the checks' views; the two angles are taken apart, so it is near, not exact).
+F3 facingSunAt(F3 sun, F2 uv, float fov, float aspect);
 } // namespace optics
 
 // The compose, chain and resolve passes' parameters: the MSL struct Optics in Drive.metal, field for field.
@@ -108,13 +154,79 @@ struct OpticsUniforms {
     float scale = 1;         // the share of the light above the threshold the chain carries (Optics.cpp)
     F4 blur{.5f, .5f, 0, 0}; // the blur's focus u, v (screen uv, top left), radial, swing (optics::Blur)
     F4 motion{1, 0, 0, 0};   // aspect (w / h), taps (0: no blur), sharp within, full from (motionBlur.ts)
+    // The lens flare (lensFlare.ts) and the lamps' ghosts (bloom.ts), the tables as rules.
+    F4 sun{.5f, .5f, 0, 0}; // the sun's u, v (screen uv, top left), the probe's ring in uv x, y
+    F4 flare{};             // in view (0 / 1), cap, the lamps' ghosts, TAP_COUNT
+    F4 halo{};              // HALO_RADIUS, HALO_WIDTH, HALO_SPLIT, HALO_GAIN
+    F4 burst{};             // BURST_SPIKES, BURST_PHASE, BURST_SHARPNESS, BURST_GAIN
+    F4 fine{};              // BURST_FINE, BURST_FINE_PHASE, BURST_FINE_SHARPNESS, BURST_FINE_SHARE
+    F4 reach{};             // BURST_CORE, BURST_REACH, HEX_COS, HEX_SIN
+    F4 burstTint{};         // BURST_TINT
+    F4 shape{};             // GHOST_SOFT, GHOST_RIM_FROM, GHOST_CENTRE, GHOST_GAIN
+    F4 isolation{};         // ISOLATION_STEP, ISOLATION_FROM, ISOLATION_FULL, GHOST_FADE
+    F4 ghostPlace[7]{};     // GHOSTS: at, radius, gain, hex (0 / 1)
+    F4 ghostTint[7]{};      // GHOSTS: tint
+    F4 lampTaps[4]{};       // LAMP_GHOST_TAPS: scale, tint
+    F4 settle{1, 0, 0, 0};  // Frame::flareSettle, DRAW_FROM, EXPOSURE_FLOOR
 };
-static_assert(sizeof(OpticsUniforms) == 64 && offsetof(OpticsUniforms, strength) == 16 &&
+static_assert(std::size(rules::optics::flare::GHOSTS) == 7 &&
+                  std::size(rules::optics::ghosts::LAMP_GHOST_TAPS) == 4,
+              "Drive.metal's struct Optics holds 7 ghosts and 4 lamp ghost taps");
+static_assert(sizeof(OpticsUniforms) == 512 && offsetof(OpticsUniforms, strength) == 16 &&
               offsetof(OpticsUniforms, cap) == 20 && offsetof(OpticsUniforms, halfMax) == 24 &&
               offsetof(OpticsUniforms, scale) == 28 && offsetof(OpticsUniforms, blur) == 32 &&
-              offsetof(OpticsUniforms, motion) == 48);
+              offsetof(OpticsUniforms, motion) == 48 && offsetof(OpticsUniforms, sun) == 64 &&
+              offsetof(OpticsUniforms, isolation) == 192 && offsetof(OpticsUniforms, ghostPlace) == 208 &&
+              offsetof(OpticsUniforms, ghostTint) == 320 && offsetof(OpticsUniforms, lampTaps) == 432 &&
+              offsetof(OpticsUniforms, settle) == 496);
 // The frame's parameters at the size it is drawn: the blur's focus and aspect depend on it.
 OpticsUniforms opticsFor(const Frame& frame, int width, int height);
+
+namespace far {
+// The far lights' shader parameters: the MSL struct FarLights in Drive.metal, field for field. Every
+// rule goes through here, so the shader holds no copy of the Web's values.
+struct LightUniforms {
+    F4 phase{};         // FarFrame::phase
+    F4 flow{};          // fill of the streets and the expressways, lit, reach
+    F4 near{};          // the player's x and z, NEAR_FADE from and to
+    F4 motion{};        // JITTER, 1 / FILL_BAND, FACING_EDGE, FAR_FADE
+    F4 glare{};         // GLARE_RADIUS head and tail, LAMP_RADIANCE head and tail
+    F4 warm{};          // LAMP_LOOK warm, dimmest
+    F4 cool{};          // LAMP_LOOK cool, brightest
+    F4 red{};           // LAMP_LOOK red, LEAST_SHOWN
+    F4 point{};         // POINT minPx and leastDim, PULL share and leastM
+    F4 haze{};          // Haze, LIGHT_FLOOR
+    F4 curve{};         // the Earth's: curveDrop a metre off, 0 without the far ground
+    simd_uint4 cars{};  // CAR_CYCLE, EXPRESSWAY_KIND, ENDS first and last
+    simd_uint4 pcg{};   // PCG_MULTIPLIER, PCG_INCREMENT, PCG_WORD, PCG_OUT_SHIFT
+    simd_uint4 shift{}; // PCG_SHIFT, PCG_SHIFT_BASE
+};
+static_assert(sizeof(LightUniforms) == 224 && offsetof(LightUniforms, glare) == 64 &&
+              offsetof(LightUniforms, point) == 128 && offsetof(LightUniforms, cars) == 176);
+// The slots go to the shader as laid: SLOT_INFO's places are the MSL struct FarSlot's, field for field.
+static_assert(rule::SLOT_FLOATS == 13 && rule::SLOT_seed == 9 && rule::SLOT_slot == 10 &&
+              rule::SLOT_ends == 11 && rule::SLOT_kind == 12);
+// `curved`: over the far ground, which sinks by the Earth's curve, the lights sink with it.
+LightUniforms uniformsFor(const Layout& layout, const FarFrame& frame, bool raining, bool curved);
+// The far ground's own shader parameters, FarPlace in Drive.metal field for field (the Web's constants come
+// as shaderPrefix's #defines): what of the city's own it leaves empty and rises round.
+struct GroundUniforms {
+    F4 centre{}; // the city's centre x and z, where the carpet starts and is whole
+    F4 own{};    // NearGround's cell and reach, the Earth's curve
+};
+static_assert(sizeof(GroundUniforms) == 32);
+GroundUniforms groundUniforms(Point centre);
+// The far ground's and the haze's constants as #defines before Drive.metal: the Web's own
+// (groundShaderPrefix), a z15 tile's width for the glow's patches, and the air every lit pixel is seen
+// through over the far ground, AIR_CLEAR and AIR_RAIN: hazeFor's extinction, scale height and ground
+// height and the reach the linear floor ends at. The very numbers the lights shine through, so a light and
+// the ground by it fade alike.
+string shaderPrefix();
+// Which of them a frame takes (Globals.controls.w): 0 the old thick fog, which hides where the city's own
+// ground ends when there is no far one; 1 clear, 2 rain. Why not the numbers in the globals: they are full
+// at the 224 bytes that keep the culling's views 256 apart (Cull.metal).
+float airIndex(bool ground, bool raining);
+} // namespace far
 
 // Statistics of a rectangle of an 8-bit picture (display values), for the capture's measure.
 struct Measure {

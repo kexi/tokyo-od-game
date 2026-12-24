@@ -1,0 +1,22 @@
+# The loading screens (起動・スタート・移動) keep the Web's wording and times (arrival.ts, i18n/ja.ts).
+# After AtlasRules.cmake, whose atlas_text reads one sentence of ja.ts.
+read_rules(arrivalRules game/arrival)
+set(header "#pragma once\nnamespace tokyo::arrival {\n")
+foreach(key ARRIVAL_TIMEOUT_MS FADE_MS)
+    # TypeScript's digit separator (20_000) is C++'s apostrophe.
+    string(REGEX MATCH "const ${key} = ([0-9][0-9_]*);" found "${arrivalRules}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from arrival")
+    endif()
+    string(REPLACE "_" "" value "${CMAKE_MATCH_1}")
+    string(APPEND header "inline constexpr int ${key} = ${value};\n")
+endforeach()
+string(APPEND header "namespace text {\n")
+foreach(key arrival.warp arrival.start arrival.stage.roads arrival.stage.town arrival.stage.install loading.renderer)
+    atlas_text(text "${key}")
+    string(REPLACE "." "_" name "${key}")
+    string(APPEND header "inline constexpr char ${name}[] = R\"t(${text})t\";\n")
+endforeach()
+string(APPEND header "}\n}\n")
+file(WRITE "${CMAKE_BINARY_DIR}/LoadingRules.in" "${header}")
+configure_file("${CMAKE_BINARY_DIR}/LoadingRules.in" "${CMAKE_BINARY_DIR}/LoadingRules.hpp" COPYONLY)

@@ -29,11 +29,6 @@ uint32_t idSeed(std::string_view id) {
     return seed ? seed : 1;
 }
 
-double draw(uint32_t seed, uint32_t salt) {
-    uint32_t h = seed * 0x9e3779b1u ^ salt * 0x85ebca77u;
-    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
-    return double(h ^ (h >> 13)) / 4294967296.;
-}
 std::string_view trim(std::string_view value) {
     constexpr auto spaces = " \t\r\n\f\v";
     const auto start = value.find_first_not_of(spaces);
@@ -75,6 +70,11 @@ float storeyHeight(float height, unsigned count) {
     return plausible ? clamp(floor, STOREY_DRAWN_M[0], STOREY_DRAWN_M[1]) : TEXTURE_STOREY_M;
 }
 } // namespace
+double draw(uint32_t seed, uint32_t salt) {
+    uint32_t h = seed * 0x9e3779b1u ^ salt * 0x85ebca77u;
+    h = (h ^ (h >> 15)) * 0x2c1b3c6du;
+    return double(h ^ (h >> 13)) / 4294967296.;
+}
 
 void readRecord(Building& building, const Json& batch, size_t id) {
     const auto text = [&](const char* name) -> std::string_view {
@@ -85,7 +85,10 @@ void readRecord(Building& building, const Json& batch, size_t id) {
     Record record;
     building.canopy = text(classKey).find("無壁舎") != string::npos;
     record.seed = idSeed(text(idKey));
-    record.zone = zoneOf(trim(text(zoneKey)));
+    const auto zone = trim(text(zoneKey));
+    record.zone = zoneOf(zone);
+    const auto listed = std::find(std::begin(zones), std::end(zones), zone);
+    record.zoneIndex = listed == std::end(zones) ? 0 : uint8_t(listed - std::begin(zones));
     const auto label = trim(text(usageKey));
     for (const auto& rule : usages) {
         const bool match = rule.label == label;
@@ -122,9 +125,14 @@ Facade select(const Record& record, float height, double styleDraw, double shopD
         commercial || record.zone == Zone::unknown ? UNKNOWN_SHOP_COMMERCIAL : UNKNOWN_SHOP_ELSEWHERE;
     return {style, styleUse[style], tall && !quiet && shopDraw < chance * styleChance, storey};
 }
+std::array<float, 3> wallTone(uint32_t seed) {
+    const float k = .80f + random01(seed) * .27f;
+    return {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f)};
+}
 Facade facade(const Building& b) {
     const uint32_t seed = b.record.seed ? b.record.seed : seedAt(b.box.center());
-    return select(b.record, b.top - b.bottom, draw(seed, 0x51), draw(seed, 0x5a0));
+    const float height = b.surveyedHeight > 0 ? b.surveyedHeight : b.top - b.bottom;
+    return select(b.record, height, draw(seed, 0x51), draw(seed, 0x5a0));
 }
 Illumination lighting(float hour, bool dayOff) {
     const double h = std::isfinite(hour) ? double(hour) - 24 * std::floor(double(hour) / 24) : 0;
@@ -137,5 +145,24 @@ Illumination lighting(float hour, bool dayOff) {
     };
     return {{rate(officeHours), rate(homeHours), rate(mixedHours), rate(worksHours)},
             float(share(shopHours))};
+}
+bool isShopOpen(size_t kind, double hour, bool dayOff, double shift) {
+    const auto& k = shopKinds[std::min(kind, std::size(shopKinds) - 1)];
+    const bool isAlwaysOpen = k.closes - k.opens >= 24;
+    if (isAlwaysOpen)
+        return true;
+    const bool isClosedToday = dayOff && k.closedOnDaysOff;
+    if (isClosedToday)
+        return false;
+    const double opens = k.opens + shift, closes = k.closes + shift;
+    const bool isBeforeOpening = hour < opens;
+    const double h = isBeforeOpening ? hour + 24 : hour;
+    return h >= opens && h < closes;
+}
+std::optional<size_t> shopKind(std::string_view name) {
+    for (size_t i = 0; i < std::size(shopKinds); ++i)
+        if (shopKinds[i].name == name)
+            return i;
+    return std::nullopt;
 }
 } // namespace tokyo::district

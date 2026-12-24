@@ -150,6 +150,11 @@ export const StateSchema = z.strictObject({
    * moment of a change: into the night flash, or its way out), then hold the step there.
    */
   signalClockToChange: z.boolean().optional(),
+  /**
+   * Every 踏切 held in this phase of its cycle (levelCrossingCycle.ts forceCrossingPhase): the arms
+   * down and the lamps flashing for `closed`. Without it, the crossings run on the game's clock.
+   */
+  crossingPhase: z.enum(["open", "alarm", "closing", "closed", "opening"]).optional(),
 });
 export type ViewState = z.infer<typeof StateSchema>;
 
@@ -332,6 +337,17 @@ export const SessionSchema = z.strictObject({
   /** More URL parameters (expressway: "" for ?expressway). */
   params: z.record(z.string(), z.string()).optional(),
   hide: HideSchema.optional(),
+  /**
+   * The Mac's shots of this session need the ground to the horizon: a capture drawn without its whole
+   * ring (a recording made before it) fails instead of passing in the old fog. The Web's runner ignores
+   * it: the page fetches its own.
+   */
+  farGround: z.boolean().optional(),
+  /**
+   * And the far skyline (PLATEAU's coarse tiles to 20 km) over that ground: a capture drawn without a tile
+   * of it fails. Likewise ignored by the Web's runner.
+   */
+  farSkyline: z.boolean().optional(),
   views: z.array(ViewSchema).min(1),
 });
 export type Session = z.infer<typeof SessionSchema>;

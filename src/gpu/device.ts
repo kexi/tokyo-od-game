@@ -2,7 +2,7 @@ import { warn } from "../log";
 import { BufferGeometry } from "./geometry";
 import { Images, unpackRows } from "./images";
 import { Color, Frustum, Matrix4, Vector2, Vector3 } from "./math";
-import { HalfFloatType, Material, RenderTarget, Texture } from "./material";
+import { HalfFloatType, Material, NoBlending, RenderTarget, Texture } from "./material";
 import {
   Camera,
   DirectionalLight,
@@ -11,22 +11,41 @@ import {
   LineSegments,
   Mesh,
   Scene,
+  Sprite,
   type Object3D,
 } from "./scene";
+import type { OcclusionQuery } from "./occlusion";
 import { Pipelines, type DrawState, type Surface } from "./pipelines";
 import type { PassKind } from "./program";
 import { DRAW_BYTES, drawData, FRAME_FLOATS, frameData, setPassCamera } from "./uniforms";
 import { Vertices } from "./vertices";
 import { ACESFilmicToneMapping, type Node, type ToneMapping } from "./shader";
 
+/**
+ * What a later pass into the same target still needs of this one, beside its picture (the resolved
+ * texture, always written): the multisampled colour, to draw over it, and the depth, to test against.
+ * Why ask: a tile-based GPU (Apple's, a phone's) holds both in its own memory during a pass, and each
+ * one kept is written out to main memory and read back by the next: at 4 samples of half-float
+ * colour and 32-bit depth, 48 bytes a pixel each way.
+ */
+export type Keep = { readonly samples: boolean; readonly depth: boolean };
+export const KEEP_ALL: Keep = { samples: true, depth: true };
+export const KEEP_SAMPLES: Keep = { samples: true, depth: false };
+/** For a full-screen pass that reads the depth before anything is drawn over the picture. */
+export const KEEP_DEPTH: Keep = { samples: false, depth: true };
+/** The last pass into its target. */
+export const KEEP_PICTURE: Keep = { samples: false, depth: false };
+
 export class QuadMesh extends Mesh<BufferGeometry, Material> {
   readonly camera = new Camera();
+  /** The sun whose shadow map, as it was last drawn, the pass reads (shader.ts sunVisibility). */
+  sun: DirectionalLight | null = null;
   constructor(material: Material) {
     super(new BufferGeometry(), material);
     this.frustumCulled = false;
   }
-  render(renderer: WebGPURenderer) {
-    renderer.render(this, this.camera);
+  render(renderer: WebGPURenderer, keep?: Keep) {
+    renderer.render(this, this.camera, keep);
   }
 }
 type Options = { canvas: HTMLCanvasElement; antialias: boolean; alpha?: boolean };
@@ -36,13 +55,39 @@ type Draw = {
   state: DrawState;
   start: number;
   count: number;
+  /** Distance ahead of the camera. */
   z: number;
+  transparent: number;
+  /** Draws are kept together by this: the material, or in a shadow map the pipeline. */
+  batch: number;
+  /** One material's programs (a mirrored wheel's, a mesh's without uv) apart from each other. */
+  variant: number;
+  /** Where the material's block is in the parameters, in bytes. */
   offset: number;
+  /** Where the mesh's matrix is in the models. */
+  model: number;
 };
+type FrameGroup = {
+  group: GPUBindGroup;
+  params: GPUBuffer;
+  models: GPUBuffer;
+  shadow: GPUTexture;
+  sky: GPUTextureView;
+  sampler: GPUSampler;
+};
+/** With and without shadows, for the sky, the studio and a sky being swapped, and for full-screen passes. */
+const FRAME_GROUPS = 8;
+/** Opaque before transparent; opaque by material and front to back, transparent back to front. */
 const order = (a: Draw, b: Draw) =>
-  Number(a.material.transparent) - Number(b.material.transparent) ||
+  a.transparent - b.transparent ||
   a.mesh.renderOrder - b.mesh.renderOrder ||
-  (a.material.transparent ? b.z - a.z : a.material.id - b.material.id || a.z - b.z);
+  (a.transparent ? b.z - a.z : a.batch - b.batch || a.variant - b.variant || a.z - b.z);
+const covers = (m: Material) => m.blending === NoBlending && !m.maskNode && m.alphaTest === 0;
+const sameBatch = (a: Draw, b: Draw) =>
+  a.batch === b.batch &&
+  a.variant === b.variant &&
+  a.transparent === b.transparent &&
+  a.mesh.renderOrder === b.mesh.renderOrder;
 let shared: GPUDevice | undefined;
 
 export class WebGPURenderer {
@@ -61,6 +106,11 @@ export class WebGPURenderer {
   private context!: GPUCanvasContext;
   private format!: GPUTextureFormat;
   private ratio = 1;
+  /**
+   * While set, opaque lit materials write 1 − the share of the reflected sky they took into the
+   * target's alpha instead of their own (world/streetMirror.ts).
+   */
+  marksMirrors = false;
   private clearColor = new Color(0);
   private alpha = 1;
   private target: RenderTarget | null = null;
@@ -77,12 +127,22 @@ export class WebGPURenderer {
   private params = new Float32Array(65536);
   private frameBuffer!: GPUBuffer;
   private paramBuffer?: GPUBuffer;
+  private models = new Float32Array(1024 * 16);
+  private modelBuffer?: GPUBuffer;
   private readonly frustum = new Frustum();
   private readonly vp = new Matrix4();
   private readonly position = new Vector3();
   private readonly draws: Draw[] = [];
+  /** The draws' objects, used again by every pass. */
+  private readonly pool: Draw[] = [];
+  private readonly byGeometry = new Map<BufferGeometry, Draw[]>();
+  private readonly meshes: Mesh[] = [];
   private readonly lights: Light[] = [];
+  /** The question the meshes of the pass being drawn ask, if its view is the one asked about. */
+  private occlusion: OcclusionQuery | null = null;
   private readonly environment = new QuadMesh(new Material());
+  private readonly dynamicOffset = new Uint32Array(1);
+  private readonly frameGroups: FrameGroup[] = [];
   constructor(private options: Options) {
     this.domElement = options.canvas;
     this.samples = options.antialias ? 4 : 1;
@@ -175,17 +235,9 @@ export class WebGPURenderer {
   getMaxAnisotropy() {
     return 16;
   }
-  /** Makes the GPU texture now (its upload included), as three's initTexture. */
-  initTexture(texture: Texture) {
-    this.images.get(texture);
-  }
-  /** What render/layerUpload.ts reads: the device and a texture's GPUTexture. */
-  get backend() {
-    return {
-      isWebGPUBackend: true,
-      device: this.device,
-      get: (texture: Texture) => ({ texture: this.images.get(texture).texture }),
-    };
+  /** The texture on the GPU, made and uploaded now if no draw has needed it yet. */
+  gpuTexture(texture: Texture): GPUTexture {
+    return this.images.get(texture).texture;
   }
   setRenderTarget(t: RenderTarget | null) {
     this.target = t;
@@ -203,49 +255,64 @@ export class WebGPURenderer {
     this.clearColor.set(c);
     this.alpha = a;
   }
-  private surface(kind: PassKind, scene: Object3D): Surface {
+  private surface(kind: PassKind, scene: Object3D, keep = KEEP_ALL): Surface {
     const target = this.target;
     const fog = (scene as { fogNode?: Node }).fogNode ?? null;
     return {
       kind,
       format: target ? (target.texture.type === HalfFloatType ? "rgba16float" : "rgba8unorm") : this.format,
-      samples: kind === "shadow" || (!target && kind === "quad") ? 1 : (target?.samples ?? this.samples),
-      depth: kind === "shadow" || (target?.depthBuffer ?? kind === "mesh"),
+      samples:
+        kind === "shadow" || (kind === "quad" && (!target || !keep.samples))
+          ? 1
+          : (target?.samples ?? this.samples),
+      // A full-screen pass neither tests nor writes depth: what the target holds stays as it is.
+      depth: kind === "shadow" || (kind === "mesh" && (target?.depthBuffer ?? true)),
       display: !target,
       fog,
     };
   }
-  async compileAsync(obj: Object3D, _cam: Camera, scene: Object3D | null = obj) {
-    const surface = this.surface(obj instanceof QuadMesh ? "quad" : "mesh", scene ?? obj);
+  /**
+   * Builds what drawing `obj` into the current target takes, off the frame's path. What to build is
+   * collected before this returns: `obj` may change or go at once.
+   */
+  compileAsync(obj: Object3D, _cam: Camera, scene: Object3D | null = obj, keep = KEEP_ALL): Promise<void> {
+    const surface = this.surface(obj instanceof QuadMesh ? "quad" : "mesh", scene ?? obj, keep);
+    const pending: Array<Promise<void>> = [];
     obj.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       for (const m of Array.isArray(o.material) ? o.material : [o.material])
-        this.pipelines.state(o, m, surface);
+        pending.push(this.pipelines.state(o, m, surface).compiled.ready());
     });
+    return Promise.all(pending).then(() => undefined);
   }
   renderEnvironment(m: Material, target: RenderTarget) {
     const old = this.target;
     this.environment.material = m;
     this.target = target;
+    this.find(this.environment, this.environment.camera);
     try {
-      this.draw(this.environment, this.environment.camera, "sky");
+      this.draw(this.environment, this.environment.camera, "sky", KEEP_ALL);
     } finally {
       this.target = old;
     }
   }
   clear(color = true, depth = true, _stencil = true) {
     const encoder = this.device.createCommandEncoder();
-    this.pass(encoder, "mesh", color, depth, null).end();
+    this.pass(encoder, "mesh", color, depth, null, KEEP_ALL).end();
     this.device.queue.submit([encoder.finish()]);
   }
-  render(root: Object3D, camera: Camera) {
-    root.updateMatrixWorld();
+  private find(root: Object3D, camera: Camera) {
+    this.meshes.length = this.lights.length = 0;
+    this.walk(root);
+    let n = 0;
+    for (const light of this.lights) if (light.layers.test(camera.layers)) this.lights[n++] = light;
+    this.lights.length = n;
+  }
+  render(root: Object3D, camera: Camera, keep = KEEP_ALL) {
+    // A caller that draws several views of one pose updates the scene once itself (render/sceneMatrices.ts).
+    if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();
     camera.updateWorldMatrix(true, false);
-    this.lights.length = 0;
-    if (root instanceof Scene)
-      root.traverseVisible((o) => {
-        if (o instanceof Light && o.layers.test(camera.layers)) this.lights.push(o);
-      });
+    this.find(root, camera);
     const sun = this.lights.find((o): o is DirectionalLight => o instanceof DirectionalLight);
     if (sun?.castShadow && sun.shadow.autoUpdate && this.shadowMap.enabled) {
       const size = sun.shadow.mapSize.x;
@@ -258,9 +325,26 @@ export class WebGPURenderer {
       eye.lookAt(this.position.setFromMatrixPosition(sun.target.matrixWorld));
       eye.updateProjectionMatrix();
       eye.updateMatrixWorld();
-      this.draw(root, eye, "shadow");
+      this.draw(root, eye, "shadow", KEEP_ALL);
     }
-    this.draw(root, camera, root instanceof QuadMesh ? "quad" : "mesh", sun);
+    if (root instanceof QuadMesh) this.draw(root, camera, "quad", keep, root.sun ?? undefined);
+    else this.draw(root, camera, "mesh", keep, sun);
+  }
+  /**
+   * The depth of what casts shadows under `root`, seen from `camera`, into the depth of `target` (made
+   * with `readsDepth`, one sample): with the shadow map's own pipelines, so nothing new is compiled.
+   */
+  renderCasters(root: Object3D, camera: Camera, target: RenderTarget) {
+    if (root.matrixWorldAutoUpdate) root.updateMatrixWorld();
+    camera.updateWorldMatrix(true, false);
+    this.find(root, camera);
+    const sunMap = this.shadow;
+    this.shadow = this.images.get(target.texture).depth;
+    try {
+      this.draw(root, camera, "shadow", KEEP_ALL);
+    } finally {
+      this.shadow = sunMap;
+    }
   }
   private pass(
     encoder: GPUCommandEncoder,
@@ -268,6 +352,8 @@ export class WebGPURenderer {
     clearColor: boolean,
     clearDepth: boolean,
     background: Color | null,
+    keep: Keep,
+    occlusionQuerySet?: GPUQuerySet,
   ) {
     const shadow = kind === "shadow";
     const colors: GPURenderPassColorAttachment[] = [];
@@ -284,74 +370,207 @@ export class WebGPURenderer {
         if (sampleCount > 1)
           this.canvasMsaa = this.device.createTexture({ size, format: this.format, sampleCount, usage });
       }
-      depth = target ? target.depth : kind === "mesh" ? this.canvasDepth : undefined;
-      const msaa = target ? target.msaa : kind === "mesh" ? this.canvasMsaa : undefined;
+      const quad = kind !== "mesh";
+      depth = quad ? undefined : target ? target.depth : this.canvasDepth;
+      // The last full-screen pass writes the picture itself: every sample of a pixel is the same.
+      const msaa = quad && !(target && keep.samples) ? undefined : target ? target.msaa : this.canvasMsaa;
       const color = background ?? this.clearColor;
       const view = dst.createView({ mipLevelCount: 1 });
       colors.push({
         view: msaa?.createView() ?? view,
         resolveTarget: msaa ? view : undefined,
         loadOp: clearColor ? "clear" : "load",
-        storeOp: "store",
+        storeOp: msaa && !keep.samples ? "discard" : "store",
         clearValue: [color.r, color.g, color.b, this.alpha],
       });
     }
     return encoder.beginRenderPass({
       colorAttachments: colors,
+      occlusionQuerySet,
       depthStencilAttachment: depth
         ? {
             view: depth.createView(),
             depthClearValue: 0,
             depthLoadOp: clearDepth || shadow ? "clear" : "load",
-            depthStoreOp: "store",
+            depthStoreOp: shadow || keep.depth ? "store" : "discard",
           }
         : undefined,
     });
+  }
+  /** The visible meshes and lights under `root`, in one walk for all the passes of a render. */
+  private walk(o: Object3D) {
+    if (!o.visible) return;
+    if (o instanceof Mesh) this.meshes.push(o);
+    else if (o instanceof Light) this.lights.push(o);
+    const { children } = o;
+    for (let i = 0; i < children.length; i++) this.walk(children[i]);
+  }
+  /**
+   * Meshes of one batch that share a geometry follow one another, from the nearest of them on: they
+   * are then a single instanced draw. The others keep their order, near to far.
+   */
+  private gather(list: Draw[]) {
+    const groups = this.byGeometry;
+    for (let from = 0; from < list.length;) {
+      const first = list[from];
+      let to = from + 1;
+      while (to < list.length && !first.transparent && sameBatch(first, list[to])) to++;
+      if (to - from > 2) {
+        for (let i = from; i < to; i++) {
+          const { geometry } = list[i].mesh;
+          const group = groups.get(geometry);
+          if (group) group.push(list[i]);
+          else groups.set(geometry, [list[i]]);
+        }
+        if (groups.size < to - from) {
+          let at = from;
+          for (const group of groups.values()) for (const item of group) list[at++] = item;
+        }
+        groups.clear();
+      }
+      from = to;
+    }
   }
   private collect(root: Object3D, camera: Camera, s: Surface) {
     const list = this.draws;
     list.length = 0;
     const shadow = s.kind === "shadow";
+    this.occlusion = null;
     this.frustum.setFromProjectionMatrix(
       this.vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
-    let offset = 0;
-    root.traverseVisible((o) => {
-      if (!(o instanceof Mesh) || !o.layers.test(camera.layers) || (shadow && !o.castShadow)) return;
-      if (o instanceof InstancedMesh && !o.count) return;
-      if (o.frustumCulled && !this.frustum.intersectsObject(o)) return;
-      const z = -this.position.setFromMatrixPosition(o.matrixWorld).applyMatrix4(camera.matrixWorldInverse).z;
-      const add = (material: Material, start: number, count: number) => {
-        if (!material?.visible || !count) return;
-        const state = this.pipelines.state(o, material, s);
-        list.push({ mesh: o, material, state, start, count, z, offset });
-        const bytes = state.inputs.slots * 16;
-        if (bytes > DRAW_BYTES) throw new Error("Too many parameters for " + material.name);
-        offset += Math.ceil(bytes / 256) * 256;
-      };
+    const view = camera.matrixWorldInverse.elements;
+    let bytes = 0;
+    const add = (mesh: Mesh, z: number, material: Material, start: number, count: number) => {
+      if (!material?.visible || !count) return;
+      const state = this.pipelines.state(mesh, material, s);
+      if (state.stride > DRAW_BYTES) throw new Error("Too many parameters for " + material.name);
+      bytes += state.stride;
+      let item = this.pool[list.length];
+      if (!item) {
+        item = {
+          mesh,
+          material,
+          state,
+          start,
+          count,
+          z,
+          transparent: 0,
+          batch: 0,
+          variant: 0,
+          offset: 0,
+          model: 0,
+        };
+        this.pool.push(item);
+      }
+      item.mesh = mesh;
+      item.material = material;
+      item.state = state;
+      item.start = start;
+      item.count = count;
+      item.z = z;
+      item.transparent = Number(material.transparent && !shadow);
+      item.batch = state.readsParams ? material.id : -state.compiled.id;
+      item.variant = state.readsParams ? state.compiled.id : 0;
+      list.push(item);
+    };
+    for (const o of this.meshes) {
+      if (!o.layers.test(camera.layers) || (shadow && !o.castShadow)) continue;
+      if (o instanceof InstancedMesh && !o.count) continue;
+      if (o.frustumCulled && !this.frustum.intersectsObject(o)) continue;
+      const at = o.matrixWorld.elements;
+      const z = -(view[2] * at[12] + view[6] * at[13] + view[10] * at[14] + view[14]);
+      // A matrix with a NaN in it has no place on the screen.
+      if (!Number.isFinite(z)) continue;
+      if (o.occlusion?.camera === camera) this.occlusion = o.occlusion;
       if (Array.isArray(o.material)) {
-        for (const g of o.geometry.groups) add(o.material[g.materialIndex], g.start, g.count);
-      } else add(o.material, 0, Infinity);
-    });
+        for (const g of o.geometry.groups) add(o, z, o.material[g.materialIndex], g.start, g.count);
+      } else add(o, z, o.material, 0, Infinity);
+    }
     list.sort(order);
-    if (offset > this.params.byteLength)
-      this.params = new Float32Array(2 ** Math.ceil(Math.log2(offset / 4)));
+    this.gather(list);
+    this.reserve(bytes, list.length);
+    let offset = 0;
+    let block: Draw | null = null;
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const { mesh, material, state } = item;
+      if (!shadow) mesh.onBeforeRender?.(this, root, camera);
+      item.model = i;
+      if (!state.blockPerMesh) this.models.set(mesh.matrixWorld.elements, i * 16);
+      // Sorted by material, so one block serves its whole run. A mesh with onBeforeRender may have
+      // changed the material's values for itself.
+      const isShared =
+        block !== null &&
+        !state.blockPerMesh &&
+        !mesh.onBeforeRender &&
+        !block.mesh.onBeforeRender &&
+        !(mesh instanceof Sprite) &&
+        (state.readsParams
+          ? block.state === state &&
+            block.material === material &&
+            block.mesh.receiveShadow === mesh.receiveShadow
+          : !block.state.readsParams);
+      if (isShared) {
+        item.offset = block!.offset;
+        continue;
+      }
+      drawData(this.params, offset / 4, mesh, material, state.inputs);
+      item.offset = offset;
+      offset += state.stride;
+      block = item;
+    }
+    const { queue } = this.device;
+    if (offset) queue.writeBuffer(this.paramBuffer!, 0, this.params.buffer, 0, offset);
+    if (list.length) queue.writeBuffer(this.modelBuffer!, 0, this.models.buffer, 0, list.length * 64);
+  }
+  /** Room for `bytes` of parameters and `count` matrices, here and on the GPU. */
+  private reserve(bytes: number, count: number) {
+    const size = (n: number) => 2 ** Math.ceil(Math.log2(Math.max(1, n)));
+    const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    if (bytes > this.params.byteLength) this.params = new Float32Array(size(bytes / 4));
     if (!this.paramBuffer || this.paramBuffer.size < this.params.byteLength + DRAW_BYTES) {
       this.paramBuffer?.destroy();
-      this.paramBuffer = this.device.createBuffer({
-        size: this.params.byteLength + DRAW_BYTES,
-        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-      });
+      this.paramBuffer = this.device.createBuffer({ size: this.params.byteLength + DRAW_BYTES, usage });
     }
-    for (const item of list) {
-      if (!shadow) item.mesh.onBeforeRender?.(this, root, camera);
-      drawData(this.params, item.offset / 4, item.mesh, item.material, item.state.inputs);
+    if (count * 16 > this.models.length) this.models = new Float32Array(size(count) * 16);
+    if (!this.modelBuffer || this.modelBuffer.size < this.models.byteLength) {
+      this.modelBuffer?.destroy();
+      this.modelBuffer = this.device.createBuffer({ size: this.models.byteLength, usage });
     }
-    if (offset) this.device.queue.writeBuffer(this.paramBuffer, 0, this.params.buffer, 0, offset);
   }
-  private draw(root: Object3D, camera: Camera, kind: PassKind, sun?: DirectionalLight) {
+  /** Group 0 of a pass. The buffers and maps it binds rarely change, so the last few are kept. */
+  private frameGroup(shadow: GPUTexture, sky: { view: GPUTextureView; sampler: GPUSampler }) {
+    const params = this.paramBuffer!;
+    const models = this.modelBuffer!;
+    const found = this.frameGroups.find(
+      (g) =>
+        g.params === params &&
+        g.models === models &&
+        g.shadow === shadow &&
+        g.sky === sky.view &&
+        g.sampler === sky.sampler,
+    );
+    if (found) return found.group;
+    const group = this.device.createBindGroup({
+      layout: this.pipelines.frameLayout,
+      entries: [
+        { binding: 0, resource: { buffer: this.frameBuffer } },
+        { binding: 1, resource: { buffer: params, size: DRAW_BYTES } },
+        { binding: 2, resource: shadow.createView() },
+        { binding: 3, resource: this.shadowSampler },
+        { binding: 4, resource: sky.view },
+        { binding: 5, resource: sky.sampler },
+        { binding: 6, resource: { buffer: models } },
+      ],
+    });
+    this.frameGroups.push({ group, params, models, shadow, sky: sky.view, sampler: sky.sampler });
+    if (this.frameGroups.length > FRAME_GROUPS) this.frameGroups.shift();
+    return group;
+  }
+  private draw(root: Object3D, camera: Camera, kind: PassKind, keep: Keep, sun?: DirectionalLight) {
     setPassCamera(camera);
-    const surface = this.surface(kind, root);
+    const surface = this.surface(kind, root, keep);
     this.collect(root, camera, surface);
     const shadow = kind === "shadow";
     const scene = root instanceof Scene ? root : null;
@@ -371,57 +590,100 @@ export class WebGPURenderer {
       this.pipelines.shared,
       sun,
       useShadows,
+      this.marksMirrors,
     );
     this.device.queue.writeBuffer(this.frameBuffer, 0, this.frame);
-    const group = this.device.createBindGroup({
-      layout: this.pipelines.frameLayout,
-      entries: [
-        { binding: 0, resource: { buffer: this.frameBuffer } },
-        { binding: 1, resource: { buffer: this.paramBuffer!, size: DRAW_BYTES } },
-        { binding: 2, resource: (useShadows ? this.shadow! : this.placeholder).createView() },
-        { binding: 3, resource: this.shadowSampler },
-        { binding: 4, resource: env.view },
-        { binding: 5, resource: env.sampler },
-      ],
-    });
+    const group = this.frameGroup(useShadows ? this.shadow! : this.placeholder, env);
     const encoder = this.device.createCommandEncoder();
+    const { occlusion } = this;
+    const querySet = occlusion?.ask(this.device) ?? undefined;
     const pass = this.pass(
       encoder,
       kind,
-      this.autoClear && this.autoClearColor,
+      // A full-screen pass that blends nothing covers what was there: reading it back is wasted.
+      (this.autoClear && this.autoClearColor) || (root instanceof QuadMesh && covers(root.material)),
       this.autoClear && this.autoClearDepth,
       scene?.background ?? null,
+      keep,
+      querySet,
     );
+    // One question over all the meshes that ask it: they are drawn one after another.
+    let query: "before" | "within" | "after" = querySet ? "before" : "after";
     const stats = this.info.render;
-    let previous: GPURenderPipeline | undefined;
-    for (const { state, mesh, offset, material, start, count, z } of this.draws) {
-      if (previous !== state.pipeline) {
-        pass.setPipeline(state.pipeline);
-        previous = state.pipeline;
+    const { draws } = this;
+    let pipeline: DrawState["compiled"] | undefined;
+    let boundState: DrawState | undefined;
+    let boundTextures: GPUBindGroup | undefined;
+    let boundOffset = -1;
+    this.vertices.begin();
+    for (let i = 0; i < draws.length;) {
+      const first = draws[i];
+      const { state, mesh, offset, material, start, count } = first;
+      const { geometry } = mesh;
+      let run = 1;
+      while (i + run < draws.length && !state.blockPerMesh) {
+        const next = draws[i + run];
+        const isSame =
+          next.state.compiled === state.compiled &&
+          next.offset === offset &&
+          next.mesh.geometry === geometry &&
+          next.start === start &&
+          next.count === count &&
+          !next.state.blockPerMesh;
+        if (!isSame) break;
+        run++;
       }
-      pass.setBindGroup(0, group, [offset]);
-      const bindings = this.pipelines.bind(state, this.images, material);
-      if (bindings) pass.setBindGroup(1, bindings);
+      i += run;
+      const isAsked = mesh.occlusion !== null && mesh.occlusion === occlusion;
+      if (query === "before" && isAsked) {
+        pass.beginOcclusionQuery(0);
+        query = "within";
+      } else if (query === "within" && !isAsked) {
+        pass.endOcclusionQuery();
+        query = "after";
+      }
+      if (pipeline !== state.compiled) {
+        pass.setPipeline(state.compiled.pipeline);
+        pipeline = state.compiled;
+      }
+      if (boundOffset !== offset) {
+        this.dynamicOffset[0] = offset;
+        pass.setBindGroup(0, group, this.dynamicOffset, 0, 1);
+        boundOffset = offset;
+      }
+      // A material's textures do not change within a pass (onBeforeRender ran in collect).
+      if (boundState !== state) {
+        const textures = this.pipelines.bind(state, this.images, material);
+        if (textures && textures !== boundTextures) {
+          pass.setBindGroup(1, textures);
+          boundTextures = textures;
+        }
+        boundState = state;
+      }
       if (root instanceof QuadMesh) {
         pass.draw(3);
         continue;
       }
       const data = this.vertices.bind(pass, mesh, state.names, material.wireframe);
-      const range = mesh.geometry.drawRange;
+      const range = geometry.drawRange;
       const scale = material.wireframe ? 2 : 1;
       const from = Math.max(range.start, start) * scale;
       const size = Math.min((range.start + range.count) * scale, (start + count) * scale, data.count) - from;
-      if (size <= 0 || !data.instances || !Number.isFinite(z)) continue;
-      if (data.indexed) pass.drawIndexed(size, data.instances, from);
-      else pass.draw(size, data.instances, from);
+      if (size <= 0 || !data.instances) continue;
+      const instances = state.blockPerMesh ? data.instances : run;
+      const at = state.blockPerMesh ? 0 : first.model;
+      if (data.indexed) pass.drawIndexed(size, instances, from, 0, at);
+      else pass.draw(size, instances, from, at);
       stats.calls++;
-      if (!(mesh instanceof LineSegments) && !material.wireframe)
-        stats.triangles += (size * data.instances) / 3;
+      if (!(mesh instanceof LineSegments) && !material.wireframe) stats.triangles += (size * instances) / 3;
     }
+    if (query === "within") pass.endOcclusionQuery();
     pass.end();
+    if (querySet) occlusion!.resolve(encoder);
     if (!shadow && this.target?.texture.generateMipmaps)
       this.images.filter(encoder, this.images.get(this.target.texture));
     this.device.queue.submit([encoder.finish()]);
+    if (querySet) occlusion!.read();
     this.info.memory.textures = this.images.count;
     this.info.memory.geometries = this.vertices.geometries;
   }

@@ -1,9 +1,18 @@
 #include "Automation.hpp"
 #include "Apple.hpp"
+#include "Collision.hpp"
 #include "FrameView.hpp"
+#include "GroundRules.hpp"
 #include "Kerbs.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
 #include "Platform.hpp"
+#include "PolePosters.hpp"
+#include "TicketForm.hpp"
+#include "Toolbar.hpp"
+#include "Townscape.hpp"
+#include "Violations.hpp"
+#include "WebRoads.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -16,9 +25,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",     "road",   "paused", "settings", "map",
-                                   "locations", "phone",  "help",   "credits",  "parking",
-                                   "report",    "record", "replay", "startMap", "wideMap"};
+constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
+                                   "locations", "phone",    "help",   "credits",  "parking",
+                                   "report",    "record",   "replay", "startMap", "wideMap",
+                                   "notes",     "graphics", "dayEnd", "review",   "ticket"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -36,7 +46,7 @@ double rounded(double value, double scale = 1000) {
 // The blur is the driver's view at 1920 × 1080, from the frame's camera without its traffic.
 Json opticsState(const Game& game) {
     const auto& prefs = game.prefs;
-    const auto& mode = optics::bloomMode(prefs.bloom);
+    const auto& mode = optics::bloomMode(prefs.bloom());
     const auto bloom =
         optics::bloomSettings(1 - optics::daylight(prefs.hour()), prefs.rain(game.environment.weather));
     const bool chained = mode.levels > 0;
@@ -45,7 +55,69 @@ Json opticsState(const Game& game) {
               {"strength", rounded(chained ? bloom.strength : 0, 10000)},
               {"first", mode.first},
               {"levels", mode.levels}}},
-            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))}};
+            {"blur", optics::describe(optics::blurFor(game.view(), fullHD.width, fullHD.height))},
+            {"flare", optics::describe(optics::flareFor(game.view(), fullHD.width, fullHD.height))}};
+}
+// The far lights the hour and the weather give, from the CPU (the slots are the scene's: render).
+Json graphicsState(const Game& game) {
+    auto out = toJson(game.prefs.graphics);
+    const auto target = renderTarget(game.prefs.graphics);
+    out["target"] = {{"width", target.width}, {"height", target.height}};
+    out["restartRequired"] = needsRestart(game.graphicsLoaded, game.prefs.graphics);
+    return out;
+}
+// configure graphics: the preset first, then each row named, checked whole before anything changes.
+// Why not ignore an unknown value as withItem does: a scenario that misspells one would go on
+// testing the settings it did not ask for.
+GraphicsSettings configuredGraphics(GraphicsSettings s, const Json& request) {
+    if (!request.is_object())
+        throw Failure("invalid_value", "graphics must be an object of rows and their values");
+    auto choices = [](std::span<const graphics::Option> options) {
+        string list;
+        for (const auto& option : options)
+            list += (list.empty() ? "" : ", ") + string(option.value);
+        return list;
+    };
+    if (request.contains("preset")) {
+        const auto& id = request.at("preset");
+        const int preset = id.is_string() ? graphicsPreset(id.get<string>()) : -1;
+        if (preset < 0) {
+            string ids;
+            for (const auto& p : graphics::presets)
+                ids += (ids.empty() ? "" : ", ") + string(p.id);
+            throw Failure("unknown_graphics", "graphics.preset must be one of " + ids);
+        }
+        s = withPreset(preset);
+    }
+    for (const auto& [key, value] : request.items()) {
+        if (key == "preset")
+            continue;
+        const int item = graphicsItem(key);
+        if (item < 0) {
+            string keys = "preset";
+            for (const auto& row : graphics::items)
+                keys += string(", ") + row.key;
+            // Why not only "No row": motionBlur and the other rows the Mac already sets on their own are
+            // on the 設定 screen, and the bare refusal read as if the Mac had no such setting at all.
+            throw Failure("unknown_graphics",
+                          "graphics takes " + keys + " on the Mac, not " + key +
+                              "; a row the Mac sets on its own (motionBlur, for one) goes "
+                              "at configure's top level, beside graphics");
+        }
+        const auto& options = graphics::items[item].options;
+        const auto next = value.is_string() ? withItem(s, key, value.get<string>()) : s;
+        const bool known = value.is_string() && next.value(key) == value.get<string>();
+        if (!known)
+            throw Failure("unknown_graphics", "graphics." + key + " must be one of " + choices(options));
+        s = next;
+    }
+    return s;
+}
+Json farLightsState(const Game& game) {
+    const auto far = game.farLights();
+    return {{"lit", rounded(far.lit, 10000)},
+            {"reachM", rounded(far.reach)},
+            {"fill", {rounded(far.fill[0], 10000), rounded(far.fill[1], 10000)}}};
 }
 Json measures(const Picture& image, const Json& request) {
     auto result = Json::array();
@@ -77,6 +149,23 @@ Json describePlace(const Place& item, int id, Point p) {
             {"distanceM", rounded(distance(p, item.p))},
             {"lat", geo.lat},
             {"lon", geo.lon}};
+}
+// The toolbar for state.toolbar: whether the HUD draws it, whether every button shows (a wide
+// screen), and the buttons shown with their keycap, whether lit, and their centre in the window's 0–1
+// (as click takes it) for a window of `width` × `height`. None while it is hidden: a click there would
+// land on the street, not on a button.
+Json toolbarState(const Game& game, int width, int height) {
+    const auto size = logicalSize(width, height);
+    const auto layout = toolbarLayout(size.w, size.h, game.walking);
+    const bool visible = toolbarVisible(game);
+    auto buttons = Json::array();
+    for (const auto& cell : visible ? std::span(layout.cells) : std::span<const ToolCell>{})
+        buttons.push_back({{"id", cell.tool.id},
+                           {"key", keyCap(cell.tool.action, game.prefs.ccd)},
+                           {"active", toolbarActive(game, cell.tool.action)},
+                           {"x", rounded(cell.bounds.midX() / size.w, 10000)},
+                           {"y", rounded(cell.bounds.midY() / size.h, 10000)}});
+    return {{"visible", visible}, {"wide", layout.wide}, {"buttons", std::move(buttons)}};
 }
 // The windshield's water for state.glass: drop count and volume, how much of the glass the fine
 // droplets cover on average, the strongest wiper film, and whether nothing is on it at all.
@@ -253,6 +342,47 @@ Json auditGuides(const StreetPlan& street, Point origin, Point center, float rad
     }
     return list;
 }
+// The 103-A・104 within `radius` of `center`, nearest first, each with a view 30 m before it.
+Json auditEntranceBoards(const City& city, Point center, float radius) {
+    vector<const entrance::StreetBoard*> nearby;
+    for (const auto& board : city.street.entranceBoards)
+        if (distance(board.pole, center) <= radius)
+            nearby.push_back(&board);
+    std::ranges::sort(nearby, {}, [&](const auto* board) { return distance(board->pole, center); });
+    auto list = Json::array();
+    for (const auto* board : nearby) {
+        const auto pole = unproject(board->pole);
+        const float middle = board->bottom() + board->size.height * .5f;
+        const auto face = geodetic(xyz(board->center(), middle));
+        // On the lane beside it, at a driver's height.
+        const auto eye = board->pole - board->travel * 30 - left(board->travel) * (board->setback + 2.5f);
+        const auto& text = board->text;
+        const bool isDirection = text.kind == entrance::BoardText::Kind::Direction;
+        auto& row =
+            list.emplace_back(Json{{"run", text.run},
+                                   {"kind", text.number()},
+                                   {"before", rounded(board->before)},
+                                   {"lat", pole.lat},
+                                   {"lon", pole.lon},
+                                   {"bearing", rounded(std::fmod(540. - yawOf(board->travel) / rad, 360.))},
+                                   {"arrowDeg", isDirection ? Json(text.arrowDeg) : Json(nullptr)},
+                                   {"distanceM", rounded(distance(board->pole, center))},
+                                   {"place", text.place.ja},
+                                   {"route", text.symbol},
+                                   {"letterCm", rounded(text.letter)},
+                                   {"widthM", rounded(board->size.width)},
+                                   {"heightM", rounded(board->size.height)},
+                                   {"sightClear", board->sightClear},
+                                   {"face", face}});
+        // By the lane's own height: 30 m before the 103-A of 台場入口 the street lies 1.9 m above its foot.
+        if (distance(eye, city.center) < 449)
+            row["view"] = {{"eye", geodetic(xyz(eye, city.roadHeight(eye, 0, 0) + 1.2f))},
+                           {"lookAt", face},
+                           {"fov", 23},
+                           {"showCar", false}};
+    }
+    return list;
+}
 Json auditFurniture(const City& city, Point center, float radius, size_t limit, const string& filter) {
     vector<std::pair<float, size_t>> nearby;
     std::map<string, int> kinds;
@@ -355,6 +485,215 @@ Json auditFurniture(const City& city, Point center, float radius, size_t limit, 
             {"onRoad", onRoad},       {"inBuilding", inBuilding}, {"inMouth", inMouth},
             {"postClashes", byPost},  {"raised", raised},         {"items", std::move(items)}};
 }
+// A sightline to a pole from the pavement or the road beside it, at eye height, clear of buildings and
+// walls (the pole's own octagon aside), within the area the City has drawn.
+// The eye keeps 1.2 m off any wall, as the balconies stand out of the facades beyond their walls.
+std::optional<Json> poleView(const City& city, const poles::Site& site) {
+    constexpr float reach = 7;
+    const auto aim = xyz(site.p, site.foot + 2.4f);
+    for (const float turn : {.5f, -.5f, .9f, -.9f, 0.f, pi - .5f, pi + .5f}) {
+        const auto dir = heading(yawOf(site.toRoad) + turn);
+        const auto eye = site.p + dir * reach;
+        if (distance(eye, city.center) >= 449)
+            continue;
+        const float cameraY = city.surfaceHeight(eye) + 1.5f;
+        bool visible = !city.nearCut(eye, .25f) && city.ceiling(eye, .15f) > cameraY &&
+                       !city.blocked(eye, cameraY, 1.2f);
+        for (float offset = reach; visible && offset > poles::radiusGround + .4f; offset -= .12f) {
+            const auto p = site.p + dir * offset;
+            const float y = mix(aim.y, cameraY, offset / reach);
+            visible =
+                y >= city.surfaceHeight(p) + .04f && !city.inBuilding(p, y) && !city.blocked(p, y, .075f);
+        }
+        if (visible)
+            return Json{{"eye", geodetic(xyz(eye, cameraY))},
+                        {"lookAt", geodetic(aim)},
+                        {"fov", 49},
+                        {"showCar", false}};
+    }
+    return std::nullopt;
+}
+// The wires round `center` (the spans with a pole within `radius`): how many spans and of them across a
+// carriageway, the poles no span reaches, the 引込線, and the least height of a span's wires over the
+// ground under them, along the streets and across them (Web: 5 m 道路上, 6 m and 5 m crossing a road),
+// and the wire vertices of the whole scene. Why not the 引込線 in the least height: one is fixed 4.5 m
+// up a wall behind the pole.
+Json auditWires(const Scene& scene, const City& city, Point center, float radius) {
+    const auto& plan = city.street.utility;
+    const auto near = [&](int pole) { return distance(plan.poles[size_t(pole)].p, center) <= radius; };
+    int spans = 0, crossings = 0, drops = 0, poles = 0, unwired = 0;
+    float lowest = 1e6f, lowestCrossing = 1e6f;
+    Point lowestAt{};
+    vector<char> wired(plan.poles.size(), 0);
+    for (const auto& span : plan.spans) {
+        wired[size_t(span.a)] = wired[size_t(span.b)] = 1;
+        if (!near(span.a) && !near(span.b))
+            continue;
+        ++spans;
+        crossings += int(span.crossing);
+        const auto clear = poles::clearanceOf(city, poles::wiresOf(plan, span), poles::AUDIT_CLEARANCE_STEPS);
+        if (clear.lowest < lowest) {
+            lowest = clear.lowest;
+            lowestAt = clear.at;
+        }
+        if (span.crossing)
+            lowestCrossing = std::min(lowestCrossing, clear.lowest);
+    }
+    for (size_t i = 0; i < plan.poles.size(); ++i) {
+        if (!near(int(i)))
+            continue;
+        ++poles;
+        unwired += int(!wired[i]);
+    }
+    for (const auto& drop : plan.drops)
+        drops += int(near(drop.pole));
+    size_t vertices = 0;
+    for (const auto& chunk : scene.chunks)
+        vertices += size_t(std::count_if(chunk.mesh.vertices.begin(), chunk.mesh.vertices.end(),
+                                         [](const Vertex& v) { return v.kind == Wire; }));
+    const auto least = [](float v) { return v < 1e5f ? Json(rounded(v)) : Json(nullptr); };
+    return {{"spans", spans},
+            {"crossings", crossings},
+            {"unwired", unwired},
+            {"drops", drops},
+            {"lowestWireM", least(lowest)},
+            {"lowestWireAt", lowest < 1e5f
+                                 ? Json{std::lround(lowestAt.x * 100), std::lround(lowestAt.z * 100)}
+                                 : Json(nullptr)},
+            {"lowestCrossingM", least(lowestCrossing)},
+            {"wireVertices", vertices}};
+}
+// The 電柱 round `center`: how many, their bands and equipment, the reasons the plan left stations
+// bare (over the whole plan), and three counts the Web rules keep at zero (a pole in a district whose
+// wires went underground, beside an arterial, on a signalled crossing's walking line). With `withSites`,
+// `sites` lists every planned pole and `bare` every station left without one on the earth's fixed
+// frame, so two Cities built round different centres can be compared pole by pole round their
+// `center`s (cm, as the sites), and `spanSeeds` every span by its poles' seeds. Why not always: 1,800
+// rows at 高円寺 that only that comparison reads.
+Json auditPoles(const Scene& scene, const City& city, Point center, float radius, size_t limit,
+                bool withSites) {
+    const auto& street = city.street;
+    const auto& plan = street.utility;
+    int total = 0, transformers = 0, closures = 0, inDistrict = 0, onArterial = 0, onWalkLeg = 0;
+    int papers = 0, remnants = 0, plates = 0, unpostered = 0;
+    std::array<int, 5> bands{};
+    vector<std::pair<float, size_t>> nearby;
+    const float walker = poles::radiusGround + pedestrianRadius;
+    for (size_t i = 0; i < plan.poles.size(); ++i) {
+        const auto& site = plan.poles[i];
+        const float gap = distance(site.p, center);
+        if (gap > radius)
+            continue;
+        ++total;
+        ++bands[size_t(site.band)];
+        transformers += int(site.transformer);
+        closures += int(site.closure);
+        const auto posters = poles::posterSlots(site.seed, site.band != poles::Band::None);
+        const auto carries = [&](auto pick) {
+            return int(std::any_of(posters.begin(), posters.end(), pick));
+        };
+        papers +=
+            carries([](const auto& p) { return p.form == poles::PosterForm::Paper && !poles::isRemnant(p); });
+        remnants += carries([](const auto& p) { return poles::isRemnant(p); });
+        plates += carries([](const auto& p) { return p.form == poles::PosterForm::Plate; });
+        unpostered += int(posters.empty());
+        inDistrict += int(poles::inDistrict(site.p));
+        // The street whose edge the pole stands nearest is the one it stands beside.
+        float edge = 1e6f;
+        bool beside = false;
+        city.graph.edges.visit(site.p, 21, [&](int id) {
+            const auto& r = city.graph.roads[size_t(id)];
+            if (r.layer() != 0 || r.underground)
+                return;
+            const float d = distance(site.p, nearest(site.p, r.a, r.b)) - r.width * .5f;
+            if (d < edge) {
+                edge = d;
+                beside = poles::arterial(r);
+            }
+        });
+        onArterial += int(beside);
+        bool walked = false;
+        for (const auto& leg : city.walkLegs)
+            walked |= distance(site.p, nearest(site.p, leg.a, leg.b)) < walker;
+        onWalkLeg += int(walked);
+        nearby.emplace_back(gap, i);
+    }
+    std::sort(nearby.begin(), nearby.end());
+    auto items = Json::array();
+    for (const auto& [gap, i] : nearby) {
+        if (items.size() >= limit)
+            break;
+        const auto& site = plan.poles[i];
+        const auto geo = unproject(site.p);
+        auto& row = items.emplace_back(
+            Json{{"poleId", i},
+                 {"postId", street.utilityFrom + i},
+                 {"distanceM", rounded(gap)},
+                 {"lat", geo.lat},
+                 {"lon", geo.lon},
+                 {"x", rounded(site.p.x)},
+                 {"z", rounded(site.p.z)},
+                 {"baseM", rounded(site.foot)},
+                 {"side", site.side},
+                 {"bearing", std::fmod(rounded(540. - yawOf(site.toRoad) / rad), 360.)},
+                 {"band", poles::name(site.band)},
+                 {"transformer", site.transformer},
+                 {"closure", site.closure},
+                 {"drops", std::count_if(plan.drops.begin(), plan.drops.end(),
+                                         [&](const poles::Drop& d) { return d.pole == int(i); })}});
+        auto& posters = row["posters"] = Json::array();
+        for (const auto& slot : poles::posterSlots(site.seed, site.band != poles::Band::None))
+            posters.push_back({{"form", poles::name(slot.form)},
+                               {"layer", slot.layer},
+                               {"kind", poles::kindOf(slot)},
+                               {"bottomM", rounded(slot.bottom)},
+                               {"yawDeg", rounded(slot.yaw / rad, 10)},
+                               {"radiusM", rounded(slot.radius, 10000)}});
+        if (auto view = poleView(city, site))
+            row["view"] = std::move(*view);
+    }
+    Json banded = Json::object(), skipped = Json::object();
+    for (const auto band : {poles::Band::Corner, poles::Band::Narrow, poles::Band::Bend, poles::Band::Other})
+        banded[poles::name(band)] = bands[size_t(band)];
+    for (size_t i = 0; i < size_t(poles::Skip::Count); ++i)
+        skipped[poles::name(poles::Skip(i))] = plan.skipped[i];
+    const auto cm = [](float v) { return std::lround(v * 100); };
+    Json out{{"total", total},
+             {"banded", total - bands[size_t(poles::Band::None)]},
+             {"bandReasons", banded},
+             {"transformers", transformers},
+             {"closures", closures},
+             {"planned", plan.poles.size()},
+             {"skipped", skipped},
+             {"inDistrict", inDistrict},
+             {"onArterial", onArterial},
+             {"onWalkLeg", onWalkLeg},
+             {"papers", papers},
+             {"remnants", remnants},
+             {"plates", plates},
+             {"unpostered", unpostered},
+             {"items", std::move(items)},
+             {"center", {cm(city.center.x), cm(city.center.z)}}};
+    out.update(auditWires(scene, city, center, radius));
+    if (!withSites)
+        return out;
+    auto sites = Json::array(), bare = Json::array();
+    for (const auto& site : plan.poles)
+        sites.push_back({cm(site.p.x), cm(site.p.z), site.seed, cm(site.pushed), site.shift});
+    for (const auto& station : plan.bare)
+        bare.push_back(
+            {cm(station.p.x), cm(station.p.z), station.seed, poles::name(station.why), cm(station.pushed)});
+    // Each span by its poles' seeds, the smaller first: two Cities number their poles otherwise.
+    auto spanSeeds = Json::array();
+    for (const auto& span : plan.spans) {
+        const auto a = plan.poles[size_t(span.a)].seed, b = plan.poles[size_t(span.b)].seed;
+        spanSeeds.push_back({std::min(a, b), std::max(a, b)});
+    }
+    out["sites"] = std::move(sites);
+    out["bare"] = std::move(bare);
+    out["spanSeeds"] = std::move(spanSeeds);
+    return out;
+}
 // The street trees within `radius` and their leaves on `day`, by the way they go through the year.
 Json auditTrees(const Scene& scene, Point center, float radius, float day) {
     struct Sum {
@@ -391,7 +730,7 @@ Json auditTrees(const Scene& scene, Point center, float radius, float day) {
             {"kinds", std::move(byKind)}};
 }
 Json auditStreet(const Scene& scene, const City& city, Point center, float radius, size_t limit,
-                 const string& filter) {
+                 const string& filter, bool poleSites) {
     std::map<string, int> kinds, surfaces, pavedByKind, onRoadByKind;
     int total = 0, onPaving = 0, onRoad = 0, lanes = 0, crossings = 0, close = 0, overhead = 0;
     vector<std::pair<float, size_t>> nearest;
@@ -475,7 +814,9 @@ Json auditStreet(const Scene& scene, const City& city, Point center, float radiu
             {"inBuilding", indoors},
             {"closePairs", close},
             {"guides", auditGuides(city.street, city.center, center, radius, limit)},
+            {"entranceBoards", auditEntranceBoards(city, center, radius)},
             {"furniture", auditFurniture(city, center, radius, limit, filter)},
+            {"poles", auditPoles(scene, city, center, radius, limit, poleSites)},
             {"posts", std::move(posts)}};
 }
 Json auditUnderpasses(const Graph& graph, Point center, float radius, size_t limit) {
@@ -629,6 +970,66 @@ Json auditRoads(const City& city, Point center, float radius, size_t limit) {
             {"introduced", entered},
             {"resolved", leftWalk}};
 }
+// The nearest water within `radius` and where its surface stands at the game's tide, or null.
+Json inspectWater(const Game& game, const City& city, float radius) {
+    const auto found = city.water.nearby(game.position(), radius);
+    if (!found)
+        return nullptr;
+    const auto& water = city.water;
+    const float level = water.levels[size_t(found->basin)], share = water.tide(found->basin);
+    return {{"point", geodetic(xyz(found->at, level))},
+            {"distanceM", rounded(found->distance)},
+            {"levelM", rounded(level)},
+            {"tidal", rounded(share)},
+            {"highM", rounded(water.high(found->basin))},
+            {"surfaceM", rounded(level + share * game.tideNow())}};
+}
+// The ETC gates of the region's entrances and how many have their bars up (EntranceMarks.counts).
+Json gatesState(const Game& game) {
+    const auto gates =
+        std::ranges::count_if(game.city->entrances, [](const auto& plan) { return plan.gate.has_value(); });
+    return {{"gates", gates}, {"open", std::ranges::count_if(game.gateBars, &entrance::Bar::open)}};
+}
+// What stands at each entrance of the region (City::entrances), nearest first.
+Json auditEntrances(const City& city, Point here) {
+    vector<const entrance::Plan*> plans;
+    plans.reserve(city.entrances.size());
+    for (const auto& plan : city.entrances)
+        plans.push_back(&plan);
+    std::ranges::stable_sort(plans, {}, [&](const auto* plan) { return squared(plan->mouth.p - here); });
+    const auto spot = [](const entrance::Spot& s) { return geodetic(xyz(s.p, s.y)); };
+    const auto bearing = [](Point d) { return std::fmod(rounded(540. - yawOf(d) / rad), 360.); };
+    Json rows = Json::array();
+    for (const auto* plan : plans) {
+        int checks = 0, text = 0;
+        for (const auto& face : plan->paving)
+            ++(face.picture ? text : checks);
+        Json boards = Json::array();
+        for (const auto& face : plan->faces) {
+            const entrance::Spot middle{(face.corners[0].p + face.corners[2].p) * .5f,
+                                        (face.corners[0].y + face.corners[2].y) * .5f};
+            boards.push_back({{"picture", entrance::layerName(*face.picture)},
+                              {"point", spot(middle)},
+                              {"facingDeg", bearing(face.facing)}});
+        }
+        Json gate;
+        if (plan->gate)
+            gate = {{"d", rounded(plan->gate->d)},
+                    {"from", plan->gate->atBooth ? "osm" : "assumed"},
+                    {"point", spot(plan->gate->at)},
+                    {"bearing", bearing(plan->gate->travel)},
+                    {"lengthM", rounded(plan->gate->length)}};
+        rows.push_back({{"run", plan->run},
+                        {"name", plan->name.empty() ? Json() : Json(plan->name)},
+                        {"mouth", spot(plan->mouth)},
+                        {"bearing", bearing(plan->travel)},
+                        {"paving", checks},
+                        {"roadText", text},
+                        {"boards", std::move(boards)},
+                        {"gate", std::move(gate)}});
+    }
+    return rows;
+}
 Json surroundings(const Game& game, const Json& request) {
     const auto here = game.position(), facing = game.direction();
     const float radius = request.value("radius", 80.f);
@@ -678,6 +1079,9 @@ Json surroundings(const Game& game, const Json& request) {
         }
         car["remainingM"] = rounded(d.guide.remaining());
         car["bearing"] = rounded(std::fmod(540. - d.pose.yaw / rad, 360.));
+        car["official"] = d.official;
+        if (const auto* unit = game.police.unit(d.id))
+            car["unitKind"] = Police::name(unit->kind);
     }
     for (const auto& w : game.traffic.people)
         append("pedestrian", w.pose.p, w.pose.height, w.speed, w.id);
@@ -737,7 +1141,7 @@ Json surroundings(const Game& game, const Json& request) {
                           {"opposing", road.lanes(-match.step.sign)},
                           {"leftOfCenterM", match.side},
                           {"laneCenterM", road.laneOffset(match.step.sign)},
-                          {"noUturn", road.noUturn},
+                          {"noUturn", road.inForce(rules::noUturnCode, game.ruleClock())},
                           {"closed", road.closed()},
                           {"closureKind", road.closure},
                           {"roadEndM", road.length() - match.along}};
@@ -840,6 +1244,420 @@ string token(const Json& row, const char* key, const string& fallback) {
     return valid ? value : fallback;
 }
 } // namespace
+namespace {
+// The pursuit on the car (Police::Chase): its stage, whether the driver fled and since when, the nearest of
+// its units and whether they see the car, the lead and the rest; null when none.
+Json pursuitState(const Game& g) {
+    const auto& c = g.police.chase;
+    if (!c)
+        return nullptr;
+    float nearest = pursuit::none;
+    for (const int id : c->unitIds)
+        if (const auto* unit = g.police.unit(id))
+            if (const auto* car = Police::carOf(g.traffic, *unit))
+                nearest = std::min(nearest, distance(car->pose.p, g.driver.car.p));
+    auto guide = Json::array();
+    for (const auto& step : g.police.guide) {
+        const auto action = guideAction(step.key);
+        guide.push_back({{"text", pursuit::text::of(step.key)},
+                         {"done", step.done},
+                         {"key", action ? Json(string(keyCap(*action, g.prefs.ccd))) : Json(nullptr)}});
+    }
+    return {{"guide", std::move(guide)},
+            {"stage", c->esc.stage},
+            {"fleeing", c->esc.fleeing},
+            {"elapsedS", rounded(c->esc.elapsed)},
+            {"fledS", rounded(c->esc.fledFor)},
+            {"nearestM", std::isfinite(nearest) ? Json(rounded(nearest)) : Json(nullptr)},
+            {"inSight", c->inSight},
+            {"leadId", c->lead},
+            {"unitIds", c->unitIds}};
+}
+// The stop at the roadside (Police::Stop): how the pursuit ended, what the case comes to, how the car was
+// stopped, the seconds since and the unit behind; where the scene is, the talk at the window (its step, the
+// line and the answers on the panel) and the officer; null when none.
+Json stopState(const Game& g) {
+    const auto& s = g.police.stop;
+    if (!s)
+        return nullptr;
+    const auto* shown = g.police.dialogue();
+    auto choices = Json::array();
+    if (shown)
+        for (const auto choice : shown->choices)
+            choices.push_back({{"id", Police::name(choice)}, {"label", Police::label(choice)}});
+    const bool atWindow = s->shot == Police::Shot::window || s->farewell;
+    const bool stepShown = atWindow && s->at < s->steps.size();
+    auto issues = Json::array();
+    for (const auto issue : s->verdict.issues)
+        issues.push_back(Police::name(issue));
+    const auto& o = s->officer;
+    const Json officer = o.state == Police::Officer::State::gone ? Json(nullptr)
+                                                                 : Json{{"state", Police::name(o.state)},
+                                                                        {"rider", o.rider},
+                                                                        {"dress", pursuit::name(o.dress)},
+                                                                        {"x", rounded(o.at.x)},
+                                                                        {"z", rounded(o.at.z)}};
+    const bool polite = pursuit::politeAtWindow(s->verdict, s->windowOpened, s->fled);
+    const auto tone = pursuit::toneOf(s->fled, polite);
+    const char* waiting = s->waiting == Police::Wait::ticket ? "ticket"
+                          : s->waiting == Police::Wait::clip ? "clip"
+                                                             : "none";
+    return {{"pursuitEnd", Police::name(s->end)},
+            {"disposal", Police::name(s->disposal)},
+            {"fled", s->fled},
+            {"safe", s->verdict.safe},
+            {"elapsedS", rounded(s->t)},
+            {"unitId", s->unit},
+            {"ticketIds", s->records},
+            {"phase", Police::name(g.police.phase())},
+            {"shot", Police::name(s->shot)},
+            {"step", stepShown ? Json(Police::name(s->steps[s->at].id)) : Json(nullptr)},
+            {"speaker", s->line.empty() ? Json(nullptr) : Json(s->speaker)},
+            {"line", s->line.empty() ? Json(nullptr) : Json(s->line)},
+            {"choices", std::move(choices)},
+            {"tone", tone == pursuit::Tone::kind    ? "kind"
+                     : tone == pursuit::Tone::stern ? "stern"
+                                                    : "plain"},
+            {"waiting", waiting},
+            {"verdict",
+             {{"safe", s->verdict.safe},
+              {"issues", std::move(issues)},
+              {"signalled", s->verdict.signalled},
+              {"hazards", s->verdict.hazards},
+              {"prompt", s->verdict.prompt},
+              {"courtesy", s->verdict.courtesy}}},
+            {"officer", officer}};
+}
+// The sirens heard (Game::sirens): how many sound, how far the nearest is and the pitch it is heard at (the
+// sound itself cannot be captured).
+Json audioState(const Game& g) {
+    const auto heard = g.sirens();
+    const auto rotor = g.rotor();
+    const Json rotorM = rotor ? Json(rounded(rotor->distance)) : Json(nullptr);
+    if (heard.empty())
+        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}, {"rotorM", rotorM}};
+    return {{"sirens", heard.size()},
+            {"nearestM", rounded(heard.front().distance)},
+            {"hz", rounded(heard.front().hz)},
+            {"rotorM", rotorM}};
+}
+// The police helicopter (Police::heli): how far it is from where it heads, its height over the ground under
+// the car and whether it sees the car; off while it is away.
+Json heliState(const Game& g) {
+    const auto& h = g.police.heli;
+    const bool sees = g.police.chase && g.police.chase->heliSees;
+    Json where = nullptr;
+    if (h.active()) {
+        const auto geo = unproject({h.position.x, h.position.z});
+        where = {
+            {"x", rounded(h.position.x)}, {"z", rounded(h.position.z)}, {"lat", geo.lat}, {"lon", geo.lon}};
+    }
+    return {{"state", pursuit::name(h.state)},
+            {"at", std::move(where)},
+            {"toStationM", h.active() ? Json(rounded(h.toStation())) : Json(nullptr)},
+            {"heightM", h.active() ? Json(rounded(h.position.y - h.ground)) : Json(nullptr)},
+            {"sees", sees}};
+}
+// The 検問 (Police::checkpoint): where it stands, how far ahead along the streets it was set up, the patrol
+// car across the lane, and its officer; null when none.
+Json checkpointState(const Game& g) {
+    const auto& c = g.police.checkpoint;
+    if (!c)
+        return nullptr;
+    const Point officer = c->site.officer();
+    const auto& site = c->site;
+    // capture's views: from a car coming up its lane, and from the kerb before the board.
+    const auto geoAt = [](Point p, float h) {
+        const auto geo = unproject(p);
+        return Json{{"lat", geo.lat}, {"lon", geo.lon}, {"h", h}};
+    };
+    constexpr float approachM = 40, eyeM = 2.2f, aimM = 1;
+    const float lane = site.halfWidth * .5f;
+    const auto board =
+        std::ranges::find(c->pieces, pursuit::CheckpointPiece::Kind::sign, &pursuit::CheckpointPiece::kind);
+    const Point boardAt = board != c->pieces.end() ? board->p : site.point(0, site.halfWidth);
+    constexpr float boardBeforeM = 7, boardOutM = 2.5f, boardEyeM = 1.4f;
+    Json views = {
+        {"approach",
+         {{"eye", geoAt(site.point(-approachM, lane), eyeM)}, {"lookAt", geoAt(site.point(0, lane), aimM)}}},
+        {"board",
+         {{"eye", geoAt(boardAt - site.along * boardBeforeM - left(site.along) * boardOutM, boardEyeM)},
+          {"lookAt", geoAt(boardAt, aimM)}}}};
+    return {{"x", rounded(c->site.at.x)},
+            {"z", rounded(c->site.at.z)},
+            {"views", std::move(views)},
+            {"aheadM", rounded(c->aheadM)},
+            {"halfWidthM", rounded(c->site.halfWidth)},
+            {"pieces", c->pieces.size()},
+            {"unitId", c->unit ? Json(c->unit) : Json(nullptr)},
+            {"officer",
+             {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
+            {"inside", c->site.contains(g.driver.car.p)}};
+}
+// The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
+// the stop on the car, how the last pursuit ended and whether the police deal with the car; the radio's
+// panel and the lines waiting, the wait for the identification after a getaway and the sirens. story stays
+// null until B8 brings it (knowledge/mac-police.md).
+Json policeState(const Game& g) {
+    auto units = Json::array();
+    for (const auto& unit : g.police.units) {
+        const auto* car = Police::carOf(g.traffic, unit);
+        if (!car)
+            continue;
+        units.push_back({{"id", unit.car},
+                         {"kind", Police::name(unit.kind)},
+                         {"state", Police::name(unit.state)},
+                         {"x", rounded(car->pose.p.x)},
+                         {"z", rounded(car->pose.p.z)},
+                         {"gapM", rounded(distance(car->pose.p, g.driver.car.p))},
+                         {"speedKmh", rounded(car->speed * 3.6)},
+                         {"lights", car->beacons}});
+    }
+    return {
+        {"enabled", g.police.enabled},
+        {"units", std::move(units)},
+        {"pursuit", pursuitState(g)},
+        {"stop", stopState(g)},
+        {"story", nullptr},
+        {"lastEnd", g.police.lastEnd ? Json(Police::name(*g.police.lastEnd)) : Json(nullptr)},
+        {"enforcing", g.police.enforcing()},
+        {"radio",
+         {{"lines", g.police.radioLines},
+          {"queued", g.police.chase ? g.police.chase->radio.size() : size_t(0)}}},
+        {"identify", g.police.identify ? Json{{"leftS", rounded(g.police.identify->left)}} : Json(nullptr)},
+        {"heli", heliState(g)},
+        {"checkpoint", checkpointState(g)},
+        {"audio", audioState(g)}};
+}
+// 安全運転支援's notice the HUD shows (shownNotice of Game::notices), null for none.
+Json noticeState(const Game& g) {
+    const auto* shown = shownNotice(g.notices.list);
+    if (!shown)
+        return nullptr;
+    return {{"kind", shown->kind}, {"text", shown->text}, {"distanceM", rounded(shown->distance, 10)}};
+}
+// The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
+Json orbisState(const Game& g) {
+    const auto& plan = g.city->orbis;
+    const auto here = g.position();
+    const orbis::Site* nearest = nullptr;
+    float gap = std::numeric_limits<float>::infinity();
+    for (const auto* list : {&plan.fixed, &plan.portable})
+        for (const auto& site : *list) {
+            const float d = distance(site.line, here);
+            if (d >= gap)
+                continue;
+            gap = d;
+            nearest = &site;
+        }
+    Json near = nullptr;
+    if (nearest)
+        near = {{"siteId", nearest->id},
+                {"kind", orbis::kindName(nearest->kind)},
+                {"lanes", nearest->lanes},
+                {"limitKmh", nearest->limit},
+                {"thresholdKmh", nearest->threshold},
+                {"distanceM", rounded(gap)},
+                {"bearing", rounded(orbis::bearingOf(nearest->travel))},
+                {"expressway", nearest->expressway}};
+    // The day's photos and the last (Game::photograph), and the newest strobe still lit.
+    const auto& watch = g.orbisWatch;
+    Json last = nullptr;
+    if (watch.last)
+        last = {{"siteId", watch.last->site},    {"kind", orbis::kindName(watch.last->kind)},
+                {"lane", watch.last->lane},      {"speedKmh", rounded(watch.last->kmh)},
+                {"limitKmh", watch.last->limit}, {"seconds", rounded(watch.last->at)}};
+    Json flash = nullptr;
+    if (!watch.flashes.empty())
+        if (const auto t = g.orbisFlash(watch.flashes.back().site, watch.flashes.back().lane))
+            flash = rounded(*t);
+    return {
+        {"fixed", plan.fixed.size()},       {"signs", plan.warnings.size()},
+        {"portable", plan.portable.size()}, {"day", plan.day ? Json(formatDate(*plan.day)) : Json(nullptr)},
+        {"nearest", std::move(near)},       {"shots", watch.shots},
+        {"lastShot", std::move(last)},      {"flash", std::move(flash)}};
+}
+// inspect orbis: every device and 予告看板 of the City within `radius` of the car (all of them without one),
+// nearest first, at most `limit` of each.
+Json inspectOrbis(const City& city, Point here, const Json& request) {
+    const float radius = request.value("radius", std::numeric_limits<float>::infinity());
+    const size_t limit = request.value("limit", 30u);
+    const auto nearestFirst = [](const Json& a, const Json& b) {
+        return a.at("distanceM") < b.at("distanceM");
+    };
+    auto sites = Json::array();
+    const auto& fixed = city.orbis.fixed;
+    for (const auto* list : {&fixed, &city.orbis.portable})
+        for (const auto& site : *list) {
+            const float gap = distance(site.line, here);
+            if (gap > radius)
+                continue;
+            const Geo geo = unproject(site.line);
+            // The posts the layout stood for it: its index in `fixed`, then `portable` (Orbis.hpp
+            // Post::site).
+            auto poles = Json::array();
+            const bool isFixed = list == &fixed;
+            const auto index = size_t(&site - list->data()) + (isFixed ? 0 : fixed.size());
+            for (const auto& post : city.orbis.layout.posts) {
+                const bool isOwn = post.site == index;
+                if (!isOwn)
+                    continue;
+                const Geo foot = unproject(post.p);
+                poles.push_back({{"lat", foot.lat},
+                                 {"lon", foot.lon},
+                                 {"baseM", rounded(post.foot)},
+                                 {"topM", rounded(post.top)}});
+            }
+            const bool hasBeam = site.kind == orbis::Kind::Gantry;
+            Json stand = nullptr;
+            if (site.stand) {
+                const Geo at = unproject(*site.stand);
+                const auto foot = std::ranges::find_if(
+                    city.orbis.layout.posts, [&](const orbis::Post& post) { return post.site == index; });
+                const float base = foot != city.orbis.layout.posts.end() ? foot->foot : site.y;
+                stand = {{"lat", at.lat}, {"lon", at.lon}, {"baseM", rounded(base)}};
+            }
+            sites.push_back(
+                {{"siteId", site.id},
+                 {"kind", orbis::kindName(site.kind)},
+                 {"lanes", site.lanes},
+                 {"limitKmh", site.limit},
+                 {"thresholdKmh", site.threshold},
+                 {"expressway", site.expressway},
+                 {"layer", site.layer},
+                 {"lat", geo.lat},
+                 {"lon", geo.lon},
+                 {"bearing", rounded(orbis::bearingOf(site.travel))},
+                 {"kerbM", rounded(site.kerb)},
+                 {"laneEdgeM", rounded(site.laneEdge)},
+                 {"laneWidthM", rounded(site.laneWidth)},
+                 {"origin", site.origin},
+                 {"stand", std::move(stand)},
+                 {"poles", std::move(poles)},
+                 {"beamLengthM", hasBeam ? Json(rounded(orbis::beamLength(site))) : Json(nullptr)},
+                 {"distanceM", rounded(gap)}});
+        }
+    auto signs = Json::array();
+    for (const auto& sign : city.orbis.warnings) {
+        const float gap = distance(sign.p, here);
+        if (gap > radius)
+            continue;
+        const Geo geo = unproject(sign.p);
+        signs.push_back({{"siteId", sign.id},
+                         {"lat", geo.lat},
+                         {"lon", geo.lon},
+                         {"bearing", rounded(orbis::bearingOf(sign.travel))},
+                         {"beforeM", rounded(sign.before)},
+                         {"distanceM", rounded(gap)}});
+    }
+    for (auto* list : {&sites, &signs}) {
+        std::stable_sort(list->begin(), list->end(), nearestFirst);
+        if (list->size() > limit)
+            list->erase(list->begin() + std::ptrdiff_t(limit), list->end());
+    }
+    return {{"sites", std::move(sites)}, {"signs", std::move(signs)}};
+}
+// The licence (main.ts prior and suspendedDays) and the 行政処分 the points stand at now, with the days
+// ended in this run (Game::days).
+Json licenceState(const Game& g) {
+    const auto standing = decideSanction(g.record.points, g.record.prior);
+    return {{"prior", g.record.prior},
+            {"suspendedDays", g.record.suspendedDays},
+            {"day", g.days},
+            {"standing", sanctionName(standing.kind)}};
+}
+// 1 日の終わり while it is shown: the pending 処分 (days after the 講習 once taken), else null.
+Json dayEndState(const Game& g) {
+    if (g.screen != Screen::DayEnd)
+        return nullptr;
+    const auto& p = g.pending;
+    return {{"kind", sanctionName(p.kind)},
+            {"days", p.days},
+            {"shortened", p.shortened},
+            {"years", p.years},
+            {"courseTaken", g.courseTaken}};
+}
+// 違反の記録 while it is shown: how many records, how many of them from earlier runs, the index of the first
+// card and the cards on the page; null on every other screen.
+Json reviewState(const Game& g) {
+    if (g.screen != Screen::Review)
+        return nullptr;
+    const auto all = g.records();
+    const int earlier = fromEarlierRuns(all);
+    auto cards = Json::array();
+    const int last = std::min(int(all.size()), g.selected + Game::reviewCards);
+    for (int i = g.selected; i < last; ++i) {
+        const auto& t = all[size_t(i)];
+        const string limitKind = limitKindName(t);
+        cards.push_back({{"key", t.key},
+                         {"name", t.name},
+                         {"kind", lawKey(t.kind)},
+                         {"article", t.article},
+                         {"points", t.points},
+                         {"fine", t.fine},
+                         {"criminal", t.criminal},
+                         {"status", statusName(t.status)},
+                         {"by", detectorName(t.by)},
+                         {"clock", t.clock},
+                         {"place", t.place},
+                         {"speedKmh", rounded(t.speedKmh)},
+                         {"limit", t.limit},
+                         {"limitKind", limitKind.empty() ? Json(nullptr) : Json(limitKind)},
+                         {"detail", t.detail},
+                         {"snapshot", t.snapshot},
+                         {"replayable", g.replayable(t)},
+                         {"ticketable", g.ticketOffered(t)}});
+    }
+    return {
+        {"total", all.size()}, {"earlier", earlier}, {"first", g.selected}, {"records", std::move(cards)}};
+}
+// 交通切符 while it is shown: 赤 or 青, its number, the totals (no fine on a 赤切符), whether it must be
+// taken, the part in view, the 14 rows of 反則行為の種別 and the records' lines; null on every other screen.
+Json ticketState(const Game& g) {
+    if (g.screen != Screen::Ticket)
+        return nullptr;
+    const auto sheet = buildTicket(g.ticketView.records);
+    auto rows = Json::array();
+    for (const auto& row : sheet.rows)
+        rows.push_back(
+            {{"code", row.code}, {"label", row.label}, {"checked", row.checked}, {"note", row.note}});
+    auto items = Json::array();
+    for (const auto& item : sheet.items)
+        items.push_back({{"name", item.name},
+                         {"article", item.article},
+                         {"points", item.points},
+                         {"fine", item.fine ? Json(*item.fine) : Json(nullptr)}});
+    return {{"red", sheet.red},
+            {"number", sheet.number},
+            {"totalPoints", sheet.totalPoints},
+            {"totalFine", sheet.totalFine ? Json(*sheet.totalFine) : Json(nullptr)},
+            {"mustAccept", g.ticketView.mustAccept},
+            {"part", g.ticketView.part},
+            {"stops", g.ticketView.stops.size()},
+            {"offset", g.ticketView.stops.empty() ? 0.f : g.ticketView.stops[size_t(g.ticketView.part)]},
+            {"clock", sheet.clock},
+            {"place", sheet.place},
+            {"rows", std::move(rows)},
+            {"items", std::move(items)}};
+}
+// The 判子: how many this run stamped, how many are on the screen, and the newest of them.
+Json stampState(const Game& g) {
+    Json last = nullptr;
+    const bool shown = !g.stamps.empty();
+    if (shown) {
+        const auto& s = g.stamps.back();
+        const auto place = stampPlace(s.index);
+        last = {{"text", s.main},
+                {"sub", s.sub},
+                {"severe", s.severe},
+                {"ageS", rounded(g.menuTime - s.born)},
+                {"dx", place.dx},
+                {"dy", place.dy},
+                {"angleDeg", place.angleDeg}};
+    }
+    return {{"count", g.stampCount}, {"live", g.stamps.size()}, {"last", std::move(last)}};
+}
+} // namespace
 Json Automation::state() const {
     const auto& g = *game;
     const auto& d = g.driver;
@@ -847,6 +1665,9 @@ Json Automation::state() const {
     const auto pos = g.position();
     const Geo geo = unproject(pos);
     const auto now = g.moment();
+    // The last picture's counts are of the style it drew: once the style has changed since (configure, the
+    // action ground, the toolbar's 地面), none are of the style asked for until the next picture.
+    const bool groundSettled = groundLayer.style() == g.groundStyle;
     Json lastTicket = nullptr;
     const bool issued = !g.tickets.empty();
     if (issued) {
@@ -856,9 +1677,13 @@ Json Automation::state() const {
                       {"speedKmh", rounded(ticket.speedKmh)},
                       {"points", ticket.points},
                       {"fine", ticket.fine},
-                      {"kind", ticket.kind == law::Kind::speed ? "speed" : lawSpec(ticket.kind).id},
+                      {"kind", lawKey(ticket.kind)},
                       {"article", ticket.article},
-                      {"criminal", ticket.criminal}};
+                      {"criminal", ticket.criminal},
+                      {"id", ticket.id},
+                      {"key", ticket.key},
+                      {"status", statusName(ticket.status)},
+                      {"by", detectorName(ticket.by)}};
     }
     const auto bearing = std::fmod(540. - yawOf(g.direction()) / rad, 360.);
     auto wheels = Json::array();
@@ -886,6 +1711,7 @@ Json Automation::state() const {
              {{"name", g.street},
               {"limitKmh", g.limit},
               {"deck", g.deck},
+              {"xid", g.deckId.empty() ? Json(nullptr) : Json(g.deckId)},
               {"structure", structures[size_t(g.form)]},
               {"underpass", g.underpass},
               {"streetBridge", g.streetBridge},
@@ -897,6 +1723,7 @@ Json Automation::state() const {
               {"walking", g.walking},
               {"taxi", g.inTaxi()},
               {"autopilot", g.automatic},
+              {"deckHold", holdName(g.deckHold) ? Json(holdName(g.deckHold)) : Json(nullptr)},
               {"camera", cameras[g.camera]},
               {"steer", rounded(d.steering)},
               {"physics",
@@ -928,16 +1755,29 @@ Json Automation::state() const {
               {"turn", g.nav.text},
               {"turnM", rounded(g.nav.distance)},
               {"remainingM", rounded(g.nav.remaining)},
-              {"leftSeconds", rounded(g.leftTime())}}},
+              {"leftSeconds", rounded(g.leftTime())},
+              {"notice", noticeState(g)}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
+            {"police", policeState(g)},
+            {"orbis", orbisState(g)},
             {"weekday", now.weekday},
             {"date", formatDate(now.date)},
             {"dayOfYear", int(season::dayOfYear(now.date))},
             {"online", city->survey.online()},
             {"weather", skies[g.prefs.weather]},
+            {"ground",
+             {{"style", ground::name(g.groundStyle)},
+              {"chunks", groundSettled ? groundShown.chunks : 0},
+              {"tiles", groundSettled ? groundShown.tiles : 0},
+              {"missing", groundSettled ? groundShown.missing : 0}}},
             {"rainMmH", rounded(g.prefs.rainMmH(g.environment.weather))},
             {"hour", rounded(now.hour)},
+            {"water",
+             {{"tideM", rounded(g.tideNow())},
+              {"source", g.tideOverride               ? "fixed"
+                         : g.tides.has(now.date.year) ? "table"
+                                                      : "mean"}}},
             {"menu",
              {{"index", g.screen == Screen::Title ? g.start : g.selected},
               {"count", g.rows()},
@@ -948,12 +1788,19 @@ Json Automation::state() const {
               {"traffic", g.prefs.traffic},
               {"hud", g.prefs.hud},
               {"paint", g.prefs.paint},
-              {"rainGlass", g.prefs.rainGlass},
-              {"bloom", optics::bloomMode(g.prefs.bloom).name},
-              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name}}},
+              {"rainGlass", g.prefs.rainGlass()},
+              {"bloom", optics::bloomMode(g.prefs.bloom()).name},
+              {"motionBlur", optics::blurMode(g.prefs.motionBlur).name},
+              {"lensFlare", optics::flareMode(g.prefs.lensFlare).name},
+              {"farLights", far::mode(g.prefs.farLights).name},
+              {"toolbar", g.prefs.toolbar},
+              {"graphics", graphicsState(g)}}},
+            {"toolbar", toolbarState(g, width, height)},
+            {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"charm", charmState(g)},
             {"optics", opticsState(g)},
+            {"farLights", farLightsState(g)},
             {"inputs",
              {{"throttle", keys.throttle},
               {"brake", keys.brake},
@@ -970,8 +1817,72 @@ Json Automation::state() const {
             {"violations", g.tickets.size()},
             {"lastViolation", issued ? g.tickets.back().name : ""},
             {"lastTicket", std::move(lastTicket)},
+            {"uncaught", g.uncaught()},
+            {"pendingPoints", g.pendingPoints()},
+            {"stamp", stampState(g)},
+            {"licence", licenceState(g)},
+            {"dayEnd", dayEndState(g)},
+            {"review", reviewState(g)},
+            {"ticket", ticketState(g)},
+            {"advice", g.screen == Screen::DayEnd ? Json(g.advice()) : Json(nullptr)},
             {"notice", g.noticeTime > 0 ? g.notice : ""},
-            {"map", mapState()}};
+            {"map", mapState()},
+            {"arrival", g.arrived ? Json{{"place", g.arrived->place},
+                                         {"landing", landingName(g.arrived->landing)},
+                                         {"lane", g.arrived->rightLane ? "right" : "left"}}
+                                  : Json(nullptr)}};
+}
+Json Automation::policeCommand(const Json& request) {
+    auto& g = *game;
+    if (request.value("clear", false)) {
+        g.police.clear(g.traffic, "cleared");
+        return Json::object();
+    }
+    // A unit that sees the car witnesses a violation of the kind (main.ts debug pursuit start): booked as
+    // the game books it, so the pursuit begins as in play.
+    if (request.contains("witness")) {
+        const auto kind = lawKind(request.at("witness").get<string>());
+        if (!kind)
+            throw Failure("invalid_value", "witness needs a VIOLATIONS key of src/game/traffic.ts");
+        const auto id = g.police.witness(g, *kind);
+        if (!id)
+            throw Failure("police_no_witness", "No police unit sees the car (or the police are off)");
+        return {{"ticketId", *id}};
+    }
+    // The pursuit jumped on as if the driver had fled this long, the stop check held DEBUG_HOLD_S
+    // (pursuitDirector.debugAdvance); or ended now one way (debugEnd).
+    if (request.contains("advance")) {
+        if (!g.police.advance(g, request.at("advance").get<double>()))
+            throw Failure("police_no_pursuit", "No pursuit to advance");
+        return Json::object();
+    }
+    // The identification after a getaway now (pursuitDirector.debugIdentifyNow): it settles on the next step.
+    if (request.value("identify", false)) {
+        if (!g.police.identifyNow())
+            throw Failure("police_no_identify", "No identification waits (no getaway)");
+        return Json::object();
+    }
+    if (request.contains("end")) {
+        const auto how = Police::endNamed(request.at("end").get<string>());
+        if (!how)
+            throw Failure("invalid_value",
+                          "end needs pulledOver, gaveUp, boxedIn, crashed, checkpoint or escaped");
+        if (!g.police.end(g, *how))
+            throw Failure("police_no_pursuit", "No pursuit to end");
+        return Json::object();
+    }
+    const auto kind = Police::kindNamed(request.value("spawn", ""));
+    if (!kind)
+        throw Failure("invalid_value",
+                      "police needs spawn (patrol, unmarked or shirobai), witness, advance, end, identify or "
+                      "clear");
+    constexpr float defaultBehindM = 30;
+    const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
+                                                    : -request.value("behindM", defaultBehindM);
+    const auto id = g.placePolice(*kind, offset, request.value("lights", false));
+    if (!id)
+        throw Failure("police_no_spot", "No clear spot on the player's lane there");
+    return {{"unitId", *id}};
 }
 Json Automation::mapState() const {
     const auto& g = *game;
@@ -1020,7 +1931,7 @@ std::unique_ptr<City> Automation::load(Point p, const Moment& when, bool require
     Survey data;
     if (stream)
         data = stream->load(p);
-    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday, when.date);
     if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
@@ -1032,9 +1943,21 @@ void Automation::reset() {
     initial->streamingOverride = bool(stream);
     initial->prefs.muted = true;
     initial->prefs.speech = false;
+    // No photo unless asked for (configure ground): the saved recordings and the view tables were made
+    // without one, and they keep drawing as they did.
+    initial->groundStyle = ground::Style::None;
+    // 違反の瞬間の画面 only in a session with a window (--serve --window, to look at as the desktop's): into
+    // the session's own output folder, never the player's. Why none without one: a scenario's state
+    // would then hold whether a picture was written, which its replay would not repeat.
+    if (options.window)
+        initial->shotFolder = options.output / "shots";
+    groundLayer = {};
+    groundShown = {};
     scene.reset();
+    ui.forgetGame();
     game = std::move(initial);
     city = std::move(next);
+    matchLaunch();
 }
 void Automation::sync() {
     auto& g = *game;
@@ -1044,37 +1967,94 @@ void Automation::sync() {
     if (g.prefs.weather == 3)
         g.prefs.weather = 0;
     const bool moving = distance(g.position(), city->center) > 300;
-    if (!g.relocation && !g.refresh && !moving)
+    // A new game day (翌日へ) moves the 可搬式 units (orbis.ts followDay): the City is built again for it, as
+    // the desktop's is when its date changes (Platform.cpp changeTime).
+    const bool isNewDay = city->orbis.day && *city->orbis.day != g.moment().date;
+    if (!g.relocation && !g.refresh && !moving && !isNewDay)
         return;
     const bool relocate = g.relocation.has_value();
     // Lighting and weekday changes reuse the same survey. Recentring on the parked car can
     // otherwise change the set of PLATEAU tiles required to replay an identical camera.
     const auto p = relocate ? g.relocation->p : moving ? g.position() : city->center;
     try {
-        auto next = load(p, g.moment());
+        // A relocation must have the landing it will make (a spot's deck or ramp, else a street).
+        auto next = load(p, g.moment(), !relocate);
+        if (relocate && !g.arrivalFor(*next, *g.relocation).match)
+            throw Failure("no_road", "No driveable road at that location");
+        // Why not with the native streets too: the drives recorded on them keep their lights.
+        if (web::enabled())
+            next->graph.keepLights(city->graph);
         g.changeCity(*next, relocate);
         city = std::move(next);
         scene.reset();
         g.refresh = false;
     } catch (...) {
         g.relocation.reset();
+        g.warpSpan.reset();
         if (relocate)
             g.dropStart(p);
         throw;
     }
 }
-void Automation::prepareRenderer() {
-    const bool upload = !renderer || !scene || scene->coverage.empty();
+void Automation::matchLaunch() {
     if (!renderer)
-        renderer = std::make_unique<Renderer>(catalog);
+        return;
+    for (int i = 0; i < graphics::itemCount; ++i)
+        if (graphics::items[i].restart)
+            game->graphicsLoaded.choice[i] = rendererGraphics.choice[i];
+}
+void Automation::prepareRenderer() {
+    // Without a window the next picture may come from a new renderer, as a relaunch would give: a
+    // scenario can then capture アンチエイリアス off in the same run. A window's TestWindow holds the
+    // renderer, so there the row waits for the next launch as on the desktop (restartRequired).
+    const auto& wanted = game->prefs.graphics;
+    const bool relaunch = renderer && !window && antialiasOn(rendererGraphics) != antialiasOn(wanted);
+    if (relaunch) {
+        renderer->wait();
+        // The scene's buffers were made for the old renderer's device and materials, and so were the
+        // photos' textures: the layer asks for every chunk again.
+        scene.reset();
+        renderer.reset();
+        groundLayer = {};
+        groundShown = {};
+    }
+    const bool upload = !renderer || !scene || scene->coverage.empty();
+    if (!renderer) {
+        renderer = std::make_unique<Renderer>(catalog, RenderMode::Auto, antialiasOn(wanted));
+        rendererGraphics = wanted;
+    }
+    matchLaunch();
+    // Only here: a run without pictures never asks for the far ground.
+    const auto ground = upload && stream ? stream->far(city->center) : nullptr;
+    // The skyline stands in the ground's thin haze: none is gathered without it.
+    const auto skyline = ground ? stream->skyline(city->center) : nullptr;
+    // A scene built for an audit has no rim to meet the far ground at.
+    const bool lacksRim = upload && scene && ground;
+    if (lacksRim)
+        scene.reset();
     if (!scene)
-        scene = std::make_unique<Scene>(*city, catalog, renderer->materials());
+        scene = std::make_unique<Scene>(*city, catalog, renderer->materials(), Scene::Usage::Render, ground,
+                                        skyline);
     if (upload) {
         scene->prepareLighting(*city, catalog);
         renderer->setScene(*scene);
     }
     game->environment.hardware =
         renderer->deviceName() + "  /  " + (renderer->backend() == "metal4" ? "Metal 4" : "Metal");
+}
+void Automation::shoot() {
+    if (game->shotsDue.empty())
+        return;
+    prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
+    // At the size the window draws (display() reads it the same way). Why not fullHD always: at any other
+    // resolution the renderer's targets and the window's drawable would be made for 1080p and then again for
+    // the window on the next frame, which keepShots draws at the window's size to avoid.
+    int w = fullHD.width, h = fullHD.height;
+    if (window)
+        std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
+    keepShots(*renderer, *scene, *game, frame, w, h);
 }
 void Automation::display() {
     if (!window || done)
@@ -1083,15 +2063,26 @@ void Automation::display() {
         done = true;
         return;
     }
-    const auto [w, h] = window->size();
+    const auto [w, h] = window->size(renderTarget(game->prefs.graphics));
     if (!dirty && w == width && h == height)
         return;
     width = w;
     height = h;
     prepareRenderer();
+    const auto frame = game->frame();
+    syncGround(frame.camera.eye);
     const auto hud = renderer->hud(ui, *game, w, h);
-    renderer->draw(*scene, *city, game->frame(), w, h, &hud);
+    renderer->draw(*scene, *city, frame, w, h, &hud);
     dirty = false;
+}
+void Automation::syncGround(F3 eye) {
+    // The game's clock, not the wall's: a chunk that came without a tile is asked for again a minute of
+    // the game later, in a replay as in the recording.
+    const double now = double(game->ticks) / Game::frequency;
+    groundShown = settleGround(*renderer, groundLayer, stream.get(), {eye.x, eye.z}, game->groundStyle,
+                               rules::ground::maxZoom[ground::drawnView], now);
+    game->environment.groundPhoto = std::any_of(groundShown.handles.begin(), groundShown.handles.end(),
+                                                [](const ground::Handle& h) { return bool(h); });
 }
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
@@ -1104,6 +2095,8 @@ Json Automation::capture(const Json& request) {
         throw Failure("invalid_view", e.what());
     }
     prepareRenderer();
+    // Round the eye of this picture (its view's, when it has one), not the car.
+    syncGround(frame.camera.eye);
     // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
     // replay draws what the recording drew.
     layMap(w, h);
@@ -1138,6 +2131,14 @@ Json Automation::capture(const Json& request) {
     return result;
 }
 Place Automation::place(const Json& request) const {
+    if (request.contains("spot")) {
+        const int spot = catalog.spotNamed(request.at("spot").get<string>());
+        if (spot < 0)
+            throw Failure("no_match", "No expressway spot of that name");
+        // A route to a spot ends on its deck: the way to an entrance is what is driven, not its goal.
+        const bool isRoute = request.at("op") == "route";
+        return catalog.spotPlace(spot, isRoute || request.value("direct", false));
+    }
     if (request.contains("query")) {
         const auto hits = catalog.search(game->position(), request.at("query").get<string>());
         if (hits.empty())
@@ -1161,6 +2162,35 @@ void Automation::configure(const Json& request) {
     auto& prefs = g.prefs;
     // JSON objects do not keep their key order here, so "the later one wins" holds between
     // requests only; one request naming both would be ambiguous.
+    // Checked before the clock below can rebuild the city: a refused request changes nothing.
+    auto graphics = request.contains("graphics")
+                        ? std::optional{configuredGraphics(prefs.graphics, request.at("graphics"))}
+                        : std::nullopt;
+    // bloom and rainGlass at the top level are the 画質's rows under the names they had before they
+    // joined it. Why not refuse them now: optics.jsonl, cabin-rain.jsonl and recorded logs send them.
+    if (request.contains("bloom")) {
+        const auto name = request.at("bloom").get<string>();
+        if (optics::bloomIndex(name) < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        graphics = withItem(graphics.value_or(prefs.graphics), "bloom", name);
+    }
+    if (request.contains("rainGlass"))
+        graphics = withItem(graphics.value_or(prefs.graphics), "rainGlass",
+                            request.at("rainGlass").get<bool>() ? "on" : "off");
+    // orbisFlash: a strobe of this City's, checked before anything changes.
+    std::optional<std::pair<std::int64_t, int>> orbisFlash;
+    if (request.contains("orbisFlash")) {
+        const auto& asked = request.at("orbisFlash");
+        const auto id = asked.at("siteId").get<std::int64_t>();
+        const int lane = asked.at("lane").get<int>();
+        const auto* site = g.orbisSite(id);
+        const bool isKnown = site && lane >= 0 && lane < site->lanes;
+        if (!isKnown)
+            throw Failure("unknown_orbis", "No オービス " + std::to_string(id) + " with a lane " +
+                                               std::to_string(lane) +
+                                               " in this City (state.orbis, inspect orbis)");
+        orbisFlash = std::pair{id, lane};
+    }
     const bool presetAndHour = request.contains("time") && request.contains("hour");
     if (presetAndHour)
         throw Failure("invalid_value",
@@ -1208,20 +2238,39 @@ void Automation::configure(const Json& request) {
                           {"weekday", after.weekday},
                           {"hour", after.hour},
                           {"reason", "configure"}});
+    if (request.contains("tideM")) {
+        // null hands the tide back to the tables, which the API never downloads: the mean level.
+        const auto& tide = request.at("tideM");
+        g.tideOverride = tide.is_null() ? std::nullopt : std::optional{float(tide.get<double>())};
+    }
+    if (request.contains("ground")) {
+        const auto name = request.at("ground").get<string>();
+        const auto style = ground::styleNamed(name);
+        if (!style)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        // The counts are those of the next picture's style: none until it is drawn.
+        const bool switched = *style != g.groundStyle;
+        if (switched)
+            groundShown = {};
+        g.groundStyle = *style;
+    }
     if (request.contains("weather")) {
         prefs.weather = indexOf(skies, request.at("weather").get<string>());
         g.driver.wipers = prefs.weather ? Driver::wiperLow : 0;
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
-    prefs.hud = request.value("hud", prefs.hud);
-    if (request.contains("bloom")) {
-        const auto name = request.at("bloom").get<string>();
-        const int bloom = optics::bloomIndex(name);
-        if (bloom < 0)
-            throw Failure("invalid_value", "Unsupported value " + name);
-        prefs.bloom = bloom;
+    // The patrols come by (the desktop's default); off, every unit goes at once.
+    if (request.contains("police")) {
+        g.police.enabled = request.at("police").get<bool>();
+        if (!g.police.enabled)
+            g.police.clear(g.traffic, "cleared");
     }
+    prefs.hud = request.value("hud", prefs.hud);
+    prefs.toolbar = request.value("toolbar", prefs.toolbar);
+    // The Web's flash() staged for a picture: the window and the screen light, nothing is recorded.
+    if (orbisFlash)
+        g.flashOrbis(orbisFlash->first, orbisFlash->second);
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);
@@ -1229,9 +2278,24 @@ void Automation::configure(const Json& request) {
             throw Failure("invalid_value", "Unsupported value " + name);
         prefs.motionBlur = blur;
     }
+    if (request.contains("lensFlare")) {
+        const auto name = request.at("lensFlare").get<string>();
+        const int flare = optics::flareIndex(name);
+        if (flare < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.lensFlare = flare;
+    }
+    if (request.contains("farLights")) {
+        const auto name = request.at("farLights").get<string>();
+        const int farLights = far::modeIndex(name);
+        if (farLights < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.farLights = farLights;
+    }
+    if (graphics)
+        g.setGraphics(*graphics);
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
-    prefs.rainGlass = request.value("rainGlass", prefs.rainGlass);
     if (request.contains("charm")) {
         const auto name = request.at("charm").get<string>();
         const int choice = charm::choiceIndex(name);
@@ -1266,8 +2330,19 @@ Json Automation::execute(const Json& request) {
         for (const auto& variant : definition.at("oneOf"))
             for (const auto& name : variant.at("properties").at("op").at("enum"))
                 operations.push_back(name);
+        // The expressway's named places (入口・出口・路線, expresswayWarp.ts expresswaySpots).
+        Json spots = Json::array();
+        for (const auto& spot : catalog.expressway)
+            spots.push_back({{"name", spot.name},
+                             {"role", roleName(spot.role)},
+                             {"lat", spot.lat},
+                             {"lon", spot.lon},
+                             {"xid", spot.xid},
+                             {"runS", rounded(spot.runS, 100)},
+                             {"hasApproach", spot.approach.has_value()}});
         return {{"operations", operations},
                 {"starts", starts},
+                {"expresswaySpots", spots},
                 {"tickHz", Game::frequency},
                 {"schemaVersion", 1}};
     }
@@ -1283,8 +2358,19 @@ Json Automation::execute(const Json& request) {
         auto result = surroundings(g, request);
         auto frame = g.frame();
         result["view"] = frameView(frame, *city, fullHD.width, fullHD.height, Json::object());
+        if (request.value("water", false))
+            result["water"] = inspectWater(g, *city, request.value("radius", 80.f));
+        if (request.value("entranceAudit", false))
+            result["entranceAudit"] = auditEntrances(*city, g.position());
+        if (request.value("orbis", false))
+            result["orbis"] = inspectOrbis(*city, g.position(), request);
         const bool audit = request.value("streetAudit", request.contains("furnitureKind"));
         const bool trees = request.value("trees", false);
+        // The made-up chains' fronts with the street audit (Townscape.cpp): the City alone, no scene.
+        if (audit)
+            result["townscape"] =
+                townscapeAudit(*city, g.position(), request.value("radius", 80.f),
+                               request.value("limit", 30u), request.value("signSites", false));
         if (!audit && !trees)
             return result;
         if (!scene) {
@@ -1299,7 +2385,8 @@ Json Automation::execute(const Json& request) {
         if (!audit)
             return result;
         result["streetAudit"] = auditStreet(*scene, *city, g.position(), request.value("radius", 80.f),
-                                            request.value("limit", 30u), request.value("furnitureKind", ""));
+                                            request.value("limit", 30u), request.value("furnitureKind", ""),
+                                            request.value("poleSites", false));
         return result;
     }
     if (op == "expect" || op == "until") {
@@ -1353,9 +2440,14 @@ Json Automation::execute(const Json& request) {
         const auto direction =
             align ? heading(float((180. - request.at("bearing").get<double>()) * rad)) : Point{1, 0};
         auto next = load(destination.p, g.moment(), false);
-        const auto choice = next->spawn(destination.p, direction, level, align);
+        // A spot lands as the game's own 移動 does (Game::arrivalFor, held on the deck); any other place
+        // on the lane the layer and the bearing choose.
+        const bool isSpot = destination.spot >= 0;
+        const auto choice = isSpot ? g.arrivalFor(*next, destination).match
+                                   : next->spawn(destination.p, direction, level, align);
         if (!choice)
             throw Failure("no_road", "No drivable lane matching this layer and bearing nearby");
+        g.beginWarp(destination, "api");
         g.home = destination;
         g.start = request.value("start", 0);
         g.startPoint.reset();
@@ -1364,15 +2456,21 @@ Json Automation::execute(const Json& request) {
         g.didMove = false;
         g.keys = {};
         g.accident.reset();
-        g.changeCity(*next, true, choice);
+        g.changeCity(*next, true, isSpot ? Match{} : choice);
         city = std::move(next);
         scene.reset();
         g.setScreen(Screen::Road);
         g.noticeTime = 0;
+        // Already moving along the lane: a run past a device, or a rule of speed, without the straight
+        // road a standing start would need (the car tops out at the physics' top speed anyway).
+        if (request.contains("speedKmh"))
+            g.driver.speed = float(request.at("speedKmh").get<double>()) / 3.6f;
     } else if (op == "start")
         g.action(Action::Start);
     else if (op == "configure")
         configure(request);
+    else if (op == "police")
+        return policeCommand(request);
     else if (op == "action") {
         const auto name = request.at("name").get<string>();
         const int index = request.value("index", 0);
@@ -1380,6 +2478,51 @@ Json Automation::execute(const Json& request) {
             g.onAtlas() ? index >= int(g.mapScreen.results.size()) : !g.typing() || index >= g.rows();
         if (name == "select" && rowMissing)
             throw Failure("unknown_row", "No such menu item");
+        // Why refuse rather than let Game ignore it, or step row 0 when index is left out: a scenario
+        // stepping a row the Mac does not have yet would go on to test 画質 as it did not ask for.
+        const bool isGraphicsItem = name == "graphicsItem";
+        const bool graphicsRowMissing =
+            isGraphicsItem && (!request.contains("index") || index < 0 || index >= graphics::itemCount);
+        if (graphicsRowMissing)
+            throw Failure("unknown_graphics", "graphicsItem needs an index from 0 to below " +
+                                                  std::to_string(graphics::itemCount) +
+                                                  " (the 画質 rows in GRAPHICS_ITEMS' order)");
+        // The same for リプレイで見る: a record that is not there would leave the screen as it is unasked.
+        const bool isReplayRecord = name == "replayRecord";
+        const bool recordMissing =
+            isReplayRecord && (!request.contains("index") || index < 0 || index >= int(g.records().size()));
+        if (recordMissing)
+            throw Failure("unknown_record", "replayRecord needs an index from 0 to below review.total (the "
+                                            "record's number in 違反の記録)");
+        // 切符を見る the same: away from 違反の記録, or over 1 日の終わり, the card offers none; a record
+        // that is not there, or one without a ticket (not caught, or the owner's 放置違反金), would leave
+        // 違反の記録 up unasked (Game::ticketOffered).
+        const bool isTicket = name == "ticket";
+        const bool ticketScreen = g.screen == Screen::Review && !g.dayEndOpen();
+        if (isTicket && !ticketScreen)
+            throw Failure("wrong_screen", "Open 違反の記録 (review) first, not over 1 日の終わり");
+        const auto all = isTicket ? g.records() : vector<Ticket>{};
+        const bool ticketMissing =
+            isTicket && (!request.contains("index") || index < 0 || index >= int(all.size()) ||
+                         !g.ticketOffered(all[size_t(index)]));
+        if (ticketMissing)
+            throw Failure("unknown_record",
+                          "ticket needs the index of a caught record of 違反の記録 (review.total "
+                          "records; not the owner's 放置違反金)");
+        // The stop's answer the same: with no talk at the window on the panel, or an answer it does not
+        // offer, nothing would change unasked.
+        const bool isChoose = name == "choose";
+        // Over the street alone (Game::action): paused, the panel is under the pause and waits.
+        const bool onStreet = g.screen == Screen::Road;
+        const auto* step = isChoose && onStreet ? g.police.dialogue() : nullptr;
+        if (isChoose && !step)
+            throw Failure(
+                "no_dialogue",
+                "No talk at the window shows now on the road screen (police.stop.step with choices)");
+        const bool choiceMissing =
+            isChoose && (!request.contains("index") || index < 0 || index >= int(step->choices.size()));
+        if (choiceMissing)
+            throw Failure("unknown_choice", "choose needs the index of one of police.stop.choices");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())
@@ -1403,6 +2546,8 @@ Json Automation::execute(const Json& request) {
             for (int i = 0; i < count; ++i) {
                 g.update(1.f / Game::frequency);
                 sync();
+                // The moment's frame, as the desktop takes it after the tick that booked the record.
+                shoot();
             }
         }
     } else
@@ -1516,6 +2661,7 @@ Json Automation::process(std::string_view line) {
         log("api_request", {{"op", op}, {"command", request}});
         dirty = true;
         const auto result = execute(request);
+        shoot();
         response["ok"] = true;
         response["result"] = result;
         response["state"] = state();

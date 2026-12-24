@@ -4,6 +4,12 @@ import { STANDING_KMH } from "./motion";
 /** Threshold for a blow (km/h), evaluated in the step in which contact begins. */
 export const ACCIDENT_KMH = 5;
 
+/** How long after an accident is booked the same kind is not booked again (ms): 安全運転義務違反 and 付加点数. */
+export const ACCIDENT_COOLDOWN_MS = 3000;
+
+/** A fixed box whose thinner side is under this half width (m) is judged as a post, not as a wall. */
+export const POST_HALF_M = 0.4;
+
 export type VehicleBlowJudgement = {
   /** The driver's accident (安全運転義務違反 and what follows). */
   isAccident: boolean;

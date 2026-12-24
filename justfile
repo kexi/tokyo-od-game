@@ -6,8 +6,12 @@ default:
 configure-mac:
     env -u SDKROOT -u DEVELOPER_DIR -u MACOSX_DEPLOYMENT_TARGET -u CFLAGS -u CXXFLAGS -u LDFLAGS cmake -S native -B .cache/mac/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
 
+# Web 版の道路計算を、Mac 版のアプリが読む 1 ファイルにまとめる（Web 版の道路の計算が変わったときだけ作り直す）
+build-web-roads:
+    @test -f .cache/shared-roads/web-roads.js -a -f .cache/shared-roads/web-roads.json -a -z "$(find src scripts/sharedRoads -name '*.ts' -newer .cache/shared-roads/web-roads.json -print -quit 2>/dev/null)" || pnpm exec tsx scripts/sharedRoads/build.ts .cache/shared-roads/web-roads.js
+
 # Metal 版を out/Tokyo Open Drive.app にまとめ、ローカル署名する
-build-mac:
+build-mac: build-web-roads
     test -f .cache/mac/build/build.ninja || just configure-mac
     env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target package-mac
 
@@ -64,6 +68,13 @@ check-mac-routes tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/city-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
 
+# 保存済み地図で巡回車ありの東京駅・銀座の往復を走り、到着・接触・違反と巡回車の出現数を検査する
+check-mac-police-routes tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ginza-police.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/police-routes >.qa/mac/police-routes.jsonl
+    @out/drive --check-schema response .qa/mac/police-routes.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/police-routes/latest.jsonl -DMIN_POLICE_SPAWNS=6 -P native/tests/CheckRoute.cmake
+
 # 小雨・雨の各10経路で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
 check-mac-weather tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DTILES={{ quote(tiles) }} -P native/tests/CheckWeather.cmake
@@ -103,6 +114,22 @@ check-mac-expressway tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/expressway.jsonl
     @out/drive --check-schema log .qa/mac/expressway/latest.jsonl
 
+# 芝公園入口と汐留入口の手前の街路から本線まで自動運転で上がり、必要な地図を取得して保存する
+record-mac-entrances tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/entrances.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/entrances-live >.qa/mac/entrances-live.jsonl
+    @out/drive --check-schema response .qa/mac/entrances-live.jsonl
+    @out/drive --check-schema log .qa/mac/entrances-live/latest.jsonl
+    @cmake -DRESULTS=.qa/mac/entrances-live.jsonl -DLOG=.qa/mac/entrances-live/latest.jsonl -P native/tests/CheckEntranceBoards.cmake
+
+# 保存した地図の2つの入口で、手前の街路の車線への着地と 103-A・104 の板（板だけは台場の入口も）、街路からランプを上がって本線に出るまでの違反・接触を検査する
+check-mac-entrances tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/entrances.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/entrances >.qa/mac/entrances.jsonl
+    @out/drive --check-schema response .qa/mac/entrances.jsonl
+    @out/drive --check-schema log .qa/mac/entrances/latest.jsonl
+    @cmake -DRESULTS=.qa/mac/entrances.jsonl -DLOG=.qa/mac/entrances/latest.jsonl -P native/tests/CheckEntranceBoards.cmake
+
 # 柱と歩道の5地点の検査に必要な公開地図を取得し、配置結果を記録する
 record-mac-streets tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
@@ -115,6 +142,31 @@ check-mac-streets tiles=".qa/mac/tiles": build-mac
     @out/drive --script native/tests/streets.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/streets >.qa/mac/streets.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/streets.jsonl -DLOG=.qa/mac/streets/latest.jsonl -P native/tests/CheckStreets.cmake
 
+# 電柱の検査（高円寺・銀座・浅草・丸の内）に必要な公開地図（柱が読む 5×5 の PLATEAU 道路タイルを含む）を取得し、配置結果と撮影を記録する
+record-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/poles-live >.qa/mac/poles-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles-live.jsonl -DLOG=.qa/mac/poles-live/latest.jsonl -P native/tests/CheckPoles.cmake
+
+# 保存した地図で電柱の本数・地区と幹線と歩く人の線・作り直し（時刻と中心）の不変を検査して撮影し、シェーダー検証付きで電線を両方の描画で描く
+check-mac-poles tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/poles.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles >.qa/mac/poles.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/poles.jsonl -DLOG=.qa/mac/poles/latest.jsonl -P native/tests/CheckPoles.cmake
+    @for renderer in direct metal4; do env TOKYO_RENDERER=$renderer MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --script native/tests/poles-shaders.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/poles-shaders >.qa/mac/poles-shaders.jsonl 2>.qa/mac/poles-shaders.err || { grep -A3 'Invalid' .qa/mac/poles-shaders.err; tail -5 .qa/mac/poles-shaders.err; exit 1; }; out/drive --check-schema response .qa/mac/poles-shaders.jsonl || exit 1; grep -q '"event":"utility_poles_placed".*"spans":[1-9]' .qa/mac/poles-shaders/latest.jsonl || { echo "No wires hung for the shader check ($renderer)"; exit 1; }; echo "Shader validation drew the wires at 高円寺 ($renderer)"; done
+
+# 架空のチェーンの店先・屋上の設備・袖看板の検査（銀座・秋葉原・芝公園・御徒町・西新宿・渋谷）に必要な公開地図を取得し、配置結果と撮影を記録する
+record-mac-townscape tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/townscape.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/townscape-live >.qa/mac/townscape-live.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape-live.jsonl -DLOG=.qa/mac/townscape-live/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
+
+# 保存した地図で架空のチェーンの店先・柱の看板・給油所の屋根が車道・渡り口・建物・柱に重ならないこと、屋上の設備が天面からはみ出さず重ならず床版に入らないこと、袖看板が低すぎず高すぎず出すぎず建物・柱・高架に当たらないことを検査して、袖看板を含む昼・夜・雨・深夜を撮影する
+check-mac-townscape tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/townscape.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/townscape >.qa/mac/townscape.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/townscape.jsonl -DLOG=.qa/mac/townscape/latest.jsonl -DCAPTURES=24 -P native/tests/CheckTownscape.cmake
+
 # 全出発地点で目的地なしの自動運転を始め、発進直後の接触と違反を検出する
 check-mac-departures tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
@@ -122,11 +174,31 @@ check-mac-departures tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/departures.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/departures/latest.jsonl -DEXPECTED=0 -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の全出発地で無作為な行程を自動運転し、合図不履行・進路変更禁止を自分で記録しないことを検査する
-check-mac-trips tiles=".qa/mac/tiles" trips="40": build-mac-tests
+# 千葉駅から千葉県庁まで自動運転し、千葉駅前大通りの規制を確かめて、使った地図を保存する（check-mac-departures の千葉駅もこの地図で走る）
+record-mac-chiba tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
-    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -v '"pilot_trips_start"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @out/drive --script native/tests/chiba.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-live >.qa/mac/chiba-live.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-live.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-live/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
+
+# 保存した地図だけで千葉駅からの同じ走行を再生し、到着・接触・違反と千葉駅前大通りの規制を検査する
+check-mac-chiba tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/chiba.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/chiba-replay >.qa/mac/chiba-replay.jsonl
+    @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
+
+# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ）
+check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
+
+# 保存済みの地図の全出発地で days 日分（2026-01-01 から）の可搬式オービスを置き、三脚が車線の中や車線から LANE_CLEAR（0.3 m）以内に立たないことを検査する（立った台は portable_lanes_unit の行に、どの道の車線かと共に出る）
+check-mac-tripods tiles=".qa/mac/tiles" days="365": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-portable-lanes {{ quote(tiles) }} {{ days }} >.qa/mac/portable-lanes.jsonl 2>.qa/mac/portable-lanes.log || { grep '"portable_lanes_unit"' .qa/mac/portable-lanes.jsonl | head -n 5 >&2; tail -n 1 .qa/mac/portable-lanes.jsonl >&2; tail -n 1 .qa/mac/portable-lanes.log >&2; exit 1; }
+    @tail -n 1 .qa/mac/portable-lanes.jsonl
 
 # 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
@@ -153,6 +225,39 @@ check-mac-optics: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/optics.jsonl --logs .qa/mac/optics >.qa/mac/optics.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/optics.jsonl -DLOG=.qa/mac/optics/latest.jsonl -DIMAGE=ON -P native/tests/CheckOptics.cmake
+
+# 同梱の地図で街路樹を 6 日付撮り、1 月の落葉（影ごと畳む）・6 月の緑・11 月のいちょうの黄を画素で検査する
+check-mac-seasons: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
+
+# 同梱の地図で第二京浜のオービスのストロボの窓を夜と昼に正面から撮り、休止色が Web の暗い赤（LENS_REST）で光らないことを画素で検査する
+check-mac-orbis: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/orbis-capture.jsonl --logs .qa/mac/orbis-capture-logs >.qa/mac/orbis-capture.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/orbis-capture.jsonl -DLOG=.qa/mac/orbis-capture-logs/latest.jsonl -P native/tests/CheckOrbisCapture.cmake
+
+# 保存済みの地図の出発地の水で、API の潮位（平均・+0.9 m・−1.2 m）どおりに水面の高さが変わるかを検査し、芝の古川の水際を +0.9 m と −1.2 m で撮って水面が画面上で護岸を上下するかを画素で検査する
+check-mac-tide tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @cmake -DAPP=out/drive -DSCRIPT=native/tests/tide.jsonl -DTILES={{ quote(tiles) }} -DREQUIRE_WATER=ON -DDIR=.qa/mac/tide -P native/tests/CheckTide.cmake
+    @out/drive --script native/tests/tide-capture.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/tide-capture-logs >.qa/mac/tide-capture.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/tide-capture.jsonl -DLOG=.qa/mac/tide-capture-logs/latest.jsonl -P native/tests/CheckTideCapture.cmake
+
+# 東京駅と日比谷公園を俯瞰・ボンネット・運転席（夜・雨）で撮り、地面の航空写真（地理院 全国最新写真・PLATEAU オルソ・模様・なし）に必要なタイルを取得して保存する
+record-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/ground-live >.qa/mac/ground-live.jsonl
+    @out/drive --check-schema response .qa/mac/ground-live.jsonl
+    @out/drive --check-schema log .qa/mac/ground-live/latest.jsonl
+
+# 保存したタイルだけで同じ撮影を再生し、地面の航空写真のチャンク数・タイル数・欠けを検査する（撮影は .qa/mac/api に残る）
+check-mac-ground tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/ground-views.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/ground >.qa/mac/ground.jsonl
+    @out/drive --check-schema response .qa/mac/ground.jsonl
+    @out/drive --check-schema log .qa/mac/ground/latest.jsonl
 
 # JSON Schema の定義・要求・応答・構造化ログ・録画再生を実行ファイルで検査する
 lint-schema: build-mac
@@ -191,6 +296,22 @@ lint-mac:
 format-mac:
     clang-format -i native/src/*.cpp native/src/*.hpp native/tests/*.cpp native/tools/*.cpp
 
+# Web 版の道路計算（computeRoadNetwork と planMarkings）を JavaScriptCore で動く 1 ファイルにまとめ、Mac 版と比べる開発用ツールをビルドする（アプリには入らない、knowledge/shared-road-computation.md）
+build-shared-roads: build-mac
+    pnpm exec tsx scripts/sharedRoads/build.ts .cache/shared-roads/roads.js
+    env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target shared-roads
+
+# 1 か所の道路を Web 版と Mac 版の計算で作り、形・車線・白線の差と所要時間を .qa/shared-roads に書く（無い地図は tiles に取得する。flags に --expressway、--runs 10 など）
+compare-shared-roads name="ginza" lat="35.67039" lon="139.76759" tiles=".qa/shared-roads/tiles" flags="": build-shared-roads
+    @mkdir -p .qa/shared-roads
+    .cache/mac/build/shared-roads-jit "out/Tokyo Open Drive.app/Contents/Resources" {{ quote(tiles) }} .cache/shared-roads/roads.js {{ lat }} {{ lon }} .qa/shared-roads/{{ name }}.json --fetch {{ flags }} 2>.qa/shared-roads/{{ name }}.log || { tail -n 2 .qa/shared-roads/{{ name }}.log >&2; exit 1; }
+    uv run scripts/sharedRoads/compare.py .qa/shared-roads {{ name }}=.qa/shared-roads/{{ name }}.json
+
+# Mac 版のアプリの中で動く Web 版の道路計算を 1 か所のまわりで繰り返し、時間とメモリ（実行前・最大・後）を JSON で出力する（保存済みの地図が要る）
+measure-web-roads lat="35.6740" lon="139.7702" runs="7" tiles=".qa/mac/tiles": build-mac
+    @env -u SDKROOT -u DEVELOPER_DIR cmake --build .cache/mac/build --parallel 4 --target web-roads >&2
+    @.cache/mac/build/web-roads "out/Tokyo Open Drive.app/Contents/Resources" {{ quote(tiles) }} {{ lat }} {{ lon }} {{ runs }} 2>/dev/null
+
 # Core ML の演算割り当て、天空遮蔽の CPU 版との誤差と速度を調べる
 check-ane: build-mac
     out/drive --check-ane
@@ -207,8 +328,31 @@ measure-renderer backend="auto" preset="drive" mode="throughput" frames="600":
     @just build-mac >&2
     @out/drive --benchmark --renderer {{ quote(backend) }} --preset {{ quote(preset) }} --mode {{ quote(mode) }} --frames {{ quote(frames) }} --out .qa/mac/benchmark
 
+# 遠くの車の光を夜・昼、遠・近・なしで撮り、描いた枠の数と地平の下の帯の明るさを検査する
+check-mac-farlights: build-mac
+    @mkdir -p .qa/mac
+    @out/drive --script native/tests/farlights.jsonl --logs .qa/mac/farlights >.qa/mac/farlights.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/farlights.jsonl -DLOG=.qa/mac/farlights/latest.jsonl -P native/tests/CheckFarLights.cmake
+
+# 画質の高・低・最高と影の大きさ、雨の夜の空の映り込み・夜の窓・雨の路面の切り替え、晴れの昼と保存の地図のアンダーパスの映り込みなし、晴れの昼と夜の夜の窓 lit・flat の店先を Metal 4 と直接描画で撮り、MSAA・影の解像度・ブルーム・雨粒・各面の段の実効値、作り直した影の地図と映り込みで同じ絵になること、明るさの増減、リプレイが今の画質で描くことを検査し、低の設定で 2 つの描画経路をシェーダー検証つきで比較する（撮影は通ったら消す）
+check-mac-graphics tiles=".qa/mac/tiles": build-mac
+    @rm -rf .qa/mac/graphics-shots
+    @mkdir -p .qa/mac/graphics-shots
+    @out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics >.qa/mac/graphics.jsonl
+    @out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass >.qa/mac/studio-underpass.jsonl
+    @rm -rf .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
+    @for level in high low off; do out/drive --benchmark --renderer metal4 --preset drive --frames 600 --reflections $level --out .qa/mac/reflections-$level >/dev/null || exit 1; done
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics.jsonl -DLOG=.qa/mac/graphics/latest.jsonl -DSHELTER=.qa/mac/studio-underpass.jsonl -DREFLECT_HIGH=.qa/mac/reflections-high/benchmark.json -DREFLECT_LOW=.qa/mac/reflections-low/benchmark.json -DREFLECT_OFF=.qa/mac/reflections-off/benchmark.json -P native/tests/CheckGraphics.cmake
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/graphics.jsonl --out .qa/mac/graphics-shots --logs .qa/mac/graphics-direct >.qa/mac/graphics-direct.jsonl
+    @env TOKYO_RENDERER=direct out/drive --script native/tests/studio-underpass.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/graphics-shots --logs .qa/mac/studio-underpass-direct >.qa/mac/studio-underpass-direct.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/graphics-direct.jsonl -DLOG=.qa/mac/graphics-direct/latest.jsonl -DSHELTER=.qa/mac/studio-underpass-direct.jsonl -P native/tests/CheckGraphics.cmake
+    @rm -rf .qa/mac/graphics-shots .qa/mac/reflections-high .qa/mac/reflections-low .qa/mac/reflections-off
+    env MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR=1 MTL_SHADER_VALIDATION_ABORT_ON_FAULT=1 out/drive --compare-renderers --antialias off --shadows off --reflections off --windows flat --wet-roads simple --out .qa/mac/compare-low
+    @rm -rf .qa/mac/compare-low
+    out/drive --check-schema log .qa/logs/latest.jsonl
+
 # C++ の検査・回帰テストに加えて実機 Metal の読み戻しを検証する
-check-mac: test-mac lint-mac check-mac-optics
+check-mac: test-mac lint-mac check-mac-optics check-mac-seasons check-mac-orbis check-mac-farlights
     out/drive --check
     out/drive --check-schema log .qa/logs/latest.jsonl
 
@@ -305,6 +449,22 @@ check-transit-buses base="http://localhost:5173/tokyo-od-game/" flags="":
 make-car-textures:
     uv run scripts/textures/car_textures.py
 
+# 使い込んだ車の表面（塗装の汚れ・傷、ガラスのほこり、ホイールのブレーキ粉など、assets/car/textures）を手続き生成し直す（先に car-textures。preview に PNG のパスを渡すと一覧も書く）
+make-vehicle-wear-textures preview="":
+    uv run scripts/textures/vehicle_wear.py {{ preview }}
+
+# 街の物に世界の位置で重ねる汚れと錆のタイル（assets/wear/textures/wear_tile.png）を手続き生成し直す
+make-wear-tile:
+    uv run scripts/textures/wear_tile.py
+
+# 道路と地面に街の位置で重ねるひび・補修跡・油じみのタイル（assets/wear/textures/ground_wear.png）を手続き生成し直す
+make-ground-wear:
+    uv run scripts/textures/ground_wear.py
+
+# 電柱・信号・標識・屋上の設備が使う、使い込んだ材料の見本（assets/posts/textures）を手続き生成し直す
+make-post-wear:
+    uv run scripts/textures/post_wear.py
+
 # Blender CLI で車をモデリングし public/models/car.glb を書き出す（Blender は nix の別シェル）
 make-car-model:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/car.py -- public/models/car.glb
@@ -366,7 +526,7 @@ shoot-views name round="" base="http://localhost:5173/tokyo-od-game/" port="":
 record-mac-views tiles=".qa/mac/tiles": build-mac
     pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }} --live
 
-# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal）
+# 保存済み地図を使い Metal で同じ視点表を撮る（判定は just check-convergence metal。farGround のセッションは遠い地面のタイルを含む記録でないと失敗する）
 shoot-mac-views tiles=".qa/mac/tiles": build-mac
     pnpm exec tsx scripts/qa/metalViews.ts {{ quote(tiles) }}
 
@@ -374,7 +534,7 @@ shoot-mac-views tiles=".qa/mac/tiles": build-mac
 check-convergence name:
     pnpm exec tsx scripts/qa/check-convergence.ts {{ name }}
 
-# 標識の貫通のルール（X1〜X4: 柱・板が高速の床版や建物に入らない）を 8 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
+# 物の置き方のルール（X1〜X8: 標識・信号・街灯・電柱・街路樹・道端の物が、高速の床版・建物・横断歩道の渡り口・車道・鉄道の高架に入らない）を 9 地点の走るゲームで数え、.qa/sign-clash/<label>/ に地点ごとの違反（緯度経度つき）と summary.json を書く（just serve-dev が要る。only で地点を絞る: shibakoen,ginza4）
 check-sign-clashes label only="" base="http://localhost:5173/tokyo-od-game/":
     pnpm exec tsx scripts/qa/signClashes.ts --label {{ label }} --base {{ base }} {{ if only != "" { "--only " + only } else { "" } }}
 
@@ -430,6 +590,8 @@ check-assets:
 
 # 道路標識・歩行者・建物外壁・信号機・救急車・バス・トラック・バイク・警察官・ベビーカー・自転車・車内・ランドマーク・アスファルトと区画線の摩耗・警察車両・東京駅丸の内駅舎・東京タワー周辺の建物・主要な建物 4 棟・千葉ポートタワー・首都高の床版のテクスチャを手続き生成し直す
 make-textures:
+    uv run scripts/textures/ballast_textures.py
+    uv run scripts/textures/post_wear.py
     uv run scripts/textures/sign_textures.py
     uv run scripts/textures/human_textures.py
     uv run scripts/textures/building_textures.py
@@ -437,6 +599,7 @@ make-textures:
     uv run scripts/textures/ambulance_textures.py
     uv run scripts/textures/bus_textures.py
     uv run scripts/textures/truck_textures.py
+    uv run scripts/textures/heavy_wear.py
     uv run scripts/textures/motorbike_textures.py
     uv run scripts/textures/police_textures.py
     uv run scripts/textures/stroller_textures.py
@@ -446,6 +609,10 @@ make-textures:
     uv run scripts/textures/asphalt_textures.py
     uv run scripts/textures/ground_textures.py
     uv run scripts/textures/police_vehicle_textures.py
+    uv run scripts/textures/police_wear.py
+    uv run scripts/textures/bike_wear.py
+    uv run scripts/textures/wear_tile.py
+    uv run scripts/textures/ground_wear.py
     uv run scripts/textures/tokyo_station_textures.py
     uv run scripts/textures/tower_area_textures.py
     uv run scripts/textures/major_building_textures.py
@@ -539,6 +706,10 @@ make-police-bike-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- shirobai public/models/police_shirobai.glb
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_bike.py -- rider public/models/police_rider.glb
 
+# 警察ヘリの使い込んだ塗装（assets/police_vehicles/textures/police_heli.jpg）を手続き生成し直す（このあと make-pursuit-models）
+make-heli-wear:
+    uv run scripts/textures/heli_wear.py
+
 # 逃走車を追う警察ヘリ（汎用の中型双発機）と検問の資材（パイロン・コーンバー・誘導灯・立て看板・赤色灯）を Blender CLI でモデリングし public/models/police_heli.glb・checkpoint.glb を書き出す
 make-pursuit-models:
     nix develop .#blender -c blender --background --factory-startup --python scripts/blender/police_heli.py -- public/models/police_heli.glb
@@ -564,6 +735,7 @@ make-kerbside-models:
     pnpm exec oxfmt assets/kerbside/parts.json
     uv run scripts/textures/vending_textures.py
     uv run scripts/textures/streetside_textures.py
+    uv run scripts/textures/street_wear.py
     nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/kerbside_parts.py -- public/models/kerbside.glb
 
 # オービス（門型・柱型）と予告看板を Blender CLI でモデリングし public/models/orbis.glb を書き出す（看板の図柄 assets/orbis/textures も作り直す）
@@ -582,6 +754,18 @@ make-pole-poster-textures:
     pnpm exec tsx scripts/polePosterArt.ts
     pnpm exec oxfmt assets/poles/posters.json
     uv run scripts/textures/pole_poster_textures.py
+
+# 架空のコンビニ・コインパーキング・ガソリンスタンドの部品を Blender CLI でモデリングし public/models/chain_parts.glb を書き出す
+make-chain-parts-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/chain_parts.py -- public/models/chain_parts.glb
+
+# 街灯・踏切・消火栓・傘・駐車監視員の帽子と端末を Blender CLI でモデリングし public/models/street_gear.glb を書き出す
+make-street-gear-model:
+    nix develop .#blender -c blender --background --factory-startup --python-exit-code 1 --python scripts/blender/street_gear.py -- public/models/street_gear.glb
+
+# 踏切の先の線路の砕石（assets/ground/textures/ground_ballast.jpg）を手続き生成し直す
+make-ballast-textures:
+    uv run scripts/textures/ballast_textures.py
 
 # 架空のコンビニ・コインパーキング・ガソリンスタンドの図柄を描き assets/chainspots/textures/chainspots.png を書き出す（一覧 assets/chainspots/chains.json を src/world/chainSpotsData.ts から作り直してから）
 make-chain-spot-textures:
@@ -629,20 +813,34 @@ make-guide-data:
 make-landuse:
     pnpm exec tsx scripts/landuse.ts
 
+# 建物の記録に用途地域の無い地域（千葉市）の用途地域を PLATEAU 都市計画決定情報（urf:UseDistrict のベクトルタイル）から public/data/zones に書き出す（地区ルール表が店・袖看板を決めるのに読む。約 40 枚を取得）
+make-use-districts:
+    pnpm exec tsx scripts/useDistricts.ts
+
 # 林（OSM natural=wood・landuse=forest）とその中の園路を public/data/woods に書き出す（林に木を植える src/world/woodTrees.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
 make-woods *args:
     pnpm exec tsx scripts/woods.ts {{ args }}
+
+# 駅前広場の面（OSM のバスターミナル・タクシー乗り場・広場・歩行者の面・駅の輪郭と、駅のバス停のまとまり）を public/data/station-plazas.json に書き出す（夜の駅前広場の光 src/world/stationLight.ts 用。駅は public/data/destinations.json。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-station-plazas *args:
+    pnpm exec tsx scripts/station-plazas.ts {{ args }}
+
+# 踏切（OSM の railway=level_crossing、通る線路の線と道路の線、遮断機・警報灯・警報音のタグ）を public/data/level-crossings.json に書き出す（踏切の描画と道路交通法第33条の判定 src/world/levelCrossings.ts・src/rules/street/railCrossing.ts 用。just fetch-regs のキャッシュを読むだけで取得しない。OSM_FILE=<pbf> で別の抽出、--region <id> で 1 地域だけ）
+make-level-crossings *args:
+    pnpm exec tsx scripts/level-crossings.ts {{ args }}
 
 # 夜に遠くを流れる車の光の道路（国道・主要地方道・多車線の都道、車線の数と向き）を public/data/farlights/roads.json に書き出す（public/data/routes と roadlanes から作るだけで、何も取得しない）
 make-far-roads:
     pnpm exec tsx scripts/far-roads.ts
 
-# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
+# 遊べる範囲の 1 地域（例 chiba-chuo、src/geo/playArea.ts）だけの規制・信号・車線・土地利用・コンビニ・目的地・駅前広場・踏切・案内標識を作り、ほかの地域のタイルはそのまま残す（knowledge/play-area.md。JARTIC と OSM を取得・キャッシュ、終わったら git status で 23 区のタイルが変わっていないこと、字や車線の版が増えたら just make-guide-fonts と just rebuild-sign-assets）
 make-region-data region:
     pnpm exec tsx scripts/regulations.ts --region {{ region }}
     pnpm exec tsx scripts/landuse.ts --region {{ region }}
     pnpm exec tsx scripts/chain-spots.ts --region {{ region }}
     pnpm exec tsx scripts/destinations.ts --region {{ region }}
+    pnpm exec tsx scripts/station-plazas.ts --region {{ region }}
+    pnpm exec tsx scripts/level-crossings.ts --region {{ region }}
     pnpm exec tsx scripts/guide-signs.ts --region {{ region }}
     pnpm exec tsx scripts/far-roads.ts
 
@@ -751,6 +949,10 @@ make-og-image base="http://localhost:5173/tokyo-od-game/":
     node scripts/teaser/og.mjs --base {{ base }} --out out/og
     uv run scripts/textures/og_image.py out/og/scene.png public/og.png
 
+# GitHub Release の本文を release-notes/<version>.{ja,en}.md から出す（version を省くと package.json の版。gh release create の --notes-file に渡す）
+release-notes version="":
+    pnpm exec tsx scripts/releaseNotes.ts {{ version }}
+
 # ブラウザのタブ・ホーム画面のアイコン（favicon.ico・icon-192.png・apple-touch-icon.png）を public に作り直す（赤い輪に青い「法」の丸い板）
 make-favicon:
     uv run scripts/textures/favicon.py public
@@ -810,10 +1012,6 @@ measure-tile-memory label="run" base="http://localhost:4174/tokyo-od-game/" *arg
 # 夜雨の東京駅から、未読込の地域へのワープと移動中のワープの置き換えで CPU プロファイルを取り、50 ms を超えたフレームの中の時間を関数・ゲームのファイル・旧性能 PR の候補ごとに足し上げて .qa/frame-attribution/<label>/ に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp・--interval（µs）・--over（ms））
 measure-frame-attribution label="run" base="http://localhost:5173/tokyo-od-game/" *args:
     pnpm exec tsx scripts/qa/frame-attribution.ts --label {{ label }} --base {{ base }} {{ args }}
-
-# 夜雨の東京駅の読み込み・走り出し・ワープで、近景の外壁のシェーダーの生成（同期・非同期、主・影、タイル・代役）と、代役の鍵がタイルの鍵を覆い three のキャッシュに残っているかを .qa/facade-layouts/<label>.json に書く（開発サーバーが必要。args に --modes coldWarp,latestWarp,purge（purge は近景の全タイルを CPU のキャッシュから落として読み直す）・--webgl・--cdp）
-measure-facade-layouts label="run" base="http://localhost:5173/tokyo-od-game/" *args:
-    pnpm exec tsx scripts/qa/facade-layouts.ts --label {{ label }} --base {{ base }} {{ args }}
 
 # 時刻の preset で開いて交通の台数・目標・車種を 3 秒ごとに読み、jump を渡すとその時刻と 17 時に跳ばして続けて読む（.qa/traffic-hour/ に書く。開発サーバーが必要。例: just measure-traffic-hour day 45 3）
 measure-traffic-hour time="day" seconds="45" jump="" base="http://localhost:5173/tokyo-od-game/":
@@ -887,22 +1085,6 @@ measure-route-search:
 measure-signal-network:
     node scripts/qa/perf-signal-network.mjs
 
-# 不透明な外壁の影を旧処理と両backend・全窓設定で全画素比較し、生成CPUを計測する
-measure-facade-shadows:
-    pnpm exec tsx scripts/qa/facade-shadow-parity.mjs
-
-# 近景の建物のシェーダーを表示前に準備した初回描画と、準備しない初回描画を両backend・昼夜・全窓設定で全画素比較し、外壁の同期生成と準備中に捨てたタイルのGPU資源の解放を確かめる（開発サーバーが必要。QA_URL・QA_CDP_PORT）
-measure-building-shaders:
-    pnpm exec tsx scripts/qa/perf-building-shaders.mjs
-
-# 影の材質を元の材質ごとに持つ前後で、固定の場面の全画素を両 backend で比べる（QA_LIVE=1 で、夜雨の通常プレイの getMaterialCacheKey とフレームを同じページで交互に 4 往復測る。QA_ORDER=1 で旧と新の描く順を変えた走り、QA_COUNT=1 で 10 分の走りの写しの数と場面の材質の数。QA_URL で配る木、QA_PORT で Chrome の DevTools の番号を替える。開発サーバーが必要）
-measure-shadow-cache:
-    pnpm exec tsx scripts/qa/shadow-parity.mjs
-
-# 建物のGPU解放・再表示を旧処理と両backend・全窓設定で全画素比較し、シェーダー再生成を測る（開発サーバーが必要）
-measure-building-gpu:
-    pnpm exec tsx scripts/qa/perf-building-gpu.mjs
-
 # 実建物の座標・外壁属性を固定した旧処理とWorker・分割フォールバックで全値比較し、CPUを測る（開発サーバーが必要。QA_URL・QA_PORT）
 measure-building-worker:
     pnpm exec tsx scripts/qa/perf-building-worker.mjs
@@ -911,17 +1093,9 @@ measure-building-worker:
 measure-building-footprints:
     pnpm exec tsx scripts/qa/perf-building-footprints.mjs
 
-# 近景の外壁の代役（facadeShaderLayouts.ts）を部品の場面で確かめる: 調査した 3 構成の 8 棟をタイルとして準備して描き、破棄して新しいタイルで描き直し、代役なし（main）・ありを両backend・昼夜・全窓設定と途中の設定変更で全画素比較し、タイルの準備の中とフレームの中の外壁の組み立て・準備の時間・代役の鍵を数える（開発サーバーが必要）
-measure-facade-layouts-parity:
-    pnpm exec tsx scripts/qa/perf-facade-layouts.mjs
-
-# 地形の共有マスク式を両backend・昼夜・別タイル・更新・交換で全画素比較し、生成CPUを測る
-measure-terrain-mask:
-    node scripts/qa/terrain-mask-parity.mjs
-
-# 地形の初期の灰色・写真の到着・解像度/スタイルの変更・水域・原点・タイル交換を、旧処理（写真が来たら needsUpdate）と両backend・昼夜で全画素比較し、写真の到着以後の地形のシェーダー生成が 0 回であることを確かめる（開発サーバーが必要。QA_URL で配る木、QA_PORT で DevTools の番号を替える。QA_LIVE=1 で夜雨のゲームの新地域・連続ワープの地形の生成とフレームを数える）
-measure-terrain-imagery:
-    pnpm exec tsx scripts/qa/perf-terrain-imagery.mjs
+# 描画だけを測る（街の代わりの箱 1,300 個・車 26 台の場面、車内視点 1 フレームの CPU 時間と WebGPU の呼び出しの数。QA_BASELINE に比べる版の開発サーバーを渡すと交互に 2 回ずつ測り、画素の一致も見る。街のデータは要らない。.qa/perf/ に書く。開発サーバーが必要。QA_URL・QA_FRAMES・QA_SIZE・QA_PORT・QA_PROFILE=1）
+measure-web-renderer:
+    node scripts/qa/perf-renderer.mjs
 
 # 車内の行列更新を旧処理と交互比較し、昼晴れ・夜雨の画素と行列の一致を確認する
 measure-scene-matrices:

@@ -118,11 +118,7 @@ class Profiles {
             for (size_t i : chain) {
                 auto& road = roads[i];
                 road.width = width;
-                if (road.forward && road.backward && width > 11.8f) {
-                    road.forward = road.backward = 2;
-                    road.median = .55f;
-                    road.paintWidth = 2.85f;
-                }
+                road.layInCut();
             }
         }
     }
@@ -460,8 +456,9 @@ void City::indexRoadSurfaces() {
             streetDecks.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                             {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
         }
-        const bool street = r.layer() == 0 && !r.bridge && !r.tunnel;
-        if (street) {
+        // A ramp's connector lies on the ground as a street does: the terrain is levelled under it.
+        const bool onGround = (r.layer() == 0 && !r.bridge && !r.tunnel) || r.connector;
+        if (onGround) {
             const float pad = r.width * .5f + shoulderBlend;
             roadBeds.add(int(i), {std::min(r.a.x, r.b.x) - pad, std::min(r.a.z, r.b.z) - pad},
                          {std::max(r.a.x, r.b.x) + pad, std::max(r.a.z, r.b.z) + pad});
@@ -485,7 +482,7 @@ void City::indexRoadSurfaces() {
             const float height = r.tunnel ? rules::TUNNEL_INNER_HEIGHT_M : rules::PARAPET_HEIGHT;
             const float bottom = std::min(r.y0, r.y1), top = std::max(r.y0, r.y1) + height;
             for (float side : {-inside, inside})
-                addWall(r.a + a * side, r.b + b * side, bottom, top);
+                addWall(r.a + a * side, r.b + b * side, bottom, top, Struck::Ground);
             continue;
         }
         const auto corners = cutOutline(r);
@@ -493,7 +490,7 @@ void City::indexRoadSurfaces() {
             const float bottom = std::min(r.y0, r.y1);
             const float top = std::min(r.rim0, r.rim1) + (r.underground ? -1.f : .85f);
             if (top > bottom + 1)
-                addWall(corners[side], corners[3 - side], bottom, top);
+                addWall(corners[side], corners[3 - side], bottom, top, Struck::Ground);
         }
     }
     if (containsTunnel && !survey.terrain.empty())

@@ -6,11 +6,35 @@
 namespace tokyo {
 constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x5bffe1, yellow = 0xffd051,
                    red = 0xff6858;
-enum class Font { Normal, Strong, Number, Display, Mono };
+// Seal: the 判子's 明朝 (style.css .stamp: "Hiragino Mincho ProN" at weight 900, which its W6 draws).
+// Hand: the 切符's handwritten entries (style.css .ticket-document .handwritten), in the Web's own fallback
+// after Yomogi, Hiragino Kaku Gothic at weight 400 (W3). Why not Yomogi: the Web loads it from a CDN and
+// the Mac bundles no font of its own.
+// Heavy: the weight 900 a board's lettering asks for (pursuitScene.ts signTexture), which Hiragino's W9
+// draws.
+enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand, Heavy };
 enum Align { Start, Middle, End };
+// A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
+// the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
+inline std::shared_ptr<CGImage> imageOf(const Picture& picture) {
+    if (!picture)
+        return nullptr;
+    auto data = CFDataCreate(nullptr, picture.rgba.data(), CFIndex(picture.rgba.size()));
+    auto provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    auto rgb = CGColorSpaceCreateDeviceRGB();
+    constexpr auto info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) |
+                          static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+    auto* image =
+        CGImageCreate(size_t(picture.width), size_t(picture.height), 8, 32, size_t(picture.width) * 4, rgb,
+                      info, provider, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgb);
+    CGDataProviderRelease(provider);
+    return image ? std::shared_ptr<CGImage>(image, CGImageRelease) : nullptr;
+}
 class Canvas {
     CGContextRef ctx = nullptr;
-    CTFontRef face(Font style, float size) {
+    static CTFontRef face(Font style, float size) {
         struct Fonts {
             std::map<std::pair<Font, float>, CTFontRef> cache;
             ~Fonts() {
@@ -36,12 +60,49 @@ class Canvas {
         case Font::Mono:
             family = CFSTR("Menlo-Bold");
             break;
+        case Font::Seal:
+            family = CFSTR("HiraMinProN-W6");
+            break;
+        case Font::Hand:
+            family = CFSTR("HiraginoSans-W3");
+            break;
+        case Font::Heavy:
+            family = CFSTR("HiraginoSans-W9");
+            break;
         default:
             break;
         }
         auto font = CTFontCreateWithName(family, size, nullptr);
         fonts.cache.emplace(key, font);
         return font;
+    }
+    // `value` set in one line, for the caller to release; null when there is nothing to set. `tracking`
+    // is added after every character (CSS letter-spacing, in the units of `size`).
+    static CTLineRef typeset(const string& value, float size, Font font, float tracking = 0) {
+        if (value.empty())
+            return nullptr;
+        const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
+                                                    value.size(), kCFStringEncodingUTF8, false);
+        if (!string)
+            return nullptr;
+        // The kern number only for a tracked line: every other line of the HUD (30 Hz) skips its allocation.
+        const bool tracked = tracking != 0;
+        const CGFloat spacing = tracking;
+        auto kern = tracked ? CFNumberCreate(nullptr, kCFNumberCGFloatType, &spacing) : nullptr;
+        const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName,
+                              kCTKernAttributeName};
+        const void* values[] = {face(font, size), kCFBooleanTrue, kern};
+        const CFIndex count = tracked ? 3 : 2;
+        auto style = CFDictionaryCreate(nullptr, keys, values, count, &kCFTypeDictionaryKeyCallBacks,
+                                        &kCFTypeDictionaryValueCallBacks);
+        if (kern)
+            CFRelease(kern);
+        auto content = CFAttributedStringCreate(nullptr, string, style);
+        auto line = CTLineCreateWithAttributedString(content);
+        CFRelease(content);
+        CFRelease(style);
+        CFRelease(string);
+        return line;
     }
     static CGRect bounds(Rect r) { return CGRectMake(r.x, r.y, r.w, r.h); }
     static CGPathRef path(Rect r, float radius) {
@@ -150,6 +211,8 @@ class Canvas {
         CGContextStrokePath(ctx);
     }
     void translate(float x, float y) { CGContextTranslateCTM(ctx, x, y); }
+    // Clockwise on the screen (the CTM is y down), as CSS rotate().
+    void rotate(float radians) { CGContextRotateCTM(ctx, radians); }
     // Inside save()/restore(): the HUD rounds its joins, a canvas mitres them.
     void roundJoins(bool round) { CGContextSetLineJoin(ctx, round ? kCGLineJoinRound : kCGLineJoinMiter); }
     // The part `from` (image px) of an image drawn into `to`. The CTM is flipped (y down), and
@@ -167,6 +230,19 @@ class Canvas {
         CGContextTranslateCTM(ctx, to.x - from.x * sx, to.y - from.y * sy + height);
         CGContextScaleCTM(ctx, 1, -1);
         CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), picture);
+        restore();
+    }
+    // A whole picture into `to`, faded as one by `opacity`, smoothly resampled: it is turned and scaled
+    // under the CTM (the 判子), where the low quality of image() would show its steps.
+    void picture(CGImageRef image, Rect to, float opacity) {
+        if (!image || to.w <= 0 || to.h <= 0)
+            return;
+        save();
+        CGContextSetAlpha(ctx, opacity);
+        CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+        CGContextTranslateCTM(ctx, to.x, to.y + to.h);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, to.w, to.h), image);
         restore();
     }
     void fillPath(CGPathRef shape, unsigned c, float opacity = 1, bool evenOdd = false) {
@@ -204,20 +280,168 @@ class Canvas {
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);
     }
-    void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
-              Align align = Start, float maxWidth = 0, float opacity = 1) {
-        if (value.empty())
+    // A colour stop of radial(): where along the radius (0 the centre, 1 the edge) and its display RGBA,
+    // each 0..1.
+    struct Stop {
+        float at, r, g, b, a;
+    };
+    // A radial gradient round `center` out to `radius` through `stops`, past the last stop its colour
+    // (CSS radial-gradient, CGContextDrawRadialGradient), the whole at `opacity`. `additive` adds it to what
+    // is under it (kCGBlendModePlusLighter: a light's sprite, orbis.ts's One + One blend) instead of laying
+    // it over. Why CG's own interpolation between the stops (unpremultiplied): a caller after CSS's
+    // premultiplied one gives a transparent stop the colour of its neighbour, which is the same for a stop at
+    // alpha 0.
+    void radial(Point center, float radius, std::span<const Stop> stops, float opacity = 1,
+                bool additive = false) {
+        const bool isEmpty = stops.empty() || radius <= 0 || opacity <= 0;
+        if (isEmpty)
             return;
+        vector<CGFloat> values, positions;
+        for (const auto& stop : stops) {
+            values.insert(values.end(), {stop.r, stop.g, stop.b, stop.a * opacity});
+            positions.push_back(stop.at);
+        }
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient =
+            CGGradientCreateWithColorComponents(space, values.data(), positions.data(), positions.size());
+        CGContextSaveGState(ctx);
+        if (additive)
+            CGContextSetBlendMode(ctx, kCGBlendModePlusLighter);
+        const auto at = CGPointMake(center.x, center.z);
+        // Past the edge only when the last stop shows: CG fills the whole clip there, 16 ms of a 1080p HUD
+        // for nothing when it is clear (a glow 80 px across took that long).
+        const bool extends = stops.back().a > 0;
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius,
+                                    extends ? kCGGradientDrawsAfterEndLocation : 0);
+        CGContextRestoreGState(ctx);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    // A round light from `c` at the centre to nothing at `radius`.
+    void glow(Point center, float radius, unsigned c, float alpha) {
+        const CGFloat r = ((c >> 16) & 255) / 255., g = ((c >> 8) & 255) / 255., b = (c & 255) / 255.;
+        const CGFloat values[] = {r, g, b, alpha, r, g, b, 0};
+        const CGFloat positions[] = {0, 1};
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient = CGGradientCreateWithColorComponents(space, values, positions, 2);
+        const auto at = CGPointMake(center.x, center.z);
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius, 0);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    // What is drawn until endLayer() fades as one picture. Why not each shape's own opacity: shapes
+    // over one another would show through.
+    void beginLayer(float opacity) {
+        save();
+        CGContextSetAlpha(ctx, opacity);
+        CGContextBeginTransparencyLayer(ctx, nullptr);
+    }
+    void endLayer() {
+        CGContextEndTransparencyLayer(ctx);
+        restore();
+    }
+    // Inside a layer: what it holds so far fades from whole within `full` of `radius` around `center` to
+    // `edge` at `radius` and beyond (a CSS mask-image radial-gradient). Why a mask in the layer and not
+    // the shapes' own opacity: the ink's unevenness runs across the frame and the words alike.
+    void mask(Point center, float radius, float full, float edge) {
+        const CGFloat values[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, edge};
+        const CGFloat positions[] = {0, clamp(full, 0.f, 1.f), 1};
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient = CGGradientCreateWithColorComponents(space, values, positions, 3);
+        save();
+        CGContextSetBlendMode(ctx, kCGBlendModeDestinationIn);
+        const auto at = CGPointMake(center.x, center.z);
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius, kCGGradientDrawsAfterEndLocation);
+        restore();
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    // The PostScript name of the face a style resolves to. CTFontCreateWithName gives a substitute when
+    // the name is not installed rather than failing, so this tells whether the intended face is drawn.
+    static string fontName(Font style) {
+        const auto name = CTFontCopyPostScriptName(face(style, 12));
+        if (!name)
+            return {};
+        char buffer[256] = {};
+        const bool copied = CFStringGetCString(name, buffer, sizeof buffer, kCFStringEncodingUTF8);
+        CFRelease(name);
+        return copied ? string(buffer) : string{};
+    }
+    // What has been drawn, as an image for the caller to release.
+    CGImageRef snapshot() const { return CGBitmapContextCreateImage(ctx); }
+    // A face's vertical metrics at `size`: what CSS lays a line out with (line-height: normal is their
+    // sum, and a line's half-leading is split above the ascent and below the descent).
+    struct LineMetrics {
+        float ascent = 0, descent = 0, leading = 0;
+    };
+    static LineMetrics lineMetrics(Font font, float size) {
+        const auto f = face(font, size);
+        return {float(CTFontGetAscent(f)), float(CTFontGetDescent(f)), float(CTFontGetLeading(f))};
+    }
+    // How wide `value` is drawn at `size`.
+    static float textWidth(const string& value, float size, Font font, float tracking = 0) {
+        const auto line = typeset(value, size, font, tracking);
+        if (!line)
+            return 0;
+        const auto width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+        CFRelease(line);
+        return float(width);
+    }
+    // `value` broken into lines no wider than `width` (CoreText's line breaking, which keeps a Japanese
+    // sentence's 禁則). Apart from paragraph so a page can be laid out by its lines before it is drawn.
+    static vector<string> breakLines(const string& value, float width, float size, Font font = Font::Normal) {
+        vector<string> lines;
+        if (value.empty() || width <= 0)
+            return lines;
         const auto string = CFStringCreateWithBytes(nullptr, reinterpret_cast<const UInt8*>(value.data()),
                                                     value.size(), kCFStringEncodingUTF8, false);
         if (!string)
-            return;
-        const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
-        const void* values[] = {face(font, size), kCFBooleanTrue};
-        auto style = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+            return lines;
+        const void* keys[] = {kCTFontAttributeName};
+        const void* values[] = {face(font, size)};
+        auto style = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
                                         &kCFTypeDictionaryValueCallBacks);
         auto content = CFAttributedStringCreate(nullptr, string, style);
-        auto line = CTLineCreateWithAttributedString(content);
+        auto setter = CTTypesetterCreateWithAttributedString(content);
+        const CFIndex length = CFStringGetLength(string);
+        for (CFIndex from = 0; from < length;) {
+            const CFIndex count = std::max<CFIndex>(1, CTTypesetterSuggestLineBreak(setter, from, width));
+            const auto piece = CFStringCreateWithSubstring(nullptr, string, CFRangeMake(from, count));
+            lines.push_back(utf8(piece));
+            CFRelease(piece);
+            from += count;
+        }
+        CFRelease(setter);
+        CFRelease(content);
+        CFRelease(style);
+        CFRelease(string);
+        return lines;
+    }
+    // `value` in breakLines' lines, the first baseline at y and the next every `lineHeight`; returns how far
+    // below y the last baseline lies. Why lines through text() rather than a CTFrame: the canvas is flipped,
+    // and a frame would set its lines bottom up from a path in the unflipped space.
+    float paragraph(const string& value, float x, float y, float width, float size, float lineHeight,
+                    unsigned c = white, Font font = Font::Normal) {
+        const auto lines = breakLines(value, width, size, font);
+        for (size_t i = 0; i < lines.size(); ++i)
+            text(lines[i], x, y + float(i) * lineHeight, size, c, font);
+        return lines.empty() ? 0.f : float(lines.size() - 1) * lineHeight;
+    }
+    // A CFString as UTF-8.
+    static std::string utf8(CFStringRef value) {
+        const CFIndex length = CFStringGetLength(value);
+        const CFIndex most = CFStringGetMaximumSizeForEncoding(length, kCFStringEncodingUTF8) + 1;
+        std::string out(size_t(most), '\0');
+        if (!CFStringGetCString(value, out.data(), most, kCFStringEncodingUTF8))
+            return {};
+        out.resize(std::strlen(out.c_str()));
+        return out;
+    }
+    void text(const string& value, float x, float y, float size, unsigned c = white, Font font = Font::Normal,
+              Align align = Start, float maxWidth = 0, float opacity = 1, float tracking = 0) {
+        const auto line = typeset(value, size, font, tracking);
+        if (!line)
+            return;
         const auto width = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
         const float scale = (maxWidth > 0 && width > maxWidth) ? float(maxWidth / width) : 1.f;
         const float dx = float(width * scale) * (align == Middle ? .5f : align == End ? 1.f : 0.f);
@@ -229,9 +453,6 @@ class Canvas {
         CTLineDraw(line, ctx);
         restore();
         CFRelease(line);
-        CFRelease(content);
-        CFRelease(style);
-        CFRelease(string);
     }
 };
 } // namespace tokyo

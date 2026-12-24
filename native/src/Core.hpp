@@ -25,7 +25,16 @@ using std::string;
 using std::vector;
 constexpr float pi = std::numbers::pi_v<float>;
 constexpr double rad = std::numbers::pi / 180.0;
+// The camera's vertical field of view by default (°, Camera::fov), which the far skyline refines for.
+constexpr float cameraFov = 56;
 constexpr double startLat = 35.68075, startLon = 139.76345;
+// The City is rebuilt round a point ahead of the car once the car is this far from its centre (m,
+// Platform.cpp), so whatever is drawn round the centre must reach this much past what it plans.
+constexpr float recentreDistance = 238;
+// The new centre is put this far ahead of the car at most (m, three seconds at its speed, Platform.cpp).
+constexpr float recentreLead = 84;
+// How far round the City's centre street furniture is planned (m): the street trees and the 電柱.
+constexpr float furnitureRadius = 710;
 
 struct Point {
     float x = 0, z = 0;
@@ -220,5 +229,16 @@ struct Picture {
     explicit operator bool() const { return width > 0 && height > 0 && !rgba.empty(); }
 };
 Picture decodeImage(std::span<const uint8_t> data, int side = 0);
+// The region `px` (x, y from the top left, width, height) of a picture, drawn over `side` × `side`.
+Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side);
 void writeImage(const fs::path& file, const Picture& image);
+// The picture stretched over width × height, smoothly resampled (a canvas's drawImage into another size).
+Picture scaledImage(const Picture& image, int width, int height);
+// The picture written to `file` as a JPEG at `quality` (0 to 1, as canvas.toDataURL's), through a
+// temporary file.
+void writeJpeg(const fs::path& file, const Picture& image, float quality);
+// Tiles drawn on one picture, n × n of `side` pixels, tile i + j·n at column i and row j from the top left,
+// each over `backing` (source over, as a canvas's drawImage). `holes` counts the tiles with no bytes or that
+// do not decode, which leave the backing.
+Picture tileMosaic(std::span<const Bytes> tiles, int n, int side, std::array<uint8_t, 3> backing, int& holes);
 } // namespace tokyo

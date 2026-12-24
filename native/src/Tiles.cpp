@@ -345,7 +345,7 @@ void decodeLayer(Wire layer, Block& tile) {
 
 struct Ecef {
     double x, y, z;
-    std::pair<Point, float> local() const {
+    std::pair<Point, float> local(const Geoid& geoid) const {
         constexpr double a = 6378137., e = 0.00669437999014;
         const double r = std::hypot(x, y);
         double phi = std::atan2(z, r * (1 - e)), n = 0;
@@ -353,8 +353,9 @@ struct Ecef {
             n = a / std::sqrt(1 - e * std::pow(std::sin(phi), 2));
             phi = std::atan2(z + e * n * std::sin(phi), r);
         }
-        const float height = float(r / std::cos(phi) - n - 36.9);
-        return {project(std::atan2(y, x) / rad, phi / rad), height};
+        const double lat = phi / rad, lon = std::atan2(y, x) / rad;
+        const float height = float(r / std::cos(phi) - n - geoid.undulation(lat, lon));
+        return {project(lon, lat), height};
     }
 };
 
@@ -377,7 +378,7 @@ struct MatrixD {
     }
 };
 
-vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
+vector<Building> unpack(Span bytes, const MatrixD& tileMatrix, const Geoid& geoid) {
     Json records;
     std::array<double, 3> center{};
     if (readLE<uint32_t>(bytes, 0) == 0x6d643362) {
@@ -438,7 +439,7 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
                 const double px = a.x + center[0], py = -a.z + center[1], pz = a.y + center[2];
                 const auto& t = tileMatrix.a;
                 auto component = [&](int i) { return px * t[i] + py * t[i + 4] + pz * t[i + 8] + t[i + 12]; };
-                geo.push_back(Ecef{component(0), component(1), component(2)}.local());
+                geo.push_back(Ecef{component(0), component(1), component(2)}.local(geoid));
             }
             for (size_t i = 0; i < src.indices.size(); i += 3) {
                 const auto id = src.vertices[src.indices[i]].feature;
@@ -475,8 +476,18 @@ vector<Building> unpack(Span bytes, const MatrixD& tileMatrix) {
 
 void addPlateauFace(Building& bldg, const Triangle& tri) {
     bldg.faces.push_back(tri);
-    const float area = std::abs(cross(tri.p[1] - tri.p[0], tri.p[2] - tri.p[0]));
-    if (area > 0.05f)
+    const Point u = tri.p[1] - tri.p[0], v = tri.p[2] - tri.p[0];
+    const float uy = tri.y[1] - tri.y[0], vy = tri.y[2] - tri.y[0];
+    // The face's area seen from above, and its whole area: their ratio is how far its normal tips up.
+    const float plan = std::abs(cross(u, v));
+    const float sx = uy * v.z - u.z * vy, sz = u.x * vy - uy * v.x;
+    const float whole = std::sqrt(sx * sx + plan * plan + sz * sz);
+    // Why not the plan area alone, as before: 台東区's PLATEAU leans its walls 2–6 cm over a storey, a
+    // wall 20 m wide shows 0.06–0.7 m² from above, and every such building lost the walls its outline
+    // (Building::covers), its collision and the kerbside read. Why the area too: a facade's 9 cm
+    // return, its tilt unknown, shows almost none.
+    const bool upright = plan <= 0.05f || plan <= PLATEAU_UPRIGHT * whole;
+    if (!upright)
         return;
     for (int k = 0; k < 3; ++k) {
         const int j = (k + 1) % 3;
@@ -501,26 +512,68 @@ Block decodeVectorTile(Tile tile, Span bytes) {
     }
     return out;
 }
+Geoid Geoid::read(const fs::path& file) {
+    Geoid g;
+    if (!fs::exists(file))
+        return g;
+    const auto grid = readJson(file);
+    g.lat0 = grid.at("lat0");
+    g.lon0 = grid.at("lon0");
+    g.dLat = grid.at("dLat");
+    g.dLon = grid.at("dLon");
+    g.nLat = grid.at("nLat");
+    g.nLon = grid.at("nLon");
+    g.values = grid.at("values").get<vector<double>>();
+    const bool isWhole = g.nLat >= 2 && g.nLon >= 2 && g.values.size() == size_t(g.nLat) * size_t(g.nLon);
+    if (!isWhole)
+        throw std::runtime_error("Invalid geoid grid");
+    return g;
+}
+double Geoid::undulation(double lat, double lon) const {
+    // Without a grid, the Web's GEOID_FALLBACK (config.ts), which the Mac used everywhere before
+    // 千葉市中央区 came into the play area: 34.3–34.9 m there, so its buildings sank 2 m.
+    if (values.empty())
+        return rules::GEOID_FALLBACK;
+    const double fy = clamp((lat - lat0) / dLat, 0., double(nLat - 1));
+    const double fx = clamp((lon - lon0) / dLon, 0., double(nLon - 1));
+    const int y0 = std::min(int(fy), nLat - 2), x0 = std::min(int(fx), nLon - 2);
+    const double ty = fy - y0, tx = fx - x0;
+    const auto v = [&](int iy, int ix) { return values[size_t(iy) * size_t(nLon) + size_t(ix)]; };
+    const double top = v(y0, x0) * (1 - tx) + v(y0, x0 + 1) * tx;
+    const double bottom = v(y0 + 1, x0) * (1 - tx) + v(y0 + 1, x0 + 1) * tx;
+    return top * (1 - ty) + bottom * ty;
+}
 vector<Building> decodePlateau(Span bytes) {
-    return unpack(bytes, {});
+    return unpack(bytes, {}, Geoid{});
 }
-vector<Building> decodePlateau(Span bytes, const std::array<double, 16>& matrix) {
-    return unpack(bytes, MatrixD{matrix});
+vector<Building> decodePlateau(Span bytes, const std::array<double, 16>& matrix, const Geoid& geoid) {
+    return unpack(bytes, MatrixD{matrix}, geoid);
 }
-DEM decodeTerrain(Tile tile, Span bytes) {
+namespace {
+vector<float> demSamples(Span bytes) {
     auto image = decodeImage(bytes);
     if (image.width != 256 || image.height != 256)
         throw std::runtime_error("Invalid DEM tile");
-    DEM dem{tile, {}};
-    dem.samples.reserve(65536);
+    vector<float> samples;
+    samples.reserve(65536);
     for (size_t i = 0; i < image.rgba.size(); i += 4) {
         int v = (image.rgba[i] << 16) | (image.rgba[i + 1] << 8) | image.rgba[i + 2];
         if (v >= 0x800000)
             v -= 0x1000000;
-        dem.samples.push_back(v < -2500 || v > 100000 ? std::numeric_limits<float>::quiet_NaN() : v * 0.01f);
+        samples.push_back(v < -2500 || v > 100000 ? std::numeric_limits<float>::quiet_NaN() : v * 0.01f);
     }
+    return samples;
+}
+} // namespace
+DEM decodeTerrain(Tile tile, Span bytes) {
+    DEM dem{tile, demSamples(bytes)};
     dem.fillBlanks();
     return dem;
+}
+vector<float> decodeFarTerrain(Span bytes) {
+    if (bytes.empty())
+        return vector<float>(65536, std::numeric_limits<float>::quiet_NaN());
+    return demSamples(bytes);
 }
 void DEM::fillBlanks() {
     constexpr int size = 256;

@@ -1,4 +1,5 @@
 #pragma once
+#include "Collision.hpp"
 #include "Core.hpp"
 
 namespace tokyo {
@@ -9,6 +10,8 @@ struct Part {
     const char *id, *model;
     float width, depth, height, range;
     std::span<const unsigned> tints;
+    // Whether a car strikes it on the Web (kerbside.ts SOLID).
+    bool collides;
 };
 struct Shares {
     float vending, bikes, car, plants, aircon, garbage, nobori, board, postbox;
@@ -26,6 +29,7 @@ struct Item {
     float width() const { return part->width * stretch; }
     bool overhead() const;
     bool solid() const;
+    Struck struckAs() const;
     std::array<Point, 4> corners() const;
 };
 void alignFrontages(City& city);

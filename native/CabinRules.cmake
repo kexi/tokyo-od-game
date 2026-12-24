@@ -54,12 +54,6 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read hud.wipersIntermittent from i18n/ja")
 endif()
 string(APPEND cabinHeader "inline constexpr char wipersIntermittent[] = \"${CMAKE_MATCH_1}\";\n")
-# The settings row フロントガラスの雨粒, as the Web's 画質 menu names it.
-string(REGEX MATCH "\"graphics[.]rainGlass\": \"([^\"]+)\"" found "${japanese}")
-if(NOT found)
-    message(FATAL_ERROR "Cannot read graphics.rainGlass from i18n/ja")
-endif()
-string(APPEND cabinHeader "inline constexpr char rainGlassLabel[] = \"${CMAKE_MATCH_1}\";\n")
 string(APPEND cabinHeader "}\n")
 
 # The drop simulation (RainSim, RainGlass.cpp) in double, as the Web runs it in Float64Arrays: the

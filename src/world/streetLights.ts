@@ -1,14 +1,10 @@
 import { reanchorBody } from "../physics/reanchor";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
-  BoxGeometry,
-  type BufferGeometry,
   type Camera,
   Color,
-  CylinderGeometry,
   InstancedMesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
   Object3D,
   Quaternion,
   SRGBColorSpace,
@@ -22,7 +18,6 @@ import {
   type Node,
   type NodeBuilder,
 } from "../gpu";
-import { mergeGeometries } from "../gpu/geometry";
 import { CrosswalkMouths } from "./crosswalkMouths";
 import { KerbLine } from "./kerbLine";
 import {
@@ -79,12 +74,15 @@ import { hash12, valueNoise } from "../render/shaderMath";
 import { PROP_GROUPS } from "../physics/groups";
 import { DECK_REACH, leftOf, type RoadGraph, type RoadLine, type Segment } from "./roads";
 import { lampLight } from "./nightSpill";
-import { plazaLuxNode } from "./stationLight";
+import { gearParts, gearShape } from "./streetGear";
+import { PLAZA_FLOOR_LIT_LUX, plazaLuxNode } from "./stationLight";
 import type { Approach, LightState } from "./trafficControl";
 import { hasRoadside, isExpressway, structureOf } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN } from "./deckOverhead";
 import type { ClashPart } from "./signClash/rules";
 import { GIRDER_DEPTH, PARAPET_WIDTH } from "../expressway/assumptions";
+import { lampLayout, VEHICLE_HEAD } from "../signals/heads";
+import { SIGNAL_MOUNTS } from "../signals/mounts";
 
 /**
  * 道路照明 (street lights) along the streamed road network, and the shading of the street surfaces
@@ -628,9 +626,12 @@ const GLARE_FLOOR = 0.3;
 /** Scene units per lux: the scene's sun is ~3, so a 15 lx street reads as an overcast day. */
 export const LUX = 0.1;
 
+/** Darkness rain clouds add to the night factor (the photocells switch on a little earlier). */
+export const RAIN_DARKNESS = 0.12;
+
 /** Darkness the photocells see: the night factor, a little earlier under rain clouds. */
 export function darkness(nightFactor: number, raining: boolean): number {
-  return nightFactor + (raining ? 0.12 : 0);
+  return nightFactor + (raining ? RAIN_DARKNESS : 0);
 }
 
 /** How far on a lamp with this switch-on threshold is (ramps over a short band). */
@@ -789,7 +790,7 @@ const colourSlots = Array.from({ length: MAX_LIGHTS }, () => new Vector4());
  * stRain: the share of ripple cells with a drop. stFar, stFarLight: the average light of the lamps
  * not in the list, on the streets beyond them (farLight).
  */
-const UNIFORMS = {
+export const STREET_LIGHT_UNIFORMS = {
   stLight: uniformArray<"vec4">(lightSlots, "vec4").setGroup(renderGroup),
   stColor: uniformArray<"vec4">(colourSlots, "vec4").setGroup(renderGroup),
   stState: uniform(new Vector4()).setGroup(renderGroup),
@@ -993,7 +994,7 @@ function buildStreetNodes(
 }
 
 /** Cut-off luminaire by cos γ from the nadir (luminaire() above). */
-const luminaireNode = (c: Node<"float">) =>
+export const luminaireNode = (c: Node<"float">) =>
   c
     .mul(c)
     .oneMinus()
@@ -1067,25 +1068,69 @@ function farLuxNode(surface: SurfaceKind, hasStreet: boolean): Node<"float"> {
 }
 
 /**
+ * The plaza's level (lx) from which it, not the street's own lamps beyond the list, sets the far
+ * light of a road on it (plazaRoadLux). **Assumed**: the level a plaza's ground storey is lit from
+ * (PLAZA_FLOOR_LIT_LUX, a quarter of a hub's level): inside it, the place counts as the plaza.
+ */
+export const PLAZA_OWNS_FAR_LUX = PLAZA_FLOOR_LIT_LUX;
+
+/** How far (0–1) the plaza's level replaces the street's average beyond the listed lamps. */
+export function plazaOwnsFar(plaza: number): number {
+  return Math.min(Math.max(plaza / PLAZA_OWNS_FAR_LUX, 0), 1);
+}
+
+/**
+ * A road surface's light (lx) from the station plazas' level (stationLight.ts) and the lamps: the
+ * listed lamps' pools at this point, the average of the lamps beyond them (`average` × `share`,
+ * farLight), topped up to the plaza's level where they fall short (a max, not a sum). Inside a
+ * plaza (plazaOwnsFar) the plaza's level stands for the average beyond the list. What farLight
+ * draws, on the CPU for the tests.
+ * Why nothing here goes by the street's average inside a plaza: the GSI ribbons of two streets
+ * overlap at the same height at a junction (roadSurface.ts lays each to its full width, 1 mm
+ * apart) and the average goes by each ribbon's own width (farLuxNode). The r6 rule (plaza −
+ * average) topped a 16 m ribbon (main 25 lx) up by 0 and the 9 m one under it by 7.6 lx, so
+ * whichever ribbon won the depth test pixel by pixel showed as blotches metres across in 千葉駅東口's
+ * plaza at night (2026-12-20); with the pools in its place, 街灯の光 なし (every street on the
+ * average) still showed 25 against 20 lx. The pools and the plaza's level are the same for every
+ * ribbon at a point.
+ */
+export function plazaRoadLux(pools: number, average: number, share: number, plaza: number): number {
+  const far = average * share * (1 - plazaOwnsFar(plaza));
+  return far + Math.max(plaza - pools - far, 0);
+}
+
+/**
  * The streets beyond the listed lamps: lit by the average of their lamps (farLuxNode) instead of
  * pools, fading in as the listed lamps fade out (farShare), on up-facing surfaces. Why: only the
  * nearest 8–32 lamps make pools, so past them (often under 100 m ahead) the streets went black at
  * night while the far ground glows (farGround.ts CITY_GLOW). Diffuse only, at every distance (no
- * 300 m cut: it is a few instructions and the haze takes it over).
+ * 300 m cut: it is a few instructions and the haze takes it over). Round a station, topped up to
+ * its plaza's level (plazaRoadLux); `pools` is the listed lamps' light here (streetLights).
  */
-function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boolean): void {
+function farLight(
+  light: LightAccumulators,
+  surface: SurfaceKind,
+  hasStreet: boolean,
+  pools: Node<"vec3">,
+): void {
   const far = UNIFORMS.stFar;
   const d = length(positionWorld.xz.sub(far.xy));
   const share = smoothstepN(far.z, far.w, d);
   const up = clampN(normalize(normalWorld).y, 0, 1);
   const albedo = diffuseContribution.mul(1 / Math.PI);
-  const average = farLuxNode(surface, hasStreet);
-  // Round a station: what its plaza's level (stationLight.ts) lacks over the street's own average,
-  // at every distance and on top of the pools, which give about the average near the camera. Not
-  // on the expressway's deck: it is above the plaza, not of it.
-  const plaza = surface === "porous" ? float(0) : plazaLuxNode().sub(average).max(0);
-  const E = UNIFORMS.stFarLight.xyz.mul(average.mul(share).add(plaza).mul(up));
-  light.directDiffuse.addAssign(E.mul(albedo));
+  const lit = UNIFORMS.stFarLight.xyz;
+  const streetAverage = farLuxNode(surface, hasStreet).mul(share).mul(up);
+  // Not on the expressway's deck: it is above the plaza, not of it.
+  if (surface === "porous") {
+    light.directDiffuse.addAssign(lit.mul(streetAverage).mul(albedo));
+    return;
+  }
+  const level = plazaLuxNode();
+  const average = lit.mul(streetAverage.mul(clampN(level.div(PLAZA_OWNS_FAR_LUX), 0, 1).oneMinus()));
+  // Per channel: the pools of a sodium lamp are another colour than the LED level.
+  const plaza = lit.mul(level.mul(up));
+  const topUp = max(plaza.sub(pools).sub(average), vec3(0));
+  light.directDiffuse.addAssign(average.add(topUp).mul(albedo));
 }
 
 /**
@@ -1094,8 +1139,10 @@ function farLight(light: LightAccumulators, surface: SurfaceKind, hasStreet: boo
  * it narrow across: anisotropic GGX in a frame with B along the view direction laid on the surface
  * and T across it, alpha_B / alpha_T growing with the water film.
  */
-function streetLights(light: LightAccumulators, hasGlints: boolean): void {
+function streetLights(light: LightAccumulators, hasGlints: boolean): Node<"vec3"> {
   const lamps = int(UNIFORMS.stState.x).toVar();
+  // The pools' irradiance here (scene units, before the albedo): what farLight tops up.
+  const pools = vec3(0).toVar();
   const glints = int(UNIFORMS.stState.y).toVar();
   // How: everything the loops read is fixed before the branch, so no shared value is first
   // computed inside it.
@@ -1134,6 +1181,7 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
       If(NoL.greaterThan(0).and(isReached), () => {
         const shape = luminaireNode(L.y).toVar();
         const E = UNIFORMS.stColor.element(i).xyz.mul(source.w.mul(NoL).div(d2)).toVar();
+        pools.addAssign(E.mul(shape));
         light.directDiffuse.addAssign(E.mul(shape).mul(albedo));
         light.directSpecular.addAssign(E.mul(max(shape, GLARE_FLOOR).mul(lobe(L, NoL, frame))));
       });
@@ -1157,6 +1205,7 @@ function streetLights(light: LightAccumulators, hasGlints: boolean): void {
       });
     });
   });
+  return pools;
 }
 
 /** Three's physical lighting plus the street lamps' light (Why not PointLights: see the top). */
@@ -1173,8 +1222,8 @@ class StreetLightingModel extends PhysicalLightingModel {
     const { reflectedLight } = builder.context as { reflectedLight: LightAccumulators };
     const surface = this.surface;
     const isCarriageway = surface === "asphalt" || surface === "porous" || surface === "paint";
-    streetLights(reflectedLight, isCarriageway);
-    farLight(reflectedLight, surface, this.hasStreet);
+    const pools = streetLights(reflectedLight, isCarriageway);
+    farLight(reflectedLight, surface, this.hasStreet, pools);
   }
 }
 
@@ -1235,34 +1284,10 @@ GRAPHICS.onChange((settings) => {
 
 // ---------- lamp models ----------
 
-/** Lamp model at H = 10 m, pole foot at the origin, the arm along +Z; scaled by H / 10. */
+/** The model (streetGear.ts Lamp, LampLens) is a lamp at H = 10 m, pole foot at the origin, the arm along +Z; scaled by H / 10. */
 const MODEL_HEIGHT = 10;
 const MODEL_REACH = 1.8;
-const ARM_RISE = 0.35;
 const LENS_DROP = 0.07; // lens centre below the arm's end
-
-function lampGeometries(): { metal: BufferGeometry; lens: BufferGeometry } {
-  const pole = new CylinderGeometry(0.075, 0.11, MODEL_HEIGHT - 0.3, 8);
-  pole.translate(0, (MODEL_HEIGHT - 0.3) / 2, 0);
-  const foot = new CylinderGeometry(0.16, 0.18, 0.45, 8);
-  foot.translate(0, 0.225, 0);
-  // The arm rises a little from the pole top to the luminaire, as on Japanese テーパーポール.
-  const from = new Vector3(0, MODEL_HEIGHT - 0.3 - ARM_RISE, 0);
-  const to = new Vector3(0, MODEL_HEIGHT, MODEL_REACH);
-  const span = to.clone().sub(from);
-  const arm = new CylinderGeometry(0.05, 0.06, span.length(), 6);
-  arm.applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), span.clone().normalize()));
-  arm.translate((from.x + to.x) / 2, (from.y + to.y) / 2, (from.z + to.z) / 2);
-  const housing = new BoxGeometry(0.34, 0.1, 0.78);
-  housing.translate(0, MODEL_HEIGHT + 0.02, MODEL_REACH + 0.2);
-  const merged = mergeGeometries([pole, foot, arm, housing]);
-  // The LED panel: the whole underside of the housing, deep enough to read from the side.
-  const lens = new BoxGeometry(0.32, 0.04, 0.72);
-  lens.translate(0, MODEL_HEIGHT - LENS_DROP + 0.025, MODEL_REACH + 0.2);
-  for (const g of [pole, foot, arm, housing]) g.dispose();
-  if (!merged) throw new Error("street lamp geometry did not merge");
-  return { metal: merged, lens };
-}
 
 // ---------- the lights in the world ----------
 
@@ -1310,6 +1335,29 @@ const HEAD_COLOUR = new Color(0xfff2d6);
 const TAIL_COLOUR = new Color(0xff1a0d);
 const HALF_LENGTH: Record<string, number> = { bus: 5.5, truck10t: 5.2, truck8t: 4.2, motorbike: 1 };
 
+/** Half the way between a car's left and right lamps (m); a motorbike has one of each. */
+const LAMP_HALF_GAUGE: Record<string, number> = { bus: 1, truck10t: 1, truck8t: 1, motorbike: 0 };
+/** From here (m) on a car's two lamps are one light: a few pixels apart. */
+const ONE_LAMP_FROM = 70;
+
+/** How far to the driver's right of a signal head's centre each of its lamps is (m), as it is drawn. */
+const SIGNAL_LENS_X = new Map(
+  lampLayout(VEHICLE_HEAD).map(({ lamp, x }) => [
+    lamp as string,
+    x * SIGNAL_MOUNTS[VEHICLE_HEAD.mount].drawScale,
+  ]),
+);
+
+/**
+ * Where the lit lamp of a signal head facing (faceX, faceZ) is from its centre, sideways. Why not the
+ * centre: the glow in the air (streetAir.ts) lit the dark middle lens as red as the lit one.
+ */
+export function litLens(state: LightState, faceX: number, faceZ: number): { x: number; z: number } {
+  const colour = state === "flashingRed" ? "red" : state === "flashingYellow" ? "yellow" : state;
+  const right = SIGNAL_LENS_X.get(colour) ?? 0;
+  return { x: faceZ * right, z: -faceX * right };
+}
+
 type Lamp = LampSite & { ground: number | null; hidden: boolean; collider: RAPIER.Collider | null };
 type Head = { x: number; y: number; z: number; faceX: number; faceZ: number; approach: Approach };
 
@@ -1337,6 +1385,8 @@ const lampSet = (lamps: Lamp[], heads: Head[], body: RAPIER.RigidBody | null): L
  * 道路照明 along the road graph: instanced poles and luminaires (two draw calls), solid poles, and
  * each frame the nearest lamps, signal heads and car lamps written into the street shading.
  */
+const UNIFORMS = STREET_LIGHT_UNIFORMS;
+
 export class StreetLights {
   /** Debug switch (window.__game.streetLights.enabled) for A/B frame timing. */
   enabled = true;
@@ -1349,13 +1399,7 @@ export class StreetLights {
   private stagedBody: RAPIER.RigidBody | null = null;
   private metal: InstancedMesh | null = null;
   private lens: InstancedMesh | null = null;
-  private readonly metalMaterial = new MeshStandardMaterial({
-    color: 0x8e9398,
-    metalness: 0.5,
-    roughness: 0.5,
-  });
   private readonly lensMaterial = new MeshBasicMaterial({ color: 0xffffff });
-  private readonly geometry = lampGeometries();
   private readonly led = lampColour(LED_KELVIN);
   private readonly sodium = lampColour(SODIUM_KELVIN);
   private lastSettle = -Infinity;
@@ -1605,8 +1649,9 @@ export class StreetLights {
     this.set = next;
     this.stagedBody = null;
     const n = next.lamps.length;
-    this.metal = this.instances.take(this.geometry.metal, this.metalMaterial, n);
-    this.lens = this.instances.take(this.geometry.lens, this.lensMaterial, n);
+    const [metal] = gearParts("Lamp");
+    this.metal = this.instances.take(metal.geometry, metal.material, n);
+    this.lens = this.instances.take(gearShape("LampLens"), this.lensMaterial, n);
     for (let i = 0; i < n; i++) this.lens.setColorAt(i, this.colour.setScalar(0.2));
     for (const m of [this.metal, this.lens]) {
       m.instanceMatrix.array.set(matrices);
@@ -1800,40 +1845,53 @@ export class StreetLights {
       .slice(0, budget.signals);
     for (const { h, d } of heads) {
       const w = facing(h.x, h.z, h.faceX, h.faceZ) * (1 - smoothstep(150, 220, d));
-      push(
-        h.x,
-        h.y,
-        h.z,
-        SIGNAL_CANDELA * LUX * glint * w,
-        SIGNAL_COLOURS[this.deps.control.state(h.approach)],
-      );
+      const state = this.deps.control.state(h.approach);
+      const lens = litLens(state, h.faceX, h.faceZ);
+      push(h.x + lens.x, h.y, h.z + lens.z, SIGNAL_CANDELA * LUX * glint * w, SIGNAL_COLOURS[state]);
     }
     // Car lamps: the nearest cars (traffic and the player's, when its lights are on).
-    const cars: Array<{ o: Object3D; half: number; d: number; isHeadOn: boolean }> = [];
+    const cars: Array<{ o: Object3D; half: number; gauge: number; d: number; isHeadOn: boolean }> = [];
     const isPlayerLit = this.deps.player.headlights.some((l) => l.intensity > 0);
     const isNight = env.nightFactor > 0.3;
     this.deps.traffic.forEachCar((o, _speed, kind) => {
       const d = Math.hypot(o.position.x - eye.x, o.position.z - eye.z);
-      if (d < 160) cars.push({ o, half: HALF_LENGTH[kind ?? ""] ?? 2.2, d, isHeadOn: isNight });
+      const half = HALF_LENGTH[kind ?? ""] ?? 2.2;
+      if (d < 160) cars.push({ o, half, gauge: LAMP_HALF_GAUGE[kind ?? ""] ?? 0.65, d, isHeadOn: isNight });
     });
     if (isPlayerLit) {
       const o = this.deps.player.object;
-      cars.push({ o, half: 2.2, d: Math.hypot(o.position.x - eye.x, o.position.z - eye.z), isHeadOn: false });
+      cars.push({
+        o,
+        half: 2.2,
+        gauge: 0.65,
+        d: Math.hypot(o.position.x - eye.x, o.position.z - eye.z),
+        isHeadOn: false,
+      });
     }
     cars.sort((a, b) => a.d - b.d);
     const fwd = this.forward;
-    for (const { o, half, d, isHeadOn } of cars.slice(0, budget.cars)) {
+    /** A pair of lamps `gauge` either side of the car's middle, or one light far off. */
+    const pushPair = (at: Vector3, intensity: number, colour: Color, gauge: number) => {
+      const sides = gauge > 0 ? [-gauge, gauge] : [0];
+      for (const side of sides)
+        push(at.x + fwd.z * side, at.y, at.z - fwd.x * side, intensity / sides.length, colour);
+    };
+    const at = new Vector3();
+    for (const { o, half, gauge, d, isHeadOn } of cars.slice(0, budget.cars)) {
       fwd.set(0, 0, 1).applyQuaternion(o.quaternion).setY(0).normalize();
       const fade = 1 - smoothstep(110, 160, d);
       const p = o.position;
+      const apart = d < ONE_LAMP_FROM ? gauge : 0;
       if (isHeadOn) {
         const x = p.x + fwd.x * half;
         const z = p.z + fwd.z * half;
-        push(x, p.y + 0.1, z, HEAD_CANDELA * LUX * glint * fade * facing(x, z, fwd.x, fwd.z), HEAD_COLOUR);
+        const lit = HEAD_CANDELA * LUX * glint * fade * facing(x, z, fwd.x, fwd.z);
+        pushPair(at.set(x, p.y + 0.1, z), lit, HEAD_COLOUR, apart);
       }
       const x = p.x - fwd.x * half;
       const z = p.z - fwd.z * half;
-      push(x, p.y + 0.2, z, TAIL_CANDELA * LUX * glint * fade * facing(x, z, -fwd.x, -fwd.z), TAIL_COLOUR);
+      const lit = TAIL_CANDELA * LUX * glint * fade * facing(x, z, -fwd.x, -fwd.z);
+      pushPair(at.set(x, p.y + 0.2, z), lit, TAIL_COLOUR, apart);
     }
     return [lamps, n - lamps];
   }

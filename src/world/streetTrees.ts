@@ -50,6 +50,8 @@ import { reanchorCollider } from "../physics/reanchor";
 import { sharedDraco } from "../render/draco";
 import { retireObject } from "../render/retire";
 import type { RoadGraph, Segment } from "./roads";
+import { postPart } from "./signClash/gather";
+import type { ClashPart } from "./signClash/rules";
 import { STREET_LIFT_M } from "./terrainSurface";
 import {
   BARK,
@@ -123,6 +125,11 @@ const PIT_CAPACITY = 1024;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 /** The fine twigs are drawn while a tree has less than this share of its leaves. */
 const TWIGS_UNDER = 0.72;
+/**
+ * A leaf card's light: the model's shade (its second UV's y, 0 deep in the crown … 1 outside) from `least`
+ * over `range`, and the leaves' colour gained by `gain` (linear).
+ */
+export const LEAF_LIGHT = { least: 0.2, range: 0.8, gain: 1.3 } as const;
 /** What a tree's own number is multiplied by before its fraction gives its shade (BARK.spread). */
 const OWN_SHADE_STRIDE = 13.7;
 /** Where the cards of fallen leaves are folded to: one point, nothing to fill. */
@@ -152,11 +159,18 @@ export type StreetTreeDeps = {
    * (its PLATEAU box is hidden, so nothing else says so), a street's carriageway. Absent: none.
    */
   isWoodBlocked?: (x: number, z: number) => boolean;
-  /** Trees within `radius` of `centre` were planted, moved or hidden (the kerbside's things make way for them). */
-  onChange?: (centre: Vector3, radius: number) => void;
+  /**
+   * Trees were planted, moved, hidden or taken away at these places (the kerbside's things make way for
+   * them): where each stood and where it stands. Why each, not the circle round the camera: some tree is
+   * stood anew every 2 s of a drive, and the kerbside judged all its ~2,300 places there for it.
+   */
+  onChange?: (spots: readonly Spot[]) => void;
   /** The model's scene (the tests' stand-in; the game loads the glb). */
   model?: () => Promise<Object3D>;
 };
+
+/** A place on the ground (local x, z). */
+type Spot = { x: number; z: number };
 
 type Tree = TreeSite & {
   /** Where the plan put it; x, z is where it stands, set aside from the walkers' line. */
@@ -261,8 +275,23 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   // lower the cut. Why not in the texture: three builds the mipmaps of a glTF's image itself.
   const distance = varying(lengthOf(eye.sub(pruned)));
   const cover = texel.a.mul(clamp(distance.sub(12).div(90), 0, 1).mul(0.9).add(1));
-  const tint = varying(mix(wood.rgb.mul(1.15), leaves.rgb.mul(shade.mul(0.8).add(0.2)).mul(1.3), isLeaf));
-  const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(1, 1, 1), tint));
+  // No two boughs are alike: some are scorched by the asphalt's heat or eaten, and the green one beside them
+  // is new; algae climb parts of the trunk's foot, and the road's dust greys it below the knee.
+  // Slow waves over the crown, worked out at the corners: a texture read more would cost on every leaf.
+  const at = positionGeometry.mul(vec3(1.9, 2.3, 2.1)).add(phase.mul(2.7));
+  const waves = sin(at.x.add(sin(at.y).mul(1.3))).mul(sin(at.z.add(sin(at.x.mul(0.7)).mul(1.1))));
+  const scorched = smoothstep(0.35, 0.95, waves).mul(0.5);
+  const fresh = smoothstep(0.4, 0.95, waves.negate()).mul(0.22);
+  const green = leaves.rgb.mul(shade.mul(LEAF_LIGHT.range).add(LEAF_LIGHT.least)).mul(LEAF_LIGHT.gain);
+  const light = green.dot(vec3(0.3, 0.6, 0.1));
+  const crown = mix(green.mul(fresh.add(1)), vec3(1.5, 1.05, 0.5).mul(light), scorched);
+  const foot = clamp(over.mul(-0.8).add(1), 0, 1);
+  const shaded = clamp(waves.mul(0.5).add(0.55), 0, 1);
+  const bark = wood.rgb.mul(1.15).mul(waves.mul(0.16).add(0.96));
+  const mossy = mix(bark, vec3(0.16, 0.2, 0.08), foot.mul(shaded).mul(0.55));
+  const dusty = mix(mossy, vec3(0.24, 0.21, 0.17), clamp(over.mul(-2.2).add(1), 0, 1).mul(0.45));
+  const tint = varying(mix(dusty, crown, isLeaf));
+  const colour = texel.rgb.mul(select(isPit.greaterThan(0.5), vec3(0.72, 0.7, 0.66), tint));
   // The alpha in the colour: the shadow pass reads it from there (Renderer._getShadowNodes).
   // Trunks and pits are whole: near the tile's edge their mipmaps mix in the next tile's gaps.
   const isSolid = isCrown.add(isPit).lessThan(0.5).or(isPit.greaterThan(0.5));
@@ -319,8 +348,8 @@ export class StreetTrees {
   private readonly body: RAPIER.RigidBody;
   private pavingSeen = -1;
   private queue: Tree[] = [];
-  /** Something changed among the trees of the queue: told when it has run out (onChange). */
-  private hasChanged = false;
+  /** Where something changed among the trees: told when the queue has run out (onChange). */
+  private changed: Spot[] = [];
   private lastSettle = performance.now() - SETTLE_MS * 0.75;
   private isDirty = true;
   private isPrewarming = false;
@@ -439,6 +468,30 @@ export class StreetTrees {
     return this.all();
   }
 
+  /**
+   * The trunks standing near `at` as the clash rules' boxes (src/world/signClash, family "tree"), up to
+   * where each tree is cut to: its crown over a street is where a crown hangs, so only the trunk is
+   * judged. Not those further off: they stand where the plan has them until the camera comes near
+   * (settleSome), which moves or hides them (580 of 585 in a carriageway were such, Mac 2026-12-22).
+   */
+  debugClashParts(at: { x: number; z: number }): ClashPart[] {
+    const isSettled = (t: Tree) => Math.hypot(t.x - at.x, t.z - at.z) < SETTLE_RADIUS - 60;
+    return this.all().flatMap((t, i) =>
+      this.isStanding(t) && isSettled(t)
+        ? [
+            postPart(
+              "tree",
+              String(i),
+              "trunk",
+              { x: t.x, y: t.ground ?? 0, z: t.z },
+              t.radius,
+              t.stands ?? t.height,
+            ),
+          ]
+        : [],
+    );
+  }
+
   /** Hide the trees for the next `ms` (the review views' hide, called every frame while a view is placed). */
   suppress(ms = 250): void {
     this.hiddenUntil = performance.now() + ms;
@@ -499,12 +552,12 @@ export class StreetTrees {
       this.settle(network, tree);
     }
     if (!isCurrent()) return;
+    this.noteSwap(this.trees, trees);
     this.clear();
     this.network = network;
     this.trees = trees;
     this.ensureRoom();
     for (const tree of trees) this.placeCollider(tree);
-    this.hasChanged = true;
     this.pavingSeen = -1;
     log("street_trees_placed", {
       surveyed: plan.surveyed,
@@ -515,6 +568,17 @@ export class StreetTrees {
       underDeck: trees.filter((t) => t.stands === null).length,
       durationMs: Math.round(performance.now() - t0),
     });
+  }
+
+  /** Notes the trunks that only one of two plans has: most of a new plan's stand where the last one's did. */
+  private noteSwap(before: readonly Tree[], after: readonly Tree[]): void {
+    const keyOf = (t: Tree) => `${t.x.toFixed(2)},${t.z.toFixed(2)},${t.radius}`;
+    const standing = (trees: readonly Tree[]) =>
+      new Map(trees.filter((t) => this.isStanding(t)).map((t) => [keyOf(t), { x: t.x, z: t.z }]));
+    const old = standing(before);
+    const now = standing(after);
+    for (const [key, spot] of old) if (!now.has(key)) this.changed.push(spot);
+    for (const [key, spot] of now) if (!old.has(key)) this.changed.push(spot);
   }
 
   private clear(): void {
@@ -554,8 +618,11 @@ export class StreetTrees {
       this.quality = quality;
       this.isDirty = true;
       this.lastFill = -Infinity;
-      if (isTurned) for (const tree of this.all()) this.placeCollider(tree);
-      this.hasChanged = true;
+      if (isTurned)
+        for (const tree of this.all()) {
+          this.placeCollider(tree);
+          this.changed.push({ x: tree.x, z: tree.z });
+        }
     }
     if (this.hasFailed || !this.levels) return;
     const gust = Math.min(3, windMps / 5);
@@ -569,7 +636,7 @@ export class StreetTrees {
       this.lastSettle = now;
       this.queueNear(at);
     }
-    this.settleSome(at);
+    this.settleSome();
     const day = this.deps.day();
     const hasTurned = Math.abs(day - this.filledDay) > 0.25;
     const hasMoved = Math.hypot(at.x - this.filledAt.x, at.z - this.filledAt.z) > 5;
@@ -610,7 +677,7 @@ export class StreetTrees {
     this.queue = [...this.woods.filter(isNear), ...this.trees.filter(isNear)];
   }
 
-  private settleSome(at: Vector3): void {
+  private settleSome(): void {
     const { network, deps } = this;
     const hasNothing = !network && this.woods.length === 0;
     if (hasNothing) return;
@@ -618,16 +685,20 @@ export class StreetTrees {
     for (let n = 0; this.queue.length > 0; n++) {
       if (n >= SETTLE_LEAST && performance.now() - t0 > SETTLE_SLICE_MS) return;
       const tree = this.queue.pop()!;
+      const before = { x: tree.x, z: tree.z };
       // A street tree waits for its network (the frame moved); a wood's needs none.
       const hasChanged = tree.isWood ? this.settleWood(tree) : network ? this.settle(network, tree) : false;
       if (!hasChanged) continue;
       this.placeCollider(tree);
       this.isDirty = true;
-      this.hasChanged = true;
+      this.changed.push(before);
+      const hasMoved = tree.x !== before.x || tree.z !== before.z;
+      if (hasMoved) this.changed.push({ x: tree.x, z: tree.z });
     }
-    if (!this.hasChanged) return;
-    this.hasChanged = false;
-    deps.onChange?.(at, SETTLE_RADIUS);
+    if (this.changed.length === 0) return;
+    const spots = this.changed;
+    this.changed = [];
+    deps.onChange?.(spots);
   }
 
   /**
@@ -717,12 +788,12 @@ export class StreetTrees {
       this.settleWood(tree);
     }
     if (!isCurrent()) return;
+    this.noteSwap(this.woods, woods);
     for (const tree of this.woods) this.dropCollider(tree);
     this.woods = woods;
     this.ensureRoom();
     for (const tree of woods) this.placeCollider(tree);
     this.isDirty = true;
-    this.hasChanged = true;
   }
 
   /**

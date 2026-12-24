@@ -1,11 +1,16 @@
 #include "Geometry.hpp"
+#include "EntranceRules.hpp"
 #include "ExpresswayMesh.hpp"
 #include "FacadeRules.hpp"
 #include "GuideArt.hpp"
 #include "Kerbs.hpp"
 #include "KerbsideRules.hpp"
+#include "OrbisRules.hpp"
+#include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
+#include "WebRoads.hpp"
+#include <atomic>
 #include <earcut.hpp>
 #include <unordered_map>
 #include <unordered_set>
@@ -13,16 +18,6 @@
 namespace tokyo {
 namespace {
 constexpr F3 up{0, 1, 0};
-// A number in [0, 1) for a name (FNV-1a). Why not std::hash: its value may change with the library,
-// and a street's species with it.
-float textSeed(std::string_view text) {
-    uint32_t h = 2166136261u;
-    for (const char c : text) {
-        h ^= uint8_t(c);
-        h *= 16777619u;
-    }
-    return random01(h);
-}
 F3 normalOf(F3 a, F3 b, F3 c, F3 n) {
     if (simd_length_squared(n) > 0)
         return n;
@@ -37,12 +32,14 @@ F2 coords(F3 p, uint32_t kind, F3 n) {
         const Point u = unit({n.z, -n.x});
         return {(p.x * u.x + p.z * u.z) / 12.8f, -p.y / 14.f};
     }
-    const float spacing = kind == Asphalt ? 5.6f : (kind == Pavement ? 3.8f : 8.f);
+    // The city's ground (Terrain) is paved as the sidewalks are, under its aerial photo.
+    const bool paved = kind == Pavement || kind == Terrain;
+    const float spacing = kind == Asphalt ? 5.6f : (paved ? 3.8f : 8.f);
     return {p.x / spacing, p.z / spacing};
 }
 bool planar(uint32_t kind) {
-    return kind == Asphalt || kind == Pavement || kind == Grass || kind == Roof || kind == Water ||
-           facadeSurface(kind);
+    return kind == Asphalt || kind == Pavement || kind == Terrain || kind == Grass || kind == Roof ||
+           kind == Water || facadeSurface(kind);
 }
 auto flattened(const vector<Ring>& rings) {
     vector<vector<std::array<float, 2>>> data;
@@ -232,6 +229,23 @@ void Mesh::strip(Point a, Point b, float ya, float yb, float w, F4 tint, uint32_
     quad(xyz(a + l, ya), xyz(a - l, ya), xyz(b - l, yb), xyz(b + l, yb), tint, type, up, texture);
 }
 
+void Mesh::wire(F3 a, F3 b, float radius, float sag, F4 tint, int pieces) {
+    const auto base = uint32_t(vertices.size());
+    const F3 d = b - a;
+    for (int k = 0; k <= pieces; ++k) {
+        const float t = float(k) / float(pieces);
+        const F3 p = a + d * t - F3{0, 4 * sag * t * (1 - t), 0};
+        // The chord plus the slope of the sag.
+        const F3 tangent = simd_normalize(F3{d.x, d.y - 4 * sag * (1 - 2 * t), d.z});
+        for (const float side : {-1.f, 1.f})
+            vertices.push_back({p, tangent, tint, F2{side * radius, 0}, Wire, 0});
+    }
+    for (int k = 0; k < pieces; ++k) {
+        const uint32_t i = base + uint32_t(k) * 2;
+        indices.insert(indices.end(), {i, i + 1, i + 2, i + 1, i + 3, i + 2});
+    }
+}
+
 namespace {
 class Builder {
     Scene& scene;
@@ -239,7 +253,10 @@ class Builder {
     const Catalog& catalog;
     const Materials& tex;
     std::map<std::tuple<int, int, int>, int> cells;
-    static constexpr int terrainRange = 1700, surveyRange = 1350;
+    static constexpr int surveyRange = 1350;
+    // With the far ground round it, the city's own is drawn from however far a camera is sent: the far
+    // ground leaves its place empty (NearGround). Without it, the haze hides it past this as before.
+    const int terrainRange;
     int asphalt, paving;
     const Kerbs& kerbs;
     Mesh& cell(Point p, int range = 800) {
@@ -249,8 +266,13 @@ class Builder {
             scene.chunks.push_back({{}, Point{x * 144.f + 72, z * 144.f + 72}, 170.f, float(range)});
         return scene.chunks[it->second].mesh;
     }
-    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff)) {
-        scene.props.push_back({name, {m, tint}, p, radius, range});
+    void prop(const string& name, Mat m, Point p, float radius, float range, F4 tint = rgb(0xffffff),
+              float from = 0) {
+        // Why not `from` by position: Placement's members after `range` grow with other items (the
+        // trees' season), and a brace list would hand `from` to whichever comes next.
+        auto& placed = scene.props.emplace_back(
+            Placement{.model = name, .object = {m, tint}, .p = p, .radius = radius, .range = range});
+        placed.from = from;
     }
     // A planned sidewalk's back meets the land behind it (官民境界), not a carriageway: the paving
     // slopes down to the ground there instead of standing on a kerb.
@@ -350,24 +372,35 @@ class Builder {
         for (const auto& patch : city.water.patches) {
             const auto& [a, b, c] = patch.points;
             const float y = city.water.levels[patch.basin];
+            // The colour's w is the basin's share of the tide, which Drive.metal's tidal() raises the
+            // surface by; explicit, since rgb() would leave a held basin at 1 and move it too.
             cell(patch.box.center(), surveyRange)
-                .tri(xyz(a, y), xyz(b, y), xyz(c, y), rgb(0x487479), Water, up);
+                .tri(xyz(a, y), xyz(b, y), xyz(c, y), rgb(0x487479, city.water.tide(patch.basin)), Water, up);
         }
         for (const auto& shore : city.water.banks) {
             const float water = city.water.levels[shore.basin];
             const auto a = shore.a, b = shore.b;
-            const auto base = water - rules::WALL_DEPTH;
             auto& mesh = cell((a + b) * .5f, surveyRange);
-            const auto top = [&](Point p) { return std::max(water + .08f, city.terrainHeight(p) - .14f); };
-            const auto u = xyz(a, top(a)), v = xyz(b, top(b));
+            const auto fa = city.water.face(shore.basin, city.terrainHeight(a));
+            const auto fb = city.water.face(shore.basin, city.terrainHeight(b));
+            const auto u = xyz(a, fa.top), v = xyz(b, fb.top);
             const auto normal = -xyz(shore.out);
-            const auto start = mesh.vertices.size();
-            mesh.quad(xyz(a, base), xyz(b, base), v, u, rgb(0x898884, -.5f), Concrete, normal);
             const auto panels = std::max(1.f, std::round(distance(a, b) / 3.f));
-            mesh.vertices[start].uv = {0, base - water};
-            mesh.vertices[start + 1].uv = {panels * 4, base - water};
-            mesh.vertices[start + 2].uv = {panels * 4, v.y - water};
-            mesh.vertices[start + 3].uv = {0, u.y - water};
+            // Wet up to the tide line, then from the wet colour at that line to concrete at the top, as
+            // the Web's two quads share the line's vertices. -.5 keeps the formwork on both (Drive.metal),
+            // and uv.y is the height over the mean water on both so the panels run on across the line.
+            const auto face = [&](float lowA, float lowB, F4 lower, float highA, float highB, F4 upper) {
+                const auto start = mesh.vertices.size();
+                mesh.quad(xyz(a, lowA), xyz(b, lowB), xyz(b, highB), xyz(a, highA), lower, Concrete, normal);
+                mesh.vertices[start].uv = {0, lowA - water};
+                mesh.vertices[start + 1].uv = {panels * 4, lowB - water};
+                mesh.vertices[start + 2].uv = {panels * 4, highB - water};
+                mesh.vertices[start + 3].uv = {0, highA - water};
+                mesh.vertices[start + 2].color = mesh.vertices[start + 3].color = upper;
+            };
+            const auto wet = rgb(rules::WALL_WET, -.5f);
+            face(fa.bottom, fb.bottom, wet, fa.wet, fb.wet, wet);
+            face(fa.wet, fb.wet, wet, fa.top, fb.top, rgb(0x898884, -.5f));
             const auto x = xyz(shore.backA, u.y), y = xyz(shore.backB, v.y);
             mesh.quad(u, v, y, x, rgb(0xaaa89f), Concrete, up);
             mesh.quad(x, y, y - up, x - up, rgb(0x898983), Concrete, -normal);
@@ -423,24 +456,61 @@ class Builder {
         });
         return fill;
     }
+    // The step between the city's ground and the far one where the first ends: the coarse heights (a point
+    // every 500 m) miss the fine ones by metres in the hills, and the sky showed through the slit. Lit as
+    // ground (normal up), so it reads as the slope it stands for, not as a wall.
+    template <class Ground> void farRim(const Ground& ground) {
+        using far::NearGround;
+        constexpr int cuts = 8, span = NearGround::span;
+        // Under the lower of the two, for the Earth's curve the far ground alone is given.
+        constexpr float below = 1;
+        const Point neighbours[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        for (int z = -span; z <= span; ++z)
+            for (int x = -span; x <= span; ++x) {
+                if (!NearGround::holds({x, z}))
+                    continue;
+                const auto origin = city.center + Point{x * NearGround::cell, z * NearGround::cell};
+                auto& mesh = cell(origin, terrainRange);
+                for (const auto toward : neighbours) {
+                    const bool inner = NearGround::holds({x + int(toward.x), z + int(toward.z)});
+                    if (inner)
+                        continue;
+                    const Point along{std::abs(toward.z), std::abs(toward.x)};
+                    const auto from =
+                        origin + Point{std::max(0.f, toward.x), std::max(0.f, toward.z)} * NearGround::cell;
+                    const auto place = [&](int i) { return from + along * (NearGround::cell * i / cuts); };
+                    for (int i = 0; i < cuts; ++i) {
+                        const auto a = place(i), b = place(i + 1);
+                        const float nearA = ground(a), nearB = ground(b);
+                        const float farA = scene.farGround->drawnAt(a, city.center),
+                                    farB = scene.farGround->drawnAt(b, city.center);
+                        mesh.quad(xyz(a, std::min(nearA, farA) - below),
+                                  xyz(b, std::min(nearB, farB) - below), xyz(b, std::max(nearB, farB)),
+                                  xyz(a, std::max(nearA, farA)), rgb(0xb6b2a7), Pavement, up,
+                                  uint32_t(paving));
+                    }
+                }
+            }
+    }
     void terrain() {
         const Point center = city.center;
         const auto ground = [&](Point p) {
             return fillHeight(p) - (city.survey.terrain.empty() ? .036f : .27f);
         };
         auto divisions = [](int x, int z) {
-            const auto gap = length(Point{x * 144.f, z * 144.f});
+            const auto gap = length(Point{x * far::NearGround::cell, z * far::NearGround::cell});
             return gap < 340 ? 48 : gap < 700 ? 24 : 8;
         };
-        for (int z = -10; z <= 10; z++)
-            for (int x = -10; x <= 10; x++) {
-                const auto origin = center + Point{x * 144.f, z * 144.f};
-                const float gap = distance(origin, center);
-                if (gap > 1540)
+        constexpr float side = far::NearGround::cell;
+        constexpr int span = far::NearGround::span;
+        for (int z = -span; z <= span; z++)
+            for (int x = -span; x <= span; x++) {
+                if (!far::NearGround::holds({x, z}))
                     continue;
+                const auto origin = center + Point{x * side, z * side};
                 auto& mesh = cell(origin, terrainRange);
                 const int cuts = divisions(x, z);
-                const float step = 144.f / cuts;
+                const float step = side / cuts;
                 // A fine tile's boundary vertices must lie on the coarser tile's
                 // straight edges. Sampling the DEM at a midpoint would leave cracks.
                 auto vertexHeight = [&](int i, int j, Point p) {
@@ -463,8 +533,11 @@ class Builder {
                     for (int i = 0; i <= cuts; i++) {
                         const auto p = origin + Point{step * i, step * j};
                         const auto v = xyz(p, vertexHeight(i, j, p));
+                        // Terrain, not Pavement: the aerial photo goes on the ground's top alone
+                        // (terrain.ts), not on the sidewalks, the retaining walls' tops or the slopes behind
+                        // a sidewalk.
                         mesh.vertices.push_back(
-                            {v, up, rgb(0xb6b2a7), coords(v, Pavement, up), Pavement, uint32_t(paving)});
+                            {v, up, rgb(0xb6b2a7), coords(v, Terrain, up), Terrain, uint32_t(paving)});
                     }
                 // Clipping appends extra vertices, so finish the regular grid before
                 // deriving its indices from (i,j).
@@ -481,13 +554,15 @@ class Builder {
                         }
                         const auto corner = p - Point{step, step};
                         if (!emitGroundCuts(mesh, city, corner, p - Point{0, step}, p, ground, rgb(0xb6b2a7),
-                                            Pavement, paving, true))
+                                            Terrain, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {a, a + 1, c});
                         if (!emitGroundCuts(mesh, city, p, p - Point{step, 0}, corner, ground, rgb(0xb6b2a7),
-                                            Pavement, paving, true))
+                                            Terrain, paving, true))
                             mesh.indices.insert(mesh.indices.end(), {c, c - 1, a});
                     }
             }
+        if (scene.farGround)
+            farRim(ground);
         for (const auto& poly : city.polygons) {
             if (poly.rings.empty() || poly.rings[0].size() < 2)
                 continue;
@@ -576,7 +651,10 @@ class Builder {
         const Point p = b.box.center();
         const float height = b.top - b.bottom;
         const uint32_t seed = seedAt(p);
-        const int range = height > 48 ? 2250 : (height > 22 ? 1200 : 700);
+        // Over the far ground the air is thin, and the low blocks left out past 700 m bared a ring of open
+        // ground before it: every building loaded is drawn then, from anywhere up to the next recentring.
+        const int least = scene.farGround ? int(City::radius + 300) : 700;
+        const int range = height > 48 ? 2250 : std::max(least, height > 22 ? 1200 : 700);
         if (distance(p, city.center) > range + 440)
             return;
         auto& mesh = cell(p, range);
@@ -585,11 +663,10 @@ class Builder {
         const auto wall = face.shopFront ? ShopWall : (plain ? ResidentialWall : Wall);
         const auto firstVertex = mesh.vertices.size();
         const auto texture = tex.find(district::textures[face.style]);
-        const float k = .80f + random01(seed) * .27f;
+        const auto shade = district::wallTone(seed);
         // The shader normalizes ground-floor parallax by the fractional storey height.
-        F4 tone = {k, k * (.94f + random01(seed + 1) * .10f), k * (.9f + random01(seed + 2) * .17f),
-                   float(face.use) + .1f * face.storeyM};
-        const auto roofColor = rgb(0x969690);
+        F4 tone = {shade[0], shade[1], shade[2], float(face.use) + .1f * face.storeyM};
+        const auto roofColor = rgb(district::roofColour);
         if (!b.faces.empty()) {
             for (const auto& tri : b.faces) {
                 const auto a = xyz(tri.p[0], tri.y[0]), c = xyz(tri.p[2], tri.y[2]),
@@ -601,7 +678,7 @@ class Builder {
                     mesh.tri(a, v, c, rgb(bottom ? 0x817e72 : 0xadb0ad), Concrete, outward);
                     continue;
                 }
-                const bool roof = std::abs(normal.y) > .55f;
+                const bool roof = std::abs(normal.y) > district::roofSlope;
                 if (!roof && simd_dot(normal, a - xyz(p, a.y)) < 0)
                     normal = -normal;
                 if (roof && normal.y < 0)
@@ -626,15 +703,46 @@ class Builder {
             if (facadeSurface(v.kind))
                 v.uv.y = (b.bottom - v.p.y) / (4.f * face.storeyM);
         }
-        if (distance(p, city.center) > 590 || height < 14 || b.canopy)
-            return;
-        const auto size = b.box.hi - b.box.lo;
-        if (size.x > 14 && size.z > 14 && size.x < 80 && size.z < 80) {
-            const Point d = {0, 1};
-            mesh.box(xyz(p, b.top - .08f), d, 4.6f, 1.85f, 3.2f, rgb(0x979fa1), Concrete);
-            mesh.box(xyz(p, b.top + 1.78f), d, 4.8f, .15f, 3.4f, rgb(0xc7c4bc), Roof);
-            if (height > 38)
-                mesh.pole(xyz(p, b.top + 1.9f), xyz(p, b.top + 5.5f), .08f, rgb(0xb8bdba));
+    }
+
+    // The City's rooftop parts as instances, a batch a part and a cell (Scene::rooftops).
+    void rooftops() {
+        std::map<std::tuple<int, int, int>, size_t> batches;
+        for (const auto& item : city.rooftops) {
+            if (item.hidden)
+                continue;
+            const auto& part = rooftop::spec(item.part);
+            const int x = int(std::floor(item.p.x / 144)), z = int(std::floor(item.p.z / 144));
+            const auto [it, added] = batches.try_emplace({x, z, int(item.part)}, scene.rooftops.size());
+            if (added)
+                scene.rooftops.push_back({item.part,
+                                          rooftop::modelOf(part),
+                                          Point{x * 144.f + 72, z * 144.f + 72},
+                                          0,
+                                          float(part.reach),
+                                          {}});
+            auto& batch = scene.rooftops[it->second];
+            // X along the part's long side, Y up, Z its front (rooftops.ts itemMatrix).
+            const auto [ux, uz] = item.along;
+            const auto [sx, sy, sz] = std::array{item.scale.x, item.scale.y, item.scale.z};
+            Mat m = matrix_identity_float4x4;
+            m.columns[0] = F4{ux * sx, 0, uz * sx, 0};
+            m.columns[1] = F4{0, sy, 0, 0};
+            m.columns[2] = F4{-uz * sz, 0, ux * sz, 0};
+            m.columns[3] = F4{item.p.x, item.y, item.p.z, 1};
+            // Painted walls differ from building to building, the makers' cabinets hardly do; every part
+            // is worn by its building's own draw (rooftops.ts shadeOf). The Web scales its linear colour by
+            // the wear; the tint here is in the encoded space the shader opens by pow 2.2.
+            const double wear = rooftop::random(item.seed, int(rooftop::WEAR_DRAW));
+            const double worn = rooftop::WORN_least + rooftop::WORN_range * wear;
+            const double pick = rooftop::random(item.seed, int(rooftop::SHADE_DRAW));
+            const auto shade = part.painted
+                                   ? rgb(rooftop::SHADES[size_t(pick * double(std::size(rooftop::SHADES)))])
+                                   : rgb(0xffffff);
+            const float dim = float(std::pow(worn, 1 / 2.2));
+            batch.objects.push_back({m, F4{shade.x * dim, shade.y * dim, shade.z * dim, 1}});
+            const float reach = distance(item.p, batch.center) + .5f * float(part.x) * item.scale.x;
+            batch.radius = std::max(batch.radius, reach);
         }
     }
 
@@ -695,6 +803,119 @@ class Builder {
             const auto& board = city.street.guides[i];
             mountGuide(cell(board.center(), 510), scene, tex, board, i);
         }
+        // Their pages follow the 108's (Scene::prepareLighting).
+        const auto page = tex.firstGuide + uint32_t(sheetCount(city.street.guides.size()));
+        for (size_t i = 0; i < city.street.entranceBoards.size(); ++i) {
+            const auto& board = city.street.entranceBoards[i];
+            entrance::mountBoard(cell(board.center(), entrance::StreetBoard::range), scene, tex, board,
+                                 page + uint32_t(i));
+        }
+    }
+    // The オービス and their 予告看板 as City::orbis laid them out (orbis.ts build), drawn as far as the
+    // guide boards. One model at a time, as the 電柱 (objectsFor finds a model's group once per run). The
+    // strobe windows are not props: objectsFor gives each its own colour.
+    void orbisDevices() {
+        const auto& pieces = city.orbis.layout.pieces;
+        for (size_t part = 0; part < orbis::partCount; ++part)
+            for (const auto& piece : pieces) {
+                if (piece.part != orbis::Part(part))
+                    continue;
+                const auto m = resize(facingTraffic(piece.p, piece.y, piece.travel), piece.length, 1, 1);
+                prop(orbis::modelName(piece.part), m, piece.p, orbis::rules::GANTRY_HEIGHT + piece.length,
+                     510);
+            }
+    }
+    // 電柱 (src/world/utilityPoles.ts): within LOD_near of the eye the pole with its band, transformer
+    // and closure where it carries them, beyond it the far model alone, with no band (POLE_LOD.full).
+    // Why not bake the far poles into the chunks: they would overlap the near parts at every distance
+    // and lose their arms. The far ones reach the planned radius plus the recentring, so a pole planned
+    // at the edge still shows from the last centre before the next. One model at a time, all the poles
+    // through: objectsFor finds a model's group once per run of props. Why not each pole's parts
+    // together: every prop would then start a new run and search the map again.
+    void utilityPoles() {
+        using namespace poles;
+        const auto& sites = city.street.utility.poles;
+        vector<Mat> poses;
+        poses.reserve(sites.size());
+        for (const auto& site : sites)
+            poses.push_back(pose(site.p, site.foot, yawOf(site.toRoad)));
+        const auto each = [&](const string& model, float range, float from, auto carries) {
+            for (size_t i = 0; i < sites.size(); ++i)
+                if (carries(sites[i]))
+                    prop(model, poses[i], sites[i].p, height, range, rgb(0xffffff), from);
+        };
+        each(farModel, PLAN_RADIUS + recentreDistance, LOD_near, [](const Site&) { return true; });
+        each("utilityPole", LOD_near, 0, [](const Site&) { return true; });
+        each("utilityPoleBand", LOD_near, 0, [](const Site& s) { return s.band != Band::None; });
+        each("utilityPoleTransformer", LOD_near, 0, [](const Site& s) { return s.transformer; });
+        each("utilityPoleClosure", LOD_near, 0, [](const Site& s) { return s.closure; });
+    }
+    // The 貼り紙 and はり札 (polePosters.ts): baked into the chunks of their poles, drawn within
+    // POSTER_REACH, as the guide boards' faces. Why not the Web's instances refilled round the camera:
+    // a pole carries at most five, and the chunks need no attribute of their own. A chunk shows while
+    // the eye is within its range and radius of its centre, so a poster can show up to some 250 m off,
+    // where its mipmap is a dot (knowledge/pole-posters.md). Only the poles within that reach of a
+    // centre the City may still be drawn round: no eye comes nearer the others before the next City.
+    void polePosters() {
+        using namespace poles;
+        const auto began = std::chrono::steady_clock::now();
+        std::array<uint32_t, paperFaces> paper{};
+        std::array<uint32_t, plateFaces> plate{};
+        for (int i = 0; i < paperFaces; ++i)
+            paper[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Paper, i)));
+        for (int i = 0; i < plateFaces; ++i)
+            plate[size_t(i)] = uint32_t(tex.find(layerName(PosterForm::Plate, i)));
+        int carrying = 0, papers = 0, plates = 0;
+        for (const auto& site : city.street.utility.poles) {
+            const bool beyond = distance(site.p, city.center) > POSTER_REACH_full + recentreDistance;
+            if (beyond)
+                continue;
+            const auto slots = posterSlots(site.seed, site.band != Band::None);
+            if (slots.empty())
+                continue;
+            ++carrying;
+            auto& mesh = cell(site.p, int(POSTER_REACH_full));
+            for (const auto& slot : slots) {
+                const bool isPaper = slot.form == PosterForm::Paper;
+                papers += int(isPaper);
+                plates += int(!isPaper);
+                const auto texture = isPaper ? paper[size_t(slot.layer)] : plate[size_t(slot.layer)];
+                addPoster(mesh, pose(site.p, site.foot + slot.bottom, yawOf(site.toRoad) + slot.yaw), slot,
+                          texture);
+            }
+        }
+        log("pole_posters_drawn", {{"poles", carrying},
+                                   {"papers", papers},
+                                   {"plates", plates},
+                                   {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                      std::chrono::steady_clock::now() - began)
+                                                      .count()}});
+    }
+    // The wires (utilityPoles.ts buildTile): every span's into the chunk of its middle, drawn within
+    // LOD_wires, and the 引込線 into their pole's, within LOD_drops. Why not the spans and lines farther
+    // from the City's centre than those reaches and the recentring: no eye sees them before the City
+    // is rebuilt round a nearer centre.
+    void wires() {
+        using namespace poles;
+        const auto& plan = city.street.utility;
+        const auto colour = rgb(WIRE_COLOUR);
+        const auto draw = [&](Mesh& mesh, const poles::Wire& w) {
+            mesh.wire(xyz(w.a, w.ya), xyz(w.b, w.yb), w.radius, w.sag, colour, WIRE_PIECES);
+        };
+        for (const auto& span : plan.spans) {
+            const Point mid = (plan.poles[size_t(span.a)].p + plan.poles[size_t(span.b)].p) * .5f;
+            if (distance(mid, city.center) > LOD_wires + recentreDistance + MAX_SPAN)
+                continue;
+            auto& mesh = cell(mid, int(LOD_wires));
+            for (const auto& w : wiresOf(plan, span))
+                draw(mesh, w);
+        }
+        for (const auto& drop : plan.drops) {
+            const Point at = plan.poles[size_t(drop.pole)].p;
+            if (distance(at, city.center) > LOD_drops + recentreDistance)
+                continue;
+            draw(cell(at, int(LOD_drops)), wireOf(plan, drop));
+        }
     }
     void streetDeck(Mesh& mesh, const Road& r, Point l0, Point l1, float ya, float yb) const {
         const float half = r.deckSpan() * .5f;
@@ -738,10 +959,70 @@ class Builder {
             }
         }
     }
+    // The web's own lines (planMarkings) on a piece of its street, open where the web leaves them open. Why
+    // not cut back at the junctions as the native lines are: the plan stops them there already, and its
+    // dashes are counted from the line's own beginning. What the web's streets do not know still cuts them:
+    // a ramp's connector, and the native stop lines and crossings, which are placed on their own (trimStart).
+    template <class Paint> void webLines(const Road& r, F4 white, F4 yellow, Paint paint) const {
+        const auto& street = city.survey.web->streets[size_t(r.web)];
+        const float len = r.length(), span = r.webTo - r.webFrom;
+        if (len < .05f || span < .05f)
+            return;
+        const auto cutBack = [&](int id) {
+            const auto& node = city.graph.nodes[size_t(id)];
+            const bool meetsRamp = std::any_of(node.out.begin(), node.out.end(), [&](Step step) {
+                return city.graph.roads[size_t(step.edge)].connector;
+            });
+            return meetsRamp ? node.markingInset(0) : 0.f;
+        };
+        const float first = std::max(cutBack(r.from), r.trimStart),
+                    last = len - std::max(cutBack(r.to), r.trimEnd);
+        const bool isOneWay = !r.forward || !r.backward;
+        vector<web::Line> lines(street.linesFor(isOneWay));
+        for (size_t i = 0, count = lines.size(); i < count; ++i) {
+            const float x = lines[i].offset;
+            // A divider that opened round an island since parts the centre line in two.
+            const bool isParted = std::abs(x) < .05f && r.webSpan > 0 && r.webMedian <= 0 && r.median > 0;
+            lines[i].offset = isParted ? r.median * .5f : r.webLine(x);
+            if (!isParted)
+                continue;
+            auto other = lines[i];
+            other.offset = -other.offset;
+            lines.push_back(other);
+        }
+        for (const auto& line : lines) {
+            const auto tint = line.yellow ? yellow : white;
+            // One painted stretch, in metres along the street: what is left of it beside the gaps, a scrap
+            // under 0.1 m dropped as the web drops it (roadSurface.ts ribbon), and of that this piece's part.
+            const auto stretch = [&](float from, float to) {
+                vector<std::array<float, 2>> open{{from, to}};
+                for (const auto& gap : street.gaps) {
+                    vector<std::array<float, 2>> rest;
+                    for (const auto [a, b] : open) {
+                        rest.push_back({a, std::min(b, gap[0])});
+                        rest.push_back({std::max(a, gap[1]), b});
+                    }
+                    std::erase_if(rest, [](const auto& e) { return e[1] - e[0] < .1f; });
+                    open = std::move(rest);
+                }
+                for (const auto [a, b] : open)
+                    paint(line.offset, std::max(first, (std::max(a, r.webFrom) - r.webFrom) / span * len),
+                          std::min(last, (std::min(b, r.webTo) - r.webFrom) / span * len), line.width, tint);
+            };
+            if (line.dash <= 0) {
+                stretch(line.from, line.to);
+                continue;
+            }
+            const float pitch = line.dash + line.gap;
+            const float before = std::max(0.f, std::floor((r.webFrom - line.from) / pitch));
+            for (float s = line.from + before * pitch; s + 1 < line.to && s < r.webTo; s += pitch)
+                stretch(s, std::min(line.to, s + line.dash));
+        }
+    }
     void roadway(const Road& r) {
         const Point p = (r.a + r.b) * .5f;
         const float dist = distance(city.center, p);
-        if (dist > 1320)
+        if (dist > City::drawnRoads)
             return;
         auto& mesh = cell(p, r.deck ? 1500 : 930);
         if (r.underpass) {
@@ -759,7 +1040,10 @@ class Builder {
         const auto normal = simd_normalize(up - xyz(d) * ((r.y1 - r.y0) / len));
         const auto start = streetCorner(graph, r, r.from), finish = streetCorner(graph, r, r.to);
         const Point l0 = start.across, l1 = finish.across;
-        const float ya = r.y0 + lift, yb = r.y1 + lift;
+        // A connector rises to the deck's own pavement at its foot: 3 cm lower, the mouth showed a bright
+        // gap under the deck's end.
+        const auto liftAt = [&](bool lands) { return r.connector && !lands ? Road::deckLift : lift; };
+        const float ya = r.y0 + liftAt(r.landA), yb = r.y1 + liftAt(r.landB);
         const bool exposed =
             r.layer() == 0 && !r.bridge && city.openCuts && city.nearCut(p, half + len * .5f + 1);
         // The survey ribbon and the junction fan also cross the median.
@@ -791,6 +1075,9 @@ class Builder {
         };
         const bool elevatedStreet = r.raisedStreet();
         strip(0, elevatedStreet ? r.deckSpan() : r.width, 0, base, Asphalt, asphalt);
+        // A ramp's connector is pavement on the ground, unmarked: it crosses the street's own lanes.
+        if (r.connector)
+            return;
         if (elevatedStreet) {
             streetDeck(mesh, r, l0, l1, ya, yb);
         } else if (r.deck || r.bridge) {
@@ -800,6 +1087,34 @@ class Builder {
             return;
         const float gapA = from.markingInset(r.trimStart);
         const float gapB = to.markingInset(r.trimEnd);
+        // A line `x` left of the centre line from `begin` to `end` metres along the piece.
+        const auto paint = [&](float x, float begin, float end, float w, F4 tint) {
+            if (end <= begin + .05f)
+                return;
+            const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
+                       b = mix(r.a + l0 * x, r.b + l1 * x, end / len);
+            const auto n = left(unit(b - a)) * (.5f * w);
+            if (cut(a + n, a - n, b - n, b + n, Road::lineLift, tint, PaintLine, 0))
+                return;
+            const auto first = mesh.vertices.size();
+            mesh.strip(a, b, mix(ya, yb, begin / len) + Road::lineLift,
+                       mix(ya, yb, end / len) + Road::lineLift, w, tint, PaintLine);
+            if (r.deck && r.tunnel)
+                tunnelLighting(mesh, first, r);
+        };
+        if (r.web >= 0) {
+            webLines(r, white, yellow, paint);
+            for (int side : {-1, 1}) {
+                // Only where the asphalt ends there: the web's 車道 can be narrower than PLATEAU's, and the
+                // gutter ran down the middle of 昭和通り.
+                const auto beyond = city.surfaceAt(p + left(d) * (side * (half + .4f)));
+                const bool isPaved = beyond == Feature::Carriageway || beyond == Feature::Junction;
+                if (r.width >= 4.6f && !isPaved && !from.junction() && !to.junction() &&
+                    city.junctionGap(p) > 1)
+                    strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
+            }
+            return;
+        }
         auto line = [&](float x, float begin, float end, float w, F4 tint) {
             if (!r.deck) {
                 if (gapA == 0)
@@ -811,23 +1126,12 @@ class Builder {
                 while (end > begin && city.junctionGap(r.a + d * end) < .12f)
                     end -= .25f;
             }
-            if (end <= begin + .05f)
-                return;
-            const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
-                       b = mix(r.a + l0 * x, r.b + l1 * x, end / len);
-            const auto n = left(unit(b - a)) * (.5f * w);
-            if (cut(a + n, a - n, b - n, b + n, .021f, tint, PaintLine, 0))
-                return;
-            const auto first = mesh.vertices.size();
-            mesh.strip(a, b, mix(ya, yb, begin / len) + .021f, mix(ya, yb, end / len) + .021f, w, tint,
-                       PaintLine);
-            if (r.deck && r.tunnel)
-                tunnelLighting(mesh, first, r);
+            paint(x, begin, end, w, tint);
         };
         if (r.width >= 4.6f)
             for (int side : {-1, 1}) {
-                const float offset = side * (r.deck ? half - .62f : r.laneSpan() * .5f);
-                line(offset, gapA, len - gapB, .14f, white);
+                const float offset = side * (r.deck ? half - Road::edgeLineInset : r.laneSpan() * .5f);
+                line(offset, gapA, len - gapB, Road::edgeLineWidth, white);
                 if (!r.deck && !from.junction() && !to.junction() && city.junctionGap(p) > 1)
                     strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
             }
@@ -852,6 +1156,36 @@ class Builder {
                     }
                 }
             }
+    }
+    // The marks at the 都市高速's entrances (Entrance.cpp), in the decks' own cells. The checks and 「ETC」
+    // are paint, lit and wetted as the lines beside them; the boards take a sign's light at night.
+    void entranceMarks() {
+        for (const auto& plan : city.entrances) {
+            for (const auto& slab : plan.slabs)
+                cell(slab.foot.p, 1500)
+                    .box(xyz(slab.foot.p, slab.foot.y), slab.forward, slab.across, slab.up, slab.along,
+                         rgb(slab.colour), Matte);
+            for (const auto& face : plan.paving)
+                markFace(face, PaintLine);
+            for (const auto& face : plan.faces)
+                markFace(face, Sign);
+        }
+    }
+    void markFace(const entrance::Face& face, Surface surface) {
+        const auto& [bottomLeft, bottomRight, topRight, topLeft] = face.corners;
+        auto& mesh = cell(bottomLeft.p, 1500);
+        const auto at = [](const entrance::Spot& s) { return xyz(s.p, s.y); };
+        const bool level = length(face.facing) == 0;
+        const int texture = face.picture ? tex.find(entrance::layerName(*face.picture)) : 0;
+        mesh.quad(at(topLeft), at(topRight), at(bottomRight), at(bottomLeft), rgb(face.colour), surface,
+                  level ? up : xyz(face.facing), uint32_t(texture));
+        // A texel inside the layer's edge: the sampler repeats, and would bring in the far side.
+        constexpr float inset = 1.f / 512;
+        const auto inside = [](float share) { return mix(inset, 1 - inset, share); };
+        const std::array<F2, 4> uv{
+            {{0, 1 - face.to}, {1, 1 - face.to}, {1, 1 - face.from}, {0, 1 - face.from}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = {inside(uv[i].x), inside(uv[i].y)};
     }
     void junctions() {
         for (const auto& n : city.graph.nodes) {
@@ -935,7 +1269,7 @@ class Builder {
         std::stable_sort(maps.begin(), maps.end(), [&](const auto* a, const auto* b) {
             return squared(a->p - city.center) < squared(b->p - city.center);
         });
-        const auto reserved = sheetCount(city.street.guides.size());
+        const auto reserved = sheetCount(city.street.guides.size()) + city.street.entranceBoards.size();
         for (const auto* item : maps) {
             const auto model = pose(item->p, item->y, yawOf(item->front));
             const auto index = reserved + scene.mapSites.size();
@@ -949,12 +1283,147 @@ class Builder {
                          tex.firstGuide + uint32_t(index));
         }
     }
+    // One face of a chain's part: centre `c`, normal `n`, its right `a` (unit, square to n), half sizes
+    // along a and along n × a (up on the sides). An art face shows its cell of the chain's page, lit at
+    // night by `glow` (LitSign); a plain one the part's colour.
+    void chainFace(Mesh& mesh, F3 c, F3 n, F3 a, float ha, float hb, chain::Cell cell, uint32_t page,
+                   F4 plain, float glow) const {
+        const F3 b = simd_cross(n, a);
+        const F3 bl = c - a * ha - b * hb, br = c + a * ha - b * hb, tr = c + a * ha + b * hb,
+                 tl = c - a * ha + b * hb;
+        const bool art = cell != chain::Cell::none && page != 0;
+        const bool lit = art || glow > 0;
+        const F4 tint = lit ? F4{1, 1, 1, glow * chain::NIGHT_LIGHT} : plain;
+        mesh.quad(bl, br, tr, tl, tint, lit ? LitSign : Matte, n, art ? page : 0);
+        if (art)
+            mapFace(mesh, chain::cellUv(cell));
+    }
+    // The last quad shows the rectangle `uv` (u0, v0 at the top left, u1, v1 at the bottom right) of its
+    // page. The page's v runs down: the rectangle's bottom row at the face's bottom, its left at the face's
+    // left seen from the front, so the lettering reads left to right (chainSpots.ts cellUv, v up).
+    static void mapFace(Mesh& mesh, const std::array<float, 4>& rect) {
+        const auto [u0, v0, u1, v1] = rect;
+        const std::array<F2, 4> uv{{{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}}};
+        for (size_t i = 0; i < uv.size(); ++i)
+            mesh.vertices[mesh.vertices.size() - uv.size() + i].uv = uv[i];
+    }
+    // The made-up chains' fronts, signs and canopies, each part a box of six faces (chainSpots.ts box).
+    void chainSpots() {
+        for (const auto& spot : city.chainSpots) {
+            const auto page = uint32_t(tex.find("chain:" + std::to_string(spot.chain)));
+            for (const auto& part : spot.parts) {
+                auto& mesh = cell(part.p, int(chain::DRAW_REACH_pc));
+                // Right of a face looking at it: up × front.
+                const F3 f = xyz(unit(part.front)), r{f.z, 0, -f.x};
+                const F3 centre = xyz(part.p, part.y + part.h * .5f);
+                const F4 plain = rgb(part.colour);
+                const auto face = [&](F3 c, F3 n, F3 a, float ha, float hb, chain::Cell art) {
+                    const bool drawn = art != chain::Cell::none && page != 0;
+                    chainFace(mesh, c, n, a, ha, hb, drawn ? art : chain::Cell::none, page, plain,
+                              drawn ? part.glow : 0.f);
+                };
+                const float w = part.w * .5f, h = part.h * .5f, d = part.d * .5f;
+                // Front and back (the back's right is the front's left), then the right and left sides.
+                face(centre + f * d, f, r, w, h, part.face);
+                face(centre - f * d, -f, -r, w, h, part.back);
+                face(centre + r * w, r, -f, d, h, part.sides);
+                face(centre - r * w, -r, f, d, h, part.sides);
+                // The top, and the under side: a canopy's lamps.
+                chainFace(mesh, centre + up * h, up, r, w, d, chain::Cell::none, 0, plain, 0);
+                chainFace(mesh, centre - up * h, -up, r, w, d, chain::Cell::none, 0, plain, part.underGlow);
+            }
+        }
+    }
+    // The 袖看板 (signboards.ts signGeometry): each a box out from the wall's gap, its two faces along the
+    // wall its shop's art, lit from inside at night while the shop is open at the City's hour, and a grey
+    // casing round them; two dark arms back to the wall. Baked into the static chunks, as the chains' art:
+    // the face's page is a vertex's. Why not the Web's one instanced mesh refilled round the camera: the Mac
+    // builds the whole scene with each City, and the hour with it (a change of hour builds the City again),
+    // so nothing in a sign moves between builds.
+    void signboards() {
+        using namespace signboard;
+        const auto began = std::chrono::steady_clock::now();
+        const auto& shops = catalog.signShops;
+        // The Web's colours are linear; the Mac's vertex colours are encoded and the shader opens them
+        // (knowledge/rooftops.md).
+        const auto encoded = [](float r, float g, float b) {
+            return F4{std::pow(r, 1 / 2.2f), std::pow(g, 1 / 2.2f), std::pow(b, 1 / 2.2f), 1};
+        };
+        const F4 casing = encoded(CASING_r, CASING_g, CASING_b);
+        const F4 armColour = encoded(ARM_COLOUR_r, ARM_COLOUR_g, ARM_COLOUR_b);
+        const float gap = float(SIGNBOARD_SIZE_wallGap), half = float(SIGNBOARD_SIZE_thickness) / 2;
+        // How far an arm reaches back from its start in the box, as a share of the sign's width: past the
+        // narrowest sign's gap (signGeometry's `arm`).
+        const float armShare = float(SIGNBOARD_SIZE_wallGap / SIGNBOARD_SIZE_minWidth) + ARM_past;
+        int drawn = 0, lit = 0;
+        size_t vertices = 0;
+        for (const auto& panel : city.signboards) {
+            const auto page = uint32_t(std::max(0, tex.find(pageName(pageOf(shops, panel.face)))));
+            if (page == 0)
+                continue;
+            const float w = panel.width, h = panel.top - panel.bottom;
+            const F3 o = xyz(panel.out), along{-o.z, 0, o.x};
+            const F3 centre = xyz(panel.p, panel.bottom + h / 2) + o * (gap + w / 2);
+            auto& mesh = cell({centre.x, centre.z}, int(DRAW_REACH));
+            const auto before = mesh.vertices.size();
+            const F4 light{1, 1, 1, panel.lit ? GLOW : 0.f};
+            const auto uv = faceUv(shops, panel.face);
+            // The faces along the wall, seen from either way along the street: out from the wall is to the
+            // right of the one and to the left of the other, so both read left to right.
+            mesh.quad(centre + along * half - o * (w / 2) - up * (h / 2),
+                      centre + along * half + o * (w / 2) - up * (h / 2),
+                      centre + along * half + o * (w / 2) + up * (h / 2),
+                      centre + along * half - o * (w / 2) + up * (h / 2), light, LitSign, along, page);
+            mapFace(mesh, uv);
+            mesh.quad(centre - along * half + o * (w / 2) - up * (h / 2),
+                      centre - along * half - o * (w / 2) - up * (h / 2),
+                      centre - along * half - o * (w / 2) + up * (h / 2),
+                      centre - along * half + o * (w / 2) + up * (h / 2), light, LitSign, -along, page);
+            mapFace(mesh, uv);
+            // The casing: the end over the street, the end at the wall, the top and the bottom.
+            for (const float s : {1.f, -1.f}) {
+                const F3 end = centre + o * (s * w / 2);
+                mesh.quad(end - along * half - up * (h / 2), end + along * half - up * (h / 2),
+                          end + along * half + up * (h / 2), end - along * half + up * (h / 2), casing, Matte,
+                          o * s);
+                const F3 cap = centre + up * (s * h / 2);
+                mesh.quad(cap - o * (w / 2) - along * half, cap + o * (w / 2) - along * half,
+                          cap + o * (w / 2) + along * half, cap - o * (w / 2) + along * half, casing, Matte,
+                          up * s);
+            }
+            // The arms, from ARM_into of the width inside the box back to the wall. Why not on into the wall
+            // as the Web's: one unit mesh is scaled to every sign there, so a wide sign's arm runs on out of
+            // sight; baked a sign at a time, each stops at its wall. Into the chunks of ARM_REACH: a few
+            // centimetres across, they are under a pixel past it, and they hold most of a sign's vertices.
+            auto& near = cell(panel.p, ARM_REACH);
+            const auto nearBefore = near.vertices.size();
+            const float from = std::max(0.f, gap + (ARM_into - armShare) * w), to = gap + ARM_into * w;
+            for (const float at : ARM_HEIGHTS) {
+                const float tall = ARM_tall * h;
+                const F3 base =
+                    xyz(panel.p + panel.out * ((from + to) / 2), panel.bottom + at * h - tall / 2);
+                near.box(base, panel.out, ARM_deep, tall, to - from, armColour, Matte);
+            }
+            vertices += mesh.vertices.size() - before + near.vertices.size() - nearBefore;
+            ++drawn;
+            lit += int(panel.lit);
+        }
+        if (city.signboards.empty())
+            return;
+        log("signboards_drawn", {{"signsDrawn", drawn},
+                                 {"signsLitDrawn", lit},
+                                 {"signVertices", vertices},
+                                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                    std::chrono::steady_clock::now() - began)
+                                                    .count()}});
+    }
     void trees() {
         Grid seen(10);
         Ring planted;
-        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind) {
+        auto place = [&](Point p, float height, float crown, std::optional<season::TreeKind> kind,
+                         int row = -1) {
             const auto key = seedAt(p);
-            if (distance(p, city.center) > 710)
+            if (distance(p, city.center) > furnitureRadius)
                 return;
             // Palms and bamboo have no model; the Web leaves them out too (streetTreeKinds.ts).
             if (!kind) {
@@ -974,70 +1443,79 @@ class Builder {
             if (overhead || road.layer() != 0 || match.gap < road.width * .5f + .13f ||
                 city.blocked(p, city.surfaceHeight(p), .25f) || !city.street.free(p, 1.85f))
                 return;
-            const bool small = height < 5;
-            const bool vase = height >= 9;
-            const float spread = small ? 2.6f : vase ? 7.f : 3.8f;
-            const float s = clamp(crown / spread, .6f, 1.85f);
+            // The species' crown, scaled to the tree's own height and spread as the Web does.
+            const auto [across, up] = season::treeScale(kind->form, height, crown);
+            const float drawn = float(rules::trees::formSpecs[size_t(kind->form)].spread) * across;
             // A crown can cover the outer edge even if the trunk leaves the
             // centre clear. The visible width narrows towards the driver.
-            for (const auto& board : city.street.guides) {
+            const auto hides = [&](const auto& board, float width) {
                 const auto target = board.center();
                 const auto eye = target - board.travel * 36;
                 const auto closest = nearest(p, target, eye);
-                const float cone = mix(board.width * .5f, .75f, fraction(p, target, eye));
-                const bool hides = distance(p, closest) < spread * s * .6f + cone;
-                if (hides)
-                    return;
-            }
+                const float cone = mix(width * .5f, .75f, fraction(p, target, eye));
+                return distance(p, closest) < drawn * .6f + cone;
+            };
+            const bool hidesBoard =
+                std::ranges::any_of(city.street.guides,
+                                    [&](const auto& board) { return hides(board, board.width); }) ||
+                std::ranges::any_of(city.street.entranceBoards,
+                                    [&](const auto& board) { return hides(board, board.size.width); });
+            if (hidesBoard)
+                return;
             bool busy = false;
             seen.visit(p, 3, [&](int i) { busy |= distance(planted[i], p) < 3; });
             if (busy)
                 return;
             seen.add(int(planted.size()), p, p);
             planted.push_back(p);
-            // Why not the species' crown (TreeKind::form) yet: the models load by height only.
-            const string form = small ? "Small" : (vase ? "Vase" : "Round");
-            const float h = height / (small ? 4.5f : vase ? 12.f : 8.f);
-            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), s, h, s);
-            prop(form + (distance(p, city.center) < 345 ? "0" : "2"), m, p, height, 560,
-                 rgb(key % 3 == 0   ? 0x4b7042
-                     : key % 3 == 1 ? 0x667d42
-                                    : 0x4f7651));
+            auto m = resize(pose(p, city.surfaceHeight(p) + .03f, random01(key) * 6.28f), across, up, across);
+            // White: objectsFor dresses each tree in its leaves of the day.
+            prop(season::treeNode(kind->form, distance(p, city.center) < 345 ? 0 : 2), m, p, height, 560);
             // The Web turns a tree's yaw and its own days on one number (streetTrees.ts).
             scene.props.back().tree = kind;
             scene.props.back().look = random01(key);
+            scene.props.back().row = row;
             ++scene.trees;
         };
-        for (const auto& tree : city.trees)
-            place(tree.p, tree.height > 0 ? tree.height : 8, tree.crown > 0 ? tree.crown : 4, tree.kind);
-        for (const auto& road : city.graph.roads) {
+        for (const auto& tree : city.trees) {
+            const float height = tree.height > 0 ? tree.height : 8;
+            const float spread = tree.crown > 0 ? tree.crown : height * float(rules::trees::spreadPerHeight);
+            place(tree.p, height, spread, tree.kind);
+        }
+        for (size_t id = 0; id < city.graph.roads.size(); ++id) {
+            const auto& road = city.graph.roads[id];
             if (road.layer() != 0 || road.width < 6.0f || distance(road.a, city.center) > 590 ||
                 road.length() < 8)
                 continue;
             if (city.graph.nodes[road.from].junction() || city.graph.nodes[road.to].junction())
                 continue;
-            // One species a street, as the Web's addedRow: by its name where it has one, else by its
-            // middle. Why not by the Web's PLATEAU route: the native graph does not keep it. Why not
-            // yet by the Web's other key, the neighbourhood's grid and the road's kind: it needs the
-            // grid named in the TS and a longitude, latitude and kind for the piece, so an unnamed
-            // street can still change species at a junction (knowledge/mac-street-tree-seasons.md).
+            // One species a street, as the Web's addedRow: by its name where it has one, else by
+            // its kind and the neighbourhood, for an unnamed street is cut at every junction. Why
+            // not by the Web's PLATEAU route: the native graph does not keep it; the name stands
+            // in for it in the same key.
             const auto middle = (road.a + road.b) * .5f;
-            const float draw = road.name.empty() ? random01(seedAt(middle)) : textSeed(road.name);
-            const auto kind = season::addedKind(draw);
-            if (!kind)
+            const string street =
+                road.name.empty() ? season::addedStreet(middle, road.guideClass) : road.name;
+            const auto added = season::addedRow(season::textSeed(street + ":species"));
+            if (!added.kind)
                 continue;
             for (int side : {-1, 1}) {
                 const auto p = middle + left(road.direction()) * (side * (road.width * .5f + 1.38f));
                 if (seedAt(p) % 3 == 0)
                     continue;
-                place(p, 6 + random01(seedAt(p)) * 4, 3.7f, kind);
+                // The species' median size, a tree ADDED_SIZE of it (streetTreePlan.ts). Why not the
+                // Web's seed of the street and its station: the native graph numbers stations otherwise.
+                const float size = float(rules::trees::addedSizeLeast) +
+                                   float(rules::trees::addedSizeRange) * random01(seedAt(p));
+                place(p, added.height * size, added.spread * size, added.kind, int(id));
             }
         }
     }
 
   public:
     Builder(Scene& output, const City& c, const Catalog& locations, const Materials& materials)
-        : scene(output), city(c), catalog(locations), tex(materials), asphalt(tex.find("asphalt")),
+        : scene(output), city(c), catalog(locations), tex(materials),
+          terrainRange(output.farGround ? int(far::hazeReach()) : 1700), asphalt(tex.find("asphalt")),
           paving(tex.find("paving")), kerbs(c.kerbs) {}
     void build() {
         terrain();
@@ -1050,10 +1528,18 @@ class Builder {
         for (const auto& b : city.buildings)
             building(b);
         streetFixtures();
+        orbisDevices();
+        utilityPoles();
+        polePosters();
+        wires();
         for (const auto& r : city.graph.roads)
             roadway(r);
+        entranceMarks();
         junctions();
         kerbItems();
+        chainSpots();
+        signboards();
+        rooftops();
         trees();
         for (const auto& l : catalog.landmarks) {
             const auto p = l.location.p;
@@ -1081,12 +1567,50 @@ void Scene::prepareLighting(const City& city, const Catalog& catalog) {
     skyCenter =
         Point{std::round(city.center.x / sky::cell), std::round(city.center.z / sky::cell)} * sky::cell;
     guideImages = paintGuides(city.street.guides);
+    for (const auto& board : city.street.entranceBoards)
+        guideImages.push_back(entrance::paintBoard(board.text));
     for (const auto site : mapSites)
         guideImages.push_back(paintAreaMap(city, catalog, site));
     coverage = sky::coverage(city, catalog, skyCenter);
+    // Here, not in the constructor: the API may build an Inspect scene first and light it for a capture
+    // later, and both ways end here once.
+    const auto ground = [&](Point p) -> std::optional<far::Standing> {
+        const bool own = !farGround || far::NearGround::covers(city.center, p);
+        if (own)
+            return city.ground(p);
+        // Its own triangles, coarse as they are: a light set by the finer heights would hang over them or
+        // under them.
+        const auto height = farGround->heightAt(p);
+        if (!height)
+            return std::nullopt;
+        return far::Standing{*height, farGround->raisedAt(p, city.center)};
+    };
+    farLights = far::layAround(catalog.farPaths(), city.center, ground);
 }
-Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage) {
+Scene::Scene(const City& city, const Catalog& catalog, const Materials& materials, Usage usage,
+             std::shared_ptr<const far::FarGround> ground, std::shared_ptr<const far::FarSkyline> skyline)
+    : farGround(std::move(ground)) {
+    static std::atomic<uint64_t> built{0};
+    serial = ++built;
     Builder(*this, city, catalog, materials).build();
+    if (farGround && skyline) {
+        const auto began = std::chrono::steady_clock::now();
+        farSkyline = std::move(skyline);
+        // The city's own copy of a building wins: drawn with its windows, and cut under a deck where the
+        // far one would come up through it (the Web cuts the far tiles' decks as well: buildings.ts
+        // cutDecks). Why not leave both to FAR_DEPTH_PUSH as the Web: the Mac has no cuts for the far copy.
+        farSkylineShown = far::shownIndices(*farSkyline, [&](Point p) {
+            bool covered = false;
+            city.buildingGrid.visit(p, 0,
+                                    [&](int i) { covered = covered || city.buildings[size_t(i)].covers(p); });
+            return covered;
+        });
+        log("far_skyline_shown", {{"tiles", farSkyline->tiles.size()},
+                                  {"triangles", farSkylineShown.size() / 3},
+                                  {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                     std::chrono::steady_clock::now() - began)
+                                                     .count()}});
+    }
     if (usage == Usage::Render)
         prepareLighting(city, catalog);
     size_t triangles = 0;

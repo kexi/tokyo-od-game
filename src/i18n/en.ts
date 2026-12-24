@@ -29,6 +29,11 @@ export const en: Messages = {
   "title.keys": "W/↑ accelerate · S/↓ brake/reverse · A D/← → steer · Space parking brake · R reset",
   "title.release": "Version {version} ({commit}) · released {date}",
   "title.releaseNoDate": "Version {version} ({commit})",
+  "title.releaseNotes": "What's new",
+  "releaseNotes.title": "Release notes",
+  "releaseNotes.version": "Version {version} · {date}",
+  "releaseNotes.current": "This version",
+  "releaseNotes.other": "Versions with notes only in Japanese are shown in Japanese.",
   "title.rotate": "📱↻ Turn your device sideways",
 
   "ai.reason.ios": "not enough memory on iOS",
@@ -91,6 +96,7 @@ export const en: Messages = {
   "start.failed": "Couldn't get your location",
   "start.towerTokyo": "Tokyo Tower",
   "start.towerSkytree": "Tokyo Skytree",
+  "start.chibaStation": "Chiba Station",
   "place.pref.tokyo": "Tokyo",
   "place.pref.chiba": "Chiba",
   "start.expresswayEntrances": "{operator} entrances",
@@ -226,9 +232,15 @@ export const en: Messages = {
   "graphics.resolution1": "Medium (1×)",
   "graphics.resolution075": "Low (0.75×)",
   "graphics.shadows": "Shadows",
+  "graphics.streetMirror": "Street reflections (wet roads, glass)",
   "graphics.reflections": "Sky reflections",
   "graphics.bloom": "Glow (bloom)",
+  "graphics.contactShade": "Contact shade (under cars, along walls)",
+  "graphics.streetBounce": "Bounce light (from walls and roads)",
+  "graphics.autoExposure": "Auto exposure",
+  "graphics.streetAir": "Light shafts and lamp haze",
   "graphics.lensFlare": "Lens flare",
+  "graphics.film": "Film look",
   "graphics.grading": "Color grading",
   "graphics.motionBlur": "Motion blur (speed and turns)",
   "graphics.windows": "Windows at night",
@@ -450,6 +462,9 @@ export const en: Messages = {
   "violation.label.signal": "Running a red light",
   "violation.label.signalFlashing": "Not stopping at a flashing red light",
   "violation.label.stopSign": "Failing to stop at a stop sign",
+  "violation.label.railNoRoom": "Entering a level crossing with no room beyond",
+  "violation.label.railBarred": "Entering a level crossing with the barrier down",
+  "violation.label.railStop": "Failing to stop at a level crossing",
   "violation.label.noEntry": "Wrong way down a one-way street",
   "violation.label.turnBan": "Prohibited turn (against the direction sign)",
   "violation.label.closedRoad": "Entering a closed road",
@@ -472,6 +487,12 @@ export const en: Messages = {
   "violation.label.noCrossing": "Crossing the road where prohibited",
   "violation.label.pedestrianCrossing": "Failing to yield to pedestrians crossing",
   "violation.label.sidePassing": "Passing a cyclist without a safe gap or speed",
+  "violation.label.boxBlocked": "Entering a blocked junction or crosswalk",
+  "violation.label.tailgating": "Following too close",
+  "violation.label.xwTailgating": "Following too close on an expressway",
+  "violation.label.turnObstruct": "Obstructing a vehicle with priority at a junction",
+  "violation.label.priorityObstruct": "Obstructing traffic on the priority road",
+  "violation.label.sidewalkDriving": "Driving on the sidewalk",
   "violation.label.safeDriving": "Careless driving",
   "violation.label.injury": "Injury accident (additional points, minor injury)",
   "violation.label.phone": "Holding a phone while driving",
@@ -603,12 +624,32 @@ export const en: Messages = {
     "Looking at your phone while driving leads straight to crashes. Leave the notifications until you've finished driving.",
   "tips.sidePassing":
     "Give a cyclist on the carriageway room when you pass. Where you cannot, slow down to suit the gap (the National Police Agency suggests about 1 m, or about 20–30 km/h when you cannot keep it: a guide, not a figure in the law).",
+  "tips.pedestrianCrossing":
+    "If anyone is at a crosswalk, stop before it and let them cross first. When passing a vehicle stopped there, stop and check too.",
+  "tips.boxBlocked":
+    "Even on a green light, wait before the junction or crosswalk until there is room for your car beyond it.",
+  "tips.tailgating":
+    "Keep far enough back not to hit the car ahead if it stops suddenly. As a guide, pass a landmark at least 2 seconds after it does.",
+  "tips.xwTailgating":
+    "On an expressway, leave a gap to suit your speed. If someone cuts in, just open it again.",
+  "tips.turnObstruct":
+    "Start a right turn only after oncoming traffic going straight or left has passed. At a junction of equal roads without signals, the vehicle from your left goes first.",
+  "tips.priorityObstruct":
+    "Coming out of a narrow road onto a wider one, slow right down and wait for a gap in its traffic.",
+  "tips.sidewalkDriving":
+    "Drive on the carriageway. You may cross a sidewalk only to enter or leave a place off the road, and you must stop before it.",
   "tips.safeDriving":
     "Leave plenty of room to the car ahead, and before junctions and crosswalks, drive at a speed you can stop from at any moment.",
   "tips.injury":
     "You caused an injury accident. At crosswalks and blind spots, slow down as if someone is about to step out.",
   "tips.parking":
     "Don't leave your car on a no-parking street. Use a coin-operated lot or a metered parking bay.",
+  "tips.railStop":
+    "Always stop before a level crossing (at its stop line if there is one), open the window, and look and listen both ways for trains before you cross.",
+  "tips.railBarred":
+    "Once the alarm starts, do not go onto the crossing until the barriers are fully up. Wait for the train, however late you are.",
+  "tips.railNoRoom":
+    "Cross only when there is room for your car beyond the crossing. If the road is backed up, wait before it.",
   "tips.default":
     "Check the signs and road markings well ahead, and drive at a speed that leaves you room to react.",
   // 免許停止の画面（#suspended）
@@ -985,6 +1026,7 @@ export const en: Messages = {
   "hud.signal.off": "Dark",
   "hud.signalAhead": "🚦 {light} · {m} m",
   "hud.stopAhead": "🛑 Stop · {m} m",
+  "hud.railAhead": "🚃 Level crossing · {m} m",
   "hud.oneWay": "⬆ One way",
   "hud.licensePoints": "Penalty points {points} / 6",
   "hud.licenseFines": "Fines ¥{fines}",
@@ -1047,6 +1089,23 @@ export const en: Messages = {
   "violationDetail.phoneCrash": "Caused an accident while using a phone",
   "violationDetail.sidePassing":
     "Passed a cyclist going the same way on its right, {gap} m from it at {kmh} km/h",
+  "violationDetail.crosswalkCrossing": "Did not stop for a pedestrian crossing at a crosswalk",
+  "violationDetail.crosswalkWaiting": "Did not stop for a pedestrian waiting to cross at a crosswalk",
+  "violationDetail.crosswalkPassStopped": "Passed a vehicle stopped at a crosswalk without stopping first",
+  "violationDetail.crosswalkPass": "Passed a moving vehicle within 30 m before a crosswalk",
+  "violationDetail.crossingUnmarked":
+    "Cut in front of a pedestrian crossing at a junction without a crosswalk",
+  "violationDetail.boxBlockedJunction": "Entered a junction with no room beyond it and stopped inside",
+  "violationDetail.boxBlockedCrosswalk": "Drove onto a crosswalk with no room beyond it and stopped on it",
+  "violationDetail.tailgating": "Kept driving at {kmh} km/h only {gap} m behind the vehicle ahead",
+  "violationDetail.sidewalkDriving": "Drove along the sidewalk as if it were the road",
+  "violationDetail.turnObstruct": "Turned right across the path of an oncoming vehicle",
+  "violationDetail.leftObstruct": "Cut off a vehicle coming from the left at a junction without signals",
+  "violationDetail.priorityObstruct": "Cut off a vehicle on the wider road at a junction without signals",
+  "violationDetail.stopSignObstruct": "Cut off a vehicle on the crossing road at a junction with a stop sign",
+  "violationDetail.overtakeCrosswalk": "Overtook within 30 m before a crosswalk",
+  "violationDetail.overtakeJunction": "Overtook within 30 m before a junction",
+  "violationDetail.overtakeTunnel": "Overtook in a tunnel",
   "violationDetail.fled": "Caught driving without a valid license, ignored the order to stop and fled",
   // violationWord.*: Japanese words inside those details (closures, lanes, turns), translated in place
   "violationWord.pedestrianRoad": "Pedestrians only",
@@ -1341,6 +1400,8 @@ export const en: Messages = {
     "Source: MLIT, {site}, “3D City Models (Project PLATEAU) Tokyo, Kanagawa, Saitama, Chiba” (LOD1 buildings) and “3D City Models (Project PLATEAU) Tokyo” (the sidewalks and islands of the LOD2 roads), processed by the game",
   "credits.plateau.drawn":
     "(The windows and colors of the facades, the sidewalk paving and the curb heights are drawn by the game. The road and viaduct textures are generated by the game; only their colors and sizes were read from the bridge models as a guide.)",
+  "credits.plateau.zones":
+    "Source: MLIT, PLATEAU website, “3D City Models (Project PLATEAU) Chiba City” (use districts of the urban planning data), processed by the game (given to the Chiba City buildings whose records carry no use district, for the district rules)",
   "credits.link.plateauPolicy": "PLATEAU site policy",
   "credits.plateau.terms":
     "Copyright holders: the local governments that produced each dataset. Terms: {policy} (Public Data License 1.0, compatible with CC BY 4.0).",
@@ -1401,6 +1462,10 @@ export const en: Messages = {
     "The areas of parks, lawns, sports grounds, car parks, cemeteries and rail yards are taken from Geofabrik’s Kanto extract ({geofabrik}) (data/landuse) to choose the ground’s material near the camera (earth, lawn, gravel, asphalt). The textures are the game’s own and differ from the real ground.",
   "credits.landuse.woods":
     "The woods (natural=wood, landuse=forest) and the paths through them are taken from the same extract (data/woods) to plant the street trees’ models in the woods round the camera. Where each tree stands, its species and its height are the game’s own and differ from the real woods.",
+  "credits.destinations.plazas":
+    "The station plazas’ areas (bus stations, taxi ranks, squares, pedestrian areas and station outlines) and the clusters of the stations’ bus stops are taken from the same extract (data/station-plazas.json) for where the plazas are lit at night.",
+  "credits.destinations.levelCrossings":
+    "The level crossings (railway=level_crossing), with the lines of the tracks and roads through them and their barrier, light and bell tags, are taken from the same extract (data/level-crossings.json) for drawing the crossings and judging Article 33 of the Road Traffic Act.",
   "credits.destinations.extract":
     "The railway stations and the places with a wikidata tag in the playable area (the 23 wards and Chiba's Chuo Ward) are taken from Geofabrik’s Kanto extract ({geofabrik}) as the list of destinations (data/destinations.json).",
   "credits.chainSpots.extract":
@@ -1478,9 +1543,9 @@ export const en: Messages = {
   "credits.h.rules": "Traffic rules",
   "credits.rules":
     "Penalty points and fines are in-game reference values based on the Road Traffic Act, its Enforcement Order and the Metropolitan Police Department's published material (ordinary cars, checked 2026-10-04). Speed limits are JARTIC's posted limits (sections and zones) on the roads matched to them, and elsewhere the Enforcement Order Art. 11 (amended 2026-09-01: 60 km/h on roads with a center line or similar, 30 km/h otherwise) estimated from the road width. Calls to the ambulance and the police are an in-game simulation and never reach the real 119 or 110.",
-  "credits.h.tts": "Speech synthesis (sanoTTS-jp / sanoTTS)",
+  "credits.h.tts": "Speech synthesis (chibi-tts / sanoTTS-jp / sanoTTS)",
   "credits.tts.intro":
-    "Japanese uses {sano} (code: MIT; model: LicenseRef-sanoTTS-jp-Model-1.0). English and Chinese use {sanoOther} (web distribution: GPL-3.0-or-later). All voices run in a Worker in your browser.",
+    "Japanese uses {chibi}, reading with {yomi} (code and models: Apache License 2.0; voices mio and yamato), or {sano} where those cannot load (code: MIT; model: LicenseRef-sanoTTS-jp-Model-1.0). English and Chinese use {sanoOther} (web distribution: GPL-3.0-or-later). All voices run in a Worker in your browser; the chibi-tts and chibi-yomi models are fetched from Hugging Face the first time.",
   "credits.link.modelLicense": "Model license",
   "credits.link.dictNotice": "Dictionary NOTICE",
   "credits.link.apacheFull": "Apache License 2.0 (full text)",
@@ -1518,7 +1583,7 @@ export const en: Messages = {
   "talk.aiCancel": "Stop the download",
   "talk.voiceToggle": "Voice",
   "talk.voiceToggleTitle":
-    "Speak in the selected language (Japanese: sanoTTS-jp; English and Chinese: sanoTTS)",
+    "Speak in the selected language (Japanese: chibi-tts; English and Chinese: sanoTTS)",
   "talk.partnerSub": "{role}, {age} ({place})",
   "talk.age": "in their {n}s",
   "talk.role.office": "office worker",

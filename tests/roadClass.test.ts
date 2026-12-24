@@ -29,6 +29,10 @@ const FILES = sourceFiles("src");
 const HIGHWAY_ALLOWED: Record<string, string> = {
   [join("src", "world", "roadClass.ts")]: "the kind itself",
   [join("src", "game", "credits.ts")]: "the OSM tag highway=traffic_signals in the credits text",
+  [join("src", "world", "stationPlazaAreas.ts")]:
+    "OSM's own highway tag (highway=pedestrian areas, highway=bus_stop) for station plazas, not GSI's kind",
+  [join("src", "world", "levelCrossingData.ts")]:
+    "OSM's own highway tag of the road way through a 踏切 (level-crossings.json), not GSI's kind",
 };
 /** OSM's own `highway` tag, read by the expressway compiler. */
 const isOsmCompiler = (path: string) => path.startsWith(join("src", "expressway") + "/");

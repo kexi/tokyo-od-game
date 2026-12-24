@@ -1,9 +1,19 @@
 #include "Game.hpp"
 #include "CabinRules.hpp"
+#include "GroundRules.hpp"
+#include "Keys.hpp"
 #include "Optics.hpp"
+#include "SanctionRules.hpp"
+#include "StampRules.hpp"
+#include "TicketForm.hpp"
+#include "TreeRules.hpp"
+#include "Violations.hpp"
+#include "Wording.hpp"
+#include <chrono>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <utility>
 
 namespace tokyo {
 const std::map<string, Action> actions = {{"start", Action::Start},
@@ -40,6 +50,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"help", Action::Help},
                                           {"settings", Action::Settings},
                                           {"credits", Action::Credits},
+                                          {"notes", Action::Notes},
                                           {"minimap", Action::MiniMap},
                                           {"replay", Action::Replay},
                                           {"stats", Action::Stats},
@@ -54,13 +65,19 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"select", Action::Click},
                                           {"hud", Action::Hud},
                                           {"ground", Action::Ground},
+                                          {"elevation", Action::Elevation},
                                           {"resetView", Action::ResetView},
                                           {"paint", Action::Paint},
                                           {"traffic", Action::Traffic},
                                           {"rules", Action::Rules},
                                           {"layout", Action::Layout},
+                                          {"graphics", Action::Graphics},
+                                          {"graphicsPreset", Action::GraphicsPreset},
+                                          {"graphicsItem", Action::GraphicsItem},
                                           {"bloom", Action::Bloom},
                                           {"blur", Action::Blur},
+                                          {"flare", Action::Flare},
+                                          {"farLights", Action::FarLights},
                                           {"startMap", Action::StartMap},
                                           {"mapZoomIn", Action::MapZoomIn},
                                           {"mapZoomOut", Action::MapZoomOut},
@@ -70,7 +87,14 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"mapHere", Action::MapHere},
                                           {"setDestination", Action::SetDestination},
                                           {"warpHere", Action::WarpHere},
-                                          {"rainGlass", Action::RainGlass}};
+                                          {"expressway", Action::Expressway},
+                                          {"rainGlass", Action::RainGlass},
+                                          {"toolbar", Action::Toolbar},
+                                          {"course", Action::Course},
+                                          {"review", Action::Review},
+                                          {"replayRecord", Action::ReplayRecord},
+                                          {"ticket", Action::ViewTicket},
+                                          {"choose", Action::Choose}};
 
 namespace {
 string describeAction(Action action) {
@@ -82,8 +106,6 @@ string describeAction(Action action) {
         return "online";
     case Action::Sound:
         return "sound";
-    case Action::Quality:
-        return "quality";
     case Action::Volume:
         return "volume";
     case Action::Speech:
@@ -97,6 +119,33 @@ string describeAction(Action action) {
     default:
         return "none";
     }
+}
+// The expressway's spots a query finds in 移動's list (warp.ts searchPlaces: every word of the query
+// in the folded name, kind and other names), nearest first as the list is; all of them before a query.
+// Why not catalog.search's lower-case match: the spots are 移動's own (main.ts expresswayPlaces), found
+// by their kind and 高速 / 都市高速 / expressway as on the Web.
+vector<int> spotsFound(const Catalog& catalog, Point here, const string& query) {
+    // Why not an istringstream's words: it parts them at ASCII spaces only, and a query typed with an
+    // IME's full-width space found nothing here while 広域地図 (atlas::Finder) found it.
+    const auto words = atlas::searchWords(query);
+    vector<std::pair<float, int>> found;
+    for (size_t i = 0; i < catalog.expressway.size(); ++i) {
+        const auto& spot = catalog.expressway[i];
+        const auto hay =
+            atlas::fold(spot.name) + atlas::fold(Catalog::spotKind(spot.role)) + atlas::fold(rules::XW_AKA);
+        const bool isMatch = std::all_of(words.begin(), words.end(),
+                                         [&](const string& w) { return hay.find(w) != string::npos; });
+        if (!isMatch)
+            continue;
+        found.emplace_back(squared(catalog.spotPlace(int(i)).p - here), Game::spotBase + int(i));
+    }
+    std::stable_sort(found.begin(), found.end(),
+                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    vector<int> ids;
+    ids.reserve(found.size());
+    for (const auto& [gap, id] : found)
+        ids.push_back(id);
+    return ids;
 }
 string padded(int n) {
     return (n < 10 ? "0" : "") + std::to_string(n);
@@ -117,15 +166,24 @@ string timeLabel(float hour) {
 vector<string> creditLines(const Catalog& catalog) {
     vector<string> sources = {
         "TOKYO OPEN DRIVE   © Kei Nakayama   /   MIT License",
-        "国土地理院　地理院タイル（標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
-        "https://maps.gsi.go.jp/development/ichiran.html",
-        "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 "
-        "LOD2　https://www.mlit.go.jp/plateau/",
+        "国土地理院　地理院タイル（" + string(rules::far::PHOTO_NAME) +
+            "・標高タイル・ベクトルタイル提供実験、出発地の地図と広域地図の標準地図）　"
+            "https://maps.gsi.go.jp/development/ichiran.html",
+        "国土交通省　3D 都市モデル（Project PLATEAU）建築物 LOD1・道路 LOD2・" +
+            string(rules::ground::orthoName) + "（" + rules::ground::service +
+            "から取得）　https://www.mlit.go.jp/plateau/",
         "© OpenStreetMap contributors　ODbL 1.0　https://www.openstreetmap.org/copyright",
+        chain::credit,
+        chain::creditSource,
+        chain::creditFiction,
         "日本道路交通情報センター　交通規制情報（警視庁）　https://www.jartic.or.jp/",
         "気象庁　アメダス（東京）　https://www.jma.go.jp/",
+        tide::credit,
+        tide::use,
         "公共交通オープンデータセンター　東京都交通局 バス情報　https://www.odpt.org/",
         "東京都オープンデータカタログサイト　https://catalog.data.metro.tokyo.lg.jp/",
+        rules::trees::surveyCredit,
+        rules::trees::surveyChanges,
         "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
         "に各ライセンスを収録",
         "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
@@ -149,6 +207,10 @@ float Preferences::hour() const {
         return times[moment];
     return tokyoHour(std::time(nullptr));
 }
+int Preferences::bloom() const {
+    // OpticsRules.cmake reads the bloom modes from the same row of graphics.ts, so every value has one.
+    return std::max(0, optics::bloomIndex(graphics.value("bloom")));
+}
 float Preferences::rain(const Weather& live) const {
     if (weather == 3)
         return live.valid ? saturate(live.rain * .65f) : 0;
@@ -171,6 +233,9 @@ Game::Game(const Catalog& source, const City& initial)
     : catalog(source), city(&initial), cabin(readCabin(source.root)), home(catalog.starts.front()) {
     reset(initial.center);
 }
+RuleClock Game::ruleClock() const {
+    return {moment().minutes(), city->graph.rulesAt.weekday};
+}
 Moment Game::moment() const {
     const bool live = prefs.moment == 4 && !prefs.clock;
     if (!live)
@@ -179,6 +244,11 @@ Moment Game::moment() const {
     // current time is today's date, not the launch day's: the Web's real mode follows the wall too.
     const auto now = std::time(nullptr);
     return momentOf(addDays(tokyoDate(now), days), tokyoHour(now));
+}
+float Game::tideNow() const {
+    if (tideOverride)
+        return *tideOverride;
+    return tides.at(tide::hourOfYear(moment()));
 }
 float Game::leftTime() const {
     if (!mission || mission->seconds == 0)
@@ -193,14 +263,20 @@ int Game::rows() const {
         return int(choices.size());
     if (screen == Screen::Credits)
         return int(creditLines(catalog).size());
+    if (screen == Screen::Notes)
+        return int(catalog.notes.size());
     if (screen == Screen::Record)
         return int(tickets.size());
+    if (screen == Screen::Review)
+        return int(history.size() + tickets.size());
     return int(catalog.starts.size());
 }
 Place Game::item(int row) const {
     if (row < 0 || row >= rows())
         return {};
     const int id = choices.at(row);
+    if (id >= spotBase)
+        return catalog.spotPlace(id - spotBase);
     return id < 0 ? catalog.starts.at(-1 - id) : catalog.places.at(id);
 }
 int Game::selectionStart() const {
@@ -214,14 +290,65 @@ void Game::setQuery(const string& search) {
         return;
     }
     choices = catalog.search(position(), query, stations);
-    if (screen == Screen::Locations && query.empty() && !stations)
+    // 移動's list alone has the expressway's spots (main.ts warpPlaces), before the places: the starts,
+    // then the spots, then the places, or the spots found and then the places found. Not 駅のみ.
+    const bool isWarpList = screen == Screen::Locations && !stations;
+    if (!isWarpList)
+        return;
+    const auto spots = spotsFound(catalog, position(), query);
+    choices.insert(choices.begin(), spots.begin(), spots.end());
+    if (query.empty())
         for (int i = int(catalog.starts.size()); i > 0; --i)
             choices.insert(choices.begin(), -i);
+}
+void Game::setGraphics(const GraphicsSettings& next) {
+    const auto changed = changedRows(prefs.graphics, next);
+    const bool isDensityChanged = trafficDensity(prefs.graphics) != trafficDensity(next);
+    prefs.graphics = next;
+    if (changed.empty())
+        return;
+    log("graphics_changed",
+        {{"graphics", toJson(next)}, {"changed", changed}, {"restart", needsRestart(graphicsLoaded, next)}});
+    // 車と歩行者の数 applies at once, as 設定's 車・歩行者 switch spawns the town again. Why not wait for
+    // the next launch as the Web's reload does: the Mac's reset spawns the pool again in one call (多's cars
+    // past 普通's follow from tick's top-ups).
+    const bool isRespawned = isDensityChanged && prefs.traffic;
+    if (!isRespawned)
+        return;
+    resetTraffic();
+    overtakeLaw.forgetCars();
+}
+void Game::resetTraffic() {
+    const auto began = std::chrono::steady_clock::now();
+    const auto density = trafficDensity(prefs.graphics);
+    // Traffic::reset empties the police units' routes whatever called it (the 車・歩行者 switch, the
+    // density, R, changeCity): each plans again to the street it was heading for, as after a new survey.
+    // Why not leave it to the arrival that follows: that draws another street from the police's sequence.
+    police.cityChanged(traffic);
+    traffic.reset(*city, trafficPlayer(), environment.buses, density);
+    log("traffic_spawned", {{"trafficDensity", string(prefs.graphics.value("traffic"))},
+                            {"carShare", density.cars},
+                            {"peopleShare", density.people},
+                            {"cars", traffic.cars.size()},
+                            {"pedestrians", traffic.people.size()},
+                            {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - began)
+                                               .count()}});
+}
+std::optional<int> Game::placePolice(Police::Kind kind, float offsetM, bool lights) {
+    const auto user = trafficPlayer();
+    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights,
+                            walking ? 0 : driver.layer);
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
     noticeTime = duration;
     warn = alert;
+}
+void Game::speak(Speech line) {
+    speech.push_back(std::move(line));
+    while (speech.size() > speechKept)
+        speech.pop_front();
 }
 void Game::setScreen(Screen next) {
     // 広域地図 reopens at the zoom it was left at, a search's zoom-in included (wideMap.ts keeps its view).
@@ -230,6 +357,9 @@ void Game::setScreen(Screen next) {
         wideZoom = mapScreen.view.zoom;
     if (next != screen) {
         keys = {};
+        // Every key is let go here, the horn with them. Why not keep its time as the Web does under its
+        // pause: here every page stops the world, also those the Web plays on under (the phone).
+        hornHeld = 0;
         log("screen", {{"from", int(screen)}, {"to", int(next)}, {"gameTime", seconds}});
     }
     screen = next;
@@ -240,12 +370,32 @@ void Game::setScreen(Screen next) {
         setQuery("");
     }
 }
+void Game::giveUpArrival() {
+    auto& cover = *environment.arrival;
+    if (cover.finished())
+        return;
+    cover.cancelled = true;
+    // A start goes back to the title, which goes on loading it; a warp leaves the car where it was.
+    if (cover.kind == arrival::Kind::Start) {
+        setScreen(Screen::Title);
+        return;
+    }
+    relocation.reset();
+    // It never lands: a later start at the same place would log warp_landed under its span.
+    warpSpan.reset();
+    say("移動を取りやめました");
+}
 void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::LatLon> point) {
     home = place;
     start = startIndex;
     startPoint = point;
     stopGuide();
     didMove = false;
+    // The taxi is gone before resetOnRoad reads the player's own belt and wipers, so hand them over.
+    if (parked) {
+        driver.belt = parked->belt;
+        driver.wipers = parked->wipers;
+    }
     parked.reset();
     walking = false;
     driver.halt();
@@ -254,8 +404,14 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 }
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
-    if (screen == Screen::Report || screen == Screen::Parking) {
+    const bool ticketHeld = screen == Screen::Ticket && ticketView.mustAccept;
+    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen() || ticketHeld) {
         say("いまはリンクを開けません", true);
+        return "busy";
+    }
+    // A place to go to is a 移動 (main.ts warpTo refuses it while the police deal with the car).
+    if (police.enforcing()) {
+        say(pursuit::text::toast_warpBusy, true);
         return "busy";
     }
     if (link.moment && (*link.moment != prefs.moment || prefs.clock)) {
@@ -266,6 +422,9 @@ string Game::openLink(const Link& link) {
     if (link.weather) {
         prefs.weather = *link.weather;
         driver.wipers = prefs.rain(environment.weather) > 0 ? Driver::wiperLow : 0;
+        // From a taxi a start goes back to the player's own car (departFrom).
+        if (parked)
+            parked->wipers = driver.wipers;
     }
     if (link.kind == Link::Kind::Open)
         return "open";
@@ -274,7 +433,7 @@ string Game::openLink(const Link& link) {
         place.p = project(link.at->lon, link.at->lat);
         const auto* town = catalog.town(place.p);
         if (!town) {
-            say("23区の外の地点は開けません", true);
+            say("遊べる範囲の外の地点は開けません", true);
             return "outside";
         }
         place.name = !link.name.empty() ? link.name : town->name;
@@ -288,13 +447,13 @@ string Game::openLink(const Link& link) {
         place = catalog.places.at(hits.front());
     }
     // From the title (or a page opened over it) a start stays on the title, as 移動 does there.
-    const bool onTitle = screen == Screen::Title || (screen != Screen::Road && previous == Screen::Title);
+    const bool fromTitle = onTitle();
     if (link.kind == Link::Kind::Start) {
         departFrom(place);
-        setScreen(onTitle ? Screen::Title : Screen::Road);
+        setScreen(fromTitle ? Screen::Title : Screen::Road);
         return "start";
     }
-    if (onTitle)
+    if (fromTitle)
         action(Action::Start);
     guideTo(place);
     setScreen(Screen::Road);
@@ -313,13 +472,25 @@ float Game::footHeight(Point p) const {
     const bool onStreet = city->roadGap(p) <= 0 || city->junctionGap(p) <= 0;
     return city->walkingHeight(p, onStreet);
 }
+vector<Police::Siren> Game::sirens() const {
+    const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
+    return police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
+}
+std::optional<Police::Siren> Game::rotor() const {
+    const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
+    const float height = walking ? footHeight(position()) : driver.car.height;
+    return police.rotor(position(), height, heading(viewAngle()), velocity);
+}
 Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)
         user.walker = Traffic::Player::Foot{foot, footHeight(foot)};
+    user.layer = walking ? 0 : driver.layer;
     return user;
 }
 void Game::setLive(Live live) {
+    if (live.tideYear)
+        tides.set(live.tideYear, std::move(live.tide));
     environment.weather = live.weather;
     environment.buses = std::move(live.buses);
     if (prefs.traffic)
@@ -327,22 +498,56 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
-    stops.clear();
+    driver.routed = -1;
+    // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
+    // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
+    police.cityChanged(traffic);
     replay.clear();
-    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
-    signalLaw.forgetLane();
+    historyTicks = 0;
+    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one, and the
+    // streets driven are its chains.
+    signalLaw.changeSurvey(next.graph);
+    // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
+    // the left half of a 車両横断禁止 street and the 警笛鳴らせ street entered.
+    segmentLaw.reset();
+    noCrossingLaw.reset();
+    hornLaw.renumbered();
+    // The devices are the new City's: the notices are collected from them on the next tick.
+    noticesAt = -1e9f;
+    // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
+    // built again would else see it drop and rise.
+    std::erase_if(gateBars, [&](const entrance::Bar& bar) {
+        const auto same = std::ranges::find(next.entrances, bar.run, &entrance::Plan::run);
+        return same == next.entrances.end() || !same->gate;
+    });
+    // The rules in force may have changed with it (the hour is read as the survey is built).
+    leftCar.judged = false;
     if (relocate) {
-        if (arrival)
-            resetOnRoad(arrival);
-        else
-            reset(relocation ? relocation->p : next.center);
+        const Place place = relocation ? *relocation : Place{next.center, "", "", ""};
         relocation.reset();
+        // A lane the API chose (a layer and a bearing) is taken as it is, not held: the Web has no such
+        // placement, and its checks drive off at once.
+        if (arrival) {
+            const bool isDeck = next.graph.roads[size_t(arrival.step.edge)].deck;
+            land(place, {arrival, isDeck ? Landing::Deck : Landing::Street}, false);
+            return;
+        }
+        const auto chosen = arrivalFor(next, place);
+        if (!chosen.match) {
+            warpSpan.reset();
+            say("近くに走行できる道路がありません。X で出発地を選択", true);
+            return;
+        }
+        land(place, chosen);
         return;
     }
     const bool lockToStreet =
         !didMove && !walking && !parked && !mission && !automatic && screen == Screen::Title;
     if (lockToStreet) {
-        reset(home.p);
+        // Through the same landing as the 移動 that chose it: a start on a spot stays on its deck.
+        const auto chosen = arrivalFor(next, home);
+        if (chosen.match)
+            land(home, chosen);
         return;
     }
     auto& car = driver.car;
@@ -356,9 +561,91 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
         driver.updateBody(*city, 0);
     }
     if (prefs.traffic)
-        traffic.reset(*city, trafficPlayer(), environment.buses);
+        resetTraffic();
+    // Traffic::reset numbers the cars from 1 again: one seen ahead before is not the car of that id now.
+    overtakeLaw.forgetCars();
     replan(true);
     environmentUpdate();
+}
+Arrival Game::arrivalFor(const City& next, const Place& place) const {
+    return tokyo::arrivalFor(catalog, next, place);
+}
+void Game::beginWarp(const Place& place, const char* source) {
+    const TraceSpan span("warp");
+    warpSpan = WarpSpan{Trace::current(), place.p, place.name};
+    const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
+    const auto geo = unproject(place.p);
+    Json values = {{"place", place.name},
+                   {"lat", geo.lat},
+                   {"lon", geo.lon},
+                   {"kind", isSpot ? "expressway" : "street"},
+                   {"source", source}};
+    if (isSpot) {
+        const auto& spot = catalog.expressway[size_t(place.spot)];
+        values["xid"] = spot.xid;
+        const bool viaRamp = spot.role == DeckSpot::Role::Entrance && !place.direct && spot.approach;
+        if (viaRamp)
+            values["run"] = spot.approach->run;
+    }
+    log("warp_start", std::move(values));
+}
+void Game::land(const Place& place, const Arrival& arrival, bool hold) {
+    const auto began = std::chrono::steady_clock::now();
+    resetOnRoad(arrival.match);
+    // The planning of the landing (arrivalFor) and the putting of the car with its traffic round it.
+    const auto spentUs = arrival.durationUs + std::chrono::duration_cast<std::chrono::microseconds>(
+                                                  std::chrono::steady_clock::now() - began)
+                                                  .count();
+    deckHold = hold && isHeldAt(arrival.landing) ? DeckHold::Warp : DeckHold::None;
+    arrived = Arrived{place.name, arrival.landing, arrival.rightLane};
+    const auto warp = std::exchange(warpSpan, std::nullopt);
+    const bool isThisWarp = warp && warp->p == place.p && warp->place == place.name;
+    if (!isThisWarp)
+        return;
+    const TraceResume span(warp->trace);
+    const bool isSpot = place.spot >= 0 && place.spot < int(catalog.expressway.size());
+    if (isSpot) {
+        const auto& spot = catalog.expressway[size_t(place.spot)];
+        if (arrival.missedApproach && spot.approach)
+            log("warp_approach_missed", {{"place", place.name}, {"run", spot.approach->run}});
+        if (arrival.missedDeck)
+            log("warp_deck_missed", {{"place", place.name}, {"xid", spot.xid}});
+    }
+    const auto& road = city->graph.roads[size_t(arrival.match.step.edge)];
+    const auto geo = unproject(driver.car.p);
+    Json values = {{"place", place.name},
+                   {"kind", road.deck && !road.connector ? "expressway" : "street"},
+                   {"landing", landingName(arrival.landing)},
+                   {"lane", arrival.rightLane ? "right" : "left"},
+                   {"lat", geo.lat},
+                   {"lon", geo.lon},
+                   {"y", driver.car.height},
+                   {"yaw", driver.car.yaw},
+                   {"durationUs", spentUs}};
+    const bool hasChunk = road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
+    if (hasChunk)
+        values["xid"] = city->decks.chunks[size_t(road.chunk)].id;
+    log("warp_landed", std::move(values));
+}
+void Game::replaceOnRoad() {
+    const bool onDeck = !walking && driver.layer == 1;
+    if (onDeck) {
+        // The deck under the car within DECK_REPLACE_REACH_M (main.ts placeOnStreet nearestOnSurface),
+        // whichever way the car faces, and along the deck past a wall it stopped against (deckLaneAt).
+        // Why not City::spawn with the car's bearing: a car spun round on the deck would find no lane
+        // within 60° of it and drop to the street below.
+        const auto under = city->graph.locate(driver.car.p, float(rules::XW_DECK_REPLACE_REACH_M),
+                                              direction(), driver.car.height, false, 1);
+        const bool isDeck = under && city->graph.roads[size_t(under.step.edge)].deck;
+        const auto lane = isDeck ? deckLaneAt(*city, under.step.edge, driver.car.p) : Match{};
+        if (lane) {
+            resetOnRoad(lane);
+            // Held so that it stands, not excused from the 停止 check (DeckHold.hpp stopExcused).
+            deckHold = DeckHold::Replace;
+            return;
+        }
+    }
+    reset(position(), direction());
 }
 void Game::reset(Point p, Point dir) {
     const Match spawn = city->spawn(p, dir);
@@ -370,11 +657,17 @@ void Game::reset(Point p, Point dir) {
 }
 void Game::resetOnRoad(const Match& spawn) {
     const auto& road = city->graph.roads[spawn.step.edge];
-    // The wiper stalk stays where the driver left it, as the Web's controls.wipers does across a
-    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain.
-    const int wipers = driver.wipers;
+    // The wiper stalk and the belt stay as the driver left them, as the Web's controls do across a
+    // reset: not Driver{}'s OFF, which would stop the arms on a start link that also said weather=rain,
+    // nor its unfastened belt. From a taxi they are the player's own car's.
+    const Driver& own = parked ? *parked : driver;
+    const int wipers = own.wipers;
+    const bool belt = own.belt;
     driver = Driver{};
     driver.wipers = wipers;
+    driver.belt = belt;
+    // Put elsewhere: only a landing on a deck holds the car again (land, replaceOnRoad).
+    deckHold = DeckHold::None;
     auto& car = driver.car;
     driver.layer = road.layer();
     car.p = spawn.p;
@@ -387,13 +680,17 @@ void Game::resetOnRoad(const Match& spawn) {
     automatic = walking = false;
     parked.reset();
     if (prefs.traffic)
-        traffic.reset(*city, trafficPlayer(), environment.buses);
-    stops.clear();
+        resetTraffic();
+    lastStood.reset();
     guide = Guidance{};
     forgetSignals();
-    overspeed = wrongWay = illegalLane = reverseTurn = 0;
+    streetLaw.reset();
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     lastImpact = {};
+    // The notices of where the car was: collected afresh on the next tick from where it is now.
+    notices.list.clear();
+    noticesAt = -1e9f;
     if (mission)
         replan();
     // A reset puts the car back on the road at rest: the charms are hung afresh. Why not leave it
@@ -404,7 +701,158 @@ void Game::resetOnRoad(const Match& spawn) {
     environmentUpdate();
     settleView();
 }
+vector<int> Game::deliverNotices() {
+    vector<int> delivered;
+    for (auto& t : tickets) {
+        if (t.status != Ticket::Status::Notice)
+            continue;
+        t.status = Ticket::Status::Caught;
+        record.points += t.points;
+        record.fines += t.fine;
+        historyDirty = true;
+        delivered.push_back(t.id);
+        log("violation_cited", {{"ticketId", t.id},
+                                {"kind", t.name},
+                                {"law", lawKey(t.kind)},
+                                {"by", detectorName(t.by)},
+                                {"via", "post"},
+                                {"points", t.points},
+                                {"totalPoints", record.points}});
+    }
+    return delivered;
+}
+void Game::endDay() {
+    // main.ts endDay: the post first, so the 行政処分 counts what it brought.
+    mailed = deliverNotices();
+    dayEndDue = false;
+    pending = decideSanction(record.points, record.prior);
+    courseTaken = false;
+    const int count = int(tickets.size());
+    const auto caught = std::ranges::count(tickets, Ticket::Status::Caught, &Ticket::status);
+    log("day_end", {{"distanceM", int(std::round(dayDistance))},
+                    {"violations", count},
+                    {"caught", caught},
+                    {"notices", mailed.size()},
+                    {"points", record.points},
+                    {"sanction", sanctionName(pending.kind)}});
+    // The car stands as it is: off the road screen the world is not stepped (the Web freezes it).
+    setScreen(Screen::DayEnd);
+    dayEndAt = menuTime;
+}
+vector<Ticket> Game::records() const {
+    auto all = history;
+    all.insert(all.end(), tickets.begin(), tickets.end());
+    return all;
+}
+vector<string> Game::advice() const {
+    auto tips = adviceFor(tickets);
+    if (tips.empty())
+        tips.emplace_back(words::dayEnd_clean);
+    return tips;
+}
+void Game::openReview() {
+    if (screen == Screen::Review)
+        return;
+    reviewFrom = screen;
+    // As pauseAt: what lies under it, so onTitle() reads the title or the road it was opened on. Why not
+    // leave `previous`: opened straight from the road or the title (the API's review), it would still hold
+    // the page before, and replayable() would offer the replay on the title or refuse it on the road.
+    if (screen == Screen::Road || screen == Screen::Paused || screen == Screen::Title)
+        previous = screen;
+    setScreen(Screen::Review);
+    // On its last page, the newest records in sight. Why not the Web's top: its list opens at the oldest
+    // record and scrolls freely, while two cards a page here would bury today's under the earlier runs'.
+    selected = std::max(0, rows() - reviewCards);
+}
+void Game::showTicket(vector<Ticket> records, bool mustAccept, Ticket::Detector by) {
+    if (records.empty())
+        return;
+    const auto from = screen;
+    const int page = selected;
+    ticketView.records = std::move(records);
+    ticketView.mustAccept = mustAccept;
+    ticketView.by = by;
+    ticketView.part = 0;
+    ticketView.stops =
+        ticketStops(layTicket(buildTicket(ticketView.records)), ticketWindowHeight(mustAccept));
+    setScreen(Screen::Ticket);
+    ticketView.from = from;
+    ticketView.page = page;
+}
+bool Game::ticketOffered(const Ticket& record) const {
+    return screen == Screen::Review && !dayEndOpen() && ticketable(record);
+}
+bool Game::issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detector by) {
+    vector<Ticket> chosen;
+    for (const int id : ids)
+        if (const auto* t = ticket(id))
+            chosen.push_back(*t);
+    if (chosen.empty())
+        return false;
+    showTicket(std::move(chosen), mustAccept, by);
+    return true;
+}
+void Game::closeTicket() {
+    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed), under
+    // the stop's span when a stop waits for it; then the stop's talk goes on (pursuitDirector.ts openTicket's
+    // onAccept).
+    if (ticketView.mustAccept) {
+        const auto* span = police.ticketSpan();
+        std::optional<TraceResume> scope;
+        if (span)
+            scope.emplace(*span);
+        for (const auto& t : ticketView.records)
+            if (t.id > 0)
+                cite(t.id, ticketView.by);
+    }
+    const bool stopWaits = police.ticketSpan() != nullptr;
+    ticketView.records.clear();
+    ticketView.stops.clear();
+    ticketView.mustAccept = false;
+    ticketView.by = Ticket::Detector::None;
+    setScreen(ticketView.from);
+    if (ticketView.from == Screen::Review)
+        selected = ticketView.page;
+    if (stopWaits)
+        police.ticketTaken(*this);
+}
+vector<DayRow> Game::dayRecord() const {
+    // main.ts endDay: the 反則金 of what was caught, and how many of the day's records nobody caught.
+    int fines = 0, caught = 0, uncaught = 0;
+    for (const auto& t : tickets) {
+        const bool isCaught = t.status == Ticket::Status::Caught;
+        fines += isCaught ? t.fine : 0;
+        caught += isCaught ? 1 : 0;
+        uncaught += t.status == Ticket::Status::Uncaught ? 1 : 0;
+    }
+    return dayRows(dayDistance, int(tickets.size()), caught, uncaught, fines, record.points, record.prior);
+}
+void Game::executeSanction() {
+    using enum Sanction::Kind;
+    if (pending.kind == Suspension)
+        record.suspendedDays = pending.days;
+    else if (pending.kind == Revocation)
+        record.suspendedDays = sanction::daysPerYear * pending.years;
+    ++record.prior;
+    record.points = 0;
+    // course: whether the 講習 shortened it. Why not the Web's false here: its day end carries the
+    // shortened days out through executeSanction(…, false), logging course false after the course.
+    log("sanction", {{"kind", sanctionName(pending.kind)},
+                     {"suspendedDays", record.suspendedDays},
+                     {"course", courseTaken},
+                     {"prior", record.prior}});
+}
 void Game::nextDay() {
+    // main.ts #day-next without a licence centre to appear at (the Mac has no deadline nor centre):
+    // the 処分 is carried out at once, as the Web does when no centre is found.
+    if (pending.any())
+        executeSanction();
+    pending = {};
+    mailed.clear();
+    dayEndDue = false;
+    courseTaken = false;
+    if (record.suspendedDays > 0)
+        --record.suspendedDays;
     // Why not the Web's jump to 08:00 of the next day: without the running clock the hour is the
     // player's saved preset, so the next day keeps it and only the date moves on.
     ++days;
@@ -414,15 +862,31 @@ void Game::nextDay() {
                       {"hour", now.hour},
                       {"reason", "next_day"}});
     stopGuide();
+    // The day's tickets go on into 違反の記録 (the Web keeps the session's log and the saved history).
+    history.insert(history.end(), tickets.begin(), tickets.end());
     tickets.clear();
+    historyDirty = true;
+    // The new day's replay starts empty. Why: a record of the day before, replayed from 違反の記録 opened on
+    // the title, would leave its replay for the road without the start (and the desktop builds the new
+    // day's City, whose survey the old frames were not drawn on).
+    replay.clear();
+    historyTicks = 0;
+    replayTime = 0;
     violations.clear();
     forgetSignals();
-    record.points = record.fines = penalty = 0;
-    dayDistance = parkingTime = 0;
+    // The day's shots start again, and no strobe or cooldown of yesterday carries over.
+    orbisWatch = {};
+    // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
+    dayDistance = 0;
+    penalty.reset();
+    patrol = {};
+    leftCar = {};
+    police.clear(traffic, "cleared");
     accident.reset();
     setScreen(Screen::Title);
     didMove = false;
     relocation = home;
+    warpSpan.reset();
 }
 void Game::action(Action a, int n) {
     using enum Action;
@@ -447,8 +911,45 @@ void Game::action(Action a, int n) {
         prefs.hud = !prefs.hud;
         return;
     }
+    // Pause alone gets through, and once: the window losing its focus must still leave the car
+    // stopped when the screen lifts.
+    const bool swallowed = covered() && !(a == Pause && playing());
+    if (swallowed) {
+        if (a == Back)
+            giveUpArrival();
+        return;
+    }
+    // pursuitEscalation.ts isEnforcing: while the police deal with the car, nothing that would end it half
+    // way (main.ts refuses 移動, 復帰, getting out, タイトルへ and the day's end, and ゴッドモード, the Mac's
+    // 判定). Pause gets through: the pursuit stops with the tick. Why the autopilot, the taxi, 自宅へ and
+    // 車・歩行者 as well (the Web lets its autopilot be switched on): each would drive the car away from
+    // the stop, take the driver out of it, or take the units' traffic away under the pursuit. Those wait
+    // only while a unit, the pursuit or the stop deals with the car (Police::dealing): during the wait for
+    // the identification after a getaway there is no stop to leave, and the Web's list alone holds.
+    const bool warps = a == Warp || a == WarpHere || a == StartHere;
+    const bool webRefuses = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Rules;
+    const bool macRefuses = a == Home || a == Taxi || a == Pilot || a == Traffic;
+    const bool endsIt = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    if (endsIt) {
+        say(warps ? pursuit::text::toast_warpBusy : pursuit::text::toast_enforcingBusy, true);
+        return;
+    }
     if (onAtlas() && mapAction(a, n))
         return;
+    // 交通切符 takes ↑ ↓ and its own button alone: 切符を受け取る (Accept), and 戻る (Back, Esc) when it
+    // need not be taken (main.ts: the roadside's ticket cancels no Esc).
+    if (screen == Screen::Ticket) {
+        const bool scrolls = a == Up || a == Down;
+        if (scrolls) {
+            const int last = std::max(0, int(ticketView.stops.size()) - 1);
+            ticketView.part = clamp(ticketView.part + (a == Down ? 1 : -1), 0, last);
+            return;
+        }
+        const bool closes = a == Accept || ((a == Back || a == Pause) && !ticketView.mustAccept);
+        if (closes)
+            closeTicket();
+        return;
+    }
     if (a == Accept) {
         switch (screen) {
         case Screen::Locations:
@@ -461,9 +962,12 @@ void Game::action(Action a, int n) {
         case Screen::Paused:
         case Screen::Help:
         case Screen::Settings:
+        case Screen::Graphics:
         case Screen::Credits:
+        case Screen::Notes:
         case Screen::Record:
         case Screen::Replay:
+        case Screen::Review:
             action(Back);
             return;
         case Screen::Phone:
@@ -478,9 +982,16 @@ void Game::action(Action a, int n) {
         case Screen::Road:
             if (walking)
                 talk();
+            else
+                police.primary(*this);
             return;
         case Screen::StartMap:
         case Screen::WideMap:
+            return;
+        case Screen::DayEnd:
+            action(NextDay);
+            return;
+        case Screen::Ticket:
             return;
         }
     }
@@ -488,12 +999,30 @@ void Game::action(Action a, int n) {
         return;
     if (screen == Screen::Parking && a != Pay && a != Appear)
         return;
+    // 1 日の終わり is the Web's modal dialog: neither Esc nor the window losing focus leaves it. Its
+    // 違反の記録を見る opens the record over it (#violations over #day-end).
+    if (screen == Screen::DayEnd && a != NextDay && a != Course && a != Review)
+        return;
+    if (screen == Screen::Review) {
+        // 閉じる and Esc go back to the page it was opened over, the day end's 処分 still pending.
+        if (a == Back || a == Pause) {
+            setScreen(reviewFrom);
+            return;
+        }
+        // Over 1 日の終わり only the record's own keys: another page opened from here would leave the
+        // modal through `previous` with its 処分 never carried out.
+        const bool scrolls = a == Up || a == Down;
+        if (reviewFrom == Screen::DayEnd && !scrolls)
+            return;
+    }
     if (a == Back || a == Pause) {
         if (playing()) {
             previous = Screen::Road;
             setScreen(Screen::Paused);
         } else if (screen == Screen::Paused || screen == Screen::Replay)
             setScreen(Screen::Road);
+        else if (screen == Screen::Graphics && graphicsFromSettings)
+            setScreen(Screen::Settings);
         else if (screen != Screen::Title)
             setScreen(previous);
         return;
@@ -508,9 +1037,12 @@ void Game::action(Action a, int n) {
             startPoint.reset();
             didMove = false;
             relocation = home;
+            warpSpan.reset();
         } else if (screen == Screen::Replay)
-            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / 10.f);
-        else if (typing() || screen == Screen::Credits || screen == Screen::Record)
+            replayTime = clamp(replayTime + delta, 0.f, float(replay.size()) / replayHz);
+        else if (screen == Screen::Review)
+            selected = clamp(selected + delta, 0, std::max(0, rows() - reviewCards));
+        else if (typing() || screen == Screen::Credits || screen == Screen::Notes || screen == Screen::Record)
             selected = clamp(selected + delta, 0, std::max(0, rows() - 1));
         return;
     }
@@ -523,7 +1055,17 @@ void Game::action(Action a, int n) {
                               {"weekday", now.weekday},
                               {"weather", prefs.weather},
                               {"traffic", prefs.traffic}});
-        say("W で発進　　M で行き先　　1 で操作方法", false, 5);
+        // The Web asks for the belt before the first drive where the driver works the switches
+        // (toast.beltBeforeStart); this build has no 簡単操作 to fasten it.
+        const string fasten = driver.belt ? "" : "B でシートベルト　　";
+        // main.ts #day-next tells a suspended driver instead of the day's trip. Why at 発進 and not at
+        // 翌日へ: the Mac's next day opens on the title, where the toast would be gone before driving.
+        const bool suspended = record.suspendedDays > 0;
+        if (suspended) {
+            say(fill(words::toast_suspendedToday, {{"days", daysText(record.suspendedDays)}}), true, 5);
+            break;
+        }
+        say(fasten + "W で発進　　M で行き先　　1 で操作方法", false, 5);
         break;
     }
     case Resume:
@@ -538,15 +1080,60 @@ void Game::action(Action a, int n) {
     case Stats:
         pauseAt(Screen::Record);
         break;
+    case Review:
+        openReview();
+        break;
+    case ReplayRecord: {
+        // 違反の記録's card alone asks for it, with the record's number in records().
+        if (screen != Screen::Review)
+            break;
+        const auto all = records();
+        const bool known = n >= 0 && n < int(all.size());
+        const auto from = known ? replayFrame(all[size_t(n)]) : std::nullopt;
+        if (!from)
+            break;
+        // The middle of the frame: frame() reads it back as size_t(replayTime * replayHz), where the
+        // frame's own start could round down to the one before.
+        replayTime = (float(*from) + .5f) / replayHz;
+        previous = Screen::Road;
+        setScreen(Screen::Replay);
+        break;
+    }
+    case ViewTicket: {
+        // 違反の記録's card alone asks for it, with the record's number in records() (ticketOffered).
+        const auto all = records();
+        const bool known = n >= 0 && n < int(all.size());
+        if (!known || !ticketOffered(all[size_t(n)]))
+            break;
+        showTicket({all[size_t(n)]}, false, Ticket::Detector::None);
+        break;
+    }
     case Credits:
         pauseAt(Screen::Credits);
+        break;
+    case Notes:
+        pauseAt(Screen::Notes);
         break;
     case Settings:
         pauseAt(Screen::Settings);
         break;
     case NextDay:
-        nextDay();
+        if (screen == Screen::DayEnd)
+            nextDay();
+        else
+            endDay();
         break;
+    case Course: {
+        // main.ts #day-course: the days shortened once, the button then disabled.
+        const bool offered =
+            screen == Screen::DayEnd && pending.kind == Sanction::Kind::Suspension && !courseTaken;
+        if (!offered)
+            break;
+        pending.days -= pending.shortened;
+        pending.shortened = 0;
+        courseTaken = true;
+        break;
+    }
     case Nav:
         pauseAt(Screen::Map);
         break;
@@ -567,7 +1154,9 @@ void Game::action(Action a, int n) {
         if (!typing() || n < 0 || n >= rows())
             break;
         if (screen == Screen::Locations) {
-            departFrom(item(n), choices[n] < 0 ? -1 - choices[n] : 0);
+            const auto chosen = item(n);
+            beginWarp(chosen, "locations");
+            departFrom(chosen, choices[n] < 0 ? -1 - choices[n] : 0);
             setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
         } else {
             guideTo(item(n));
@@ -587,10 +1176,27 @@ void Game::action(Action a, int n) {
         guideTo(home, false, true);
         setScreen(Screen::Road);
         break;
+    case Expressway: {
+        // 都市高速へ（いちばん近い所）(main.ts #warp-expressway): the spot nearest the car, onto its deck
+        // itself, an entrance's too. Only from 移動's list, where the button is.
+        const bool canGo = screen == Screen::Locations && !catalog.expressway.empty();
+        if (!canGo)
+            break;
+        int nearestSpot = 0;
+        for (int i = 1; i < int(catalog.expressway.size()); ++i)
+            if (squared(catalog.expressway[size_t(i)].p - position()) <
+                squared(catalog.expressway[size_t(nearestSpot)].p - position()))
+                nearestSpot = i;
+        const auto chosen = catalog.spotPlace(nearestSpot, true);
+        beginWarp(chosen, "expressway");
+        departFrom(chosen);
+        setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
+        break;
+    }
     case Reset:
         if (!playing() || inTaxi())
             break;
-        reset(position(), direction());
+        replaceOnRoad();
         didMove = true;
         say("道路に戻りました");
         break;
@@ -599,8 +1205,7 @@ void Game::action(Action a, int n) {
             door();
         break;
     case Phone:
-        if (playing() && prefs.rules && !automatic && driver.groundSpeed() > 1)
-            book(charge(law::Kind::phone));
+        checkPhone();
         pauseAt(Screen::Phone);
         break;
     case Taxi:
@@ -624,10 +1229,10 @@ void Game::action(Action a, int n) {
         if (walking || inTaxi() || !playing())
             break;
         trafficWaitTicks = 0;
+        wallSpeed = std::numeric_limits<float>::infinity();
         automatic = !automatic;
         if (automatic) {
             driver.engine = true;
-            driver.belt = true;
             if (mission)
                 mission->approaches.clear();
             replan();
@@ -646,6 +1251,11 @@ void Game::action(Action a, int n) {
         driver.hazards = !driver.hazards;
         driver.indicator = 0;
         break;
+    case Choose:
+        // Only over the street: paused (or under any other screen) the talk waits, as its buttons do.
+        if (screen == Screen::Road)
+            police.choose(*this, n);
+        break;
     case Belt:
         driver.belt = !driver.belt;
         say(driver.belt ? "シートベルト着用" : "シートベルト解除", !driver.belt);
@@ -653,9 +1263,9 @@ void Game::action(Action a, int n) {
     case Lights:
         driver.lights = (driver.lights + 1) % 3;
         driver.high = false;
-        say(driver.lights == 1   ? "ヘッドライト ON"
-            : driver.lights == 2 ? "ヘッドライト OFF"
-                                 : "オートライト");
+        say(driver.lights == 1                  ? "ヘッドライト ON"
+            : driver.lights == Driver::lampsOff ? "ヘッドライト OFF"
+                                                : "オートライト");
         break;
     case Beam:
         driver.high = !driver.high;
@@ -691,9 +1301,20 @@ void Game::action(Action a, int n) {
     case MiniMap:
         prefs.map = !prefs.map;
         break;
-    case Ground:
-        showGround = !showGround;
-        say(showGround ? "標高を表示" : "標高を非表示");
+    case Toolbar:
+        prefs.toolbar = !prefs.toolbar;
+        break;
+    case Ground: {
+        // main.ts input.on("ground"): the photo and the orthophoto in turn, any other style to the photo.
+        // Offline too: the toast says what is asked for, and what is loaded stays drawn.
+        const bool photo = groundStyle == ground::Style::Photo;
+        groundStyle = photo ? ground::Style::Plateau : ground::Style::Photo;
+        say(photo ? rules::ground::orthoToast : rules::ground::photoToast);
+        break;
+    }
+    case Elevation:
+        showElevation = !showElevation;
+        say(showElevation ? "標高を表示" : "標高を非表示");
         break;
     case Replay:
         if (screen == Screen::Replay) {
@@ -727,20 +1348,46 @@ void Game::action(Action a, int n) {
         prefs.streaming = !prefs.streaming;
         refresh = true;
         break;
-    case Quality:
-        prefs.quality = (prefs.quality + 1) % 3;
+    case Graphics: {
+        const bool isOpen = screen == Screen::Graphics;
+        if (isOpen) {
+            action(Back);
+            return;
+        }
+        graphicsFromSettings = screen == Screen::Settings;
+        pauseAt(Screen::Graphics);
         break;
+    }
+    case GraphicsPreset:
+        setGraphics(nextPreset(prefs.graphics));
+        break;
+    case GraphicsItem: {
+        // The API passes its index through as it is; a row that is not there changes nothing.
+        const bool isItem = n >= 0 && n < graphics::itemCount;
+        if (isItem)
+            setGraphics(nextOption(prefs.graphics, graphics::items[n].key));
+        break;
+    }
     case Bloom:
-        // The row's own order: 高 → 低 → なし → 高.
-        prefs.bloom = (prefs.bloom + 1) % optics::bloomModeCount;
+        // The row's own order: 高 → 低 → なし → 高, as the 画質 screen's cell steps it.
+        setGraphics(nextOption(prefs.graphics, "bloom"));
         break;
     case RainGlass:
         // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
-        prefs.rainGlass = !prefs.rainGlass;
+        setGraphics(nextOption(prefs.graphics, "rainGlass"));
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
         prefs.motionBlur = (prefs.motionBlur + 1) % optics::blurModeCount;
+        break;
+    case Flare:
+        // The row's own order: あり → なし → あり.
+        prefs.lensFlare = (prefs.lensFlare + 1) % optics::flareModeCount;
+        break;
+    case FarLights:
+        // The row's own order: 遠 → 近 → なし → 遠. No scene is built again for it: the slots always
+        // reach 遠, and the shader leaves out what is beyond the setting.
+        prefs.farLights = (prefs.farLights + 1) % far::modeCount;
         break;
     case Volume:
         prefs.volume = (prefs.volume + 1) % 11;
@@ -755,9 +1402,10 @@ void Game::action(Action a, int n) {
     case Traffic:
         prefs.traffic = !prefs.traffic;
         if (prefs.traffic)
-            traffic.reset(*city, trafficPlayer(), environment.buses);
+            resetTraffic();
         else
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
+        overtakeLaw.forgetCars();
         break;
     case Layout:
         prefs.ccd = !prefs.ccd;
@@ -778,7 +1426,13 @@ void Game::action(Action a, int n) {
         break;
     case Pay:
     case Appear: {
-        auto ticket = charge(penalty == 3 ? law::Kind::parkingNoStop : law::Kind::parking);
+        if (!penalty)
+            break;
+        const size_t before = tickets.size();
+        auto ticket = charge(*penalty);
+        // Both ways caught by the 駐車監視員 (parking). Why not the Web's: there only the 放置違反金
+        // (traffic.ts chargeOwner) is caught "parking", and the 出頭 goes through book() and stays 未検挙
+        // unless a patrol saw it. The Mac has no patrol to see it yet, so the 出頭 names who found the car.
         if (a == Pay) {
             // chargeOwner: the 放置違反金 is the owner's, without points.
             const string act = "放置駐車違反";
@@ -786,13 +1440,23 @@ void Game::action(Action a, int n) {
                 ticket.name.starts_with(act) ? "放置駐車" + ticket.name.substr(act.size()) : ticket.name;
             ticket.name = "放置違反金（" + what + "）";
             ticket.points = 0;
-        }
-        book(ticket, 0);
-        penalty = 0;
-        parkingTime = 0;
+            // main.ts chargeOwner: the order's own seal with its sum, not the violation's name.
+            if (enter(ticket, 0, std::nullopt, Ticket::Detector::Parking))
+                stamp(stampRules::parkingFineWord, grouped(ticket.fine) + stampRules::yenWord);
+        } else
+            book(ticket, 0, std::nullopt, Ticket::Detector::Parking);
+        penalty.reset();
         walking = false;
         driver.occupants = 1;
         setScreen(Screen::Road);
+        // The 出頭 hands the driver the record's 青切符, taken before driving on. The Mac's own: the Web's
+        // #parking-appear books it and no more, and its ticket comes at a roadside stop alone, which the
+        // Mac has no patrol for yet. The 放置違反金 (Pay) is an order to the owner, with no ticket.
+        const bool booked = a == Appear && tickets.size() > before;
+        if (booked) {
+            const int id = tickets.back().id;
+            issueTicket(std::span(&id, 1), true, Ticket::Detector::Parking);
+        }
         break;
     }
     default:
@@ -858,11 +1522,21 @@ void Game::door() {
             setScreen(Screen::Parking);
             return;
         }
+        // Nothing physically stops a suspended driver; the law does. Ask twice (main.ts): the second
+        // press within the warning's time gets in. 無免許運転 itself is booked by the law port.
+        const bool suspended = record.suspendedDays > 0;
+        const bool askAgain = suspended && menuTime - unlicensedWarnedAt > sanction::suspendedAskS;
+        if (askAgain) {
+            unlicensedWarnedAt = menuTime;
+            say(fill(words::toast_suspendedWarn, {{"days", daysText(record.suspendedDays)},
+                                                  {"key", string(keyCap(Action::Door, prefs.ccd))}}),
+                true, sanction::suspendedAskS);
+            return;
+        }
         walking = false;
         driver.occupants = 1;
         viewYaw = driver.car.yaw;
         orbit = 0;
-        parkingTime = 0;
         replan();
         say("乗車しました　E でエンジン始動");
         return;
@@ -876,6 +1550,10 @@ void Game::door() {
     walkYaw = driver.car.yaw;
     orbit = 0;
     walking = true;
+    leftCar = {};
+    // Why here and not only in checkRules: on foot Game::movement returns before it gets there.
+    streetLaw.reset();
+    segmentLaw.reset();
     driver.occupants = 0;
     driver.engine = false;
     automatic = false;
@@ -949,6 +1627,7 @@ void Game::taxi() {
     parked = driver;
     driver = *ride;
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     automatic = true;
     walking = false;
     taxiDistance = 0;
@@ -969,18 +1648,22 @@ void Game::talk() {
     const auto delta = place.p - foot;
     constexpr const char* bearings[] = {"北", "北東", "東", "南東", "南", "南西", "西", "北西"};
     const auto index = (int(std::round(std::atan2(delta.x, -delta.z) * 4 / pi)) + 8) % 8;
-    spoken =
+    const string answer =
         place.name + "なら、この先の" + bearings[index] + "へ " + metres(length(delta)) + " ほどですよ。";
-    say(spoken, false, 6);
+    speak({answer});
+    say(answer, false, 6);
 }
 void Game::guideTo(const Place& place, bool timed, bool returning) {
     const auto d = distance(position(), place.p);
     trafficWaitTicks = 0;
+    wallSpeed = std::numeric_limits<float>::infinity();
     mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
+    // navNotices.ts NoticeVoice.reset on a new target: everything may be said again.
+    notices.voice.reset();
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();
     say(place.name + " へ案内します");
-    spoken = place.name + "へ向かいます。";
+    speak({place.name + "へ向かいます。", 1, 1, 1, true});
     lastSpoken = seconds;
 }
 void Game::stopGuide() {
@@ -988,7 +1671,7 @@ void Game::stopGuide() {
     guide = {};
     automatic = false;
     nav = {};
-    spoken.clear();
+    std::erase_if(speech, [](const Speech& line) { return line.guidance; });
 }
 void Game::startMission(bool trip) {
     vector<int> list;
@@ -1030,12 +1713,15 @@ void Game::arrive() {
     const bool waitingToExit = inTaxi();
     if (waitingToExit)
         return;
-    if (returning) {
+    // main.ts: home while the police deal with the car ends the day once they are done.
+    const bool held = returning && police.enforcing();
+    dayEndDue = held;
+    if (returning && !held) {
         previous = Screen::Road;
         setScreen(Screen::Record);
     }
     say(name + " に到着しました" + (bonus > 0 ? "　+" + std::to_string(bonus) + " pt" : ""), false, 6);
-    spoken = "目的地に到着しました。";
+    speak({"目的地に到着しました。", 1, 1, 1, true});
 }
 void Game::visit() {
     for (size_t i = 0; i < catalog.places.size(); ++i) {
@@ -1071,17 +1757,18 @@ void Game::save(const fs::path& path) const {
     Json dict = {{"version", 1},
                  {"volume", prefs.volume},
                  {"muted", prefs.muted},
-                 {"quality", prefs.quality},
-                 {"bloom", optics::bloomMode(prefs.bloom).name},
+                 {"graphics", toJson(prefs.graphics)},
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
+                 {"lensFlare", optics::flareMode(prefs.lensFlare).name},
+                 {"farLights", far::mode(prefs.farLights).name},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
+                 {"toolbar", prefs.toolbar},
                  {"rules", prefs.rules},
                  {"traffic", prefs.traffic},
                  {"streaming", prefs.streaming},
                  {"paint", prefs.paint},
                  {"ccd", prefs.ccd},
-                 {"rainGlass", prefs.rainGlass},
                  {"weather", prefs.weather},
                  {"moment", prefs.moment},
                  {"start", start},
@@ -1090,6 +1777,8 @@ void Game::save(const fs::path& path) const {
                  {"points", record.points},
                  {"fines", record.fines},
                  {"trips", record.trips},
+                 {"prior", record.prior},
+                 {"suspendedDays", record.suspendedDays},
                  {"visited", record.visited}};
     // Version 1 still: an older build ignores the key and keeps the listed start.
     if (startPoint)
@@ -1117,21 +1806,24 @@ void Game::restore(const fs::path& path) {
         Preferences p;
         p.muted = dict.value("muted", false);
         p.volume = number("volume", 10, 6);
-        p.quality = number("quality", 2, 1);
+        p.graphics = storedGraphics(dict);
         // A name rather than an index, so reordering the row keeps the choice. Older saves have none.
-        const auto bloom = dict.value("bloom", string());
-        const bool knownBloom = optics::bloomIndex(bloom) >= 0;
-        p.bloom = knownBloom ? optics::bloomIndex(bloom) : rules::optics::defaultBloom;
         const auto blur = dict.value("motionBlur", string());
         const bool knownBlur = optics::blurIndex(blur) >= 0;
         p.motionBlur = knownBlur ? optics::blurIndex(blur) : rules::optics::defaultBlur;
+        const auto flare = dict.value("lensFlare", string());
+        const bool knownFlare = optics::flareIndex(flare) >= 0;
+        p.lensFlare = knownFlare ? optics::flareIndex(flare) : rules::optics::defaultFlare;
+        const auto farLights = dict.value("farLights", string());
+        const bool knownFar = far::modeIndex(farLights) >= 0;
+        p.farLights = knownFar ? far::modeIndex(farLights) : far::rule::defaultMode;
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
+        p.toolbar = dict.value("toolbar", true);
         p.rules = dict.value("rules", true);
         p.traffic = dict.value("traffic", true);
         p.streaming = dict.value("streaming", true);
         p.ccd = dict.value("ccd", false);
-        p.rainGlass = dict.value("rainGlass", true);
         p.paint = number("paint", int(std::size(paints)) - 1);
         p.weather = number("weather", 3);
         p.moment = number("moment", 4, 1);
@@ -1141,11 +1833,15 @@ void Game::restore(const fs::path& path) {
         stats.points = number("points", 100000);
         stats.fines = number("fines", 1000000000);
         stats.trips = number("trips", 10000000);
+        // A save from before the 行政処分 has neither: no 前歴 and no suspension.
+        stats.prior = number("prior", 1000);
+        stats.suspendedDays = number("suspendedDays", sanction::daysPerYear * 100);
         for (int i : arrayOf(dict, "visited"))
             if (i >= 0 && size_t(i) < catalog.places.size())
                 stats.visited.insert(i);
         start = number("start", int(catalog.starts.size() - 1));
         prefs = p;
+        graphicsLoaded = p.graphics;
         record = std::move(stats);
         home = catalog.starts[start];
         driver.car.tint = prefs.color();
@@ -1162,8 +1858,13 @@ void Game::restore(const fs::path& path) {
         }
         if (start || startPoint)
             relocation = home;
+        // The constructor spawned the traffic at the default 画質; a saved 少 or 多 spawns it again now,
+        // rather than on the first start or new town, so the title's street already shows it.
+        const bool isDensityStale = prefs.traffic && traffic.density != trafficDensity(prefs.graphics);
         if (!prefs.traffic)
-            traffic = tokyo::Traffic{};
+            traffic.clearAmbient();
+        else if (isDensityStale)
+            resetTraffic();
     } catch (const std::exception& e) {
         log("save_unreadable", {{"reason", e.what()}});
         say("記録を読み込めませんでした", true);

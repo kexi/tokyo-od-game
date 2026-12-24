@@ -28,6 +28,7 @@ import type { SignWalls } from "./signWalls";
 import { SIGNBOARD_SIZE } from "./signboardAssumptions";
 import {
   faceOf,
+  explainWalls,
   hoursShift,
   kindsOf,
   panelsOf,
@@ -41,6 +42,7 @@ import {
   type Wall,
   type WireLine,
 } from "./signboardPlan";
+import { bleached, weatheredColour } from "./streetWear";
 import { SIGNBOARD_SHEET, SIGNBOARD_SHOPS } from "./signboardShops";
 
 /**
@@ -79,6 +81,18 @@ const PLACE_AHEAD = 60;
 const PLACE_BUDGET_MS = 1;
 /** Within this of the camera the colliders are there to tell whether a neighbour stands in the sign. */
 const OPEN_CHECK_M = 200;
+
+/**
+ * The two arms back to the wall: their heights up the sign and their section (`tall` a share of the sign's
+ * height, `deep` metres along the wall), and how far past the narrowest sign's gap they reach and into the
+ * box they start (shares of the sign's width). Named for the Mac edition, which reads them
+ * (native/SignboardRules.cmake).
+ */
+const ARM_HEIGHTS = [0.12, 0.88];
+const ARM = { tall: 0.03, deep: 0.08, past: 0.04, into: 0.02 };
+/** The casing's and the arms' colours (linear). */
+const CASING = { r: 0.32, g: 0.32, b: 0.33 };
+const ARM_COLOUR = { r: 0.08, g: 0.08, b: 0.085 };
 
 /** Vertex attribute: 0 the lit faces, 1 the casing, 2 the arms. Instance attribute: layer, lit. */
 const PART = "signPart";
@@ -205,8 +219,9 @@ export class Signboards {
     graph: SignStreet | null,
     obstacles: readonly SignObstacle[] = [],
     wires: readonly WireLine[] = [],
+    isPaving?: (x: number, z: number) => boolean,
   ): void {
-    this.around = graph ? new SignSurroundings(graph, obstacles, wires) : null;
+    this.around = graph ? new SignSurroundings(graph, obstacles, wires, isPaving) : null;
     this.placedAt.setX(Infinity);
     this.generation++;
     this.hasLoggedPlan = graph === null;
@@ -374,10 +389,9 @@ export class Signboards {
     this.logPlan();
   }
 
-  private placeSite(site: Site, around: SignSurroundings, eye: Vector3): void {
+  /** The site's walls in the local frame, and its foot (the lowest y of their bottom edges). */
+  private wallsOf(site: Site): { walls: Wall[]; base: number } {
     const { walls: w, at } = site.copy;
-    const isOpenKnown = Math.hypot(site.x - eye.x, site.z - eye.z) < OPEN_CHECK_M;
-    const before = site.columns;
     const m = this.deps.frame().ecefToLocal;
     const walls: Wall[] = [];
     const a = new Vector3();
@@ -389,6 +403,14 @@ export class Signboards {
       walls.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z });
       base = Math.min(base, a.y, b.y);
     }
+    return { walls, base };
+  }
+
+  private placeSite(site: Site, around: SignSurroundings, eye: Vector3): void {
+    const { walls: w, at } = site.copy;
+    const isOpenKnown = Math.hypot(site.x - eye.x, site.z - eye.z) < OPEN_CHECK_M;
+    const before = site.columns;
+    const { walls, base } = this.wallsOf(site);
     const plan = planColumns({ seed: site.seed, columns: w.columns[at], zone: w.zone[at], walls }, around);
     site.placedBy = this.generation;
     site.skip = plan.skip;
@@ -597,6 +619,39 @@ export class Signboards {
     );
   }
 
+  /**
+   * Why the sign buildings within `radius` m of (x, z) carry what they do (the console and the QA
+   * probes): each one's skip and columns, and every wall with the streets near it and the paving walk
+   * across them (signboardPlan.ts explainWalls). Only the buildings the district rules gave signs.
+   */
+  explain(
+    x: number,
+    z: number,
+    radius = 30,
+  ): Array<{
+    seed: number;
+    d: number;
+    skip: SignSkip | null;
+    wanted: number;
+    columns: number;
+    walls: ReturnType<typeof explainWalls>;
+  }> {
+    const around = this.around;
+    if (!around) return [];
+    return [...this.sites.values()]
+      .map((site) => ({ site, d: Math.hypot(site.x - x, site.z - z) }))
+      .filter(({ d }) => d <= radius)
+      .toSorted((p, q) => p.d - q.d)
+      .map(({ site, d }) => ({
+        seed: site.seed,
+        d,
+        skip: site.skip,
+        wanted: site.copy.walls.columns[site.copy.at],
+        columns: site.columns.length,
+        walls: explainWalls(this.wallsOf(site).walls, around.graph, around.isPaving),
+      }));
+  }
+
   private logPlan(): void {
     const { buildings, placed, columns, panels, skipped, placeMs } = this.stats();
     log("signboards_placed", {
@@ -653,9 +708,9 @@ function signGeometry(): BufferGeometry {
   const normals = box.getAttribute("normal");
   const sign = withPart(box, (i) => (Math.abs(normals.getZ(i)) > 0.5 ? 0 : 1));
   // Long enough for the narrowest sign; a wider one's arms go on into the wall, out of sight.
-  const arm = wallGap / minWidth + 0.04;
-  const arms = [0.12, 0.88].map((y) =>
-    withPart(new BoxGeometry(arm, 0.03, 0.08).translate(0.02 - arm / 2, y, 0), () => 2),
+  const arm = wallGap / minWidth + ARM.past;
+  const arms = ARM_HEIGHTS.map((y) =>
+    withPart(new BoxGeometry(arm, ARM.tall, ARM.deep).translate(ARM.into - arm / 2, y, 0), () => 2),
   );
   return mergeGeometries([sign, ...arms]);
 }
@@ -669,8 +724,17 @@ function signMaterial(art: DataArrayTexture): MeshStandardNodeMaterial {
   // LOD must be sampled in uniform control flow (knowledge/webgpu-migration.md 落とし穴).
   const isFace = step(part, 0.5);
   const shown = texture(art, uv()).depth(face.x.add(0.5).toInt()).rgb;
-  const frame = mix(vec3(0.32, 0.32, 0.33), vec3(0.08, 0.08, 0.085), part.sub(1).clamp(0, 1));
-  m.colorNode = mix(frame, shown, isFace);
+  const frame = mix(
+    vec3(CASING.r, CASING.g, CASING.b),
+    vec3(ARM_COLOUR.r, ARM_COLOUR.g, ARM_COLOUR.b),
+    part.sub(1).clamp(0, 1),
+  );
+  // The films fade behind their glass, the frames rust at the corners and run down over the face.
+  m.colorNode = weatheredColour(mix(frame, bleached(shown, 0.4), isFace), {
+    dirt: 0.9,
+    rust: isFace.mul(-0.28).add(0.42),
+    splash: false,
+  });
   const night = facadeUniforms.uNight;
   m.emissiveNode = shown.mul(isFace).mul(face.y).mul(night).mul(GLOW);
   return m;

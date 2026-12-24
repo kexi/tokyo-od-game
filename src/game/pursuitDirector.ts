@@ -44,6 +44,7 @@ import {
   dialogueSteps,
   guideSteps,
   judgePullOver,
+  KERB_GAP_M,
   politeAtWindow,
   pullOverRemark,
   toneOf,
@@ -244,13 +245,67 @@ const CHECKPOINT_AHEAD = { min: 220, max: 420 } as const;
 export const BEHIND_M = [7.5, 10, 13, 16.5, 20] as const;
 /** Clearance (m) around a spot a car is put at. */
 export const SPOT_CLEAR_M = 4.5;
+/** The stop's line names at most this many offences ({list}) and crimes ({charges}). */
+const STOP_LINE_MAX = { offences: 4, charges: 3 } as const;
+/** How the stop's line joins the offences ({list}) and the crimes ({charges}), by locale. */
+const STOP_LINE_JOIN = {
+  ja: { offences: "、", charges: "・" },
+  en: { offences: "; ", charges: ", " },
+} as const;
+/** {list} when there is no offence to name. */
+const STOP_LINE_NONE = "—";
 /** The farewell's 「ありがとうございました」 is taken as said after this long (s). */
 const FAREWELL_WAIT_S = 10;
 /** The officer at the patrol car's driver door, in its frame (right-hand drive: −X). */
 const DOOR = { car: new Vector3(-1.3, 0, 0.3), bike: new Vector3(-0.9, 0, 0) } as const;
+/** Where the officer stands at the driver's window, in the player's car's frame (its right: −X). */
+const WINDOW_AT = { x: -1.55, z: 0.35 } as const;
+/**
+ * The farewell: the cut back to the chase camera this long (s) after the officer turns to go, and the
+ * stop ended this long (s) after, even if the officer has not reached the door.
+ */
+const FAREWELL_SHOT_S = 1.2;
+const FAREWELL_GIVE_UP_S = 9;
+/**
+ * The pull-over guide: the left indicator blinking within this long (ms) counts as signalling, and the
+ * car under this speed (km/h) as stopped.
+ */
+const GUIDE_SIGNALLING_MS = 1500;
+const GUIDE_STOPPED_KMH = 1;
 const BACKUP_KINDS: PatrolKind[] = ["shirobai", "patrol", "unmarked"];
+/** 緊急配備 (stage 2) calls in the first this many of BACKUP_KINDS. */
+const MANHUNT_UNITS = 2;
+/** The units that answer the 緊急配備 on the radio (radio.ack's {n}), in order. */
+const RADIO_ACK_UNITS = [12, 7] as const;
+/** The radio panel is cleared this long (ms) after the car stopped (caught) or got away (lost). */
+const RADIO_CLEAR_MS = { caught: 6000, lost: 8000 } as const;
+/** How often (ms) the pursuit asks whether the helicopter on station sees the car. */
+const HELI_SIGHT_MS = 500;
+/**
+ * The way setCheckpoint walks the streets: a deck within `deckReach` m under the car puts no 検問 up;
+ * the street to start from within `streetReach` m; exits narrower than `minWidth` m left out; at most
+ * `steps` streets; set up `past` m beyond CHECKPOINT_AHEAD.min, kept `endMargin` m from either end of
+ * its street; and the half the car drives in at least `minHalf` m wide.
+ */
+const CHECKPOINT_ROUTE = {
+  deckReach: 15,
+  streetReach: 40,
+  minWidth: 4,
+  steps: 30,
+  past: 20,
+  endMargin: 8,
+  minHalf: 2.5,
+} as const;
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
-const DEBUG_HOLD_S = 12;
+export const DEBUG_HOLD_S = 12;
+/** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
+export const OTHERS_NEAR_M = 30;
+/** 危険運転致傷 takes in the red run or the speeding booked within this long (ms) before it. */
+export const MEANS_WINDOW_MS = 20000;
+/** Hits on a unit within this long (ms) before count as the earlier ones (pursuitLaw.ts RAM.again). */
+export const HITS_WINDOW_MS = 60000;
+/** The left indicator within this long (ms) before the stop counts as signalled (judgePullOver). */
+export const SIGNALLED_WITHIN_MS = 12000;
 
 export class PursuitDirector {
   chase: Chase | null = null;
@@ -399,7 +454,7 @@ export class PursuitDirector {
     if (!record) return;
     // The 特定違反行為 points stand for the accident's (and the red run or the speed it came from).
     const means = this.host.law.state.log.filter((r) => {
-      const isRecent = now - r.at < 20000;
+      const isRecent = now - r.at < MEANS_WINDOW_MS;
       const isMeans = charge.item === 10 ? r.kind === "signal" : r.kind === "speed";
       return isRecent && isMeans;
     });
@@ -425,7 +480,7 @@ export class PursuitDirector {
     const c = this.chase;
     const engaged = c !== null || (this.stop !== null && this.stop.unit === unit);
     const now = this.host.now();
-    const earlier = c ? c.hits.filter((t) => now - t < 60000).length : 0;
+    const earlier = c ? c.hits.filter((t) => now - t < HITS_WINDOW_MS).length : 0;
     c?.hits.push(now);
     const deliberate = isDeliberateRam({ ...impact, engaged, earlierHits: earlier });
     log(
@@ -495,7 +550,7 @@ export class PursuitDirector {
     const nearest = distances.length ? Math.min(...distances) : Infinity;
     const close = distances.filter((d) => d < BOXED_RANGE_M).length;
     // The helicopter keeps the car in sight unless buildings or a deck come between (checked twice a second).
-    if (now - c.heliCheckAt > 500) {
+    if (now - c.heliCheckAt > HELI_SIGHT_MS) {
       c.heliCheckAt = now;
       const heli = this.host.scene.heli;
       c.heliSees = heli.state === "orbit" && this.host.sight(heli.root.position, p.position);
@@ -518,7 +573,7 @@ export class PursuitDirector {
       fleeing: c.esc.fleeing,
       kmh: p.speedKmh,
       limit: this.host.limit(),
-      othersNear: this.host.othersNear(p.position, 30),
+      othersNear: this.host.othersNear(p.position, OTHERS_NEAR_M),
     });
     if (c.conduct.take()) this.host.book(VIOLATIONS.safeDriving, inJapanese("violationDetail.chaseReckless"));
     this.checkOfficer(c, p);
@@ -574,7 +629,7 @@ export class PursuitDirector {
     const p = this.host.player();
     const place = this.host.place();
     if (stage === 2) {
-      for (const kind of BACKUP_KINDS.slice(0, 2)) {
+      for (const kind of BACKUP_KINDS.slice(0, MANHUNT_UNITS)) {
         const u = this.host.spawnUnit(kind, p.position);
         if (!u) continue;
         u.seen.push(...c.lead.seen);
@@ -583,8 +638,7 @@ export class PursuitDirector {
       }
       c.radio.push(
         { key: "radio.dispatch", params: { place } },
-        { key: "radio.ack", params: { n: 12 } },
-        { key: "radio.ack", params: { n: 7 } },
+        ...RADIO_ACK_UNITS.map((n) => ({ key: "radio.ack" as const, params: { n } })),
       );
       this.host.notify("police", () => i18n.t("notify.manhunt"));
       this.host.social("manhunt");
@@ -618,19 +672,20 @@ export class PursuitDirector {
     if (!graph) return false;
     // Up on the expressway there is no street ahead to set it on (nearest would answer the street
     // under the viaduct): none until the car comes down.
-    const isOnDeck = graph.nearestOnSurface(from, 15, (s) => !isOnGround(s.line)) !== null;
+    const R = CHECKPOINT_ROUTE;
+    const isOnDeck = graph.nearestOnSurface(from, R.deckReach, (s) => !isOnGround(s.line)) !== null;
     if (isOnDeck) return false;
-    const hit = graph.nearest(from, 40, (s) => allowsRoadsideStop(s.line));
+    const hit = graph.nearest(from, R.streetReach, (s) => allowsRoadsideStop(s.line));
     if (!hit) return false;
     let seg = hit.seg;
     let dir: 1 | -1 = hit.dir.dot(forward) >= 0 ? 1 : -1;
     let travelled = dir === 1 ? seg.length - hit.s : hit.s;
-    for (let guard = 0; guard < 30; guard++) {
+    for (let guard = 0; guard < R.steps; guard++) {
       const node = dir === 1 ? seg.to : seg.from;
       const into = graph.sample(seg, dir === 1 ? seg.length : 0).dir.multiplyScalar(dir);
       const exits = graph
         .exits(node, seg.id)
-        .filter((x) => allowsRoadsideStop(x.line) && x.line.width >= 4 && !x.closed);
+        .filter((x) => allowsRoadsideStop(x.line) && x.line.width >= R.minWidth && !x.closed);
       if (exits.length === 0) return false;
       // The straightest way on.
       const scored = exits.map((x) => {
@@ -645,7 +700,8 @@ export class PursuitDirector {
       dir = best.out;
       const isFar = travelled + seg.length >= CHECKPOINT_AHEAD.min;
       if (isFar) {
-        const want = Math.min(seg.length - 8, Math.max(8, CHECKPOINT_AHEAD.min - travelled + 20));
+        const past = CHECKPOINT_AHEAD.min - travelled + R.past;
+        const want = Math.min(seg.length - R.endMargin, Math.max(R.endMargin, past));
         const s = dir === 1 ? want : seg.length - want;
         const sample = graph.sample(seg, s);
         const along = sample.dir.clone().multiplyScalar(dir);
@@ -660,7 +716,7 @@ export class PursuitDirector {
         this.host.scene.checkpoint.place(
           centre,
           along,
-          Math.max(2.5, travelHalf),
+          Math.max(R.minHalf, travelHalf),
           this.host.month(),
           (x, z) => this.host.groundAt(x, z),
         );
@@ -684,17 +740,17 @@ export class PursuitDirector {
 
   private updateGuide(kmh: number): void {
     const site = this.host.stopSite();
-    const signalling = this.host.leftSignalAgo() < 1500;
+    const signalling = this.host.leftSignalAgo() < GUIDE_SIGNALLING_MS;
     const steps = guideSteps({
       assist: this.host.assist(),
       signalling,
-      atKerb: site.kerbGap <= 1.2,
+      atKerb: site.kerbGap <= KERB_GAP_M,
       safePlace: !site.junction && !site.crossing && !site.noStopping,
-      stopped: Math.abs(kmh) < 1,
+      stopped: Math.abs(kmh) < GUIDE_STOPPED_KMH,
       hazards: this.host.hazards(),
     });
     const isEasy = this.host.assist() === "easy";
-    if (isEasy && Math.abs(kmh) < 1 && !this.host.hazards()) this.host.setHazards(true);
+    if (isEasy && Math.abs(kmh) < GUIDE_STOPPED_KMH && !this.host.hazards()) this.host.setHazards(true);
     this.host.scene.showGuide(
       steps.map((s) => ({
         ...s,
@@ -742,7 +798,7 @@ export class PursuitDirector {
     c.radio.length = 0;
     this.host.scene.radio(i18n.t("radio.caught"));
     this.host.radioVoice("radio.caught");
-    setTimeout(() => this.host.scene.radio(null), 6000);
+    setTimeout(() => this.host.scene.radio(null), RADIO_CLEAR_MS.caught);
     this.beginStop(c, end, fled, records);
   }
 
@@ -769,7 +825,7 @@ export class PursuitDirector {
     this.host.scene.checkpoint.clear();
     this.host.scene.radio(i18n.t("radio.lost"));
     this.host.radioVoice("radio.lost");
-    setTimeout(() => this.host.scene.radio(null), 8000);
+    setTimeout(() => this.host.scene.radio(null), RADIO_CLEAR_MS.lost);
     const escaped = ESCAPED_KEY[c.lead.kind];
     this.host.notify("police", () => i18n.t(escaped));
     const posted = c.posted;
@@ -810,7 +866,7 @@ export class PursuitDirector {
     const disposal = decideDisposal({ records, fled, caught: isCaught(end) });
     const verdict = judgePullOver({
       site: this.host.stopSite(),
-      signalled: this.host.leftSignalAgo() < 12000,
+      signalled: this.host.leftSignalAgo() < SIGNALLED_WITHIN_MS,
       hazards: this.host.hazards(),
       secondsToStop: c.esc.elapsed,
       end,
@@ -862,9 +918,9 @@ export class PursuitDirector {
     if (s.farewell) {
       s.farewellT += dt;
       scene.officer.update(dt, (x, z) => this.host.groundAt(x, z), false);
-      if (s.farewellT > 1.2) scene.setShot(null);
+      if (s.farewellT > FAREWELL_SHOT_S) scene.setShot(null);
       // Back in the patrol car (the officer is gone at its door), or it has taken too long.
-      if (scene.officer.state === "gone" || s.farewellT > 9) this.endStop();
+      if (scene.officer.state === "gone" || s.farewellT > FAREWELL_GIVE_UP_S) this.endStop();
       return;
     }
     const isFarewellDue = s.farewellAskedT !== null && s.t - s.farewellAskedT > FAREWELL_WAIT_S && !s.waiting;
@@ -877,7 +933,7 @@ export class PursuitDirector {
       s.started = true;
       const q = p.quat;
       const door = this.doorOf(s);
-      const window = p.position.clone().add(new Vector3(-1.55, 0, 0.35).applyQuaternion(q));
+      const window = p.position.clone().add(new Vector3(WINDOW_AT.x, 0, WINDOW_AT.z).applyQuaternion(q));
       window.y = this.host.groundAt(window.x, window.z) ?? window.y;
       scene.officer.start(s.rider ? "rider" : "foot", this.host.month(), door, window, p.yaw + Math.PI / 2);
       s.unit.setOfficerOut(true);
@@ -940,15 +996,16 @@ export class PursuitDirector {
     const list = s.records
       .filter((r) => !r.absorbedBy)
       .map((r) => i18n.t("stop.offenceItem", { label: violationName(r.label), article: lawRef(r.article) }));
-    const items = list.slice(0, 4).join(i18n.getLocale() === "en" ? "; " : "、");
+    const join = STOP_LINE_JOIN[i18n.getLocale() === "en" ? "en" : "ja"];
+    const items = list.slice(0, STOP_LINE_MAX.offences).join(join.offences);
     const place = s.records[0]?.context?.place?.split("（")[0]?.trim() ?? this.host.place();
     const charges = s.records
       .filter((r) => r.fine === null && !r.absorbedBy)
       .map((r) => violationName(r.label))
-      .slice(0, 3)
-      .join(i18n.getLocale() === "en" ? ", " : "・");
+      .slice(0, STOP_LINE_MAX.charges)
+      .join(join.charges);
     void step;
-    return { list: items || "—", place, charges: charges || items };
+    return { list: items || STOP_LINE_NONE, place, charges: charges || items };
   }
 
   private choose(id: ChoiceId): void {

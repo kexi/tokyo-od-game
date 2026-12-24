@@ -7,11 +7,11 @@ export { S, STYLES } from "./districtRules";
 /**
  * The façade attribute's x packs what the district rules decided for the building, its integer part
  * in bits: the style (texture layer) in the low 3, the use behind its windows + 1 in the next 3
- * (0: the style's own use), and a shop front in bit 6. The fraction is the building's brightness
+ * (0: the style's own use; 1–6, USES order, 6 a station building), and a shop front in bit 6. The fraction is the building's brightness
  * tint (0.05–0.95). y is the height above the building's base in texture storeys of 3.5 m (the
  * record's own storeys stretched to them; see districtRules.ts storeyHeight).
- * Why not a third component: the attribute's layout is in three's pipeline key, which the
- * stand-ins (facadeShaderLayouts.ts), the far skyline's compile and the QA scenes all match, and
+ * Why not a third component: the pipelines hold the attribute's layout, which the stand-ins
+ * (facadeShaderLayouts.ts) and the far skyline's compile match, and
  * the near town's memory budgets were set with a vec2 (plateau-buildings.md); float32 holds the
  * integers up to 127 with the tint's fraction to 1e-5.
  */
@@ -38,6 +38,12 @@ export const hash = (a: number, b: number) => {
   h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
   return ((h ^ (h >>> 13)) >>> 0) / 4294967296;
 };
+
+/**
+ * The salts of a building's draws for its 袖看板 (districtRules.ts signboardRule's rSign and rSecond).
+ * Named so the Mac edition reads the same numbers (native/SignboardRules.cmake).
+ */
+export const SIGNBOARD_DRAWS = { carried: 0x516e, second: 0x2c01 } as const;
 
 /** No record for a building: the height rule decides. */
 const NO_FACTS = { usage: 0, zone: 0, storeys: 0 } as const;
@@ -111,7 +117,12 @@ export function* facadeAttributeSteps(
     storeyScale.set(id, TEXTURE_STOREY_M / rule.storeyM);
     // Only a building with a gml:id of its own: without one its signs could not be the same on every load.
     if (!signs || !hasOwnSeed) continue;
-    const carried = signboardRule(facts, rule, hash(buildingSeed, 0x516e), hash(buildingSeed, 0x2c01));
+    const carried = signboardRule(
+      facts,
+      rule,
+      hash(buildingSeed, SIGNBOARD_DRAWS.carried),
+      hash(buildingSeed, SIGNBOARD_DRAWS.second),
+    );
     const isBare = carried.columns === 0;
     if (isBare) continue;
     signs.push({ id, seed: buildingSeed, zone: facts.zone, storeyM: rule.storeyM, rule: carried });

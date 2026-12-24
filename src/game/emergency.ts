@@ -1,15 +1,4 @@
-import {
-  BoxGeometry,
-  CanvasTexture,
-  CylinderGeometry,
-  Group,
-  Mesh,
-  MeshStandardMaterial,
-  PointLight,
-  SRGBColorSpace,
-  Vector3,
-  type Scene,
-} from "../gpu";
+import { Group, Mesh, MeshStandardMaterial, PointLight, Vector3, type Scene } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import type { Pedestrian } from "../world/pedestrians";
 import type { SpatialAudio } from "./spatialAudio";
@@ -17,6 +6,8 @@ import { leftOf, type RoadGraph, type Segment } from "../world/roads";
 import { sharedDraco } from "../render/draco";
 import { log } from "../log";
 import { JUMP_METRES } from "./motion";
+import { bodyMirrorsSky } from "./carPaint";
+import { createVehicle } from "./vehicleModels";
 
 export type ResponderKind = "ambulance" | "police";
 export type IncidentEvent =
@@ -31,7 +22,8 @@ export type IncidentEvent =
 type Responder = {
   kind: ResponderKind;
   root: Group;
-  beacons: MeshStandardMaterial[];
+  /** The red lamps' materials, left and right. */
+  beacons: MeshStandardMaterial[][];
   light: PointLight;
   path: Vector3[];
   progress: number;
@@ -64,40 +56,8 @@ export const LEAVE_DISTANCE = 80; // metres from the scene
 const SPEED: Record<ResponderKind, number> = { ambulance: 11, police: 12 }; // m/s
 const APPROACH: Record<ResponderKind, number> = { ambulance: 260, police: 320 };
 
-function sideTexture(text: string, band: string, bg: string, ink: string): CanvasTexture {
-  const c = document.createElement("canvas");
-  c.width = 512;
-  c.height = 128;
-  const ctx = c.getContext("2d");
-  if (ctx) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, c.width, c.height);
-    ctx.fillStyle = band;
-    ctx.fillRect(0, 92, c.width, 20);
-    ctx.fillStyle = ink;
-    ctx.font = "bold 60px 'Hiragino Sans', sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(text, c.width / 2, 70);
-  }
-  const t = new CanvasTexture(c);
-  t.colorSpace = SRGBColorSpace;
-  return t;
-}
-
-function wheels(root: Group, xs: number, zf: number, zr: number, r: number): void {
-  const wheel = new CylinderGeometry(r, r, 0.28, 14).rotateZ(Math.PI / 2);
-  const tire = new MeshStandardMaterial({ color: 0x151515, roughness: 0.9 });
-  for (const [x, z] of [
-    [-xs, zf],
-    [xs, zf],
-    [-xs, zr],
-    [xs, zr],
-  ]) {
-    const w = new Mesh(wheel, tire);
-    w.position.set(x, -0.45, z);
-    root.add(w);
-  }
-}
+/** Which of the patrol cars' wear and dirt it has (vehicleModels.ts). */
+const PATROL_LOOK = 3;
 
 /**
  * 高規格救急車 modelled in Blender (scripts/blender/ambulance.py → public/models/ambulance.glb)
@@ -107,83 +67,41 @@ let ambulanceModel: Group | null = null;
 export async function loadAmbulanceModel(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/ambulance.glb`);
+  gltf.scene.traverse((o) => {
+    if (o instanceof Mesh) for (const m of [o.material].flat()) bodyMirrorsSky(m);
+  });
   ambulanceModel = gltf.scene;
 }
 
-/** High-roof ambulance or a black-and-white patrol car, both facing +Z, with red beacons. */
+/**
+ * The ambulance or a black-and-white patrol car, both facing +Z with the ground at y = 0, their red beacons dark.
+ * Without the models (the tests) there is only the light.
+ */
 function createResponder(kind: ResponderKind): Omit<Responder, "path" | "progress" | "arrivedAt" | "siren"> {
   const root = new Group();
-  const glass = new MeshStandardMaterial({ color: 0x0d141c, roughness: 0.1, metalness: 0.5 });
-  const beacons = [0, 1].map(
-    () => new MeshStandardMaterial({ color: 0x550000, emissive: 0xff1010, emissiveIntensity: 0 }),
-  );
+  const beacons: MeshStandardMaterial[][] = [[], []];
   if (kind === "ambulance" && ambulanceModel) {
     const model = ambulanceModel.clone(true);
-    const halves: Record<string, MeshStandardMaterial> = {};
     model.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       const list = Array.isArray(o.material) ? o.material : [o.material];
-      for (const m of list)
-        if (m.name === "BeaconL" || m.name === "BeaconR") halves[m.name] = m as MeshStandardMaterial;
+      for (const m of list as MeshStandardMaterial[]) {
+        const side = ["BeaconL", "BeaconR"].indexOf(m.name);
+        if (side < 0 || beacons[side].includes(m)) continue;
+        m.emissive.setHex(0xff1010);
+        beacons[side].push(m);
+      }
     });
-    for (const [i, name] of ["BeaconL", "BeaconR"].entries()) {
-      const m = halves[name];
-      if (!m) continue;
-      m.emissive.setHex(0xff1010);
-      beacons[i] = m;
-    }
     root.add(model);
-  } else if (kind === "ambulance") {
-    const white = new MeshStandardMaterial({ color: 0xf6f6f2, roughness: 0.4, metalness: 0.2 });
-    const side = new MeshStandardMaterial({
-      map: sideTexture("救急", "#d7262e", "#ffffff", "#d7262e"),
-      roughness: 0.4,
-    });
-    const box = new Mesh(new BoxGeometry(2.0, 2.0, 3.8), [side, side, white, white, white, white]);
-    box.position.set(0, 0.55, -0.8);
-    const cab = new Mesh(new BoxGeometry(1.95, 1.4, 1.8), white);
-    cab.position.set(0, 0.25, 1.95);
-    const ws = new Mesh(new BoxGeometry(1.8, 0.6, 0.05), glass);
-    ws.position.set(0, 0.6, 2.86);
-    ws.rotation.x = -0.3;
-    root.add(box, cab, ws);
-    for (const [i, x] of [-0.6, 0.6].entries()) {
-      const b = new Mesh(new BoxGeometry(0.4, 0.15, 0.25), beacons[i]);
-      b.position.set(x, 1.62, 0.9);
-      root.add(b);
+  } else if (kind === "police") {
+    const car = createVehicle("patrol", PATROL_LOOK);
+    if (car) {
+      root.add(car.object);
+      beacons.splice(0, 2, ...car.beacons);
     }
-    wheels(root, 0.9, 1.9, -1.8, 0.4);
-  } else {
-    // Japanese patrol car: black lower body, white upper body and roof, red light bar.
-    const black = new MeshStandardMaterial({ color: 0x111111, roughness: 0.35, metalness: 0.5 });
-    const white = new MeshStandardMaterial({ color: 0xf4f4f4, roughness: 0.35, metalness: 0.3 });
-    const doors = new MeshStandardMaterial({
-      // A generic word like the modelled patrol cars' doors: no real organisation's name (AGENTS.md).
-      map: sideTexture("PATROL", "#111111", "#f4f4f4", "#111111"),
-      roughness: 0.4,
-    });
-    const lower = new Mesh(new BoxGeometry(1.8, 0.45, 4.6), black);
-    lower.position.y = -0.2;
-    const upper = new Mesh(new BoxGeometry(1.8, 0.35, 4.4), [doors, doors, white, white, white, white]);
-    upper.position.y = 0.2;
-    const cabin = new Mesh(new BoxGeometry(1.6, 0.5, 2.2), glass);
-    cabin.position.set(0, 0.62, -0.2);
-    const roof = new Mesh(new BoxGeometry(1.55, 0.06, 1.9), white);
-    roof.position.set(0, 0.9, -0.25);
-    root.add(lower, upper, cabin, roof);
-    for (const [i, x] of [-0.35, 0.35].entries()) {
-      const b = new Mesh(new BoxGeometry(0.62, 0.14, 0.3), beacons[i]);
-      b.position.set(x, 1.0, -0.2);
-      root.add(b);
-    }
-    wheels(root, 0.82, 1.4, -1.4, 0.36);
   }
   const light = new PointLight(0xff2020, 0, 30, 1.5);
-  light.position.set(
-    0,
-    kind === "ambulance" && ambulanceModel ? 2.75 : 2.2,
-    kind === "ambulance" ? 1.1 : 0.5,
-  );
+  light.position.set(0, kind === "ambulance" ? 2.75 : 1.75, kind === "ambulance" ? 1.1 : 0);
   root.add(light);
   root.traverse((o) => {
     if (o instanceof Mesh) o.castShadow = true;
@@ -319,8 +237,9 @@ export class EmergencyResponse {
     if (!inc) return null;
     const blink = Math.floor(now / 250) % 2;
     for (const r of Object.values(this.responders)) {
-      r.beacons[0].emissiveIntensity = blink ? 3 : 0.2;
-      r.beacons[1].emissiveIntensity = blink ? 0.2 : 3;
+      r.beacons.forEach((side, i) => {
+        for (const m of side) m.emissiveIntensity = (i === 0) === (blink === 1) ? 3 : 0.2;
+      });
       r.light.intensity = r.root.visible ? (blink ? 25 : 8) : 0;
     }
 
@@ -344,9 +263,7 @@ export class EmergencyResponse {
       r.progress += SPEED[r.kind] * dt;
       const { pos, dir } = pointAlong(r.path, r.progress);
       const g = this.groundAt(pos.x, pos.z) ?? pos.y;
-      // The modelled ambulance stands on its wheels at y = 0; the box models are centred.
-      const lift = r.kind === "ambulance" ? (ambulanceModel ? 0 : 1.0) : 0.86;
-      r.root.position.set(pos.x, g + lift, pos.z);
+      r.root.position.set(pos.x, g, pos.z);
       r.root.rotation.set(0, Math.atan2(dir.x, dir.z), 0);
       this.updateSiren(r);
       if (r.progress >= pathLength(r.path)) {
@@ -458,7 +375,7 @@ export class EmergencyResponse {
       pol.root.rotation.set(0, Math.atan2(to.x, to.z), 0);
     }
     const g = this.groundAt(pol.root.position.x, pol.root.position.z);
-    if (g !== null) pol.root.position.y = g + 0.86;
+    if (g !== null) pol.root.position.y = g;
     this.updateSiren(pol);
     chase.closeFor = dist < 8 ? chase.closeFor + dt : 0;
     const isCaught = chase.closeFor > 1.5;

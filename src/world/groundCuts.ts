@@ -8,11 +8,13 @@ import type { GroundWater } from "./terrain";
 import { coverage, WATER_ZOOM, type WaterPolygon } from "./waterGeometry";
 
 /**
- * A point test over a z15 chunk (u east, v south, 0–1), with `near`: whether a box of the chunk
- * meets any hole's bounding box (a quick reject before the exact test).
+ * A point test over a z15 chunk (u east, v south, 0–1), with `within`: the test for the points of a
+ * box of the chunk, from only the outlines that matter there, or null when no hole reaches the box.
+ * `isAll`: the whole box is in a hole.
  */
 export type CutTest = ((u: number, v: number) => boolean) & {
-  near(u0: number, v0: number, u1: number, v1: number): boolean;
+  readonly isAll: boolean;
+  within(u0: number, v0: number, u1: number, v1: number): CutTest | null;
 };
 
 /** Pixels a side of a z15 chunk's cut-out (~2 m: the walls are drawn to the hole's edge). */
@@ -33,7 +35,8 @@ export class GroundCuts implements GroundWater {
   /** Expressway holes by z15 chunk ("x/y"), in global z16 tile units (as water polygons). */
   private readonly holes = new Map<string, WaterPolygon[]>();
   private readonly versions = new Map<string, number>();
-  private readonly cache = new Map<string, { version: number; data: Uint8Array }>();
+  /** The mask of a z15 chunk's first `holes` holes (cutAt). */
+  private readonly cache = new Map<string, { holes: number; data: Uint8Array }>();
   private readonly seen = new Set<string>();
   /**
    * Every hole in the order it came: `ringsLonLat` lists them so, and CutRelay takes the new ones
@@ -41,6 +44,8 @@ export class GroundCuts implements GroundWater {
    * the relay skipped it (PR #71 review W2).
    */
   private readonly arrivals: WaterPolygon[] = [];
+  /** Each arrival's outline's box, in the same order. */
+  private readonly boxes: Array<[number, number, number, number]> = [];
 
   constructor(private readonly water: GroundWater | null) {}
 
@@ -52,6 +57,7 @@ export class GroundCuts implements GroundWater {
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
     for (const poly of polys) {
       this.arrivals.push(poly);
+      this.boxes.push(boxOf(poly[0]));
       const ring = poly[0];
       let x0 = Infinity;
       let y0 = Infinity;
@@ -112,6 +118,17 @@ export class GroundCuts implements GroundWater {
   touchesLonLat(ring: readonly number[]): boolean {
     if (this.isEmpty()) return false;
     const n = ring.length / 2;
+    const tiles: number[] = [];
+    for (let i = 0; i < n; i++)
+      tiles.push(lonToTileX(ring[i * 2], WATER_ZOOM), latToTileY(ring[i * 2 + 1], WATER_ZOOM));
+    // Neither can reach into the other where their boxes are apart, as nearly every pavement's and every
+    // hole's are: asked point by point, a load's pavements took 60 ms in one frame.
+    const [x0, y0, x1, y1] = boxOf(tiles);
+    const near = this.arrivals.filter((_, i) => {
+      const [hx0, hy0, hx1, hy1] = this.boxes[i];
+      return hx0 <= x1 && hx1 >= x0 && hy0 <= y1 && hy1 >= y0;
+    });
+    if (near.length === 0) return false;
     const STEP_DEG = 2e-5;
     for (let i = 0; i < n; i++) {
       const [ax, ay] = [ring[i * 2], ring[i * 2 + 1]];
@@ -122,13 +139,8 @@ export class GroundCuts implements GroundWater {
         if (this.containsLonLat(ax + (bx - ax) * t, ay + (by - ay) * t)) return true;
       }
     }
-    const tiles: number[] = [];
-    for (let i = 0; i < n; i++)
-      tiles.push(lonToTileX(ring[i * 2], WATER_ZOOM), latToTileY(ring[i * 2 + 1], WATER_ZOOM));
-    for (const polys of this.holes.values())
-      for (const poly of polys)
-        for (let i = 0; i + 1 < poly[0].length; i += 2)
-          if (isInside(tiles, poly[0][i], poly[0][i + 1])) return true;
+    for (const [hole] of near)
+      for (let i = 0; i + 1 < hole.length; i += 2) if (isInside(tiles, hole[i], hole[i + 1])) return true;
     return false;
   }
 
@@ -160,22 +172,25 @@ export class GroundCuts implements GroundWater {
     const polys = this.holes.get(`${x}/${y}`);
     if (!polys) return null;
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
-    const boxes = polys.map((poly) => boxOf(poly[0]));
-    const test = (u: number, v: number) => {
-      const px = (x + u) * k;
-      const py = (y + v) * k;
-      return polys.some((poly, n) => {
-        const [x0, y0, x1, y1] = boxes[n];
-        const isNear = px >= x0 && px <= x1 && py >= y0 && py <= y1;
-        return isNear && isInside(poly[0], px, py);
-      });
+    const testOf = (outlines: Outline[]): CutTest => {
+      const test = (u: number, v: number) => {
+        const px = (x + u) * k;
+        const py = (y + v) * k;
+        return outlines.some((outline) => isInOutline(outline, px, py));
+      };
+      const within = (u0: number, v0: number, u1: number, v1: number): CutTest | null => {
+        const near: Outline[] = [];
+        for (const outline of outlines) {
+          const part = outlineIn(outline, (x + u0) * k, (y + v0) * k, (x + u1) * k, (y + v1) * k);
+          const isClear = part.edges.length === 0 && !part.isFilled;
+          if (!isClear) near.push(part);
+        }
+        return near.length === 0 ? null : testOf(near);
+      };
+      const isAll = outlines.some((o) => o.edges.length === 0 && o.isFilled);
+      return Object.assign(test, { isAll, within });
     };
-    // The holes' boxes in the chunk's 0–1 units: most triangles are far from all of them.
-    const near = (u0: number, v0: number, u1: number, v1: number) =>
-      boxes.some(
-        ([x0, y0, x1, y1]) => u1 >= x0 / k - x && u0 <= x1 / k - x && v1 >= y0 / k - y && v0 <= y1 / k - y,
-      );
-    return Object.assign(test, { near });
+    return testOf(polys.map((poly) => ({ edges: edgesOf(poly[0]), isFilled: false })));
   }
 
   /** The expressway's holes alone over a z15 chunk (rows north first, 0–255), or null if none. */
@@ -183,22 +198,23 @@ export class GroundCuts implements GroundWater {
     const key = `${x}/${y}`;
     const polys = this.holes.get(key);
     if (!polys) return null;
-    const version = this.versions.get(key)!;
     const cached = this.cache.get(key);
-    const isFresh = cached !== undefined && cached.version === version;
-    if (isFresh) return { data: cached!.data, size: SIZE };
+    if (cached?.holes === polys.length) return { data: cached.data, size: SIZE };
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
     // One polygon at a time: the raster is even–odd, and two stretches that overlap on a curve would
     // cancel where they overlap. The shares added (up to all of a pixel), not the larger kept: two chunks' holes meet edge to
     // edge at their shared station, and with the larger the pixels on that line kept half each, so
     // the terrain showed through as a seam across the road (P2.7-6 PR 7b, the terrain probe: every
     // point over a road there was on such a line). Where two overlap the sum only cuts a little more.
-    const data = new Uint8Array(SIZE * SIZE);
-    for (const poly of polys) {
+    // Holes only come, at the list's end: the new ones are added to the last sum. Made from the first
+    // each time, a chunk's twelve took 33 ms again with every one that came. A copy, as the last sum
+    // may still be a texture's.
+    const data = cached ? cached.data.slice() : new Uint8Array(SIZE * SIZE);
+    for (const poly of polys.slice(cached?.holes ?? 0)) {
       const one = coverage([poly], x * k, y * k, k, SIZE);
       for (let i = 0; i < one.length; i++) data[i] = Math.min(255, data[i] + one[i]);
     }
-    this.cache.set(key, { version, data });
+    this.cache.set(key, { holes: polys.length, data });
     return { data, size: SIZE };
   }
 }
@@ -218,6 +234,63 @@ function isInside(ring: readonly number[], x: number, y: number): boolean {
   return inside;
 }
 
+/**
+ * A hole's outline as far as the points of some box go: the edges to count crossings of ([x, y] of
+ * each vertex, then of the one before it), and whether a point past none of them is inside (`isFilled`).
+ */
+type Outline = { edges: number[]; isFilled: boolean };
+
+function edgesOf(ring: readonly number[]): number[] {
+  const edges: number[] = [];
+  const n = ring.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++)
+    edges.push(ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1]);
+  return edges;
+}
+
+/** isInside, of an outline. */
+function isInOutline({ edges, isFilled }: Outline, x: number, y: number): boolean {
+  let inside = isFilled;
+  for (let e = 0; e < edges.length; e += 4) {
+    const yi = edges[e + 1];
+    const yj = edges[e + 3];
+    const isCrossing = yi > y !== yj > y;
+    if (!isCrossing) continue;
+    const xCross = edges[e] + ((y - yi) / (yj - yi)) * (edges[e + 2] - edges[e]);
+    if (x < xCross) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * The outline for the points of a box: without the edges none of them counts, and those every one of
+ * them counts taken into `isFilled`. With no edge left the box is wholly in the hole or clear of it.
+ * Why not the outline's box alone: a long curve's reaches far beside the hole, and the ground there
+ * asked every edge of it at every piece's corner (terrainCut.ts).
+ */
+function outlineIn(outline: Outline, x0: number, y0: number, x1: number, y1: number): Outline {
+  const from = outline.edges;
+  const edges: number[] = [];
+  let isFilled = outline.isFilled;
+  /** Whether an edge may run through the box: where none does, one point of it answers for all. */
+  let isMixed = false;
+  for (let e = 0; e < from.length; e += 4) {
+    const top = Math.min(from[e + 1], from[e + 3]);
+    const bottom = Math.max(from[e + 1], from[e + 3]);
+    const isBeside = bottom <= y0 || top > y1 || Math.max(from[e], from[e + 2]) < x0;
+    if (isBeside) continue;
+    const isPast = Math.min(from[e], from[e + 2]) > x1;
+    if (isPast && top <= y0 && bottom > y1) {
+      isFilled = !isFilled;
+      continue;
+    }
+    isMixed ||= !isPast;
+    edges.push(from[e], from[e + 1], from[e + 2], from[e + 3]);
+  }
+  if (isMixed) return { edges, isFilled };
+  return { edges: [], isFilled: isInOutline({ edges, isFilled }, x0, y0) };
+}
+
 /** Bounding box [x0, y0, x1, y1] of a flat ring. */
 function boxOf(ring: readonly number[]): [number, number, number, number] {
   let x0 = Infinity;
@@ -233,14 +306,18 @@ function boxOf(ring: readonly number[]): [number, number, number, number] {
   return [x0, y0, x1, y1];
 }
 
+/** How many triangles are asked for between two turns (dropCutSteps): about 1 ms with holes near. */
+const CUT_STEP_TRIANGLES = 2000;
+
 /** The road triangles (indices into `pos`, x y z per vertex) left once those in a hole are dropped. */
-export function dropCut(
+export function* dropCutSteps(
   pos: readonly number[],
   idx: number[],
   cut: (x: number, z: number) => boolean,
-): number[] {
+): Generator<void, number[]> {
   const kept: number[] = [];
   for (let t = 0; t + 2 < idx.length; t += 3) {
+    if (t > 0 && t % (3 * CUT_STEP_TRIANGLES) === 0) yield;
     const [a, b, c] = [idx[t] * 3, idx[t + 1] * 3, idx[t + 2] * 3];
     const x = (pos[a] + pos[b] + pos[c]) / 3;
     const z = (pos[a + 2] + pos[b + 2] + pos[c + 2]) / 3;
@@ -254,6 +331,11 @@ export function dropCut(
   return kept;
 }
 
+/** The side of the cells the holes' boxes are looked up by (m). */
+const CUT_CELL_M = 64;
+/** A cell of the frame as one number: a street build asks for hundreds of thousands. */
+const cutCell = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+
 /** How far past a hole's corners its box in a local frame reaches (m): the frame is flat, the earth not. */
 const LOCAL_BOX_MARGIN_M = 2;
 
@@ -264,10 +346,10 @@ const LOCAL_BOX_MARGIN_M = 2;
  * exact test. The boxes are made again when the frame or the holes change. Why: toGeodetic is
  * ~0.4 µs and dropCut asks it four times a triangle in one step, and most triangles lie far from any
  * hole (the warp's long frames, knowledge/perf-baseline.md: roadSurface dropCut → cutAt →
- * toGeodetic).
+ * toGeodetic). The boxes are looked up by cell: gone through one by one, they were 60–80 % of it.
  */
 export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: number, z: number) => boolean {
-  let boxes: number[] = [];
+  let boxes = new Map<number, number[]>();
   let boxFrame: LocalFrame | null = null;
   let boxCount = -1;
   const corner = new Vector3();
@@ -277,7 +359,7 @@ export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: n
     const frame = frameOf();
     const isStale = frame !== boxFrame || cuts.count !== boxCount;
     if (isStale) {
-      boxes = [];
+      boxes = new Map();
       for (const ring of cuts.ringsLonLat()) {
         let x0 = Infinity;
         let z0 = Infinity;
@@ -291,14 +373,24 @@ export function localCutTest(cuts: GroundCuts, frameOf: () => LocalFrame): (x: n
           z1 = Math.max(z1, corner.z);
         }
         const m = LOCAL_BOX_MARGIN_M;
-        boxes.push(x0 - m, z0 - m, x1 + m, z1 + m);
+        const box = [x0 - m, z0 - m, x1 + m, z1 + m];
+        const [cx0, cz0, cx1, cz1] = box.map((v) => Math.floor(v / CUT_CELL_M));
+        for (let cx = cx0; cx <= cx1; cx++)
+          for (let cz = cz0; cz <= cz1; cz++) {
+            const key = cutCell(cx, cz);
+            const list = boxes.get(key);
+            if (list) list.push(...box);
+            else boxes.set(key, [...box]);
+          }
       }
       boxFrame = frame;
       boxCount = cuts.count;
     }
+    const here = boxes.get(cutCell(Math.floor(x / CUT_CELL_M), Math.floor(z / CUT_CELL_M)));
+    if (!here) return false;
     let isNear = false;
-    for (let i = 0; i < boxes.length && !isNear; i += 4)
-      isNear = x >= boxes[i] && x <= boxes[i + 2] && z >= boxes[i + 1] && z <= boxes[i + 3];
+    for (let i = 0; i < here.length && !isNear; i += 4)
+      isNear = x >= here[i] && x <= here[i + 2] && z >= here[i + 1] && z <= here[i + 3];
     if (!isNear) return false;
     const g = frame.toGeodetic(point.set(x, 0, z));
     return cuts.containsLonLat(g.lon, g.lat);

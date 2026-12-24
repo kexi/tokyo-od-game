@@ -28,16 +28,28 @@ class Automation {
     int width = fullHD.width, height = fullHD.height;
     uint64_t requests = 0, shots = 0;
     bool done = false, dirty = true;
+    // The 画質 the renderer was made with: its rows that wait for the next launch (アンチエイリアス)
+    // are the launch's settings of every game this run starts. After the flags: a byte a row, so beside
+    // the pointers each row added cost padding.
+    GraphicsSettings rendererGraphics = defaultGraphics();
+    // The aerial photo's chunks and what the last picture drew of them (state /ground): settled before each
+    // picture (syncGround), so a capture or a replay never waits on a fetch.
+    ground::Layer groundLayer;
+    ground::Snapshot groundShown;
     Json execute(const Json& request);
     Json state() const;
     Json mapState() const;
     Json capture(const Json& request);
     void prepareRenderer();
+    void syncGround(F3 eye);
+    void matchLaunch();
     void layMap(int w, int h);
     void mapCommand(const Json& request);
     void sync();
     void reset();
     void configure(const Json& request);
+    // op police: a unit put beside the player for a check or a capture, or every unit cleared.
+    Json policeCommand(const Json& request);
     std::unique_ptr<City> load(Point p, const Moment& when, bool requireGround = true);
     Place place(const Json& request) const;
 
@@ -47,6 +59,8 @@ class Automation {
     const fs::path& output() const { return options.output; }
     bool stopped() const { return done; }
     bool visible() const { return options.window; }
+    // The pictures of the records booked since (window sessions alone have a folder for them).
+    void shoot();
     void display();
     Json process(std::string_view line);
 };

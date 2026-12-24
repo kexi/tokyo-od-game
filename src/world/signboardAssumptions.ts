@@ -87,12 +87,23 @@ export const SIGNBOARD_SIZE: Assumption<{
     "未確認。内照式の箱看板の一般的な大きさの目安（幅 0.6〜1 m、厚さ 0.2 m 前後、1 階分の高さ）。条例の出幅（壁から 1.5 m・道路境界線から 1 m）に収まらなければ幅を縮め、0.5 m を切るなら付けない",
 };
 
-/** The road-side wall a sign is hung on: its least length, the farthest it may stand back from the road's edge (m), and the inset from its corner. */
-export const SIGNBOARD_WALL: Assumption<{ minLength: number; maxSetback: number; cornerInset: number }> = {
-  value: { minLength: 2.5, maxSetback: 3, cornerInset: 0.45 },
+/**
+ * The road-side wall a sign is hung on: its least length, the farthest it may stand back from the road's
+ * edge (m), the inset from its corner, and how much drawn 歩道 between the wall and the 幅員's edge may
+ * count as the road (m, signboardPlan.ts pavedSetback). A road narrower than `alley` (m) is an alley,
+ * whose walls get signs last (signboardPlan.ts wallRank).
+ */
+export const SIGNBOARD_WALL: Assumption<{
+  minLength: number;
+  maxSetback: number;
+  cornerInset: number;
+  pavedReach: number;
+  alley: number;
+}> = {
+  value: { minLength: 2.5, maxSetback: 3, cornerInset: 0.45, pavedReach: 8, alley: 3 },
   verified: false,
   reason:
-    "未確認。地理院の幅員（道路縁の間、歩道を含むことがある）の縁から 3 m より奥の壁は道路に面していないとみなす。角からの控えは箱の厚さの半分に隣の建物とのすきまを足した目安",
+    "未確認。地理院の幅員（道路縁の間、歩道を含むことがある）の縁から 3 m より奥の壁は道路に面していないとみなす。ただし壁と幅員の縁の間に描いた歩道があれば、その歩道の外の縁から測る（幅員が車道だけの千葉の富士見本通りで、広い歩道の奥の店が外れていた）。歩道として数えるのは幅員の縁から 8 m まで（歩道の広い通りの目安、公開空地のような広場を道路に数えないため）。角からの控えは箱の厚さの半分に隣の建物とのすきまを足した目安。路地は地理院の幅員区分の一番狭い 3 m 未満とし、表通りと路地に抜けた建物の正面は表通りとみなして路地側の壁を後に回す",
 };
 
 /**

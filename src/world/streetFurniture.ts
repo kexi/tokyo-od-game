@@ -2,7 +2,6 @@ import { RoadPlates } from "./roadPlates";
 import { FrameWork } from "../game/frameWork";
 import {
   CanvasTexture,
-  CylinderGeometry,
   Group,
   Mesh,
   MeshStandardMaterial,
@@ -13,6 +12,7 @@ import {
   type Quaternion,
   type Scene,
 } from "../gpu";
+import { materialColor, smoothstep, texture, uv, vec4 } from "../gpu/shader";
 import type { LocalFrame } from "../geo/frame";
 import { towardEye } from "../render/renderer";
 import { SIGN, type PlacedSign } from "./regulations";
@@ -20,6 +20,10 @@ import { KERB } from "./pavements";
 import { leftOf, type RoadGraph, type Segment } from "./roads";
 import { SIGN_KERB } from "../signs/mountAssumptions";
 import { hasRoadside } from "./roadClass";
+import { groundTile } from "./groundWear";
+import { gearParts } from "./streetGear";
+import { placeAge, weatheredColour } from "./streetWear";
+import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
 
 /**
  * Things along Tokyo's streets that matter to a driver, from OpenStreetMap (public/data/places.json):
@@ -67,7 +71,9 @@ function hydrantDecal(): CanvasTexture {
 
 export class StreetFurniture {
   private readonly group = new Group();
-  private readonly pool = new RoadPlates((m) => m.geometry.dispose());
+  private readonly pool = new RoadPlates((m) => {
+    if (!m.userData.shared) m.geometry.dispose();
+  });
   private readonly decal = new MeshStandardMaterial({
     map: hydrantDecal(),
     transparent: true,
@@ -77,7 +83,6 @@ export class StreetFurniture {
     polygonOffsetFactor: towardEye(3),
     polygonOffsetUnits: towardEye(3),
   });
-  private readonly pillar = new MeshStandardMaterial({ color: 0xc0262d, roughness: 0.5 });
   /** Hydrants near the player in the local frame (for the parking rule). */
   hydrants: Vector3[] = [];
   /** The painted markings with their terrain height, re-snapped as the paving streams in. */
@@ -88,6 +93,11 @@ export class StreetFurniture {
     scene: Scene,
     private readonly groundAt: (x: number, z: number) => number | null,
   ) {
+    // Road paint: tyres take it off in flecks, more where the place is old.
+    const flecks = texture(groundTile(markingWearUrl, false), uv()).r;
+    const left = smoothstep(0.9, 0.55, flecks.add(placeAge().mul(0.35)));
+    const paint = weatheredColour(materialColor.rgb, { dirt: 1.2, rust: 0, splash: false });
+    this.decal.colorNode = vec4(paint, materialColor.a.mul(left));
     scene.add(this.group);
   }
 
@@ -145,12 +155,13 @@ export class StreetFurniture {
       const along = hit?.dir ?? new Vector3(0, 0, 1);
       if (type === 1) {
         // 地上式消火栓: a red pillar.
-        const m = this.pool.take(
-          "pillar",
-          () => new Mesh(new CylinderGeometry(0.13, 0.15, 0.8, 12), this.pillar),
-        );
-        m.position.set(p.x, g + 0.4, p.z);
-        this.group.add(m);
+        gearParts("Hydrant").forEach(({ geometry, material }, part) => {
+          const m = this.pool.take(`pillar${part}`, () => new Mesh(geometry, material));
+          m.userData.shared = true;
+          m.castShadow = true;
+          m.position.set(p.x, g, p.z);
+          this.group.add(m);
+        });
       } else {
         const m = this.pool.take("marking", () => new Mesh(new PlaneGeometry(1.7, 1.28), this.decal));
         m.rotation.x = -Math.PI / 2;

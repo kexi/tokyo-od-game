@@ -169,6 +169,8 @@ export const LOG_EVENTS = {
   gpu_error: warning({ error }),
   /** src/render/grade.ts could not load the colour table: the picture is not graded. */
   grade_lut_failed: failedWith(),
+  /** src/world/autoExposure.ts could not read the street's brightness back: the exposure stays as it was. */
+  auto_exposure_read_failed: failedWith(),
   gpu_device_lost: warning({ reason: z.string().nullable(), error }),
   pipelines_compiled: info({ durationMs: z.number() }),
   /**
@@ -178,6 +180,10 @@ export const LOG_EVENTS = {
   pipelines_skipped: info({ setting: z.literal("off") }),
   /** src/world/kerbside.ts could not load public/models/kerbside.glb: the kerbsides stay empty. */
   kerbside_model_failed: failedWith(),
+  /** src/world/streetGear.ts could not load public/models/street_gear.glb: plain boxes stand in for the lamps, crossings and umbrellas. */
+  street_gear_model_failed: failedWith(),
+  /** src/world/chainParts.ts could not load public/models/chain_parts.glb: the chains' places stay plain boxes. */
+  chain_parts_model_failed: failedWith(),
   precompile_failed: failedWith(),
   prewarm_failed: failedWith(),
   /** src/world/rooftops.ts could not load public/models/rooftop_parts.glb: the roofs stay bare. */
@@ -287,6 +293,10 @@ export const LOG_EVENTS = {
   llm_enable_failed: failedWith(),
   llm_reply_failed: failedWith(),
   tts_init_failed: failedWith(),
+  /** chibi-tts did not load (no WebAssembly SIMD, Hugging Face unreachable): sanoTTS-jp speaks Japanese. */
+  tts_chibi_unavailable: failedWith(),
+  /** An on-device voice is ready: which language, and which engine speaks it (chibi-tts, sanotts). */
+  tts_ready: info({ locale: z.enum(["ja", "en", "zh"]), engine: z.string() }),
   tts_synth_failed: failedWith({ locale: z.enum(["ja", "en", "zh"]), id: count }),
   amedas_fetch_failed: failedWith(),
   odpt_poll_failed: failedWith(),
@@ -296,6 +306,8 @@ export const LOG_EVENTS = {
   pavement_tile_failed: failedWith({ key: z.string() }),
   regulation_tile_failed: failedWith({ path: z.string() }),
   landuse_tile_failed: failedWith({ path: z.string() }),
+  /** A 用途地域 tile (public/data/zones, src/world/useDistricts.ts) could not be read: its buildings keep no zone. */
+  use_districts_tile_failed: failedWith({ path: z.string() }),
   road_tile_failed: failedWith({ key: z.string() }),
   road_worker_failed: failedWith(),
   dem_worker_failed: failedWith(),
@@ -648,11 +660,22 @@ export const LOG_EVENTS = {
     durationMs: z.number(),
   }),
   /**
-   * The stations whose 駅前広場 is lit at night (src/world/stationLight.ts stationTier): terminals
-   * of three operators or more and JR hubs (`terminal`, `major`, JIS 交通量大) and the other surface
-   * stations (`general`); subway stops have none.
+   * The 駅前広場 lit at night (src/world/stationLight.ts, public/data/station-plazas.json): the areas,
+   * the stations they belong to, and those stations by class (stationTier: terminals of three
+   * operators or more and JR hubs, `terminal`, `major`, JIS 交通量大; the other surface stations,
+   * `general`).
    */
-  station_plazas_set: info({ terminal: count, major: count, general: count }),
+  level_crossings_built: info({
+    crossings: count,
+    signalled: count,
+    posts: count,
+    arms: count,
+    tracks: count,
+    noStreet: count,
+    noTrack: count,
+    noStop: count,
+  }),
+  station_plazas_set: info({ areas: count, stations: count, terminal: count, major: count, general: count }),
   street_lights_placed: info({
     lamps: count,
     sodium: count,
@@ -878,6 +901,19 @@ export const LOG_EVENTS = {
     overRail: count,
     underRoof: count,
     crossingsGuessed: count,
+    /**
+     * The embankments (railEmbankmentPlan.ts, rules E1–E3): ground tracks drawn on one, their drawn
+     * samples, those with a retaining wall, outer sides with no room for a wall off the street, places
+     * a street crossing the track broke one, and the planning's ms. Absent under ?embankments=off.
+     */
+    embankmentTracks: count.optional(),
+    embankmentSamples: count.optional(),
+    wallSamples: count.optional(),
+    wallsOffStreets: count.optional(),
+    streetGaps: count.optional(),
+    /** Samples over the rise left out because ground within reach is over the formation (a cliff's foot). */
+    overtopped: count.optional(),
+    embankmentMs: z.number().optional(),
   }),
   /**
    * The monorail's trains were put on a build's tracks (monorailTrains.ts): the joined routes, the
@@ -2060,6 +2096,8 @@ export const LOG_EVENTS = {
     broken: count,
     paths: count,
   }),
+  /** scripts/useDistricts.ts: the 用途地域 tiles written, polygons by zone, names not in ZONES. */
+  use_districts_written: info({ tiles: count, polygons: counts, unknown: counts }),
   landuse_written: info({
     tiles: count,
     areas: count,
@@ -2164,6 +2202,10 @@ export const LOG_EVENTS = {
   signal_heads_written: info({ file: z.string(), heads: count }),
   /** scripts/rooftopSpec.ts wrote the sizes rooftop_parts.py models from. */
   rooftop_spec_written: info({ file: z.string() }),
+  /** scripts/rooftopFixture.ts wrote what the Web's rooftop rules give, for the Mac edition's checks. */
+  rooftop_fixture_written: info({ file: z.string() }),
+  /** scripts/signboardFixture.ts wrote what the Web's 袖看板 rules give, for the Mac edition's checks. */
+  signboard_fixture_written: info({ file: z.string() }),
   grade_lut_written: info({ file: z.string(), size: count }),
   /**
    * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`
@@ -2222,20 +2264,14 @@ export const LOG_EVENTS = {
   sign_member_unloaded: warning({ role: z.string(), glb: z.string(), node: z.string() }),
   /**
    * src/world/signFaces.ts: an array texture of sign faces is on the GPU (its layer size, layer
-   * count, backend and MB with mipmaps).
+   * count and MB with mipmaps).
    */
   sign_face_pool_ready: info({
     pool: z.string(),
     size: count,
     layers: count,
-    backend: z.enum(["webgpu", "webgl2", "three-fallback"]),
     mb: z.number(),
   }),
-  /**
-   * src/render/layerUpload.ts: on WebGPU, three's internals were not what the direct layer upload
-   * expects (a three update), so the layers go through three's slow path (every layer's mips redrawn).
-   */
-  sign_face_upload_fallback: warning({ pool: z.string(), reason: z.string() }),
   /**
    * src/world/signFaces.ts: more faces wanted than a pool has layers; the furthest show the stand-in
    * (layer 0). Once per wanted-set size.
@@ -2260,6 +2296,45 @@ export const LOG_EVENTS = {
     rssMb: z.number(),
   }),
   /** scripts/chain-spots.ts wrote public/data/chainspots.json: rows by made-up chain, those with an outline. */
+  /**
+   * scripts/station-plazas.ts wrote public/data/station-plazas.json: the rows by kind, the areas left
+   * out (below the street, too small, no station's radius holding enough of them, broken rings), the
+   * bus-bay outlines, the pieces merged into another (mergeCloseAreas), and the terminals and JR
+   * hubs left with no plaza.
+   */
+  station_plazas_written: info({
+    file: z.string(),
+    regions: z.array(z.string()),
+    rows: count,
+    stations: count,
+    stationsLit: count,
+    kinds: z.record(z.string(), count),
+    areas: count,
+    belowStreet: count,
+    small: count,
+    unplaced: count,
+    broken: count,
+    busBays: count,
+    merged: count,
+    hubsDark: z.array(z.string()),
+    durationS: z.number(),
+  }),
+  level_crossings_written: info({
+    file: z.string(),
+    regions: z.array(z.string()),
+    rows: count,
+    inFile: count,
+    nodes: count,
+    noRailway: count,
+    noRoad: count,
+    tram: count,
+    crossings: count,
+    tracks: count,
+    footCrossings: count,
+    classes: z.record(z.string(), count),
+    barriers: z.record(z.string(), count),
+    durationS: z.number(),
+  }),
   chain_spots_written: info({
     file: z.string(),
     items: count,
@@ -2365,7 +2440,7 @@ export const LOG_EVENTS = {
   sign_clash_rule: info({
     label: z.string(),
     place: z.string(),
-    rule: z.enum(["X1", "X2", "X3", "X4", "X5"]),
+    rule: z.enum(["X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8"]),
     title: z.string(),
     count,
     limit: z.number(),

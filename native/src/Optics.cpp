@@ -1,11 +1,15 @@
 #include "Optics.hpp"
 #include "Clock.hpp"
 #include "Projection.hpp"
+#include <iomanip>
+#include <sstream>
 
 namespace tokyo {
 namespace {
 namespace r = rules::optics;
 namespace b = rules::optics::blur;
+namespace fl = rules::optics::flare;
+namespace gh = rules::optics::ghosts;
 // The share of the light above the threshold that the chain carries: the Web's lamps against the
 // Mac's. The Mac exposes the night 1.59 times and draws its lamps brighter (Drive.metal: a braking
 // tail lamp 4.42, a dipped headlamp 5.07, a signal's LED up to 4), so above the night's threshold
@@ -63,12 +67,27 @@ optics::Size optics::chainLevel(int width, int height, int level) {
 int optics::firstLevel(const BloomMode& mode) {
     return levelOf(mode.first);
 }
-int optics::postPasses(const BloomMode& mode) {
+int optics::ghostLevel(const BloomMode& mode) {
     const bool chained = mode.levels > 0;
     if (!chained)
-        return 1;
-    // One prefilter, a down and an up between each pair of levels, and the compose.
-    return 1 + 2 * (mode.levels - 1) + 1;
+        return -1;
+    return levelOf(mode.first) + std::min(int(gh::GHOST_LEVEL), mode.levels - 1);
+}
+int optics::ghostLevelFrom(int first) {
+    for (const auto& mode : r::bloomModes) {
+        const bool starts = mode.levels > 0 && levelOf(mode.first) == first;
+        if (starts)
+            return ghostLevel(mode);
+    }
+    return -1;
+}
+int optics::postPasses(const BloomMode& mode, bool ghosts) {
+    const bool chained = mode.levels > 0;
+    // The probe and the compose.
+    if (!chained)
+        return 2;
+    // The probe, one prefilter, a down and an up between each pair of levels, the isolation, the compose.
+    return 1 + 1 + 2 * (mode.levels - 1) + (ghosts ? 1 : 0) + 1;
 }
 
 const optics::BlurMode& optics::blurMode(int index) {
@@ -130,6 +149,83 @@ Json optics::describe(const Blur& blur) {
             {"focus", focus}};
 }
 
+const optics::FlareMode& optics::flareMode(int index) {
+    const bool known = index >= 0 && index < flareModeCount;
+    return r::flareModes[known ? index : r::defaultFlare];
+}
+int optics::flareIndex(std::string_view name) {
+    for (int i = 0; i < flareModeCount; ++i)
+        if (name == r::flareModes[i].name)
+            return i;
+    return -1;
+}
+bool optics::flareOn(int index) {
+    return std::string_view(flareMode(index).name) == "on";
+}
+float optics::flareSettle(float dt) {
+    return std::clamp(dt / fl::SETTLE_S, 0.f, 1.f);
+}
+float optics::flareStrength(float visibility, float elevation, float overcast) {
+    const float up = smoothstep(elevation, fl::DISC_SET, fl::DISC_UP);
+    const float clear = 1 - smoothstep(overcast, fl::CLOUD_FROM, fl::CLOUD_FULL);
+    return saturate(visibility) * up * clear;
+}
+optics::SunOnScreen optics::sunOnScreen(F3 direction, const Camera& camera, int width, int height) {
+    // A point along it well past the near plane, as lensFlare.ts projects it.
+    const auto point =
+        Projection(camera, width, height).image(camera.eye + direction * fl::SUN_POINT_DISTANCE);
+    const bool inFront = point.depth >= Projection::nearM;
+    if (!inFront)
+        return {};
+    const F2 uv = point.uv;
+    const bool inside = uv.x >= 0 && uv.x <= 1 && uv.y >= 0 && uv.y <= 1;
+    return {uv, inside};
+}
+optics::Flare optics::flare(F3 sun, float elevation, float rain, float night, const Camera& camera, int width,
+                            int height, bool on, bool bloomOn) {
+    Flare result;
+    result.ghosts =
+        on && bloomOn ? fl::LAMP_GHOSTS * smoothstep(night, fl::GHOST_NIGHT_FROM, fl::GHOST_NIGHT_FULL) : 0.f;
+    result.cap = flareStrength(1, elevation, rain);
+    const bool up = elevation > fl::MEASURE_FROM;
+    const auto place = sunOnScreen(sun, camera, width, height);
+    result.inView = on && up && place.inView;
+    if (!result.inView)
+        return result;
+    result.sun = place.uv;
+    // The probe's radius in uv: the vertical field of view spans the picture's height.
+    const float ry = std::tan(fl::PROBE_RADIUS) / std::tan(camera.fov * float(rad) * .5f) * .5f;
+    const float aspect = float(width) / float(std::max(1, height));
+    result.ring = F2{ry / aspect, ry} * fl::TAP_RING;
+    return result;
+}
+optics::Flare optics::flareFor(const Frame& frame, int width, int height) {
+    const auto light = daylightAt(frame.hour);
+    // Why the bloom's night (1 − daylight) rather than Daylight::night: the ghosts come from the
+    // chain, so they appear exactly when the lamps start to bloom.
+    return flare(light.sun, light.elevation, frame.rain, 1 - light.day, frame.camera, width, height,
+                 flareOn(frame.effects.lensFlare), bloomMode(frame.effects.bloom).levels > 0);
+}
+F3 optics::facingSunAt(F3 sun, F2 uv, float fov, float aspect) {
+    const F3 up{0, 1, 0};
+    const float half = std::tan(fov * float(rad) * .5f);
+    const float turn = std::atan((.5f - uv.x) * 2 * half * aspect);
+    const float lower = std::atan((.5f - uv.y) * 2 * half);
+    const F3 level = simd_normalize(F3{sun.x, 0, sun.z});
+    const F3 right = simd_cross(level, up);
+    const F3 heading = level * std::cos(turn) + right * std::sin(turn);
+    const float elevation = std::asin(std::clamp(sun.y, -1.f, 1.f)) - lower;
+    return heading * std::cos(elevation) + up * std::sin(elevation);
+}
+Json optics::describe(const Flare& flare) {
+    const auto round = [](float value) { return std::round(double(value) * 1e6) / 1e6; };
+    Json sun = nullptr;
+    if (flare.sun)
+        sun = {round(flare.sun->x), round(flare.sun->y)};
+    return {
+        {"inView", flare.inView}, {"sunUv", sun}, {"cap", round(flare.cap)}, {"ghosts", round(flare.ghosts)}};
+}
+
 OpticsUniforms opticsFor(const Frame& frame, int width, int height) {
     const auto& mode = optics::bloomMode(frame.effects.bloom);
     const auto bloom = optics::bloomSettings(1 - optics::daylight(frame.hour), frame.rain);
@@ -145,7 +241,70 @@ OpticsUniforms opticsFor(const Frame& frame, int width, int height) {
     result.blur = F4{focus.x, focus.y, blur.radial, blur.swing};
     result.motion = F4{float(width) / float(std::max(1, height)), blur.active ? b::TAPS : 0.f,
                        b::SHARP_WITHIN, b::FULL_FROM};
+    const auto flare = optics::flareFor(frame, width, height);
+    const F2 sun = flare.sun.value_or(F2{.5f, .5f});
+    result.sun = F4{sun.x, sun.y, flare.ring.x, flare.ring.y};
+    result.flare = F4{flare.inView ? 1.f : 0.f, flare.cap, flare.ghosts, fl::TAP_COUNT};
+    result.halo = F4{fl::HALO_RADIUS, fl::HALO_WIDTH, fl::HALO_SPLIT, fl::HALO_GAIN};
+    result.burst = F4{fl::BURST_SPIKES, fl::BURST_PHASE, fl::BURST_SHARPNESS, fl::BURST_GAIN};
+    result.fine = F4{fl::BURST_FINE, fl::BURST_FINE_PHASE, fl::BURST_FINE_SHARPNESS, fl::BURST_FINE_SHARE};
+    result.reach = F4{fl::BURST_CORE, fl::BURST_REACH, fl::HEX_COS, fl::HEX_SIN};
+    result.burstTint = F4{fl::BURST_TINT[0], fl::BURST_TINT[1], fl::BURST_TINT[2], 0};
+    result.shape = F4{fl::GHOST_SOFT, fl::GHOST_RIM_FROM, fl::GHOST_CENTRE, fl::GHOST_GAIN};
+    result.isolation = F4{gh::ISOLATION_STEP, gh::ISOLATION_FROM, gh::ISOLATION_FULL, gh::GHOST_FADE};
+    for (size_t i = 0; i < std::size(fl::GHOSTS); ++i) {
+        const auto& ghost = fl::GHOSTS[i];
+        result.ghostPlace[i] = F4{ghost.at, ghost.radius, ghost.gain, ghost.hex ? 1.f : 0.f};
+        result.ghostTint[i] = F4{ghost.tint[0], ghost.tint[1], ghost.tint[2], 0};
+    }
+    for (size_t i = 0; i < std::size(gh::LAMP_GHOST_TAPS); ++i) {
+        const auto& tap = gh::LAMP_GHOST_TAPS[i];
+        result.lampTaps[i] = F4{tap.scale, tap.tint[0], tap.tint[1], tap.tint[2]};
+    }
+    result.settle = F4{std::clamp(frame.flareSettle, 0.f, 1.f), fl::DRAW_FROM, fl::EXPOSURE_FLOOR, 0};
     return result;
+}
+
+far::GroundUniforms far::groundUniforms(Point centre) {
+    return {F4{centre.x, centre.z, carpetFrom(), carpetFrom() + rule::CARPET_RAMP},
+            F4{NearGround::cell, NearGround::reach, curveDrop(1), 0}};
+}
+string far::shaderPrefix() {
+    std::ostringstream out;
+    out << rule::groundShaderPrefix << std::setprecision(std::numeric_limits<float>::max_digits10);
+    out << "#define FAR_TILE_M float(" << tileWidth(rule::TERRAIN_ZOOM) << ")\n";
+    for (const bool raining : {false, true}) {
+        const auto haze = hazeFor(raining);
+        out << "#define " << (raining ? "AIR_RAIN" : "AIR_CLEAR") << " float4(" << haze.extinction << ", "
+            << haze.height << ", " << haze.ground << ", " << hazeReach() << ")\n";
+    }
+    return out.str();
+}
+float far::airIndex(bool ground, bool raining) {
+    return !ground ? 0.f : raining ? 2.f : 1.f;
+}
+far::LightUniforms far::uniformsFor(const Layout& layout, const FarFrame& frame, bool raining, bool curved) {
+    namespace r = rules::far;
+    namespace look = r::LAMP_LOOK;
+    const auto haze = hazeFor(raining);
+    LightUniforms u;
+    u.phase = F4{frame.phase[0], frame.phase[1], frame.phase[2], frame.phase[3]};
+    u.flow = F4{frame.fill[Street], frame.fill[Expressway], frame.lit, drawnReach(layout, frame)};
+    u.near = F4{frame.player.x, frame.player.z, r::NEAR_FADE::from, r::NEAR_FADE::to};
+    u.motion = F4{r::JITTER, 1 / r::FILL_BAND, r::FACING_EDGE, r::FAR_FADE};
+    u.glare =
+        F4{r::GLARE_RADIUS::head, r::GLARE_RADIUS::tail, r::LAMP_RADIANCE::head, r::LAMP_RADIANCE::tail};
+    u.warm = F4{look::warm[0], look::warm[1], look::warm[2], look::dimmest};
+    u.cool = F4{look::cool[0], look::cool[1], look::cool[2], look::brightest};
+    u.red = F4{look::red[0], look::red[1], look::red[2], r::LEAST_SHOWN};
+    u.point = F4{r::POINT::minPx, r::POINT::leastDim, r::PULL::share, r::PULL::leastM};
+    u.haze = F4{haze.extinction, haze.height, haze.ground, r::LIGHT_FLOOR};
+    u.curve = F4{curved ? curveDrop(1) : 0.f, 0, 0, 0};
+    u.cars = simd_uint4{unsigned(r::CAR_CYCLE), unsigned(r::EXPRESSWAY_KIND), unsigned(r::ENDS_first),
+                        unsigned(r::ENDS_last)};
+    u.pcg = simd_uint4{r::PCG_MULTIPLIER, r::PCG_INCREMENT, r::PCG_WORD, r::PCG_OUT_SHIFT};
+    u.shift = simd_uint4{r::PCG_SHIFT, r::PCG_SHIFT_BASE, 0, 0};
+    return u;
 }
 
 Measure measure(const Picture& image, std::array<double, 4> rect, double above) {

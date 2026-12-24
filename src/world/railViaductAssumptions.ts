@@ -125,6 +125,51 @@ export const RAIL_GROUND_SMOOTH: Assumption<number> = {
   reason: "仮定。地形の 15 m 格子の凸凹を床版の高さに拾わないため",
 };
 
+// ---------- 盛土（railEmbankmentPlan.ts）: a ground track (2801) above the streets beside it ----------
+
+/**
+ * When a ground track (GSI 2801 通常部) is drawn as a track on an embankment (盛土), and how
+ * (railEmbankmentPlan.ts, rules E1–E3). All m.
+ * - rise: the formation over the street beside it (the drawn ground at the street) from which a
+ *   stretch is an embankment; fade: how far down the stretch carries on at its ends.
+ * - reach: how far out from the track the street level and the embankment's foot are looked for.
+ * - footTol: ground this little over the street level is the foot (where the DEM's ramp has come down).
+ * - kerbGap: how far the retaining wall keeps off a street's carriageway (the 歩道 in front of it).
+ * - minRun / gapFill: the shortest stretch drawn, the longest dip within one that is bridged.
+ * - lift: the formation over the highest drawn ground under the tracks (the terrain stays under it).
+ * - coping: the wall's top over the formation (笠木).
+ * - overtop: ground this much over the formation within reach of an outside means the tracks are at a
+ *   cliff's foot or in a cutting (the DEM's smoothing bled the slope onto them), not on an embankment.
+ */
+export const EMBANKMENT: Assumption<{
+  rise: number;
+  fade: number;
+  reach: number;
+  footTol: number;
+  kerbGap: number;
+  minRun: number;
+  gapFill: number;
+  lift: number;
+  coping: number;
+  overtop: number;
+}> = {
+  value: {
+    rise: 1.5,
+    fade: 0.5,
+    reach: 30,
+    footTol: 0.4,
+    kerbGap: 3,
+    minRun: 20,
+    gapFill: 15,
+    lift: 0.2,
+    coping: 0.4,
+    overtop: 1,
+  },
+  verified: false,
+  reason:
+    "仮定。rise 1.5 m は DEM の凸凹（5×5 中央値と平滑のあとで 0.5 m 前後）と区別でき、人の目の高さ近くで壁に見える高さ。reach 30 m は描いた地面の盛土の坂の幅（千葉駅東口で 15〜25 m）に余裕を見た。kerbGap 3 m は歩道 2〜2.5 m と路肩。overtop 1 m は崖下の線路（西日暮里〜田端）で平滑の滲みが施工基面を持ち上げ、反対側に 7〜8 m の壁が立ったのを除くため。実際の盛土の高さ・擁壁の位置は測っていない（千葉駅東口の描いた地面の断面だけ、2026-12-20）",
+};
+
 // ---------- 懸垂式モノレール（千葉都市モノレール）: the monorail style (railViaductStyles.ts) ----------
 
 /**

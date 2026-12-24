@@ -29,6 +29,21 @@ execute_process(COMMAND "${APP}" --replay "${dir}/logs/latest.jsonl" --logs "${d
     OUTPUT_FILE "${dir}/replay.jsonl" ERROR_FILE "${dir}/replay-log.stderr" COMMAND_ERROR_IS_FATAL ANY)
 check(response "${dir}/replay.jsonl")
 check_trace(replay-log)
+# The schema only checks the rows that were written; count the ledger's citation so that losing it fails.
+# drive.jsonl breaks one rule (the seat belt), which the spot books and cites at once.
+foreach(trace events replay-log)
+    file(STRINGS "${dir}/${trace}.jsonl" cited REGEX "\"event\":\"violation_cited\"" ENCODING UTF-8)
+    list(LENGTH cited citedCount)
+    if(NOT citedCount EQUAL 1)
+        message(FATAL_ERROR "${trace} must cite the one violation of drive.jsonl once, got ${citedCount}")
+    endif()
+    string(JSON citedBy GET "${cited}" by)
+    string(JSON citedId GET "${cited}" ticketId)
+    string(JSON citedTotal GET "${cited}" totalPoints)
+    if(NOT citedBy STREQUAL "spot" OR NOT citedId EQUAL 1 OR NOT citedTotal EQUAL 1)
+        message(FATAL_ERROR "${trace} cited the wrong record: ${cited}")
+    endif()
+endforeach()
 file(STRINGS "${dir}/events.jsonl" firstEvent LIMIT_COUNT 1)
 file(STRINGS "${dir}/replay-log.jsonl" origin REGEX "replay_validated")
 string(JSON originalId GET "${firstEvent}" traceId)
@@ -191,6 +206,38 @@ set(expected simulation_stopped ok unknown_path condition_timeout ok)
 list(LENGTH checks length)
 if(NOT length EQUAL 5)
     message(FATAL_ERROR "Missing condition results")
+endif()
+foreach(answer code IN ZIP_LISTS checks expected)
+    string(JSON actual GET "${answer}" ok)
+    if(actual)
+        set(reason ok)
+    else()
+        string(JSON reason GET "${answer}" error code)
+    endif()
+    if(NOT reason STREQUAL code)
+        message(FATAL_ERROR "Expected ${code}: ${answer}")
+    endif()
+endforeach()
+# 切符を見る is refused where 違反の記録's card would not offer it: away from 違反の記録 (wrong_screen),
+# and for a record that is not there (unknown_record), the screen left as it was.
+file(WRITE "${dir}/tickets.jsonl" [=[{"op":"start"}
+{"op":"action","name":"ticket","index":0}
+{"op":"action","name":"stats"}
+{"op":"action","name":"review"}
+{"op":"action","name":"ticket","index":0}
+{"op":"expect","path":"/screen","eq":"review"}
+]=])
+execute_process(COMMAND "${APP}" --script "${dir}/tickets.jsonl" --logs "${dir}/logs"
+    OUTPUT_FILE "${dir}/tickets-out.jsonl" ERROR_FILE "${dir}/tickets-log.stderr" RESULT_VARIABLE status)
+if(NOT status EQUAL 1)
+    message(FATAL_ERROR "Refused tickets must fail the batch")
+endif()
+check(response "${dir}/tickets-out.jsonl")
+file(STRINGS "${dir}/tickets-out.jsonl" checks ENCODING UTF-8)
+set(expected ok wrong_screen ok ok unknown_record ok)
+list(LENGTH checks length)
+if(NOT length EQUAL 6)
+    message(FATAL_ERROR "Missing ticket results")
 endif()
 foreach(answer code IN ZIP_LISTS checks expected)
     string(JSON actual GET "${answer}" ok)

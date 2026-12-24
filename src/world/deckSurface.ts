@@ -25,7 +25,9 @@ import porousNrmUrl from "../../assets/expressway/textures/porous_asphalt_nrm.pn
 import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
 import type { Node } from "../gpu";
 import { valueNoise } from "../render/shaderMath";
+import { groundWear, wornGround } from "./groundWear";
 import { StreetMaterial } from "./streetLights";
+import { weatheredColour } from "./streetWear";
 
 /**
  * The elevated deck's surfaces (expresswayDeck.ts): porous asphalt on the road, formed concrete on
@@ -155,11 +157,14 @@ export function createDeckMaterial(): StreetMaterial {
     .sub(0.5)
     .mul(0.16)
     .add(1);
-  const asphaltColour = asphaltTexel.rgb.mul(macro);
+  // Cracks, bitumen, oil and mended places lie by where the deck is (groundWear.ts).
+  const ground = groundWear();
+  const asphaltColour = wornGround(asphaltTexel.rgb.mul(macro), ground);
   const wear = texture(wearMap, P.xz.div(WEAR_TILE));
   // Paint: worn to the asphalt where the mask says (no lanes known here, so no wheel paths), with
   // dust in its texture.
-  const paintColour = mix(colour, asphaltColour, wear.r.mul(0.45)).mul(wear.g.mul(-0.12).add(1.04));
+  const rubbed = max(wear.r.mul(ground.age.mul(0.7).add(0.35)), ground.crack);
+  const paintColour = mix(colour, asphaltColour, rubbed).mul(wear.g.mul(-0.12).add(1.04));
 
   // Concrete: triplanar on world axes (a face's own axes would jump between the faces of a curve).
   const weights = pow(abs(N), vec3(4)).toVar();
@@ -186,16 +191,18 @@ export function createDeckMaterial(): StreetMaterial {
     .mul(isVertical)
     .mul(smoothstep(0.6, 1.2, faceHeight));
   const tint = select(code.lessThan(1.5), float(1), select(code.lessThan(2.5), float(0.82), float(0.96)));
-  const concreteColour = concreteTexel
+  const cast = concreteTexel
     .mul(tint)
     .mul(macro)
     .mul(float(1).sub(streak.mul(0.5)))
     .mul(float(1).sub(foot.mul(0.22)));
+  // The tile's streaks come back every 3.6 m; soot and rain by place do not (streetWear.ts).
+  const concreteColour = weatheredColour(cast, { dirt: 0.8, rust: 0, splash: false });
 
   const albedo = select(isRoad, asphaltColour, select(isPaint, paintColour, concreteColour));
 
   // Roughness from the packed blue channel.
-  const asphaltRough = asphaltNrm.b;
+  const asphaltRough = asphaltNrm.b.mul(ground.tar.mul(-0.35).add(1));
   const concreteRough = nX.b.mul(w.x).add(nZ.b.mul(w.z)).add(nY.b.mul(w.y));
   const paintRough = mix(float(0.62), asphaltRough, wear.r.mul(0.5));
   const roughness = select(isRoad, asphaltRough, select(isPaint, paintRough, concreteRough));

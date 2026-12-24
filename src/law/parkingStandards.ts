@@ -6,7 +6,7 @@ import type { Statute } from "./roadStandards";
  * src/world/kerbsideAssumptions.ts. 第44条第1項 was read in full in two municipal extracts of the Act,
  * 第45条 in a police handout that lists it by article and paragraph (knowledge/kerbside.md names them).
  *
- * Why main.ts's parkingPlace keeps its own 5 m: that is the judgement of the player's violations,
+ * Why main.ts's parkingPlace keeps its own 5 m (src/game/parkingLaw.ts): that is the judgement of the player's violations,
  * being reworked elsewhere; the figures are the same (tests/kerbside.test.ts).
  */
 
@@ -14,6 +14,12 @@ import type { Statute } from "./roadStandards";
 export const NO_STOPPING_NEAR: Statute<{ junction: number; crosswalk: number }> = {
   value: { junction: 5, crosswalk: 5 },
   source: "道路交通法 第44条第1項第2号・第3号",
+};
+
+/** 第44条第1項第6号: no stopping within this of either side of a 踏切 (from its edge, each way). */
+export const NO_STOPPING_LEVEL_CROSSING: Statute<number> = {
+  value: 10,
+  source: "道路交通法 第44条第1項第6号",
 };
 
 /** 第44条第1項第5号: within this of a bus stop's post, while its buses run. */
@@ -43,6 +49,7 @@ export const NO_PARKING_CODES: Statute<readonly number[]> = {
 
 export const PARKING_STANDARDS: Readonly<Record<string, Statute<unknown>>> = {
   NO_STOPPING_NEAR,
+  NO_STOPPING_LEVEL_CROSSING,
   NO_STOPPING_BUS_STOP,
   NO_PARKING_HYDRANT,
   ROOM_ON_THE_RIGHT,

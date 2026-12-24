@@ -9,6 +9,23 @@ const STOOD_KMH = 3;
 /** How long ago (ms) and how near the line's middle (m) the stop still counts. */
 const STOOD_MS = 15000;
 const STOOD_M = 12;
+/** Cool-downs of the two bookings (ms): 信号無視 (either kind) and 指定場所一時不停止等. */
+export const RED_LIGHT_COOLDOWN_MS = 10000;
+export const STOP_SIGN_COOLDOWN_MS = 10000;
+
+/** The car heads along the line's street within this of it (the dot of the two), or the line is not its. */
+const LINE_ALIGN = 0.7;
+
+/**
+ * Whether a 止まれ line crossed is the car's: a line of a side street can reach over the wide road it
+ * meets, and driving on along that road over it is no 不停止 (渋谷, a 都道 25 m wide, 2026-12-22).
+ */
+function isForCar(ap: Approach, ctx: RuleContext): boolean {
+  const align = ctx.forward.x * ap.travel.x + ctx.forward.z * ap.travel.z;
+  if (align < LINE_ALIGN) return false;
+  const isOnAnother = ctx.road !== null && ctx.road.seg !== ap.seg;
+  return !isOnAnother || Math.abs(ctx.align) < align + 0.05;
+}
 
 /**
  * Signals and 一時停止, judged when the car crosses a stop line heading into the junction:
@@ -26,7 +43,7 @@ export class StopLineRule implements Rule {
 
   constructor(private readonly control: Pick<TrafficControl, "crossed" | "permits" | "permitsBefore">) {
     this.check = new SignalViolationCheck(control, (_now, kind: SignalViolationKind) =>
-      this.sink?.push(violation(VIOLATIONS[kind], 10000)),
+      this.sink?.push(violation(VIOLATIONS[kind], RED_LIGHT_COOLDOWN_MS)),
     );
   }
 
@@ -55,9 +72,9 @@ export class StopLineRule implements Rule {
       const crossed = this.control.crossed(prev, car);
       this.check.step(crossed, prev, car, ctx.forward, now, hasStoppedAt);
       for (const ap of crossed) {
-        if (ap.kind !== "stop") continue;
+        if (ap.kind !== "stop" || !isForCar(ap, ctx)) continue;
         if (hasStoppedAt(ap)) out.push({ type: "praise", what: "fullStop" });
-        else out.push(violation(VIOLATIONS.stopSign, 10000));
+        else out.push(violation(VIOLATIONS.stopSign, STOP_SIGN_COOLDOWN_MS));
       }
     } finally {
       this.sink = null;

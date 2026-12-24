@@ -479,28 +479,13 @@ class Siting {
             const auto& road = city.graph.roads[spot->step.edge];
             const auto travel = road.direction(spot->step.sign), out = left(travel);
             const auto p = spot->p;
-            const float half = road.width * .5f, lanes = road.laneSpan() * .5f;
-            const float drawn = city.kerbAcross(p, out, half, lanes, 0, 0);
-            const float offset = city.kerbAcross(p, out, half, lanes, GUIDE_POLE_KERB, GUIDE_POLE_KERB);
-            const auto measured = p + out * offset;
-            // As in guidePoleSpot, the width fallback must pass the same lane test.
-            const bool useWidth = city.roadGap(measured) < LANE_CLEAR;
-            const float across = useWidth ? half + GUIDE_POLE_KERB : offset;
-            const auto pole = p + out * across;
-            if (city.roadGap(pole) < LANE_CLEAR)
+            const auto foot = kerbFoot(city, road, p, out);
+            if (!foot)
                 continue;
-            const bool onWalk = city.onSidewalk(pole);
-            const bool kerb = onWalk && city.onSidewalk(p + out * (drawn + .015f)) &&
-                              !city.onSidewalk(p + out * (drawn - .015f));
-            const bool displaced = kerb && std::abs(across - drawn - GUIDE_POLE_KERB) > .025f;
-            if (displaced)
-                continue;
-            const auto base =
-                city.surfaceHeight(pole) + (onWalk ? Kerbs::roadLift + city.kerbs.height(pole) : 0);
-            GuideBoard board{pole, travel, p, target, base, before, across - (kerb ? drawn : half), kerb, {}};
+            GuideBoard board{foot->p, travel, p, target, foot->base, before, foot->setback, foot->kerb, {}};
             if (!free(board, other))
                 continue;
-            if (kerb)
+            if (board.kerb)
                 return board;
             if (!fallback)
                 fallback = board;
@@ -509,6 +494,31 @@ class Siting {
     }
 };
 } // namespace
+float footHeight(const City& city, Point p) {
+    return city.surfaceHeight(p) + (city.onSidewalk(p) ? Kerbs::roadLift + city.kerbs.height(p) : 0);
+}
+std::optional<KerbFoot> kerbFoot(const City& city, const Road& road, Point p, Point out) {
+    const float half = road.width * .5f, lanes = road.laneSpan() * .5f;
+    const float drawn = city.kerbAcross(p, out, half, lanes, 0, 0);
+    const float offset = city.kerbAcross(p, out, half, lanes, GUIDE_POLE_KERB, GUIDE_POLE_KERB);
+    const auto measured = p + out * offset;
+    // As in guidePoleSpot, the width fallback must pass the same lane test.
+    const bool useWidth = city.roadGap(measured) < LANE_CLEAR;
+    const float across = useWidth ? half + GUIDE_POLE_KERB : offset;
+    const auto pole = p + out * across;
+    if (city.roadGap(pole) < LANE_CLEAR)
+        return {};
+    // kerbAcross finds the kerb to a sixteenth of its step. Why not a nearer look at 1.5 cm: a sixteenth is
+    // 1.56 cm, and a kerb in the last hair of it read as none, so its pole was measured from the road's
+    // nominal width (0.2 m inside it on 大名小路, 35.67995, 139.76397).
+    constexpr float beside = rules::SCAN_STEP / 16 + .004f;
+    const bool kerb = city.onSidewalk(pole) && city.onSidewalk(p + out * (drawn + beside)) &&
+                      !city.onSidewalk(p + out * (drawn - beside));
+    const bool displaced = kerb && std::abs(across - drawn - GUIDE_POLE_KERB) > .025f;
+    if (displaced)
+        return {};
+    return KerbFoot{pole, footHeight(city, pole), across - (kerb ? drawn : half), kerb};
+}
 vector<GuideBoard> planGuides(const City& city, const Catalog& catalog, const PoleCheck& clear) {
     const auto& graph = city.graph;
     vector<vector<int>> controlled(graph.signals.size());

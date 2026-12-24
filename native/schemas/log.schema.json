@@ -4,6 +4,308 @@
   "type": "object",
   "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
   "properties": {
+    "distanceM": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Metres driven today, rounded (day_end); nav_notice, nav_notice_said: how far ahead the notice is, rounded."
+    },
+    "violations": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Violations booked today (day_end)."
+    },
+    "caught": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of today's violations, those 検挙 (day_end), the 出頭通知書 delivered at its end among them."
+    },
+    "notices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "出頭通知書 that came by post at the day's end (day_end)."
+    },
+    "records": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "pursuit_end: the records of the case. 違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn), on the 交通切符 drawn (ticket_drawn) or whose screen was kept (violation_shot)."
+    },
+    "red": {
+      "type": "boolean",
+      "description": "交通切符 drawn as a 赤切符 (a criminal record among them), else a 青切符 (ticket_drawn)."
+    },
+    "skippedRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Records of the saved history this build could not read whole: not shown, but written back as they were at the next save (violations_loaded)."
+    },
+    "unreadableRecords": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rows of the saved history this build could not read, written back unchanged beside its records (violations_saved)."
+    },
+    "drawUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Microseconds the extra draw of the frame with its readback took, before it was scaled and encoded (violation_shot)."
+    },
+    "movedTo": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The name the unreadable history file was moved aside to, beside it, before the history started afresh (violations_unreadable)."
+    },
+    "sanction": {
+      "enum": ["none", "suspension", "revocation"],
+      "description": "The 行政処分 the day's 累積点数 came to (day_end, day_end_drawn)."
+    },
+    "mail": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "minItems": 1,
+      "description": "day_end_drawn: the post's lines as drawn (a 出頭通知書 each with how it was found, the 行政処分's notice, or nothing came)."
+    },
+    "suspendedDays": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Days of suspension to serve once the 行政処分 is carried out (sanction)."
+    },
+    "course": {
+      "type": "boolean",
+      "description": "Whether the 停止処分者講習 shortened the suspension (sanction)."
+    },
+    "prior": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "前歴 after the 行政処分 was carried out (sanction)."
+    },
+    "judged": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Places of the made-up chains judged round the City's centre (chain_spots_placed)."
+    },
+    "built": {
+      "type": "object",
+      "properties": {
+        "front": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pole": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "canopy": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["front", "pole", "canopy"],
+      "additionalProperties": false,
+      "description": "Made-up chains' places by what stands there: a store front or a station's band, a pole sign, a canopy."
+    },
+    "skippedSpots": {
+      "type": "object",
+      "properties": {
+        "no-street": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-ground": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "far": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "no-room": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "covered": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["no-street", "no-ground", "far", "no-room", "covered"],
+      "additionalProperties": false,
+      "description": "Made-up chains' places left with nothing, by the reason (chainSpotsPlan.ts SkipReason)."
+    },
+    "solids": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Parts of the made-up chains' fronts that cars hit, each walled."
+    },
+    "guardMoved": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Mac's foot guard refused at every place the Web's rules allow, stood farther off the street or into the lot (chain_spots_placed)."
+    },
+    "guardDropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Made-up chains' pole signs the Web's rules let stand that the Mac's foot guard left with no place (chain_spots_placed)."
+    },
+    "roofsRead": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Roofs whose outline the rooftops read from their faces (rooftops_planned)."
+    },
+    "roofsPlanned": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Roofs that carry anything, a パラペット at least (rooftops_planned)."
+    },
+    "roofTwins": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (rooftops_planned)."
+    },
+    "roofParts": {
+      "type": "object",
+      "properties": {
+        "stair": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "machine": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tank": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cubicle": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acLarge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acSmall": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cooling": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "billboard": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rail": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "parapet": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "stair",
+        "machine",
+        "tank",
+        "cubicle",
+        "acLarge",
+        "acSmall",
+        "cooling",
+        "billboard",
+        "rail",
+        "parapet"
+      ],
+      "additionalProperties": false,
+      "description": "The 屋上の設備 planned within each part's reach of the City's centre and its move on, by part (rooftops_planned)."
+    },
+    "roofPartsHidden": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the parts that would stand in or under an expressway deck or a railway and are not drawn (rooftops_planned)."
+    },
+    "signedBuildings": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the 袖看板 rule gave signs that hang at least one column (signboards_placed)."
+    },
+    "signColumns": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 hung round the City's centre (signboards_placed)."
+    },
+    "signPanels": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 hung round the City's centre, one a storey (signboards_placed)."
+    },
+    "signPanelsLit": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs whose shop is open at the City's hour, lit from inside at night (signboards_placed)."
+    },
+    "signsDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "袖看板 baked into the scene's chunks, each with its shop's face (signboards_drawn)."
+    },
+    "signsLitDrawn": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Of them, the signs drawn lit from inside at night, their shop open at the City's hour (signboards_drawn)."
+    },
+    "signVertices": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Vertices the 袖看板 and their arms add to the scene's chunks (signboards_drawn)."
+    },
+    "signSkipped": {
+      "type": "object",
+      "properties": {
+        "no-street": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "furniture": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wires": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["no-street", "narrow", "carriageway", "furniture", "wires", "deck"],
+      "additionalProperties": false,
+      "description": "Buildings that got fewer columns of 袖看板 than their rule asked for, by the last reason met (signboardPlan.ts SignSkip; signboards_placed)."
+    },
+    "signHidden": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Columns of 袖看板 left out because a neighbouring building stands where the sign reaches (the Mac's own guard; signboards_placed)."
+    },
+    "signTwins": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings left out as a second copy of one with the same seed, as two tiles may hold it (signboards_placed)."
+    },
+    "signOpenWalls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Buildings the rule gave 袖看板 left out because their walls do not close into rings turned outwards (signWalls isClosed; the Mac's walls are the vertical faces' feet; signboards_placed)."
+    },
     "ts": {
       "type": "string",
       "format": "date-time"
@@ -69,6 +371,36 @@
     "gameTime": {
       "type": "number"
     },
+    "graphics": {
+      "type": "object",
+      "description": "画質 after the change, as configure graphics and state.options.graphics write it: preset (or custom) and the Mac's rows",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "trafficDensity": {
+      "type": "string",
+      "minLength": 1,
+      "description": "画質 › 車と歩行者の数 the traffic was spawned at (graphics.ts's traffic row: many, normal, few; traffic_spawned)"
+    },
+    "carShare": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "The share of the Mac's car caps the spawn used: device.ts TRAFFIC maxAiCars over normal's. A reset spawns up to 62 at a share of at most 1 (many spawns normal's 62 and tick tops it up), tick keeps 60 at the full share (traffic_spawned)"
+    },
+    "peopleShare": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The share of the Mac's pedestrian caps (52 on the crossings, 95 filled, 65 kept) the spawn used: device.ts TRAFFIC crowdScale over normal's (traffic_spawned)"
+    },
+    "changed": {
+      "type": "string",
+      "description": "The 画質 rows that changed, comma-separated (graphics_changed)"
+    },
+    "restart": {
+      "type": "boolean",
+      "description": "Whether a row that applies on the next launch now differs from the launch's (graphics_changed)"
+    },
     "from": {
       "type": "number"
     },
@@ -86,6 +418,24 @@
       "minimum": 0,
       "description": "Relative speed towards the contact plane before the impulse, in metres per second."
     },
+    "accident": {
+      "type": "boolean",
+      "description": "Whether the blow is the driver's accident by its speeds (AccidentLaw.hpp), booked or not."
+    },
+    "struck": {
+      "enum": ["vehicle", "building", "post", "ground"],
+      "description": "What the car struck when it was not a person, as the accident rules tell them apart."
+    },
+    "speedAfter": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Forward speed left after the blow, in metres per second."
+    },
+    "victimMps": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Speed the blow gave the person struck, in metres per second."
+    },
     "impulseNs": {
       "type": "number",
       "minimum": 0,
@@ -96,6 +446,19 @@
     },
     "length": {
       "type": "number"
+    },
+    "constraint": {
+      "description": "police_off_duty: what last set the unit's car's speed in the traffic (Traffic::Driver::constraint: route, traffic for a car, walker or wall in its way, player, held, ...).",
+      "type": "string"
+    },
+    "planned": {
+      "description": "police_route: the route reaches the street to patrol to and can be driven (or, with followed, the unit's own road ahead is long enough to drive); false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later. On a road off the ground (a deck, an underpass) a false is followed by a followed route along that road.",
+      "type": "boolean"
+    },
+    "followed": {
+      "description": "police_route: the route is the unit's own road ahead on its layer (Police::driveAlong), taken where no street to patrol to could be planned from a road off the ground; absent for a way to a street.",
+      "type": "boolean",
+      "const": true
     },
     "steps": {
       "type": "integer"
@@ -126,6 +489,98 @@
     "target": {
       "type": "string"
     },
+    "place": {
+      "type": "string",
+      "description": "The place a warp goes to, by name."
+    },
+    "landing": {
+      "enum": ["street", "deck", "approach", "connector", "ramp", "main"],
+      "description": "How a warp put the car: on a street, on an expressway spot's deck, on the street before an entrance's ramp, on the ramp's way in from the street, on the ramp, or on the main line when the ramp was not found."
+    },
+    "lane": {
+      "description": "warp_landed: the side of the road it landed in; orbis_fired: the lane photographed, 0 by the kerb.",
+      "anyOf": [{ "enum": ["left", "right"] }, { "type": "integer", "minimum": 0 }]
+    },
+    "xid": {
+      "type": "string",
+      "pattern": "^[0-9]+:[0-9]+$",
+      "description": "An expressway chunk (run:k)."
+    },
+    "run": {
+      "type": "string",
+      "pattern": "^[0-9]+$",
+      "description": "An expressway run (its OSM way id)."
+    },
+    "end": {
+      "enum": ["start", "end"],
+      "description": "Which end of the run: an entrance ramp's start or an exit ramp's end."
+    },
+    "paving": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Blocks of the 立入防止カラー舗装 at an entrance's mouth (entrance_marks_planned)."
+    },
+    "roadText": {
+      "type": "boolean",
+      "description": "Whether 「ETC」 is on the lane before an entrance's gate (entrance_marks_planned)."
+    },
+    "boards": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2,
+      "description": "Boards on the walls at an entrance's mouth (entrance_marks_planned)."
+    },
+    "gate": {
+      "type": "boolean",
+      "description": "Whether an ETC gate stands on the entrance's ramp (entrance_marks_planned)."
+    },
+    "open": {
+      "type": "boolean",
+      "description": "The bar of the gate on `run`'s ramp: true as it leaves its rest for a car, false as it comes back to it (gate_bar)."
+    },
+    "before": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Metres back from the ramp's mouth along the street to a 103-A or 104 (entrance_board_placed)."
+    },
+    "sightClear": {
+      "type": "boolean",
+      "description": "Whether no post, lamp or utility pole stands before the board in its drivers' sight (entrance_board_placed)."
+    },
+    "atBooth": {
+      "type": "boolean",
+      "description": "The gate stands at an OSM 料金所 on the ramp, not in the assumed range (entrance_marks_planned)."
+    },
+    "d": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres up the ramp from its mouth to the gate (entrance_marks_planned)."
+    },
+    "feet": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Ramp ground ends within the loaded streets (ramps_joined)."
+    },
+    "ahead": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to a street the way out of the ramp crosses or meets within 45 degrees."
+    },
+    "inside": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to a street crossing the ramp inside its foot."
+    },
+    "steep": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet joined to the nearest street ahead by a turn of more than 45 degrees."
+    },
+    "unattached": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Feet left a dead end: no street ahead in reach at their height."
+    },
     "limit": {
       "type": "number"
     },
@@ -141,6 +596,40 @@
     "loaded": { "type": "integer", "minimum": 0 },
     "visible": { "type": "integer", "minimum": 0 },
     "failed": { "type": "integer", "minimum": 0 },
+    "decodeUs": {
+      "type": "integer",
+      "description": "The web's streets (--no-web-roads: none): the script's time to decode the GSI and PLATEAU road tiles."
+    },
+    "computeUs": {
+      "type": "integer",
+      "description": "The web's streets (--no-web-roads: none): computeRoadNetwork's time."
+    },
+    "plansUs": {
+      "type": "integer",
+      "description": "The web's streets (--no-web-roads: none): the time of the painted lines' plans and of the streets' answer."
+    },
+    "textBytes": {
+      "type": "integer",
+      "description": "The web's streets (--no-web-roads: none): the length of the JSON text the script answered with."
+    },
+    "raised": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The web's streets (--no-web-roads: none): streets of the web left out because the native street bridges have them."
+    },
+    "openEnds": {
+      "type": "array",
+      "description": "The web's streets (--no-web-roads: none): where a native street reaches the web's tiles and no street of the web answers it (x, z).",
+      "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 }
+    },
+    "footprintBefore": {
+      "type": "integer",
+      "description": "The process's memory (phys_footprint) before the web's road computation."
+    },
+    "footprintAfter": {
+      "type": "integer",
+      "description": "The same after it, with the script's context released."
+    },
     "tile": { "type": "string", "description": "A map tile as z/x/y." },
     "bonus": {
       "type": "number"
@@ -208,9 +697,135 @@
       "required": ["active", "radial", "swing", "focus"],
       "additionalProperties": false
     },
+    "flare": {
+      "type": "object",
+      "description": "画質 › レンズフレア on the compared frame (optics::describe, from the CPU's values)",
+      "properties": {
+        "inView": {
+          "type": "boolean"
+        },
+        "sunUv": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "number"
+          }
+        },
+        "cap": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ghosts": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": ["inView", "sunUv", "cap", "ghosts"],
+      "additionalProperties": false
+    },
+    "sunSeen": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "description": "The share of the sun's disc the sunProbe pass measured, direct and Metal 4"
+    },
     "nightGain": {
       "type": "number",
-      "description": "Mean display luma added by the bloom at night (high minus off)"
+      "description": "Mean display luma added by the bloom at night (high minus off, the lens flare off)"
+    },
+    "flareSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the morning sun's disc measured from 150 m above the car with the sun at the upper left"
+    },
+    "flareHidden": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The same from the foot of the tallest building near the car, looking at the sun through it"
+    },
+    "flareGain": {
+      "type": "number",
+      "description": "Mean display luma the lens flare adds where its large hexagonal ghost lies, across the centre from the sun"
+    },
+    "flareHiddenChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the lens flare makes with the sun behind the building"
+    },
+    "flareBehindChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same with the sun behind the eye"
+    },
+    "flareBlinkSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the sun behind the building, after the open sun was read whole"
+    },
+    "flareBlinkExpected": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "That reading as lensFlare.ts settles it: the open reading moved flareSettle(1/60) of the way to the hidden one"
+    },
+    "flareBlinkChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change (1/255 steps) the settled flare makes on that frame: it is still drawn"
+    },
+    "flareSwapSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The settled reading of one 60 Hz frame of the open sun right after the same scene was set again: setScene keeps the reading"
+    },
+    "flareSeatSeen": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The share of the sun's disc measured from the driver's seat facing the morning sun, the car lifted 150 m clear of the buildings"
+    },
+    "flareSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes on the instruments from the driver's seat facing the sun"
+    },
+    "flareSeatStreetChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes anywhere in that view (the street through the glass)"
+    },
+    "ghostNightGain": {
+      "type": "number",
+      "description": "Mean display luma the lamps' ghosts add at night (the lens flare on minus off)"
+    },
+    "ghostNightChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make at night from the chase view"
+    },
+    "ghostSeatChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make on the instruments from the driver's seat at night"
+    },
+    "ghostWallChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lamps' ghosts make facing the lit wall of the tallest building near the car at night"
+    },
+    "ghostDayChange": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The largest channel change the lens flare makes by day with the sun out of view"
     },
     "dayGain": {
       "type": "number",
@@ -269,6 +884,115 @@
     },
     "kmh": {
       "type": "number"
+    },
+    "ticketId": {
+      "description": "violation, violation_cited, violation_noticed, pursuit_dangerous_injury: the ledger's id of the record, 1 on from the first of the run.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "ticketStatus": {
+      "description": "violation: the ledger's status as it was recorded (src/game/traffic.ts ViolationStatus).",
+      "enum": ["uncaught", "caught", "notice"]
+    },
+    "by": {
+      "description": "violation_cited, violation_noticed: who caught it (traffic.ts Detector); spot is the Mac's own, caught as committed while no patrol is on the road.",
+      "enum": ["none", "spot", "patrol", "accident", "parking", "orbis", "orbisPortable"]
+    },
+    "via": {
+      "description": "violation_cited: on the spot, or by the post a 出頭通知書 came with.",
+      "enum": ["spot", "post"]
+    },
+    "totalPoints": {
+      "description": "violation_cited: the points caught so far, this one included; stop_ticket: the points caught once the case was ticketed.",
+      "type": "integer"
+    },
+    "ticketIds": {
+      "description": "patrol_pursuit, pursuit_begin: what the unit saw; pursuit_end, stop_begin, stop_ticket, pursuit_identified: the case's records; pursuit_criminal: the records it made criminal (the ledger's ids).",
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1
+      }
+    },
+    "article67": {
+      "description": "pursuit_begin: a 第67条 stop (the unit saw the car driven while the licence is suspended).",
+      "type": "boolean"
+    },
+    "pursuitStage": {
+      "description": "pursuit_stage: the stage reached; pursuit_end: the stage it ended at (pursuitEscalation.ts PursuitStage).",
+      "enum": [1, 2, 3]
+    },
+    "backupUnits": {
+      "description": "pursuit_stage at stage 2: the units the 緊急配備 called in (at most MANHUNT_UNITS; fewer where no spot was clear or had a route).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "aheadM": {
+      "description": "pursuit_checkpoint: metres along the streets from the car to the 検問 set up at stage 3 (CHECKPOINT_AHEAD of pursuitDirector.ts, plus its margin).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "laterKind": {
+      "description": "pursuit_identified: what the identified driver's case comes to (pursuitLaw.ts laterDisposal): a visit and a summons, or an arrest.",
+      "enum": ["laterArrest", "laterVisit"]
+    },
+    "pursuitEnd": {
+      "description": "pursuit_end, stop_begin: how the pursuit ended (pursuitEscalation.ts PursuitEnd).",
+      "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
+    },
+    "fled": {
+      "description": "pursuit_end: the driver did not stop when called.",
+      "type": "boolean"
+    },
+    "why": {
+      "description": "pursuit_criminal: the procedure.* text of i18n/ja.ts the records left the 反則金 procedure by.",
+      "enum": ["procedure.fled", "procedure.unlicensed"]
+    },
+    "item": {
+      "description": "pursuit_dangerous_injury: 自動車運転死傷処罰法 第2条's item (4: the numeric high speed, 10: a red signal).",
+      "enum": [4, 10]
+    },
+    "deliberate": {
+      "description": "pursuit_unit_hit: judged a ram on purpose (pursuitLaw.ts isDeliberateRam).",
+      "type": "boolean"
+    },
+    "speedKmh": {
+      "description": "pursuit_unit_hit: the player's car going into the blow (km/h, rounded); orbis_fired: the speed photographed, rounded.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "disposal": {
+      "description": "stop_begin, stop_ticket, stop_end: what the case comes to (pursuitLaw.ts Disposal: 青切符, 赤切符, 任意同行, 逮捕).",
+      "enum": ["blue", "red", "voluntary", "arrest"]
+    },
+    "safe": {
+      "description": "stop_begin: stopped safely, at the kerb, in the left lane (trafficStop.ts judgePullOver).",
+      "type": "boolean"
+    },
+    "stop": {
+      "description": "pursuit_overlap: a roadside stop was on beside the pursuit, which was dropped (pursuitDirector.ts update).",
+      "type": "boolean"
+    },
+    "issues": {
+      "description": "stop_begin: what was wrong with where the car stopped (trafficStop.ts StopIssue).",
+      "type": "array",
+      "items": {
+        "enum": ["junction", "crossing", "noStopping", "notAtKerb", "rightLane"]
+      }
+    },
+    "unitId": {
+      "description": "police_spawn, police_route, police_off_duty, pursuit_checkpoint (the patrol car across the lane): the police unit, its car's id in the traffic (inspect's id, state police.units[].id).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "unitKind": {
+      "description": "police_spawn, police_route, police_off_duty, patrol_pursuit, pursuit_begin, pursuit_unit_hit: パトカー, 覆面パトカー or 白バイ (policePatrol.ts PatrolKind).",
+      "enum": ["patrol", "unmarked", "shirobai"]
+    },
+    "gapM": {
+      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put.",
+      "type": "number",
+      "minimum": 0
     },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
@@ -345,6 +1069,17 @@
       "minimum": 0,
       "description": "Species named in data/trees/meta.json."
     },
+    "treesDressed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Street trees whose leaves of the day were worked out for a renderer's frame slot (tree_dresses)."
+    },
+    "dayOfYear": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 364,
+      "description": "Days since 1 January, 29 February counting as 1 March (season::dayOfYear)."
+    },
     "unknown": {
       "type": "integer",
       "minimum": 0,
@@ -361,6 +1096,10 @@
     "vectors": {
       "type": "integer"
     },
+    "poleRoads": {
+      "type": "integer",
+      "description": "PLATEAU road tiles over the inner 5x5 the utility poles read the carriageway from (survey_loaded)."
+    },
     "dem": {
       "type": "integer"
     },
@@ -369,6 +1108,11 @@
     },
     "samples": {
       "type": "integer"
+    },
+    "shadowMap": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "The side of the sun's shadow map in texels, 画質 › 影 (shadow_map_ready)"
     },
     "noon": {
       "type": "number"
@@ -458,6 +1202,331 @@
     "durationUs": {
       "type": "integer"
     },
+    "buttons": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Toolbar buttons drawn anew (toolbar_drawn)."
+    },
+    "wide": {
+      "type": "boolean",
+      "description": "Whether the toolbar shows every button in the wide columns (toolbar_drawn)."
+    },
+    "seal": {
+      "type": "string",
+      "description": "The 判子's large word (stamp_drawn)."
+    },
+    "severe": {
+      "type": "boolean",
+      "description": "Whether the 判子 is the severe one, larger and longer on screen (stamp_drawn)."
+    },
+    "slots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots laid out (one quad each)."
+    },
+    "dropped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots that did not fit the buffer (MAX_SLOTS)."
+    },
+    "unplaced": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' places within reach without known ground."
+    },
+    "decks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' paths along the expressway's decks (the streets' are paths − decks)."
+    },
+    "reachM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Metres from the player the far lights are drawn to (the slots reach REBUILD_M beyond)."
+    },
+    "paths": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' roads and decks: those read (far_paths_read), or whose box comes within reach (far_lights_laid)."
+    },
+    "bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot)."
+    },
+    "style": {
+      "enum": ["none", "photo", "plateau", "pattern"],
+      "description": "The aerial photo's style on the city's ground (imagery_loaded, imagery_failed, ground_settled, ground_streamed)."
+    },
+    "missing": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "An aerial photo chunk's tiles that could not be had: the backing grey shows there (imagery_loaded)."
+    },
+    "eastRed": {
+      "type": "number",
+      "description": "Mean red of the aerial pattern's east part of a chunk seen from above (ground_verified)"
+    },
+    "westRed": { "type": "number", "description": "The same of its west part" },
+    "southGreen": { "type": "number", "description": "Mean green of its south part" },
+    "northGreen": { "type": "number", "description": "The same of its north part" },
+    "plainWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "A frame's executions and draws without the aerial photo (ground_verified)"
+    },
+    "laidWork": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same on the next frame with its pattern: more, the reflections' cube drawn again"
+    },
+    "plainLuma": {
+      "type": "number",
+      "description": "Mean luma of the view without the aerial photo (ground_verified)"
+    },
+    "laidLuma": { "type": "number", "description": "The same with its pattern" },
+    "asked": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Aerial photo chunks the layer asked for while settling before a picture (ground_settled), or in the desktop's spell of loading in the background (ground_streamed)."
+    },
+    "uploadUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Time the renderer took to make the aerial photo chunks' textures of a spell of loading (ground_streamed)."
+    },
+    "photosFailed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's photos that could not be had: their land is grey (far_ground_ready)."
+    },
+    "tilesFailed": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's height tiles that could not be had or a recording lacks (far_ground_skipped)."
+    },
+    "groundDayLuma": {
+      "type": "number",
+      "description": "Mean display luma of the far ground 2 to 8 km off by day (far_ground_verified)"
+    },
+    "groundFogLuma": {
+      "type": "number",
+      "description": "The same band without the far ground: the old fog"
+    },
+    "groundWarmth": {
+      "type": "number",
+      "description": "Red over blue of that band at night with the far ground's glow"
+    },
+    "groundSkyWarmth": {
+      "type": "number",
+      "description": "The same without it"
+    },
+    "groundNightLuma": {
+      "type": "number",
+      "description": "Mean display luma of that band at night"
+    },
+    "groundDayStep": {
+      "type": "number",
+      "description": "Difference of display luma just under and just over the horizon by day"
+    },
+    "groundNightStep": {
+      "type": "number",
+      "description": "The same at night"
+    },
+    "groundWheelsApart": {
+      "type": "number",
+      "description": "Difference of mean display luma straight down on the city's own ground from 40 m, with and without the far ground"
+    },
+    "groundSeatChanged": {
+      "type": "integer",
+      "description": "Pixels of the instruments the far ground changes"
+    },
+    "groundWindscreenChanged": {
+      "type": "integer",
+      "description": "Pixels of the whole picture from the driver's seat it changes"
+    },
+    "farGroundTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far ground's tiles Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarGroundTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
+    "farSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarSkylineTiles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
+    "cacheBytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's tiles kept between gatherings, by their bytes (far_skyline_ready)"
+    },
+    "wards": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The municipalities whose PLATEAU tileset comes within the far skyline's radius"
+    },
+    "wardsSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Those of them (and of the prefectures' roots) not to be had: a recording without them, a failure"
+    },
+    "tilesSkipped": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The far skyline's coarse tiles chosen that a recording lacks or that failed"
+    },
+    "skylineDayPixels": {
+      "type": "integer",
+      "description": "Pixels the made-up far skyline changes by day, from 150 m over the car (far_skyline_verified)"
+    },
+    "skylineDayContrast": {
+      "type": "number",
+      "description": "Their mean change of display luma"
+    },
+    "skylineTopContrast": {
+      "type": "number",
+      "description": "The same over the upper quarter of their rows: the towers' tops"
+    },
+    "skylineFootContrast": {
+      "type": "number",
+      "description": "The same over the lower quarter: their feet, deeper in the haze"
+    },
+    "skylineNightPixels": {
+      "type": "integer",
+      "description": "Pixels it changes at night"
+    },
+    "skylineNightLuma": {
+      "type": "number",
+      "description": "Their mean display luma at night"
+    },
+    "skylineNightSkyLuma": {
+      "type": "number",
+      "description": "The same pixels' without the skyline"
+    },
+    "skylineNightWarmth": {
+      "type": "number",
+      "description": "Red over blue of them at night (the offices' lamps are near white)"
+    },
+    "skylinePanedLight": {
+      "type": "number",
+      "description": "Exposed linear light the made-up towers' windows add per pixel (21:15 against 3:30), close in (8°, 960 × 600) where their panes are lit one by one"
+    },
+    "skylineStoreyedLight": {
+      "type": "number",
+      "description": "The same view's at 120 × 75, where a storey is under a pixel and lit as its share"
+    },
+    "skylinePaneToShare": {
+      "type": "number",
+      "description": "skylinePanedLight over skylineStoreyedLight: about 1 where the panes average to their share"
+    },
+    "skylineNightAdded": {
+      "type": "number",
+      "description": "Exposed linear light the made-up towers' windows add over the 50° view at night (21:15 against 3:30), per pixel the towers change"
+    },
+    "skylineNearAllLight": {
+      "type": "number",
+      "description": "The light a made-up tower's windows add per pixel as the city's own building, whole in a 120 × 75 view (a storey and a pane under a pixel, lit at its share)"
+    },
+    "skylineFarAllLight": {
+      "type": "number",
+      "description": "skylineNearAllLight's, with the tower on the far skyline instead"
+    },
+    "skylineNearToFar": {
+      "type": "number",
+      "description": "skylineNearAllLight over skylineFarAllLight: about 1 where the far copy is as lit as the near one"
+    },
+    "skylineNearWholeLight": {
+      "type": "number",
+      "description": "Exposed linear light a made-up tower's windows add per pixel as the city's own building, 21:15 against 3:30, 1.2 km off in a 2.9° view at 960 × 600 (a pane some 32 pixels, the window mask's 2nd mip level)"
+    },
+    "skylineNearQuarterLight": {
+      "type": "number",
+      "description": "The same at 240 × 150 (a pane 8 pixels, the window mask's 4th mip level)"
+    },
+    "skylineNearSmallLight": {
+      "type": "number",
+      "description": "The same at 120 × 75 (a pane 4 pixels, the window mask's 5th mip level, the panes' fade not yet begun)"
+    },
+    "skylineNearQuarterKept": {
+      "type": "number",
+      "description": "skylineNearQuarterLight over skylineNearWholeLight"
+    },
+    "skylineNearKept": {
+      "type": "number",
+      "description": "skylineNearSmallLight over skylineNearWholeLight: about 1 where the city's walls keep their light per pixel as they shrink"
+    },
+    "farLightSlots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Far lights' slots Metal 4 drew in the compared frame (renderer_comparison)"
+    },
+    "directFarLightSlots": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "The same, drawn directly"
+    },
+    "farGain": {
+      "type": "number",
+      "description": "Mean display luma the far lights at 遠 add under the horizon at night (far_lights_verified)"
+    },
+    "farNearGain": {
+      "type": "number",
+      "description": "The same at 近 (3.5 km)"
+    },
+    "farBrightGain": {
+      "type": "number",
+      "description": "Share of that band's pixels the far lights at 遠 lift to a display value of 0.5 or more"
+    },
+    "farRainShare": {
+      "type": "number",
+      "description": "What 遠 adds to that band in the rain over what it adds on a clear night (the haze)"
+    },
+    "farLeftWhiteness": {
+      "type": "number",
+      "description": "Blue over red of what the lights add to the left half of a two-way road ahead (tail lamps: low)"
+    },
+    "farRightWhiteness": {
+      "type": "number",
+      "description": "The same of the right half (headlamps: high)"
+    },
+    "farLeftFlow": {
+      "type": "integer",
+      "description": "Rows the left half's lights go down the picture in half a slot (negative: away)"
+    },
+    "farRightFlow": {
+      "type": "integer",
+      "description": "The same of the right half (positive: nearer)"
+    },
+    "farDayChanged": {
+      "type": "integer",
+      "description": "Pixels the far lights change by day (none may)"
+    },
+    "farGroundChanged": {
+      "type": "integer",
+      "description": "Pixels they change on the ground within some 350 m of the player at night (none may: NEAR_FADE)"
+    },
+    "farWallChanged": {
+      "type": "integer",
+      "description": "Pixels they change on a building's wall in front of the eye (none may)"
+    },
+    "farSeatChanged": {
+      "type": "integer",
+      "description": "Pixels they change on the pillar and the instruments from the driver's seat 150 m up (none may)"
+    },
+    "farWindscreenChanged": {
+      "type": "integer",
+      "description": "Pixels they change in that whole view (some must: they show through the windscreen)"
+    },
     "geometryBytes": { "type": "integer", "minimum": 0 },
     "prepareUs": { "type": "integer", "minimum": 0 },
     "layers": {
@@ -486,6 +1555,15 @@
     },
     "reason": {
       "type": "string"
+    },
+    "year": {
+      "type": "integer",
+      "description": "Calendar year (the JMA tide table's, for tide_table_loaded and tide_table_failed)"
+    },
+    "hours": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Hourly predictions read from a tide table"
     },
     "message": {
       "type": "string"
@@ -525,9 +1603,33 @@
           "type": "boolean",
           "description": "フロントガラスの雨粒 during the run (--rain-glass; on when omitted)"
         },
+        "shadows": {
+          "enum": ["4096", "2048", "1024", "off"],
+          "description": "画質 › 影 during the run (--shadows; the 高 preset's 2048 when omitted). msaa says アンチエイリアス (--antialias)"
+        },
+        "reflections": {
+          "enum": ["high", "low", "off"],
+          "description": "画質 › 空の映り込み during the run (--reflections; the 高 preset's high when omitted)"
+        },
+        "windows": {
+          "enum": ["rooms", "lit", "flat"],
+          "description": "画質 › 夜の窓 during the run (--windows; the 高 preset's rooms when omitted)"
+        },
+        "wetRoads": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 雨の路面 during the run (--wet-roads; the 高 preset's full when omitted)"
+        },
+        "traffic": {
+          "enum": ["many", "normal", "few"],
+          "description": "画質 › 車と歩行者の数 the trip was recorded with (--traffic; the 高 preset's normal when omitted)"
+        },
         "blur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー during the run (--blur; light when omitted)"
+        },
+        "farLights": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 遠くの車の光 during the run (--far-lights; full when omitted). Only the cabin preset runs at night"
         },
         "backend": {
           "enum": ["direct", "metal4"]
@@ -635,6 +1737,15 @@
             },
             "glassPasses": {
               "$ref": "#/definitions/distribution"
+            },
+            "farLightSlots": {
+              "$ref": "#/definitions/distribution"
+            },
+            "farGroundTiles": {
+              "$ref": "#/definitions/distribution"
+            },
+            "farSkylineTiles": {
+              "$ref": "#/definitions/distribution"
             }
           },
           "required": [
@@ -652,7 +1763,10 @@
             "indexedDraws",
             "tableWrites",
             "instanceBytes",
-            "glassPasses"
+            "glassPasses",
+            "farLightSlots",
+            "farGroundTiles",
+            "farSkylineTiles"
           ],
           "additionalProperties": false
         },
@@ -796,6 +1910,14 @@
       "type": "number",
       "minimum": 0
     },
+    "laneBlocked": {
+      "type": "boolean",
+      "description": "The route takes a turn or a joint its lanes cannot reach without crossing a yellow lane line, with no way round found (Route::laneBlocked; route_planned)."
+    },
+    "laneFallback": {
+      "type": "boolean",
+      "description": "The route is drawn in the leftmost lanes past a wall the planned lanes met, planned again past the turn after it (Route::leftmostEnd; route_planned)."
+    },
     "crosswalkGapM": {
       "type": "number",
       "maximum": 100
@@ -813,6 +1935,12 @@
       "minimum": 0
     },
     "streets": {
+      "description": "closures_implausible_share: the streets counted; police_spawn_missed: the streets a patrol could have come on (SPAWN's distance, width and length).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "tries": {
+      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), every one taken or without a route.",
       "type": "integer",
       "minimum": 0
     },
@@ -912,10 +2040,269 @@
     "furniture": {
       "type": "integer",
       "minimum": 0
+    },
+    "poles": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 planned round the City's centre (UtilityPoles.cpp)."
+    },
+    "transformers": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "spans": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Spans the 電柱's wires hang in (UtilityPoles.cpp); crossings counts those across a carriageway."
+    },
+    "unwired": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "電柱 no span reaches."
+    },
+    "drops": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "引込線 from the 電柱 to the walls behind them or across the street."
+    },
+    "closures": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "papers": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "貼り紙 (whole flyers and torn-off remnants) drawn on the 電柱 (PolePosters.cpp)."
+    },
+    "plates": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "はり札 drawn on the 電柱 (PolePosters.cpp)."
+    },
+    "bands": {
+      "type": "object",
+      "properties": {
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "narrow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bend": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": ["corner", "narrow", "bend", "other"],
+      "additionalProperties": false,
+      "description": "Poles with the yellow-and-black 電柱標識板, by the rule that gave it."
+    },
+    "skipped": {
+      "type": "object",
+      "properties": {
+        "arterial": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "district": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bridge": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "carriageway": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "corner": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clearance": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "crosswalk": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "building": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deck": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "arterial",
+        "district",
+        "bridge",
+        "carriageway",
+        "corner",
+        "clearance",
+        "crosswalk",
+        "building",
+        "deck"
+      ],
+      "additionalProperties": false,
+      "description": "Pole stations left without a pole, by the first reason found."
+    },
+    "sites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "siteId": { "type": "integer" },
+          "kind": { "type": "string" },
+          "lanes": { "type": "integer", "minimum": 0 },
+          "limitKmh": { "type": "number" }
+        },
+        "required": ["siteId", "kind", "lanes", "limitKmh"],
+        "additionalProperties": false
+      },
+      "description": "The fixed オービス the City placed, by OSM node id (orbis_placed)."
+    },
+    "signs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "予告看板 placed for the オービス (orbis_placed)."
+    },
+    "portable": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "at": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 },
+          "bearingDeg": { "type": ["number", "null"] },
+          "limitKmh": { "type": "number" },
+          "key": { "type": "string" }
+        },
+        "required": ["at", "bearingDeg", "limitKmh"],
+        "additionalProperties": false
+      },
+      "description": "The 可搬式オービス set up for the game day, [lat, lon] (orbis_placed)."
+    },
+    "orbisSkipped": {
+      "type": "object",
+      "properties": {
+        "elevated": { "type": "integer", "minimum": 0 },
+        "unmatched": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["elevated", "unmatched"],
+      "additionalProperties": false,
+      "description": "オービス within reach left out: on a viaduct, or with no road of their class near (orbis_placed)."
+    },
+    "signFeet": {
+      "type": "object",
+      "properties": {
+        "moved": { "type": "integer", "minimum": 0 },
+        "dropped": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["moved", "dropped"],
+      "additionalProperties": false,
+      "description": "予告看板 whose foot at the kerb stood within LANE_CLEAR of a lane at grade: moved along the road off them, or left out where no step of CLEAR_STEPS was clear (orbis_placed; Mac only)."
+    },
+    "siteId": {
+      "type": "integer",
+      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs); nav_notice, nav_notice_said: the device the notice is of."
+    },
+    "limitKmh": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_fired: the limit the device enforces."
+    },
+    "violationId": {
+      "type": ["string", "null"],
+      "description": "orbis_fired: the record's key (Ticket::key, the Web's ViolationRecord id), null when no record came of the photo (the speed check's own record of the run-up was already caught)."
+    },
+    "glows": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "orbis_flash_drawn: the strobe glows the HUD drew on the first frame of a burst."
+    },
+    "burst": {
+      "type": "boolean",
+      "description": "orbis_flash_drawn: the screen's red-white burst was drawn too."
+    },
+    "strobes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Strobe windows of the オービス stood, one a lane (orbis_stood)."
+    },
+    "orbisPosts": {
+      "type": "object",
+      "properties": {
+        "reserved": { "type": "integer", "minimum": 0 },
+        "walled": { "type": "integer", "minimum": 0 },
+        "inLanes": { "type": "integer", "minimum": 0 }
+      },
+      "required": ["reserved", "walled", "inLanes"],
+      "additionalProperties": false,
+      "description": "The オービス's posts and 予告看板's posts: reserved among the street posts (roadside ones), given walls (all but those reaching what is over them and the inLanes ones), and roadside ones left within LANE_CLEAR of a lane at grade, which get no walls (orbis_stood)."
+    },
+    "utilityPoles": {
+      "type": "integer",
+      "minimum": 0
     }
   },
   "additionalProperties": false,
   "oneOf": [
+    {
+      "properties": {
+        "event": { "enum": ["orbis_placed"] },
+        "level": { "const": "info" }
+      },
+      "required": ["sites", "signs", "portable", "orbisSkipped", "signFeet", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_stood"] },
+        "level": { "const": "info" }
+      },
+      "required": ["pieces", "strobes", "orbisPosts", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_fired"] },
+        "level": { "const": "info" },
+        "lane": { "type": "integer", "minimum": 0 },
+        "kind": { "enum": ["gantry", "pole", "portable"] }
+      },
+      "required": ["siteId", "kind", "lane", "speedKmh", "limitKmh", "violationId", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["orbis_flash_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["glows", "burst", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice_said"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM"]
+    },
     {
       "properties": {
         "event": { "enum": ["map_opened"] },
@@ -939,6 +2326,71 @@
     },
     {
       "properties": {
+        "event": { "enum": ["warp_start"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["street", "expressway"] },
+        "source": { "enum": ["locations", "expressway", "wideMap", "api"] }
+      },
+      "required": ["place", "lat", "lon", "kind", "source"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["warp_landed"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["street", "expressway"] },
+        "lane": { "enum": ["left", "right"] }
+      },
+      "required": ["place", "kind", "landing", "lane", "lat", "lon", "y", "yaw", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["warp_approach_missed"] }, "level": { "const": "warn" } },
+      "required": ["place", "run"]
+    },
+    {
+      "properties": { "event": { "enum": ["ramps_joined"] }, "level": { "const": "info" } },
+      "required": ["feet", "ahead", "inside", "steep", "unattached", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["buildings_cut_above_deck"] }, "level": { "const": "info" } },
+      "required": ["features", "points", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["entrance_marks_planned"] }, "level": { "const": "info" } },
+      "required": ["run", "paving", "roadText", "boards", "gate", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["entrance_board_placed"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["103-A", "104"] }
+      },
+      "required": ["run", "kind", "before", "sightClear", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["entrance_board_unplaced"] },
+        "level": { "const": "warn" },
+        "kind": { "enum": ["103-A", "104"] },
+        "reason": {
+          "enum": ["no_street", "one_way", "street_ends", "street_turns_or_ends", "no_site", "no_page"]
+        }
+      },
+      "required": ["run", "kind", "reason", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["gate_bar"] }, "level": { "const": "info" } },
+      "required": ["run", "open"]
+    },
+    {
+      "properties": { "event": { "enum": ["ramp_unattached"] }, "level": { "const": "info" } },
+      "required": ["run", "end"]
+    },
+    {
+      "properties": { "event": { "enum": ["warp_deck_missed"] }, "level": { "const": "warn" } },
+      "required": ["place", "xid"]
+    },
+    {
+      "properties": {
         "event": { "enum": ["warp_requested"] },
         "level": { "const": "info" },
         "source": { "enum": ["wideMap"] }
@@ -956,6 +2408,76 @@
     {
       "properties": { "event": { "enum": ["map_tiles_ready"] }, "level": { "const": "info" } },
       "required": ["visible", "loaded", "failed", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["toolbar_drawn"] }, "level": { "const": "info" } },
+      "required": ["buttons", "wide", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["stamp_drawn"] }, "level": { "const": "info" } },
+      "required": ["seal", "severe", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end"] }, "level": { "const": "info" } },
+      "required": ["distanceM", "violations", "caught", "notices", "points", "sanction"]
+    },
+    {
+      "properties": { "event": { "enum": ["day_end_drawn"] }, "level": { "const": "info" } },
+      "required": ["sanction", "mail", "durationUs"]
+    },
+    {
+      "properties": { "event": { "enum": ["violations_loaded"] }, "level": { "const": "info" } },
+      "required": ["records", "skippedRecords", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["review_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["ticket_drawn"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "red", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_saved"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "unreadableRecords", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violations_unreadable", "violations_save_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["violation_shot"] },
+        "level": { "const": "info" }
+      },
+      "required": ["records", "width", "height", "bytes", "drawUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["screen_grab_failed"] },
+        "level": { "const": "warn" }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["sanction"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["suspension", "revocation"] }
+      },
+      "required": ["kind", "suspendedDays", "course", "prior"]
     },
     {
       "properties": {
@@ -1021,7 +2543,7 @@
           "const": "info"
         }
       },
-      "required": ["length", "steps", "pilot", "stops"]
+      "required": ["length", "steps", "pilot", "stops", "laneBlocked", "laneFallback"]
     },
     {
       "properties": {
@@ -1102,6 +2624,28 @@
     {
       "properties": {
         "event": {
+          "enum": ["graphics_changed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["graphics", "changed", "restart"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["traffic_spawned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["trafficDensity", "carShare", "peopleShare", "cars", "pedestrians", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["captured"]
         },
         "level": {
@@ -1124,13 +2668,236 @@
     {
       "properties": {
         "event": {
+          "enum": ["violation_cited"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by", "via", "points", "totalPoints"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["violation_noticed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["ticketId", "kind", "law", "by"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_spawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "x", "z", "gapM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_spawn_missed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tries", "streets", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_route"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitId", "unitKind", "length", "planned", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["police_off_duty"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned, nor on a road off the ground its own road ahead (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
+        }
+      },
+      "required": ["unitId", "unitKind", "reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["patrol_pursuit"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "article67", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_fleeing"]
+        },
+        "level": {
+          "const": "info"
+        }
+      }
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_stage"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitStage"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_checkpoint"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["aheadM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_identified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["laterKind", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_end"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitEnd", "fled", "pursuitStage", "records", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_criminal"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["why", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_dangerous_injury"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["item", "points", "ticketId"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_unit_hit"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["unitKind", "deliberate", "speedKmh"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pursuitEnd", "disposal", "safe", "issues", "ticketIds"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_ticket"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["disposal", "ticketIds", "totalPoints"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["stop_end"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["disposal"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pursuit_overlap"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["stop"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["contact"]
         },
         "level": {
           "const": "info"
         }
       },
-      "required": ["speed", "person", "vehicle", "gameTime"]
+      "required": ["speed", "person", "vehicle", "gameTime", "accident"]
     },
     {
       "properties": {
@@ -1142,6 +2909,13 @@
         }
       },
       "required": ["textures", "models"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["pursuit_models_baked"] },
+        "level": { "const": "info" }
+      },
+      "required": ["models", "durationUs"]
     },
     {
       "properties": {
@@ -1157,6 +2931,309 @@
     {
       "properties": {
         "event": {
+          "enum": ["far_paths_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["roads", "decks", "paths", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_computed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tile",
+        "streets",
+        "tiles",
+        "decodeUs",
+        "computeUs",
+        "plansUs",
+        "textBytes",
+        "footprintBefore",
+        "footprintAfter",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_waited"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tile", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tile", "streets", "raised", "pieces", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_joined"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tile", "roads", "unattached", "openEnds", "maxShiftM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_tiles_absent"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["tile", "tilesSkipped"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["web_roads_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["tile", "reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_ground_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "triangles", "bytes", "photosFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_ground_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "groundDayLuma",
+        "groundFogLuma",
+        "groundWarmth",
+        "groundSkyWarmth",
+        "groundNightLuma",
+        "groundDayStep",
+        "groundNightStep",
+        "groundWheelsApart",
+        "groundSeatChanged",
+        "groundWindscreenChanged",
+        "backend",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_ground_skipped"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "tilesFailed", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "zoom", "x", "y", "tiles", "missing", "bytes", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["imagery_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "style", "zoom", "x", "y", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_settled"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_streamed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["style", "chunks", "tiles", "missing", "asked", "uploadUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["ground_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "chunks",
+        "samples",
+        "eastRed",
+        "westRed",
+        "southGreen",
+        "northGreen",
+        "plainLuma",
+        "laidLuma",
+        "plainWork",
+        "laidWork",
+        "backend",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "buildings",
+        "triangles",
+        "bytes",
+        "cacheBytes",
+        "wards",
+        "wardsSkipped",
+        "tilesSkipped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_skipped"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["reason", "wards", "wardsSkipped", "tilesSkipped", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_shown"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "triangles", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_skyline_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "tiles",
+        "skylineDayPixels",
+        "skylineDayContrast",
+        "skylineTopContrast",
+        "skylineFootContrast",
+        "skylineNightPixels",
+        "skylineNightLuma",
+        "skylineNightSkyLuma",
+        "skylineNightWarmth",
+        "skylinePanedLight",
+        "skylineStoreyedLight",
+        "skylinePaneToShare",
+        "skylineNightAdded",
+        "skylineNearWholeLight",
+        "skylineNearQuarterLight",
+        "skylineNearSmallLight",
+        "skylineNearQuarterKept",
+        "skylineNearKept",
+        "skylineNearAllLight",
+        "skylineFarAllLight",
+        "skylineNearToFar",
+        "backend",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_lights_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["slots", "dropped", "unplaced", "paths", "reachM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["tree_dresses"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["treesDressed", "dayOfYear", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["tree_species_read"]
         },
         "level": {
@@ -1164,6 +3241,17 @@
         }
       },
       "required": ["species", "unknown", "withoutModel", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["expressway_spots_read"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["tiles", "chunks", "spots", "durationUs"]
     },
     {
       "properties": {
@@ -1219,6 +3307,29 @@
         }
       },
       "required": ["buses", "weather"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["tide_table_loaded"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["year", "hours"]
+    },
+    {
+      "description": "A year's JMA tide table that could not be used (not published, unreadable, another year's, or a network error); that year stays at the mean water level. The field is reason, as the other warnings, not the Web's error.",
+      "properties": {
+        "event": {
+          "enum": ["tide_table_failed"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["year", "reason"]
     },
     {
       "properties": {
@@ -1456,6 +3567,7 @@
         "event": {
           "enum": [
             "tile_skipped",
+            "far_lights_failed",
             "ward_failed",
             "plateau_failed",
             "amedas_failed",
@@ -1469,7 +3581,9 @@
             "trace_limit",
             "link_rejected",
             "link_listener_failed",
-            "map_tile_skipped"
+            "map_tile_skipped",
+            "chain_spot_skipped",
+            "signboard_shops_skipped"
           ]
         },
         "level": {
@@ -1562,8 +3676,39 @@
         "changedFraction",
         "icbExecutions",
         "indexedDraws",
-        "directIndexedDraws"
+        "directIndexedDraws",
+        "farLightSlots",
+        "directFarLightSlots",
+        "farGroundTiles",
+        "directFarGroundTiles",
+        "farSkylineTiles",
+        "directFarSkylineTiles"
       ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["loading_shown"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] }
+      },
+      "required": ["kind"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["loading_lifted"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": { "enum": ["launch", "start", "warp"] },
+        "reason": { "enum": ["ready", "bundled", "failed", "timeout", "cancelled"] }
+      },
+      "required": ["kind", "reason", "durationUs"]
     },
     {
       "properties": {
@@ -1586,6 +3731,17 @@
         }
       },
       "required": ["width", "height"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["shadow_map_ready"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["shadowMap", "durationUs"]
     },
     {
       "properties": {
@@ -1616,7 +3772,52 @@
         "blurDashKept",
         "blurTurnFocusRatio",
         "blurTurnDashKept",
+        "flareSeen",
+        "flareHidden",
+        "flareGain",
+        "flareHiddenChange",
+        "flareBehindChange",
+        "flareBlinkSeen",
+        "flareBlinkExpected",
+        "flareBlinkChange",
+        "flareSwapSeen",
+        "flareSeatSeen",
+        "flareSeatChange",
+        "flareSeatStreetChange",
+        "ghostNightGain",
+        "ghostDayChange",
+        "ghostNightChange",
+        "ghostSeatChange",
+        "ghostWallChange",
         "backend"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["far_lights_verified"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "slots",
+        "farGain",
+        "farNearGain",
+        "farBrightGain",
+        "farRainShare",
+        "farLeftWhiteness",
+        "farRightWhiteness",
+        "farLeftFlow",
+        "farRightFlow",
+        "farDayChanged",
+        "farGroundChanged",
+        "farWallChanged",
+        "farSeatChanged",
+        "farWindscreenChanged",
+        "backend",
+        "durationUs"
       ]
     },
     {
@@ -1651,6 +3852,111 @@
         }
       },
       "required": ["profiles", "pieces", "piers", "maxErrorM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["utility_poles_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "poles",
+        "spans",
+        "crossings",
+        "unwired",
+        "drops",
+        "transformers",
+        "closures",
+        "bands",
+        "skipped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pole_posters_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["poles", "papers", "plates", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["chain_spots_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "spots",
+        "judged",
+        "built",
+        "skippedSpots",
+        "solids",
+        "guardMoved",
+        "guardDropped",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["rooftops_planned"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "buildings",
+        "roofsRead",
+        "roofsPlanned",
+        "roofTwins",
+        "roofParts",
+        "roofPartsHidden",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_placed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": [
+        "buildings",
+        "signedBuildings",
+        "signColumns",
+        "signPanels",
+        "signPanelsLit",
+        "signSkipped",
+        "signHidden",
+        "signTwins",
+        "signOpenWalls",
+        "durationUs"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["signboards_drawn"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["signsDrawn", "signsLitDrawn", "signVertices", "durationUs"]
     }
   ],
   "definitions": {

@@ -1,0 +1,16 @@
+{"op":"start","requestId":"drive"}
+{"op":"expect","path":"/water/tideM","eq":0}
+{"op":"expect","path":"/water/source","eq":"mean"}
+{"op":"inspect","water":true,"radius":300,"requestId":"mean-water"}
+{"op":"configure","tideM":0.9,"requestId":"high-water"}
+{"op":"expect","path":"/water/tideM","gte":0.89,"lte":0.91}
+{"op":"expect","path":"/water/source","eq":"fixed"}
+{"op":"inspect","water":true,"radius":300,"requestId":"high-water-surface"}
+{"op":"step","ticks":30}
+{"op":"expect","path":"/water/tideM","gte":0.89,"lte":0.91}
+{"op":"configure","tideM":-1.2,"requestId":"low-water"}
+{"op":"inspect","water":true,"radius":300,"requestId":"low-water-surface"}
+{"op":"configure","tideM":null,"requestId":"back-to-mean"}
+{"op":"expect","path":"/water/tideM","eq":0}
+{"op":"expect","path":"/water/source","eq":"mean"}
+{"op":"shutdown"}

@@ -1,7 +1,9 @@
 #include "Traffic.hpp"
 #include "Clock.hpp"
 #include "LaneClearance.hpp"
+#include "LawRules.hpp"
 #include "Powertrain.hpp"
+#include <unordered_map>
 #include <unordered_set>
 
 namespace tokyo {
@@ -11,12 +13,29 @@ constexpr unsigned cars[] = {0xeceee9, 0xdadad8, 0x262938, 0x626978, 0x153456,
 constexpr unsigned shirts[] = {0x2d3548, 0xd6dedf, 0x8b5954, 0x766452, 0x272931,
                                0x546f86, 0xedd6c1, 0x474643, 0xf7faf7, 0x838d76};
 constexpr float trafficAcceleration = 2.55f;
+// A cap at the 画質's share, truncated: a share of exactly 1 is the cap itself (the recorded scenarios
+// replay on it), and 多's 60 × 34 / 22 = 92.7 stays within the Web's share rather than above it.
+size_t capped(int cap, float share) {
+    return size_t(float(cap) * share);
+}
+// Guidance::speedFor's look along the route for a slower road: how far, and how far before the road
+// it is down to the road's speed (the law locates the car's centre, and near a node the next road
+// can be the nearer one first). This build's own values; how firmly it slows is the Web autopilot's
+// (law::slowingMps2, autoDriver.ts SLOWING_MPS2).
+constexpr float lookAheadM = 70, enterMarginM = 3;
+constexpr float creepMps = pursuit::rules::EMERGENCY_CREEP_KMH / 3.6f;
 const physics::Spec& engine(const Traffic::Driver& car) {
     const auto& model = car.pose.model;
     if (model == "bus")
         return physics::bus;
     if (model == "truck10t")
         return physics::truck10t;
+    if (model == "police_patrol")
+        return pursuit::rules::patrol_SPEC;
+    if (model == "police_unmarked")
+        return pursuit::rules::unmarked_SPEC;
+    if (model == "police_shirobai")
+        return pursuit::rules::shirobai_SPEC;
     return model == "taxi" ? physics::jpnTaxi : physics::sedan;
 }
 float launch(const Traffic::Driver& car, float grip) {
@@ -59,12 +78,16 @@ void addRoadEntry(Guidance& guide, const Graph& graph, size_t index) {
 }
 } // namespace
 
-void Guidance::install(const City& city, Route path, VehicleBody body) {
+void Guidance::install(const City& city, Route path, VehicleBody body, bool listTurns) {
     *this = Guidance{};
     fitLaneClearance(city, path, body);
     route = std::move(path);
     const auto& g = city.graph;
-    std::unordered_set<int> seen;
+    std::unordered_set<int> seen, driven;
+    const auto key = [](Step step) { return step.edge * 2 + int(step.sign > 0); };
+    for (const auto step : route.source)
+        if (step)
+            driven.insert(key(step));
     for (size_t j = 1; j < route.path.size(); j++) {
         const auto step = route.source[j];
         const bool separate = step && g.roads[step.edge].layer() != 0;
@@ -79,6 +102,19 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
             const auto approach = in.direction(previous.sign);
             const bool right = in.layer() == 0 && out.endNode(-step.sign) == node &&
                                g.nodes[node].junction() && cross(approach, out.direction(step.sign)) > .32f;
+            // The box is at ± half the widest other road from the node (autoTraffic.ts junctionsAhead).
+            const bool box = in.layer() == 0 && g.nodes[node].junction();
+            if (box) {
+                const auto& junction = g.nodes[node];
+                float widest = body::BOX_HALF_MIN_M;
+                for (const auto other : junction.out) {
+                    const bool own = other.edge == previous.edge || other.edge == step.edge;
+                    if (!own)
+                        widest = std::max(widest, g.roads[other.edge].width * .5f);
+                }
+                const auto at = route.project(junction.p, route.at[j - 1] - 16, route.at[j] + 16);
+                boxes.push_back({at, widest});
+            }
             if (right) {
                 const auto& junction = g.nodes[node];
                 const auto at = route.project(junction.p, route.at[j - 1] - 16, route.at[j] + 16);
@@ -95,10 +131,20 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
             g.stopGrid.visit(mix(a, b, (k + .5f) / parts), 24, [&](int i) {
                 const auto& stop = g.stops[i];
                 const float alignment = dot(stop.dir, d);
-                if (alignment < .64f || seen.contains(i))
+                // On the line's own approach the turn's curve can begin before the line: the path crossed
+                // it 54° off the street, or at its edge (2 cm outside it with the car inside), or with
+                // the path already counted on the next road. checkStopLines judges the car there, so the
+                // route has the line too. Why not every line that loosely: a neighbouring approach's
+                // would stop the car for another street's light.
+                const bool own = stop.approach && driven.contains(key(stop.approach));
+                constexpr float ownAlong = .1f, otherAlong = .64f, ownBesideM = .5f;
+                if (alignment < (own ? ownAlong : otherAlong) || seen.contains(i))
                     return;
                 const float s = dot(stop.line - a, stop.dir) / alignment;
-                const bool crosses = s >= -.1f && s < len + .1f && stop.covers(a + d * s, step);
+                const Point at = a + d * s;
+                const float across = std::abs(dot(at - stop.line, left(stop.dir)));
+                const bool within = own ? across <= stop.width * .5f + ownBesideM : stop.covers(at, step);
+                const bool crosses = s >= -.1f && s < len + .1f && within;
                 if (!crosses)
                     return;
                 seen.insert(i);
@@ -107,12 +153,17 @@ void Guidance::install(const City& city, Route path, VehicleBody body) {
         }
     }
     std::sort(lines.begin(), lines.end(), [](auto a, auto b) { return a.at < b.at; });
+    // On the route as it is driven, after the moves aside and the joins above: the 通行帯違反 check reads
+    // how far ahead the next turn is from where the car is along it (Game::checkLaneUse). Of a route with
+    // planned lanes, the turns the plan got ready for (Route::laneTurns), placed on this route.
+    if (listTurns)
+        route.turns = route.laneTurns ? laneTurnsOn(g, route) : routeTurns(g, route);
 }
 Point Guidance::direction(float offset) const {
     return route.tangent(along + offset);
 }
 float Guidance::speedFor(const City& city, float seconds, float speed, float nose, float dt,
-                         float minimumStop) {
+                         float minimumStop, bool judged, bool emergency) {
     stoppingFor = -1;
     if (route.empty())
         return 0;
@@ -121,12 +172,39 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
     const auto at = route.stepAt(along);
     const bool separated = at && g.roads[at.edge].layer() != 0;
     const auto m = separated ? Match{at, p} : g.locate(p, 10, d);
-    float target = 8;
-    if (m) {
-        const auto& road = g.roads[m.step.edge];
-        target = road.slow ? 2.55f : road.limit / 3.6f - .45f;
+    // The speed to hold on a road: just under its limit, and on a 徐行 road just under the speed the
+    // law counts as 徐行 (slow.ts SLOW_OVER_KMH).
+    const auto clock = rulesAt.value_or(g.rulesAt);
+    const auto roadTarget = [clock](const Road& road) {
+        const bool slow = road.inForce(rules::slowCode, clock);
+        float v = slow ? law::slowOverKmh / 3.6f - .23f : road.limit / 3.6f - .45f;
         if (road.width < 5)
-            target = std::min(target, 5.f);
+            v = std::min(v, 5.f);
+        return v;
+    };
+    float target = 8;
+    if (m)
+        target = roadTarget(g.roads[m.step.edge]);
+    // The roads ahead on the route: down to each one's speed by the time the car's centre (where the
+    // law locates it) gets there. Why not only the road the car is on (as before): entering a 徐行
+    // road or a lower limit at speed, the car took longer to slow than the 1.5 s and 3 s the law
+    // allows (speed.ts, slow.ts). Why the autopilot only, not the other cars: nobody books them, the
+    // Web build's traffic does not look ahead either, and slowing them changed the queues the
+    // recorded runs meet (partial-routes.jsonl tokyo-queue-handover then ran into a stopped car).
+    const auto first = std::lower_bound(route.at.begin(), route.at.end(), along) - route.at.begin();
+    int lastEdge = m ? m.step.edge : -1;
+    for (size_t i = size_t(std::max<std::ptrdiff_t>(first, 1)); judged && i < route.at.size(); ++i) {
+        const float ahead = route.at[i - 1] - along;
+        if (ahead > lookAheadM)
+            break;
+        const Step step = route.source[i];
+        const bool known = step.edge >= 0 && size_t(step.edge) < g.roads.size();
+        if (!known || step.edge == lastEdge)
+            continue;
+        lastEdge = step.edge;
+        const float v = roadTarget(g.roads[step.edge]);
+        const float room = std::max(0.f, ahead - enterMarginM);
+        target = std::min(target, std::sqrt(v * v + 2 * law::slowingMps2 * room));
     }
     target = std::min(target, stoppingSpeed(remaining() - .25f));
     if (blockedAt)
@@ -139,15 +217,47 @@ float Guidance::speedFor(const City& city, float seconds, float speed, float nos
         target = std::min(target, stoppingSpeed(std::max(0, offset - 7) + corner * corner / 7.4f));
         before = after;
     }
+    // One distance for both questions below: a car that went on for a yellow it could not stop at must
+    // not be asked to stop by the other once its nose is over the line.
+    const float stoppingM = speed * speed / 11;
     for (const auto& entry : lines) {
         const float gap = entry.at - along - nose;
-        if (gap < -.16f)
+        const bool nosePast = gap < -.16f;
+        // The law asks where the car's centre is when it goes by the light (checkStopLines).
+        const float centreGap = gap + nose;
+        const bool passed = nosePast && (!judged || centreGap < 0);
+        if (passed)
             continue;
         if (gap > 65)
             break;
         const auto& stop = g.stops[entry.stop];
         const auto light = stop.signal < 0 ? Lamp::Green : g.signals[stop.signal].lamp(stop.dir, seconds);
-        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && speed * speed / 11 < gap);
+        if (nosePast) {
+            // Over the line with its nose (stopped in a queue, or switched on there), it waits for the
+            // green while its centre can still stop short, as autoDriver.ts blockAhead measures from the
+            // car's place. Why not on red alone: set off on a yellow about to end, it takes its centre
+            // over the line on the red. Why not the other cars too: nobody books them, and holding them
+            // on a crosswalk would change the queues the recorded runs meet.
+            const bool holds = light != Lamp::Green && stoppingM < centreGap;
+            if (!holds)
+                continue;
+            if (emergency) {
+                target = std::min(target, creepMps);
+                continue;
+            }
+            stoppingFor = entry.stop;
+            target = 0;
+            break;
+        }
+        const bool brake = light == Lamp::Red || (light == Lamp::Yellow && stoppingM < gap);
+        // As autoDriver.ts's creep: the light that would stop it caps it instead, and the lines beyond are
+        // still read. Why not hold the crawl past the line as the Web's flag seems to: it is set afresh on
+        // each look there too, so it lasts as long as a light ahead says stop.
+        const bool creeps = brake && emergency;
+        if (creeps) {
+            target = std::min(target, creepMps);
+            continue;
+        }
         if (!brake && (!stop.mandatory || entry.at <= clearedAt))
             continue;
         if (gap < 1.9f && speed < .16f && stop.mandatory && !brake) {
@@ -190,7 +300,7 @@ bool Traffic::spawn(const City& city, Point p, Point dir, const Player& user, co
     auto path = city.graph.follow(start, front, 450, h, true);
     if (path.length() < 48 || distance(path.path.front(), start) > 2.6f)
         return false;
-    driver.guide.install(city, std::move(path), dimensions);
+    driver.guide.install(city, std::move(path), dimensions, false);
     auto& pose = driver.pose;
     pose.p = driver.guide.route.path.front();
     pose.height = r.height(pose.p) + r.pavementLift();
@@ -258,19 +368,26 @@ void Traffic::populate(const City& city, const Player& user) {
         people.push_back({pose, a, b, t, speed, signal, crossing, ++nextId});
     };
     for (const auto& leg : city.walkLegs) {
-        const bool nearby = distance(leg.a, center) <= 148 && people.size() < 52;
+        const bool nearby =
+            distance(leg.a, center) <= 148 && people.size() < capped(crossersNear, density.people);
         if (nearby)
             makePerson(leg.a, leg.b, true, leg.signal, leg.minimumSpeed);
     }
     std::unordered_set<int> seen;
     city.graph.edges.visit(center, 160, [&](int id) {
-        if (people.size() >= 95 || !seen.insert(id).second)
+        if (people.size() >= capped(peopleFilled, density.people) || !seen.insert(id).second)
             return;
         const auto& r = city.graph.roads[id];
         if (r.layer() != 0 || r.width < 4 || distance(r.a, center) > 158 || r.length() < 7.f)
             return;
         for (int side : {1, -1}) {
-            if (hash32(sequence++ + id) % 3 != 0 && distance(r.a, center) > 75)
+            // Past 75 m a third of the pavements get a walker, and 多 keeps more of the rest so the share
+            // grows with crowdScale (1.4 / 3). Why not only a higher cap: 普通 already walks every pavement
+            // it keeps before reaching 95, so a cap alone left 多 no busier. Why a second draw: at 普通 and
+            // 少 the first draw and the sequence stay as before, so the recorded scenarios replay.
+            const uint32_t draw = hash32(sequence++ + id);
+            const bool extra = density.people > 1 && random01(draw + 7) < (density.people - 1) * .5f;
+            if (draw % 3 != 0 && !extra && distance(r.a, center) > 75)
                 continue;
             const Point d = r.direction(side),
                         offset = left(d) * (r.width * .5f + 1.25f + .64f * random01(sequence));
@@ -290,15 +407,38 @@ void Traffic::populate(const City& city, const Player& user) {
         }
     });
 }
-void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses) {
+void Traffic::reset(const City& city, const Player& user, std::span<const BusLocation> buses,
+                    Density chosen) {
+    // The police units stay, without their routes (a new survey numbers its roads afresh; Police plans
+    // again). Their ids too, so the cars spawned now are numbered after them.
+    vector<Driver> units;
+    int lastId = 0;
+    for (auto& car : cars) {
+        if (!car.official)
+            continue;
+        car.guide = Guidance{};
+        car.routeOffset = {};
+        lastId = std::max(lastId, car.id);
+        units.push_back(std::move(car));
+    }
     *this = Traffic{};
+    cars = std::move(units);
+    // No part of the town's share below (the Web counts its patrols apart from the traffic).
+    const size_t policeCars = cars.size();
+    nextId = lastId;
+    density = chosen;
     sequence = seedAt(city.center);
     const Point d = heading(user.car.yaw), center = user.focus();
     addBuses(city, user, buses);
     spawn(city, center + d * 31, -d, user, "traffic", 18);
     spawn(city, center + d * 49, d, user, "taxi", 25);
     spawn(city, center - d * 26, d, user, "traffic", 15);
-    for (int i = 0; i < 480 && cars.size() < 62; ++i) {
+    // 多 spawns no more cars here than 普通 and leaves the rest to tick's top-ups (carsKept at its share, 6
+    // tries a tick). Why not all 95 at once with more tries: a reset runs on the main thread at every
+    // changeCity (each recentreDistance of driving), and 95 routed cars made that one frame about twice
+    // 普通's (median 54 ms against 25 ms, knowledge/metal-desktop.md). 少 still stops at its own share.
+    const size_t carCap = capped(carsAtReset, std::min(1.f, density.cars));
+    for (int i = 0; i < resetTries && cars.size() - policeCars < carCap; ++i) {
         const auto seed = hash32(++sequence);
         const Point p = center + heading(random01(seed) * 2 * pi) * (23 + random01(seed + 1) * 335);
         const auto facing = heading(random01(seed + 2) * 2 * pi);
@@ -371,24 +511,227 @@ float Traffic::junctionSpeed(const Graph& graph, const Driver& driver, const Pos
     return limit;
 }
 
+// 第50条 for the cars of the traffic: not into a junction box where the first slow vehicle in the lane
+// beyond its start, the player's car included, leaves no room for the car past its end (autoDriver.ts
+// junctions, its zones, which the Web holds the autopilot to; its traffic-ai.ts has no such rule). Why the
+// traffic here: its cars yield to each other's and the player's paths (turnConflict, crossingSpeed, the
+// player's body ahead), and a car that went on into the box behind a standing one closed a ring there:
+// the autopilot, waiting mid-turn to turn right, on an oncoming car stopped in the box; that car on one
+// crossing in front of it; and that one on the autopilot or on the car behind it (秋葉原 → 東京駅 and
+// 銀座 → 芝公園, check-mac-routes, b9). Why not the autopilot only: both times it was already in the box
+// when the ring closed (left there by a re-plan at a survey swap, or by its right-turn wait). Why not the
+// junction's crosswalks too (the Web's zones take them): no ring through one was seen. The stop is this
+// build's braking for the traffic (stoppingSpeed), not the Web's sqrt(2·BRAKE·0.7·d).
+float Traffic::boxSpeed(const Driver& driver, const Player& user, int* waitsOn) const {
+    const auto& guide = driver.guide;
+    const auto& route = guide.route;
+    const auto& boxes = guide.boxes;
+    const float nose = driver.dimensions().halfLength;
+    const float front = guide.along + nose;
+    // Boxes closer than the car stopped short of the next one (its body and the metre before the line)
+    // are one stretch: the bundled roads break a junction into nodes metres apart, and a car held at the
+    // next box's start stood with its back in the box before it (z 0.10 … 4.50 in a box of ±3.5 m, two
+    // junctions 9 m apart), across the street there and the player's turn (measure-offline-routes 8-2,
+    // 芝公園 → 東京タワー, b9). Why not the Web's box by box (autoDriver.ts junctions): there one car, the
+    // autopilot, is held to it; here every car of the traffic is, and each one left in the box before
+    // holds up that street.
+    const float link = 2 * nose + body::BOX_SHORT_M;
+    float limit = 100;
+    size_t next = 0;
+    while (next < boxes.size()) {
+        const size_t first = next;
+        size_t last = first;
+        while (last + 1 < boxes.size()) {
+            const auto& following = boxes[last + 1];
+            const bool seen = following.at <= guide.along + body::BOX_AHEAD_M;
+            const bool joined = following.at - following.half - (boxes[last].at + boxes[last].half) < link;
+            if (!seen || !joined)
+                break;
+            ++last;
+        }
+        next = last + 1;
+        const bool beyond = boxes[first].at > guide.along + body::BOX_AHEAD_M;
+        if (beyond)
+            break;
+        // The first box of the stretch the car is not in yet: its start is where the car stops. Inside
+        // one already, it still stops short of the next (box by box, as the Web).
+        size_t entry = first;
+        while (entry <= last) {
+            const auto& box = boxes[entry];
+            const bool behind = box.at < guide.along - body::BOX_BEHIND_M;
+            const bool inside = front > box.at - box.half + body::BOX_INSIDE_M;
+            if (!behind && !inside)
+                break;
+            ++entry;
+        }
+        const bool entered = entry > last;
+        if (entered)
+            continue;
+        const float start = boxes[entry].at - boxes[entry].half, end = boxes[last].at + boxes[last].half;
+        // The nearest slow vehicle in the lane whose back is past the box's start. One whose centre is
+        // farther than the room the car needs plus the longest body (a truck's) leaves that room.
+        const float reach =
+            std::min(route.length(), end + 2 * nose + body::BOX_ROOM_M + body::truck10tHalfLength);
+        const float radius = reach - guide.along + 2 * body::IN_LANE;
+        float nearest = std::numeric_limits<float>::max(), nearestHalf = 0;
+        int nearestId = 0;
+        const auto consider = [&](const Pose& pose, float speed, VehicleBody shape, int id) {
+            const bool level = std::abs(pose.height - driver.pose.height) < 2.25f;
+            if (!level || squared(pose.p - driver.pose.p) > radius * radius)
+                return;
+            // Placed from as far back as the vehicles looked at reach, as the Web's look places them from
+            // behind the car (autoDriver.ts look). Why not from the car on: a route that turns back across
+            // its own way (the U-turns in the junction at 平河町二丁目, measure-offline-routes 0-5) then
+            // places a car behind it on the way back, ahead of it, and an earlier version of b9 had two
+            // such cars waiting on each other there. Why not the Web's 60 m: a literal of its look, not a
+            // rule, and nothing past the radius is looked at here.
+            const float s = route.project(pose.p, std::max(0.f, guide.along - radius), reach);
+            const Point path = route.tangent(s), facing = heading(pose.yaw);
+            const bool slow = speed * dot(facing, path) < body::BOX_SLOW_MPS;
+            const bool inLane =
+                distance(pose.p, route.sample(s)) < body::IN_LANE + shape.widthBeyond(facing, path);
+            const float half = shape.reach(facing, path);
+            const bool past = s > guide.along && s + half > start;
+            const bool nearer = slow && inLane && past && s < nearest;
+            if (!nearer)
+                return;
+            nearest = s;
+            nearestHalf = half;
+            nearestId = id;
+        };
+        for (const auto& other : cars)
+            if (&other != &driver && !other.parked)
+                consider(other.pose, other.speed, other.dimensions(), other.id);
+        consider(user.car, user.speed, playerBody, 0);
+        const bool none = nearest == std::numeric_limits<float>::max();
+        if (none)
+            continue;
+        const float room = nearest - nearestHalf - end;
+        const bool stuck = room < 2 * nose + body::BOX_ROOM_M;
+        if (!stuck)
+            continue;
+        const float stop = stoppingSpeed(start - body::BOX_SHORT_M - front, 3.25f);
+        const bool tighter = stop < limit;
+        if (!tighter)
+            continue;
+        limit = stop;
+        if (waitsOn)
+            *waitsOn = nearestId;
+    }
+    return limit;
+}
+
+// The cars let into their box this tick: in each ring of cars standing for each other, each held by 第50条
+// for the next or following it, the held one with the lowest id. Why: 第50条 is the Web autopilot's rule
+// (autoDriver.ts junctions), one car held to it, and there it closes no ring with the cars it follows;
+// here every car of the traffic is, and a ring with one held by it cannot undo itself: at a junction of
+// four ways one held for a car past its box, that car behind one turning across, and that one behind the
+// first's queue, stood for good with the autopilot behind them (measure-offline-routes 1-3, b9; the car let
+// in there then stood behind the next in the box, and the junction stayed locked by following alone,
+// knowledge/mac-lane-plan.md). Why only rings with a car held by 第50条: one of them
+// going into its box is what the traffic did before it; a ring of following alone is no rule of this
+// batch's to undo. Why not drop 第50条 for a car standing a while: that lets in a car waiting on one that
+// stands for a reason of its own (a light, the queue past it), the step that closed the rings 第50条 was
+// put in for (秋葉原 → 東京駅, 銀座 → 芝公園). Why the lowest id: any one breaks the ring; the id keeps it
+// the same car tick after tick, so the car let in goes on rather than another starting instead.
+vector<size_t> Traffic::boxRingReleases(std::span<const Driver> cars, std::span<const BoxWait> waits) {
+    std::unordered_map<int, size_t> index;
+    for (size_t i = 0; i < cars.size(); ++i)
+        index[cars[i].id] = i;
+    const auto next = [&](size_t i) -> std::optional<size_t> {
+        const auto& wait = waits[i];
+        const int on = wait.held() ? wait.waitsOn : wait.following() ? wait.aheadOn : 0;
+        const auto found = index.find(on);
+        if (on == 0 || found == index.end())
+            return {};
+        return found->second;
+    };
+    // 0 unseen, 1 on the walk now, 2 done.
+    vector<int> state(cars.size(), 0);
+    vector<size_t> released;
+    for (size_t i = 0; i < cars.size(); ++i) {
+        vector<size_t> walk;
+        std::optional<size_t> at = i;
+        while (at && state[*at] == 0) {
+            state[*at] = 1;
+            walk.push_back(*at);
+            at = next(*at);
+        }
+        const bool ring = at && state[*at] == 1;
+        if (ring) {
+            const auto from = std::find(walk.begin(), walk.end(), *at);
+            std::optional<size_t> lowest;
+            for (auto k = from; k != walk.end(); ++k) {
+                const bool candidate = waits[*k].held() && (!lowest || cars[*k].id < cars[*lowest].id);
+                if (candidate)
+                    lowest = *k;
+            }
+            if (lowest)
+                released.push_back(*lowest);
+        }
+        for (const size_t k : walk)
+            state[k] = 2;
+    }
+    return released;
+}
+
+void Traffic::clearAmbient() {
+    std::erase_if(cars, [](const Driver& car) { return !car.official; });
+    people.clear();
+}
+bool Traffic::hasOfficial() const {
+    return std::ranges::any_of(cars, &Driver::official);
+}
+Traffic::Driver* Traffic::find(int id) {
+    const auto found = std::ranges::find(cars, id, &Driver::id);
+    return found == cars.end() ? nullptr : &*found;
+}
+const Traffic::Driver* Traffic::find(int id) const {
+    const auto found = std::ranges::find(cars, id, &Driver::id);
+    return found == cars.end() ? nullptr : &*found;
+}
 void Traffic::tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot,
-                   float rain) {
+                   float rain, bool ambient) {
     // Decide from a common set of positions and speeds. In particular,
     // neither car in a merge gets to see the other one's next braking step.
-    for (auto& agent : cars) {
+    // Each active car's limits, 第50条's and the following's with the car each waits on (BoxWait), by
+    // index in `cars`.
+    vector<BoxWait> waits(cars.size());
+    for (size_t i = 0; i < cars.size(); ++i) {
+        auto& agent = cars[i];
         auto& guide = agent.guide;
         const bool active = !agent.parked && agent.hold <= 0 && !guide.route.empty();
         if (!active)
             continue;
-        const float cruising =
-            guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f) * agent.limit;
-        const float player = yieldToPlayer(agent, user, pilot);
-        const float ahead = safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent);
-        const float junction = junctionSpeed(city.graph, agent, user.car, user.speed);
-        const float target = std::min({cruising, player, ahead, junction});
-        agent.constraint = target == cruising ? (guide.stoppingFor >= 0 ? "stop" : "route")
-                           : target == player ? "player"
-                                              : "traffic";
+        if (agent.held)
+            continue;
+        auto& wait = waits[i];
+        wait.cruising = guide.speedFor(city, seconds, agent.speed, agent.dimensions().halfLength, dt, 1.2f,
+                                       false, agent.emergency) *
+                        agent.limit;
+        wait.player = yieldToPlayer(agent, user, pilot);
+        wait.ahead =
+            safeSpeed(agent.pose, agent.speed, agent.dimensions().halfLength, &agent, nullptr, &wait.aheadOn);
+        wait.junction = junctionSpeed(city.graph, agent, user.car, user.speed);
+        wait.box = boxSpeed(agent, user, &wait.waitsOn);
+    }
+    for (const size_t i : boxRingReleases(cars, waits))
+        waits[i].box = 100;
+    for (size_t i = 0; i < cars.size(); ++i) {
+        auto& agent = cars[i];
+        const bool active = !agent.parked && agent.hold <= 0 && !agent.guide.route.empty();
+        if (!active)
+            continue;
+        if (agent.held) {
+            agent.targetSpeed = 0;
+            agent.constraint = "held";
+            continue;
+        }
+        const auto& wait = waits[i];
+        const float target = std::min({wait.cruising, wait.player, wait.ahead, wait.junction, wait.box});
+        agent.constraint = target == wait.cruising ? (agent.guide.stoppingFor >= 0 ? "stop" : "route")
+                           : target == wait.player ? "player"
+                                                   : "traffic";
         agent.targetSpeed = target;
     }
     for (auto& agent : cars) {
@@ -468,7 +811,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
     }
-    movePeople(city, user, pilot, seconds, dt);
+    if (ambient)
+        movePeople(city, user, pilot, seconds, dt);
     replenish -= dt;
     if (replenish > 0)
         return;
@@ -476,7 +820,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
     // Route buffers are finite even on a continuous avenue. Renew before braking for their ends.
     for (auto& agent : cars) {
         auto& guide = agent.guide;
-        if (agent.parked || agent.hold > 0 || agent.routeOffset != Point{} || guide.remaining() > 62)
+        if (agent.official || agent.parked || agent.hold > 0 || agent.routeOffset != Point{} ||
+            guide.remaining() > 62)
             continue;
         const auto& pose = agent.pose;
         const Point dir = heading(pose.yaw);
@@ -485,20 +830,25 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
                                distance(route.path.front(), pose.p) < .65f &&
                                dot(route.tangent(0), dir) > .9f;
         if (continues) {
-            guide.install(city, std::move(route), agent.dimensions());
+            guide.install(city, std::move(route), agent.dimensions(), false);
             guide.checkBarriers(city, agent.dimensions());
             guide.along = guide.route.project(pose.p, 0, 3);
             agent.routeOffset = pose.p - guide.route.sample(guide.along);
         }
     }
     std::erase_if(cars, [&](const auto& other) {
+        if (other.official)
+            return false;
         const float gap = distance(other.pose.p, user.focus());
         return gap > 455 || ((other.guide.remaining() < .5f || other.wait > 70) && gap > 50);
     });
     std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, user.focus()) > 200; });
-    if (people.size() < 65)
+    if (!ambient)
+        return;
+    if (people.size() < capped(peopleKept, density.people))
         populate(city, user);
-    for (int i = 0; i < 6 && cars.size() < 60; i++) {
+    const auto officials = size_t(std::ranges::count_if(cars, &Driver::official));
+    for (int i = 0; i < 6 && cars.size() - officials < capped(carsKept, density.cars); i++) {
         const auto seed = hash32(++sequence);
         const Point p = user.focus() + heading(random01(seed) * 2 * pi) * (135 + random01(seed + 1) * 180);
         spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
@@ -508,6 +858,12 @@ void Traffic::render(Frame& frame) const {
     for (const auto& agent : cars) {
         auto& pose = frame.traffic.emplace_back(agent.pose);
         pose.lights.x = lampsLit(frame.hour, frame.rain);
+        if (!agent.beacons)
+            continue;
+        // vehicleModels.ts setBeacons: the left half lit in the even BEACON_FLASH_MS slots, the right in
+        // the odd. Drive.metal reads the beacon as w's fours (4 left, 8 right) over the reversing lamp's w.
+        const bool leftLit = int(std::floor(frame.clock * 1000 / pursuit::rules::BEACON_FLASH_MS)) % 2 == 0;
+        pose.lights.w += leftLit ? 4.f : 8.f;
     }
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);

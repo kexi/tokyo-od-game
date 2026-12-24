@@ -49,6 +49,7 @@ import { expresswayRoadInput } from "../../src/world/expresswayRoads.ts";
 import { isExpressway } from "../../src/world/roadClass.ts";
 import type { RoadGraph, RoadLine, Segment } from "../../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "../../src/world/roadTiles.ts";
+import { stitchTileSeams } from "../../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "../expresswayFiles.ts";
 import { DATA_DIR, gameStreetGraph, regulationReader, roadTileOf } from "../gameStreets.ts";
 
@@ -566,7 +567,7 @@ for (const [cx, cy] of windowKeys) {
     for (const i of users) markBins(patterns[i], key, 4);
     continue;
   }
-  const streets: RoadLine[] = [];
+  const ofTiles: RoadLine[] = [];
   const elevatedLonLat: number[][] = [];
   let isMissing = false;
   for (let dy = -1; dy <= 1; dy++)
@@ -576,7 +577,7 @@ for (const [cx, cy] of windowKeys) {
         isMissing = true;
         continue;
       }
-      streets.push(...roads.lines);
+      ofTiles.push(...roads.lines);
       elevatedLonLat.push(...roads.elevated);
     }
   if (isMissing) {
@@ -584,6 +585,7 @@ for (const [cx, cy] of windowKeys) {
     for (const i of users) markBins(patterns[i], key, 3);
     continue;
   }
+  const streets = stitchTileSeams(ofTiles);
   counts.windows++;
   const lon = tileXToLon(cx + 0.5, ROAD_TILE_ZOOM);
   const lat = tileYToLat(cy + 0.5, ROAD_TILE_ZOOM);

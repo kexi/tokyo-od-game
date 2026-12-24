@@ -1,9 +1,17 @@
 #include "City.hpp"
 #include "Closures.hpp"
 #include "Data.hpp"
+#include "EntranceRules.hpp"
 #include "Expressway.hpp"
+#include "ExpresswayRules.hpp"
 #include "LaneClearance.hpp"
+#include "LawRules.hpp"
+#include "Models.hpp"
+#include "OrbisRules.hpp"
+#include "RampJoin.hpp"
 #include "Traffic.hpp"
+#include "WebRoads.hpp"
+#include <bit>
 #include <chrono>
 #include <ctime>
 #include <unordered_set>
@@ -26,56 +34,71 @@ struct Rule {
     int value = 0, back = 0;
     float width = 0;
     string name;
+    // A section row's hours (Sources::times), and whether they hold at the moment the City is built for.
+    int time = -1;
+    bool live = true;
+    // A one-way row that holds round the clock (RuleTime::allDay), not for some hours only.
+    bool allDay = true;
 };
+// A TIME block of a regulation row from `at` on (src/time/ruleTime.ts readTime): [nOn, (start, end,
+// day) x nOn, nOff, (start, end, day) x nOff]; `at` is left after it.
+RuleTime readTime(const Json& row, size_t& at) {
+    RuleTime time;
+    for (auto* windows : {&time.on, &time.off}) {
+        const int n = row.at(at++);
+        for (int i = 0; i < n; ++i) {
+            const int start = row.at(at++), end = row.at(at++), day = row.at(at++);
+            windows->push_back({start, end, day});
+        }
+    }
+    return time;
+}
 struct Sources {
     vector<Rule> lines;
     Closures closures;
+    // The 通行止め that hold round the clock, whatever the hour (Road::closedAllDay).
+    Closures allDayClosures;
     vector<std::pair<int, Ring>> zones;
     vector<SignalSite> lights;
     Ring stops, painted;
     vector<Road> segments;
     vector<DeckPier> supports;
+    DeckCuts cuts;
     Grid grid{42};
     std::unordered_set<uint64_t> unique;
     Point center;
-    int minutes, weekday;
-    explicit Sources(Point c, int minute, int day) : center(c), minutes(minute), weekday(day) {}
+    RuleClock clock;
+    // The distinct hours of the section rows read (Rule::time).
+    vector<RuleTime> times;
+    explicit Sources(Point c, int minute, int day) : center(c), clock{minute, day} {}
     bool inRange(Point p) const {
         return std::abs(p.x - center.x) < City::radius + 240 && std::abs(p.z - center.z) < City::radius + 240;
     }
-    bool active(const Json& row, size_t& at) const {
-        auto hit = [&](bool on) {
-            const int n = row.at(at++);
-            bool matches = n == 0 && on;
-            for (int i = 0; i < n; ++i) {
-                const int start = row.at(at++), end = row.at(at++), code = row.at(at++);
-                const bool overnight = start > end;
-                const bool inside =
-                    overnight ? (minutes >= start || minutes < end) : (minutes >= start && minutes < end);
-                const int day = (weekday + (overnight && minutes < end ? 6 : 0)) % 7;
-                const bool allowed = code == 0 || code == 99 ||
-                                     ((code == 1 || code == 2) && (day == 6 || day == 0)) ||
-                                     ((code == 3 || code == 5) && day == 0) || (code == 4 && day == 6);
-                matches |= inside && allowed;
-            }
-            return matches;
-        };
-        const bool on = hit(true), off = hit(false);
-        return on && !off;
+    int timeIndex(RuleTime time) {
+        const auto known = std::find(times.begin(), times.end(), time);
+        if (known != times.end())
+            return int(known - times.begin());
+        times.push_back(std::move(time));
+        return int(times.size()) - 1;
     }
     void add(const Json& row, size_t index, Rule::Type type, int value = 0, int back = 0, float width = 0,
-             string name = "") {
+             string name = "", int time = -1, bool live = true, bool allDay = true) {
         const auto path = pathOf(row, index);
+        // A section row's hours and side are part of what makes it another row: two rows of one code
+        // over one line at other hours both hold, each at its own (one tile's copy of a row is still the
+        // other tiles' copy).
+        const bool isSection = type == Rule::Section;
+        const uint64_t section = isSection ? (uint64_t(time + 1) << 24) ^ (uint64_t(back & 0xff) << 44) : 0;
         for (size_t j = 1; j < path.size(); j++) {
             const auto a = path[j - 1], b = path[j];
             if (distance(a, b) < .3f || !inRange(nearest(center, a, b)))
                 continue;
-            const auto key =
-                packedKey(int(seedAt(a)), int(seedAt(b))) ^ (uint64_t(type) << 12) ^ uint64_t(value * 31);
+            const auto key = packedKey(int(seedAt(a)), int(seedAt(b))) ^ (uint64_t(type) << 12) ^
+                             uint64_t(value * 31) ^ section;
             if (!unique.insert(key).second)
                 continue;
             grid.add(int(lines.size()), a, b);
-            lines.push_back({a, b, type, value, back, width, name});
+            lines.push_back({a, b, type, value, back, width, name, time, live, allDay});
         }
     }
     void regs(const Json& tile, City& city) {
@@ -91,17 +114,24 @@ struct Sources {
             add(a, 0, Rule::NoChange);
         for (const auto& a : arrayOf(tile, "oneway")) {
             size_t i = 0;
-            if (active(a, i))
-                add(a, i, Rule::OneWay);
+            const auto time = readTime(a, i);
+            if (time.inForce(clock))
+                add(a, i, Rule::OneWay, 0, 0, 0, "", -1, true, time.allDay());
         }
+        // Every section row with its hours, not only those in force now: the roads answer for the hour
+        // asked (Road::inForce).
         for (const auto& a : arrayOf(tile, "sections")) {
             size_t i = 2;
-            if (active(a, i))
-                add(a, i, Rule::Section, a[0]);
+            auto time = readTime(a, i);
+            const bool live = time.inForce(clock);
+            add(a, i, Rule::Section, a[0], a.at(1).get<int>(), 0, "", timeIndex(std::move(time)), live);
         }
         for (const auto& a : arrayOf(tile, "closures")) {
             size_t i = 2;
-            if (active(a, i))
+            const auto time = readTime(a, i);
+            if (time.allDay())
+                allDayClosures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
+            if (time.inForce(clock))
                 closures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
         }
         for (const auto& a : arrayOf(tile, "stopLine"))
@@ -117,14 +147,29 @@ struct Sources {
                 city.crossings.emplace_back(p, q);
         }
     }
+    // Where a road is asked for its JARTIC lines (regulations.ts applyRegulations `fractions`): the
+    // shares of its length, its middle alone when short. A rule holds where most of them find it.
+    static std::span<const float> sampleShares(float length) {
+        static_assert(std::size(rules::SHORT_SEGMENT_FRACTIONS) <= std::size(rules::SEGMENT_FRACTIONS));
+        if (length < float(rules::SHORT_SEGMENT_M))
+            return rules::SHORT_SEGMENT_FRACTIONS;
+        return rules::SEGMENT_FRACTIONS;
+    }
+    // Math.ceil(n / 2), as applyRegulations counts its majority.
+    static int majorityOf(size_t samples) { return int(samples + 1) / 2; }
+    // The reach for lines drawn over either carriageway half (applyRegulations `wide`).
+    static float halfWidthReach(float width) {
+        return std::max(float(rules::MATCH_DIST), width * .5f + float(rules::HALF_WIDTH_REACH_M));
+    }
     LaneEvidence laneEvidence(const Road& line, const Grid& live, std::span<const Road> streets) const {
         using namespace rules;
         const auto axis = line.direction();
         const float parallel = std::cos(PARALLEL_DEGREES * rad);
         const float reach = std::min(float(GRID_REACH), line.width * .5f + OSM_ONEWAY_REACH);
-        const float wide = std::max(float(MATCH_DIST), line.width * .5f + 2.f);
-        const int samples = line.length() < 20 ? 1 : 3;
-        const int majority = samples / 2 + 1;
+        const float wide = halfWidthReach(line.width);
+        const auto shares = sampleShares(line.length());
+        const int samples = int(shares.size());
+        const int majority = majorityOf(shares.size());
         const auto mutual = [&](Point p, Point dir, float gap) {
             bool closer = false;
             live.visit(p, gap, [&](int id) {
@@ -140,7 +185,7 @@ struct Sources {
             return !closer;
         };
         struct Vote {
-            std::array<int, 3> observations{};
+            std::array<int, std::size(rules::SEGMENT_FRACTIONS)> observations{};
             int winner(int majority) const {
                 int count = 0, best = 0;
                 for (int n : observations) {
@@ -156,9 +201,9 @@ struct Sources {
             }
         } f, b, widths;
         vector<float> separation;
-        int votes = 0, listed = 0, count = 0, osmDirection = 0;
+        int votes = 0, listed = 0, count = 0, osmDirection = 0, controls = 0, timedControls = 0;
         for (int k = 0; k < samples; ++k) {
-            const auto p = mix(line.a, line.b, samples == 1 ? .5f : .2f + .3f * k);
+            const auto p = mix(line.a, line.b, shares[size_t(k)]);
             struct Hit {
                 const Rule* rule = nullptr;
                 float gap = 1e6f;
@@ -190,6 +235,8 @@ struct Sources {
                 hit = {&rule, gap, q, sign};
             });
             votes += control.sign;
+            controls += int(control.rule != nullptr);
+            timedControls += int(control.rule && !control.rule->allDay);
             if (lanes.rule) {
                 ++listed;
                 count = std::max(count, lanes.rule->value);
@@ -213,18 +260,66 @@ struct Sources {
                 b.observations[k] = std::max(b.observations[k], hit.sign < 0 ? row.value : row.back);
             }
         }
-        const int direction = std::abs(votes) >= majority ? votes : osmDirection;
+        const bool byRows = std::abs(votes) >= majority;
+        const int direction = byRows ? votes : osmDirection;
         const bool signedRoad = std::abs(direction) >= majority;
         const bool divided = int(separation.size()) >= majority;
+        // One-way by JARTIC rows mostly of some hours, with no one-way of the road's own data (the Web's
+        // line.oneway, which onewayAllDay takes first).
+        const bool timed = byRows && osmDirection == 0 && 2 * timedControls > controls;
         std::sort(separation.begin(), separation.end());
         return {signedRoad ? (direction > 0 ? 1 : -1) : 0,
                 listed >= majority ? count : -1,
                 f.winner(majority),
                 b.winner(majority),
                 widths.winner(majority) * .1f,
-                divided ? separation[separation.size() / 2] : 0.f};
+                divided ? separation[separation.size() / 2] : 0.f,
+                signedRoad && timed};
+    }
+    // The 規制 by section (regulations.ts sectionMatcher and laneSectionMatcher): every code of
+    // src/rules/sections.ts JARTIC, at the same points and by the same majority as the lanes above.
+    // Why each code by itself: JARTIC draws several over one line (転回禁止 and 駐停車禁止 by 東京タワー),
+    // and the nearest row alone let the first drawn hide the others. Each (code, hours, side) is kept
+    // with the points that found it, so a code holds at an hour where those in force then reach the
+    // majority, as the rows in force were counted when the City read only those.
+    void matchSections(Road& road, float surveyed) const {
+        using namespace rules;
+        const auto dir = road.direction();
+        const float parallel = std::cos(REGULATION_DEGREES * rad);
+        const float reach = halfWidthReach(surveyed);
+        const auto shares = sampleShares(road.length());
+        road.sections.clear();
+        road.sectionQuorum = std::uint8_t(majorityOf(shares.size()));
+        for (size_t k = 0; k < shares.size(); ++k) {
+            const auto p = mix(road.a, road.b, shares[k]);
+            grid.visit(p, reach, [&](int i) {
+                const Rule& row = lines[size_t(i)];
+                const bool kept = row.kind == Rule::Section &&
+                                  std::find(std::begin(sectionCodes), std::end(sectionCodes), row.value) !=
+                                      std::end(sectionCodes);
+                if (!kept)
+                    return;
+                const float along = dot(unit(row.b - row.a), dir);
+                const bool found =
+                    std::abs(along) > parallel && distance(p, nearest(p, row.a, row.b)) <= reach;
+                if (!found)
+                    return;
+                const auto ways = sectionWays(row.value, row.back, along);
+                SectionRule rule{row.value, times[size_t(row.time)], ways.forward, ways.backward, 0};
+                auto same =
+                    std::find_if(road.sections.begin(), road.sections.end(), [&](const SectionRule& r) {
+                        return r.code == rule.code && r.time == rule.time && r.forward == rule.forward &&
+                               r.backward == rule.backward;
+                    });
+                if (same == road.sections.end())
+                    same = road.sections.insert(same, std::move(rule));
+                same->samples |= std::uint8_t(1u << k);
+            });
+        }
     }
     void match(Road& road) const {
+        // The width surveyed (GSI, the Web build's line.width) before lane data and the lanes widen it.
+        const float surveyed = road.width;
         const auto p = (road.a + road.b) * .5f, dir = road.direction();
         std::array<float, Rule::Count> best;
         best.fill(1e4f);
@@ -243,15 +338,11 @@ struct Sources {
                 return;
             best[row.kind] = score;
             evidence[row.kind] = &row;
-            if (row.kind == Rule::Section) {
-                road.parking |= row.value == 115 || row.value == 65;
-                road.stopping |= row.value == 65;
-                road.noUturn |= row.value == 51;
-                road.slow |= row.value == 61;
-            }
         });
+        matchSections(road, surveyed);
         if (auto hint = evidence[Rule::Name])
             road.name = hint->name;
+        const bool lanesOneWay = evidence[Rule::Lanes] && evidence[Rule::Lanes]->back == 0;
         if (auto hint = evidence[Rule::Lanes]) {
             if (hint->width > 2 && hint->width < 40)
                 road.width = hint->width;
@@ -265,9 +356,13 @@ struct Sources {
                 std::max({1, road.forward, road.backward, int(std::round((road.width - 1) / 3.5f))});
             road.forward = dot(hint->b - hint->a, dir) >= 0 ? n : 0;
             road.backward = road.forward ? 0 : n;
+            road.timedOneWay = !hint->allDay && !lanesOneWay;
         }
         road.width = std::max(road.width, std::min(3.f * (road.forward + road.backward), road.width + 1.25f));
-        road.limit = road.width >= 6 ? 60 : 30;
+        // roads.ts estimatedLimit. Why not the width just above: widened to fit two lanes, a 4.3 m
+        // street (GSI's class 3–5.5 m) became 5.55 m and would take the 60 km/h of a centre line.
+        const bool hasCentreLine = surveyed >= law::centreLineWidthM;
+        road.limit = int(hasCentreLine ? law::statutoryLimitKmh : law::narrowLimitKmh);
         if (auto hint = evidence[Rule::Speed]) {
             road.limit = hint->value;
             road.posted = true;
@@ -277,12 +372,14 @@ struct Sources {
                     continue;
                 road.limit = speed;
                 road.posted = true;
+                road.zoned = true;
                 break;
             }
         road.limit = clamp(road.limit, 10, 100);
         road.noOvertake = evidence[Rule::Yellow];
         road.noChange = evidence[Rule::NoChange];
         road.closure = closures.restriction(road.a, road.b);
+        road.closedAllDay = allDayClosures.restriction(road.a, road.b) != 0;
     }
 };
 
@@ -298,6 +395,11 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
             continue;
         const int f = a[0], b = a[1];
         const bool one = a[2].get<int>() == 1;
+        // A one-way main road with only its direction mapped (roadLanesData.ts isDirectionOnly) is no
+        // evidence of its lanes.
+        const bool directionOnly = f == 0 && b == 0 && a[3] == 0;
+        if (directionOnly)
+            continue;
         source.add(a, 5, Rule::Lanes, std::max(f, 1), one ? 0 : std::max(b, 1), a[3].get<float>() * .1f);
     }
     const auto routes = read("routes");
@@ -331,7 +433,7 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     source.regs(read("regs"), city);
     const auto decks = read("expressway");
     if (!decks.is_null())
-        loadDecks(decks, source.center, source.segments, source.supports);
+        loadDecks(decks, source.center, source.segments, source.supports, city.decks, source.cuts);
     const auto path = data / "trees" / (tile.key() + ".bin");
     if (fs::exists(path)) {
         auto bytes = readBytes(path);
@@ -361,11 +463,103 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
     }
 }
 
+// The ground's height at each end of a street's piece.
+void lay(const City& city, Road& piece) {
+    piece.y0 = city.ground(piece.a);
+    piece.y1 = city.ground(piece.b);
+}
+// The web's streets as Road pieces, in place of the native ones of the tiles they cover. The
+// line, the section, the way and the paint are the web's. The name, the limit, the sections with their
+// hours and the closures are matched as ever, on each stretch of the GSI line the street was drawn from.
+// `bridges`: the raised streets, some of whose ends the web lays on the ground (roadTiles.ts
+// isBridgeEndOverBank); those stay native.
+void layWebStreets(const City& city, Sources& source, std::span<const Road> bridges,
+                   vector<web::Joint>& joints, int& vertices) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto& network = *city.survey.web;
+    int skipped = 0;
+    size_t pieces = 0;
+    for (size_t id = 0; id < network.streets.size(); ++id) {
+        const auto& street = network.streets[id];
+        const auto& line = street.source;
+        const auto middle = mix(line[(line.size() - 1) / 2], line[(line.size() - 1) / 2 + 1], .5f);
+        const bool isRaised =
+            street.bridge && std::any_of(bridges.begin(), bridges.end(), [&](const Road& r) {
+                return distance(middle, nearest(middle, r.a, r.b)) < .5f;
+            });
+        if (isRaised) {
+            ++skipped;
+            continue;
+        }
+        vector<std::optional<Road>> matched(line.size() - 1);
+        const auto ruled = [&](Point p) {
+            size_t best = 0;
+            float gap = std::numeric_limits<float>::max();
+            for (size_t i = 0; i + 1 < line.size(); ++i) {
+                const float d = distance(p, nearest(p, line[i], line[i + 1]));
+                if (d >= gap)
+                    continue;
+                gap = d;
+                best = i;
+            }
+            auto& road = matched[best];
+            if (!road) {
+                road.emplace();
+                road->a = line[best];
+                road->b = line[best + 1];
+                road->width = street.width;
+                road->guideClass = street.roadClass;
+                road->bridge = street.bridge;
+                road->tunnel = street.tunnel;
+                source.match(*road);
+            }
+            return *road;
+        };
+        const int way = street.oneWayAt(source.clock);
+        const int directions = way ? 1 : 2;
+        const float lanes = float(directions * street.lanes);
+        const float median = way ? 0.f : street.median;
+        for (const auto& piece : web::piecesOf(street, network.middle, vertices, joints)) {
+            Road r = ruled((piece.a + piece.b) * .5f);
+            r.a = piece.a;
+            r.b = piece.b;
+            r.web = int(id);
+            r.webFrom = piece.from;
+            r.webTo = piece.to;
+            r.vertexA = piece.vertexA;
+            r.vertexB = piece.vertexB;
+            r.surveyWidth = street.width;
+            r.width = street.carriageway;
+            r.forward = way < 0 ? 0 : street.lanes;
+            r.backward = way > 0 ? 0 : street.lanes;
+            r.median = median;
+            // laneChange.ts sectionOf: the lanes share what the shoulders and the median leave.
+            r.paintWidth = (street.carriageway - street.shoulderL - street.shoulderR - median) / lanes;
+            r.fitShift = street.shift;
+            r.noOvertake = street.noOvertake;
+            r.noChange = street.noLaneChange;
+            lay(city, r);
+            source.segments.push_back(std::move(r));
+            ++pieces;
+        }
+    }
+    const auto spent = std::chrono::steady_clock::now() - began;
+    log("web_roads_laid",
+        {{"tile", network.middle.url()},
+         {"streets", network.streets.size() - size_t(skipped)},
+         {"raised", skipped},
+         {"pieces", pieces},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+}
+
 void streets(City& city, Sources& source) {
     std::set<string> covered;
     Grid live(50);
     vector<Road> raw, raised;
     vector<RoadEdge> edges;
+    // Whether each of `raw` lies in a tile whose streets the web gives.
+    vector<bool> fromWeb;
+    const auto* laid = city.survey.web.get();
     auto insert = [&](Point a, Point b, float width, bool bridge, bool tunnel = false, int elevation = 0,
                       int kind = -1) {
         if (distance(a, b) < .6f)
@@ -405,7 +599,9 @@ void streets(City& city, Sources& source) {
                 for (size_t i = 1; i < line.size(); ++i)
                     insert(line[i - 1], line[i], f.width, f.bridge, f.tunnel, f.elevation, f.roadClass);
         }
+        fromWeb.resize(raw.size(), laid && laid->covers(block->tile));
     }
+    const size_t atGrade = raw.size();
     for (auto& bridge : streetBridges(raised, raw, [&](Point p) { return city.ground(p); })) {
         live.add(int(raw.size()), bridge.a, bridge.b);
         raw.push_back(std::move(bridge));
@@ -414,7 +610,10 @@ void streets(City& city, Sources& source) {
     // Keep the same graph and rules when outside the live vector tiles or when offline.
     for (auto kind : {Rule::Lanes, Rule::Name, Rule::OneWay, Rule::Speed, Rule::Section})
         for (const auto& row : source.lines) {
-            if (row.kind != kind)
+            // A section row stands for a road here only in its hours, as when the City read no other.
+            // Why not every row: the bundled streets outside the survey would change from what the routes
+            // were planned and checked on.
+            if (row.kind != kind || !row.live)
                 continue;
             const float len = distance(row.a, row.b);
             const int count = std::max(1, int(std::ceil(len / 48.f)));
@@ -442,9 +641,50 @@ void streets(City& city, Sources& source) {
             }
         }
     const std::span<const Road> survey(raw.data(), surveyed);
+    fromWeb.resize(raw.size(), false);
+    // The native streets and bridges that meet the web's bend to them. All of `raw` still serves the lanes'
+    // evidence and the streets without a tile above, so those come out as they do without the web's.
+    vector<web::Shift> shifts(raw.size());
+    const bool hasTerrain = !city.survey.terrain.empty();
+    int vertices = 0;
+    if (laid) {
+        vector<web::Joint> joints;
+        layWebStreets(city, source, survey.subspan(atGrade), joints, vertices);
+        vector<Road> kept;
+        vector<size_t> ids;
+        for (size_t id = 0; id < surveyed; ++id)
+            if (!fromWeb[id]) {
+                kept.push_back(raw[id]);
+                ids.push_back(id);
+            }
+        const auto moved = web::shiftsTo(kept, joints);
+        float largest = 0;
+        for (size_t i = 0; i < ids.size(); ++i) {
+            shifts[ids[i]] = moved[i];
+            largest = std::max({largest, length(moved[i].a), length(moved[i].b)});
+        }
+        const auto open = web::unjoined(kept, laid->middle, joints);
+        auto at = Json::array();
+        for (const auto p : open)
+            at.push_back({p.x, p.z});
+        log("web_roads_joined", {{"tile", laid->middle.url()},
+                                 {"roads", kept.size()},
+                                 {"unattached", open.size()},
+                                 {"openEnds", std::move(at)},
+                                 {"maxShiftM", largest}});
+    }
+    // The native streets under the web's too, where there is a cutting to take from them (WebRoads.hpp sink).
+    const bool hasTunnel = std::ranges::any_of(raw, [](const Road& r) { return r.tunnel; });
+    const bool sinks = laid && hasTerrain && hasTunnel;
+    vector<Road> native;
+    vector<size_t> origins;
+    auto& pieces = laid ? native : source.segments;
     for (size_t id = 0; id < raw.size(); ++id) {
+        if (fromWeb[id] && !sinks)
+            continue;
         auto line = raw[id];
-        source.match(line);
+        if (!fromWeb[id])
+            source.match(line);
         const bool measured = id < surveyed;
         if (measured)
             resolveLanes(line, raw[id].width, source.laneEvidence(raw[id], live, survey));
@@ -458,34 +698,54 @@ void streets(City& city, Sources& source) {
             piece.y1 = raisedSpan ? line.height(piece.b) : city.ground(piece.b);
             piece.landA = line.landA && i == 0;
             piece.landB = line.landB && i + 1 == cuts;
-            source.segments.push_back(std::move(piece));
+            pieces.push_back(std::move(piece));
+            if (laid)
+                origins.push_back(id);
         }
     }
-    if (!city.survey.terrain.empty())
-        fitUnderpasses(source.segments, edges, [&](Point p) { return city.ground(p); });
-}
-bool special(const Catalog& catalog, Point p, float pad) {
-    for (const auto& l : catalog.landmarks) {
-        if (distance(p, l.location.p) > 315 || l.model.find("rainbow") != string::npos)
+    if (hasTerrain)
+        fitUnderpasses(pieces, edges, [&](Point p) { return city.ground(p); });
+    if (!laid)
+        return;
+    if (sinks)
+        web::sink(source.segments, native, *laid, vertices);
+    for (size_t i = 0; i < native.size(); ++i) {
+        const auto id = origins[i];
+        if (fromWeb[id])
             continue;
-        if (inside(p, l.footprint) || distance(p, l.location.p) < pad)
-            return true;
+        auto& piece = native[i];
+        const auto& shift = shifts[id];
+        const auto moved = [&](Point p) {
+            return p + mix(shift.a, shift.b, fraction(p, raw[id].a, raw[id].b));
+        };
+        piece.a = moved(piece.a);
+        piece.b = moved(piece.b);
+        if (piece.elevation == 0 && !piece.underpass)
+            lay(city, piece);
+        source.segments.push_back(std::move(piece));
     }
-    return false;
 }
-void architecture(const Catalog& catalog, City& city) {
+void architecture(const Catalog& catalog, City& city, const DeckCuts& cuts) {
     auto& land = city.buildingGrid;
+    int cut = 0;
+    auto cutting = cuts.spent;
     auto add = [&](Building b) {
         const auto p = b.box.center();
-        if (special(catalog, p, 12))
+        if (landmarkSite(catalog, p, 12))
             return;
         const bool open = openOverStreet(b, city.graph);
+        const auto began = std::chrono::steady_clock::now();
+        cut += cuts.lower(b);
+        cutting += std::chrono::steady_clock::now() - began;
+        // Why it is kept with no walls and not dropped: its site would read as empty ground, and the
+        // footprint below would stand a new block there, across the deck.
+        const bool isFlat = b.top <= b.bottom;
         const int id = int(city.buildings.size());
         land.add(id, b.box.lo, b.box.hi);
-        if (open) {
-            ++city.openStructures;
+        city.openStructures += open;
+        if (open && !isFlat)
             city.roofs.add(id, b.box.lo, b.box.hi);
-        } else {
+        if (!open && !isFlat) {
             for (const auto& [a, c] : b.walls)
                 city.addWall(a, c, b.bottom - 1, b.top);
         }
@@ -497,6 +757,12 @@ void architecture(const Catalog& catalog, City& city) {
                 continue;
             add(b);
         }
+    const bool hasDecks = cuts.size() > 0;
+    if (hasDecks)
+        log("buildings_cut_above_deck",
+            {{"features", cut},
+             {"points", cuts.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(cutting).count()}});
     for (const auto& l : catalog.landmarks) {
         if (distance(l.location.p, city.center) > 2100 || l.model.find("rainbow") != string::npos)
             continue;
@@ -510,7 +776,7 @@ void architecture(const Catalog& catalog, City& city) {
             return;
         const Box box = bounds(ring);
         const Point p = box.center();
-        if (box.gap(city.center) > 1200 || length(box.hi - box.lo) > 180 || special(catalog, p, 18))
+        if (box.gap(city.center) > 1200 || length(box.hi - box.lo) > 180 || landmarkSite(catalog, p, 18))
             return;
         bool taken = false;
         land.visit(p, 1, [&](int i) {
@@ -563,6 +829,15 @@ void architecture(const Catalog& catalog, City& city) {
     }
 }
 } // namespace
+bool landmarkSite(const Catalog& catalog, Point p, float pad) {
+    for (const auto& l : catalog.landmarks) {
+        if (distance(p, l.location.p) > 315 || l.model.find("rainbow") != string::npos)
+            continue;
+        if (inside(p, l.footprint) || distance(p, l.location.p) < pad)
+            return true;
+    }
+    return false;
+}
 
 Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     const auto data = root / "data";
@@ -580,6 +855,8 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (!version.empty())
         release =
             "バージョン " + version + "（" + commit + "）" + (day.empty() ? "" : "・" + day + " リリース");
+    // 62 em: the widest line the notes screen holds at 14 pt (Overlay.cpp releaseNotes).
+    notes = notes::readNotes(root / "release-notes", version, 62);
     // Once a run: the city is rebuilt on every change of start, hour or date.
     const auto began = std::chrono::steady_clock::now();
     int unknown = 0, withoutModel = 0;
@@ -597,6 +874,9 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
          {"unknown", unknown},
          {"withoutModel", withoutModel},
          {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()}});
+    chains = chain::readChains(root / "assets/chainspots/chains.json");
+    chainSites = chain::readSites(data / "chainspots.json", chains);
+    signShops = signboard::readShops(root / "assets/signboards/shops.json");
     const auto guide = readJson(data / "guide-places.json");
     for (const auto& a : guide.at("places"))
         guidePlaces.push_back(
@@ -605,6 +885,34 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
     if (lanes.at("schema") != 2 || lanes.at("zoom") != 14 ||
         readJson(data / "expressway/meta.json").at("version") != 6)
         throw std::runtime_error("Road data format changed");
+    {
+        // Every tile, as the Web's list (expresswayWarp.ts fetchExpresswayTiles): a spot's chain runs
+        // through tiles no city around the car has read. About 450 KB over the shipped range.
+        const auto read = std::chrono::steady_clock::now();
+        const auto xwMeta = readJson(data / "expressway/meta.json");
+        DeckIndex all;
+        int tiles = 0;
+        for (const auto& key : xwMeta.at("tiles")) {
+            const auto file = data / "expressway" / (key.get<string>() + ".json");
+            if (!fs::exists(file))
+                continue;
+            all.add(readJson(file));
+            ++tiles;
+        }
+        expressway = expresswaySpots(all, operatorWords);
+        const auto spent = std::chrono::steady_clock::now() - read;
+        log("expressway_spots_read",
+            {{"tiles", tiles},
+             {"chunks", all.chunks.size()},
+             {"spots", expressway.size()},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    }
+    const auto booths = readJson(root / rules::entrance::TOLL_BOOTHS_PATH);
+    for (const auto& booth : booths.at("booths")) {
+        const bool barred = booth.at("kind") == "booth";
+        if (barred)
+            tollBooths.push_back(project(booth.at("lon"), booth.at("lat")));
+    }
     const auto areas = readJson(data / "areas.json");
     for (const auto& a : areas.at("towns")) {
         Town t;
@@ -648,6 +956,11 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         attribution.push_back(source.at("publisher").get<string>() + "「" + source.at("title").get<string>() +
                               "」 " + source.at("license").get<string>() + "  " +
                               source.at("url").get<string>());
+    // The booths' source and what they are used for, a sentence a row (the Web's credits.ts).
+    attribution.push_back(booths.at("source").get<string>() + "  " + booths.at("osmTimestamp").get<string>() +
+                          "  https://www.openstreetmap.org/copyright");
+    attribution.insert(attribution.end(), std::begin(rules::entrance::boothCredit),
+                       std::end(rules::entrance::boothCredit));
     const auto labelOf = [&](const string& id) {
         const auto c =
             std::find_if(categories.begin(), categories.end(), [&](const auto& k) { return k.id == id; });
@@ -725,8 +1038,59 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         for (const auto& row : police.at(list))
             warpPlaces.push_back({display(row.at(2).get<string>()), kind, "", "", row.at(1).get<double>(),
                                   row.at(0).get<double>()});
+    orbis = orbis::parse(police.value("orbis", Json::array()));
+    {
+        // The glTF's JSON alone (Glb keeps the binary as a view): no mesh is decoded here.
+        const auto model = readBytes(root / "models/orbis.glb");
+        const Glb glb(model);
+        const auto& nodes = glb.doc.at("nodes");
+        orbisKit = orbis::readKit(nodes.at(glb.find("Orbis")).value("extras", Json::object()));
+        // The window's centre from its position accessor's bounds (glTF requires min and max there), put
+        // through the node's own transform: what three's boundingBox gives for the Web's lensCentre.
+        const auto& lens = nodes.at(glb.find("StrobeLens"));
+        const auto& primitive = glb.doc.at("meshes").at(lens.at("mesh").get<int>()).at("primitives").at(0);
+        const auto& bounds = glb.doc.at("accessors").at(primitive.at("attributes").at("POSITION").get<int>());
+        const auto corner = [&](const char* key) {
+            const auto& v = bounds.at(key);
+            return F3{v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()};
+        };
+        const F3 low = corner("min"), high = corner("max");
+        const F3 centre = transform(glb.matrix(lens), (low + high) * .5f);
+        orbisKit.lensCentre = {centre.x, centre.y, centre.z};
+    }
+    {
+        // The 可搬式 unit's window the same way (orbis.ts loadPortableModel: PortableLens's bounds, its
+        // geometry in PortableUnit's frame, so the node's own transform is left out as three's is).
+        const auto model = readBytes(root / "models/portable_orbis.glb");
+        const Glb glb(model);
+        const auto& nodes = glb.doc.at("nodes");
+        const auto& lens = nodes.at(glb.find("PortableLens"));
+        const auto& primitive = glb.doc.at("meshes").at(lens.at("mesh").get<int>()).at("primitives").at(0);
+        const auto& bounds = glb.doc.at("accessors").at(primitive.at("attributes").at("POSITION").get<int>());
+        for (size_t i = 0; i < orbisKit.portableLensCentre.size(); ++i)
+            orbisKit.portableLensCentre[i] =
+                (bounds.at("min").at(i).get<float>() + bounds.at("max").at(i).get<float>()) * .5f;
+    }
+    // places.json's 小学校 (portableOrbis.ts planPortable keeps SCHOOL_KIND named with SCHOOL_WORD): only
+    // where they are, as the names are never shown.
+    const auto places = readJson(data / "places.json");
+    for (const auto& row : places.value("schools", Json::array())) {
+        using namespace orbis::rules::portable;
+        const bool isSchool = row.is_array() && row.size() >= 4 && row[2] == SCHOOL_KIND &&
+                              row[3].is_string() && row[3].get<string>().find(SCHOOL_WORD) != string::npos;
+        if (isSchool)
+            schools.push_back(project(row[0].get<double>(), row[1].get<double>()));
+    }
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
+    // The expressway's spots last, found by 高速 / 都市高速 / expressway too (main.ts expresswayPlaces);
+    // the entrances among them are 広域地図's green dots. Both at the spot on the deck, as the Web.
+    for (const auto& spot : expressway) {
+        const atlas::Spot place{spot.name, spotKind(spot.role), "", rules::XW_AKA, spot.lat, spot.lon};
+        warpPlaces.push_back(place);
+        if (spot.role == DeckSpot::Role::Entrance)
+            entrances.push_back(place);
+    }
     starts = {{{}, "東京駅・丸の内", "station", "Tokyo Station"},
               {project(139.76759, 35.67039), "銀座四丁目", "landmark", "Ginza"},
               landmarks.at(0).location,
@@ -736,6 +1100,33 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
               {project(139.7751, 35.6984), "秋葉原駅", "station", "Akihabara"},
               {project(139.7711, 35.6298), "お台場", "landmark", "Odaiba"},
               {project(139.7486, 35.6543), "芝公園", "landmark", "Shiba Park"}};
+    // The other regions' stations (startPoint.ts START_STATIONS: 千葉駅), read from the Web's table
+    // by AtlasRules.cmake; the ward stands as the alias, as on the start map's dot. Why after the
+    // listed ones and not where the Web lists it (after the towers): a start is kept as its index
+    // (the save's `start`, the API's `warp`/`route` start, the scenarios), so the first nine
+    // keep their numbers.
+    for (const auto& station : atlas::START_STATIONS)
+        starts.push_back({project(station.lon, station.lat), station.name, "station", station.ward});
+}
+const char* Catalog::spotKind(DeckSpot::Role role) {
+    using enum DeckSpot::Role;
+    return role == Entrance ? atlas::text::warp_kind_xwEntrance
+           : role == Exit   ? atlas::text::warp_kind_xwExit
+                            : atlas::text::warp_kind_xwRoute;
+}
+Place Catalog::spotPlace(int index, bool direct) const {
+    const auto& spot = expressway.at(size_t(index));
+    const bool atFoot = !direct && spot.role == DeckSpot::Role::Entrance && spot.approach;
+    return {atFoot ? spot.approach->p : spot.p, spot.name, "expressway", rules::XW_AKA, 0, index, direct};
+}
+int Catalog::spotNamed(const string& name) const {
+    for (size_t i = 0; i < expressway.size(); ++i)
+        if (expressway[i].name == name)
+            return int(i);
+    return -1;
+}
+std::optional<string> Catalog::routeName(const string& text) const {
+    return tokyo::routeName(text, operatorWords);
 }
 string Catalog::display(string text) const {
     for (const auto& word : operatorWords) {
@@ -756,6 +1147,56 @@ const vector<atlas::IntRing>& Catalog::wardOutline() const {
         outline = edges.rings();
     });
     return outline;
+}
+const vector<far::LightPath>& Catalog::farPaths() const {
+    std::call_once(farRead, [this] {
+        const auto began = std::chrono::steady_clock::now();
+        // One try round all of it, as the Web's load(): a file that does not read leaves every road dark,
+        // the decks too, and the city draws without the lights.
+        try {
+            const auto data = root / "data";
+            const auto file = readJson(data / "farlights/roads.json");
+            vector<far::RoadRow> rows;
+            for (const auto& r : file.at("roads"))
+                rows.push_back({r.at(0).get<int>(), r.at(1).get<int>() == 1, r.at(2).get<vector<long long>>(),
+                                r.at(3).get<vector<int>>()});
+            const auto roads = far::readRoads(file.at("version").get<int>(), rows);
+            if (!roads)
+                throw std::runtime_error("another version of data/farlights/roads.json");
+            auto streets = far::streetPaths(*roads);
+            // The tiles the constructor reads for the spots. Why read again and not kept from there: the
+            // spots' index drops the structure and the stations' heights, and most starts lay no lights.
+            // Why named copies: a range over a member of a temporary would outlive it (before C++23).
+            const auto meta = readJson(data / "expressway/meta.json");
+            vector<far::DeckChunk> chunks;
+            for (const auto& key : meta.at("tiles")) {
+                const auto path = data / "expressway" / (key.get<string>() + ".json");
+                if (!fs::exists(path))
+                    continue;
+                const auto tile = readJson(path);
+                for (const auto& c : tile.at("chunks"))
+                    chunks.push_back({c.at("run").get<string>(), c.at("cls").get<string>(),
+                                      c.at("structure").get<string>(), c.at("k").get<int>(),
+                                      c.at("lanes").get<int>(), c.at("st").get<vector<double>>()});
+            }
+            // Why the decks always, where the Web lights them only with ?expressway: the Mac always
+            // draws them.
+            auto paths = far::deckPaths(chunks, int(streets.size()));
+            const auto decks = paths.size();
+            paths.insert(paths.end(), std::make_move_iterator(streets.begin()),
+                         std::make_move_iterator(streets.end()));
+            farLightPaths = std::move(paths);
+            const auto spent = std::chrono::steady_clock::now() - began;
+            log("far_paths_read",
+                {{"roads", roads->size()},
+                 {"decks", decks},
+                 {"paths", farLightPaths.size()},
+                 {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+        } catch (const std::exception& e) {
+            log("far_lights_failed", {{"reason", e.what()}});
+        }
+    });
+    return farLightPaths;
 }
 const Town* Catalog::town(Point p) const {
     for (const auto& t : towns)
@@ -784,12 +1225,91 @@ vector<int> Catalog::search(Point p, const string& query, bool stations) const {
     return result;
 }
 
-City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday)
+namespace {
+// The ramps' feet joined to the streets, with one line of what was joined and one for each that was not.
+void joinFeet(const City& city, vector<Road>& segments) {
+    const auto began = std::chrono::steady_clock::now();
+    const auto joined = joinRamps(segments, city.decks);
+    const auto spent = std::chrono::steady_clock::now() - began;
+    const int feet = joined.ahead + joined.inside + joined.steep + int(joined.unattached.size());
+    const bool hasFeet = feet > 0;
+    if (!hasFeet)
+        return;
+    for (const auto& end : joined.unattached)
+        log("ramp_unattached", {{"run", end.run}, {"end", end.start ? "start" : "end"}});
+    log("ramps_joined",
+        {{"feet", feet},
+         {"ahead", joined.ahead},
+         {"inside", joined.inside},
+         {"steep", joined.steep},
+         {"unattached", joined.unattached.size()},
+         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+}
+} // namespace
+
+SectionWays sectionWays(int code, int second, float along) {
+    using namespace rules;
+    const bool laneRow = code == busPriorityCode || code == busLaneCode;
+    const bool oneSided = laneRow && second != BOTH_WAYS_ROW;
+    if (!oneSided)
+        return {};
+    const int side = along > 0 ? ONE_SIDED_ROW_SIDE : -ONE_SIDED_ROW_SIDE;
+    return {side > 0, side < 0};
+}
+bool RuleTime::inForce(RuleClock at) const {
+    // A window over midnight belongs to the day it starts on (spec 3.7, ruleTime.ts windowHits).
+    const auto hits = [&](const RuleWindow& w) {
+        const bool overnight = w.start > w.end;
+        const bool inside = overnight ? (at.minutes >= w.start || at.minutes < w.end)
+                                      : (at.minutes >= w.start && at.minutes < w.end);
+        const int day = (at.weekday + (overnight && at.minutes < w.end ? 6 : 0)) % 7;
+        const bool saturday = day == 6, sunday = day == 0;
+        const bool allowed = w.day == 0 || w.day == 99 ||
+                             ((w.day == 1 || w.day == 2) && (saturday || sunday)) ||
+                             ((w.day == 3 || w.day == 5) && sunday) || (w.day == 4 && saturday);
+        return inside && allowed;
+    };
+    const bool isWithin = on.empty() || std::any_of(on.begin(), on.end(), hits);
+    return isWithin && std::none_of(off.begin(), off.end(), hits);
+}
+bool RuleTime::allDay() const {
+    const bool isWholeDay = std::any_of(on.begin(), on.end(), [](const RuleWindow& w) {
+        return w.start == 0 && w.end == 1440 && w.day == 0;
+    });
+    // ruleTime.ts readTime turns a block with no `on` into ALWAYS whatever its `off` says, so isAllDay
+    // holds for it; inForce here keeps such an `off` (an older native reading), which allDay does not follow.
+    return on.empty() || (off.empty() && isWholeDay);
+}
+bool Road::inForce(int code, RuleClock at, int sign) const {
+    std::uint8_t found = 0;
+    for (const auto& rule : sections) {
+        const bool covers = sign == 0 || (sign > 0 ? rule.forward : rule.backward);
+        const bool holds = rule.code == code && covers && rule.time.inForce(at);
+        if (holds)
+            found |= rule.samples;
+    }
+    return std::popcount(found) >= sectionQuorum;
+}
+void Road::addSection(int code, RuleTime time, int sign) {
+    sections.push_back({code, std::move(time), sign >= 0, sign <= 0, 0xff});
+}
+
+City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday, std::optional<Date> day)
     : center(c), survey(std::move(data)) {
     if (const auto t = catalog.town(c))
         district = t->name;
     Sources source(c, minutes, weekday);
-    dayOff = source.weekday == 0 || source.weekday == 6;
+    dayOff = source.clock.weekday == 0 || source.clock.weekday == 6;
+    for (const auto& block : survey.poleRoads)
+        for (const auto& f : block->features) {
+            const bool area = f.kind == Feature::Carriageway || f.kind == Feature::Junction ||
+                              f.kind == Feature::Walk || f.kind == Feature::Island;
+            if (!area || f.rings.empty())
+                continue;
+            const auto box = bounds(f.rings.front());
+            surveyedRoadGrid.add(int(surveyedRoads.size()), box.lo, box.hi);
+            surveyedRoads.push_back({f.kind, f.rings});
+        }
     const auto tile = Tile::at(c, 14);
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
@@ -797,7 +1317,32 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     streets(*this, source);
     water.build(*this);
     removeViaductPavement(*this, source.segments);
+    joinFeet(*this, source.segments);
     graph.build(std::move(source.segments), polygons);
+    graph.rulesAt = source.clock;
+    if (survey.web)
+        for (const auto& r : graph.roads) {
+            if (r.web < 0)
+                continue;
+            // Where each node of the web's streets lay on GSI's line (Graph::surveyed), as after the native
+            // fit.
+            const auto& line = survey.web->streets[size_t(r.web)].source;
+            for (const int id : {r.from, r.to}) {
+                auto& node = graph.nodes[size_t(id)];
+                float gap = std::numeric_limits<float>::max();
+                for (size_t i = 1; i < line.size(); ++i) {
+                    const auto q = nearest(node.p, line[i - 1], line[i]);
+                    const float d = distance(node.p, q);
+                    if (d >= gap)
+                        continue;
+                    gap = d;
+                    node.adjustment = node.p - q;
+                }
+            }
+            graph.fit.matched += int(survey.web->streets[size_t(r.web)].fitted);
+            graph.fit.shifted += int(std::abs(r.fitShift) >= rules::FIT_MIN_SHIFT);
+            graph.fit.maxShift = std::max(graph.fit.maxShift, std::abs(r.fitShift));
+        }
     for (size_t i = 0; i < polygons.size(); ++i) {
         const auto& area = polygons[i];
         if (area.rings.empty() || area.kind == Feature::Track || area.kind == Feature::Park)
@@ -814,7 +1359,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     fitRiverCrossings(*this);
     indexRoadSurfaces();
-    architecture(catalog, *this);
+    architecture(catalog, *this, source.cuts);
     // PLATEAU's 歩道部 come with the inner nine road tiles (Stream::load). Beyond them, and offline,
     // nothing tells a surveyed street from an unsurveyed one, so no 歩道 is planned there.
     if (survey.online()) {
@@ -825,6 +1370,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         plannedSidewalks = planSidewalks(*this, area);
     }
     buildRailway();
+    rooftop::plan(*this, source.cuts);
     // Signals, painted crossings and waiting pedestrians must all see the
     // same alignment after the pavement fit, before any stop lines are set.
     const auto measured = crossings.size();
@@ -833,8 +1379,15 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     buildDeckPiers(source.supports);
     buildWalkways();
     buildRetainingWalls();
+    // On the finished graph (its chains and the hour's lanes). Before the street furniture, which does not
+    // keep off the devices: their feet are not reserved yet.
+    orbis = orbis::plan(*this, catalog.orbis, radius);
+    // The 電柱 come before the posts, from what the hour leaves alone: the posts follow the hour's
+    // closures and one-way, and this City is rebuilt round the same centre every 5 minutes. They are
+    // planned against no posts (an empty StreetPlan); the posts keep off them instead (StreetPlan.cpp).
+    auto utility = poles::plan(*this, StreetPlan{}, poles::PLAN_RADIUS);
     // Traffic controls must keep their sites when optional shopfronts change.
-    street = planStreet(*this, catalog);
+    street = planStreet(*this, catalog, std::move(utility));
     for (const auto p : street.signalIslands) {
         Ring ring;
         constexpr int sides = 16;
@@ -844,7 +1397,24 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
         surfaces.add(int(polygons.size()), box.lo, box.hi);
         polygons.push_back({Feature::Island, {std::move(ring)}});
     }
+    // Stood after the posts took their sites round them, before the kerbside fills in round both.
+    poles::install(*this);
+    // The day's 可搬式 units after the posts and the 電柱 stood, which their tripods step off (the posts stay
+    // where they are whatever the day); before install stands them with the devices.
+    orbis::placeUnits(*this, day, catalog.schools, catalog.orbisKit);
+    // After the posts and the 電柱, whose places they leave as they were (the Web's signals and lamps do
+    // not keep off the devices either), before the shop signs, the kerbside and the trees, which keep off
+    // them (main.ts chainSpots, signboards and streetTrees take orbis.feet).
+    orbis::install(*this, catalog.orbisKit);
+    // After the posts and the 電柱 (a pole sign keeps off them), before the kerbside, which keeps off
+    // the signs' walls and the store fronts (Kerbside.cpp mount).
+    chain::place(*this, catalog);
+    // After the chains' pole signs and the posts and wires they keep off; the kerbside stands under them.
+    signboard::plan(*this, catalog);
     kerbside::furnish(*this, catalog);
+    // Last: a ramp's walls are cut back by the surfaces round its foot, the signals' islands among them,
+    // and the boards hang on the walls as they are drawn.
+    entrances = entrance::planEntrances(*this, catalog.tollBooths);
     int streets = 0, closed = 0, raised = 0;
     for (const auto& road : graph.roads) {
         if (road.deck)
@@ -870,6 +1440,7 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
                        {"plannedSidewalks", plannedSidewalks.pieces},
                        {"plannedSidewalkM", std::round(plannedSidewalks.metres)},
                        {"furniture", furniture.size()},
+                       {"utilityPoles", street.utility.poles.size()},
                        {"bridgeSegments", raised},
                        {"fittedRoads", graph.fit.matched},
                        {"shiftedRoads", graph.fit.shifted},
@@ -901,6 +1472,38 @@ std::optional<Feature::Kind> City::surfaceAt(Point p) const {
     });
     return hit;
 }
+bool City::surveyedRoadway(Point p) const {
+    bool road = false, walk = false;
+    surveyedRoadGrid.visit(p, 0, [&](int i) {
+        const auto& area = surveyedRoads[size_t(i)];
+        bool contained = false;
+        for (const auto& ring : area.rings)
+            contained ^= inside(p, ring);
+        if (!contained)
+            return;
+        const bool paved = area.kind == Feature::Walk || area.kind == Feature::Island;
+        (paved ? walk : road) = true;
+    });
+    return road && !walk;
+}
+std::optional<float> City::roadwayEdge(Point centre, Point out, float from) const {
+    const auto roadway = [&](float d) { return surveyedRoadway(centre + out * d); };
+    if (!roadway(from))
+        return from;
+    const int steps = int(std::round(float(rules::REACH_OUT) / rules::SCAN_STEP));
+    for (int i = 1; i <= steps; ++i) {
+        float hi = from + float(i) * rules::SCAN_STEP;
+        if (roadway(hi))
+            continue;
+        float lo = hi - rules::SCAN_STEP;
+        for (int k = 0; k < 4; ++k) {
+            const float mid = (lo + hi) * .5f;
+            (roadway(mid) ? lo : hi) = mid;
+        }
+        return hi;
+    }
+    return {};
+}
 bool City::onSidewalk(Point p) const {
     const auto area = surfaceAt(p);
     return area == Feature::Walk || area == Feature::Island;
@@ -924,9 +1527,9 @@ float City::junctionGap(Point p) const {
     });
     return result;
 }
-void City::addWall(Point a, Point b, float bottom, float top) {
+void City::addWall(Point a, Point b, float bottom, float top, Struck what) {
     obstacles.add(int(walls.size()), a, b);
-    walls.push_back({a, b, bottom, top});
+    walls.push_back({a, b, bottom, top, what});
 }
 bool City::inBuilding(Point p, float y) const {
     bool hit = false;
@@ -962,18 +1565,20 @@ float City::roadHeight(Point p, float last, std::optional<int> layer) const {
     const auto* road = supportingRoad(p, last, layer);
     return road ? road->height(p) : surfaceHeight(p);
 }
+bool City::carFits(Point p, Point dir, float height, bool onStreet) const {
+    if (collision(p, dir, height))
+        return false;
+    if (!onStreet)
+        return true;
+    for (float along : {-2.12f, 0.f, 2.12f})
+        for (float offset : {-.92f, 0.f, .92f})
+            if (onSidewalk(p + dir * along + left(dir) * offset))
+                return false;
+    return !nearCut(p, .92f);
+}
 Match City::spawn(Point p, Point dir, int layer, bool align) const {
     Match result;
     float score = 1e7f;
-    const auto fits = [&](Point q, Point d) {
-        for (float along : {-2.12f, 0.f, 2.12f})
-            for (float offset : {-.92f, 0.f, .92f}) {
-                const auto point = q + d * along + left(d) * offset;
-                if (onSidewalk(point))
-                    return false;
-            }
-        return true;
-    };
     auto search = [&](float range) {
         graph.edges.visit(p, range, [&](int id) {
             const auto& road = graph.roads[id];
@@ -997,9 +1602,7 @@ Match City::spawn(Point p, Point dir, int layer, bool align) const {
                 const bool intersection = layer == 0 && (junctionGap(q) < 2.5f || blockedByJunction);
                 const float cost = distance(q, p) + (align ? 30.f : 6.f) * (1 - dot(dir, d)) +
                                    (road.width < 5 ? 6.f : 0.f) + (intersection ? 48.f : 0.f);
-                if (cost >= score || cost > range || collision(q, d, road.height(q)))
-                    continue;
-                if (layer == 0 && (!fits(q, d) || nearCut(q, .92f)))
+                if (cost >= score || cost > range || !carFits(q, d, road.height(q), layer == 0))
                     continue;
                 const auto closest = graph.locate(q, 14, d, road.height(q), false, layer);
                 if (!closest || graph.roads[closest.step.edge].layer() != layer ||

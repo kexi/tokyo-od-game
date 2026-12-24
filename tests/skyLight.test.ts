@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   airMass,
+  DAYLIGHT_BALANCE,
   GLOW_CLEAR,
   hex,
   lightBalance,
@@ -55,20 +56,21 @@ describe("colour of direct sunlight", () => {
 });
 
 describe("intensity of direct sunlight", () => {
-  it("keeps the old 2.8 at noon and is gone once the disc has set", () => {
-    expect(sunIntensity(50, 0)).toBeCloseTo(2.8, 1);
+  it("is the old 2.8 times the decided sun gain at noon and is gone once the disc has set", () => {
+    expect(sunIntensity(50, 0)).toBeCloseTo(2.8 * DAYLIGHT_BALANCE.sun, 1);
     expect(sunIntensity(-0.8, 0)).toBe(0);
     expect(sunIntensity(-10, 0)).toBe(0);
   });
 
   it("falls as the sun sinks but leaves a warm key light at sunset", () => {
     for (let h = 70; h > 0; h -= 1) expect(sunIntensity(h - 1, 0)).toBeLessThan(sunIntensity(h, 0));
-    expect(sunIntensity(3, 0)).toBeGreaterThan(1);
-    expect(sunIntensity(3, 0)).toBeLessThan(1.8);
+    // About half of noon's (1.39 of 2.8 before the 2026-12-20 rebalance, which scales both alike).
+    expect(sunIntensity(3, 0) / sunIntensity(50, 0)).toBeGreaterThan(0.35);
+    expect(sunIntensity(3, 0) / sunIntensity(50, 0)).toBeLessThan(0.65);
   });
 
-  it("is a third under a raining deck", () => {
-    expect(sunIntensity(50, 1) / sunIntensity(50, 0)).toBeCloseTo(0.32, 2);
+  it("is a third of the old clear sun under a raining deck (the rebalance fades out with the cloud)", () => {
+    expect(sunIntensity(50, 1) / (sunIntensity(50, 0) / DAYLIGHT_BALANCE.sun)).toBeCloseTo(0.32, 2);
   });
 });
 
@@ -89,16 +91,47 @@ describe("skylight and night", () => {
 });
 
 describe("the light balance", () => {
-  it("keeps noon on a clear day as the game had it (sun 2.8, hemisphere 1.5 of 0xbfd9ff, exposure 1)", () => {
+  it("rebalances noon on a clear day as decided (2026-12-20): sun 2.8 × 1.7, sky 1.5 and 1.61 × 0.5, exposure × 1.15", () => {
+    expect(DAYLIGHT_BALANCE).toMatchObject({ sun: 1.7, sky: 0.5, exposure: 1.15, decidedAt: "2026-12-20" });
+    expect(DAYLIGHT_BALANCE.decidedBy).toContain("けいさん");
     const noon = lightBalance(50, 0);
-    expect(noon.sunIntensity).toBeCloseTo(2.8, 1);
-    expect(noon.hemiIntensity).toBeCloseTo(1.5, 2);
+    expect(noon.sunIntensity).toBeCloseTo(4.76, 1);
+    expect(noon.hemiIntensity).toBeCloseTo(0.75, 2);
+    // 0.21 with Preetham's sky, far brighter than the air's own (2026-12-22): the same shade.
+    expect(noon.envIntensity).toBeCloseTo(0.807, 2);
     const old = hex(0xbfd9ff);
     expect(noon.hemiSky.r).toBeCloseTo(old.r, 2);
     expect(noon.hemiSky.b).toBeCloseTo(old.b, 2);
-    expect(noon.exposure).toBeCloseTo(1, 2);
+    expect(noon.exposure).toBeCloseTo(1.15, 2);
     expect(noon.glow.r).toBe(0);
     expect(noon.stars).toBe(0);
+  });
+
+  it("lights the shade more under a higher sun, the map never above its true brightness", () => {
+    const at = [31, 45, 60, 78].map((h) => lightBalance(h, 0));
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i]!.envIntensity).toBeGreaterThan(at[i - 1]!.envIntensity);
+      // The ground's own radiance, in the scene's units.
+      const bounce = (l: (typeof at)[number]) => l.sunlitGround.g * l.envIntensity;
+      expect(bounce(at[i]!)).toBeGreaterThan(bounce(at[i - 1]!));
+    }
+    expect(at[0]!.envIntensity).toBeCloseTo(0.53, 1);
+    expect(at[3]!.envIntensity).toBeLessThan(1.05);
+    // Rain has no sunlit ground, nor has the night.
+    expect(luma(lightBalance(50, 1).sunlitGround)).toBe(0);
+    expect(luma(lightBalance(-20, 0).sunlitGround)).toBe(0);
+  });
+
+  it("leaves the night and the raining deck as they were before the rebalance", () => {
+    const night = lightBalance(-20, 0);
+    expect(night.hemiIntensity).toBeCloseTo(0.45, 3);
+    expect(night.envIntensity).toBeCloseTo(1, 3);
+    expect(night.exposure).toBeCloseTo(0.8, 3);
+    const rain = lightBalance(50, 1);
+    expect(rain.sunIntensity).toBeCloseTo(2.8 * 0.32, 1);
+    expect(rain.hemiIntensity).toBeCloseTo(1.5 * 1.12, 2);
+    expect(rain.envIntensity).toBeCloseTo(0.9, 3);
+    expect(rain.exposure).toBeCloseTo(0.95, 3);
   });
 
   it("reads as evening at 3°: warm key light, bluer and dimmer shade, the eye opened up", () => {
@@ -132,23 +165,22 @@ describe("the light balance", () => {
     expect(clear.moonIntensity).toBeGreaterThan(0);
   });
 
-  it("hazes the night with the glow (warm, not the old near-black navy) and the noon with the old colour", () => {
+  it("hazes the night with the glow (warm, not the old near-black navy) and leaves the noon to the air", () => {
     const night = lightBalance(-40, 0);
     expect(night.fog.r).toBeGreaterThan(night.fog.b);
     expect(night.fog.r).toBeCloseTo(GLOW_CLEAR.r * 1.15, 4);
-    const noon = lightBalance(50, 0);
-    const old = hex(0xbfd2e4);
-    expect(noon.fog.g).toBeCloseTo(old.g, 3);
+    expect(luma(lightBalance(50, 0).fog)).toBe(0);
   });
 
   it("changes smoothly with the sun: no jumps over 0.1° steps from −20° to 70°, the moon swap included", () => {
-    const keys = ["moonIntensity", "hemiIntensity", "exposure", "envIntensity", "skyGain"] as const;
+    const keys = ["moonIntensity", "hemiIntensity", "exposure", "envIntensity"] as const;
     let prev = lightBalance(-20, 0);
     for (let h = -19.9; h <= 70; h += 0.1) {
       const next = lightBalance(h, 0);
       for (const k of keys) expect(Math.abs(next[k] - prev[k])).toBeLessThan(0.05);
-      // The disc sets over 2.3° (about a real minute at the game clock's 10×).
-      expect(Math.abs(next.sunIntensity - prev.sunIntensity)).toBeLessThan(0.08);
+      // The disc sets over 2.3° (about a real minute at the game clock's 10×); 0.08 before the sun
+      // gain of 2026-12-20, which steepens it alike.
+      expect(Math.abs(next.sunIntensity - prev.sunIntensity)).toBeLessThan(0.08 * DAYLIGHT_BALANCE.sun);
       expect(Math.abs(luma(next.fog) - luma(prev.fog))).toBeLessThan(0.02);
       prev = next;
     }
@@ -162,7 +194,9 @@ describe("the light balance", () => {
       let prev = lightBalance(h, 0);
       for (let c = 0.02; c <= 1; c += 0.02) {
         const next = lightBalance(h, c);
-        expect(Math.abs(next.sunIntensity - prev.sunIntensity)).toBeLessThan(0.06);
+        // The clear sun is 1.7× and its gain fades with the cloud as well: 0.06 before, now 0.12
+        // (4.8 → 0.9 over the 25 s, no step over 0.11).
+        expect(Math.abs(next.sunIntensity - prev.sunIntensity)).toBeLessThan(0.12);
         expect(Math.abs(next.hemiIntensity - prev.hemiIntensity)).toBeLessThan(0.03);
         expect(Math.abs(luma(next.fog) - luma(prev.fog))).toBeLessThan(0.02);
         prev = next;

@@ -62,6 +62,8 @@ import {
   SIGNAL_SNAP_M,
 } from "../signals/siting";
 import { log } from "../log";
+import { crossingState, type CrossingState } from "./levelCrossingCycle";
+import type { PlacedCrossing } from "./levelCrossingPlace";
 import {
   OnDemandRun,
   crossedBy,
@@ -82,6 +84,7 @@ import { hasRoadside, isEnterable } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { CrosswalkMouths, crosswalkMouthsOf } from "./crosswalkMouths";
 import { KerbLine } from "./kerbLine";
+import { weathered } from "./streetWear";
 import { buildingProbe } from "./signClash/probes";
 import type { ClashPart } from "./signClash/rules";
 
@@ -97,12 +100,15 @@ export type Approach = {
   seg: Segment;
   dir: 1 | -1; // travel direction (1 = from → to), the TrafficAI convention
   at: number; // stop position along that travel direction
-  kind: "signal" | "stop";
+  /** A signal, a 一時停止 (止まれ, 第43条), or the stop before a 踏切 (第33条第1項, `rail`). */
+  kind: "signal" | "stop" | "rail";
   /**
    * What the stop line is short of: a junction (the node at the segment's end; 一時停止 too), or
    * a 単路 crossing's crosswalk in the segment's middle (`node` is then the crosswalk's middle).
    */
-  site: "junction" | "crossing";
+  site: "junction" | "crossing" | "rail";
+  /** The 踏切 a `rail` approach stops short of (levelCrossingPlace.ts), null for the others. */
+  rail: PlacedCrossing | null;
   controller: Controller | null;
   axis: 0 | 1;
   /** The plan's signal group the approach's heads belong to (the plan's choice, assign.ts). */
@@ -173,6 +179,17 @@ type Controller = {
   /** 音響式 by OSM traffic_signals:sound on the controller's own nodes: on, off, or not tagged. */
   sound: boolean | null;
 };
+
+/** A signal's stop line this near (m) a 踏切's on the same street and way runs the crossing. */
+const RAIL_SIGNAL_M = 30;
+
+const OPEN_CROSSING: CrossingState = crossingState("", 0, { hasArms: false, hasAlarm: false });
+
+/** A 踏切's state at game time `seconds`: open where a signal runs it, else its cycle. */
+export function railCrossingState(c: PlacedCrossing | null, seconds: number): CrossingState {
+  if (!c || c.signalled) return OPEN_CROSSING;
+  return crossingState(c.id, seconds, c.gear);
+}
 
 /** The default plan (src/signals/plan.ts twoPhase), the compiled one assign.ts shares. */
 const TWO_PHASE = planForJunction([]).plan;
@@ -350,7 +367,45 @@ const POLE_STEPS_M = [-1, 1, -2, 2, -3, 3, 4, 5, 6, 7, 8];
  * pole stays by the kerb drawn alone. 12 m: the longest of the Mac's main arms but 11 (#332).
  */
 const ARM_MOST = 12;
-/** The same for a 歩行者用灯器's pole beside a crosswalk (m along the street, away from it first). */
+/** How far round its corner (m) a 車両用 pole looks for a clear spot when none along its street is, and in how many directions. */
+const AROUND_M = 12;
+const AROUND_WAYS = 16;
+
+/**
+ * The nearest clear spot (clearSpot) round `at`, a metre further out at a time, among those `isFit`
+ * allows (the arm's reach); null when every one is in a carriageway. Why a second look: 39 poles stood
+ * in the carriageway at 丸の内 (14) and 銀座 (25), where the spots along the street and out from it
+ * all fell in the box's other streets (the clash rule X6). On a ring the paving drawn comes first, and
+ * a spot on PLATEAU's carriageway drawn (past the 幅員, in the middle of a junction to the eye) last.
+ */
+export function spotAround(
+  graph: RoadGraph,
+  at: Vector3,
+  isFit: (p: Vector3) => boolean,
+  mouths: CrosswalkMouths = CrosswalkMouths.none,
+  kerb: KerbLine = KerbLine.none,
+  isInBuilding: (p: Vector3) => boolean = () => false,
+): Vector3 | null {
+  let second: Vector3 | null = null;
+  for (let r = 1; r <= AROUND_M; r++) {
+    const ring = Array.from({ length: AROUND_WAYS }, (_, i) => {
+      const a = (i * 2 * Math.PI) / AROUND_WAYS;
+      return at.clone().add(new Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
+    })
+      .filter(isFit)
+      .toSorted((a, b) => Number(kerb.isPaving(b.x, b.z)) - Number(kerb.isPaving(a.x, a.z)));
+    const spot = clearSpot(graph, ring, mouths, kerb, isInBuilding);
+    if (!spot) continue;
+    // One in a mouth, in a building or on the asphalt drawn waits: a ring further out may do better.
+    const isGood =
+      mouths.isClear(spot.x, spot.z, POLE_RADIUS) && !isInBuilding(spot) && !kerb.isOnAsphalt(spot.x, spot.z);
+    if (isGood) return spot;
+    second ??= spot;
+  }
+  return second;
+}
+
+/** POLE_STEPS_M for a 歩行者用灯器's pole beside a crosswalk (m along the street, away from it first). */
 const PED_POLE_STEPS_M = [3.2, -3.2, 4.5, -4.5, 6, -6];
 /**
  * How much further back from the kerb (m) a 歩行者用灯器's pole may step when every spot along the
@@ -447,6 +502,11 @@ export class TrafficControl {
    * The one place controller state outlives a rebuild.
    */
   private readonly runs = new Map<string, OnDemandRun | ScheduledRun>();
+  /**
+   * The 踏切 placed on the next network's graph (main.ts, levelCrossingPlace.ts): setNetwork gives
+   * each a stop (buildRailCrossings). Set before setNetwork; [] where none are near.
+   */
+  levelCrossings: PlacedCrossing[] = [];
   /** Right-turn arrows the junctions' templates dropped (scramble, 時差式), for the summary log. */
   private droppedArrows = 0;
   private plates: Mesh[] = [];
@@ -520,6 +580,7 @@ export class TrafficControl {
     const signalled = this.buildSignals(graph, regs, tagged, crossings.byCrossing);
     this.buildCrossingSignals(graph, crossings.plans, crossings.skipped);
     this.buildStops(graph, regs, signalled);
+    this.buildRailCrossings(graph);
     for (const ap of this.approaches) {
       const list = this.bySegment.get(ap.seg.id) ?? [];
       list.push(ap);
@@ -1361,6 +1422,51 @@ export class TrafficControl {
     }
   }
 
+  /**
+   * The stop before each 踏切 (levelCrossings, placed by main.ts on this graph): a `rail` approach at
+   * each of its stop lines, aimed at the crossing's middle. Where a signal's stop line for the same
+   * street and way stands within RAIL_SIGNAL_M of it, road traffic there obeys the signal (第33条第1項
+   * ただし書, 東急世田谷線 at 若林): the crossing is `signalled`, takes no stop and shows no cycle.
+   */
+  private buildRailCrossings(graph: RoadGraph): void {
+    for (const c of this.levelCrossings) {
+      const isUnderSignal = c.stops.some((st) =>
+        this.approaches.some(
+          (ap) =>
+            ap.kind === "signal" &&
+            ap.seg === st.seg &&
+            ap.dir === st.dir &&
+            Math.abs(ap.at - st.at) < RAIL_SIGNAL_M,
+        ),
+      );
+      c.signalled = isUnderSignal;
+      if (isUnderSignal) continue;
+      for (const st of c.stops) {
+        const ap = this.approach(graph, st.seg, st.dir, st.at, "rail", null, 0);
+        const mid = ap.a.clone().add(ap.b).multiplyScalar(0.5);
+        ap.site = "rail";
+        ap.rail = c;
+        ap.node = c.centre.clone();
+        ap.toNodeM = Math.hypot(c.centre.x - mid.x, c.centre.z - mid.z);
+        ap.exitM = ap.toNodeM + (c.barrierHi - c.barrierLo) / 2 + 10;
+        this.approaches.push(ap);
+      }
+    }
+  }
+
+  /**
+   * The 踏切 `c`'s state now (the controllers' clock, update): its cycle (levelCrossingCycle.ts), or
+   * always open where a signal runs it.
+   */
+  crossingStateOf(c: PlacedCrossing): CrossingState {
+    return railCrossingState(c, this.time);
+  }
+
+  /** The state of the 踏切 a `rail` approach stops short of (open for any other approach). */
+  railState(ap: Approach): CrossingState {
+    return railCrossingState(ap.rail, this.time);
+  }
+
   private approach(
     graph: RoadGraph,
     seg: Segment,
@@ -1386,6 +1492,7 @@ export class TrafficControl {
       axis,
       group,
       site: "junction",
+      rail: null,
       node,
       exitM: 25,
       toNodeM: seg.length - at,
@@ -1451,6 +1558,7 @@ export class TrafficControl {
       const head = ap.head;
       if (!headBase || !head) continue;
       const half = ap.seg.line.width / 2;
+      const armOf = (p: Vector3) => Math.hypot(head.x - p.x, head.z - p.z);
       // POLE_KERB behind the kerb drawn (down to POLE_KERB_LEAST on a narrow 歩道), else the 幅員's.
       const place = (by: KerbLine, isOffAsphalt: boolean) => {
         const across = by.across(
@@ -1473,27 +1581,33 @@ export class TrafficControl {
         // Nor in the mouth of the crosswalk across the street it stands by (the junction's far-side
         // crosswalk is often right at the corner): then just past it, or back toward the corner.
         // Never into a building (of those standing near the car): then it stays where it was.
-        const base =
-          clearSpot(
-            graph,
-            [
-              corner,
-              ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
-              ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
-              ...[1, 2, 3].map((k) =>
-                corner
-                  .clone()
-                  .addScaledVector(ap.travel, k * 2)
-                  .add(leftOf(ap.travel, k)),
-              ),
-            ],
-            mouths,
-            by,
-            isInBuilding,
-          ) ?? corner;
+        // With none of these clear (a wide box of several streets), the nearest clear spot all round.
+        const along = clearSpot(
+          graph,
+          [
+            corner,
+            ...POLE_STEPS_M.map((k) => corner.clone().addScaledVector(ap.travel, k)),
+            ...[1, 2, 3].map((k) => corner.clone().add(leftOf(ap.travel, k))),
+            ...[1, 2, 3].map((k) =>
+              corner
+                .clone()
+                .addScaledVector(ap.travel, k * 2)
+                .add(leftOf(ap.travel, k)),
+            ),
+          ],
+          mouths,
+          by,
+          isInBuilding,
+        );
+        const isWell = along !== null && !by.isOnAsphalt(along.x, along.z);
+        const around = isWell
+          ? null
+          : spotAround(graph, corner, (p) => armOf(p) <= ARM_MOST, mouths, by, isInBuilding);
+        // Off the asphalt drawn only onto paving: other land may be a building's not loaded yet.
+        const isBetter = around !== null && (along === null || by.isPaving(around.x, around.z));
+        const base = isBetter ? around : (along ?? corner);
         return { base, kerbM };
       };
-      const armOf = (p: Vector3) => Math.hypot(head.x - p.x, head.z - p.z);
       let { base, kerbM } = place(kerb, true);
       // Off the asphalt drawn only while the arm stays in reach: moved there, 3 more arms grew past
       // ARM_MOST (Mac, #332: up to 18.5 m). Then where it stood by the kerb drawn alone, if shorter.
@@ -1921,6 +2035,7 @@ export function segmentsIntersect(p: Vector3, q: Vector3, a: Vector3, b: Vector3
 // One texture per junction name, kept across rebuilds (names repeat as the player drives about).
 const plateTextures = new Map<string, { texture: CanvasTexture; aspect: number }>();
 const plateBack = new MeshStandardMaterial({ color: 0x8c9196, roughness: 0.6, metalness: 0.4 });
+weathered(plateBack, { dirt: 0.8, rust: 0.2, splash: false });
 
 function namePlate(name: string, en: string): Mesh {
   const key = `${name}\n${en}`;

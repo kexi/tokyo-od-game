@@ -22,32 +22,13 @@ vi.mock("../src/world/human", async (importOriginal) => {
     ...actual,
     createHuman: (_colors: unknown, height = 1) => {
       const root = new G();
-      const body = new G();
-      root.add(body);
-      const limb = () => {
-        const upper = new G();
-        const lower = new G();
-        upper.add(lower);
-        body.add(upper);
-        return [upper, lower] as const;
-      };
-      const [armR, foreR] = limb();
-      const [armL, foreL] = limb();
-      const [legR, shinR] = limb();
-      const [legL, shinL] = limb();
+      const joints = actual.createJoints();
+      root.add(joints.body);
       const umbrella = new G();
       umbrella.visible = false;
       root.add(umbrella);
       root.scale.setScalar(height);
-      return {
-        root,
-        body,
-        legs: [legR, legL],
-        shins: [shinR, shinL],
-        arms: [armR, armL],
-        forearms: [foreR, foreL],
-        umbrella,
-      };
+      return { root, ...joints, umbrella };
     },
   };
 });
@@ -95,7 +76,9 @@ import { STREET_LIFE_ASSUMPTIONS, STROLLER_KG } from "../src/world/streetLifeAss
 import {
   FRONT_WHEEL_RADIUS,
   HANDLE_BACK,
+  FOREARM_REACH,
   PUSH_FOREARM,
+  PUSH_HAND_X,
   PUSH_UPPER_ARM,
   pushHand,
   REAR_WHEEL_RADIUS,
@@ -353,9 +336,13 @@ describe("people pushing a stroller in the crowd (Pedestrians)", () => {
     expect(ride.model.object.position.z * height).toBeCloseTo(strollerReach(height), 6);
     expect(ride.model.object.scale.x * height).toBeCloseTo(1, 6);
     for (let i = 0; i < 30; i++) frame(peds);
+    // The hands stay on the handle however the walk moves the body (the arms take it up).
+    p.model.root.updateWorldMatrix(true, true);
     for (const k of [0, 1] as const) {
-      expect(p.model.arms[k].rotation.x).toBe(PUSH_UPPER_ARM);
-      expect(p.model.forearms[k].rotation.x).toBe(PUSH_FOREARM);
+      const hand = p.model.forearms[k].localToWorld(new Vector3(0, -FOREARM_REACH, 0));
+      p.model.root.worldToLocal(hand);
+      const place = new Vector3((k === 0 ? -1 : 1) * PUSH_HAND_X, pushHand().y, pushHand().z);
+      expect(hand.distanceTo(place)).toBeLessThan(1e-6);
     }
     expect(p.model.umbrella.visible).toBe(false);
     const walked = p.object.position.distanceTo(new Vector3(0, 0, 100));

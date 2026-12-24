@@ -1,4 +1,5 @@
 #include "Game.hpp"
+#include "Licence.hpp"
 #include <charconv>
 #include <chrono>
 
@@ -15,12 +16,6 @@ string shortest(double value) {
     std::array<char, 32> text{};
     const auto [end, error] = std::to_chars(text.data(), text.data() + text.size(), value);
     return error == std::errc{} ? string(text.data(), end) : std::to_string(value);
-}
-string replaced(string text, const string& key, const string& value) {
-    const auto at = text.find(key);
-    if (at != string::npos)
-        text.replace(at, key.size(), value);
-    return text;
 }
 bool samePoint(double lat, double lon, double otherLat, double otherLon) {
     return std::abs(lat - otherLat) < 1e-5 && std::abs(lon - otherLon) < 1e-5;
@@ -164,8 +159,12 @@ void Game::openWideMap() {
                        {"durationUs", sinceUs(began)}});
 }
 void Game::warpTo(const Place& place) {
-    // Why not the Web's refusal while being stopped (enforcing): the Mac has no police stop yet; the
-    // law port adds it here.
+    // main.ts warpTo refuses while the police deal with the car. Game::action turns the 移動 down before
+    // this already; here too, as the Web, so a way in that skips the action cannot carry the car away.
+    if (police.enforcing()) {
+        say(pursuit::text::toast_warpBusy, true);
+        return;
+    }
     if (inTaxi()) {
         say(atlas::text::toast_warpInTaxi);
         return;
@@ -178,6 +177,7 @@ void Game::warpTo(const Place& place) {
     relocation = place;
     const auto geo = unproject(place.p);
     log("warp_requested", {{"name", place.name}, {"lat", geo.lat}, {"lon", geo.lon}, {"source", "wideMap"}});
+    beginWarp(place, "wideMap");
 }
 void Game::layMap(float width, float height) {
     mapScreen.view.w = width;
@@ -248,6 +248,16 @@ bool Game::mapAction(Action a, int n) {
         const auto chosen = *m.chosen;
         // The map closes and the game runs on first (the Web closes the dialog, and warpTo ends a pause).
         setScreen(Screen::Road);
+        // An expressway spot (an entrance's green dot, or one the search found) goes as from 移動's list,
+        // its ramp's foot or its deck (main.ts onWarp: the place keeps its xid and approach).
+        const bool isSpotKind = chosen.kind == atlas::text::warp_kind_xwEntrance ||
+                                chosen.kind == atlas::text::warp_kind_xwExit ||
+                                chosen.kind == atlas::text::warp_kind_xwRoute;
+        const int spot = isSpotKind ? catalog.spotNamed(chosen.name) : -1;
+        if (spot >= 0) {
+            warpTo(catalog.spotPlace(spot));
+            return true;
+        }
         warpTo({project(chosen.lon, chosen.lat), chosen.name, "point", ""});
         return true;
     }
@@ -412,7 +422,7 @@ string Game::startName(double lat, double lon) const {
             return station.name;
     const auto* town = catalog.town(project(lon, lat));
     if (town)
-        return replaced(atlas::text::start_pickedNear, "{place}", town->name);
+        return fill(atlas::text::start_pickedNear, {{"place", town->name}});
     return atlas::text::start_picked;
 }
 } // namespace tokyo

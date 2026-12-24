@@ -28,11 +28,12 @@ import { GLTFLoader } from "../gpu/gltf";
 import type { LocalFrame } from "../geo/frame";
 import { log, warn } from "../log";
 import { PROP_GROUPS } from "../physics/groups";
-import { untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
+import { SHINES, untonemapped, UntonemappedBasicMaterial } from "../render/untonemapped";
 import { isExpresswayClass, parseOrbis, type OrbisEntry, type OrbisSign } from "./orbisData";
 import { dayKey, planPortable, type GameDay, type School } from "./portableOrbis";
 import { leftOf, speedLimit, type RoadGraph, type Segment } from "./roads";
 import { sharedDraco } from "../render/draco";
+import { wearPortable, weatherOrbis } from "./propWear";
 import { isExpressway as isExpresswayRoad } from "./roadClass";
 import { DeckOverhead, MAX_MARGIN, poleReachesDeck } from "./deckOverhead";
 import { retireObject } from "../render/retire";
@@ -54,6 +55,40 @@ const SPEED_OVER = 30; // 一般道: the 赤切符 range fixed cameras are set f
 const SPEED_OVER_EXPRESSWAY = 40;
 const COOLDOWN_MS = 15000;
 const FLASH_MS = 420;
+/**
+ * ms within which a photo takes over the speed check's own open 速度超過 record (main.ts): the check
+ * books one per 20 s, and a car speeding up to a device has always been booked before it gets there.
+ */
+export const PHOTO_JOINS_MS = 30000;
+// The rest have names so native/OrbisRules.cmake reads each as `const NAME = value;`.
+const ALIGNED_COS = 0.7; // a road runs along a bearing (either way) at this cosine or more
+const SIDE_LATERAL = 2; // m off the centreline: the side of a two-way road a device stands at
+const GANTRY_LANES = 2; // lanes covered from which the device is a gantry, not a pole
+/** Along-distances (m) clearSpot tries, nearest first. */
+const CLEAR_STEPS = [0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21, 24, -24, 27, -27, 30, -30];
+const POLE_OUT = 1; // m out of the carriageway's edge (the GSI 幅員) where the kerb pole stands
+const CLEAR_MARGIN = 0.3; // m past another carriageway's edge the kerb pole keeps out of
+const SIGN_OUT = 0.9; // m out of the carriageway's edge where a 予告看板 stands
+const SIGN_FOR_COS = 0.5; // a sign point warns of a site whose travel it meets at this cosine or more
+const JUMP = 40; // m: a move this long across the line is a respawn or warp, not a drive past
+const HEADING_DEG = 45; // the most the car's move may turn from the lanes to be driving along them
+const COVER_KERB = 0.5; // m outside the kerb lane the device still covers
+const COVER_FAR = 0.3; // m past the far lane the device still covers
+const CHECK_REACH = 60; // m round a device's line within which a car is checked against it
+// How build() stands the parts (and native/src/Orbis.cpp the same), and their colliders.
+const BEAM_PAST = 0.5; // m the gantry's beam reaches past the far lane's edge
+const POST_INSET = 0.3; // m in from either end of the beam where the walkway's railing posts start and stop
+const POST_END = 0.05; // m in from the beam's far end where its last railing post stands
+const PORTAL_SPAN = 12; // m of beam past which a one-way carriageway's gantry takes a second pole
+const POLE_POST_OUT = 0.8; // m out of the carriageway's edge where a pole device's post stands
+const GANTRY_HEIGHT = 7.1; // m: the gantry pole's collider
+const GANTRY_RADIUS = 0.2;
+const POLE_POST_HEIGHT = 5; // m: the pole device's post's collider
+const POLE_POST_RADIUS = 0.1;
+const SIGN_HEIGHT = 6.1; // m: the 予告看板's post's collider
+const SIGN_RADIUS = 0.08;
+const PORTABLE_HEIGHT = 1.7; // m: the 可搬式 unit's tripod's collider
+const PORTABLE_RADIUS = 0.3;
 
 export type OrbisSite = {
   entry: OrbisEntry;
@@ -116,7 +151,7 @@ function matchRoad(
     const r = graph.nearestOn(seg, p);
     if (r.dist >= bestD) continue;
     const dir = graph.sample(seg, r.s).dir.clone();
-    const isAligned = bearing === null || Math.abs(dir.dot(bearing)) >= 0.7;
+    const isAligned = bearing === null || Math.abs(dir.dot(bearing)) >= ALIGNED_COS;
     if (!isAligned) continue;
     bestD = r.dist;
     best = { seg, s: r.s, lateral: r.lateral, dir };
@@ -162,7 +197,7 @@ export function planSites(
       ? [hit.dir.dot(bearing) >= 0 ? 1 : -1]
       : seg.oneway !== 0
         ? [seg.oneway]
-        : Math.abs(hit.lateral) >= 2
+        : Math.abs(hit.lateral) >= SIDE_LATERAL
           ? [hit.lateral > 0 ? 1 : -1]
           : [1, -1];
     for (const dir of dirs) {
@@ -176,7 +211,7 @@ export function planSites(
         dir,
         line: pos.clone(),
         travel: along.clone().multiplyScalar(dir),
-        kind: lanes >= 2 ? "gantry" : "pole",
+        kind: lanes >= GANTRY_LANES ? "gantry" : "pole",
         lanes,
         kerb: seg.line.width / 2,
         laneEdge,
@@ -197,14 +232,12 @@ export function planSites(
 function clearSpot(graph: RoadGraph, seg: Segment, s: number, dir: 1 | -1): number {
   const at = (d: number) => {
     const { pos, dir: along } = graph.sample(seg, d);
-    return pos.add(leftOf(along.multiplyScalar(dir), seg.line.width / 2 + 1));
+    return pos.add(leftOf(along.multiplyScalar(dir), seg.line.width / 2 + POLE_OUT));
   };
-  for (const step of [
-    0, 3, -3, 6, -6, 9, -9, 12, -12, 15, -15, 18, -18, 21, -21, 24, -24, 27, -27, 30, -30,
-  ]) {
+  for (const step of CLEAR_STEPS) {
     const d = s + step;
     if (d < 1 || d > seg.length - 1) continue;
-    if (graph.carriagewaysAt(at(d), 0.3, seg).length === 0) return d;
+    if (graph.carriagewaysAt(at(d), CLEAR_MARGIN, seg).length === 0) return d;
   }
   return Math.min(Math.max(s, 0), seg.length);
 }
@@ -271,7 +304,7 @@ export function planWarnings(
   const kerbSide = (seg: Segment, s: number, dir: 1 | -1) => {
     const { pos, dir: along } = graph.sample(seg, s);
     const travel = along.clone().multiplyScalar(dir);
-    return { pos: pos.add(leftOf(travel, seg.line.width / 2 + 0.9)), travel };
+    return { pos: pos.add(leftOf(travel, seg.line.width / 2 + SIGN_OUT)), travel };
   };
   for (const entry of entries) {
     if (entry.elevated) continue;
@@ -279,7 +312,8 @@ export function planWarnings(
     const device = frame.toLocal(entry.lat, entry.lon, frame.origin.h);
     const isUnmatched = Math.hypot(device.x, device.z) <= range && own.length === 0;
     if (isUnmatched) continue;
-    const isFor = (sign: OrbisSign, site: OrbisSite) => bearingVector(sign[4]).dot(site.travel) > 0.5;
+    const isFor = (sign: OrbisSign, site: OrbisSite) =>
+      bearingVector(sign[4]).dot(site.travel) > SIGN_FOR_COS;
     for (const site of own) {
       const hasPoints = entry.signs.some((sg) => isFor(sg, site));
       if (hasPoints) continue;
@@ -321,7 +355,8 @@ export function crossing(site: OrbisSite, prev: Vector3, cur: Vector3): number |
   const move = Math.hypot(mx, mz);
   // A respawn or warp is not a drive past; and the car must be heading along the lanes.
   const isHeadingAlong =
-    move < 40 && (mx * site.travel.x + mz * site.travel.z) / move >= Math.cos(Math.PI / 4);
+    move < JUMP &&
+    (mx * site.travel.x + mz * site.travel.z) / move >= Math.cos((HEADING_DEG * Math.PI) / 180);
   if (!isHeadingAlong) return null;
   const f = -a0 / (a1 - a0);
   const qx = prev.x + mx * f - site.line.x;
@@ -329,7 +364,7 @@ export function crossing(site: OrbisSite, prev: Vector3, cur: Vector3): number |
   const left = leftOf(site.travel, 1);
   const lateral = qx * left.x + qz * left.z;
   const fromKerb = site.laneEdge - lateral;
-  const isCovered = fromKerb >= -0.5 && fromKerb <= site.lanes * site.laneWidth + 0.3;
+  const isCovered = fromKerb >= -COVER_KERB && fromKerb <= site.lanes * site.laneWidth + COVER_FAR;
   if (!isCovered) return null;
   return Math.min(site.lanes - 1, Math.max(0, Math.floor(fromKerb / site.laneWidth)));
 }
@@ -371,6 +406,20 @@ type LensRef = { mesh: InstancedMesh; index: number; centre: Vector3; glow: numb
 const LENS_REST = new Color(0x2a0909);
 const LENS_WHITE = new Color(0xffffff);
 const LENS_RED = new Color(0xff3020);
+// The share of FLASH_MS the window stays white before it fades through red back to LENS_REST.
+const FLASH_WHITE = 0.2;
+// The glow's sprite across (m): the gantry's and pole's strobe, and the smaller 可搬式 one.
+const GLOW_FIXED = 5;
+const GLOW_PORTABLE = 3;
+// m in front of the window (the lane unit's +Z) the glow is put, so the housing does not hide the burst.
+const GLOW_FORWARD = 0.15;
+/** The glow texture's radial stops: [offset, r, g, b, alpha] from the centre out. */
+const GLOW_STOPS = [
+  [0, 255, 255, 255, 1],
+  [0.18, 255, 190, 170, 0.9],
+  [0.45, 255, 40, 20, 0.35],
+  [1, 255, 0, 0, 0],
+] as const;
 
 function glowTexture(): CanvasTexture {
   const c = document.createElement("canvas");
@@ -378,10 +427,8 @@ function glowTexture(): CanvasTexture {
   const g = c.getContext("2d");
   if (g) {
     const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    r.addColorStop(0, "rgba(255,255,255,1)");
-    r.addColorStop(0.18, "rgba(255,190,170,0.9)");
-    r.addColorStop(0.45, "rgba(255,40,20,0.35)");
-    r.addColorStop(1, "rgba(255,0,0,0)");
+    for (const [at, red, green, blue, alpha] of GLOW_STOPS)
+      r.addColorStop(at, `rgba(${red},${green},${blue},${alpha})`);
     g.fillStyle = r;
     g.fillRect(0, 0, 128, 128);
   }
@@ -453,7 +500,7 @@ export class OrbisDevices {
   feet: ReadonlyArray<{ x: number; z: number }> = [];
   // The lens shows its instance colour as it is (the WebGL `toneMapped: false`, which
   // WebGPURenderer ignores: render/untonemapped.ts).
-  private readonly lensMaterial = new UntonemappedBasicMaterial();
+  private readonly lensMaterial = new UntonemappedBasicMaterial({ opacity: SHINES });
   private readonly glowMaterial = glowMaterial();
 
   constructor(
@@ -478,6 +525,7 @@ export class OrbisDevices {
 
   private async loadModel(): Promise<void> {
     const gltf = await this.loader().loadAsync(`${import.meta.env.BASE_URL}models/orbis.glb`);
+    weatherOrbis(gltf.materials);
     const part = partsOf(gltf.scene, "orbis.glb");
     const extras = gltf.scene.getObjectByName("Orbis")?.userData ?? {};
     const sign = part("WarningSign");
@@ -510,6 +558,7 @@ export class OrbisDevices {
   private async loadPortableModel(): Promise<void> {
     try {
       const gltf = await this.loader().loadAsync(`${import.meta.env.BASE_URL}models/portable_orbis.glb`);
+      wearPortable(gltf.materials);
       const part = partsOf(gltf.scene, "portable_orbis.glb");
       const lens = part("PortableLens")[0].geometry;
       lens.computeBoundingBox();
@@ -565,7 +614,7 @@ export class OrbisDevices {
     const hits: OrbisHit[] = [];
     [...this.sites, ...this.portable].forEach((site, i) => {
       // On the ground plane: the line is at y = 0, the car at the terrain's height.
-      if (Math.hypot(site.line.x - cur.x, site.line.z - cur.z) > 60) return;
+      if (Math.hypot(site.line.x - cur.x, site.line.z - cur.z) > CHECK_REACH) return;
       const lane = photographs(site, prev, cur, kmh);
       const isCooling = now - (this.fired.get(site.entry.id) ?? -Infinity) < COOLDOWN_MS;
       if (lane === null || isCooling) return;
@@ -589,7 +638,7 @@ export class OrbisDevices {
     // Just in front of the window, so the burst is not hidden inside the housing.
     glow.position
       .copy(lens.centre)
-      .add(new Vector3(0, 0, 0.15))
+      .add(new Vector3(0, 0, GLOW_FORWARD))
       .applyMatrix4(m);
     glow.scale.setScalar(lens.glow);
     glow.renderOrder = 10;
@@ -614,11 +663,13 @@ export class OrbisDevices {
         return false;
       }
       // White for the first fifth, then red fading back to the resting dark red.
-      if (t < 0.2) c.copy(LENS_WHITE);
-      else c.copy(LENS_RED).lerp(LENS_REST, (t - 0.2) / 0.8);
+      const isWhite = t < FLASH_WHITE;
+      const fade = (t - FLASH_WHITE) / (1 - FLASH_WHITE);
+      if (isWhite) c.copy(LENS_WHITE);
+      else c.copy(LENS_RED).lerp(LENS_REST, fade);
       f.lens.mesh.setColorAt(f.lens.index, c);
-      f.material.opacity = t < 0.2 ? 1 : 1 - (t - 0.2) / 0.8;
-      f.material.color.copy(t < 0.2 ? LENS_WHITE : LENS_RED);
+      f.material.opacity = isWhite ? 1 : 1 - fade;
+      f.material.color.copy(isWhite ? LENS_WHITE : LENS_RED);
       return true;
     });
     for (const mesh of touched) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -693,26 +744,26 @@ export class OrbisDevices {
       const left = leftOf(site.travel, 1);
       const lanesAt: Matrix4[] = [];
       if (site.kind === "gantry") {
-        const base = site.line.clone().addScaledVector(left, site.kerb + 1);
+        const base = site.line.clone().addScaledVector(left, site.kerb + POLE_OUT);
         base.y = ground(base);
         lists.pole.push(basis(site.travel, base));
-        poles.push({ pos: base, height: 7.1, radius: 0.2 });
+        poles.push({ pos: base, height: GANTRY_HEIGHT, radius: GANTRY_RADIUS });
         // Across to half a metre past the last lane; a second pole on a one-way carriageway's far
         // kerb when the span is long (on a two-way road the far side is the oncoming traffic).
-        const far = site.laneEdge - site.lanes * site.laneWidth - 0.5;
-        const length = site.kerb + 1 - far;
+        const far = site.laneEdge - site.lanes * site.laneWidth - BEAM_PAST;
+        const length = site.kerb + POLE_OUT - far;
         const beamAt = base.clone().setY(base.y + k.beamY);
         lists.beam.push(basis(site.travel, beamAt, length));
         const right = leftOf(site.travel, -1);
-        for (let x = 0.3; x < length - 0.3; x += k.postSpacing)
+        for (let x = POST_INSET; x < length - POST_INSET; x += k.postSpacing)
           lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, x)));
-        lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, length - 0.05)));
-        const isPortal = site.seg.oneway !== 0 && length > 12;
+        lists.post.push(basis(site.travel, beamAt.clone().addScaledVector(right, length - POST_END)));
+        const isPortal = site.seg.oneway !== 0 && length > PORTAL_SPAN;
         if (isPortal) {
-          const farBase = site.line.clone().addScaledVector(left, -site.kerb - 1);
+          const farBase = site.line.clone().addScaledVector(left, -site.kerb - POLE_OUT);
           farBase.y = base.y;
           lists.pole.push(basis(site.travel.clone().negate(), farBase));
-          poles.push({ pos: farBase, height: 7.1, radius: 0.2 });
+          poles.push({ pos: farBase, height: GANTRY_HEIGHT, radius: GANTRY_RADIUS });
         }
         for (let lane = 0; lane < site.lanes; lane++) {
           const at = site.line
@@ -722,11 +773,11 @@ export class OrbisDevices {
           lanesAt.push(basis(site.travel, at));
         }
       } else {
-        const base = site.line.clone().addScaledVector(left, site.kerb + 0.8);
+        const base = site.line.clone().addScaledVector(left, site.kerb + POLE_POST_OUT);
         base.y = ground(base);
         const m = basis(site.travel, base);
         lists.polePost.push(m);
-        poles.push({ pos: base, height: 5, radius: 0.1 });
+        poles.push({ pos: base, height: POLE_POST_HEIGHT, radius: POLE_POST_RADIUS });
         const [ux, uy, uz] = k.poleUnit;
         lanesAt.push(m.clone().multiply(new Matrix4().makeTranslation(ux, uy, uz)));
       }
@@ -737,13 +788,13 @@ export class OrbisDevices {
       const at = (site.stand ?? site.line).clone().setY(0);
       at.y = ground(at) + (context?.kerbAt?.(at.x, at.z) ?? 0);
       lists.portable.push(basis(site.travel, at));
-      poles.push({ pos: at, height: 1.7, radius: 0.3 });
+      poles.push({ pos: at, height: PORTABLE_HEIGHT, radius: PORTABLE_RADIUS });
     }
     for (const w of this.warnings) {
       const at = w.pos.clone().setY(0);
       at.y = ground(at);
       lists.sign.push(basis(w.travel, at));
-      poles.push({ pos: at, height: 6.1, radius: 0.08 });
+      poles.push({ pos: at, height: SIGN_HEIGHT, radius: SIGN_RADIUS });
     }
     this.instanced(k.pole, lists.pole);
     this.instanced(k.beam, lists.beam);
@@ -754,7 +805,7 @@ export class OrbisDevices {
     if (lists.unit.length > 0) {
       const lenses = this.lensMesh(k.lens, lists.unit);
       this.lensOf = unitIndex.map((lanes) =>
-        lanes.map((index) => ({ mesh: lenses, index, centre: k.lensCentre, glow: 5 })),
+        lanes.map((index) => ({ mesh: lenses, index, centre: k.lensCentre, glow: GLOW_FIXED })),
       );
     }
     const pk = this.portableKit;
@@ -763,7 +814,9 @@ export class OrbisDevices {
       const lenses = this.lensMesh(pk.lens, lists.portable);
       // A smaller strobe than the gantry's: a smaller burst.
       for (let i = 0; i < lists.portable.length; i++)
-        this.lensOf[this.sites.length + i] = [{ mesh: lenses, index: i, centre: pk.lensCentre, glow: 3 }];
+        this.lensOf[this.sites.length + i] = [
+          { mesh: lenses, index: i, centre: pk.lensCentre, glow: GLOW_PORTABLE },
+        ];
     }
     this.feet = poles.map(({ pos }) => ({ x: pos.x, z: pos.z }));
     // Poles are solid for cars and people (not for ground probes), as the signal poles are.

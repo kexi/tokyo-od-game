@@ -157,7 +157,7 @@ void Traffic::movePeople(const City& city, const Player& user, const Guidance* p
         const auto d = unit(person.end - person.start);
         pose.p = next;
         pose.height = y;
-        pose.stride = .48f * std::sin(5.15f * person.progress * gap);
+        pose.stride = walkSwing * std::sin(walkPhasePerMetre * person.progress * gap);
         pose.yaw += angleDelta(pose.yaw, yawOf(d)) * saturate(dt * 8);
     }
 }
@@ -237,6 +237,16 @@ float Traffic::Driver::mass() const {
     const bool truck = pose.model == "truck10t";
     if (truck)
         return truck10t.curbKg + adultKg + float(load * truckPayloadKg);
+    // The crew policePatrol.ts setOfficerOut puts aboard: two officers in a car, the rider on a 白バイ; with
+    // the officer out at the roadside stop, the one left in the car and nobody on the 白バイ.
+    using namespace pursuit::rules;
+    const float officers = officerOut ? 1.f : 2.f;
+    if (pose.model == "police_patrol")
+        return patrol_SPEC.curbKg + officers * OFFICER_KG;
+    if (pose.model == "police_unmarked")
+        return unmarked_SPEC.curbKg + officers * OFFICER_KG;
+    if (pose.model == "police_shirobai")
+        return shirobai_SPEC.curbKg + (officerOut ? 0.f : RIDER_KG);
     return (pose.model == "taxi" ? jpnTaxi : sedan).curbKg + adultKg;
 }
 

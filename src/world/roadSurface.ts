@@ -11,7 +11,7 @@ import {
   type Matrix4,
   type Scene,
 } from "../gpu";
-import { dropCut } from "./groundCuts";
+import { dropCutSteps } from "./groundCuts";
 import {
   abs,
   attribute,
@@ -40,6 +40,7 @@ import asphaltNormalUrl from "../../assets/road/textures/asphalt_normal.jpg?url"
 import asphaltRoughnessUrl from "../../assets/road/textures/asphalt_roughness.png?url";
 import markingWearUrl from "../../assets/road/textures/marking_wear.png?url";
 import { valueNoise } from "../render/shaderMath";
+import { QUALITY } from "../device";
 import { FrameWork } from "../game/frameWork";
 import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
@@ -63,8 +64,11 @@ import {
   lineBase,
   type RibbonRow,
 } from "./ribbon";
+import { groundWear, wornGround, type GroundWear } from "./groundWear";
+import { streetsOfPlace } from "./streetWear";
 import { StreetMaterial, type StreetBase } from "./streetLights";
 import type { Approach } from "./trafficControl";
+import { pointOn, type PlacedCrossing } from "./levelCrossingPlace";
 import { usesGroundSurface } from "./roadClass";
 import { drawnGridOf, STREET_LIFT_M, type GridOf } from "./terrainSurface";
 import { pavingOnCreases } from "./meshCreases";
@@ -78,6 +82,10 @@ import { retireObject } from "../render/retire";
 const ACROSS = 2.5;
 const LIFT = STREET_LIFT_M;
 const PAINT = PAINT_LIFT; // markings above the asphalt
+/** A 踏切's crossing panel across the track (m): the gauge and about 0.55 m outside each rail. */
+const CROSSING_PANEL_M = 2.2;
+/** A 踏切's panels and rails are draped in pieces this long (m) at most. */
+const RAIL_PIECE_M = 1.5;
 
 /**
  * `st`: per vertex the street cross-section for the wet shading (streetLights.ts): lateral offset
@@ -120,12 +128,38 @@ function wheelPaths(): Node<"float"> {
   return select(aStreet.y.greaterThan(0.5), band, float(0));
 }
 
+/** m a mended trench is wide, and how far its near edge lies from the kerb. */
+const TRENCH = 0.9;
+const TRENCH_FROM_KERB = 1.5;
+
+/**
+ * The trench of a gas or water pipe along the street, filled with newer asphalt: `fill` 1 on it, `seam` 1 on the
+ * bitumen along its two cuts. It begins and ends every few tens of metres. On the left of the centreline alone, as
+ * pipes lie on one side; not on narrow streets, nor where there is no cross-section, nor on phones (a texture read).
+ */
+function trench(): { fill: Node<"float">; seam: Node<"float"> } {
+  if (QUALITY.isMobile) return { fill: float(0), seam: float(0) };
+  const inward = aStreet.y.sub(aStreet.x).sub(TRENCH_FROM_KERB);
+  const isMended = smoothstep(0.5, 0.515, streetsOfPlace()).mul(smoothstep(3, 3.2, aStreet.y));
+  const fill = smoothstep(0, 0.015, inward).mul(smoothstep(TRENCH, TRENCH - 0.015, inward));
+  const fromCut = abs(abs(inward.sub(TRENCH / 2)).sub(TRENCH / 2));
+  return { fill: fill.mul(isMended), seam: smoothstep(0.045, 0.025, fromCut).mul(isMended) };
+}
+
+/** The line of oil that engines drip along the middle of each lane, between the wheel paths. */
+function oilLine(): Node<"float"> {
+  const laneWidth = max(aStreet.z, 1);
+  const fromCentre = abs(fract(aStreet.x.sub(aStreet.w).div(laneWidth)).sub(0.5)).mul(laneWidth);
+  return select(aStreet.y.greaterThan(0.5), smoothstep(0.5, 0.05, fromCentre), float(0));
+}
+
 /**
  * The asphalt's colour with what does not repeat every 4 m: a 30–250 m variation, the wheel paths
- * darker (rubber, polished stones) and the last 0.6 m by the kerb (路肩) lighter with dust, as
- * seen on Tokyo's streets. Shared by the asphalt and the worn paint over it.
+ * darker (rubber, polished stones), the last 0.6 m by the kerb (路肩) lighter with dust, as seen on
+ * Tokyo's streets, and its cracks, oil and mended places (groundWear.ts). Shared by the asphalt and the
+ * worn paint over it.
  */
-function asphaltColour(): Node<"vec3"> {
+function asphaltColour(wear: GroundWear): Node<"vec3"> {
   const macro = valueNoise(positionWorld.xz.mul(0.033))
     .mul(0.6)
     .add(valueNoise(positionWorld.xz.mul(0.0041).add(7)).mul(0.4))
@@ -137,8 +171,15 @@ function asphaltColour(): Node<"vec3"> {
     smoothstep(aStreet.y.sub(0.6), aStreet.y.sub(0.1), abs(aStreet.x)),
     float(0),
   );
-  const shade = macro.mul(wheelPaths().mul(-0.07).add(1)).mul(kerb.mul(0.08).add(1));
-  return texture(asphaltAlbedo, worldUv).rgb.mul(shade);
+  const mended = trench();
+  const oil = oilLine().mul(wear.age.mul(0.16).add(0.04));
+  const shade = macro
+    .mul(wheelPaths().mul(-0.07).add(1))
+    .mul(kerb.mul(0.08).add(1))
+    .mul(oil.oneMinus())
+    .mul(mended.fill.mul(-0.3).add(1));
+  const worn = wornGround(texture(asphaltAlbedo, worldUv).rgb.mul(shade), wear);
+  return mix(worn, vec3(0.014), mended.seam.mul(0.75));
 }
 
 /**
@@ -152,11 +193,15 @@ function asphaltBase(): StreetBase {
   const t = normalize(east.sub(n.mul(dot(n, east))));
   const b = cross(t, n);
   const bump = texture(asphaltBumps, worldUv).xyz.mul(2).sub(1);
+  const wear = groundWear();
   return {
     // The colour (no map on this material, so a vec3) times the albedo map, as map_fragment did.
-    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(), 1)),
-    // Tyres polish the wheel paths a little.
-    roughness: materialRoughness.mul(texture(asphaltRough, worldUv).g).mul(wheelPaths().mul(-0.08).add(1)),
+    color: vec4(materialColor.rgb, 1).mul(vec4(asphaltColour(wear), 1)),
+    // Tyres polish the wheel paths a little; bitumen and oil are smooth.
+    roughness: materialRoughness
+      .mul(texture(asphaltRough, worldUv).g)
+      .mul(wheelPaths().mul(-0.08).add(1))
+      .mul(wear.tar.mul(-0.35).add(1)),
     normal: normalize(t.mul(bump.x).add(b.mul(bump.y)).add(n.mul(bump.z))),
   };
 }
@@ -169,10 +214,19 @@ function asphaltBase(): StreetBase {
  */
 function paintBase(): StreetBase {
   const mask = texture(markingWear, worldUv);
-  const wear = clamp(mask.r.mul(wheelPaths().mul(2).add(0.35)), 0, 0.85);
-  const paint = vec3(materialColor as unknown as Node<"vec3">).mul(mask.g.mul(-0.12).add(1.04));
+  const ground = groundWear();
+  // Lines painted long ago are half gone, lines painted last year are not; and paint breaks where its ground does.
+  const rubbed = clamp(mask.r.mul(wheelPaths().mul(1.8).add(0.55)).mul(ground.age.mul(1.3).add(0.6)), 0, 0.9);
+  const wear = max(rubbed, ground.crack);
+  const grime = mask.g
+    .mul(-0.12)
+    .add(1.04)
+    .mul(mix(1, ground.tone, 0.6))
+    .mul(ground.tar.mul(-0.5).add(1));
+  const paint = vec3(materialColor as unknown as Node<"vec3">).mul(grime);
   return {
-    color: vec4(mix(paint, asphaltColour(), wear), 1),
+    // The numerals and the arrows are cut out of a picture: their alpha stays.
+    color: vec4(mix(paint, asphaltColour(ground), wear), materialColor.a),
     roughness: mix(materialRoughness, texture(asphaltRough, worldUv).g, wear),
   };
 }
@@ -200,8 +254,13 @@ const yellow = new StreetMaterial("paint", {
   roughness: 0.7,
   emissive: 0x221800,
 });
+// A 踏切's street: the rubber (or concrete) crossing panels, the rails flush with them and the
+// flangeways beside the rails (railCrossingSurface).
+const rubber = new StreetMaterial("paint", { color: 0x3b3a38, roughness: 0.9 });
+const steel = new StreetMaterial("paint", { color: 0xb4b2ae, roughness: 0.3, metalness: 0.6 });
+const groove = new StreetMaterial("paint", { color: 0x121212, roughness: 1 });
 /** The road's own street materials, for the WebGPU compile check (scripts/qa/webgpu.mjs). */
-export const ROAD_MATERIALS: readonly StreetMaterial[] = [asphalt, white, yellow];
+export const ROAD_MATERIALS: readonly StreetMaterial[] = [asphalt, white, yellow, rubber, steel, groove];
 const digitMaterials = new Map<number, StreetMaterial>();
 
 /** 規制標示「最高速度」(105): yellow numerals stretched along the lane so drivers can read them. */
@@ -224,6 +283,7 @@ function digitsMaterial(limit: number): StreetMaterial {
   map.colorSpace = SRGBColorSpace;
   m = new StreetMaterial("paint", {
     hasStreet: true,
+    base: paintBase(),
     map,
     alphaTest: 0.5,
     roughness: 0.7,
@@ -302,6 +362,7 @@ function arrowMaterial(set: readonly LaneDirection[]): StreetMaterial {
   map.colorSpace = SRGBColorSpace;
   m = new StreetMaterial("paint", {
     hasStreet: true,
+    base: paintBase(),
     map,
     alphaTest: 0.5,
     roughness: 0.7,
@@ -325,6 +386,8 @@ export class RoadSurface {
    * triangle whose middle is there is left out, so a street drawn over a cut does not lid it.
    */
   cutAt: ((x: number, z: number) => boolean) | null = null;
+  /** The 踏切 on the streets (levelCrossingPlace.ts): their panels and rails are laid with the street. */
+  levelCrossings: readonly PlacedCrossing[] = [];
   /**
    * The drawn ground's grid at a local (x, z) (terrainSurface.ts drawnGridOf): the painted lines get
    * a vertex on each of its creases (ribbon.ts rowsOnCreases), so they bend with the ground and do
@@ -367,6 +430,7 @@ export class RoadSurface {
     // The holes too: without them the streets the game lays (main.ts, always through here) lidded
     // 麻布台's cut from end to end, the car hidden under the asphalt (2026-12-13).
     draft.cutAt = this.cutAt;
+    draft.levelCrossings = this.levelCrossings;
     return work.run(draft.prepareSteps(graph, regs, approaches));
   }
 
@@ -410,16 +474,31 @@ export class RoadSurface {
     }
     if (regs && isSurveyed) yield* this.surveyed(whites, digits, graph, regs, approaches);
     if (regs) yield* this.laneArrows(arrows, graph, regs, approaches);
+    const panels: Builder = { pos: [], idx: [], st: [] };
+    const rails: Builder = { pos: [], idx: [], st: [] };
+    const grooves: Builder = { pos: [], idx: [], st: [] };
+    yield* this.railCrossingSurface(panels, rails, grooves, graph);
+    // The 踏切's stop lines where no survey paints them (surveyed: with the other approaches').
+    const isRailPainted = regs !== null && isSurveyed;
+    if (!isRailPainted)
+      for (const ap of approaches) {
+        if (ap.kind !== "rail") continue;
+        const sAt = ap.dir === 1 ? ap.at : ap.seg.length - ap.at;
+        yield* this.bars(whites, graph, ap.seg, [planStopLine(ap.seg, sAt, ap.dir)]);
+      }
     const parts: Array<[Builder, StreetMaterial, number]> = [
       [road, asphalt, 1],
       [whites, white, 2],
       [yellows, yellow, 2],
+      [panels, rubber, 2],
+      [grooves, groove, 2],
+      [rails, steel, 2],
     ];
     for (const [limit, b] of digits) parts.push([b, digitsMaterial(limit), 2]);
     for (const { set, b } of arrows.values()) parts.push([b, arrowMaterial(set), 2]);
     const prepared: SurfacePart[] = [];
     for (const [b, mat, order] of parts) {
-      if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+      if (this.cutAt) b.idx = yield* dropCutSteps(b.pos, b.idx, this.cutAt);
       if (b.idx.length === 0) continue;
       const g = new BufferGeometry();
       g.setAttribute("position", new BufferAttribute(new Float32Array(b.pos), 3));
@@ -705,6 +784,67 @@ export class RoadSurface {
     for (let i = 0; i < 4; i++) yield* this.stripe(b, pts[i], pts[(i + 1) % 4], line);
   }
 
+  /**
+   * A 踏切's street (as a rule, for every placed crossing): across the carriageway and 0.3 m past it,
+   * along each track, the crossing panel (CROSSING_PANEL_M wide), the two rails on it flush with the
+   * road (the track's gauge, 1,067 mm where OSM gives none) and the flangeway inside each rail.
+   * Draped on the surface in pieces of at most RAIL_PIECE_M, a little above the paint in that order.
+   */
+  private *railCrossingSurface(
+    panels: Builder,
+    rails: Builder,
+    grooves: Builder,
+    graph: RoadGraph,
+  ): Generator<void> {
+    for (const c of this.levelCrossings) {
+      yield;
+      const half = c.seg.line.width / 2;
+      for (const t of c.tracks) {
+        const centre = pointOn(graph, c.seg, t.s, 0);
+        const reach = half / t.sin + 0.3;
+        const gauge = (c.row.tracks.find((r) => r.gauge !== null)?.gauge ?? 1067) / 1000;
+        const across = leftOf(t.dir, 1);
+        const p = centre.clone().addScaledVector(t.dir, -reach);
+        const q = centre.clone().addScaledVector(t.dir, reach);
+        yield* this.band(panels, p, q, CROSSING_PANEL_M, PAINT * 0.4);
+        for (const side of [1, -1]) {
+          const off = (side * gauge) / 2;
+          const rp = p.clone().addScaledVector(across, off);
+          const rq = q.clone().addScaledVector(across, off);
+          yield* this.band(rails, rp, rq, 0.07, PAINT * 1.2);
+          const gp = p.clone().addScaledVector(across, off - side * 0.07);
+          const gq = q.clone().addScaledVector(across, off - side * 0.07);
+          yield* this.band(grooves, gp, gq, 0.065, PAINT * 0.8);
+        }
+      }
+    }
+  }
+
+  /** A straight band between two points, draped on the surface in pieces, `lift` over the asphalt. */
+  private *band(b: Builder, p: Vector3, q: Vector3, width: number, lift: number): Generator<void> {
+    const d = q.clone().sub(p).setY(0);
+    const length = d.length();
+    if (length < 1e-3) return;
+    d.divideScalar(length);
+    const side = leftOf(d, width / 2);
+    const pieces = Math.max(1, Math.ceil(length / RAIL_PIECE_M));
+    const base = b.pos.length / 3;
+    for (let i = 0; i <= pieces; i++) {
+      const c = p.clone().addScaledVector(d, (length * i) / pieces);
+      for (const sgn of [1, -1]) {
+        const x = c.x + side.x * sgn;
+        const z = c.z + side.z * sgn;
+        b.pos.push(x, (this.surfaceAt(x, z) ?? 0) + LIFT + lift, z);
+        b.st.push(0, 0, 1, 0);
+      }
+    }
+    for (let i = 0; i < pieces; i++) {
+      const a = base + i * 2;
+      b.idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+    yield;
+  }
+
   /** Straight painted stripe between two points, draped on the surface. */
   private *stripe(b: Builder, p: Vector3, q: Vector3, width: number): Generator<void> {
     const d = q.clone().sub(p).setY(0).normalize();
@@ -814,7 +954,7 @@ export class RoadAreaSurface {
         b.idx.push(base + i, base + u, base + v);
       }
     }
-    if (this.cutAt) b.idx = dropCut(b.pos, b.idx, this.cutAt);
+    if (this.cutAt) b.idx = yield* dropCutSteps(b.pos, b.idx, this.cutAt);
     if (isStale()) return false;
     this.triangles = b.idx.length / 3;
     if (b.idx.length === 0) {

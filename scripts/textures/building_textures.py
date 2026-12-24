@@ -10,8 +10,8 @@
 """Procedural building facade texture generator for Tokyo Open Drive.
 
 Generates 8 building facade textures and window masks for Tokyo Plateau LOD1 buildings.
-All textures are 512x560 px (1px = 2.5cm, 12.8m width x 14.0m height) and tile seamlessly
-in both X and Y directions.
+Each is drawn as built at 512x560 px (1px = 2.5cm, 12.8m width x 14.0m height), then aged at twice
+that size (building_wear.py), and tiles seamlessly in both X and Y directions. The masks stay 512x560.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+from building_wear import aged
 from PIL import Image, ImageDraw
 
 SEED = 42
@@ -962,7 +963,7 @@ def create_contact_sheet(textures: dict[str, tuple[Image.Image, Image.Image]], o
         tiled_3x3 = Image.new("RGB", (WIDTH * 3, HEIGHT * 3))
         for ty in range(3):
             for tx in range(3):
-                tiled_3x3.paste(rgb_img, (tx * WIDTH, ty * HEIGHT))
+                tiled_3x3.paste(rgb_img.resize((WIDTH, HEIGHT)), (tx * WIDTH, ty * HEIGHT))
         tiled_thumb = tiled_3x3.resize((tile_w, tile_h), Image.Resampling.LANCZOS)
         sheet.paste(tiled_thumb, (margin * 3 + thumb_w * 2, y))
 
@@ -983,14 +984,16 @@ def main() -> None:
     generated_textures: dict[str, tuple[Image.Image, Image.Image]] = {}
 
     print(f"Generating {len(GENERATORS)} facade texture styles...")
-    for name, gen_fn in GENERATORS:
+    for i, (name, gen_fn) in enumerate(GENERATORS):
         rgb_img, mask_img = gen_fn()
+        worn = aged(name, np.asarray(rgb_img) / 255, np.asarray(mask_img) / 255, SEED * 100 + i)
+        rgb_img = Image.fromarray((worn * 255 + 0.5).astype(np.uint8), mode="RGB")
         generated_textures[name] = (rgb_img, mask_img)
 
-        rgb_path = TEXTURES_DIR / f"facade_{name}.png"
+        rgb_path = TEXTURES_DIR / f"facade_{name}.jpg"
         mask_path = TEXTURES_DIR / f"facade_{name}_mask.png"
 
-        rgb_img.save(rgb_path, format="PNG", optimize=True)
+        rgb_img.save(rgb_path, quality=88, subsampling=0, optimize=True)
         mask_img.save(mask_path, format="PNG", optimize=True)
 
         rgb_size_kb = rgb_path.stat().st_size / 1024

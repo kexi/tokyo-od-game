@@ -454,6 +454,130 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "{place}、横切る車のせいで後ろが詰まってた。ここ横断禁止":
     "{place}: traffic backed up because of a car cutting across. Crossing is banned here.",
 
+  // ---------- openers: boxBlocked ----------
+  "{place}、先が詰まってるのに交差点に入って、真ん中で止まってる車":
+    "{place}: a car pulled into the junction with no room ahead and is now sitting in the middle of it.",
+  "交差点をふさいでる{color}{car}。横の道の車がぜんぜん進めない。{place}":
+    "A {color} {car} is blocking the junction. Nobody on the side road can move. {place}",
+  "渋滞の列に続いて交差点に入る車、信号が変わったらどうするつもりだったんだろう。{place}":
+    "That car followed the queue into the junction. What was the plan for when the lights changed? {place}",
+  "{time}、{place}。交差点の中で立ち往生してる車のせいで大渋滞":
+    "{time}, {place}. Big jam because of a car stuck in the middle of the junction.",
+  "前が空いてから入ればいいだけなのに。{place}の交差点":
+    "All they had to do was wait until there was room. The junction at {place}",
+  "{place}で{color}{car}が横断歩道の上に止まってて、歩く人がよけて通ってた":
+    "At {place} a {color} {car} was stopped on the crosswalk and people had to walk around it.",
+
+  // ---------- replies, quotes and answers: boxBlocked ----------
+  "先が空いてから入る、これだけで渋滞が減るのに": "Just waiting for room ahead would cut so many jams",
+  "青でも、先が詰まってたら入っちゃだめなんだよね": "Even on green you can't go in if it's backed up ahead",
+  "救急車が来たら通れないよ、これ": "An ambulance couldn't get through this",
+  "青でも、先が詰まっていたら待とう": "Green or not, wait if there's no room ahead",
+  信号が2回変わっても動けてませんでした: "The lights changed twice and it still couldn't move",
+
+  // ---------- openers: tailgating ----------
+  "{place}、前の車にぴったり付いて走ってる車。急ブレーキかけられたら終わり":
+    "{place}: a car glued to the one in front. One hard brake and that's it.",
+  "車間、なさすぎ。{place}の{color}{car}": "Way too close. The {color} {car} at {place}",
+  "後ろの車が近すぎて、ミラーにライトが映らない。{place}":
+    "The car behind is so close I can't see its lights in my mirror. {place}",
+  "{time}、{place}。{kmh}キロくらいで車1台分も空いてなかった":
+    "{time}, {place}. About {kmh} km/h with less than a car's length between them.",
+  "{place}であおり運転みたいな距離で走る車を見た":
+    "Saw a car at {place} following so close it looked like road rage.",
+  "前の車が普通に走ってるのに、ずっと詰めてる{color}{car}。{place}":
+    "The car ahead was driving normally and the {color} {car} stayed right on its bumper. {place}",
+
+  // ---------- replies, quotes and answers: tailgating ----------
+  車間は2秒あけるって習ったよね: "We were taught to leave two seconds",
+  前の車が止まったら絶対に間に合わない: "No way they could stop in time if the car ahead did",
+  詰めても早く着くわけじゃないのに: "Closing up doesn't get you there any faster",
+  車間は命の距離: "The gap is what keeps you alive",
+  ずっと詰めたまま走っていきました: "It drove off still right on the other car's bumper",
+
+  // ---------- openers: xwTailgating ----------
+  "高速で車間ほぼゼロの車。{place}": "A car on the expressway with next to no gap ahead of it. {place}",
+  "{place}の高速、{kmh}キロでこの距離は怖すぎる":
+    "The expressway at {place}. That gap at {kmh} km/h is terrifying.",
+  "前の車にぴったり付けて走る{color}{car}。高速でそれはだめ。{place}":
+    "A {color} {car} right on the bumper ahead. Not on an expressway. {place}",
+  "{time}、{place}の高速。後ろから詰められて生きた心地がしなかった":
+    "{time}, the expressway at {place}. Someone sat on my bumper and I was scared stiff.",
+  "高速で車間を詰める車、追突したら何台も巻き込むのに。{place}":
+    "Tailgating on the expressway takes a whole line of cars with you if you hit. {place}",
+  "{place}の高速、{color}{car}がずっと前の車をあおるみたいに走ってた":
+    "On the expressway at {place}, a {color} {car} kept pushing the car ahead.",
+
+  // ---------- replies, quotes and answers: xwTailgating ----------
+  "高速は車間を広めに。トラックは急に止まれない": "Leave more room on the expressway. Trucks can't stop fast",
+  "車間を空けて走った方が、渋滞も起きにくいらしい": "They say leaving a gap also means fewer jams",
+  "追突が一番多い事故だよね、高速は": "Rear-enders are the usual crash on the expressway",
+  高速の車間は広めに: "Leave a bigger gap on the expressway",
+
+  // ---------- openers: turnObstruct ----------
+  "{place}の交差点、直進の車の前に割り込むように曲がっていった車":
+    "At the junction at {place}, a car turned right across the front of one going straight.",
+  "直進してたら目の前に{color}{car}が出てきた。急ブレーキ。{place}":
+    "I was going straight and a {color} {car} came out right in front of me. Slammed the brakes. {place}",
+  "交差点で待たずに突っ込んでくる車、ほんとに怖い。{place}":
+    "Cars that charge into a junction without waiting are really scary. {place}",
+  "{time}、{place}。交差点で優先の車が止まるはめになってた":
+    "{time}, {place}. The car with the right of way ended up having to stop.",
+  "{place}で{color}{car}が無理に交差点を抜けていった。相手の車がよく止まれたと思う":
+    "At {place} a {color} {car} forced its way through the junction. Lucky the other car could stop.",
+  "あと2秒待てばいいのに。{place}の交差点":
+    "Two more seconds of waiting, that's all. The junction at {place}",
+
+  // ---------- replies, quotes and answers: turnObstruct ----------
+  "右折は直進と左折が終わってから、だよね":
+    "You turn right after the straight and left-turning traffic, right",
+  "信号のない交差点は左から来る車が先、って忘れてる人が多い":
+    "So many people forget the car from the left goes first with no lights",
+  相手が止まってくれると思って出るのが一番危ない: "Pulling out expecting the other car to stop is the worst",
+  交差点は譲った方が早い: "Giving way at a junction is quicker in the end",
+  "ブレーキが間に合ったので、ぶつかってはいません": "The brakes held, so there was no crash",
+
+  // ---------- openers: priorityObstruct ----------
+  "細い道から大通りに飛び出してきた車がいた。{place}":
+    "A car shot out of a side street onto the main road. {place}",
+  "{place}、脇道から{color}{car}が出てきて、大きい道の車が急ブレーキ":
+    "{place}: a {color} {car} came out of a side street and the main-road traffic slammed on the brakes.",
+  "広い道を走ってる車が優先なんだけどな…{place}": "Traffic on the wider road has priority, you know… {place}",
+  "{time}、{place}。わき道から左右も見ずに出てくる車":
+    "{time}, {place}. A car pulling out of a side street without looking either way.",
+  "{place}の交差点、{color}{car}が大通りの流れを止めて出ていった":
+    "At the junction at {place}, a {color} {car} pulled out and stopped the whole main road.",
+  "大通りの車が途切れるまで待てなかったのかな。{place}":
+    "Couldn't they wait for a gap on the main road? {place}",
+
+  // ---------- replies, quotes and answers: priorityObstruct ----------
+  "細い道から出るときは、広い道の車が通り過ぎるまで待とう":
+    "Coming out of a narrow road, wait for the wide road to clear",
+  大きい道の方は止まる気がないから本当に危ない:
+    "Drivers on the big road aren't expecting to stop, so it's really dangerous",
+  "あの脇道、見通しが悪いから余計に怖い": "You can't see much from that side street, which makes it worse",
+  わき道から出るときは一呼吸おいて: "Take a breath before pulling out of a side street",
+  "大きい道の車がよけてくれて、事故にはなってません": "The car on the main road swerved, so no accident",
+
+  // ---------- openers: sidewalkDriving ----------
+  "歩道を車が走ってきた。目を疑った。{place}":
+    "A car came driving down the sidewalk. I couldn't believe my eyes. {place}",
+  "{place}、{color}{car}が渋滞をよけて歩道を走っていった":
+    "{place}: a {color} {car} drove along the sidewalk to get past the jam.",
+  "歩道は人が歩く所です。{place}": "Sidewalks are for people. {place}",
+  "{time}、{place}の歩道。後ろから車の音がして振り返ったら本当に車だった":
+    "{time}, on the sidewalk at {place}. Heard a car behind me, turned around, and it really was one.",
+  "{place}で車が歩道に乗り上げたまま走ってる。歩いてた人が壁ぎわに逃げてた":
+    "A car at {place} went up on the sidewalk and kept driving. People ran for the wall.",
+  "子どもと歩いてる歩道に{color}{car}が入ってきた。{place}":
+    "A {color} {car} came onto the sidewalk where I was walking with my kid. {place}",
+
+  // ---------- replies, quotes and answers: sidewalkDriving ----------
+  歩道に車が来たら逃げ場がない: "There's nowhere to go when a car comes down the sidewalk",
+  "歩道は車道じゃない。当たり前のことなのに": "The sidewalk is not the road. You'd think that was obvious",
+  お店に入るために横切るのとはわけが違うよね: "That's nothing like crossing it to get into a shop",
+  歩道は歩く人のもの: "Sidewalks belong to people walking",
+
   // ---------- openers: keepLeft ----------
   "対向車線にはみ出して走ってきた車、ぶつかるかと思った。{place}":
     "A car drifted into my lane coming the other way. Thought we were going to collide. {place}",
@@ -643,6 +767,13 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
   "#見通し悪い": "#BlindSpot",
   "#横断禁止": "#NoCrossing",
   "#信号無視": "#RedLightRunning",
+  "#進入禁止": "#DoNotEnter",
+  "#車間距離": "#KeepYourDistance",
+  "#あおり運転": "#RoadRage",
+  "#右折": "#RightTurn",
+  "#ヒヤリハット": "#CloseCall",
+  "#飛び出し": "#PullingOut",
+  "#歩道": "#Sidewalk",
   "#危険運転": "#DangerousDriving",
   "#赤信号": "#RedLight",
   "#交差点": "#Intersection",
@@ -1868,4 +1999,53 @@ export const SOCIAL_EN: Readonly<Record<string, string>> = {
     "Looks like the chase ended at {place}. Hope nobody got hurt",
   "#取り締まり": "#TrafficStop",
   "{place}でパトカーが車を止めてる": "The police have pulled a car over at {place}",
+
+  // ---------- openers: 踏切 (railStop, railBarred, railNoRoom) ----------
+  "{place}の踏切、止まらずにそのまま渡っていった車":
+    "A car went straight over the level crossing at {place} without stopping",
+  "踏切の前は一時停止って教習所で習ったはず…{place}":
+    "Pretty sure driving school taught you to stop before a level crossing… {place}",
+  "{place}、{color}{car}が踏切をノンストップで通過":
+    "{place}: a {color} {car} went over the crossing without stopping",
+  "{time}、{place}の踏切。止まって左右を見るのは自分だけ？":
+    "Level crossing at {place}, {time}. Am I the only one who stops and looks?",
+  "{place}、警報が鳴ってるのに踏切に突っ込んでいった車がいた":
+    "At {place} a car charged onto the crossing with the alarm going",
+  "遮断機が下りてくる中をくぐり抜けていった{color}{car}。{place}":
+    "A {color} {car} squeezed under the barrier as it came down. {place}",
+  "カンカン鳴ってる踏切に入るの、本当にやめて。{place}":
+    "Please stop driving onto a crossing while it's ringing. {place}",
+  "{time}、{place}の踏切。電車が来る直前に車が渡ってった。見てて心臓止まるかと":
+    "Crossing at {place}, {time}. A car went over just before the train. My heart nearly stopped",
+  "{place}、先が詰まってるのに踏切に入って、線路の上で止まってる車":
+    "At {place} a car went onto the crossing with the road ahead jammed and stopped on the tracks",
+  "踏切の先が空いてないなら入っちゃだめ。{place}":
+    "If there's no room past the crossing, don't go onto it. {place}",
+  "{color}{car}が踏切の中で立ち往生。渋滞の最後尾だった。{place}":
+    "A {color} {car} stuck on the crossing at the back of a queue. {place}",
+  "#踏切": "#LevelCrossing",
+  "#遮断機": "#CrossingBarrier",
+  "#渋滞": "#TrafficJam",
+  "{place}の踏切で一時停止しない車。電車が来てたらと思うとぞっとする":
+    "A car didn't stop at the crossing at {place}. Chilling to think if a train had been coming",
+  "減速しただけで踏切を渡っていった{color}{car}。{place}":
+    "A {color} {car} just slowed down and went over the crossing. {place}",
+  "{place}の踏切、警報機が鳴り始めてから加速して渡っていった{color}{car}":
+    "At the crossing at {place}, a {color} {car} sped up and went over after the alarm started",
+  "電車の運転士さん、きっと肝を冷やしたと思う。{place}の踏切":
+    "The train driver must have got a real scare. The crossing at {place}",
+  "{time}、{place}。踏切の上で止まってる車がいて、警報が鳴り出した時は本当に焦った":
+    "{place}, {time}. A car was stopped on the crossing when the alarm started. Seriously scary",
+  "渋滞の列が踏切まで伸びてるのに、続いて入っていく{color}{car}。{place}":
+    "The queue reached back over the crossing and a {color} {car} followed it on anyway. {place}",
+  "{place}の踏切、出口が詰まってるのに入る車。遮断機の内側に閉じ込められるよ":
+    "At the crossing at {place}, a car went in with the far side jammed. You get trapped inside the barriers",
+  "踏切は電車が止まれないから、こっちが止まるしかない": "Trains can't stop at a crossing, so we have to",
+  "警報が鳴り出したら、もう渡っちゃだめなんだよね":
+    "Once the alarm starts, you're not allowed to cross anymore",
+  "踏切の中で立ち往生したら非常ボタン。場所、覚えておきたい":
+    "If you get stuck on a crossing, press the emergency button. Worth knowing where it is",
+  "踏切の手前で一度止まる、それだけ": "Stop once before the crossing. That's all",
+  "電車は急に止まれないので、本当に気をつけてほしい":
+    "Trains can't stop suddenly, so please be really careful",
 };

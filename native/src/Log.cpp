@@ -55,6 +55,15 @@ fs::path Trace::file() {
 }
 void Trace::begin(const fs::path& dir, const fs::path& resources, const string& mode) {
     auto& state = logger();
+    {
+        // An event logged before this one carries the placeholder build and precedes session_start, so
+        // the log fails its own schema check (log.schema.json). Why not renumber or hold those rows
+        // back: they already went to stderr, and the fix is to open the session first.
+        std::lock_guard guard(state.lock);
+        const bool loggedBefore = state.sequence != 0;
+        if (loggedBefore)
+            throw std::logic_error("Events were logged before session_start");
+    }
     std::ifstream label(resources / "build.txt");
     if (label)
         std::getline(label, state.build);
@@ -90,6 +99,12 @@ TraceSpan::TraceSpan(const string& name, const string& request, Trace parent) : 
                request.empty() ? parent.requestId : request};
 }
 TraceSpan::~TraceSpan() {
+    current = std::move(previous);
+}
+TraceResume::TraceResume(Trace span) : previous(current) {
+    current = std::move(span);
+}
+TraceResume::~TraceResume() {
     current = std::move(previous);
 }
 void log(Event event, Json values) {

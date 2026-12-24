@@ -197,6 +197,9 @@ importers:
       '@mapbox/vector-tile':
         specifier: 2.0.5
         version: 2.0.5
+      chibi-runtime:
+        specifier: 0.1.0
+        version: 0.1.0
       draco3dgltf:
         specifier: 1.5.7
         version: 1.5.7
@@ -962,6 +965,10 @@ packages:
     resolution: {integrity: sha512-XWAtwJ6OHO+tj0EKCs0Y2UamnyOxseZWltU4x2U2wh8g4AigdjwvtUjvLP2tqkA/avxHEtzxNaqGq/YGNwckKg==}
     engines: {node: '>=18'}
 
+  chibi-runtime@0.1.0:
+    resolution: {integrity: sha512-q5tVyw3N4OMXtC4txJCU4vvKc6X/j+7Si2LVJG4lIfKR+XUQ6mNZR2wP3k0WP5yXXNJ/nNa2UhFnq1zYe8l7jA==}
+    engines: {node: '>=22'}
+
   detect-libc@2.1.2:
     resolution: {integrity: sha512-Btj2BOOO83o3WyH59e8MgXsxEQVcarkUOpEYrubB0urwnN10yQ364rsiByU11nZlqWYZm05i/of7io4mzihBtQ==}
     engines: {node: '>=8'}
@@ -1673,6 +1680,8 @@ snapshots:
   assertion-error@2.0.1: {}
 
   chai@6.3.0: {}
+
+  chibi-runtime@0.1.0: {}
 
   detect-libc@2.1.2: {}
 

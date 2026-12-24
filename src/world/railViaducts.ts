@@ -5,10 +5,11 @@ import {
   Float32BufferAttribute,
   Matrix4,
   Mesh,
-  MeshStandardMaterial,
+  MeshStandardNodeMaterial,
   Vector3,
   type Scene,
 } from "../gpu";
+import { float } from "../gpu/shader";
 import type { FrameWork } from "../game/frameWork";
 import type { LocalFrame } from "../geo/frame";
 import { latToTileY, lonToTileX } from "../geo/tiles";
@@ -19,8 +20,11 @@ import { retireObject } from "../render/retire";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { monorailStationRoofs, type StationRoof, type StationRoofs } from "./monorailStations";
 import { MonorailTrains } from "./monorailTrains";
+import { groundNightLuxNode, lampSpill } from "./nightSpill";
+import { castInConcrete } from "./wornConcrete";
 import {
   COLUMN_SIDE,
+  EMBANKMENT,
   MONORAIL_GIRDER,
   MONORAIL_PIER,
   PARAPET_HEIGHT,
@@ -33,6 +37,7 @@ import {
   inQuad,
   planSteps,
   railTileOf,
+  slabsOver,
   type LocalLevel,
   type LocalLine,
   type Pier,
@@ -42,6 +47,14 @@ import {
   type TrackPlan,
   type ViaductPlan,
 } from "./railViaductPlan";
+import type { DeckSlab } from "./signClash/rules";
+import {
+  bankEdges,
+  embankmentSteps,
+  type EmbankmentDeps,
+  type EmbankmentPlan,
+  type EmbankmentTrack,
+} from "./railEmbankmentPlan";
 import { ROAD_TILE_ZOOM } from "./roadTiles";
 import { VIADUCT_STYLES, type StyleId, type ViaductFinish, type ViaductStyle } from "./railViaductStyles";
 
@@ -70,15 +83,72 @@ const STEEL = [0.42, 0.43, 0.44] as const;
  * style's finish (railViaductStyles.ts, MONORAIL_PAINT).
  */
 const GIRDER_INSIDE = [0.1, 0.1, 0.11] as const;
+/**
+ * An embankment's parts (railEmbankmentPlan.ts): the sleepers' band under the rails, the rails, the
+ * formation beside the ballast (gravel and weeds), and the retaining wall (weathered concrete).
+ */
+const SLEEPERS = [0.12, 0.11, 0.1] as const;
+const RAIL = [0.22, 0.2, 0.18] as const;
+const FORMATION = [0.17, 0.16, 0.14] as const;
+/**
+ * The retaining wall: weathered concrete, darker toward its foot (splashes, moss), with a dark joint
+ * every WALL_PANEL m. Why not the viaducts' CONCRETE: a 4–5 m plain face read as a white board in the sun
+ * (千葉駅東口, 2026-12-20: the tone mapping's shoulder keeps a sunlit face bright, 0.58 → 228, 0.32 →
+ * 204 in the JPG, against 166 for the drawn ground there), and the formation read as a pale plaza
+ * from above at 0.4.
+ */
+const RETAINING = [0.24, 0.23, 0.21] as const;
+const RETAINING_FOOT = [0.15, 0.15, 0.13] as const;
+const WALL_JOINT = [0.1, 0.1, 0.09] as const;
+/** Along-track length of a wall panel (between expansion joints), the joint's width, the grime's height. */
+const WALL_PANEL = 10;
+const JOINT_HALF = 0.08;
+const GRIME_HEIGHT = 2.5;
+/** Half the gauge (狭軌 1,067 mm) to the rail's middle, the rail's half width and height. */
+const RAIL_AT = 0.57;
+const RAIL_HALF = 0.04;
+const RAIL_HEIGHT = 0.15;
+/** Half the ballast's top and of the sleepers' band. */
+const BALLAST_HALF = 1.5;
+const SLEEPER_HALF = 1.05;
 /** Side of a 電化柱's square. */
 const POLE_SIDE = 0.35;
 /** The 3×3 tiles round the load centre, as the streets'. */
 const RING = 1;
 
-export type RailViaductDeps = PlanDeps & {
-  /** The game clock (epoch ms): the monorail's timetable runs on it. */
-  clock?: () => number;
-};
+export type RailViaductDeps = PlanDeps &
+  Pick<EmbankmentDeps, "streetAlongAt"> & {
+    /** The game clock (epoch ms): the monorail's timetable runs on it. */
+    clock?: () => number;
+    /** false: no embankments (?embankments=off, the before/after of railEmbankmentPlan.ts). */
+    embankments?: boolean;
+  };
+
+/**
+ * The share of the ground's lamp light that the viaducts' concrete gets. **Assumed**: the walls'
+ * falloff (nightSpill.ts WALL_FALLOFF_M 12 m) at ~8 m, the middle of a 0–15 m structure; with the
+ * full share a pale girder 12 m up shone like the lit pavement (r6 night shots, monorail-under).
+ */
+const VIADUCT_LAMP_SHARE = 0.5;
+
+/**
+ * The concrete of the viaducts, girders and embankment walls. How at night: the street lamps' light
+ * of built-up ground (nightSpill.ts, ~6 lx, topped up round station plazas) on every face, at
+ * VIADUCT_LAMP_SHARE of what the ground beside it gets, so a retaining wall or a pier is not a black void between lit pavements.
+ * Why not the wall's foot-to-top falloff (wallNightLuxNode): it needs the height above the street,
+ * which the mesh does not carry, and a pier stands in the lamps' light from both sides anyway.
+ */
+function viaductMaterial(): MeshStandardNodeMaterial {
+  const m = new MeshStandardNodeMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.92,
+    side: DoubleSide,
+  });
+  castInConcrete(m);
+  m.emissiveNode = lampSpill(groundNightLuxNode(float(1)).mul(VIADUCT_LAMP_SHARE));
+  return m;
+}
 
 export class RailViaducts {
   private readonly tiles = new Map<string, Promise<RailTile>>();
@@ -92,12 +162,8 @@ export class RailViaducts {
   /** Deck quads (8 numbers each: x, z of 4 corners) by 8 m cell, in the build frame. */
   private cover = new Map<string, number[][]>();
   private plan: ViaductPlan | null = null;
-  private readonly material = new MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.92,
-    side: DoubleSide,
-  });
+  private banks: EmbankmentPlan | null = null;
+  private readonly material = viaductMaterial();
   private disposed = false;
   private serial = 0;
   /** The last build's work queue, for building again when a station roof arrives (M4). */
@@ -225,14 +291,20 @@ export class RailViaducts {
     const stationRoofAt = this.roofsIn(frame);
     const plan: ViaductPlan = yield* planSteps(lines, levels, { ...this.deps, stationRoofAt });
     if (serial !== this.serial || this.disposed) return;
-    const geometry = buildGeometry(plan);
+    const bankStarted = performance.now();
+    const banks = this.deps.embankments === false ? null : yield* embankmentSteps(lines, this.deps);
+    const bankMs = Math.round(performance.now() - bankStarted);
+    if (serial !== this.serial || this.disposed) return;
+    const geometry = buildGeometry(plan, VIADUCT_STYLES, banks);
     yield;
     this.clear();
     this.plan = plan;
+    this.banks = banks;
     this.frame = frame;
     this.toCurrent.identity();
     this.fromCurrent.identity();
     this.cover = coverIndex(plan.tracks);
+    if (banks) addBankCover(this.cover, banks.tracks);
     if (geometry) {
       this.mesh = new Mesh(geometry, this.material);
       this.mesh.name = "rail-viaducts";
@@ -240,7 +312,7 @@ export class RailViaducts {
       this.mesh.receiveShadow = true;
       this.scene.add(this.mesh);
     }
-    this.addColliders(plan);
+    this.addColliders(plan, banks);
     const hold = this.hold
       ? frame.toLocal(this.hold.lat, this.hold.lon, frame.origin.h, new Vector3())
       : null;
@@ -258,17 +330,24 @@ export class RailViaducts {
       monorailTracks: plan.tracks.filter((t) => t.style === "monorail").length,
       ms: Math.round(performance.now() - started),
       ...plan.rules,
+      ...banks?.rules,
+      embankmentMs: bankMs,
     });
   }
 
   /** The columns and the solid parts as fixed colliders (the car hits them; the deck is out of reach). */
-  private addColliders(plan: ViaductPlan): void {
+  private addColliders(plan: ViaductPlan, banks: EmbankmentPlan | null): void {
     const legs = plan.piers.flatMap((p) => p.legs.map((leg) => legPost(p, leg)));
     const columns = boxesMesh([
       ...plan.columns.map((c) => ({ ...c, half: COLUMN_SIDE.value / 2 })),
       ...legs.map((c) => ({ ...c, half: MONORAIL_PIER.value.column / 2 })),
     ]);
     const solid = solidMesh(plan.tracks);
+    if (banks) {
+      const walls = bankWallMesh(banks.tracks, solid.pos.length / 3);
+      solid.pos.push(...walls.pos);
+      solid.idx.push(...walls.idx);
+    }
     const isNone = columns.idx.length === 0 && solid.idx.length === 0;
     if (isNone) return;
     this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
@@ -311,9 +390,25 @@ export class RailViaducts {
     return false;
   }
 
+  /**
+   * The viaducts' decks over (x, z) (current frame), rail level to underside, for the clash rules
+   * X7・X8 (src/world/signClash). Not where the deck lies on the ground (`solid`).
+   */
+  slabsAt(x: number, z: number): DeckSlab[] {
+    if (!this.plan || !this.isOver(x, z)) return [];
+    const p = new Vector3(x, 0, z).applyMatrix4(this.fromCurrent);
+    const lift = new Vector3(p.x, 0, p.z).applyMatrix4(this.toCurrent).y;
+    return slabsOver(this.plan.tracks, p.x, p.z).map((s) => ({ top: s.top + lift, bottom: s.bottom + lift }));
+  }
+
   /** What the last build found (tests, QA). */
   lastPlan(): ViaductPlan | null {
     return this.plan;
+  }
+
+  /** The last build's embankments (railEmbankmentPlan.ts), for QA. */
+  lastEmbankments(): EmbankmentPlan | null {
+    return this.banks;
   }
 
   private clear(): void {
@@ -326,6 +421,7 @@ export class RailViaducts {
     this.body = null;
     this.cover = new Map();
     this.plan = null;
+    this.banks = null;
   }
 
   dispose(): void {
@@ -441,8 +537,13 @@ function spanTones(t: TrackPlan, finish: ViaductFinish): Float64Array {
 export function buildGeometry(
   plan: ViaductPlan,
   styles: Readonly<Record<StyleId, ViaductStyle>> = VIADUCT_STYLES,
+  banks: EmbankmentPlan | null = null,
 ): BufferGeometry | null {
   const b = new Builder();
+  if (banks) {
+    for (const t of banks.tracks) addEmbankment(b, t);
+    addBoxes(b, banks.poles, POLE_SIDE / 2, STEEL);
+  }
   const parapet = PARAPET_HEIGHT.value;
   for (const t of plan.tracks) {
     const style = styles[t.style];
@@ -815,4 +916,241 @@ function solidMesh(tracks: readonly TrackPlan[]): { pos: number[]; idx: number[]
     }
   }
   return { pos: b.pos, idx: b.idx };
+}
+
+// ---------- embankments (railEmbankmentPlan.ts) ----------
+
+/** A point `off` m to the left of an embankment track's sample i, at height y. */
+function bankPoint(t: EmbankmentTrack, i: number, off: number, y: number): number[] {
+  return [t.x[i] - t.uz[i] * off, y, t.z[i] + t.ux[i] * off];
+}
+
+/** Whether sample i starts (or ends) a drawn stretch that needs an end face. */
+function bankCaps(t: EmbankmentTrack, i: number): { isStart: boolean; isEnd: boolean } {
+  if (!t.run[i]) return { isStart: false, isEnd: false };
+  const isStart = i === 0 ? !t.openStart : !t.run[i - 1];
+  const isEnd = i === t.n - 1 ? !t.openEnd : !t.run[i + 1];
+  return { isStart, isEnd };
+}
+
+/** How low an end face goes at sample i: the outer sides' feet, else into the ground under the track. */
+function capBottom(t: EmbankmentTrack, i: number): number {
+  let bottom = t.ground[i] - 0.5;
+  if (t.outerL[i]) bottom = Math.min(bottom, t.bottomL[i]);
+  if (t.outerR[i]) bottom = Math.min(bottom, t.bottomR[i]);
+  return bottom;
+}
+
+/**
+ * One embankment track: the formation (gravel beside the ballast, the sleepers' band, two rails) from
+ * edge to edge, a retaining wall with its coping down to the street on a walled outer side, an edge
+ * face into the ground on any other outer side, and end faces where a stretch stops.
+ */
+function addEmbankment(b: Builder, t: EmbankmentTrack): void {
+  const coping = EMBANKMENT.value.coping;
+  const bands: Array<[number, number, Rgb]> = [
+    [-Infinity, -BALLAST_HALF, FORMATION],
+    [-BALLAST_HALF, -SLEEPER_HALF, BALLAST],
+    [-SLEEPER_HALF, SLEEPER_HALF, SLEEPERS],
+    [SLEEPER_HALF, BALLAST_HALF, BALLAST],
+    [BALLAST_HALF, Infinity, FORMATION],
+  ];
+  const along = new Float64Array(t.n);
+  for (let i = 1; i < t.n; i++)
+    along[i] = along[i - 1] + Math.hypot(t.x[i] - t.x[i - 1], t.z[i] - t.z[i - 1]);
+  for (let i = 0; i + 1 < t.n; i++) {
+    const j = i + 1;
+    if (!t.run[i] || !t.run[j]) continue;
+    const [y0, y1] = [t.top[i], t.top[j]];
+    for (const [lo, hi, rgb] of bands) {
+      const [a0, b0] = [Math.max(lo, -t.right[i]), Math.min(hi, t.left[i])];
+      const [a1, b1] = [Math.max(lo, -t.right[j]), Math.min(hi, t.left[j])];
+      if (b0 <= a0 || b1 <= a1) continue;
+      b.quad(
+        bankPoint(t, i, a0, y0),
+        bankPoint(t, j, a1, y1),
+        bankPoint(t, j, b1, y1),
+        bankPoint(t, i, b0, y0),
+        rgb,
+      );
+    }
+    for (const at of [RAIL_AT, -RAIL_AT]) {
+      const [l, r] = [at + RAIL_HALF, at - RAIL_HALF];
+      const [h0, h1] = [y0 + RAIL_HEIGHT, y1 + RAIL_HEIGHT];
+      b.quad(
+        bankPoint(t, i, r, h0),
+        bankPoint(t, j, r, h1),
+        bankPoint(t, j, l, h1),
+        bankPoint(t, i, l, h0),
+        RAIL,
+      );
+      b.quad(
+        bankPoint(t, i, l, y0),
+        bankPoint(t, j, l, y1),
+        bankPoint(t, j, l, h1),
+        bankPoint(t, i, l, h0),
+        RAIL,
+      );
+      b.quad(
+        bankPoint(t, i, r, h0),
+        bankPoint(t, j, r, h1),
+        bankPoint(t, j, r, y1),
+        bankPoint(t, i, r, y0),
+        RAIL,
+      );
+    }
+    for (const sign of [1, -1] as const) {
+      const outer = sign === 1 ? t.outerL : t.outerR;
+      if (!outer[i] || !outer[j]) continue;
+      const half = sign === 1 ? t.left : t.right;
+      const wall = sign === 1 ? t.wallL : t.wallR;
+      const bottom = sign === 1 ? t.bottomL : t.bottomR;
+      const [o0, o1] = [half[i] * sign, half[j] * sign];
+      const [c0, c1] = [y0 + (wall[i] ? coping : 0), y1 + (wall[j] ? coping : 0)];
+      const isWall = wall[i] || wall[j];
+      if (!isWall) {
+        b.quad(
+          bankPoint(t, i, o0, bottom[i]),
+          bankPoint(t, j, o1, bottom[j]),
+          bankPoint(t, j, o1, c1),
+          bankPoint(t, i, o0, c0),
+          FORMATION,
+        );
+        continue;
+      }
+      // Graded by height over the foot: the street level is the bottom + FOOT_DEPTH.
+      const tone = (y: number, foot: number): Rgb => {
+        const k = Math.min(1, Math.max(0, (y - foot) / GRIME_HEIGHT));
+        return [0, 1, 2].map(
+          (c) => RETAINING_FOOT[c] + (RETAINING[c] - RETAINING_FOOT[c]) * k,
+        ) as unknown as Rgb;
+      };
+      const [f0, f1] = [bottom[i] + 0.5, bottom[j] + 0.5];
+      b.quad4(
+        bankPoint(t, i, o0, bottom[i]),
+        bankPoint(t, j, o1, bottom[j]),
+        bankPoint(t, j, o1, c1),
+        bankPoint(t, i, o0, c0),
+        RETAINING_FOOT,
+        RETAINING_FOOT,
+        tone(c1, f1),
+        tone(c0, f0),
+      );
+      // Expansion joints: a dark strip a hair out from the face where a panel ends.
+      const [s0, s1] = [along[i], along[j]];
+      for (let at = Math.ceil(s0 / WALL_PANEL) * WALL_PANEL; at < s1; at += WALL_PANEL) {
+        const u = (at - s0) / (s1 - s0 || 1);
+        const p = (k: number, d: number, y: number) => {
+          const ix = t.x[i] + (t.x[j] - t.x[i]) * k;
+          const iz = t.z[i] + (t.z[j] - t.z[i]) * k;
+          const nx = -(t.uz[i] + (t.uz[j] - t.uz[i]) * k);
+          const nz = t.ux[i] + (t.ux[j] - t.ux[i]) * k;
+          const off = o0 + (o1 - o0) * k + 0.03 * sign;
+          const ax = t.ux[i] * d;
+          const az = t.uz[i] * d;
+          return [ix + nx * off + ax, y, iz + nz * off + az];
+        };
+        const yb = bottom[i] + (bottom[j] - bottom[i]) * u;
+        const yt = c0 + (c1 - c0) * u - 0.05;
+        b.quad(
+          p(u, -JOINT_HALF, yb),
+          p(u, JOINT_HALF, yb),
+          p(u, JOINT_HALF, yt),
+          p(u, -JOINT_HALF, yt),
+          WALL_JOINT,
+        );
+      }
+      if (!wall[i] || !wall[j]) continue;
+      // The coping: its top and its inner face down to the formation.
+      const [n0, n1] = [o0 - 0.3 * sign, o1 - 0.3 * sign];
+      b.quad(
+        bankPoint(t, i, o0, c0),
+        bankPoint(t, j, o1, c1),
+        bankPoint(t, j, n1, c1),
+        bankPoint(t, i, n0, c0),
+        CONCRETE,
+      );
+      b.quad(
+        bankPoint(t, i, n0, c0),
+        bankPoint(t, j, n1, c1),
+        bankPoint(t, j, n1, y1),
+        bankPoint(t, i, n0, y0),
+        RETAINING,
+      );
+    }
+  }
+  for (let i = 0; i < t.n; i++) {
+    const { isStart, isEnd } = bankCaps(t, i);
+    if (!isStart && !isEnd) continue;
+    const bottom = capBottom(t, i);
+    const [l, r] = [t.left[i], -t.right[i]];
+    b.quad(
+      bankPoint(t, i, r, bottom),
+      bankPoint(t, i, l, bottom),
+      bankPoint(t, i, l, t.top[i]),
+      bankPoint(t, i, r, t.top[i]),
+      RETAINING,
+    );
+  }
+}
+
+/** The embankments' formation quads in the cover index: lamps, 電柱 and trees keep off the track bed. */
+function addBankCover(grid: Map<string, number[][]>, tracks: readonly EmbankmentTrack[]): void {
+  for (const t of tracks) {
+    for (let i = 0; i + 1 < t.n; i++) {
+      if (!t.run[i] || !t.run[i + 1]) continue;
+      const e0 = bankEdges(t, i);
+      const e1 = bankEdges(t, i + 1);
+      const q = [e0.lx, e0.lz, e1.lx, e1.lz, e1.rx, e1.rz, e0.rx, e0.rz];
+      const xs = [q[0], q[2], q[4], q[6]];
+      const zs = [q[1], q[3], q[5], q[7]];
+      for (let cx = Math.floor(Math.min(...xs) / 8); cx <= Math.floor(Math.max(...xs) / 8); cx++)
+        for (let cz = Math.floor(Math.min(...zs) / 8); cz <= Math.floor(Math.max(...zs) / 8); cz++) {
+          const key = coverKey(cx * 8, cz * 8);
+          const list = grid.get(key);
+          if (list) list.push(q);
+          else grid.set(key, [q]);
+        }
+    }
+  }
+}
+
+/** The retaining walls and end faces, for their collider (indices from `base`). */
+function bankWallMesh(tracks: readonly EmbankmentTrack[], base: number): { pos: number[]; idx: number[] } {
+  const b = new Builder();
+  const coping = EMBANKMENT.value.coping;
+  for (const t of tracks) {
+    for (let i = 0; i + 1 < t.n; i++) {
+      const j = i + 1;
+      if (!t.run[i] || !t.run[j]) continue;
+      for (const sign of [1, -1] as const) {
+        const wall = sign === 1 ? t.wallL : t.wallR;
+        if (!wall[i] || !wall[j]) continue;
+        const half = sign === 1 ? t.left : t.right;
+        const bottom = sign === 1 ? t.bottomL : t.bottomR;
+        const [o0, o1] = [half[i] * sign, half[j] * sign];
+        b.quad(
+          bankPoint(t, i, o0, bottom[i]),
+          bankPoint(t, j, o1, bottom[j]),
+          bankPoint(t, j, o1, t.top[j] + coping),
+          bankPoint(t, i, o0, t.top[i] + coping),
+          RETAINING,
+        );
+      }
+    }
+    for (let i = 0; i < t.n; i++) {
+      const { isStart, isEnd } = bankCaps(t, i);
+      if (!isStart && !isEnd) continue;
+      const bottom = capBottom(t, i);
+      const [l, r] = [t.left[i], -t.right[i]];
+      b.quad(
+        bankPoint(t, i, r, bottom),
+        bankPoint(t, i, l, bottom),
+        bankPoint(t, i, l, t.top[i]),
+        bankPoint(t, i, r, t.top[i]),
+        RETAINING,
+      );
+    }
+  }
+  return { pos: b.pos, idx: b.idx.map((k) => k + base) };
 }

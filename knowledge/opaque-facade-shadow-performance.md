@@ -27,6 +27,8 @@ sources:
 
 # 何を変えたか
 
+2026-12-22 の時点では履歴: この節より下の数字は three.js 時代の描画のもの。計測に使った `just measure-facade-shadows`（facade-shadow-parity.mjs と facade-shadow-parity.html） は、three.js を読むので今の版では動かず、[ネイティブ WebGPU](native-webgpu.md) の作業で削除した（最後の版は git の 9501f48）。
+
 three r186 は影のパスで、外壁の材質の `colorNode` の alpha を影の材質に写す（`Renderer._getShadowNodes` の `hasColorNode`）。外壁の `colorNode` は `surface()` の `Fn` で、窓の点灯・部屋の奥行き・雨・テクスチャ・微分を組み立てるので、alpha を読むだけのために影のシェーダーにそれが全部入っていた。perf-baseline.md の帰属（p0-attr-1、main 48dc699）で、最長の 533〜567 ms のフレームの約 400 ms がこの影のパスの組み立てで、中に外壁の TSL（`lampColour`・`hash12`）が出ていた。
 
 2026-12-13 の時点では履歴: ネイティブ WebGPU への移行（[ネイティブ WebGPU](native-webgpu.md)）で、src/gpu の影パスはアルファテストもマスクも無い材質の色の式を組まなくなり、この近道とテストは外した。以下は three 時代の記録。

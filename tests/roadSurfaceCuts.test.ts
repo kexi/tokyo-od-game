@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
-import { GroundCuts, localCutTest } from "../src/world/groundCuts";
+import { cutsGround } from "../src/world/expresswayBore";
+import { dropCutSteps, GroundCuts, localCutTest } from "../src/world/groundCuts";
 import { RoadSurface } from "../src/world/roadSurface";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
 
@@ -14,17 +15,6 @@ import { RoadGraph, type RoadLine } from "../src/world/roads";
  * car under the asphalt (2026-12-13, 737538573:0 near ?start=35.65978,139.73680).
  */
 
-// roadSurface.ts loads its asphalt maps at import; Node has no image to decode (as
-// tests/roadModelInvariance.test.ts stubs them), and the triangles do not depend on them.
-vi.mock("three", async (importOriginal) => {
-  const three = await importOriginal<typeof import("../src/gpu")>();
-  class StubLoader {
-    load() {
-      return new three.Texture();
-    }
-  }
-  return { ...three, TextureLoader: StubLoader };
-});
 vi.stubGlobal("document", {
   createElement: () => ({ width: 0, height: 0, getContext: () => null }),
 });
@@ -105,6 +95,117 @@ describe("RoadSurface over an expressway cut", () => {
     const before = trianglesIn(uncut.added);
     expect(before.inHole).toBeGreaterThan(0);
     expect(all).toBeLessThan(before.all);
+  });
+});
+
+describe("dropCutSteps", () => {
+  it("hands thousands of triangles back a few at a time", () => {
+    const COUNT = 9000;
+    const pos = Array.from({ length: COUNT }, (_, i) => [i, 0, 0, i, 0, 1, i + 0.5, 0, 0]).flat();
+    const idx = Array.from({ length: COUNT * 3 }, (_, i) => i);
+    let asked = 0;
+    let most = 0;
+    const steps = dropCutSteps(pos, idx, (x) => {
+      asked++;
+      return x >= 8000;
+    });
+    for (;;) {
+      const step = steps.next();
+      most = Math.max(most, asked);
+      asked = 0;
+      if (!step.done) continue;
+      expect(step.value).toEqual(idx.slice(0, 8000 * 3));
+      break;
+    }
+    expect(most).toBeLessThan(COUNT);
+  });
+});
+
+describe("GroundCuts.touchesLonLat", () => {
+  it("says of rings over, in and beside a cut what every point of theirs says", () => {
+    const cuts = new GroundCuts(null);
+    for (const c of readExpresswayFiles().chunks.filter((c) => c.run === "737538573")) cuts.addChunk(c);
+    const holes = cuts.ringsLonLat();
+    const isIn = (ring: ReadonlyArray<readonly [number, number]>, x: number, y: number) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [[xi, yi], [xj, yj]] = [ring[i], ring[j]];
+        const isCrossing = yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+        if (isCrossing) inside = !inside;
+      }
+      return inside;
+    };
+    const slow = (ring: ReadonlyArray<readonly [number, number]>) => {
+      const isOver = ring.some(([ax, ay], i) => {
+        const [bx, by] = ring[(i + 1) % ring.length];
+        const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 2e-5));
+        return Array.from({ length: n }, (_, k) => k / n).some((t) =>
+          cuts.containsLonLat(ax + (bx - ax) * t, ay + (by - ay) * t),
+        );
+      });
+      return isOver || holes.some((hole) => hole.some(([x, y]) => isIn(ring, x, y)));
+    };
+    const found = { touching: 0, clear: 0 };
+    for (let i = 0; i < 40; i++)
+      for (let k = 0; k < 40; k++) {
+        const [x, y] = [139.7355 + i * 7e-5, 35.6585 + k * 6e-5];
+        // Small and large, a square and a slant.
+        const size = [3e-5, 1.2e-4, 6e-4][(i + k) % 3];
+        const ring = [
+          [x, y],
+          [x + size, y + size * 0.3],
+          [x + size, y + size],
+          [x + size * 0.2, y + size],
+        ] as const;
+        const isTouching = slow(ring);
+        expect(cuts.touchesLonLat(ring.flat()), `${x}, ${y}, ${size}`).toBe(isTouching);
+        found[isTouching ? "touching" : "clear"]++;
+      }
+    expect(found.touching).toBeGreaterThan(50);
+    expect(found.clear).toBeGreaterThan(50);
+  });
+});
+
+describe("GroundCuts over a z15 chunk", () => {
+  const chunks = readExpresswayFiles().chunks.filter(cutsGround);
+  // The chunk with the most holes (twelve), at 大井.
+  const [x, y] = [29103, 12913];
+
+  it("adds each hole that comes to the mask as if all had been there from the start", () => {
+    const asked = new GroundCuts(null);
+    const whole = new GroundCuts(null);
+    const seen: Array<{ mask: Uint8Array; copy: Uint8Array }> = [];
+    for (const c of chunks) {
+      asked.addChunk(c);
+      whole.addChunk(c);
+      const mask = asked.cutAt(x, y)?.data;
+      if (mask && mask !== seen.at(-1)?.mask) seen.push({ mask, copy: mask.slice() });
+    }
+    expect(seen.length).toBeGreaterThan(3);
+    expect(asked.cutAt(x, y)!.data.join() === whole.cutAt(x, y)!.data.join()).toBe(true);
+    // One handed out before (a texture has it) is left as it was.
+    for (const { mask, copy } of seen) expect(mask.join() === copy.join()).toBe(true);
+  });
+
+  it("narrowed to a box, answers for the points in it as the whole test does", () => {
+    const cuts = new GroundCuts(null);
+    for (const c of chunks) cuts.addChunk(c);
+    const test = cuts.cutTest(x, y)!;
+    const found = { clear: 0, all: 0, mixed: 0 };
+    let wrong = 0;
+    const N = 128;
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const box = test.within(i / N, j / N, (i + 1) / N, (j + 1) / N);
+        found[box === null ? "clear" : box.isAll ? "all" : "mixed"]++;
+        for (let k = 0; k < 9; k++) {
+          const [u, v] = [(i + 0.1 + 0.4 * (k % 3)) / N, (j + 0.1 + 0.4 * Math.floor(k / 3)) / N];
+          if ((box?.(u, v) ?? false) !== test(u, v)) wrong++;
+        }
+      }
+    expect(wrong).toBe(0);
+    expect(found.mixed).toBeGreaterThan(100);
+    expect(found.clear).toBeGreaterThan(10_000);
   });
 });
 

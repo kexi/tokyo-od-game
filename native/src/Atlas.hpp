@@ -169,6 +169,9 @@ struct Spot {
 // NFKC, lower case and no white space (ＴＯＫＹＯ → tokyo, ｶﾞ → ガ), as warp.ts folds both the query
 // and the names.
 std::string fold(const std::string& text);
+// The query's words folded, split at any white space a full-width (an IME's) one included, before
+// folding as the Web does (warp.ts searchPlaces `query.split(/\s+/)`); empty words dropped.
+std::vector<std::string> searchWords(const std::string& query);
 // The searchable names folded once: a query on every keystroke then folds only itself.
 class Finder {
   public:

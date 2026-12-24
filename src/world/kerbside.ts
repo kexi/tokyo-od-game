@@ -1,7 +1,6 @@
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
   AdditiveBlending,
-  BufferAttribute,
   BufferGeometry,
   type Camera,
   Color,
@@ -10,7 +9,6 @@ import {
   LinearFilter,
   type Material,
   Matrix4,
-  Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
@@ -21,9 +19,11 @@ import {
   Vector3,
 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
-import { mergeGeometries } from "../gpu";
 import { GRAPHICS } from "../device";
 import { lowCarTemplate } from "../game/carModel";
+import { CAR_DIRT, dirtyPaint } from "../game/carPaint";
+import { texturedParts } from "./modelParts";
+import { type StreetWear, weathered } from "./streetWear";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
@@ -50,6 +50,7 @@ import {
   pavementWalk,
   planKerbsideSteps,
   sizeOf,
+  specOf,
   type FenceSlot,
   type Fit,
   type FrontageSlot,
@@ -66,6 +67,10 @@ import {
   type Wall,
 } from "./kerbsidePlan";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
+import { partClass, type ClashPart } from "./signClash/rules";
+
+/** What does not stand on the ground by itself (the clash rules judge what stands). */
+const NOT_STANDING: ReadonlySet<KerbKind> = new Set([...HUNG, "mirrorFace"]);
 import { leftOf, type RoadGraph } from "./roads";
 import { TREE_PIT } from "./streetTreeSpec";
 
@@ -189,6 +194,26 @@ const ONE_GROUP: ReadonlySet<KerbKind> = new Set([
   "taxiSign",
   "mapBoard",
 ]);
+/**
+ * The kinds with a finer model for what stands this near the camera (m): bicycles stand in rows of hundreds before a
+ * station, so only the few that fill the screen are drawn with every spoke.
+ */
+const CLOSE_WITHIN: Partial<Record<KerbKind, number>> = { bike: 16, kei: 28 };
+/**
+ * What the street has done to each of the glb's materials (streetWear.ts). The Tint* ones all show the same picture of
+ * samples, so those with the same weather are drawn with one material.
+ */
+const IRON: StreetWear = { dirt: 1, rust: 0.8 };
+const NO_IRON: StreetWear = { dirt: 1, rust: 0 };
+const WEAR: Record<string, StreetWear> = {
+  TintVending: IRON,
+  TintBike: IRON,
+  TintAircon: IRON,
+  TintPot: NO_IRON,
+  TintNet: NO_IRON,
+  StreetParts: NO_IRON, // leaves, plastic and glass are among them: their rust is in the picture
+  StreetsideSigns: NO_IRON,
+};
 /** The kinds that lean with the ground: what stands on wheels, and what is long. The rest stand level whatever it is. */
 const LEANING: ReadonlySet<KerbKind> = new Set(["bike", "kei", "sedan", "fence", "roadworks"]);
 /** Places further apart than this (m) have no things that meet: each reaches FRONTAGE_REACH back and half a row aside. */
@@ -287,7 +312,12 @@ type Place = {
 };
 
 type Part = { geometry: BufferGeometry; material: Material; tinted: boolean };
-type Kit = Record<KerbKind, Part[]> & { displays: [Part, Part]; glow: Part };
+type Kit = Record<KerbKind, Part[]> & {
+  displays: [Part, Part];
+  glow: Part;
+  /** The finer models of CLOSE_WITHIN. */
+  close: Partial<Record<KerbKind, Part[]>>;
+};
 type Slotted = { mesh: InstancedMesh; tinted: boolean };
 /** The instanced parts of one distance group. */
 type Group = Record<KerbKind, Slotted[]> & { displays: [Slotted, Slotted] };
@@ -324,47 +354,6 @@ const KINDS: readonly KerbKind[] = [
 const CAPACITY = 128;
 const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 
-/** Every mesh under `root` in root's frame, sorted into the tinted ones and the rest with their colours on the vertices. */
-export function mergedParts(
-  root: Object3D,
-  isTint: (material: string) => boolean,
-  lift = 0,
-): { tinted: BufferGeometry | null; rest: BufferGeometry | null } {
-  root.updateWorldMatrix(true, true);
-  const toRoot = root.matrixWorld.clone().invert();
-  const tinted: BufferGeometry[] = [];
-  const rest: BufferGeometry[] = [];
-  const m = new Matrix4();
-  root.traverse((o) => {
-    if (!(o instanceof Mesh)) return;
-    const material = o.material as MeshStandardMaterial;
-    const from = o.geometry as BufferGeometry;
-    const geometry = new BufferGeometry();
-    // Plain floats: Draco leaves some parts quantized, and mergeGeometries wants one kind.
-    for (const name of ["position", "normal"] as const) {
-      const a = from.getAttribute(name);
-      const out = new Float32Array(a.count * 3);
-      for (let i = 0; i < a.count; i++) out.set([a.getX(i), a.getY(i), a.getZ(i)], i * 3);
-      geometry.setAttribute(name, new BufferAttribute(out, 3));
-    }
-    const count = from.getAttribute("position").count;
-    geometry.setIndex(from.index ? Array.from(from.index.array) : Array.from({ length: count }, (_, i) => i));
-    geometry.applyMatrix4(m.multiplyMatrices(toRoot, o.matrixWorld)).translate(0, lift, 0);
-    if (isTint(material.name)) {
-      tinted.push(geometry);
-      return;
-    }
-    const colours = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) material.color.toArray(colours, i * 3);
-    geometry.setAttribute("color", new BufferAttribute(colours, 3));
-    rest.push(geometry);
-  });
-  return {
-    tinted: tinted.length > 0 ? mergeGeometries(tinted) : null,
-    rest: rest.length > 0 ? mergeGeometries(rest) : null,
-  };
-}
-
 /** A soft round spot, white in the middle: the light a machine's window throws on the ground. */
 export function spotTexture(): DataTexture {
   const n = 64;
@@ -377,10 +366,7 @@ export function spotTexture(): DataTexture {
     }
   const t = new DataTexture(data, n, n);
   t.colorSpace = SRGBColorSpace;
-  // Filtered, as every other map is (a DataTexture is not by default). Why it matters beyond its own
-  // look: three's materials share one texture node for `map`, and compileAsync yields between writing
-  // a shader's code and its bindings. With this spot drawn in that gap, the other material's shader
-  // lost its sampler and did not compile (the driver's gauges, a number plate: not drawn).
+  // Filtered, as every other map is (a DataTexture is not by default).
   t.magFilter = LinearFilter;
   t.minFilter = LinearFilter;
   t.needsUpdate = true;
@@ -418,6 +404,7 @@ export class Kerbside {
   private tally = { judged: 0, cpuMs: 0, maxSliceMs: 0, isLogged: true };
   private near: Group | null = null;
   private far: Group | null = null;
+  private close: Partial<Record<KerbKind, Slotted[]>> = {};
   private glow: InstancedMesh | null = null;
   private readonly body: RAPIER.RigidBody;
   private isPrewarming = false;
@@ -448,62 +435,72 @@ export class Kerbside {
       if (!o) throw new Error(`kerbside.glb has no ${name}`);
       return o;
     };
-    const paint = new MeshStandardMaterial({ roughness: 0.4 });
-    const carPaint = new MeshStandardMaterial({ roughness: 0.3, metalness: 0.1 });
-    const rest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
-    const carRest = new MeshStandardMaterial({ vertexColors: true, roughness: 0.25 });
-    const parts = (o: Object3D, tint: string, body: Material, other: Material, lift = 0): Part[] => {
-      const { tinted, rest: plain } = mergedParts(o, (name) => name === tint, lift);
-      return [
-        ...(tinted ? [{ geometry: tinted, material: body, tinted: true }] : []),
-        ...(plain ? [{ geometry: plain, material: other, tinted: false }] : []),
-      ];
+    const looks = new Map<string, MeshStandardMaterial>();
+    /** The glb's material with the street's weather on it, one for all those that look the same. */
+    const lookOf = (material: MeshStandardMaterial): MeshStandardMaterial => {
+      const wear = WEAR[material.name];
+      const key = wear && material.name.startsWith("Tint") ? `Tint ${wear.rust}` : material.name;
+      const known = key ? looks.get(key) : undefined;
+      if (known) return known;
+      looks.set(key, material);
+      for (const map of [material.map, material.roughnessMap]) if (map) map.anisotropy = 4;
+      if (material.name === "TintCar") dirtyPaint(material, CAR_DIRT[2]); // it stands in the street, rained on and dusted
+      if (wear) weathered(material, wear);
+      return material;
     };
-    /** A mesh drawn as the glb has it, with its own (textured or mirror) material. */
-    const display = (name: string, tinted = false): Part => {
-      const mesh = find(name) as Mesh;
-      return {
-        geometry: mesh.geometry as BufferGeometry,
-        material: mesh.material as Material,
-        tinted,
-      };
-    };
-    const plain = (name: string, tint = "") => parts(find(name), tint, paint, rest);
+    /** `isTinted`: the whole part takes the instance's colour, whatever its material is called. */
+    const parts = (name: string, isTinted = false): Part[] =>
+      texturedParts(find(name)).map(({ geometry, material }) => ({
+        geometry,
+        material: lookOf(material),
+        tinted: isTinted || material.name.startsWith("Tint"),
+      }));
+    const only = (name: string): Part => parts(name)[0];
     const low = models.lowCar;
     if (!low) throw new Error("car.glb's BodyLow is not loaded");
     const glow = new PlaneGeometry(2.6, 2.2).rotateX(-Math.PI / 2);
     this.kit = {
-      vending: parts(find("Vending"), "TintVending", paint, rest),
-      bin: parts(find("RecycleBin"), "", paint, rest),
-      bike: parts(find("ParkedBike"), "TintBike", paint, rest),
-      kei: parts(find("KeiWagon"), "TintCar", carPaint, carRest),
+      vending: parts("Vending"),
+      bin: parts("RecycleBin"),
+      bike: parts("ParkedBikeFar"),
+      kei: parts("KeiWagonFar"),
+      close: { bike: parts("ParkedBike"), kei: parts("KeiWagon") },
       // CarLow's origin is its body's, 0.86 m over the road (traffic-ai.ts).
-      sedan: parts(low, "Paint", carPaint, carRest, 0.86),
-      pot: plain("PotPlant", "TintPot"),
-      planter: plain("Planter", "TintPot"),
-      aircon: plain("AirCon", "TintAircon"),
-      garbageNet: plain("GarbageNet", "TintNet"),
-      garbageBox: plain("GarbageBox", "TintNet"),
+      sedan: texturedParts(low, 0.86).map(({ geometry, material }) => {
+        const own = material.clone();
+        const tinted = material.name === "Paint";
+        if (tinted) {
+          own.color.setHex(0xffffff);
+          dirtyPaint(own, CAR_DIRT[2]); // it stands in the street, rained on and dusted
+        }
+        own.emissiveIntensity = 0; // nobody left the lamps on
+        return { geometry, material: own, tinted };
+      }),
+      pot: parts("PotPlant"),
+      planter: parts("Planter"),
+      aircon: parts("AirCon"),
+      garbageNet: parts("GarbageNet"),
+      garbageBox: parts("GarbageBox"),
       // The two のぼり share their pole; each has its own cloth.
-      noboriA: [...plain("NoboriPole"), display("NoboriFlagA")],
-      noboriB: [...plain("NoboriPole"), display("NoboriFlagB")],
-      standBoard: [...plain("StandBoard"), display("StandBoardFace")],
-      postbox: plain("PostBox"),
+      noboriA: [...parts("NoboriPole"), ...parts("NoboriFlagA")],
+      noboriB: [...parts("NoboriPole"), ...parts("NoboriFlagB")],
+      standBoard: [...parts("StandBoard"), ...parts("StandBoardFace")],
+      postbox: parts("PostBox"),
       // One mesh each on the printed sheet's material, whose plain colours serve for their frames: one draw call.
-      awningRed: [display("AwningRed")],
-      awningGreen: [display("AwningGreen")],
-      awningPlain: [display("AwningPlain", true)],
-      shutter: [display("Shutter", true)],
-      goodsFruit: [display("GoodsFruit")],
-      goodsWagon: [display("GoodsWagon")],
-      fence: [display("Fence")],
-      roadworks: [display("Roadworks")],
-      bikeRack: [display("BikeRack")],
-      taxiSign: [display("TaxiSign")],
-      mapBoard: [display("MapBoard")],
-      mirrorPole: plain("MirrorPole"),
-      mirrorFace: [...plain("MirrorHead"), display("MirrorGlass")],
-      displays: [display("VendingDisplayA"), display("VendingDisplayB")],
+      awningRed: parts("AwningRed"),
+      awningGreen: parts("AwningGreen"),
+      awningPlain: parts("AwningPlain", true),
+      shutter: parts("Shutter", true),
+      goodsFruit: parts("GoodsFruit"),
+      goodsWagon: parts("GoodsWagon"),
+      fence: parts("Fence"),
+      roadworks: parts("Roadworks"),
+      bikeRack: parts("BikeRack"),
+      taxiSign: parts("TaxiSign"),
+      mapBoard: parts("MapBoard"),
+      mirrorPole: parts("MirrorPole"),
+      mirrorFace: [...parts("MirrorHead"), ...parts("MirrorGlass")],
+      displays: [only("VendingDisplayA"), only("VendingDisplayB")],
       glow: {
         geometry: glow,
         material: new MeshBasicMaterial({
@@ -518,9 +515,6 @@ export class Kerbside {
         tinted: false,
       },
     };
-    // Both windows share one material of the glb: its light follows the night.
-    const [a, b] = this.kit.displays;
-    b.material = a.material;
     this.makeMeshes();
   }
 
@@ -544,6 +538,9 @@ export class Kerbside {
     };
     this.near = group(true);
     this.far = group(false);
+    this.close = {};
+    for (const kind of KINDS)
+      if (kit.close[kind]) this.close[kind] = kit.close[kind].map((part) => take(part, true));
     this.glow = take(kit.glow, false).mesh;
     this.glow.receiveShadow = false;
     this.glow.renderOrder = 1;
@@ -595,13 +592,17 @@ export class Kerbside {
       station: null,
     };
     const add = (key: string, slots: Partial<Slots>, x: number, z: number) => {
-      const things = old.get(key)?.things ?? [];
-      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things };
+      const place: Place = { key, ...none, ...slots, x, z, waitUntil: 0, none: null, things: [] };
       places.set(key, place);
     };
-    for (const slot of plan.frontage) add(slot.key, { frontage: slot }, slot.x, slot.z);
+    for (const [i, slot] of plan.frontage.entries()) {
+      if (i % 500 === 0) yield;
+      add(slot.key, { frontage: slot }, slot.x, slot.z);
+    }
+    yield;
     for (const slot of plan.stores) add(slot.key, { store: slot }, slot.at.x, slot.at.z);
-    for (const slot of [...plan.kerb, ...plan.works]) {
+    for (const [i, slot] of [...plan.kerb, ...plan.works].entries()) {
+      if (i % 200 === 0) yield;
       const { pos } = graph.sample(slot.seg, slot.s);
       add(slot.key, { kerb: slot }, pos.x, pos.z);
     }
@@ -619,7 +620,12 @@ export class Kerbside {
     // By the station's point until it is judged: then where it stands (judge).
     for (const slot of plan.stations) add(slot.key, { station: slot }, slot.x, slot.z);
     for (const slot of plan.mirrors) add(slot.key, { mirror: slot }, slot.x, slot.z);
-    for (const place of old.values()) if (!places.has(place.key)) this.empty(place);
+    // From here to the swap in one go: until then the old places are judged on, and change what stands at them.
+    for (const place of old.values()) {
+      const next = places.get(place.key);
+      if (next) next.things = place.things;
+      else this.empty(place);
+    }
     this.places = places;
     this.walks.clear();
     this.due.clear();
@@ -673,14 +679,34 @@ export class Kerbside {
     this.queue = [];
   }
 
-  /**
-   * Walls within `radius` of `centre` came (Buildings.onWalls), or the trees there were planted or moved
-   * (StreetTreeDeps.onChange): the places by them are judged again.
-   */
+  /** Walls within `radius` of `centre` came (Buildings.onWalls): the places by them are judged again. */
   wallsCame(centre: Vector3, radius: number): void {
     const reach = radius + FRONTAGE_REACH.value;
     for (const place of this.places.values())
       if (Math.hypot(place.x - centre.x, place.z - centre.z) < reach) this.due.add(place);
+  }
+
+  /** Trees came, went or moved at `spots` (StreetTreeDeps.onChange): the places that ask for their trunks (judge). */
+  treesChanged(spots: ReadonlyArray<{ x: number; z: number }>): void {
+    // A cell as one number: the places are some 25,000, and a string for each took 3 ms a time.
+    const cellOf = (x: number, z: number, i = 0, k = 0) =>
+      (Math.floor(x / ROWS_MEET_WITHIN) + i + 0x8000) * 0x10000 +
+      (Math.floor(z / ROWS_MEET_WITHIN) + k + 0x8000);
+    const cells = new Map<number, Array<{ x: number; z: number }>>();
+    // Into the cells round it too, so that a place looks in its own alone.
+    for (const spot of spots)
+      for (let i = -1; i <= 1; i++)
+        for (let k = -1; k <= 1; k++) {
+          const key = cellOf(spot.x, spot.z, i, k);
+          const near = cells.get(key);
+          if (near) near.push(spot);
+          else cells.set(key, [spot]);
+        }
+    for (const place of this.places.values()) {
+      const near = cells.get(cellOf(place.x, place.z));
+      const isNear = near?.some((s) => Math.hypot(s.x - place.x, s.z - place.z) < ROWS_MEET_WITHIN) ?? false;
+      if (isNear) this.due.add(place);
+    }
   }
 
   update(camera: Camera, now: number): void {
@@ -1009,7 +1035,12 @@ export class Kerbside {
     this.filledAt.copy(eye);
     const lod = this.quality === "off" ? null : KERBSIDE_LOD[this.quality];
     const hasShadows = this.quality === "full";
-    const picked: Record<"near" | "far", Map<KerbKind, Thing[]>> = { near: new Map(), far: new Map() };
+    type Lists = Map<KerbKind, Thing[]>;
+    const picked: Record<"close" | "near" | "far", Lists> = {
+      close: new Map(),
+      near: new Map(),
+      far: new Map(),
+    };
     const lit: Thing[] = [];
     this.cars = [];
     if (lod)
@@ -1020,7 +1051,8 @@ export class Kerbside {
           if (isCarOnRoad) this.cars.push(...carsFor(thing));
           if (d > lod[thing.kind]) continue;
           const isNear = hasShadows && (d < SHADOW_WITHIN || ONE_GROUP.has(thing.kind));
-          const group = picked[isNear ? "near" : "far"];
+          const isClose = d < (CLOSE_WITHIN[thing.kind] ?? 0);
+          const group = picked[isClose ? "close" : isNear ? "near" : "far"];
           const list = group.get(thing.kind);
           if (list) list.push(thing);
           else group.set(thing.kind, [thing]);
@@ -1050,6 +1082,8 @@ export class Kerbside {
         ),
       );
     }
+    for (const kind of KINDS)
+      for (const slot of this.close[kind] ?? []) write(slot, picked.close.get(kind) ?? []);
     const spot = { mesh: glow, tinted: false };
     const mesh = this.roomFor(spot, lit.length);
     this.glow = mesh;
@@ -1117,6 +1151,36 @@ export class Kerbside {
     );
   }
 
+  /**
+   * What stands off the carriageway now as the clash rules' boxes (src/world/signClash, family
+   * "kerbside"). Left out: what is meant to be on the carriageway (parked cars, roadworks) and what
+   * hangs on a wall or a pole.
+   */
+  debugClashParts(): ClashPart[] {
+    return this.things().flatMap((t, i) => {
+      if (t.onRoad || NOT_STANDING.has(t.kind)) return [];
+      const spec = KERBSIDE_SPEC[specOf(t.kind)];
+      const halfWidth = spec.width / 2;
+      const halfLength = ("length" in spec ? spec.length : spec.depth) / 2;
+      const sin = Math.sin(t.yaw);
+      const cos = Math.cos(t.yaw);
+      return [
+        {
+          sign: `${t.kind}-${i}`,
+          family: "kerbside" as const,
+          role: "item",
+          cls: partClass("item"),
+          centre: { x: t.x, y: t.y + spec.height / 2, z: t.z },
+          half: [
+            { x: cos * halfWidth, y: 0, z: -sin * halfWidth },
+            { x: 0, y: spec.height / 2, z: 0 },
+            { x: sin * halfLength, y: 0, z: cos * halfLength },
+          ] as const,
+        },
+      ];
+    });
+  }
+
   /** What is drawn now, for the performance notes. */
   stats(): { drawCalls: number; triangles: number; instances: Record<string, number> } {
     let drawCalls = 0;
@@ -1136,6 +1200,12 @@ export class Kerbside {
         instances[kind] = (instances[kind] ?? 0) + (shown.visible ? shown.count : 0);
       }
       group.displays.forEach(({ mesh }) => count(mesh));
+    }
+    for (const kind of KINDS) {
+      const shown = this.close[kind];
+      if (!shown) continue;
+      shown.forEach(({ mesh }) => count(mesh));
+      instances[kind] = (instances[kind] ?? 0) + (shown[0].mesh.visible ? shown[0].mesh.count : 0);
     }
     if (this.glow) count(this.glow);
     return { drawCalls, triangles, instances };

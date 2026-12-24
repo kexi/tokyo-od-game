@@ -253,7 +253,7 @@ void checkShaderConstants() {
     const std::string_view prefix = rain::glassShaderPrefix;
     for (const char* line :
          {"#define N_WATER 1.333\n", "#define CONTACT_DEG 60\n", "#define MICRO_CELL 3.2e-3\n",
-          "#define GLASS_W 1.4719\n", "#define GLASS_H 0.837\n"})
+          "#define GLASS_W 1.472\n", "#define GLASS_H 0.8371\n"})
         require(prefix.find(line) != std::string_view::npos,
                 "the glass shader is given rainGlass.ts's refractive index, contact angle, fine-droplet cell "
                 "and glass size");
@@ -339,20 +339,20 @@ void checkGlassWiring(const Catalog& catalog) {
     game.keys.reverseView = false;
     // The settings row and the API's action "rainGlass" flip the setting, and drive.json keeps it.
     Game toggled(catalog, city);
-    const bool before = toggled.prefs.rainGlass;
+    const bool before = toggled.prefs.rainGlass();
     toggled.action(Action::RainGlass);
-    require(toggled.prefs.rainGlass == !before, "Action::RainGlass flips フロントガラスの雨粒");
+    require(toggled.prefs.rainGlass() == !before, "Action::RainGlass flips フロントガラスの雨粒");
     const auto file =
         fs::temp_directory_path() / ("tokyo-rain-glass-" + std::to_string(::getpid()) + ".json");
     toggled.save(file);
     Game restored(catalog, city);
     restored.restore(file);
     fs::remove(file);
-    require(restored.prefs.rainGlass == !before, "the flipped setting survives drive.json");
+    require(restored.prefs.rainGlass() == !before, "the flipped setting survives drive.json");
     toggled.action(Action::RainGlass);
-    require(toggled.prefs.rainGlass == before, "a second Action::RainGlass switches it back");
+    require(toggled.prefs.rainGlass() == before, "a second Action::RainGlass switches it back");
     require(actions.at("rainGlass") == Action::RainGlass, "the API names the action rainGlass");
-    game.prefs.rainGlass = false;
+    game.prefs.graphics = withItem(game.prefs.graphics, "rainGlass", "off");
     game.update(1.f / Game::frequency);
     require(game.glassRain.isDry() && game.glassRain.count == 0 && game.frame().glass == nullptr,
             "switching the drops off dries the glass on the next tick and lends the frame none");

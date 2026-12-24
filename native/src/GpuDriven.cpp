@@ -13,6 +13,8 @@ constexpr uint32_t cityPass = 1, sunPass = 2, rearPass = 4, cubePass = 8;
 constexpr size_t lightGridSide = 32;
 constexpr size_t mainView = 0, shadowView = 1, rearView = 2, firstFace = 3, viewCount = firstFace + 6;
 constexpr size_t encodeCull = 0, encodeAux = 1, encodeColor = 2;
+// CityTextures' textures before the aerial photo's slots.
+constexpr size_t cityTextures = 5;
 const auto renderStages = RenderStageVertex | RenderStageFragment;
 
 struct CullView {
@@ -31,7 +33,7 @@ struct InstanceBatch {
 struct DrawStats {
     uint32_t location = 0, visible = 0, triangles = 0, instances = 0;
 };
-static_assert(sizeof(CullView) == 256 && sizeof(MeshRange) == 64 && sizeof(InstanceBatch) == 80);
+static_assert(sizeof(CullView) == 304 && sizeof(MeshRange) == 64 && sizeof(InstanceBatch) == 80);
 static_assert(offsetof(DrawStats, triangles) == sizeof(IndirectCommandBufferExecutionRange));
 static_assert(sizeof(DrawStats) == 16 && sizeof(ResourceID) == 8);
 
@@ -95,8 +97,12 @@ struct MeshStream {
         indexCount += mesh.indices.size();
         auto low = mesh.vertices.front().p, high = low;
         for (const auto& v : mesh.vertices) {
-            low = simd_min(low, v.p);
-            high = simd_max(high, v.p);
+            // The tide moves the tidal water in the vertex stage (Drive.metal tidal()), and a chunk of
+            // bay alone is flat: let it reach as far as the shore walls go down, which the water
+            // never leaves (the Web pads the surface's culling sphere the same way).
+            const F3 reach{0, v.kind == Water ? v.color.w * rules::WALL_DEPTH : 0.f, 0};
+            low = simd_min(low, v.p - reach);
+            high = simd_max(high, v.p + reach);
         }
         return {extend((high + low) * .5f, 0), extend((high - low) * .5f + .04f, 0), cell, draw};
     }
@@ -204,17 +210,30 @@ struct FrameSlot {
     std::array<View, viewCount> views;
     // resolve reads lit, the HUD, the drops' caps and this slot's field; drops gives the drop pass
     // this slot's packed drops.
-    Ref<MTL4::ArgumentTable> culling, resolve, prefilter, drops;
+    Ref<MTL4::ArgumentTable> culling, resolve, prefilter, probe, drops;
+    // The far lights read the scene's slots, the main view's globals and this slot's parameters. Why
+    // not the main view's own table: its eight buffers are all taken by the indirect draws.
+    Ref<MTL4::ArgumentTable> farLights;
+    Ref<Buffer> farUniforms;
+    // The far ground's: its mesh, the main view's globals, where the city's own ends; its photos.
+    Ref<MTL4::ArgumentTable> farGround;
+    Ref<Buffer> farPlace;
+    // The far skyline's: its walls, the main view's globals, the far ground's place (the Earth's curve);
+    // the façades' atlas.
+    Ref<MTL4::ArgumentTable> farSkyline;
     GlassSlot water;
     // One table per bloom level it reads, written only when the chain is reallocated: the down
-    // and up passes read level i, the compose reads the mode's first level beside the frame.
-    // Why not rebind one table per pass each frame: that is ten table writes a frame for bindings
-    // that change only on a resize.
-    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, compose;
+    // and up passes read level i, the isolation of the lamps' ghosts reads level i with the optics,
+    // the compose reads the mode's first level and its ghost points beside the frame and the sun's
+    // reading. Why not rebind one table per pass each frame: that is ten table writes a frame for
+    // bindings that change only on a resize.
+    std::array<Ref<MTL4::ArgumentTable>, optics::chainLevels> levels, isolate, compose;
     Ref<Buffer> globals, glass, lights, grid, stats, streams, batches, instances, visible, textures, counts,
         optics;
     std::optional<std::pmr::monotonic_buffer_resource> storage;
     std::optional<Instances> groups;
+    // This slot's street trees of the day (objectsFor).
+    TreeDresses dresses;
     size_t instanceCapacity = 0, commandCapacity = 0;
     std::future<Completion> completion;
     Ref<MTL4::CounterHeap> timers;
@@ -275,16 +294,26 @@ struct FrameSlot {
         // globals 1, optics 2 (motion blur), windshield 3; lit, HUD, drop caps, field.
         resolve = table(device, 4, 4);
         drops = table(device, 1, 0);
+        farLights = table(device, 3, 0);
+        farUniforms = shared(device, sizeof(far::LightUniforms), "Far lights' parameters");
+        farGround = table(device, 3, 1);
+        farPlace = shared(device, sizeof(far::GroundUniforms), "Far ground's place");
+        farSkyline = table(device, 3, 1);
         water.create(device);
         prefilter = table(device, 3, 1);
+        probe = table(device, 3, 1); // optics 2, the frame
         for (auto& level : levels)
             level = table(device, 1, 1);
+        for (auto& level : isolate)
+            level = table(device, 3, 1); // optics 2, the level
         for (auto& sum : compose)
-            sum = table(device, 3, 2);
+            sum = table(device, 3, 4); // globals 1, optics 2; the frame, the level, the points, the sun
         optics = shared(device, sizeof(OpticsUniforms), "Optics parameters");
         for (auto& view : views)
             view.arguments = table(device, 8, 0);
-        textures = shared(device, 5 * sizeof(ResourceID), "City texture handles");
+        // Drive.metal CityTextures: the atlas, shadow map, cube, mirror and coverage, then the photo's slots.
+        textures =
+            shared(device, (cityTextures + ground::slots) * sizeof(ResourceID), "City texture handles");
         globals = shared(device, viewCount * sizeof(CullView), "View parameters");
         glass = shared(device, sizeof(GlassUniforms), "Windshield and wipers");
         lights = shared(device, sizeof(Lighting), "Lights and contacts");
@@ -307,7 +336,7 @@ struct FrameSlot {
                 dirty = true;
             }
             try {
-                objectsFor(*groups, scene, city, frame, r.materials);
+                objectsFor(*groups, scene, city, frame, r.materials, &dresses);
                 return *groups;
             } catch (const std::bad_alloc&) {
                 // Do not fall back to system memory. The compute shader addresses
@@ -350,6 +379,7 @@ struct FrameSlot {
 struct ActiveViews {
     size_t chunks, batches;
     bool rear, cube, shadow, guides;
+    size_t farLights;
     size_t draws(size_t view) const { return chunks + (view < firstFace ? batches : 0); }
     size_t count() const { return 1 + size_t(shadow) + size_t(rear) + (cube ? 6 : 0); }
     size_t cameras() const { return rear ? 3 : shadow ? 2 : 1; }
@@ -411,7 +441,8 @@ struct GpuDriven::Impl {
                                                 [&](const Joint& part) { return key == part.name; });
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
-            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (faceCamera || lens ? 0 : sunPass);
+            const bool shadowless = faceCamera || lens || key == poles::farModel || rooftop::shadowless(key);
+            const uint32_t mask = cityPass | (faceCamera ? 0 : rearPass) | (shadowless ? 0 : sunPass);
             meshTable.emplace(key, models.append(mesh, mask));
         }
         for (auto& slot : slots)
@@ -461,12 +492,32 @@ struct GpuDriven::Impl {
         slot.colorKey = colorKey;
         slot.dirty = false;
         for (auto* buffer :
-             {models.vertices.get(), models.indices.get(), city.vertices.get(), city.indices.get(),
-              city.bounds.get(), slot.globals.get(), slot.glass.get(), slot.lights.get(), slot.grid.get(),
-              slot.stats.get(), slot.streams.get(), slot.batches.get(), slot.instances.get(),
-              slot.visible.get(), slot.textures.get(), slot.counts.get(), slot.optics.get(),
-              slot.water.drops.get()})
+             {models.vertices.get(), models.indices.get(),   city.vertices.get(),    city.indices.get(),
+              city.bounds.get(),     slot.globals.get(),     slot.glass.get(),       slot.lights.get(),
+              slot.grid.get(),       slot.stats.get(),       slot.streams.get(),     slot.batches.get(),
+              slot.instances.get(),  slot.visible.get(),     slot.textures.get(),    slot.counts.get(),
+              slot.optics.get(),     slot.water.drops.get(), slot.farUniforms.get(), r.farSlots.get(),
+              slot.farPlace.get()})
             set->addAllocation(buffer);
+        if (r.farGround) {
+            const auto& ground = *r.farGround;
+            set->addAllocation(ground.vertices.get());
+            set->addAllocation(ground.indices.get());
+            set->addAllocation(ground.photo.get());
+            slot.farGround->setAddress(ground.vertices->gpuAddress(), 0);
+            slot.farGround->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+            slot.farGround->setAddress(slot.farPlace->gpuAddress(), 2);
+            slot.farGround->setTexture(ground.photo->gpuResourceID(), 0);
+        }
+        const auto& skyline = r.farSkyline;
+        if (skyline.count) {
+            set->addAllocation(skyline.mesh->vertices.get());
+            set->addAllocation(skyline.indices.get());
+            slot.farSkyline->setAddress(skyline.mesh->vertices->gpuAddress(), 0);
+            slot.farSkyline->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+            slot.farSkyline->setAddress(slot.farPlace->gpuAddress(), 2);
+            slot.farSkyline->setTexture(r.atlas->gpuResourceID(), 0);
+        }
         for (auto* texture : {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(),
                               r.coverage.get(), r.color.get(), r.msaa.get(), r.z.get(), r.probeDepth.get(),
                               r.rearDepth.get(), r.lit.get(), r.glassCaps.get(), slot.water.field.get()})
@@ -474,12 +525,23 @@ struct GpuDriven::Impl {
                 set->addAllocation(texture);
         for (const auto& level : r.bloom)
             set->addAllocation(level.get());
+        for (const auto& level : r.points)
+            if (level)
+                set->addAllocation(level.get());
+        set->addAllocation(r.sunSeen.get());
         set->addAllocation(r.output.get());
+        // The photos in the set and in the handles alike: setScene empties the set, and a handle whose
+        // texture is not resident reads nothing.
+        for (auto* photo : r.groundTextures)
+            set->addAllocation(photo);
 
         auto* textures = mapped<ResourceID>(slot.textures.get());
-        for (auto* texture :
-             {r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get()})
+        const std::array<MTL::Texture*, cityTextures> cityImages{
+            r.atlas.get(), r.shadow.get(), r.environment.get(), r.rear.get(), r.coverage.get()};
+        for (auto* texture : cityImages)
             *textures++ = texture->gpuResourceID();
+        for (auto* photo : r.groundTextures)
+            *textures++ = photo->gpuResourceID();
         auto* compute = slot.culling.get();
         compute->setAddress(slot.streams->gpuAddress(), 0);
         compute->setAddress(slot.globals->gpuAddress(), 1);
@@ -517,17 +579,28 @@ struct GpuDriven::Impl {
         slot.resolve->setTexture(r.glassCaps->gpuResourceID(), 2);
         slot.resolve->setTexture(slot.water.field->gpuResourceID(), 3);
         slot.drops->setAddress(slot.water.drops->gpuAddress(), 0);
+        slot.farLights->setAddress(r.farSlots->gpuAddress(), 0);
+        slot.farLights->setAddress(slot.globals->gpuAddress() + mainView * sizeof(CullView), 1);
+        slot.farLights->setAddress(slot.farUniforms->gpuAddress(), 2);
         slot.prefilter->setAddress(slot.globals->gpuAddress(), 1);
         slot.prefilter->setAddress(slot.optics->gpuAddress(), 2);
         slot.prefilter->setTexture(r.color->gpuResourceID(), 0);
+        slot.probe->setAddress(slot.optics->gpuAddress(), 2);
+        slot.probe->setTexture(r.color->gpuResourceID(), 0);
         for (size_t i = 0; i < r.bloom.size(); ++i) {
             slot.levels[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.isolate[i]->setAddress(slot.optics->gpuAddress(), 2);
+            slot.isolate[i]->setTexture(r.bloom[i]->gpuResourceID(), 0);
+            slot.compose[i]->setAddress(slot.globals->gpuAddress(), 1);
             slot.compose[i]->setAddress(slot.optics->gpuAddress(), 2);
             slot.compose[i]->setTexture(r.color->gpuResourceID(), 0);
             slot.compose[i]->setTexture(r.bloom[i]->gpuResourceID(), 1);
+            slot.compose[i]->setTexture(r.pointsFrom(int(i))->gpuResourceID(), 2);
+            slot.compose[i]->setTexture(r.sunSeen->gpuResourceID(), 3);
         }
         set->commit();
-        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 4 * r.bloom.size();
+        return 12 + 5 * viewCount + 3 + 4 + 3 + 3 + 3 + 2 + 9 * r.bloom.size() + (r.farGround ? 4 : 0) +
+               (r.farSkyline.count ? 4 : 0);
     }
     void cull(FrameSlot& slot, const ActiveViews& active) const {
         auto* buffer = slot.recording[encodeCull].begin(slot.resident.get());
@@ -616,6 +689,29 @@ struct GpuDriven::Impl {
         else if (count)
             enc->executeCommandsInBuffer(view.commands.get(),
                                          slot.stats->gpuAddress() + index * sizeof(DrawStats));
+        // The ground beyond the city's, then the far lights over both, hidden by their depth. Each with a
+        // table of its own.
+        if (index == mainView && r.farGround) {
+            const auto& ground = *r.farGround;
+            enc->setRenderPipelineState(r.farLand.get());
+            enc->setArgumentTable(slot.farGround.get(), renderStages);
+            enc->drawIndexedPrimitives(PrimitiveTypeTriangle, ground.count, IndexTypeUInt32,
+                                       ground.indices->gpuAddress(), ground.indices->length());
+            const auto& skyline = r.farSkyline;
+            if (skyline.count) {
+                enc->setRenderPipelineState(r.farFacade.get());
+                enc->setArgumentTable(slot.farSkyline.get(), renderStages);
+                enc->drawIndexedPrimitives(PrimitiveTypeTriangle, skyline.count, IndexTypeUInt32,
+                                           skyline.indices->gpuAddress(), skyline.indices->length());
+            }
+        }
+        const bool lit = index == mainView && active.farLights > 0;
+        if (lit) {
+            enc->setRenderPipelineState(r.farGlow.get());
+            enc->setDepthStencilState(r.behindDepth.get());
+            enc->setArgumentTable(slot.farLights.get(), RenderStageVertex);
+            enc->drawPrimitives(PrimitiveTypeTriangleStrip, 0, 4, active.farLights);
+        }
         // After the main pass has sampled the shadow, mirrors and cubemap the
         // next frame can overwrite them. Other auxiliary passes are independent.
         if (index == mainView)
@@ -689,7 +785,7 @@ struct GpuDriven::Impl {
         mip->endEncoding();
     }
     uint64_t primary(FrameSlot& slot, const ActiveViews& active, const Destination& output,
-                     const optics::BloomMode& mode, std::optional<size_t> water) const {
+                     const optics::BloomMode& mode, bool ghosts, std::optional<size_t> water) const {
         auto* buffer = slot.recording[encodeColor].begin(slot.resident.get());
         if (output.drawable)
             buffer->useResidencySet(output.drawable->layer()->residencySet());
@@ -707,12 +803,17 @@ struct GpuDriven::Impl {
         };
         const auto first = size_t(optics::firstLevel(mode));
         const auto last = first + size_t(mode.levels) - 1;
+        post(r.sunSeen.get(), r.sunProbe.get(), slot.probe.get(), "Sun probe", true);
         if (mode.levels > 0) {
             post(r.bloom[first].get(), r.bloomPrefilter.get(), slot.prefilter.get(), "Bloom prefilter");
             for (size_t i = first; i < last; ++i)
                 post(r.bloom[i + 1].get(), r.bloomDown.get(), slot.levels[i].get(), "Bloom down");
             for (size_t i = last; i > first; --i)
                 post(r.bloom[i - 1].get(), r.bloomUp.get(), slot.levels[i].get(), "Bloom up", true);
+        }
+        if (mode.levels > 0 && ghosts) {
+            const auto level = size_t(optics::ghostLevel(mode));
+            post(r.points[level].get(), r.bloomIsolate.get(), slot.isolate[level].get(), "Bloom isolate");
         }
         post(r.lit.get(), r.compose.get(), slot.compose[first].get(), "Bloom compose");
         if (water)
@@ -735,14 +836,25 @@ bool GpuDriven::boundedRange() const {
 void GpuDriven::setScene(CityBuffers buffers) {
     impl->setScene(std::move(buffers));
 }
+void GpuDriven::retarget() {
+    for (auto& slot : impl->slots)
+        slot.dirty = true;
+}
 void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const Frame& frame,
                        Uniforms globals, const OpticsUniforms& lens, const Destination& output, bool refresh,
                        F3 probeCenter, FrameStats& stats) {
     auto& p = *impl;
     auto& slot = p.slots.at(index);
     const auto& objects = slot.prepare(p.r, scene, city, frame);
-    const ActiveViews active{scene.chunks.size(),  objects.size(), frame.cockpit, refresh,
-                             globals.sun.w > .01f, p.pendingGuides};
+    // By day, with 画質 › 影 on (parameters writes the map's texel, 0 when off).
+    const bool sunShadow = globals.sun.w > .01f && globals.lightUp.w > 0;
+    const ActiveViews active{scene.chunks.size(),
+                             objects.size(),
+                             frame.cockpit,
+                             refresh,
+                             sunShadow,
+                             p.pendingGuides,
+                             size_t(far::drawnSlots(scene.farLights, frame.far))};
     size_t total = 1;
     for (const auto& [key, group] : objects)
         total += group.size();
@@ -786,7 +898,11 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
 
     // Written in place in this slot's shared buffer, which no frame in flight reads.
     *mapped<OpticsUniforms>(slot.optics.get()) = lens;
+    *mapped<far::LightUniforms>(slot.farUniforms.get()) =
+        far::uniformsFor(scene.farLights, frame.far, isRaining(frame.rain), bool(p.r.farGround));
+    *mapped<far::GroundUniforms>(slot.farPlace.get()) = far::groundUniforms(city.center);
     const auto& mode = optics::bloomMode(frame.effects.bloom);
+    const bool ghosts = lens.flare.z > 0;
 
     slot.startTimers(p.r.device.get(), stats.timestamps);
     stats.tableWrites = p.bind(slot, output);
@@ -794,7 +910,7 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     p.auxiliary.record([&] { p.secondary(slot, active); },
                        [&] {
                            p.cull(slot, active);
-                           postPasses = p.primary(slot, active, output, mode, water);
+                           postPasses = p.primary(slot, active, output, mode, ghosts, water);
                        });
     std::array<MTL4::CommandBuffer*, 3> commands{};
     for (size_t i = 0; i < commands.size(); ++i)
@@ -806,6 +922,10 @@ void GpuDriven::encode(size_t index, const Scene& scene, const City& city, const
     stats.executions = active.count();
     stats.postPasses = postPasses;
     stats.glassPasses = water ? 1 : 0;
+    stats.farLightSlots = active.farLights;
+    stats.farGroundTiles = p.r.farGround ? uint64_t(p.r.farGround->source->tiles()) : 0;
+    const bool skyline = p.r.farGround && p.r.farSkyline.count;
+    stats.farSkylineTiles = skyline ? uint64_t(p.r.farSkyline.mesh->source->tiles.size()) : 0;
     stats.bindings = active.count() + 2 + postPasses + stats.glassPasses;
     stats.instanceBytes = (total - 1) * sizeof(Object);
 }

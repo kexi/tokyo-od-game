@@ -215,8 +215,9 @@ export type RoofSide = {
   turnB: number;
 };
 
-/** Sides that turn less than this are one wall (5°). */
-const STRAIGHT = (5 * Math.PI) / 180;
+/** Sides that turn less than this many degrees are one wall. */
+const STRAIGHT_DEG = 5;
+const STRAIGHT = (STRAIGHT_DEG * Math.PI) / 180;
 
 /**
  * The roof's sides, going round each ring with the pieces of one straight wall joined; null when the
@@ -342,6 +343,26 @@ const triesAcross = (half: number) => Math.min(TRIES, Math.max(1, Math.floor((ha
 /** Places of a row of machines tried, at most (a vast, ragged roof). */
 const ROW_TRIES = 900;
 const { gap: ROW_GAP, aisle: AISLE } = ROW_ROOM.value;
+/**
+ * The placing's own small sizes (m) and spreads, named so that native/RooftopRules.cmake reads them
+ * rather than a copy: a 塔屋's scale is roomLeast + roomRange × its draw of the most the eighth allows; a
+ * tank on a machine room stands tankAlong of its length off its middle (over the tall part); a row keeps
+ * rowMargin farther in than the edge's gap, and its machines their gap less rowSlack apart; a 屋上広告
+ * stands billboardInside within the 手すり's line, its back billboardBack more; the shortest パラペット and
+ * 手すり, and the margin a 手すり's line keeps on the roof.
+ */
+const PLACING = {
+  roomLeast: 0.88,
+  roomRange: 0.12,
+  tankAlong: 0.2,
+  rowMargin: 0.02,
+  rowSlack: 0.01,
+  billboardInside: 0.1,
+  billboardBack: 0.05,
+  parapetLeast: 0.3,
+  railLeast: 0.6,
+  railMargin: 0.05,
+} as const;
 
 const ruleOf = (shape: RoofShape, facts: BuildingFacts, seed: number) =>
   rooftopRule(facts, shape.area, (k) => roofRandom(seed, k));
@@ -372,7 +393,8 @@ export function planEdging(shape: RoofShape, facts: BuildingFacts, seed: number)
  * A direction no wall is likely to run at right angles to (a little north of east): a side's two ways
  * round are told apart by it, and not by which the mesh happens to list first.
  */
-const REFERENCE = { x: Math.cos(0.31), z: Math.sin(0.31) };
+const REFERENCE_ANGLE = 0.31;
+const REFERENCE = { x: Math.cos(REFERENCE_ANGLE), z: Math.sin(REFERENCE_ANGLE) };
 const towardsReference = (s: Pick<RoofSide, "dx" | "dz">) => s.dx * REFERENCE.x + s.dz * REFERENCE.z;
 /** Sides whose lengths differ by less are equally long (m): a rectangle always has two. */
 const SAME_LENGTH = 0.05;
@@ -460,7 +482,7 @@ class RoofPlanner {
   ): boolean {
     const isClear = this.placed.every((p) => {
       const isRowMate = p.part === part;
-      return areApart(p.rect, rect, isRowMate ? ROW_GAP - 0.01 : Math.max(p.gap, gap));
+      return areApart(p.rect, rect, isRowMate ? ROW_GAP - PLACING.rowSlack : Math.max(p.gap, gap));
     });
     return isClear && isRectOnRoof(this.shape.edges, rect, margin);
   }
@@ -529,7 +551,8 @@ class RoofPlanner {
     for (const kind of kinds) {
       const [w, , d] = ROOFTOP_PARTS[kind].size;
       const most = Math.sqrt((shape.area * PENTHOUSE_SHARE.value) / rule.rooms / (w * d));
-      const scale = Math.min(ROOM_SCALE.value.most, most) * (0.88 + 0.12 * random(12));
+      const scale =
+        Math.min(ROOM_SCALE.value.most, most) * (PLACING.roomLeast + PLACING.roomRange * random(12));
       const isTooSmall = scale < ROOM_SCALE.value.least;
       if (isTooSmall) continue;
       const height = Math.min(ROOM_SCALE.value.high, Math.max(ROOM_SCALE.value.low, scale));
@@ -554,7 +577,7 @@ class RoofPlanner {
     const isMachine = room.part === "machine";
     const [w, h] = ROOFTOP_PARTS[room.part].size;
     // Over the tall part of a machine room (its left three fifths), across a stair's head.
-    const along = isMachine ? -w * 0.2 * room.sx : 0;
+    const along = isMachine ? -w * PLACING.tankAlong * room.sx : 0;
     this.items.push({
       part: "tank",
       x: room.x + room.ux * along,
@@ -578,7 +601,7 @@ class RoofPlanner {
   ) {
     if (count === 0) return;
     const [w, , d] = ROOFTOP_PARTS[part].size;
-    const margin = ROOFTOP_GAP.value.edge + 0.02;
+    const margin = ROOFTOP_GAP.value.edge + PLACING.rowMargin;
     const pitchU = w + ROW_GAP;
     const pitchV = d + AISLE;
     const cols = Math.floor((this.hu * 2 - margin * 2 + ROW_GAP) / pitchU);
@@ -613,8 +636,8 @@ class RoofPlanner {
     if (long.length === 0) return;
     const first = Math.floor(this.random(14) * long.length);
     // Behind the 手すり, which may run along any side.
-    const inside = ROOFTOP_INSET.value.rail + 0.1;
-    const inset = d / 2 + inside + 0.05;
+    const inside = ROOFTOP_INSET.value.rail + PLACING.billboardInside;
+    const inset = d / 2 + inside + PLACING.billboardBack;
     for (let k = 0; k < long.length; k++) {
       const s = long[(first + k) % long.length];
       const [nx, nz] = [-s.dz, s.dx];
@@ -673,7 +696,7 @@ class RoofPlanner {
       let to = s.length - startAt(s.turnB);
       if (from < 0 && isPastRoof(from + 0.01)) from = 0;
       if (to > s.length && isPastRoof(to - 0.01)) to = s.length;
-      const isTooShort = to - from < 0.3;
+      const isTooShort = to - from < PLACING.parapetLeast;
       if (isTooShort) continue;
       this.addAlong("parapet", s, out + thick / 2, from, to);
     }
@@ -685,7 +708,7 @@ class RoofPlanner {
       // The line set in by `inset` is shorter at a convex corner and longer at a concave one.
       const from = inset * Math.tan(s.turnA / 2);
       const to = s.length - inset * Math.tan(s.turnB / 2);
-      const isTooShort = to - from < 0.6;
+      const isTooShort = to - from < PLACING.railLeast;
       if (isTooShort) continue;
       const rect = {
         x: s.ax + (s.dx * (from + to)) / 2 - s.dz * inset,
@@ -696,7 +719,7 @@ class RoofPlanner {
         hz: ROOFTOP_PARTS.rail.size[2] / 2,
       };
       // A neck of roof narrower than two insets: the line would leave it on the other side.
-      if (!isRectOnRoof(this.shape.edges, rect, 0.05)) continue;
+      if (!isRectOnRoof(this.shape.edges, rect, PLACING.railMargin)) continue;
       this.addAlong("rail", s, inset, from, to);
     }
   }

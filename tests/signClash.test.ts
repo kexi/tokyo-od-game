@@ -2,10 +2,11 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { BoxGeometry, InstancedMesh, Matrix4, MeshBasicMaterial, Quaternion, Vector3 } from "../src/gpu";
 import { beforeAll, describe, expect, it } from "vitest";
 import { GIRDER_DEPTH } from "../src/expressway/assumptions";
+import { LocalFrame } from "../src/geo/frame";
 import { CrosswalkMouths, MOUTH_REACH_M, MOUTH_SIDE_M, mouthOf } from "../src/world/crosswalkMouths";
 import { DeckOverhead } from "../src/world/deckOverhead";
 import { KerbLine } from "../src/world/kerbLine";
-import { clearSpot } from "../src/world/trafficControl";
+import { clearSpot, spotAround } from "../src/world/trafficControl";
 import { CROSSWALK_DEPTH } from "../src/world/streetAssumptions";
 import type { RoadGraph, Segment } from "../src/world/roads";
 import {
@@ -14,9 +15,11 @@ import {
   HIDE_PANEL_SHARE,
   hidesInBuilding,
   partOf,
+  postPart,
+  signClashReport,
   tagClashRole,
 } from "../src/world/signClash/gather";
-import { buildingProbe, deckSlabs } from "../src/world/signClash/probes";
+import { buildingProbe, carriagewayDepth, deckSlabs } from "../src/world/signClash/probes";
 import {
   checkSignClashes,
   countByRule,
@@ -27,6 +30,8 @@ import {
 } from "../src/world/signClash/rules";
 
 beforeAll(() => RAPIER.init());
+
+const frame = new LocalFrame(35.68, 139.76, 0);
 
 /** An axis-aligned box part from its min and max corners. */
 const box = (
@@ -57,10 +62,10 @@ const isInBuilding = (x: number, y: number, z: number) =>
   x > 10 && x < 20 && Math.abs(z) < 10 && y > 0 && y < 30;
 
 describe("the rule table", () => {
-  it("has the five rules, one per obstacle and part class", () => {
-    expect(SIGN_CLASH_RULES.map((r) => r.id)).toEqual(["X1", "X2", "X3", "X4", "X5"]);
+  it("has the eight rules, one per obstacle and part class", () => {
+    expect(SIGN_CLASH_RULES.map((r) => r.id)).toEqual(["X1", "X2", "X3", "X4", "X5", "X6", "X7", "X8"]);
     const pairs = new Set(SIGN_CLASH_RULES.map((r) => `${r.obstacle}/${r.cls}`));
-    expect(pairs.size).toBe(5);
+    expect(pairs.size).toBe(8);
   });
 
   it("calls posts, poles and gantry legs supports and the rest panels", () => {
@@ -159,7 +164,7 @@ describe("X3・X4: the buildings", () => {
   it("finds nothing without a probe", () => {
     const parts = [box("pole", [12, 0, 0], [12.3, 6, 0.3])];
     expect(checkSignClashes({ parts, world: {} })).toEqual([]);
-    expect(countByRule([])).toEqual({ X1: 0, X2: 0, X3: 0, X4: 0, X5: 0 });
+    expect(countByRule([])).toEqual({ X1: 0, X2: 0, X3: 0, X4: 0, X5: 0, X6: 0, X7: 0, X8: 0 });
   });
 });
 
@@ -213,6 +218,140 @@ describe("X5: the crosswalks' mouths", () => {
       box("post", [0, 8, 0], [0.06, 10, 0.06], "deck"),
     ];
     expect(checkSignClashes({ parts, world: { mouthDepth } })).toEqual([]);
+  });
+});
+
+/** A street along x, `width` m of 幅員 with its middle at `z`. */
+const streetAlong = (z: number, width: number, extra: object = {}) =>
+  ({ id: z, elev: null, line: { width, tunnel: false, ...extra } }) as unknown as Segment;
+/** Those streets as X6 asks a graph. */
+const streetsOf = (...segs: Segment[]) => {
+  const distTo = (s: Segment, p: Vector3) => Math.abs(p.z - s.id);
+  return {
+    carriagewaysAt: (p: Vector3) =>
+      segs.filter((s) => distTo(s, p) < s.line.width / 2).map((seg) => ({ seg, dist: distTo(seg, p) })),
+    nearestOn: (s: Segment, p: Vector3) => ({ s: 0, lateral: 0, dist: distTo(s, p) }),
+  } as unknown as RoadGraph;
+};
+
+describe("X6: the carriageways", () => {
+  const roadDepth = carriagewayDepth(streetsOf(streetAlong(0, 10)), KerbLine.none);
+
+  it("finds every kind of post on the lanes by how far it is in from the edge", () => {
+    const parts = [
+      postPart("signal", "1", "pole", { x: 0, y: 0, z: 2 }, 0.1, 6),
+      postPart("utility", "2", "pole", { x: 5, y: 0, z: 4 }, 0.15, 12),
+      postPart("tree", "3", "trunk", { x: 9, y: 0, z: -4.5 }, 0.15, 8),
+      box("item", [12, 0, 4], [13, 1.8, 6], "kerbside", "vending-4"),
+    ];
+    const found = checkSignClashes({ parts, world: { roadDepth } });
+    expect(found.map((f) => [f.rule, f.family, f.sign])).toEqual(
+      expect.arrayContaining([
+        ["X6", "signal", "1"],
+        ["X6", "utility", "2"],
+        ["X6", "tree", "3"],
+        ["X6", "kerbside", "vending-4"],
+      ]),
+    );
+    expect(found).toHaveLength(4);
+    expect(found.find((f) => f.family === "signal")?.value).toBeCloseTo(3);
+  });
+
+  it("leaves posts on the pavement or at the very edge, plates over the lanes and the decks' signs alone", () => {
+    const parts = [
+      postPart("utility", "1", "pole", { x: 0, y: 0, z: 5.3 }, 0.15, 12),
+      postPart("utility", "2", "pole", { x: 5, y: 0, z: 5.08 }, 0.15, 12),
+      box("plate", [-0.3, 5, 0], [0.3, 5.6, 0.02]),
+      box("post", [0, 8, 0], [0.06, 10, 0.06], "deck"),
+    ];
+    expect(checkSignClashes({ parts, world: { roadDepth } })).toEqual([]);
+  });
+
+  it("does not take the street in a tunnel under a post for a carriageway", () => {
+    const depth = carriagewayDepth(streetsOf(streetAlong(0, 10, { tunnel: true })), KerbLine.none);
+    expect(depth(0, 0)).toBe(0);
+  });
+
+  it("counts only the lanes where paving is drawn over the 幅員", () => {
+    const street = streetAlong(0, 16);
+    const onPaving = new KerbLine((_x, z) => Math.abs(z) > 6.5);
+    const plain = carriagewayDepth(streetsOf(street), KerbLine.none);
+    const paved = carriagewayDepth(streetsOf(street), onPaving);
+    expect(plain(0, 7)).toBeCloseTo(1);
+    expect(paved(0, 7)).toBeLessThan(plain(0, 7));
+  });
+});
+
+describe("X6 on PLATEAU's carriageway drawn", () => {
+  const street = streetsOf(streetAlong(0, 10));
+
+  it("counts a post on the asphalt drawn past the 幅員, by how far it is from the edge", () => {
+    const wide = new KerbLine(
+      (_x, z) => Math.abs(z) > 9,
+      (_x, z) => Math.abs(z) <= 9,
+    );
+    const depth = carriagewayDepth(street, wide);
+    expect(depth(0, 6)).toBeCloseTo(3, 0);
+    expect(depth(0, 9.5)).toBe(0);
+  });
+
+  it("leaves a 電柱 in the 路側帯 drawn as asphalt alone (a street with no 歩道)", () => {
+    const toTheWalls = new KerbLine(
+      () => false,
+      (_x, z) => Math.abs(z) <= 6.5,
+    );
+    const depth = carriagewayDepth(street, toTheWalls);
+    expect(depth(0, 5.6)).toBe(0);
+    expect(depth(0, 4)).toBeGreaterThan(0);
+  });
+
+  it("does not count a post on an island in the asphalt, though the 幅員 covers it", () => {
+    // A 中央分離帯 2 m wide along the middle of the street.
+    const divided = new KerbLine(
+      () => false,
+      (_x, z) => Math.abs(z) > 1 && Math.abs(z) <= 5,
+    );
+    const depth = carriagewayDepth(street, divided);
+    expect(depth(0, 0)).toBe(0);
+    expect(depth(0, 3)).toBeCloseTo(2, 0);
+    // With none drawn there, the 幅員 says it is in the carriageway.
+    expect(carriagewayDepth(street, KerbLine.none)(0, 0)).toBeCloseTo(5);
+  });
+});
+
+describe("X7 and X8: the railway's viaducts", () => {
+  it("finds a tree and a 電柱 through the deck, and a plate in it", () => {
+    const parts = [
+      postPart("tree", "1", "trunk", { x: 0, y: 0, z: 0 }, 0.2, 9),
+      postPart("utility", "2", "pole", { x: 2, y: 0, z: 0 }, 0.15, 12),
+      postPart("lamp", "3", "pole", { x: 3, y: 0, z: 0 }, 0.1, 5),
+      box("plate", [-0.3, 6.5, 0], [0.3, 7.1, 0.02], "plate", "4"),
+    ];
+    const found = checkSignClashes({ parts, world: { railSlabsAt: slabsAt } });
+    expect(found.map((f) => `${f.rule}/${f.sign}`).sort()).toEqual(["X7/1", "X7/2", "X8/4"]);
+  });
+});
+
+describe("signClashReport", () => {
+  it("counts the things of every family and joins the rules' findings", () => {
+    const report = signClashReport({
+      parts: [
+        postPart("utility", "1", "pole", { x: 0, y: 0, z: 0 }, 0.15, 12),
+        postPart("tree", "1", "trunk", { x: 0, y: 0, z: 20 }, 0.2, 5),
+      ],
+      decks: null,
+      colliders: [],
+      world: new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      mouths: null,
+      streets: { graph: streetsOf(streetAlong(0, 10)), kerb: KerbLine.none },
+      railSlabsAt: slabsAt,
+      frame,
+      focus: new Vector3(),
+      radius: 200,
+    });
+    expect(report.checked.signs).toMatchObject({ utility: 1, tree: 1, kerbside: 0, plate: 0 });
+    const counts = Object.fromEntries(report.rules.map((r) => [r.id, r.count]));
+    expect(counts).toMatchObject({ X5: 0, X6: 1, X7: 1, X8: 0 });
   });
 });
 
@@ -393,5 +532,51 @@ describe("clearSpot (signal poles)", () => {
     expect(clearSpot(graph, [corner, past, back], mouths, KerbLine.none, isInWall)).toBe(back);
     expect(clearSpot(graph, [corner, past], mouths, KerbLine.none, isInWall)).toBe(corner);
     expect(clearSpot(graph, [past], mouths, KerbLine.none, () => true)).toBe(past);
+  });
+});
+
+describe("spotAround (signal poles with no clear spot along their street)", () => {
+  // Carriageways everywhere but z > 6.
+  const graph = {
+    carriagewaysAt: (p: Vector3) => (p.z < 6 ? [{}] : []),
+  } as unknown as RoadGraph;
+  const corner = new Vector3(20, 0, 2);
+  const anywhere = () => true;
+
+  it("takes the nearest ring's spot off every carriageway", () => {
+    const spot = spotAround(graph, corner, anywhere);
+    expect(spot).not.toBeNull();
+    expect(spot!.z).toBeGreaterThanOrEqual(6);
+    expect(spot!.distanceTo(corner)).toBeLessThanOrEqual(5);
+  });
+
+  it("goes a ring further out rather than into a crosswalk's mouth or a building", () => {
+    const isIn = (p: Vector3) => p.distanceTo(corner) < 5.5;
+    const spot = spotAround(graph, corner, anywhere, CrosswalkMouths.none, KerbLine.none, isIn);
+    expect(spot!.distanceTo(corner)).toBeCloseTo(6);
+    // Every clear spot in a building: still off the lanes.
+    const walled = spotAround(graph, corner, anywhere, CrosswalkMouths.none, KerbLine.none, () => true);
+    expect(walled!.z).toBeGreaterThanOrEqual(6);
+  });
+
+  it("goes past the asphalt drawn beyond the 幅員, and onto the paving first", () => {
+    const kerb = new KerbLine(
+      (x, z) => z > 9 && x > 20,
+      (_x, z) => z <= 9,
+    );
+    const spot = spotAround(graph, corner, anywhere, CrosswalkMouths.none, kerb);
+    expect(spot!.z).toBeGreaterThan(9);
+    expect(spot!.x).toBeGreaterThan(20);
+    // Asphalt as far as it looks: still off the 幅員.
+    const paved = new KerbLine(
+      () => false,
+      () => true,
+    );
+    expect(spotAround(graph, corner, anywhere, CrosswalkMouths.none, paved)!.z).toBeGreaterThanOrEqual(6);
+  });
+
+  it("keeps to the arm's reach, and gives up (null) with every spot on the lanes", () => {
+    expect(spotAround(graph, corner, (p) => p.distanceTo(corner) < 3)).toBeNull();
+    expect(spotAround(graph, new Vector3(20, 0, -20), anywhere)).toBeNull();
   });
 });

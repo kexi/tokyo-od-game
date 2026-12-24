@@ -16,6 +16,7 @@ import { cpus, loadavg } from "node:os";
 import { join } from "node:path";
 import { launch } from "./browser.mjs";
 import { freePort } from "./ports.ts";
+import { servedReference } from "./referenceModule.ts";
 import { servedBuild, servedRecord, warnIfNotSame } from "./servedBuild.ts";
 
 const reference = process.env.QA_REFERENCE ?? "8ecfcf0bb25f3fa89515f69387e1abe8b6331a09";
@@ -39,18 +40,17 @@ for (const [key, value] of Object.entries({
   url.searchParams.set(key, value);
 const sources = {},
   legacyHashes = {};
+// The old water.ts asks for a depthRange that went with three.js. Only the reflection's camera uses
+// it, and this script draws no reflection: empty stand-ins let the module load.
+const own = {
+  "../render/obliqueClip": "data:text/javascript,export const clipNearTo = null, depthRange = null;",
+};
 for (const file of ["src/world/water.ts", "src/world/dem.ts"]) {
   const source = execFileSync("git", ["show", reference + ":" + file], { encoding: "utf8" });
   const name = file.split("/").at(-1);
   legacyHashes[file] = createHash("sha256").update(source).digest("hex");
   writeFileSync(join(out, "legacy-" + name + ".txt"), source);
-  writeFileSync(
-    join(refDir, name),
-    source.replace(
-      /from (["'])(\.[^"']+)\1/g,
-      (_match, _quote, specifier) => 'from "' + new URL(specifier, new URL(file, url)).href + '"',
-    ),
-  );
+  writeFileSync(join(refDir, name), servedReference(source, file, url, own));
 }
 for (const file of [
   "src/world/water.ts",

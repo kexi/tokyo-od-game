@@ -999,10 +999,12 @@ function topIndex(tracks: readonly TrackPlan[]): (x: number, z: number) => numbe
 
 // ---------- pieces ----------
 
-type EndRef = { id: number; atStart: boolean };
+export type EndRef = { id: number; atStart: boolean };
 
 /** The end points of all lines, grouped where they are within JOIN of each other. */
-function endClusters(lines: readonly LocalLine[]): { clusterOf: (id: number, atStart: boolean) => EndRef[] } {
+export function endClusters(lines: readonly LocalLine[]): {
+  clusterOf: (id: number, atStart: boolean) => EndRef[];
+} {
   const refs: EndRef[] = [];
   const xs: number[] = [];
   const zs: number[] = [];
@@ -1105,7 +1107,7 @@ function groundEndHeight(
   return best;
 }
 
-function lineLength(xz: readonly number[]): number {
+export function lineLength(xz: readonly number[]): number {
   let length = 0;
   for (let k = 2; k < xz.length; k += 2) length += Math.hypot(xz[k] - xz[k - 2], xz[k + 1] - xz[k - 1]);
   return length;
@@ -1246,12 +1248,12 @@ class MinHeap {
 }
 
 /** A point on a track's sample segment i → i + 1 at fraction u. */
-type SegPoint = { i: number; u: number; d: number };
+export type SegPoint = { i: number; u: number; d: number };
 
 const SEG_CELL = 16;
 
 /** Segments (first sample index of each, i → i + 1) by grid cell. */
-function segmentIndex(
+export function segmentIndex(
   X: Float64Array,
   Z: Float64Array,
   counts: number[],
@@ -1302,7 +1304,7 @@ function intersect(
 }
 
 /** The nearest other track's segment along the ray from (x, z) in (nx, nz), within reach. */
-function rayToTrack(
+export function rayToTrack(
   x: number,
   z: number,
   nx: number,
@@ -1333,7 +1335,7 @@ function rayToTrack(
 }
 
 /** A track's value at a point on one of its segments. */
-function lerpAt(values: Float64Array, p: { i: number; u: number }): number {
+export function lerpAt(values: Float64Array, p: { i: number; u: number }): number {
   return values[p.i] + (values[p.i + 1] - values[p.i]) * p.u;
 }
 
@@ -1475,4 +1477,33 @@ export function inQuad(q: readonly number[], x: number, z: number): boolean {
     if (crosses) inside = !inside;
   }
   return inside;
+}
+
+/** A deck's quad reaches no further than this (m) from its first sample: SAMPLE_STEP and the deck's half width. */
+const SLAB_LOOK_M = 25;
+
+/** The tracks' decks over (x, z), from rail level (top) to underside; none where a deck is solid to the ground. */
+export function slabsOver(
+  tracks: readonly TrackPlan[],
+  x: number,
+  z: number,
+): Array<{ top: number; bottom: number }> {
+  const out: Array<{ top: number; bottom: number }> = [];
+  for (const t of tracks)
+    for (let i = 0; i + 1 < t.n; i++) {
+      const isFar = Math.abs(t.x[i] - x) > SLAB_LOOK_M || Math.abs(t.z[i] - z) > SLAB_LOOK_M;
+      if (isFar || t.solid[i] || t.solid[i + 1]) continue;
+      const a = edges(t, i);
+      const b = edges(t, i + 1);
+      if (!inQuad([a.lx, a.lz, b.lx, b.lz, b.rx, b.rz, a.rx, a.rz], x, z)) continue;
+      const dx = t.x[i + 1] - t.x[i];
+      const dz = t.z[i + 1] - t.z[i];
+      const len2 = dx * dx + dz * dz || 1;
+      const f = Math.min(1, Math.max(0, ((x - t.x[i]) * dx + (z - t.z[i]) * dz) / len2));
+      out.push({
+        top: t.top[i] + (t.top[i + 1] - t.top[i]) * f,
+        bottom: t.soffit[i] + (t.soffit[i + 1] - t.soffit[i]) * f,
+      });
+    }
+  return out;
 }

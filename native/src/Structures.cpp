@@ -15,6 +15,29 @@ bool Building::covers(Point p) const {
     return inside;
 }
 
+std::optional<float> Building::roofAt(Point p) const {
+    if (!box.contains(p))
+        return std::nullopt;
+    if (faces.empty())
+        return covers(p) ? std::optional(top) : std::nullopt;
+    std::optional<float> roof;
+    for (const auto& tri : faces) {
+        const Point u = tri.p[1] - tri.p[0], v = tri.p[2] - tri.p[0], w = p - tri.p[0];
+        const float area = cross(u, v);
+        // A wall seen from above: no plan to hold a point.
+        const bool edgeOn = std::abs(area) < 1e-4f;
+        if (edgeOn)
+            continue;
+        const float s = cross(w, v) / area, t = cross(u, w) / area;
+        const bool holds = s >= 0 && t >= 0 && s + t <= 1;
+        if (!holds)
+            continue;
+        const float y = tri.y[0] + (tri.y[1] - tri.y[0]) * s + (tri.y[2] - tri.y[0]) * t;
+        roof = std::max(roof.value_or(y), y);
+    }
+    return roof;
+}
+
 bool openOverStreet(Building& building, const Graph& graph) {
     const bool eligible = building.canopy && !building.walls.empty() && !building.open &&
                           building.top - building.bottom >= rules::clearance + rules::OPEN_SLAB;
@@ -24,22 +47,26 @@ bool openOverStreet(Building& building, const Graph& graph) {
     float street = -1e6f;
     // A station roof may cross a street far away from its bounding-box centre.
     // Test the real outline and the heights along the covered part of the street.
-    graph.edges.visit(box.center(), length(box.hi - box.lo) * .5f + .1f, [&](int id) {
+    const float reach = length(box.hi - box.lo) * .5f + graph.fit.maxShift + .1f;
+    graph.edges.visit(box.center(), reach, [&](int id) {
         const auto& r = graph.roads[id];
         const bool onGround = r.surveyWidth > 0 && !r.bridge && !r.deck && !r.underground;
         if (!onGround)
             return;
-        const Point u = r.b - r.a;
-        for (auto p : {r.a, r.b})
-            if (building.covers(p))
-                street = std::max(street, r.height(p));
+        // By the GSI line, as the Web's openOverStreets. Why not the fitted one the street is drawn on: moved
+        // 2.9 m into the outline of 汐留入口's 料金所, it raised the roof as a slab in the air over the ramp.
+        const Point start = graph.surveyed(r.from), end = graph.surveyed(r.to), u = end - start;
+        if (building.covers(start))
+            street = std::max(street, r.y0);
+        if (building.covers(end))
+            street = std::max(street, r.y1);
         for (const auto& [a, b] : building.walls) {
             const Point v = b - a;
             const float denominator = cross(u, v);
             const bool parallel = std::abs(denominator) < 1e-5f;
             if (parallel)
                 continue;
-            const float t = cross(a - r.a, v) / denominator, s = cross(a - r.a, u) / denominator;
+            const float t = cross(a - start, v) / denominator, s = cross(a - start, u) / denominator;
             const bool meets = t >= 0 && t <= 1 && s >= 0 && s <= 1;
             if (meets)
                 street = std::max(street, mix(r.y0, r.y1, t));
@@ -92,9 +119,9 @@ void City::buildRailway() {
         const auto l = left(d);
         for (int sign : {-1, 1}) {
             const auto edge = p + l * (sign * .69f);
-            addWall(edge - d * .71f, edge + d * .71f, base, y);
+            addWall(edge - d * .71f, edge + d * .71f, base, y, Struck::Ground);
             const auto end = p + d * (sign * .71f);
-            addWall(end - l * .69f, end + l * .69f, base, y);
+            addWall(end - l * .69f, end + l * .69f, base, y, Struck::Ground);
         }
     };
     for (const auto& area : polygons) {
@@ -290,7 +317,8 @@ void City::buildRetainingWalls() {
         }
     }
     for (const auto& [a, b] : retaining)
-        addWall(a.face, b.face, std::min(a.lower, b.lower) - .5f, std::max(a.upper, b.upper) + .9f);
+        addWall(a.face, b.face, std::min(a.lower, b.lower) - .5f, std::max(a.upper, b.upper) + .9f,
+                Struck::Ground);
 }
 std::optional<float> City::terraceHeight(Point p) const {
     std::optional<float> result;

@@ -1,14 +1,7 @@
-import {
-  CylinderGeometry,
-  Mesh,
-  MeshBasicMaterial,
-  MeshStandardMaterial,
-  PointLight,
-  SphereGeometry,
-  Vector3,
-  type Scene,
-} from "../gpu";
+import { Mesh, MeshBasicMaterial, PointLight, SphereGeometry, Vector3, type Scene } from "../gpu";
 import { animateHuman, createHuman, disposeHuman, type HumanModel } from "../world/human";
+import { phasePerMetre } from "../world/gait";
+import { gearParts } from "../world/streetGear";
 import { retireObject } from "../render/retire";
 
 /**
@@ -27,10 +20,16 @@ const WALK = 1.25; // m/s
 const SPAWN_DISTANCE = 70;
 const PHOTO_TIMES = [3, 8, 13]; // seconds into the check; three shots as the terminal requires
 const STICKER_AT = 17;
+/** Patrols pass every so often: the first after this long, or up to PATROL_SPREAD_MS later. */
+const PATROL_SOONEST_MS = 30_000;
+const PATROL_SPREAD_MS = 60_000;
+/** How near the kerb beside the car the pair stops (m). */
+const ARRIVED_M = 0.6;
+/** How far they walk off afterwards, and how near its end they are gone (m). */
+const LEAVE_M = 45;
+const GONE_M = 1;
 
 const UNIFORM = 0x9be3c4; // peppermint green
-const capMaterial = new MeshStandardMaterial({ color: 0x7fd0ae, roughness: 0.7 });
-const terminalMaterial = new MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.5 });
 
 export class ParkingPatrol {
   private officers: Officer[] = [];
@@ -75,8 +74,7 @@ export class ParkingPatrol {
         this.due = null;
         return null;
       }
-      // Patrols pass every so often; somewhere between half a minute and a minute and a half.
-      this.due ??= now + 30_000 + Math.random() * 60_000;
+      this.due ??= now + PATROL_SOONEST_MS + Math.random() * PATROL_SPREAD_MS;
       if (now < this.due) return null;
       this.spawn(kerb, along);
       return null;
@@ -89,7 +87,7 @@ export class ParkingPatrol {
       }
     }
     if (this.state === "approaching") {
-      const arrived = this.walkTo(dt, this.target, 0.6);
+      const arrived = this.walkTo(dt, this.target, ARRIVED_M);
       if (arrived) {
         this.state = "confirming";
         this.checkStart = now;
@@ -119,7 +117,7 @@ export class ParkingPatrol {
         this.leave(along ?? new Vector3(1, 0, 0));
       }
     } else if (this.state === "leaving") {
-      if (this.walkTo(dt, this.exit, 1)) this.clear();
+      if (this.walkTo(dt, this.exit, GONE_M)) this.clear();
     }
     // Flash decays within a fraction of a second.
     this.flash.intensity = Math.max(0, this.flash.intensity - dt * 400);
@@ -157,21 +155,17 @@ export class ParkingPatrol {
           umbrella: 0x223355,
         },
         0.98,
-        k,
       );
-      // Cap (with the uniform's colour) and the handheld terminal.
-      // Hair spans y 1.62–1.795 (human.glb); the crown sits down over it.
-      const cap = new Mesh(new CylinderGeometry(0.112, 0.119, 0.1, 14), capMaterial);
-      cap.position.set(0, 1.765, 0);
-      const brim = new Mesh(
-        new CylinderGeometry(0.12, 0.12, 0.012, 14, 1, false, -Math.PI / 2, Math.PI),
-        capMaterial,
-      );
-      brim.position.set(0, 1.72, 0.06);
-      const terminal = new Mesh(new CylinderGeometry(0.035, 0.035, 0.16, 6), terminalMaterial);
-      terminal.position.set(0, -0.26, 0.05);
-      model.forearms[0].add(terminal);
-      model.root.add(cap, brim);
+      for (const [name, on] of [
+        ["WardenCap", model.root],
+        ["WardenTerminal", model.forearms[0]],
+      ] as const)
+        for (const { geometry, material } of gearParts(name)) {
+          const part = new Mesh(geometry, material);
+          part.castShadow = true;
+          part.userData.shared = true;
+          on.add(part);
+        }
       model.root.position.copy(start).addScaledVector(along, -side * k * 1.2);
       this.scene.add(model.root);
       this.officers.push({ model, phase: k * 1.7 });
@@ -182,7 +176,7 @@ export class ParkingPatrol {
 
   private leave(along: Vector3): void {
     this.state = "leaving";
-    this.exit.copy(this.officers[0]?.model.root.position ?? this.target).addScaledVector(along, 45);
+    this.exit.copy(this.officers[0]?.model.root.position ?? this.target).addScaledVector(along, LEAVE_M);
   }
 
   /** Walk both officers toward `goal` (the second one a pace behind); true once there. */
@@ -199,7 +193,7 @@ export class ParkingPatrol {
         d.normalize();
         root.position.addScaledVector(d, Math.min(dist, WALK * dt));
         root.rotation.y = Math.atan2(d.x, d.z);
-        o.phase += dt * WALK * 4.2;
+        o.phase += dt * WALK * phasePerMetre(WALK);
         animateHuman(o.model, o.phase, WALK, false);
       } else animateHuman(o.model, o.phase, 0, false);
       const g = this.groundAt(root.position.x, root.position.z);

@@ -1,5 +1,15 @@
+#include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
+#include "OrbisRules.hpp"
+#include "Powertrain.hpp"
+#include "Pursuit.hpp"
+#include "StampRules.hpp"
+#include "Violations.hpp"
+#include "Wording.hpp"
+#include <algorithm>
+#include <cstdio>
+#include <utility>
 
 namespace tokyo {
 float Driver::rpm() const {
@@ -79,35 +89,161 @@ string fineText(const Ticket& ticket) {
         return "反則金なし";
     return std::to_string(ticket.fine) + " 円";
 }
-namespace {
-string lawSpecKey(law::Kind kind) {
+string lawKey(law::Kind kind) {
     return kind == law::Kind::speed ? "speed" : lawSpec(kind).id;
 }
-} // namespace
-void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
+std::optional<law::Kind> lawKind(std::string_view key) {
+    if (key == "speed")
+        return law::Kind::speed;
+    for (const auto& spec : law::table)
+        if (key == spec.id)
+            return spec.kind;
+    return std::nullopt;
+}
+int64_t Game::recordTime() const {
+    if (realClock)
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::system_clock::now().time_since_epoch())
+            .count();
+    // The game's minute and the seconds into the run: the same in a replay, and later for a later booking.
+    return momentMs(moment()) + int64_t(std::llround(double(seconds) * 1000));
+}
+void Game::stamp(const string& main, const string& detail, bool severe) {
+    const bool isViolation = main == stampRules::violationWord && !detail.empty();
+    stamps.push_back(
+        {isViolation ? detail : main, isViolation ? "" : detail, menuTime, stampCount++, severe});
+}
+const char* statusName(Ticket::Status status) {
+    switch (status) {
+    case Ticket::Status::Caught:
+        return "caught";
+    case Ticket::Status::Notice:
+        return "notice";
+    default:
+        return "uncaught";
+    }
+}
+const char* detectorName(Ticket::Detector by) {
+    switch (by) {
+    case Ticket::Detector::Spot:
+        return "spot";
+    case Ticket::Detector::Patrol:
+        return "patrol";
+    case Ticket::Detector::Accident:
+        return "accident";
+    case Ticket::Detector::Parking:
+        return "parking";
+    case Ticket::Detector::Orbis:
+        return "orbis";
+    case Ticket::Detector::OrbisPortable:
+        return "orbisPortable";
+    default:
+        return "none";
+    }
+}
+string statusText(const Ticket& ticket) {
+    namespace text = pursuit::text;
+    if (ticket.status == Ticket::Status::Notice)
+        return text::review_notice;
+    if (ticket.status != Ticket::Status::Caught)
+        return text::review_uncaught;
+    // violationReview.ts names the accident when nobody is recorded (v.by ?? "accident"). Spot has no
+    // Web word: 現認 is what the Web's comment calls a ticket on the spot (traffic.ts Detector).
+    const auto by = [&]() -> string {
+        switch (ticket.by) {
+        case Ticket::Detector::Spot:
+            return "現認";
+        case Ticket::Detector::Patrol:
+            return text::review_by_patrol;
+        case Ticket::Detector::Parking:
+            return text::review_by_parking;
+        case Ticket::Detector::Orbis:
+            return text::review_by_orbis;
+        case Ticket::Detector::OrbisPortable:
+            return text::review_by_orbisPortable;
+        default:
+            return text::review_by_accident;
+        }
+    }();
+    return text::fill(text::review_caught, {{"by", by}});
+}
+string ticketLine(const Ticket& ticket) {
+    return ticket.name + "　" + std::to_string(ticket.points) + " 点" +
+           (ticket.criminal ? "　" + fineText(ticket)
+            : ticket.fine   ? "　" + fineText(ticket)
+                            : "");
+}
+int Game::book(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
+    // Every violation is stamped as it happens, caught or not (main.ts book); the notice below stays as well.
+    const int id = enter(ticket, cooldown, incidentMps, by);
+    if (id)
+        stamp(stampRules::violationWord, shortLabel(ticket.name));
+    return id;
+}
+int Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incidentMps, Ticket::Detector by) {
+    const int id = commit(ticket, cooldown, incidentMps);
+    if (!id)
+        return 0;
+    // main.ts book: with the police on the road a record counts once someone catches it, an accident's by
+    // the accident; the rest are the units' to see (Police::booked). Why not for 放置駐車 (Parking): the
+    // 監視員 caught it, and Web's chargeOwner and the 出頭 never go through the patrols.
+    const bool watched = police.enabled && by != Ticket::Detector::Parking;
+    if (watched) {
+        police.booked(*this, id, by == Ticket::Detector::Accident);
+        return id;
+    }
+    cite(id, by);
+    say(ticketLine(ticket), true, 5);
+    return id;
+}
+int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
     if (!prefs.rules || inTaxi() || ticket.name.empty())
-        return;
-    const string key = lawSpecKey(ticket.kind);
+        return 0;
+    const string key = lawKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
-        return;
+        return 0;
     violations[key] = seconds;
-    record.points += ticket.points;
-    record.fines += ticket.fine;
     // Resolving an impact may already have stopped or deflected the car.
     // Keep the speed at the event, even after the player drives away.
     const float kmh = incidentMps.value_or(driver.groundSpeed()) * 3.6f;
     auto booked = ticket;
     booked.seconds = seconds;
     booked.speedKmh = kmh;
+    booked.id = ++ticketCount;
+    booked.status = Ticket::Status::Uncaught;
+    booked.by = Ticket::Detector::None;
+    // traffic.ts commit and main.ts violationContext: the record's key, run, clock, place and limit. The
+    // key's serial is the ledger's id: both count the run's records, as the Web's one recordCount.
+    booked.savedAt = recordTime();
+    booked.key = recordKey(booked.savedAt, booked.id);
+    booked.session = Trace::id();
+    booked.clock = recordClock(moment());
+    booked.place = recordPlace(address, street);
+    const Geo geo = unproject(position());
+    booked.lat = geo.lat;
+    booked.lon = geo.lon;
+    // A speed ticket carries the limit of the road it was judged on. Why not the HUD's limit for it too:
+    // that is looked up every 0.155 s, so just past a change of road it can still be the last road's.
+    const bool judgedLimit = ticket.limit > 0;
+    booked.limit = judgedLimit ? ticket.limit : limit;
+    booked.limitPosted = judgedLimit ? ticket.limitPosted : limit > 0 && posted;
     tickets.push_back(booked);
-    say(ticket.name + "　" + std::to_string(ticket.points) + " 点" +
-            (ticket.criminal ? "　" + fineText(ticket)
-             : ticket.fine   ? "　" + fineText(ticket)
-                             : ""),
-        true, 5);
-    Json row = {{"kind", ticket.name}, {"law", key},      {"at", seconds}, {"points", ticket.points},
-                {"fine", ticket.fine}, {"town", address}, {"kmh", kmh},    {"limit", limit},
-                {"pilot", automatic}};
+    historyDirty = true;
+    // main.ts pendingShots: the screen of the frame drawn next, which the desktop takes (Platform.cpp).
+    const bool keepsShots = !shotFolder.empty();
+    if (keepsShots)
+        shotsDue.push_back(booked.key);
+    Json row = {{"kind", ticket.name},
+                {"law", key},
+                {"at", seconds},
+                {"points", ticket.points},
+                {"fine", ticket.fine},
+                {"town", address},
+                {"kmh", kmh},
+                {"limit", limit},
+                {"pilot", automatic},
+                {"ticketId", booked.id},
+                {"ticketStatus", statusName(booked.status)}};
     if (!ticket.detail.empty())
         row["detail"] = ticket.detail;
     if (ticket.signal) {
@@ -124,6 +260,221 @@ void Game::book(const Ticket& ticket, float cooldown, std::optional<float> incid
                          {"sideM", record.sideM}};
     }
     log("violation", std::move(row));
+    return booked.id;
+}
+Ticket* Game::findTicket(int id) {
+    // The const lookup's record, which this Game owns and may change.
+    return const_cast<Ticket*>(std::as_const(*this).ticket(id));
+}
+const Ticket* Game::ticket(int id) const {
+    const auto it =
+        std::find_if(tickets.begin(), tickets.end(), [id](const Ticket& t) { return t.id == id; });
+    const bool found = id > 0 && it != tickets.end();
+    return found ? &*it : nullptr;
+}
+void Game::cite(int id, Ticket::Detector by) {
+    auto* entry = findTicket(id);
+    const bool counted = !entry || entry->status == Ticket::Status::Caught;
+    if (counted)
+        return;
+    entry->status = Ticket::Status::Caught;
+    entry->by = by;
+    // 違反の記録 keeps the ledger's state: the next save writes it (keepHistory).
+    historyDirty = true;
+    record.points += entry->points;
+    record.fines += entry->fine;
+    log("violation_cited", {{"ticketId", id},
+                            {"kind", entry->name},
+                            {"law", lawKey(entry->kind)},
+                            {"by", detectorName(by)},
+                            {"via", "spot"},
+                            {"points", entry->points},
+                            {"totalPoints", record.points}});
+}
+void Game::noticeTicket(int id, Ticket::Detector by) {
+    auto* entry = findTicket(id);
+    const bool open = entry && entry->status == Ticket::Status::Uncaught;
+    if (!open)
+        return;
+    entry->status = Ticket::Status::Notice;
+    entry->by = by;
+    historyDirty = true;
+    log("violation_noticed",
+        {{"ticketId", id}, {"kind", entry->name}, {"law", lawKey(entry->kind)}, {"by", detectorName(by)}});
+}
+const orbis::Site* Game::orbisSite(std::int64_t id) const {
+    for (const auto* list : {&city->orbis.fixed, &city->orbis.portable})
+        for (const auto& site : *list)
+            if (site.id == id)
+                return &site;
+    return nullptr;
+}
+void Game::flashOrbis(std::int64_t site, int lane) {
+    // One flash a window: firing it again starts it over, as a second Sprite would cover the first.
+    std::erase_if(orbisWatch.flashes,
+                  [&](const OrbisWatch::Lit& f) { return f.site == site && f.lane == lane; });
+    orbisWatch.flashes.push_back({site, lane, seconds});
+    orbisWatch.screenAt = seconds;
+}
+std::optional<float> Game::orbisFlash(std::int64_t site, int lane) const {
+    const auto it = std::ranges::find_if(
+        orbisWatch.flashes, [&](const OrbisWatch::Lit& f) { return f.site == site && f.lane == lane; });
+    if (it == orbisWatch.flashes.end())
+        return std::nullopt;
+    const float t = (seconds - it->at) / (orbis::rules::FLASH_MS / 1000);
+    const bool isLit = t >= 0 && t < 1;
+    return isLit ? std::optional(t) : std::nullopt;
+}
+void Game::checkOrbis(const Pose& before) {
+    const bool suspended = record.suspendedDays > 0;
+    if (!prefs.rules || walking || inTaxi() || suspended)
+        return;
+    const auto& car = driver.car;
+    const float kmh = driver.groundSpeed() * 3.6f;
+    for (const auto* list : {&city->orbis.fixed, &city->orbis.portable})
+        for (const auto& site : *list) {
+            // The Web's devices are all on its one plane; a deck's device must not take the street under it.
+            const bool isOff =
+                distance(site.line, car.p) > orbis::rules::CHECK_REACH || site.layer != driver.layer;
+            if (isOff)
+                continue;
+            const auto lane = orbis::photographs(site, before.p, car.p, kmh);
+            if (!lane)
+                continue;
+            const auto fired = orbisWatch.fired.find(site.id);
+            const bool isCooling =
+                fired != orbisWatch.fired.end() && seconds - fired->second < orbis::rules::COOLDOWN_MS / 1000;
+            if (isCooling)
+                continue;
+            orbisWatch.fired[site.id] = seconds;
+            flashOrbis(site.id, *lane);
+            photograph(site, *lane, kmh);
+        }
+}
+void Game::photograph(const orbis::Site& site, int lane, float kmh) {
+    const auto began = std::chrono::steady_clock::now();
+    namespace text = pursuit::text;
+    const bool isPortable = site.kind == orbis::Kind::Portable;
+    const auto by = isPortable ? Ticket::Detector::OrbisPortable : Ticket::Detector::Orbis;
+    // speedViolation floors the excess, as the speed check does. Why the device's expressway flag where the
+    // Web passes none: its threshold is 40 there, past the 30–40 band where the two differ.
+    auto photo = speedTicket(int(std::floor(kmh - float(site.limit))), site.expressway);
+    photo.limit = site.limit;
+    photo.limitPosted = site.edge >= 0 && city->graph.roads[size_t(site.edge)].posted;
+    photo.detail =
+        text::fill(isPortable ? text::violationDetail_orbisPortable : text::violationDetail_orbis,
+                   {{"kmh", std::to_string(std::lround(kmh))}, {"limit", std::to_string(site.limit)}});
+    // The Web's commit(photo, now, 0) is refused while the speed check's own booking holds its cooldown, and
+    // the photo then takes over that record if it is still uncaught (main.ts). Why look first rather than
+    // commit and see: commit here measures each cooldown from the last booking of the kind, so with 0 it
+    // never refuses, and a second record of the one run past would be booked. A record a photo booked itself
+    // set no cooldown on the Web, so the next device books its own; one the photo took over still holds the
+    // speed check's, so a second device within it books nothing (its open record is no longer uncaught).
+    const auto last = std::ranges::find_if(tickets.rbegin(), tickets.rend(),
+                                           [](const Ticket& t) { return t.kind == law::Kind::speed; });
+    const bool isPhotoBooking = last != tickets.rend() && last->id == orbisWatch.committed;
+    const bool isRefused =
+        last != tickets.rend() && !isPhotoBooking && seconds - last->seconds < law::speedCooldownMs / 1000;
+    int id = 0;
+    if (isRefused) {
+        const auto open = std::ranges::find_if(tickets.rbegin(), tickets.rend(), [&](const Ticket& t) {
+            return t.kind == photo.kind && t.status == Ticket::Status::Uncaught &&
+                   seconds - t.seconds < orbis::rules::PHOTO_JOINS_MS / 1000;
+        });
+        // Object.assign(open, photo, { context }): what it is and what it costs become the photo's, and so do
+        // the clock, the place and the point of the context, as commit stamps them; its moment and key stay
+        // (they are not of the photo). An uncaught record counts nothing yet, so the totals stay. Why not
+        // keep the run-up's place: that is up to 20 s back down the road, not where the camera took it.
+        if (open != tickets.rend()) {
+            open->clock = recordClock(moment());
+            open->place = recordPlace(address, street);
+            const Geo geo = unproject(position());
+            open->lat = geo.lat;
+            open->lon = geo.lon;
+            open->name = photo.name;
+            open->points = photo.points;
+            open->fine = photo.fine;
+            open->criminal = photo.criminal;
+            open->article = photo.article;
+            open->detail = photo.detail;
+            open->limit = photo.limit;
+            open->limitPosted = photo.limitPosted;
+            open->speedKmh = kmh;
+            historyDirty = true;
+            id = open->id;
+        }
+    } else {
+        id = commit(photo, 0, kmh / 3.6f);
+        // book() stamps the other violations; the photo is one on record too (main.ts).
+        if (id) {
+            orbisWatch.committed = id;
+            stamp(stampRules::violationWord, shortLabel(photo.name));
+        }
+    }
+    if (id)
+        noticeTicket(id, by);
+    ++orbisWatch.shots;
+    orbisWatch.last = OrbisWatch::Shot{site.id, site.kind, lane, site.limit, kmh, seconds};
+    const auto* booked = ticket(id);
+    log("orbis_fired", {{"siteId", site.id},
+                        {"kind", orbis::kindName(site.kind)},
+                        {"lane", lane},
+                        {"speedKmh", std::lround(kmh)},
+                        {"limitKmh", site.limit},
+                        {"violationId", booked ? Json(booked->key) : Json(nullptr)},
+                        {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() - began)
+                                           .count()}});
+}
+bool Game::toCriminal(int id, const string& why) {
+    auto* entry = findTicket(id);
+    // A 反則金 to lose: not a points-only record (座席ベルト), nor one already criminal.
+    const bool penalty = entry && entry->fine > 0 && !entry->criminal;
+    if (!penalty)
+        return false;
+    if (entry->status == Ticket::Status::Caught)
+        record.fines -= entry->fine;
+    // The Web's fine: null, which the Mac's Ticket says as criminal with no fine.
+    entry->fine = 0;
+    entry->criminal = true;
+    entry->procedure = why;
+    historyDirty = true;
+    return true;
+}
+void Game::absorb(std::span<const int> ids, int into) {
+    // The Web passes the absorbing record itself and its caller stops on none (pursuitDirector.ts); an id
+    // may be 0 (commit's "nothing recorded"), and taking the points off without an absorbedBy would lose
+    // them.
+    const bool known = ticket(into) != nullptr;
+    if (!known)
+        return;
+    for (const int id : ids) {
+        auto* entry = findTicket(id);
+        const bool skipped = !entry || id == into || entry->absorbedBy != 0;
+        if (skipped)
+            continue;
+        if (entry->status == Ticket::Status::Caught) {
+            record.points -= entry->points;
+            record.fines -= entry->fine;
+        }
+        entry->points = 0;
+        // traffic.ts absorb leaves fine: null, which decideDisposal reads as criminal; so does criminal.
+        entry->fine = 0;
+        entry->criminal = true;
+        entry->absorbedBy = into;
+        historyDirty = true;
+    }
+}
+int Game::uncaught() const {
+    return int(std::count_if(tickets.begin(), tickets.end(),
+                             [](const Ticket& t) { return t.status == Ticket::Status::Uncaught; }));
+}
+int Game::pendingPoints() const {
+    int sum = 0;
+    for (const auto& t : tickets)
+        if (t.status == Ticket::Status::Notice)
+            sum += t.points;
+    return sum;
 }
 SignalRecord Game::signalRecord(const SignalSample& sample) const {
     SignalRecord record;
@@ -139,15 +490,57 @@ SignalRecord Game::signalRecord(const SignalSample& sample) const {
     record.sideM = sample.road.side;
     return record;
 }
-Match Game::lawRoad(Point p, Point d) const {
+Match Game::lawLocate(Point p, Point d, std::optional<float> along) const {
     const auto& graph = city->graph;
     const auto m = graph.locate(p, lawLocateM, d, driver.car.height, false, driver.layer);
+    // A street divided into two one-way carriageways: the autopilot in the right lane of its own (the
+    // lane plan puts it there before a right turn) can be nearer the centre line of the other, which it
+    // faces against, and was booked for 逆走 there (富久町 and 芝公園, measure-offline-routes: 4.2 m from
+    // the other's centre line and 5.0 m from its own, and 2.9 m against 4.6 m). Where the road of its
+    // route goes its way and the car lies in that road's lanes, that is the road under it. Why not
+    // prefer any road going its way in Graph::locate: the surveyed carriageways overlap by metres, and a
+    // driver who does go the wrong way down one, 3.5 m from its centre line, lay in the other's lanes too
+    // (the Web's roadGraph.nearest takes the nearer centre line, and so does a driver here); a gap
+    // between the two distances could not tell 2.0 m wrong-way from 1.7 m in its own lane. The autopilot
+    // drives its route, so its route says which carriageway it is in.
+    const bool piloted = m && automatic && !guide.route.empty();
+    if (!piloted)
+        return m;
+    const auto& found = graph.roads[m.step.edge];
+    const bool oneWay = (found.forward > 0) != (found.backward > 0);
+    const bool against = oneWay && dot(d, found.direction(found.forward ? 1 : -1)) < -.5f;
+    return against ? routeRoad(m, p, d, along) : m;
+}
+Match Game::routeRoad(const Match& m, Point p, Point d, std::optional<float> along) const {
+    const auto& graph = city->graph;
+    const auto& found = graph.roads[m.step.edge];
+    const Step step = guide.route.stepAt(along.value_or(guide.along));
+    // A route put in by hand has no steps to read the carriageway from: the nearest one stands.
+    const bool hasStep = bool(step);
+    if (!hasStep)
+        return m;
+    const auto& own = graph.roads[step.edge];
+    const auto q = nearest(p, own.a, own.b);
+    const float side = dot(p - q, left(own.direction(step.sign)));
+    const int lane = laneOf(own, step.sign, side);
+    const bool goesOurWay = own.lanes(step.sign) > 0 && dot(d, own.direction(step.sign)) > .5f;
+    const bool inItsLanes = lane >= 0 && lane < own.lanes(step.sign);
+    const bool onLevel = own.layer() == found.layer();
+    const bool isOwn = goesOurWay && inItsLanes && onLevel;
+    if (!isOwn)
+        return m;
+    return {step, q, distance(p, q), distance(q, own.start(step.sign)), side};
+}
+Match Game::lawRoad(Point p, Point d, std::optional<float> along) const {
+    const auto& graph = city->graph;
+    const auto m = lawLocate(p, d, along);
     const bool onRoad = m && m.gap <= graph.roads[m.step.edge].width * .5f + lawRoadMarginM;
     return onRoad ? m : Match{};
 }
-void Game::checkSignals(const Match& m, float kmh, bool jumped) {
+bool Game::checkSignals(const Match& m, float kmh, bool jumped) {
     const SignalSample sample{driver.car.p, direction(), m, kmh, seconds, jumped};
     const auto events = signalLaw.step(city->graph, sample);
+    const bool turning = signalLaw.turning(city->graph, sample);
     // isTurnSignalOmitted: none of that side in the last SIGNAL_RECENT_MS, nor since the watch began
     // (for a lane change: now, which leaves isSignalOmitted).
     const auto omitted = [&](int side, float since) {
@@ -156,9 +549,9 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         const float seen = indicatorSeen[side < 0 ? 0 : 1];
         return seconds - seen > law::signalRecentS && seen < since;
     };
-    const bool turnOmitted = events.turn && omitted(events.turn->side, events.turn->since);
-    if (turnOmitted) {
-        const auto& turn = *events.turn;
+    for (const auto& turn : events.turns) {
+        if (!omitted(turn.side, turn.since))
+            continue;
         auto ticket = charge(law::Kind::signalOmission, turn.side < 0 ? "左折の合図なし" : "右折の合図なし");
         auto record = signalRecord(sample);
         record.fromNodeM = turn.fromNodeM;
@@ -168,7 +561,7 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         book(ticket, law::signalCooldownS);
     }
     if (!events.lane)
-        return;
+        return turning;
     const auto& lane = *events.lane;
     const bool laneOmitted = omitted(lane.side, seconds);
     if (laneOmitted) {
@@ -179,46 +572,218 @@ void Game::checkSignals(const Match& m, float kmh, bool jumped) {
         ticket.signal = record;
         book(ticket, law::signalCooldownS);
     }
+    return turning;
+}
+void Game::checkSegments(const Match& m, bool turning, bool jumped) {
+    const auto& graph = city->graph;
+    const SegmentSample sample{m, direction(), driver.speed * 3.6f, seconds, turning, jumped, ruleClock()};
+    const auto events = segmentLaw.step(graph, sample);
+    if (events.uturn)
+        book(charge(law::Kind::uturn), law::uturnCooldownMs / 1000);
     // 進路変更禁止 (第26条の2第3項): crossing the yellow lane line between two lanes.
-    const bool yellow = city->graph.roads[lane.edge].noChange;
-    if (!yellow)
+    if (!events.laneChange)
         return;
-    // Why not against the autopilot: its path keeps the leftmost lane into a right turn (this build
-    // plans no lanes yet), and on a one-way street of several lanes marked yellow the turn's curve
-    // starts across them 10 m or more before the junction (check-mac-trips: 5 of 360 trips). The
-    // Web build's lane plan has the car in the right lane before the yellow lines begin. The
-    // crossing is the path's, not a driver's, so it is counted and not booked.
-    if (automatic) {
-        ++laneChangesWaived;
-        return;
-    }
-    book(charge(law::Kind::laneChange), 15);
+    book(charge(law::Kind::laneChange), law::laneChangeCooldownMs / 1000);
 }
 void Game::forgetSignals() {
     signalLaw.reset();
+    segmentLaw.reset();
+    noCrossingLaw.reset();
+    hornLaw.reset();
+    overtakeLaw.reset();
+    laneUseLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
     signalledOff = false;
     pilotSignal = 0;
 }
-void Game::checkHorn(float dt) {
-    hornHeld = keys.horn ? hornHeld + dt : 0;
-    if (hornHeld <= .4f)
+void Game::timeHorn(float dt) {
+    // Why not in checkRules: on foot and while an accident is dealt with the tick never gets there, and
+    // a horn let go meanwhile would leave its time to be added to the next tap.
+    const bool judged = prefs.rules && !walking && !inTaxi();
+    const bool sounding = judged && keys.horn;
+    hornHeld = sounding ? hornHeld + dt : 0;
+    // main.ts lastHornAt: whenever the horn sounds in the car, the autopilot's tap included. Why the
+    // tap does not add to hornHeld: it is shorter than HORN_HELD_S, and the law asks for it.
+    const bool inCar = !walking && !inTaxi();
+    const bool heard = inCar && (keys.horn || pilotHorn > 0);
+    if (heard)
+        hornAt = seconds;
+    pilotHorn = std::max(0.f, pilotHorn - dt);
+}
+void Game::checkHorn() {
+    const bool sounded = hornHeld > law::hornHeldS;
+    if (!sounded)
         return;
     // 警音器 (第54条第2項): only to prevent danger. Nobody close ahead means it was not needed.
     const auto p = driver.car.p, d = direction();
     bool danger = false;
     for (const auto& person : traffic.people)
-        danger |= distance(person.pose.p, p) < 20 && dot(person.pose.p - p, d) > 0;
+        danger |= distance(person.pose.p, p) < law::hornPeopleM && dot(person.pose.p - p, d) > 0;
     for (const auto& other : traffic.cars)
-        danger |= distance(other.pose.p, p) < 12;
-    if (!danger)
-        book(charge(law::Kind::hornMisuse, "危険のない警音器"), 30);
+        danger |= distance(other.pose.p, p) < law::hornVehiclesM;
+    // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (checkSections, horn.ts isRequired) it is the law's.
+    const bool required = hornLaw.isRequired(seconds);
+    if (!danger && !required)
+        book(charge(law::Kind::hornMisuse, law::hornDetail), law::hornCooldownMs / 1000);
 }
-void Game::checkRules(const Pose& before, float dt) {
-    if (!prefs.rules || walking || inTaxi())
+void Game::checkSections(const Match& m, bool jumped) {
+    const auto& graph = city->graph;
+    const SectionSample sample{m,       driver.car.p, direction(), driver.speed * 3.6f,
+                               seconds, hornAt,       ruleClock(), jumped};
+    if (noCrossingLaw.step(graph, sample))
+        book(charge(law::Kind::noCrossing, law::noCrossingDetail), law::noCrossingCooldownMs / 1000);
+    if (hornLaw.step(graph, sample))
+        book(charge(law::Kind::hornRequired, law::hornRequiredDetail), law::hornRequiredCooldownMs / 1000);
+}
+void Game::checkOvertaking(const Match& m, bool jumped) {
+    const OvertakeSample sample{m,       driver.car.p, direction(), driver.car.height,
+                                seconds, ruleClock(),  jumped};
+    const auto events = overtakeLaw.step(city->graph, sample, traffic.cars);
+    if (events.overtake)
+        book(charge(law::Kind::overtake, law::overtakeDetail), law::overtakeCooldownMs / 1000);
+    if (events.centreLine)
+        book(charge(law::Kind::centreLine, law::centreLineDetail), law::overtakeCooldownMs / 1000);
+}
+void Game::checkLaneUse(const Match& m) {
+    // The route to the destination, by hand too (laneUse.ts reads the navigation's route, planned to the
+    // current mission only); without one no turn is ahead to get ready for, as on the Web. Why not any route
+    // in `guide`: the autopilot's way with no destination (Graph::follow) stays there when it is let go, and
+    // navigate() no longer moves `along` on it, so a right turn near where it was let go would keep the
+    // right lane 右折の準備 wherever the car went.
+    const bool guided = mission && !guide.route.empty();
+    const LaneUseSample sample{
+        m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
+    if (laneUseLaw.step(city->graph, sample))
+        book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
+}
+bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
+    const bool guided = mission && !guide.route.empty();
+    if (!guided)
+        return false;
+    const Route& route = judged ? *judged : guide.route;
+    const Point p = route.sample(along), d = route.tangent(along);
+    LaneUseLaw rule;
+    rule.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &route, along});
+    return rule.inRightLane();
+}
+void Game::pilotHornAhead() {
+    // 警笛鳴らせ (第54条第1項): the Web's autoDriver gives no horn, and its rule lets the autopilot off
+    // nothing, so a drive the pilot makes there would be booked. The pilot taps the horn as the car
+    // comes within half of BEFORE_MS of a street under the sign that it has not entered yet, and again
+    // if the last tap is older than that (a stop at a light short of it), so the entry finds one.
+    const float lead = law::hornBeforeMs / 1000 * .5f;
+    const bool moving = driver.speed > law::standingMps;
+    const bool recent = seconds - hornAt <= lead;
+    // With the rules off nothing is judged (checkRules), and no entry would ever stop the taps.
+    if (!prefs.rules || !moving || recent || guide.route.empty())
         return;
+    const auto& graph = city->graph;
+    const auto at = ruleClock();
+    const auto entered = hornLaw.enteredChain();
+    const float reach = driver.speed * lead;
+    const int metres = int(reach);
+    for (int ahead = 0; ahead <= metres; ++ahead) {
+        const float s = guide.along + float(ahead);
+        if (s > guide.route.length())
+            return;
+        const auto step = guide.route.stepAt(s);
+        if (!step)
+            continue;
+        const auto& road = graph.roads[size_t(step.edge)];
+        const bool along = std::abs(dot(guide.route.tangent(s), road.direction())) > law::hornAlign;
+        const bool place = along && road.inForce(rules::hornCode, at);
+        const bool isEntered = entered && *entered == graph.chainOf(step.edge).chain;
+        if (place && !isEntered) {
+            pilotHorn = std::min(lead, law::hornHeldS * .5f);
+            return;
+        }
+    }
+}
+void Game::checkParked() {
+    const bool outside = walking || inTaxi();
+    // Riding a taxi away from the car leaves it just as abandoned as walking off.
+    const Driver& own = parked ? *parked : driver;
+    if (!outside)
+        leftCar = {};
+    else if (!leftCar.judged) {
+        // Where a taxi has taken the driver out of reach the survey no longer holds the whole street:
+        // what was judged before still stands.
+        const bool surveyed = distance(own.car.p, city->center) < City::radius;
+        if (surveyed)
+            leftCar.ban = parkingBan(*city, parkedRoad(city->graph, own.car, own.layer), ruleClock());
+        leftCar.judged = true;
+    }
+    const bool away = outside && distance(position(), own.car.p) > law::leftCarM;
+    const bool abandoned = away && leftCar.ban && !accident && !penalty && prefs.rules;
+    switch (patrol.step(abandoned, own.car.p, seconds)) {
+    case ParkingPatrol::Event::None:
+        return;
+    case ParkingPatrol::Event::Aborted:
+        say(law::parkingAbortedToast, false, 5);
+        return;
+    case ParkingPatrol::Event::Ticketed:
+        penalty = leftCar.ban;
+        // main.ts stamps the 確認標章 as the patrol puts it on the car, before the driver is back.
+        stamp(stampRules::parkingTagWord,
+              penalty == law::Kind::parkingNoStop ? stampRules::noStoppingWord : stampRules::noParkingWord);
+        say(law::parkingTicketedToast, true, 6);
+        return;
+    }
+}
+void Game::checkCabin() {
+    checkHorn();
+    // The speed along the car's forward axis, as main.ts reads vehicle.speedKmh(): negative in reverse,
+    // so backing up books neither.
+    const float kmh = driver.speed * 3.6f;
+    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor).
+    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
+    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
+    // Nor whether the lamps are lit now (Driver::illuminated): main.ts asks the switch alone
+    // (carControls.ts headlightsOn(true)), so on auto nobody is booked wherever LAMPS_NIGHT is put.
+    const bool dark = daylightAt(prefs.hour()).night > law::noLightsNight;
+    const bool switchedOff = driver.lights == Driver::lampsOff;
+    const bool unlit = dark && kmh > law::noLightsKmh && !automatic && switchedOff;
+    if (unlit)
+        book(charge(law::Kind::noLights, law::noLightsDetail), law::noLightsCooldownMs / 1000);
+    // 座席ベルト (第71条の3). Why here and not with the street rules below: off the carriageway (a car
+    // park, a forecourt) the belt is judged too, as on the Web.
+    const bool unbelted = kmh > law::seatBeltKmh && !driver.belt;
+    if (unbelted)
+        book(charge(law::Kind::seatBelt, law::seatBeltDetail), law::seatBeltCooldownMs / 1000);
+}
+void Game::checkPhone() {
+    // 携帯電話 (第71条第5号の5): taking it out while the car moves. The Web also counts the 2 s after each
+    // touch (phone.ts isInUse); here the page stops the world, so opening it is the only use there is.
+    const bool atWheel = playing() && !walking && !inTaxi();
+    const bool moving = std::abs(driver.speed) * 3.6f > law::phoneKmh;
+    // main.ts leaves emergency.active out: the call for the injured is exempt (第71条第5号の5 ただし書).
+    const bool calling = accident.has_value();
+    // Why not under the pilot, though the Web books it there: this page is also the menu for the
+    // destination, the missions and the taxi, and a drive the pilot makes stays free of violations
+    // (knowledge/mac-cabin-law.md).
+    const bool used = atWheel && moving && !calling && !automatic;
+    if (used)
+        book(charge(law::Kind::phone), law::phoneCooldownMs / 1000);
+}
+void Game::checkRules() {
+    // main.ts isDriving leaves out a suspended licence: none of the street and cabin rules below are
+    // judged then, while the phone and accidents (booked outside this) still are. Why not keep judging
+    // them as a stricter Mac: every point booked while suspended decides a new 処分 at the day's end,
+    // whose days replace (never add to) those still to serve (knowledge/mac-licence-sanctions.md).
+    const bool suspended = record.suspendedDays > 0;
+    if (!prefs.rules || walking || inTaxi() || suspended) {
+        streetLaw.reset();
+        // A lane or heading read before the checks stopped would be compared with one read after.
+        segmentLaw.reset();
+        // And no stop line is crossed by the way from there (main.ts: lawPrevPos null while not driving).
+        lawPrevious.reset();
+        noCrossingLaw.reset();
+        overtakeLaw.reset();
+        laneUseLaw.reset();
+        return;
+    }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
     // by hand the lamps, where the hazard lamps flash both sides (carControls.ts lamps()).
     const int shown = automatic ? pilotSignal : driver.indicator;
@@ -228,101 +793,94 @@ void Game::checkRules(const Pose& before, float dt) {
     if (hazards)
         indicatorSeen = {seconds, seconds};
     const auto& car = driver.car;
-    const bool jumped = !lawPrevious || distance(*lawPrevious, car.p) >= law::jumpM;
+    const auto previous = lawPrevious;
+    const bool jumped = !previous || distance(*previous, car.p) >= law::jumpM;
     lawPrevious = car.p;
     const auto d = direction();
     const float kmh = driver.groundSpeed() * 3.6f;
-    checkHorn(dt);
-    // 無灯火 (第52条): at night with the headlights switched off (main.ts: env.nightFactor > 0.5).
-    // Why not the picture's daylight < 0.5: it turns dark about 0.2° of sun before the automatic
-    // lamps (lampsLit, night > LAMPS_NIGHT) come on, and would book a player who left them on auto.
-    const bool dark = daylightAt(prefs.hour()).night > .5f;
-    if (dark && kmh > 5 && !automatic &&
-        !driver.illuminated(prefs.hour(), prefs.rain(environment.weather), form == RoadForm::Tunnel))
-        book(charge(law::Kind::noLights, "夜間に前照灯を消して走行"), 300);
     const auto& graph = city->graph;
-    const auto m = graph.locate(car.p, lawLocateM, d, car.height, false, driver.layer);
+    const auto m = lawLocate(car.p, d);
     const float reach = m ? graph.roads[m.step.edge].width * .5f + lawRoadMarginM : 0.f;
     const bool onRoad = m && m.gap <= reach;
     // Off the carriageway a turn is still judged and the lane held is dropped (main.ts: onRoad null).
-    checkSignals(lawRoad(car.p, d), kmh, jumped);
-    if (!m)
-        return;
-    const auto& road = graph.roads[m.step.edge];
-    const bool bumperInRange = road.layer() == 0 && m.gap <= reach + playerBody.halfLength;
-    if (bumperInRange)
-        checkStopLines(before, m.step, onRoad);
-    if (!onRoad)
-        return;
-    auto persistent = [&](bool bad, float& timer, float threshold) {
-        timer = bad ? timer + dt : 0.f;
-        return timer >= threshold;
-    };
-    if (persistent(kmh >= road.limit + 1, overspeed, 3)) {
-        book(speedTicket(int(kmh) - road.limit, road.deck), 20);
-        overspeed = 0;
+    const auto lawMatch = lawRoad(car.p, d);
+    // Before the cabin: the 警笛鳴らせ rule says where the horn is the law's, which checkHorn reads in
+    // the same look (main.ts runs the rules before its 警音器 check).
+    checkSections(lawMatch, jumped);
+    checkOvertaking(lawMatch, jumped);
+    checkLaneUse(lawMatch);
+    checkCabin();
+    const bool turning = checkSignals(lawMatch, kmh, jumped);
+    checkSegments(lawMatch, turning, jumped);
+    // The street rules on the road under the car's centre, at the speed along its forward axis (main.ts
+    // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
+    // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
+    // and starts afresh on the road again, as the Web rules do with road null.
+    // A frontage street surveyed over the kerb lane of the avenue beside it: the autopilot in that lane lies
+    // 2.5 m right of the frontage street's centre line and 9 m left of its own road's, and held 右側通行 for
+    // 1.7 s of the 2 it is booked at (check-mac-trips 57 from the second departure). Its route says which
+    // street it drives, as lawLocate has it for a divided one. Why not in lawLocate, for every rule: the
+    // lanes are counted afresh where the road read changes, and that is not this rule's to change.
+    const bool wrongSide = onRoad && automatic && !guide.route.empty() &&
+                           graph.roads[m.step.edge].forward > 0 && graph.roads[m.step.edge].backward > 0 &&
+                           leftOfCentreLine(graph.roads[m.step.edge], m) < law::keepLeftOverM;
+    const auto under = wrongSide ? routeRoad(m, car.p, d) : m;
+    const auto street = streetLaw.step(
+        streetSample(graph, onRoad ? under : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
+    if (street.speed) {
+        const auto& road = graph.roads[under.step.edge];
+        auto ticket = speedTicket(int(std::floor(driver.speed * 3.6f - float(road.limit))), road.deck);
+        ticket.limit = road.limit;
+        ticket.limitPosted = road.posted;
+        book(ticket, law::speedCooldownMs / 1000);
     }
-    const auto alignment = dot(d, road.direction(m.step.sign));
-    const bool moving = driver.speed > 1.5f;
-    const auto& next = graph.nodes[road.endNode(m.step.sign)];
-    const bool junction =
-        (next.junction() && road.length() - m.along < next.radius + 3) ||
-        (graph.nodes[road.endNode(-m.step.sign)].junction() && m.along < road.width * .5f + 3);
-    if (persistent(!junction && moving && (alignment < -.8f || road.closed()), wrongWay, 1.55f))
-        book(charge(road.closed() ? law::Kind::closedRoad : law::Kind::noEntry));
-    if (persistent(!junction && moving && road.forward && road.backward && m.side < -1.15f &&
-                       road.width >= 6 && alignment > .94f,
-                   illegalLane, 2.2f))
-        book(charge(law::Kind::keepLeft));
-    if (road.slow && kmh > 15 && moving)
-        book(charge(law::Kind::slow));
-    if (!driver.belt && kmh > 7)
-        book(charge(law::Kind::seatBelt), 60);
-    if (road.noUturn && moving && std::abs(driver.steering) > .36f) {
-        reverseTurn += driver.yawRate * dt;
-        if (std::abs(reverseTurn) > 2.7f) {
-            book(charge(law::Kind::uturn));
-            reverseTurn = 0;
-        }
-    } else
-        reverseTurn = 0;
+    if (street.noEntry)
+        book(charge(law::Kind::noEntry), law::onewayCooldownMs / 1000);
+    if (street.closedRoad)
+        book(charge(law::Kind::closedRoad), law::closedRoadCooldownMs / 1000);
+    if (street.keepLeft)
+        book(charge(law::Kind::keepLeft), law::keepLeftCooldownMs / 1000);
+    if (street.slow)
+        book(charge(law::Kind::slow), law::slowCooldownMs / 1000);
+    checkStopLines(jumped ? std::nullopt : previous, m);
 }
-void Game::checkStopLines(const Pose& before, Step lane, bool onRoad) {
+void Game::checkStopLines(std::optional<Point> before, const Match& m) {
     const auto& graph = city->graph;
-    const auto& car = driver.car;
-    const auto d = direction();
-    const bool stationaryCar = driver.groundSpeed() < .1f;
-    const auto beforeFront = before.p + heading(before.yaw) * playerBody.halfLength;
-    const auto front = car.p + d * playerBody.halfLength;
-    graph.stopGrid.visit(car.p, 11, [&](int index) {
+    const auto p = driver.car.p;
+    // Remembered wherever the car stands, before any line is looked at: the stop is made short of the
+    // line, on whatever road the car is then located on.
+    const bool standing = std::abs(driver.speed) * 3.6f < law::stoodKmh;
+    if (standing)
+        lastStood = Stood{p, seconds};
+    // On a deck or in an underpass the lines above and below are another level's.
+    const bool otherLevel = m && graph.roads[m.step.edge].layer() != 0;
+    const bool judged = before && !otherLevel;
+    if (!judged)
+        return;
+    const auto from = *before;
+    // Of the car's movement, not of its nose (trafficControl.ts crossed): the nose over the line has
+    // not passed the light, and a car backing over it has. The lines are found from their middles,
+    // so the reach covers half the width of the widest approach.
+    constexpr float halfWidest = 11;
+    graph.stopGrid.visit(mix(from, p, .5f), halfWidest + distance(from, p) * .5f, [&](int index) {
         const auto& stop = graph.stops[index];
-        const bool unrelated = !onRoad && stop.approach != lane;
-        if (unrelated)
+        const float previous = dot(from - stop.line, stop.dir), now = dot(p - stop.line, stop.dir);
+        const bool passed = previous <= 0 && now > 0;
+        if (!passed)
             return;
-        const float alignment = dot(stop.dir, d);
-        const float s = dot(front - stop.line, stop.dir);
-        const bool stopped = stop.mandatory && stationaryCar && s >= -4.5f && s <= .35f;
-        if (stopped) {
-            // The bumper can be outside the painted width when stopped on a
-            // bend. Only project along the vehicle if this is its own approach.
-            const bool inside = alignment >= .64f && stop.covers(front);
-            const bool approaching = stop.approach == lane && alignment >= .5f && s <= 0 &&
-                                     -s <= 4.5f * alignment && stop.covers(front - d * (s / alignment));
-            if (inside || approaching)
-                stops[index] = seconds;
-        }
-        const float previous = dot(beforeFront - stop.line, stop.dir);
-        const bool crossed = alignment >= .64f && s > 0 && previous <= 0 && driver.speed > 0;
-        if (!crossed)
+        const bool within = stop.covers(mix(from, p, -previous / (now - previous)), m.step);
+        if (!within)
             return;
-        const Point intersection = mix(beforeFront, front, -previous / (s - previous));
-        const bool covered = stop.covers(intersection);
-        if (!covered)
+        // 黄 is not booked (plan.ts crossingVerdict): the car may have been too close to stop.
+        const bool red = stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red;
+        if (red)
+            book(charge(law::Kind::signal), law::redLightCooldownMs / 1000);
+        if (!stop.mandatory)
             return;
-        if (stop.signal >= 0 && graph.signals[stop.signal].lamp(stop.dir, seconds) == Lamp::Red)
-            book(charge(law::Kind::signal), 5);
-        if (stop.mandatory && (!stops.contains(index) || seconds - stops.at(index) > 12))
-            book(charge(law::Kind::stopSign), 5);
+        const bool stood = lastStood && seconds - lastStood->at < law::stoodMs / 1000 &&
+                           distance(lastStood->p, stop.line) < law::stoodM;
+        if (!stood)
+            book(charge(law::Kind::stopSign), law::stopSignCooldownMs / 1000);
     });
 }
 void Game::environmentUpdate() {
@@ -336,11 +894,14 @@ void Game::environmentUpdate() {
         street = "";
         form = RoadForm::Street;
         posted = deck = underpass = streetBridge = false;
+        deckId.clear();
         return;
     }
     const auto& road = city->graph.roads[match.step.edge];
     form = road.form();
     deck = road.deck;
+    const bool hasChunk = road.deck && road.chunk >= 0 && road.chunk < int(city->decks.chunks.size());
+    deckId = hasChunk ? city->decks.chunks[size_t(road.chunk)].id : string();
     underpass = road.underpass;
     streetBridge = road.raisedStreet() && match.gap <= road.deckSpan() * .5f;
     street = road.name;
@@ -377,12 +938,12 @@ void Game::replan(bool survey) {
     repeatedApproach = false;
     if (automatic)
         guide.planDrive(*city, driver.car, driver.layer,
-                        mission ? std::optional(mission->destination.p) : std::nullopt,
+                        mission ? std::optional(mission->goal()) : std::nullopt,
                         parked ? &parked->car : nullptr);
     else if (mission)
-        guide.install(*city, city->graph.plan(p, d, mission->destination.p,
+        guide.install(*city, city->graph.plan(p, d, mission->goal(),
                                               walking ? city->surfaceHeight(p) : driver.car.height,
-                                              walking ? 0 : driver.layer));
+                                              walking ? 0 : driver.layer, {}, RouteLanes{!walking}));
     else
         guide = {};
     if (automatic)
@@ -415,7 +976,9 @@ void Game::replan(bool survey) {
                               {"endX", end.x},
                               {"endZ", end.z},
                               {"laneGapM", path.empty() ? 0.f : distance(p, path.front())},
-                              {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f}});
+                              {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f},
+                              {"laneBlocked", guide.route.laneBlocked},
+                              {"laneFallback", bool(guide.route.leftmostEnd)}});
     }
     routeTime = 2;
     navigate();
@@ -458,15 +1021,160 @@ void Game::navigate() {
         nav.turn = 0;
         nav.distance = nav.remaining;
     }
-    if (nav.turn && nav.distance < 92 && seconds - lastSpoken > 10) {
-        spoken = "およそ" + std::to_string(int(std::round(nav.distance / 10) * 10)) + "メートル先、" +
-                 nav.text + "です。";
+    if (nav.turn && nav.distance < turnCallM && seconds - lastSpoken > turnCallGapS) {
+        speak({"およそ" + std::to_string(int(std::round(nav.distance / 10) * 10)) + "メートル先、" +
+                   nav.text + "です。",
+               1, 1, 1, true});
         lastSpoken = seconds;
     }
+}
+const Notice* shownNotice(const vector<Notice>& notices) {
+    const Notice* best = nullptr;
+    for (const auto& n : notices) {
+        const bool isBetter = !best || n.priority > best->priority ||
+                              (n.priority == best->priority && n.distance < best->distance);
+        if (isBetter)
+            best = &n;
+    }
+    return best;
+}
+const Notice* NoticeVoice::pick(const vector<Notice>& notices, float now, float lastGuidanceAt,
+                                bool guidanceDue) {
+    namespace rules = orbis::rules::notice;
+    std::erase_if(said, [&](const auto& entry) { return now - entry.second.first > entry.second.second; });
+    const bool isBusy = guidanceDue || now - lastGuidanceAt < rules::NOTICE_AFTER_GUIDANCE_MS / 1000 ||
+                        now - lastAt < rules::NOTICE_GAP_MS / 1000;
+    if (isBusy)
+        return nullptr;
+    const Notice* best = nullptr;
+    for (const auto& n : notices) {
+        const bool isDue = !n.voice.empty() && !said.contains(n.key) && n.distance <= n.voiceWithin &&
+                           n.distance >= n.voiceMin;
+        if (!isDue)
+            continue;
+        const bool isBetter = !best || n.priority > best->priority ||
+                              (n.priority == best->priority && n.distance < best->distance);
+        if (isBetter)
+            best = &n;
+    }
+    if (!best)
+        return nullptr;
+    said[best->key] = {now, best->repeatAfter};
+    lastAt = now;
+    return best;
+}
+std::optional<float> orbisAhead(const Route& route, float from, float reach, const orbis::Site& site) {
+    if (route.empty())
+        return std::nullopt;
+    // The route's own lanes run beside the device's centreline point: through its line, a point of the route
+    // lies within the kerb's offset of it. Why not the Web's segment and direction: a native Route is a
+    // path of points with no Segment to name, and a route turning off before the device never comes near.
+    const float s = route.project(site.line, from, from + reach + Route::tangentReach);
+    const bool isThrough = distance(route.sample(s), site.line) <= site.kerb;
+    const bool isAligned = dot(route.tangent(s), site.travel) >= orbis::rules::ALIGNED_COS;
+    const float d = s - from;
+    const bool isAhead = d > 0 && d <= reach;
+    if (!isThrough || !isAligned || !isAhead)
+        return std::nullopt;
+    return d;
+}
+float followedReach(const Graph& graph, const Route& route) {
+    const float straight = std::cos(orbis::rules::notice::FOLLOW_MAX_TURN * pi / 180);
+    for (size_t i = 1; i < route.steps.size(); ++i) {
+        const auto previous = route.steps[i - 1], next = route.steps[i];
+        const auto& before = graph.roads[size_t(previous.edge)];
+        const auto& after = graph.roads[size_t(next.edge)];
+        // At a junction only: a street of the bundled graph bends over its short roads between two, where the
+        // Web's Segment runs on whole.
+        const bool atJunction = graph.nodes[size_t(before.endNode(previous.sign))].junction();
+        const bool turns = dot(before.direction(previous.sign), after.direction(next.sign)) < straight;
+        if (atJunction && turns)
+            return route.project(next.sign > 0 ? after.a : after.b);
+    }
+    return route.length();
+}
+string noticeDistance(float metres) {
+    const float tens = std::round(metres / 10) * 10;
+    if (tens >= 1000) {
+        char km[16];
+        std::snprintf(km, sizeof km, "%.1f", double(metres) / 1000);
+        return fill(words::unit_km, {{"n", km}});
+    }
+    return fill(words::unit_m, {{"n", std::to_string(int(std::max(10.f, tens)))}});
+}
+void Game::updateNotices() {
+    namespace rules = orbis::rules::notice;
+    if (seconds - noticesAt < rules::NOTICES_EVERY / 1000)
+        return;
+    noticesAt = seconds;
+    const auto began = std::chrono::steady_clock::now();
+    notices.list.clear();
+    // navGuide.ts collect: none on foot. The taxi's driver has the navigation, not the passenger.
+    const bool isAtWheel = !walking && !inTaxi();
+    const Point p = position();
+    // Only a device within ORBIS_RANGE in a straight line can be that far along a road: with none, no
+    // street is followed (Graph::follow is a search of the graph and a trace of its lanes).
+    vector<const orbis::Site*> near;
+    if (isAtWheel)
+        for (const auto& site : city->orbis.fixed) {
+            const bool isNear = site.layer == driver.layer && distance(site.line, p) <= rules::ORBIS_RANGE;
+            if (isNear)
+                near.push_back(&site);
+        }
+    if (!near.empty()) {
+        // The way ahead: the guidance's or the autopilot's route from the car, else the street followed as
+        // navGuide.ts showIdle follows it (roadAhead) with nothing to guide.
+        const bool isGuided = (mission || automatic) && !guide.route.empty();
+        // The street followed begins where the car stands on it, give or take its lane: the spare covers that
+        // and lets a device just inside ORBIS_RANGE still be reached.
+        constexpr float spare = 20;
+        Route followed;
+        if (!isGuided)
+            followed = city->graph.follow(p, direction(), rules::ORBIS_RANGE + spare, driver.car.height,
+                                          false, driver.layer);
+        const Route& route = isGuided ? guide.route : followed;
+        const float from = isGuided ? guide.along : route.project(p, 0, spare);
+        const float reach = isGuided
+                                ? rules::ORBIS_RANGE
+                                : std::min(rules::ORBIS_RANGE, followedReach(city->graph, followed) - from);
+        for (const auto* site : near) {
+            const auto d = orbisAhead(route, from, reach, *site);
+            if (!d)
+                continue;
+            notices.list.push_back({"orbis",
+                                    "orbis:" + std::to_string(site->id) + ":" + std::to_string(site->sign),
+                                    fill(words::notice_orbis, {{"dist", noticeDistance(*d)}}),
+                                    fill(words::notice_orbisSay, {{"limit", std::to_string(site->limit)}}),
+                                    *d, rules::ORBIS_RANGE, rules::ORBIS_VOICE_MIN,
+                                    rules::ORBIS_REPEAT_MS / 1000, int(rules::ORBIS_PRIORITY), site->id});
+        }
+    }
+    const auto* shown = shownNotice(notices.list);
+    const string key = shown ? shown->key : string();
+    if (key != notices.shown && shown)
+        log("nav_notice", {{"kind", shown->kind},
+                           {"siteId", shown->siteId},
+                           {"distanceM", int(std::lround(shown->distance))},
+                           {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                              std::chrono::steady_clock::now() - began)
+                                              .count()}});
+    notices.shown = key;
+    // navGuide.ts isGuidanceDue: a turn call within the distance the car covers in 5 s (40 m at least) of
+    // where it is made. Why not the Web's 700/300/100 m calls: the Mac calls a turn inside turnCallM alone.
+    const float lead = std::max(rules::GUIDANCE_LEAD_MIN, driver.groundSpeed() * rules::GUIDANCE_LEAD_S);
+    const bool guidanceDue = nav.turn != 0 && nav.distance < turnCallM + lead;
+    const auto* said = notices.voice.pick(notices.list, seconds, lastSpoken, guidanceDue);
+    if (!said)
+        return;
+    speak({said->voice});
+    log("nav_notice_said",
+        {{"kind", said->kind}, {"siteId", said->siteId}, {"distanceM", int(std::lround(said->distance))}});
 }
 namespace {
 // The front of the car from its centre, where the pilot measures stops from.
 constexpr float pilotNose = 2.16f;
+// How often the pilot looks ahead for walls (speedPastWalls).
+constexpr int lookTicks = Game::frequency / 10;
 } // namespace
 float Game::stopAhead() const {
     for (const auto& entry : guide.lines) {
@@ -476,6 +1184,84 @@ float Game::stopAhead() const {
             return gap;
     }
     return std::numeric_limits<float>::infinity();
+}
+std::optional<float> Game::wallAhead(float target, float reach, bool squeeze) const {
+    // The game's own tick. Why not every other one, though the probe drives up to four times a look: the
+    // steering answers a longer step differently, and a probe a few cm off its car called poles clear
+    // until 0.2 s before the car, back at full speed, ran into them.
+    constexpr float step = 1.f / frequency, longest = 12;
+    // The car is not driven quite as the probe (the speed asked for changes on the way), and grazed poles
+    // by millimetres. Why not more: a wider one stopped it on streets it fits through.
+    constexpr float room = .02f;
+    constexpr VehicleBody roomy{playerBody.halfLength + room, playerBody.halfWidth + room};
+    const float rain = prefs.rain(environment.weather);
+    const auto& route = guide.route;
+    Driver probe = driver;
+    WallsNear walls(*city);
+    float along = guide.along, gone = 0;
+    for (float time = 0; gone < reach && time < longest; time += step) {
+        const Pose from = probe.car;
+        const float before = probe.groundSpeed();
+        probe.follow(target, probe.steerTowards(guide, along), step, rain);
+        along = route.project(probe.car.p, along - 1, along + 3);
+        // The slope of the route's road from the car's own height. Why not the road's height itself:
+        // beside a ramp (西新宿, 5 m) the route's road was not the one the car stood on, and the ramp's
+        // wall lay below what the probe looked at.
+        const auto on = route.stepAt(along);
+        const bool mapped = bool(on);
+        if (mapped) {
+            const auto& road = city->graph.roads[on.edge];
+            probe.car.height += road.height(probe.car.p) - road.height(from.p);
+        }
+        // Both sides of the tick, as the accident rules judge a pole.
+        const bool counts = std::max(before, probe.groundSpeed()) * 3.6f >= law::accidentKmh;
+        const auto& body = squeeze && !counts ? playerBody : roomy;
+        const bool brushes = walls.meets(BodySweep(from, probe.car, body));
+        if (brushes)
+            return gone;
+        gone += distance(from.p, probe.car.p);
+        const bool halted = probe.groundSpeed() < .01f && target < .01f;
+        if (halted)
+            break;
+    }
+    return {};
+}
+// Guidance::checkBarriers clears the route for a car that keeps to it exactly. On streets hardly wider
+// than the car, one rounding a corner runs wide of it and met the walls and poles there (17 of
+// check-mac-trips' 400 trips), which the accident rules book. Slower it keeps closer to its route: the
+// fastest of `brisk`, 2 m/s and `crawl` that clears them is taken. Only where even the crawl brushes a
+// wall does it stop and hand over, as before a barrier. Why not a wider body in checkBarriers: it would
+// close every street the car only just fits.
+float Game::speedPastWalls(float request) const {
+    // Far enough to stop, and the way until the next look.
+    const float reach = driver.speed * driver.speed / (2 * 3.25f) + 1.5f;
+    constexpr float past = 9, brisk = 3, crawl = 1.2f;
+    // Up to the wall itself, so a gap the car just fits is still tried. Only at a crawl: a touch there is
+    // under the speed the accident rules count. Why not the crawl with the room first: where it clears,
+    // this does too, at the same speed.
+    static_assert(crawl * 3.6f < law::accidentKmh);
+    const auto creep = [&] { return wallAhead(std::min(request, crawl), reach, true) ? 0 : crawl; };
+    // Asked for no more than the crawl, the first trial and the last would be the same drive twice.
+    const bool crawling = request <= crawl;
+    if (crawling)
+        return creep();
+    const bool clear = !wallAhead(request, reach);
+    if (clear)
+        return std::numeric_limits<float>::infinity();
+    // Well above all of them, whichever is chosen is the same full brake until the next look, so none is
+    // tried yet: from 50 km/h the trials crawled on for up to 12 s each, over 1 ms of one tick.
+    Driver later = driver;
+    constexpr float untilNextLook = float(lookTicks) / frequency;
+    later.speed -= (physics::brakeCar + physics::gravity * std::abs(driver.grade)) * untilNextLook;
+    const bool fullBrake = later.pedals(brisk, 0, prefs.rain(environment.weather)).brake >= 1;
+    if (fullBrake)
+        return brisk;
+    for (const float slower : {brisk, 2.f}) {
+        const bool clears = slower < request && !wallAhead(slower, std::max(reach, past));
+        if (clears)
+            return slower;
+    }
+    return creep();
 }
 float Game::frontGap() const {
     float gap = std::numeric_limits<float>::infinity();
@@ -537,7 +1323,47 @@ int Game::pilotIndicator(float dt, float request, bool& hold) {
     }
     return pilotSide(guide.signals, guide.along, drift);
 }
+// 追越し禁止 in force on the road under the car (第30条, JARTIC 53): no drawing level with a moving car it
+// was right behind in its line (OvertakeLaw::passable), however it got beside it. The lane plan moves the
+// autopilot across before a right turn, and on 平河町二丁目 (measure-offline-routes 0-5, b9) it moved from
+// behind a car going 17 km/h into the next lane at 58 km/h and passed it there, and was booked. Kept
+// behind it by its nose and that car's half length, at that car's speed along its way. Why not in the
+// lane plan, waiting to move across: the plan is drawn before the traffic is known, and a car moving into
+// the lane ahead of it later is the same pass. Why not the Web's way: its autopilot (autoDriver.ts) does
+// not look at the rule either; this build's would be booked where the Web's is.
+float Game::keepBehind() const {
+    const auto passable = overtakeLaw.passable(seconds);
+    const bool followsNone = passable.empty();
+    if (followsNone)
+        return std::numeric_limits<float>::infinity();
+    const auto& car = driver.car;
+    const Point facing = direction();
+    const auto m = lawRoad(car.p, facing);
+    const bool banned = m && city->graph.roads[m.step.edge].inForce(rules::noOvertakeCode, ruleClock());
+    if (!banned)
+        return std::numeric_limits<float>::infinity();
+    float cap = std::numeric_limits<float>::infinity();
+    for (const int id : passable) {
+        const auto other = std::ranges::find(traffic.cars, id, &Traffic::Driver::id);
+        if (other == traffic.cars.end())
+            continue;
+        // A car as far off to the side as the rule's beside (OvertakeLaw: drawn level within
+        // overtakeBesideM) is not passed when drawn level, so it does not hold the car back.
+        const float side = dot(other->pose.p - car.p, left(facing));
+        const bool apart = std::abs(side) >= law::overtakeBesideM;
+        if (apart)
+            continue;
+        const float along = dot(other->pose.p - car.p, facing);
+        const float ahead = std::max(0.f, other->speed * dot(heading(other->pose.yaw), facing));
+        const float gap = along - pilotNose - other->dimensions().halfLength;
+        cap = std::min(cap, ahead + physics::stoppingSpeed(std::max(0.f, gap), 3.25f));
+    }
+    return cap;
+}
 void Game::pilot(float dt) {
+    // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
+    // belt fastened the same way, so taking it off with the pilot on does not leave it off.
+    driver.belt = true;
     // A tile can disappear at speed. Keep braking until control can be
     // handed back at rest, even if the next stretch is no longer mapped.
     const bool mapped = !guide.route.empty();
@@ -545,12 +1371,20 @@ void Game::pilot(float dt) {
     auto& car = driver.car;
     if (mapped)
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
+    driver.routed = mapped ? guide.route.stepAt(guide.along).edge : -1;
     const float turn = driver.steerTowards(guide);
+    guide.rulesAt = ruleClock();
+    pilotHornAhead();
     const float braking = std::max(0.f, driver.speed - .8f);
-    const float desired = mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt) : braking;
+    const float desired =
+        mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float speed = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f});
+    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f, keepBehind()});
+    const bool look = ticks % lookTicks == 0;
+    if (look)
+        wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();
+    const float speed = std::min(wanted, wallSpeed);
     bool hold = false;
     const int signal = pilotIndicator(dt, speed, hold);
     driver.follow(hold ? 0.f : speed, turn, dt, prefs.rain(environment.weather));
@@ -561,7 +1395,7 @@ void Game::pilot(float dt) {
         driver.indicatorTurn = 0;
     pilotSignal = signal;
     driver.indicator = signal;
-    const bool atWall = guide.blockedAt && *guide.blockedAt - guide.along < 1.6f;
+    const bool atWall = wallSpeed <= 0 || (guide.blockedAt && *guide.blockedAt - guide.along < 1.6f);
     // A blocked light can take a whole cycle to clear. Wait through
     // several cycles, restarting the clock as soon as traffic can move.
     const bool stopped = driver.groundSpeed() < .01f;
@@ -571,6 +1405,13 @@ void Game::pilot(float dt) {
     const bool handover = (interrupted || atWall || gridlock) && stopped;
     if (!handover)
         return;
+    // A new survey that comes in the last metres plans no road on to the goal beside the car: it has brought
+    // the car there, and gives it back as at any other goal.
+    const bool isThere = !mapped && mission && mission->reaches(car.p, false);
+    if (isThere) {
+        arrive();
+        return;
+    }
     automatic = false;
     driver.halt();
     const auto reason = gridlock           ? "前方の渋滞が解消しないため自動運転を解除しました"
@@ -579,21 +1420,47 @@ void Game::pilot(float dt) {
                                            : "前方の障害物のため停車しました";
     say(reason, true);
 }
-void Game::reportContact(float speed, Impact impact, const std::optional<Traffic::Contact>& hit) {
+void Game::reportContact(float own, Impact impact, Struck what, const std::optional<Traffic::Contact>& hit,
+                         float victim) {
     const bool person = hit && hit->person;
+    // The forward speed, as main.ts reads vehicle.speedKmh() after the step the blow fell in.
+    const float after = std::abs(driver.speed);
+    const bool judged =
+        person ? isPersonAccident(own * 3.6f, victim * 3.6f) : isBlowAccident(what, after * 3.6f, own * 3.6f);
     // Suppress the repeated impulses of a scrape without masking a
     // subsequent incident of a different kind. Charges have their own timer.
-    auto& last = person ? lastImpact.pedestrian : hit ? lastImpact.vehicle : lastImpact.wall;
-    const bool minor = (person ? speed : impact.closing) <= 1.5f;
-    const bool repeated = seconds - last <= 2;
-    if (minor || repeated)
+    auto& last = person                   ? lastImpact.pedestrian
+                 : hit                    ? lastImpact.vehicle
+                 : what == Struck::Post   ? lastImpact.post
+                 : what == Struck::Ground ? lastImpact.ground
+                                          : lastImpact.wall;
+    constexpr float scrapeS = 2;
+    const bool begins = seconds - last.at > scrapeS;
+    last.at = seconds;
+    const bool slight = (person ? own : impact.closing) <= 1.5f;
+    // The Web judges a contact once, as it begins, however slightly the two close: brushing a building
+    // at 30 km/h is an accident. Why not every slight touch: each tick of a scrape is one here, and a
+    // long scrape was booked again every ACCIDENT_COOLDOWN_MS. A person struck stops the car, so
+    // theirs never repeats.
+    const bool accidental = judged && (person || begins || !slight);
+    const bool repeated = seconds - last.told <= scrapeS && !(person && accidental);
+    const bool unremarkable = slight && !accidental;
+    if (unremarkable || repeated)
         return;
-    last = seconds;
+    last.told = seconds;
     const TraceSpan scope("impact");
     const auto& car = driver.car;
-    Json row = {{"speed", speed},      {"person", person},   {"vehicle", hit && !person},
+    Json row = {{"speed", own},        {"person", person},   {"vehicle", hit && !person},
                 {"gameTime", seconds}, {"x", car.p.x},       {"z", car.p.z},
-                {"yaw", car.yaw},      {"pilot", automatic}, {"closingMps", impact.closing}};
+                {"yaw", car.yaw},      {"pilot", automatic}, {"closingMps", impact.closing},
+                {"accident", judged}};
+    if (person)
+        row["victimMps"] = victim;
+    else {
+        static constexpr const char* names[] = {"vehicle", "building", "post", "ground"};
+        row["struck"] = names[size_t(what)];
+        row["speedAfter"] = after;
+    }
     const bool impulse = impact.impulse > 0;
     if (impulse)
         row["impulseNs"] = impact.impulse;
@@ -604,15 +1471,31 @@ void Game::reportContact(float speed, Impact impact, const std::optional<Traffic
             row["participant"]["massKg"] = hit->index ? traffic.cars[*hit->index].mass() : parked->mass();
     }
     log("contact", std::move(row));
-    const bool violation = prefs.rules && hit && speed > 2.2f && !inTaxi();
+    // main.ts onAccident tells the pursuit of every accident (a stop right after one is a crash stop).
+    if (accidental)
+        police.crashed(seconds);
+    const bool violation = prefs.rules && accidental && !inTaxi();
     if (!violation) {
         say("接触しました　後退または R で復帰", true);
         return;
     }
-    book(charge(law::Kind::safeDriving), 15, speed);
+    constexpr float cooldown = law::accidentCooldownMs / 1000;
+    const int careless = book(charge(law::Kind::safeDriving), cooldown, own, Ticket::Detector::Accident);
     if (!person)
         return;
-    book(injuryTicket(speed * 3.6f), 15, speed);
+    const int injury = book(injuryTicket(victim * 3.6f), cooldown, own, Ticket::Detector::Accident);
+    // In a pursuit: 過失運転致傷 or 危険運転致傷 (pursuitDirector.ts onInjury), and no accident report. Why
+    // not the report: it is modal here (Screen::Report stops the tick), so the pursuit could never end as
+    // the crash it is; the car stands where the blow stopped it (contacts halts it) and the chase ends so.
+    if (police.chase) {
+        vector<int> records;
+        for (const int id : {careless, injury})
+            if (id)
+                records.push_back(id);
+        police.injured(*this, own * 3.6f, injury, records);
+        automatic = false;
+        return;
+    }
     accident = Call{false, false, 0, car.p};
     automatic = false;
     driver.hazards = true;
@@ -623,6 +1506,8 @@ void Game::reportContact(float speed, Impact impact, const std::optional<Traffic
 void Game::contacts(const Pose& before) {
     auto& car = driver.car;
     const auto* unattended = parked ? &parked->car : nullptr;
+    // Read once: a standing car pushed by the first blow does not move by itself in the second.
+    const float entering = driver.groundSpeed();
     // Resolving a corner against one wall may put it against the next.
     for (int i = 0; i < 4; ++i) {
         const BodySweep sweep(before, car);
@@ -631,7 +1516,6 @@ void Game::contacts(const Pose& before) {
         const bool clear = !wall && !hit;
         if (clear)
             return;
-        const float speed = driver.groundSpeed();
         const bool participant = hit && (!wall || hit->patch.fraction < wall->fraction);
         if (participant && hit->person) {
             // Pedestrians stop the simulation for the existing incident
@@ -640,15 +1524,36 @@ void Game::contacts(const Pose& before) {
             const auto v = driver.velocity() + left(hit->patch.arm) * driver.yawRate;
             const auto relative = v - unit(person.end - person.start) * hit->speed;
             const auto closing = std::max(0.f, -dot(relative, hit->patch.normal));
+            const bool cyclist = person.pose.model == "bicycle";
+            const float kg = physics::adultKg + (cyclist ? physics::bicycleKg : 0);
+            const float victim = struckSpeed(hit->patch, driver.bodyAtContact(), closing, kg);
+            const float own = driver.groundSpeed();
             car = before;
-            reportContact(speed, {closing}, hit);
+            reportContact(own, {closing}, hit->patch.what, hit, victim);
             driver.halt();
             return;
         }
         const bool dynamic = participant && hit->index.has_value();
-        const Impact impact =
-            driver.collide(participant ? hit->patch : *wall, dynamic ? &traffic.cars[*hit->index] : nullptr);
-        reportContact(speed, impact, participant ? hit : std::nullopt);
+        // A police unit's car (main.ts collision drain): was it hit on purpose? Judged on the blow as it
+        // begins, before collide changes either speed, once per CONTACT_COOLDOWN_MS a unit.
+        const auto* struck = dynamic ? &traffic.cars[*hit->index] : nullptr;
+        auto* officers = struck && struck->official && prefs.rules ? police.unit(struck->id) : nullptr;
+        const bool fresh = officers && seconds >= officers->touchedUntil;
+        if (fresh) {
+            officers->touchedUntil = seconds + pursuit::rules::CONTACT_COOLDOWN_MS / 1000;
+            const Point ahead = heading(car.yaw);
+            const Point toUnit = unit(struck->pose.p - car.p);
+            const auto angle = float(std::acos(clamp(dot(toUnit, ahead), -1.f, 1.f)) / rad);
+            pursuit::UnitImpact impact;
+            impact.playerKmh = entering * 3.6f;
+            impact.unitKmh = struck->speed * 3.6f * dot(heading(struck->pose.yaw), ahead);
+            impact.angleDeg = angle;
+            impact.throttle = keys.throttle;
+            police.unitHit(*this, struck->id, impact);
+        }
+        const auto& patch = participant ? hit->patch : *wall;
+        const Impact impact = driver.collide(patch, dynamic ? &traffic.cars[*hit->index] : nullptr);
+        reportContact(entering, impact, patch.what, participant ? hit : std::nullopt);
         const bool stopPilot = automatic && !dynamic;
         if (stopPilot) {
             automatic = false;
@@ -667,6 +1572,12 @@ void Game::contacts(const Pose& before) {
 }
 
 void Game::movement(float dt) {
+    if (automatic && keys.manual() && !inTaxi() && !walking) {
+        automatic = false;
+        say("手動運転に切り替えました");
+    }
+    // Before the walk's return: getting out forgets the hold, as do the autopilot and a taxi.
+    deckHold = stepDeckHold(deckHold, {keys.throttle, driver.engine, !walking && !inTaxi(), automatic});
     if (walking) {
         walkYaw = std::remainder(walkYaw + keys.turn * dt * 2.35f, 2 * pi);
         const float stride = (keys.throttle - keys.brake) * dt * (keys.run ? 4.65f : 1.48f);
@@ -686,14 +1597,17 @@ void Game::movement(float dt) {
     auto& car = driver.car;
     const Pose before = car;
     const auto previousRemainder = driver.positionRemainder;
-    if (automatic && keys.manual() && !inTaxi()) {
-        automatic = false;
-        say("手動運転に切り替えました");
-    }
+    if (!automatic)
+        driver.routed = -1;
     if (automatic)
         pilot(dt);
     else if (inTaxi())
         driver.advance({0, 0, 0, true}, dt, 0);
+    else if (deckHold != DeckHold::None)
+        // Held as the taxi's car is, on the handbrake with no pedal: neither rolling nor backing. Why not
+        // the Web's kinematic body: the Mac's wheels already hold on a grade (Vehicle.cpp longitudinal);
+        // what a held car must not do is take the brake at a standstill as reverse.
+        driver.advance({0, 0, 0, true}, dt, prefs.rain(environment.weather));
     else
         driver.advance(keys, dt, prefs.rain(environment.weather));
     if (squared(car.p - city->center) > 1100 * 1100 && !relocation) {
@@ -723,10 +1637,11 @@ void Game::movement(float dt) {
     }
     if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
-    checkRules(before, dt);
+    checkRules();
+    checkOrbis(before);
 }
 void Game::rainOnGlass() {
-    if (!prefs.rainGlass) {
+    if (!prefs.rainGlass()) {
         // Switched off: a fresh glass, so the drops are gone when switched on again. The Web only
         // stops stepping its one RainGlass (and keeps the old drops); the plan asked for a dry glass
         // (knowledge/metal-desktop.md). Here in the tick rather than in each place that sets the
@@ -781,45 +1696,78 @@ void Game::hangCharms() {
         charms = std::make_unique<charm::CharmRig>(charm::cabinOf(cabin), prefs.charm);
     charms->follow(chassisAt(charms->cabin().hang), 1. / frequency);
 }
+void Game::turnGateBars(float dt) {
+    for (const auto& plan : city->entrances) {
+        if (!plan.gate)
+            continue;
+        const auto here = [&](const Pose& car) { return entrance::isAtGate(*plan.gate, car.p, car.height); };
+        // The player's car on foot and in a taxi too, unlike the Web (main.ts passes it only while it is
+        // driven): it still stands there, and the bar would come down through it.
+        const bool wanted =
+            here(driver.car) || (parked && here(parked->car)) ||
+            std::ranges::any_of(traffic.cars, [&](const Traffic::Driver& other) { return here(other.pose); });
+        auto bar = std::ranges::find(gateBars, plan.run, &entrance::Bar::run);
+        const bool resting = bar == gateBars.end();
+        if (resting && !wanted)
+            continue;
+        if (resting) {
+            bar = gateBars.insert(bar, {plan.run, 0});
+            log("gate_bar", {{"run", plan.run}, {"open", true}});
+        }
+        bar->angle = entrance::turnBar(bar->angle, wanted, dt);
+        if (bar->angle > 0)
+            continue;
+        gateBars.erase(bar);
+        log("gate_bar", {{"run", plan.run}, {"open", false}});
+    }
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
+    timeHorn(dt);
     if (accident && accident->wait > 0) {
         accident->wait -= dt;
         if (accident->wait <= 0) {
             accident.reset();
             say("救護が完了しました");
-            reset(position(), direction());
+            replaceOnRoad();
         }
-    } else
+    } else if (police.holdCar())
+        // Stopped at the roadside for the police (pursuitDirector.ts holdCar), as the accident's wait holds
+        // it: nothing the keys do moves it until the stop is over.
+        driver.halt();
+    else
         movement(dt);
     hangCharms();
+    // A strobe done is let go (orbis.ts update), so the frame and the state list only those still lit.
+    std::erase_if(orbisWatch.flashes,
+                  [&](const OrbisWatch::Lit& f) { return seconds - f.at >= orbis::rules::FLASH_MS / 1000; });
+    updateNotices();
+    // The town loading under a car it stopped (movement): the car did not stop for the police.
+    if (refresh)
+        police.holdStop(Police::reloadHoldS);
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
     rainOnGlass();
-    flowTime += dt;
-    if (prefs.traffic && flowTime >= 1 / 30.f) {
-        traffic.tick(*city, trafficPlayer(), seconds, flowTime, automatic ? &guide : nullptr,
-                     prefs.rain(environment.weather));
+    // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
+    // its pool, and only the town's cars and people wait for 車・歩行者.
+    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial();
+    // Nothing flows, nothing to catch up: a car put down after a minute stood still would otherwise take
+    // the whole minute as its first step (and jump, or count it as standing).
+    flowTime = flows ? flowTime + dt : 0;
+    if (flows && flowTime >= 1 / 30.f) {
+        const auto user = trafficPlayer();
+        police.update({*city, traffic, user, seconds});
+        traffic.tick(*city, user, seconds, flowTime, automatic ? &guide : nullptr,
+                     prefs.rain(environment.weather), prefs.traffic);
+        // The pursuit on the same step as the units it reads: its stages count the traffic's seconds.
+        police.direct(*this, flowTime);
         flowTime = 0;
     }
-    if (parked || walking) {
-        const Pose& leftCar = parked ? parked->car : driver.car;
-        if (distance(position(), leftCar.p) > 4 && prefs.rules && !penalty) {
-            parkingTime += dt;
-            if (parkingTime >= 18) {
-                const auto m = city->graph.locate(leftCar.p, 15, heading(leftCar.yaw), leftCar.height, false);
-                if (m) {
-                    const auto& r = city->graph.roads[m.step.edge];
-                    penalty = r.stopping ? 3 : r.parking ? 2 : 0;
-                    if (penalty)
-                        say("放置車両確認標章が貼られました", true);
-                }
-                parkingTime = 0;
-            }
-        }
-    }
+    // By the tick, not the frame: a recorded run turns them the same whatever its frames.
+    turnGateBars(dt);
+    checkParked();
     const bool idle = driver.engine && !walking && !automatic && !inTaxi() && driver.groundSpeed() < .06f;
     stationary = idle ? stationary + dt : 0;
     if (stationary >= 75) {
@@ -833,9 +1781,13 @@ void Game::tick(float dt) {
         tilt = approach(tilt, 0, dt, 2);
     }
     followView(dt);
+    // As farLights.ts update: the streams stand still while the lights are out.
+    const float farHour = moment().hour;
+    const bool farLit = farLights().lit > 0;
+    if (farLit)
+        far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
-    historyTime -= dt;
     if (statusTime <= 0) {
         statusTime = .155f;
         environmentUpdate();
@@ -853,6 +1805,12 @@ void Game::tick(float dt) {
                 say("時間切れ　N で次のミッションへ", true);
             }
         }
+        const bool policeDone = dayEndDue && !police.enforcing();
+        if (policeDone) {
+            dayEndDue = false;
+            previous = Screen::Road;
+            setScreen(Screen::Record);
+        }
         if ((mission || automatic) && routeTime <= 0) {
             const bool leftRoute =
                 guide.route.empty() || distance(position(), guide.route.sample(guide.along)) > 11;
@@ -862,7 +1820,17 @@ void Game::tick(float dt) {
             const bool ready = !automatic || driver.groundSpeed() < .01f;
             const bool extend = !mission || (ready && !mission->reaches(position(), atEnd));
             const bool needsMore = guide.remaining() < 12 && extend;
-            if (leftRoute || needsMore)
+            // Past the turn after a wall the planned lanes met (Guidance::planDrive's fallback in the
+            // leftmost lanes): the lanes are planned again, so a turn to the right further on is taken from
+            // the right lane, not from the kerb lane across a yellow lane line. Why at or past where that
+            // step begins, not while on it: a piece of a junction a few metres long is passed between two
+            // looks at the route.
+            const auto& route = guide.route;
+            const auto fallbackEnd = std::find(route.source.begin(), route.source.end(), route.leftmostEnd);
+            const bool hasFallback = automatic && route.leftmostEnd && fallbackEnd != route.source.end();
+            const bool pastFallback =
+                hasFallback && guide.along >= route.at[size_t(fallbackEnd - route.source.begin())];
+            if (leftRoute || needsMore || pastFallback)
                 replan();
         }
     }
@@ -878,22 +1846,29 @@ void Game::tick(float dt) {
                            {"pilot", automatic},
                            {"tickets", tickets.size()}});
     }
-    if (historyTime <= 0) {
-        historyTime = .1f;
+    // The roadside stop is not recorded: its 「そのときの映像を見る」 replays the moment it was stopped for,
+    // which the stop's own frames would push out of the 24 s the recording keeps. The Mac's own (the Web
+    // keeps 5 minutes and a clip per violation: Game::replayFrames).
+    const bool recorded = !police.stop;
+    if (recorded && --historyTicks <= 0) {
+        historyTicks = frequency / replayHz;
         replay.push_back(frame());
-        if (replay.size() > 240)
+        if (replay.size() > size_t(replayFrames))
             replay.pop_front();
     }
 }
 void Game::update(float elapsed) {
     menuTime += elapsed;
+    // On menuTime, which runs on every screen: the phone pauses the game right after it books, and
+    // `seconds` would hold its seal on the screen.
+    std::erase_if(stamps, [this](const Stamp& s) { return menuTime - s.born >= stampGone(s.severe); });
     if (screen == Screen::Replay) {
         replayTime += elapsed;
-        if (replayTime * 10 >= replay.size())
+        if (replayTime * replayHz >= float(replay.size()))
             replayTime = 0;
         return;
     }
-    if (!playing() || relocation)
+    if (!playing() || relocation || covered())
         return;
     constexpr float dt = 1.f / frequency;
     // Frame times arrive as floats. Snap within float roundoff at a tick boundary,
@@ -909,7 +1884,7 @@ void Game::update(float elapsed) {
         pendingTicks = 0;
 }
 float Game::replayProgress() const {
-    return replay.empty() ? 0 : replayTime * 10 / replay.size();
+    return replay.empty() ? 0 : replayTime * replayHz / float(replay.size());
 }
 float Game::viewAngle() const {
     const int mode = screen == Screen::Title ? 0 : camera;
@@ -942,18 +1917,52 @@ void Game::followView(float dt) {
     viewSwing = optics::followSwing(viewSwing, rate, dt);
     lastViewAngle = angle;
 }
+// How lit the far lights are under the 遠くの車の光 row of now, at an hour and a rain (farLights.ts update).
+static float farLitAt(int mode, float hour, float rain) {
+    const bool on = far::mode(mode).reach > 0;
+    return on ? far::litAt(daylightAt(hour).night, isRaining(rain)) : 0.f;
+}
+far::FarFrame Game::farLights() const {
+    const float hour = moment().hour;
+    const float rain = prefs.rain(environment.weather);
+    return {far::phaseOf(farGone),
+            {far::streamAt(far::Street, hour).fill, far::streamAt(far::Expressway, hour).fill},
+            farLitAt(prefs.farLights, hour, rain),
+            far::mode(prefs.farLights).reach,
+            position()};
+}
+Effects Game::effects() const {
+    Effects result;
+    result.bloom = prefs.bloom();
+    result.shadowMap = shadowMapSize(prefs.graphics);
+    result.reflections = surfaceLevel(prefs.graphics, "reflections");
+    result.windows = surfaceLevel(prefs.graphics, "windows");
+    result.wetRoads = surfaceLevel(prefs.graphics, "wetRoads");
+    result.motionBlur = prefs.motionBlur;
+    result.lensFlare = prefs.lensFlare;
+    return result;
+}
 Frame Game::frame() const {
     if (screen == Screen::Replay && !replay.empty()) {
-        // As recorded, but still: the Web stops the blur in a replay.
-        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * 10))];
+        // The poses as recorded, but still: the Web stops the blur in a replay. The 画質 rows are the
+        // ones of now, as the Web's replay (replay.ts records only the poses) draws with
+        // GRAPHICS.settings. Why not keep the recorded rows: lowering the 画質 to watch a replay
+        // would draw it at the old cost, and a recording across a change would switch the shadow
+        // map and the reflection cube half way through.
+        Frame recorded = replay[std::min(replay.size() - 1, size_t(replayTime * replayHz))];
         recorded.blurOn = false;
+        recorded.effects = effects();
+        recorded.glass = prefs.rainGlass() ? &glassRain : nullptr;
+        recorded.far.reach = far::mode(prefs.farLights).reach;
+        recorded.far.lit = farLitAt(prefs.farLights, recorded.hour, recorded.rain);
         return recorded;
     }
     Frame result = view();
-    if (prefs.traffic)
+    if (prefs.traffic || traffic.hasOfficial())
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);
+    police.render(result, *this);
     const float y = walking ? footHeight(position()) : result.car.height;
     if (accident && accident->wait > 0) {
         for (int side : {-1, 1}) {
@@ -965,6 +1974,12 @@ Frame Game::frame() const {
             emergency.lights.x = 1;
             result.traffic.push_back(emergency);
         }
+    }
+    for (const auto& plan : city->entrances) {
+        if (!plan.gate)
+            continue;
+        const auto bar = std::ranges::find(gateBars, plan.run, &entrance::Bar::run);
+        result.gateBars.push_back(entrance::barPose(*plan.gate, bar == gateBars.end() ? 0.f : bar->angle));
     }
     if (mission) {
         result.destination = mission->destination.p;
@@ -989,14 +2004,15 @@ Frame Game::view() const {
     const auto now = moment();
     result.hour = now.hour;
     result.day = season::dayOfYear(now.date);
+    result.tide = tideNow();
     result.dayOff = city->dayOff;
     result.rain = prefs.rain(environment.weather);
     result.rainMmH = prefs.rainMmH(environment.weather);
-    result.effects.bloom = prefs.bloom;
-    result.effects.motionBlur = prefs.motionBlur;
+    result.effects = effects();
+    result.far = farLights();
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
-    result.glass = prefs.rainGlass ? &glassRain : nullptr;
+    result.glass = prefs.rainGlass() ? &glassRain : nullptr;
     if (charms && !inTaxi()) {
         const auto chains = charms->poses();
         result.charms.count = std::min(int(chains.size()), int(result.charms.chains.size()));
@@ -1023,7 +2039,15 @@ Frame Game::view() const {
     const bool cutSinceTick = viewMode() != lastViewMode;
     result.yawRate = cutSinceTick ? 0 : viewSwing;
     result.blurOn = playing() && !walking && !inTaxi();
-    if (walking) {
+    // The roadside stop's shots own the view (pursuitDirector.ts filming): the car seen from outside, the
+    // cockpit off. Each shot is a cut, its camera still or backing off slowly: no turn to blur.
+    const auto shot = police.shotCamera(*this);
+    if (shot) {
+        result.camera = *shot;
+        result.showCar = true;
+        result.cockpit = false;
+        result.yawRate = 0;
+    } else if (walking) {
         const float stride = std::sin(walkPhase) * .52f;
         result.walkers.push_back({foot, y, walkYaw, stride, 1, rgb(0x295a83)});
         result.camera = {xyz(p - d * (zoom * 4.3f), y + 2.15f + tilt * 3), xyz(p + d * 3, y + 1.35f), 55};
@@ -1064,6 +2088,10 @@ Frame Game::view() const {
     }
     const auto eye = result.camera.eye;
     result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();
+    // In the frame, so a replay shows the strobes as they were (the windows are drawn from it, objectsFor).
+    for (const auto& lit : orbisWatch.flashes)
+        if (const auto t = orbisFlash(lit.site, lit.lane))
+            result.flashes.push_back({lit.site, lit.lane, *t});
     return result;
 }
 } // namespace tokyo

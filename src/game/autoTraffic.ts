@@ -113,6 +113,8 @@ export function widthBeyond(o: DriveObstacle, half: number, dir: Vector3): numbe
 export const SIDE_GAP = 0.6;
 /** In our lane: closer to the path than our half width + theirs (and a little). */
 export const IN_LANE = 1.7;
+/** A junction box reaches at least this far either side of its node (m); wider crossing roads widen it. */
+export const BOX_HALF_MIN_M = 3;
 /** 停止時の車間 behind a car in a queue, and behind one that may have to be passed (room to pull out). */
 export const QUEUE_GAP = 2.5;
 export const PASS_GAP = 6;
@@ -387,7 +389,7 @@ export function junctionsAhead(
     const others = ids
       .map((id) => graph.segments[id])
       .filter((s) => s !== prev.seg && s !== route.steps[k].seg);
-    const half = Math.max(3, ...others.map((s) => s.line.width / 2));
+    const half = Math.max(BOX_HALF_MIN_M, ...others.map((s) => s.line.width / 2));
     const pos = prev.dir === 1 ? prev.seg.pts[prev.seg.pts.length - 1] : prev.seg.pts[0];
     const before = prev.dir === 1 ? prev.seg.pts[prev.seg.pts.length - 2] : prev.seg.pts[1];
     const inDir = pos.clone().sub(before).setY(0).normalize();
@@ -403,13 +405,21 @@ export function junctionsAhead(
 }
 
 /** Crosswalks across the route's streets between `from` and `to` (route distance, exact). */
-export function crossingsAhead(
+export const crossingsAhead = (
   route: Route,
   crossings: readonly CrossingRef[],
   from: number,
   to: number,
-): number[] {
-  const out: number[] = [];
+): number[] => crosswalksOnRoute(route, crossings, from, to).map((c) => c.at);
+
+/** The same with the crosswalk itself, nearest first. */
+export function crosswalksOnRoute<C extends CrossingRef>(
+  route: Route,
+  crossings: readonly C[],
+  from: number,
+  to: number,
+): Array<{ at: number; crossing: C }> {
+  const out: Array<{ at: number; crossing: C }> = [];
   for (const c of crossings) {
     route.steps.forEach((st, k) => {
       if (st.seg !== c.seg) return;
@@ -417,10 +427,10 @@ export function crossingsAhead(
       const at = route.stepStart[k] + (travel - route.stepEntry[k]);
       const end = k + 1 < route.stepStart.length ? route.stepStart[k + 1] : route.length;
       const isOnStep = at >= route.stepStart[k] - 0.5 && at <= end + 0.5;
-      if (isOnStep && at >= from && at <= to) out.push(at);
+      if (isOnStep && at >= from && at <= to) out.push({ at, crossing: c });
     });
   }
-  return out.toSorted((a, b) => a - b);
+  return out.toSorted((a, b) => a.at - b.at);
 }
 
 export type Verdict =

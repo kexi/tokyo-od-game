@@ -25,6 +25,7 @@ import {
   type Node,
   type TextureNode,
   type WebGPURenderer,
+  KEEP_PICTURE,
 } from "../gpu";
 import {
   attribute,
@@ -91,8 +92,8 @@ import type { FrameComposer } from "../render/frame";
 const DEG = Math.PI / 180;
 
 /** Glass size in metres (u × v of the Windshield UV). */
-export const GLASS_W = 1.4719;
-export const GLASS_H = 0.837;
+export const GLASS_W = 1.472;
+export const GLASS_H = 0.8371;
 // The v axis rises 0.4525 per unit: the glass lies 26.9° from horizontal (24.9° until the cowl was
 // lowered on 2026-10-05; the lower part of the screen is now steeper).
 const SIN_RAKE = 0.4525;
@@ -209,8 +210,8 @@ const COVER_LUT = Uint8Array.from(
  * pivot in metres. Plain numbers so that the Mac build reads the same table (native/CabinRules.cmake).
  */
 export const WIPER_SPECS = {
-  WiperArm_R: { pivotUv: [0.9518, -0.0336], parkDeg: 3.53, sweepDeg: 82, rIn: 0.145, rOut: 0.795 },
-  WiperArm_L: { pivotUv: [0.5068, -0.0287], parkDeg: 4.06, sweepDeg: 84, rIn: 0.19, rOut: 0.59 },
+  WiperArm_R: { pivotUv: [0.9518, -0.0336], parkDeg: 3.52, sweepDeg: 82, rIn: 0.145, rOut: 0.795 },
+  WiperArm_L: { pivotUv: [0.5068, -0.0288], parkDeg: 4.07, sweepDeg: 84, rIn: 0.19, rOut: 0.59 },
 } as const;
 
 const wiperBlade = (name: keyof typeof WIPER_SPECS) => {
@@ -1082,7 +1083,7 @@ export class RainGlass {
     for (const p of this.panes) p.proxy.matrixWorld.copy(p.source.matrixWorld);
     const layers = nearCamera.layers.mask;
     nearCamera.layers.enableAll();
-    composer.drawOver(this.paneScene, nearCamera, true);
+    composer.drawOver(this.paneScene, nearCamera, true, KEEP_PICTURE);
     nearCamera.layers.mask = layers;
   }
 

@@ -1,4 +1,6 @@
 #include "Expressway.hpp"
+#include "LawRules.hpp"
+#include <optional>
 
 namespace tokyo {
 namespace {
@@ -21,7 +23,17 @@ Road section(const Json& chunk) {
     r.name = "都市高速";
     if (chunk.at("name").is_string())
         r.name += " " + chunk.at("name").get<string>();
-    r.limit = chunk.at("maxspeed").is_number() ? chunk.at("maxspeed").get<int>() : 60;
+    // expresswayRoads.ts limitOf: the posted speed (the plates' value), else the chunk's own OSM tag,
+    // else the statutory limit (roads.ts estimatedLimit). Why not maxspeed first: most chunks carry
+    // a posted 40 or 50 with no maxspeed, and read as 60 the car was held to a limit no plate shows.
+    const auto limitTag = [&](const char* key) -> std::optional<int> {
+        const auto value = chunk.find(key);
+        const bool tagged = value != chunk.end() && value->is_number();
+        if (!tagged)
+            return std::nullopt;
+        return value->get<int>();
+    };
+    r.limit = limitTag("posted").value_or(limitTag("maxspeed").value_or(int(law::statutoryLimitKmh)));
     r.posted = true;
     r.deck = true;
     const auto& structure = chunk.at("structure");
@@ -80,22 +92,29 @@ int DeckProfile::pieces() const {
         ++count;
     return count;
 }
-void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers) {
+void loadDecks(const Json& tile, Point center, vector<Road>& roads, vector<DeckPier>& piers, DeckIndex& index,
+               DeckCuts& cuts) {
+    const auto registered = index.add(tile);
+    const auto inReach = [&](Point p) {
+        const auto local = p - center;
+        return std::abs(local.x) < City::radius + 240 && std::abs(local.z) < City::radius + 240;
+    };
+    size_t order = 0;
     for (const auto& chunk : tile.at("chunks")) {
+        const int indexed = registered.at(order++);
         const auto& points = chunk.at("st");
         const auto& supports = chunk.at("piers");
         const bool invalid = points.size() % STATION_STRIDE || supports.size() % PIER_STRIDE;
         if (invalid)
             throw std::runtime_error("Invalid expressway station or pier record");
-        const auto base = section(chunk);
+        auto base = section(chunk);
+        base.chunk = indexed;
+        cuts.add(chunk, inReach);
         const float across = (base.width + 2 * PARAPET_WIDTH) * GIRDER_BOTTOM_SHARE * 2 * PIER_ACROSS_SHARE;
         for (size_t i = STATION_STRIDE; i < points.size(); i += STATION_STRIDE) {
             const auto a = readStation(points, i - STATION_STRIDE), b = readStation(points, i);
-            const auto local = a.p - center;
             const float span = b.s - a.s;
-            const bool skip = std::abs(local.x) >= City::radius + 240 ||
-                              std::abs(local.z) >= City::radius + 240 || distance(a.p, b.p) < .1f ||
-                              span <= 0;
+            const bool skip = !inReach(a.p) || distance(a.p, b.p) < .1f || span <= 0;
             if (skip)
                 continue;
             const DeckProfile profile{span, a.height, b.height, a.grade, b.grade};

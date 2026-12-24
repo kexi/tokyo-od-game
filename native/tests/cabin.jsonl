@@ -1,5 +1,6 @@
 {"op":"start","requestId":"drive"}
 {"op":"configure","traffic":false,"time":"day","weather":"clear","camera":"cockpit"}
+{"op":"action","name":"belt"}
 {"op":"step","seconds":2,"throttle":1,"requestId":"accelerate"}
 {"op":"expect","path":"/driver/physics/pitchRad","lte":-0.005}
 {"op":"capture","name":"cabin-accel","requestId":"accel"}

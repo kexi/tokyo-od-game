@@ -1,12 +1,14 @@
 import { Group, Mesh, MeshStandardMaterial, SpotLight, type Material, type Object3D } from "../gpu";
+import { wearFittings } from "../world/propWear";
 import { GLTFLoader } from "../gpu/gltf";
 import { CAR_RIDE_HEIGHT, WHEEL_LAYOUT } from "../physics/carBody";
 import rules from "../physics/vehicleRules.json";
 import { sharedDraco } from "../render/draco";
+import { bodyMirrorsSky, CAR_DIRT, dirtyPaint } from "./carPaint";
 
 /**
  * Cars modelled in Blender by scripts/blender/car.py (public/models/car.glb): a detailed compact
- * hatchback for the player and a ~3k-triangle LOD for traffic, both with a taxi variant.
+ * hatchback for the player and a ~5k-triangle LOD for traffic, both with a taxi variant.
  * Chassis frame: +Z forward, +Y up, +X = the car's left, origin at the physics body centre; the
  * ground sits ~0.86 m below it at rest.
  */
@@ -53,6 +55,10 @@ let templates: Templates | null = null;
 export async function loadCarModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/car.glb`);
+  for (const m of gltf.materials) {
+    wearFittings(m);
+    bodyMirrorsSky(m);
+  }
   const find = (name: string) => {
     const o = gltf.scene.getObjectByName(name);
     if (!o) throw new Error(`car.glb has no ${name}`);
@@ -121,7 +127,11 @@ export function createCarModel(style: CarStyle | number = {}): CarModel {
   root.add(body);
   setVariant(body, "Taxi", opts.taxi ?? false, "Private");
   // Taxis default to JPN TAXI-like 濃藍.
-  own.get("Paint")?.color.setHex(opts.color ?? (opts.taxi ? 0x1d2a4a : 0x1f5fbf));
+  const paint = own.get("Paint");
+  if (paint) {
+    paint.color.setHex(opts.color ?? (opts.taxi ? 0x1d2a4a : 0x1f5fbf));
+    dirtyPaint(paint, opts.taxi ? CAR_DIRT[0] : CAR_DIRT[1]); // a taxi is washed after every shift
+  }
 
   const wheels = WHEEL_LAYOUT.map(([x, z]) => {
     const holder = new Group();
@@ -178,20 +188,23 @@ export function lowCarTemplate(): Object3D | null {
   return templates?.low.getObjectByName("BodyLow") ?? null;
 }
 
-/** One paint material per colour, shared by every traffic car of that colour (draw-call budget). */
-const lowPaint = new Map<number, Material>();
+/** One paint material per colour and dirt, shared by every traffic car of those (draw-call budget). */
+const lowPaint = new Map<string, Material>();
 
 /** Low-poly traffic car (one mesh with its wheels baked in, shared materials). */
-export function createLowCar(opts: { color: number; taxi?: boolean }): Group {
+export function createLowCar(opts: { color: number; taxi?: boolean; dirt?: number }): Group {
   const t = need();
+  const dirt = opts.taxi ? 0 : (opts.dirt ?? 0) % CAR_DIRT.length;
+  const key = `${opts.color}:${dirt}`;
   const body = cloneWith(t.low, (m) => {
     if (m.name !== "Paint") return m;
-    let paint = lowPaint.get(opts.color);
+    let paint = lowPaint.get(key);
     if (!paint) {
       const c = (m as MeshStandardMaterial).clone();
       c.color.setHex(opts.color);
+      dirtyPaint(c, CAR_DIRT[dirt]);
       paint = c;
-      lowPaint.set(opts.color, paint);
+      lowPaint.set(key, paint);
     }
     return paint;
   });

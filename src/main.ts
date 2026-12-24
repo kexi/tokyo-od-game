@@ -51,12 +51,12 @@ import type { Surroundings } from "./ai/dialogue";
 import { GameAudio } from "./game/audio";
 import { clockStep, gameStep } from "./game/frameClock";
 import { RuleEngine, streetRules } from "./rules/engine";
+import { JARTIC } from "./rules/sections";
 import type { RuleEvent, RuleVehicle } from "./rules/types";
 import type { HornRule } from "./rules/street/horn";
 import { stopAheadWithin, type StopAheadWorld } from "./game/stopAhead";
 import {
   type IndicatorMemory,
-  isInTurn,
   isSignalOmitted,
   isTurnSignalOmitted,
   LANE_COUNT_KMH,
@@ -64,12 +64,9 @@ import {
   SIGNAL_COOLDOWN_MS,
   type SignalRecord,
   signalRecord,
-  TURN_JUDGED_M,
-  TURN_WATCH_ALIGN,
-  TURN_WATCH_M,
-  type TurnWatch,
   turnSignalSide,
 } from "./game/signalOmission";
+import { JunctionTurns } from "./game/junctionTurn";
 import { FrameWork } from "./game/frameWork";
 import { SerialWork } from "./game/serialWork";
 import {
@@ -88,17 +85,22 @@ import { Walker } from "./game/walker";
 import { ChaseCamera } from "./game/camera";
 import { createLowCar, loadCarModels } from "./game/carModel";
 import { Speedometer } from "./game/speedometer";
+import { CROSSWALK_HALF_M, LEFT_CAR_M, NO_STOPPING_M, PARKED_ROAD_M } from "./game/parkingLaw";
 import { ParkingPatrol } from "./game/parkingPatrol";
 import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
 import { ADULT_KG } from "./physics/masses";
-import { Stamps, shortLabel } from "./game/stamp";
+import { STAMP_WORDS, Stamps, shortLabel } from "./game/stamp";
 import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
-import { StationPlazas, stationTier } from "./world/stationLight";
+import { loadStationPlazas, StationPlazas } from "./world/stationLight";
+import { loadLevelCrossings } from "./world/levelCrossingData";
+import { placeLevelCrossings } from "./world/levelCrossingPlace";
+import { LevelCrossings } from "./world/levelCrossings";
+import { forceCrossingPhase, type CrossingPhase } from "./world/levelCrossingCycle";
 import { FarLights } from "./world/farLights";
 import { UtilityPoles } from "./world/utilityPoles";
 import { RailViaducts } from "./world/railViaducts";
@@ -114,13 +116,15 @@ import { dayOfYear } from "./world/streetTreeSeason";
 import { PolygonIndex } from "./world/polygonIndex";
 import { KerbLine } from "./world/kerbLine";
 import { crosswalkMouthsOf } from "./world/crosswalkMouths";
-import { OrbisDevices } from "./world/orbis";
+import { OrbisDevices, PHOTO_JOINS_MS } from "./world/orbis";
 import { jstDateAt } from "./geo/sun";
 import { Kerbside, frontOf } from "./world/kerbside";
 import { ChainSpots } from "./world/chainSpots";
+import { loadChainParts } from "./world/chainParts";
+import { loadStreetGear } from "./world/streetGear";
 import { loadChainSpots } from "./world/chainSpotsData";
 import { gameClock, tokyoDate, type GameClock } from "./world/ruleTime";
-import { classifyTurn, planRoute } from "./game/navigation";
+import { planRoute } from "./game/navigation";
 import { RouteArrows } from "./game/routeArrows";
 import { RoboTaxi, type TaxiWorld } from "./game/robotaxi";
 import { AutoDriver, kerbLeft, keepLeftOffset, type DriveObstacle } from "./game/autoDriver";
@@ -254,16 +258,42 @@ import {
   type ViolationRecord,
   violationSpan,
 } from "./game/traffic";
-import { renderReview } from "./game/violationReview";
-import { loadViolations, saveViolations, ViolationSync } from "./game/violationStore";
+import { REPLAY_LEAD_MS, renderReview, SHOT_HEIGHT, SHOT_QUALITY, SHOT_WIDTH } from "./game/violationReview";
+import { loadViolations, SAVE_INTERVAL_MS, saveViolations, ViolationSync } from "./game/violationStore";
 import { ClipPose, CLIP_AFTER_MS, CLIP_BEFORE_MS, cutClip } from "./game/replayClip";
 import { buildActor } from "./game/replayActors";
 import { renderTicket } from "./game/ticketForm";
-import { PolicePatrol, type PatrolKind } from "./game/policePatrol";
+import {
+  LINGER,
+  MAX_PATROLS,
+  OFF_DUTY_M,
+  PATROL_EVERY_MS,
+  PATROL_FIRST_MS,
+  PolicePatrol,
+  SPAWN_CLEAR_M,
+  SPAWN_TRIES,
+  patrolKind as drawPatrolKind,
+  type PatrolKind,
+} from "./game/policePatrol";
 import { PursuitDirector } from "./game/pursuitDirector";
 import { isEnforcing } from "./game/pursuitEscalation";
+import { CONTACT_COOLDOWN_MS } from "./game/pursuitLaw";
+import { SPEECH_FALLBACK } from "./game/spatialAudio";
 import { loadPursuitModels, PursuitScene } from "./game/pursuitScene";
 import type { StopSite } from "./game/trafficStop";
+import {
+  HORN_COOLDOWN_MS,
+  HORN_HELD_S,
+  HORN_PEOPLE_M,
+  HORN_VEHICLES_M,
+  NO_LIGHTS_COOLDOWN_MS,
+  NO_LIGHTS_KMH,
+  NO_LIGHTS_NIGHT,
+  PHONE_COOLDOWN_MS,
+  PHONE_KMH,
+  SEAT_BELT_COOLDOWN_MS,
+  SEAT_BELT_KMH,
+} from "./game/cabinLaw";
 import { CarControls, type AutoContext } from "./game/carControls";
 import { Cockpit } from "./game/cockpit";
 import { CHARM_TIP, firstCharmTip, MirrorCharms } from "./game/mirrorCharm";
@@ -275,7 +305,12 @@ import { flashShutter, saveScreenshot } from "./game/screenshot";
 import { mountPadSettings } from "./game/padSettings";
 import { AHEAD_M, AHEAD_UP_M, IN_VIEW_NDC, MotionBlur } from "./world/motionBlur";
 import { Bloom, bloomSettings } from "./world/bloom";
+import { AutoExposure } from "./world/autoExposure";
 import { LensFlare } from "./world/lensFlare";
+import { ContactShade } from "./world/contactShade";
+import { StreetAir } from "./world/streetAir";
+import { StreetMirror } from "./world/streetMirror";
+import { StreetBounce } from "./world/streetBounce";
 import { createRenderer } from "./render/renderer";
 import { drawShadowsOf, FrameComposer } from "./render/frame";
 import { NoticeLog, type NoticeKind } from "./game/noticeLog";
@@ -285,14 +320,24 @@ import { byDistance, renderPlaceList } from "./game/placePicker";
 import {
   deckLanding,
   deckPose,
+  END_CLEARANCE_M,
   entranceLanding,
   type EntranceEnd,
   type EntranceLanding,
+  EXPRESSWAY_AKA,
   expresswaySpots,
   fetchExpresswayTiles,
+  LANE_WIDE_M,
   type XwWarpSpot,
 } from "./game/expresswayWarp";
-import { type DeckHold, deckWarpStep, isStallMuted, isStopExcused, stepDeckHold } from "./game/deckHold";
+import {
+  DECK_REPLACE_REACH_M,
+  type DeckHold,
+  deckWarpStep,
+  isStallMuted,
+  isStopExcused,
+  stepDeckHold,
+} from "./game/deckHold";
 import { OPERATOR_KEY } from "./game/roadNames";
 import { loadDestinations, type Destination } from "./game/destinations";
 import {
@@ -325,11 +370,11 @@ import { Darkroom } from "./game/darkroom";
 import { DueQueue } from "./game/frameSlices";
 import { frameStats, longFramesDuring, perf, round, watchFrames } from "./game/perf";
 import { adviceFor } from "./game/drivingTips";
-import { decideSanction } from "./game/sanctions";
+import { DAYS_PER_YEAR, decideSanction } from "./game/sanctions";
 import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
-import { judgeVehicleBlow, ownKmhIntoBlow } from "./game/vehicleBlow";
+import { ACCIDENT_COOLDOWN_MS, judgeVehicleBlow, ownKmhIntoBlow, POST_HALF_M } from "./game/vehicleBlow";
 import { Phone } from "./game/phone";
 import { Transit } from "./world/transit";
 import { Bicycles, riderBoxesOf, walkersOf } from "./world/bicycles";
@@ -444,6 +489,8 @@ const categoryLabel = (id: string, fallback: string): string => {
 };
 /** "3 日" / "3 days" / "1 day": a count of days with its unit, for the slots that take one. */
 const daysText = (n: number) => i18n.t(n === 1 ? "hud.dayOne" : "hud.days", { n: formatNumber(n) });
+/** A suspended driver is warned on getting in; a second press within this long (ms) gets in. */
+const SUSPENDED_ASK_MS = 5000;
 /** "2 点" / "2 points" / "1 point". */
 const pointsCount = (n: number) => i18n.t(n === 1 ? "hud.pointOne" : "hud.points", { n: formatNumber(n) });
 
@@ -486,7 +533,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 const isGroundRoad = (seg: Segment) =>
   isDrivable(seg.line, "spawn") && !isExpressway(seg.line) && !seg.closed;
 /** A ground street wide enough for a car's lane (an entrance's approach takes any length). */
-const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 4;
+const isLaneWide = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= LANE_WIDE_M;
 /** A street a car is put on by placeOnStreet; a narrower lane (isSpawnLane) only if none is near. */
 const isSpawnStreet = (seg: Segment) => isGroundRoad(seg) && seg.line.width >= 5.5 && seg.length > 30;
 const isSpawnLane = (seg: Segment) => isLaneWide(seg) && seg.length > 20;
@@ -610,6 +657,8 @@ async function main(): Promise<void> {
    */
   let gameMs = performance.now();
   const gameNow = () => gameMs;
+  /** Frames presented to the canvas (counted for the review: window.__game.presentedFrames). */
+  let presentedFrames = 0;
   startPhoneTownWatch();
   setLoading(() => i18n.t("loading.physics"), 0.04);
   await RAPIER.init();
@@ -733,6 +782,7 @@ async function main(): Promise<void> {
     loadSignalModels(),
     loadAmbulanceModel(),
     loadHumanModels(),
+    loadStreetGear(),
     loadStrollerModel(),
     loadFacadeTextures(),
     // The helicopter, the 検問's props and the officers on foot (each may fail on its own).
@@ -868,13 +918,43 @@ async function main(): Promise<void> {
   const bloom = new Bloom(renderer, () => bloomSettings(env.nightFactor, env.overcast));
   // レンズフレア: the sun's ghosts when the frame shows the sun (its probe reads the finished frame).
   const lensFlare = new LensFlare(renderer, scene, bloom);
+  // 光の筋と灯りのにじみ: the sun and the lamps in the air of the street.
+  const streetAir = new StreetAir(renderer, composer.target);
+  // 隙間の陰: the skylight things standing close keep off each other.
+  const contactShade = new ContactShade(renderer, composer.target);
+  // 照り返し: less sky between buildings, and the light of sunny walls and roads in the shade.
+  const streetBounce = new StreetBounce(renderer, composer.target, scene);
+  // 街の映り込み: what the picture shows, in wet roads, glass and paint, in the place of the sky.
+  const streetMirror = new StreetMirror(renderer, composer.target);
   // The street passes, in order, on the street only (the interior and the wipers stay sharp): the
-  // lights spill, the lens flares, then the street smears.
-  composer.streetPasses.push(bloom, lensFlare, blur);
+  // light between the buildings is put right, the gaps lose their skylight, smooth things reflect the street as it now is, the air takes the light, the lights spill, the lens flares, then the street smears.
+  composer.streetPasses.push(streetBounce, contactShade, streetMirror, streetAir, bloom, lensFlare, blur);
   composer.frameReaders.push(lensFlare.reader);
+  // 明るさの自動調整: the exposure follows the street in the picture, as a camera's does.
+  const autoExposure = new AutoExposure(renderer);
+  composer.streetReaders.push(autoExposure);
+  env.eye = autoExposure;
   const sunDir = new Vector3();
-  /** The sun for the lens flare, this frame (call before the frame is drawn). */
-  const placeFlare = () =>
+  /** The lights the street passes show, this frame (call before the frame is drawn). */
+  const placeLights = () => {
+    streetBounce.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      day: (1 - env.nightFactor) * env.openness,
+      street: vehicle.position().y,
+    });
+    contactShade.update(camera, {
+      sun: env.sun,
+      sky: env.hemi,
+      hasShadows: renderer.shadowMap.enabled,
+    });
+    streetMirror.update(camera, scene.environment, scene.environmentIntensity);
+    streetAir.update(camera, {
+      sun: env.sun,
+      hasShadows: renderer.shadowMap.enabled,
+      openness: env.openness,
+      headlamps: vehicle.headlights,
+    });
     lensFlare.update(camera, {
       direction: sunDir.copy(env.sun.position).sub(env.sun.target.position).normalize(),
       elevation: env.sunElevation,
@@ -882,6 +962,7 @@ async function main(): Promise<void> {
       color: env.sun.color,
       night: env.nightFactor,
     });
+  };
   const viewDir = new Vector3();
   let lastViewYaw = 0;
   cockpit.showOnDisplay(carNavi.canvas);
@@ -1622,6 +1703,15 @@ async function main(): Promise<void> {
     // columns stood in the avenues' lanes (Mac, 2026-12-19).
     streetAt: (x, z) =>
       (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), COLUMN_SIDE.value).length ?? 0) > 0,
+    // The street an embankment is measured from (railEmbankmentPlan.ts E1): one running along the
+    // track (within 45°), on the ground. Why not every carriageway: a street crossing under the
+    // embankment is drawn over its hump (2704 トンネル, roads.ts), so its level there is the hump's.
+    streetAlongAt: (x, z, ux, uz) =>
+      (roadGraph?.carriagewaysAt(railProbe.set(x, 0, z), 0) ?? []).some(
+        ({ seg, dir }) => !seg.line.tunnel && Math.abs(dir.x * ux + dir.z * uz) >= Math.SQRT1_2,
+      ),
+    // ?embankments=off: ground tracks are not drawn on embankments (the before/after of the rule).
+    embankments: new URLSearchParams(location.search).get("embankments") !== "off",
     // The monorail's timetable (railViaducts.trains) runs on the game clock.
     clock: () => env.nowMs(),
   });
@@ -1713,7 +1803,7 @@ async function main(): Promise<void> {
     isPaving: (x, z) => pavements.contains(x, z),
     pavingCount: () => pavements.count,
     isByBusStop: (x, z, reach) => treeStops().some((p) => Math.hypot(p.x - x, p.z - z) < reach),
-    onChange: (centre, radius) => kerbside.wallsCame(centre, radius),
+    onChange: (spots) => kerbside.treesChanged(spots),
     isWoodBlocked: (x, z) => {
       const isOnStreet =
         (roadGraph?.carriagewaysAt(new Vector3(x, 0, z), WOOD_STREET_CLEAR_M).length ?? 0) > 0;
@@ -1858,18 +1948,25 @@ async function main(): Promise<void> {
     };
   /** destinations.json: the choosers' places (below), and the stations the kerbside has its 駅前 by. */
   const destinationsLoaded = loadDestinations();
-  /** The 駅前広場's light round the stations with one (stationLight.ts), from the same file. */
+  /**
+   * The 踏切 (public/data/level-crossings.json): placed on each network (installRoadNetwork).
+   * ?crossings=off leaves them out (no gear, no stops): the A/B of the pictures and the drives.
+   */
+  const isCrossingsOff = new URLSearchParams(location.search).get("crossings") === "off";
+  const levelCrossingRows = isCrossingsOff ? Promise.resolve([]) : loadLevelCrossings();
+  const levelCrossings = new LevelCrossings(scene, (x, z) => groundY(x, z), world);
+  /** The 駅前広場's light over their areas (stationLight.ts, public/data/station-plazas.json). */
   const stationPlazas = new StationPlazas();
-  void destinationsLoaded.then((file) => {
-    const points = (file?.items ?? []).flatMap((d) => {
-      const tier = d.kind === "station" ? stationTier(d.note) : null;
-      return tier ? [{ lat: d.lat, lon: d.lon, tier }] : [];
-    });
-    stationPlazas.setStations(points);
+  void loadStationPlazas().then((rows) => {
+    stationPlazas.setAreas(rows);
+    const tierOf = new Map(rows.map((r) => [r.station, r.tier]));
+    const stationsOf = (tier: string) => [...tierOf.values()].filter((t) => t === tier).length;
     log("station_plazas_set", {
-      terminal: points.filter((p) => p.tier === "terminal").length,
-      major: points.filter((p) => p.tier === "major").length,
-      general: points.filter((p) => p.tier === "general").length,
+      areas: rows.length,
+      stations: tierOf.size,
+      terminal: stationsOf("terminal"),
+      major: stationsOf("major"),
+      general: stationsOf("general"),
     });
   });
   /** PLATEAU's road areas of the network installed, in its frame. */
@@ -1920,7 +2017,10 @@ async function main(): Promise<void> {
     onFront: (centre, radius) => kerbside.wallsCame(centre, radius),
     isOff: isChainSpotsOff,
   });
-  if (!isChainSpotsOff) void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+  if (!isChainSpotsOff) {
+    void loadChainSpots().then((spots) => chainSpots.setSpots(spots));
+    void loadChainParts().then((parts) => chainSpots.setModels(parts));
+  }
   buildings.onWalls = (centre, radius) => {
     kerbside.wallsCame(centre, radius);
     chainSpots.wallsCame(centre, radius);
@@ -1981,6 +2081,10 @@ async function main(): Promise<void> {
     roadGraph = graph;
     roadGraphLoad = load;
     if (expressway) logExpresswayGraph(graph);
+    // The 踏切 on these streets: their stops go in with the signals', their panels with the surface.
+    const placedCrossings = placeLevelCrossings(graph, frame, await levelCrossingRows);
+    control.levelCrossings = placedCrossings.crossings;
+    roadSurface.levelCrossings = placedCrossings.crossings;
     const models = work.measure(() => {
       const steps = control.setNetwork(graph, applied, signalRecords);
       traffic.setGraph(graph, false);
@@ -1994,6 +2098,9 @@ async function main(): Promise<void> {
     const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
     control.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
+    await measure("levelCrossings", () =>
+      levelCrossings.rebuild(graph, placedCrossings.crossings, placedCrossings.counts),
+    );
     // Bridge decks first: the road surface (through groundY) is laid on them.
     await measure("water", () => water.setRoadsAsync(graph, work), true);
     // The railway viaducts next: the lamps, 電柱 and trees placed after this keep out from under them.
@@ -2086,6 +2193,8 @@ async function main(): Promise<void> {
           ),
         ],
         [...utilityPoles.wireLines(), ...guides.spans],
+        // A wall at the back of a 歩道 drawn faces the street though the 幅員 stops short of it.
+        kerbLine.isPaving,
       );
     });
     log("road_network_built", {
@@ -2142,6 +2251,11 @@ async function main(): Promise<void> {
         ],
         hydrants: furniture.hydrants,
         crosswalks: applied?.crossings ?? [],
+        levelCrossings: control.levelCrossings.map((c) => ({
+          seg: c.seg,
+          s: c.s,
+          half: (c.barrierHi - c.barrierLo) / 2,
+        })),
         // A signal's junction has no カーブミラー; a 一時停止 makes one likelier.
         junctions: control.approaches.filter((a) => a.site === "junction"),
         stations,
@@ -2486,12 +2600,17 @@ async function main(): Promise<void> {
     // way it runs: the street under it is another level (RoadGraph.locate).
     const isDeck = (seg: Segment) =>
       seg.line.xid !== undefined && isCarSurface(seg) && isDrivable(seg.line, "spawn") && !seg.closed;
-    const deckHit = graph.nearestOnSurface(car, 10, isDeck);
+    const deckHit = graph.nearestOnSurface(car, DECK_REPLACE_REACH_M, isDeck);
     // Not facing an end wall a few car lengths on (the expressway's data stops there): a start or an
     // R there left the car standing before the wall with no way on (霞が関, 35.67195,139.74458). It
     // goes to the nearest street instead.
     const deckSpot =
-      deckHit && deckPose(graph, deckHit.seg, Math.min(deckHit.seg.length - 2, Math.max(2, deckHit.s)));
+      deckHit &&
+      deckPose(
+        graph,
+        deckHit.seg,
+        Math.min(deckHit.seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, deckHit.s)),
+      );
     const wallAhead = deckSpot
       ? deadEndBefore(
           deckSpot.at,
@@ -2511,7 +2630,7 @@ async function main(): Promise<void> {
     }
     if (deckHit && !wallAhead) {
       const seg = deckHit.seg;
-      const s = Math.min(seg.length - 2, Math.max(2, deckHit.s));
+      const s = Math.min(seg.length - END_CLEARANCE_M, Math.max(END_CLEARANCE_M, deckHit.s));
       const isPut = putOnDeck(graph, seg, s) !== null;
       // Put back there standing (R, a respawn): held, so it does not roll on a grade, but not
       // excused from the 停止 check (deckHold.ts isStopExcused). finishWarp marks a 移動's own.
@@ -2607,13 +2726,15 @@ async function main(): Promise<void> {
   // Who can really see the car: a ray from the eye through the fixed colliders (terrain, buildings,
   // the landmarks' walls) to the car's middle, stopping short of the car itself.
   const EYE_HEIGHT = 1.5;
+  /** The ray aims this far (m) above the car's place, sees anything nearer than `near`, and stops `short` of it. */
+  const SIGHT_LINE = { target: 0.6, near: 3, short: 2.5 } as const;
   const lineOfSight = (from: Vector3, to: Vector3): boolean => {
     const o = { x: from.x, y: from.y + EYE_HEIGHT, z: from.z };
-    const d = { x: to.x - o.x, y: to.y + 0.6 - o.y, z: to.z - o.z };
+    const d = { x: to.x - o.x, y: to.y + SIGHT_LINE.target - o.y, z: to.z - o.z };
     const length = Math.hypot(d.x, d.y, d.z);
-    if (length < 3) return true;
+    if (length < SIGHT_LINE.near) return true;
     const ray = new RAPIER.Ray(o, { x: d.x / length, y: d.y / length, z: d.z / length });
-    return world.castRay(ray, length - 2.5, true, FIXED_ONLY, GROUND_QUERY_GROUPS) === null;
+    return world.castRay(ray, length - SIGHT_LINE.short, true, FIXED_ONLY, GROUND_QUERY_GROUPS) === null;
   };
   pedestrians.lineOfSight = lineOfSight;
   // The opening drive is set once the car stands on its street.
@@ -2757,6 +2878,7 @@ async function main(): Promise<void> {
           streetTrees.reanchor(m, q);
           furniture.reanchor(m, q);
           orbis.reanchor(m, q);
+          levelCrossings.reanchor(m, q);
           kerbside.reanchor(m, q);
           chainSpots.reanchor(m, q);
           anchorStage("buildings", () => buildings.setFrame(next));
@@ -3102,7 +3224,7 @@ async function main(): Promise<void> {
       xid: spot.xid,
       ...(spot.approach ? { approach: spot.approach } : {}),
       // Found by 高速 / 都市高速 / expressway too, whatever the language in force.
-      aka: "高速道路 都市高速 expressway",
+      aka: EXPRESSWAY_AKA,
     }));
   /**
    * The place's streets are laid and their kerbs too (hasKerbs's), with nothing left in the road work:
@@ -4328,7 +4450,7 @@ async function main(): Promise<void> {
       return;
     }
     // Nothing physically stops a suspended driver; the law does. Ask twice.
-    if (law.state.suspended && performance.now() - unlicensedWarnedAt > 5000) {
+    if (law.state.suspended && performance.now() - unlicensedWarnedAt > SUSPENDED_ASK_MS) {
       unlicensedWarnedAt = performance.now();
       // The key from the layout (the hint said F, the phone's key, from before 乗降 moved to Q).
       toast(i18n.t("toast.suspendedWarn", { days: daysText(suspendedDays), key: doorKey() }), "#ff6b6b");
@@ -4472,9 +4594,9 @@ async function main(): Promise<void> {
   const expresswayWatch = new ExpresswayWatch();
   /** When the player's car last crashed (game ms): a stop just after is 危険防止. */
   let lastCrashAt = -Infinity;
-  // 合図: when each indicator last blinked, the junction being turned at, the lane last held.
+  // 合図: when each indicator last blinked, the junctions being gone through, the lane last held.
   const indicatorSeen: IndicatorMemory = { left: -Infinity, right: -Infinity };
-  let turnAt: TurnWatch | null = null;
+  const junctionsDriven = new JunctionTurns();
   let laneHeld: { seg: Segment; lane: number } | null = null;
   let hornFor = 0;
   /** When the horn last sounded (game ms): 警笛鳴らせ asks for it (src/rules/street/horn.ts). */
@@ -4491,6 +4613,8 @@ async function main(): Promise<void> {
   // A move this far in a frame is a jump (a warp, a respawn, a re-placing, the origin moved), not
   // driving: the checks that span frames start again.
   const LAW_JUMP_M = 30;
+  /** People at a crossing within this far (m) of the car are the rules' and the self-driving cars' (第38条). */
+  const RULE_WALKERS_M = 80;
   // The street rules (src/rules/engine.ts): each keeps its own memory between law-check steps.
   const rules = new RuleEngine(streetRules(control));
   let lastClockSync = 0;
@@ -4669,7 +4793,7 @@ async function main(): Promise<void> {
       "unmarked",
       "shirobai",
     ];
-    const vehicles = kinds.map((k) => createVehicle(k)).filter((v): v is VehicleInstance => v !== null);
+    const vehicles = kinds.map((k) => createVehicle(k, 0)).filter((v): v is VehicleInstance => v !== null);
     for (const v of vehicles) gallery.add(v.object);
     gallery.add(createLowCar({ color: 0xd0d4d8 }));
     const person = createHuman({
@@ -4701,7 +4825,11 @@ async function main(): Promise<void> {
     // orbits over the start, and would show it).
     scene.remove(gallery);
     renderer.setRenderTarget(null);
-    pending.push(cockpit.precompile(renderer, composer, scene, camera.aspect), composer.precompile());
+    pending.push(
+      cockpit.precompile(renderer, composer, scene, camera.aspect),
+      composer.precompile(),
+      autoExposure.precompile(),
+    );
     // What the first violation would build in its frame: the bystanders' phones, the shots' probe.
     if (!isPrewarmOff) pending.push(...prewarmWitnesses());
     try {
@@ -4752,10 +4880,10 @@ async function main(): Promise<void> {
   /** The world from the main camera (no cockpit), with the street passes, to the canvas. */
   const drawPlain = () => {
     blur.stop();
-    placeFlare();
+    placeLights();
     composer.begin();
-    composer.drawWorld(scene, camera);
-    composer.street();
+    composer.drawWorld(scene, camera, true);
+    composer.street(true);
     composer.present();
   };
 
@@ -4856,7 +4984,7 @@ async function main(): Promise<void> {
     if (paused) {
       // Through the cockpit as in play: a plain render would leave the interior (its own layer) out.
       blur.stop();
-      placeFlare();
+      placeLights();
       cockpit.render(composer, renderer, scene, camera, false);
       composer.present();
       return;
@@ -5022,7 +5150,7 @@ async function main(): Promise<void> {
     // as in PR B1 (a scrape is not let off).
     const ridersHurt =
       bicycles?.hurtByBlows(blows, vehicle.chassis, pedestrians, (handle, impact) => {
-        contactCooldown.set(handle, now + 3000);
+        contactCooldown.set(handle, now + CONTACT_COOLDOWN_MS);
         noteTrafficContact(handle, impact.carSpeed * 3.6, impact, true);
       }) ?? [];
     for (const hit of ridersHurt) {
@@ -5075,7 +5203,7 @@ async function main(): Promise<void> {
       if (other === null) return;
       const isCoolingDown = (contactCooldown.get(other) ?? 0) > now;
       if (isCoolingDown) return;
-      contactCooldown.set(other, now + 3000);
+      contactCooldown.set(other, now + CONTACT_COOLDOWN_MS);
       const kmh = afterKmh[contactStep];
       // A police unit: was it hit on purpose? (pursuitLaw.ts decides, conservatively.)
       const unit = patrols.find((u) => u.car.chassis.handle === other);
@@ -5236,6 +5364,14 @@ async function main(): Promise<void> {
     // The game's clock for the plans that change at night (夜間点滅, 夜間の押ボタン).
     control.setTimeOfDay(env.displayHour(geo.lat, geo.lon) * 60);
     control.update(now / 1000);
+    // The 踏切's arms and lamps, and the alarms heard (the two nearest within earshot).
+    const alarms = levelCrossings.update(now / 1000, (c) => control.crossingStateOf(c));
+    alarms
+      .map((a) => ({ ...a, d: a.anchor.position.distanceTo(camera.position) }))
+      .filter((a) => a.d < 250)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 2)
+      .forEach((a) => audio.spatial.siren(a.key, true, a.anchor, "crossing"));
     // The shared face pools, once a frame for all their users (the streets' and the decks').
     pumpSignFaces();
     pumpBoardFaces();
@@ -5358,6 +5494,7 @@ async function main(): Promise<void> {
           forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
           speed: mps,
           kind,
+          half: halfLengthOf(kind),
         });
       });
       // 法令の規定・警察官の命令 (第75条の8第1項): a signal or a stop line just ahead (a ramp's
@@ -5414,43 +5551,30 @@ async function main(): Promise<void> {
       // lamps-low-60), and the lane held 40 m before it a 指定通行区分 the same way.
       const hasJumped = lawPrevPos === null || lawPrevPos.distanceTo(carPos) >= LAW_JUMP_M;
       if (hasJumped) {
-        turnAt = null;
+        junctionsDriven.reset();
         laneHeld = null;
       }
-      // 合図 (第53条): a turn at a junction, judged 25 m past it, needs the indicator for that
-      // side to have been on in the last seconds (it cancels itself as the wheel comes back).
-      if (onRoad && Math.abs(align) > TURN_WATCH_ALIGN && roadGraph) {
-        const dir = align > 0 ? 1 : -1;
-        const node = dir === 1 ? onRoad.seg.to : onRoad.seg.from;
-        const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
-        const isJunction = (roadGraph.nodes.get(node)?.length ?? 0) >= 3;
-        if (isJunction && toNode < TURN_WATCH_M && !turnAt)
-          turnAt = {
-            tIn: onRoad.dir.clone().multiplyScalar(dir),
-            node: roadGraph.sample(onRoad.seg, dir === 1 ? onRoad.seg.length : 0).pos,
-            since: now,
-          };
-      }
-      if (turnAt && Math.hypot(carPos.x - turnAt.node.x, carPos.z - turnAt.node.z) > TURN_JUDGED_M) {
-        const watch = turnAt;
-        const turn = classifyTurn(watch.tIn, carForward.clone().setY(0).normalize());
-        turnAt = null;
+      // 合図 (第53条): a turn at a junction, judged 25 m past it by the street the car left on
+      // (junctionTurn.ts), needs the indicator for that side to have been on in the last seconds (it
+      // cancels itself as the wheel comes back).
+      const turnsMade = roadGraph ? junctionsDriven.step(roadGraph, onRoad, carPos, carForward, now) : [];
+      for (const { turn, watch } of turnsMade) {
         const side = turnSignalSide(turn);
-        if (isTurnSignalOmitted(side, now, indicatorSeen, watch))
-          book(
-            VIOLATIONS.signalOmission,
-            now,
-            SIGNAL_COOLDOWN_MS,
-            inJapanese(
-              side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
-            ),
-            { signal: signalRecord(indicatorSeen, now, watch, carPos) },
-          );
+        if (!isTurnSignalOmitted(side, now, indicatorSeen, watch)) continue;
+        book(
+          VIOLATIONS.signalOmission,
+          now,
+          SIGNAL_COOLDOWN_MS,
+          inJapanese(
+            side === "left" ? "violationDetail.turnLeftNoSignal" : "violationDetail.turnRightNoSignal",
+          ),
+          { signal: signalRecord(indicatorSeen, now, watch, carPos) },
+        );
       }
       // 合図 for changing lanes on a multi-lane road (the lane counted as laneCountedIn says), none
       // counted while the car is in a turn (isInTurn).
       const roadAlong = onRoad ? onRoad.dir.clone().multiplyScalar(align >= 0 ? 1 : -1) : null;
-      const isTurning = isInTurn(turnAt, carPos, roadAlong);
+      const isTurning = junctionsDriven.isInTurn(carPos, roadAlong);
       const counted =
         speed > LANE_COUNT_KMH && !isTurning
           ? laneCountedIn(roadGraph, carPos, carForward, laneHeld, onRoad, carOnDeck, isCarSurface)
@@ -5486,9 +5610,15 @@ async function main(): Promise<void> {
           limit: currentLimit,
           limitKind: currentLimitKind,
           isTurning,
+          movementFrom: (seg, dir) => junctionsDriven.movementFrom({ seg, dir }),
           route: nav.route,
           routeAt: nav.lastAt,
           others: ruleVehicles,
+          walkers: pedestrians.crosswalkWalkers(carPos, RULE_WALKERS_M),
+          onPavement:
+            !carOnDeck &&
+            pavements.contains(carPos.x, carPos.z) &&
+            roadGraph.carriagewaysAt(carPos, 0).length === 0,
           hornAt: lastHornAt,
         }),
         now,
@@ -5514,13 +5644,18 @@ async function main(): Promise<void> {
         // The speed check keeps one speeding record per 20 s, so commit is refused while that one is
         // open: the photo catches it instead, at the speed the camera measured.
         const open = law.state.log.findLast(
-          (r) => r.kind === photo.kind && r.status === "uncaught" && now - r.at < 30000,
+          (r) => r.kind === photo.kind && r.status === "uncaught" && now - r.at < PHOTO_JOINS_MS,
         );
         const record = committed ?? (open ? Object.assign(open, photo, { context }) : null);
         if (record) law.notice(record, isPortable ? "orbisPortable" : "orbis");
         // The photo is a violation on record (book() stamps the others): its seal too.
         if (committed)
-          stamps.stamp("違反", shortLabel(committed.label), false, stampReading(committed.label));
+          stamps.stamp(
+            STAMP_WORDS.violation,
+            shortLabel(committed.label),
+            false,
+            stampReading(committed.label),
+          );
         flashScreen();
         social.note("orbis", env.now().getTime());
         log(
@@ -5538,23 +5673,28 @@ async function main(): Promise<void> {
       }
 
       // 無灯火 (第52条): at night with the headlights switched off.
-      if (env.nightFactor > 0.5 && speed > 5 && !autopilot && !controls.headlightsOn(true))
-        book(VIOLATIONS.noLights, now, 5 * 60_000, inJapanese("violationDetail.noLights"));
+      if (
+        env.nightFactor > NO_LIGHTS_NIGHT &&
+        speed > NO_LIGHTS_KMH &&
+        !autopilot &&
+        !controls.headlightsOn(true)
+      )
+        book(VIOLATIONS.noLights, now, NO_LIGHTS_COOLDOWN_MS, inJapanese("violationDetail.noLights"));
       // 座席ベルト (第71条の3).
-      if (speed > 10 && !controls.belt)
-        book(VIOLATIONS.seatBelt, now, 10 * 60_000, inJapanese("violationDetail.seatBelt"));
+      if (speed > SEAT_BELT_KMH && !controls.belt)
+        book(VIOLATIONS.seatBelt, now, SEAT_BELT_COOLDOWN_MS, inJapanese("violationDetail.seatBelt"));
       // 警音器 (第54条第2項): only to prevent danger; nobody close ahead means it was not needed.
-      if (hornFor > 0.4) {
+      if (hornFor > HORN_HELD_S) {
         const fwd = carForward;
         const isDanger =
           pedestrians.list.some((q) => {
             const d = q.object.position.clone().sub(carPos);
-            return d.length() < 20 && d.dot(fwd) > 0;
-          }) || traffic.positions().some((q) => q.distanceTo(carPos) < 12);
+            return d.length() < HORN_PEOPLE_M && d.dot(fwd) > 0;
+          }) || traffic.positions().some((q) => q.distanceTo(carPos) < HORN_VEHICLES_M);
         // 第54条第2項 ただし書: where 警笛鳴らせ asks for it (src/rules/street/horn.ts) it is the law's.
         const isRequired = rules.rule<HornRule>("horn")?.isRequired(now) ?? false;
         if (!isDanger && !isRequired)
-          book(VIOLATIONS.hornMisuse, now, 30000, inJapanese("violationDetail.horn"));
+          book(VIOLATIONS.hornMisuse, now, HORN_COOLDOWN_MS, inJapanese("violationDetail.horn"));
       }
 
       // Waiting while someone walks across in front: they may thank the driver (once each).
@@ -5578,7 +5718,8 @@ async function main(): Promise<void> {
     // On a deck the street below is not where the car stands: no 監視員 there (第75条の8 is P6's).
     // carOnDeck: the 10 Hz deck check (no second search of every segment each frame).
     const isUpOnDeck = carOnDeck;
-    const carHit = roadGraph && !isUpOnDeck ? roadGraph.nearest(carPos, 15, isSurfaceStreet) : null;
+    const carHit =
+      roadGraph && !isUpOnDeck ? roadGraph.nearest(carPos, PARKED_ROAD_M, isSurfaceStreet) : null;
     const isOnCarriageway = carHit !== null && Math.abs(carHit.lateral) < carHit.seg.line.width / 2;
     const place = isOnCarriageway && carHit ? parkingPlace(carHit) : null;
     // Riding a taxi away from the car leaves it just as abandoned as walking off.
@@ -5586,7 +5727,7 @@ async function main(): Promise<void> {
     const isAbandoned =
       !isInCar &&
       place !== null &&
-      focus.distanceTo(carPos) > 5 &&
+      focus.distanceTo(carPos) > LEFT_CAR_M &&
       !emergency.active &&
       !ticket.visible &&
       !godMode.on;
@@ -5603,8 +5744,8 @@ async function main(): Promise<void> {
       pendingParking = place === "noStopping" ? VIOLATIONS.parkingNoStop : VIOLATIONS.parking;
       const isNoStopping = place === "noStopping";
       stamps.stamp(
-        "確認標章",
-        isNoStopping ? "駐停車禁止場所" : "駐車禁止場所",
+        STAMP_WORDS.parkingTag,
+        isNoStopping ? STAMP_WORDS.noStopping : STAMP_WORDS.noParking,
         false,
         inPlayersWords(isNoStopping ? "stamp.reading.noStopping" : "stamp.reading.noParking"),
       );
@@ -5615,8 +5756,8 @@ async function main(): Promise<void> {
 
     // Working the phone while the car moves (in its holder it is fine); emergency calls to rescue
     // the injured are exempt.
-    if (isInCar && phone.isInUse(now) && Math.abs(speed) > 5 && !emergency.active) {
-      book(VIOLATIONS.phone, now, 30000);
+    if (isInCar && phone.isInUse(now) && Math.abs(speed) > PHONE_KMH && !emergency.active) {
+      book(VIOLATIONS.phone, now, PHONE_COOLDOWN_MS);
     }
     // Tokyo's environmental ordinance: switch the engine off when stopped for a while.
     // Not under the loading screen, which holds the car: its 20 s ran out there and the engine went off
@@ -5957,10 +6098,13 @@ async function main(): Promise<void> {
       size.y,
     );
     if (isDrawn) {
-      placeFlare();
+      placeLights();
       // The world and the street; from the driver's seat, the wipers, the interior and the glass too.
       cockpit.render(composer, renderer, scene, camera);
       composer.present();
+      // The review counts presented frames (scripts/qa/views.ts waitDrawn): WebGPU's renderer.info
+      // keeps no frame number, so the review could not tell a fresh frame from the title screen's.
+      presentedFrames++;
       // Same task as the present: the canvas still holds the frame for the grabs below.
       takeShots();
     }
@@ -6036,7 +6180,9 @@ async function main(): Promise<void> {
   const takeShots = () => {
     if (pendingShots.length === 0) return;
     const records = pendingShots.splice(0);
-    const grabbing = perf.time("screen.grab", () => darkroom.grab(renderer.domElement, 480, 270, 0.7));
+    const grabbing = perf.time("screen.grab", () =>
+      darkroom.grab(renderer.domElement, SHOT_WIDTH, SHOT_HEIGHT, SHOT_QUALITY),
+    );
     void (darkroom.inline ? grabbing : perf.span("screen.encode", grabbing))
       .then((url) => {
         if (!url) return;
@@ -6113,7 +6259,7 @@ async function main(): Promise<void> {
     const carPos = vehicle.position();
     // Every violation is stamped as it happens, caught or not: the seal says what the driver did;
     // whether anyone saw it is the notice's line (and the ticket's, later).
-    stamps.stamp("違反", shortLabel(booked.label), false, stampReading(booked.label));
+    stamps.stamp(STAMP_WORDS.violation, shortLabel(booked.label), false, stampReading(booked.label));
     input.pad.rumble("stamp");
     perf.time("violation.pursuit", () => pursuitDirector.onViolation(booked));
     perf.time("violation.police", () => {
@@ -6381,13 +6527,9 @@ async function main(): Promise<void> {
    * `police` is the one dealing with the player now (pursuing or ticketing), else the nearest.
    */
   const patrols: PolicePatrol[] = [];
-  const MAX_PATROLS = 3;
   let police: PolicePatrol | null = null;
-  let policeDueAt = gameNow() + 15000;
-  const patrolKind = (): PatrolKind => {
-    const r = Math.random();
-    return r < 0.5 ? "patrol" : r < 0.8 ? "shirobai" : "unmarked";
-  };
+  let policeDueAt = gameNow() + PATROL_FIRST_MS;
+  const patrolKind = (): PatrolKind => drawPatrolKind(Math.random());
   /**
    * The loudspeaker on the patrol car: from the car with the on-device voice, else only its level.
    * The on-device engine uses the player's language, including the translated loudspeaker line.
@@ -6407,7 +6549,7 @@ async function main(): Promise<void> {
   ) => {
     const hasSpatialVoice = voice.enabled && from !== null;
     if (hasSpatialVoice) {
-      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style));
+      voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(from, style), i18n.getLocale(), "yamato");
       const isJapanese = i18n.getLocale() === "ja";
       const isShownElsewhere = style === "voice";
       if (!isJapanese && !isShownElsewhere)
@@ -6417,8 +6559,8 @@ async function main(): Promise<void> {
     if (audio.muted) return;
     const u = localUtterance(i18n.t(key, params));
     if (!u) return;
-    u.rate = 0.95;
-    u.pitch = 0.8;
+    u.rate = SPEECH_FALLBACK.rate;
+    u.pitch = SPEECH_FALLBACK.pitch;
     // speechSynthesis cannot be routed through WebAudio: only its volume follows the distance.
     u.volume = from ? audio.spatial.loudnessAt(from.position, style) : 1;
     speechSynthesis.speak(u);
@@ -6485,20 +6627,20 @@ async function main(): Promise<void> {
     const focus = focusPos();
     if (patrols.length < MAX_PATROLS && now > policeDueAt) {
       spawnPatrol(patrolKind(), focus);
-      policeDueAt = now + 12000;
+      policeDueAt = now + PATROL_EVERY_MS;
     }
     // Out of the area: it goes off duty here and another comes by later. A unit sent off after a
     // stop that is still beside the car 8 s later (blocked behind it, no way out) goes off duty once
     // out of view, or after 20 s whatever: it must not stand there into the next pursuit.
     const isLingering = (u: PolicePatrol) =>
       u.releasedAt !== null &&
-      now - u.releasedAt > 8000 &&
-      u.position.distanceTo(focus) < 60 &&
-      (!isSeen(u.position) || now - u.releasedAt > 20000);
+      now - u.releasedAt > LINGER.afterMs &&
+      u.position.distanceTo(focus) < LINGER.nearM &&
+      (!isSeen(u.position) || now - u.releasedAt > LINGER.maxMs);
     const isOffDuty = (u: PolicePatrol) =>
       u.state !== "pursuing" &&
       u.state !== "ticketing" &&
-      (u.routeUnavailable || u.position.distanceTo(focus) > 1100 || isLingering(u));
+      (u.routeUnavailable || u.position.distanceTo(focus) > OFF_DUTY_M || isLingering(u));
     for (const unit of patrols.filter(isOffDuty)) {
       unit.dispose();
       patrols.splice(patrols.indexOf(unit), 1);
@@ -6561,7 +6703,7 @@ async function main(): Promise<void> {
         );
         if (fled) {
           p.seen.push(fled);
-          stamps.stamp("違反", shortLabel(fled.label), false, stampReading(fled.label));
+          stamps.stamp(STAMP_WORDS.violation, shortLabel(fled.label), false, stampReading(fled.label));
         }
       }
       for (const r of p.seen) law.notice(r, "patrol");
@@ -6579,10 +6721,16 @@ async function main(): Promise<void> {
   i18n.onLocaleChange(() => pursuitScene.relabel());
   /** The driver's accelerator this frame (pressed while boxed in tells that from stopping). */
   let playerThrottle = 0;
+  /** How far (m) from the car the street a pull-over is judged on may lie. */
+  const STOP_SITE_REACH_M = 15;
+  /** The night factor past which the pursuit is at night (the helicopter's searchlight, the 検問's lamps). */
+  const PURSUIT_NIGHT_FACTOR = 0.35;
+  /** The police radio's line through speechSynthesis (no spatial voice): a little quicker and quieter. */
+  const RADIO_FALLBACK = { rate: 1.1, volume: 0.6 } as const;
   /** Where the car stands, for judging a pull-over (第44条's places, the kerb, the lane). */
   const stopSite = (): StopSite => {
     const p = vehicle.position();
-    const hit = roadGraph?.nearest(p, 15, isSurfaceStreet) ?? null;
+    const hit = roadGraph?.nearest(p, STOP_SITE_REACH_M, isSurfaceStreet) ?? null;
     const none = { junction: false, crossing: false, noStopping: false, kerbGap: Infinity, rightLane: false };
     if (!hit) return none;
     const { junction, crossing, posted } = noStoppingAt(hit);
@@ -6614,10 +6762,10 @@ async function main(): Promise<void> {
   const spawnPatrol = (kind: PatrolKind, near: Vector3): PolicePatrol | null => {
     const tw = taxiWorld();
     if (!tw || !roadGraph) return null;
-    for (let attempt = 0; attempt < 4; attempt++) {
+    for (let attempt = 0; attempt < SPAWN_TRIES; attempt++) {
       const unit = new PolicePatrol(scene, world, (x, z) => groundY(x, z), gameNow, kind);
       // Disposed in the same frame, before the physics steps, when the spot is taken.
-      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, 8, unit);
+      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, SPAWN_CLEAR_M, unit);
       if (isPlaced) {
         patrols.push(unit);
         return unit;
@@ -6662,7 +6810,7 @@ async function main(): Promise<void> {
       traffic.positions().filter((q) => q.distanceTo(p) < r).length,
     groundAt: (x, z) => groundY(x, z),
     sight: (from, to) => lineOfSight(from, to),
-    night: () => env.nightFactor > 0.35,
+    night: () => env.nightFactor > PURSUIT_NIGHT_FACTOR,
     month: () => tokyoDate(env.now()).m,
     place: () => [wardName === "—" ? "" : wardName, townName].filter(Boolean).join(" "),
     graph: () => roadGraph,
@@ -6700,13 +6848,18 @@ async function main(): Promise<void> {
     radioVoice: (key, params) => {
       if (audio.muted) return;
       if (voice.enabled) {
-        voice.speak(i18n.t(key, params), audio.spatial.voiceFrom(vehicle.object, "loudspeaker"));
+        voice.speak(
+          i18n.t(key, params),
+          audio.spatial.voiceFrom(vehicle.object, "loudspeaker"),
+          i18n.getLocale(),
+          "yamato",
+        );
         return;
       }
       const u = localUtterance(i18n.t(key, params));
       if (!u) return;
-      u.rate = 1.1;
-      u.volume = 0.6;
+      u.rate = RADIO_FALLBACK.rate;
+      u.volume = RADIO_FALLBACK.volume;
       speechSynthesis.speak(u);
     },
     rotor: (on, anchor) => audio.spatial.siren(pursuitScene.heli, on, anchor, "rotor"),
@@ -6768,20 +6921,19 @@ async function main(): Promise<void> {
       if (ids.length < 3) return false;
       const sideEdge = Math.max(...ids.map((id) => roadGraph?.segments[id].line.width ?? 0)) / 2;
       const fromNode = node === hit.seg.from ? hit.s : hit.seg.length - hit.s;
-      return fromNode < sideEdge + 5;
+      return fromNode < sideEdge + NO_STOPPING_M;
     });
-    // A crosswalk is 4 m wide: its edges are 2 m either side of its centre.
     const crossing = (roadApplied?.crossings ?? []).some(
-      (c) => c.seg === hit.seg && Math.abs(c.s - hit.s) < 2 + 5,
+      (c) => c.seg === hit.seg && Math.abs(c.s - hit.s) < CROSSWALK_HALF_M + NO_STOPPING_M,
     );
-    return { junction, crossing, posted: inForce(65), inForce };
+    return { junction, crossing, posted: inForce(JARTIC.noStopping), inForce };
   };
   const parkingPlace = (hit: { seg: Segment; s: number }): "noStopping" | "noParking" | null => {
     const { junction, crossing, posted, inForce } = noStoppingAt(hit);
     if (junction || crossing || posted) return "noStopping";
     // 消火栓 within 5 m (第45条第1項第5号).
     const isNearHydrant = furniture.nearHydrant(vehicle.position());
-    return inForce(115) || isNearHydrant ? "noParking" : null;
+    return inForce(JARTIC.noParking) || isNearHydrant ? "noParking" : null;
   };
   const parkingDialog = $<HTMLDialogElement>("#parking-dialog");
   // The choice cannot be skipped with Esc: the sticker stays until one is made.
@@ -6806,8 +6958,8 @@ async function main(): Promise<void> {
     if (pendingParking) {
       const order = law.chargeOwner(pendingParking, gameNow());
       stamps.stamp(
-        "放置違反金",
-        `${(order.fine ?? 0).toLocaleString()}円`,
+        STAMP_WORDS.parkingFine,
+        `${(order.fine ?? 0).toLocaleString()}${STAMP_WORDS.yen}`,
         false,
         inPlayersWords("stamp.reading.parkingFine", { fine: formatNumber(order.fine ?? 0) }),
       );
@@ -7287,6 +7439,7 @@ async function main(): Promise<void> {
           clock: gameClockNow(),
           // People's feet and the strollers they push (0.8 m ahead of them).
           obstacles: pedestrians.obstaclePoints(),
+          walkersNear: (p: Vector3) => pedestrians.crosswalkWalkers(p, RULE_WALKERS_M),
           vehicles: driveVehicles(),
           isPavement: (x: number, z: number) => pavements.contains(x, z),
           laneUse: roadApplied?.laneUse ?? [],
@@ -7752,7 +7905,7 @@ async function main(): Promise<void> {
   /** The 処分 is carried out: the licence is handed in, points cleared, and it becomes 前歴. */
   const executeSanction = (sanction: ReturnType<typeof decideSanction>, withCourse: boolean) => {
     if (sanction.kind === "suspension") suspendedDays = sanction.days - (withCourse ? sanction.shortened : 0);
-    else if (sanction.kind === "revocation") suspendedDays = 365 * sanction.years;
+    else if (sanction.kind === "revocation") suspendedDays = DAYS_PER_YEAR * sanction.years;
     prior++;
     law.state.points = 0;
     law.state.suspended = suspendedDays > 0;
@@ -7883,7 +8036,7 @@ async function main(): Promise<void> {
     const known = new Set([...history.map((r) => r.id), ...law.state.log.map((r) => r.id)]);
     // Timed until the transaction is done (IndexedDB copies each record, screen JPEG and replay included).
     void perf.span("violations.save", saveViolations(changed, known.size));
-  }, 2000);
+  }, SAVE_INTERVAL_MS);
   /** Play a saved violation: rebuild its traffic and people and run it through the replay. */
   const playClip = (r: ViolationRecord) => {
     const clip = r.replay;
@@ -7943,7 +8096,7 @@ async function main(): Promise<void> {
         return true;
       }
       $<HTMLDialogElement>("#violations").close();
-      startReplay(Math.max(recorder.start, r.at - 6000));
+      startReplay(Math.max(recorder.start, r.at - REPLAY_LEAD_MS));
       return true;
     });
     const s = law.state;
@@ -8055,7 +8208,7 @@ async function main(): Promise<void> {
       const h = shape.halfExtents;
       const isCarSized = h.x > 0.6 && h.z > 1.5 && h.y < 1.6;
       if (isCarSized) return "vehicle";
-      const isThin = Math.min(h.x, h.z) < 0.4;
+      const isThin = Math.min(h.x, h.z) < POST_HALF_M;
       return isThin ? "pole" : "building";
     }
     const isPost = shape instanceof RAPIER.Cylinder || shape instanceof RAPIER.Capsule;
@@ -8191,13 +8344,13 @@ async function main(): Promise<void> {
     lastCrashAt = now;
     const bookAccident = (v: Violation, cooldownMs: number, detail?: string) =>
       book(v, now, cooldownMs, detail, { incidentKmh: kmh });
-    const careless = bookAccident(VIOLATIONS.safeDriving, 3000);
+    const careless = bookAccident(VIOLATIONS.safeDriving, ACCIDENT_COOLDOWN_MS);
     // A crash with the phone in hand is the 交通の危険 form of ながら運転 (6 points, no 反則金).
     if (phone.isInUse(now) && mode === "car")
       bookAccident(VIOLATIONS.phoneDanger, 30000, inJapanese("violationDetail.phoneCrash"));
     if (kind === "pedestrian") {
       // How badly they are hurt goes with the speed the blow gave them (Δv from both masses).
-      const injury = bookAccident(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), 3000);
+      const injury = bookAccident(injuryViolation(impact ? impact.dvOther * 3.6 : kmh), ACCIDENT_COOLDOWN_MS);
       // In a pursuit: 過失運転致傷 or 危険運転致傷 (自動車運転死傷処罰法), pursuitDirector.ts.
       pursuitDirector.onInjury(
         kmh,
@@ -8301,7 +8454,9 @@ async function main(): Promise<void> {
     const aheadText = ahead
       ? ahead.approach.kind === "signal"
         ? i18n.t("hud.signalAhead", { light: i18n.t(lightKey), m: aheadM })
-        : i18n.t("hud.stopAhead", { m: aheadM })
+        : ahead.approach.kind === "rail"
+          ? i18n.t("hud.railAhead", { m: aheadM })
+          : i18n.t("hud.stopAhead", { m: aheadM })
       : currentOneway
         ? i18n.t("hud.oneWay")
         : "";
@@ -8637,6 +8792,9 @@ async function main(): Promise<void> {
       : null;
     Object.assign(window, {
       __game: {
+        get presentedFrames() {
+          return presentedFrames;
+        },
         scene,
         camera,
         renderer,
@@ -8693,6 +8851,8 @@ async function main(): Promise<void> {
         rooftops,
         streetLights,
         utilityPoles,
+        // The railway viaducts and embankments (lastPlan / lastEmbankments: the QA's counts and probes).
+        railViaducts,
         signboards,
         streetTrees,
         orbis,
@@ -8729,6 +8889,21 @@ async function main(): Promise<void> {
             },
           // Every building the feet rule read since the start (scripts/qa/building-feet.ts).
           buildingFeet: () => buildings.feetSurvey(),
+          // 踏切 (levelCrossings.ts): hold every crossing in one phase of its cycle for a shot, or
+          // null to let them run (levelCrossingCycle.ts forceCrossingPhase), and the placed ones.
+          crossings: {
+            force: (phase: CrossingPhase | null) => forceCrossingPhase(phase),
+            placed: () =>
+              control.levelCrossings.map((c) => ({
+                id: c.id,
+                kind: c.kind,
+                signalled: c.signalled,
+                tracks: c.tracks.length,
+                stops: c.stops.length,
+                state: control.crossingStateOf(c),
+                at: frame.toGeodetic(c.centre),
+              })),
+          },
           openTicket,
           endDay,
           flashScreen,
@@ -8738,7 +8913,7 @@ async function main(): Promise<void> {
           perf: debugPerf,
           // The sign face pools (layers in use, MB) and the lamps the faces return (G3).
           signFaces: debugSignFaces,
-          // 標識の貫通のルール X1–X4 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
+          // 標識の貫通のルール X1–X8 (src/world/signClash, scripts/qa/signClashes.ts) over the signs
           // standing now: the decks everywhere, the buildings within `radius` of the car (their
           // colliders stand within BUILDING_COLLIDER_RADIUS of it; a margin for the tiles' spheres).
           signClashes: (radius = BUILDING_COLLIDER_RADIUS - 60) =>
@@ -8750,9 +8925,14 @@ async function main(): Promise<void> {
                 ...(expresswaySigns?.debugClashParts() ?? []),
                 ...control.debugClashParts(),
                 ...streetLights.debugClashParts(),
+                ...utilityPoles.debugClashParts(),
+                ...streetTrees.debugClashParts(vehicle.position()),
+                ...kerbside.debugClashParts(),
               ],
               decks: roadGraph ? new DeckOverhead(roadGraph) : null,
               mouths: control.crosswalkMouths,
+              streets: roadGraph ? { graph: roadGraph, kerb: control.kerb } : null,
+              railSlabsAt: (x, z) => railViaducts.slabsAt(x, z),
               world,
               colliders: buildings.tileColliders(),
               frame,

@@ -119,18 +119,10 @@ export class DataTexture extends Texture {
 }
 export class DataArrayTexture extends DataTexture {
   readonly isDataArrayTexture = true;
-  /** The layers written since the last upload (three's addLayerUpdate); the renderer uploads all. */
-  readonly layerUpdates = new Set<number>();
   declare image: Pixels & { depth: number; data: Uint8Array };
   constructor(data: Uint8Array, width: number, height: number, depth: number) {
     super(data, width, height);
     this.image = { data, width, height, depth };
-  }
-  addLayerUpdate(layer: number) {
-    this.layerUpdates.add(layer);
-  }
-  clearLayerUpdates() {
-    this.layerUpdates.clear();
   }
 }
 /** A 3D texture of RGBA texels: half floats in a Uint16Array (type HalfFloatType) or bytes. */
@@ -166,12 +158,15 @@ type TargetOptions = {
   minFilter?: number;
   magFilter?: number;
   format?: number;
+  readsDepth?: boolean;
 };
 export class RenderTarget extends Resource {
   readonly texture: Texture;
 
   readonly samples: number;
   readonly depthBuffer: boolean;
+  /** Whether a shader may read its depth (shader.ts DepthNode). */
+  readonly readsDepth: boolean;
   constructor(
     public width: number,
     public height: number,
@@ -180,6 +175,7 @@ export class RenderTarget extends Resource {
     super();
     this.samples = opts.samples ?? 1;
     this.depthBuffer = opts.depthBuffer ?? true;
+    this.readsDepth = opts.readsDepth ?? false;
     this.texture = new FramebufferTexture(width, height);
     this.texture.target = this;
     this.texture.type = opts.type ?? UnsignedByteType;
@@ -290,10 +286,10 @@ export class Material extends Resource {
   opacityNode: Node | null = null;
   /** Where the shadow pass places the vertex (null: positionNode). */
   castShadowPositionNode: Node | null = null;
-  /** three draws a transparent two-sided material in two passes unless set; here always one. */
-  forceSinglePass = false;
   /** false: the surface takes no specular light (direct or reflected), only diffuse. */
   specularLit = true;
+  /** false: its reflections stay the sky's, and world/streetMirror.ts puts no street in them. */
+  mirrorsStreet = true;
   constructor(opts: MeshStandardNodeMaterialParameters = {}) {
     super();
     const { color, emissive, ...other } = opts;

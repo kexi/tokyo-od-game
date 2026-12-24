@@ -162,19 +162,21 @@ describe("fitting the streets to PLATEAU's carriageway (plateauRoads.ts)", () =>
     const plain = gameStreetGraph(roadsOf(tileData(tile)), noXw, place, tileData(tile)).graph;
     const fitted = gameStreetGraph(roadsOf(tileData(tile)), noXw, place, tileData(tile), roads).graph;
     const rulesOf = (seg: Segment) =>
-      JSON.stringify([
-        seg.onewayRule,
-        seg.limit,
-        seg.limitKind,
-        seg.rules,
-        seg.closures,
-        seg.lanes,
-        seg.noOvertake,
-      ]);
+      JSON.stringify([seg.onewayRule, seg.limit, seg.limitKind, seg.rules, seg.closures, seg.noOvertake]);
     expect(fitted.segments.filter((seg) => Math.abs(seg.plateau?.shift ?? 0) > 0.3).length).toBeGreaterThan(
       5,
     );
     expect(fitted.segments.map(rulesOf)).toEqual(plain.segments.map(rulesOf));
+    // The lanes too, but where no data gives a count: there PLATEAU's carriageway may hold more
+    // (laneChange.ts countedInPlateau; here one carriageway of a divided road, one-way since 2026-12-23).
+    for (const [i, seg] of fitted.segments.entries()) {
+      const before = plain.segments[i];
+      const isCountedInPlateau = seg.section?.basis === "plateau";
+      if (isCountedInPlateau) {
+        expect(before.section?.basis).toBe("width");
+        expect(seg.lanes).toBeGreaterThan(before.lanes);
+      } else expect(seg.lanes).toBe(before.lanes);
+    }
     // 30 s, not the 5 s default: the 丸の内 fixture's whole fit takes 2.3 s alone on main and 3.5 s here
     // (vitest inlines src/gpu, so every Vector3 goes through its module runner, where three was
     // external), and 5.6 s on a busy CI runner.

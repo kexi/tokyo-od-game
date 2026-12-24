@@ -118,10 +118,16 @@
             "help",
             "settings",
             "credits",
+            "notes",
             "minimap",
             "replay",
             "stats",
             "newDay",
+            "course",
+            "review",
+            "replayRecord",
+            "ticket",
+            "choose",
             "medical",
             "police",
             "appear",
@@ -132,13 +138,19 @@
             "select",
             "hud",
             "ground",
+            "elevation",
             "resetView",
             "paint",
             "traffic",
             "rules",
             "layout",
+            "graphics",
+            "graphicsPreset",
+            "graphicsItem",
             "bloom",
             "blur",
+            "flare",
+            "farLights",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -148,7 +160,9 @@
             "mapHere",
             "setDestination",
             "warpHere",
-            "rainGlass"
+            "expressway",
+            "rainGlass",
+            "toolbar"
           ]
         },
         "index": {
@@ -265,11 +279,19 @@
         "traffic": {
           "type": "boolean"
         },
+        "police": {
+          "description": "Patrols come by (Police.hpp): on by default on the desktop, off in a new API session. false takes every unit off at once.",
+          "type": "boolean"
+        },
         "rules": {
           "type": "boolean"
         },
         "weather": {
           "enum": ["clear", "drizzle", "rain"]
+        },
+        "ground": {
+          "enum": ["none", "photo", "plateau", "pattern"],
+          "description": "The aerial photo on the city's ground (地面: the Web's F2 / 2): none (the API's default: the paving alone), GSI's 全国最新写真 (photo) or PLATEAU's オルソ画像 2023 (plateau), fetched through the session's stream (--live or --tiles; without one nothing is fetched), or a made-up pattern for checks without the network. Fetched before each capture, round its eye"
         },
         "time": {
           "enum": ["morning", "day", "dusk", "night"],
@@ -286,15 +308,35 @@
           "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
           "description": "Day in Japan, YYYY-MM-DD; the weekday follows from it. Default 2026-06-15 (a Monday)"
         },
+        "tideM": {
+          "type": ["number", "null"],
+          "minimum": -1.5,
+          "maximum": 1.5,
+          "description": "Tide in metres above the mean water level, held until null. The API never downloads the JMA tide table, so without it the water is at the mean"
+        },
         "camera": {
           "enum": ["chase", "cockpit", "hood", "overhead", "far"]
         },
         "hud": {
           "type": "boolean"
         },
+        "orbisFlash": {
+          "type": "object",
+          "description": "Fire lane `lane`'s strobe of the オービス `siteId` (state.orbis, inspect orbis) and the screen's burst, recording nothing: the Web's flash() staged for a picture. step then moves it on (white for the first fifth of 0.42 s, then red fading). unknown_orbis when the City has no such device or lane",
+          "properties": {
+            "siteId": { "type": "integer" },
+            "lane": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["siteId", "lane"],
+          "additionalProperties": false
+        },
+        "toolbar": {
+          "type": "boolean",
+          "description": "設定 › ツールバー: the buttons down the right of the HUD (state.toolbar). Hidden from the driver's seat whatever it is"
+        },
         "rainGlass": {
           "type": "boolean",
-          "description": "Raindrops on the windshield (the Web's フロントガラスの雨粒). Switching it off dries the glass on the next tick"
+          "description": "Raindrops on the windshield: the 画質 row rainGlass (graphics rainGlass on/off) under its earlier name. Switching it off dries the glass on the next tick"
         },
         "charm": {
           "enum": ["none", "plush", "omamori", "both"],
@@ -328,11 +370,26 @@
         },
         "bloom": {
           "enum": ["high", "low", "off"],
-          "description": "画質 › 光のにじみ (the Web's graphics.ts row). The desktop default is the Web's high preset"
+          "description": "画質 › 光のにじみ: the 画質 row bloom (graphics bloom) under its earlier name. The desktop default is the Web's high preset"
         },
         "motionBlur": {
           "enum": ["strong", "light", "off"],
           "description": "画質 › ブラー（速度と旋回） (the Web's graphics.ts row). The desktop default is the Web's high preset"
+        },
+        "lensFlare": {
+          "enum": ["on", "off"],
+          "description": "画質 › レンズフレア (the Web's graphics.ts row): the sun's ghosts, halo and starburst, and the lamps' ghosts at night. The desktop default is the Web's high preset"
+        },
+        "farLights": {
+          "enum": ["full", "simple", "off"],
+          "description": "画質 › 遠くの車の光（夜） (the Web's graphics.ts row): out to 8 km, to 3.5 km, or none. The desktop default is the Web's high preset"
+        },
+        "graphics": {
+          "type": "object",
+          "description": "画質: preset (ultra, high, medium, low) first, then each row named (resolution: 2.25, 2, 1.5, 1, 0.75 of 1280 × 720; shadows: 4096, 2048, 1024, off; reflections: high, low, off; bloom: high, low, off; windows: rooms, lit, flat; wetRoads: full, simple, off; rainGlass: on, off; traffic: many, normal, few, spawning the traffic again at once when it is on; antialias: on, off, applied by the next renderer made: the next capture without a window, the next launch with one). The values come from graphics.ts at build time, so an unknown key or value fails at run time with unknown_graphics",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       },
       "required": ["op"],
@@ -355,7 +412,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -370,7 +427,7 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
         },
         "bearing": {
           "type": "number",
@@ -382,6 +439,23 @@
           "enum": ["ground", "underpass", "expressway"],
           "default": "ground",
           "description": "Select the ground road, a lower road or an expressway when several roads overlap."
+        },
+        "spot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A named place of the expressway (help expresswaySpots): an exit or a route lands on its deck, an entrance on the street before its ramp (else on the ramp). layer and bearing are not used."
+        },
+        "direct": {
+          "type": "boolean",
+          "default": false,
+          "description": "With spot: onto the deck itself, an entrance's too (都市高速へ)."
+        },
+        "speedKmh": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 150,
+          "description": "Land already moving forward at this speed (km/h): a run past a オービス or a speed rule without the straight road a standing start needs. Pedals, as after any warp, are released."
         }
       },
       "required": ["op"],
@@ -389,6 +463,9 @@
       "oneOf": [
         {
           "required": ["placeId"]
+        },
+        {
+          "required": ["spot"]
         },
         {
           "required": ["start"]
@@ -402,7 +479,8 @@
       ],
       "dependencies": {
         "lat": ["lon"],
-        "lon": ["lat"]
+        "lon": ["lat"],
+        "direct": ["spot"]
       }
     },
     {
@@ -422,7 +500,7 @@
         "start": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 8
+          "maximum": 9
         },
         "query": {
           "type": "string",
@@ -437,7 +515,13 @@
         "lon": {
           "type": "number",
           "minimum": 139.45,
-          "maximum": 140.05
+          "maximum": 140.25
+        },
+        "spot": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "A named place of the expressway (help expresswaySpots): the route ends on its deck, not on a street passing under it."
         }
       },
       "required": ["op"],
@@ -445,6 +529,9 @@
       "oneOf": [
         {
           "required": ["placeId"]
+        },
+        {
+          "required": ["spot"]
         },
         {
           "required": ["start"]
@@ -520,9 +607,29 @@
           "type": "boolean",
           "description": "Measure street posts, direction signs, tactile paving and kerbside objects in the current region."
         },
+        "poleSites": {
+          "type": "boolean",
+          "description": "Add every planned 電柱 and every station left without one to streetAudit.poles (sites, bare), to compare two Cities pole by pole."
+        },
+        "signSites": {
+          "type": "boolean",
+          "description": "Add every 袖看板 within radius to townscape.signboards.sites, to compare two Cities sign by sign."
+        },
         "trees": {
           "type": "boolean",
           "description": "Count the street trees within radius and their leaves on the game's date, by LeafKind."
+        },
+        "entranceAudit": {
+          "type": "boolean",
+          "description": "List what stands at each 都市高速 entrance of the loaded region: the checks, the boards and the ETC gate, nearest first."
+        },
+        "orbis": {
+          "type": "boolean",
+          "description": "List the オービス the City placed and their 予告看板, nearest first: within radius when it is given, else all of them (at most limit of each)."
+        },
+        "water": {
+          "type": "boolean",
+          "description": "Describe the nearest water within radius: its mean level, share of the tide, spring high water and surface at the game's tide."
         },
         "furnitureKind": {
           "enum": [
@@ -821,6 +928,65 @@
       },
       "required": ["op"],
       "additionalProperties": false
+    },
+    {
+      "description": "A police unit put on the player's lane for a check or a capture (spawn), a violation a unit that sees the car witnesses (witness), the pursuit jumped on (advance) or ended (end), the identification after a getaway brought on (identify), or every unit taken off (clear).",
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/definitions/id"
+        },
+        "op": {
+          "enum": ["police"]
+        },
+        "spawn": {
+          "description": "The unit: パトカー, 覆面パトカー or 白バイ.",
+          "enum": ["patrol", "unmarked", "shirobai"]
+        },
+        "behindM": {
+          "description": "Metres behind the player's car along its lane (30 when neither this nor aheadM is given).",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "aheadM": {
+          "description": "Metres ahead of the player's car along its lane.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 200
+        },
+        "lights": {
+          "description": "Its 赤色の警光灯 flashing whatever it does (for captures).",
+          "type": "boolean"
+        },
+        "clear": {
+          "description": "Every unit and its car gone.",
+          "const": true
+        },
+        "witness": {
+          "description": "A VIOLATIONS key of src/game/traffic.ts: a unit that sees the car witnesses it, booked as play books it (police_no_witness when none sees the car or the police are off).",
+          "type": "string"
+        },
+        "advance": {
+          "description": "Seconds the pursuit jumps on as if the driver had fled that long, the stop check held DEBUG_HOLD_S (pursuitDirector.debugAdvance); police_no_pursuit without one.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 600
+        },
+        "end": {
+          "description": "The pursuit ended now this way (pursuitDirector.debugEnd); police_no_pursuit without one.",
+          "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
+        },
+        "identify": {
+          "description": "The wait for the identification after a getaway run out now: the driver is named on the next step (pursuitDirector.debugIdentifyNow); police_no_identify without one.",
+          "const": true
+        }
+      },
+      "required": ["op"],
+      "additionalProperties": false,
+      "not": {
+        "required": ["behindM", "aheadM"]
+      }
     }
   ]
 }

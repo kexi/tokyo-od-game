@@ -1,4 +1,5 @@
 #include "Seasons.hpp"
+#include <cctype>
 #include <cstdio>
 #include <regex>
 
@@ -36,8 +37,13 @@ Leaves leavesOn(Leaf kind, float day, float look) {
     const double own = (fraction(double(look) * trees::ownDaysStride) - .5) * 2 * trees::ownDays;
     const double now = std::fmod(std::fmod(double(day) + own, year) + year, year);
     const auto dayOf = [](const Key& key) { return double(dayOfYear(key.month, key.day)); };
-    // The keys begin in spring: the last of them may lie after the new year.
-    const auto since = [&](double from, double to) { return std::fmod(to - from + year, year); };
+    // The keys begin in spring: the last of them may lie after the new year. Why not std::fmod as
+    // the Web's %: to - from + year lies in [0, 2 years), where taking a year off once is exact
+    // (Sterbenz), and fmod was most of the time spent working out every tree's leaves for a new day.
+    const auto since = [&](double from, double to) {
+        const double v = to - from + year;
+        return v >= year ? v - year : v;
+    };
     size_t from = keys.size() - 1;
     for (size_t i = 0; i < keys.size(); ++i) {
         const double a = dayOf(keys[i]), b = dayOf(keys[(i + 1) % keys.size()]);
@@ -53,6 +59,9 @@ Leaves leavesOn(Leaf kind, float day, float look) {
     const auto first = colourOf(a, look), second = colourOf(b, look);
     return {first + (second - first) * float(t), float(a.leaves + (b.leaves - a.leaves) * t)};
 }
+float ownShade(float look) {
+    return float(1 + (fraction(double(look) * trees::ownShadeStride) - .5) * 2 * trees::barkSpread);
+}
 KindOf treeKindOf(std::string_view species) {
     const auto& compiled = patterns();
     for (size_t i = 0; i < compiled.size(); ++i) {
@@ -67,7 +76,7 @@ KindOf treeKindOf(std::string_view species) {
     }
     return {TreeKind{trees::otherForm, trees::otherLeaf}, false};
 }
-std::optional<TreeKind> addedKind(float draw) {
+AddedRow addedRow(double draw) {
     static const auto kinds = [] {
         std::array<std::optional<TreeKind>, std::size(trees::addedSpecies)> out;
         for (size_t i = 0; i < out.size(); ++i)
@@ -77,23 +86,76 @@ std::optional<TreeKind> addedKind(float draw) {
     double total = 0;
     for (const auto& added : trees::addedSpecies)
         total += added.weight;
-    double left = double(draw) * total;
+    double left = draw * total;
+    size_t chosen = 0;
     for (size_t i = 0; i < kinds.size(); ++i) {
         left -= trees::addedSpecies[i].weight;
-        if (left < 0)
-            return kinds[i];
+        if (left < 0) {
+            chosen = i;
+            break;
+        }
     }
-    return kinds.front();
+    const auto& row = trees::addedSpecies[chosen];
+    return {kinds[chosen], float(row.height), float(row.spread)};
+}
+Scale treeScale(Form form, float height, float spread) {
+    const auto& spec = trees::formSpecs[size_t(form)];
+    const float up = height / float(spec.height);
+    const float across = std::min(up * float(trees::stretchMost),
+                                  std::max(up * float(trees::stretchLeast), spread / float(spec.spread)));
+    return {across, up};
+}
+string treeNode(Form form, int level) {
+    string name = trees::formNames[size_t(form)];
+    name.front() = char(std::toupper(uint8_t(name.front())));
+    return name + std::to_string(level);
+}
+string addedStreet(Point middle, int guideClass) {
+    const auto [lon, lat] = unproject(middle);
+    const size_t kind = guideClass == 0 || guideClass == 1 ? size_t(guideClass) : 2;
+    // As Math.round: a half goes up. Why not std::round: it takes a negative half away from zero.
+    const auto cell = [](double v, double width) { return (long long)std::floor(v / width + .5); };
+    char text[64];
+    std::snprintf(text, sizeof text, "%s:%lld,%lld", trees::roadKinds[kind], cell(lon, trees::streetGridLon),
+                  cell(lat, trees::streetGridLat));
+    return text;
+}
+double textSeed(std::string_view utf8) {
+    uint32_t h = 0x811c9dc5u;
+    const auto mix = [&](uint32_t unit) { h = (h ^ unit) * 0x01000193u; };
+    for (size_t i = 0; i < utf8.size();) {
+        const auto lead = uint8_t(utf8[i]);
+        const int extra = lead < 0x80 ? 0 : lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+        uint32_t code = extra == 0 ? lead : lead & (0x3fu >> extra);
+        for (int k = 1; k <= extra && i + size_t(k) < utf8.size(); ++k)
+            code = (code << 6) | (uint8_t(utf8[i + size_t(k)]) & 0x3fu);
+        i += size_t(extra) + 1;
+        // Past the basic plane JS strings hold a surrogate pair, and charCodeAt reads its halves.
+        const bool paired = code >= 0x10000;
+        if (!paired) {
+            mix(code);
+            continue;
+        }
+        mix(0xd800 + ((code - 0x10000) >> 10));
+        mix(0xdc00 + ((code - 0x10000) & 0x3ff));
+    }
+    return double(h ^ (h >> 15)) / 4294967296.0;
 }
 const char* nameOf(Leaf leaf) {
     return trees::leafNames[size_t(leaf)];
 }
 F3 linearOf(unsigned hex) {
-    const auto channel = [&](int shift) {
-        const double v = double((hex >> shift) & 255) / 255;
-        return float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
-    };
-    return {channel(16), channel(8), channel(0)};
+    // Per byte, once: a new day colours every tree in the scene (TreeDresses), two keys apiece, and the
+    // pow of each channel was most of its time.
+    static const auto table = [] {
+        std::array<float, 256> out{};
+        for (size_t i = 0; i < out.size(); ++i) {
+            const double v = double(i) / 255;
+            out[i] = float(v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4));
+        }
+        return out;
+    }();
+    return {table[(hex >> 16) & 255], table[(hex >> 8) & 255], table[hex & 255]};
 }
 string hexOf(F3 linear) {
     const auto encode = [](float v) {

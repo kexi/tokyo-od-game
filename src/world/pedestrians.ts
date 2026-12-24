@@ -12,9 +12,8 @@ import {
   holdFootDown,
   mountRider,
   rideBicycle,
-  RIDER_LIMBS,
+  reachFor,
   setBicycleLamps,
-  solveArm,
   steeredGrip,
   type BicycleModel,
   type BicycleVariant,
@@ -28,6 +27,9 @@ import {
   type HumanColors,
   type HumanModel,
 } from "./human";
+import type { CrosswalkWalker } from "./crosswalkYield";
+import { phasePerMetre } from "./gait";
+import { isFemaleId } from "./humanLook";
 import type { Segment } from "./roads";
 import { isRiderComing, riderComingReach, type SidewalkNetwork, type Walk } from "./sidewalks";
 import {
@@ -54,8 +56,8 @@ import {
   createStroller,
   FRONT_WHEEL_RADIUS,
   hasStrollerModel,
-  PUSH_FOREARM,
-  PUSH_UPPER_ARM,
+  PUSH_HAND_X,
+  pushHand,
   REAR_WHEEL_RADIUS,
   STROLLER_BOX,
   strollerReach,
@@ -438,8 +440,12 @@ const TRIM_INTERVAL_S = 1;
  */
 export function pedestrianKg(id: number, heightScale: number): number {
   const h = (n: number) => Math.abs(Math.imul(id + 1, 2654435761 + n * 97) >>> 0);
-  const isFemale = (h(2) % GIVEN.length) % 2 === 0;
-  return personKg(AGES[h(3) % AGES.length], isFemale, heightScale);
+  return personKg(AGES[h(3) % AGES.length], isFemalePedestrian(id), heightScale);
+}
+
+/** Whether the person with this id has a girl's given name (GIVEN alternates girls' and boys'). */
+export function isFemalePedestrian(id: number): boolean {
+  return isFemaleId(id);
 }
 
 /** Deterministic profile from an id so the same NPC always has the same name and personality. */
@@ -760,6 +766,30 @@ export class Pedestrians {
   }
 
   /**
+   * The people crossing a street or waiting at its kerb to, within `reach` (m) of `near`, for 第38条
+   * (crosswalkYield.ts): the rule on the player's car and the self-driving one. Someone held by a red
+   * walk light is not waiting for the cars.
+   */
+  crosswalkWalkers(near: Vector3, reach: number): CrosswalkWalker[] {
+    const out: CrosswalkWalker[] = [];
+    for (const p of this.list) {
+      const leg = p.walk?.leg;
+      if (p.state !== "walk" || !leg || p.isWaitingForLight) continue;
+      const isWaiting = p.isWaitingToCross === true;
+      if (!isWaiting && leg.i !== leg.crossTo) continue;
+      const { position } = p.object;
+      if (Math.hypot(position.x - near.x, position.z - near.z) > reach) continue;
+      out.push({
+        key: p,
+        position,
+        forward: new Vector3(Math.sin(p.heading), 0, Math.cos(p.heading)),
+        state: isWaiting ? "waiting" : "crossing",
+      });
+    }
+    return out;
+  }
+
+  /**
    * Where the autopilot and the robotaxi must not drive (TaxiWorld.obstacles): everyone's feet, and the
    * centre of each stroller (0.8 m in front of whoever pushes it, or where it was left standing).
    * People talking are left out, as before (the player stands with them).
@@ -967,7 +997,7 @@ export class Pedestrians {
   addCasualty(c: Casualty): Pedestrian {
     const profile = profileFor(c.profileId);
     // Height 1: a roadway rider's (the riding pose's skeleton, bicycleModel.ts mountRider).
-    const model = c.human ?? createHuman(c.colors, 1, c.profileId);
+    const model = c.human ?? createHuman(c.colors, 1, c.profileId, { rides: true });
     const object = new Group();
     object.position.copy(c.at);
     object.add(model.root);
@@ -1361,7 +1391,7 @@ export class Pedestrians {
     }
 
     p.object.rotation.set(0, p.heading, 0);
-    p.phase += dt * speed * 4.2;
+    p.phase += dt * speed * phasePerMetre(speed);
     if (bike) {
       // The walk may have come onto another street this frame (a corner's end): off or on the saddle
       // now, not a frame later.
@@ -1379,10 +1409,9 @@ export class Pedestrians {
    * rolled by the distance walked, the casters swivelled into the turn, and the stroller's centre.
    */
   private pushStroller(p: Pedestrian, ride: StrollerRide, moved: number, dt: number): void {
-    for (const k of [0, 1] as const) {
-      p.model.arms[k].rotation.set(PUSH_UPPER_ARM, 0, 0);
-      p.model.forearms[k].rotation.set(PUSH_FOREARM, 0, 0);
-    }
+    const hand = pushHand();
+    for (const k of [0, 1] as const)
+      reachFor(p.model, k, handle.set((k === 0 ? -1 : 1) * PUSH_HAND_X, hand.y, hand.z));
     const { model } = ride;
     for (const w of model.frontWheels) w.rotation.x += moved / FRONT_WHEEL_RADIUS;
     for (const w of model.rearWheels) w.rotation.x += moved / REAR_WHEEL_RADIUS;
@@ -1455,7 +1484,7 @@ export class Pedestrians {
         dt * STROLLER_DODGE_TURN.value,
       );
       p.object.rotation.set(0, p.heading, 0);
-      p.phase += dt * p.speed * 4.2;
+      p.phase += dt * p.speed * phasePerMetre(p.speed);
       animateHuman(p.model, p.phase, p.speed, false);
       return;
     }
@@ -1640,7 +1669,7 @@ export class Pedestrians {
     // The bike's riding pose was solved for the skeleton at height 1 (bicycleModel.ts mountRider).
     const height = isRider ? 1 : 0.92 + (profile.id % 7) * 0.025;
     const kg = pedestrianKg(profile.id, height);
-    const model = createHuman(colors, height, profile.id);
+    const model = createHuman(colors, height, profile.id, { rides: isRider });
     // How to build them again for a saved violation's replay (replayClip.ts).
     model.root.userData.replay = {
       type: "human",
@@ -2055,20 +2084,19 @@ function placeBikeEnds(p: Pedestrian, bike: PavementBike): void {
   rear.set(cx - sin * BIKE_HALF_LENGTH, origin.y, cz - cos * BIKE_HALF_LENGTH);
 }
 
+/** Scratch: where a hand holds the stroller's handle. */
+const handle = new Vector3();
+
 /**
  * Pushing: the hand on the bike's side on the handlebar's nearer grip (the right hand on the left grip
  * with the bike on their right, and the other way round), the arm solved as the rider's are
- * (bicycleModel.ts solveArm). The person stands at the group's origin, upright and at height 1; the
+ * (bicycleModel.ts reachFor). The person stands at the group's origin, upright and at height 1; the
  * bike PUSH_SIDE to that side. The other arm keeps the walk's swing.
  */
 function gripHandlebar(human: HumanModel, bike: BicycleModel, side: 1 | -1): void {
   const grip = steeredGrip(bike, side === -1 ? 1 : -1).add(bike.object.position);
-  const shoulder = new Vector3(side * RIDER_LIMBS.shoulderX, RIDER_LIMBS.shoulderY, 0);
-  const arm = solveArm(grip.sub(shoulder));
   // [right, left]: their right hand is on their −X side.
-  const k = side === -1 ? 0 : 1;
-  human.arms[k].rotation.set(arm.pitch, 0, arm.roll);
-  human.forearms[k].rotation.set(arm.elbow, 0, 0);
+  reachFor(human, side === -1 ? 0 : 1, grip);
 }
 
 /**

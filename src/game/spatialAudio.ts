@@ -1,3 +1,4 @@
+import { CROSSING_BELL } from "../world/levelCrossingAssumptions";
 import { Vector3, type Object3D, type PerspectiveCamera } from "../gpu";
 import type { VoiceFrom, VoiceOutput } from "../ai/tts";
 import { QUALITY } from "../device";
@@ -47,7 +48,8 @@ import {
  */
 
 /** "rotor": the police helicopter's blade slap overhead (pursuitScene.ts), on the same voices. */
-export type SirenKind = "ambulance" | "police" | "rotor";
+/** crossing: a 踏切's 警報音 (カンカン), struck tones from the crossing's middle (levelCrossings.ts). */
+export type SirenKind = "ambulance" | "police" | "rotor" | "crossing";
 export type VoiceStyle = "voice" | "loudspeaker";
 /** One car for the traffic hum: its scene object (identity and pose), speed (m/s), model kind. */
 export type CarVisitor = (object: Object3D, speed: number, kind: string | null) => void;
@@ -78,6 +80,19 @@ const LOOKAHEAD = 0.12; // s: crosswalk calls are scheduled this far ahead of th
 
 type Placement = { ref: number; rolloff: number; range: number };
 
+/**
+ * The speechSynthesis fallback for an officer's line (main.ts officerSay): its rate and pitch, and how
+ * much over the panner's level loudnessAt puts it (the browser's voice is quieter than the PCM ones).
+ */
+export const SPEECH_FALLBACK = { rate: 0.95, pitch: 0.8, boost: 1.6 } as const;
+
+/** パトカー 「ウー」: up from lowHz to highHz in riseS, back down to lowHz by cycleS (one cycle). */
+export const POLICE_SIREN = { lowHz: 450, highHz: 1200, riseS: 1.5, cycleS: 2.6 } as const;
+/** The low-pass on a siren's square wave, and on the rotor's (only its low thump gets through). */
+export const SIREN_CUTOFF_HZ = { tone: 2400, rotor: 260 } as const;
+/** The rotor's square wave (Hz): five blades at about 4.6 turns a second pass 23 times a second. */
+export const ROTOR_TONE_HZ = 23;
+
 // Street scale: refDistance is where the level is the nominal one, range where it is dropped.
 const PLACE = {
   siren: { ref: 20, rolloff: 0.8, range: 900 },
@@ -87,6 +102,8 @@ const PLACE = {
   loudspeaker: { ref: 8, rolloff: 0.8, range: 350 },
   crosswalk: { ref: 3, rolloff: 1, range: 70 },
   hum: { ref: 4, rolloff: 1.2, range: 150 },
+  // A 踏切's bell: heard down the street, gone a block or two away.
+  crossingBell: { ref: 6, rolloff: 1, range: 250 },
   // A speaker in the dashboard, 60 cm from the driver's ear.
   cabin: { ref: 0.6, rolloff: 1, range: 4 },
 } satisfies Record<string, Placement>;
@@ -106,6 +123,7 @@ const LEVEL = {
   loudspeaker: 2.2,
   crosswalk: 0.1,
   hum: 0.05,
+  crossingBell: 0.12,
 };
 
 /** Set an AudioParam toward `v` unless it is already (nearly) there: fewer automation events. */
@@ -240,6 +258,8 @@ type Siren = {
   kind: SirenKind;
   emitter: Emitter;
   osc: OscillatorNode;
+  /** A struck tone's envelope (the crossing's bell), null for the steady sirens. */
+  strike: GainNode | null;
   until: number;
   step: number;
   asked: number;
@@ -517,14 +537,20 @@ export class SpatialAudio {
       return;
     }
     const emitter = new Emitter(ctx, world, this.hrtf);
-    emitter.place(PLACE.siren, LEVEL.siren);
-    emitter.follow(anchor, 0, 1.0, 0.4);
-    const osc = new OscillatorNode(ctx, { type: "square" });
+    const isBell = kind === "crossing";
+    emitter.place(isBell ? PLACE.crossingBell : PLACE.siren, isBell ? LEVEL.crossingBell : LEVEL.siren);
+    emitter.follow(anchor, 0, isBell ? 0 : 1.0, isBell ? 0 : 0.4);
+    const osc = new OscillatorNode(ctx, { type: isBell ? "triangle" : "square" });
     // The rotor is a low thump (the blades passing), not a tone: only its low end gets through.
-    const lp = new BiquadFilterNode(ctx, { type: "lowpass", frequency: kind === "rotor" ? 260 : 2400 });
-    osc.connect(lp).connect(emitter.input);
+    const lp = new BiquadFilterNode(ctx, {
+      type: "lowpass",
+      frequency: kind === "rotor" ? SIREN_CUTOFF_HZ.rotor : SIREN_CUTOFF_HZ.tone,
+    });
+    const strike = isBell ? new GainNode(ctx, { gain: 0 }) : null;
+    if (strike) osc.connect(lp).connect(strike).connect(emitter.input);
+    else osc.connect(lp).connect(emitter.input);
     emitter.addDetune(osc.detune);
-    const siren: Siren = { kind, emitter, osc, until: ctx.currentTime, step: 0, asked: this.clock };
+    const siren: Siren = { kind, emitter, osc, strike, until: ctx.currentTime, step: 0, asked: this.clock };
     this.scheduleSiren(siren, ctx.currentTime);
     osc.start();
     this.sirens.set(key, siren);
@@ -597,7 +623,7 @@ export class SpatialAudio {
     const d = Math.hypot(p.x - l.x, p.y - l.y, p.z - l.z);
     if (d > place.range) return 0;
     const loss = this.inside ? dbToGain(cabinAcoustics(this.windowOpen).insulationDb) : 1;
-    return Math.min(1, inverseGain(d, place.ref, place.rolloff) * loss * 1.6);
+    return Math.min(1, inverseGain(d, place.ref, place.rolloff) * loss * SPEECH_FALLBACK.boost);
   }
 
   /** What is playing and from where (for the dev hook and headless checks). */
@@ -699,9 +725,16 @@ export class SpatialAudio {
     const f = s.osc.frequency;
     while (s.until < now + 2) {
       const t = Math.max(s.until, now);
-      if (s.kind === "rotor") {
+      if (s.kind === "crossing" && s.strike) {
+        // 踏切の警報音: a struck tone CROSSING_BELL.perSecond times a second, decaying (assumed).
+        const { hz, perSecond, decayS } = CROSSING_BELL.value;
+        f.setValueAtTime(hz, t);
+        s.strike.gain.setValueAtTime(1, t);
+        s.strike.gain.exponentialRampToValueAtTime(0.02, t + decayS);
+        s.until = t + 1 / perSecond;
+      } else if (s.kind === "rotor") {
         // Five blades at about 4.6 turns a second: a square wave at the blade rate, steady.
-        f.setValueAtTime(23, t);
+        f.setValueAtTime(ROTOR_TONE_HZ, t);
         s.until = t + 2;
       } else if (s.kind === "ambulance") {
         // 救急車 「ピーポー」: ~960 Hz / ~770 Hz, 0.65 s each.
@@ -709,10 +742,11 @@ export class SpatialAudio {
         s.until = t + 0.65;
       } else {
         // パトカー 「ウー」: up from ~450 to ~1,200 Hz in 1.5 s, back down in 1.1 s.
-        f.setValueAtTime(450, t);
-        f.linearRampToValueAtTime(1200, t + 1.5);
-        f.linearRampToValueAtTime(450, t + 2.6);
-        s.until = t + 2.6;
+        const { lowHz, highHz, riseS, cycleS } = POLICE_SIREN;
+        f.setValueAtTime(lowHz, t);
+        f.linearRampToValueAtTime(highHz, t + riseS);
+        f.linearRampToValueAtTime(lowHz, t + cycleS);
+        s.until = t + cycleS;
       }
       s.step++;
     }

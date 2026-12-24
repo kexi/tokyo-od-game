@@ -1,10 +1,12 @@
 import { Vector3 } from "../gpu/math";
 import { MAX_STEER, steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange";
+import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
 import type { Approach, TrafficControl } from "../world/trafficControl";
+import { isRoomBeyondBlocked } from "../world/levelCrossingPlace";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import {
@@ -23,6 +25,7 @@ import {
 import {
   crossesTurn,
   crossingsAhead,
+  crosswalksOnRoute,
   followSpeed,
   frontSlant,
   IN_LANE,
@@ -47,6 +50,7 @@ import {
   type Seen,
   type Verdict,
 } from "./autoTraffic";
+import { CrosswalkKeeper } from "./crosswalkKeeper";
 import { laneCentre } from "./drivePath";
 import {
   AUTOPILOT_GAP_MARGIN,
@@ -62,8 +66,10 @@ import {
   sideGap,
   type KerbPass,
 } from "./kerbPass";
+import { signalSideOf } from "./junctionTurn";
 import { axisAt, laneAt, progressOn, type Route } from "./navigation";
 import { isOnGround } from "../world/roadClass";
+import { crossingArms } from "../world/roadMarkings";
 import { drivingRoute, isUturnBanned, routingState, type RouteStart } from "./drivingRoute";
 import type { DrivingRoutePlanner } from "./drivingRoutePlanner";
 import { log, newSpan, warn } from "../log";
@@ -146,6 +152,8 @@ export type DriveWorld = {
   laneUse?: readonly LaneUse[];
   /** 横断歩道 (第30条第3号・第50条第2項). */
   crossings?: readonly CrossingRef[];
+  /** People crossing or waiting to cross near a place (第38条). Absent: only those in its way stop it. */
+  walkersNear?: (p: Vector3) => readonly CrosswalkWalker[];
   /**
    * Whether the car's body at a pose (chassis centre x, z and heading) is clear of buildings, poles
    * and the other fixed colliders (autoRecovery.ts rapierClearance). Without it manoeuvres only
@@ -166,10 +174,14 @@ export type DriveWorld = {
 
 const ACCEL = 1.8; // m/s², gentle for passengers
 const BRAKE = 4.5;
+/** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
+const SLOWING_MPS2 = 2.5;
 const TURN_SPEED = 4.2; // m/s (15 km/h) through left/right turns
 /** On a street, the curvature windows bendSpeedAhead reads start this far behind the car (m). */
 const STREET_BEND_BEHIND = 15;
 const STOP_GAP = 3.2; // front bumper this far before a stop line / obstacle
+/** The car does not start over a 踏切 this few seconds (or less) before its alarm starts. */
+const RAIL_START_MARGIN_S = 4;
 const OFF_ROUTE = 14; // m from the route (bumped, spun): plan again from where the car is
 // Throttle that balances the chassis' linear damping at a speed (0.12·m·v / engine force).
 const DRAG_THROTTLE = 0.029;
@@ -195,11 +207,24 @@ export const MOVING_MPS = 0.5;
 export const MOVE_OFF_CLEAR_M = 15;
 const PASS_TOP = 20 / 3.6; // m/s beside a parked car
 const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priority (第36条第3項)
+/** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
+const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
 /** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
 const TURN_EXIT_M = 20;
 /** Traffic this far outside the junction box (m) is weighed for crossing the right turn. */
 const TURN_LOOK_M = 8;
+/** 第50条 (junctions): the junction boxes looked at, this far behind the car and ahead of it (m). */
+export const BOX_BEHIND_M = 30;
+export const BOX_AHEAD_M = 70;
+/** How far past a box's start the front bumper counts as inside it (m). */
+export const BOX_INSIDE_M = 0.5;
+/** A vehicle beyond the box slower than this along the route is standing (m/s). */
+export const BOX_SLOW_MPS = 2;
+/** The room past the box that the car needs beyond its own length (m). */
+export const BOX_ROOM_M = 1.5;
+/** How far short of a box (or other stop) the front bumper stops (m). */
+export const BOX_SHORT_M = 1;
 const SIGHT = 60; // m: how far off a stopped vehicle is watched (to tell it has stalled)
 const PLAN_MS = 4; // ms of manoeuvre search per look
 /** A pass is weighed only this close behind the blockage (m, bumper to bumper). */
@@ -520,6 +545,7 @@ export class AutoDriver {
   private readonly attemptFrom = new Vector3();
   private lastSteer = 0;
   private readonly stood = new Map<object, number>();
+  private readonly crosswalkKeeper = new CrosswalkKeeper();
   private pass: Pass | null = null;
   private passShift = 0;
   /**
@@ -924,7 +950,7 @@ export class AutoDriver {
     if (block < Infinity) want = Math.min(want, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, block - STOP_GAP)));
     want = Math.min(want, this.traffic(route, world, dt));
     // Through a red as an emergency vehicle: slowly enough to stop for anyone crossing.
-    if (this.creep) want = Math.min(want, 15 / 3.6);
+    if (this.creep) want = Math.min(want, EMERGENCY_CREEP_KMH / 3.6);
     this.why = {
       ...this.looked,
       want,
@@ -996,7 +1022,7 @@ export class AutoDriver {
       const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
       const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
-      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * 2.5 * Math.max(0, c.from - this.at)));
+      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
     }
     // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
     // no corner of drivePath's: the chunks, and GSI's centrelines since they are drawn as a curve,
@@ -1018,7 +1044,7 @@ export class AutoDriver {
     if (next && !isRounded) {
       const d = Math.max(0, next.at - this.at - 6);
       const vTurn = next.turn === "slightLeft" || next.turn === "slightRight" ? 7 : TURN_SPEED;
-      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * 2.5 * d));
+      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * SLOWING_MPS2 * d));
     }
     return v;
   }
@@ -1044,7 +1070,10 @@ export class AutoDriver {
         approach.kind === "signal"
           ? driverAction(world.control.permits(approach, this.movementAt(route, approach, dist)), canStop)
           : "fullStop";
-      const mustStop = action === "stop";
+      // A 踏切 (第33条): held at the line while it is barred, unless already on its way over it.
+      const rail = approach.kind === "rail" ? this.railHold(approach, world) : null;
+      const isRailBarred = rail !== null && rail.isBarred && this.served !== approach.id;
+      const mustStop = action === "stop" || isRailBarred;
       const isFullStopDue = action === "fullStop" && this.served !== approach.id;
       if (mustStop && world.isEmergency) this.creep = true;
       else if (mustStop) block = dist;
@@ -1053,7 +1082,9 @@ export class AutoDriver {
         this.waited = isStanding ? this.waited + dt : 0;
         // 第43条 (and 赤の点滅 the same way): after the full stop, on only when nobody on the crossing
         // road has to be let by.
-        const isClearToGo = this.waited > 1.5 && !this.mustYield(route, world, true);
+        // At a 踏切 the look is for the room beyond (第50条第2項) and an alarm about to start, not
+        // for traffic on a crossing road.
+        const isClearToGo = this.waited > 1.5 && (rail ? rail.isClear : !this.mustYield(route, world, true));
         if (isClearToGo) {
           this.served = approach.id;
           this.waited = 0;
@@ -1087,6 +1118,23 @@ export class AutoDriver {
     const isObstacleNearer = block < stopBlock;
     if (isObstacleNearer) this.looked.blockBy = "obstacle";
     return block;
+  }
+
+  /**
+   * A 踏切 ahead (a `rail` approach): whether it is barred now (alarm, arms down or moving), and
+   * whether the car may go on after its stop: the room beyond clear of standing vehicles (第50条第2項)
+   * and the alarm not about to start. Read through the control when it can tell (the driving tests'
+   * stand-ins may not): else open.
+   */
+  private railHold(approach: Approach, world: DriveWorld): { isBarred: boolean; isClear: boolean } {
+    const control = world.control as Partial<Pick<TrafficControl, "railState">>;
+    const state = typeof control.railState === "function" ? control.railState(approach) : null;
+    const isBarred = state?.isBarred ?? false;
+    const others = (world.vehicles ?? []).map((v) => ({ position: v.position, speed: v.speed ?? 0 }));
+    const hasRoom =
+      approach.rail === null || !isRoomBeyondBlocked(approach.rail, approach.travel, 4.5, others);
+    const isSoon = state !== null && state.untilAlarm <= RAIL_START_MARGIN_S;
+    return { isBarred, isClear: !isBarred && hasRoom && !isSoon };
   }
 
   /**
@@ -1307,7 +1355,10 @@ export class AutoDriver {
       cap = kerb.cap;
       this.looked.follow = kerb.cap;
     }
-    const junction = this.junctions(route, world, vehicles, kerb.follow);
+    const junction = Math.min(
+      this.junctions(route, world, vehicles, kerb.follow),
+      this.crosswalks(dt, route, world, vehicles),
+    );
     const merge = this.merge(route, world);
     this.looked.junction = junction;
     this.looked.merge = merge;
@@ -1775,6 +1826,7 @@ export class AutoDriver {
       stop !== null &&
       stop.dist < 17 &&
       (stop.approach.kind === "stop" ||
+        stop.approach.kind === "rail" ||
         driverAction(
           world.control.permits(stop.approach, this.movementAt(route, stop.approach, stop.dist, at)),
           true,
@@ -1804,25 +1856,30 @@ export class AutoDriver {
     const front = this.at + OWN_HALF;
     // Front bumper a metre short of route distance `at`.
     const stopBefore = (at: number) => {
-      const d = at - 1 - front;
+      const d = at - BOX_SHORT_M - front;
       cap = Math.min(cap, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, d)));
     };
     const zones: Array<{ start: number; end: number }> = [];
-    const list = streetJunctionsAhead(route, world, this.at - 30, this.at + 70);
-    for (const j of list) zones.push({ start: j.at - j.half, end: j.at + j.half });
+    const list = streetJunctionsAhead(route, world, this.at - BOX_BEHIND_M, this.at + BOX_AHEAD_M);
+    // The box as the rule on the player's car has it (boxBlocked.ts): none where nothing crosses.
+    for (const j of list) {
+      const widest = Math.max(0, ...crossingArms(world.graph, j.node, j.inSeg).map((s) => s.line.width));
+      const half = Math.max(3, widest / 2);
+      if (widest > 0) zones.push({ start: j.at - half, end: j.at + half });
+    }
     for (const c of crossingsAhead(route, world.crossings ?? [], this.at - 10, this.at + 70))
       zones.push({ start: c - 2, end: c + 2 });
     for (const z of zones) {
-      const isInside = front > z.start + 0.5;
+      const isInside = front > z.start + BOX_INSIDE_M;
       if (isInside) continue;
       // The first slow car in our lane past the start of the zone: room for us beyond it?
-      const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < 2;
+      const isSlowPast = (s: Seen) => s.at + s.half > z.start && s.along < BOX_SLOW_MPS;
       const inLane = vehicles.find((s) => isSlowPast(s) && Math.abs(s.lateral) < IN_LANE + s.wide);
       const isRiderNearer = followed !== null && isSlowPast(followed) && (!inLane || followed.at < inLane.at);
       const beyond = isRiderNearer ? followed : inLane;
       if (!beyond) continue;
       const room = beyond.at - beyond.half - z.end;
-      if (room < 2 * OWN_HALF + 1.5) stopBefore(z.start);
+      if (room < 2 * OWN_HALF + BOX_ROOM_M) stopBefore(z.start);
     }
     for (const j of list) {
       const isPast = front > j.at + j.half;
@@ -1842,10 +1899,34 @@ export class AutoDriver {
       if (isEntered) continue;
       const yieldTo = this.crossing(j, world, false);
       if (yieldTo.priority)
-        cap = Math.min(cap, Math.sqrt(SLOW * SLOW + 2 * 2.5 * Math.max(0, j.at - j.half - front - 1)));
+        cap = Math.min(
+          cap,
+          Math.sqrt(SLOW * SLOW + 2 * SLOWING_MPS2 * Math.max(0, j.at - j.half - front - 1)),
+        );
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;
+  }
+
+  /** The speed that keeps to 第38条 at the crosswalks ahead (crosswalkKeeper.ts). */
+  private crosswalks(dt: number, route: Route, world: DriveWorld, vehicles: readonly Seen[]): number {
+    // An ambulance or a patrol on a call goes on past waiting people, who keep back for it (第41条の2).
+    if (!world.walkersNear || world.isEmergency) return Infinity;
+    const list = crosswalksOnRoute(route, world.crossings ?? [], this.at - 5, this.at + 60);
+    if (list.length === 0) return Infinity;
+    return this.crosswalkKeeper.cap(
+      dt,
+      this.at,
+      this.at + OWN_HALF,
+      this.speed,
+      list.map((c) => ({ ...c, pos: this.pathAt(route, c.at), dir: axisAt(route, c.at).dir })),
+      {
+        graph: world.graph,
+        walkers: world.walkersNear(this.position),
+        pedLight: (c) => world.control.pedLight(c.seg, c.pos),
+        vehicles: vehicles.filter((s) => s.o.kind !== "rider" && isSameWay(route, s)),
+      },
+    );
   }
 
   /**
@@ -1990,6 +2071,11 @@ export class AutoDriver {
    */
   private laneSignal(route: Route, world: DriveWorld, gap: number): "left" | "right" | null {
     const next = route.maneuvers.find((m) => m.at > this.at);
+    // A turn the 合図 check reads where the street at the node goes straight on and turns a corner
+    // within the junction's reach (junctionTurn.ts): no maneuver, but the check asks for its side.
+    const judged = route.turns?.find((t) => t.at > this.at && signalSideOf(t) !== null);
+    const isJudgedFirst = judged !== undefined && (next === undefined || judged.at < next.at - 1);
+    if (isJudgedFirst && judged.at - this.at < SIGNAL_BEFORE) return signalSideOf(judged);
     const isTurnAhead = next !== undefined && next.at - this.at < SIGNAL_BEFORE && next.turn !== "straight";
     if (isTurnAhead) return next.turn === "left" || next.turn === "slightLeft" ? "left" : "right";
     const isMovingAcross = Math.abs(gap) > MOVING_ACROSS_M;
