@@ -1372,7 +1372,12 @@ export class Pedestrians {
         if (!ride) p.heading += by;
         else if (ride.turnTo === null) ride.turnTo = p.heading + by;
       };
-      if (isBlocked) {
+      // Hopping aside from a car they stand against the wall they come to. Why not turn as at any wall: in a
+      // street with no pavement that was a step away, and they ran back at 4.5 m/s into the car (西新宿,
+      // 2026-12: most of the people the autopilot hit there).
+      const isAgainstWall = isBlocked && p.state === "dodge";
+      if (isAgainstWall) speed = 0;
+      else if (isBlocked) {
         turn(Math.PI * (0.5 + ((p.profile.id * 7 + Math.floor(p.stateTime * 10)) % 10) / 10));
       } else {
         const to = this.keptOffBodies(pos.x + dx, pos.z + dz);
