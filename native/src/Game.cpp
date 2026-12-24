@@ -396,6 +396,11 @@ void Game::resetOnRoad(const Match& spawn) {
     lastImpact = {};
     if (mission)
         replan();
+    // A reset puts the car back on the road at rest: the charms are hung afresh. Why not leave it
+    // to frameStep as the Web does: the spawn is often within JUMP_M of where the car was, and
+    // the stop from speed would then read as a capped crash that throws them at the glass.
+    if (charms)
+        charms->teleport(chassisAt(charms->cabin().hang));
     environmentUpdate();
     settleView();
 }

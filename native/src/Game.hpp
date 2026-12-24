@@ -119,6 +119,8 @@ struct Preferences {
     // windshield. Its own switch, not a quality step: the Mac's quality is the resolution only.
     bool rainGlass = true;
     int paint = 0, quality = 1, weather = 0, moment = 1, volume = 6;
+    // ミラーの飾り: an index into charm::choiceNames (なし, ぬいぐるみ, お守り, 両方), the Web's default.
+    int charm = charm::defaultCharm;
     int bloom = rules::optics::defaultBloom;     // 画質 › 光のにじみ, an index into rules::optics::bloomModes
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     // An hour set through the API (configure hour), over the preset in `moment` until a preset is
@@ -246,6 +248,10 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
+    // ミラーの飾り, stepped each tick in the player's own car and built again when the choice
+    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
+    // aligned doubles would align the whole Game to 32 and pad it.
+    std::unique_ptr<charm::CharmRig> charms;
     // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
     CabinLayout cabin;
     Environment environment;
@@ -420,6 +426,8 @@ struct Game {
     std::deque<Frame> replay;
     void tick(float dt);
     void rainOnGlass();
+    void hangCharms();
+    charm::ChassisSample chassisAt(charm::D3 point) const;
     void navigate();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);

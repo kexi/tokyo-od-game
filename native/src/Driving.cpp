@@ -749,6 +749,38 @@ void Game::rainOnGlass() {
                    {prefs.rainMmH(environment.weather), driver.speed, {angles[0], angles[1]}});
     glassStepped = true;
 }
+charm::ChassisSample Game::chassisAt(charm::D3 point) const {
+    using charm::D3;
+    const auto& car = driver.car;
+    // The body's turn as Pose::body builds it: yaw, then pitch about the car's X, then roll about Z.
+    const charm::DQ turned = simd_quaternion(double(car.yaw), D3{0, 1, 0});
+    const charm::DQ pitched = simd_mul(turned, simd_quaternion(double(car.pitch), D3{1, 0, 0}));
+    const charm::DQ rotation = simd_mul(pitched, simd_quaternion(double(car.roll), D3{0, 0, 1}));
+    const D3 arm = simd_act(rotation, point);
+    const D3 origin{car.p.x, double(car.height) + physics::rideHeight, car.p.z};
+    // The velocity from the driving model, not from the change in position: Why not the position's
+    // change: kilometres from the origin its float steps would read as an acceleration's noise
+    // (the Web's charmRig.ts takes the chassis' own velocity for the same reason).
+    const Point v = driver.velocity();
+    const D3 spin = D3{0, driver.yawRate, 0} + simd_act(turned, D3{driver.pitchRate, 0, 0}) +
+                    simd_act(pitched, D3{0, 0, driver.rollRate});
+    return {origin + arm, D3{v.x, driver.verticalSpeed, v.z} + simd_cross(spin, arm), rotation, spin};
+}
+void Game::hangCharms() {
+    const bool bare = prefs.charm == charm::none;
+    if (bare) {
+        charms.reset();
+        return;
+    }
+    // Only in the player's own car: in a taxi it stands parked, and the taxi has none of the player's.
+    if (inTaxi())
+        return;
+    // A new choice is hung afresh: the new rig's first follow seats it.
+    const bool chosenAgain = !charms || charms->choice() != prefs.charm;
+    if (chosenAgain)
+        charms = std::make_unique<charm::CharmRig>(charm::cabinOf(cabin), prefs.charm);
+    charms->follow(chassisAt(charms->cabin().hang), 1. / frequency);
+}
 void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
@@ -761,6 +793,7 @@ void Game::tick(float dt) {
         }
     } else
         movement(dt);
+    hangCharms();
     driver.updateLights(seconds, moment().hour, prefs.rain(environment.weather),
                         driver.braking || driver.groundSpeed() < .01f, form == RoadForm::Tunnel);
     driver.advanceWipers(dt);
@@ -964,6 +997,12 @@ Frame Game::view() const {
     result.wipers = driver.wipers;
     result.sweep = driver.wiperSwing();
     result.glass = prefs.rainGlass ? &glassRain : nullptr;
+    if (charms && !inTaxi()) {
+        const auto chains = charms->poses();
+        result.charms.count = std::min(int(chains.size()), int(result.charms.chains.size()));
+        for (int i = 0; i < result.charms.count; ++i)
+            result.charms.chains[size_t(i)] = chains[size_t(i)];
+    }
     result.rpm = driver.rpm();
     result.indicator = driver.indicator;
     result.handbrake = keys.handbrake;

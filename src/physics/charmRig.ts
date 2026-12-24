@@ -124,6 +124,29 @@ export type Cabin = {
 };
 
 /**
+ * cockpit.py's mirror stay, relative to Mirror_Rear's centre in the car frame (m): its lower end
+ * STAY_LOW above the centre, its mount on the glass at MIRROR_MOUNT. The cord is knotted KNOT_ALONG
+ * of the way up the stay and KNOT_DROP below it (see cabinFromMirror).
+ */
+export const STAY_LOW = 0.02;
+export const MIRROR_MOUNT: Vec3 = [0.012, 0.072, 0.045];
+export const KNOT_ALONG = 0.95;
+export const KNOT_DROP = -0.009;
+/**
+ * The housing behind the mirror face: half its size in its own frame, and how far its centre sits
+ * behind the face (m).
+ */
+export const HOUSING_HALF: Vec3 = [0.126, 0.036, 0.017];
+export const HOUSING_BACK = 0.017;
+/** The rounding of the housing's collider (its bevelled edges, m). */
+export const HOUSING_ROUND = 0.008;
+/** The inner windscreen near the mirror (car frame): a point on it and its normal into the cabin (not unit). */
+export const GLASS_POINT: Vec3 = [0, 0.45, 0.4105];
+export const GLASS_INWARD: Vec3 = [0, -0.91, -0.413];
+/** Height of the roof lining just behind the stay (m). */
+export const ROOF_Y = 0.515;
+
+/**
  * The cabin around the mirror from Mirror_Rear (its centre and driver-facing normal, car frame)
  * and the driver's eye, after scripts/blender/cockpit.py: the stay runs from 2 cm above the mirror
  * centre to its mount on the glass at centre + (0.012, 0.072, 0.045); the housing is
@@ -135,9 +158,9 @@ export type Cabin = {
  */
 export function cabinFromMirror(centre: Vector3, normal: Vector3, eye: Vector3): Cabin {
   const n = normal.clone().normalize();
-  const stayLow = centre.clone().add(new Vector3(0, 0.02, 0));
-  const mount = centre.clone().add(new Vector3(0.012, 0.072, 0.045));
-  const knot = stayLow.lerp(mount, 0.95).add(new Vector3(0, -0.009, 0));
+  const stayLow = centre.clone().add(new Vector3(0, STAY_LOW, 0));
+  const mount = centre.clone().add(new Vector3(...MIRROR_MOUNT));
+  const knot = stayLow.lerp(mount, KNOT_ALONG).add(new Vector3(0, KNOT_DROP, 0));
   // The housing's frame as cockpit.py's facing(): +Z the normal, +Y as near up as it can be.
   const up = new Vector3(0, 1, 0);
   const y = up
@@ -150,12 +173,12 @@ export function cabinFromMirror(centre: Vector3, normal: Vector3, eye: Vector3):
   return {
     hang: knot,
     housing: {
-      centre: centre.clone().addScaledVector(n, -0.017),
-      half: new Vector3(0.126, 0.036, 0.017),
+      centre: centre.clone().addScaledVector(n, -HOUSING_BACK),
+      half: new Vector3(...HOUSING_HALF),
       rotation,
     },
-    glass: { point: new Vector3(0, 0.45, 0.4105), inward: new Vector3(0, -0.91, -0.413).normalize() },
-    roofY: 0.515,
+    glass: { point: new Vector3(...GLASS_POINT), inward: new Vector3(...GLASS_INWARD).normalize() },
+    roofY: ROOF_Y,
     faceYaw: Math.atan2(toEye.x, toEye.z),
   };
 }
@@ -269,6 +292,8 @@ const CORD_FRICTION = 2e-6;
  */
 const TORSION = 7.7e-6;
 const TWIST_DAMPING = 0.25;
+/** Air drag on each cord segment, as Rapier's linear damping (1/s). */
+const LINK_DAMPING = 0.6;
 /** Smooths the knot's acceleration (s): the suspension's 60 Hz chatter is not the car's motion. */
 const ACCEL_SMOOTH = 0.03;
 
@@ -347,7 +372,12 @@ export class CharmRig {
     // The housing's bevelled edges (1.2 cm) as a round box.
     const h = c.housing.half;
     put(
-      RAPIER.ColliderDesc.roundCuboid(h.x - 0.008, h.y - 0.008, h.z - 0.008, 0.008),
+      RAPIER.ColliderDesc.roundCuboid(
+        h.x - HOUSING_ROUND,
+        h.y - HOUSING_ROUND,
+        h.z - HOUSING_ROUND,
+        HOUSING_ROUND,
+      ),
       c.housing.centre,
       c.housing.rotation,
     );
@@ -375,7 +405,10 @@ export class CharmRig {
       // The twist inertia raised to the bending one: Why not a thin rod's real m r²/2 (40 times
       // smaller): the joint friction would then spin it at kHz rates, past what 120 Hz follows.
       const body = this.world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setLinearDamping(0.6).setAngularDamping(0.2).setCanSleep(false),
+        RAPIER.RigidBodyDesc.dynamic()
+          .setLinearDamping(LINK_DAMPING)
+          .setAngularDamping(0.2)
+          .setCanSleep(false),
       );
       this.world.createCollider(
         RAPIER.ColliderDesc.capsule(Math.max(0.0005, half - cord.radius), cord.radius)

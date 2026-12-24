@@ -296,6 +296,10 @@
           "type": "boolean",
           "description": "Raindrops on the windshield (the Web's フロントガラスの雨粒). Switching it off dries the glass on the next tick"
         },
+        "charm": {
+          "enum": ["none", "plush", "omamori", "both"],
+          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh on the next tick"
+        },
         "paint": {
           "type": "integer",
           "minimum": 0,
