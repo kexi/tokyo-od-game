@@ -7434,7 +7434,11 @@ async function main(): Promise<void> {
     return boxes;
   };
   pedestrians.carBodies = walkerCarBodies;
-  traffic.people = () => pedestrians.obstaclePoints();
+  // For a car backing up: everyone on foot, those talking and the player out of the car as well.
+  traffic.people = () => {
+    const people = pedestrians.obstaclePoints(true);
+    return mode === "foot" ? [...people, walker.position(new Vector3())] : people;
+  };
   /**
    * The vehicles outside the traffic that the single-file streets count (singleFile.ts): the player's car
    * while driven (`forward`; null: out of it, it is a car left standing), with what the autopilot holds

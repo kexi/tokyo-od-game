@@ -749,6 +749,9 @@ export class TrafficAI {
   private guestRuns: Array<RunClaim | null> = [];
   /** People on foot (their feet), for a car backing out (stepBackOff). Null: nobody known of. */
   people: (() => readonly Vector3[]) | null = null;
+  /** What fixedBodies() and peopleNow() listed, and the traffic's time then: once a frame at most. */
+  private fixedNow: { at: number; bodies: readonly Body[] } = { at: -1, bodies: [] };
+  private peopleAt: { at: number; feet: readonly Vector3[] } = { at: -1, feet: [] };
   private parked: ParkedCar[] = [];
   private graph: RoadGraph | null = null;
   /**
@@ -1125,7 +1128,9 @@ export class TrafficAI {
         continue;
       }
       const isShoved = c.mass.shoved || c.hold > 0;
-      if (isShoved) c.backing = null;
+      // Given up, and not only forgotten: the road it is on is the one it backed to, and with its route kept
+      // it went on from that road's end into one that does not join it.
+      if (isShoved && c.backing) this.endBackOff(c, c.backing, false);
       const centre = isShoved
         ? this.shove(c, dt)
         : c.backing
@@ -3335,14 +3340,18 @@ export class TrafficAI {
         (b.x - car.object.position.x) * Math.sin(car.yaw) +
           (b.z - car.object.position.z) * Math.cos(car.yaw) <
         0;
-      const isFixedBehind = this.fixedBodies().some((b) => isBehind(b) && isInWay(b));
+      // Only what stands within the way's length of it is measured against every place of the way.
+      const reach = swept.length + 2 * car.half + BACK_OFF_CLEAR_M;
+      const isNearby = (b: Body) =>
+        Math.hypot(b.x - car.object.position.x, b.z - car.object.position.z) < reach + b.half;
+      const isFixedBehind = this.fixedBodies().some((b) => isNearby(b) && isBehind(b) && isInWay(b));
       if (isFixedBehind) return null;
       for (const q of this.cars) {
         const isWeighed = !cars.has(q) && q.alive && Math.abs(q.speed) < 1;
         if (!isWeighed) continue;
         const body = bodyOf(q);
         // One backing out already goes by itself.
-        if (!isBehind(body) || !isInWay(body) || q.backing) continue;
+        if (q.backing || !isNearby(body) || !isBehind(body) || !isInWay(body)) continue;
         // It has to make room itself: back along its trail until it is clear of where this one stops.
         const isTooMany = cars.size > BACK_OFF_QUEUE || q.pilot !== null;
         if (isTooMany) return null;
@@ -3403,8 +3412,12 @@ export class TrafficAI {
     return graph.sample(seg, seg.from === node ? 0 : seg.length).pos;
   }
 
-  /** The bodies that do not make room for a car backing out: the parked cars, and those outside the traffic. */
-  private fixedBodies(): Body[] {
+  /**
+   * The bodies that do not make room for a car backing out: the parked cars, and those outside the
+   * traffic, the player's car too when it was left standing (no guest then). Listed once a frame.
+   */
+  private fixedBodies(): readonly Body[] {
+    if (this.fixedNow.at === this.time) return this.fixedNow.bodies;
     const half = CAR_HALF.z;
     const parked = this.parked.map(({ object: o }) => ({
       x: o.position.x,
@@ -3418,7 +3431,16 @@ export class TrafficAI {
       yaw: Math.atan2(f.x, f.z),
       half,
     }));
-    return [...parked, ...guests];
+    const at = this.lastPlayer;
+    const way = this.lastPlayerForward;
+    const own = at && way ? [{ x: at.x, z: at.z, yaw: Math.atan2(way.x, way.z), half }] : [];
+    this.fixedNow = { at: this.time, bodies: [...parked, ...guests, ...own] };
+    return this.fixedNow.bodies;
+  }
+
+  private peopleNow(): readonly Vector3[] {
+    if (this.peopleAt.at !== this.time) this.peopleAt = { at: this.time, feet: this.people?.() ?? [] };
+    return this.peopleAt.feet;
   }
 
   /** One frame of backing out along the trail; returns the centre. */
@@ -3515,20 +3537,28 @@ export class TrafficAI {
     const isTailOn = (b: Body) => distanceToBody(tailX, tailZ, b) < BACK_OFF_CLEAR_M - 0.4;
     if (this.fixedBodies().some(isTailOn)) return true;
     const isPersonOn = (p: Vector3) => Math.hypot(p.x - tailX, p.z - tailZ) < BACK_OFF_PERSON_M;
-    if (this.people?.().some(isPersonOn)) return true;
+    if (this.peopleNow().some(isPersonOn)) return true;
     const isInRun = this.singleFile.has(trailAt(c.trail, back.at).seg);
     const out = trailAt(c.trail, Math.max(back.to, back.at - c.half - 3));
     const isLeaving = isInRun && !this.singleFile.has(out.seg);
-    return this.cars.some((q) => {
-      if (q === c || !q.alive) return false;
-      if (isTailOn(bodyOf(q))) return true;
-      if (!isLeaving || q.speed < 1) return false;
-      const vx = Math.sin(q.yaw) * q.speed;
-      const vz = Math.cos(q.yaw) * q.speed;
-      const at = q.object.position;
+    const isComingBy = (at: Vector3, yaw: number, speed: number) => {
+      if (!isLeaving || speed < 1) return false;
+      const vx = Math.sin(yaw) * speed;
+      const vz = Math.cos(yaw) * speed;
       for (let t = 0; t <= 5; t += 0.5)
         if (Math.hypot(at.x + vx * t - out.x, at.z + vz * t - out.z) < c.half + 1.5) return true;
       return false;
+    };
+    // Those outside the traffic too; not one before it, which only follows it back out of the street.
+    const here = c.object.position;
+    const isGuestComingBy = this.singleFileGuests.some(({ position: p, forward: f, speed }) => {
+      const isBefore = (here.x - p.x) * bx + (here.z - p.z) * bz > c.half;
+      return !isBefore && isComingBy(p, Math.atan2(f.x, f.z), speed);
+    });
+    if (isGuestComingBy) return true;
+    return this.cars.some((q) => {
+      if (q === c || !q.alive) return false;
+      return isTailOn(bodyOf(q)) || isComingBy(q.object.position, q.yaw, q.speed);
     });
   }
 

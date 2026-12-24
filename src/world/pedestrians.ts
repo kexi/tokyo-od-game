@@ -792,12 +792,13 @@ export class Pedestrians {
   /**
    * Where the autopilot and the robotaxi must not drive (TaxiWorld.obstacles): everyone's feet, and the
    * centre of each stroller (0.8 m in front of whoever pushes it, or where it was left standing).
-   * People talking are left out, as before (the player stands with them).
+   * People talking are left out, as before (the player stands with them), unless `isTalkingToo`: a car
+   * backing up stops for them as well (main.ts, traffic.people).
    */
-  obstaclePoints(): Vector3[] {
+  obstaclePoints(isTalkingToo = false): Vector3[] {
     const points: Vector3[] = [];
     for (const p of this.list) {
-      if (p.state === "talk") continue;
+      if (p.state === "talk" && !isTalkingToo) continue;
       points.push(p.object.position);
       if (p.stroller) points.push(p.stroller.centre);
       // A bike is 1.85 m long: its wheels reach most of a metre beyond its middle either way.

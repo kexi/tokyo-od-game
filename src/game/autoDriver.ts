@@ -250,6 +250,8 @@ const SWING_OUT = 14;
 /** How far ahead (m) a single-file street is looked for, at least and by the way it takes to stop (m/s²). */
 const SINGLE_FILE_LOOK_M = 25;
 const SINGLE_FILE_SLOWING = 2.5;
+/** How far on (m) the streets it means to go through are told to the traffic (SingleFileUser.wants). */
+const SINGLE_FILE_WANTS_M = 300;
 
 /**
  * The page's clock, for planAsync's main-thread time in route_plan_applied only: a measurement for
@@ -1954,7 +1956,12 @@ export class AutoDriver {
     if (!book || book.runs.size === 0) return Infinity;
     const k = this.stepIndex(route);
     const here = route.steps[k].seg;
-    const steps = route.steps.slice(k + 1);
+    // Not the whole route: `wants` says what a car backing out has to leave free, and it was to clear
+    // streets kilometres on, which no way back reaches.
+    const isNear = (i: number) => route.stepStart[i] - this.at < SINGLE_FILE_WANTS_M;
+    let last = k + 1;
+    while (last < route.steps.length && isNear(last)) last++;
+    const steps = route.steps.slice(k + 1, last);
     const toEnd = (route.stepStart[k + 1] ?? route.length) - this.at;
     const v2 = this.speed * this.speed;
     const stopAt = stepSingleFile(this.singleFile, runEntries(book.runs, here, toEnd, steps), {
@@ -2026,7 +2033,7 @@ export class AutoDriver {
 
   /**
    * Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). One whose
-   * rear is past the street turned into has gone by, wherever the box ends. Why: on a 40 m road the box
+   * rear is past the street turned into, standing, has gone by, wherever the box ends. Why: on a 40 m road the box
    * is ±20 m, and a car standing between two mouths 10.6 m apart, waiting to turn into the other, kept
    * the car from turning in behind it for good (西新宿, 2026-12).
    */
@@ -2045,7 +2052,8 @@ export class AutoDriver {
       const across = Math.abs(dx * hz - dz * hx);
       const isOnStreet = across < j.inSeg.line.width / 2 + 2;
       const v = Math.max(0, o.speed ?? 0);
-      const past = Math.min(j.half, mouthHalf + (o.halfLength ?? 2.25));
+      // Only one that stands: creeping on past the mouth it may still be in the turn's way.
+      const past = v < 0.5 ? Math.min(j.half, mouthHalf + (o.halfLength ?? 2.25)) : j.half;
       const isComing = toNode > -past && (toNode < j.half + 2 || (v > 0.5 && toNode / v < YIELD_TIME));
       return isOnStreet && isComing && toNode < 80;
     });

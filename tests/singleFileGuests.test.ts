@@ -367,6 +367,99 @@ describe("the traffic and the player's car driven by hand (4.3 m two-way)", () =
     });
 });
 
+/** The traffic car from the east and the player's car head on in the street's east half, the car backing out and at x `toX`. */
+function backingOut(toX: number) {
+  const t = town();
+  const car = t.place(t.eastIn, 30);
+  while (car.object.position.x > at(85, 0).x) t.step(null);
+  const player = byHand(55);
+  for (let i = 0; i < 60 * 60 && !(car.backing && car.object.position.x > at(toX, 0).x); i++) {
+    const isFree = car.object.position.x - player.guest.position.x > 8;
+    player.drive(isFree && !car.backing ? 2.5 : 0);
+    t.step(player.guest);
+  }
+  expect(car.backing).not.toBeNull();
+  return { ...t, car, player };
+}
+
+describe("a car backing out", () => {
+  it("pushed on its way: gives it up and goes on by roads that join the one it is on", () => {
+    // Before: the route chosen in the street stayed, and from the end of the road it had backed to the
+    // car went on into one that does not join it.
+    const t = backingOut(NARROW + 2);
+    try {
+      const { car, graph } = t;
+      const { mass } = car as unknown as { mass: { shoved: boolean } };
+      Object.defineProperty(mass, "shoved", { value: true, configurable: true, writable: true });
+      t.step(t.player.guest);
+      expect(car.backing).toBeNull();
+      mass.shoved = false;
+      let before = car.seg;
+      for (let i = 0; i < 60 * 40; i++) {
+        t.step(null);
+        const isJoined =
+          car.seg === before ||
+          [before.from, before.to].some((n) => graph.nodes.get(n)?.includes(car.seg.id));
+        expect(isJoined).toBe(true);
+        before = car.seg;
+      }
+      expect(isThrough(car.seg)).toBe(true);
+    } finally {
+      t.world.free();
+    }
+  });
+
+  it("lets the player's car, a taxi or a patrol coming along the road behind it go by first", () => {
+    const t = backingOut(NARROW - 4);
+    try {
+      const { car, player } = t;
+      const xNow = () => car.object.position.x;
+      const user = { claims: [], wants: [], mouthWait: null };
+      const patrol: SingleFileGuest = {
+        position: at(NARROW + 40, 0),
+        forward: new Vector3(-1, 0, 0),
+        speed: 8,
+        user,
+      };
+      const stepWith = (guests: SingleFileGuest[]) => {
+        t.ai.singleFileGuests = guests;
+        t.ai.update(DT, FOCUS, player.guest.position, player.guest.forward, 0);
+      };
+      const from = xNow();
+      for (let i = 0; i < 30; i++) stepWith([player.guest, patrol]);
+      expect(Math.abs(xNow() - from)).toBeLessThan(0.05);
+      for (let i = 0; i < 90; i++) stepWith([player.guest]);
+      expect(xNow() - from).toBeGreaterThan(0.8);
+    } finally {
+      t.world.free();
+    }
+  });
+
+  it("stops for the player's car left standing behind it, nobody in it, and for the people the game names", () => {
+    const t = backingOut(NARROW - 25);
+    try {
+      const { car, player, ai } = t;
+      const behind = car.object.position.clone().add(new Vector3(4.6, 0, 0));
+      const stepWith = (own: Vector3, people: Vector3[]) => {
+        ai.singleFileGuests = [{ ...player.guest, user: { claims: [], wants: [], mouthWait: null } }];
+        ai.people = () => people;
+        ai.update(DT, FOCUS, own, new Vector3(0, 0, 1), 0);
+      };
+      const far = new Vector3(5000, 0, 5000);
+      const movedOver = (own: Vector3, people: Vector3[]) => {
+        const from = car.object.position.x;
+        for (let i = 0; i < 120; i++) stepWith(own, people);
+        return car.object.position.x - from;
+      };
+      expect(movedOver(behind, [])).toBeLessThan(0.1);
+      expect(movedOver(far, [car.object.position.clone().add(new Vector3(2.6, 0, 0))])).toBeLessThan(0.1);
+      expect(movedOver(far, [])).toBeGreaterThan(0.8);
+    } finally {
+      t.world.free();
+    }
+  });
+});
+
 describe("backing off from a car met where two such streets join, in neither's way on", () => {
   it("goes back 5 m and more even when clear of the junction already", () => {
     // Before: 0 m, then forward again, and the other never got to turn off (西新宿).
