@@ -50,7 +50,14 @@ export type Notice = {
 /** The parts of an OrbisSite the notices read. */
 export type OrbisLike = { seg: Segment; s: number; dir: 1 | -1; entry: { id: number }; limit: number };
 
-const ORBIS_RANGE = 500;
+export const ORBIS_RANGE = 500;
+/** The 速度取締機 notice: not said nearer than this (m), said again after this long (ms), its rank. */
+export const ORBIS_VOICE_MIN = 50;
+export const ORBIS_REPEAT_MS = 300_000;
+export const ORBIS_PRIORITY = 4;
+/** NoticeVoice: no notice said within this long of another, nor of a turn call (ms). */
+export const NOTICE_GAP_MS = 8000;
+export const NOTICE_AFTER_GUIDANCE_MS = 5000;
 const LIMIT_RANGE = 200;
 const CLOSURE_RANGE = 300;
 const STOP_RANGE = 120;
@@ -158,10 +165,10 @@ export function collectNotices(
       text: t("notice.orbis", { dist: formatDistance(d) }),
       voice: t("notice.orbisSay", { limit: site.limit }),
       voiceWithin: ORBIS_RANGE,
-      voiceMin: 50,
+      voiceMin: ORBIS_VOICE_MIN,
       minSpeed: 0,
-      repeatAfter: 300_000,
-      priority: 4,
+      repeatAfter: ORBIS_REPEAT_MS,
+      priority: ORBIS_PRIORITY,
     });
   }
 
@@ -252,8 +259,8 @@ export class NoticeVoice {
   private lastAt = -Infinity;
 
   constructor(
-    private readonly gapMs = 8000,
-    private readonly afterGuidanceMs = 5000,
+    private readonly gapMs = NOTICE_GAP_MS,
+    private readonly afterGuidanceMs = NOTICE_AFTER_GUIDANCE_MS,
   ) {}
 
   pick(
