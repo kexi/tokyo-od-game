@@ -183,7 +183,7 @@ M2 Max、ヘッドレス Chrome、夜雨、負荷平均 6〜7（他のエージ�
 
 - `scripts/regulations.ts roadlanes`（`just fetch-road-lanes`、`OSM_FILE=<pbf>` で手元の抽出を年齢に関係なく使う）が Geofabrik 関東の抽出から、一般道（trunk〜living_street と _link）の way のうち `lanes`・`lanes:forward`・`lanes:backward`・`width` のどれかを持つものを z14 タイルに書く。行は `[forward, backward, oneway, width dm, …座標]`（`scripts/roadLanes.ts` の `wayLanes`。oneway=-1 は座標を逆に、対面で `lanes` だけなら半分ずつ切り捨て・最低 1、奇数の残りは右折車線とみなす）。ODbL の表記は他の OSM フォルダと同じ LICENSE.txt と出典画面（credits.roadlanes.extract）。[^p8-osm]
 - 23 区（2026-10-04 の抽出）で 22,312 way、342 タイル、5.1 MB。`lanes` の付く割合（延長比）は trunk 90 %・primary 76 %・secondary 69 %・tertiary 50 %・unclassified 4 %・residential 2 %。`width` は 515 way だけ。
-- 2026-12-24 に、`lanes` も `width` も無い trunk〜tertiary の一方通行を、向きだけの行（車線 0・幅 0）として足した。同じ 2026-10-03T20:20:50Z の抽出から作り直し、前からある 25,656 行はそのまま、4,909 行（4,469 way）が増えて 5.69 MB。車線の根拠には使わない（`isDirectionOnly`、[分離された大通り](divided-carriageways.md)）。千葉市中央区は 2026-12-18 の抽出が手元に無く、まだ足していない。
+- 2026-12-24 に、`lanes` も `width` も無い trunk〜tertiary の一方通行を、向きだけの行（車線 0・幅 0）として足した。同じ 2026-10-03T20:20:50Z の抽出から作り直し、前からある 25,656 行はそのまま、4,909 行（4,469 way）が増えて 5.69 MB。車線の根拠には使わない（`isDirectionOnly`、[分離された大通り](divided-carriageways.md)）。千葉市中央区は同じ日に、2026-12-23T21:21:27Z の抽出から向きだけの行を足した（256 行、215 way。30 タイル、うち 1 枚は新しい）。前からある 954 行は 2026-12-18 の抽出のまま（順番も中身も同じ）。新しい抽出では前の行の 1 本が変わり、車線のある行が 4 本増えていたが、入れていない。23 区のタイルは変わらない。抽出の時刻は meta.json の `regions.chiba-chuo.directionOnly`。
 - 実行時の対応付け（`regulations.ts` の osmLaneMatcher）は JARTIC の規制と同じ流儀（区間の 20/50/80 % の 3 点で投票、25° 以内の平行、過半数）に、平行道路の誤対応を防ぐ 2 つの関門を足した: OSM の way の点から見て最も近い平行な地理院の中心線がその区間であること（相互最近傍）、OSM の車線数が地理院の幅員に 2.75 m／車線で収まること。上下線が別々の一方通行の way（中央分離帯のある道）は、区間と同じ向きの way を上り、逆向きの way を下りの車線にし、2 本の間隔を中央帯の推定に使う。
 
 ## 断面（resolveSection）
