@@ -71,6 +71,8 @@ type Scene = {
   crossings?: (graph: RoadGraph) => DriveWorld["crossings"];
   /** Without the Rapier clearance the driver only knows its lists (the stuck tests). */
   blind?: boolean;
+  /** The slope up to the north (0.17: 17 %). */
+  climb?: number;
   /** People standing (their feet). */
   people?: Array<{ x: number; y: number }>;
   /** The street the car starts on is a single-file one (singleFile.ts), with nobody in it. */
@@ -95,7 +97,13 @@ type Frame = {
 function build(scene: Scene) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = 1 / 60;
-  world.createCollider(RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000).setTranslation(0, -0.5, 0));
+  // Uphill to the north (−z) by `climb`, level at y 0.
+  const tilt = Math.atan(scene.climb ?? 0);
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000)
+      .setTranslation(0, -0.5 * Math.cos(tilt), -0.5 * Math.sin(tilt))
+      .setRotation({ x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) }),
+  );
   const solids = new Set<number>();
   const box = (b: Box, y = (b.h ?? 8) / 2, hy = (b.h ?? 8) / 2) => {
     const c = at(b.x, b.y);
@@ -177,7 +185,8 @@ function build(scene: Scene) {
   const car = new Vehicle(world);
   const start = at(scene.start.x, scene.start.y);
   const ground = isPavement(start.x, start.z) ? 0.15 : 0;
-  car.teleport(start.clone().setY(ground + 0.9), yawOf(scene.start.heading));
+  const rise = -start.z * (scene.climb ?? 0);
+  car.teleport(start.clone().setY(ground + rise + 0.9), yawOf(scene.start.heading));
   const driver = new AutoDriver();
   driver.place(car.position(), car.yaw());
   world.step();
@@ -710,6 +719,25 @@ describe("a building standing into a 4.3 m street", () => {
       expect(r.frames.every((f) => f.t < 5 || f.signal === null)).toBe(true);
       expect(Math.abs(r.last.x)).toBeLessThan(0.2);
     });
+});
+
+describe("a steep street", () => {
+  it("gets going at a walking pace on a 17 % slope, and slows to it from speed at the corner on it", () => {
+    // What it guarantees: the pedal's gentle limit does not leave it standing on a hill (西新宿 seg 950).
+    const r = run(
+      {
+        lines: [road(0, 0, 0, 40, 4.3), road(0, 40, 80, 48, 4.3), road(0, 40, -40, 60, 4.3)],
+        climb: 0.17,
+        start: { x: 0, y: 33, heading: 0 },
+        target: { x: 60, y: 46 },
+      },
+      45,
+      (f) => f.x > 30,
+    );
+    expect(r.last.x).toBeGreaterThan(30);
+    expect(r.gaveUp).toBeNull();
+    expect(r.frames.every((f) => !f.reversing)).toBe(true);
+  });
 });
 
 describe("a corner of two 4.3 m streets", () => {

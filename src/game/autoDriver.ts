@@ -186,6 +186,14 @@ export type DriveWorld = {
 };
 
 const ACCEL = 1.8; // m/s², gentle for passengers
+/**
+ * Not getting going (pressOn) for CLIMB_AFTER_S: so much more accelerator each second, at most (shares of
+ * the pedal). On the level ACCEL has the car going before that, so it pulls off as gently as ever; and
+ * well inside the 1.5 s after which a car pressing on against something backs off (StuckWatch).
+ */
+const CLIMB_AFTER_S = 0.65;
+const CLIMB_RATE = 0.8;
+const CLIMB_MOST = 0.35;
 const BRAKE = 4.5;
 /** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
 const SLOWING_MPS2 = 2.5;
@@ -1093,6 +1101,7 @@ export class AutoDriver {
     const isMovedOff = Math.abs(this.speed) > MOVING_MPS;
     if (isMovedOff || block <= MOVE_OFF_CLEAR_M || this.frontGap <= MOVE_OFF_CLEAR_M) this.moveOff = 0;
     if (isMovedOff) this.hasSignalledOff = false;
+    this.pressOn(want, dt);
     const input = this.pedals(want, steer);
     if (this.gaveUp) return out(HOLD);
     // Pressing on and not moving (a wall, a kerb, a pole, a car it did not know of): back off.
@@ -1106,6 +1115,24 @@ export class AutoDriver {
     return out(input, isAtEnd && Math.abs(this.speed) < 0.3 && route.reachesTarget);
   }
 
+  /**
+   * The accelerator pressed on further while the car hardly gets going, let up once it is at speed: what
+   * the gentle ACCEL of the level lacks on a hill (`climb`, a share of the pedal). Why (西新宿, 2026-12):
+   * turning at a walking pace on a 17 % slope, 1.8 m/s² did not move it, and it stood there till it gave up.
+   */
+  private pressOn(want: number, dt: number): void {
+    const v = Math.abs(this.speed);
+    const isHardlyMoving = want > 0.5 && v < 0.4 * want && v < 1;
+    const isAtSpeed = want < 0.15 || v > want - 0.2;
+    this.hardlyFor = isHardlyMoving ? this.hardlyFor + dt : 0;
+    const isHeldBack = this.hardlyFor > CLIMB_AFTER_S;
+    const change = isHeldBack ? CLIMB_RATE : isAtSpeed ? -CLIMB_RATE : 0;
+    this.climb = Math.max(0, Math.min(CLIMB_MOST, this.climb + change * dt));
+  }
+  private climb = 0;
+  /** How long it has hardly been moving though it wants to (s). */
+  private hardlyFor = 0;
+
   /** Accelerator or brake toward the wanted speed; at a standstill, hold the brake. */
   private pedals(want: number, steer: number): DriveInput {
     const v = this.speed;
@@ -1114,7 +1141,8 @@ export class AutoDriver {
     if (err > -0.5) {
       // Capped at a gentle ACCEL (m·a / engine force on top of the drag).
       const cap = DRAG_THROTTLE * v + (ACCEL * 1250) / 5200;
-      const throttle = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
+      const level = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
+      const throttle = Math.min(1, level + this.climb);
       return { throttle, brake: 0, steer, handbrake: false, brakeOnly: true };
     }
     const brake = Math.min(1, Math.max(0.05, -err * 0.3));
