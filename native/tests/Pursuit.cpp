@@ -2636,6 +2636,43 @@ void checkStoryFlow(const Catalog& catalog) {
                 "翌日へ: the title, every unit, the stop and the story gone");
     }
 
+    // Got away with a ひき逃げ and named: the later arrest's story, then the arrest screen as named later
+    // (taglineLater), not the day's end at once.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        game.setScreen(Screen::Road);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.driver.belt = true;
+        game.police.enabled = true;
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        require(game.police
+                    .placeNear({*game.city, game.traffic, player, game.seconds}, Police::Kind::patrol, -30,
+                               false, game.driver.layer)
+                    .has_value(),
+                "the fixture: a unit put on the player's lane");
+        const int id = game.book(charge(law::Kind::hitAndRun), 0);
+        game.police.end(game, End::escaped);
+        require(game.police.identify && game.ticket(id)->status == Status::Notice,
+                "the fixture: got away with a ひき逃げ noticed");
+        game.keys.handbrake = true;
+        game.police.identifyNow();
+        run(game, .05f);
+        require(game.police.story && game.police.story->kind == StoryKind::laterArrest &&
+                    game.ticket(id)->status == Status::Caught,
+                "named: caught, and the later arrest's story");
+        game.action(Action::Back);
+        const auto shown = log.rows("arrest_shown");
+        require(game.screen == Screen::Arrest && game.arrestLater && shown.size() == 1 &&
+                    shown[0].value("later", false) && log.rows("day_end").empty(),
+                "its end shows the arrest screen as named later, the day not ended yet");
+        game.action(Action::NextDay);
+        require(game.screen == Screen::DayEnd && log.rows("day_end").size() == 1,
+                "今日の運転を終える ends the day, once");
+    }
+
     // The last panel counts the points caught and the notices to come, and stamps what they come to.
     {
         Game game(catalog, city);

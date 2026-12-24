@@ -1345,7 +1345,7 @@
           "additionalProperties": false
         },
         "police": {
-          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. The pursuit and the stop on the car (PoliceChase.cpp); story stays null until B8 brings it. Older traces omit this property.",
+          "description": "The police units on the road (Police.hpp); their cars are counted in traffic.cars too. The pursuit and the stop on the car (PoliceChase.cpp) and the story told after them (PoliceStory.cpp). Older traces omit this property.",
           "type": "object",
           "properties": {
             "enabled": {
