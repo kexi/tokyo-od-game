@@ -481,12 +481,41 @@ export function kerbLeft(
   dir: Vector3,
   max: number,
   isPavement: ((x: number, z: number) => boolean) | undefined,
+  /** Paving nearer than this is no kerb (keepLeftOffset: a median's). */
+  from = 0.5,
 ): number {
   if (!isPavement) return Infinity;
-  for (let d = 0.5; d <= max; d += 0.25) {
+  for (let d = from; d <= max; d += 0.25) {
     if (isPavement(p.x + dir.z * d, p.z - dir.x * d)) return d;
   }
   return Infinity;
+}
+
+/** A median starts this near the centreline (m), reaches no farther left of it, and has this much road beyond. */
+const MEDIAN_FROM_M = 1;
+const MEDIAN_REACH_M = 3;
+const MEDIAN_ROAD_M = 2.5;
+
+/**
+ * How far left of the centreline the paving of a median (中央分離帯) reaches at `p` (m; 0: none there).
+ * PLATEAU maps it with the pavements: paving at the centreline that ends within MEDIAN_REACH_M, with
+ * MEDIAN_ROAD_M of road open beyond it. Paving that goes on farther is the street's pavement.
+ */
+export function medianLeft(
+  p: Vector3,
+  dir: Vector3,
+  isPavement: ((x: number, z: number) => boolean) | undefined,
+): number {
+  if (!isPavement) return 0;
+  const isPaved = (d: number) => isPavement(p.x + dir.z * d, p.z - dir.x * d);
+  let start = 0;
+  while (start <= MEDIAN_FROM_M && !isPaved(start)) start += 0.25;
+  if (start > MEDIAN_FROM_M) return 0;
+  let end = start;
+  while (end <= MEDIAN_REACH_M && isPaved(end)) end += 0.25;
+  if (end > MEDIAN_REACH_M) return 0;
+  for (let d = end; d < end + MEDIAN_ROAD_M; d += 0.25) if (isPaved(d)) return 0;
+  return end;
 }
 
 /** Lateral offset (left of the centreline) to drive at, kept clear of the kerb. */
@@ -500,8 +529,12 @@ export function keepLeftOffset(
   // Without 車両通行帯 the rule is 左側寄り (第18条第1項), one-way or not.
   wanted = lanes > 1 ? laneCentre(seg, lane, lanes) : laneOffset(seg),
 ): number {
-  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement);
   const isTwoWay = seg.oneway === 0;
+  // Past a median: looked for from the centreline, its edge was the nearest paving, read as the kerb.
+  // On 日比谷通り's 25 m by 丸の内二丁目 (2026-12) the line went to 1 m off the centreline whatever the
+  // lane, and the car left its lane 4.5 m to the right, was brought back by a manoeuvre, and left again.
+  const median = isTwoWay ? medianLeft(p, dir, isPavement) : 0;
+  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement, Math.max(0.5, median));
   // Two-way: stay left of the centreline even on a narrow carriageway.
   return Math.min(wanted, Math.max(isTwoWay ? 1 : -Infinity, kerb - KERB_CLEARANCE));
 }
@@ -2189,8 +2222,11 @@ export class AutoDriver {
    * crossing is over (施行令 第21条: 進路変更が終わるまで). The lanes are counted as main.ts counts
    * them (laneOfOffset on the street under the path, from its left edge line), on the step the car
    * is on: a lane index of the plan is no lane line (2 → 4 lanes at 浜崎橋 JCT keep the index 0 and
-   * move a lane). Null where a turn, a merge or a diverge lies in the window: they have their own
+   * move a lane). Null where a turn, a merge or a diverge lies ahead in the window: they have their own
    * 合図 (the curve, the 30 m, the merge's), and the lanes on either side of them are not one road's.
+   * A turn behind cuts the window at the end of its curve. Why not null for it too (as before): out of a
+   * right turn into the lane by the centre line of a 3-lane road the path eases back to the left lane
+   * at once and crosses the first lane line 19 m on, and that went unsignalled (丸の内二丁目, 2026-12).
    * Why not the gap between the car and its target alone: the target is the path's eased offset,
    * which the car keeps up with, so a planned change never opened a gap and went unsignalled.
    */
@@ -2198,6 +2234,7 @@ export class AutoDriver {
     let from = Math.max(0, this.at - LANE_CROSSING_M);
     let to = Math.min(route.length, this.at + Math.max(SIGNAL_BEFORE, 3 * Math.abs(this.speed)));
     const isIn = (at: number) => at > from && at < to;
+    for (const c of route.corners) if (c.to <= this.at) from = Math.max(from, c.to + 0.5);
     const isTurnInWindow =
       route.corners.some((c) => c.to > from && c.from < to) ||
       route.maneuvers.some((m) => m.turn !== "straight" && isIn(m.at));
