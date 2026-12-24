@@ -714,6 +714,25 @@ describe("junctions (第36条・第37条・第50条)", () => {
       expect(r.last.x).toBeGreaterThan(40);
     });
 
+  it("setting off from just short of a crossing of narrow streets, lets a car from the left go first (第36条第1項)", () => {
+    // What it guarantees: having waited at the very mouth (the single-file street beyond taken), it looks
+    // again before it goes. Before, its front counted as in the junction and it drove into the car's way.
+    const narrow = cross.map((l) => ({ ...l, width: 4.3 }));
+    const movers = [{ x: -36, y: 100.5, heading: 90, speed: 7.75 }];
+    const r = run(
+      {
+        lines: narrow,
+        movers,
+        start: { x: -0.9, y: 100 - 1.8 - 2.15, heading: 0 },
+        target: { x: -0.9, y: 200 },
+      },
+      30,
+      (f) => f.y > 130,
+    );
+    expect(r.closest).toBeGreaterThan(4);
+    expect(r.last.y).toBeGreaterThan(130);
+  });
+
   it("at a junction without signals, lets a car from the left go first (第36条第1項)", () => {
     // What it guarantees: on equal roads the car coming from the left has the right of way: the
     // car stops before the junction while it crosses, then goes on north.

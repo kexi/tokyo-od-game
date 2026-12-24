@@ -460,6 +460,33 @@ describe("a car backing out", () => {
   });
 });
 
+describe("a car that has closed up behind a self-driving one working its way off a wall", () => {
+  it("backs off to give it room, and stays off while it is at it; behind one that drives by hand it waits", () => {
+    // Before: the self-driving car waited for the one behind to be gone, and that one for it (西新宿).
+    const goneBack = (user: SingleFileGuest["user"]) => {
+      const t = town();
+      try {
+        const car = t.place(t.eastIn, 30);
+        const guest: SingleFileGuest = {
+          position: at(60, 0.9),
+          forward: new Vector3(-1, 0, 0),
+          speed: 0,
+          user,
+        };
+        // Up to it, 4 s, 5 m back; then for 8 s more.
+        for (let i = 0; i < 60 * 20; i++) t.step(guest);
+        expect(car.seg).toBe(t.narrow);
+        for (let i = 0; i < 60 * 8; i++) t.step(guest);
+        return car.object.position.x - guest.position.x;
+      } finally {
+        t.world.free();
+      }
+    };
+    expect(goneBack({ claims: [], wants: [], mouthWait: null, isWorkingFree: true })).toBeGreaterThan(11);
+    expect(goneBack(null)).toBeLessThan(8);
+  });
+});
+
 describe("backing off from a car met where two such streets join, in neither's way on", () => {
   it("goes back 5 m and more even when clear of the junction already", () => {
     // Before: 0 m, then forward again, and the other never got to turn off (西新宿).

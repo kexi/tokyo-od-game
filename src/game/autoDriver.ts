@@ -922,6 +922,7 @@ export class AutoDriver {
       this.singleFile.wants.length = 0;
       this.singleFile.mouthWait = null;
     }
+    this.singleFile.isWorkingFree = !this.gaveUp && this.mode.kind !== "drive";
     if (this.gaveUp) {
       this.signal = null;
       return out(HOLD);
@@ -1931,7 +1932,10 @@ export class AutoDriver {
         (this.oncoming(route, j, waitAt, world).length > 0 || this.acrossTurn(route, j, world));
       if (isToYield) stopBefore(waitAt);
       if (j.signalled) continue;
-      const isEntered = front > j.at - j.half;
+      // Standing short of the way across, it has not gone in yet, box or no box: it waited there for the
+      // single-file street beyond (singleFileCap), and set off across a car from its left (西新宿).
+      const isShortOfIt = Math.abs(this.speed) < 0.5 && front < j.at - 1;
+      const isEntered = front > j.at - j.half && !isShortOfIt;
       if (isEntered) continue;
       const yieldTo = this.crossing(j, world, false);
       if (yieldTo.priority)

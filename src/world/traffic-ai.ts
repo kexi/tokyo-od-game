@@ -3275,6 +3275,10 @@ export class TrafficAI {
       // Across its way at the junction ahead, each held by the other: the self-driving car lets by a car
       // from its left however long that stands (第36条), and that one stands for the car before it. Only
       // one that drives itself: by hand it may simply have stopped there.
+      // Or it is working its way off a wall with the car close behind it, and needs the room, whatever that
+      // car stands for: caught on the pole of a corner, it waited to back off for a motorbike that stood
+      // there for a patrol caught on the same corner (西新宿, 89 s until the end).
+      if (g.user?.isWorkingFree) return away < c.half + ACROSS_M;
       const isAcross = g.forward.x * dir.x + g.forward.z * dir.z < 0.5;
       const isHeld = c.lookGap !== null && c.lookGap <= away + 0.5;
       return g.user !== null && isAcross && isHeld && away < c.half + ACROSS_M;
@@ -3287,6 +3291,10 @@ export class TrafficAI {
     const g = guest >= 0 ? this.singleFileGuests[guest] : null;
     if (g) {
       const own = this.singleFile.get(c.seg);
+      const met = this.guestRuns[guest] ?? null;
+      const isAgainst = own !== undefined && met?.run === own && met.heading !== headingIn(own, c.seg, c.dir);
+      // Of one working its way free only out of the way (BACK_OFF_LEAST_M), not out of the street.
+      if (g.user?.isWorkingFree && !isAgainst) return runs;
       if (own) runs.add(own);
       // All it means to go through, not only what it has claimed: backed out of its street alone, the car
       // stood in the next one on the other's way, and the two waited for each other there.
@@ -3571,13 +3579,15 @@ export class TrafficAI {
     const way = c.gaveWay;
     if (!way) return false;
     const here = c.object.position;
-    const isNear = (p: Vector3) => Math.hypot(p.x - here.x, p.z - here.z) < LET_ACROSS_M;
+    const isNear = (p: Vector3, m = LET_ACROSS_M) => Math.hypot(p.x - here.x, p.z - here.z) < m;
+    // One still at its manoeuvre is given the room it was backed off for as well.
+    const roomFor = (g: SingleFileGuest) => LET_ACROSS_M + (g.user?.isWorkingFree ? BACK_OFF_LEAST_M : 0);
     const isMet =
       way.runs.length > 0
         ? way.runs.some((k) => c.wants.some((w) => w.run === k.run) && this.isMetIn(c, k.run, k.heading))
         : way.met
           ? way.met.alive && isNear(way.met.object.position)
-          : this.singleFileGuests.some((g) => g.user !== null && isNear(g.position));
+          : this.singleFileGuests.some((g) => g.user !== null && isNear(g.position, roomFor(g)));
     const isOver = !isMet || this.time > way.until;
     if (isOver) c.gaveWay = null;
     return !isOver;

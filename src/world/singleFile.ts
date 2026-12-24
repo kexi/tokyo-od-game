@@ -109,12 +109,14 @@ export type RunClaim = { run: SingleFileRun; heading: 0 | 1 };
  * What a vehicle holds of the single-file runs. `claims`: the runs ahead it has claimed, for the way it
  * goes. `mouthWait`: the runs it stands waiting at a mouth to enter (the first and those joined on to
  * it), and since when (the traffic's clock); null: not waiting. `wants`: every run on its way it has
- * looked at, claimed or not.
+ * looked at, claimed or not. `isWorkingFree`: it is at a manoeuvre (切り返し, backing off a wall), and
+ * may need the room behind it.
  */
 export type SingleFileUser = {
   claims: RunClaim[];
   wants: RunClaim[];
   mouthWait: { runs: RunClaim[]; since: number } | null;
+  isWorkingFree?: boolean;
 };
 
 /** The runs of the graph and who is in or has claimed them, for the vehicles outside the traffic. */
