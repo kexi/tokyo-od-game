@@ -201,15 +201,33 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read NOTICES_EVERY from src/game/navGuide.ts")
 endif()
 string(APPEND orbisHeader "inline constexpr float NOTICES_EVERY = float(${CMAKE_MATCH_1});\n")
-# The band's look (style.css `#nav .nav-notice` and its orbis kind): its corner radius and side padding, and
-# the orbis kind's ground and ink as 0xRRGGBB.
-string(REGEX MATCH "\n#nav [.]nav-notice {\n  padding: 0 ([0-9]+)px;\n  border-radius: ([0-9]+)px;\n" found
-    "${orbisCss}")
+# When a turn call is due (navGuide.ts isGuidanceDue's lead), and where the street followed with nothing to
+# guide stops: a continuation turning more than FOLLOW_MAX_TURN degrees (navAhead.ts roadAhead).
+foreach(key GUIDANCE_LEAD_S GUIDANCE_LEAD_MIN)
+    string(REGEX MATCH "\nexport const ${key} = ([0-9_]+);" found "${navGuideTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from src/game/navGuide.ts")
+    endif()
+    string(APPEND orbisHeader "inline constexpr float ${key} = float(${CMAKE_MATCH_1});\n")
+endforeach()
+read_rules(navAheadTs game/navAhead)
+string(REGEX MATCH "\nconst FOLLOW_MAX_TURN = ([0-9_]+);" found "${navAheadTs}")
 if(NOT found)
-    message(FATAL_ERROR "Cannot read #nav .nav-notice's padding and border-radius from src/style.css")
+    message(FATAL_ERROR "Cannot read FOLLOW_MAX_TURN from src/game/navAhead.ts")
+endif()
+string(APPEND orbisHeader "inline constexpr float FOLLOW_MAX_TURN = float(${CMAKE_MATCH_1});\n")
+# The band's look (style.css `#nav .nav-notice` and its orbis kind): its side padding, corner radius, line and
+# letters, and the orbis kind's ground and ink as 0xRRGGBB.
+string(REGEX MATCH
+    "\n#nav [.]nav-notice {\n  padding: 0 ([0-9]+)px;\n  border-radius: ([0-9]+)px;\n  line-height: ([0-9]+)px;\n  font-size: ([0-9]+)px;\n"
+    found "${orbisCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #nav .nav-notice's padding, border-radius, line-height and font-size from src/style.css")
 endif()
 string(APPEND orbisHeader "inline constexpr float BAND_PADDING = float(${CMAKE_MATCH_1});\n"
-    "inline constexpr float BAND_RADIUS = float(${CMAKE_MATCH_2});\n")
+    "inline constexpr float BAND_RADIUS = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float BAND_LINE = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float BAND_FONT = float(${CMAKE_MATCH_4});\n")
 string(REGEX MATCH
     "\n#nav [.]nav-notice\\[data-kind=\"orbis\"\\] {\n  background: #([0-9a-fA-F]+);\n  color: #([0-9a-fA-F]+);\n  font-weight: 700;\n}"
     found "${orbisCss}")

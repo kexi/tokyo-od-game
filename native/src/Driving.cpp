@@ -1066,6 +1066,21 @@ std::optional<float> orbisAhead(const Route& route, float from, float reach, con
         return std::nullopt;
     return d;
 }
+float followedReach(const Graph& graph, const Route& route) {
+    const float straight = std::cos(orbis::rules::notice::FOLLOW_MAX_TURN * pi / 180);
+    for (size_t i = 1; i < route.steps.size(); ++i) {
+        const auto previous = route.steps[i - 1], next = route.steps[i];
+        const auto& before = graph.roads[size_t(previous.edge)];
+        const auto& after = graph.roads[size_t(next.edge)];
+        // At a junction only: a street of the bundled graph bends over its short roads between two, where the
+        // Web's Segment runs on whole.
+        const bool atJunction = graph.nodes[size_t(before.endNode(previous.sign))].junction();
+        const bool turns = dot(before.direction(previous.sign), after.direction(next.sign)) < straight;
+        if (atJunction && turns)
+            return route.project(next.sign > 0 ? after.a : after.b);
+    }
+    return route.length();
+}
 string noticeDistance(float metres) {
     const float tens = std::round(metres / 10) * 10;
     if (tens >= 1000) {
@@ -1107,8 +1122,11 @@ void Game::updateNotices() {
                                           false, driver.layer);
         const Route& route = isGuided ? guide.route : followed;
         const float from = isGuided ? guide.along : route.project(p, 0, spare);
+        const float reach = isGuided
+                                ? rules::ORBIS_RANGE
+                                : std::min(rules::ORBIS_RANGE, followedReach(city->graph, followed) - from);
         for (const auto* site : near) {
-            const auto d = orbisAhead(route, from, rules::ORBIS_RANGE, *site);
+            const auto d = orbisAhead(route, from, reach, *site);
             if (!d)
                 continue;
             notices.list.push_back({"orbis",
@@ -1131,7 +1149,7 @@ void Game::updateNotices() {
     notices.shown = key;
     // navGuide.ts isGuidanceDue: a turn call within the distance the car covers in 5 s (40 m at least) of
     // where it is made. Why not the Web's 700/300/100 m calls: the Mac calls a turn inside turnCallM alone.
-    const float lead = std::max(40.f, driver.groundSpeed() * 5);
+    const float lead = std::max(rules::GUIDANCE_LEAD_MIN, driver.groundSpeed() * rules::GUIDANCE_LEAD_S);
     const bool guidanceDue = nav.turn != 0 && nav.distance < turnCallM + lead;
     const auto* said = notices.voice.pick(notices.list, seconds, lastSpoken, guidanceDue);
     if (!said)

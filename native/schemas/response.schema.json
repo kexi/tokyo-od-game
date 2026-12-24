@@ -1212,7 +1212,7 @@
                   "properties": {
                     "kind": { "enum": ["orbis"] },
                     "text": { "type": "string", "minLength": 1 },
-                    "distanceM": { "type": "number", "exclusiveMinimum": 0 }
+                    "distanceM": { "type": "number", "minimum": 0 }
                   },
                   "required": ["kind", "text", "distanceM"],
                   "additionalProperties": false

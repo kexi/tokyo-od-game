@@ -520,12 +520,11 @@ struct Overlay::Painter {
     }
 
     // The band of `ahead` (style.css #nav .nav-notice, its kind's ground and ink) `width` wide, centred on
-    // `centre`, from `top`; returns its bottom. Why 15 and 30 rather than the Web's 12 px on a 24 px line:
-    // the band reads with the board's guidance line (15), and its line, corners and padding are scaled with
-    // it.
+    // `centre`, from `top`; returns its bottom. Why not the Web's 12 px letters: the band reads with the
+    // board's guidance line (15), and its line, corners and padding are scaled with the letters.
     float noticeBand(const Notice& ahead, float centre, float width, float top) {
         namespace band = orbis::rules::notice;
-        constexpr float size = 15, scale = size / 12, height = 24 * scale;
+        constexpr float size = 15, scale = size / band::BAND_FONT, height = band::BAND_LINE * scale;
         const Rect r{centre - width / 2, top, width, height};
         paint.rect(r, band::BAND_GROUND, 1, band::BAND_RADIUS * scale);
         const float padding = band::BAND_PADDING * scale;

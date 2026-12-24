@@ -588,27 +588,34 @@ void checkPhotographs(const Catalog& catalog) {
 // The real devices fire as police.json places them: 第二京浜's at 95 km/h but not at 85 (limit 60, the
 // legal one; 85 would be 35 over a 50), 羽田線's on its deck not at 95 but at 101 (limit 60, 40 over on the
 // expressway).
-// The synthetic street with its nodes every 250 m and a side street turning off north (left of eastbound) at
-// x 1750, 250 m before the eastbound device at 2 km; centred on the device.
-City junctionStreet(const Kit& kit) {
+// The synthetic street with its nodes every 250 m and at `side`, where a street turns off north (left of
+// eastbound); the eastbound device at 2 km, the City centred on it.
+City junctionStreet(const Kit& kit, float side) {
     City city;
+    std::vector<float> stops{side};
+    for (int k = 0; k <= 12; ++k)
+        stops.push_back(250.f * float(k));
+    std::ranges::sort(stops);
     std::vector<Road> roads;
-    for (int k = 0; k < 12; ++k) {
+    for (size_t k = 1; k < stops.size(); ++k) {
+        const bool isPiece = stops[k] > stops[k - 1];
+        if (!isPiece)
+            continue;
         Road road;
-        road.a = {250.f * float(k), 0};
-        road.b = {250.f * float(k + 1), 0};
+        road.a = {stops[k - 1], 0};
+        road.b = {stops[k], 0};
         road.width = 14;
         road.forward = road.backward = 2;
         road.limit = 50;
         roads.push_back(road);
     }
-    Road side;
-    side.a = {1750, 0};
-    side.b = {1750, -400};
-    side.width = 8;
-    side.forward = side.backward = 1;
-    side.limit = 30;
-    roads.push_back(side);
+    Road north;
+    north.a = {side, 0};
+    north.b = {side, -400};
+    north.width = 8;
+    north.forward = north.backward = 1;
+    north.limit = 30;
+    roads.push_back(north);
     city.graph.build(roads);
     city.indexRoadSurfaces();
     city.center = {2000, 0};
@@ -704,7 +711,7 @@ void checkNotices(const Catalog& catalog) {
     {
         // On a guided route: a route going on past the device shows it, one turning off before it does not,
         // though the street followed with nothing to guide goes straight on to it.
-        const auto streets = junctionStreet(catalog.orbisKit);
+        const auto streets = junctionStreet(catalog.orbisKit, 1750);
         const auto& guarded = streets.orbis.fixed.at(0);
         Game game(catalog, streets);
         standBefore(game, guarded, 480);
@@ -719,6 +726,76 @@ void checkNotices(const Catalog& catalog) {
         game.keys = {};
         run(game, 3 * notice::NOTICES_EVERY / 1000);
         require(game.notices.list.empty(), "a route turning off before the device: no notice");
+    }
+    {
+        // The street followed ends at a T (the trunk meets a cross street at x 1750): roadAhead stops there,
+        // as the way on turns more than FOLLOW_MAX_TURN, so a device round the corner is not announced,
+        // though Graph::follow goes on into the wider (southern) arm where it stands.
+        City tee;
+        std::vector<Road> roads;
+        const auto piece = [&](Point a, Point b, float width) {
+            Road road;
+            road.a = a;
+            road.b = b;
+            road.width = width;
+            road.forward = road.backward = 2;
+            road.limit = 50;
+            roads.push_back(road);
+        };
+        for (int k = 0; k < 7; ++k)
+            piece({250.f * float(k), 0}, {std::min(1750.f, 250.f * float(k + 1)), 0}, 14);
+        piece({1750, 0}, {1750, -500}, 8);
+        piece({1750, 0}, {1750, 500}, 14);
+        tee.graph.build(roads);
+        tee.indexRoadSurfaces();
+        tee.center = {1750, 0};
+        tee.orbis.fixed = sitesOf(tee, device(1750, 200, 180));
+        require(tee.orbis.fixed.size() == 1, "the device stands on the southern arm");
+        tee.orbis.layout = layout(tee, tee.orbis, catalog.orbisKit);
+        Game game(catalog, tee);
+        driveUp(game, tee.orbis.fixed.at(0), 0, 0, 0);
+        game.driver.car.p = {1500, -3.5f};
+        game.driver.car.yaw = yawOf({1, 0});
+        game.driver.car.height = 0;
+        game.keys = {};
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        const auto followed = tee.graph.follow(game.driver.car.p, {1, 0}, notice::ORBIS_RANGE + 20);
+        require(!followed.empty() && followed.path.back().z > 100,
+                "Graph::follow turns into the southern arm");
+        require(followedReach(tee.graph, followed) < 260, "the street followed ends at the T");
+        require(game.notices.list.empty(), "a device round the corner of a T: no notice");
+    }
+    {
+        // A turn just past the device (60 m): while its call is due the notice waits, and a notice said does
+        // not hold the turn call back (it leaves the guidance's own 10 s alone).
+        const auto streets = junctionStreet(catalog.orbisKit, 2060);
+        const auto& guarded = streets.orbis.fixed.at(0);
+        const auto said = [](const Game& game, const std::string& text) {
+            return std::ranges::count_if(game.speech, [&](const Speech& line) { return line.text == text; });
+        };
+        const string say = fill(words::notice_orbisSay, {{"limit", std::to_string(guarded.limit)}});
+        Game game(catalog, streets);
+        driveUp(game, guarded, 0, 0, 60);
+        game.keys = {};
+        game.guideTo({.p = {2060, -390}, .name = "北"});
+        run(game, notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + 1);
+        require(orbisNotice(game) != nullptr && game.nav.turn != 0 && said(game, say) == 0,
+                "60 m before the device and 120 m before a turn whose call is due: shown, not said");
+        // Further back the call is not due: the notice is said once the guidance's 5 s are out, and the turn
+        // is still called when the car comes within turnCallM of it, 10 s after the guidance began.
+        driveUp(game, guarded, 0, 0, 100);
+        game.keys = {};
+        game.guideTo({.p = {2060, -390}, .name = "北"});
+        run(game, notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + .5f);
+        require(said(game, say) == 1, "the notice is said when no turn call is due");
+        game.driver.car.p =
+            guarded.line + left(guarded.travel) * laneCentre(guarded, 0) + guarded.travel * 25;
+        game.driver.speed = 0;
+        run(game, Game::turnCallGapS - notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + 1);
+        const bool called = std::ranges::any_of(game.speech, [](const Speech& line) {
+            return line.guidance && line.text.find("左折") != std::string::npos;
+        });
+        require(called, "the turn is called after the notice, 10 s after the last guidance line");
     }
     {
         // NoticeVoice.pick on its own: once a key, within its distances, never over guidance.

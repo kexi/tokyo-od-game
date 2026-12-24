@@ -341,6 +341,9 @@ struct NoticeVoice {
 std::optional<float> orbisAhead(const Route& route, float from, float reach, const orbis::Site& site);
 // navNotices.ts formatDistance: tens of metres (10 m at least), past 1 km in km to one decimal.
 string noticeDistance(float metres);
+// How far `route` (Graph::follow's, with nothing guided) goes before its first junction where it turns by
+// more than FOLLOW_MAX_TURN: navAhead.ts roadAhead stops following there, the street having ended in a turn.
+float followedReach(const Graph& graph, const Route& route);
 struct Call {
     bool medical = false, police = false;
     float wait = 0;
