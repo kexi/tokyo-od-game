@@ -213,6 +213,8 @@ type AiCar = {
   /** When it was last put back on its lane, and when it was last sliding from a shove (s). */
   putBackAt: number | null;
   shovedAt: number | null;
+  /** The blow (MassiveBody.impactStep) it has stood still for since (hold); −1: none. */
+  blowStoodOut: number;
   /** What drives it in place of the traffic's own rules (adopt()); null: an ordinary traffic car. */
   pilot: CarPilot | null;
   /** False once it is off the road (released, or lost when the graph was swapped). */
@@ -621,6 +623,8 @@ const BACK_OFF_MPS = 1.4;
 const BACK_OFF_ACCEL = 0.8;
 /** Pushed no faster than this (m/s; its own speed and a little more), it goes on backing. */
 const BACK_OFF_BRUSH_MPS = 2;
+/** Two bodies at rest against each other push each other no faster than this (m/s). */
+const PRESSED_MPS = 0.3;
 /** Not half a place (m) on for this long (s), a car backing out gives it up and stands again. */
 const BACK_OFF_HELD_S = 12;
 const BACK_OFF_STEP = 0.5;
@@ -1131,9 +1135,12 @@ export class TrafficAI {
       }
       // Backing out from a car it touches, a brush is no blow: it goes on, and is clear of it at once. Stopped
       // by it, each push of the two resting bodies held it there anew, for good (西新宿, 136 s).
-      const isBrushed =
-        c.backing !== null && c.hold === 0 && Math.hypot(c.mass.vx, c.mass.vz) < BACK_OFF_BRUSH_MPS;
-      if (isBrushed) c.mass.shoved = false;
+      // Nor is the push of a body at rest against it, once the blow that brought them together is stood
+      // out (hold): the two press on each other every frame, and it never drove, nor backed off, again.
+      const isBlowNew = c.mass.impactStep !== c.blowStoodOut;
+      const pushed = Math.hypot(c.mass.vx, c.mass.vz);
+      const isBrushed = c.backing !== null ? pushed < BACK_OFF_BRUSH_MPS : !isBlowNew && pushed < PRESSED_MPS;
+      if (isBrushed && c.hold === 0) c.mass.shoved = false;
       const isShoved = c.mass.shoved || c.hold > 0;
       // Given up, and not only forgotten: the road it is on is the one it backed to, and with its route kept
       // it went on from that road's end into one that does not join it.
@@ -1323,7 +1330,12 @@ export class TrafficAI {
       centre.z += m.vz * dt;
       c.yaw += m.w * dt;
       const isMoving = m.slow(dt);
-      if (!isMoving) c.hold = holdAfter(m.impact.dvOther);
+      // Once for each blow: pushes without one (a body at rest against it) let the time run out.
+      const isBlowNew = m.impactStep !== c.blowStoodOut;
+      if (!isMoving && isBlowNew) {
+        c.hold = holdAfter(m.impact.dvOther);
+        c.blowStoodOut = m.impactStep;
+      } else if (!isMoving) c.hold = Math.max(0, c.hold - dt);
     } else {
       c.hold = Math.max(0, c.hold - dt);
     }
@@ -4218,6 +4230,7 @@ export class TrafficAI {
       placed: false,
       putBackAt: null,
       shovedAt: null,
+      blowStoodOut: -1,
       pilot: spec.pilot,
       shiftLag: 0,
       alive: true,
@@ -4459,6 +4472,7 @@ export class TrafficAI {
         placed: placed !== null,
         putBackAt: null,
         shovedAt: null,
+        blowStoodOut: -1,
         pilot: null,
         shiftLag: 0,
         alive: true,

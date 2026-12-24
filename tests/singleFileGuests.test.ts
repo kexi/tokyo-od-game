@@ -477,6 +477,36 @@ describe("a car backing out", () => {
   });
 });
 
+describe("a traffic car the player's car has come to rest against", () => {
+  it("stands out the blow, then drives on once its way is clear, for all that the two still press on each other", () => {
+    // Before: every push of the two resting bodies began the time to stand anew, for good (西新宿).
+    const t = town();
+    try {
+      const player = byHand(55);
+      const car = t.place(t.eastIn, 30, player.guest);
+      for (let i = 0; i < 60 * 12; i++) t.step(player.guest);
+      const { mass } = car as unknown as {
+        mass: { shoved: boolean; vx: number; impactStep: number; impact: { dvOther: number } };
+      };
+      Object.assign(mass, { shoved: true, vx: 0.8, impactStep: 7 });
+      mass.impact.dvOther = 0.8;
+      const pushOn = (seconds: number) => {
+        const from = car.object.position.x;
+        for (let i = 0; i < 60 * seconds; i++) {
+          t.step(null);
+          const isAtRest = Math.abs(car.speed) < 0.3;
+          if (isAtRest) Object.assign(mass, { shoved: true, vx: mass.vx + 0.02 });
+        }
+        return from - car.object.position.x;
+      };
+      expect(Math.abs(pushOn(2))).toBeLessThan(0.3);
+      expect(pushOn(10)).toBeGreaterThan(20);
+    } finally {
+      t.world.free();
+    }
+  });
+});
+
 describe("a car that has closed up behind a self-driving one working its way off a wall", () => {
   it("backs off to give it room, and stays off while it is at it; behind one that drives by hand it waits", () => {
     // Before: the self-driving car waited for the one behind to be gone, and that one for it (西新宿).
