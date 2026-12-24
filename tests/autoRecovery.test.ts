@@ -1066,6 +1066,97 @@ describe("people beside a turn", () => {
   });
 });
 
+describe("working its way out from the kerb", () => {
+  /**
+   * From the kerb of a 16 m street, out of its lane by 4 m, while a car that comes into sight 3 s before it is
+   * at (x, y) at `at` (s) drives on through there at 3.3 m/s on `heading`, stopping for nobody: the least room
+   * between the two bodies (m, 0: touching), and how far north the car came.
+   */
+  const comingOut = (meet: { x: number; y: number; heading: number; at: number }, seconds = 30) => {
+    const way = (meet.heading * Math.PI) / 180;
+    const back = 3.3 * 3;
+    const mover = {
+      x: meet.x - Math.sin(way) * back,
+      y: meet.y - Math.cos(way) * back,
+      heading: meet.heading,
+      speed: 3.3,
+    };
+    const s = build({
+      lines: [road(0, -100, 0, 200, 16)],
+      movers: [mover],
+      start: { x: -7, y: 0, heading: 6 },
+      target: { x: 0, y: 180 },
+    });
+    s.driver.plan(s.drive, s.target);
+    const m = s.movers[0];
+    const vehicles = s.drive.vehicles ?? [];
+    const corners = (x: number, y: number, h: number) =>
+      [-1, -0.5, 0, 0.5, 1].flatMap((a) =>
+        [-1, 0, 1].map((c) => ({
+          x: x + 2.15 * a * Math.sin(h) + 0.92 * c * Math.cos(h),
+          y: y + 2.15 * a * Math.cos(h) - 0.92 * c * Math.sin(h),
+        })),
+      );
+    const roomTo = (q: { x: number; y: number }, x: number, y: number, h: number) => {
+      const dx = q.x - x;
+      const dy = q.y - y;
+      const along = Math.abs(dx * Math.sin(h) + dy * Math.cos(h)) - 2.15;
+      const across = Math.abs(dx * Math.cos(h) - dy * Math.sin(h)) - 0.92;
+      return Math.hypot(Math.max(0, along), Math.max(0, across));
+    };
+    let room = Infinity;
+    let y = 0;
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      const yaw = m.heading ?? 0;
+      const isInSight = t > meet.at - 3;
+      s.drive.vehicles = isInSight ? vehicles : [];
+      if (isInSight) {
+        m.position.x += (Math.sin(yaw) * 3.3) / 30;
+        m.position.z += (Math.cos(yaw) * 3.3) / 30;
+      }
+      const pose = { position: s.car.position(), yaw: s.car.yaw(), speed: s.car.forwardSpeed() };
+      const own = en(pose.position);
+      const h = (compass(pose.yaw) * Math.PI) / 180;
+      const other = en(m.position);
+      const oh = (compass(yaw) * Math.PI) / 180;
+      for (const q of isInSight ? corners(other.x, other.y, oh) : [])
+        room = Math.min(room, roomTo(q, own.x, own.y, h));
+      for (const q of isInSight ? corners(own.x, own.y, h) : [])
+        room = Math.min(room, roomTo(q, other.x, other.y, oh));
+      y = own.y;
+      const out = s.driver.update(1 / 30, s.drive, pose);
+      for (let k = 0; k < 2; k++) {
+        s.car.update(1 / 60, out.input);
+        s.world.step();
+      }
+    }
+    return { room, y };
+  };
+
+  it.each([
+    [225, -2.8, 10, 11],
+    [245, -2.8, 10, 11],
+    [270, -4.5, 6, 8],
+    [270, -3.5, 8, 10],
+    [270, -2.8, 10, 11],
+  ])(
+    "lets by a car that comes across after it has moved off (heading %i, at %f, %i after %i s)",
+    (heading, x, y, at) => {
+      // Before, it looked at moving traffic only as it moved off, and they met (西新宿 35.6908,139.6817, 2026-12).
+      const r = comingOut({ x, y, heading, at });
+      expect(r.room).toBeGreaterThan(0.5);
+      // And then goes on.
+      expect(r.y).toBeGreaterThan(150);
+    },
+  );
+
+  it("does not wait for a car that comes no nearer than the other lane", () => {
+    const alone = comingOut({ x: 60, y: 190, heading: 0, at: 5 });
+    const oncoming = comingOut({ x: 4, y: 10, heading: 180, at: 8 });
+    expect(oncoming.y).toBeGreaterThan(alone.y - 3);
+  });
+});
+
 describe("junctions (第36条・第37条・第50条)", () => {
   // A crossroads of two 9 m two-way streets at 100 m north, no signals.
   const cross = [

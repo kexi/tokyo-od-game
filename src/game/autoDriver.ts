@@ -290,6 +290,13 @@ const SWEEP_WAIT_S = 3;
 const SWEEP_SURE_M = 0.6;
 const SWEEP_UNSURE_ROOM = 0.2;
 const SWEEP_PAST_MPS = 0.6;
+/** Cars crossing the way out of a manoeuvre (isCutAcross): looked for over this long (s), step by step, */
+const CUT_LOOK_S = 3.5;
+const CUT_STEP_S = 0.25;
+/** met this much earlier or later (s) as well, within this far (m), and until so far on along the lane (m). */
+const CUT_SPARE_S = 0.5;
+const CUT_REACH_M = 40;
+const JOIN_M = 15;
 /** Half a person's width (m): the capsule of pedestrians.ts. */
 const PERSON_HALF = 0.28;
 /** Slower than this (m/s) someone stands; and where someone walking is looked for goes no further on (s). */
@@ -1129,6 +1136,7 @@ export class AutoDriver {
     let want = Math.min(cruise, Math.sqrt(2 * this.eased(BRAKE * 0.6) * Math.max(0, remaining - 0.5)));
     want = Math.min(want, this.lookAtWalls(route, world, dt));
     want = Math.min(want, this.besideTurn(route, world, dt));
+    if (this.at < this.joinEnd && this.isCutAcrossJoining(route, world)) want = 0;
     const block = this.blockAhead(route, world, dt);
     if (block < Infinity)
       want = Math.min(want, Math.sqrt(2 * this.eased(BRAKE * 0.7) * Math.max(0, block - STOP_GAP)));
@@ -3056,6 +3064,7 @@ export class AutoDriver {
     if (step.done) {
       this.mode = { kind: "drive" };
       this.lateral = null;
+      this.joinEnd = isPullOut ? 0 : this.at + JOIN_M;
       this.watch.reset(this.position);
       return { ...HOLD, brake: 0, brakeOnly: true, throttle: 0.1 };
     }
@@ -3070,6 +3079,8 @@ export class AutoDriver {
       .slice(2, 14)
       .some((p) => near.some((o) => touches(p.x, p.z, p.yaw, o)));
     if (isBlocked && !step.atCusp) return HOLD;
+    const pace = Math.max(1.2, Math.abs(this.speed));
+    if (this.isCutAcross(runner.remainingPoses(), (t) => pace * t, world)) return HOLD;
     const input = manoeuvrePedals(step.want, this.speed, step.steer);
     this.reversing = step.gear < 0 || this.speed < -0.1;
     // Stuck on the way: going forward, back off; in reverse, look for another way from here.
@@ -3081,6 +3092,69 @@ export class AutoDriver {
       return HOLD;
     }
     return input;
+  }
+
+  /** isCutAcross for the first metres in the lane, still picking up speed. */
+  private isCutAcrossJoining(route: Route, world: DriveWorld): boolean {
+    const poses: Pose[] = [{ x: this.position.x, z: this.position.z, yaw: this.yaw }];
+    const start = this.pathAt(route, this.at);
+    for (let d = 0.5; d <= JOIN_M && this.at + d < route.length; d += 0.5) {
+      const p = this.pathAt(route, this.at + d);
+      const next = this.pathAt(route, this.at + d + 0.5);
+      const share = Math.max(0, 1 - d / 5);
+      const x = p.x + (this.position.x - start.x) * share;
+      const z = p.z + (this.position.z - start.z) * share;
+      poses.push({ x, z, yaw: Math.atan2(next.x - p.x, next.z - p.z) });
+    }
+    const v = Math.abs(this.speed);
+    return this.isCutAcross(poses, (t) => v * t + (ACCEL / 2) * t * t, world);
+  }
+  /** Route distance up to which it still joins the lane after a manoeuvre (JOIN_M). */
+  private joinEnd = 0;
+
+  /**
+   * Whether a moving vehicle, going on as it goes, would meet the car on its way along `poses` (`gone`: how
+   * far it is after t seconds) but not if it stood: then it lets it by, as the look before moving
+   * off does (disturbs, 第25条の2第1項). Why (西新宿 35.6908,139.6817, 2026-12): that look
+   * was the only one at moving traffic; 3–5 s later a car came round out of the side street, each
+   * first saw the other 3 m off, and they met at 5–8 km/h. Why not hold for one it would not get out of the
+   * way of by standing: it is in its way already, and going on is the way out.
+   */
+  private isCutAcross(poses: readonly Pose[], gone: (t: number) => number, world: DriveWorld): boolean {
+    const others = (world.vehicles ?? []).filter((o) => {
+      const d = o.position.distanceTo(this.position);
+      const isMoving = isTraffic(o) && Math.abs(o.speed ?? 0) >= 0.5 && o.heading !== undefined;
+      return isMoving && d > 1 && d < CUT_REACH_M && isSameLevel(this.position, o.position);
+    });
+    if (others.length === 0 || poses.length === 0) return false;
+    const later = (o: DriveObstacle, t: number): DriveObstacle => {
+      const position = o.position.clone();
+      position.x += Math.sin(o.heading!) * (o.speed ?? 0) * t;
+      position.z += Math.cos(o.heading!) * (o.speed ?? 0) * t;
+      return { ...o, position };
+    };
+    const { x, z } = this.position;
+    const own: Array<{ t: number; pose: Pose }> = [];
+    let k = 0;
+    let cum = 0;
+    for (let t = CUT_STEP_S; t <= CUT_LOOK_S; t += CUT_STEP_S) {
+      const to = gone(t);
+      while (k < poses.length - 1 && cum < to) {
+        cum += Math.hypot(poses[k + 1].x - poses[k].x, poses[k + 1].z - poses[k].z);
+        k++;
+      }
+      own.push({ t, pose: poses[k] });
+    }
+    return others.some((o) => {
+      const isMet = own.some(({ t, pose }) =>
+        [0, -CUT_SPARE_S, CUT_SPARE_S].some((spare) =>
+          touches(pose.x, pose.z, pose.yaw, later(o, Math.max(0, t + spare))),
+        ),
+      );
+      if (!isMet) return false;
+      const isMetStanding = own.some(({ t }) => touches(x, z, this.yaw, later(o, t)));
+      return !isMetStanding;
+    });
   }
 
   /**
