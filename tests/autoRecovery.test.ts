@@ -71,6 +71,8 @@ type Scene = {
   crossings?: (graph: RoadGraph) => DriveWorld["crossings"];
   /** Without the Rapier clearance the driver only knows its lists (the stuck tests). */
   blind?: boolean;
+  /** The slope up to the north (0.17: 17 %). */
+  climb?: number;
   /** People standing (their feet). */
   people?: Array<{ x: number; y: number }>;
   /** The street the car starts on is a single-file one (singleFile.ts), with nobody in it. */
@@ -95,7 +97,13 @@ type Frame = {
 function build(scene: Scene) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = 1 / 60;
-  world.createCollider(RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000).setTranslation(0, -0.5, 0));
+  // Uphill to the north (−z) by `climb`, level at y 0.
+  const tilt = Math.atan(scene.climb ?? 0);
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000)
+      .setTranslation(0, -0.5 * Math.cos(tilt), -0.5 * Math.sin(tilt))
+      .setRotation({ x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) }),
+  );
   const solids = new Set<number>();
   const box = (b: Box, y = (b.h ?? 8) / 2, hy = (b.h ?? 8) / 2) => {
     const c = at(b.x, b.y);
@@ -154,7 +162,7 @@ function build(scene: Scene) {
     vehicles,
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
-    isClear: scene.blind ? undefined : rapierClearance(world, () => 0),
+    isClear: scene.blind ? undefined : rapierClearance(world, (_x, z) => -z * (scene.climb ?? 0)),
     singleFile: scene.isSingleFile
       ? {
           runs: new Map([
@@ -177,7 +185,8 @@ function build(scene: Scene) {
   const car = new Vehicle(world);
   const start = at(scene.start.x, scene.start.y);
   const ground = isPavement(start.x, start.z) ? 0.15 : 0;
-  car.teleport(start.clone().setY(ground + 0.9), yawOf(scene.start.heading));
+  const rise = -start.z * (scene.climb ?? 0);
+  car.teleport(start.clone().setY(ground + rise + 0.9), yawOf(scene.start.heading));
   const driver = new AutoDriver();
   driver.place(car.position(), car.yaw());
   world.step();
@@ -679,6 +688,140 @@ describe("queues and blockages (autoTraffic.ts)", () => {
     expect(front).toBeGreaterThan(89.5 - 2.15 - 5);
     expect(r.gaveUp).toBeNull();
   });
+});
+
+describe("a building standing into a 4.3 m street", () => {
+  // What it guarantees: with the wall 0.5 to 0.9 m off the middle and the other side free, the car goes by
+  // beside it without touching (西新宿 35.69147,139.68252: it scraped it on every pass).
+  for (const [side, off] of [
+    [1, 0.5],
+    [-1, 0.5],
+    [1, 0.9],
+  ])
+    it(`${side > 0 ? "on the right" : "on the left"}, ${off} m off the middle: passes beside it`, () => {
+      const buildings = [
+        { x: side * (off + 1), y: 60, hx: 1, hy: 4 },
+        { x: -side * (1.95 + 0.5), y: 60, hx: 0.5, hy: 15 },
+      ];
+      const r = run(
+        {
+          lines: [road(0, 0, 0, 140, 4.3)],
+          buildings,
+          start: { x: 0, y: 5, heading: 0 },
+          target: { x: 0, y: 130 },
+        },
+        60,
+        (f) => f.y > 100,
+      );
+      expect(r.hits).toBe(0);
+      expect(r.last.y).toBeGreaterThan(100);
+      // No 進路変更: nothing signalled but the moving off.
+      expect(r.frames.every((f) => f.t < 5 || f.signal === null)).toBe(true);
+      expect(Math.abs(r.last.x)).toBeLessThan(0.2);
+    });
+});
+
+describe("room beside a wall on a slope (rapierClearance)", () => {
+  /** Ground banked by `bank` (up to the west, −x) and climbing north by `climb`; a wall `wallX` m east. */
+  const clearanceOn = (bank: number, climb: number, wallX: number) => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const y = (x: number, z: number) => -x * bank - z * climb;
+    const e = 60;
+    const corners = [-e, -e, e, -e, e, e, -e, e];
+    const vertices = [0, 1, 2, 3].flatMap((i) => {
+      const [x, z] = [corners[2 * i], corners[2 * i + 1]];
+      return [x, y(x, z), z];
+    });
+    const triangles = new Uint32Array([0, 2, 1, 0, 3, 2]);
+    world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), triangles));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 20, 20).setTranslation(wallX + 0.5, 0, 0));
+    world.step();
+    return rapierClearance(world, y);
+  };
+
+  it("does not take the slope itself for a wall, and still sees a wall standing on it", () => {
+    // 西新宿 (2026-12): streets banked by 0.2–0.4 there; the car swung 1.2 m aside for nothing.
+    for (const [bank, climb] of [
+      [0, 0],
+      [0.4, 0.1],
+      [-0.4, 0.1],
+      [0.3, 0.17],
+    ]) {
+      for (const yaw of [0, Math.PI / 2, 2.5]) {
+        expect(clearanceOn(bank, climb, 8)(0, 0, yaw), `bank ${bank} climb ${climb} yaw ${yaw}`).toBe(true);
+      }
+      expect(clearanceOn(bank, climb, 0.5)(0, 0, 0), `wall, bank ${bank} climb ${climb}`).toBe(false);
+    }
+  });
+});
+
+describe("a steep street", () => {
+  it("gets going at a walking pace on a 17 % slope, and slows to it from speed at the corner on it", () => {
+    // What it guarantees: the pedal's gentle limit does not leave it standing on a hill (西新宿 seg 950).
+    const r = run(
+      {
+        lines: [road(0, 0, 0, 40, 4.3), road(0, 40, 80, 48, 4.3), road(0, 40, -40, 60, 4.3)],
+        climb: 0.17,
+        start: { x: 0, y: 33, heading: 0 },
+        target: { x: 60, y: 46 },
+      },
+      45,
+      (f) => f.x > 30,
+    );
+    expect(r.last.x).toBeGreaterThan(30);
+    expect(r.gaveUp).toBeNull();
+    expect(r.frames.every((f) => !f.reversing)).toBe(true);
+  });
+});
+
+describe("a corner of two 4.3 m streets", () => {
+  // What it guarantees: with a pole 20 cm off the inner corner of the carriageway and a wall 20 cm beyond
+  // its far edges, the car turns without touching either (西新宿: it scraped such a pole or wall every time).
+  for (const angle of [75, 87, 90, 93, 100, 107])
+    for (const side of [1, -1])
+      it(`turns ${angle}° ${side > 0 ? "right" : "left"} without touching the pole at the inner corner nor the wall across`, () => {
+        const a = (angle * Math.PI) / 180;
+        const out = { x: Math.sin(a) * side, y: Math.cos(a) };
+        const lines = [
+          road(0, 0, 0, 60, 4.3),
+          road(0, 60, 80 * out.x, 60 + 80 * out.y, 4.3),
+          // A third street at it: a junction, as at those corners.
+          road(0, 60, -40 * out.x, 60 + 40, 4.3),
+        ];
+        // The inner corner: 2.15 m off both middles.
+        const inner = (Math.PI - a) / 2;
+        const reach = 2.15 / Math.sin(inner) + 0.2;
+        const corner = { x: Math.sin(inner) * reach * side, y: 60 - Math.cos(inner) * reach };
+        const buildings = [
+          { ...corner, hx: 0.12, hy: 0.12 },
+          // The wall along the far side of the street it comes from, past the corner's far edge.
+          { x: -side * (2.15 + 0.2 + 0.5), y: 55, hx: 0.5, hy: 12 },
+        ];
+        const r = run(
+          {
+            lines,
+            buildings,
+            start: { x: 0, y: 5, heading: 0 },
+            target: { x: 60 * out.x, y: 60 + 60 * out.y },
+          },
+          60,
+          (f) => Math.hypot(f.x, f.y - 60) > 30 && f.t > 10 && Math.abs(f.x) > 10,
+        );
+        expect(r.hits).toBe(0);
+        // Nor does its front go over the far edge of the street it turns into.
+        const beyond = r.frames.flatMap((f) => {
+          const h = (f.heading * Math.PI) / 180;
+          return [-0.92, 0.92].map((across) => {
+            const x = f.x + 2.15 * Math.sin(h) + across * Math.cos(h);
+            const y = f.y + 2.15 * Math.cos(h) - across * Math.sin(h) - 60;
+            const isPast = x * out.x + y * out.y > 0;
+            return isPast ? (x * out.y - y * out.x) * -side : -Infinity;
+          });
+        });
+        expect(Math.max(...beyond)).toBeLessThan(2.15 + 0.2);
+        expect(Math.abs(r.last.x)).toBeGreaterThan(10);
+        expect(r.gaveUp).toBeNull();
+      });
 });
 
 describe("people past a bend", () => {

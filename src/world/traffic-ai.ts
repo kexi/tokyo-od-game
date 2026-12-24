@@ -645,6 +645,10 @@ const BACK_OFF_RETRY_S = 2;
 /** Room kept behind a car backing out (m): to the sides of other bodies, and to people on foot. */
 const BACK_OFF_CLEAR_M = 2;
 const BACK_OFF_PERSON_M = 1.9;
+/** One outside the traffic is going by a car backing out: this near its ends, this far off its middle (m). */
+const BACK_OFF_BESIDE_M = 1.8;
+const GUEST_BESIDE_FROM_M = 1.2;
+const GUEST_BESIDE_TO_M = 3.5;
 /** How many cars standing behind one another make room for the one backing out. */
 const BACK_OFF_QUEUE = 4;
 /** Having backed out it waits at most this long (s) for the street to clear. */
@@ -3589,6 +3593,18 @@ export class TrafficAI {
       return !isBefore && isComingBy(p, Math.atan2(f.x, f.z), speed);
     });
     if (isGuestComingBy) return true;
+    // Nor while one of them goes by beside it: backing round into the side street, its nose swings out
+    // (西新宿, 2026-12: the autopilot passed 0.2 m off a car still backing, and was brushed).
+    // Only one on the move: from one standing beside it, it backs away (guestHeadOn).
+    const isGuestBeside = this.singleFileGuests.some(({ position: p, speed }) => {
+      if (Math.abs(speed) < 0.3) return false;
+      const dx = p.x - here.x;
+      const dz = p.z - here.z;
+      const across = Math.abs(dx * bz - dz * bx);
+      const isAlongside = Math.abs(dx * bx + dz * bz) < c.half + BACK_OFF_BESIDE_M;
+      return isAlongside && across > GUEST_BESIDE_FROM_M && across < GUEST_BESIDE_TO_M;
+    });
+    if (isGuestBeside) return true;
     return this.cars.some((q) => {
       if (q === c || !q.alive) return false;
       return isTailOn(bodyOf(q)) || isComingBy(q.object.position, q.yaw, q.speed);
