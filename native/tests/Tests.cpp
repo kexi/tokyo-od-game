@@ -1213,6 +1213,12 @@ void checkLaneCounts() {
     resolveLanes(road, 9, {-1, -1, 0, 0, 0, 0});
     require(road.estimatedLanes && road.forward == 0 && road.backward == 1,
             "a missing lane count is distinguishable");
+    require(!road.timedOneWay, "a one-way of rows round the clock is not of some hours");
+    resolveLanes(road, 9, {.direction = 1, .timedOneWay = true});
+    require(road.backward == 0 && road.timedOneWay, "a one-way of rows of some hours is marked so");
+    resolveLanes(road, 9, {.direction = 0, .timedOneWay = true});
+    require(road.forward > 0 && road.backward > 0 && !road.timedOneWay,
+            "a two-way road is never a one-way of some hours");
 }
 void checkStreetFit() {
     auto street = [](float x, float width = 9) {
@@ -6225,6 +6231,13 @@ int main(int argc, char** argv) try {
     if (option == "--check-stage-three") {
         checkStageThree(catalog);
         checkStageThreeModels(catalog, Assets(catalog));
+        Trace::end(0);
+        return 0;
+    }
+    // The オービス' checks alone (the fixed devices and the 可搬式 units), for working on them.
+    if (option == "--check-orbis") {
+        checkOrbis(catalog);
+        checkOrbisModels(catalog, Assets(catalog));
         Trace::end(0);
         return 0;
     }

@@ -425,9 +425,8 @@ struct Overlay::Painter {
         int drawn = 0;
         const auto camera = game.view().camera;
         const Projection projection(camera, int(w), int(h));
-        const auto& fixed = game.city->orbis.fixed;
         for (const auto& strobe : game.city->orbis.layout.strobes) {
-            const auto* site = strobe.site < fixed.size() ? &fixed[strobe.site] : nullptr;
+            const auto* site = game.city->orbis.site(strobe.site);
             const auto t = site ? game.orbisFlash(site->id, strobe.lane) : std::nullopt;
             if (!t)
                 continue;

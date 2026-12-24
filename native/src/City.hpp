@@ -74,6 +74,9 @@ struct Catalog {
     vector<Point> tollBooths;
     // The オービス of police.json (`orbis`), each City placing those round its centre (Orbis.cpp).
     vector<orbis::Entry> orbis;
+    // places.json's 小学校 (kind 0 named with 小学校, portableOrbis.ts planPortable), which draw the 可搬式
+    // units.
+    vector<Point> schools;
     // orbis.glb's layout figures (its root's extras), which the City needs before any model is imported:
     // the Web reads them with the model, but here the strobes' poses are planned with the City.
     orbis::Kit orbisKit;
@@ -221,6 +224,9 @@ struct RuleTime {
     vector<RuleWindow> on, off;
     bool operator==(const RuleTime&) const = default;
     bool inForce(RuleClock at) const;
+    // Round the clock, every day (ruleTime.ts isAllDay after readTime): `on` empty (readTime's ALWAYS, which
+    // drops `off`), or no `off` and `on` holding 0–1440 of every day.
+    bool allDay() const;
 };
 // One JARTIC section code on a road (src/world/roads.ts Segment.rules), with its hours and the ways
 // along the road it covers: forward (a to b, the road's left side in left-hand traffic) and backward.
@@ -301,6 +307,11 @@ struct Road {
     // A code over the whole road at all hours, or at `time`, along `sign` (0 both ways).
     void addSection(int code, RuleTime time = {}, int sign = 0);
     int closure = 0;
+    // For the 可搬式 units (Orbis.cpp), which must stand where they stood whatever hour the City was built
+    // for: the limit came from a 区域 (City.cpp's zones; the Web's limitKind "zone"), a 通行止め holds round
+    // the clock here (whether or not `closure` is set at this hour), and the one-way the road is now comes
+    // from a JARTIC row of some hours only.
+    bool zoned = false, closedAllDay = false, timedOneWay = false;
     // The chunk of City::decks a deck piece was cut from; -1 off the expressway and on a connector.
     int chunk = -1;
     // A piece of the web's street of that number (Survey::web), -1 for a native road: the metres along the
@@ -414,6 +425,8 @@ void fitUnderpasses(vector<Road>& roads, std::span<const RoadEdge> edges,
 struct LaneEvidence {
     int direction = 0, jartic = -1, forward = 0, backward = 0;
     float width = 0, separation = 0;
+    // The one-way of `direction` holds for some hours only (Road::timedOneWay).
+    bool timedOneWay = false;
 };
 void resolveLanes(Road& road, float surveyWidth, LaneEvidence evidence);
 struct Step {
@@ -762,8 +775,11 @@ struct City {
     // would leave junctions and surface grids pointing at the old indices.
     City() = default;
     // `weekday` 0 Sunday ... 6 Saturday comes from Game::moment(). The default Monday is the
-    // fixed API day's, so a City built without a game does not read the wall clock.
-    City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = 1);
+    // fixed API day's, so a City built without a game does not read the wall clock. `day` is the game's
+    // date (Game::moment) for the 可搬式 units; none places none (a City of the tests, the benchmark or the
+    // sky), as the Web's with no context.
+    City(const Catalog& catalog, Point c, Survey data = {}, int minutes = 720, int weekday = 1,
+         std::optional<Date> day = {});
     float ground(Point p) const { return survey.height(p); }
     const Road* supportingRoad(Point p, float last, std::optional<int> layer = {}) const;
     float roadHeight(Point p, float last, std::optional<int> layer = {}) const;

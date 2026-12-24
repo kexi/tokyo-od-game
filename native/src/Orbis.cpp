@@ -6,6 +6,8 @@
 #include "UtilityPoles.hpp"
 #include <chrono>
 #include <cmath>
+#include <limits>
+#include <string>
 
 namespace tokyo::orbis {
 namespace {
@@ -74,9 +76,9 @@ OnRoad chainPoint(const Graph& graph, int chain, float s) {
     }
     return {};
 }
-// Whether `p` is on the carriageway (half its width + CLEAR_MARGIN) of a street at grade off `chain`
-// (roads.ts carriagewaysAt with `except`).
-bool onOtherCarriageway(const Graph& graph, Point p, int chain) {
+// Whether `p` is on the carriageway (half its width + `margin`) of a street at grade off `chain` (roads.ts
+// carriagewaysAt with `except`).
+bool onOtherCarriageway(const Graph& graph, Point p, int chain, float margin = CLEAR_MARGIN) {
     bool found = false;
     constexpr float reach = 40;
     graph.edges.visit(p, reach, [&](int i) {
@@ -84,7 +86,7 @@ bool onOtherCarriageway(const Graph& graph, Point p, int chain) {
         const bool isOwn = graph.chainOf(i).chain == chain;
         if (found || isOwn || !groundStreet(road))
             return;
-        found = distance(p, nearest(p, road.a, road.b)) < road.width * .5f + CLEAR_MARGIN;
+        found = distance(p, nearest(p, road.a, road.b)) < road.width * .5f + margin;
     });
     return found;
 }
@@ -184,7 +186,300 @@ bool isNumber(const Json& row, const char* key) {
     const auto it = row.find(key);
     return it != row.end() && it->is_number();
 }
+
+// The streets the 可搬式 units' cells must lie within (portableOrbis.ts planPortable's hasRoadside): on the
+// ground, with street furniture. Why also no raised street or tunnel: the Web's isOnGround leaves both out.
+bool streetAtGrade(const Road& road) {
+    return hasRoadside(road) && !road.raisedStreet() && !road.tunnel;
+}
+// portableOrbis.ts inQuad: a convex quad (corners in order) holds p.
+bool inQuad(const std::array<Point, 4>& quad, Point p) {
+    int side = 0;
+    for (size_t k = 0; k < quad.size(); ++k) {
+        const Point a = quad[k], b = quad[(k + 1) % quad.size()];
+        const float cross = (b.x - a.x) * (p.z - a.z) - (b.z - a.z) * (p.x - a.x);
+        const int s = cross > 0 ? 1 : cross < 0 ? -1 : 0;
+        if (s == 0)
+            continue;
+        if (side == 0)
+            side = s;
+        else if (s != side)
+            return false;
+    }
+    return true;
+}
+// Equal scores (portableOrbis.ts tieBreak): the westernmost, then the southernmost point, to the centimetre.
+bool westOrSouthOf(Point p, Point q) {
+    const long px = std::lround(p.x * 100), qx = std::lround(q.x * 100);
+    if (px != qx)
+        return px < qx;
+    return std::lround(p.z * 100) > std::lround(q.z * 100);
+}
+bool nearSchool(std::span<const Point> schools, Point p) {
+    return std::any_of(schools.begin(), schools.end(),
+                       [&](Point q) { return distance(q, p) < float(portable::schoolRadius); });
+}
+// The chain's way as the planner counts it: the picked piece's way along the chain, flipped to point east
+// (south when it runs due north–south). Why not the chain's own way: the Web counts along its segment's
+// points, and native's chains take the way the graph was walked in, which another window of streets can
+// turn round; the unit's side and its steps along must not.
+int canonicalWay(Point chainWay) {
+    const long east = std::lround(chainWay.x * 1000);
+    const bool isEastward = east > 0 || (east == 0 && chainWay.z > 0);
+    return isEastward ? 1 : -1;
+}
+struct Pick {
+    int edge = -1;
+    float s = 0;
+    long score = 0;
+    Point p;
+};
+// portableOrbis.ts placeInCell and finish: the street piece nearest `target` of those overlapping the cell,
+// then the first of PORTABLE_STEPS along its chain whose kerb spot keeps out of other carriageways.
+std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& quad, Point target,
+                                std::span<const Point> schools, std::span<const Point> devicePosts,
+                                const string& key) {
+    const auto& graph = city.graph;
+    Box cell;
+    for (const Point q : quad)
+        cell.add(q);
+    const float clear = float(portable::clear);
+    std::optional<Pick> best;
+    // The streets round the cell only (Graph::edges). Why not every road, as the Web's loop over its
+    // segments: a City has some 20 000 pieces and some 25 units, and the whole loop took 1–7 ms a City.
+    const Point half = (cell.hi - cell.lo) * .5f;
+    graph.edges.visit(cell.center(), std::max(half.x, half.z), [&](int id) {
+        const auto& road = graph.roads[size_t(id)];
+        const bool overlaps =
+            std::max(road.a.x, road.b.x) >= cell.lo.x && std::min(road.a.x, road.b.x) <= cell.hi.x &&
+            std::max(road.a.z, road.b.z) >= cell.lo.z && std::min(road.a.z, road.b.z) <= cell.hi.z;
+        if (!overlaps || !isPortableStreet(road))
+            return;
+        const auto link = graph.chainOf(id);
+        const float length = graph.chainSpans[size_t(link.chain)].length;
+        const bool isLong = length >= float(2 * portable::clear + portable::spare);
+        if (!isLong)
+            return;
+        // This piece's part of the chain between the two `clear` ends.
+        const float low = std::max(link.start, clear),
+                    high = std::min(link.start + road.length(), length - clear);
+        if (low > high)
+            return;
+        const float s = clamp(chainAlong(graph, id, nearest(target, road.a, road.b)), low, high);
+        const Point p = road.start(link.sign) + road.direction(link.sign) * (s - link.start);
+        if (!inQuad(quad, p))
+            return;
+        const bool isPosted30 = road.posted && road.limit <= int(portable::slowLimit);
+        const bool isSlow = road.limit <= int(portable::slowLimit);
+        const double factor = (isPosted30 ? portable::posted30Factor
+                               : isSlow   ? portable::slowFactor
+                                          : 1) *
+                              (road.zoned ? portable::zoneFactor : 1) *
+                              (nearSchool(schools, p) ? portable::schoolFactor : 1);
+        const long score = std::lround(double(distance(p, target)) * factor * 100);
+        const bool isBetter =
+            !best || score < best->score || (score == best->score && westOrSouthOf(p, best->p));
+        if (isBetter)
+            best = Pick{id, s, score, p};
+    });
+    if (!best)
+        return std::nullopt;
+    const auto& picked = graph.roads[size_t(best->edge)];
+    const auto link = graph.chainOf(best->edge);
+    const int canon = canonicalWay(picked.direction(link.sign));
+    // The way the unit looks along, counted along the canonical way: a one-way's round the clock, else the
+    // day's draw.
+    const int oneway = onewayAllDay(picked) * link.sign * canon;
+    const int dir = oneway != 0 ? oneway : unitOf(key + "|dir") < .5 ? 1 : -1;
+    const int way = dir * canon;
+    const float length = graph.chainSpans[size_t(link.chain)].length;
+    for (const double step : portable::STEPS) {
+        const float d = best->s + float(step) * float(canon);
+        if (d < clear || d > length - clear)
+            continue;
+        const auto at = chainPoint(graph, link.chain, d);
+        const auto& road = graph.roads[size_t(at.edge)];
+        // A step onto a piece of the chain the unit may not stand on (wider, faster, a bridge). Mac only: the
+        // Web's segment is one street of one width and limit.
+        if (!isPortableStreet(road))
+            continue;
+        const int sign = way * graph.chainOf(at.edge).sign;
+        const Point travel = road.direction(sign);
+        // The carriageway's edge: the street's half width, or where PLATEAU's 車道部 ends past it (Mac only:
+        // the Mac draws the asphalt the survey maps, often wider than GSI's width on a street with no 歩道,
+        // and a tripod at the Web's half width + kerbGap stood on it). None where the asphalt runs on past
+        // REACH_OUT: no kerb to stand at there.
+        const auto edge = city.roadwayEdge(at.p, left(travel), road.width * .5f);
+        if (!edge)
+            continue;
+        const Point stand = at.p + left(travel) * (*edge + float(portable::kerbGap));
+        const bool isClear = !onOtherCarriageway(graph, stand, link.chain, float(portable::standClear)) &&
+                             !onOtherCarriageway(graph, at.p, link.chain, 0);
+        // Mac only: nor in a junction (its box, or PLATEAU's 交差部 and 車道部 drawn there). Why the Web
+        // needs neither: its kerb runs on along the street to the box of a residential crossing, but where a
+        // street meets a wide road PLATEAU flares the corner out, and 15 m along from the wide road's middle
+        // is still that corner's asphalt, where the tripod would stand in the turn.
+        const auto surface = city.surfaceAt(stand);
+        const bool isOnAsphalt = surface == Feature::Carriageway || surface == Feature::Junction ||
+                                 city.surveyedRoadway(stand) || city.junctionGap(stand) < 0;
+        // Nor in a building or against its wall (a front on a narrow 歩道, a retaining wall): the Web stands
+        // no buildings at its kerb test, and a tripod half inside a shop is what the player would see. Both:
+        // a footprint holds the point far from its walls, and a wall within the tripod's radius may belong
+        // to no footprint.
+        const float foot = city.surfaceHeight(stand);
+        const bool isWalled =
+            city.inBuilding(stand, foot) || city.blocked(stand, foot + .5f, PORTABLE_RADIUS);
+        // Nor at a crossing's head (on its stripes' ends and tactile strip) or in a kerb's 渡り口, which the
+        // street posts keep off too (CheckStreets' inCrossing and inMouth). Why the Web needs neither: its
+        // kerb test stands no crossings, and its crossings draw no 渡り口.
+        const bool isAtCrossing = city.crossingGap(stand) < tokyo::rules::MOUTH_SIDE_M + PORTABLE_RADIUS ||
+                                  !city.kerbs.clear(stand, tokyo::rules::POST_FOOT_M);
+        // Nor against a post or a 電柱 (placeUnits runs after both stood), nor a fixed device's pole or a
+        // 予告看板 (`devicePosts`: not among the street's posts until install). Why the tripod steps and the
+        // posts stay: they keep their sites whatever the day (checkRealPortable), as the Web's signals and
+        // lamps keep no unit off. POST_APART_M from its legs, which spread PORTABLE_RADIUS round the point.
+        const float apart = tokyo::rules::POST_APART_M + PORTABLE_RADIUS;
+        bool isByPost = std::any_of(devicePosts.begin(), devicePosts.end(),
+                                    [&](Point p) { return distance(stand, p) < apart; });
+        city.street.feet.visit(stand, apart, [&](int j) {
+            isByPost = isByPost || distance(stand, city.street.posts[size_t(j)].p) < apart;
+        });
+        if (!isClear || isOnAsphalt || isWalled || isAtCrossing || isByPost)
+            continue;
+        Site site;
+        site.id = portableId(key);
+        site.kind = Kind::Portable;
+        site.edge = at.edge;
+        site.sign = sign;
+        site.along = distance(road.start(sign), at.p);
+        site.line = at.p;
+        site.travel = travel;
+        site.lanes = 1;
+        site.layer = road.layer();
+        site.limit = road.limit;
+        site.threshold = int(portable::threshold);
+        site.kerb = road.width * .5f;
+        site.laneEdge = road.laneSpan() * .5f;
+        // A narrow two-way street has no centre line: the camera sees the whole carriageway as one lane, as
+        // it does a one-way's.
+        const bool isWhole = onewayAllDay(road) != 0 || road.envelope() < float(portable::centreLineWidth);
+        site.laneWidth = isWhole ? road.laneSpan() : road.laneWidth(sign);
+        site.y = city.surfaceHeight(at.p);
+        site.oneway = isOneway(road);
+        site.stand = stand;
+        site.origin = portable::PORTABLE_ORIGIN + key;
+        return site;
+    }
+    return std::nullopt;
+}
 } // namespace
+
+std::uint32_t hash32(std::string_view text) {
+    std::uint32_t h = 0x811c9dc5u;
+    for (const char c : text) {
+        h ^= std::uint32_t(static_cast<unsigned char>(c));
+        h *= 0x01000193u;
+    }
+    h ^= h >> 16;
+    h *= 0x85ebca6bu;
+    h ^= h >> 13;
+    h *= 0xc2b2ae35u;
+    h ^= h >> 16;
+    return h;
+}
+double unitOf(std::string_view text) {
+    return double(hash32(text)) / 4294967296.;
+}
+std::int64_t portableId(std::string_view key) {
+    return -1 - std::int64_t(hash32(key) % 0x7fffffffu);
+}
+int onewayAllDay(const Road& road) {
+    if (!isOneway(road) || road.timedOneWay)
+        return 0;
+    return road.forward > 0 ? 1 : -1;
+}
+bool isPortableStreet(const Road& road) {
+    const bool isResidential = road.guideClass == 3;
+    const bool isOpen = !road.bridge && !road.closedAllDay && streetAtGrade(road);
+    // The surveyed width (GSI's, the Web's line.width), not the drawn one: a one-way of some hours draws
+    // narrower in its hours, and the unit must not leave the street then. Only where GSI surveyed it: a
+    // street the hour's JARTIC rows make (City.cpp's streets) has no envelope but its width at that hour, and
+    // its units may move with the hour (knowledge/mac-orbis.md).
+    const float width = road.envelope();
+    const bool fits = width >= float(portable::minWidth) && width <= float(portable::maxWidth);
+    return isResidential && isOpen && fits && road.limit <= int(portable::maxLimit);
+}
+vector<Site> planPortable(const City& city, Date day, std::span<const Point> schools,
+                          std::span<const Point> devicePosts) {
+    const auto& graph = city.graph;
+    Box extent;
+    bool any = false;
+    for (const auto& road : graph.roads) {
+        if (!streetAtGrade(road))
+            continue;
+        extent.add(road.a);
+        extent.add(road.b);
+        any = true;
+    }
+    if (!any)
+        return {};
+    const float edge = float(portable::edge);
+    extent.lo = extent.lo + Point{edge, edge};
+    extent.hi = extent.hi - Point{edge, edge};
+    const auto isInside = [&](Point p) {
+        return p.x >= extent.lo.x && p.x <= extent.hi.x && p.z >= extent.lo.z && p.z <= extent.hi.z;
+    };
+    // The cells from the extent's corners: the projection is only a little turned from lon/lat.
+    double lon0 = std::numeric_limits<double>::infinity(), lon1 = -lon0, lat0 = lon0, lat1 = -lon0;
+    for (const Point corner :
+         {extent.lo, Point{extent.hi.x, extent.lo.z}, Point{extent.lo.x, extent.hi.z}, extent.hi}) {
+        const Geo g = unproject(corner);
+        lon0 = std::min(lon0, g.lon);
+        lon1 = std::max(lon1, g.lon);
+        lat0 = std::min(lat0, g.lat);
+        lat1 = std::max(lat1, g.lat);
+    }
+    const auto cellOf = [](double degrees, double size) { return int(std::floor(degrees / size)); };
+    const int i0 = cellOf(lon0, portable::cellLon), i1 = cellOf(lon1, portable::cellLon);
+    const int j0 = cellOf(lat0, portable::cellLat), j1 = cellOf(lat1, portable::cellLat);
+    const float around = float(portable::schoolRadius + portable::edge);
+    vector<Point> near;
+    for (const Point q : schools) {
+        const bool isNear = q.x > extent.lo.x - around && q.x < extent.hi.x + around &&
+                            q.z > extent.lo.z - around && q.z < extent.hi.z + around;
+        if (isNear)
+            near.push_back(q);
+    }
+    const string today = formatDate(day);
+    vector<Site> out;
+    for (int i = i0; i <= i1; ++i)
+        for (int j = j0; j <= j1; ++j) {
+            const string key = today + "|" + std::to_string(i) + "|" + std::to_string(j);
+            const double lon = i * portable::cellLon, lat = j * portable::cellLat;
+            const std::array<Point, 4> quad{project(lon, lat), project(lon + portable::cellLon, lat),
+                                            project(lon + portable::cellLon, lat + portable::cellLat),
+                                            project(lon, lat + portable::cellLat)};
+            // Only cells whose streets are all here: elsewhere a cut street could move the unit.
+            if (!std::all_of(quad.begin(), quad.end(), isInside))
+                continue;
+            const Point centre = project(lon + portable::cellLon / 2, lat + portable::cellLat / 2);
+            const bool isSchoolCell = nearSchool(near, centre);
+            const bool hasUnit = unitOf(key) < (isSchoolCell ? portable::schoolChance : portable::chance);
+            if (!hasUnit)
+                continue;
+            const double u = unitOf(key + "|u"), v = unitOf(key + "|v");
+            const Point target = project(lon + u * portable::cellLon, lat + v * portable::cellLat);
+            if (auto site = placeInCell(city, quad, target, near, devicePosts, key))
+                out.push_back(std::move(*site));
+        }
+    return out;
+}
+const Site* Plan::site(size_t index) const {
+    if (index < fixed.size())
+        return &fixed[index];
+    const size_t unit = index - fixed.size();
+    return unit < portable.size() ? &portable[unit] : nullptr;
+}
 
 Point bearingTravel(double degrees) {
     return {float(std::sin(degrees * rad)), float(-std::cos(degrees * rad))};
@@ -338,21 +633,51 @@ Plan plan(const City& city, std::span<const Entry> entries, float reach) {
         out.elevated += int(entry.elevated);
         out.unmatched += int(!entry.elevated && !isPlaced);
     }
+    out.plannedUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    return out;
+}
+void placeUnits(City& city, std::optional<Date> day, std::span<const Point> schools, const Kit& kit) {
+    const auto began = std::chrono::steady_clock::now();
+    auto& out = city.orbis;
+    out.day = day;
+    out.portable.clear();
+    if (day) {
+        // The fixed devices' and signs' feet as install will stand them (layout with no units yet).
+        vector<Point> devicePosts;
+        for (const auto& post : layout(city, out, kit).posts)
+            if (post.roadside)
+                devicePosts.push_back(post.p);
+        out.portable = planPortable(city, *day, schools, devicePosts);
+    }
     auto placed = Json::array();
     for (const auto& site : out.fixed)
         placed.push_back({{"siteId", site.id},
                           {"kind", kindName(site.kind)},
                           {"lanes", site.lanes},
                           {"limitKmh", site.limit}});
-    const auto spent = std::chrono::steady_clock::now() - began;
-    log("orbis_placed",
-        {{"sites", std::move(placed)},
-         {"signs", out.warnings.size()},
-         {"portable", Json::array()},
-         {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
-         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
-         {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
-    return out;
+    // orbis.ts rebuild's portable: where each unit stands (to the 1e-6 degree of its entry), the way it looks
+    // and the cell it is of.
+    auto units = Json::array();
+    const auto micro = [](double degrees) { return std::round(degrees * 1e6) / 1e6; };
+    for (const auto& site : out.portable) {
+        const Geo at = unproject(site.stand.value_or(site.line));
+        units.push_back({{"at", {micro(at.lat), micro(at.lon)}},
+                         {"bearingDeg", std::lround(bearingOf(site.travel)) % 360},
+                         {"limitKmh", site.limit},
+                         {"key", site.origin}});
+    }
+    // Both steps' time: the devices' and signs' (plan) and the units'.
+    const auto spent =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    log("orbis_placed", {{"sites", std::move(placed)},
+                         {"signs", out.warnings.size()},
+                         {"portable", std::move(units)},
+                         {"orbisSkipped", {{"elevated", out.elevated}, {"unmatched", out.unmatched}}},
+                         {"signFeet", {{"moved", out.signFeet.moved}, {"dropped", out.signFeet.dropped}}},
+                         {"durationUs", out.plannedUs + spent}});
 }
 
 Kit readKit(const Json& extras) {
@@ -382,6 +707,8 @@ const char* modelName(Part part) {
         return "OrbisPolePost";
     case Part::Sign:
         return "OrbisSign";
+    case Part::Portable:
+        return "PortableOrbisUnit";
     }
     return "OrbisPole";
 }
@@ -455,6 +782,21 @@ Layout layout(const City& city, const Plan& plan, const Kit& kit) {
         out.posts.push_back({sign.p, sign.travel, sign.y, sign.y + SIGN_HEIGHT, SIGN_RADIUS, std::nullopt,
                              true, sign.roadside});
     }
+    // The 可搬式 units last (orbis.ts build), so the posts of the fixed devices and signs keep their order
+    // whatever the day. On a 歩道 the tripod stands on the kerb's top (main.ts kerbAt): the pavement's height
+    // as walkingHeight finds it, without the tactile strip.
+    for (size_t i = 0; i < plan.portable.size(); ++i) {
+        const auto& site = plan.portable[i];
+        const size_t index = plan.fixed.size() + i;
+        const Point at = site.stand.value_or(site.line);
+        const float kerb = city.onSidewalk(at) ? Kerbs::roadLift + city.kerbs.height(at) : 0;
+        const float y = city.surfaceHeight(at) + kerb;
+        out.pieces.push_back({Part::Portable, at, site.travel, y, 1});
+        const auto [lx, ly, lz] = kit.portableLensCentre;
+        const Point glow = at - left(site.travel) * lx - site.travel * (lz + GLOW_FORWARD);
+        out.strobes.push_back({at, site.travel, y, index, 0, glow, y + ly, true});
+        out.posts.push_back({at, site.travel, y, y + PORTABLE_HEIGHT, PORTABLE_RADIUS, index, false, true});
+    }
     return out;
 }
 
@@ -473,8 +815,9 @@ void install(City& city, const Kit& kit) {
         inLanes += int(isInLanes);
         if (post.roadside) {
             street.feet.add(int(street.posts.size()), post.p, post.p);
-            street.posts.push_back(
-                {post.p, -post.travel, post.foot, post.top, post.sign ? "orbisSign" : "orbisPole"});
+            const bool isUnit = post.site && *post.site >= plan.fixed.size();
+            const char* kind = post.sign ? "orbisSign" : isUnit ? "orbisPortable" : "orbisPole";
+            street.posts.push_back({post.p, -post.travel, post.foot, post.top, kind});
             ++reserved;
         }
         // The Web leaves out the collider of a pole reaching an expressway deck over it (deckOverhead.ts): a
