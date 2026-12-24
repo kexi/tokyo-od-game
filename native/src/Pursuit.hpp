@@ -269,6 +269,8 @@ struct Panel {
     float ms = rules::PANEL_MS;
 };
 std::vector<Panel> storyPanels(StoryKind kind, const StoryFacts& facts);
+// A picture's name as the API, the logs and the captures call it (arrestStory.ts PanelArt).
+const char* artName(Art art);
 
 enum class StoryEvent { panel, done };
 // Steps through the panels with the frame's dt; next, skip and running out report done once.
@@ -292,6 +294,17 @@ struct Stamp {
     std::string stamp, sub;
 };
 Stamp stampOf(const Sanction& sanction, int points);
+// What a panel shows besides its picture (storyArt.ts ArtWords): the case's charges (name and article),
+// where it happened, and the last panel's stamp. Y's posts are left out: the Mac has no Y yet (posted is
+// false), and yFeed draws its empty feed.
+struct StoryWords {
+    std::vector<std::string> charges;
+    std::string place;
+    Stamp stamp;
+};
+// A panel's caption (pursuitDirector.ts captionOf): its sentence with {charges} (the first three, joined
+// by 、), {place}, {points} and {stamp} filled in.
+std::string storyCaption(const Panel& panel, const StoryWords& words, int points);
 
 // ---------------------------------------------------------------- the patrol and the helicopter
 

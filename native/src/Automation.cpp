@@ -25,10 +25,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",     "road",     "paused", "settings", "map",
-                                   "locations", "phone",    "help",   "credits",  "parking",
-                                   "report",    "record",   "replay", "startMap", "wideMap",
-                                   "notes",     "graphics", "dayEnd", "review",   "ticket"};
+constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
+                                   "phone",  "help",     "credits", "parking",  "report",   "record",
+                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd",
+                                   "review", "ticket",   "arrest"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1392,10 +1392,21 @@ Json checkpointState(const Game& g) {
              {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
             {"inside", c->site.contains(g.driver.car.p)}};
 }
+// The story told (Police::Story): its kind, the panel shown (0 first) of how many, its picture and caption,
+// and how far through the panel it is (0–1), or null.
+Json storyState(const Game& g) {
+    const auto& told = g.police.story;
+    const auto* panel = told ? told->player.panel() : nullptr;
+    if (!panel)
+        return nullptr;
+    return {{"kind", Police::name(told->kind)},    {"index", told->player.index},
+            {"count", told->player.panels.size()}, {"art", pursuit::artName(panel->art)},
+            {"caption", g.police.storyCaption()},  {"progress", rounded(told->player.progress())}};
+}
 // The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
 // the stop on the car, how the last pursuit ended and whether the police deal with the car; the radio's
-// panel and the lines waiting, the wait for the identification after a getaway and the sirens. story stays
-// null until B8 brings it (knowledge/mac-police.md).
+// panel and the lines waiting, the wait for the identification after a getaway and the sirens, and the story
+// told (knowledge/mac-police.md).
 Json policeState(const Game& g) {
     auto units = Json::array();
     for (const auto& unit : g.police.units) {
@@ -1416,7 +1427,7 @@ Json policeState(const Game& g) {
         {"units", std::move(units)},
         {"pursuit", pursuitState(g)},
         {"stop", stopState(g)},
-        {"story", nullptr},
+        {"story", storyState(g)},
         {"lastEnd", g.police.lastEnd ? Json(Police::name(*g.police.lastEnd)) : Json(nullptr)},
         {"enforcing", g.police.enforcing()},
         {"radio",
@@ -1854,6 +1865,15 @@ Json Automation::policeCommand(const Json& request) {
             throw Failure("police_no_pursuit", "No pursuit to advance");
         return Json::object();
     }
+    // A story on its own (pursuitDirector.debugStory): the last records told, nothing following it.
+    if (request.contains("story")) {
+        const auto kind = Police::storyNamed(request.at("story").get<string>());
+        if (!kind)
+            throw Failure("invalid_value",
+                          "story needs redSummons, voluntary, arrest, laterVisit or laterArrest");
+        g.police.debugStory(g, *kind);
+        return Json::object();
+    }
     // The identification after a getaway now (pursuitDirector.debugIdentifyNow): it settles on the next step.
     if (request.value("identify", false)) {
         if (!g.police.identifyNow())
@@ -1871,9 +1891,10 @@ Json Automation::policeCommand(const Json& request) {
     }
     const auto kind = Police::kindNamed(request.value("spawn", ""));
     if (!kind)
-        throw Failure("invalid_value",
-                      "police needs spawn (patrol, unmarked or shirobai), witness, advance, end, identify or "
-                      "clear");
+        throw Failure(
+            "invalid_value",
+            "police needs spawn (patrol, unmarked or shirobai), witness, advance, end, identify, story "
+            "or clear");
     constexpr float defaultBehindM = 30;
     const float offset = request.contains("aheadM") ? request.at("aheadM").get<float>()
                                                     : -request.value("behindM", defaultBehindM);

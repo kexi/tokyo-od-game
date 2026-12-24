@@ -71,6 +71,12 @@ type Scene = {
   crossings?: (graph: RoadGraph) => DriveWorld["crossings"];
   /** Without the Rapier clearance the driver only knows its lists (the stuck tests). */
   blind?: boolean;
+  /** The slope up to the north (0.17: 17 %). */
+  climb?: number;
+  /** People standing (their feet). */
+  people?: Array<{ x: number; y: number }>;
+  /** The street the car starts on is a single-file one (singleFile.ts), with nobody in it. */
+  isSingleFile?: boolean;
   /** Solid but unknown to the driver (not in any list, and blind). */
   hidden?: Box[];
   /** Traffic moving at a steady speed (in the list only; the test checks the distance kept). */
@@ -91,7 +97,13 @@ type Frame = {
 function build(scene: Scene) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = 1 / 60;
-  world.createCollider(RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000).setTranslation(0, -0.5, 0));
+  // Uphill to the north (−z) by `climb`, level at y 0.
+  const tilt = Math.atan(scene.climb ?? 0);
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(2000, 0.5, 2000)
+      .setTranslation(0, -0.5 * Math.cos(tilt), -0.5 * Math.sin(tilt))
+      .setRotation({ x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) }),
+  );
   const solids = new Set<number>();
   const box = (b: Box, y = (b.h ?? 8) / 2, hy = (b.h ?? 8) / 2) => {
     const c = at(b.x, b.y);
@@ -146,16 +158,35 @@ function build(scene: Scene) {
     control: scene.control?.(graph) ?? noSignals,
     turnRules: [],
     clock: gameClock(2026, 10, 1, 600),
-    obstacles: [],
+    obstacles: (scene.people ?? []).map((p) => at(p.x, p.y)),
     vehicles,
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
-    isClear: scene.blind ? undefined : rapierClearance(world, () => 0),
+    isClear: scene.blind ? undefined : rapierClearance(world, (_x, z) => -z * (scene.climb ?? 0)),
+    singleFile: scene.isSingleFile
+      ? {
+          runs: new Map([
+            [
+              graph.segments[0],
+              {
+                id: 0,
+                ends: [0, 1],
+                toB: new Map([[graph.segments[0], 1]]),
+                length: graph.segments[0].length,
+              },
+            ],
+          ]),
+          now: () => 0,
+          isOpposed: () => false,
+          isWaitingInsideSafe: () => true,
+        }
+      : undefined,
   };
   const car = new Vehicle(world);
   const start = at(scene.start.x, scene.start.y);
   const ground = isPavement(start.x, start.z) ? 0.15 : 0;
-  car.teleport(start.clone().setY(ground + 0.9), yawOf(scene.start.heading));
+  const rise = -start.z * (scene.climb ?? 0);
+  car.teleport(start.clone().setY(ground + rise + 0.9), yawOf(scene.start.heading));
   const driver = new AutoDriver();
   driver.place(car.position(), car.yaw());
   world.step();
@@ -659,6 +690,206 @@ describe("queues and blockages (autoTraffic.ts)", () => {
   });
 });
 
+describe("a building standing into a 4.3 m street", () => {
+  // What it guarantees: with the wall 0.5 to 0.9 m off the middle and the other side free, the car goes by
+  // beside it without touching (西新宿 35.69147,139.68252: it scraped it on every pass).
+  for (const [side, off] of [
+    [1, 0.5],
+    [-1, 0.5],
+    [1, 0.9],
+  ])
+    it(`${side > 0 ? "on the right" : "on the left"}, ${off} m off the middle: passes beside it`, () => {
+      const buildings = [
+        { x: side * (off + 1), y: 60, hx: 1, hy: 4 },
+        { x: -side * (1.95 + 0.5), y: 60, hx: 0.5, hy: 15 },
+      ];
+      const r = run(
+        {
+          lines: [road(0, 0, 0, 140, 4.3)],
+          buildings,
+          start: { x: 0, y: 5, heading: 0 },
+          target: { x: 0, y: 130 },
+        },
+        60,
+        (f) => f.y > 100,
+      );
+      expect(r.hits).toBe(0);
+      expect(r.last.y).toBeGreaterThan(100);
+      // No 進路変更: nothing signalled but the moving off.
+      expect(r.frames.every((f) => f.t < 5 || f.signal === null)).toBe(true);
+      expect(Math.abs(r.last.x)).toBeLessThan(0.2);
+    });
+});
+
+describe("room beside a wall on a slope (rapierClearance)", () => {
+  /** Ground banked by `bank` (up to the west, −x) and climbing north by `climb`; a wall `wallX` m east. */
+  const clearanceOn = (bank: number, climb: number, wallX: number) => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const y = (x: number, z: number) => -x * bank - z * climb;
+    const e = 60;
+    const corners = [-e, -e, e, -e, e, e, -e, e];
+    const vertices = [0, 1, 2, 3].flatMap((i) => {
+      const [x, z] = [corners[2 * i], corners[2 * i + 1]];
+      return [x, y(x, z), z];
+    });
+    const triangles = new Uint32Array([0, 2, 1, 0, 3, 2]);
+    world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), triangles));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 20, 20).setTranslation(wallX + 0.5, 0, 0));
+    world.step();
+    return rapierClearance(world, y);
+  };
+
+  it("does not take the slope itself for a wall, and still sees a wall standing on it", () => {
+    // 西新宿 (2026-12): streets banked by 0.2–0.4 there; the car swung 1.2 m aside for nothing.
+    for (const [bank, climb] of [
+      [0, 0],
+      [0.4, 0.1],
+      [-0.4, 0.1],
+      [0.3, 0.17],
+    ]) {
+      for (const yaw of [0, Math.PI / 2, 2.5]) {
+        expect(clearanceOn(bank, climb, 8)(0, 0, yaw), `bank ${bank} climb ${climb} yaw ${yaw}`).toBe(true);
+      }
+      expect(clearanceOn(bank, climb, 0.5)(0, 0, 0), `wall, bank ${bank} climb ${climb}`).toBe(false);
+    }
+  });
+});
+
+describe("a steep street", () => {
+  it("gets going at a walking pace on a 17 % slope, and slows to it from speed at the corner on it", () => {
+    // What it guarantees: the pedal's gentle limit does not leave it standing on a hill (西新宿 seg 950).
+    const r = run(
+      {
+        lines: [road(0, 0, 0, 40, 4.3), road(0, 40, 80, 48, 4.3), road(0, 40, -40, 60, 4.3)],
+        climb: 0.17,
+        start: { x: 0, y: 33, heading: 0 },
+        target: { x: 60, y: 46 },
+      },
+      45,
+      (f) => f.x > 30,
+    );
+    expect(r.last.x).toBeGreaterThan(30);
+    expect(r.gaveUp).toBeNull();
+    expect(r.frames.every((f) => !f.reversing)).toBe(true);
+  });
+});
+
+describe("a corner of two 4.3 m streets", () => {
+  // What it guarantees: with a pole 20 cm off the inner corner of the carriageway and a wall 20 cm beyond
+  // its far edges, the car turns without touching either (西新宿: it scraped such a pole or wall every time).
+  for (const angle of [75, 87, 90, 93, 100, 107])
+    for (const side of [1, -1])
+      it(`turns ${angle}° ${side > 0 ? "right" : "left"} without touching the pole at the inner corner nor the wall across`, () => {
+        const a = (angle * Math.PI) / 180;
+        const out = { x: Math.sin(a) * side, y: Math.cos(a) };
+        const lines = [
+          road(0, 0, 0, 60, 4.3),
+          road(0, 60, 80 * out.x, 60 + 80 * out.y, 4.3),
+          // A third street at it: a junction, as at those corners.
+          road(0, 60, -40 * out.x, 60 + 40, 4.3),
+        ];
+        // The inner corner: 2.15 m off both middles.
+        const inner = (Math.PI - a) / 2;
+        const reach = 2.15 / Math.sin(inner) + 0.2;
+        const corner = { x: Math.sin(inner) * reach * side, y: 60 - Math.cos(inner) * reach };
+        const buildings = [
+          { ...corner, hx: 0.12, hy: 0.12 },
+          // The wall along the far side of the street it comes from, past the corner's far edge.
+          { x: -side * (2.15 + 0.2 + 0.5), y: 55, hx: 0.5, hy: 12 },
+        ];
+        const r = run(
+          {
+            lines,
+            buildings,
+            start: { x: 0, y: 5, heading: 0 },
+            target: { x: 60 * out.x, y: 60 + 60 * out.y },
+          },
+          60,
+          (f) => Math.hypot(f.x, f.y - 60) > 30 && f.t > 10 && Math.abs(f.x) > 10,
+        );
+        expect(r.hits).toBe(0);
+        // Nor does its front go over the far edge of the street it turns into.
+        const beyond = r.frames.flatMap((f) => {
+          const h = (f.heading * Math.PI) / 180;
+          return [-0.92, 0.92].map((across) => {
+            const x = f.x + 2.15 * Math.sin(h) + across * Math.cos(h);
+            const y = f.y + 2.15 * Math.cos(h) - across * Math.sin(h) - 60;
+            const isPast = x * out.x + y * out.y > 0;
+            return isPast ? (x * out.y - y * out.x) * -side : -Infinity;
+          });
+        });
+        expect(Math.max(...beyond)).toBeLessThan(2.15 + 0.2);
+        expect(Math.abs(r.last.x)).toBeGreaterThan(10);
+        expect(r.gaveUp).toBeNull();
+      });
+});
+
+describe("people past a bend", () => {
+  // A 4.3 m street north that turns right into another at (0, 100).
+  const bend = [road(0, 0, 0, 100, 4.3), road(0, 100, 120, 100, 4.3)];
+  const drive = (people: Array<{ x: number; y: number }>) =>
+    run(
+      { lines: bend, people, start: { x: -0.9, y: 5, heading: 0 }, target: { x: 110, y: 100 } },
+      40,
+      (f) => f.x > 60,
+    );
+  /** The least distance from the car's middle line, nose to tail, to a place (m). */
+  const leastTo = (r: ReturnType<typeof drive>, p: { x: number; y: number }) =>
+    Math.min(
+      ...r.frames.map((f) => {
+        const a = (f.heading * Math.PI) / 180;
+        const dx = p.x - f.x;
+        const dy = p.y - f.y;
+        const along = Math.max(-2.15, Math.min(2.15, dx * Math.sin(a) + dy * Math.cos(a)));
+        return Math.hypot(dx - along * Math.sin(a), dy - along * Math.cos(a));
+      }),
+    );
+
+  it("stops well short of someone standing past a bend, seen before it has turned toward them", () => {
+    // What it guarantees: whoever stands in the way it is about to go is seen round the bend. Before, only
+    // straight ahead of where the car pointed was looked at, and it came to 0.9–1.2 m of them from its middle
+    // line, its side touching.
+    for (const [degrees, past] of [
+      [45, 3],
+      [60, 5],
+      [60, 7],
+      [75, 5],
+      [75, 9],
+    ]) {
+      const a = (degrees * Math.PI) / 180;
+      const ahead = (m: number, right = 0) => ({
+        x: m * Math.sin(a) + right * Math.cos(a),
+        y: 60 + m * Math.cos(a) - right * Math.sin(a),
+      });
+      const end = ahead(90);
+      const person = ahead(past, 1);
+      const r = run(
+        {
+          lines: [road(0, 0, 0, 60, 4.3), road(0, 60, end.x, end.y, 4.3)],
+          people: [person],
+          start: { x: 0, y: 5, heading: 0 },
+          target: ahead(80),
+        },
+        25,
+      );
+      const label = `${past} m past a bend of ${degrees}°`;
+      expect(leastTo(r, person), label).toBeGreaterThan(2);
+      expect(Math.abs(r.last.speed), label).toBeLessThan(0.3);
+    }
+  });
+
+  it("drives on past people on the pavements either side of the bend", () => {
+    const r = drive([
+      { x: -3.5, y: 100 },
+      { x: -2.5, y: 104 },
+      { x: 5, y: 103.6 },
+      { x: 8, y: 96.4 },
+    ]);
+    expect(r.last.x).toBeGreaterThan(60);
+    expect(r.gaveUp).toBeNull();
+  });
+});
+
 describe("junctions (第36条・第37条・第50条)", () => {
   // A crossroads of two 9 m two-way streets at 100 m north, no signals.
   const cross = [
@@ -684,6 +915,55 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(r.last.x).toBeGreaterThan(40);
   });
 
+  it("turning right off a wide road, does not wait for a car standing on its far side past the street (第37条)", () => {
+    // What it guarantees: a car the other way that has gone by the street turned into, and stands there
+    // for something else, is not let by for ever (西新宿: two streets 10.6 m apart off a 40 m road).
+    const lines = [road(0, -60, 0, 100, 40), road(0, 100, 0, 300, 40), road(0, 100, 120, 100, 4.3)];
+    const standing = [{ x: 8, y: 92, heading: 180 }];
+    const r = run(
+      { lines, standing, start: { x: -2, y: 5, heading: 0 }, target: { x: 90, y: 100 } },
+      50,
+      (f) => f.x > 40,
+    );
+    expect(r.hits).toBe(0);
+    expect(r.last.x).toBeGreaterThan(40);
+  });
+
+  // What it guarantees: over the far half of a 40 m road the turn takes about 8 s; a car coming at 36 km/h
+  // that would be there meanwhile is let by first (西新宿: a truck 6 s away ran into the car's side).
+  for (const y of [262, 265, 268])
+    it(`turning right off a wide road, never in the way of a car coming from ${y - 100} m off (第37条)`, () => {
+      const lines = [road(0, -60, 0, 100, 40), road(0, 100, 0, 300, 40), road(0, 100, 120, 100, 4.3)];
+      const movers = [{ x: 16, y, heading: 180, speed: 10 }];
+      const r = run(
+        { lines, movers, start: { x: -2, y: 25, heading: 0 }, target: { x: 90, y: 100 } },
+        50,
+        (f) => f.x > 40,
+      );
+      // A 10 t truck's nose is 4 m before its centre.
+      expect(r.closest).toBeGreaterThan(6);
+      expect(r.last.x).toBeGreaterThan(40);
+    });
+
+  it("setting off from just short of a crossing of narrow streets, lets a car from the left go first (第36条第1項)", () => {
+    // What it guarantees: having waited at the very mouth (the single-file street beyond taken), it looks
+    // again before it goes. Before, its front counted as in the junction and it drove into the car's way.
+    const narrow = cross.map((l) => ({ ...l, width: 4.3 }));
+    const movers = [{ x: -36, y: 100.5, heading: 90, speed: 7.75 }];
+    const r = run(
+      {
+        lines: narrow,
+        movers,
+        start: { x: -0.9, y: 100 - 1.8 - 2.15, heading: 0 },
+        target: { x: -0.9, y: 200 },
+      },
+      30,
+      (f) => f.y > 130,
+    );
+    expect(r.closest).toBeGreaterThan(4);
+    expect(r.last.y).toBeGreaterThan(130);
+  });
+
   it("at a junction without signals, lets a car from the left go first (第36条第1項)", () => {
     // What it guarantees: on equal roads the car coming from the left has the right of way: the
     // car stops before the junction while it crosses, then goes on north.
@@ -697,6 +977,29 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(crossing.y + 2.15).toBeLessThan(100 - 4.5);
     expect(r.closest).toBeGreaterThan(3);
     expect(r.last.y).toBeGreaterThan(150);
+  });
+
+  it("coming out of a single-file street, does not wait for ever for a car from the left that stands before the junction itself", () => {
+    // What it guarantees: a car standing on the crossing street (waiting for this one to come out of a
+    // narrow street) is let by only for a few seconds, then the car goes on. Out of a wider street it
+    // stands for something else and may set off any moment: it is let by until it has gone.
+    const standing = [{ x: -6.2, y: 102.25, heading: 90 }];
+    const out = (isSingleFile: boolean) =>
+      run(
+        {
+          lines: cross,
+          standing,
+          isSingleFile,
+          start: { x: -2.25, y: 5, heading: 0 },
+          target: { x: 0, y: 260 },
+        },
+        60,
+        (f) => f.y > 150,
+      );
+    const r = out(true);
+    expect(r.hits).toBe(0);
+    expect(r.last.y).toBeGreaterThan(150);
+    expect(out(false).last.y).toBeLessThan(100);
   });
 
   it("does not enter a junction it could not leave (第50条)", () => {

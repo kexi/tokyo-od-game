@@ -2132,6 +2132,14 @@ describe("someone held at a kerb by their own walk (round 8: at 高円寺南 seg
           () => null,
           () => false,
         );
+        // Walkers end their line before such a kerb and turn back at one now (sidewalkSlantedEnd, 2026-12):
+        // held there as they were before, for the rider still has to get by whoever stands so.
+        const asBefore = net as unknown as {
+          endInsetAt(node: number, seg: Segment): number;
+          lineEnd(node: number, seg: Segment): number;
+          attachBack(pos: Vector3, id: number, heading: number): Walk | null;
+        };
+        asBefore.lineEnd = (node, seg) => Math.min(seg.length / 2, asBefore.endInsetAt(node, seg));
         const peds = new Pedestrians(
           new Scene(),
           world,
@@ -2161,6 +2169,11 @@ describe("someone held at a kerb by their own walk (round 8: at 高円寺南 seg
         const person = inside.spawn(from.clone(), -Math.PI / 2, false, kerbward);
         person.walk = kerbward;
         person.speed = 4.7 / 3.6;
+        // Not turned round, their walk picked anew from where they stand (Pedestrians.step turns them).
+        asBefore.attachBack = () => {
+          person.heading -= Math.PI;
+          return null;
+        };
         let least = Infinity;
         let stood = 0;
         let heldFrom: Vector3 | null = null;

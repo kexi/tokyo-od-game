@@ -28,6 +28,8 @@ void checkRainGlass();
 // 警察's pure rules: stages, the law, the stop, the story, sight and the helicopter, and the ledger of
 // Game (Pursuit.cpp).
 void checkPursuit(const tokyo::Catalog& catalog);
+// The story panels' pictures (tests/StoryArt.cpp), called by checkPursuit.
+void checkStoryArt();
 // The roadside stop of `game` answered as a driver taking every first answer (Enter) would, the ticket
 // taken and the moment's replay left at once; whether it is over within `seconds` of play.
 bool answerStop(tokyo::Game& game, float seconds);

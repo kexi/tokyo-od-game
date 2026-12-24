@@ -278,3 +278,58 @@ describe("people on foot and a car's body in their way (Pedestrians.carBodies)",
     expect(s.p.object.position.distanceTo(from)).toBeGreaterThan(2.5);
   });
 });
+
+describe("hopping aside from a car in a street with a wall a step behind (no pavement)", () => {
+  it("they stand against the wall until it has gone by, and never run back across its way", () => {
+    // Before: at the wall they turned as a wanderer does, still at the hop's 4.5 m/s, into the car's side
+    // (西新宿, a 4.3 m street: the autopilot at 25 km/h with 1.3 m between them until they hopped).
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
+    const graph = new RoadGraph(streetOf(4.3), frame);
+    const net = new SidewalkNetwork(
+      graph,
+      [],
+      () => true,
+      () => false,
+    );
+    const middle = at(0, 0).x;
+    const wall = 2.4;
+    for (const side of [-1, 1]) {
+      const peds = new Pedestrians(
+        new Scene(),
+        world,
+        (x) => (Math.abs(x - middle) > wall ? null : 0),
+        () => true,
+      );
+      peds.crowd = 0;
+      peds.trimsToCrowd = false;
+      peds.setNetwork(net);
+      const inside = peds as unknown as {
+        nextId: number;
+        spawn(at: Vector3, heading: number, isOffStreet?: boolean, walk?: Walk | null): Pedestrian;
+      };
+      for (let id = 1; id <= 12; id++) {
+        const isHopper = id % 5 !== 0;
+        if (!isHopper) continue;
+        inside.nextId = id;
+        const from = at(side * 1.65, 0);
+        const p = inside.spawn(from, 0, false, net.attach(from, id));
+        p.speed = 1.3;
+        const forward = new Vector3(0, 0, 1);
+        const car = new Vector3(middle - side * 0.4, 0, from.z - 9);
+        let least = Infinity;
+        let hopped = false;
+        for (let i = 0; i < 60 * 3; i++) {
+          car.z += 7 * DT;
+          peds.update(DT, from, car, 7, forward);
+          hopped ||= p.state === "dodge";
+          const isBeside = Math.abs(p.object.position.z - car.z) < 2.15 + 0.3;
+          if (isBeside) least = Math.min(least, (p.object.position.x - car.x) * side);
+        }
+        expect(hopped, `side ${side}, person ${id}`).toBe(true);
+        expect(least, `side ${side}, person ${id}`).toBeGreaterThan(2);
+        peds.list.length = 0;
+      }
+    }
+    world.free();
+  });
+});
