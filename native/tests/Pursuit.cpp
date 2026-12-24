@@ -2222,7 +2222,10 @@ void checkStopScene(const Catalog& catalog) {
     // Stopped on a road at its own level, with the street at grade along the same line (an expressway's deck
     // 8 m over it, an underpass 6 m under it): the patrol car is put down behind on the car's road, and the
     // officer walks and stands on it beside the car, the shots looking at both there, not at the street.
-    const auto ownLevel = [&](float level, int layer, const char* where) {
+    // `endsAhead`: the raised road ends that many metres past the car (its last loaded chunk), none for
+    // its whole length.
+    const auto ownLevel = [&](float level, int layer, const char* where,
+                              std::optional<float> endsAhead = {}) {
         City twoLevels;
         Road street;
         street.a = {0, -400};
@@ -2234,6 +2237,9 @@ void checkStopScene(const Catalog& catalog) {
         raised.y0 = raised.y1 = level;
         raised.deck = layer > 0;
         raised.underpass = layer < 0;
+        // The car starts at the middle, facing +z (the fixture's spawn).
+        if (endsAhead)
+            raised.b = {0, *endsAhead};
         twoLevels.graph.build({street, raised});
         twoLevels.indexRoadSurfaces();
         Game game(catalog, twoLevels);
@@ -2280,13 +2286,66 @@ void checkStopScene(const Catalog& catalog) {
         require(sent && sentCar && sent->state == Police::State::leaving &&
                     log.rows("police_off_duty").empty(),
                 ("after the stop the patrol car stays on the " + at + " as leaving").c_str());
+        // Where its road ends within CRUISE_ARRIVED_M of it, nothing is worth driving: it stays where it
+        // was as leaving, rather than vanishing behind the car (no_route), until LINGER or OFF_DUTY_M.
+        if (endsAhead) {
+            run(game, 5);
+            const auto* kept = game.police.unit(unitId);
+            require(kept && Police::carOf(game.traffic, *kept) && kept->state == Police::State::leaving &&
+                        log.rows("police_off_duty").empty(),
+                    ("where the " + at + " ends just ahead, the patrol car stays there as leaving").c_str());
+            return;
+        }
         const auto routes = log.rows("police_route");
         require(std::abs(sentCar->pose.height - car.height) < .5f && !sentCar->guide.route.empty() &&
                     !routes.empty() && routes.back().value("followed", false),
                 ("with the " + at + "'s own road ahead as its route").c_str());
+        // The car driven off with the released patrol behind it, seen in another violation and stopped with
+        // the handbrake more than STOP_GAP_M ahead of where the patrol was when it saw it: the patrol plans
+        // its way to the car on its own level, comes up and a new stop begins within seconds (pursuit_end
+        // pulledOver), rather than freezing where it saw the car with its old speed and holding the 取締り中
+        // until the car flees.
+        game.keys.handbrake = false;
+        game.keys.throttle = .7f;
+        run(game, 4);
+        const auto* follower = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(follower && follower->speed * 3.6f > 10,
+                ("the fixture: the released patrol drives on behind the car on the " + at).c_str());
+        const int again = game.book(charge(law::Kind::signal), 0);
+        require(game.police.chase && game.police.unit(unitId)->state == Police::State::pursuing,
+                ("the fixture: the patrol saw the violation on the " + at).c_str());
+        game.keys.throttle = .2f;
+        run(game, 1);
+        game.keys.throttle = 0;
+        game.keys.brake = 1;
+        run(game, 3);
+        game.keys.brake = 0;
+        game.keys.handbrake = true;
+        const auto ends = log.rows("pursuit_end").size();
+        // The patrol's height off the car's road at its worst while it comes up (the street at grade runs
+        // along under or over it).
+        float strayed = 0;
+        const auto stopBegun = [&] {
+            const auto* chaser = Police::carOf(game.traffic, *game.police.unit(unitId));
+            if (chaser && !game.police.stop)
+                strayed = std::max(strayed, std::abs(chaser->pose.height - car.height));
+            return game.police.stop.has_value();
+        };
+        require(runUntil(game, STOP_HOLD_S + 8, stopBegun) &&
+                    game.police.lastEnd == pursuit::End::pulledOver &&
+                    log.rows("pursuit_end").size() == ends + 1 &&
+                    log.rows("pursuit_end").back().value("pursuitEnd", string()) == "pulledOver",
+                ("stopped again on the " + at + ", the patrol comes up and a new stop begins (pulledOver)")
+                    .c_str());
+        require(strayed < .5f, ("the patrol comes up on the " + at + " itself, not on the street").c_str());
+        const auto* stopper = Police::carOf(game.traffic, *game.police.unit(unitId));
+        require(stopper && std::abs(stopper->pose.height - car.height) < .5f &&
+                    game.police.stop->records == vector{again},
+                ("by the same patrol on the " + at + ", for the new violation").c_str());
     };
     ownLevel(8, 1, "deck");
     ownLevel(-6, -1, "underpass");
+    ownLevel(8, 1, "deck that ends just ahead", 12);
 
     // Stopped by a 白バイ: its rider walks up in the 乗車服 (officer-rider) and speaks as the 白バイ隊員.
     {

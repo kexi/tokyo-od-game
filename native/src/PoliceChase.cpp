@@ -283,10 +283,12 @@ void Police::startPursuit(Game& game, Unit& unit) {
     }
     unit.managed = true;
     unit.target = game.driver.car.p;
+    unit.targetLayer = game.driver.layer;
     Chase fresh;
     fresh.lead = unit.car;
     fresh.unitIds = {unit.car};
     fresh.lastSeen = game.driver.car.p;
+    fresh.lastSeenLayer = game.driver.layer;
     fresh.article67 = std::ranges::any_of(ids, [&](int id) {
         const auto* t = game.ticket(id);
         return t && t->kind == law::Kind::unlicensed;
@@ -399,10 +401,14 @@ void Police::updateChase(Game& game, float dt) {
         c.heliSees = heli.state == pursuit::HeliState::orbit && heliSight(game, heli.position);
     }
     c.inSight = nearest < LOST_M || c.heliSees;
-    if (c.inSight)
+    if (c.inSight) {
         c.lastSeen = car;
-    for (const int id : c.unitIds)
+        c.lastSeenLayer = game.driver.layer;
+    }
+    for (const int id : c.unitIds) {
         unit(id)->target = c.lastSeen;
+        unit(id)->targetLayer = c.lastSeenLayer;
+    }
     const float kmh = game.driver.speed * 3.6f;
     pursuit::Input input;
     input.dt = dt;
@@ -460,6 +466,7 @@ void Police::onStage(Game& game, int stage) {
     const auto* lead = unit(chase->lead);
     const vector<int> seen = lead ? lead->seen : vector<int>{};
     const Point target = chase->lastSeen;
+    const int targetLayer = chase->lastSeenLayer;
     const auto user = game.trafficPlayer();
     const World world{*game.city, game.traffic, user, game.seconds};
     int called = 0;
@@ -470,7 +477,7 @@ void Police::onStage(Game& game, int stage) {
             continue;
         auto& backup = *unit(*id);
         backup.seen = seen;
-        join(game.traffic, backup, target, game.seconds);
+        join(game.traffic, backup, target, targetLayer, game.seconds);
         chase->unitIds.push_back(*id);
         ++called;
     }
@@ -481,11 +488,12 @@ void Police::onStage(Game& game, int stage) {
     log("pursuit_stage", {{"pursuitStage", stage}, {"backupUnits", called}});
 }
 
-void Police::join(Traffic& traffic, Unit& unit, Point target, float now) {
+void Police::join(Traffic& traffic, Unit& unit, Point target, int targetLayer, float now) {
     unit.state = State::pursuing;
     unit.managed = true;
     unit.releasedAt.reset();
     unit.target = target;
+    unit.targetLayer = targetLayer;
     unit.lightsAt = now;
     unit.lastCallout = now;
     // The cruise spawnPatrol gave it is dropped (driver.cancelPlanning): the pursuing branch of update plans
@@ -640,6 +648,7 @@ void Police::giveUp(Traffic& traffic, Unit& unit) {
     unit.seen.clear();
     unit.managed = false;
     unit.target.reset();
+    unit.targetLayer = 0;
     unit.state = State::cruising;
     // A street to patrol to from where it is (policePatrol.ts cruise), drawn by the next update.
     unit.cruiseTarget.reset();

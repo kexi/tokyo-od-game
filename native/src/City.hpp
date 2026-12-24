@@ -453,11 +453,20 @@ struct Stop {
     }
 };
 // Where a route ends. On a deck: a place of the expressway, which the street passing under it is not.
+// Off a deck, `layer` (Road::layer) is the level the place is on: the street (0) by default, an
+// underpass (-1) for a car followed down into one (Police::chaseTo).
 struct RouteGoal {
     Point p;
     bool onDeck = false;
-    RouteGoal(Point point, bool deck = false) : p(point), onDeck(deck) {}
+    int layer = 0;
+    RouteGoal(Point point, bool deck = false) : p(point), onDeck(deck), layer(deck ? 1 : 0) {}
     RouteGoal(float x, float z) : p{x, z} {}
+    // A place on the road of `level` (Road::layer): a deck's for 1, as RouteGoal(point, true).
+    static RouteGoal onLevel(Point point, int level) {
+        RouteGoal goal(point, level == 1);
+        goal.layer = level;
+        return goal;
+    }
 };
 // classifyTurn (src/game/navigation.ts): the class of a move from the approach to the way out.
 enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };

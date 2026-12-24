@@ -6219,6 +6219,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The police's checks alone (the rules, the units, the pursuit and the stop), for working on them.
+    if (option == "--check-pursuit") {
+        checkPursuit(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // Stage 3's checks alone (the helicopter, the 検問, their drawing and the rotor), for working on them.
     if (option == "--check-stage-three") {
         checkStageThree(catalog);

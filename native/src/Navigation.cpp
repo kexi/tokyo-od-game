@@ -650,8 +650,11 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         const float rate = 50.f / std::max(1, road.limit);
         const auto a = road.lanePoint(step.sign, begin), b = road.lanePoint(step.sign, length);
         const float t = fraction(goal, a, b);
-        // The other level in plan view is not the place: the viaduct over a street, the street under a deck.
-        const bool offLevel = to.onDeck ? !road.deck : road.layer() != 0;
+        // The other level in plan view is not the place: the viaduct over a street, the street under a deck,
+        // the street over an underpass. Why the goal's layer and not the street always off a deck: a patrol
+        // in an underpass chasing a car stopped in it found every road of the underpass 30 m too far, and
+        // planned nothing within 30 m of the car (Police::chaseTo).
+        const bool offLevel = to.onDeck ? !road.deck : road.layer() != to.layer;
         const float gap = distance(mix(a, b, t), goal) + (offLevel ? 30.f : 0.f);
         const float travel = (length - begin) * rate;
         const bool near = gap <= arrivalRadius;

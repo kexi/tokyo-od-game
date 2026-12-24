@@ -35,8 +35,10 @@ class Police {
         float lightsAt = 0, lastCallout = -1e9f;
         std::optional<float> releasedAt;
         float leaveUntil = 0;
-        // Where a managed unit heads (the car, or where it was last seen).
+        // Where a managed unit heads (the car, or where it was last seen), and the level of the road it is
+        // on there (Road::layer: the deck, the street, an underpass).
         std::optional<Point> target;
+        int targetLayer = 0;
         // The street's middle a cruising unit patrols to (policePatrol.ts cruiseTarget).
         std::optional<Point> cruiseTarget;
         // A new survey emptied its route: plan to cruiseTarget again before drawing another.
@@ -71,7 +73,9 @@ class Police {
         pursuit::ChaseConduct conduct;
         // main.ts startPursuit made the first call.
         int calls = 1;
+        // Where the car was last seen and the level of its road then (Driver::layer).
         Point lastSeen;
+        int lastSeenLayer = 0;
         // A unit is within LOST_M: what the car does now is seen (and joins the case).
         bool inSight = true;
         // A 第67条 stop (the unit saw the car driven while the licence is suspended) and its 停止命令違反.
@@ -340,19 +344,25 @@ class Police {
     // followed: the route is the unit's own road ahead (driveAlong), not a way to a street to patrol to.
     static void logRoute(const Unit& unit, const Traffic::Driver& car, bool planned, long long durationUs,
                          bool followed = false);
-    // The road ahead of the car on `layer`, `followM` long at most, installed as its route (a placed unit's,
-    // or one with no street to patrol to on a road off the ground); its length, 0 when none. The through
+    // The road ahead of the car on `layer`, `metres` long at most, installed as its route (a placed unit's,
+    // one with no street to patrol to on a road off the ground, or a pursuing one's with no way planned to
+    // the car there); its length, 0 when none. The through
     // roads only (Graph::follow's continuous), or with anyWay the best aligned road on where they end.
     static float driveAlong(const World& world, Traffic::Driver& car, Point dir, int layer,
-                            bool anyWay = false);
+                            bool anyWay = false, float metres = followM);
     // The layer (Road::layer) of the road the car stands on.
     static int layerUnder(const World& world, const Traffic::Driver& car);
     bool clearAt(const World& world, Point p, Point dir, const Traffic::Driver& body) const;
     int addCar(const World& world, Kind kind, Point p, float height, float yaw);
     void offDuty(Traffic& traffic, size_t index, const char* reason);
-    // A pursuing unit's way to `goal`: whatever part of it can be planned (AutoDriver.plan toward the car,
-    // which never gives up on a goal it cannot reach); false when none.
-    static bool chaseTo(const World& world, Traffic::Driver& car, Point goal);
+    // How a pursuing unit's way to the car came: planned (whatever part of it can be), its own road toward
+    // the car (driveAlong, off the ground), or none.
+    enum class Chased { none, planned, followed };
+    // A pursuing unit's way to `goal` on the road of `goalLayer` (Road::layer), planned from the road it
+    // is on (AutoDriver.plan toward the car, which never gives up on a goal it cannot reach). Where none
+    // can be planned on a road off the ground, its own road toward the car, ending STOP_GAP_M / 2 short
+    // of it; none when the car is not along that road ahead either.
+    static Chased chaseTo(const World& world, Traffic::Driver& car, Point goal, int goalLayer);
     // policePatrol.ts witness: the unit chases the car (an unmarked car tails it quietly first); whether
     // the pursuit shows now.
     bool spotted(Unit& unit, int id, float now);
@@ -373,7 +383,7 @@ class Police {
     // pursuitDirector.ts checkOfficer: driving at the 検問's officer is 公務執行妨害, once.
     void checkOfficer(Game& game);
     // policePatrol.ts join: called in as backup, pursuing at once with lights and siren toward `target`.
-    static void join(Traffic& traffic, Unit& unit, Point target, float now);
+    static void join(Traffic& traffic, Unit& unit, Point target, int targetLayer, float now);
     // pursuitDirector.ts updateRadio: the next line waiting, once RADIO_GAP_S is out.
     void updateRadio(Game& game);
     // A line on the radio's panel, and said (main.ts radioVoice).
