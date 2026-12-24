@@ -1202,9 +1202,25 @@
             },
             "leftSeconds": {
               "type": "number"
+            },
+            "notice": {
+              "description": "安全運転支援: the notice ahead the HUD's band shows (navNotices.ts shownNotice), null for none. Only the 速度取締機 (orbis) so far.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "enum": ["orbis"] },
+                    "text": { "type": "string", "minLength": 1 },
+                    "distanceM": { "type": "number", "exclusiveMinimum": 0 }
+                  },
+                  "required": ["kind", "text", "distanceM"],
+                  "additionalProperties": false
+                }
+              ]
             }
           },
-          "required": ["target", "turn", "turnM", "remainingM", "leftSeconds"],
+          "required": ["target", "turn", "turnM", "remainingM", "leftSeconds", "notice"],
           "additionalProperties": false
         },
         "signal": {

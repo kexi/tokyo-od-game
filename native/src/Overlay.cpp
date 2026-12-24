@@ -519,6 +519,20 @@ struct Overlay::Painter {
         }
     }
 
+    // The band of `ahead` (style.css #nav .nav-notice, its kind's ground and ink) `width` wide, centred on
+    // `centre`, from `top`; returns its bottom. Why 15 and 30 rather than the Web's 12 px on a 24 px line:
+    // the band reads with the board's guidance line (15), and its line, corners and padding are scaled with
+    // it.
+    float noticeBand(const Notice& ahead, float centre, float width, float top) {
+        namespace band = orbis::rules::notice;
+        constexpr float size = 15, scale = size / 12, height = 24 * scale;
+        const Rect r{centre - width / 2, top, width, height};
+        paint.rect(r, band::BAND_GROUND, 1, band::BAND_RADIUS * scale);
+        const float padding = band::BAND_PADDING * scale;
+        paint.text(ahead.text, r.x + padding, r.y + height / 2 + size * .36f, size, band::BAND_INK,
+                   Font::Strong, Start, width - padding * 2);
+        return r.y + r.h;
+    }
     void driving() {
         const bool pilot = game.automatic;
         const bool seat = game.camera == 1 && !game.walking;
@@ -570,7 +584,14 @@ struct Overlay::Painter {
             paint.text(distance, r.x + r.w - 17, 89, 14, m.seconds ? yellow : dim, Font::Strong, End, 90);
             region(r, Action::Nav);
         }
-        const float noticeY = game.mission ? 125 : game.address.empty() ? 28 : 115;
+        float noticeY = game.mission ? 125 : game.address.empty() ? 28 : 115;
+        // 安全運転支援's band (navGuide.ts .nav-notice): the notice that matters most, under the board, or
+        // where the board stands when nothing is guided (the Web's panel shows it then too). The line goes
+        // below it.
+        if (const auto* ahead = shownNotice(game.notices.list)) {
+            const float bottom = noticeBand(*ahead, center, navW, game.mission ? 26 + 85 + 8 : 26);
+            noticeY = std::max(noticeY, bottom + 8);
+        }
         if (game.noticeTime > 0) {
             const float width = std::min(w - 430.f, clamp(64.f + game.notice.size() * 6.f, 244.f, 650.f));
             plate({w * .5f - width / 2, noticeY, width, 43}, 11, .9f);
@@ -996,6 +1017,34 @@ struct Overlay::Painter {
         paint.text(num(int(game.record.visited.size())) + " か所", x + 329, y + 430, 17, yellow, Font::Strong,
                    End);
     }
+    // The detector's word of an オービス's record (review.by.orbis / orbisPortable), null for any other.
+    static const char* detectorWord(Ticket::Detector by) {
+        if (by == Ticket::Detector::Orbis)
+            return pursuit::text::review_by_orbis;
+        if (by == Ticket::Detector::OrbisPortable)
+            return pursuit::text::review_by_orbisPortable;
+        return nullptr;
+    }
+    // 走行記録's post line: 📮 ポスト and, for each kind of オービス with records waiting on their
+    // 出頭通知書, how they came and how many, then review.notice; empty with none waiting. Mac only: the
+    // Web's record panel lists no post, and the Mac's lists only six rows, so the photos further down would
+    // go unseen.
+    string postLine() const {
+        string line;
+        for (const auto by : {Ticket::Detector::Orbis, Ticket::Detector::OrbisPortable}) {
+            const auto waiting = std::ranges::count_if(game.tickets, [&](const Ticket& t) {
+                return t.by == by && t.status == Ticket::Status::Notice;
+            });
+            if (!waiting)
+                continue;
+            const char* how =
+                by == Ticket::Detector::Orbis ? words::dayEnd_byOrbis : words::dayEnd_byOrbisPortable;
+            line += (line.empty() ? string() : "・") + how + " " + num(int(waiting)) + " 件";
+        }
+        if (line.empty())
+            return line;
+        return string(words::dayEnd_mailTitle) + "　" + line + "　" + pursuit::text::review_notice;
+    }
     void record() {
         const auto b = box(704, 732);
         const auto x = b.x + 34, y = b.y;
@@ -1028,10 +1077,26 @@ struct Overlay::Painter {
                        : noticed ? yellow
                                  : dim,
                        Font::Normal, Start, 205);
+            // Who took the photo (violationReview.ts CAUGHT_BY's words), dim after the status line: until the
+            // post makes it 検挙（オービス）, that line says only that a notice will come. Why not after the
+            // name, as the plan had it: a 速度超過's name with its band fills the row up to the speed.
+            const char* camera = detectorWord(t.by);
+            const bool namesCamera = camera != nullptr && !caught;
+            if (namesCamera) {
+                const float after =
+                    x + 90 + std::min(205.f, Canvas::textWidth(statusText(t), 11, Font::Normal)) + 6;
+                paint.text(camera, after, row + 11, 11, dim, Font::Normal, Start,
+                           std::max(1.f, x + 300 - after));
+            }
             paint.text(num(int(std::round(t.speedKmh))) + " km/h", x + 368, row, 14, dim, Font::Mono, End);
             paint.text(num(t.points) + " 点", x + 461, row, 15, red, Font::Strong, End);
             paint.text(fineText(t), x + 635, row, 15, white, Font::Strong, End);
         }
+        // The 出頭通知書 the day's オービス photos wait on, by the words 1 日の終わり's post gives them
+        // (dayEnd.byOrbis / byOrbisPortable): their points come with the post at the day's end, not now.
+        const auto line = postLine();
+        if (!line.empty())
+            paint.text(line, x, y + 519, 13, yellow, Font::Normal, Start, b.w - 68);
         // As the HUD's plate: the days left while suspended, else what the points stand at.
         const bool warned =
             game.record.suspendedDays > 0 || decideSanction(game.record.points, game.record.prior).any();

@@ -309,6 +309,38 @@ struct Navigation {
     int turn = 0;
     float distance = 0, remaining = 0;
 };
+// 安全運転支援: a notice on the way ahead (navNotices.ts Notice). Only the 速度取締機 for now (kind "orbis");
+// the closures, the posted limits and 一時停止 go into the same list when the navigation's port brings them.
+// `key` names the thing (said once while it stays the same), `text` is the band's line, `voice` what is said
+// once between voiceMin and voiceWithin metres ahead (empty: shown only), again after repeatAfter seconds.
+struct Notice {
+    string kind, key, text, voice;
+    float distance = 0, voiceWithin = 0, voiceMin = 0, repeatAfter = 0;
+    int priority = 0;
+    // The device the notice is of (its OSM node id), for the logs.
+    std::int64_t siteId = 0;
+};
+// navNotices.ts shownNotice: the most important, then the nearest; null for none.
+const Notice* shownNotice(const vector<Notice>& notices);
+// navNotices.ts NoticeVoice: which notice to say, and when (game seconds). A notice is said once (again only
+// after its repeatAfter), within its distances, and only when the voice is free: no turn call is due, none
+// was made in the last NOTICE_AFTER_GUIDANCE_MS and no other notice was said in the last NOTICE_GAP_MS. Why
+// not the Web's `speaking` too: the Mac's voice queues its lines (Game::speech), so a notice waits behind a
+// line being said rather than talking over it, and Game cannot see the synthesizer.
+struct NoticeVoice {
+    // Key → when it was said and how long until it may be said again.
+    std::map<string, std::pair<float, float>> said;
+    float lastAt = -1e9f;
+    const Notice* pick(const vector<Notice>& notices, float now, float lastGuidanceAt, bool guidanceDue);
+    // A new target: everything may be said again.
+    void reset() { said.clear(); }
+};
+// How far along `route` from `from` the camera line of `site` lies, when the route passes it the way it
+// enforces (navNotices.ts collectNotices' ahead on the device's segment and direction): none when the route
+// does not go through the line, goes the other way, or reaches it only past `reach`.
+std::optional<float> orbisAhead(const Route& route, float from, float reach, const orbis::Site& site);
+// navNotices.ts formatDistance: tens of metres (10 m at least), past 1 km in km to one decimal.
+string noticeDistance(float metres);
 struct Call {
     bool medical = false, police = false;
     float wait = 0;
@@ -496,6 +528,17 @@ struct Game {
         int shots = 0, committed = 0;
     };
     OrbisWatch orbisWatch;
+    // 安全運転支援 (navGuide.ts collect and speakNotice): the notices ahead as last collected (every
+    // NOTICES_EVERY), what says them, the key shown (nav_notice logged on a change) and when they were
+    // collected. One struct among the vectors, as OrbisWatch: its float spread over Game's would cost
+    // padding.
+    struct Notices {
+        vector<Notice> list;
+        NoticeVoice voice;
+        string shown;
+        float collectedAt = -1e9f;
+    };
+    Notices notices;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, subtitle;
@@ -508,6 +551,9 @@ struct Game {
     std::optional<atlas::LatLon> startPoint;
     uint64_t ticks = 0;
     static constexpr int frequency = 120;
+    // The navigation's turn call (navigate): said inside this many metres of the turn, and not again within
+    // this many seconds of the last guidance line.
+    static constexpr float turnCallM = 92, turnCallGapS = 10;
     double dayDistance = 0;
     // 広域地図's zoom as last left, apart from the start map's; not saved, as the Web keeps it in memory.
     // Beside the other double: after startPoint it padded the Driver that follows by 8 bytes.
@@ -824,7 +870,8 @@ struct Game {
     // speedPastWalls as last asked (pilot).
     float wallSpeed = std::numeric_limits<float>::infinity();
     Touches lastImpact;
-    float forget = 0, lastSpoken = 0, stationary = 0;
+    // lastSpoken: the last guidance line (navGuide.ts lastGuidanceAt), none yet at the start as the Web's −∞.
+    float forget = 0, lastSpoken = -1e9f, stationary = 0;
     float phoneTime = 0, replayTime = 0;
     // When getting in while suspended was last warned (menuTime; main.ts unlicensedWarnedAt): a second
     // press within suspendedAskS gets in.
@@ -919,6 +966,10 @@ struct Game {
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);
     void navigate();
+    // 安全運転支援 every NOTICES_EVERY at the wheel (navGuide.ts collect, then speakNotice): the fixed
+    // オービス within ORBIS_RANGE on the way ahead (the guidance's or the autopilot's route, else the street
+    // followed), on the car's layer; the one to say goes to the voice. None on foot or in a taxi.
+    void updateNotices();
     // survey: the same trip on a new survey (changeCity), not a route set afresh.
     void replan(bool survey = false);
     void pilot(float dt);
