@@ -405,7 +405,10 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
     const bool ticketHeld = screen == Screen::Ticket && ticketView.mustAccept;
-    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen() || ticketHeld) {
+    // The arrest screen is a modal of its button alone (main.ts counts arrestShown as enforcing).
+    const bool modal = screen == Screen::Report || screen == Screen::Parking || screen == Screen::Arrest ||
+                       dayEndOpen() || ticketHeld;
+    if (modal) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
@@ -940,7 +943,12 @@ void Game::action(Action a, int n) {
     const bool warps = a == Warp || a == WarpHere || a == StartHere;
     const bool webRefuses = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Rules;
     const bool macRefuses = a == Home || a == Taxi || a == Pilot || a == Traffic;
-    const bool endsIt = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    // Not over 1 日の終わり: an arrest's story ends the day whatever is left of the police (another case's
+    // identification to come, an unmarked car's tail), and with the world held there it would never be over,
+    // so 翌日へ would be refused for good. The Web's #day-next asks for no isEnforcing either, and nextDay
+    // clears the police. The modal's own filter below still lets nothing else through.
+    const bool policeWait = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    const bool endsIt = policeWait && !dayEndOpen();
     if (endsIt) {
         say(warps ? pursuit::text::toast_warpBusy : pursuit::text::toast_enforcingBusy, true);
         return;

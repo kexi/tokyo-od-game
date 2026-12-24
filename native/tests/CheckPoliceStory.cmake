@@ -2,7 +2,8 @@ cmake_minimum_required(VERSION 3.24)
 # What the story guarantees through the API without a GPU (police-story.jsonl with its captures left out):
 # the five stories told on their own (police story) step panel by panel with accept and end with back,
 # nothing following them; a grave case got away and named tells the later arrest and ends the day; a ひき逃げ
-# caught at the roadside tells the arrest and shows the arrest screen, which takes 今日の運転を終える alone.
+# caught at the roadside tells the arrest and shows the arrest screen, which takes 今日の運転を終える alone; an
+# arrest while an earlier getaway's identification still waits ends the day, and 翌日へ leaves it.
 # Both streams follow their schemas; story_begin is logged once a story, the five kinds among them.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-story")
 file(REMOVE_RECURSE "${dir}")
@@ -28,7 +29,7 @@ foreach(row IN LISTS begun)
     string(JSON kind GET "${row}" storyKind)
     list(APPEND kinds "${kind}")
 endforeach()
-set(expected redSummons voluntary arrest laterVisit laterArrest arrest)
+set(expected redSummons voluntary arrest laterVisit laterArrest arrest arrest)
 if(NOT kinds STREQUAL expected)
     message(FATAL_ERROR "police-story.jsonl began the stories\n  ${kinds}\nnot\n  ${expected}")
 endif()
@@ -39,6 +40,6 @@ if(NOT shownCount EQUAL 1)
 endif()
 file(STRINGS "${dir}/logs/latest.jsonl" ended REGEX "\"event\":\"day_end\"" ENCODING UTF-8)
 list(LENGTH ended endedCount)
-if(NOT endedCount EQUAL 2)
-    message(FATAL_ERROR "The later arrest and the arrest screen end the day: day_end ${endedCount} times, not twice")
+if(NOT endedCount EQUAL 3)
+    message(FATAL_ERROR "The later arrest, the arrest screen and the arrest end the day: day_end ${endedCount} times, not 3")
 endif()

@@ -1,7 +1,10 @@
 #include "Pursuit.hpp"
 #include "Checks.hpp"
 #include "Game.hpp"
+#include "Link.hpp"
 #include "LogCapture.hpp"
+#include "Overlay.hpp"
+#include "Toolbar.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -2494,21 +2497,26 @@ void checkStoryFlow(const Catalog& catalog) {
         for (int tick = 0; tick < int(seconds * Game::frequency); ++tick)
             game.update(dt);
     };
-    // A patrol 30 m behind sees `kind`, the car stands on the handbrake (or fled and gave up): the stop is
-    // answered with its first answers up to the step that disposes of the case.
-    const auto atDispose = [&](Game& game, law::Kind kind, bool flee = false) {
+    const auto put = [](Game& game, Police::Kind kind, float offsetM) {
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        const auto unit = game.police.placeNear({*game.city, game.traffic, player, game.seconds}, kind,
+                                                offsetM, false, game.driver.layer);
+        require(unit.has_value(), "the fixture: a unit put on the player's lane");
+        return *unit;
+    };
+    // On the road, the rules and the police on, a patrol 30 m behind.
+    const auto onRoad = [&](Game& game) {
         game.setScreen(Screen::Road);
         game.prefs.rules = true;
         game.prefs.traffic = false;
         game.traffic.clearAmbient();
         game.driver.belt = true;
         game.police.enabled = true;
-        const Traffic::Player player{game.driver.car, game.driver.speed};
-        require(game.police
-                    .placeNear({*game.city, game.traffic, player, game.seconds}, Police::Kind::patrol, -30,
-                               false, game.driver.layer)
-                    .has_value(),
-                "the fixture: a unit put on the player's lane");
+        put(game, Police::Kind::patrol, -30);
+    };
+    // A unit behind sees `kind`, the car stands on the handbrake (or fled and gave up): the stop is answered
+    // with its first answers up to the step that disposes of the case.
+    const auto disposeOf = [&](Game& game, law::Kind kind, bool flee) {
         const int id = game.book(charge(kind), 0);
         game.keys.handbrake = true;
         if (flee) {
@@ -2528,6 +2536,20 @@ void checkStoryFlow(const Catalog& catalog) {
             game.update(dt);
         }
         require(false, "the fixture: the talk reached the disposal");
+        return id;
+    };
+    const auto atDispose = [&](Game& game, law::Kind kind, bool flee = false) {
+        onRoad(game);
+        return disposeOf(game, kind, flee);
+    };
+    // Got away with `kind`: the wait for the identification runs, the patrol back on its rounds.
+    const auto gotAway = [&](Game& game, law::Kind kind) {
+        onRoad(game);
+        const int id = game.book(charge(kind), 0);
+        game.police.end(game, End::escaped);
+        require(game.police.identify && !game.police.chase && game.ticket(id)->status == Status::Notice,
+                "the fixture: got away, the record noticed");
+        game.keys.handbrake = true;
         return id;
     };
 
@@ -2641,23 +2663,7 @@ void checkStoryFlow(const Catalog& catalog) {
     {
         const LogCapture log;
         Game game(catalog, city);
-        game.setScreen(Screen::Road);
-        game.prefs.rules = true;
-        game.prefs.traffic = false;
-        game.traffic.clearAmbient();
-        game.driver.belt = true;
-        game.police.enabled = true;
-        const Traffic::Player player{game.driver.car, game.driver.speed};
-        require(game.police
-                    .placeNear({*game.city, game.traffic, player, game.seconds}, Police::Kind::patrol, -30,
-                               false, game.driver.layer)
-                    .has_value(),
-                "the fixture: a unit put on the player's lane");
-        const int id = game.book(charge(law::Kind::hitAndRun), 0);
-        game.police.end(game, End::escaped);
-        require(game.police.identify && game.ticket(id)->status == Status::Notice,
-                "the fixture: got away with a ひき逃げ noticed");
-        game.keys.handbrake = true;
+        const int id = gotAway(game, law::Kind::hitAndRun);
         game.police.identifyNow();
         run(game, .05f);
         require(game.police.story && game.police.story->kind == StoryKind::laterArrest &&
@@ -2671,6 +2677,118 @@ void checkStoryFlow(const Catalog& catalog) {
         game.action(Action::NextDay);
         require(game.screen == Screen::DayEnd && log.rows("day_end").size() == 1,
                 "今日の運転を終える ends the day, once");
+    }
+
+    // The police not done with another case as an arrest ends the day (the world is held there, so they never
+    // would be): 翌日へ still leaves for the title, with everything of theirs gone.
+    const auto leavesDayEnd = [&](Game& game) {
+        require(game.screen == Screen::DayEnd && game.police.enforcing(),
+                "the fixture: the day ended with the police not done");
+        game.action(Action::Title);
+        require(game.screen == Screen::DayEnd, "1 日の終わり is left by its own buttons alone");
+        game.action(Action::NextDay);
+        require(game.screen == Screen::Title && !game.police.enforcing() && game.police.units.empty() &&
+                    !game.police.identify,
+                "翌日へ is not refused over 1 日の終わり, and clears the police");
+    };
+    {
+        Game game(catalog, city);
+        gotAway(game, law::Kind::signal);
+        disposeOf(game, law::Kind::obstruction, false);
+        game.action(Action::Accept);
+        require(game.police.story && game.police.identify, "the fixture: an arrest, another case unnamed");
+        game.action(Action::Back);
+        leavesDayEnd(game);
+    }
+    {
+        Game game(catalog, city);
+        gotAway(game, law::Kind::signal);
+        disposeOf(game, law::Kind::hitAndRun, false);
+        game.action(Action::Accept);
+        game.action(Action::Back);
+        require(game.screen == Screen::Arrest, "the fixture: the arrest screen, another case unnamed");
+        const auto link = parseLink("tokyo-open-drive://start?at=35.6717,139.765&name=Ginza").link;
+        require(link && game.openLink(*link) == "busy" && game.screen == Screen::Arrest,
+                "no link leaves the arrest screen either");
+        game.action(Action::NextDay);
+        leavesDayEnd(game);
+    }
+    {
+        Game game(catalog, city);
+        gotAway(game, law::Kind::obstruction);
+        put(game, Police::Kind::unmarked, -12);
+        game.book(charge(law::Kind::signal), 0);
+        game.police.identifyNow();
+        run(game, .05f);
+        require(game.police.story && game.police.story->kind == StoryKind::laterArrest,
+                "the fixture: named for an arrest while an unmarked car tails for another violation");
+        game.action(Action::Back);
+        leavesDayEnd(game);
+    }
+
+    // An unmarked car's quiet tail under a story: held with it, then the pursuit it was coming to, whose stop
+    // ends the 取締り中 as any other (never a unit left pursuing with no pursuit).
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        gotAway(game, law::Kind::signal);
+        const int unmarked = put(game, Police::Kind::unmarked, -12);
+        const int seen = game.book(charge(law::Kind::signal), 0);
+        game.police.identifyNow();
+        run(game, .05f);
+        require(game.police.story && game.police.story->kind == StoryKind::laterVisit &&
+                    game.police.unit(unmarked)->state == Police::State::pursuing && !game.police.chase,
+                "the fixture: the later visit told while an unmarked car tails");
+        run(game, UNMARKED_TAIL_MS / 1000 + 2);
+        require(game.police.story && log.rows("pursuit_begin").size() == 1 && game.sirens().empty() &&
+                    !Police::carOf(game.traffic, *game.police.unit(unmarked))->beacons,
+                "under the story its tail waits: no beacon, no siren, no pursuit");
+        game.action(Action::Back);
+        run(game, UNMARKED_TAIL_MS / 1000 + 1);
+        require(log.rows("pursuit_begin").size() == 2 && (game.police.chase || game.police.stop),
+                "the story over, the tail runs out and the pursuit begins");
+        for (int tick = 0; tick < 20 * Game::frequency && !game.police.stop; ++tick)
+            game.update(dt);
+        require(game.police.stop && answerStop(game, 60) && game.ticket(seen)->status == Status::Caught &&
+                    !game.police.enforcing(),
+                "its stop tickets what it saw, and the police are done");
+    }
+
+    // The API's story over a pursuit drops it, its unit back on patrol: at the story's end nothing holds the
+    // drive.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        onRoad(game);
+        game.book(charge(law::Kind::signal), 0);
+        require(game.police.chase.has_value(), "the fixture: a pursuit");
+        game.police.debugStory(game, StoryKind::laterVisit);
+        run(game, .1f);
+        require(!game.police.chase && log.rows("pursuit_overlap").size() == 1, "the story drops the pursuit");
+        game.action(Action::Back);
+        require(!game.police.enforcing(), "and its unit is not left pursuing with no pursuit");
+    }
+
+    // The panel stands in the HUD's place, shown or hidden: the panel with its two buttons and no toolbar,
+    // in the picture and in state.toolbar's question alike.
+    for (const bool hud : {true, false}) {
+        const LogCapture log;
+        Game game(catalog, city);
+        game.setScreen(Screen::Road);
+        game.prefs.hud = hud;
+        game.prefs.toolbar = true;
+        game.police.debugStory(game, StoryKind::laterVisit);
+        Overlay ui;
+        ui.draw(game, 1920, 1080);
+        const auto offers = [&](Action action) {
+            return std::ranges::count(ui.regions(), action, &Button::action) == 1;
+        };
+        require(log.rows("story_panel").size() == 1 && ui.regions().size() == 2 && offers(Action::Accept) &&
+                    offers(Action::Back),
+                "the story's panel is drawn with 次へ and スキップ alone, the HUD hidden or not");
+        require(!toolbarVisible(game), "and no toolbar is said to be there");
+        game.action(Action::Back);
+        require(toolbarVisible(game) == hud, "the story over, the toolbar is back with the HUD");
     }
 
     // The last panel counts the points caught and the notices to come, and stamps what they come to.

@@ -66,9 +66,6 @@ struct StoryPicture {
     string key;
     std::shared_ptr<CGImage> image;
 };
-// How many times a panel's picture is drawn anew over its time (its push-in and lamps move in these steps):
-// 60 is about 13 a second over the Web's 4.5 s panel, more often than its lamps blink (18 a panel).
-constexpr int storyFrames = 60;
 // The toolbar as last drawn (Painter::toolbar) and what it showed.
 struct ToolbarPicture {
     string key;
@@ -488,7 +485,9 @@ struct Overlay::Painter {
         const auto began = std::chrono::steady_clock::now();
         const int glows = orbisGlows();
         const auto mid = std::chrono::steady_clock::now();
-        if (hud)
+        if (game.police.story)
+            storyPanel();
+        else if (hud)
             driving();
         const auto resumed = std::chrono::steady_clock::now();
         const bool burst = orbisBurst();
@@ -676,26 +675,32 @@ struct Overlay::Painter {
         const float canvasH = canvasW * 9 / 16;
         const Rect canvas{(w - canvasW) / 2, pad + (row - canvasH) / 2, canvasW, canvasH};
         // The picture on a canvas of ART_W × ART_H pixels, as the Web's <canvas> (drawn at its own size and
-        // scaled by CSS), kept until the panel moves on a storyFrames-th of its time. Why not drawn into the
-        // HUD each time: its gradients over a full-screen panel cost tens of ms a drawing at 1080p
-        // (story_panel's durationUs), and the HUD is drawn 30 times a second; the Web draws its canvas each
-        // frame.
+        // scaled by CSS), kept until what it shows changes (story::framesOf); the push-in scales the kept
+        // one. Why not drawn into the HUD each time: its gradients over a full-screen panel cost tens of ms a
+        // drawing at 1080p (story_panel's durationUs), and the HUD is drawn 30 times a second; the Web draws
+        // its canvas each frame.
         if (!ui.storyPicture)
             ui.storyPicture = std::make_shared<StoryPicture>();
         auto& kept = *ui.storyPicture;
-        const int step = int(told.player.progress() * float(storyFrames));
+        const float progress = told.player.progress();
+        const int frames = story::framesOf(shown->art);
+        const int step = std::min(int(progress * float(frames)), frames - 1);
         const string pictureKey =
             told.span.spanId + ":" + std::to_string(told.player.index) + ":" + std::to_string(step);
         const bool stale = kept.key != pictureKey || !kept.image;
         if (stale) {
             Canvas art(int(story::artW), int(story::artH), 1, nullptr, 0);
-            story::drawPanel(art, shown->art, float(step) / float(storyFrames), told.words);
+            // The middle of its step, clear of the rounding at the step's edge.
+            story::drawPanel(art, shown->art, (float(step) + .5f) / float(frames), told.words);
             kept.image = std::shared_ptr<CGImage>(art.snapshot(), CGImageRelease);
             kept.key = pictureKey;
         }
         paint.save();
         paint.clip(canvas, rules::STORY_CANVAS_radius);
-        paint.picture(kept.image.get(), canvas, 1);
+        const float pushed = story::pushIn(progress);
+        const float pushedW = canvasW * pushed, pushedH = canvasH * pushed;
+        paint.picture(kept.image.get(),
+                      {canvas.midX() - pushedW / 2, canvas.midY() - pushedH / 2, pushedW, pushedH}, 1);
         paint.restore();
         // Each line centred, its baseline where a line box of lineHeight puts it.
         float y = pad + row + gap;
@@ -771,10 +776,6 @@ struct Overlay::Painter {
         button({x, b.y + b.h - 86, width, 57}, endDayLabel, Action::NextDay, "", true);
     }
     void driving() {
-        if (game.police.story) {
-            storyPanel();
-            return;
-        }
         const bool pilot = game.automatic;
         const bool seat = game.camera == 1 && !game.walking;
         const float left = 28;
@@ -1902,6 +1903,9 @@ struct Overlay::Painter {
             ui.dayEndShown = false;
         if (game.screen != Screen::Review)
             ui.reviewShown = false;
+        // 1280 × 720 of pixels, no use once the story is over.
+        if (!game.police.story)
+            ui.storyPicture.reset();
         // Drawn anew each time it opens: a record of the same key may have changed since (absorb,
         // toCriminal).
         if (game.screen != Screen::Ticket) {
@@ -1915,6 +1919,8 @@ struct Overlay::Painter {
         case Screen::Road:
             // The glow is the scene's on the Web, so under the HUD and whether or not the HUD is shown; the
             // burst is a page of its own over everything (z-index 50), the HUD's toggle leaving it too.
+            // The story is a page over the road as well: hidden with the HUD, the car would stand and the day
+            // could end with nothing on screen to say why.
             orbisFlash(game.prefs.hud);
             break;
         case Screen::Map:

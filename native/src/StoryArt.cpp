@@ -15,6 +15,9 @@ using pursuit::Art;
 using pursuit::StoryWords;
 namespace text = pursuit::text;
 constexpr float W = artW, H = artH, tau = 2 * std::numbers::pi_v<float>;
+// How many times a panel the patrol car's light and the station's lamp switch, and the camera's grain
+// changes (storyArt.ts floor(p × n)).
+constexpr int arrestedBlinks = 18, stationBlinks = 10, plateGrains = 20;
 
 // The Web's Lehmer generator (`seed = (seed * 16807) % 2147483647`, the draw seed / 2147483647). In 64-bit
 // integers: the product passes 2^31.
@@ -119,7 +122,7 @@ void drawArrested(Canvas& c, float p) {
     sky(c, 0x0b1222, 0x1d2a44);
     skyline(c, 430, 0x0a1120, 0xffd68c, .5f);
     road(c, 430, 0x22262d);
-    const bool flash = int(std::floor(p * 18)) % 2 == 0;
+    const bool flash = int(std::floor(p * arrestedBlinks)) % 2 == 0;
     car(c, 820, 640, 1, 0x2f4f7f, true, flash);
     car(c, 340, 650, 1.05f, 0x7a8794, false, false);
     figure(c, 560, 640, 1, 0x1f2c4c, true);
@@ -208,7 +211,7 @@ void drawStation(Canvas& c, float p) {
                 c.rect({float(x), float(y), 44, 32}, 0xffe2a0, .55f);
     c.rect({560, 470, 160, 130}, 0x20252f);
     // The red lamp over the entrance: a police station's sign everywhere in Japan, no emblem.
-    const float on = int(std::floor(p * 10)) % 2 == 0 ? 1.f : .75f;
+    const float on = int(std::floor(p * stationBlinks)) % 2 == 0 ? 1.f : .75f;
     const std::array<Canvas::Stop, 3> lamp{{{0, 1, 50 / 255.f, 50 / 255.f, .8f * on},
                                             {4 / 120.f, 1, 50 / 255.f, 50 / 255.f, .8f * on},
                                             {1, 1, 50 / 255.f, 50 / 255.f, 0}}};
@@ -344,7 +347,7 @@ void drawPlate(Canvas& c, const StoryWords& w, float p) {
     // Fitted to the plate (130): Hiragino's ● is wider than the Web's Noto Sans JP, and the masked number ran
     // past the plate.
     label(c, "●● ・●-●●", 640, 510, 24, 0x1b5e20, Middle, 130);
-    Lehmer r{3 + (long long)std::floor(p * 20)};
+    Lehmer r{3 + (long long)std::floor(p * plateGrains)};
     for (int i = 0; i < 900; i++) {
         // The Web's order of draws: the fill's alpha, then x, then y.
         const float alpha = .04f + r() * .05f;
@@ -376,12 +379,24 @@ void vignette(Canvas& c) {
 }
 } // namespace
 
+int framesOf(Art art) {
+    switch (art) {
+    case Art::arrested:
+        return arrestedBlinks;
+    case Art::station:
+        return stationBlinks;
+    case Art::plate:
+        return plateGrains;
+    case Art::patrolSeat:
+    case Art::tvNews:
+        return movingFrames;
+    default:
+        return 1;
+    }
+}
+
 void drawPanel(Canvas& paint, Art art, float progress, const StoryWords& words) {
     paint.save();
-    const float zoom = 1 + .035f * progress;
-    paint.translate(W / 2, H / 2);
-    paint.scale(zoom, zoom);
-    paint.translate(-W / 2, -H / 2);
     switch (art) {
     case Art::arrested:
         drawArrested(paint, progress);

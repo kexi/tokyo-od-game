@@ -10,7 +10,17 @@
 namespace tokyo::story {
 inline constexpr float artW = pursuit::rules::ART_W, artH = pursuit::rules::ART_H;
 // One panel on `paint` in the panel's own units (0..artW, 0..artH): the caller has put that box where the
-// panel goes (translate and scale) and clipped to it. `progress` (0–1 through the panel) moves it a little,
-// a slow push-in, and blinks its lamps.
+// panel goes (translate and scale) and clipped to it. `progress` (0–1 through the panel) blinks its lamps
+// and moves what moves in it. The Web's slow push-in is not drawn here but by pushIn.
 void drawPanel(Canvas& paint, pursuit::Art art, float progress, const pursuit::StoryWords& words);
+// How much larger the picture is pasted at `progress` (storyArt.ts drawPanel's zoom about its centre). Why
+// at the paste: most pictures change in nothing else, so one drawing serves the whole panel. The vignette
+// grows with it, which the Web's does not: 3.5 % at the panel's end.
+inline float pushIn(float progress) {
+    return 1 + .035f * progress;
+}
+// How many different pictures `art` shows through a panel: 1 for one that stands still, the blinks of one
+// whose lamp or grain steps, and movingFrames for one that moves all the time.
+inline constexpr int movingFrames = 60;
+int framesOf(pursuit::Art art);
 } // namespace tokyo::story

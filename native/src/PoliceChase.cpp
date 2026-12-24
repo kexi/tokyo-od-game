@@ -332,6 +332,15 @@ void Police::direct(Game& game, float dt) {
     for (auto& unit : units) {
         if (unit.state != State::pursuing)
             continue;
+        // A story told holds an unmarked car's quiet tail, as it holds the player's car. Why not the Web's
+        // (the tail runs on, and pursuitDirector.begin drops the pursuit it starts under a story): after an
+        // identification no endStop comes to release the unit, so it stayed pursuing with no pursuit and the
+        // 取締り中 refused everything for good (knowledge/mac-police.md).
+        const bool tailing = unit.kind == Kind::unmarked && unit.lastCallout < unit.lightsAt;
+        if (story && tailing) {
+            unit.lightsAt += dt;
+            continue;
+        }
         const bool lightsUp = now >= unit.lightsAt;
         const bool shows = unit.kind == Kind::unmarked && lightsUp && unit.lastCallout < unit.lightsAt;
         const bool calls = lightsUp && now - unit.lastCallout > CALLOUT_EVERY / 1000;
@@ -348,6 +357,12 @@ void Police::direct(Game& game, float dt) {
     if (overlapping) {
         const TraceResume scope(chase->span);
         log("pursuit_overlap", {{"stop", stop.has_value()}, {"story", story.has_value()}});
+        // With no stop to release them at its end (the API's story over a pursuit), its units go back on
+        // patrol here, not left pursuing with no pursuit.
+        if (!stop)
+            for (const int id : chase->unitIds)
+                if (auto* u = unit(id))
+                    giveUp(game.traffic, *u);
         chase.reset();
         guide.clear();
     }

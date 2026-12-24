@@ -1859,7 +1859,7 @@
         },
         "toolbar": {
           "type": "object",
-          "description": "The toolbar (toolbar.ts): whether the HUD draws it (the road with the HUD and options.toolbar on, not from the driver's seat nor under an opaque loading screen), whether every button shows in the wide columns (wherever they fit between the plates and the speedometer, which the HUD's 1100 × 860 or more always leaves room for), and the buttons drawn, in order, none while hidden",
+          "description": "The toolbar (toolbar.ts): whether the HUD draws it (the road with the HUD and options.toolbar on, not from the driver's seat, under an opaque loading screen nor under a story's panel), whether every button shows in the wide columns (wherever they fit between the plates and the speedometer, which the HUD's 1100 × 860 or more always leaves room for), and the buttons drawn, in order, none while hidden",
           "properties": {
             "visible": {
               "type": "boolean"

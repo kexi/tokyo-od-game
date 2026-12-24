@@ -1702,7 +1702,9 @@ void Game::tick(float dt) {
         }
     } else if (police.holdCar())
         // Stopped at the roadside for the police (pursuitDirector.ts holdCar), as the accident's wait holds
-        // it: nothing the keys do moves it until the stop is over.
+        // it: nothing the keys do moves it until the stop is over. Why at once for a story that begins on the
+        // move (after an identification) and not on the handbrake as the Web's: the panel covers the road, so
+        // the car would slide, unseen and unsteered, into whatever is ahead (knowledge/mac-police.md).
         driver.halt();
     else
         movement(dt);
