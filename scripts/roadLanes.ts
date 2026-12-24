@@ -20,6 +20,13 @@ export type WayLanes = {
   reversed: boolean;
 };
 
+/**
+ * One-way streets kept for their direction alone, with no lanes or width mapped (昭和通り by 銀座): the
+ * carriageways of a divided road (src/world/regulations.ts dividedCarriageways). Why not the lesser
+ * classes: a one-way back street is no carriageway of one, and they would add thousands of rows.
+ */
+const DIRECTION_HIGHWAYS = /^(trunk|primary|secondary|tertiary)(_link)?$/;
+
 const count = (v: string | undefined): number => {
   const n = Number.parseInt(v ?? "", 10);
   return Number.isFinite(n) && n > 0 && n < 12 ? n : 0;
@@ -35,7 +42,8 @@ export function widthMetres(v: string | undefined): number {
 }
 
 /**
- * Lanes per direction from a way's tags, or null when the way has nothing the game reads. One-way
+ * Lanes per direction from a way's tags, or null when the way has nothing the game reads (all 0 for
+ * a one-way main road with only its direction, DIRECTION_HIGHWAYS). One-way
  * (`oneway=yes|1|-1`): every lane is forward (`-1` reverses the coords). Two-way: `lanes:forward`
  * and `lanes:backward`; with only `lanes`, the other side is the rest, or half each (rounded down,
  * at least 1: an odd count is usually a centre turn lane, which is not a through lane either way).
@@ -51,7 +59,8 @@ export function wayLanes(tags: Record<string, string>): WayLanes | null {
   const bwd = count(tags["lanes:backward"]);
   const widthDm = Math.round(widthMetres(tags.width) * 10);
   const hasAny = total + fwd + bwd + widthDm > 0;
-  if (!hasAny) return null;
+  const isDirectionOnly = !hasAny && isOneway && DIRECTION_HIGHWAYS.test(tags.highway ?? "");
+  if (!hasAny && !isDirectionOnly) return null;
   const reversed = tags.oneway === "-1";
   if (isOneway) return { forward: fwd || total, backward: 0, oneway: 1, widthDm, layer, reversed };
   const half = total > 0 ? Math.max(1, Math.floor(total / 2)) : 0;

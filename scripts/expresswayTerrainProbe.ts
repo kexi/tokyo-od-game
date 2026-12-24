@@ -35,6 +35,7 @@ import {
   type WallHit,
 } from "../src/world/terrainProbe.ts";
 import { meshHeightAt } from "../src/world/terrainSurface.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { BuildDem } from "./demTiles.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 
@@ -172,7 +173,7 @@ for (const c of probed) {
 
 // The streets the game would take out across an embankment or a cut, and those it keeps because the
 // deck passes over them (expresswayRoads.ts siteCrossings, as joinExpressway reads them).
-const streets = [...new Set([...streetTiles.values()].flat())];
+const streets = stitchTileSeams([...streetTiles.values()].flat());
 const runs = [...files.tiles.values()].flatMap((t) => t.runs);
 const sites = expresswayRoadInput(files.chunks, runs, (_lat, _lon, h) => h).sites ?? [];
 const first = files.chunks[0];
