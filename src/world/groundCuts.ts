@@ -8,11 +8,13 @@ import type { GroundWater } from "./terrain";
 import { coverage, WATER_ZOOM, type WaterPolygon } from "./waterGeometry";
 
 /**
- * A point test over a z15 chunk (u east, v south, 0–1), with `near`: whether a box of the chunk
- * meets any hole's bounding box (a quick reject before the exact test).
+ * A point test over a z15 chunk (u east, v south, 0–1), with `within`: the test for the points of a
+ * box of the chunk, from only the outlines that matter there, or null when no hole reaches the box.
+ * `isAll`: the whole box is in a hole.
  */
 export type CutTest = ((u: number, v: number) => boolean) & {
-  near(u0: number, v0: number, u1: number, v1: number): boolean;
+  readonly isAll: boolean;
+  within(u0: number, v0: number, u1: number, v1: number): CutTest | null;
 };
 
 /** Pixels a side of a z15 chunk's cut-out (~2 m: the walls are drawn to the hole's edge). */
@@ -33,7 +35,8 @@ export class GroundCuts implements GroundWater {
   /** Expressway holes by z15 chunk ("x/y"), in global z16 tile units (as water polygons). */
   private readonly holes = new Map<string, WaterPolygon[]>();
   private readonly versions = new Map<string, number>();
-  private readonly cache = new Map<string, { version: number; data: Uint8Array }>();
+  /** The mask of a z15 chunk's first `holes` holes (cutAt). */
+  private readonly cache = new Map<string, { holes: number; data: Uint8Array }>();
   private readonly seen = new Set<string>();
   /**
    * Every hole in the order it came: `ringsLonLat` lists them so, and CutRelay takes the new ones
@@ -169,22 +172,25 @@ export class GroundCuts implements GroundWater {
     const polys = this.holes.get(`${x}/${y}`);
     if (!polys) return null;
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
-    const boxes = polys.map((poly) => boxOf(poly[0]));
-    const test = (u: number, v: number) => {
-      const px = (x + u) * k;
-      const py = (y + v) * k;
-      return polys.some((poly, n) => {
-        const [x0, y0, x1, y1] = boxes[n];
-        const isNear = px >= x0 && px <= x1 && py >= y0 && py <= y1;
-        return isNear && isInside(poly[0], px, py);
-      });
+    const testOf = (outlines: Outline[]): CutTest => {
+      const test = (u: number, v: number) => {
+        const px = (x + u) * k;
+        const py = (y + v) * k;
+        return outlines.some((outline) => isInOutline(outline, px, py));
+      };
+      const within = (u0: number, v0: number, u1: number, v1: number): CutTest | null => {
+        const near: Outline[] = [];
+        for (const outline of outlines) {
+          const part = outlineIn(outline, (x + u0) * k, (y + v0) * k, (x + u1) * k, (y + v1) * k);
+          const isClear = part.edges.length === 0 && !part.isFilled;
+          if (!isClear) near.push(part);
+        }
+        return near.length === 0 ? null : testOf(near);
+      };
+      const isAll = outlines.some((o) => o.edges.length === 0 && o.isFilled);
+      return Object.assign(test, { isAll, within });
     };
-    // The holes' boxes in the chunk's 0–1 units: most triangles are far from all of them.
-    const near = (u0: number, v0: number, u1: number, v1: number) =>
-      boxes.some(
-        ([x0, y0, x1, y1]) => u1 >= x0 / k - x && u0 <= x1 / k - x && v1 >= y0 / k - y && v0 <= y1 / k - y,
-      );
-    return Object.assign(test, { near });
+    return testOf(polys.map((poly) => ({ edges: edgesOf(poly[0]), isFilled: false })));
   }
 
   /** The expressway's holes alone over a z15 chunk (rows north first, 0–255), or null if none. */
@@ -192,22 +198,23 @@ export class GroundCuts implements GroundWater {
     const key = `${x}/${y}`;
     const polys = this.holes.get(key);
     if (!polys) return null;
-    const version = this.versions.get(key)!;
     const cached = this.cache.get(key);
-    const isFresh = cached !== undefined && cached.version === version;
-    if (isFresh) return { data: cached!.data, size: SIZE };
+    if (cached?.holes === polys.length) return { data: cached.data, size: SIZE };
     const k = 2 ** (WATER_ZOOM - TERRAIN_ZOOM);
     // One polygon at a time: the raster is even–odd, and two stretches that overlap on a curve would
     // cancel where they overlap. The shares added (up to all of a pixel), not the larger kept: two chunks' holes meet edge to
     // edge at their shared station, and with the larger the pixels on that line kept half each, so
     // the terrain showed through as a seam across the road (P2.7-6 PR 7b, the terrain probe: every
     // point over a road there was on such a line). Where two overlap the sum only cuts a little more.
-    const data = new Uint8Array(SIZE * SIZE);
-    for (const poly of polys) {
+    // Holes only come, at the list's end: the new ones are added to the last sum. Made from the first
+    // each time, a chunk's twelve took 33 ms again with every one that came. A copy, as the last sum
+    // may still be a texture's.
+    const data = cached ? cached.data.slice() : new Uint8Array(SIZE * SIZE);
+    for (const poly of polys.slice(cached?.holes ?? 0)) {
       const one = coverage([poly], x * k, y * k, k, SIZE);
       for (let i = 0; i < one.length; i++) data[i] = Math.min(255, data[i] + one[i]);
     }
-    this.cache.set(key, { version, data });
+    this.cache.set(key, { holes: polys.length, data });
     return { data, size: SIZE };
   }
 }
@@ -225,6 +232,63 @@ function isInside(ring: readonly number[], x: number, y: number): boolean {
     if (x < xCross) inside = !inside;
   }
   return inside;
+}
+
+/**
+ * A hole's outline as far as the points of some box go: the edges to count crossings of ([x, y] of
+ * each vertex, then of the one before it), and whether a point past none of them is inside (`isFilled`).
+ */
+type Outline = { edges: number[]; isFilled: boolean };
+
+function edgesOf(ring: readonly number[]): number[] {
+  const edges: number[] = [];
+  const n = ring.length / 2;
+  for (let i = 0, j = n - 1; i < n; j = i++)
+    edges.push(ring[i * 2], ring[i * 2 + 1], ring[j * 2], ring[j * 2 + 1]);
+  return edges;
+}
+
+/** isInside, of an outline. */
+function isInOutline({ edges, isFilled }: Outline, x: number, y: number): boolean {
+  let inside = isFilled;
+  for (let e = 0; e < edges.length; e += 4) {
+    const yi = edges[e + 1];
+    const yj = edges[e + 3];
+    const isCrossing = yi > y !== yj > y;
+    if (!isCrossing) continue;
+    const xCross = edges[e] + ((y - yi) / (yj - yi)) * (edges[e + 2] - edges[e]);
+    if (x < xCross) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * The outline for the points of a box: without the edges none of them counts, and those every one of
+ * them counts taken into `isFilled`. With no edge left the box is wholly in the hole or clear of it.
+ * Why not the outline's box alone: a long curve's reaches far beside the hole, and the ground there
+ * asked every edge of it at every piece's corner (terrainCut.ts).
+ */
+function outlineIn(outline: Outline, x0: number, y0: number, x1: number, y1: number): Outline {
+  const from = outline.edges;
+  const edges: number[] = [];
+  let isFilled = outline.isFilled;
+  /** Whether an edge may run through the box: where none does, one point of it answers for all. */
+  let isMixed = false;
+  for (let e = 0; e < from.length; e += 4) {
+    const top = Math.min(from[e + 1], from[e + 3]);
+    const bottom = Math.max(from[e + 1], from[e + 3]);
+    const isBeside = bottom <= y0 || top > y1 || Math.max(from[e], from[e + 2]) < x0;
+    if (isBeside) continue;
+    const isPast = Math.min(from[e], from[e + 2]) > x1;
+    if (isPast && top <= y0 && bottom > y1) {
+      isFilled = !isFilled;
+      continue;
+    }
+    isMixed ||= !isPast;
+    edges.push(from[e], from[e + 1], from[e + 2], from[e + 3]);
+  }
+  if (isMixed) return { edges, isFilled };
+  return { edges: [], isFilled: isInOutline({ edges, isFilled }, x0, y0) };
 }
 
 /** Bounding box [x0, y0, x1, y1] of a flat ring. */
