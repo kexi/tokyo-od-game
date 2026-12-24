@@ -120,6 +120,35 @@ describe("portable orbis placement", () => {
     }
   });
 
+  it("keeps standClear off every carriageway, its own street's next leg past a sharp corner included", () => {
+    // East–west streets 60 m apart that meet nothing, each one segment zigzagging in legs of 25 m
+    // with corners of 106° (over hardCornerDeg: kept sharp, not drawn as a curve).
+    const lines: RoadLine[] = [];
+    for (let z = -780; z <= 780; z += 60) {
+      const coords = Array.from({ length: 107 }, (_, k) => [
+        LON + (k * 15 - 795) * M_LON,
+        LAT + (z + (k % 2) * 20) * M_LAT,
+      ]).flat();
+      lines.push({ coords, width: 5, oneway: 0, kind: "local" });
+    }
+    const zigzag = graphOf(lines, frame);
+    expect(zigzag.segments.length).toBe(lines.length);
+    let units = 0;
+    for (let d = 1; d <= 60; d++) {
+      const date = new Date(Date.UTC(2026, 0, d));
+      const day = { y: date.getUTCFullYear(), m: date.getUTCMonth() + 1, d: date.getUTCDate() };
+      for (const { stand } of planPortable(zigzag, frame, day)) {
+        units++;
+        for (const seg of zigzag.segments) {
+          const gap = zigzag.nearestOn(seg, stand as Vector3).dist - seg.line.width / 2;
+          expect(gap).toBeGreaterThanOrEqual(PORTABLE.standClear);
+        }
+      }
+    }
+    // Moved along the street out of the corner, not left out: as many as on any grid (about 3 a day).
+    expect(units).toBeGreaterThan(150);
+  });
+
   it("looks back at the traffic it takes: along a one-way street, its permitted direction", () => {
     for (const site of sites) {
       const along = graph.sample(site.seg, site.s).dir.multiplyScalar(site.dir);
