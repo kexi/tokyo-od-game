@@ -290,7 +290,11 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // piece 25 m wide (edge 4324) goes on as one 18 m wide whose kerb lane starts over its lane 1: the move back
 // into the kerb lanes for 左折の準備 crossed the wide piece's line and back at the joint, booked as
 // 進路変更の 合図なし with the left indicator on, until that move was carried by where the lanes lie (b10's
-// fourth review).
+// fourth review). The edge numbers and widths are those of the native streets (--no-web-roads), where the
+// trip was found: on the web's streets, the default since #475, the pieces before that turn are all of one
+// width and the trip meets no such joint, so there checkPilotBusLaneJoints's built road holds the fix.
+// Why not drive this trip on the native streets: the web's streets are switched once per program, before
+// the first Stream (WebRoads.hpp), and a City of the other kind beside them is not something it builds.
 struct FixedTrip {
     const char* name;
     const char* start;
