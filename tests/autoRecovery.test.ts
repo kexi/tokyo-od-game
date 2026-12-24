@@ -163,6 +163,7 @@ function build(scene: Scene) {
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
     isClear: scene.blind ? undefined : rapierClearance(world, (_x, z) => -z * (scene.climb ?? 0)),
+    groundAt: (_x, z) => -z * (scene.climb ?? 0),
     singleFile: scene.isSingleFile
       ? {
           runs: new Map([
@@ -771,6 +772,70 @@ describe("a steep street", () => {
     expect(r.last.x).toBeGreaterThan(30);
     expect(r.gaveUp).toBeNull();
     expect(r.frames.every((f) => !f.reversing)).toBe(true);
+  });
+});
+
+describe("stopping on a slope", () => {
+  const street = [road(0, 0, 0, 300, 4.3)];
+  /**
+   * Northbound at `mps` on a street climbing by `climb` (below 0: downhill), and `personAt` m ahead of the
+   * car's middle someone is there: how far it goes until it stands (its springs still rock it a little on a
+   * slope: under 0.3 m/s), and how far their feet are then.
+   */
+  const stopsFor = (climb: number, mps: number, personAt: number) => {
+    const s = build({ lines: street, climb, start: { x: 0, y: 20, heading: 0 }, target: { x: 0, y: 280 } });
+    s.driver.plan(s.drive, s.target);
+    let from: number | null = null;
+    for (let t = 0; t < 25; t += 1 / 30) {
+      const pose = { position: s.car.position(), yaw: s.car.yaw(), speed: s.car.forwardSpeed() };
+      const y = en(pose.position).y;
+      const isThere = from === null && t > 1;
+      if (isThere) {
+        const along = Math.atan(climb);
+        const v = { x: 0, y: mps * Math.sin(along), z: -mps * Math.cos(along) };
+        s.car.body.setLinvel(v, true);
+        const feet = at(0, y + personAt);
+        s.drive.obstacles.push(feet.setY(-feet.z * climb));
+        from = y;
+        pose.speed = mps;
+      }
+      const isStanding = from !== null && Math.abs(pose.speed) < 0.3;
+      if (isStanding) return { went: y - from!, gap: personAt - (y - from!) };
+      // Until then it stands on its brakes.
+      const out = s.driver.update(1 / 30, s.drive, pose);
+      const held = { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true };
+      for (let k = 0; k < 2; k++) {
+        s.car.update(1 / 60, from === null ? held : out.input);
+        s.world.step();
+      }
+    }
+    return { went: Infinity, gap: -Infinity };
+  };
+
+  // 西新宿 35.69216,139.68372 (2026-12-25): told to stop at 2.8 m/s with someone 4.2 m ahead, on a street
+  // falling by 0.3, the car held 1.1 m/s and rolled into them.
+  it.each([-0.05, -0.1, -0.17, -0.3])(
+    "stops for someone 4.2 m ahead as short as on the level, at %f",
+    (climb) => {
+      const level = stopsFor(0, 2.8, 4.2);
+      expect(stopsFor(climb, 2.8, 4.2).went).toBeLessThan(level.went + 0.1);
+    },
+  );
+
+  it.each([
+    [7, 25],
+    [8.3, 40],
+  ])("stops from %f m/s for someone %f m off no nearer to them downhill than on the level", (mps, off) => {
+    const level = stopsFor(0, mps, off);
+    for (const climb of [-0.05, -0.1, -0.17, -0.3])
+      expect(stopsFor(climb, mps, off).gap, `${climb}`).toBeGreaterThan(level.gap - 0.05);
+  });
+
+  it("stops where it always did on a level street", () => {
+    // Read before the slope was looked at (7ce7589b).
+    expect(stopsFor(0, 2.8, 4.2).went).toBeCloseTo(0.79, 1);
+    expect(stopsFor(0, 7, 25).went).toBeCloseTo(19.64, 1);
+    expect(stopsFor(0, 8.3, 40).went).toBeCloseTo(34.37, 1);
   });
 });
 

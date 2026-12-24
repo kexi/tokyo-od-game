@@ -7476,6 +7476,7 @@ async function main(): Promise<void> {
           laneUse: roadApplied?.laneUse ?? [],
           crossings: roadApplied?.crossings ?? [],
           isClear: driveClearance,
+          groundAt: groundY,
           singleFile: traffic.singleFileBook,
         }
       : null;
