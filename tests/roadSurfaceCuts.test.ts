@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readExpresswayFiles } from "../scripts/expresswayFiles";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
+import { cutsGround } from "../src/world/expresswayBore";
 import { dropCutSteps, GroundCuts, localCutTest } from "../src/world/groundCuts";
 import { RoadSurface } from "../src/world/roadSurface";
 import { RoadGraph, type RoadLine } from "../src/world/roads";
@@ -162,6 +163,49 @@ describe("GroundCuts.touchesLonLat", () => {
       }
     expect(found.touching).toBeGreaterThan(50);
     expect(found.clear).toBeGreaterThan(50);
+  });
+});
+
+describe("GroundCuts over a z15 chunk", () => {
+  const chunks = readExpresswayFiles().chunks.filter(cutsGround);
+  // The chunk with the most holes (twelve), at 大井.
+  const [x, y] = [29103, 12913];
+
+  it("adds each hole that comes to the mask as if all had been there from the start", () => {
+    const asked = new GroundCuts(null);
+    const whole = new GroundCuts(null);
+    const seen: Array<{ mask: Uint8Array; copy: Uint8Array }> = [];
+    for (const c of chunks) {
+      asked.addChunk(c);
+      whole.addChunk(c);
+      const mask = asked.cutAt(x, y)?.data;
+      if (mask && mask !== seen.at(-1)?.mask) seen.push({ mask, copy: mask.slice() });
+    }
+    expect(seen.length).toBeGreaterThan(3);
+    expect(asked.cutAt(x, y)!.data.join() === whole.cutAt(x, y)!.data.join()).toBe(true);
+    // One handed out before (a texture has it) is left as it was.
+    for (const { mask, copy } of seen) expect(mask.join() === copy.join()).toBe(true);
+  });
+
+  it("narrowed to a box, answers for the points in it as the whole test does", () => {
+    const cuts = new GroundCuts(null);
+    for (const c of chunks) cuts.addChunk(c);
+    const test = cuts.cutTest(x, y)!;
+    const found = { clear: 0, all: 0, mixed: 0 };
+    let wrong = 0;
+    const N = 128;
+    for (let j = 0; j < N; j++)
+      for (let i = 0; i < N; i++) {
+        const box = test.within(i / N, j / N, (i + 1) / N, (j + 1) / N);
+        found[box === null ? "clear" : box.isAll ? "all" : "mixed"]++;
+        for (let k = 0; k < 9; k++) {
+          const [u, v] = [(i + 0.1 + 0.4 * (k % 3)) / N, (j + 0.1 + 0.4 * Math.floor(k / 3)) / N];
+          if ((box?.(u, v) ?? false) !== test(u, v)) wrong++;
+        }
+      }
+    expect(wrong).toBe(0);
+    expect(found.mixed).toBeGreaterThan(100);
+    expect(found.clear).toBeGreaterThan(10_000);
   });
 });
 
