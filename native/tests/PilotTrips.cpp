@@ -316,8 +316,23 @@ constexpr FixedTrip fixedTrips[] = {
 // after those. A change tuned on some trips is tried on later ones (`firstTrip`;
 // knowledge/mac-accident-law.md). slowRoadTrips counts the trips whose route runs on a 徐行 road: on the
 // saved surveys none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
-void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip) {
+void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip,
+                     const fs::path& tripsFile) {
     Stream stream(catalog, tiles, true);
+    struct Listed {
+        size_t start;
+        Point p, dir, goal;
+    };
+    vector<Listed> given;
+    const bool keepsList = !tripsFile.empty(), isGiven = keepsList && fs::exists(tripsFile);
+    if (isGiven) {
+        std::ifstream file(tripsFile);
+        for (const auto& row : Json::parse(file)) {
+            const auto at = [&](const char* name) { return Point{row.at(name).at(0), row.at(name).at(1)}; };
+            given.push_back({row.at("start"), at("from"), at("dir"), at("goal")});
+        }
+    }
+    Json list = Json::array();
     // Per weather: the counts, the street rules booked once held (StreetLaw) each on its own, and the
     // longest each one's condition held over every trip, with where.
     struct Tally {
@@ -441,19 +456,31 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 usable.push_back(int(i));
         }
         std::mt19937 pick(99 + unsigned(si));
+        vector<Listed> own;
+        for (const auto& trip : given)
+            if (trip.start == si)
+                own.push_back(trip);
         int done = 0;
-        for (int k = 0; k < tripsPerStart * 6 && done < tripsPerStart && !usable.empty(); ++k) {
-            const auto& from = graph.roads[usable[pick() % usable.size()]];
-            const auto& to = graph.roads[usable[pick() % usable.size()]];
-            const int sign = from.forward ? 1 : -1;
-            const Point p = from.lanePoint(sign, from.length() * .5f);
-            const Point goal = mix(to.a, to.b, .5f);
+        const int tries = isGiven ? int(own.size()) : tripsPerStart * 6;
+        for (int k = 0; k < tries && (isGiven || (done < tripsPerStart && !usable.empty())); ++k) {
+            Point p, dir, goal;
+            if (isGiven) {
+                p = own[size_t(k)].p;
+                dir = own[size_t(k)].dir;
+                goal = own[size_t(k)].goal;
+            } else {
+                const auto& from = graph.roads[usable[pick() % usable.size()]];
+                const auto& to = graph.roads[usable[pick() % usable.size()]];
+                const int sign = from.forward ? 1 : -1;
+                p = from.lanePoint(sign, from.length() * .5f);
+                dir = from.direction(sign);
+                goal = mix(to.a, to.b, .5f);
+            }
             const float gap = distance(p, goal);
             const bool fits = gap >= shortestTrip && gap <= longestTrip;
             if (!fits)
                 continue;
-            const Point dir = from.direction(sign);
-            const bool before = done + 1 < firstTrip;
+            const bool before = !isGiven && done + 1 < firstTrip;
             if (before) {
                 done += starts(catalog, city, p, dir, goal);
                 continue;
@@ -461,10 +488,27 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             bool counted = false;
             for (const auto& weather : weathers) {
                 const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                if (keepsList)
+                    std::cout << Json{{"event", "pilot_trip_result"},
+                                      {"start", si},
+                                      {"index", isGiven ? k : done + int(!counted) - 1},
+                                      {"weather", weather.name},
+                                      {"started", run.started},
+                                      {"arrived", run.arrived},
+                                      {"seconds", run.seconds},
+                                      {"contacts", run.contacts.size()},
+                                      {"bookings", run.bookings.size()}}
+                                     .dump()
+                              << '\n';
                 if (!run.started)
                     break;
                 if (!counted) {
                     counted = true;
+                    if (keepsList && !isGiven)
+                        list.push_back({{"start", si},
+                                        {"from", {p.x, p.z}},
+                                        {"dir", {dir.x, dir.z}},
+                                        {"goal", {goal.x, goal.z}}});
                     ++done;
                     ++trips;
                     slowRoadTrips += run.slowRoad;
@@ -553,6 +597,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                                           {"rightHeldOverBound", fixed.rightHeldOver}};
     }
     std::cout << summary.dump() << '\n';
+    if (keepsList && !isGiven)
+        std::ofstream(tripsFile) << list.dump() << '\n';
     require(missing == 0 && trips > 0, "every departure's recorded streets are loaded");
     require(fixedRuns == int(std::size(fixedTrips) * std::size(weathers)),
             "every fixed trip is driven from its departure, in clear weather and rain");

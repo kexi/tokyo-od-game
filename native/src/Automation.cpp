@@ -12,6 +12,7 @@
 #include "Toolbar.hpp"
 #include "Townscape.hpp"
 #include "Violations.hpp"
+#include "WebRoads.hpp"
 #include <cctype>
 #include <chrono>
 #include <tuple>
@@ -1898,6 +1899,9 @@ void Automation::sync() {
         auto next = load(p, g.moment(), !relocate);
         if (relocate && !g.arrivalFor(*next, *g.relocation).match)
             throw Failure("no_road", "No driveable road at that location");
+        // Why not with the native streets too: the drives recorded on them keep their lights.
+        if (web::enabled())
+            next->graph.keepLights(city->graph);
         g.changeCity(*next, relocate);
         city = std::move(next);
         scene.reset();

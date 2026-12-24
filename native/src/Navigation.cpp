@@ -21,12 +21,12 @@ namespace {
 // A left turn sharper than this (degrees, from the way in to the way out) is charged as a detour
 // when a route is planned. trace() bends such a turn tighter than the car can turn (about 6 m at
 // full lock), the car runs wide of the path and comes out of the junction on a heading 15–40° off
-// the street's, so the 合図 it gives for a left turn is judged against a U-turn or the other way
-// round (knowledge/metal-desktop.md). Why not forbid it: a junction reached only that way (a
-// dead end, a one-way) would have no route. Why not only swing the path out wide instead: on streets
-// of one lane each way a turn past about 140° does not fit in one sweep at that radius, only with a
-// reverse, so those would still be booked. It is a limit of this build's car and path, not a
-// threshold of the rule, so it is not read from TS.
+// the street's (knowledge/metal-desktop.md). The 合図 check took that heading for a U-turn or a turn the
+// other way until it judged by the streets (junctionTurns); the detour is kept, as the car still leaves its
+// path there. Why not forbid it: a junction reached only that way (a dead end, a one-way) would have no
+// route. Why not only swing the path out wide instead: on streets of one lane each way a turn past about
+// 140° does not fit in one sweep at that radius, only with a reverse. It is a limit of this build's car and
+// path, not a threshold of the rule, so it is not read from TS.
 constexpr float sharpLeftDegrees = 120;
 // What such a turn costs, in the planner's units (a metre at 50 km/h): a detour of a few blocks.
 // Why this much: on the saved surveys of the nine departures, random trips of 300 m to 1.2 km that
@@ -54,9 +54,12 @@ constexpr float jogSlope = .35f;
 // where it is: every start a few centimetres off the centre would be drawn afresh. It is a choice of this
 // build's planner, not a threshold of the rule, so it is not read from TS.
 constexpr float laneSettledShare = .2f;
+// How near a street's end is taken for the same node on the ground (Graph::build).
+constexpr float nodeReach = 1.75f;
 // A tile boundary can cut a line between two surveyed vertices. Split before snapping endpoints,
 // otherwise a side street (or a neighbouring tile) can be drawn connected but never routed into.
-vector<Road> split(const vector<Road>& raw) {
+// `crossed`: the inner points of the web's streets that a street crosses close by, so a node is wanted there.
+vector<Road> split(const vector<Road>& raw, std::unordered_set<int>& crossed) {
     vector<vector<float>> cuts(raw.size(), {0, 1});
     Grid lines(48);
     for (size_t i = 0; i < raw.size(); ++i) {
@@ -72,6 +75,9 @@ vector<Road> split(const vector<Road>& raw) {
                 if (!seen.insert(j).second)
                     return;
                 const auto& s = raw[j];
+                const bool isOwnCurve = r.web >= 0 && r.web == s.web;
+                if (isOwnCurve)
+                    return;
                 const Point v = s.b - s.a;
                 const auto denom = cross(u, v);
                 if (std::abs(denom) < len * length(v) * 0.1f)
@@ -82,6 +88,15 @@ vector<Road> split(const vector<Road>& raw) {
                     return;
                 cuts[i].push_back(saturate(t));
                 cuts[j].push_back(saturate(h));
+                const auto meet = [&](const Road& road, float at) {
+                    const float along = at * road.length();
+                    if (road.vertexA >= 0 && along < nodeReach)
+                        crossed.insert(road.vertexA);
+                    if (road.vertexB >= 0 && road.length() - along < nodeReach)
+                        crossed.insert(road.vertexB);
+                };
+                meet(r, t);
+                meet(s, h);
             };
             const int samples = std::max(1, int(std::ceil(len / 30.f)));
             for (int n = 0; n <= samples; ++n)
@@ -104,6 +119,11 @@ vector<Road> split(const vector<Road>& raw) {
             r.b = mix(source.a, source.b, c[j]);
             r.y0 = mix(source.y0, source.y1, c[j - 1]);
             r.y1 = mix(source.y0, source.y1, c[j]);
+            r.webFrom = mix(source.webFrom, source.webTo, c[j - 1]);
+            r.webTo = mix(source.webFrom, source.webTo, c[j]);
+            // Not by j: a piece under half a metre at an end is dropped, and its neighbour takes the point.
+            r.vertexA = c[j - 1] == 0 ? source.vertexA : -1;
+            r.vertexB = c[j] == 1 ? source.vertexB : -1;
             segments.push_back(std::move(r));
         }
     }
@@ -261,11 +281,26 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
     Grid corners(8);
     vector<float> levels;
     vector<int> layers;
-    auto insertNode = [&](Point p, float y, int layer) {
+    // The nodes at the inner points of the web's streets, by point and layer. Only the street's own next
+    // piece takes one: its curve is cut every few metres, and beside a junction where two streets part at a
+    // sharp angle, or two run side by side, the points of one lie within reach of the other's.
+    std::unordered_map<uint64_t, int> curves;
+    vector<bool> isCurve;
+    auto insertNode = [&](Point p, float y, int layer, int vertex) {
+        const auto curve = packedKey(vertex, layer);
+        if (vertex >= 0) {
+            const auto known = curves.find(curve);
+            if (known != curves.end())
+                return known->second;
+        }
         int found = -1;
-        float distanceLimit = layer != 0 ? 0.62f : 1.75f;
+        float distanceLimit = layer != 0 ? 0.62f : nodeReach;
+        if (vertex >= 0)
+            distanceLimit = 0;
         corners.visit(p, 2, [&](int i) {
             const auto d = distance(p, nodes[i].p);
+            if (isCurve[i])
+                return;
             if (layer != layers[i] || d >= distanceLimit || std::abs(y - levels[i]) > 1.8f)
                 return;
             found = i;
@@ -279,16 +314,21 @@ void Graph::build(vector<Road> segments, std::span<const Polygon> pavement) {
         nodes.push_back(n);
         levels.push_back(y);
         layers.push_back(layer);
+        isCurve.push_back(vertex >= 0);
+        if (vertex >= 0)
+            curves.emplace(curve, i);
         corners.add(i, p, p);
         return i;
     };
     std::unordered_set<uint64_t> paired;
-    for (auto& r : split(segments)) {
+    std::unordered_set<int> crossed;
+    for (auto& r : split(segments, crossed)) {
+        const auto inner = [&](int vertex) { return crossed.contains(vertex) ? -1 : vertex; };
         // An elevated street belongs to the local network only at its two banks.
         // A line below the span is never a turn, even where DEM heights agree.
         // A ramp belongs to it only where its connector or its foot meets the street (RampJoin.cpp).
-        r.from = insertNode(r.a, r.y0, r.endLayer(r.landA));
-        r.to = insertNode(r.b, r.y1, r.endLayer(r.landB));
+        r.from = insertNode(r.a, r.y0, r.endLayer(r.landA), inner(r.vertexA));
+        r.to = insertNode(r.b, r.y1, r.endLayer(r.landB), inner(r.vertexB));
         if (r.from == r.to ||
             !paired.insert(packedKey(std::min(r.from, r.to), std::max(r.from, r.to))).second)
             continue;
@@ -696,22 +736,19 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         }
         return turned;
     };
-    // Whether the piece `piece` may carry the heading the 合図 check judges the junction `node` on,
-    // and the route has turned left by more than sharpLeftDegrees from the way in by then. The check
-    // judges a junction on the car's heading where it first gets TURN_JUDGED_M from the node;
-    // trace() starts bending into a piece up to bendTrimM before it, so a piece that begins that
-    // much further out can still set that heading.
+    // Whether the car is on the piece `piece` where it first gets TURN_JUDGED_M from the junction `node`, and
+    // the route has turned left by more than sharpLeftDegrees from the way in by then. trace() starts bending
+    // into a piece up to bendTrimM before it, so a piece that begins that much further out counts too.
     const auto sharpOn = [&](Step piece, Point node, float turned) {
         const auto& r = roads[piece.edge];
         const bool judged = distance(node, r.start(piece.sign)) <= law::turnJudgedM + bendTrimM &&
                             distance(node, r.end(piece.sign)) > law::turnJudgedM;
         return judged && turned > sharpLeftDegrees;
     };
-    // The detours charged for adding `out` after `k`: one for each junction behind it whose judged
-    // turn `out` makes a hairpin and `k` did not yet. Why the check's measure, not the turn at each
-    // node: a large junction is cut into pieces of a few metres (a hairpin over two of them turns
-    // some 70° at each node), and a second left turn close after a first is judged with it as one
-    // turn back on the way in, whose side the car's heading decides.
+    // The detours charged for adding `out` after `k`: one for each junction behind it whose turn
+    // over TURN_JUDGED_M `out` makes a hairpin and `k` did not yet. Why over that stretch, not the turn at
+    // each node: a large junction is cut into pieces of a few metres (a hairpin over two of them turns some
+    // 70° at each node), and two left turns close together bring the car back on the way in as one does.
     const auto sharpTurns = [&](int k, Step out) {
         const Point onward = roads[out.edge].direction(out.sign);
         // From the piece `at` to `k`, and on to `out`.
@@ -789,8 +826,8 @@ Route Graph::plan(Point p, Point dir, RouteGoal to, float y, std::optional<int> 
         std::reverse(steps.begin(), steps.end());
         return steps;
     };
-    // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions judged as
-    // the 合図 check judges them, from the lane the car is in. Why only here, not for follow(): it draws the
+    // The lanes are planned on the turns of the route drawn in the leftmost lanes, the junctions read as
+    // the 合図 check reads them, from the lane the car is in. Why only here, not for follow(): it draws the
     // traffic's ways and the pilot's way with no destination, which have no turn ahead to get ready for.
     const float inLane = laneAtSide(roads[start.step.edge], start.step.sign, start.side);
     const float nearest = std::round(inLane);

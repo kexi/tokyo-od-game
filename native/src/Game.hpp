@@ -252,6 +252,9 @@ struct Driver {
     Pose car;
     Point positionRemainder;
     int layer = 0, occupants = 1;
+    // The road of the pilot's route under the car (Graph::roads), -1 without one: which of two roads that
+    // part one above the other the car means to take (Suspension.cpp intended).
+    int routed = -1;
     float speed = 0, acceleration = 0, steering = 0, brakeHeld = 0;
     float lateralSpeed = 0, yawRate = 0, grade = 0, skid = 0;
     float longitudinalAccel = 0, lateralAccel = 0;
@@ -833,6 +836,8 @@ struct Game {
     // where that is a one-way carriageway it faces against (its step at `along`, the car's own by default).
     // Public for the tests.
     Match lawLocate(Point p, Point d, std::optional<float> along = {}) const;
+    // The autopilot's route's road there instead of `m`, the one found, where the car lies in its lanes.
+    Match routeRoad(const Match& m, Point p, Point d, std::optional<float> along = {}) const;
     // Whether 通行帯違反 would take the car as in the right lane but for its speed (LaneUseLaw::inRightLane)
     // at `along` on the route to the destination, heading along it, as the car now is otherwise. Public for
     // check-mac-trips, which reads a route so as planned: the autopilot can give a trip up short of a stretch

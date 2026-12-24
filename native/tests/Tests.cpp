@@ -35,6 +35,7 @@
 #include "Tiles.hpp"
 #include "Tileset.hpp"
 #include "Violations.hpp"
+#include "WebRoads.hpp"
 #include "Wording.hpp"
 #include <fstream>
 #include <unistd.h>
@@ -6192,6 +6193,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
 }
 } // namespace
 int main(int argc, char** argv) try {
+    argc = web::takeOption(argc, argv);
     if (argc < 2)
         return 1;
     const fs::path root = argv[1];
@@ -6209,13 +6211,19 @@ int main(int argc, char** argv) try {
     const Catalog catalog(root);
     if (trips) {
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 80,
-                        argc >= 6 ? std::atoi(argv[5]) : 1);
+                        argc >= 6 ? std::atoi(argv[5]) : 1, argc >= 7 ? argv[6] : "");
         Trace::end(0);
         return 0;
     }
     // The rooftops' checks alone, for working on them (the whole run takes minutes).
     if (option == "--check-rooftops") {
         checkRooftops(catalog, Assets(catalog));
+        Trace::end(0);
+        return 0;
+    }
+    // The web's streets' checks alone, for working on them.
+    if (option == "--check-web-streets") {
+        checkWebStreets(catalog);
         Trace::end(0);
         return 0;
     }
@@ -6338,6 +6346,7 @@ int main(int argc, char** argv) try {
     checkCrossingFit();
     checkRouteChoice();
     checkStreetFit();
+    checkWebStreets(catalog);
     checkLaneCounts();
     checkOpenStructures();
     checkPropertyTables();

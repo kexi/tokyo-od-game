@@ -495,13 +495,15 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
+    driver.routed = -1;
     // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
     // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
     police.cityChanged(traffic);
     replay.clear();
     historyTicks = 0;
-    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one.
-    signalLaw.forgetLane();
+    // The new survey numbers its edges afresh: the lane held was counted on an edge of the old one, and the
+    // streets driven are its chains.
+    signalLaw.changeSurvey(next.graph);
     // And its chains afresh: the lane and the heading were read on a chain of the old one, and so were
     // the left half of a 車両横断禁止 street and the 警笛鳴らせ street entered.
     segmentLaw.reset();

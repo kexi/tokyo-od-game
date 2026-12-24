@@ -176,6 +176,9 @@ struct DEM {
     void fillBlanks();
     float height(Point p) const;
 };
+namespace web {
+struct Network;
+}
 struct Survey {
     vector<std::shared_ptr<const Block>> blocks;
     // PLATEAU's road tiles over the inner 5×5 (Stream::load), the inner nine of them also in `blocks`:
@@ -184,6 +187,9 @@ struct Survey {
     vector<std::shared_ptr<const Block>> poleRoads;
     vector<std::shared_ptr<const DEM>> terrain;
     vector<std::shared_ptr<const vector<Building>>> models;
+    // The web game's streets of the inner nine tiles (WebRoads.hpp); none with --no-web-roads,
+    // and where they could not be computed.
+    std::shared_ptr<const web::Network> web;
     float height(Point p) const;
     int buildingCount() const;
     bool online() const { return !blocks.empty(); }
@@ -308,6 +314,42 @@ struct Road {
     bool zoned = false, closedAllDay = false, timedOneWay = false;
     // The chunk of City::decks a deck piece was cut from; -1 off the expressway and on a connector.
     int chunk = -1;
+    // A piece of the web's street of that number (Survey::web), -1 for a native road: the metres along the
+    // street its ends stand at, and the inner points of the street they are (WebRoads.hpp Piece).
+    int web = -1, vertexA = -1, vertexB = -1;
+    float webFrom = 0, webTo = 0;
+    // What the web's painted lines were laid out for, where the lanes were moved off a pavement since
+    // (StreetFit.cpp WebFit): the lanes' span and the divider in it; 0 where they were not.
+    float webSpan = 0, webMedian = 0;
+    // Where a line `x` left of the axis in the web's section goes in this one: between the lanes it parted.
+    float webLine(float x) const {
+        if (webSpan <= 0)
+            return x;
+        const float side = std::abs(x), was = webMedian * .5f, now = median * .5f;
+        const float outer = webSpan * .5f, edge = laneSpan() * .5f;
+        const float at = side <= was     ? (was > 0 ? side / was * now : now)
+                         : side >= outer ? edge + side - outer
+                                         : now + (side - was) / (outer - was) * (edge - now);
+        return std::copysign(at, x);
+    }
+    // Ends the piece at p, which lies on it, as its first part or as the rest.
+    void cutWeb(Point p, bool rest) {
+        if (web < 0)
+            return;
+        const float at = mix(webFrom, webTo, fraction(p, a, b));
+        (rest ? webFrom : webTo) = at;
+        (rest ? vertexA : vertexB) = -1;
+    }
+    // The lanes in a cutting of the width it was given (Underpass.cpp): two each way with a divider where it
+    // is wide enough for them.
+    void layInCut() {
+        const bool isDivided = forward && backward && width > 11.8f;
+        if (!isDivided)
+            return;
+        forward = backward = 2;
+        median = .55f;
+        paintWidth = 2.85f;
+    }
     bool closed() const { return closure != 0; }
     float length() const { return distance(a, b); }
     Point direction(int sign = 1) const { return unit(b - a) * sign; }
@@ -461,14 +503,15 @@ struct RouteGoal {
 };
 // classifyTurn (src/game/navigation.ts): the class of a move from the approach to the way out.
 enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };
-// A junction a route goes through, judged as the 合図 check judges it (routeTurns, SignalLaw.cpp): the
-// road that arrives at its node against the route's heading TURN_JUDGED_M past it.
+// A junction a route goes through, with the turn the 合図 check judges there (routeTurns, SignalLaw.cpp): by
+// the streets it comes in and goes out on.
 struct RouteTurn {
     // Where along the route the node falls, and where the turn is judged (the route's end where it ends
     // before that: `judged` false).
     float at = 0, judgedAt = 0;
     int node = -1;
-    // + left, and its class: as judged, or where the route ends first, as at the node.
+    // + left, and its class. Of the junctions of one turn (JunctionTurn::continued) the first has the whole
+    // of it, the others what they bend by.
     float degrees = 0;
     Turn turn = Turn::Straight;
     // The road in against the road out at the node (navigation.ts classifyTurn on the segments' tangents).
@@ -506,9 +549,7 @@ struct Route {
     // Guidance::install lists these, at where the installed route passes each node, as `turns` for the
     // 通行帯違反 check, so that the check and the plan read one list as laneUse.ts and laneFor read
     // route.maneuvers. Why not routeTurns on the installed route: City::prepareArrival can end it before a
-    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49), and
-    // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
-    // -22.1° without the plan, -20.7° with).
+    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49).
     std::optional<vector<RouteTurn>> laneTurns;
     // Graph::plan's lanes: where the plan holds the car in the right lane of a two-way road off a
     // 進路変更禁止 stretch's yellow line, before it or past it up to a turn too near to move across before
@@ -585,6 +626,11 @@ struct Graph {
     vector<Crossing> matchCrossings(std::span<const Crossing> raw, const City* city = nullptr) const;
     void controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                   std::span<const Point> painted);
+    // Each light goes on from where the same junction's was in the graph the car has driven on. Its place in
+    // the cycle is told by where the junction lies (controls), which is not quite the same in another survey:
+    // from a town with the native streets to one with the web's, three lights of four jumped to another
+    // part of their cycle in front of the car (銀座, 60 of 82), and 11 of 75 from one town to the next.
+    void keepLights(const Graph& before);
     Match locate(Point p, float reach, Point facing = {}, float y = 0, bool preferGround = true,
                  std::optional<int> layer = {}) const;
     // The route to `goal` without the steps `blocked`, across the lanes as `lanes` says.
