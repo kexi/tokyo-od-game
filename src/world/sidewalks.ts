@@ -65,12 +65,16 @@ const NO_DIAGONAL: DiagonalSignal = () => null;
 export type Car = { pos: Vector3; speed: number; forward: Vector3 };
 
 const NARROW = 5.5;
+/** How finely the end of a walking line at a junction is looked for (m, lineEnd). */
+const LINE_END_STEP_M = 0.5;
 /** A walker's pace when the caller gives none (m/s): the usual figure for planning crossings. */
 const WALK_MPS = 1.3;
 const hash = (a: number, b: number) => (((a * 73856093) ^ (b * 19349663)) >>> 0) / 4294967296;
 
 export class SidewalkNetwork {
   private readonly lateralCache = new Map<string, number>();
+  /** Where the walking lines end at the junctions (lineEnd), by node, street, side and offset. */
+  private readonly endCache = new Map<string, number>();
   /** The pace of the walker being moved (advance's caller says it): how long a diagonal takes. */
   private speedMps = WALK_MPS;
   private serial = 0;
@@ -94,6 +98,7 @@ export class SidewalkNetwork {
 
   forgetLaterals(): void {
     this.lateralCache.clear();
+    this.endCache.clear();
   }
 
   /**
@@ -115,6 +120,18 @@ export class SidewalkNetwork {
     // On a street without pavement, walk so that this edge is on the right (facing traffic).
     const dir: 1 | -1 = seg.line.width < NARROW ? (side === 1 ? -1 : 1) : hash(id, seg.id) < 0.5 ? 1 : -1;
     return { seg, dir, side, s: hit.s, lateral: this.lateralFor(seg, side, id), leg: null };
+  }
+
+  /**
+   * Joins the street here as attach does, to go back the way they came from (`heading`): for someone
+   * their own line has led to a kerb they may not step off.
+   */
+  attachBack(pos: Vector3, id: number, heading: number): Walk | null {
+    const walk = this.attach(pos, id);
+    if (!walk) return null;
+    const { dir } = this.graph.sample(walk.seg, walk.s);
+    const isFacingAlong = dir.x * Math.sin(heading) + dir.z * Math.cos(heading) > 0;
+    return { ...walk, dir: isFacingAlong ? -1 : 1 };
   }
 
   /** Point on the walking line of a street. */
@@ -172,7 +189,34 @@ export class SidewalkNetwork {
   }
 
   private endInset(w: Walk): number {
-    return Math.min(w.seg.length / 2, this.endInsetAt(w.dir === 1 ? w.seg.to : w.seg.from, w.seg));
+    return this.lineEnd(w.dir === 1 ? w.seg.to : w.seg.from, w.seg, w.side, w.lateral);
+  }
+
+  /**
+   * How far from `node` the walking line `lateral` m to `side` of `seg` ends: endInsetAt, and on from there
+   * while the line still lies on the carriageway of a road there; at most half the street.
+   * Why look and not reckon: endInsetAt takes the crossing road's half width as if it met the street
+   * square. Where a 4.3 m street meets a 40 m road at a slant (西新宿, 2026-12) the line on the slant's
+   * near side ran onto the wide road 3 m before that: whoever came along it stopped at the kerb
+   * (Pedestrians.step), took the same line again, and stood there for good, in the way of the cars.
+   */
+  private lineEnd(node: number, seg: Segment, side: 1 | -1, lateral: number): number {
+    const most = seg.length / 2;
+    const reckoned = this.endInsetAt(node, seg);
+    if (reckoned >= most) return most;
+    const key = `${node}:${seg.id}:${side}:${lateral.toFixed(1)}`;
+    const known = this.endCache.get(key);
+    if (known !== undefined) return known;
+    const isOnRoad = (inset: number) => {
+      const p = this.point(seg, seg.from === node ? inset : seg.length - inset, side, lateral);
+      return this.isRoadway(p.x, p.z);
+    };
+    let inset = reckoned;
+    while (inset < most && isOnRoad(inset)) inset += LINE_END_STEP_M;
+    // Wholly on a carriageway: as reckoned (its kerb is on another street's line).
+    const end = inset < most ? inset : reckoned;
+    this.endCache.set(key, end);
+    return end;
   }
 
   /** Mid-block 横断歩道 on this street: some people cross there. */
@@ -325,14 +369,15 @@ export class SidewalkNetwork {
   private mouth(arm: Arm, nearSide: 1 | -1): MouthCrossing {
     const seg = arm.seg;
     const node = arm.leaves ? seg.from : seg.to;
-    const inset = Math.min(seg.length / 2, this.endInsetAt(node, seg));
+    const half = seg.line.width / 2 + 0.4;
+    // Both kerbs off the other roads: at a slant one side's lies farther up the street.
+    const inset = Math.max(this.lineEnd(node, seg, 1, half), this.lineEnd(node, seg, -1, half));
     const fromNode = (x: number) => (arm.leaves ? x : seg.length - x);
     const c = this.crossings
       .filter((x) => x.seg === seg && fromNode(x.s) < inset + 15)
       .sort((x, y) => fromNode(x.s) - fromNode(y.s))[0];
     const s = c ? c.s : arm.leaves ? inset : seg.length - inset;
     const segSide = (k: 1 | -1) => (arm.leaves ? k : -k) as 1 | -1;
-    const half = seg.line.width / 2 + 0.4;
     const near = this.point(seg, s, segSide(nearSide), half);
     const far = this.point(seg, s, segSide(-nearSide as 1 | -1), half);
     return { points: [near, far], seg };
@@ -342,9 +387,9 @@ export class SidewalkNetwork {
   private onto(w: Walk, arm: Arm, side: 1 | -1, id: number, crossing: MouthCrossing | null): void {
     const seg = arm.seg;
     const node = arm.leaves ? seg.from : seg.to;
-    const inset = Math.min(seg.length / 2, this.endInsetAt(node, seg));
     const segSide = (arm.leaves ? side : -side) as 1 | -1;
     const lateral = this.lateralFor(seg, segSide, id);
+    const inset = this.lineEnd(node, seg, segSide, lateral);
     const s = arm.leaves ? inset : seg.length - inset;
     const next = { seg, dir: (arm.leaves ? 1 : -1) as 1 | -1, side: segSide, s, lateral };
     const start = this.point(seg, s, segSide, lateral);
