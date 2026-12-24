@@ -9,6 +9,7 @@
 #include "PursuitScene.hpp"
 #include "Rooftops.hpp"
 #include "Signboards.hpp"
+#include <chrono>
 #include <functional>
 
 namespace tokyo {
@@ -350,10 +351,60 @@ Mesh gateBar(uint32_t layer) {
 }
 } // namespace
 namespace {
-// One of the officer's dresses (officer.ts createOfficer) standing, model `officer-<dress>`, and its upper
-// body waving the light in pursuit::wavePoses poses (`officer-<dress>-upper-<pose>`): the parts police.glb's
-// extras list for it, the bodies bent (body.ts) and the cloth recoloured (dressColour).
-void loadOfficer(Import& police, pursuit::Dress dress) {
+// An officer standing, model `model` (the rigid parts and the legs' body standing), its upper body waving the
+// light in pursuit::wavePoses poses when `waves` (`<model>-upper-<pose>`, the 検問's), and when `stops` what
+// the roadside stop draws (pursuitScene.ts StopOfficer): the rigid parts alone (`<model>-rigid`), the upper
+// body standing and writing the ticket (`<model>-upper-stand`, `-upper-write`), and both bodies in
+// pursuit::walkPoses poses of the walk (`<model>-walk-<pose>`). `shown`: the parts officer.ts shownParts
+// gives, the bodies bent (body.ts).
+void bakeOfficer(Import& file, const string& model, const vector<string>& shown, bool waves, bool stops) {
+    using namespace pursuit::rules;
+    const auto isBody = [](const string& part) {
+        return std::ranges::find(OFFICER_BODIES, part) != std::end(OFFICER_BODIES);
+    };
+    std::optional<string> upper, lower;
+    for (const auto& part : shown) {
+        const bool body = isBody(part);
+        // The trunk that carries the arms waves; the legs' body stands.
+        const bool arms = body && part.starts_with("Upper");
+        if (arms) {
+            upper = part;
+            continue;
+        }
+        if (body)
+            lower = part;
+        file.bending = body ? std::optional(pursuit::rowsOf(pursuit::standing())) : std::nullopt;
+        file.part(model, part);
+        if (!body && stops)
+            file.part(model + "-rigid", part);
+    }
+    if (!upper || !lower)
+        throw std::runtime_error("The officer's model has no upper or no lower body for " + model);
+    const auto bent = [&](const string& out, const string& part, const pursuit::BodyPose& pose) {
+        file.bending = pursuit::rowsOf(pose);
+        file.part(out, part);
+    };
+    if (waves)
+        for (int pose = 0; pose < pursuit::wavePoses; ++pose)
+            bent(model + "-upper-" + std::to_string(pose), *upper, pursuit::waving(pursuit::wavePhase(pose)));
+    if (!stops) {
+        file.bending.reset();
+        return;
+    }
+    bent(model + "-upper-stand", *upper, pursuit::standing());
+    bent(model + "-upper-write", *upper, pursuit::writing());
+    for (int pose = 0; pose < pursuit::walkPoses; ++pose) {
+        const auto walk = pursuit::walking(pursuit::walkPhase(pose));
+        const string out = model + "-walk-" + std::to_string(pose);
+        bent(out, *lower, walk);
+        bent(out, *upper, walk);
+    }
+    file.bending.reset();
+}
+// One of the officer's dresses (officer.ts createOfficer, model `officer-<dress>`): the parts police.glb's
+// extras list for it, the cloth recoloured (dressColour). The 検問's dresses wave the light (`waves`), the
+// roadside stop's walk up to the window (`stops`).
+void loadOfficer(Import& police, pursuit::Dress dress, bool waves, bool stops) {
     using namespace pursuit::rules;
     const auto& extras = police.extras().at("police");
     const auto& colours = extras.at("colors");
@@ -371,34 +422,14 @@ void loadOfficer(Import& police, pursuit::Dress dress) {
     vector<string> shown(std::begin(OFFICER_BASE_FOOT), std::end(OFFICER_BASE_FOOT));
     for (const auto& part : extras.at("variants").at(pursuit::name(dress)).at("show"))
         shown.push_back(part.get<string>());
-    const auto isBody = [](const string& part) {
-        return std::ranges::find(OFFICER_BODIES, part) != std::end(OFFICER_BODIES);
-    };
-    const string model = string("officer-") + pursuit::name(dress);
-    std::optional<string> upper;
-    for (const auto& part : shown) {
-        const bool body = isBody(part);
-        // The trunk that carries the arms waves; the legs' body stands.
-        const bool arms = body && part.starts_with("Upper");
-        if (arms) {
-            upper = part;
-            continue;
-        }
-        police.bending = body ? std::optional(pursuit::rowsOf(pursuit::standing())) : std::nullopt;
-        police.part(model, part);
-    }
-    if (!upper)
-        throw std::runtime_error("police.glb has no upper body for " + model);
-    for (int pose = 0; pose < pursuit::wavePoses; ++pose) {
-        police.bending = pursuit::rowsOf(pursuit::waving(pursuit::wavePhase(pose)));
-        police.part(model + "-upper-" + std::to_string(pose), *upper);
-    }
-    police.bending.reset();
+    bakeOfficer(police, string("officer-") + pursuit::name(dress), shown, waves, stops);
 }
 } // namespace
 // 段階 3 (pursuitScene.ts loadPursuitModels): the helicopter's parts to turn apart, the 検問's pieces as the
-// Web clones them, the board's face, and the officer in the 交通整理 and 夏服 dresses with the light. Before
-// the guide boards' pages (firstGuide), which would write over the board's layer.
+// Web clones them, the board's face, the officer in the 交通整理 and 夏服 dresses with the light, and the
+// roadside stop's officer in the 地域 dress and the 白バイ's rider (police_rider.glb, the 乗車服 as it is:
+// officer.ts dresses the foot officer only). Before the guide boards' pages (firstGuide), which would write
+// over the board's layer.
 void Assets::loadStageThree(Assets& assets, const fs::path& root) {
     assets.addImage(checkpointSign, paintCheckpointSign());
     Import heli(assets, root, "models/police_heli.glb");
@@ -408,10 +439,15 @@ void Assets::loadStageThree(Assets& assets, const fs::path& root) {
     for (const string part : {"Cone", "ConeBar", "Sign", "Lamp", "Baton"})
         props.bare("checkpoint" + part, part);
     Import police(assets, root, "models/police.glb");
-    // Why not the 地域 dress too: only the 検問's officer stands in the world yet, and dressFor gives it
-    // 交通整理 or 夏服.
-    for (const auto dress : {pursuit::Dress::traffic, pursuit::Dress::summer})
-        loadOfficer(police, dress);
+    // dressFor gives the 検問 交通整理 or 夏服, the roadside stop 地域 or 夏服: the 夏服 serves both, and
+    // each dress bakes only the poses of the scenes that wear it.
+    loadOfficer(police, pursuit::Dress::traffic, true, false);
+    loadOfficer(police, pursuit::Dress::summer, true, true);
+    loadOfficer(police, pursuit::Dress::patrol, false, true);
+    Import rider(assets, root, "models/police_rider.glb");
+    using namespace pursuit::rules;
+    bakeOfficer(rider, "officer-rider", {std::begin(OFFICER_BASE_RIDER), std::end(OFFICER_BASE_RIDER)}, false,
+                true);
 }
 Assets::Assets(const Catalog& catalog) {
     const auto& root = catalog.root;
@@ -536,7 +572,16 @@ Assets::Assets(const Catalog& catalog) {
                                "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
-    loadStageThree(*this, root);
+    {
+        // The 段階 3 bake (the officers' poses above all) timed alone: models_ready gives counts only.
+        const auto began = std::chrono::steady_clock::now();
+        const size_t before = models.size();
+        loadStageThree(*this, root);
+        log("pursuit_models_baked", {{"models", models.size() - before},
+                                     {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                        std::chrono::steady_clock::now() - began)
+                                                        .count()}});
+    }
     Import guide(*this, root, "models/guide_signs.glb");
     for (const string member : {"GuidePole", "GuideArm", "GuideFlange", "GuidePost", "GuideBoard"})
         guide.part(member, member);
@@ -815,6 +860,21 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
                 {simd_mul(m, pursuit::batonFrame(rows)), person.tint, F4{person.glow, 0, 0, 0}});
             continue;
         }
+        // The roadside stop's officer (pursuitScene.ts StopOfficer): walking, the rigid parts and both bodies
+        // in the walk's baked pose; standing at the window, bent toward it (the body's rotation.x about the
+        // feet), the upper body standing or writing the ticket.
+        if (person.model.starts_with("officer-")) {
+            auto m = pose(person.p, person.height, person.yaw);
+            if (person.walk >= 0) {
+                objects[person.model + "-rigid"].push_back({m});
+                objects[person.model + "-walk-" + std::to_string(person.walk)].push_back({m});
+                continue;
+            }
+            m = simd_mul(m, rotate(person.lean, F3{1, 0, 0}));
+            objects[person.model].push_back({m});
+            objects[person.model + (person.writing ? "-upper-write" : "-upper-stand")].push_back({m});
+            continue;
+        }
         const float s = person.scale;
         auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
         const bool riding = person.model == "bicycle";
@@ -830,7 +890,7 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
                                        simd_mul(rotate(angle, F3{1, 0, 0}), translate(F3{0, -y, 0})));
                 objects[name + side].push_back({simd_mul(m, matrix), person.tint});
             };
-            limb("arm", 1.4f, riding ? -.95f : -swing * .75f);
+            limb("arm", 1.4f, riding ? -.95f : -swing * walkArmShare);
             limb("leg", .86f, riding ? swing * .45f - .3f : swing);
         }
     }

@@ -1,13 +1,16 @@
 cmake_minimum_required(VERSION 3.24)
 # What the pursuit guarantees through the API without a GPU. police-stop.jsonl: a patrol behind sees the
-# seat belt, pursues, the driver pulls over, and the stop tickets it. police-flee.jsonl: a red run joins the
+# seat belt, pursues, the driver signals and pulls over (the guide ticks the steps off), the patrol car's shot,
+# the officer walking up in April's 地域 dress, the talk at the window with the moment's replay, the 青切符 taken
+# (caught then, not before) and the farewell left unanswered; then a red run stopped again, an objection heard
+# once and the farewell answered. police-flee.jsonl: a red run joins the
 # case, the driver flees and gets away; the red run alone becomes criminal, the driver is named (a later
 # visit: nothing caught), both records wait for the post and the day's end delivers them; then, after a
 # reset, a flight long enough for stage 2 (緊急配備: the radio, the sirens, the backup the bundled roads
 # have room for), got away and named again. police-chase.jsonl (stage 3, B6): a flight long enough for the
 # helicopter and the 検問 (set up on the bundled roads ahead of the start, its officer in April's 交通整理), the
-# helicopter on station 70 to 90 m up, the pursuit ended at the 検問 and the 検問 taken down when the stop is
-# over. The logs say so in the order it happened, both streams follow their schemas, and a replay of each
+# helicopter on station 70 to 90 m up, the pursuit ended at the 検問, the stricter knock after the flight, the
+# arrest at the window and the 検問 taken down when the stop is over. The logs say so in the order it happened, both streams follow their schemas, and a replay of each
 # trace answers every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/police-chase")
 file(REMOVE_RECURSE "${dir}")
@@ -55,7 +58,8 @@ function(events_of file out)
 endfunction()
 
 events_of("${dir}/stop-logs/latest.jsonl" stopEvents)
-set(stopExpected pursuit_begin patrol_pursuit pursuit_end:pulledOver stop_begin violation_cited:patrol:spot stop_ticket stop_end)
+set(stopExpected pursuit_begin patrol_pursuit pursuit_end:pulledOver stop_begin violation_cited:patrol:spot stop_ticket stop_end
+    pursuit_begin patrol_pursuit pursuit_end:pulledOver stop_begin violation_cited:patrol:spot stop_ticket stop_end)
 if(NOT stopEvents STREQUAL stopExpected)
     message(FATAL_ERROR "police-stop.jsonl logged\n  ${stopEvents}\nnot\n  ${stopExpected}")
 endif()
