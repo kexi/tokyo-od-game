@@ -452,6 +452,20 @@ describe("a car backing out", () => {
     }
   });
 
+  it("stands still while the car it made way for goes by beside it", () => {
+    const t = backingOut(NARROW - 20);
+    try {
+      const { car, player } = t;
+      const beside = car.object.position.clone().add(new Vector3(-1, 0, 2.1));
+      const by: SingleFileGuest = { ...player.guest, position: beside, speed: 4 };
+      const from = car.object.position.x;
+      for (let i = 0; i < 60; i++) t.step(by);
+      expect(Math.abs(car.object.position.x - from)).toBeLessThan(0.05);
+    } finally {
+      t.world.free();
+    }
+  });
+
   it("stops for the player's car left standing behind it, nobody in it, and for the people the game names", () => {
     const t = backingOut(NARROW - 25);
     try {
