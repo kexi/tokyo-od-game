@@ -588,6 +588,243 @@ void checkPhotographs(const Catalog& catalog) {
 // The real devices fire as police.json places them: 第二京浜's at 95 km/h but not at 85 (limit 60, the
 // legal one; 85 would be 35 over a 50), 羽田線's on its deck not at 95 but at 101 (limit 60, 40 over on the
 // expressway).
+// The synthetic street with its nodes every 250 m and at `side`, where a street turns off north (left of
+// eastbound); the eastbound device at 2 km, the City centred on it.
+City junctionStreet(const Kit& kit, float side) {
+    City city;
+    std::vector<float> stops{side};
+    for (int k = 0; k <= 12; ++k)
+        stops.push_back(250.f * float(k));
+    std::ranges::sort(stops);
+    std::vector<Road> roads;
+    for (size_t k = 1; k < stops.size(); ++k) {
+        const bool isPiece = stops[k] > stops[k - 1];
+        if (!isPiece)
+            continue;
+        Road road;
+        road.a = {stops[k - 1], 0};
+        road.b = {stops[k], 0};
+        road.width = 14;
+        road.forward = road.backward = 2;
+        road.limit = 50;
+        roads.push_back(road);
+    }
+    Road north;
+    north.a = {side, 0};
+    north.b = {side, -400};
+    north.width = 8;
+    north.forward = north.backward = 1;
+    north.limit = 30;
+    roads.push_back(north);
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    city.center = {2000, 0};
+    city.orbis.fixed = sitesOf(city, device(2000, 0));
+    city.orbis.layout = layout(city, city.orbis, kit);
+    return city;
+}
+// Puts the car `back` metres before `site`'s line in its lane 0, standing, and lets the notices be collected
+// (three collections' worth of ticks).
+void standBefore(Game& game, const Site& site, float back) {
+    driveUp(game, site, 0, 0, back);
+    game.keys = {};
+    run(game, 3 * notice::NOTICES_EVERY / 1000);
+}
+const Notice* orbisNotice(const Game& game) {
+    const auto* shown = shownNotice(game.notices.list);
+    return shown && shown->kind == "orbis" ? shown : nullptr;
+}
+// navNotices.ts collectNotices and NoticeVoice for the 速度取締機: a fixed device within ORBIS_RANGE on the
+// way ahead, the way it enforces and on the car's layer, gives one notice with how far it is, said once with
+// the limit (again only after ORBIS_REPEAT_MS, never within NOTICE_AFTER_GUIDANCE_MS of guidance or while a
+// turn call is due); none beyond, past it, against it, on another layer, for a 可搬式 unit, on foot or off
+// the guided route.
+void checkNotices(const Catalog& catalog) {
+    const auto city = photoStreet(catalog.orbisKit);
+    const auto& site = city.orbis.fixed.at(0);
+    const string say = fill(words::notice_orbisSay, {{"limit", std::to_string(site.limit)}});
+    require(site.limit == 50 && say == "この先、速度取締機があります。制限速度は50キロです。",
+            "the voice names the limit in force");
+    {
+        LogCapture logs;
+        Game game(catalog, city);
+        standBefore(game, site, notice::ORBIS_RANGE + 100);
+        require(game.notices.list.empty() && !orbisNotice(game), "600 m before: no notice");
+        standBefore(game, site, 480);
+        const auto* ahead = orbisNotice(game);
+        require(game.notices.list.size() == 1 && ahead && std::abs(ahead->distance - 480) <= 5,
+                "480 m before: one 速度取締機 notice, its distance within 5 m");
+        require(ahead->text == fill(words::notice_orbis, {{"dist", noticeDistance(ahead->distance)}}) &&
+                    ahead->text.find("480m") != std::string::npos,
+                "the band's line is notice.orbis with the distance in tens of metres (formatDistance)");
+        require(!game.speech.empty() && game.speech.back().text == say, "and it is said, with the limit");
+        const auto shownRows = logs.rows("nav_notice");
+        require(shownRows.size() == 1 && shownRows[0].at("siteId") == site.id &&
+                    shownRows[0].at("kind") == "orbis",
+                "nav_notice is logged once as it appears");
+        require(logs.rows("nav_notice_said").size() == 1, "nav_notice_said once");
+        // Said once: driving round the block within ORBIS_REPEAT_MS it is shown, not said again.
+        const auto said = game.speech.size();
+        standBefore(game, site, 300);
+        require(orbisNotice(game) != nullptr && game.speech.size() == said, "not said again within 300 s");
+        game.ticks += uint64_t((notice::ORBIS_REPEAT_MS / 1000 + 1) * Game::frequency);
+        standBefore(game, site, 300);
+        require(game.speech.size() == said + 1 && game.speech.back().text == say,
+                "301 s on it is said again");
+        // Past the line: gone.
+        standBefore(game, site, -20);
+        require(game.notices.list.empty(), "past the device: no notice");
+        // On foot: none (navGuide.ts collect returns none in walk mode).
+        standBefore(game, site, 300);
+        game.walking = true;
+        game.foot = game.driver.car.p;
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        require(game.notices.list.empty(), "on foot: no notice");
+        game.walking = false;
+    }
+    {
+        // Against the enforced way: 480 m east of it, heading west.
+        Game game(catalog, city);
+        driveUp(game, site, 0, 0, -480);
+        game.driver.car.p = site.line + Point{480, 0} - left(site.travel) * 2;
+        game.driver.car.yaw = yawOf(site.travel * -1);
+        game.keys = {};
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        require(game.notices.list.empty(), "heading against the device's way: no notice");
+    }
+    {
+        // On another layer (a deck's device over the street), and a 可搬式 unit in its place: neither.
+        auto other = city;
+        other.orbis.fixed.at(0).layer = site.layer + 1;
+        Game game(catalog, other);
+        standBefore(game, site, 300);
+        require(game.notices.list.empty(), "a device on another layer: no notice");
+        auto portable = city;
+        portable.orbis.portable = portable.orbis.fixed;
+        portable.orbis.portable.at(0).kind = Kind::Portable;
+        portable.orbis.fixed.clear();
+        game.changeCity(portable);
+        standBefore(game, site, 300);
+        require(game.notices.list.empty(),
+                "a 可搬式 unit: no notice (the Web's nav reads orbis.sites alone)");
+    }
+    {
+        // On a guided route: a route going on past the device shows it, one turning off before it does not,
+        // though the street followed with nothing to guide goes straight on to it.
+        const auto streets = junctionStreet(catalog.orbisKit, 1750);
+        const auto& guarded = streets.orbis.fixed.at(0);
+        Game game(catalog, streets);
+        standBefore(game, guarded, 480);
+        require(orbisNotice(game) != nullptr, "nothing guided: the street followed reaches the device");
+        game.guideTo({.p = {2600, 0}, .name = "東"});
+        game.keys = {};
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        const auto* guided = orbisNotice(game);
+        require(guided && std::abs(guided->distance - 480) <= 8,
+                "a route going on past it: the notice, at its distance along the route");
+        game.guideTo({.p = {1750, -390}, .name = "北"});
+        game.keys = {};
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        require(game.notices.list.empty(), "a route turning off before the device: no notice");
+    }
+    {
+        // The street followed ends at a T (the trunk meets a cross street at x 1750): roadAhead stops there,
+        // as the way on turns more than FOLLOW_MAX_TURN, so a device round the corner is not announced,
+        // though Graph::follow goes on into the wider (southern) arm where it stands.
+        City tee;
+        std::vector<Road> roads;
+        const auto piece = [&](Point a, Point b, float width) {
+            Road road;
+            road.a = a;
+            road.b = b;
+            road.width = width;
+            road.forward = road.backward = 2;
+            road.limit = 50;
+            roads.push_back(road);
+        };
+        for (int k = 0; k < 7; ++k)
+            piece({250.f * float(k), 0}, {std::min(1750.f, 250.f * float(k + 1)), 0}, 14);
+        piece({1750, 0}, {1750, -500}, 8);
+        piece({1750, 0}, {1750, 500}, 14);
+        tee.graph.build(roads);
+        tee.indexRoadSurfaces();
+        tee.center = {1750, 0};
+        tee.orbis.fixed = sitesOf(tee, device(1750, 200, 180));
+        require(tee.orbis.fixed.size() == 1, "the device stands on the southern arm");
+        tee.orbis.layout = layout(tee, tee.orbis, catalog.orbisKit);
+        Game game(catalog, tee);
+        driveUp(game, tee.orbis.fixed.at(0), 0, 0, 0);
+        game.driver.car.p = {1500, -3.5f};
+        game.driver.car.yaw = yawOf({1, 0});
+        game.driver.car.height = 0;
+        game.keys = {};
+        run(game, 3 * notice::NOTICES_EVERY / 1000);
+        const auto followed = tee.graph.follow(game.driver.car.p, {1, 0}, notice::ORBIS_RANGE + 20);
+        require(!followed.empty() && followed.path.back().z > 100,
+                "Graph::follow turns into the southern arm");
+        require(followedReach(tee.graph, followed) < 260, "the street followed ends at the T");
+        require(game.notices.list.empty(), "a device round the corner of a T: no notice");
+    }
+    {
+        // A turn just past the device (60 m): while its call is due the notice waits, and a notice said does
+        // not hold the turn call back (it leaves the guidance's own 10 s alone).
+        const auto streets = junctionStreet(catalog.orbisKit, 2060);
+        const auto& guarded = streets.orbis.fixed.at(0);
+        const auto said = [](const Game& game, const std::string& text) {
+            return std::ranges::count_if(game.speech, [&](const Speech& line) { return line.text == text; });
+        };
+        const string say = fill(words::notice_orbisSay, {{"limit", std::to_string(guarded.limit)}});
+        Game game(catalog, streets);
+        driveUp(game, guarded, 0, 0, 60);
+        game.keys = {};
+        game.guideTo({.p = {2060, -390}, .name = "北"});
+        run(game, notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + 1);
+        require(orbisNotice(game) != nullptr && game.nav.turn != 0 && said(game, say) == 0,
+                "60 m before the device and 120 m before a turn whose call is due: shown, not said");
+        // Further back the call is not due: the notice is said once the guidance's 5 s are out, and the turn
+        // is still called when the car comes within turnCallM of it, 10 s after the guidance began.
+        driveUp(game, guarded, 0, 0, 100);
+        game.keys = {};
+        game.guideTo({.p = {2060, -390}, .name = "北"});
+        run(game, notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + .5f);
+        require(said(game, say) == 1, "the notice is said when no turn call is due");
+        game.driver.car.p =
+            guarded.line + left(guarded.travel) * laneCentre(guarded, 0) + guarded.travel * 25;
+        game.driver.speed = 0;
+        run(game, Game::turnCallGapS - notice::NOTICE_AFTER_GUIDANCE_MS / 1000 + 1);
+        const bool called = std::ranges::any_of(game.speech, [](const Speech& line) {
+            return line.guidance && line.text.find("左折") != std::string::npos;
+        });
+        require(called, "the turn is called after the notice, 10 s after the last guidance line");
+    }
+    {
+        // NoticeVoice.pick on its own: once a key, within its distances, never over guidance.
+        Notice a{.kind = "orbis",
+                 .key = "orbis:1:1",
+                 .text = "a",
+                 .voice = "a",
+                 .distance = 300,
+                 .voiceWithin = notice::ORBIS_RANGE,
+                 .voiceMin = notice::ORBIS_VOICE_MIN,
+                 .repeatAfter = notice::ORBIS_REPEAT_MS / 1000,
+                 .priority = int(notice::ORBIS_PRIORITY)};
+        auto b = a;
+        b.key = "orbis:2:1";
+        const float gap = notice::NOTICE_GAP_MS / 1000, after = notice::NOTICE_AFTER_GUIDANCE_MS / 1000;
+        NoticeVoice voice;
+        require(!voice.pick({a}, 100, 100 - after + .5f, false), "not within 5 s of a guidance line");
+        require(!voice.pick({a}, 100, -1e9f, true), "not while a turn call is due");
+        auto near = a;
+        near.distance = notice::ORBIS_VOICE_MIN - 1;
+        require(!voice.pick({near}, 100, -1e9f, false), "not nearer than voiceMin");
+        require(voice.pick({a}, 100, -1e9f, false) != nullptr, "said when free");
+        require(!voice.pick({a}, 120, -1e9f, false), "the same key not again");
+        require(!voice.pick({b}, 100 + gap - .5f, -1e9f, false), "another notice waits NOTICE_GAP_MS");
+        require(voice.pick({b}, 100 + gap + .5f, -1e9f, false) != nullptr, "and is said after it");
+        require(voice.pick({a}, 100 + notice::ORBIS_REPEAT_MS / 1000 + 1, -1e9f, false) != nullptr,
+                "after ORBIS_REPEAT_MS the first key may be said again");
+    }
+}
 void checkRealPhotographs(const Catalog& catalog) {
     const auto fires = [&](const City& city, std::int64_t id, float kmh, bool coasting = false) {
         const auto& fixed = city.orbis.fixed;
@@ -1381,6 +1618,7 @@ void checkOrbis(const Catalog& catalog) {
     checkRealCities(catalog);
     checkFeetEverywhere(catalog);
     checkPhotographs(catalog);
+    checkNotices(catalog);
     checkRealPhotographs(catalog);
     checkPortableHash();
     checkPortablePlacement();

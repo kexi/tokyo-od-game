@@ -182,6 +182,68 @@ foreach(key SCHOOL_WORD PORTABLE_ORIGIN)
     string(APPEND orbisHeader "inline constexpr const char* ${key} = \"${CMAKE_MATCH_1}\";\n")
 endforeach()
 string(APPEND orbisHeader "} // namespace portable\n")
+# 安全運転支援's 速度取締機 notice (src/game/navNotices.ts): how far ahead it is shown, its voice's nearest
+# distance, how long before its key is said again and its rank, NoticeVoice's gaps, and how often the
+# notices are collected (navGuide.ts NOTICES_EVERY). Each `const NAME = number;` as orbis_number reads it.
+read_rules(noticesTs game/navNotices)
+read_rules(navGuideTs game/navGuide)
+string(APPEND orbisHeader "namespace notice {\n")
+foreach(key ORBIS_RANGE ORBIS_VOICE_MIN ORBIS_REPEAT_MS ORBIS_PRIORITY NOTICE_GAP_MS NOTICE_AFTER_GUIDANCE_MS)
+    string(REGEX MATCH "\nexport const ${key} = ([0-9_]+);" found "${noticesTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from src/game/navNotices.ts")
+    endif()
+    string(REPLACE "_" "" value "${CMAKE_MATCH_1}")
+    string(APPEND orbisHeader "inline constexpr float ${key} = float(${value});\n")
+endforeach()
+string(REGEX MATCH "\nconst NOTICES_EVERY = ([0-9_]+);" found "${navGuideTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read NOTICES_EVERY from src/game/navGuide.ts")
+endif()
+string(APPEND orbisHeader "inline constexpr float NOTICES_EVERY = float(${CMAKE_MATCH_1});\n")
+# When a turn call is due (navGuide.ts isGuidanceDue's lead), and where the street followed with nothing to
+# guide stops: a continuation turning more than FOLLOW_MAX_TURN degrees (navAhead.ts roadAhead).
+foreach(key GUIDANCE_LEAD_S GUIDANCE_LEAD_MIN)
+    string(REGEX MATCH "\nexport const ${key} = ([0-9_]+);" found "${navGuideTs}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read ${key} from src/game/navGuide.ts")
+    endif()
+    string(APPEND orbisHeader "inline constexpr float ${key} = float(${CMAKE_MATCH_1});\n")
+endforeach()
+read_rules(navAheadTs game/navAhead)
+string(REGEX MATCH "\nconst FOLLOW_MAX_TURN = ([0-9_]+);" found "${navAheadTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read FOLLOW_MAX_TURN from src/game/navAhead.ts")
+endif()
+string(APPEND orbisHeader "inline constexpr float FOLLOW_MAX_TURN = float(${CMAKE_MATCH_1});\n")
+# The band's look (style.css `#nav .nav-notice` and its orbis kind): its side padding, corner radius, line and
+# letters, and the orbis kind's ground and ink as 0xRRGGBB.
+string(REGEX MATCH
+    "\n#nav [.]nav-notice {\n  padding: 0 ([0-9]+)px;\n  border-radius: ([0-9]+)px;\n  line-height: ([0-9]+)px;\n  font-size: ([0-9]+)px;\n"
+    found "${orbisCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #nav .nav-notice's padding, border-radius, line-height and font-size from src/style.css")
+endif()
+string(APPEND orbisHeader "inline constexpr float BAND_PADDING = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float BAND_RADIUS = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float BAND_LINE = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float BAND_FONT = float(${CMAKE_MATCH_4});\n")
+string(REGEX MATCH
+    "\n#nav [.]nav-notice\\[data-kind=\"orbis\"\\] {\n  background: #([0-9a-fA-F]+);\n  color: #([0-9a-fA-F]+);\n  font-weight: 700;\n}"
+    found "${orbisCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #nav .nav-notice[data-kind=\"orbis\"] from src/style.css")
+endif()
+set(bandGround "${CMAKE_MATCH_1}")
+set(bandInk "${CMAKE_MATCH_2}")
+foreach(colour bandGround bandInk)
+    string(LENGTH "${${colour}}" digits)
+    if(NOT digits EQUAL 6)
+        message(FATAL_ERROR "#nav .nav-notice[data-kind=\"orbis\"]'s colour ${${colour}} is not #rrggbb")
+    endif()
+endforeach()
+string(APPEND orbisHeader "inline constexpr unsigned BAND_GROUND = 0x${bandGround}u, BAND_INK = 0x${bandInk}u;\n")
+string(APPEND orbisHeader "} // namespace notice\n")
 string(APPEND orbisHeader "} // namespace tokyo::orbis::rules\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/OrbisRules.hpp" CONTENT "${orbisHeader}" @ONLY)
 # The Web's hash32 of the 可搬式 keys (tests/fixtures/portable-orbis.json, written by scripts/portableOrbisFixture.ts)

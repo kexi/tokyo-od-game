@@ -88,6 +88,9 @@ const OFF_ROUTE = 18; // metres from the route line before replanning
 const PLAN_EVERY = 1000; // ms between plans at most
 const LOCATE_EVERY = 250; // ms between nearest-street searches (a scan of the whole graph)
 const NOTICES_EVERY = 200; // ms between notice collections
+/** A turn call counts as due within the distance covered in this long (s), and never less than this (m). */
+export const GUIDANCE_LEAD_S = 5;
+export const GUIDANCE_LEAD_MIN = 40;
 const DRAW_EVERY = 120; // ms between picture redraws
 const AHEAD_RANGE = 600; // m of the way ahead read for notices
 const IDLE_RANGE = 1000; // m of the street followed with nothing to guide
@@ -701,7 +704,7 @@ export class NavGuide {
 
   /** Whether a turn or straight-on call is about to be made (within ~5 s at the current speed). */
   private isGuidanceDue(next: Maneuver | undefined, primary: GuidePoint | null, at: number): boolean {
-    const lead = Math.max(40, (this.speedKmh / 3.6) * 5);
+    const lead = Math.max(GUIDANCE_LEAD_MIN, (this.speedKmh / 3.6) * GUIDANCE_LEAD_S);
     const isStraightDue =
       primary?.kind === "straight" &&
       primary.name !== null &&
