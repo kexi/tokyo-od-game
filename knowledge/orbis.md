@@ -6,7 +6,7 @@ tags: [traffic-law, roads, rendering, assets, licensing]
 status: stable
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-04T17:40:00Z }
-updated: { by: claude-code, at: 2026-12-24T18:30:00Z }
+updated: { by: claude-code, at: 2026-12-24T18:42:11Z }
 verified:
   - { by: process:vitest, at: 2026-10-04T17:26:00Z }
   - { by: claude-opus-5-5/1m, at: 2026-10-04T17:30:00Z }
@@ -22,7 +22,7 @@ verified:
     }
   - {
       by: process:vitest,
-      at: 2026-12-25T00:00:00Z,
+      at: 2026-12-24T18:42:11Z,
       note: "tests/portableOrbis.test.ts のジグザグの道（106° の角）で、三脚が自分の道を含むどの車道からも standClear 離れる。修正を外すと落ちる",
     }
 sources:
