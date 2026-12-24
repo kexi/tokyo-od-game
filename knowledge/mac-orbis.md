@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボ、可搬式の移植、ナビの予告）
-description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-5 ではナビの「この先 速度取締機」の帯と読み上げ（Web の NoticeVoice の間隔）、走行記録の検知者とポストの行を入れた。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
+description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-5 ではナビの「この先 速度取締機」の帯と読み上げ（Web の NoticeVoice の間隔）、走行記録の検知者とポストの行を入れた。04-6 では三脚が車線に立つ問題（曲がって続く自分の道の車道を見ていなかった）を直し、保存済みのタイルの 365 日で数える検査を足した。Web 版にも同じ穴（自分の segment の中の 60° より急な角）がある。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
 tags: [traffic-law, roads, assets, rendering, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -50,6 +50,10 @@ verified:
     }
   - {
       by: "process:drive-tests checkNotices（向きの判定を外すと落ちる）、ctest api-orbis（第二京浜の 450 m 上流の navigation.notice と nav_notice のログ）、API の capture 3 枚の目視、vitest navPanel・i18nNav と tsc --noEmit",
+      at: 2026-12-24T00:00:00Z,
+    }
+  - {
+      by: "process:just check-mac-tripods（保存済みのタイルの出発地 10 か所 × 2026 年 365 日、修正前 281 台・修正後 0 台）、drive-tests checkPortableBends（ガードを外すと落ちる）、scratch の vitest（Web の planPortable をジグザグの道で、コミットしない）",
       at: 2026-12-24T00:00:00Z,
     }
 ---
@@ -259,3 +263,33 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - origin/main（#482 まで）を取り込んだ後の `just check-mac-routes .qa/mac/tiles`（8 経路）と `just check-mac-route`（銀座の往復）で到着と違反 0 は変わらない。帯は HUD と声だけで走りに触れない。都心の経路には固定式が無く、`nav_notice` は 0 件。
 - 続けて origin/main（#475 の道路の取り込みまで）を取り込むと、保存済みのタイルに無い要求が出て check-mac-routes が「Incomplete --tiles snapshot」で止まった（#475 が道路の読み込みを変えたため。この項目の変更とは別）。このワークツリーの .qa/mac/tiles にだけ `just record-mac-routes` で録り足し（1296 → 1602 件）、check-mac-routes（8 経路）と check-mac-route が到着と違反 0 で通ることを確かめた。
 - 同じ取り込みの後、lint-mac が Game の詰め物（34 バイト）で落ちた。`Game::Notices` が 88 バイト（8 の倍数で 16 の倍数でない）で、後ろの 16 バイト境界の項目を 8 ずらしていた。取り込みで前の項目の大きさが変わって表に出た。集めた時刻を Game の float の並び（`noticesAt`）へ移して Notices を 80 バイトにし、clang-tidy の Padding の検査だけを 1 ファイルに当てて（約 25 秒）確かめてから全体を回した。broken の値: 位置を変えただけの試し（Notices を他の vector の隣へ）はどこでも 34 バイトのまま。
+
+## 04-6: 可搬式の三脚が車線に立つ（2026-12-24）
+
+道の共有のスレッドの測定（保存済みのタイルの出発地 10 か所 × 365 日、Web の道）で、三脚が車線の中か車線から 0.3 m 以内に立っていた。原因を確かめて直し、それを数える検査を足した。
+
+### 原因（確かめたこと）
+
+- `drive-tests --check-portable-lanes`（`just check-mac-tripods`、[PortableLanes.cpp](../native/tests/PortableLanes.cpp)）で、デスクトップと同じ街（780 分・平日、固定式と予告看板の足を `layout` から渡す `planPortable`）を 10 か所で組み、2026-01-01 から 365 日の台を置いて `City::roadGap`（どの道の車線の端からの距離。街路の監査の `inLanes` と同じ）を数えた。修正前は 57,031 台のうち 281 台（133 か所）が LANE_CLEAR（0.3 m、kerbLine.ts）未満で、252 台は車線の中（最大 6.9 m 入る）。測定のスレッドの 278 台（Web の道の片の上の 35 台を含む）とほぼ同じ（差は固定式の足を渡したかどうか）。
+- 各台について車線がいちばん近い道を出すと、281 台のうち 276 台は **自分と同じ chain（交差点間の道）の別の片** だった。`placeInCell` の `onOtherCarriageway` は自分の chain を丸ごと外して他の道の車道だけを見るので、道が曲がる所の内側で、ある片の路端の点が次の片の車道に入っても通っていた（統括の疑いのとおり）。片どうしは全部つながっていて（隣の片）、片の組で数えて 3/4 ほどが 60° 前後より急な角。
+- 残り 5 台は別の道で、高架の街路の橋（`elevation` 1・`bridge`、幅 14〜27 m）の下に 4 台、トンネルの片の脇に 1 台。`groundStreet`（Web の usesGroundSurface に当たる）がこれらの車道を外すので通っていた。`roadGap` は地上の層（`layer() == 0`）なら数えるので、街路の監査では柱が車線にあると数えられる。
+
+### 直し方
+
+- `placeInCell` のずらしの各段で、三脚の点が **自分の chain の、立つ片以外の片** の車道（半幅 + `standClear` 0.3 m）に入るなら飛ばす（`onOwnStreetElsewhere`）。Web の規則（他の道の車道から standClear 離す）を、曲がって続く自分の道にも当てたもの。線の点の検査（余白 0）は今までどおり chain を丸ごと外す。線の点は継ぎ目ごとに次の片の上にあるため。
+- さらに `City::roadGap(stand) < LANE_CLEAR` の点も飛ばす（街路の監査が柱に求めるのと同じ）。橋・高架の街路・トンネルの車線の 5 台のため。どちらも Mac だけの扱い。
+- 閾値は下げていない。どちらも既存の Web の値（`PORTABLE.standClear`、kerbLine.ts の `LANE_CLEAR`）。
+- 台の数: 57,031 → 57,014（−17、0.03%）。自分の道のガードだけで 57,016、roadGap のガードで −2。ほとんどの台は同じ chain の 6〜18 m 先に移るだけで、置けなくなるのは 17 台。修正後の最小の距離は 0.59 m（路端 + 0.55 m の三脚の、立つ片からの距離にほぼ等しい）。
+- 撮影: 出発地 9（千葉）の 2026-04-01 の -639253170（修正前は 90° の角の内側で次の片の車線に 1.6 m 入っていた）が 6 m ずれて、角の手前の歩道側に立つことを上から撮って見た。
+
+### 検査
+
+- `just check-mac-tripods [tiles] [days]`: 保存済みのタイルの全出発地で days 日（既定 365）の台を置き、`roadGap < LANE_CLEAR` の台が 1 台でもあれば落ちる。立った台は `.qa/mac/portable-lanes.jsonl` の `portable_lanes_unit`（車線のいちばん近い道の片・同じ chain か・橋・トンネル・高架・Web の道の番号）に出る。保存済みのタイルは CI に無いので ctest には入れていない。手元で 13 秒（負荷が低いとき）。
+- CI で走る分として、drive-tests の `checkPortableBends`: 60 m 間隔の東西の生活道路を 28 m の片の 90° のジグザグにした合成の街（1 本が 1 つの chain）で 120 日の台を置き、どの三脚も `roadGap ≥ LANE_CLEAR` で、どの片の車道（自分の道の次の片を含む）からも standClear 離れ、100 台より多く置かれることを確かめる。修正の 2 つのガードを外したビルドでは「a tripod keeps LANE_CLEAR off every lane」で落ちることを確かめた。
+
+### Web 版（src/world/portableOrbis.ts）にも同じ穴がある（直していない。統括へ）
+
+- Web の `placeInCell` も `graph.carriagewaysAt(stand, PORTABLE.standClear, seg)` で自分の segment を丸ごと外す。ただし Web の segment は 1 本の線（交差点で分けた GSI の線）なので、線の継ぎ目は別の segment として見ており、線の中の曲がりは `smoothedPieces` → `smoothCentreline` が丸める。丸めないのは `SHAPE_LIMITS.hardCornerDeg`（60°）より急な角と、GSI 以外・高さのある線。
+- scratch の vitest（コミットしない。交差の無いジグザグの生活道路 1 本 = 1 segment、幅 5 m、60 日）: 約 53° の角では三脚は自分の車道の端から 0.32〜0.54 m 外で問題なし。約 106° と 136° の角では 165 台のうち 45・47 台が自分の segment の車道の中（最大 2.5 m 入る）。
+- 実データ: 修正前に Mac で車線に立った 276 台を、片の Web の道の番号（`Road::web`、Survey::web の街路）で分けると、16 台（9 か所、角は 60〜90°）は両方の片が同じ Web の街路の中の角で、Web もその場所で同じように立てる見込みが高い（例: 出発地 9 の 35.615995, 140.113235、出発地 3 の 35.703864, 139.808363）。20 台は 2 本の Web の街路の継ぎ目で、Web の carriagewaysAt なら捉える。240 台は Web の道の範囲の外（同梱の道路網の片）。
+- Web で実際の地図に `planPortable` を回して数えたわけではない（上の 16 台は Mac の道の上での推定）。Web を直すか（例: 自分の segment も、立つ点の近く以外の部分を standClear で見る）は統括が決める。

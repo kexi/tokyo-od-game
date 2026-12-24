@@ -122,4 +122,15 @@ inline constexpr int wavePoses = 32;
 // The pose for `seconds` into the wave, and that pose's phase (rad).
 int wavePose(double seconds);
 float wavePhase(int pose);
+
+// The roadside stop's officer (pursuitScene.ts StopOfficer). Walking `phase` (rad) into its cycle, as the
+// Mac's walkers swing (walkSwing, Geometry.hpp); Why not animateHuman's gait (gait.ts): see walkSwing.
+BodyPose walking(float phase);
+// At the window writing the ticket: the arms holding up the pad (StopOfficer.update's AT_WINDOW).
+BodyPose writing();
+// The walk drawn in this many poses, baked as the models load (the Mac's own, as wavePoses), the pose for a
+// cycle `phase` (rad) in, and that pose's phase.
+inline constexpr int walkPoses = 16;
+int walkPose(float phase);
+float walkPhase(int pose);
 } // namespace tokyo::pursuit

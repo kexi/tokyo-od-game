@@ -44,6 +44,7 @@ import {
   dialogueSteps,
   guideSteps,
   judgePullOver,
+  KERB_GAP_M,
   politeAtWindow,
   pullOverRemark,
   toneOf,
@@ -257,6 +258,20 @@ const STOP_LINE_NONE = "—";
 const FAREWELL_WAIT_S = 10;
 /** The officer at the patrol car's driver door, in its frame (right-hand drive: −X). */
 const DOOR = { car: new Vector3(-1.3, 0, 0.3), bike: new Vector3(-0.9, 0, 0) } as const;
+/** Where the officer stands at the driver's window, in the player's car's frame (its right: −X). */
+const WINDOW_AT = { x: -1.55, z: 0.35 } as const;
+/**
+ * The farewell: the cut back to the chase camera this long (s) after the officer turns to go, and the
+ * stop ended this long (s) after, even if the officer has not reached the door.
+ */
+const FAREWELL_SHOT_S = 1.2;
+const FAREWELL_GIVE_UP_S = 9;
+/**
+ * The pull-over guide: the left indicator blinking within this long (ms) counts as signalling, and the
+ * car under this speed (km/h) as stopped.
+ */
+const GUIDE_SIGNALLING_MS = 1500;
+const GUIDE_STOPPED_KMH = 1;
 const BACKUP_KINDS: PatrolKind[] = ["shirobai", "patrol", "unmarked"];
 /** 緊急配備 (stage 2) calls in the first this many of BACKUP_KINDS. */
 const MANHUNT_UNITS = 2;
@@ -725,17 +740,17 @@ export class PursuitDirector {
 
   private updateGuide(kmh: number): void {
     const site = this.host.stopSite();
-    const signalling = this.host.leftSignalAgo() < 1500;
+    const signalling = this.host.leftSignalAgo() < GUIDE_SIGNALLING_MS;
     const steps = guideSteps({
       assist: this.host.assist(),
       signalling,
-      atKerb: site.kerbGap <= 1.2,
+      atKerb: site.kerbGap <= KERB_GAP_M,
       safePlace: !site.junction && !site.crossing && !site.noStopping,
-      stopped: Math.abs(kmh) < 1,
+      stopped: Math.abs(kmh) < GUIDE_STOPPED_KMH,
       hazards: this.host.hazards(),
     });
     const isEasy = this.host.assist() === "easy";
-    if (isEasy && Math.abs(kmh) < 1 && !this.host.hazards()) this.host.setHazards(true);
+    if (isEasy && Math.abs(kmh) < GUIDE_STOPPED_KMH && !this.host.hazards()) this.host.setHazards(true);
     this.host.scene.showGuide(
       steps.map((s) => ({
         ...s,
@@ -903,9 +918,9 @@ export class PursuitDirector {
     if (s.farewell) {
       s.farewellT += dt;
       scene.officer.update(dt, (x, z) => this.host.groundAt(x, z), false);
-      if (s.farewellT > 1.2) scene.setShot(null);
+      if (s.farewellT > FAREWELL_SHOT_S) scene.setShot(null);
       // Back in the patrol car (the officer is gone at its door), or it has taken too long.
-      if (scene.officer.state === "gone" || s.farewellT > 9) this.endStop();
+      if (scene.officer.state === "gone" || s.farewellT > FAREWELL_GIVE_UP_S) this.endStop();
       return;
     }
     const isFarewellDue = s.farewellAskedT !== null && s.t - s.farewellAskedT > FAREWELL_WAIT_S && !s.waiting;
@@ -918,7 +933,7 @@ export class PursuitDirector {
       s.started = true;
       const q = p.quat;
       const door = this.doorOf(s);
-      const window = p.position.clone().add(new Vector3(-1.55, 0, 0.35).applyQuaternion(q));
+      const window = p.position.clone().add(new Vector3(WINDOW_AT.x, 0, WINDOW_AT.z).applyQuaternion(q));
       window.y = this.host.groundAt(window.x, window.z) ?? window.y;
       scene.officer.start(s.rider ? "rider" : "foot", this.host.month(), door, window, p.yaw + Math.PI / 2);
       s.unit.setOfficerOut(true);
