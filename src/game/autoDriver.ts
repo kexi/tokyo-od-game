@@ -223,6 +223,12 @@ const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priori
 /** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
 const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
+/** People in the way (personAhead): looked for this far on (m), this near the path's middle, and straight on. */
+const PERSON_LOOK_M = 40;
+const PERSON_BESIDE_M = 1.7;
+const PERSON_STRAIGHT_M = 8;
+/** From the car's centre to its front, and a little (m). */
+const PERSON_FRONT_M = 2.4;
 const YIELD_MOST = 9; // s: …and on a wide road at most this close (oncoming)
 /** A crossing vehicle that has stood this long (s) is not let by any longer (crossing). */
 const STOOD_BY_S = 4;
@@ -1172,19 +1178,57 @@ export class AutoDriver {
       if (block < Infinity) this.looked.blockBy = "stop";
     }
     const stopBlock = block;
-    const dir = this.heading();
-    for (const o of world.obstacles) {
-      const dx = o.x - this.position.x;
-      const dz = o.z - this.position.z;
-      const isItself = dx * dx + dz * dz < 1;
-      if (isItself || !isSameLevel(this.position, o)) continue;
-      const ahead = dx * dir.x + dz * dir.z;
-      const lateral = Math.abs(dx * dir.z - dz * dir.x);
-      if (ahead > 0.5 && ahead < 40 && lateral < 1.7) block = Math.min(block, ahead - 2.4);
-    }
+    block = Math.min(block, this.personAhead(route, world) - PERSON_FRONT_M);
     const isObstacleNearer = block < stopBlock;
     if (isObstacleNearer) this.looked.blockBy = "obstacle";
     return block;
+  }
+
+  /**
+   * How far on (m from the car's centre) the first person stands or walks in the way its body goes over:
+   * within PERSON_BESIDE_M of its path over the next PERSON_LOOK_M, or straight ahead of where it points
+   * for the first few metres (a car off its path goes there first).
+   * Why the path and not only straight ahead, as before (2026-12): past a bend the first is somewhere else;
+   * someone there came into the look only once the car had turned toward them, 3–8 m off at 25 km/h, and
+   * was run into (西新宿 35.6918,139.6831, three times in 20 runs). And one straight ahead beyond the
+   * bend, on the pavement, held it for nothing.
+   */
+  private personAhead(route: Route, world: DriveWorld): number {
+    const here = this.position;
+    const near = world.obstacles.filter((o) => {
+      const d = Math.hypot(o.x - here.x, o.z - here.z);
+      return d > 1 && d < PERSON_LOOK_M + PERSON_BESIDE_M && isSameLevel(here, o);
+    });
+    if (near.length === 0) return Infinity;
+    let first = Infinity;
+    const dir = this.heading();
+    for (const o of near) {
+      const dx = o.x - here.x;
+      const dz = o.z - here.z;
+      const ahead = dx * dir.x + dz * dir.z;
+      const isBefore = Math.abs(dx * dir.z - dz * dir.x) < PERSON_BESIDE_M;
+      if (isBefore && ahead > 0.5 && ahead < PERSON_STRAIGHT_M) first = Math.min(first, ahead);
+    }
+    const { points, cum } = route;
+    const end = Math.min(route.length, this.at + PERSON_LOOK_M);
+    let i = 1;
+    while (i < points.length - 1 && cum[i] <= this.at) i++;
+    for (; i < points.length && cum[i - 1] < end; i++) {
+      const a = points[i - 1];
+      const ex = points[i].x - a.x;
+      const ez = points[i].z - a.z;
+      const long = Math.hypot(ex, ez);
+      if (long < 1e-6) continue;
+      for (const o of near) {
+        const dx = o.x - a.x;
+        const dz = o.z - a.z;
+        const t = Math.max(0, Math.min(long, (dx * ex + dz * ez) / long));
+        const isInWay = Math.hypot(dx - (ex / long) * t, dz - (ez / long) * t) < PERSON_BESIDE_M;
+        const ahead = cum[i - 1] + t - this.at;
+        if (isInWay && ahead > 0.5 && ahead < PERSON_LOOK_M) first = Math.min(first, ahead);
+      }
+    }
+    return first;
   }
 
   /**
