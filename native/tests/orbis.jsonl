@@ -11,6 +11,11 @@
 {"op":"expect","path":"/orbis/portable","gte":1}
 {"op":"inspect","orbis":true,"radius":500,"requestId":"daini-keihin-sites"}
 {"op":"inspect","streetAudit":true,"radius":200,"limit":5,"requestId":"daini-keihin-posts"}
+{"op":"warp","lat":35.585515,"lon":139.705106,"layer":"ground","bearing":213,"requestId":"daini-keihin-notice"}
+{"op":"step","ticks":60}
+{"op":"expect","path":"/navigation/notice/kind","eq":"orbis"}
+{"op":"expect","path":"/navigation/notice/distanceM","gte":300,"lte":500}
+{"op":"expect","path":"/violations","eq":0}
 {"op":"action","name":"belt","requestId":"belt"}
 {"op":"warp","lat":35.582426,"lon":139.70264,"layer":"ground","bearing":213,"speedKmh":85,"requestId":"daini-keihin-run"}
 {"op":"input","throttle":1}
@@ -27,6 +32,7 @@
 {"op":"step","ticks":240}
 {"op":"expect","path":"/orbis/shots","eq":1}
 {"op":"expect","path":"/orbis/flash","eq":null}
+{"op":"expect","path":"/navigation/notice","eq":null}
 {"op":"configure","orbisFlash":{"siteId":4204247709,"lane":1},"requestId":"staged"}
 {"op":"step","ticks":4}
 {"op":"expect","path":"/orbis/flash","gte":0.05,"lte":0.2}
