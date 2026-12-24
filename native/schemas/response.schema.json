@@ -210,6 +210,23 @@
   "required": ["ok", "op", "traceId", "requestId", "spanId", "build", "log", "state"],
   "additionalProperties": false,
   "definitions": {
+    "calledVehicle": {
+      "description": "The ambulance or the patrol car called to an accident (state incident), null while none drives in or stands there.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "arrived": { "type": "boolean" },
+            "leftM": { "type": "number", "minimum": 0 },
+            "x": { "type": "number" },
+            "z": { "type": "number" }
+          },
+          "required": ["arrived", "leftM", "x", "z"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "pursuitEnd": {
       "description": "pursuitEscalation.ts PursuitEnd.",
       "enum": ["pulledOver", "gaveUp", "boxedIn", "crashed", "checkpoint", "escaped"]
@@ -977,7 +994,6 @@
             "help",
             "credits",
             "parking",
-            "report",
             "record",
             "replay",
             "startMap",
@@ -2468,6 +2484,65 @@
         "accident": {
           "type": "boolean"
         },
+        "incident": {
+          "description": "Someone hurt by the player's car (src/game/emergency.ts), null when none (accident says so alone): the seconds left to call 119 (null once called), held while a jump has put the player past 80 m from the scene, whether 119 (medical) and 110 (police) are called, fled (ひき逃げ), rescued, how far the player is from the scene and where it is (capture's eye and lookAt take it), each called vehicle on its way in or there (the metres of its way left), and the patrol car after a driver who left: its unit (police.units[].id, null while none could be sent), how long it has had the driver and how long it has chased.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "properties": {
+                "secondsLeft": { "type": ["integer", "null"], "minimum": 0 },
+                "held": { "type": "boolean" },
+                "medical": { "type": "boolean" },
+                "police": { "type": "boolean" },
+                "fled": { "type": "boolean" },
+                "rescued": { "type": "boolean" },
+                "gapM": { "type": "number", "minimum": 0 },
+                "at": {
+                  "type": "object",
+                  "properties": {
+                    "lat": { "type": "number" },
+                    "lon": { "type": "number" },
+                    "h": { "type": "number" }
+                  },
+                  "required": ["lat", "lon", "h"],
+                  "additionalProperties": false
+                },
+                "ambulance": { "$ref": "#/definitions/calledVehicle" },
+                "patrol": { "$ref": "#/definitions/calledVehicle" },
+                "chase": {
+                  "oneOf": [
+                    { "type": "null" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unitId": { "type": ["integer", "null"], "minimum": 1 },
+                        "closeS": { "type": "number", "minimum": 0 },
+                        "elapsedS": { "type": "number", "minimum": 0 }
+                      },
+                      "required": ["unitId", "closeS", "elapsedS"],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "secondsLeft",
+                "held",
+                "medical",
+                "police",
+                "fled",
+                "rescued",
+                "gapM",
+                "at",
+                "ambulance",
+                "patrol",
+                "chase"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
         "tripCount": {
           "type": "integer"
         },
@@ -2553,6 +2628,7 @@
         "farLights",
         "toolbar",
         "accident",
+        "incident",
         "tripCount",
         "weekday",
         "date",

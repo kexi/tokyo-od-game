@@ -232,6 +232,15 @@ check-mac-seasons: build-mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
 
+# 事故対応の札・倒れた負傷者・来る救急車・ひき逃げの追跡・逮捕画面を hit-and-run.jsonl で撮り、応答とログのスキーマと PNG が 8 枚あることを確かめる
+capture-mac-hit-and-run: build-mac
+    @mkdir -p .qa/mac
+    @rm -rf .qa/mac/hit-and-run .qa/mac/hit-and-run-shots
+    @out/drive --script native/tests/hit-and-run.jsonl --logs .qa/mac/hit-and-run --out .qa/mac/hit-and-run-shots >.qa/mac/hit-and-run.jsonl
+    @out/drive --check-schema response .qa/mac/hit-and-run.jsonl
+    @out/drive --check-schema log .qa/mac/hit-and-run/latest.jsonl
+    @test "$(ls .qa/mac/hit-and-run-shots/*/*.png | wc -l)" -eq 8
+
 # 警察の物語パネル 15 種と逮捕画面を police-story.jsonl で撮り、応答とログのスキーマと story-*.png が 15 枚以上あることを確かめる
 capture-police-story: build-mac
     @mkdir -p .qa/mac

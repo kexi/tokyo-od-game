@@ -194,18 +194,6 @@ void checkHoldAndReplace(const Catalog& catalog) {
             "R against a wall on a deck keeps the car on the deck, held");
     require(clearOfWalls(walled, w) && w.driver.car.p.z < stopped.z && distance(w.driver.car.p, stopped) < 6,
             "put back clear of the wall a few metres behind where it stopped");
-    // The same after an accident there: the 救護's put-back is R's.
-    Game a(catalog, walled);
-    a.prefs.traffic = a.prefs.rules = false;
-    a.traffic = {};
-    a.setScreen(Screen::Road);
-    stopAgainstWall(a, walled);
-    a.accident = Call{true, false, .05f, a.driver.car.p};
-    for (int i = 0; i < Game::frequency / 5; ++i)
-        a.update(1.f / Game::frequency);
-    require(!a.accident && a.driver.layer == 1 && a.deckHold == DeckHold::Replace && clearOfWalls(walled, a),
-            "after the 救護 on a deck the car is put back on the deck clear of the wall, held");
-
     // On the street R is as before: no deck under the car, no hold.
     const auto street = straightRoad();
     Game s(catalog, street);

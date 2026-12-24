@@ -371,7 +371,7 @@ import { DueQueue } from "./game/frameSlices";
 import { frameStats, longFramesDuring, perf, round, watchFrames } from "./game/perf";
 import { adviceFor } from "./game/drivingTips";
 import { DAYS_PER_YEAR, decideSanction } from "./game/sanctions";
-import { EmergencyResponse, loadAmbulanceModel } from "./game/emergency";
+import { EmergencyResponse, EN_ROUTE, loadAmbulanceModel } from "./game/emergency";
 import { judgePedestrianBlow } from "./game/pedestrianBlow";
 import { JUMP_METRES, STANDING_KMH } from "./game/motion";
 import { ACCIDENT_COOLDOWN_MS, judgeVehicleBlow, ownKmhIntoBlow, POST_HALF_M } from "./game/vehicleBlow";
@@ -8116,8 +8116,8 @@ async function main(): Promise<void> {
     // The stamp is drawn in the world's own Japanese, like a hanko: not translated (what it says
     // is written under it in the player's language).
     stamps.stamp(
-      "逮捕",
-      isNotice ? "出頭要請に応じず" : "救護義務違反（ひき逃げ）",
+      STAMP_WORDS.arrest,
+      isNotice ? STAMP_WORDS.arrestSummons : STAMP_WORDS.hitAndRun,
       true,
       inPlayersWords(isNotice ? "stamp.reading.arrestSummons" : "stamp.reading.arrestHitAndRun"),
     );
@@ -8176,9 +8176,11 @@ async function main(): Promise<void> {
       const way = emergency.enRoute(kind);
       if (!way) return i18n.t("incident.arrived", { label });
       const distance =
-        way.metres >= 950 ? `${(way.metres / 1000).toFixed(1)} km` : `${Math.round(way.metres / 10) * 10} m`;
+        way.metres >= EN_ROUTE.kmFromM
+          ? `${(way.metres / 1000).toFixed(1)} km`
+          : `${Math.round(way.metres / EN_ROUTE.roundM) * EN_ROUTE.roundM} m`;
       const time =
-        way.seconds >= 90
+        way.seconds >= EN_ROUTE.minutesFromS
           ? i18n.t("incident.minutes", { m: Math.round(way.seconds / 60) })
           : i18n.t("incident.seconds", { s: way.seconds });
       return i18n.t("incident.onTheWay", { label, distance, time });

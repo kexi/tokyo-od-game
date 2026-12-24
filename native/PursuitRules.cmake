@@ -173,6 +173,11 @@ if(NOT found)
 endif()
 string(APPEND pursuitHeader "inline constexpr float SIREN_LEVEL = float(${CMAKE_MATCH_1});\n")
 pursuit_object(spatialAudioTs POLICE_SIREN POLICE_SIREN)
+# The 救急車's two tones (AMBULANCE_SIREN), the high one first: what pursuit::ambulanceHz plays.
+pursuit_object(spatialAudioTs AMBULANCE_SIREN AMBULANCE_SIREN)
+if(NOT spatialAudioTs MATCHES "s[.]step % 2 [?] lowHz : highHz, t[)]")
+    message(FATAL_ERROR "scheduleSiren in spatialAudio.ts no longer sounds the ambulance's high tone first")
+endif()
 pursuit_object(spatialAudioTs SIREN_CUTOFF_HZ SIREN_CUTOFF_HZ)
 # The emitter is silent past its range (Emitter.update's isHeard) and follows inverseGain within it: what
 # pursuit::sirenGain does.
@@ -202,6 +207,25 @@ foreach(key UNMARKED_TAIL_MS SIGHT SIGHT_NEAR FIELD_DEG LOST STOPPED CALLOUT_EVE
         PATROL_EVERY_MS OFF_DUTY_M CRUISE_ARRIVED_M LEAVE_MS SPAWN_TRIES SPAWN_CLEAR_M)
     pursuit_number(patrolTs ${key})
 endforeach()
+# ---- emergency.ts (B9): the 119 deadline and how far leaves the scene, the called vehicles' speeds, how long
+# their way in is and how it is walked, how long each stays, and the ひき逃げ chase's catch and end. With them
+# motion.ts's jump and pedestrians.ts's fall of a person knocked down.
+read_rules(emergencyTs game/emergency)
+foreach(key REPORT_LIMIT_MS LEAVE_DISTANCE POLICE_SHORT_M RESCUE_AFTER_MS POLICE_DONE_MS CATCH_M CATCH_S
+        CHASE_FROM_M         IDENTIFIED_AFTER_MS)
+    pursuit_number(emergencyTs ${key})
+endforeach()
+pursuit_object(emergencyTs SPEED RESPONDER_SPEED)
+pursuit_object(emergencyTs APPROACH APPROACH)
+pursuit_object(emergencyTs WAY_IN WAY_IN)
+pursuit_object(emergencyTs EN_ROUTE EN_ROUTE)
+read_rules(jumpTs game/motion)
+pursuit_number(jumpTs JUMP_METRES)
+read_rules(pedestriansTs world/pedestrians)
+foreach(key FALL_S BIKE_ASIDE_M)
+    pursuit_number(pedestriansTs ${key})
+endforeach()
+
 # The car's colour `const PATROL_PAINT = 0xf4f4f2;` as the unsigned rgb() takes.
 string(REGEX MATCH "const PATROL_PAINT = (0x[0-9a-fA-F]+);" found "${patrolTs}")
 if(NOT found)
@@ -697,13 +721,47 @@ foreach(tone kind stern)
     string(APPEND pursuitHeader "inline constexpr unsigned DIALOGUE_TONE_${tone} = 0x${CMAKE_MATCH_1}u;\n")
 endforeach()
 
+# The accident's card (#incident, B9): its top, widest, border and ground, the title's colour, the status
+# line's gap and type, and the calls' row (.incident-calls: the gap over it and between its buttons).
+string(REGEX MATCH "\n#incident [{][ \r\n]*top: ([0-9]+)px;[ \r\n]*left: 50%;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*max-width: min[(]([0-9]+)px, calc[(]100vw - ([0-9]+)px[)][)];[ \r\n]*border: ([0-9]+)px solid #([0-9a-fA-F]+);[ \r\n]*background: rgba[(]([0-9]+), ([0-9]+), ([0-9]+), ([0-9.]+)[)];"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #incident from style.css")
+endif()
+math(EXPR incidentGround "(${CMAKE_MATCH_6} << 16) | (${CMAKE_MATCH_7} << 8) | ${CMAKE_MATCH_8}" OUTPUT_FORMAT HEXADECIMAL)
+string(APPEND pursuitHeader "inline constexpr float INCIDENT_top = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float INCIDENT_width = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float INCIDENT_margin = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float INCIDENT_border = float(${CMAKE_MATCH_4});\n"
+    "inline constexpr unsigned INCIDENT_edge = 0x${CMAKE_MATCH_5}u;\n"
+    "inline constexpr unsigned INCIDENT_ground = ${incidentGround}u;\n"
+    "inline constexpr float INCIDENT_groundAlpha = float(${CMAKE_MATCH_9});\n")
+string(REGEX MATCH "\n[.]incident-title [{][ \r\n]*font-weight: [0-9]+;[ \r\n]*color: #([0-9a-fA-F]+);" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .incident-title from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned INCIDENT_TITLE = 0x${CMAKE_MATCH_1}u;\n")
+string(REGEX MATCH "\n#incident-status [{][ \r\n]*margin-top: ([0-9]+)px;[ \r\n]*font-size: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #incident-status from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float INCIDENT_STATUS_above = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float INCIDENT_STATUS_fontSize = float(${CMAKE_MATCH_2});\n")
+string(REGEX MATCH "\n[.]incident-calls [{][ \r\n]*display: flex;[ \r\n]*gap: ([0-9]+)px;[ \r\n]*margin-top: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .incident-calls from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float INCIDENT_CALLS_gap = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float INCIDENT_CALLS_above = float(${CMAKE_MATCH_2});\n")
+
 string(APPEND pursuitHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)
 
 # ---- The sentences (i18n/ja.ts), one constant per key with "." as "_", and a Key for each so the pure
 # functions can return which sentence (two keys may say the same thing).
 set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
-    notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy toast.warpBusy
+    notify.article67 notify.identified notify.notReported toast.rammed toast.hitAndRun toast.ambulanceArrived
+    toast.policeArrived toast.rescued toast.incidentClosed toast.enforcingBusy toast.warpBusy
     toast.autopilotOff hud.pursuit tv.mark
     ticket.intro ticket.noteRed ticket.noteBlue review.caught review.notice review.uncaught)
 # Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
@@ -735,6 +793,15 @@ foreach(key IN LISTS policeKeys)
     string(APPEND keyNames "    ${name},\n")
     string(APPEND keyTexts "    ${name},\n")
 endforeach()
+# toast.hitAndRunGod names ゴッドモード, which the Mac does not have yet (⑳): here it is 交通違反の判定 switched
+# off that lets the driver go, so its name stands in the sentence.
+atlas_text(waived "toast.hitAndRunGod")
+string(FIND "${waived}" "ゴッドモード" at)
+if(at LESS 0)
+    message(FATAL_ERROR "toast.hitAndRunGod in i18n/ja no longer names ゴッドモード")
+endif()
+string(REPLACE "ゴッドモード" "交通違反の判定 OFF" waived "${waived}")
+string(APPEND textHeader "inline constexpr char toast_hitAndRunWaived[] = R\"t(${waived})t\";\n")
 string(APPEND textHeader "enum class Key {\n${keyNames}};\n"
     "inline constexpr std::string_view sentences[] = {\n${keyTexts}};\n"
     "constexpr std::string_view of(Key key) {\n    return sentences[static_cast<int>(key)];\n}\n}\n")

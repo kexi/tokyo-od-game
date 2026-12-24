@@ -669,6 +669,9 @@ float reading(const string& name, const Frame& f) {
         return f.sweep;
     throw std::logic_error("Unknown cockpit control " + name);
 }
+// How far over the ground a person and a bicycle lie once down: about half as thick as they are, so neither
+// sinks into the street. The Web tips them about the feet and leaves them half in it.
+constexpr float lyingM = .13f, lyingBikeM = .2f;
 void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
     auto body = car.body();
@@ -877,9 +880,19 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         }
         const float s = person.scale;
         auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
-        const bool riding = person.model == "bicycle";
+        const bool cyclist = person.model == "bicycle", down = person.fallen > 0;
+        const bool riding = cyclist && !down;
         if (riding)
             objects["bicycle"].push_back({m});
+        // Knocked down (pedestrians.ts step and leaveBike): tipped forward about the feet onto the ground,
+        // the bicycle on its side beside them.
+        if (down && cyclist)
+            objects["bicycle"].push_back(
+                {simd_mul(simd_mul(m, translate(F3{-pursuit::rules::BIKE_ASIDE_M, lyingBikeM, 0})),
+                          rotate(pi / 2 * person.fallen, F3{0, 0, 1}))});
+        if (down)
+            m = simd_mul(simd_mul(m, translate(F3{0, lyingM * person.fallen, 0})),
+                         rotate(pi / 2 * person.fallen, F3{1, 0, 0}));
         if (riding)
             m = simd_mul(m, translate(F3{0, .22, 0}));
         objects["human"].push_back({m, person.tint});

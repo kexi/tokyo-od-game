@@ -108,6 +108,8 @@ bool Traffic::blocksWalker(Point from, Point to, float height) const {
 void Traffic::movePeople(const City& city, const Player& user, const Guidance* pilot, float seconds,
                          float dt) {
     for (auto& person : people) {
+        if (person.hurt)
+            continue;
         const Point dir = unit(person.end - person.start);
         const float gap = distance(person.end, person.start);
         const bool wait = person.signal >= 0 && person.progress == 0 &&
@@ -279,6 +281,9 @@ std::optional<Traffic::Contact> Traffic::firstContact(const BodySweep& sweep, co
     }
     for (size_t i = 0; i < people.size(); ++i) {
         const auto& who = people[i];
+        // Down already: struck once (pedestrians.ts dropBody leaves them no body for the car to meet again).
+        if (who.hurt)
+            continue;
         const auto patch = sweep.pedestrian(who.pose.p, who.pose.height);
         if (nearer(patch))
             first = Contact{who.id, true, who.pose.p, who.pose.stride == 0 ? 0.f : who.speed, *patch, i};

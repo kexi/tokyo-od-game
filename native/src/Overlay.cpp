@@ -530,6 +530,93 @@ struct Overlay::Painter {
         }
     }
 
+    // One called vehicle's part of the card's line (main.ts updateIncidentPanel): not called, on its way with
+    // the metres and seconds left, or there.
+    static string responderLine(const Responder& vehicle, std::string_view label, const char* number,
+                                float speed) {
+        namespace rules = pursuit::rules;
+        namespace text = pursuit::text;
+        const auto filled = [](std::string_view sentence,
+                               std::initializer_list<std::pair<std::string_view, string>> values) {
+            return text::fill(sentence, values);
+        };
+        const string who(label);
+        if (!vehicle.called)
+            return filled(text::incident_unreported, {{"label", who}, {"number", number}});
+        if (!vehicle.coming())
+            return filled(text::incident_arrived, {{"label", who}});
+        const float metres = vehicle.left(), seconds = std::ceil(metres / speed);
+        const bool far = metres >= rules::EN_ROUTE_kmFromM;
+        const int tenths = int(std::round(metres / 100));
+        const string distance =
+            far ? num(tenths / 10) + "." + num(tenths % 10) + " km"
+                : num(int(std::round(metres / rules::EN_ROUTE_roundM) * rules::EN_ROUTE_roundM)) + " m";
+        const bool minutes = seconds >= rules::EN_ROUTE_minutesFromS;
+        const string time = minutes
+                                ? filled(text::incident_minutes, {{"m", num(int(std::round(seconds / 60)))}})
+                                : filled(text::incident_seconds, {{"s", num(int(seconds))}});
+        return filled(text::incident_onTheWay, {{"label", who}, {"distance", distance}, {"time", time}});
+    }
+    // The accident's card (#incident, main.ts updateIncidentPanel): what to do, both calls and how each
+    // vehicle gets on, with the seconds left to call 119; the calls not made yet as buttons, the next taking
+    // Enter. Returns its bottom. `top`: below what stands over it, and no higher than the Web's.
+    float incidentCard(float top) {
+        namespace rules = pursuit::rules;
+        namespace text = pursuit::text;
+        const auto& scene = *game.accident;
+        const float width = std::min(rules::INCIDENT_width, w - rules::INCIDENT_margin);
+        const float padX = rules::PANEL_padX, padY = rules::PANEL_padY, textWidth = width - 2 * padX;
+        // The title's and the sentence's type and the buttons' height are the Mac's, as the guide's are.
+        constexpr float titleSize = 16, size = 13, buttonH = 34;
+        const float lineHeight = std::round(size * 1.5f), statusSize = rules::INCIDENT_STATUS_fontSize;
+        // Enter makes the call here: the Web's key opens its スマホ, where the number is dialled.
+        const auto lines =
+            Canvas::breakLines(text::fill(text::incident_text, {{"key", "Enter"}}), textWidth, size);
+        const bool chased = game.police.hitAndRun.has_value();
+        string status =
+            responderLine(scene.ambulance, text::incident_ambulance, "119", rules::RESPONDER_SPEED_ambulance);
+        if (scene.rescued)
+            status.clear();
+        if (!scene.ambulance.called)
+            status += text::fill(text::incident_left, {{"s", num(scene.secondsLeft(game.seconds))}});
+        // Not while the patrol car is after the driver: it neither comes to the scene nor has arrived there.
+        if (!chased && !scene.fled)
+            status += (status.empty() ? "" : "　") + responderLine(scene.police, text::incident_police, "110",
+                                                                   rules::RESPONDER_SPEED_police);
+        const bool calls = !scene.ambulance.called || !scene.police.called;
+        const float height = 2 * padY + titleSize * 1.5f + lineHeight * float(lines.size()) +
+                             rules::INCIDENT_STATUS_above + statusSize * 1.5f +
+                             (calls ? rules::INCIDENT_CALLS_above + buttonH : 0);
+        const Rect r{w * .5f - width / 2, std::max(top, rules::INCIDENT_top), width, height};
+        paint.rect(r, rules::INCIDENT_ground, rules::INCIDENT_groundAlpha, rules::PANEL_radius);
+        paint.border(r, rules::INCIDENT_edge, 1, rules::INCIDENT_border, rules::PANEL_radius);
+        const float x = r.x + padX;
+        float y = r.y + padY + titleSize;
+        paint.text(text::incident_title, x, y, titleSize, rules::INCIDENT_TITLE, Font::Strong, Start,
+                   textWidth);
+        y += titleSize * .5f;
+        for (const auto& line : lines) {
+            y += lineHeight;
+            paint.text(line, x, y - lineHeight * .3f, size, white, Font::Normal, Start, textWidth);
+        }
+        y += rules::INCIDENT_STATUS_above + statusSize * 1.5f;
+        paint.text(status, x, y - statusSize * .5f, statusSize, white, Font::Strong, Start, textWidth);
+        if (!calls)
+            return r.y + r.h;
+        y += rules::INCIDENT_CALLS_above;
+        const float half = (textWidth - rules::INCIDENT_CALLS_gap) / 2;
+        const auto call = [&](float at, const char* label, bool called, bool next, Action action) {
+            const Rect b{at, y, half, buttonH};
+            if (called)
+                idle(b, label);
+            else
+                button(b, label, action, next ? "ENTER" : "", next);
+        };
+        call(x, text::incident_call119, scene.ambulance.called, true, Action::Emergency);
+        call(x + half + rules::INCIDENT_CALLS_gap, text::incident_call110, scene.police.called,
+             scene.ambulance.called, Action::Police);
+        return r.y + r.h;
+    }
     // The pull-over guide (#stop-guide, pursuitScene.ts showGuide): its title, then each step, ✓ in green
     // when done, else ○ and the key that does it. `top`: below the pursuit chip, and no higher than the
     // Web's.
@@ -826,6 +913,8 @@ struct Overlay::Painter {
             paint.text(distance, r.x + r.w - 17, 89, 14, m.seconds ? yellow : dim, Font::Strong, End, 90);
             region(r, Action::Nav);
         }
+        // How far down the top middle is taken: the cards below stand under one another.
+        float below = 0;
         float noticeY = game.mission ? 125 : game.address.empty() ? 28 : 115;
         // 安全運転支援's band (navGuide.ts .nav-notice): the notice that matters most, under the board, or
         // where the board stands when nothing is guided (the Web's panel shows it then too). The line goes
@@ -842,7 +931,8 @@ struct Overlay::Painter {
         }
         // The pursuit chip (#pursuit-chip): its border flashing red and blue, under the notice. Why not at
         // the Web's 140 px: the Mac's notice stands there, and a call over it would hide the chip.
-        if (game.police.chase) {
+        // For the ひき逃げ's patrol car too (the Web says it in a toast alone).
+        if (game.police.chase || game.police.hitAndRun) {
             namespace rules = pursuit::rules;
             const string chip = pursuit::text::hud_pursuit;
             const float width = std::min(w - 430.f, 64.f + float(chip.size()) * 6.f);
@@ -851,11 +941,14 @@ struct Overlay::Painter {
             plate(r, 11, .9f);
             paint.border(r, blue ? rules::CHIP_BLUE : rules::CHIP_RED, 1, 2, 11);
             paint.text(chip, r.midX(), r.y + 26, 15, white, Font::Strong, Middle, width - 28);
+            below = r.y + r.h + 10;
         }
+        if (game.accident)
+            below = incidentCard(std::max(below, noticeY + 51)) + 10;
         if (!game.police.radioLines.empty())
             radioPanel(left);
         if (!game.police.guide.empty())
-            stopGuide(noticeY + 51 + 40 + 10);
+            stopGuide(std::max(below, noticeY + 51 + 40 + 10));
         stopDialogue();
         const float centerX = w * .5f;
         const float unit = std::min(121.f, (w - 550) / 4);
@@ -1681,28 +1774,17 @@ struct Overlay::Painter {
                    b.x + 34, b.y + 693, 13, dim, Font::Mono);
     }
     void ticket() {
-        const bool report = game.screen == Screen::Report;
         const auto r = box(588, 340);
-        panel(r, report ? "事故対応" : "放置車両確認標章", game.address, false);
+        panel(r, "放置車両確認標章", game.address, false);
         const auto x = r.x + 32, y = r.y;
-        if (report && game.accident) {
-            paint.text("車を停めました。ゲーム内で救急と警察に連絡してください。", x, y + 151, 15, white,
-                       Font::Normal);
-            paint.text("実際の電話は発信されません。", x, y + 189, 14, dim);
-            button({x, y + 237, 251, 60}, game.accident->medical ? "救急に連絡済み" : "救急に連絡",
-                   Action::Emergency, "", !game.accident->medical);
-            button({x + 272, y + 237, 251, 60}, game.accident->police ? "警察に連絡済み" : "警察に連絡",
-                   Action::Police, "", !game.accident->police);
-        } else {
-            const auto kind = game.penalty.value_or(law::Kind::parking);
-            const bool noStopping = kind == law::Kind::parkingNoStop;
-            paint.text(noStopping ? "駐停車禁止の場所です。" : "駐車禁止の場所です。", x, y + 156, 19, white,
-                       Font::Strong);
-            paint.text("出頭すると、違反点数が " + num(lawSpec(kind).points) + " 点加算されます。", x,
-                       y + 196, 15, dim);
-            button({x, y + 237, 251, 60}, "出頭する", Action::Appear);
-            button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
-        }
+        const auto kind = game.penalty.value_or(law::Kind::parking);
+        const bool noStopping = kind == law::Kind::parkingNoStop;
+        paint.text(noStopping ? "駐停車禁止の場所です。" : "駐車禁止の場所です。", x, y + 156, 19, white,
+                   Font::Strong);
+        paint.text("出頭すると、違反点数が " + num(lawSpec(kind).points) + " 点加算されます。", x, y + 196,
+                   15, dim);
+        button({x, y + 237, 251, 60}, "出頭する", Action::Appear);
+        button({x + 272, y + 237, 251, 60}, "放置違反金を納める", Action::Pay);
     }
     // How far a place is from the car, as 広域地図's lists and chosen line say it (placePicker.ts).
     string far(const atlas::Spot& place) const {
@@ -1951,7 +2033,6 @@ struct Overlay::Painter {
         case Screen::Notes:
             releaseNotes();
             break;
-        case Screen::Report:
         case Screen::Parking:
             ticket();
             break;

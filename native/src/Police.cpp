@@ -182,6 +182,7 @@ void Police::clear(Traffic& traffic, const char* reason) {
     stop.reset();
     // A story told is dropped with what follows it (the day ends or the game is reset under it).
     story.reset();
+    hitAndRun.reset();
     // The pull-over guide with the pursuit (pursuitDirector.ts showGuide(null) wherever it is dropped).
     guide.clear();
     identify.reset();
@@ -409,6 +410,63 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
     log("police_spawn_missed",
         {{"tries", tries}, {"streets", streets.size()}, {"durationUs", microsSince(began)}});
     return std::nullopt;
+}
+
+std::optional<int> Police::sendAfter(const World& world) {
+    // Why not spawnPatrol: its spot is drawn 250–450 m off and faces either way, and on one-way streets the
+    // way to the driver was 2.7 km for 353 m, so one standing at the scene was never caught in the 90 s. The
+    // Web's car drives straight from CHASE_FROM_M east and south, through whatever stands there.
+    const auto began = Clock::now();
+    const auto& roads = world.city.graph.roads;
+    const Point goal = world.user.focus();
+    const float from = std::hypot(CHASE_FROM_M, CHASE_FROM_M);
+    vector<std::pair<float, Middle>> streets;
+    for (const auto& mid : streetMiddles(world.city.graph, SPAWN_lengthM)) {
+        const float gap = distance(mid.p, goal);
+        if (gap > from && gap < SPAWN_nearM)
+            streets.emplace_back(gap, mid);
+    }
+    std::ranges::stable_sort(streets, {}, &std::pair<float, Middle>::first);
+    int tries = 0;
+    std::optional<Traffic::Driver> best;
+    const auto probeAt = [&](const Middle& mid, int sign) {
+        const auto& road = roads[size_t(mid.road)];
+        if (road.lanes(sign) == 0)
+            return;
+        const Point p = road.lanePoint(sign, sign > 0 ? mid.fromA : road.length() - mid.fromA);
+        const Point dir = road.direction(sign);
+        Traffic::Driver probe;
+        probe.pose.model = model(Kind::patrol);
+        probe.pose.p = p;
+        probe.pose.height = road.height(p) + road.pavementLift();
+        probe.pose.yaw = yawOf(dir);
+        if (!clearAt(world, p, dir, probe))
+            return;
+        ++tries;
+        const bool shorter =
+            planTo(world, probe, goal) && (!best || probe.guide.route.length() < best->guide.route.length());
+        if (shorter)
+            best = std::move(probe);
+    };
+    for (const auto& [gap, mid] : streets)
+        for (const int sign : {1, -1})
+            if (tries < sendProbes)
+                probeAt(mid, sign);
+    if (!best) {
+        log("police_spawn_missed",
+            {{"tries", tries}, {"streets", streets.size()}, {"durationUs", microsSince(began)}});
+        return std::nullopt;
+    }
+    const auto& pose = best->pose;
+    const int id = addCar(world, Kind::patrol, pose.p, pose.height, pose.yaw);
+    units.push_back({.car = id, .kind = Kind::patrol});
+    log("police_spawn", {{"unitId", id},
+                         {"unitKind", name(Kind::patrol)},
+                         {"x", pose.p.x},
+                         {"z", pose.p.z},
+                         {"gapM", distance(pose.p, goal)},
+                         {"durationUs", microsSince(began)}});
+    return id;
 }
 
 std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights,

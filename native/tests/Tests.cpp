@@ -6230,6 +6230,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // 事故対応 and ひき逃げ alone, for working on them.
+    if (option == "--check-hit-and-run") {
+        checkHitAndRun(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The police's checks alone (the rules, the units, the pursuit and the stop), for working on them.
     if (option == "--check-pursuit") {
         checkPursuit(catalog);
@@ -6308,6 +6314,7 @@ int main(int argc, char** argv) try {
     checkRainRate();
     checkRainGlass();
     checkPursuit(catalog);
+    checkHitAndRun(catalog);
     checkStageThree(catalog);
     checkOrbis(catalog);
     checkGlassWiring(catalog);

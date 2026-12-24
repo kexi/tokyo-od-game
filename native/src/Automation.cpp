@@ -25,10 +25,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",   "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics", "dayEnd",
-                                   "review", "ticket",   "arrest"};
+constexpr const char* screens[] = {"title",     "road",   "paused",   "settings", "map",
+                                   "locations", "phone",  "help",     "credits",  "parking",
+                                   "record",    "replay", "startMap", "wideMap",  "notes",
+                                   "graphics",  "dayEnd", "review",   "ticket",   "arrest"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1362,6 +1362,42 @@ Json checkpointState(const Game& g) {
              {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
             {"inside", c->site.contains(g.driver.car.p)}};
 }
+// The accident (Game::accident, Emergency.hpp): the seconds left to call 119 (held: a jump put the player far
+// off), whether 119 and 110 are called, whether the driver left (ひき逃げ), how far the player is from the
+// scene, each called vehicle's way in and the ひき逃げ's chase; null when none.
+Json incidentState(const Game& g) {
+    if (!g.accident)
+        return nullptr;
+    const auto& scene = *g.accident;
+    const auto geoAt = [&](Point p, float up) {
+        const auto geo = unproject(p);
+        return Json{{"lat", geo.lat}, {"lon", geo.lon}, {"h", up}};
+    };
+    const auto way = [&](const Responder& vehicle) -> Json {
+        if (!vehicle.shown())
+            return nullptr;
+        return {{"arrived", vehicle.arrivedAt.has_value()},
+                {"leftM", rounded(vehicle.left())},
+                {"x", rounded(vehicle.pose.p.x)},
+                {"z", rounded(vehicle.pose.p.z)}};
+    };
+    const auto& h = g.police.hitAndRun;
+    const Json chase = h ? Json{{"unitId", h->unit ? Json(h->unit) : Json(nullptr)},
+                                {"closeS", rounded(h->closeFor)},
+                                {"elapsedS", rounded(g.seconds - h->startedAt)}}
+                         : Json(nullptr);
+    return {{"secondsLeft", scene.ambulance.called ? Json(nullptr) : Json(scene.secondsLeft(g.seconds))},
+            {"held", scene.awaySince.has_value()},
+            {"medical", scene.ambulance.called},
+            {"police", scene.police.called},
+            {"fled", scene.fled},
+            {"rescued", scene.rescued},
+            {"gapM", rounded(distance(g.position(), scene.at))},
+            {"at", geoAt(scene.at, 0)},
+            {"ambulance", way(scene.ambulance)},
+            {"patrol", way(scene.police)},
+            {"chase", chase}};
+}
 // The story told (Police::Story): its kind, the panel shown (0 first) of how many, its picture and caption,
 // and how far through the panel it is (0–1), or null.
 Json storyState(const Game& g) {
@@ -1788,6 +1824,7 @@ Json Automation::state() const {
               {"horn", keys.horn},
               {"run", keys.run}}},
             {"accident", bool(g.accident)},
+            {"incident", incidentState(g)},
             {"tripCount", g.record.trips},
             {"score", g.record.score},
             {"points", g.record.points},
@@ -2436,7 +2473,7 @@ Json Automation::execute(const Json& request) {
         g.relocation = destination;
         g.didMove = false;
         g.keys = {};
-        g.accident.reset();
+        g.closeIncident();
         g.changeCity(*next, true, isSpot ? Match{} : choice);
         city = std::move(next);
         scene.reset();

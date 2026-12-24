@@ -1013,7 +1013,7 @@
       "minimum": 0
     },
     "later": {
-      "description": "arrest_shown: the driver was named after a getaway (arrest.taglineLater), not caught there and then.",
+      "description": "arrest_shown, incident_arrested: the driver was named after a getaway (arrest.taglineLater), not caught there and then.",
       "type": "boolean"
     },
     "issues": {
@@ -1033,9 +1033,31 @@
       "enum": ["patrol", "unmarked", "shirobai"]
     },
     "gapM": {
-      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put.",
+      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put; hit_and_run, incident_jump: from the player to the accident's scene; incident_arrived: from where the vehicle stands to it.",
       "type": "number",
       "minimum": 0
+    },
+    "service": {
+      "description": "incident_called, incident_arrived: who was called to the accident (119 or 110).",
+      "enum": ["ambulance", "police"]
+    },
+    "jumpM": {
+      "description": "incident_jump: how far the step was that put the player away from the accident's scene (a 移動, 復帰 or a new start).",
+      "type": "number",
+      "minimum": 0
+    },
+    "heldS": {
+      "description": "incident_resumed: seconds the 119 deadline was held while the player was away by a jump.",
+      "type": "number",
+      "minimum": 0
+    },
+    "chased": {
+      "description": "hit_and_run: a patrol car comes after the driver (not with the police off, whose violations are caught as committed, nor with the rules off).",
+      "type": "boolean"
+    },
+    "reported": {
+      "description": "incident_closed: 110 was called (or a bystander told the police).",
+      "type": "boolean"
     },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
@@ -2952,6 +2974,98 @@
         }
       },
       "required": ["later", "points"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["x", "z"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_jump"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["jumpM", "gapM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_resumed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["heldS"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_called"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["service", "length", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_arrived"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["service", "gapM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_closed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["fled", "reported"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["hit_and_run"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts).",
+          "enum": ["left", "overdue"]
+        }
+      },
+      "required": ["reason", "gapM", "chased"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_arrested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["later", "ticketIds"]
     },
     {
       "properties": {

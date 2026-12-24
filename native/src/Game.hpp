@@ -3,6 +3,7 @@
 #include "Cabin.hpp"
 #include "Clock.hpp"
 #include "DeckHold.hpp"
+#include "Emergency.hpp"
 #include "ExpresswayWarp.hpp"
 #include "Graphics.hpp"
 #include "Ground.hpp"
@@ -135,7 +136,6 @@ enum class Screen {
     Help,
     Credits,
     Parking,
-    Report,
     Record,
     Replay,
     StartMap,
@@ -355,11 +355,6 @@ string noticeDistance(float metres);
 // How far `route` (Graph::follow's, with nothing guided) goes before its first junction where it turns by
 // more than FOLLOW_MAX_TURN: navAhead.ts roadAhead stops following there, the street having ended in a turn.
 float followedReach(const Graph& graph, const Route& route);
-struct Call {
-    bool medical = false, police = false;
-    float wait = 0;
-    Point location{};
-};
 struct Environment {
     Weather weather;
     vector<BusLocation> buses;
@@ -437,7 +432,9 @@ struct Game {
     Police police;
     Guidance guide;
     std::optional<Mission> mission;
-    std::optional<Call> accident;
+    // Someone hurt by the player's car, from the blow until the ambulance and the police are done with the
+    // scene (Emergency.hpp); the road stays under the driver's hands meanwhile.
+    std::optional<Incident> accident;
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
     // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
     std::optional<float> tideOverride;
@@ -768,6 +765,11 @@ struct Game {
     // The post at the end of the day (traffic.ts deliverNotices): the 出頭通知書 turn their records caught,
     // their points and 反則金 counted (violation_cited via post). The records it delivered.
     vector<int> deliverNotices();
+    // 119 or 110 called for the accident (emergency.ts dispatch): the vehicle drives in. False with none, or
+    // called already.
+    bool callService(Incident::Service service);
+    // The accident over: whoever still lies there is let go, incident_closed logged (emergency.ts close).
+    void closeIncident();
     // Books a violation and stamps its name (main.ts book): committed, and cited at once by `by` while the
     // police are off; with them on, an accident's is caught by the accident and the rest are left to the
     // units that see them (Police::booked). The record's id, 0 when none was made.
@@ -870,7 +872,7 @@ struct Game {
     // The car put where `arrival` says for `place`, held on a deck unless `hold` is off; logged when a
     // 移動 is under way.
     void land(const Place& place, const Arrival& arrival, bool hold = true);
-    // R and the respawn after an accident (main.ts placeOnStreet): a car on a deck back into the deck's
+    // R (main.ts placeOnStreet): a car on a deck back into the deck's
     // left lane, the way it runs, held; else the nearest street.
     void replaceOnRoad();
     double pendingTicks = 0;
@@ -985,6 +987,12 @@ struct Game {
     std::map<string, float> violations;
     std::deque<Frame> replay;
     void tick(float dt);
+    // The accident (Emergency.cpp, emergency.ts): someone struck, the step of it with the traffic's, a called
+    // vehicle one step on its way in, and the driver gone without calling 119 (`left`: by the distance).
+    void startIncident(int victim);
+    void updateIncident(float dt);
+    void driveResponder(Incident::Service service, float dt);
+    void flee(bool left, float gap);
     void rainOnGlass();
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);

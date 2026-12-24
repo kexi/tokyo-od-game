@@ -209,6 +209,8 @@ struct WalkerPose {
     int walk = -1;
     float lean = 0;
     bool writing = false;
+    // Knocked down by the car (Traffic::Pedestrian::hurt): 0 standing to 1 lying.
+    float fallen = 0;
 };
 // A model the game puts down whole (the 検問's cones, bar, board and lamps): its matrix, and the tint and
 // lights an Object carries (a lamp's glow in lights.x, Drive.metal PropLampX).

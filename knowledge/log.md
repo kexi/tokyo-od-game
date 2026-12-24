@@ -1,5 +1,9 @@
 # Directory Update Log
 
+## 2026-12-25
+
+- **Update**: [Mac 版の警察](mac-police.md)（③ B9）。事故対応を非モーダルにし（Emergency.cpp）、救急車とパトカーが道をたどって来るようにして、60 秒・80 m のひき逃げを追跡と逮捕につないだ。ひき逃げのパトカーは、巡回車の出現をそのまま使うと一方通行で経路が 2.7 km になって追いつけなかったので、近い道から経路の短いものを選んで出す。全バッチのまとめを末尾に足した。
+
 ## 2026-12-24
 
 - **Update**: [Mac 版の警察](mac-police.md)（③ B8）。物語パネル（PoliceStory.cpp・StoryArt.cpp・Overlay の storyPanel）と、ひき逃げの逮捕画面（Screen::Arrest）。計画の「native に一日の終わりが無い」は ② で解消していたので、逮捕と後日の逮捕は Web と同じく 1 日の終わりへつないだ。

@@ -197,7 +197,9 @@ int Game::enter(const Ticket& ticket, float cooldown, std::optional<float> incid
     return id;
 }
 int Game::commit(const Ticket& ticket, float cooldown, std::optional<float> incidentMps) {
-    if (!prefs.rules || inTaxi() || ticket.name.empty())
+    // A passenger commits nothing by the ride, but leaving the scene in a taxi is ひき逃げ all the same.
+    const bool passenger = inTaxi() && ticket.kind != law::Kind::hitAndRun;
+    if (!prefs.rules || passenger || ticket.name.empty())
         return 0;
     const string key = lawKey(ticket.kind);
     if (violations.contains(key) && seconds - violations.at(key) < cooldown)
@@ -1484,10 +1486,11 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
     if (!person)
         return;
     const int injury = book(injuryTicket(victim * 3.6f), cooldown, own, Ticket::Detector::Accident);
-    // In a pursuit: 過失運転致傷 or 危険運転致傷 (pursuitDirector.ts onInjury), and no accident report. Why
-    // not the report: it is modal here (Screen::Report stops the tick), so the pursuit could never end as
-    // the crash it is; the car stands where the blow stopped it (contacts halts it) and the chase ends so.
+    // In a pursuit: 過失運転致傷 or 危険運転致傷 (pursuitDirector.ts onInjury), and no accident to report:
+    // the police are there. The car stands where the blow stopped it (contacts halts it) and the chase ends
+    // as the crash it is.
     if (police.chase) {
+        traffic.knockDown(hit->id, false);
         vector<int> records;
         for (const int id : {careless, injury})
             if (id)
@@ -1496,11 +1499,9 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
         automatic = false;
         return;
     }
-    accident = Call{false, false, 0, car.p};
+    startIncident(hit->id);
     automatic = false;
     driver.hazards = true;
-    previous = Screen::Road;
-    setScreen(Screen::Report);
 }
 
 void Game::contacts(const Pose& before) {
@@ -1518,8 +1519,8 @@ void Game::contacts(const Pose& before) {
             return;
         const bool participant = hit && (!wall || hit->patch.fraction < wall->fraction);
         if (participant && hit->person) {
-            // Pedestrians stop the simulation for the existing incident
-            // workflow. They are never projected away by the vehicle solver.
+            // Pedestrians stop the car and lie where they were struck. They are
+            // never projected away by the vehicle solver.
             const auto& person = traffic.people[*hit->index];
             const auto v = driver.velocity() + left(hit->patch.arm) * driver.yawRate;
             const auto relative = v - unit(person.end - person.start) * hit->speed;
@@ -1693,18 +1694,11 @@ void Game::tick(float dt) {
     seconds = float(double(++ticks) / frequency);
     noticeTime = std::max(0.f, noticeTime - dt);
     timeHorn(dt);
-    if (accident && accident->wait > 0) {
-        accident->wait -= dt;
-        if (accident->wait <= 0) {
-            accident.reset();
-            say("救護が完了しました");
-            replaceOnRoad();
-        }
-    } else if (police.holdCar())
-        // Stopped at the roadside for the police (pursuitDirector.ts holdCar), as the accident's wait holds
-        // it: nothing the keys do moves it until the stop is over. Why at once for a story that begins on the
-        // move (after an identification) and not on the handbrake as the Web's: the panel covers the road, so
-        // the car would slide, unseen and unsteered, into whatever is ahead (knowledge/mac-police.md).
+    if (police.holdCar())
+        // Stopped at the roadside for the police (pursuitDirector.ts holdCar): nothing the keys do moves it
+        // until the stop is over. Why at once for a story that begins on the move (after an identification)
+        // and not on the handbrake as the Web's: the panel covers the road, so the car would slide, unseen
+        // and unsteered, into whatever is ahead (knowledge/mac-police.md).
         driver.halt();
     else
         movement(dt);
@@ -1722,8 +1716,8 @@ void Game::tick(float dt) {
     // The police units drive with the town's traffic off too (Traffic::tick's ambient): their cars are in
     // its pool, and only the town's cars and people wait for 車・歩行者.
     // A story told runs on the same step (Police::direct): it would otherwise hold the car for good with the
-    // police off and no unit left (the API's story).
-    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial() || police.story;
+    // police off and no unit left (the API's story). So does an accident (updateIncident).
+    const bool flows = prefs.traffic || police.enabled || traffic.hasOfficial() || police.story || accident;
     // Nothing flows, nothing to catch up: a car put down after a minute stood still would otherwise take
     // the whole minute as its first step (and jump, or count it as standing).
     flowTime = flows ? flowTime + dt : 0;
@@ -1734,6 +1728,7 @@ void Game::tick(float dt) {
                      prefs.rain(environment.weather), prefs.traffic);
         // The pursuit on the same step as the units it reads: its stages count the traffic's seconds.
         police.direct(*this, flowTime);
+        updateIncident(flowTime);
         flowTime = 0;
     }
     // By the tick, not the frame: a recorded run turns them the same whatever its frames.
@@ -1929,23 +1924,15 @@ Frame Game::frame() const {
         return recorded;
     }
     Frame result = view();
-    if (prefs.traffic || traffic.hasOfficial())
+    if (prefs.traffic || traffic.hasOfficial() || accident)
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);
     police.render(result, *this);
-    const float y = walking ? footHeight(position()) : result.car.height;
-    if (accident && accident->wait > 0) {
-        for (int side : {-1, 1}) {
-            Pose emergency;
-            emergency.model = side == 1 ? "ambulance" : "police_patrol";
-            emergency.p = accident->location + direction() * (side * (9.f + accident->wait * 1.8f));
-            emergency.yaw = driver.car.yaw + (side > 0 ? pi : 0);
-            emergency.height = city->roadHeight(emergency.p, y);
-            emergency.lights.x = 1;
-            result.traffic.push_back(emergency);
-        }
-    }
+    if (accident)
+        for (const auto* vehicle : {&accident->ambulance, &accident->police})
+            if (vehicle->shown())
+                result.traffic.push_back(Traffic::emergencyLit(vehicle->pose, result));
     for (const auto& plan : city->entrances) {
         if (!plan.gate)
             continue;
