@@ -1,5 +1,10 @@
 # Directory Update Log
 
+## 2026-12-25
+
+- **Update**: [車の旋回、制動、接地と衝突を検証する](vehicle-physics.md) の「眠った車体の速さ」に、直し足りなかった所を追加（坂で止まった車へ人が歩いて当たると、事故とケガの違反になっていた）。
+- **Update**: [自動運転の復帰と他の交通](autopilot-recovery.md) に「急な下りのブレーキ」を追加（「止まれ」のまま進み、人に触れていた原因と、坂の引く力を足して早めに踏む直し、前後の計測）。
+
 ## 2026-12-24
 
 - **Update**: [Mac 版の警察](mac-police.md)（③ B8）。物語パネル（PoliceStory.cpp・StoryArt.cpp・Overlay の storyPanel）と、ひき逃げの逮捕画面（Screen::Arrest）。計画の「native に一日の終わりが無い」は ② で解消していたので、逮捕と後日の逮捕は Web と同じく 1 日の終わりへつないだ。

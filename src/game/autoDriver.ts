@@ -1,6 +1,7 @@
 import { Vector3 } from "../gpu/math";
 import { MAX_STEER, steerLimit, WHEELBASE, type DriveInput } from "../physics/vehicle";
 import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange";
+import rules from "../physics/vehicleRules.json";
 import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
@@ -174,6 +175,11 @@ export type DriveWorld = {
    */
   isClear?: (x: number, z: number, yaw: number) => boolean;
   /**
+   * Height of the ground (or the deck) at (x, z) beside the height `nearY`, null where it is not known.
+   * Absent: the car takes every road for level.
+   */
+  groundAt?: (x: number, z: number, nearY: number) => number | null;
+  /**
    * 緊急自動車 in an emergency (赤色の警光灯・サイレン): may go on at a red signal after slowing
    * to make sure it is safe (第39条第2項), so it creeps through instead of waiting.
    */
@@ -197,6 +203,15 @@ const CLIMB_MOST = 0.35;
 const BRAKE = 4.5;
 /** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
 const SLOWING_MPS2 = 2.5;
+/** A road falling by less than this (m per m) is braked on as a level one: the ground's own unevenness. */
+const LEVEL_FALL = 0.02;
+/** The steepest fall it brakes for: more is a step in the ground data (a wall's foot), not a road. */
+const STEEPEST_FALL = 0.4;
+/** How far apart (m) the ground ahead is asked, each beside the last: a deck's stays its own. */
+const FALL_STEP_M = 4;
+const FALL_LOOK_M = 40;
+/** At most this share of a planned slowing is given up for the slope's pull. */
+const EASED_MOST = 0.6;
 const TURN_SPEED = 4.2; // m/s (15 km/h) through left/right turns
 /** On a street, the curvature windows bendSpeedAhead reads start this far behind the car (m). */
 const STREET_BEND_BEHIND = 15;
@@ -206,6 +221,13 @@ const RAIL_START_MARGIN_S = 4;
 const OFF_ROUTE = 14; // m from the route (bumped, spun): plan again from where the car is
 // Throttle that balances the chassis' linear damping at a speed (0.12·m·v / engine force).
 const DRAG_THROTTLE = 0.029;
+/** The ground under the car is asked this far (m) before and behind its middle. */
+const AXLE_M = WHEELBASE / 2;
+/** The pull (m/s²) along a road falling by `fall` metres a metre. */
+const pullOf = (fall: number) => {
+  const over = Math.max(0, Math.min(STEEPEST_FALL, fall) - LEVEL_FALL);
+  return (rules.gravity * over) / Math.hypot(1, over);
+};
 const HOLD: DriveInput = { throttle: 0, brake: 1, steer: 0, handbrake: false, brakeOnly: true };
 const DEG = Math.PI / 180;
 /** Off its lane: further than this from the path, or turned further than MISALIGNED from it. */
@@ -1063,14 +1085,16 @@ export class AutoDriver {
       this.startPlanning(world, route, why);
       return out(HOLD);
     }
+    this.feelSlope(world, route);
     const remaining = route.length - this.at;
     const isAtEnd = remaining < 1;
     const cruise = isAtEnd ? 0 : this.cruise(route);
     // Ease to a stop at the kerb at the end of the route.
-    let want = Math.min(cruise, Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, remaining - 0.5)));
+    let want = Math.min(cruise, Math.sqrt(2 * this.eased(BRAKE * 0.6) * Math.max(0, remaining - 0.5)));
     want = Math.min(want, this.lookAtWalls(route, world, dt));
     const block = this.blockAhead(route, world, dt);
-    if (block < Infinity) want = Math.min(want, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, block - STOP_GAP)));
+    if (block < Infinity)
+      want = Math.min(want, Math.sqrt(2 * this.eased(BRAKE * 0.7) * Math.max(0, block - STOP_GAP)));
     want = Math.min(want, this.traffic(route, world, dt));
     // Through a red as an emergency vehicle: slowly enough to stop for anyone crossing.
     if (this.creep) want = Math.min(want, EMERGENCY_CREEP_KMH / 3.6);
@@ -1133,19 +1157,70 @@ export class AutoDriver {
   /** How long it has hardly been moving though it wants to (s). */
   private hardlyFor = 0;
 
+  /**
+   * How hard the slope pulls the car on (m/s², 0 on the level and uphill): under it, and over the stretch
+   * it would stop on. Why (西新宿, 2026-12): the brake below goes by the speed alone, and at a corner
+   * falling by 0.3 it only held the car at 1.1 m/s: told to stop, it rolled on into someone crossing.
+   */
+  private feelSlope(world: DriveWorld, route: Route): void {
+    const groundAt = world.groundAt;
+    if (!groundAt) return;
+    const { x, y, z } = this.position;
+    const f = this.heading();
+    const rear = groundAt(x - f.x * AXLE_M, z - f.z * AXLE_M, y);
+    const front = groundAt(x + f.x * AXLE_M, z + f.z * AXLE_M, y);
+    this.pullHere = rear === null || front === null ? 0 : pullOf((rear - front) / (2 * AXLE_M));
+    // The stretch ahead is asked again every metre: it is up to ten looks at the ground.
+    const isLooked = this.slopeRoute === route && Math.abs(this.at - this.slopeAt) < 1;
+    if (isLooked) return;
+    this.slopeRoute = route;
+    this.slopeAt = this.at;
+    const reach = Math.min(FALL_LOOK_M, 2 * FALL_STEP_M + (this.speed * this.speed) / (2 * SLOWING_MPS2));
+    const end = Math.min(route.length, this.at + reach);
+    this.pullAhead = 0;
+    const own = groundAt(x, z, y);
+    if (own === null) return;
+    let last = own;
+    let to = this.at;
+    while (to < end) {
+      const p = this.pathAt(route, Math.min(end, to + FALL_STEP_M));
+      const next = groundAt(p.x, p.z, last);
+      if (next === null) break;
+      last = next;
+      to = Math.min(end, to + FALL_STEP_M);
+    }
+    if (to > this.at) this.pullAhead = pullOf((own - last) / (to - this.at));
+  }
+  private pullHere = 0;
+  private pullAhead = 0;
+  private slopeRoute: Route | null = null;
+  private slopeAt = 0;
+
+  /**
+   * A planned slowing (m/s²), less downhill, so the car starts to brake sooner. Why only half the pull: the
+   * pedal makes up for all of it (pedals), which on a dry road it has the brakes for.
+   */
+  private eased(slowing: number): number {
+    return Math.max(slowing * (1 - EASED_MOST), slowing - this.pullAhead / 2);
+  }
+
   /** Accelerator or brake toward the wanted speed; at a standstill, hold the brake. */
   private pedals(want: number, steer: number): DriveInput {
     const v = this.speed;
     if (want < 0.15 && v < 0.8) return { ...HOLD, steer };
     const err = want - v;
+    // Downhill the brake holds the slope's pull as well, coming on over the first 0.5 m/s too fast. Why not
+    // at or under the wanted speed too: the car would pull off downhill more slowly than it did.
+    const holding = Math.min(1, Math.max(0, -err / 0.5)) * (this.pullHere / rules.brakeCar);
     if (err > -0.5) {
+      if (holding > 0) return { throttle: 0, brake: holding, steer, handbrake: false, brakeOnly: true };
       // Capped at a gentle ACCEL (m·a / engine force on top of the drag).
       const cap = DRAG_THROTTLE * v + (ACCEL * 1250) / 5200;
       const level = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
       const throttle = Math.min(1, level + this.climb);
       return { throttle, brake: 0, steer, handbrake: false, brakeOnly: true };
     }
-    const brake = Math.min(1, Math.max(0.05, -err * 0.3));
+    const brake = Math.min(1, Math.max(0.05, -err * 0.3) + holding);
     return { throttle: 0, brake, steer, handbrake: false, brakeOnly: true };
   }
 
@@ -1166,7 +1241,10 @@ export class AutoDriver {
       // …nor faster than it can still steer round it: the lock lessens with speed (steerLimit).
       const vTurn = isTight ? Math.min(TURN_SPEED, vRadius, steerableSpeed(c.radius)) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
-      v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
+      v = Math.min(
+        v,
+        Math.sqrt(vCorner * vCorner + 2 * this.eased(SLOWING_MPS2) * Math.max(0, c.from - this.at)),
+      );
     }
     // Curves of the driven path, the expressway's and the streets' (both bend in many small kinks,
     // no corner of drivePath's: the chunks, and GSI's centrelines since they are drawn as a curve,
@@ -1188,7 +1266,7 @@ export class AutoDriver {
     if (next && !isRounded) {
       const d = Math.max(0, next.at - this.at - 6);
       const vTurn = next.turn === "slightLeft" || next.turn === "slightRight" ? 7 : TURN_SPEED;
-      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * SLOWING_MPS2 * d));
+      v = Math.min(v, Math.sqrt(vTurn * vTurn + 2 * this.eased(SLOWING_MPS2) * d));
     }
     return v;
   }
@@ -2040,7 +2118,7 @@ export class AutoDriver {
     // Front bumper a metre short of route distance `at`.
     const stopBefore = (at: number) => {
       const d = at - BOX_SHORT_M - front;
-      cap = Math.min(cap, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, d)));
+      cap = Math.min(cap, Math.sqrt(2 * this.eased(BRAKE * 0.7) * Math.max(0, d)));
     };
     const zones: Array<{ start: number; end: number }> = [];
     const list = streetJunctionsAhead(route, world, this.at - BOX_BEHIND_M, this.at + BOX_AHEAD_M);
@@ -2089,7 +2167,7 @@ export class AutoDriver {
       if (yieldTo.priority)
         cap = Math.min(
           cap,
-          Math.sqrt(SLOW * SLOW + 2 * SLOWING_MPS2 * Math.max(0, j.at - j.half - front - 1)),
+          Math.sqrt(SLOW * SLOW + 2 * this.eased(SLOWING_MPS2) * Math.max(0, j.at - j.half - front - 1)),
         );
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
@@ -2118,7 +2196,7 @@ export class AutoDriver {
     const toEnd = (route.stepStart[k + 1] ?? route.length) - this.at;
     const v2 = this.speed * this.speed;
     const stopAt = stepSingleFile(this.singleFile, runEntries(book.runs, here, toEnd, steps), {
-      reach: Math.max(SINGLE_FILE_LOOK_M, OWN_HALF + v2 / (2 * SINGLE_FILE_SLOWING) + 10),
+      reach: Math.max(SINGLE_FILE_LOOK_M, OWN_HALF + v2 / (2 * this.eased(SINGLE_FILE_SLOWING)) + 10),
       now: book.now(),
       isGoingOn: (joined) => {
         if (world.isEmergency) return true;
@@ -2134,7 +2212,7 @@ export class AutoDriver {
     });
     if (stopAt === null) return Infinity;
     const d = stopAt - BOX_SHORT_M - OWN_HALF;
-    return Math.sqrt(2 * SINGLE_FILE_SLOWING * Math.max(0, d));
+    return Math.sqrt(2 * this.eased(SINGLE_FILE_SLOWING) * Math.max(0, d));
   }
 
   /** The speed that keeps to 第38条 at the crosswalks ahead (crosswalkKeeper.ts). */
@@ -2506,7 +2584,7 @@ export class AutoDriver {
     const first = walls.past[0];
     if (!first) return Infinity;
     const toIt = Math.max(0, first.at - WALL_SWING_M / 2 - this.at);
-    return Math.sqrt(TURN_SPEED * TURN_SPEED + 2 * SLOWING_MPS2 * toIt);
+    return Math.sqrt(TURN_SPEED * TURN_SPEED + 2 * this.eased(SLOWING_MPS2) * toIt);
   }
 
   /** The least shift beside the path (m, + left) with the car's body clear at route distance `d`; 0: none needed, or none found. */
