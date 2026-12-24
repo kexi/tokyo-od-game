@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <random>
 
@@ -284,7 +285,12 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // its axis as a one-way one of four with yellow lines (edges 12667 to 12671 into 12659), whose lane 1, the
 // one wanted at the lines' end, lies over the avenue's rightmost lane: the lanes held that lane 64.7 m with a
 // left turn ahead, and were booked when driven at 10.3 km/h, until the check took every hold of the right
-// lane off a yellow line as none (Route::rightHeld; the b9 review after 28c84982).
+// lane off a yellow line as none (Route::rightHeld; the b9 review after 28c84982). From 銀座四丁目 at 7:46 on
+// a Monday (the 137th random trip there), the route turns left 26 m past where a 優先通行帯 in force on a
+// piece 25 m wide (edge 4324) goes on as one 18 m wide whose kerb lane starts over its lane 1: the move back
+// into the kerb lanes for 左折の準備 crossed the wide piece's line and back at the joint, booked as
+// 進路変更の 合図なし with the left indicator on, until that move was carried by where the lanes lie (b10's
+// fourth review).
 struct FixedTrip {
     const char* name;
     const char* start;
@@ -292,7 +298,11 @@ struct FixedTrip {
     bool laneBlocked;
     // The 進路変更禁止 bookings it comes to; none for anything else.
     int laneChanges;
+    // The hour (a Monday's) its rules and clock are read at, whatever hour the run is at; none: the run's.
+    std::optional<float> hour = std::nullopt;
 };
+// 7:46, within the 7:00–9:30 rows of the 優先通行帯 at 築地六丁目.
+constexpr float rushHourAt = 7 + 46.f / 60;
 constexpr FixedTrip fixedTrips[] = {
     {"akihabara-5455", "秋葉原駅", 35.69493780267928, 139.77749833502816, 72.14, 35.69514105515191,
      139.77874542301072, false, 0},
@@ -310,6 +320,8 @@ constexpr FixedTrip fixedTrips[] = {
      35.6939454821437, 139.78057826070844, false, 0},
     {"nishishinjuku-12667", "西新宿・都庁前", 35.682216422771845, 139.68895934470984, 324.6509210350673,
      35.68955487444871, 139.69642352328881, false, 0},
+    {"tsukiji-4324", "銀座四丁目", 35.667576627737965, 139.76723695137085, 226.38, 35.66660604409324,
+     139.77506272536144, false, 0, rushHourAt},
 };
 } // namespace
 
@@ -441,7 +453,8 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
             continue;
         }
         // The rules of `hour` (prefs.clock and the city's rulesAt alike), 13:00 when none is given.
-        const int minutes = hour ? int(std::lround(*hour * 60)) : 780;
+        const auto minutesOf = [](std::optional<float> at) { return at ? int(std::lround(*at * 60)) : 780; };
+        const int minutes = minutesOf(hour);
         const City city(catalog, place.p, std::move(data), minutes, 1);
         const auto& graph = city.graph;
         vector<int> usable;
@@ -503,8 +516,17 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 continue;
             const Point p = project(fixed.lon, fixed.lat), goal = project(fixed.goalLon, fixed.goalLat);
             const Point dir = heading(float((180. - fixed.bearing) * rad));
+            // A trip of its own hour is driven on the departure's streets built for that hour. Why not skip
+            // it at other hours: its rows hold at that hour alone, and the run at 13:00 is the one every
+            // change is checked with.
+            const auto tripHour = fixed.hour ? fixed.hour : hour;
+            const bool isOwnHour = minutesOf(tripHour) != minutes;
+            std::unique_ptr<City> own;
+            if (isOwnHour)
+                own = std::make_unique<City>(catalog, place.p, stream.load(place.p), minutesOf(tripHour), 1);
+            const City& tripCity = own ? *own : city;
             for (const auto& weather : weathers) {
-                const auto run = drive(catalog, city, p, dir, goal, weather.setting, hour);
+                const auto run = drive(catalog, tripCity, p, dir, goal, weather.setting, tripHour);
                 const string trip = string("the fixed trip ") + fixed.name;
                 require(run.started, (trip + " is planned").c_str());
                 ++fixedRuns;

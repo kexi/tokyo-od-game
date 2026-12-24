@@ -517,6 +517,36 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         for (size_t j = 0; j < n; ++j)
             want[j] = offBus[j] ? 1 : want[j];
     }
+    // Back off a bus lane for 左折の準備 (within LEFT_TURN_PREP_M of the left turn, `leftSoon`): the kerb
+    // lane of the piece the turn is made from, carried back to each piece before by where it lies
+    // (carryLane), and eased across their joints by where it lies too (`byNumber`), as the move into the
+    // right lane before a turn to the right is (`preparing`). Why not each piece's kerb lane by its number,
+    // as drivePath.ts laneFor: where a piece 25 m wide goes on as one 18 m wide whose kerb lane starts over
+    // its lane 1 (築地六丁目, edge 4324 into 4325, 7:46), the move from lane 1 into the wide piece's kerb
+    // lane crossed its line and the joint's curve into the narrow kerb lane crossed it back, booked
+    // 進路変更の合図なし with the left indicator on (check-mac-trips 137 and 139 from the second departure,
+    // b10's fourth review). Why only after a piece kept off a bus lane: elsewhere the plan is drivePath.ts's,
+    // kerb lane to kerb lane by its number, and the same trips at 13:00 (no bus lane in force there) were
+    // booked for nothing.
+    vector<char> returning(n, 0);
+    for (size_t t = 0; keepsOutOfBus && t < n; ++t) {
+        const bool isLeftNode = turnAt[t] && preparesLeft(turnAt[t]->turn);
+        if (!isLeftNode)
+            continue;
+        size_t from = t;
+        while (from > 0 && !turnAt[from - 1] && samples[t].s - samples[from - 1].s < law::busLeftTurnPrepM)
+            --from;
+        const bool isOffBusBefore = from > 0 && offBus[from - 1] && !turnAt[from - 1];
+        if (!isOffBusBefore)
+            continue;
+        for (size_t j = from; j <= t; ++j) {
+            const bool isKerb = want[j] == 0 && !offBus[j] && !samples[j].banned && !keptOffBus[j];
+            if (!isKerb)
+                continue;
+            want[j] = carryLane(0, t, j);
+            returning[j] = 1;
+        }
+    }
     const bool busOnly = leftmostTo.has_value();
     // The fallback is drawn from the kerb lane, but from the car's lane where it sets off already off a bus
     // lane (a fallback planned again on the way, in lane 1): from the kerb lane the path would move back and
@@ -797,7 +827,8 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // carriageway into an undivided one was booked so before, book none).
     const auto byNumber = [&](size_t j) {
         const bool joint = samples[j].step != samples[j - 1].step;
-        const bool getsReady = preparing[j - 1] && preparing[j] && !held[j - 1] && !held[j];
+        const bool isCarried = (preparing[j - 1] && preparing[j]) || (returning[j - 1] && returning[j]);
+        const bool getsReady = isCarried && !held[j - 1] && !held[j];
         return joint && !getsReady;
     };
     // Into, along and out of a stretch, where the held lanes lie over each other (carryLane), the lane goes

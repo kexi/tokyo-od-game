@@ -4137,6 +4137,45 @@ void checkPilotBusLaneYellow(const Catalog& catalog) {
     }
 }
 
+// The autopilot turning left off a 優先通行帯 in force whose pieces are 25 m and 18 m wide by turns, each 25
+// m long, the narrow pieces' kerb lane lying over the wide pieces' lane 1 (築地六丁目, edge 4324 into 4325,
+// check-mac-trips 137 and 139 from the second departure at 7:46): its move back for 左折の準備 crosses no
+// lane line twice at a joint, and it is booked for nothing, 合図 included.
+void checkPilotBusLaneJoints(const Catalog& catalog) {
+    // Three lanes each way on both: 3.5 m lanes on the wide pieces (their lane 0/1 line 7.0 m left of the
+    // axis), 2.7 m on the narrow (lane 0 6.75 m left, lane 1 4.05 m), so lane 1 goes on into lane 1 by
+    // where it lies and the narrow kerb lane starts over the wide lane 1.
+    vector<Road> roads;
+    for (int k = 0; k < 24; ++k) {
+        const bool isNarrow = k % 2 == 1;
+        roads.push_back(
+            street({0, -400 + 25.f * float(k)}, {0, -375 + 25.f * float(k)}, isNarrow ? 18 : 25, 3, 50));
+        if (isNarrow)
+            roads.back().paintWidth = 2.7f;
+        roads.back().addSection(rules::busPriorityCode, rushHour, 1);
+    }
+    roads.push_back(street({0, 200}, {0, 400}, 18, 3, 50));
+    roads.back().paintWidth = 2.7f;
+    roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+    roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+    const auto city = network(roads);
+    const auto& wide = roadAt(city, {0, 162});
+    const auto& narrow = roadAt(city, {0, 188});
+    require(wide.width > 24 && narrow.width < 19,
+            "the last two pieces before the junction are wide and narrow");
+    const float kerbOver = narrow.laneOffset(1, 0);
+    require(laneAtSide(wide, 1, kerbOver) > .5f && laneAtSide(narrow, 1, wide.laneOffset(1, 1)) > .5f,
+            "the narrow kerb lane starts over the wide lane 1, and the wide lane 1 goes on over the narrow "
+            "lane 1");
+    Game g(catalog, city);
+    g.prefs.clock = rushHourAt;
+    const auto trace = pilotTo(g, {wide.laneOffset(1, 0), -380}, {0, 1}, eastbound, 120);
+    const bool arrived = distance(trace.at.back(), eastbound) < Route::arrivalRadius;
+    require(arrived && g.tickets.empty(),
+            "turning left off it at 7:46, the pilot moves back for 左折の準備 across no line twice and is "
+            "booked for nothing (合図, 優先通行帯)");
+}
+
 // The autopilot with no destination (Graph::follow) along a bus lane in force keeps lane 1 too (decision 1
 // makes no exception for it), and the exemption of that lane from 通行帯違反 ends when the pilot is let go.
 void checkPilotBusLaneFollow(const Catalog& catalog) {
@@ -4258,6 +4297,30 @@ void checkBusLaneEdges(const Catalog& catalog) {
                 "70 s in the leftmost lane of a 専用通行帯 is two 通行帯違反, BUS_LANE_COOLDOWN_MS "
                 "apart");
     }
+    // 2.5 s along the leftmost lane of a 専用通行帯 all day at 20 km/h, `between`, then 2.5 s more: the
+    // 通行帯違反 booked.
+    const auto twice = [&](const std::function<void(Game&)>& between) {
+        const auto lane = busAvenue(rules::busLaneCode);
+        const auto path = northAt(x, -395, 0);
+        const float half = 20 / 3.6f * 2.5f;
+        Game g(catalog, lane);
+        prepare(g);
+        driveAlong(g, path, 0, half, 20, noIndicator);
+        require(g.busLaneHeld() > 2, "2.5 s in the leftmost lane holds the condition over 2 s");
+        between(g);
+        driveAlong(g, path, half, 2 * half, 20, noIndicator);
+        return countKind(g, law::Kind::busLane);
+    };
+    require(twice([](Game&) {}) == 1, "5 s in the leftmost lane in two halves with nothing between is one");
+    require(twice([&](Game& g) { g.reset({x, -395 + 20 / 3.6f * 2.5f}, {0, 1}); }) == 0,
+            "placed again on the road between the halves, the time held is forgotten: none");
+    require(twice([](Game& g) {
+                g.action(Action::NextDay);
+                g.action(Action::NextDay);
+                g.relocation.reset();
+                g.setScreen(Screen::Road);
+            }) == 0,
+            "on a new day between the halves, the time held the day before is forgotten: none");
 }
 
 void checkSignals(const Catalog& catalog) {
@@ -4330,6 +4393,7 @@ void checkSignals(const Catalog& catalog) {
     checkBusLanePlan();
     checkPilotBusLane(catalog);
     checkPilotBusLaneYellow(catalog);
+    checkPilotBusLaneJoints(catalog);
     checkPilotBusLaneFollow(catalog);
     checkBusLaneEdges(catalog);
 }
