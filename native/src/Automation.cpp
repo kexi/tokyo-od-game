@@ -1397,6 +1397,13 @@ Json policeState(const Game& g) {
         {"checkpoint", checkpointState(g)},
         {"audio", audioState(g)}};
 }
+// 安全運転支援's notice the HUD shows (shownNotice of Game::notices), null for none.
+Json noticeState(const Game& g) {
+    const auto* shown = shownNotice(g.notices.list);
+    if (!shown)
+        return nullptr;
+    return {{"kind", shown->kind}, {"text", shown->text}, {"distanceM", rounded(shown->distance, 10)}};
+}
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
 Json orbisState(const Game& g) {
     const auto& plan = g.city->orbis;
@@ -1716,7 +1723,8 @@ Json Automation::state() const {
               {"turn", g.nav.text},
               {"turnM", rounded(g.nav.distance)},
               {"remainingM", rounded(g.nav.remaining)},
-              {"leftSeconds", rounded(g.leftTime())}}},
+              {"leftSeconds", rounded(g.leftTime())},
+              {"notice", noticeState(g)}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
             {"police", policeState(g)},

@@ -7,7 +7,7 @@
     "distanceM": {
       "type": "integer",
       "minimum": 0,
-      "description": "Metres driven today, rounded (day_end)."
+      "description": "Metres driven today, rounded (day_end); nav_notice, nav_notice_said: how far ahead the notice is, rounded."
     },
     "violations": {
       "type": "integer",
@@ -2214,7 +2214,7 @@
     },
     "siteId": {
       "type": "integer",
-      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs)."
+      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs); nav_notice, nav_notice_said: the device the notice is of."
     },
     "limitKmh": {
       "type": "integer",
@@ -2286,6 +2286,22 @@
         "level": { "const": "info" }
       },
       "required": ["glows", "burst", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice_said"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM"]
     },
     {
       "properties": {
