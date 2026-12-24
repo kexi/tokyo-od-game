@@ -90,6 +90,22 @@ bool onOtherCarriageway(const Graph& graph, Point p, int chain, float margin = C
     });
     return found;
 }
+// Whether `p` is on the carriageway (half its width + `margin`) of a piece of `chain` other than `edge`: the
+// street itself where it bends round past the piece `p` stands beside. Why not onOtherCarriageway with the
+// piece alone left out: the line's point is on the chain's next pieces at every joint, and that test must
+// keep the whole chain out.
+bool onOwnStreetElsewhere(const Graph& graph, Point p, int chain, int edge, float margin) {
+    bool found = false;
+    constexpr float reach = 40;
+    graph.edges.visit(p, reach, [&](int i) {
+        const auto& road = graph.roads[size_t(i)];
+        const bool isElsewhere = i != edge && graph.chainOf(i).chain == chain;
+        if (found || !isElsewhere || !groundStreet(road))
+            return;
+        found = distance(p, nearest(p, road.a, road.b)) < road.width * .5f + margin;
+    });
+    return found;
+}
 // The along-distance nearest `s` where the kerb pole is out of every other carriageway (orbis.ts clearSpot):
 // devices mapped at a junction move off it, CLEAR_STEPS either way; `s` itself when none is clear. Native
 // also skips a piece with no lanes the way `way` goes (the Web's segment has its count both ways).
@@ -315,6 +331,18 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         const Point stand = at.p + left(travel) * (*edge + float(portable::kerbGap));
         const bool isClear = !onOtherCarriageway(graph, stand, link.chain, float(portable::standClear)) &&
                              !onOtherCarriageway(graph, at.p, link.chain, 0);
+        // Nor on its own street where it bends round: on the inside of a bend the kerb spot of one piece is
+        // in the next piece's carriageway. Mac only: the Web's segment is one GSI line, so a joint of two
+        // lines is another segment its carriagewaysAt sees, and inside a line it smooths every bend but a
+        // corner sharper than hardCornerDeg; native's chain runs on through those joints, and 276 of the 281
+        // tripods of a year in or by a lane on the saved cities stood there (knowledge/mac-orbis.md).
+        const bool isOnOwnBend =
+            onOwnStreetElsewhere(graph, stand, link.chain, at.edge, float(portable::standClear));
+        // Nor within LANE_CLEAR of any lane at grade (City::roadGap), the street audit's test for a post
+        // (Automation.cpp auditStreet). Mac only: the carriageway tests leave out a bridge's, a raised
+        // street's and a tunnel's lanes as the Web's do (groundStreet), and the saved cities had 5 tripods
+        // of a year in such lanes; the audit counts the tripod among its posts.
+        const bool isByLanes = city.roadGap(stand) < tokyo::rules::LANE_CLEAR;
         // Mac only: nor in a junction (its box, or PLATEAU's 交差部 and 車道部 drawn there). Why the Web
         // needs neither: its kerb runs on along the street to the box of a residential crossing, but where a
         // street meets a wide road PLATEAU flares the corner out, and 15 m along from the wide road's middle
@@ -344,7 +372,7 @@ std::optional<Site> placeInCell(const City& city, const std::array<Point, 4>& qu
         city.street.feet.visit(stand, apart, [&](int j) {
             isByPost = isByPost || distance(stand, city.street.posts[size_t(j)].p) < apart;
         });
-        if (!isClear || isOnAsphalt || isWalled || isAtCrossing || isByPost)
+        if (!isClear || isOnOwnBend || isByLanes || isOnAsphalt || isWalled || isAtCrossing || isByPost)
             continue;
         Site site;
         site.id = portableId(key);
