@@ -236,6 +236,11 @@ export class Vehicle {
     const isMoving = !this.parked && this.body.isEnabled();
     if (!isMoving) return 0;
     if (this.coasting) return this.coastSpeed;
+    // Nor is one asleep, with the velocity it went to sleep with still on it. Why it matters: held on
+    // its brake on a slope, the body went to sleep with 0.08 m/s backwards on it; the accelerator then
+    // counted as the brake against that (driveControls.ts), no force woke the body, and the car stood
+    // for good (西新宿, 2026-12).
+    if (this.body.isSleeping()) return 0;
     // From the chassis velocity: the controller's cached speed goes stale while the body sleeps.
     const v = this.body.linvel();
     const f = new Vector3(0, 0, 1).applyQuaternion(this.quaternion());
@@ -412,8 +417,14 @@ export class Vehicle {
     if (!active) return;
     this.lastInput = input;
     const c = this.controls;
+    const isAsleep = this.body.isSleeping();
+    // The velocity it went to sleep with comes off, without waking it. Why not only when the
+    // accelerator wakes it, as before: a person walking into the sleeping car woke it too, and was
+    // booked as hit by a car doing 1.2 km/h (massContacts.ts reads the body's velocity).
+    if (isAsleep) this.stopBody(false);
     const v = this.body.linvel();
-    const stopped = v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05;
+    const stopped =
+      isAsleep || (v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05);
     const speed = this.forwardSpeed();
     c.update(input, dt, this.spec, this.kg, speed, stopped, this.wetness);
     this.setGrip(c.grip);
@@ -541,8 +552,12 @@ export class Vehicle {
       this.body.setNextKinematicTranslation(position);
       this.body.setNextKinematicRotation(q);
     }
-    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+    this.stopBody();
+  }
+
+  private stopBody(wakes = true): void {
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, wakes);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, wakes);
   }
 
   /** Apply a rigid transform (frame re-anchoring) without disturbing the motion. */

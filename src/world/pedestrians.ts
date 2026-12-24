@@ -796,12 +796,13 @@ export class Pedestrians {
   /**
    * Where the autopilot and the robotaxi must not drive (TaxiWorld.obstacles): everyone's feet, and the
    * centre of each stroller (0.8 m in front of whoever pushes it, or where it was left standing).
-   * People talking are left out, as before (the player stands with them).
+   * People talking are left out, as before (the player stands with them), unless `isTalkingToo`: a car
+   * backing up stops for them as well (main.ts, traffic.people).
    */
-  obstaclePoints(): Vector3[] {
+  obstaclePoints(isTalkingToo = false): Vector3[] {
     const points: Vector3[] = [];
     for (const p of this.list) {
-      if (p.state === "talk") continue;
+      if (p.state === "talk" && !isTalkingToo) continue;
       points.push(p.object.position);
       if (p.stroller) points.push(p.stroller.centre);
       // A bike is 1.85 m long: its wheels reach most of a metre beyond its middle either way.
@@ -1345,12 +1346,15 @@ export class Pedestrians {
       const isPutRound = nx !== stepX || nz !== stepZ;
       const facing = isPutRound ? Math.atan2(nx - pos.x, nz - pos.z) : Math.atan2(dx, dz);
       // Only a crossing leg may step onto the carriageway; anyone else stops at the kerb (and, if
-      // that goes on, picks a walking line on their own side again).
+      // that goes on, takes a walking line on their own side back the way they came). Why back: joined
+      // again as anyone joins (attach), most took the line that had led them there, and stood at that
+      // kerb for good (minutes, 西新宿, 2026-12).
       const isStepOff = !step.crossing && network.isRoadway(nx, nz) && !network.isRoadway(pos.x, pos.z);
       if (isStepOff) {
         p.blocked += dt;
         if (p.blocked > 1.5) {
-          p.walk = null;
+          p.walk = network.attachBack(pos, p.profile.id, p.heading);
+          p.heading += Math.PI;
           p.blocked = 0;
         }
       } else if (gap > 0.02) {
@@ -1376,7 +1380,12 @@ export class Pedestrians {
         if (!ride) p.heading += by;
         else if (ride.turnTo === null) ride.turnTo = p.heading + by;
       };
-      if (isBlocked) {
+      // Hopping aside from a car they stand against the wall they come to. Why not turn as at any wall: in a
+      // street with no pavement that was a step away, and they ran back at 4.5 m/s into the car (西新宿,
+      // 2026-12: most of the people the autopilot hit there).
+      const isAgainstWall = isBlocked && p.state === "dodge";
+      if (isAgainstWall) speed = 0;
+      else if (isBlocked) {
         turn(Math.PI * (0.5 + ((p.profile.id * 7 + Math.floor(p.stateTime * 10)) % 10) / 10));
       } else {
         const to = this.keptOffBodies(pos.x + dx, pos.z + dz);

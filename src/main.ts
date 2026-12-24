@@ -241,6 +241,7 @@ import type { XwEntrance } from "./expressway/format";
 import { boardNames } from "./signs/board/content";
 import { createHuman, disposeHuman, loadHumanModels } from "./world/human";
 import { loadFacadeTextures } from "./world/facade";
+import type { SingleFileGuest, SingleFileUser } from "./world/singleFile";
 import { TrafficAI } from "./world/traffic-ai";
 import { CrowdPlanner, dayWeight, extraWitnesses } from "./world/crowdVolume";
 import { loadStrollerModel } from "./world/strollerModel";
@@ -5439,11 +5440,17 @@ async function main(): Promise<void> {
     // traffic drives the buses it adopted.
     const busPlayer = { position: carPos, forward: carForward, speed: isInCar ? speed / 3.6 : 0 };
     transit.update({ wall, now, lat: geo.lat, lon: geo.lon, focus, player: busPlayer });
-    traffic.extraObstacles = taxi ? [taxi.position] : [];
-    // Its heading too: a rider meets it coming the other way by the two bodies' widths (PR B3).
-    traffic.extraObstacleForwards = taxi
-      ? [new Vector3(Math.sin(taxi.car.yaw()), 0, Math.cos(taxi.car.yaw()))]
-      : [];
+    // The self-driving vehicles outside the traffic: the robotaxi and the patrols, with their headings (a
+    // rider meets one coming the other way by the two bodies' widths, PR B3). Why the patrols too
+    // (2026-12): the traffic did not see them, and one waiting at the mouth of a narrow street or working
+    // its way round was driven into; the two stood locked together there for good (西新宿).
+    const selfDriven = [
+      ...(taxi ? [{ position: taxi.position, yaw: taxi.car.yaw() }] : []),
+      ...patrols.map((u) => ({ position: u.position, yaw: u.car.yaw() })),
+    ];
+    traffic.extraObstacles = selfDriven.map((v) => v.position);
+    traffic.extraObstacleForwards = selfDriven.map((v) => new Vector3(Math.sin(v.yaw), 0, Math.cos(v.yaw)));
+    traffic.singleFileGuests = singleFileGuests(carPos, isInCar ? carForward : null);
     // The roadway riders before the traffic drives them: their line and halt, who leaves (release()
     // outside the traffic's update), who appears. Their lamps at the street lights' dusk (法第52条).
     if (bicycles) {
@@ -7427,6 +7434,30 @@ async function main(): Promise<void> {
     return boxes;
   };
   pedestrians.carBodies = walkerCarBodies;
+  // For a car backing up: everyone on foot, those talking and the player out of the car as well.
+  traffic.people = () => {
+    const people = pedestrians.obstaclePoints(true);
+    return mode === "foot" ? [...people, walker.position(new Vector3())] : people;
+  };
+  /**
+   * The vehicles outside the traffic that the single-file streets count (singleFile.ts): the player's car
+   * while driven (`forward`; null: out of it, it is a car left standing), with what the autopilot holds
+   * when it drives; the robotaxi and the patrols, which drive themselves.
+   */
+  const singleFileGuests = (carPos: Vector3, forward: Vector3 | null): SingleFileGuest[] => {
+    const guests: SingleFileGuest[] = [];
+    if (forward) {
+      const user = autopilot?.driver.singleFile ?? null;
+      guests.push({ position: carPos, forward, speed: vehicle.forwardSpeed(), user });
+    }
+    const selfDriven = (position: Vector3, car: Vehicle, user: SingleFileUser) => {
+      const way = new Vector3(Math.sin(car.yaw()), 0, Math.cos(car.yaw()));
+      guests.push({ position, forward: way, speed: car.forwardSpeed(), user });
+    };
+    if (taxi) selfDriven(taxi.position, taxi.car, taxi.singleFile);
+    for (const u of patrols) selfDriven(u.position, u.car, u.singleFile);
+    return guests;
+  };
   // Buildings, poles and gantries round a pose, for the manoeuvres back onto the road.
   const driveClearance = rapierClearance(world, (x, z) => groundY(x, z));
   const taxiWorld = (): TaxiWorld | null =>
@@ -7445,6 +7476,8 @@ async function main(): Promise<void> {
           laneUse: roadApplied?.laneUse ?? [],
           crossings: roadApplied?.crossings ?? [],
           isClear: driveClearance,
+          groundAt: groundY,
+          singleFile: traffic.singleFileBook,
         }
       : null;
   const fillTaxiDestinations = () => {
