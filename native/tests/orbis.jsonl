@@ -7,7 +7,8 @@
 {"op":"expect","path":"/orbis/nearest/thresholdKmh","eq":30}
 {"op":"expect","path":"/orbis/nearest/expressway","eq":false}
 {"op":"expect","path":"/orbis/signs","gte":1}
-{"op":"expect","path":"/orbis/portable","eq":0}
+{"op":"expect","path":"/orbis/day","eq":"2026-06-15"}
+{"op":"expect","path":"/orbis/portable","gte":1}
 {"op":"inspect","orbis":true,"radius":500,"requestId":"daini-keihin-sites"}
 {"op":"inspect","streetAudit":true,"radius":200,"limit":5,"requestId":"daini-keihin-posts"}
 {"op":"action","name":"belt","requestId":"belt"}
@@ -42,9 +43,12 @@
 {"op":"inspect","streetAudit":true,"radius":40,"limit":5,"requestId":"omorihigashi-posts"}
 {"op":"warp","start":0,"requestId":"tokyo-station"}
 {"op":"expect","path":"/orbis/fixed","eq":0}
-{"op":"expect","path":"/orbis/nearest","eq":null}
+{"op":"expect","path":"/orbis/nearest/kind","eq":"portable"}
 {"op":"action","name":"newDay","requestId":"day-end"}
 {"op":"expect","path":"/pendingPoints","eq":0}
 {"op":"expect","path":"/lastTicket/status","eq":"caught"}
 {"op":"expect","path":"/lastTicket/by","eq":"orbis"}
 {"op":"expect","path":"/points","eq":6}
+{"op":"action","name":"newDay","requestId":"next-day"}
+{"op":"expect","path":"/orbis/day","eq":"2026-06-16"}
+{"op":"expect","path":"/orbis/shots","eq":0}

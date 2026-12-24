@@ -395,6 +395,7 @@ void resolveLanes(Road& road, float surveyWidth, LaneEvidence evidence) {
     road.surveyWidth = surveyWidth;
     road.forward = evidence.direction < 0 ? 0 : std::min(fitting, f);
     road.backward = evidence.direction > 0 ? 0 : std::min(fitting, b);
+    road.timedOneWay = oneWay && evidence.timedOneWay;
     const auto n = std::max(road.forward, road.backward);
     const float span = directions * n * laneWidth + 2 * shoulder;
     const float implied = std::min(float(MEDIAN_MOST), evidence.separation - shoulder - n * laneWidth);

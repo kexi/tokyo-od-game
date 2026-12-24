@@ -49,7 +49,7 @@ struct Region {
            arrival::Progress& progress, std::shared_ptr<const far::FarGround> ground = nullptr,
            std::shared_ptr<const far::FarSkyline> skyline = nullptr)
         : city((progress.begin(arrival::Stage::Install, 3), catalog), center, std::move(survey),
-               when.minutes(), when.weekday),
+               when.minutes(), when.weekday, when.date),
           scene((progress.finish(), city), catalog, renderer.materials(), Scene::Usage::Render,
                 std::move(ground), std::move(skyline)),
           upload((progress.finish(), renderer).prepareScene(scene)) {

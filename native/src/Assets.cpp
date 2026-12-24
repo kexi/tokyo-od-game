@@ -581,11 +581,16 @@ Assets::Assets(const Catalog& catalog) {
     for (const auto& [part, node] : orbisParts)
         orbis.part(orbis::modelName(part), node);
     orbis.part(orbis::lensModel, "StrobeLens");
+    // The 可搬式 unit (orbis.ts loadPortableModel): its tripod and case, and its window in the unit's frame.
+    Import portableOrbis(*this, root, "models/portable_orbis.glb");
+    portableOrbis.part(orbis::modelName(orbis::Part::Portable), "PortableUnit");
+    portableOrbis.part(orbis::portableLensModel, "PortableLens");
     // The strobe window is a light with the instance's tint for its colour (objectsFor), as a signal's lens.
-    for (auto& v : models.at(orbis::lensModel).vertices) {
-        v.kind = Light;
-        v.texture = 0;
-    }
+    for (const char* lens : {orbis::lensModel, orbis::portableLensModel})
+        for (auto& v : models.at(lens).vertices) {
+            v.kind = Light;
+            v.texture = 0;
+        }
     textures.firstGuide = uint32_t(images.size());
     auto& shadow = models["shadow"];
     shadow.quad(F3{-1, 0, 1}, F3{1, 0, 1}, F3{1, 0, -1}, F3{-1, 0, -1}, rgb(0x111822), Shadow);
@@ -882,16 +887,18 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     // flash's colour (orbis.ts update). Found by the device's id and the lane, not the strobe's index, so a
     // City built again while one flashes lights the same window.
     const F4 restTint = lightTint(orbis::linear(orbis::rules::LENS_REST));
-    const auto& fixed = city.orbis.fixed;
     for (const auto& strobe : city.orbis.layout.strobes) {
         if (squared(eye - strobe.p) > 420 * 420)
             continue;
-        const auto id = strobe.site < fixed.size() ? fixed[strobe.site].id : -1;
-        const auto lit = std::ranges::find_if(
-            frame.flashes, [&](const orbis::Flash& f) { return f.site == id && f.lane == strobe.lane; });
+        const auto* site = city.orbis.site(strobe.site);
+        const auto id = site ? site->id : std::int64_t(0);
+        const auto lit = std::ranges::find_if(frame.flashes, [&](const orbis::Flash& f) {
+            return site && f.site == id && f.lane == strobe.lane;
+        });
         const bool isLit = lit != frame.flashes.end();
         const F4 tint = isLit ? lightTint(orbis::strobeColour(lit->t)) : restTint;
-        objects[orbis::lensModel].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), tint});
+        const char* lens = strobe.portable ? orbis::portableLensModel : orbis::lensModel;
+        objects[lens].push_back({facingTraffic(strobe.p, strobe.y, strobe.travel), tint});
     }
     for (const auto& transform : frame.arrows)
         objects["arrow"].push_back({transform});
