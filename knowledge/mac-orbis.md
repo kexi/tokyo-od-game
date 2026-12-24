@@ -255,3 +255,4 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - ctest api-orbis（native/tests/orbis.jsonl）: 第二京浜の門型（4204247709）の 450 m 上流（35.585515, 139.705106、方位 213）で 60 ティック後に `navigation.notice` が `orbis`・451 m（「この先 速度取締機・450m」）、違反 0。走り込んで撮った後、止まると `notice` が `null`。CheckOrbis.cmake がログに 300〜500 m の `nav_notice` と `nav_notice_said` を求める。応答とログのスキーマ検査を通る。
 - 撮影を目視（第二京浜、昼）: 案内なしで板の位置に帯、案内ありで板・帯・字幕（「地面: 地理院 全国最新写真」）の 3 つが重ならない、走行記録で「後日、出頭の通知が届きます　オービス」とポストの行。
 - vitest tests/navPanel.test.ts・tests/i18nNav.test.ts と `just check-types`（navNotices.ts の名前付きの定数の切り出しは値を変えていない）。
+- origin/main（#482 まで）を取り込んだ後の `just check-mac-routes .qa/mac/tiles`（8 経路）と `just check-mac-route`（銀座の往復）で到着と違反 0 は変わらない。帯は HUD と声だけで走りに触れない。都心の経路には固定式が無く、`nav_notice` は 0 件。
