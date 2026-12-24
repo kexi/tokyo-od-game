@@ -461,14 +461,15 @@ struct RouteGoal {
 };
 // classifyTurn (src/game/navigation.ts): the class of a move from the approach to the way out.
 enum class Turn { Straight, SlightLeft, Left, SlightRight, Right, Uturn };
-// A junction a route goes through, judged as the 合図 check judges it (routeTurns, SignalLaw.cpp): the
-// road that arrives at its node against the route's heading TURN_JUDGED_M past it.
+// A junction a route goes through, with the turn the 合図 check judges there (routeTurns, SignalLaw.cpp): by
+// the streets it comes in and goes out on.
 struct RouteTurn {
     // Where along the route the node falls, and where the turn is judged (the route's end where it ends
     // before that: `judged` false).
     float at = 0, judgedAt = 0;
     int node = -1;
-    // + left, and its class: as judged, or where the route ends first, as at the node.
+    // + left, and its class. Of the junctions of one turn (JunctionTurn::continued) the first has the whole
+    // of it, the others what they bend by.
     float degrees = 0;
     Turn turn = Turn::Straight;
     // The road in against the road out at the node (navigation.ts classifyTurn on the segments' tangents).
@@ -506,9 +507,7 @@ struct Route {
     // Guidance::install lists these, at where the installed route passes each node, as `turns` for the
     // 通行帯違反 check, so that the check and the plan read one list as laneUse.ts and laneFor read
     // route.maneuvers. Why not routeTurns on the installed route: City::prepareArrival can end it before a
-    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49), and
-    // the lanes the plan draws move the heading 25 m past a node across the slight turns' 22° (node 3967,
-    // -22.1° without the plan, -20.7° with).
+    // right turn the plan got ready for (the right lane driven 92 m with no turn ahead, start 7 trip 49).
     std::optional<vector<RouteTurn>> laneTurns;
     // Graph::plan's lanes: where the plan holds the car in the right lane of a two-way road off a
     // 進路変更禁止 stretch's yellow line, before it or past it up to a turn too near to move across before

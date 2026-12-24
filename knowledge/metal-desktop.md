@@ -380,7 +380,9 @@ GitHub Actions の mac ジョブ（`macos-15`）の GPU は `Apple Paravirtual d
 
 ## 合図（第53条）の判定と自動運転の合図
 
-判定は Web 版の手順（main.ts の turnAt・laneHeld と `src/game/signalOmission.ts`）を `native/src/SignalLaw.cpp` に移した。6 秒、判定の 25 m、監視を始める 20 m、向き 0.7、車線を数える 15 km/h と向き 0.85、冷却 15 秒、classifyTurn の 22・50・150 度は `native/LawRules.cmake` が TS から読む。名前の無かった数値は TS 側で名前を付けて export した（値と振る舞いは同じ）。違反の行の `signal` に合図の記憶（何秒前か）、交差点からの距離、監視の長さ、角度、車線を残す。
+**2026-12-24 から、交差点で曲がったかは 25 m 先の車の向きではなく、出ていった道の向きで見る**（[交差点で曲がったかの判定](junction-turn.md)）。この節の「車の向きと比べる」「節点ごとに分類しない」「鋭い左折」の説明は、それより前の形の記録。
+
+判定は Web 版の手順（main.ts の laneHeld、`src/game/junctionTurn.ts`、`src/game/signalOmission.ts`）を `native/src/SignalLaw.cpp` に移した。6 秒、判定の 25 m、監視を始める 20 m、向き 0.7、車線を数える 15 km/h と向き 0.85、冷却 15 秒、classifyTurn の 22・50・150 度は `native/LawRules.cmake` が TS から読む。名前の無かった数値は TS 側で名前を付けて export した（値と振る舞いは同じ）。違反の行の `signal` に合図の記憶（何秒前か）、交差点からの距離、監視の長さ、角度、車線を残す。
 
 - Web 版との違い:
   - 判定は毎 tick（120 Hz）で、Web 版は 200 ms ごと。
