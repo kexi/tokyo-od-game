@@ -1432,9 +1432,24 @@
                       "description": "Every unit on the car.",
                       "type": "array",
                       "items": { "type": "integer", "minimum": 1 }
+                    },
+                    "guide": {
+                      "description": "trafficStop.ts guideSteps: the pull-over guide's steps in order, each its words, whether done and the key that does it (null: none).",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "text": { "type": "string" },
+                          "done": { "type": "boolean" },
+                          "key": { "type": ["string", "null"] }
+                        },
+                        "required": ["text", "done", "key"],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
+                    "guide",
                     "stage",
                     "fleeing",
                     "elapsedS",
@@ -1449,7 +1464,7 @@
               ]
             },
             "stop": {
-              "description": "The stop at the roadside (pursuitDirector.ts Stop), null when none. Until B7 a stop tickets the case SHOT_PATROL_S after it begins.",
+              "description": "The stop at the roadside (pursuitDirector.ts Stop), null when none: the patrol car's shot, the officer walking up, the talk at the window (action choose, accept the first answer), the ticket and the farewell.",
               "oneOf": [
                 { "type": "null" },
                 {
@@ -1468,9 +1483,126 @@
                       "description": "The case's records (the ledger's ids).",
                       "type": "array",
                       "items": { "type": "integer", "minimum": 1 }
+                    },
+                    "phase": {
+                      "description": "trafficStop.ts StopPhase: the patrol car's shot, the officer walking up, the talk at the window, the farewell.",
+                      "enum": ["patrolShot", "walk", "window", "farewell"]
+                    },
+                    "shot": {
+                      "description": "pursuitScene.ts Shot: the camera's cut (none once the farewell hands the view back).",
+                      "enum": ["none", "patrol", "walk", "window"]
+                    },
+                    "step": {
+                      "description": "trafficStop.ts DialogueStep: the talk at the window, null before the window.",
+                      "enum": [
+                        null,
+                        "knock",
+                        "licence",
+                        "offence",
+                        "confirm",
+                        "objection",
+                        "dispose",
+                        "farewell"
+                      ]
+                    },
+                    "speaker": {
+                      "description": "Who speaks on the dialogue panel, null while none shows.",
+                      "type": ["string", "null"]
+                    },
+                    "line": {
+                      "description": "The officer's line on the dialogue panel, null while none shows (before the window, the ticket or the replay up, the farewell).",
+                      "type": ["string", "null"]
+                    },
+                    "choices": {
+                      "description": "The driver's answers on the panel in order (action choose with index; accept takes the first).",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "enum": [
+                              "openWindow",
+                              "showLicence",
+                              "watch",
+                              "seen",
+                              "agree",
+                              "disagree",
+                              "understood",
+                              "next",
+                              "thanks"
+                            ]
+                          },
+                          "label": { "type": "string" }
+                        },
+                        "required": ["id", "label"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "tone": {
+                      "description": "trafficStop.ts toneOf: the panel's border.",
+                      "enum": ["kind", "plain", "stern"]
+                    },
+                    "waiting": {
+                      "description": "What the talk waits for: the ticket being taken, the moment's replay.",
+                      "enum": ["none", "ticket", "clip"]
+                    },
+                    "verdict": {
+                      "description": "trafficStop.ts judgePullOver: how the car was stopped.",
+                      "type": "object",
+                      "properties": {
+                        "safe": { "type": "boolean" },
+                        "issues": {
+                          "type": "array",
+                          "items": {
+                            "enum": ["junction", "crossing", "noStopping", "notAtKerb", "rightLane"]
+                          }
+                        },
+                        "signalled": { "type": "boolean" },
+                        "hazards": { "type": "boolean" },
+                        "prompt": { "type": "boolean" },
+                        "courtesy": { "type": "integer", "minimum": 0, "maximum": 3 }
+                      },
+                      "required": ["safe", "issues", "signalled", "hazards", "prompt", "courtesy"],
+                      "additionalProperties": false
+                    },
+                    "officer": {
+                      "description": "pursuitScene.ts StopOfficer: walking up, at the window or walking back, null while in the patrol car.",
+                      "oneOf": [
+                        { "type": "null" },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "state": { "enum": ["walk", "stand", "back"] },
+                            "rider": { "type": "boolean" },
+                            "dress": { "enum": ["patrol", "traffic", "summer"] },
+                            "x": { "type": "number" },
+                            "z": { "type": "number" }
+                          },
+                          "required": ["state", "rider", "dress", "x", "z"],
+                          "additionalProperties": false
+                        }
+                      ]
                     }
                   },
-                  "required": ["pursuitEnd", "disposal", "fled", "safe", "elapsedS", "unitId", "ticketIds"],
+                  "required": [
+                    "pursuitEnd",
+                    "disposal",
+                    "fled",
+                    "safe",
+                    "elapsedS",
+                    "unitId",
+                    "ticketIds",
+                    "phase",
+                    "shot",
+                    "step",
+                    "speaker",
+                    "line",
+                    "choices",
+                    "tone",
+                    "waiting",
+                    "verdict",
+                    "officer"
+                  ],
                   "additionalProperties": false
                 }
               ]
