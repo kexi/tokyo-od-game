@@ -509,6 +509,15 @@ struct Game {
     vector<string> shotsDue;
     // The 判子 on the screen, oldest first, until each is gone (stampGone after Stamp::born).
     vector<Stamp> stamps;
+    // 安全運転支援 (navGuide.ts collect and speakNotice): the notices ahead as last collected (every
+    // NOTICES_EVERY, noticesAt), what says them and the key shown (nav_notice logged on a change). One struct
+    // among the vectors: its members spread over Game's would cost padding.
+    struct Notices {
+        vector<Notice> list;
+        NoticeVoice voice;
+        string shown;
+    };
+    Notices notices;
     // The オービス (checkOrbis): when each device last fired by its id (orbis.ts fired, its 15 s cooldown),
     // the strobes lit and when (orbis.ts flashes; Frame::flashes), the day's shots and the last, and when
     // the screen's burst began (main.ts flashScreen), all in game seconds. One struct among the vectors, as
@@ -534,17 +543,6 @@ struct Game {
         int shots = 0, committed = 0;
     };
     OrbisWatch orbisWatch;
-    // 安全運転支援 (navGuide.ts collect and speakNotice): the notices ahead as last collected (every
-    // NOTICES_EVERY), what says them, the key shown (nav_notice logged on a change) and when they were
-    // collected. One struct among the vectors, as OrbisWatch: its float spread over Game's would cost
-    // padding.
-    struct Notices {
-        vector<Notice> list;
-        NoticeVoice voice;
-        string shown;
-        float collectedAt = -1e9f;
-    };
-    Notices notices;
     // The ETC gates' bars that are off their rest, by the ramp's run; every other gate's lies closed.
     vector<entrance::Bar> gateBars;
     string address, street, notice, query, subtitle;
@@ -569,6 +567,10 @@ struct Game {
     std::array<double, 2> farGone{};
     float noticeTime = 0, seconds = 0, menuTime = 0, zoom = 1, orbit = 0, tilt = 0, walkYaw = 0,
           walkPhase = 0;
+    // When the notices ahead were last collected (updateNotices). Here, not in Notices: there its 4 bytes
+    // made the struct 88 long, which shifted the 16-byte members after it by 8 and put Game over clang-tidy's
+    // padding limit.
+    float noticesAt = -1e9f;
     // How fast the view turns (rad/s), smoothed every tick as motionBlur.ts does (Frame::yawRate).
     // Why here rather than in the renderer: a capture draws one frame and check-renderers gives one
     // frame to two renderers, so a rate the renderer smoothed would not repeat.

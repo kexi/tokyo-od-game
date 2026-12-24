@@ -510,7 +510,7 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     noCrossingLaw.reset();
     hornLaw.renumbered();
     // The devices are the new City's: the notices are collected from them on the next tick.
-    notices.collectedAt = -1e9f;
+    noticesAt = -1e9f;
     // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
     // built again would else see it drop and rise.
     std::erase_if(gateBars, [&](const entrance::Bar& bar) {
@@ -687,7 +687,7 @@ void Game::resetOnRoad(const Match& spawn) {
     lastImpact = {};
     // The notices of where the car was: collected afresh on the next tick from where it is now.
     notices.list.clear();
-    notices.collectedAt = -1e9f;
+    noticesAt = -1e9f;
     if (mission)
         replan();
     environmentUpdate();

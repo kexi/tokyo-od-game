@@ -1104,9 +1104,9 @@ string noticeDistance(float metres) {
 }
 void Game::updateNotices() {
     namespace rules = orbis::rules::notice;
-    if (seconds - notices.collectedAt < rules::NOTICES_EVERY / 1000)
+    if (seconds - noticesAt < rules::NOTICES_EVERY / 1000)
         return;
-    notices.collectedAt = seconds;
+    noticesAt = seconds;
     const auto began = std::chrono::steady_clock::now();
     notices.list.clear();
     // navGuide.ts collect: none on foot. The taxi's driver has the navigation, not the passenger.
