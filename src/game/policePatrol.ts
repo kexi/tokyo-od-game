@@ -325,6 +325,8 @@ export class PolicePatrol {
     ground: { hasCollider: boolean; night: boolean },
     player: { position: Vector3; speed: number },
     now: number,
+    /** A story is told (pursuitDirector.story): the player's car is held, and with it a quiet tail. */
+    isStoryOn: boolean,
   ): PatrolEvent {
     let event: PatrolEvent = null;
     const isPursuing = this.state === "pursuing" || this.state === "ticketing";
@@ -354,6 +356,12 @@ export class PolicePatrol {
         if (isClosingIn || !hasPlanner) this.driver.plan(drive, goal);
         else void this.driver.planAsync(drive, goal);
       }
+      // Why not let the tail run on under a story: pursuitDirector.begin refuses the pursuit it ends in, and
+      // after an identification no stop's end comes to send the unit off. It stayed on the car with its
+      // lights and siren on and no pursuit, and 移動, 復帰 and the day's end were refused from then on.
+      const isTailing = this.kind === "unmarked" && this.lastCallout < this.lightsAt;
+      const isTailHeld = isStoryOn && isTailing;
+      if (isTailHeld) this.lightsAt += dt * 1000;
       // The unmarked car's beacon comes up when its tail is done: that is when the pursuit shows.
       const isLightsUp = now >= this.lightsAt;
       if (this.kind === "unmarked" && isLightsUp && this.lastCallout < this.lightsAt) event = "pursuit";

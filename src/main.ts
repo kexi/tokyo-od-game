@@ -6574,7 +6574,8 @@ async function main(): Promise<void> {
   };
   const startPursuit = () => {
     social.note("pursuit", env.now().getTime());
-    $("#pursuit-chip").hidden = false;
+    // The chip is begin's to show. Why not here too: begin starts nothing during a stop (an unmarked car's
+    // tail ending then), and the chip stayed on after it.
     policeSay("police.callStop");
     // Pulling over is the driver's to do: the self-driving hands the car back.
     if (autopilot) stopAutopilot(i18n.t("toast.autopilotOff"));
@@ -6686,6 +6687,7 @@ async function main(): Promise<void> {
       ground,
       { position: vehicle.position(), speed: vehicle.forwardSpeed() },
       now,
+      pursuitDirector.story !== null,
     );
     // サイレン while chasing with the red lights on (not while writing the ticket).
     audio.spatial.siren(p, p.state === "pursuing" && p.lightsOn, p.car.object, "police");
