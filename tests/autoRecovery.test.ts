@@ -684,6 +684,20 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(r.last.x).toBeGreaterThan(40);
   });
 
+  it("turning right off a wide road, does not wait for a car standing on its far side past the street (第37条)", () => {
+    // What it guarantees: a car the other way that has gone by the street turned into, and stands there
+    // for something else, is not let by for ever (西新宿: two streets 10.6 m apart off a 40 m road).
+    const lines = [road(0, -60, 0, 100, 40), road(0, 100, 0, 300, 40), road(0, 100, 120, 100, 4.3)];
+    const standing = [{ x: 8, y: 92, heading: 180 }];
+    const r = run(
+      { lines, standing, start: { x: -2, y: 5, heading: 0 }, target: { x: 90, y: 100 } },
+      50,
+      (f) => f.x > 40,
+    );
+    expect(r.hits).toBe(0);
+    expect(r.last.x).toBeGreaterThan(40);
+  });
+
   it("at a junction without signals, lets a car from the left go first (第36条第1項)", () => {
     // What it guarantees: on equal roads the car coming from the left has the right of way: the
     // car stops before the junction while it crosses, then goes on north.

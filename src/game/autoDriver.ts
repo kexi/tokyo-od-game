@@ -1892,7 +1892,9 @@ export class AutoDriver {
       const waitAt = Math.min(j.at - 1, curve ? curve.from + 1 : j.at - j.half);
       const isBeforeTurn = front < waitAt + 0.5;
       const isToYield =
-        isRight && isBeforeTurn && (this.oncoming(j, world).length > 0 || this.acrossTurn(route, j, world));
+        isRight &&
+        isBeforeTurn &&
+        (this.oncoming(route, j, world).length > 0 || this.acrossTurn(route, j, world));
       if (isToYield) stopBefore(waitAt);
       if (j.signalled) continue;
       const isEntered = front > j.at - j.half;
@@ -1955,8 +1957,15 @@ export class AutoDriver {
     );
   }
 
-  /** Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). */
-  private oncoming(j: JunctionAhead, world: DriveWorld): DriveObstacle[] {
+  /**
+   * Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). One whose
+   * rear is past the street turned into has gone by, wherever the box ends. Why: on a 40 m road the box
+   * is ±20 m, and a car standing between two mouths 10.6 m apart, waiting to turn into the other, kept
+   * the car from turning in behind it for good (西新宿, 2026-12).
+   */
+  private oncoming(route: Route, j: JunctionAhead, world: DriveWorld): DriveObstacle[] {
+    const into = route.steps[route.stepStart.findIndex((d) => Math.abs(d - j.at) < 1)]?.seg;
+    const mouthHalf = into ? into.line.width / 2 : j.half;
     return (world.vehicles ?? []).filter((o) => {
       if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
@@ -1969,7 +1978,8 @@ export class AutoDriver {
       const across = Math.abs(dx * hz - dz * hx);
       const isOnStreet = across < j.inSeg.line.width / 2 + 2;
       const v = Math.max(0, o.speed ?? 0);
-      const isComing = toNode > -j.half && (toNode < j.half + 2 || (v > 0.5 && toNode / v < YIELD_TIME));
+      const past = Math.min(j.half, mouthHalf + (o.halfLength ?? 2.25));
+      const isComing = toNode > -past && (toNode < j.half + 2 || (v > 0.5 && toNode / v < YIELD_TIME));
       return isOnStreet && isComing && toNode < 80;
     });
   }
