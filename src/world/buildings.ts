@@ -860,9 +860,11 @@ export class Buildings {
   /** Whether a collider is a building's (a tile's, or a landmark's footprint walls). */
   isCollider(handle: number): boolean {
     if (this.footprintCollider?.handle === handle) return true;
-    for (const model of this.models.values()) if (model.collider?.handle === handle) return true;
-    return false;
+    return this.tileHandles.has(handle);
   }
+
+  /** The tiles' colliders' handles. Why kept: a ray asks for every collider in its way, and there are hundreds of tiles. */
+  private readonly tileHandles = new Set<number>();
 
   /**
    * The tiles' colliders standing now (not the landmarks' footprint walls, which are walls without
@@ -1462,12 +1464,14 @@ export class Buildings {
     ).setFriction(0.6);
     // Members of BUILDINGS: Vehicle.overlapsBuilding asks for them alone.
     model.collider = this.world.createCollider(desc.setCollisionGroups(BUILDING_GROUPS));
+    this.tileHandles.add(model.collider.handle);
     model.sphere ??= this.computeSphere(model.scene);
     this.onWalls(model.sphere.center, model.sphere.radius);
   }
 
   private removeCollider(model: Model): void {
     if (!model.collider) return;
+    this.tileHandles.delete(model.collider.handle);
     this.world.removeCollider(model.collider, false);
     model.collider = null;
   }

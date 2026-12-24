@@ -4,6 +4,7 @@ import { warn } from "../log";
 import { gsiVectorTile } from "./gsiVectorTiles";
 import { isGsiExpressway, kindFromGsi } from "./roadClass";
 import type { RoadLine } from "./roads";
+import { ownPieces, stitchTileSeams } from "./tileSeams";
 
 /**
  * Road centrelines from GSI's optimised vector tiles (地理院ベクトルタイル, real-time use with
@@ -57,13 +58,16 @@ export function widthBoundsOf(width: number): { lower: number; upper: number } {
 export class RoadTiles {
   private readonly cache = new Map<string, Promise<RoadLine[]>>();
 
-  /** Ground-level centrelines from the 3×3 z16 tiles (~1.8 km square) around a point. */
+  /**
+   * Ground-level centrelines from the 3×3 z16 tiles (~1.8 km square) around a point, a street that
+   * crosses from tile to tile in one line (stitchTileSeams).
+   */
   async around(lat: number, lon: number): Promise<RoadLine[]> {
     const cx = Math.floor(lonToTileX(lon, ZOOM));
     const cy = Math.floor(latToTileY(lat, ZOOM));
     const jobs: Promise<RoadLine[]>[] = [];
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) jobs.push(this.tile(cx + dx, cy + dy));
-    return (await Promise.all(jobs)).flat();
+    return stitchTileSeams((await Promise.all(jobs)).flat());
   }
 
   private tile(x: number, y: number): Promise<RoadLine[]> {
@@ -88,8 +92,9 @@ export class RoadTiles {
 
 /**
  * The ground-level centrelines of one decoded z16 tile (x, y), with the raised ends of ground bridges
- * (isBridgeEndOverBank). Exported for the build-time terrain probe (scripts/expresswayTerrainProbe.ts),
- * which reads the same streets the game lays.
+ * (isBridgeEndOverBank), each cut to the tile: GSI's tiles repeat their neighbours' lines in a buffer
+ * round them. Lines of several tiles go through stitchTileSeams. Exported for the build-time terrain
+ * probe (scripts/expresswayTerrainProbe.ts), which reads the same streets the game lays.
  */
 export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLine[] {
   const layer = tile.layers.road;
@@ -111,11 +116,11 @@ export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLin
       const points = ring.map((pt) => [pt.x, pt.y] as const);
       const isKept = isGround || isBridgeEndOverBank(p, points, bridgeEnds, water);
       if (!isKept) continue;
-      const coords: number[] = [];
-      for (const pt of ring) {
-        coords.push(tileXToLon(x + pt.x / layer.extent, ZOOM), tileYToLat(y + pt.y / layer.extent, ZOOM));
-      }
-      if (coords.length >= 4)
+      for (const piece of ownPieces(points, layer.extent)) {
+        const coords = piece.flatMap(([px, py]) => [
+          tileXToLon(x + px / layer.extent, ZOOM),
+          tileYToLat(y + py / layer.extent, ZOOM),
+        ]);
         lines.push({
           coords,
           width,
@@ -124,6 +129,7 @@ export function roadLinesOfTile(tile: VectorTile, x: number, y: number): RoadLin
           bridge: p.ftCode === 2703,
           ...(p.ftCode === 2704 ? { tunnel: true } : {}),
         });
+      }
     }
   }
   return lines;

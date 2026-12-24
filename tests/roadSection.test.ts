@@ -79,6 +79,18 @@ describe("OSM street lanes as read at build time (scripts/roadLanes.ts)", () => 
     expect(wayLanes({ width: "9 m" })).toMatchObject({ forward: 0, backward: 0, widthDm: 90 });
     expect(wayLanes({ highway: "residential" })).toBeNull();
   });
+
+  it("keeps a one-way main road without lanes for its direction, and no lesser or two-way one", () => {
+    expect(wayLanes({ highway: "trunk", oneway: "-1" })).toMatchObject({
+      forward: 0,
+      backward: 0,
+      oneway: 1,
+      widthDm: 0,
+      reversed: true,
+    });
+    expect(wayLanes({ highway: "residential", oneway: "yes" })).toBeNull();
+    expect(wayLanes({ highway: "trunk" })).toBeNull();
+  });
 });
 
 describe("the street assumptions are kept apart from the statute values (streetAssumptions.ts)", () => {

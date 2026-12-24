@@ -55,6 +55,11 @@ const SPEED_OVER = 30; // 一般道: the 赤切符 range fixed cameras are set f
 const SPEED_OVER_EXPRESSWAY = 40;
 const COOLDOWN_MS = 15000;
 const FLASH_MS = 420;
+/**
+ * ms within which a photo takes over the speed check's own open 速度超過 record (main.ts): the check
+ * books one per 20 s, and a car speeding up to a device has always been booked before it gets there.
+ */
+export const PHOTO_JOINS_MS = 30000;
 // The rest have names so native/OrbisRules.cmake reads each as `const NAME = value;`.
 const ALIGNED_COS = 0.7; // a road runs along a bearing (either way) at this cosine or more
 const SIDE_LATERAL = 2; // m off the centreline: the side of a two-way road a device stands at
@@ -82,6 +87,8 @@ const POLE_POST_HEIGHT = 5; // m: the pole device's post's collider
 const POLE_POST_RADIUS = 0.1;
 const SIGN_HEIGHT = 6.1; // m: the 予告看板's post's collider
 const SIGN_RADIUS = 0.08;
+const PORTABLE_HEIGHT = 1.7; // m: the 可搬式 unit's tripod's collider
+const PORTABLE_RADIUS = 0.3;
 
 export type OrbisSite = {
   entry: OrbisEntry;
@@ -399,6 +406,20 @@ type LensRef = { mesh: InstancedMesh; index: number; centre: Vector3; glow: numb
 const LENS_REST = new Color(0x2a0909);
 const LENS_WHITE = new Color(0xffffff);
 const LENS_RED = new Color(0xff3020);
+// The share of FLASH_MS the window stays white before it fades through red back to LENS_REST.
+const FLASH_WHITE = 0.2;
+// The glow's sprite across (m): the gantry's and pole's strobe, and the smaller 可搬式 one.
+const GLOW_FIXED = 5;
+const GLOW_PORTABLE = 3;
+// m in front of the window (the lane unit's +Z) the glow is put, so the housing does not hide the burst.
+const GLOW_FORWARD = 0.15;
+/** The glow texture's radial stops: [offset, r, g, b, alpha] from the centre out. */
+const GLOW_STOPS = [
+  [0, 255, 255, 255, 1],
+  [0.18, 255, 190, 170, 0.9],
+  [0.45, 255, 40, 20, 0.35],
+  [1, 255, 0, 0, 0],
+] as const;
 
 function glowTexture(): CanvasTexture {
   const c = document.createElement("canvas");
@@ -406,10 +427,8 @@ function glowTexture(): CanvasTexture {
   const g = c.getContext("2d");
   if (g) {
     const r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-    r.addColorStop(0, "rgba(255,255,255,1)");
-    r.addColorStop(0.18, "rgba(255,190,170,0.9)");
-    r.addColorStop(0.45, "rgba(255,40,20,0.35)");
-    r.addColorStop(1, "rgba(255,0,0,0)");
+    for (const [at, red, green, blue, alpha] of GLOW_STOPS)
+      r.addColorStop(at, `rgba(${red},${green},${blue},${alpha})`);
     g.fillStyle = r;
     g.fillRect(0, 0, 128, 128);
   }
@@ -619,7 +638,7 @@ export class OrbisDevices {
     // Just in front of the window, so the burst is not hidden inside the housing.
     glow.position
       .copy(lens.centre)
-      .add(new Vector3(0, 0, 0.15))
+      .add(new Vector3(0, 0, GLOW_FORWARD))
       .applyMatrix4(m);
     glow.scale.setScalar(lens.glow);
     glow.renderOrder = 10;
@@ -644,11 +663,13 @@ export class OrbisDevices {
         return false;
       }
       // White for the first fifth, then red fading back to the resting dark red.
-      if (t < 0.2) c.copy(LENS_WHITE);
-      else c.copy(LENS_RED).lerp(LENS_REST, (t - 0.2) / 0.8);
+      const isWhite = t < FLASH_WHITE;
+      const fade = (t - FLASH_WHITE) / (1 - FLASH_WHITE);
+      if (isWhite) c.copy(LENS_WHITE);
+      else c.copy(LENS_RED).lerp(LENS_REST, fade);
       f.lens.mesh.setColorAt(f.lens.index, c);
-      f.material.opacity = t < 0.2 ? 1 : 1 - (t - 0.2) / 0.8;
-      f.material.color.copy(t < 0.2 ? LENS_WHITE : LENS_RED);
+      f.material.opacity = isWhite ? 1 : 1 - fade;
+      f.material.color.copy(isWhite ? LENS_WHITE : LENS_RED);
       return true;
     });
     for (const mesh of touched) if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -767,7 +788,7 @@ export class OrbisDevices {
       const at = (site.stand ?? site.line).clone().setY(0);
       at.y = ground(at) + (context?.kerbAt?.(at.x, at.z) ?? 0);
       lists.portable.push(basis(site.travel, at));
-      poles.push({ pos: at, height: 1.7, radius: 0.3 });
+      poles.push({ pos: at, height: PORTABLE_HEIGHT, radius: PORTABLE_RADIUS });
     }
     for (const w of this.warnings) {
       const at = w.pos.clone().setY(0);
@@ -784,7 +805,7 @@ export class OrbisDevices {
     if (lists.unit.length > 0) {
       const lenses = this.lensMesh(k.lens, lists.unit);
       this.lensOf = unitIndex.map((lanes) =>
-        lanes.map((index) => ({ mesh: lenses, index, centre: k.lensCentre, glow: 5 })),
+        lanes.map((index) => ({ mesh: lenses, index, centre: k.lensCentre, glow: GLOW_FIXED })),
       );
     }
     const pk = this.portableKit;
@@ -793,7 +814,9 @@ export class OrbisDevices {
       const lenses = this.lensMesh(pk.lens, lists.portable);
       // A smaller strobe than the gantry's: a smaller burst.
       for (let i = 0; i < lists.portable.length; i++)
-        this.lensOf[this.sites.length + i] = [{ mesh: lenses, index: i, centre: pk.lensCentre, glow: 3 }];
+        this.lensOf[this.sites.length + i] = [
+          { mesh: lenses, index: i, centre: pk.lensCentre, glow: GLOW_PORTABLE },
+        ];
     }
     this.feet = poles.map(({ pos }) => ({ x: pos.x, z: pos.z }));
     // Poles are solid for cars and people (not for ground probes), as the signal poles are.

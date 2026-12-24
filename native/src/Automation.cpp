@@ -1250,11 +1250,67 @@ Json stopState(const Game& g) {
 // sound itself cannot be captured).
 Json audioState(const Game& g) {
     const auto heard = g.sirens();
+    const auto rotor = g.rotor();
+    const Json rotorM = rotor ? Json(rounded(rotor->distance)) : Json(nullptr);
     if (heard.empty())
-        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}};
+        return {{"sirens", 0}, {"nearestM", nullptr}, {"hz", nullptr}, {"rotorM", rotorM}};
     return {{"sirens", heard.size()},
             {"nearestM", rounded(heard.front().distance)},
-            {"hz", rounded(heard.front().hz)}};
+            {"hz", rounded(heard.front().hz)},
+            {"rotorM", rotorM}};
+}
+// The police helicopter (Police::heli): how far it is from where it heads, its height over the ground under
+// the car and whether it sees the car; off while it is away.
+Json heliState(const Game& g) {
+    const auto& h = g.police.heli;
+    const bool sees = g.police.chase && g.police.chase->heliSees;
+    Json where = nullptr;
+    if (h.active()) {
+        const auto geo = unproject({h.position.x, h.position.z});
+        where = {
+            {"x", rounded(h.position.x)}, {"z", rounded(h.position.z)}, {"lat", geo.lat}, {"lon", geo.lon}};
+    }
+    return {{"state", pursuit::name(h.state)},
+            {"at", std::move(where)},
+            {"toStationM", h.active() ? Json(rounded(h.toStation())) : Json(nullptr)},
+            {"heightM", h.active() ? Json(rounded(h.position.y - h.ground)) : Json(nullptr)},
+            {"sees", sees}};
+}
+// The 検問 (Police::checkpoint): where it stands, how far ahead along the streets it was set up, the patrol
+// car across the lane, and its officer; null when none.
+Json checkpointState(const Game& g) {
+    const auto& c = g.police.checkpoint;
+    if (!c)
+        return nullptr;
+    const Point officer = c->site.officer();
+    const auto& site = c->site;
+    // capture's views: from a car coming up its lane, and from the kerb before the board.
+    const auto geoAt = [](Point p, float h) {
+        const auto geo = unproject(p);
+        return Json{{"lat", geo.lat}, {"lon", geo.lon}, {"h", h}};
+    };
+    constexpr float approachM = 40, eyeM = 2.2f, aimM = 1;
+    const float lane = site.halfWidth * .5f;
+    const auto board =
+        std::ranges::find(c->pieces, pursuit::CheckpointPiece::Kind::sign, &pursuit::CheckpointPiece::kind);
+    const Point boardAt = board != c->pieces.end() ? board->p : site.point(0, site.halfWidth);
+    constexpr float boardBeforeM = 7, boardOutM = 2.5f, boardEyeM = 1.4f;
+    Json views = {
+        {"approach",
+         {{"eye", geoAt(site.point(-approachM, lane), eyeM)}, {"lookAt", geoAt(site.point(0, lane), aimM)}}},
+        {"board",
+         {{"eye", geoAt(boardAt - site.along * boardBeforeM - left(site.along) * boardOutM, boardEyeM)},
+          {"lookAt", geoAt(boardAt, aimM)}}}};
+    return {{"x", rounded(c->site.at.x)},
+            {"z", rounded(c->site.at.z)},
+            {"views", std::move(views)},
+            {"aheadM", rounded(c->aheadM)},
+            {"halfWidthM", rounded(c->site.halfWidth)},
+            {"pieces", c->pieces.size()},
+            {"unitId", c->unit ? Json(c->unit) : Json(nullptr)},
+            {"officer",
+             {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
+            {"inside", c->site.contains(g.driver.car.p)}};
 }
 // The police units (Police.hpp): where each is, how far from the player's car and how fast; the pursuit and
 // the stop on the car, how the last pursuit ended and whether the police deal with the car; the radio's
@@ -1287,6 +1343,8 @@ Json policeState(const Game& g) {
          {{"lines", g.police.radioLines},
           {"queued", g.police.chase ? g.police.chase->radio.size() : size_t(0)}}},
         {"identify", g.police.identify ? Json{{"leftS", rounded(g.police.identify->left)}} : Json(nullptr)},
+        {"heli", heliState(g)},
+        {"checkpoint", checkpointState(g)},
         {"audio", audioState(g)}};
 }
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
@@ -1313,10 +1371,22 @@ Json orbisState(const Game& g) {
                 {"distanceM", rounded(gap)},
                 {"bearing", rounded(orbis::bearingOf(nearest->travel))},
                 {"expressway", nearest->expressway}};
-    return {{"fixed", plan.fixed.size()},
-            {"signs", plan.warnings.size()},
-            {"portable", plan.portable.size()},
-            {"nearest", std::move(near)}};
+    // The day's photos and the last (Game::photograph), and the newest strobe still lit.
+    const auto& watch = g.orbisWatch;
+    Json last = nullptr;
+    if (watch.last)
+        last = {{"siteId", watch.last->site},    {"kind", orbis::kindName(watch.last->kind)},
+                {"lane", watch.last->lane},      {"speedKmh", rounded(watch.last->kmh)},
+                {"limitKmh", watch.last->limit}, {"seconds", rounded(watch.last->at)}};
+    Json flash = nullptr;
+    if (!watch.flashes.empty())
+        if (const auto t = g.orbisFlash(watch.flashes.back().site, watch.flashes.back().lane))
+            flash = rounded(*t);
+    return {
+        {"fixed", plan.fixed.size()},       {"signs", plan.warnings.size()},
+        {"portable", plan.portable.size()}, {"day", plan.day ? Json(formatDate(*plan.day)) : Json(nullptr)},
+        {"nearest", std::move(near)},       {"shots", watch.shots},
+        {"lastShot", std::move(last)},      {"flash", std::move(flash)}};
 }
 // inspect orbis: every device and 予告看板 of the City within `radius` of the car (all of them without one),
 // nearest first, at most `limit` of each.
@@ -1334,12 +1404,13 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
             if (gap > radius)
                 continue;
             const Geo geo = unproject(site.line);
-            // The posts the layout stood for it: a fixed device's index in `fixed` (Orbis.hpp Post::site).
+            // The posts the layout stood for it: its index in `fixed`, then `portable` (Orbis.hpp
+            // Post::site).
             auto poles = Json::array();
             const bool isFixed = list == &fixed;
-            const auto index = size_t(&site - list->data());
+            const auto index = size_t(&site - list->data()) + (isFixed ? 0 : fixed.size());
             for (const auto& post : city.orbis.layout.posts) {
-                const bool isOwn = isFixed && post.site == index;
+                const bool isOwn = post.site == index;
                 if (!isOwn)
                     continue;
                 const Geo foot = unproject(post.p);
@@ -1349,6 +1420,14 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
                                  {"topM", rounded(post.top)}});
             }
             const bool hasBeam = site.kind == orbis::Kind::Gantry;
+            Json stand = nullptr;
+            if (site.stand) {
+                const Geo at = unproject(*site.stand);
+                const auto foot = std::ranges::find_if(
+                    city.orbis.layout.posts, [&](const orbis::Post& post) { return post.site == index; });
+                const float base = foot != city.orbis.layout.posts.end() ? foot->foot : site.y;
+                stand = {{"lat", at.lat}, {"lon", at.lon}, {"baseM", rounded(base)}};
+            }
             sites.push_back(
                 {{"siteId", site.id},
                  {"kind", orbis::kindName(site.kind)},
@@ -1364,6 +1443,7 @@ Json inspectOrbis(const City& city, Point here, const Json& request) {
                  {"laneEdgeM", rounded(site.laneEdge)},
                  {"laneWidthM", rounded(site.laneWidth)},
                  {"origin", site.origin},
+                 {"stand", std::move(stand)},
                  {"poles", std::move(poles)},
                  {"beamLengthM", hasBeam ? Json(rounded(orbis::beamLength(site))) : Json(nullptr)},
                  {"distanceM", rounded(gap)}});
@@ -1760,7 +1840,7 @@ std::unique_ptr<City> Automation::load(Point p, const Moment& when, bool require
     Survey data;
     if (stream)
         data = stream->load(p);
-    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday);
+    auto next = std::make_unique<City>(catalog, p, std::move(data), when.minutes(), when.weekday, when.date);
     if (requireGround && !next->spawn(p))
         throw Failure("no_road", "No driveable road at that location");
     return next;
@@ -1796,7 +1876,10 @@ void Automation::sync() {
     if (g.prefs.weather == 3)
         g.prefs.weather = 0;
     const bool moving = distance(g.position(), city->center) > 300;
-    if (!g.relocation && !g.refresh && !moving)
+    // A new game day (翌日へ) moves the 可搬式 units (orbis.ts followDay): the City is built again for it, as
+    // the desktop's is when its date changes (Platform.cpp changeTime).
+    const bool isNewDay = city->orbis.day && *city->orbis.day != g.moment().date;
+    if (!g.relocation && !g.refresh && !moving && !isNewDay)
         return;
     const bool relocate = g.relocation.has_value();
     // Lighting and weekday changes reuse the same survey. Recentring on the parked car can
@@ -2000,6 +2083,20 @@ void Automation::configure(const Json& request) {
     if (request.contains("rainGlass"))
         graphics = withItem(graphics.value_or(prefs.graphics), "rainGlass",
                             request.at("rainGlass").get<bool>() ? "on" : "off");
+    // orbisFlash: a strobe of this City's, checked before anything changes.
+    std::optional<std::pair<std::int64_t, int>> orbisFlash;
+    if (request.contains("orbisFlash")) {
+        const auto& asked = request.at("orbisFlash");
+        const auto id = asked.at("siteId").get<std::int64_t>();
+        const int lane = asked.at("lane").get<int>();
+        const auto* site = g.orbisSite(id);
+        const bool isKnown = site && lane >= 0 && lane < site->lanes;
+        if (!isKnown)
+            throw Failure("unknown_orbis", "No オービス " + std::to_string(id) + " with a lane " +
+                                               std::to_string(lane) +
+                                               " in this City (state.orbis, inspect orbis)");
+        orbisFlash = std::pair{id, lane};
+    }
     const bool presetAndHour = request.contains("time") && request.contains("hour");
     if (presetAndHour)
         throw Failure("invalid_value",
@@ -2077,6 +2174,9 @@ void Automation::configure(const Json& request) {
     }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);
+    // The Web's flash() staged for a picture: the window and the screen light, nothing is recorded.
+    if (orbisFlash)
+        g.flashOrbis(orbisFlash->first, orbisFlash->second);
     if (request.contains("motionBlur")) {
         const auto name = request.at("motionBlur").get<string>();
         const int blur = optics::blurIndex(name);
@@ -2260,6 +2360,10 @@ Json Automation::execute(const Json& request) {
         scene.reset();
         g.setScreen(Screen::Road);
         g.noticeTime = 0;
+        // Already moving along the lane: a run past a device, or a rule of speed, without the straight
+        // road a standing start would need (the car tops out at the physics' top speed anyway).
+        if (request.contains("speedKmh"))
+            g.driver.speed = float(request.at("speedKmh").get<double>()) / 3.6f;
     } else if (op == "start")
         g.action(Action::Start);
     else if (op == "configure")

@@ -632,7 +632,8 @@ const isLaneStreet = (t: Record<string, string>) =>
   ROAD_LANE_HIGHWAYS.test(t.highway ?? "") && wayLanes(t) !== null;
 
 /**
- * Lanes, width and one-way of every street way that maps any of them, cut into the tiles it
+ * Lanes, width and one-way of every street way that maps any of them (the one-way alone only on the
+ * main roads, roadLanes.ts), cut into the tiles it
  * touches (coords at ~1 m, as the JARTIC lines: they are matched within metres).
  */
 function buildRoadLanes(file: Uint8Array): Map<string, RoadLaneTile> {
@@ -677,7 +678,8 @@ Source extract: ${OSM_EXTRACT} (Geofabrik). Filters within the play regions (the
 - turnlanes/: way[highway~"trunk|primary|secondary|tertiary|unclassified|residential"] with
   turn:lanes, turn:lanes:forward or turn:lanes:backward, at the end of the way they apply to
 - roadlanes/: way[highway~"trunk|primary|secondary|tertiary|unclassified|residential|living_street"
-  (and their _link)][tunnel!~".+"][layer>=0] with lanes, lanes:forward, lanes:backward or width:
+  (and their _link)][tunnel!~".+"][layer>=0] with lanes, lanes:forward, lanes:backward or width,
+  and way[highway~"trunk|primary|secondary|tertiary"][oneway] without them (all lanes 0):
   lanes per direction, oneway, width and layer (scripts/roadLanes.ts)
 `;
 

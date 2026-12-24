@@ -4,10 +4,11 @@
 // updatePolice). Their cars are Traffic::Driver of the traffic's pool marked official, so contacts,
 // spacing and the overtaking law see them as any car; this class decides where they go and when their
 // beacons flash. The pursuit after a violation it saw, its 緊急配備 and radio, how it ends and the driver
-// identified after a getaway are run here too (pursuitDirector.ts, PoliceChase.cpp); the roadside scene and
-// the helicopter come in later batches (knowledge/mac-police.md).
+// identified after a getaway are run here too (pursuitDirector.ts, PoliceChase.cpp), and stage 3's helicopter
+// and 検問 (PoliceScene.cpp); the roadside scene comes in a later batch (knowledge/mac-police.md).
 #include "Data.hpp"
 #include "Pursuit.hpp"
+#include "PursuitScene.hpp"
 #include "Traffic.hpp"
 #include <optional>
 
@@ -81,7 +82,25 @@ class Police {
         // seconds of the last one said.
         vector<string> radio;
         float radioAt = -1e9f;
+        // Whether the helicopter on station sees the car, asked every HELI_SIGHT_MS (game seconds of the last
+        // asking), and whether driving at the 検問's officer was booked (once a pursuit).
+        bool heliSees = false, officerCharged = false;
+        float heliCheckAt = -1e9f;
         Trace span;
+    };
+    // The 検問 set up ahead at stage 3 (pursuitDirector.ts setCheckpoint, pursuitScene.ts Checkpoint), in the
+    // world's coordinates, so it stays put across a new survey. Its pieces' heights are read once, as it is
+    // set up; the patrol car across the lane is a unit of the pursuit (`unit`, 0 when its spot was taken).
+    struct Checkpoint {
+        pursuit::CheckpointSite site;
+        pursuit::Dress dress = pursuit::Dress::traffic;
+        vector<pursuit::CheckpointPiece> pieces;
+        vector<float> heights;
+        float officerHeight = 0;
+        // Metres along the streets from the car when it was set up, and the game seconds then (the officer's
+        // wave runs from there).
+        float aheadM = 0, placedAt = 0;
+        int unit = 0;
     };
     // The roadside stop until B7 brings its scene (pursuitDirector.ts beginStop to endStop): the unit
     // behind the car, the case and what it comes to, and the seconds since it began. Logs under `span`.
@@ -114,6 +133,9 @@ class Police {
     };
     std::optional<Chase> chase;
     std::optional<Stop> stop;
+    std::optional<Checkpoint> checkpoint;
+    // The police helicopter: called in at stage 3, it outlives the pursuit while it flies off.
+    pursuit::Heli heli;
     std::optional<Identify> identify;
     // The police radio's panel (pursuitScene.ts radio): its latest RADIO_LINES lines, and the game seconds
     // it is cleared at after the pursuit ended (RADIO_CLEAR_MS).
@@ -159,6 +181,17 @@ class Police {
                          float now) const;
     // The car is held where it stopped (pursuitDirector.ts holdCar).
     bool holdCar() const { return stop.has_value(); }
+    // The helicopter's rotor heard at `listener` (`listenerY` m up) moving `velocity` with the camera along
+    // `facing` (a siren's fields, unit 0), none while it is away.
+    std::optional<Siren> rotor(Point listener, float listenerY, Point facing, Point velocity) const;
+    // Stage 3 in the frame: the helicopter, the searchlight's pool on the street at night, the 検問's pieces
+    // and its officer (the patrol car across the lane is drawn with the traffic).
+    void render(Frame& frame, const Game& game) const;
+    // Whether the pursuit is at night (main.ts night: the night factor past PURSUIT_NIGHT_FACTOR).
+    static bool night(const Game& game);
+    // Whether nothing stands between a helicopter at `from` and the player's car (main.ts lineOfSight:
+    // buildings, a roof over the car).
+    static bool heliSight(const Game& game, pursuit::Air from);
     // main.ts book's police part for the record `id` just committed: an accident's is caught by the
     // accident (and joins a case on), one the pursuit or the stop sees joins the case, one a unit sees
     // starts a pursuit; else it stays uncaught. Says which in the subtitle.
@@ -241,9 +274,17 @@ class Police {
     void callout(Game& game, const Unit& unit);
     void updateChase(Game& game, float dt);
     void fleeing(Game& game);
-    // pursuitDirector.ts onStage: 緊急配備 at stage 2 (backup and the radio); the helicopter and the 検問 of
-    // stage 3 come with B6.
+    // pursuitDirector.ts onStage: 緊急配備 at stage 2 (backup and the radio), the helicopter and the 検問 at
+    // stage 3 (PoliceScene.cpp).
     void onStage(Game& game, int stage);
+    void stageThree(Game& game);
+    // pursuitDirector.ts setCheckpoint: the 検問 on the way the car is going, CHECKPOINT_AHEAD along the
+    // straightest streets; false when none could be set up (on a deck, a dead end, too far).
+    bool setCheckpoint(Game& game);
+    // The helicopter one step on, and whether it sees the car (pursuitDirector.ts update and updateChase).
+    void updateHeli(Game& game, float dt);
+    // pursuitDirector.ts checkOfficer: driving at the 検問's officer is 公務執行妨害, once.
+    void checkOfficer(Game& game);
     // policePatrol.ts join: called in as backup, pursuing at once with lights and siren toward `target`.
     static void join(Traffic& traffic, Unit& unit, Point target, float now);
     // pursuitDirector.ts updateRadio: the next line waiting, once RADIO_GAP_S is out.

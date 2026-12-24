@@ -10,7 +10,9 @@ constexpr unsigned white = 0xf5f8fb, dim = 0xa5b5c7, ink = 0x081321, accent = 0x
 // Hand: the 切符's handwritten entries (style.css .ticket-document .handwritten), in the Web's own fallback
 // after Yomogi, Hiragino Kaku Gothic at weight 400 (W3). Why not Yomogi: the Web loads it from a CDN and
 // the Mac bundles no font of its own.
-enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand };
+// Heavy: the weight 900 a board's lettering asks for (pursuitScene.ts signTexture), which Hiragino's W9
+// draws.
+enum class Font { Normal, Strong, Number, Display, Mono, Seal, Hand, Heavy };
 enum Align { Start, Middle, End };
 // A picture as an image a Canvas draws (picture() below), holding its own copy of the pixels. Why a copy:
 // the image outlives the Picture it was read into (Overlay keeps the 違反の記録's pictures).
@@ -63,6 +65,9 @@ class Canvas {
             break;
         case Font::Hand:
             family = CFSTR("HiraginoSans-W3");
+            break;
+        case Font::Heavy:
+            family = CFSTR("HiraginoSans-W9");
             break;
         default:
             break;
@@ -272,6 +277,43 @@ class Canvas {
         auto gradient = CGGradientCreateWithColorComponents(space, values, positions, 2);
         CGContextDrawLinearGradient(ctx, gradient, CGPointMake(from.x, from.z), CGPointMake(to.x, to.z),
                                     kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(gradient);
+        CGColorSpaceRelease(space);
+    }
+    // A colour stop of radial(): where along the radius (0 the centre, 1 the edge) and its display RGBA,
+    // each 0..1.
+    struct Stop {
+        float at, r, g, b, a;
+    };
+    // A radial gradient round `center` out to `radius` through `stops`, past the last stop its colour
+    // (CSS radial-gradient, CGContextDrawRadialGradient), the whole at `opacity`. `additive` adds it to what
+    // is under it (kCGBlendModePlusLighter: a light's sprite, orbis.ts's One + One blend) instead of laying
+    // it over. Why CG's own interpolation between the stops (unpremultiplied): a caller after CSS's
+    // premultiplied one gives a transparent stop the colour of its neighbour, which is the same for a stop at
+    // alpha 0.
+    void radial(Point center, float radius, std::span<const Stop> stops, float opacity = 1,
+                bool additive = false) {
+        const bool isEmpty = stops.empty() || radius <= 0 || opacity <= 0;
+        if (isEmpty)
+            return;
+        vector<CGFloat> values, positions;
+        for (const auto& stop : stops) {
+            values.insert(values.end(), {stop.r, stop.g, stop.b, stop.a * opacity});
+            positions.push_back(stop.at);
+        }
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto gradient =
+            CGGradientCreateWithColorComponents(space, values.data(), positions.data(), positions.size());
+        CGContextSaveGState(ctx);
+        if (additive)
+            CGContextSetBlendMode(ctx, kCGBlendModePlusLighter);
+        const auto at = CGPointMake(center.x, center.z);
+        // Past the edge only when the last stop shows: CG fills the whole clip there, 16 ms of a 1080p HUD
+        // for nothing when it is clear (a glow 80 px across took that long).
+        const bool extends = stops.back().a > 0;
+        CGContextDrawRadialGradient(ctx, gradient, at, 0, at, radius,
+                                    extends ? kCGGradientDrawsAfterEndLocation : 0);
+        CGContextRestoreGState(ctx);
         CGGradientRelease(gradient);
         CGColorSpaceRelease(space);
     }

@@ -31,6 +31,7 @@ import {
 } from "../src/world/expresswayRoads.ts";
 import type { RoadDiagnostic, RoadLine } from "../src/world/roads.ts";
 import { ROAD_TILE_ZOOM, roadLinesOfTile } from "../src/world/roadTiles.ts";
+import { stitchTileSeams } from "../src/world/tileSeams.ts";
 import { readExpresswayFiles } from "./expresswayFiles.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -144,18 +145,19 @@ for (const [run, chunks] of files.byRun) {
     const lat = chunk.st[o + ST.lat];
     const cx = Math.floor(lonToTileX(lon, ROAD_TILE_ZOOM));
     const cy = Math.floor(latToTileY(lat, ROAD_TILE_ZOOM));
-    const streets: RoadLine[] = [];
+    const ofTiles: RoadLine[] = [];
     let isMissing = false;
     for (let dy = -1; dy <= 1; dy++)
       for (let dx = -1; dx <= 1; dx++) {
         const lines = await streetsOf(cx + dx, cy + dy);
         if (lines === null) isMissing = true;
-        else streets.push(...lines);
+        else ofTiles.push(...lines);
       }
     if (isMissing) {
       skipped++;
       continue;
     }
+    const streets = stitchTileSeams(ofTiles);
     feet++;
     if (summary.ground === true) groundRunFeet++;
     const near = files.chunks.filter((c) => {

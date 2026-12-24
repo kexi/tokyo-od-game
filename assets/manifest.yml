@@ -278,7 +278,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。服制は警察官の服制に関する規則 別表による。旭日章・組織名は入れていない）
     license: repo
-    used_by: [src/world/officer.ts]
+    used_by: [src/world/officer.ts, native/src/Assets.cpp]
     inputs: [police-officer-textures, human-textures]
     docs:
       [knowledge/street-characters-blender.md, knowledge/people-models.md, knowledge/pursuit-and-aftermath.md]
@@ -427,7 +427,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。特定の機種を写さず、実在の組織名・標章・旭日章・登録記号は入れていない。白地に紺の帯だけ）
     license: repo
-    used_by: [src/game/pursuitScene.ts]
+    used_by: [src/game/pursuitScene.ts, native/src/Assets.cpp]
     inputs: [police-heli-textures]
     docs: [knowledge/police-vehicles-blender.md, knowledge/pursuit-and-aftermath.md]
 
@@ -442,7 +442,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。組織名・標章は入れていない）
     license: repo
-    used_by: [src/game/pursuitScene.ts]
+    used_by: [src/game/pursuitScene.ts, native/src/Assets.cpp]
     docs: [knowledge/police-vehicles-blender.md, knowledge/pursuit-and-aftermath.md]
 
   - id: tokyo-tower
@@ -876,9 +876,9 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。三脚の測定部・別のストロボ・地面のケースという一般的な配置を Wikimedia Commons の写真で確かめただけで、特定の製品の形・写真・外部の 3D 素材は使わず、メーカー名・型番・警察の標章・組織名も入れていない）
     license: repo
-    used_by: [src/world/orbis.ts]
-    docs: [knowledge/orbis.md]
-    notes: 置く場所は実在の運用場所ではなく、src/world/portableOrbis.ts がゲームの日付と地点から決める。測定部は路面の方へ 10° 振ってある（extras の headYaw）。
+    used_by: [src/world/orbis.ts, native/src/Assets.cpp]
+    docs: [knowledge/orbis.md, knowledge/mac-orbis.md]
+    notes: 置く場所は実在の運用場所ではなく、src/world/portableOrbis.ts（Mac は native/src/Orbis.cpp の planPortable）がゲームの日付と地点から決める。測定部は路面の方へ 10° 振ってある（extras の headYaw）。
 
   - id: guide-sign-model
     name: 案内標識の支柱・腕・標示板

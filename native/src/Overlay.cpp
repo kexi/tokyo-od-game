@@ -5,6 +5,8 @@
 #include "Licence.hpp"
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
+#include "OrbisRules.hpp"
+#include "Projection.hpp"
 #include "StampArt.hpp"
 #include "TicketArt.hpp"
 #include "TicketRules.hpp"
@@ -411,6 +413,83 @@ struct Overlay::Painter {
         region({x - 103, y - 107, 206, 215}, Action::Camera);
     }
 
+    // The オービス's strobe glows (orbis.ts flash's additive sprite), drawn on the HUD at the window's place
+    // on the game's view: the texture's stops × the flash's colour, added to what is under them, the sprite's
+    // size projected. Why the HUD and not the scene: neither renderer has a pipeline that blends by adding,
+    // and the glow is a few tenths of a second (knowledge/mac-orbis.md). So nothing hides it, and a capture
+    // with a view of its own draws it where the game's camera sees it.
+    // How many glows it drew.
+    int orbisGlows() {
+        if (game.orbisWatch.flashes.empty())
+            return 0;
+        int drawn = 0;
+        const auto camera = game.view().camera;
+        const Projection projection(camera, int(w), int(h));
+        for (const auto& strobe : game.city->orbis.layout.strobes) {
+            const auto* site = game.city->orbis.site(strobe.site);
+            const auto t = site ? game.orbisFlash(site->id, strobe.lane) : std::nullopt;
+            if (!t)
+                continue;
+            const auto glow = orbis::glowAt(*t);
+            const auto at = projection.image(F3{strobe.glow.x, strobe.glowY, strobe.glow.z});
+            const bool isBehind = at.depth < Projection::nearM;
+            if (isBehind)
+                continue;
+            // The sprite's half across, as the texture's radius, over the depth: uv of the height.
+            const float radius = .5f * projection.sy * (orbis::glowSize(site->kind) * .5f) / at.depth * h;
+            // three adds the encoded colour × the texture (orbis.ts glowMaterial): in display terms the
+            // flash's colour times each stop's.
+            const auto display = [](float c) { return std::pow(c, 1 / 2.2f); };
+            vector<Canvas::Stop> stops;
+            for (const auto& stop : orbis::rules::GLOW_STOPS)
+                stops.push_back({stop.at, display(glow.colour[0]) * stop.r / 255,
+                                 display(glow.colour[1]) * stop.g / 255,
+                                 display(glow.colour[2]) * stop.b / 255, stop.alpha});
+            paint.radial({at.uv.x * w, at.uv.y * h}, radius, stops, glow.opacity, true);
+            ++drawn;
+        }
+        return drawn;
+    }
+    // The red-white burst over the screen as a photo is taken (main.ts flashScreen, style.css .orbis-flash):
+    // the CSS gradient round its centre out to the farthest corner, fading along screenFlashOpacity.
+    // Whether it drew the burst.
+    bool orbisBurst() {
+        const float opacity = orbis::screenFlashOpacity(game.seconds - game.orbisWatch.screenAt);
+        if (opacity <= 0)
+            return false;
+        using orbis::rules::SCREEN_STOPS;
+        const Point centre{orbis::rules::FLASH_CENTRE_X * w, orbis::rules::FLASH_CENTRE_Y * h};
+        const float radius = std::hypot(std::max(centre.x, w - centre.x), std::max(centre.z, h - centre.z));
+        vector<Canvas::Stop> stops;
+        for (size_t i = 0; i < std::size(SCREEN_STOPS); ++i) {
+            // CSS mixes the stops premultiplied: a clear stop takes its neighbour's colour (Canvas::radial).
+            const bool isClear = SCREEN_STOPS[i].alpha <= 0 && i > 0;
+            const unsigned c = isClear ? SCREEN_STOPS[i - 1].colour : SCREEN_STOPS[i].colour;
+            stops.push_back({SCREEN_STOPS[i].at, float((c >> 16) & 255) / 255, float((c >> 8) & 255) / 255,
+                             float(c & 255) / 255, SCREEN_STOPS[i].alpha});
+        }
+        paint.radial(centre, radius, stops, opacity);
+        return true;
+    }
+    // Both over the road, timed apart from the HUD between them and logged once a burst (orbis_flash_drawn).
+    void orbisFlash(bool hud) {
+        const auto began = std::chrono::steady_clock::now();
+        const int glows = orbisGlows();
+        const auto mid = std::chrono::steady_clock::now();
+        if (hud)
+            driving();
+        const auto resumed = std::chrono::steady_clock::now();
+        const bool burst = orbisBurst();
+        const bool isNew = (glows > 0 || burst) && ui.flashLogged != game.orbisWatch.screenAt;
+        if (!isNew)
+            return;
+        ui.flashLogged = game.orbisWatch.screenAt;
+        const auto spent = (mid - began) + (std::chrono::steady_clock::now() - resumed);
+        log("orbis_flash_drawn",
+            {{"glows", glows},
+             {"burst", burst},
+             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(spent).count()}});
+    }
     // The police radio (#police-radio, pursuitScene.ts radio): its title and latest lines, wrapped, the blue
     // bar on its left, its bottom RADIO_PANEL_bottom above the window's as the Web's (just over the map).
     // Why the HUD's left margin and not the Web's 12 px: the map and the location plate below and above it
@@ -970,7 +1049,9 @@ struct Overlay::Painter {
         if (ui.dayEndShown)
             return;
         ui.dayEndShown = true;
+        // The post's lines as drawn, so a test without a screen reads which way each notice came.
         log("day_end_drawn", {{"sanction", sanctionName(game.pending.kind)},
+                              {"mail", mailLines(game.pending.any())},
                               {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
                                                  std::chrono::steady_clock::now() - began)
                                                  .count()}});
@@ -1005,11 +1086,14 @@ struct Overlay::Painter {
             const auto* t = game.ticket(id);
             if (!t)
                 continue;
-            // Read from the plate after a getaway; the orbis' and Y's ways come with ④ and ⑯.
+            // Photographed by an オービス, or read from the plate after a getaway (Y's way comes with ⑯).
             const auto points = fill(t->points == 1 ? words::hud_pointOne : words::hud_points,
                                      {{"n", std::to_string(t->points)}});
-            lines.push_back(fill(words::dayEnd_mailNotice,
-                                 {{"how", words::dayEnd_byPlate}, {"label", t->name}, {"points", points}}));
+            const char* how = t->by == Ticket::Detector::Orbis           ? words::dayEnd_byOrbis
+                              : t->by == Ticket::Detector::OrbisPortable ? words::dayEnd_byOrbisPortable
+                                                                         : words::dayEnd_byPlate;
+            lines.push_back(
+                fill(words::dayEnd_mailNotice, {{"how", how}, {"label", t->name}, {"points", points}}));
         }
         if (told)
             lines.emplace_back(words::dayEnd_mailSanction);
@@ -1520,8 +1604,9 @@ struct Overlay::Painter {
             title();
             break;
         case Screen::Road:
-            if (game.prefs.hud)
-                driving();
+            // The glow is the scene's on the Web, so under the HUD and whether or not the HUD is shown; the
+            // burst is a page of its own over everything (z-index 50), the HUD's toggle leaving it too.
+            orbisFlash(game.prefs.hud);
             break;
         case Screen::Map:
         case Screen::Locations:

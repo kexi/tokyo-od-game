@@ -474,6 +474,11 @@ vector<Police::Siren> Game::sirens() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
     return police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
 }
+std::optional<Police::Siren> Game::rotor() const {
+    const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
+    const float height = walking ? footHeight(position()) : driver.car.height;
+    return police.rotor(position(), height, heading(viewAngle()), velocity);
+}
 Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)
@@ -844,6 +849,8 @@ void Game::nextDay() {
     replayTime = 0;
     violations.clear();
     forgetSignals();
+    // The day's shots start again, and no strobe or cooldown of yesterday carries over.
+    orbisWatch = {};
     // The points stay until a 行政処分 clears them and the fines add up, as the Web's law.state.
     dayDistance = 0;
     penalty.reset();

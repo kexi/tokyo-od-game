@@ -1,6 +1,7 @@
 #include "AccidentLaw.hpp"
 #include "Game.hpp"
 #include "Optics.hpp"
+#include "OrbisRules.hpp"
 #include "Powertrain.hpp"
 #include "Pursuit.hpp"
 #include "StampRules.hpp"
@@ -130,6 +131,10 @@ const char* detectorName(Ticket::Detector by) {
         return "accident";
     case Ticket::Detector::Parking:
         return "parking";
+    case Ticket::Detector::Orbis:
+        return "orbis";
+    case Ticket::Detector::OrbisPortable:
+        return "orbisPortable";
     default:
         return "none";
     }
@@ -150,6 +155,10 @@ string statusText(const Ticket& ticket) {
             return text::review_by_patrol;
         case Ticket::Detector::Parking:
             return text::review_by_parking;
+        case Ticket::Detector::Orbis:
+            return text::review_by_orbis;
+        case Ticket::Detector::OrbisPortable:
+            return text::review_by_orbisPortable;
         default:
             return text::review_by_accident;
         }
@@ -290,6 +299,130 @@ void Game::noticeTicket(int id, Ticket::Detector by) {
     historyDirty = true;
     log("violation_noticed",
         {{"ticketId", id}, {"kind", entry->name}, {"law", lawKey(entry->kind)}, {"by", detectorName(by)}});
+}
+const orbis::Site* Game::orbisSite(std::int64_t id) const {
+    for (const auto* list : {&city->orbis.fixed, &city->orbis.portable})
+        for (const auto& site : *list)
+            if (site.id == id)
+                return &site;
+    return nullptr;
+}
+void Game::flashOrbis(std::int64_t site, int lane) {
+    // One flash a window: firing it again starts it over, as a second Sprite would cover the first.
+    std::erase_if(orbisWatch.flashes,
+                  [&](const OrbisWatch::Lit& f) { return f.site == site && f.lane == lane; });
+    orbisWatch.flashes.push_back({site, lane, seconds});
+    orbisWatch.screenAt = seconds;
+}
+std::optional<float> Game::orbisFlash(std::int64_t site, int lane) const {
+    const auto it = std::ranges::find_if(
+        orbisWatch.flashes, [&](const OrbisWatch::Lit& f) { return f.site == site && f.lane == lane; });
+    if (it == orbisWatch.flashes.end())
+        return std::nullopt;
+    const float t = (seconds - it->at) / (orbis::rules::FLASH_MS / 1000);
+    const bool isLit = t >= 0 && t < 1;
+    return isLit ? std::optional(t) : std::nullopt;
+}
+void Game::checkOrbis(const Pose& before) {
+    const bool suspended = record.suspendedDays > 0;
+    if (!prefs.rules || walking || inTaxi() || suspended)
+        return;
+    const auto& car = driver.car;
+    const float kmh = driver.groundSpeed() * 3.6f;
+    for (const auto* list : {&city->orbis.fixed, &city->orbis.portable})
+        for (const auto& site : *list) {
+            // The Web's devices are all on its one plane; a deck's device must not take the street under it.
+            const bool isOff =
+                distance(site.line, car.p) > orbis::rules::CHECK_REACH || site.layer != driver.layer;
+            if (isOff)
+                continue;
+            const auto lane = orbis::photographs(site, before.p, car.p, kmh);
+            if (!lane)
+                continue;
+            const auto fired = orbisWatch.fired.find(site.id);
+            const bool isCooling =
+                fired != orbisWatch.fired.end() && seconds - fired->second < orbis::rules::COOLDOWN_MS / 1000;
+            if (isCooling)
+                continue;
+            orbisWatch.fired[site.id] = seconds;
+            flashOrbis(site.id, *lane);
+            photograph(site, *lane, kmh);
+        }
+}
+void Game::photograph(const orbis::Site& site, int lane, float kmh) {
+    const auto began = std::chrono::steady_clock::now();
+    namespace text = pursuit::text;
+    const bool isPortable = site.kind == orbis::Kind::Portable;
+    const auto by = isPortable ? Ticket::Detector::OrbisPortable : Ticket::Detector::Orbis;
+    // speedViolation floors the excess, as the speed check does. Why the device's expressway flag where the
+    // Web passes none: its threshold is 40 there, past the 30–40 band where the two differ.
+    auto photo = speedTicket(int(std::floor(kmh - float(site.limit))), site.expressway);
+    photo.limit = site.limit;
+    photo.limitPosted = site.edge >= 0 && city->graph.roads[size_t(site.edge)].posted;
+    photo.detail =
+        text::fill(isPortable ? text::violationDetail_orbisPortable : text::violationDetail_orbis,
+                   {{"kmh", std::to_string(std::lround(kmh))}, {"limit", std::to_string(site.limit)}});
+    // The Web's commit(photo, now, 0) is refused while the speed check's own booking holds its cooldown, and
+    // the photo then takes over that record if it is still uncaught (main.ts). Why look first rather than
+    // commit and see: commit here measures each cooldown from the last booking of the kind, so with 0 it
+    // never refuses, and a second record of the one run past would be booked. A record a photo booked itself
+    // set no cooldown on the Web, so the next device books its own; one the photo took over still holds the
+    // speed check's, so a second device within it books nothing (its open record is no longer uncaught).
+    const auto last = std::ranges::find_if(tickets.rbegin(), tickets.rend(),
+                                           [](const Ticket& t) { return t.kind == law::Kind::speed; });
+    const bool isPhotoBooking = last != tickets.rend() && last->id == orbisWatch.committed;
+    const bool isRefused =
+        last != tickets.rend() && !isPhotoBooking && seconds - last->seconds < law::speedCooldownMs / 1000;
+    int id = 0;
+    if (isRefused) {
+        const auto open = std::ranges::find_if(tickets.rbegin(), tickets.rend(), [&](const Ticket& t) {
+            return t.kind == photo.kind && t.status == Ticket::Status::Uncaught &&
+                   seconds - t.seconds < orbis::rules::PHOTO_JOINS_MS / 1000;
+        });
+        // Object.assign(open, photo, { context }): what it is and what it costs become the photo's, and so do
+        // the clock, the place and the point of the context, as commit stamps them; its moment and key stay
+        // (they are not of the photo). An uncaught record counts nothing yet, so the totals stay. Why not
+        // keep the run-up's place: that is up to 20 s back down the road, not where the camera took it.
+        if (open != tickets.rend()) {
+            open->clock = recordClock(moment());
+            open->place = recordPlace(address, street);
+            const Geo geo = unproject(position());
+            open->lat = geo.lat;
+            open->lon = geo.lon;
+            open->name = photo.name;
+            open->points = photo.points;
+            open->fine = photo.fine;
+            open->criminal = photo.criminal;
+            open->article = photo.article;
+            open->detail = photo.detail;
+            open->limit = photo.limit;
+            open->limitPosted = photo.limitPosted;
+            open->speedKmh = kmh;
+            historyDirty = true;
+            id = open->id;
+        }
+    } else {
+        id = commit(photo, 0, kmh / 3.6f);
+        // book() stamps the other violations; the photo is one on record too (main.ts).
+        if (id) {
+            orbisWatch.committed = id;
+            stamp(stampRules::violationWord, shortLabel(photo.name));
+        }
+    }
+    if (id)
+        noticeTicket(id, by);
+    ++orbisWatch.shots;
+    orbisWatch.last = OrbisWatch::Shot{site.id, site.kind, lane, site.limit, kmh, seconds};
+    const auto* booked = ticket(id);
+    log("orbis_fired", {{"siteId", site.id},
+                        {"kind", orbis::kindName(site.kind)},
+                        {"lane", lane},
+                        {"speedKmh", std::lround(kmh)},
+                        {"limitKmh", site.limit},
+                        {"violationId", booked ? Json(booked->key) : Json(nullptr)},
+                        {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                           std::chrono::steady_clock::now() - began)
+                                           .count()}});
 }
 bool Game::toCriminal(int id, const string& why) {
     auto* entry = findTicket(id);
@@ -1420,6 +1553,7 @@ void Game::movement(float dt) {
     if (inTaxi() && driver.groundSpeed() < 10 / 3.6f)
         taxiDistance += dt * 232 / 85;
     checkRules();
+    checkOrbis(before);
 }
 void Game::rainOnGlass() {
     if (!prefs.rainGlass()) {
@@ -1487,6 +1621,9 @@ void Game::tick(float dt) {
         driver.halt();
     else
         movement(dt);
+    // A strobe done is let go (orbis.ts update), so the frame and the state list only those still lit.
+    std::erase_if(orbisWatch.flashes,
+                  [&](const OrbisWatch::Lit& f) { return seconds - f.at >= orbis::rules::FLASH_MS / 1000; });
     // The town loading under a car it stopped (movement): the car did not stop for the police.
     if (refresh)
         police.holdStop(Police::reloadHoldS);
@@ -1702,6 +1839,7 @@ Frame Game::frame() const {
         traffic.render(result);
     if (parked)
         result.traffic.push_back(parked->car);
+    police.render(result, *this);
     const float y = walking ? footHeight(position()) : result.car.height;
     if (accident && accident->wait > 0) {
         for (int side : {-1, 1}) {
@@ -1813,6 +1951,10 @@ Frame Game::view() const {
     }
     const auto eye = result.camera.eye;
     result.sheltered = city->tunnelRoof({eye.x, eye.z}, eye.y).has_value();
+    // In the frame, so a replay shows the strobes as they were (the windows are drawn from it, objectsFor).
+    for (const auto& lit : orbisWatch.flashes)
+        if (const auto t = orbisFlash(lit.site, lit.lane))
+            result.flashes.push_back({lit.site, lit.lane, *t});
     return result;
 }
 } // namespace tokyo

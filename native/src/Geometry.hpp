@@ -68,6 +68,9 @@ struct Materials {
     Mesh panel, areaBoard;
     uint32_t firstGuide = 0;
     vector<Joint> joints;
+    // Where a part turns on its model (a node's own translation, which the part was imported without): the
+    // helicopter's rotors and searchlight (Assets.cpp).
+    std::map<string, F3> pivots;
     // Read with the cockpit model so both renderers place the windshield where its mesh is drawn.
     CabinLayout cabin;
     std::map<string, int> ids;
@@ -85,6 +88,7 @@ struct Assets {
 
   private:
     int addImage(const string& name, Picture picture);
+    static void loadStageThree(Assets& assets, const fs::path& root);
 };
 struct Placement {
     string model;
@@ -190,6 +194,27 @@ struct WalkerPose {
     float height, yaw, stride, scale;
     F4 tint;
     string model = "human";
+    // An officer (model officer-<dress>, Assets.cpp) waving the light: the wave's baked pose
+    // (pursuit::wavePose), -1 for none, and the light's glow (its PropLampX).
+    int wave = -1;
+    float glow = 0;
+};
+// A model the game puts down whole (the 検問's cones, bar, board and lamps): its matrix, and the tint and
+// lights an Object carries (a lamp's glow in lights.x, Drive.metal PropLampX).
+struct Prop {
+    string model;
+    Mat transform = matrix_identity_float4x4;
+    F4 tint{1, 1, 1, 1};
+    F4 lights{};
+};
+// The police helicopter (pursuitScene.ts Heli): its body's matrix, how far each rotor has turned, what its
+// searchlight is turned to (when lit) and its lamps' glows (PropLampX to W: the anti-collision beacon, the
+// strobe, the navigation lamps, the searchlight's lens).
+struct HeliPose {
+    Mat body = matrix_identity_float4x4;
+    float mainRotor = 0, tailRotor = 0;
+    std::optional<F3> searchlight;
+    F4 lights{};
 };
 struct Camera {
     F3 eye{}, target{};
@@ -248,6 +273,14 @@ struct Frame {
     vector<Mat> arrows;
     // The bars of the 都市高速 entrances' ETC gates (entrance::barPose).
     vector<Mat> gateBars;
+    // The 検問's pieces, the police helicopter and its searchlight's pool on the street (a lamp as
+    // Scene::lamps holds them: the point it shines from and its power in w), kept in the replay with the
+    // rest.
+    vector<Prop> props;
+    std::optional<HeliPose> heli;
+    std::optional<F4> spotlight;
+    // The オービス's strobes lit at this frame (Game::view), by device id and lane.
+    vector<orbis::Flash> flashes;
     std::optional<Point> destination;
     Effects effects;
 };

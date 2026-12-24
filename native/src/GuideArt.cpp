@@ -1,5 +1,6 @@
 #include "GuideArt.hpp"
 #include "Canvas.hpp"
+#include "PursuitRules.hpp"
 
 namespace tokyo {
 void mountGuide(Mesh& mesh, Scene& scene, const Materials& materials, const GuideBoard& board, size_t index) {
@@ -134,6 +135,30 @@ void paint(Canvas& c, const GuideBoard& board) {
     }
 }
 } // namespace
+Picture paintCheckpointSign() {
+    using namespace pursuit::rules;
+    constexpr int side = 512;
+    Picture picture{side, side, Bytes(size_t(side) * side * 4)};
+    Canvas c(side, side, 1, picture.rgba.data(), size_t(side) * 4);
+    // Drawn in the Web's canvas units, stretched to the layer: the face's UVs span it whole.
+    c.scale(float(side) / SIGN_ART_width, float(side) / SIGN_ART_height);
+    c.rect({0, 0, SIGN_ART_width, SIGN_ART_height}, SIGN_INK_ground);
+    const float inset = SIGN_ART_inset;
+    c.border({inset, inset, SIGN_ART_width - 2 * inset, SIGN_ART_height - 2 * inset}, SIGN_INK_red, 1,
+             SIGN_ART_frame);
+    // One character a line (canvas fillText at the baseline, textAlign center).
+    const string words = SIGN_WORDS;
+    float baseline = SIGN_ART_top;
+    for (size_t at = 0; at < words.size();) {
+        const auto lead = static_cast<unsigned char>(words[at]);
+        const size_t bytes = lead < 0x80 ? 1 : lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+        c.text(words.substr(at, bytes), SIGN_ART_x, baseline, SIGN_ART_size, SIGN_INK_red, Font::Heavy,
+               Middle);
+        baseline += SIGN_ART_step;
+        at += bytes;
+    }
+    return picture;
+}
 vector<Bytes> paintGuides(std::span<const GuideBoard> boards) {
     static_assert(guidesPerPage == 2);
     vector<Bytes> pages;

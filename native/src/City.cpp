@@ -7,6 +7,7 @@
 #include "LaneClearance.hpp"
 #include "LawRules.hpp"
 #include "Models.hpp"
+#include "OrbisRules.hpp"
 #include "RampJoin.hpp"
 #include "Traffic.hpp"
 #include <bit>
@@ -35,6 +36,8 @@ struct Rule {
     // A section row's hours (Sources::times), and whether they hold at the moment the City is built for.
     int time = -1;
     bool live = true;
+    // A one-way row that holds round the clock (RuleTime::allDay), not for some hours only.
+    bool allDay = true;
 };
 // A TIME block of a regulation row from `at` on (src/time/ruleTime.ts readTime): [nOn, (start, end,
 // day) x nOn, nOff, (start, end, day) x nOff]; `at` is left after it.
@@ -52,6 +55,8 @@ RuleTime readTime(const Json& row, size_t& at) {
 struct Sources {
     vector<Rule> lines;
     Closures closures;
+    // The 通行止め that hold round the clock, whatever the hour (Road::closedAllDay).
+    Closures allDayClosures;
     vector<std::pair<int, Ring>> zones;
     vector<SignalSite> lights;
     Ring stops, painted;
@@ -68,7 +73,6 @@ struct Sources {
     bool inRange(Point p) const {
         return std::abs(p.x - center.x) < City::radius + 240 && std::abs(p.z - center.z) < City::radius + 240;
     }
-    bool active(const Json& row, size_t& at) const { return readTime(row, at).inForce(clock); }
     int timeIndex(RuleTime time) {
         const auto known = std::find(times.begin(), times.end(), time);
         if (known != times.end())
@@ -77,7 +81,7 @@ struct Sources {
         return int(times.size()) - 1;
     }
     void add(const Json& row, size_t index, Rule::Type type, int value = 0, int back = 0, float width = 0,
-             string name = "", int time = -1, bool live = true) {
+             string name = "", int time = -1, bool live = true, bool allDay = true) {
         const auto path = pathOf(row, index);
         // A section row's hours and side are part of what makes it another row: two rows of one code
         // over one line at other hours both hold, each at its own (one tile's copy of a row is still the
@@ -93,7 +97,7 @@ struct Sources {
             if (!unique.insert(key).second)
                 continue;
             grid.add(int(lines.size()), a, b);
-            lines.push_back({a, b, type, value, back, width, name, time, live});
+            lines.push_back({a, b, type, value, back, width, name, time, live, allDay});
         }
     }
     void regs(const Json& tile, City& city) {
@@ -109,8 +113,9 @@ struct Sources {
             add(a, 0, Rule::NoChange);
         for (const auto& a : arrayOf(tile, "oneway")) {
             size_t i = 0;
-            if (active(a, i))
-                add(a, i, Rule::OneWay);
+            const auto time = readTime(a, i);
+            if (time.inForce(clock))
+                add(a, i, Rule::OneWay, 0, 0, 0, "", -1, true, time.allDay());
         }
         // Every section row with its hours, not only those in force now: the roads answer for the hour
         // asked (Road::inForce).
@@ -122,7 +127,10 @@ struct Sources {
         }
         for (const auto& a : arrayOf(tile, "closures")) {
             size_t i = 2;
-            if (active(a, i))
+            const auto time = readTime(a, i);
+            if (time.allDay())
+                allDayClosures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
+            if (time.inForce(clock))
                 closures.add(a.at(1).get<int>(), a.at(0) == 3, pathOf(a, i));
         }
         for (const auto& a : arrayOf(tile, "stopLine"))
@@ -192,7 +200,7 @@ struct Sources {
             }
         } f, b, widths;
         vector<float> separation;
-        int votes = 0, listed = 0, count = 0, osmDirection = 0;
+        int votes = 0, listed = 0, count = 0, osmDirection = 0, controls = 0, timedControls = 0;
         for (int k = 0; k < samples; ++k) {
             const auto p = mix(line.a, line.b, shares[size_t(k)]);
             struct Hit {
@@ -226,6 +234,8 @@ struct Sources {
                 hit = {&rule, gap, q, sign};
             });
             votes += control.sign;
+            controls += int(control.rule != nullptr);
+            timedControls += int(control.rule && !control.rule->allDay);
             if (lanes.rule) {
                 ++listed;
                 count = std::max(count, lanes.rule->value);
@@ -249,16 +259,21 @@ struct Sources {
                 b.observations[k] = std::max(b.observations[k], hit.sign < 0 ? row.value : row.back);
             }
         }
-        const int direction = std::abs(votes) >= majority ? votes : osmDirection;
+        const bool byRows = std::abs(votes) >= majority;
+        const int direction = byRows ? votes : osmDirection;
         const bool signedRoad = std::abs(direction) >= majority;
         const bool divided = int(separation.size()) >= majority;
+        // One-way by JARTIC rows mostly of some hours, with no one-way of the road's own data (the Web's
+        // line.oneway, which onewayAllDay takes first).
+        const bool timed = byRows && osmDirection == 0 && 2 * timedControls > controls;
         std::sort(separation.begin(), separation.end());
         return {signedRoad ? (direction > 0 ? 1 : -1) : 0,
                 listed >= majority ? count : -1,
                 f.winner(majority),
                 b.winner(majority),
                 widths.winner(majority) * .1f,
-                divided ? separation[separation.size() / 2] : 0.f};
+                divided ? separation[separation.size() / 2] : 0.f,
+                signedRoad && timed};
     }
     // The 規制 by section (regulations.ts sectionMatcher and laneSectionMatcher): every code of
     // src/rules/sections.ts JARTIC, at the same points and by the same majority as the lanes above.
@@ -326,6 +341,7 @@ struct Sources {
         matchSections(road, surveyed);
         if (auto hint = evidence[Rule::Name])
             road.name = hint->name;
+        const bool lanesOneWay = evidence[Rule::Lanes] && evidence[Rule::Lanes]->back == 0;
         if (auto hint = evidence[Rule::Lanes]) {
             if (hint->width > 2 && hint->width < 40)
                 road.width = hint->width;
@@ -339,6 +355,7 @@ struct Sources {
                 std::max({1, road.forward, road.backward, int(std::round((road.width - 1) / 3.5f))});
             road.forward = dot(hint->b - hint->a, dir) >= 0 ? n : 0;
             road.backward = road.forward ? 0 : n;
+            road.timedOneWay = !hint->allDay && !lanesOneWay;
         }
         road.width = std::max(road.width, std::min(3.f * (road.forward + road.backward), road.width + 1.25f));
         // roads.ts estimatedLimit. Why not the width just above: widened to fit two lanes, a 4.3 m
@@ -354,12 +371,14 @@ struct Sources {
                     continue;
                 road.limit = speed;
                 road.posted = true;
+                road.zoned = true;
                 break;
             }
         road.limit = clamp(road.limit, 10, 100);
         road.noOvertake = evidence[Rule::Yellow];
         road.noChange = evidence[Rule::NoChange];
         road.closure = closures.restriction(road.a, road.b);
+        road.closedAllDay = allDayClosures.restriction(road.a, road.b) != 0;
     }
 };
 
@@ -375,6 +394,11 @@ void loadLocalTile(const Catalog& catalog, Tile tile, Sources& source, City& cit
             continue;
         const int f = a[0], b = a[1];
         const bool one = a[2].get<int>() == 1;
+        // A one-way main road with only its direction mapped (roadLanesData.ts isDirectionOnly) is no
+        // evidence of its lanes.
+        const bool directionOnly = f == 0 && b == 0 && a[3] == 0;
+        if (directionOnly)
+            continue;
         source.add(a, 5, Rule::Lanes, std::max(f, 1), one ? 0 : std::max(b, 1), a[3].get<float>() * .1f);
     }
     const auto routes = read("routes");
@@ -862,7 +886,43 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         // The glTF's JSON alone (Glb keeps the binary as a view): no mesh is decoded here.
         const auto model = readBytes(root / "models/orbis.glb");
         const Glb glb(model);
-        orbisKit = orbis::readKit(glb.doc.at("nodes").at(glb.find("Orbis")).value("extras", Json::object()));
+        const auto& nodes = glb.doc.at("nodes");
+        orbisKit = orbis::readKit(nodes.at(glb.find("Orbis")).value("extras", Json::object()));
+        // The window's centre from its position accessor's bounds (glTF requires min and max there), put
+        // through the node's own transform: what three's boundingBox gives for the Web's lensCentre.
+        const auto& lens = nodes.at(glb.find("StrobeLens"));
+        const auto& primitive = glb.doc.at("meshes").at(lens.at("mesh").get<int>()).at("primitives").at(0);
+        const auto& bounds = glb.doc.at("accessors").at(primitive.at("attributes").at("POSITION").get<int>());
+        const auto corner = [&](const char* key) {
+            const auto& v = bounds.at(key);
+            return F3{v.at(0).get<float>(), v.at(1).get<float>(), v.at(2).get<float>()};
+        };
+        const F3 low = corner("min"), high = corner("max");
+        const F3 centre = transform(glb.matrix(lens), (low + high) * .5f);
+        orbisKit.lensCentre = {centre.x, centre.y, centre.z};
+    }
+    {
+        // The 可搬式 unit's window the same way (orbis.ts loadPortableModel: PortableLens's bounds, its
+        // geometry in PortableUnit's frame, so the node's own transform is left out as three's is).
+        const auto model = readBytes(root / "models/portable_orbis.glb");
+        const Glb glb(model);
+        const auto& nodes = glb.doc.at("nodes");
+        const auto& lens = nodes.at(glb.find("PortableLens"));
+        const auto& primitive = glb.doc.at("meshes").at(lens.at("mesh").get<int>()).at("primitives").at(0);
+        const auto& bounds = glb.doc.at("accessors").at(primitive.at("attributes").at("POSITION").get<int>());
+        for (size_t i = 0; i < orbisKit.portableLensCentre.size(); ++i)
+            orbisKit.portableLensCentre[i] =
+                (bounds.at("min").at(i).get<float>() + bounds.at("max").at(i).get<float>()) * .5f;
+    }
+    // places.json's 小学校 (portableOrbis.ts planPortable keeps SCHOOL_KIND named with SCHOOL_WORD): only
+    // where they are, as the names are never shown.
+    const auto places = readJson(data / "places.json");
+    for (const auto& row : places.value("schools", Json::array())) {
+        using namespace orbis::rules::portable;
+        const bool isSchool = row.is_array() && row.size() >= 4 && row[2] == SCHOOL_KIND &&
+                              row[3].is_string() && row[3].get<string>().find(SCHOOL_WORD) != string::npos;
+        if (isSchool)
+            schools.push_back(project(row[0].get<double>(), row[1].get<double>()));
     }
     warpPlaces.insert(warpPlaces.end(), poiSpots.begin(), poiSpots.end());
     warpPlaces.insert(warpPlaces.end(), destinations.begin(), destinations.end());
@@ -1055,6 +1115,14 @@ bool RuleTime::inForce(RuleClock at) const {
     const bool isWithin = on.empty() || std::any_of(on.begin(), on.end(), hits);
     return isWithin && std::none_of(off.begin(), off.end(), hits);
 }
+bool RuleTime::allDay() const {
+    const bool isWholeDay = std::any_of(on.begin(), on.end(), [](const RuleWindow& w) {
+        return w.start == 0 && w.end == 1440 && w.day == 0;
+    });
+    // ruleTime.ts readTime turns a block with no `on` into ALWAYS whatever its `off` says, so isAllDay
+    // holds for it; inForce here keeps such an `off` (an older native reading), which allDay does not follow.
+    return on.empty() || (off.empty() && isWholeDay);
+}
 bool Road::inForce(int code, RuleClock at, int sign) const {
     std::uint8_t found = 0;
     for (const auto& rule : sections) {
@@ -1069,7 +1137,7 @@ void Road::addSection(int code, RuleTime time, int sign) {
     sections.push_back({code, std::move(time), sign >= 0, sign <= 0, 0xff});
 }
 
-City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday)
+City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekday, std::optional<Date> day)
     : center(c), survey(std::move(data)) {
     if (const auto t = catalog.town(c))
         district = t->name;
@@ -1151,6 +1219,9 @@ City::City(const Catalog& catalog, Point c, Survey data, int minutes, int weekda
     }
     // Stood after the posts took their sites round them, before the kerbside fills in round both.
     poles::install(*this);
+    // The day's 可搬式 units after the posts and the 電柱 stood, which their tripods step off (the posts stay
+    // where they are whatever the day); before install stands them with the devices.
+    orbis::placeUnits(*this, day, catalog.schools, catalog.orbisKit);
     // After the posts and the 電柱, whose places they leave as they were (the Web's signals and lamps do
     // not keep off the devices either), before the shop signs, the kerbside and the trees, which keep off
     // them (main.ts chainSpots, signboards and streetTrees take orbis.feet).

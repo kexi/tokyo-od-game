@@ -87,6 +87,14 @@ import { PLACES, placeFrame, roadsOf, tileData } from "./roadFixtures";
  * width class, a one-way and a 橋 flag from its index, so the expressway ("highway") branches,
  * one-way streets and every GSI width class run.
  *
+ * Updated again on purpose by the divided roads (2026-12-23, knowledge/divided-carriageways.md): a
+ * street line of 7.5 m and more that OSM gives as one carriageway, with the opposite one on its
+ * right, runs one way (regulations.ts dividedCarriageways). Against the rows before (main
+ * 273a9717): the one-way and with it the lanes changed on 13 segments at 丸の内, 2 at 渋谷 and 6 at
+ * 芝公園; with them 4 stop lines at 丸の内 and 3 at 芝公園 changed side, and one sign at 芝公園 went.
+ * No limit, rule code or closure moved, and no route or autopilot drive. The darwin baseline
+ * (fingerprints.json, discrete.json) was retaken.
+ *
  * When the snapshot may be updated (`vitest -u` together with ROAD_MODEL_UPDATE=1, on darwin; it
  * rewrites tests/fixtures/road-model/fingerprints.json and discrete.json too): only for a change
  * meant to alter the road model's output (as P8 did, above), with the reason in the commit and
