@@ -230,8 +230,15 @@ Police::Chased Police::chaseTo(const World& world, Traffic::Driver& car, Point g
     // street goal as a cruise is planned: a unit on a deck found every road of the deck 30 m off a goal on
     // the street (Graph::plan's offLevel) and planned nothing within 30 m of a car stopped on the deck, so
     // the pursuit never ended unless the car fled (the fourth review of ③ B7).
+    // The car's level only for a unit on that level (a deck's unit to a deck, an underpass's to it). Why
+    // not for a unit on another level too, to send it up a ramp: no road it reaches is near a goal off its
+    // level, so Graph::plan never ends early and walks every loaded road at each try. Street backups after
+    // a car on a deck took 18–69 ms each against 1.3–4.4 ms, for the same way on the street (the fifth
+    // review of ③ B7); that unit plans to the street under the car as it did before.
     const int layer = layerUnder(world, car);
-    car.guide.planDrive(world.city, car.pose, layer, RouteGoal::onLevel(goal, goalLayer));
+    const bool sameLevel = layer == goalLayer;
+    car.guide.planDrive(world.city, car.pose, layer,
+                        sameLevel ? RouteGoal::onLevel(goal, goalLayer) : RouteGoal(goal));
     car.wait = 0;
     const auto settle = [&] {
         const auto& route = car.guide.route;
@@ -252,11 +259,19 @@ Police::Chased Police::chaseTo(const World& world, Traffic::Driver& car, Point g
     const Point toward = goal - car.pose.p;
     const float apartM = length(toward);
     const bool apart = apartM > STOP_GAP_M / 2;
-    if (!offGround || !apart)
+    // Only toward a car ahead of the unit. Why not one behind it: on a one-way deck its own road does not
+    // lead back, and follow (routeStart) takes whatever road within 45 m faces the car (the other way's
+    // deck 7 m over it, the street under it), so the unit turned on the spot and rose to that road.
+    const Point dir = apart ? toward * (1 / apartM) : Point{};
+    const bool inFront = dot(dir, heading(car.pose.yaw)) > 0;
+    if (!offGround || !apart || !inFront)
         return Chased::none;
-    const Point dir = toward * (1 / apartM);
     if (driveAlong(world, car, dir, layer, true) <= 0)
         return Chased::none;
+    if (!startsUnder(world, car, layer)) {
+        car.guide = Guidance{};
+        return Chased::none;
+    }
     const auto& ahead = car.guide.route;
     const float at = ahead.project(goal);
     const bool alongside = distance(ahead.sample(at), goal) <= Route::arrivalRadius;
@@ -287,6 +302,19 @@ float Police::driveAlong(const World& world, Traffic::Driver& car, Point dir, in
     car.guide.along = car.guide.route.project(p, 0, 3);
     car.routeOffset = p - car.guide.route.sample(car.guide.along);
     return car.guide.route.length();
+}
+bool Police::startsUnder(const World& world, const Traffic::Driver& car, int layer) {
+    // The first road of its route under the car: on its level, within its width and the height a car
+    // stands off its road (Navigation.cpp supports). Why not the very edge layerUnder finds: at a joint
+    // of the road's pieces locate and follow may take the pieces either side, and a unit told no way there
+    // would stand far from the car for good.
+    const auto& route = car.guide.route;
+    if (route.steps.empty())
+        return false;
+    const auto& road = world.city.graph.roads[size_t(route.steps.front().edge)];
+    const Point q = nearest(car.pose.p, road.a, road.b);
+    const bool onLevel = road.layer() == layer && std::abs(road.height(q) - car.pose.height) < 1.6f;
+    return onLevel && distance(car.pose.p, q) <= road.width * .5f + .4f;
 }
 int Police::layerUnder(const World& world, const Traffic::Driver& car) {
     // The road nearest the car's height, whatever its layer: why not the street first (locate's

@@ -2350,7 +2350,9 @@ void checkStopScene(const Catalog& catalog) {
     // A patrol driving on a one-way deck that sees the car from just ahead of it (within the all-round
     // reach of its sight, past STOP_GAP_M): no way leads back to the car behind it, nor its own road. It
     // stands where it saw the car, and the stop takes it as near as the roads go (pulledOver), rather than
-    // keeping the speed it had with no route to drive, which held the pursuit for good.
+    // keeping the speed it had with no route to drive, which held the pursuit for good. The other way's
+    // deck runs 7 m beside and 7 m over it and a street under it, as on 都心環状線: the patrol does not
+    // turn on the spot to either of them, which face the car (it rose to the other deck).
     {
         City oneWay;
         Road deck;
@@ -2361,7 +2363,16 @@ void checkStopScene(const Catalog& catalog) {
         deck.y0 = deck.y1 = 8;
         deck.deck = true;
         deck.backward = 0;
-        oneWay.graph.build({deck});
+        Road otherWay = deck;
+        otherWay.a = {7, 400};
+        otherWay.b = {7, -400};
+        otherWay.y0 = otherWay.y1 = 15;
+        Road street;
+        street.a = {0, -400};
+        street.b = {0, 400};
+        street.width = 12;
+        street.limit = 40;
+        oneWay.graph.build({deck, otherWay, street});
         oneWay.indexRoadSurfaces();
         Game game(catalog, oneWay);
         game.driver.layer = 1;
@@ -2383,9 +2394,23 @@ void checkStopScene(const Catalog& catalog) {
         game.keys.handbrake = true;
         game.book(charge(law::Kind::signal), 0);
         require(game.police.chase.has_value(), "the fixture: the patrol ahead saw the violation");
-        require(runUntil(game, STOP_HOLD_S + 8, [&] { return game.police.stop.has_value(); }) &&
-                    game.police.lastEnd == pursuit::End::pulledOver,
+        // How far the patrol moves off where it saw the car at its worst, in plan and in height.
+        const Point seenAt = ahead->pose.p;
+        const float seenHeight = ahead->pose.height;
+        float moved = 0, rose = 0;
+        const auto stopBegun = [&] {
+            const auto* standing = Police::carOf(game.traffic, *game.police.unit(*unitId));
+            // Until the stop begins: the stop puts the patrol car down behind the car.
+            if (standing && !game.police.stop) {
+                moved = std::max(moved, distance(standing->pose.p, seenAt));
+                rose = std::max(rose, std::abs(standing->pose.height - seenHeight));
+            }
+            return game.police.stop.has_value();
+        };
+        require(runUntil(game, STOP_HOLD_S + 8, stopBegun) && game.police.lastEnd == pursuit::End::pulledOver,
                 "a patrol with no way back to the car on a one-way deck stands, and the stop begins");
+        require(moved < 3 && rose < .5f, "it stands on its own deck where it saw the car, not turned to the "
+                                         "other way's deck or the street");
     }
 
     // Stopped by a 白バイ: its rider walks up in the 乗車服 (officer-rider) and speaks as the 白バイ隊員.

@@ -363,6 +363,7 @@ class Police {
     // can be planned on a road off the ground, its own road toward the car, ending STOP_GAP_M / 2 short
     // of it; none when the car is not along that road ahead either.
     static Chased chaseTo(const World& world, Traffic::Driver& car, Point goal, int goalLayer);
+    static bool startsUnder(const World& world, const Traffic::Driver& car, int layer);
     // policePatrol.ts witness: the unit chases the car (an unmarked car tails it quietly first); whether
     // the pursuit shows now.
     bool spotted(Unit& unit, int id, float now);
