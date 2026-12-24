@@ -6,7 +6,9 @@
 #include "Pursuit.hpp"
 #include "StampRules.hpp"
 #include "Violations.hpp"
+#include "Wording.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <utility>
 
 namespace tokyo {
@@ -1019,12 +1021,154 @@ void Game::navigate() {
         nav.turn = 0;
         nav.distance = nav.remaining;
     }
-    if (nav.turn && nav.distance < 92 && seconds - lastSpoken > 10) {
+    if (nav.turn && nav.distance < turnCallM && seconds - lastSpoken > turnCallGapS) {
         speak({"およそ" + std::to_string(int(std::round(nav.distance / 10) * 10)) + "メートル先、" +
                    nav.text + "です。",
                1, 1, 1, true});
         lastSpoken = seconds;
     }
+}
+const Notice* shownNotice(const vector<Notice>& notices) {
+    const Notice* best = nullptr;
+    for (const auto& n : notices) {
+        const bool isBetter = !best || n.priority > best->priority ||
+                              (n.priority == best->priority && n.distance < best->distance);
+        if (isBetter)
+            best = &n;
+    }
+    return best;
+}
+const Notice* NoticeVoice::pick(const vector<Notice>& notices, float now, float lastGuidanceAt,
+                                bool guidanceDue) {
+    namespace rules = orbis::rules::notice;
+    std::erase_if(said, [&](const auto& entry) { return now - entry.second.first > entry.second.second; });
+    const bool isBusy = guidanceDue || now - lastGuidanceAt < rules::NOTICE_AFTER_GUIDANCE_MS / 1000 ||
+                        now - lastAt < rules::NOTICE_GAP_MS / 1000;
+    if (isBusy)
+        return nullptr;
+    const Notice* best = nullptr;
+    for (const auto& n : notices) {
+        const bool isDue = !n.voice.empty() && !said.contains(n.key) && n.distance <= n.voiceWithin &&
+                           n.distance >= n.voiceMin;
+        if (!isDue)
+            continue;
+        const bool isBetter = !best || n.priority > best->priority ||
+                              (n.priority == best->priority && n.distance < best->distance);
+        if (isBetter)
+            best = &n;
+    }
+    if (!best)
+        return nullptr;
+    said[best->key] = {now, best->repeatAfter};
+    lastAt = now;
+    return best;
+}
+std::optional<float> orbisAhead(const Route& route, float from, float reach, const orbis::Site& site) {
+    if (route.empty())
+        return std::nullopt;
+    // The route's own lanes run beside the device's centreline point: through its line, a point of the route
+    // lies within the kerb's offset of it. Why not the Web's segment and direction: a native Route is a
+    // path of points with no Segment to name, and a route turning off before the device never comes near.
+    const float s = route.project(site.line, from, from + reach + Route::tangentReach);
+    const bool isThrough = distance(route.sample(s), site.line) <= site.kerb;
+    const bool isAligned = dot(route.tangent(s), site.travel) >= orbis::rules::ALIGNED_COS;
+    const float d = s - from;
+    const bool isAhead = d > 0 && d <= reach;
+    if (!isThrough || !isAligned || !isAhead)
+        return std::nullopt;
+    return d;
+}
+float followedReach(const Graph& graph, const Route& route) {
+    const float straight = std::cos(orbis::rules::notice::FOLLOW_MAX_TURN * pi / 180);
+    for (size_t i = 1; i < route.steps.size(); ++i) {
+        const auto previous = route.steps[i - 1], next = route.steps[i];
+        const auto& before = graph.roads[size_t(previous.edge)];
+        const auto& after = graph.roads[size_t(next.edge)];
+        // At a junction only: a street of the bundled graph bends over its short roads between two, where the
+        // Web's Segment runs on whole.
+        const bool atJunction = graph.nodes[size_t(before.endNode(previous.sign))].junction();
+        const bool turns = dot(before.direction(previous.sign), after.direction(next.sign)) < straight;
+        if (atJunction && turns)
+            return route.project(next.sign > 0 ? after.a : after.b);
+    }
+    return route.length();
+}
+string noticeDistance(float metres) {
+    const float tens = std::round(metres / 10) * 10;
+    if (tens >= 1000) {
+        char km[16];
+        std::snprintf(km, sizeof km, "%.1f", double(metres) / 1000);
+        return fill(words::unit_km, {{"n", km}});
+    }
+    return fill(words::unit_m, {{"n", std::to_string(int(std::max(10.f, tens)))}});
+}
+void Game::updateNotices() {
+    namespace rules = orbis::rules::notice;
+    if (seconds - noticesAt < rules::NOTICES_EVERY / 1000)
+        return;
+    noticesAt = seconds;
+    const auto began = std::chrono::steady_clock::now();
+    notices.list.clear();
+    // navGuide.ts collect: none on foot. The taxi's driver has the navigation, not the passenger.
+    const bool isAtWheel = !walking && !inTaxi();
+    const Point p = position();
+    // Only a device within ORBIS_RANGE in a straight line can be that far along a road: with none, no
+    // street is followed (Graph::follow is a search of the graph and a trace of its lanes).
+    vector<const orbis::Site*> near;
+    if (isAtWheel)
+        for (const auto& site : city->orbis.fixed) {
+            const bool isNear = site.layer == driver.layer && distance(site.line, p) <= rules::ORBIS_RANGE;
+            if (isNear)
+                near.push_back(&site);
+        }
+    if (!near.empty()) {
+        // The way ahead: the guidance's or the autopilot's route from the car, else the street followed as
+        // navGuide.ts showIdle follows it (roadAhead) with nothing to guide.
+        const bool isGuided = (mission || automatic) && !guide.route.empty();
+        // The street followed begins where the car stands on it, give or take its lane: the spare covers that
+        // and lets a device just inside ORBIS_RANGE still be reached.
+        constexpr float spare = 20;
+        Route followed;
+        if (!isGuided)
+            followed = city->graph.follow(p, direction(), rules::ORBIS_RANGE + spare, driver.car.height,
+                                          false, driver.layer);
+        const Route& route = isGuided ? guide.route : followed;
+        const float from = isGuided ? guide.along : route.project(p, 0, spare);
+        const float reach = isGuided
+                                ? rules::ORBIS_RANGE
+                                : std::min(rules::ORBIS_RANGE, followedReach(city->graph, followed) - from);
+        for (const auto* site : near) {
+            const auto d = orbisAhead(route, from, reach, *site);
+            if (!d)
+                continue;
+            notices.list.push_back({"orbis",
+                                    "orbis:" + std::to_string(site->id) + ":" + std::to_string(site->sign),
+                                    fill(words::notice_orbis, {{"dist", noticeDistance(*d)}}),
+                                    fill(words::notice_orbisSay, {{"limit", std::to_string(site->limit)}}),
+                                    *d, rules::ORBIS_RANGE, rules::ORBIS_VOICE_MIN,
+                                    rules::ORBIS_REPEAT_MS / 1000, int(rules::ORBIS_PRIORITY), site->id});
+        }
+    }
+    const auto* shown = shownNotice(notices.list);
+    const string key = shown ? shown->key : string();
+    if (key != notices.shown && shown)
+        log("nav_notice", {{"kind", shown->kind},
+                           {"siteId", shown->siteId},
+                           {"distanceM", int(std::lround(shown->distance))},
+                           {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                              std::chrono::steady_clock::now() - began)
+                                              .count()}});
+    notices.shown = key;
+    // navGuide.ts isGuidanceDue: a turn call within the distance the car covers in 5 s (40 m at least) of
+    // where it is made. Why not the Web's 700/300/100 m calls: the Mac calls a turn inside turnCallM alone.
+    const float lead = std::max(rules::GUIDANCE_LEAD_MIN, driver.groundSpeed() * rules::GUIDANCE_LEAD_S);
+    const bool guidanceDue = nav.turn != 0 && nav.distance < turnCallM + lead;
+    const auto* said = notices.voice.pick(notices.list, seconds, lastSpoken, guidanceDue);
+    if (!said)
+        return;
+    speak({said->voice});
+    log("nav_notice_said",
+        {{"kind", said->kind}, {"siteId", said->siteId}, {"distanceM", int(std::lround(said->distance))}});
 }
 namespace {
 // The front of the car from its centre, where the pilot measures stops from.
@@ -1565,6 +1709,7 @@ void Game::tick(float dt) {
     // A strobe done is let go (orbis.ts update), so the frame and the state list only those still lit.
     std::erase_if(orbisWatch.flashes,
                   [&](const OrbisWatch::Lit& f) { return seconds - f.at >= orbis::rules::FLASH_MS / 1000; });
+    updateNotices();
     // The town loading under a car it stopped (movement): the car did not stop for the police.
     if (refresh)
         police.holdStop(Police::reloadHoldS);

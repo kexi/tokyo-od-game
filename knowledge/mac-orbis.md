@@ -1,7 +1,7 @@
 ---
 type: Reference
-title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボ、可搬式の移植）
-description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-6 では三脚が車線に立つ問題（曲がって続く自分の道の車道を見ていなかった）を直し、保存済みのタイルの 365 日で数える検査を足した。Web 版にも同じ穴（自分の segment の中の 60° より急な角）がある。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
+title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボ、可搬式の移植、ナビの予告）
+description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-5 ではナビの「この先 速度取締機」の帯と読み上げ（Web の NoticeVoice の間隔）、走行記録の検知者とポストの行を入れた。04-6 では三脚が車線に立つ問題（曲がって続く自分の道の車道を見ていなかった）を直し、保存済みのタイルの 365 日で数える検査を足した。Web 版にも同じ穴（自分の segment の中の 60° より急な角）がある。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
 tags: [traffic-law, roads, assets, rendering, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -46,6 +46,10 @@ verified:
     }
   - {
       by: "process:drive-tests checkRealPortable（出発地 0〜8 × 20 日の三脚が横断歩道・渡り口・柱を避ける。ガードを外すと落ちる）・checkRealDerivation（8:00 と 15:00 の導出と台の移動の上限）・checkRuleTimes・checkLaneCounts、保存済みタイルの 5 出発地 × 24 日 488 台の streetAudit",
+      at: 2026-12-24T00:00:00Z,
+    }
+  - {
+      by: "process:drive-tests checkNotices（向きの判定を外すと落ちる）、ctest api-orbis（第二京浜の 450 m 上流の navigation.notice と nav_notice のログ）、API の capture 3 枚の目視、vitest navPanel・i18nNav と tsc --noEmit",
       at: 2026-12-24T00:00:00Z,
     }
   - {
@@ -220,6 +224,45 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - 小学校の絞り込み（`SCHOOL_KIND`・`SCHOOL_WORD`）と台の origin の接頭辞（`PORTABLE_ORIGIN`）は portableOrbis.ts で名前を付け、OrbisRules.cmake が読む。台の ID は `portableId` に切り出し、fixture の cell ごとに Web の ID（`id`）を足して vitest と drive-tests の両方で検査する（値は変えていない）。
 - 撮影（最終のビルド、保存済みのタイル）: 2026-10-05 の銀座の街の -156376135（築地一丁目、30 km/h の道）を 14 m 手前の車の後ろから、昼と夜に `orbisFlash` の 4 ティック後で撮り、三脚が左の歩道の角に立ち、窓の位置にグロー、画面に閃光が出る。横から見て、三脚は歩道の上で車道・横断歩道・柱から離れている。前の版の撮影 6 枚は建物の足元の修正より前のビルドで撮っていたので消した。
 - 計画の手間（`orbis_placed` の `durationUs`、固定式と可搬式の合計）: 保存済みのタイルの 411 の街で 57 µs〜1.4 ms。
+
+## 04-5: ナビの「この先 速度取締機」予告と音声、走行記録の検知者
+
+- `Game::updateNotices`（Driving.cpp）が、ティックごとに NOTICES_EVERY（navGuide.ts の 200 ms）おきに前方の通知を集め直す（`Game::notices.list`、型は navNotices.ts の Notice に合わせた `Notice`）。今は固定式のオービスだけを入れる。通行止め・制限・一時停止の通知はナビの移植（⑤）が同じ器に足せる形にした（`kind`・`key`・`voiceWithin`・`voiceMin`・`repeatAfter`・`priority` を Web と同じ意味で持つ）。
+- 前方の道: 案内か自動運転の経路（`guide.route`）があればそれを、無ければ `Graph::follow`（交差点ではいちばんまっすぐな道）で ORBIS_RANGE + 20 m たどる。Web の showIdle の roadAhead は、次の道への曲がりが FOLLOW_MAX_TURN（40°）を超える交差点でたどるのを止める（T 字路の突き当たりで左右へは進まない）ので、`followedReach` がその交差点までで切る（交差点でない節点の折れは見ない。Mac の道は 18 m 以下の片で、Web の Segment はその間を 1 本で走るため）。装置ごとに `orbisAhead` が、経路上で装置の線にいちばん近い点 s を探し、その点が線から路端までの幅（`site.kerb`）の内にあり、経路の向きと取締方向の内積が ALIGNED_COS（0.7）以上で、0 < s − 自車 ≤ 500 m のとき距離を返す。Web は Segment と向きの一致で見るが、native の Route は点の列で Segment を持たないため、点と向きで読み替えた。経路が装置の手前で曲がれば装置に近づかないので出ない。
+- 直線で 500 m より遠い装置しか無ければ道をたどらない（`Graph::follow` は探索と車線の作図を伴うため）。集める手間はログ `nav_notice` の `durationUs` で 11〜14 µs（第二京浜の 450 m 上流、道をたどる分を含む）。
+- 層の違う装置（首都高の床版の装置と下の街路）は出さない。04-1・04-3 と同じ Mac だけのガード。可搬式は Web と同じく出さない（main.ts は nav に `orbis.sites` だけを渡す）。徒歩とタクシーの乗車中は出さない。
+- 帯（Overlay.cpp `noticeBand`）: ナビの板の下（案内が無いときは板の位置）に、style.css の `#nav .nav-notice[data-kind="orbis"]` の地 #f9a825・字 #1b1b1b、角と左右の余白は `#nav .nav-notice` の値を OrbisRules.cmake で読む。字の大きさは Web の 12 px でなく板の案内の行と同じ 15 で、行の高さ（24 px）・角・余白も同じ比で大きくした（12 と 24 も `#nav .nav-notice` から読む）。字幕（`Game::notice`）は帯の下へ下げる（追跡のチップも字幕の位置から続けて下がる）。
+- 文言は ja.ts の notice.orbis・notice.orbisSay・unit.m・unit.km を WordingRules.cmake が読む。距離は formatDistance と同じ 10 m 単位（最小 10 m、1 km からは km の小数 1 桁）。計画の既定案は native の `metres()`（1 m 単位、"483 m"）だったが、0.2 秒ごとに数字が変わって読みにくく、Web と違う字になるので Web に合わせた。
+- 音声（`NoticeVoice::pick`、navNotices.ts NoticeVoice の移植）: 50〜500 m で 1 回、同じ key（`orbis:{id}:{sign}`）は 300 秒言わない。曲がり角の案内が迫っている間（`nav.turn` があり、`nav.distance` が turnCallM（92 m）+ max(GUIDANCE_LEAD_MIN 40 m, 速さ × GUIDANCE_LEAD_S 5 s) より近い。Web の isGuidanceDue の読み替えで、2 つの値は navGuide.ts で名前を付けて読む）、最後の案内（`lastSpoken`）から 5 秒、別の予告から 8 秒は言わない。目的地を決め直す（`guideTo`）と言ったことを忘れる（Web の reset）。予告は `lastSpoken` を動かさないので、曲がり角の案内を飲み込まない。
+- 計画との違い: 計画は「`seconds − lastSpoken > 10` のときだけ言い、`lastSpoken` を更新する」だった。これだと予告の直後 10 秒は曲がり角の案内が出ず、92 m 以内（50 km/h で約 6.6 秒）の案内が丸ごと消えうる。Web の NoticeVoice の間隔（8 秒・5 秒・案内の予定）に合わせた。`lastSpoken` の初期値は 0 から Web の lastGuidanceAt と同じ「無し」（−10⁹ 秒）にした。0 だと起動から 5 秒は予告を言えず、API のシナリオ（時刻 0 から始まる）で言わないままになるため。曲がり角の案内も起動直後の 10 秒の待ちが無くなる（Web と同じ）。
+- Web の `speaking`（読み上げ中は言わない）は移さなかった。Mac の声は `Game::speech` に並べて順に言うので、言いかけの行に重ならず後ろで待つ。Game からは合成器の状態が見えない。
+
+### 走行記録
+
+- 行の状態の後ろ（dim）に、郵便を待つ記録（出頭通知）だけ検知者「オービス」「可搬式オービス」（review.by.orbis / orbisPortable）を添える。郵便で検挙になると状態の行が「検挙（オービス）」になるので重ねない。計画は「違反名の後ろ」だったが、「速度超過（37km/h超過）」の名で行が速度の欄まで埋まり、ラベルが潰れた（撮影で確認）ので状態の行の後ろにした。
+- 一覧の下に「ポスト　速度違反自動取締装置で撮影 1 件　後日、出頭の通知が届きます」の行（郵便を待つオービスの記録の件数、検知者ごと）を出す。Web の走行記録の画面には無い Mac だけの行で、Mac の一覧は 6 行しか出ないため、下に隠れた撮影も分かるようにした。点数は 04-3 のとおり日の終わりの郵便で入る（即時加点ではない）。
+
+### 04-5 の Web と違う所
+
+| 違い                                                        | 理由                                                                                                                                          |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| 経路上の装置を点と向きで見る（Segment と向きの一致でなく）  | native の Route は点の列。路端までの幅の内を通り、向きの内積 0.7 以上で同じ判定になる                                                         |
+| 層の違う装置は出さない                                      | 首都高の床版と街路が重なる。撮影の判定と同じ                                                                                                  |
+| 案内の予定は `nav.distance < 92 + max(40, 速さ × 5)` で見る | Mac の曲がり角の案内は 92 m の内の 1 種類だけで、Web の 700 / 300 / 100 m と「まもなく」が無い                                                |
+| 読み上げ中かどうかを見ない                                  | Mac の声は行を並べて順に言う。Game から合成器が見えない                                                                                       |
+| 帯の字は 15、行の高さ・角・余白も 15 / 12 倍                | 板の案内の行（15）にそろえた                                                                                                                  |
+| 案内なしでたどる道は、同じ路線を優先しない                  | Web の roadAhead は同じ路線名・番号の道に 15° の優遇を付ける。Mac の `Graph::follow` は向きと幅で選び（交通の車と共通）、路線の情報を持たない |
+| 走行記録の検知者は状態の行の後ろ、ポストの行を足す          | 名前の後ろには入らない。ポストの行は Mac だけ（一覧が 6 行）                                                                                  |
+
+### 04-5 で確かめたこと（2026-12-24）
+
+- drive-tests の checkNotices（合成の直線、制限 50、2 km の東向きの装置）: 600 m 手前は空、480 m 手前で orbis が 1 件・距離 ±5 m・帯の字が「この先 速度取締機・480m」、読み上げが「この先、速度取締機があります。制限速度は50キロです。」、`nav_notice` と `nav_notice_said` が 1 行ずつ。300 m に戻っても言い直さず、301 秒後は言う。通過後・徒歩・逆向き・別の層・可搬式は出ない。250 m 手前で北へ曲がる案内では出ず、装置の先へ行く案内では経路の距離（±8 m）で出る（案内なしでは同じ所でまっすぐたどって出る）。装置の 60 m 先で曲がる案内では、曲がり角の案内の予定の間（装置の 60 m 手前、曲がり角の 120 m 手前）は帯だけで言わない。100 m 手前では案内の 5 秒の後に言い、その後に曲がり角の 35 m 手前へ移すと、最後の案内から 10 秒で曲がり角の案内（左折）が出る。T 字路の突き当たりの先（`Graph::follow` は幅の広い南へ曲がる）の装置は出ない。NoticeVoice 単体: 案内から 5 秒以内・案内の予定・50 m より近い・同じ key は言わず、別の予告は 8 秒待つ、300 秒後に同じ key を言う。broken の値: `orbisAhead` の向きの判定を外すと「heading against the device's way: no notice」、案内の予定を常に false にすると「…whose call is due: shown, not said」、予告で `lastSpoken` を更新する（計画の案）と「the turn is called after the notice…」、`followedReach` の切りを外すと「a device round the corner of a T: no notice」で落ちる。
+- ctest api-orbis（native/tests/orbis.jsonl）: 第二京浜の門型（4204247709）の 450 m 上流（35.585515, 139.705106、方位 213）で 60 ティック後に `navigation.notice` が `orbis`・451 m（「この先 速度取締機・450m」）、違反 0。走り込んで撮った後、止まると `notice` が `null`。CheckOrbis.cmake がログに 300〜500 m の `nav_notice` と `nav_notice_said` を求める。応答とログのスキーマ検査を通る。
+- 撮影を目視（第二京浜、昼）: 案内なしで板の位置に帯、案内ありで板・帯・字幕（「地面: 地理院 全国最新写真」）の 3 つが重ならない、走行記録で「後日、出頭の通知が届きます　オービス」とポストの行。
+- vitest tests/navPanel.test.ts・tests/i18nNav.test.ts と `just check-types`（navNotices.ts の名前付きの定数の切り出しは値を変えていない）。
+- origin/main（#482 まで）を取り込んだ後の `just check-mac-routes .qa/mac/tiles`（8 経路）と `just check-mac-route`（銀座の往復）で到着と違反 0 は変わらない。帯は HUD と声だけで走りに触れない。都心の経路には固定式が無く、`nav_notice` は 0 件。
+- 続けて origin/main（#475 の道路の取り込みまで）を取り込むと、保存済みのタイルに無い要求が出て check-mac-routes が「Incomplete --tiles snapshot」で止まった（#475 が道路の読み込みを変えたため。この項目の変更とは別）。このワークツリーの .qa/mac/tiles にだけ `just record-mac-routes` で録り足し（1296 → 1602 件）、check-mac-routes（8 経路）と check-mac-route が到着と違反 0 で通ることを確かめた。
+- 同じ取り込みの後、lint-mac が Game の詰め物（34 バイト）で落ちた。`Game::Notices` が 88 バイト（8 の倍数で 16 の倍数でない）で、後ろの 16 バイト境界の項目を 8 ずらしていた。取り込みで前の項目の大きさが変わって表に出た。集めた時刻を Game の float の並び（`noticesAt`）へ移して Notices を 80 バイトにし、clang-tidy の Padding の検査だけを 1 ファイルに当てて（約 25 秒）確かめてから全体を回した。broken の値: 位置を変えただけの試し（Notices を他の vector の隣へ）はどこでも 34 バイトのまま。
 
 ## 04-6: 可搬式の三脚が車線に立つ（2026-12-24）
 

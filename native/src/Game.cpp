@@ -509,6 +509,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     segmentLaw.reset();
     noCrossingLaw.reset();
     hornLaw.renumbered();
+    // The devices are the new City's: the notices are collected from them on the next tick.
+    noticesAt = -1e9f;
     // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
     // built again would else see it drop and rise.
     std::erase_if(gateBars, [&](const entrance::Bar& bar) {
@@ -683,6 +685,9 @@ void Game::resetOnRoad(const Match& spawn) {
     trafficWaitTicks = 0;
     wallSpeed = std::numeric_limits<float>::infinity();
     lastImpact = {};
+    // The notices of where the car was: collected afresh on the next tick from where it is now.
+    notices.list.clear();
+    noticesAt = -1e9f;
     if (mission)
         replan();
     environmentUpdate();
@@ -1628,6 +1633,8 @@ void Game::guideTo(const Place& place, bool timed, bool returning) {
     trafficWaitTicks = 0;
     wallSpeed = std::numeric_limits<float>::infinity();
     mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
+    // navNotices.ts NoticeVoice.reset on a new target: everything may be said again.
+    notices.voice.reset();
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();
     say(place.name + " へ案内します");
