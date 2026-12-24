@@ -194,6 +194,12 @@ check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1" hour="": build-mac-te
     @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} {{ quote(hour) }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
+# 保存済みの地図の全出発地で days 日分（2026-01-01 から）の可搬式オービスを置き、三脚が車線の中や車線から LANE_CLEAR（0.3 m）以内に立たないことを検査する（立った台は portable_lanes_unit の行に、どの道の車線かと共に出る）
+check-mac-tripods tiles=".qa/mac/tiles" days="365": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-portable-lanes {{ quote(tiles) }} {{ days }} >.qa/mac/portable-lanes.jsonl 2>.qa/mac/portable-lanes.log || { grep '"portable_lanes_unit"' .qa/mac/portable-lanes.jsonl | head -n 5 >&2; tail -n 1 .qa/mac/portable-lanes.jsonl >&2; tail -n 1 .qa/mac/portable-lanes.log >&2; exit 1; }
+    @tail -n 1 .qa/mac/portable-lanes.jsonl
+
 # 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac

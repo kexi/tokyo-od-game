@@ -59,6 +59,9 @@ void checkGlassWiring(const tokyo::Catalog& catalog);
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
                      int firstTrip = 1, std::optional<float> hour = {},
                      const std::filesystem::path& tripsFile = {});
+// Every 可搬式 unit of `days` game days on the saved surveys of every departure out of the lanes by
+// LANE_CLEAR (drive-tests --check-portable-lanes, PortableLanes.cpp).
+void checkPortableLanes(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int days);
 // The web's streets kept off the pavements, in the native cuttings, and the pilot on its own
 // level there (WebStreets.cpp).
 void checkWebStreets(const tokyo::Catalog& catalog);
