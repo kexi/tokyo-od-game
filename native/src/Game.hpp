@@ -252,6 +252,9 @@ struct Driver {
     Pose car;
     Point positionRemainder;
     int layer = 0, occupants = 1;
+    // The road of the pilot's route under the car (Graph::roads), -1 without one: which of two roads that
+    // part one above the other the car means to take (Suspension.cpp intended).
+    int routed = -1;
     float speed = 0, acceleration = 0, steering = 0, brakeHeld = 0;
     float lateralSpeed = 0, yawRate = 0, grade = 0, skid = 0;
     float longitudinalAccel = 0, lateralAccel = 0;

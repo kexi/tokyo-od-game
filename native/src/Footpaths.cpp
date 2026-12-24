@@ -1,4 +1,6 @@
 #include "City.hpp"
+#include "LanePlan.hpp"
+#include "SignalLaw.hpp"
 
 namespace tokyo {
 namespace {
@@ -107,6 +109,47 @@ float City::crossingGap(Point p) const {
     return gap;
 }
 
+namespace {
+// Where, from `from` along `route` on, it lies out of the lane it came along a yellow-lined street
+// (進路変更禁止) in, to `drift` of the lines: how far the car runs off its path in a curve. A goal a metre or
+// two into a side street lies inside the box of the avenue it leaves, short of the avenue's kerb lane: the
+// curve of the turn toward it swings from that lane across the line, and the car stopped there without ever
+// turning (外堀通り, start 1 trip 50 of check-mac-trips' recorded list). Why not SegmentLaw run along the
+// route: it leaves out a path more than LANE_CHANGE_ALIGN's 37° across the street, and the car, turning later
+// than its path, was still under that. Why not every stop on a curve: off a yellow line the check books
+// nothing, and those stops would all move.
+vector<float> offYellowLane(const Graph& graph, const Route& route, float from) {
+    constexpr float stride = .5f, drift = .3f;
+    struct Held {
+        Step step;
+        int lane;
+    };
+    vector<float> off;
+    std::optional<Held> held;
+    const int count = int((route.length() - from) / stride);
+    for (int i = 0; i <= count; ++i) {
+        const float s = from + float(i) * stride;
+        const auto m = graph.locate(route.sample(s), lawLocateM, route.tangent(s));
+        const bool isYellow = m && graph.roads[m.step.edge].noChange;
+        if (!isYellow) {
+            held.reset();
+            continue;
+        }
+        const auto& road = graph.roads[m.step.edge];
+        const bool isSame = held && sameSegment(graph, held->step, held->step.sign, m.step, m.step.sign);
+        if (!isSame) {
+            held = Held{m.step, laneOf(road, m.step.sign, m.side)};
+            continue;
+        }
+        const bool isInLane = laneOf(road, m.step.sign, m.side - drift) == held->lane &&
+                              laneOf(road, m.step.sign, m.side + drift) == held->lane;
+        if (!isInLane)
+            off.push_back(s);
+    }
+    return off;
+}
+} // namespace
+
 void City::prepareArrival(Route& route, Point goal) const {
     const bool local = !route.empty() && distance(route.path.back(), goal) < Route::arrivalRadius;
     if (!local)
@@ -114,6 +157,9 @@ void City::prepareArrival(Route& route, Point goal) const {
     // The destination pin often sits at the middle of a junction. Stop on the
     // approach if the bonnet or tail would still cover a pedestrian crossing.
     const float total = route.length();
+    // A stop up to this far past such a place is still on the same curve.
+    constexpr float yellowReach = bendTrimM + 4;
+    const auto offLane = offYellowLane(graph, route, std::max(0.f, total - 40 - yellowReach));
     for (int i = 0; i * .5f < std::min(40.f, total - 2); ++i) {
         const float back = i * .5f;
         const float at = total - back;
@@ -125,6 +171,10 @@ void City::prepareArrival(Route& route, Point goal) const {
         const auto dir = unit(p - route.sample(at - 2));
         const auto m = graph.locate(p, 24, dir);
         if (!m || graph.roads[m.step.edge].inForce(rules::noStoppingCode, graph.rulesAt) || onSidewalk(p))
+            continue;
+        const bool isAcross = std::any_of(offLane.begin(), offLane.end(),
+                                          [&](float s) { return s <= at && s > at - yellowReach; });
+        if (isAcross)
             continue;
         if (back == 0)
             return;
