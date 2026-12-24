@@ -986,7 +986,8 @@
             "graphics",
             "dayEnd",
             "review",
-            "ticket"
+            "ticket",
+            "arrest"
           ]
         },
         "speedKmh": {
@@ -1608,7 +1609,42 @@
               ]
             },
             "story": {
-              "type": "null"
+              "description": "The story told after a 赤切符, a 任意同行, an arrest or a getaway (pursuitDirector.ts storyFor), null when none is: its kind, the panel shown (0 first) of count, the panel's picture and caption, and how far through the panel it is.",
+              "oneOf": [
+                { "type": "null" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": { "enum": ["redSummons", "voluntary", "arrest", "laterVisit", "laterArrest"] },
+                    "index": { "type": "integer", "minimum": 0 },
+                    "count": { "type": "integer", "minimum": 1 },
+                    "art": {
+                      "enum": [
+                        "arrested",
+                        "patrolSeat",
+                        "redTicket",
+                        "court",
+                        "fine",
+                        "station",
+                        "interview",
+                        "transfer",
+                        "detention",
+                        "release",
+                        "tvNews",
+                        "yFeed",
+                        "licence",
+                        "plate",
+                        "home",
+                        "warrant"
+                      ]
+                    },
+                    "caption": { "type": "string", "minLength": 1 },
+                    "progress": { "type": "number", "minimum": 0, "maximum": 1 }
+                  },
+                  "required": ["kind", "index", "count", "art", "caption", "progress"],
+                  "additionalProperties": false
+                }
+              ]
             },
             "lastEnd": {
               "description": "How the last pursuit ended, null before any.",

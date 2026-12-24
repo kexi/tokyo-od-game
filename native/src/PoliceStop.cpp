@@ -335,7 +335,8 @@ void Police::showStep(Game& game) {
 }
 
 const pursuit::DialogueStep* Police::dialogue() const {
-    if (!stop)
+    // During the story the stop waits on its dispose step: its answers are not shown again.
+    if (!stop || story)
         return nullptr;
     const auto& s = *stop;
     const bool shown = s.shot == Shot::window && !s.farewell && s.waiting == Wait::none && !s.line.empty();
@@ -406,7 +407,8 @@ void Police::dispose(Game& game) {
             ticketTaken(game);
         return;
     }
-    // 任意同行 and the arrest: the records are caught now, and B8's story follows (until then the stop ends).
+    // 任意同行 and the arrest: the records are caught now, and the story follows; after it the stop ends, and
+    // an arrest ends the day (a ひき逃げ in the case shows the arrest screen instead).
     {
         const TraceResume scope(s.span);
         for (const int id : s.records) {
@@ -416,7 +418,16 @@ void Police::dispose(Game& game) {
         }
     }
     cited(game);
-    endStop(game);
+    const bool voluntary = s.disposal == pursuit::Disposal::voluntary;
+    const bool hitAndRun = std::ranges::any_of(s.records, [&](int id) {
+        const auto* t = game.ticket(id);
+        return t && t->kind == law::Kind::hitAndRun;
+    });
+    const Then then = hitAndRun ? Then::endStopArrest : voluntary ? Then::endStop : Then::endStopDayEnd;
+    const auto records = s.records;
+    const auto span = s.span;
+    storyFor(game, voluntary ? pursuit::StoryKind::voluntary : pursuit::StoryKind::arrest, records, s.stage,
+             then, &span);
 }
 
 const Trace* Police::ticketSpan() const {
@@ -434,8 +445,10 @@ void Police::ticketTaken(Game& game) {
         showStep(game);
         return;
     }
-    // A 赤切符: B8's story (redSummons) follows; until then the stop ends with the ticket.
-    endStop(game);
+    // A 赤切符: the story of the summons, then the stop ends.
+    const auto records = s.records;
+    const auto span = s.span;
+    storyFor(game, pursuit::StoryKind::redSummons, records, s.stage, Then::endStop, &span);
 }
 
 void Police::cited(Game& game) {

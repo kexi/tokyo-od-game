@@ -8,6 +8,7 @@
 #include "OrbisRules.hpp"
 #include "Projection.hpp"
 #include "StampArt.hpp"
+#include "StoryArt.hpp"
 #include "TicketArt.hpp"
 #include "TicketRules.hpp"
 #include "Toolbar.hpp"
@@ -22,6 +23,9 @@ namespace {
 constexpr unsigned muted = 0x112338, blue = 0x279ef6;
 constexpr const char* times[] = {"朝", "昼", "夕方", "夜", "東京時刻"};
 constexpr const char* weather[] = {"晴れ", "小雨", "雨", "実況"};
+// The Mac's button to end the day (the Web ends it from the arrival's dialog, worded otherwise): 走行記録's
+// and the arrest screen's.
+constexpr const char* endDayLabel = "今日の運転を終える";
 string num(int n) {
     return std::to_string(n);
 }
@@ -57,6 +61,14 @@ AtlasLayout atlasLayout(float w, float h, bool wide) {
     out.credit = {m.x + m.w - 340, m.y + m.h - 30, 330, 22};
     return out;
 }
+// The story's panel as last drawn (Painter::storyPanel): the story, panel and step it shows.
+struct StoryPicture {
+    string key;
+    std::shared_ptr<CGImage> image;
+};
+// How many times a panel's picture is drawn anew over its time (its push-in and lamps move in these steps):
+// 60 is about 13 a second over the Web's 4.5 s panel, more often than its lamps blink (18 a panel).
+constexpr int storyFrames = 60;
 // The toolbar as last drawn (Painter::toolbar) and what it showed.
 struct ToolbarPicture {
     string key;
@@ -638,7 +650,131 @@ struct Overlay::Painter {
                    Font::Strong, Start, width - padding * 2);
         return r.y + r.h;
     }
+    // The story (#pursuit-story, pursuitScene.ts showStory and drawStory): over the whole road, the panel's
+    // picture as large as leaves room for its caption and the bar, the caption under it, then n / N, 次へ
+    // (Enter) and スキップ (Esc). Instead of the HUD under it, as the Web's covers the HUD, whose buttons
+    // would still take clicks here. Logged story_panel once a panel with the time its first drawing took.
+    void storyPanel() {
+        namespace rules = pursuit::rules;
+        const auto& told = *game.police.story;
+        const auto* shown = told.player.panel();
+        if (!shown)
+            return;
+        const auto began = std::chrono::steady_clock::now();
+        paint.rect({0, 0, w, h}, rules::STORY_ground, rules::STORY_groundAlpha);
+        const float pad = rules::STORY_padding, gap = rules::STORY_gap;
+        const float size = rules::STORY_CAPTION_fontSize;
+        const float lineHeight = size * rules::STORY_CAPTION_lineHeight;
+        const float captionW = std::min(rules::STORY_CAPTION_width, w - 2 * pad);
+        const auto lines = Canvas::breakLines(game.police.storyCaption(), captionW, size);
+        // The bar's buttons are the Mac's own size (the Web's are the page's buttons in general).
+        constexpr float barH = 38;
+        const float captionH = lineHeight * float(lines.size());
+        const float row = h - 2 * pad - 2 * gap - captionH - barH;
+        const float canvasW =
+            std::max(0.f, std::min({w - 2 * pad, (h - rules::STORY_CANVAS_below) * 16 / 9, row * 16 / 9}));
+        const float canvasH = canvasW * 9 / 16;
+        const Rect canvas{(w - canvasW) / 2, pad + (row - canvasH) / 2, canvasW, canvasH};
+        // The picture on a canvas of ART_W × ART_H pixels, as the Web's <canvas> (drawn at its own size and
+        // scaled by CSS), kept until the panel moves on a storyFrames-th of its time. Why not drawn into the
+        // HUD each time: its gradients over a full-screen panel cost tens of ms a drawing at 1080p
+        // (story_panel's durationUs), and the HUD is drawn 30 times a second; the Web draws its canvas each
+        // frame.
+        if (!ui.storyPicture)
+            ui.storyPicture = std::make_shared<StoryPicture>();
+        auto& kept = *ui.storyPicture;
+        const int step = int(told.player.progress() * float(storyFrames));
+        const string pictureKey =
+            told.span.spanId + ":" + std::to_string(told.player.index) + ":" + std::to_string(step);
+        const bool stale = kept.key != pictureKey || !kept.image;
+        if (stale) {
+            Canvas art(int(story::artW), int(story::artH), 1, nullptr, 0);
+            story::drawPanel(art, shown->art, float(step) / float(storyFrames), told.words);
+            kept.image = std::shared_ptr<CGImage>(art.snapshot(), CGImageRelease);
+            kept.key = pictureKey;
+        }
+        paint.save();
+        paint.clip(canvas, rules::STORY_CANVAS_radius);
+        paint.picture(kept.image.get(), canvas, 1);
+        paint.restore();
+        // Each line centred, its baseline where a line box of lineHeight puts it.
+        float y = pad + row + gap;
+        for (const auto& line : lines) {
+            paint.text(line, w / 2, y + lineHeight / 2 + size * .35f, size, white, Font::Normal, Middle,
+                       captionW);
+            y += lineHeight;
+        }
+        y = pad + row + gap + captionH + gap;
+        const string counter =
+            std::to_string(told.player.index + 1) + " / " + std::to_string(told.player.panels.size());
+        const string next = pursuit::text::story_next, skip = pursuit::text::story_skip;
+        const float counterW = Canvas::textWidth(counter, 12, Font::Normal);
+        const float nextW = Canvas::textWidth(next, 15, Font::Strong) + 36;
+        const float skipW = Canvas::textWidth(skip, 15, Font::Strong) + 36;
+        const float barGap = rules::STORY_BAR_gap;
+        float x = (w - (counterW + nextW + skipW + 2 * barGap)) / 2;
+        paint.text(counter, x, y + barH / 2 + 4, 12, dim);
+        x += counterW + barGap;
+        button({x, y, nextW, barH}, next, Action::Accept, "", true);
+        x += nextW + barGap;
+        button({x, y, skipW, barH}, skip, Action::Back);
+        const string key = told.span.spanId + ":" + std::to_string(told.player.index);
+        if (ui.storyLogged == key)
+            return;
+        ui.storyLogged = key;
+        const TraceResume scope(told.span);
+        log("story_panel", {{"storyKind", Police::name(told.kind)},
+                            {"art", pursuit::artName(shown->art)},
+                            {"index", told.player.index},
+                            {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - began)
+                                               .count()}});
+    }
+    // 逮捕 (main.ts showArrest over #suspended, the ひき逃げ's): the title, how it came to it, the duty, the
+    // penalty, the points and the advice, and its one button. Why 今日の運転を終える and not the Web's
+    // 最初からやり直す (law.reset, the points and the log cleared, the car put down again): the Mac keeps the
+    // points to the next day and its 違反の記録 on disk, so the arrest ends the day as the others do and
+    // 1 日の終わり decides the 取消 (knowledge/mac-police.md).
+    void arrestScreen() {
+        namespace text = pursuit::text;
+        constexpr float boxW = 760, size = 15, line = 24, gapBelow = 10;
+        const float width = boxW - 68;
+        const string points = pursuit::text::fill(text::arrest_hitAndRunPoints,
+                                                  {{"points", std::to_string(game.record.points)}});
+        const vector<string> items{text::arrest_hitAndRunDuty, text::arrest_hitAndRunPenalty, points,
+                                   text::arrest_hitAndRunAdvice};
+        const auto tagline = Canvas::breakLines(
+            game.arrestLater ? text::arrest_taglineLater : text::arrest_taglineCaught, width, size);
+        vector<vector<string>> rows;
+        float listH = 0;
+        for (const auto& item : items) {
+            rows.push_back(Canvas::breakLines("・" + item, width, size));
+            listH += float(rows.back().size()) * line + gapBelow;
+        }
+        const float height = 118 + float(tagline.size()) * line + 18 + listH + 100;
+        const auto b = box(boxW, height);
+        panel(b, text::arrest_titleHitAndRun, "", false);
+        const float x = b.x + 34;
+        float y = b.y + 118;
+        for (const auto& part : tagline) {
+            paint.text(part, x, y, size, yellow, Font::Strong, Start, width);
+            y += line;
+        }
+        y += 18;
+        for (const auto& row : rows) {
+            for (const auto& part : row) {
+                paint.text(part, x, y, size, white, Font::Normal, Start, width);
+                y += line;
+            }
+            y += gapBelow;
+        }
+        button({x, b.y + b.h - 86, width, 57}, endDayLabel, Action::NextDay, "", true);
+    }
     void driving() {
+        if (game.police.story) {
+            storyPanel();
+            return;
+        }
         const bool pilot = game.automatic;
         const bool seat = game.camera == 1 && !game.walking;
         const float left = 28;
@@ -1211,7 +1347,7 @@ struct Overlay::Painter {
         paint.text(licenceLine(game.record.points, game.record.prior, game.record.suspendedDays, false), x,
                    y + 547, 18, warned ? red : accent, Font::Strong);
         button({x, y + 577, 636, 52}, words::hud_reviewOpen, Action::Review);
-        button({x, y + 641, 636, 57}, "今日の運転を終える", Action::NextDay);
+        button({x, y + 641, 636, 57}, endDayLabel, Action::NextDay);
     }
     // 1 日の終わり (index.html #day-end, main.ts endDay): the post, the day's record, the 行政処分,
     // 運転のアドバイス and 違反の記録を見る, then 翌日へ.
@@ -1825,6 +1961,9 @@ struct Overlay::Painter {
             break;
         case Screen::Ticket:
             ticketScreen();
+            break;
+        case Screen::Arrest:
+            arrestScreen();
             break;
         case Screen::Replay:
             plate({w * .5f - 242, h - 105, 484, 75}, 13);

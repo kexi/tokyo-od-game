@@ -226,6 +226,15 @@ check-mac-seasons: build-mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
 
+# 警察の物語パネル 15 種と逮捕画面を police-story.jsonl で撮り、応答とログのスキーマと story-*.png が 15 枚以上あることを確かめる
+capture-police-story: build-mac
+    @mkdir -p .qa/mac
+    @rm -rf .qa/mac/police-story .qa/mac/police-story-shots
+    @out/drive --script native/tests/police-story.jsonl --logs .qa/mac/police-story --out .qa/mac/police-story-shots >.qa/mac/police-story.jsonl
+    @out/drive --check-schema response .qa/mac/police-story.jsonl
+    @out/drive --check-schema log .qa/mac/police-story/latest.jsonl
+    @test "$(ls .qa/mac/police-story-shots/*/*-story-*.png | wc -l)" -ge 15
+
 # 同梱の地図で第二京浜のオービスのストロボの窓を夜と昼に正面から撮り、休止色が Web の暗い赤（LENS_REST）で光らないことを画素で検査する
 check-mac-orbis: build-mac
     @mkdir -p .qa/mac

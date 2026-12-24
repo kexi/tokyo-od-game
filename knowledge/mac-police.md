@@ -1,7 +1,7 @@
 ---
 type: Reference
 title: Mac 版の警察（追跡・路肩の停止・物語・行政処分の規則の移植）
-description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。B5 では段階 2 の緊急配備（応援 2 台）・警察無線・パトカーのサイレン・逃げ切った後の特定（120 秒）を入れた。B6 では段階 3 の警察ヘリ（飛来・定位置・見通し・夜のサーチライトの光だまり・ローター音）と検問（chain をたどる置き場所・資材・「検問中」の看板・誘導灯を振る警察官・車線をふさぐパトカー・区域・公務執行妨害）を入れた。B7 では路肩の停止の場面（止まる手順の案内・パトカーのカット・運転席のドアから窓まで歩く警察官・窓のカット・窓口の会話と答え・違反の瞬間のリプレイ・切符を受け取って検挙・見送り）を入れ、仮の停止を置き換えた。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
+description: Web 版の警察（パトロール・停止の呼びかけ・逃走の 3 段階・路肩の停止と窓口の会話・逮捕と後日の物語・行政処分）を Mac 版に移す記録（項目 ③）。B1 では、閾値・表・台詞を Web の 8 つの TS と ja.ts から native/PursuitRules.cmake でビルド時に読み、純粋なロジック（native/src/Pursuit.cpp）と単体テストだけを入れた。ゲームからはまだ呼ばない。B2 では検挙の台帳（未検挙・検挙・後日通知、吸収、刑事への切り替え）を Game に入れ、記録の時点で検挙する今の挙動を保った。B3 では巡回するパトカー・覆面・白バイ（出現・巡回・離脱・赤色灯）を交通の入れ物に同居させ、API の police 操作を足した。B4 では違反を現認で検挙する形に切り替え、呼びかけ・追跡（段階 1）・終わり方・逃げ切りの後日通知と 1 日の終わりの郵便・追跡中の加算・取締り中の操作の制限・仮の路肩の停止を入れた。B5 では段階 2 の緊急配備（応援 2 台）・警察無線・パトカーのサイレン・逃げ切った後の特定（120 秒）を入れた。B6 では段階 3 の警察ヘリ（飛来・定位置・見通し・夜のサーチライトの光だまり・ローター音）と検問（chain をたどる置き場所・資材・「検問中」の看板・誘導灯を振る警察官・車線をふさぐパトカー・区域・公務執行妨害）を入れた。B7 では路肩の停止の場面（止まる手順の案内・パトカーのカット・運転席のドアから窓まで歩く警察官・窓のカット・窓口の会話と答え・違反の瞬間のリプレイ・切符を受け取って検挙・見送り）を入れ、仮の停止を置き換えた。B8 では物語パネル（赤切符・任意同行・逮捕・後日の訪問・後日の逮捕の 15 種の絵と説明、次へ・スキップ）と、ひき逃げの逮捕画面を入れ、逮捕と後日の逮捕は 1 日の終わりへつないだ。どの TS から何を読むか、名前の無かった数を TS で名前付きにした一覧、文言の読み方、Web と違う所とその理由、確かめたこと。
 tags: [traffic-law, i18n, testing, logging, audio, rendering, assets]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
@@ -69,8 +69,16 @@ verified:
       by: "process:B7 の 3 回目のレビュー対応。drive-tests checkStopScene（床版とアンダーパスの停止を最後まで答えた 1 秒後も巡回車が leaving で残り、police_off_duty が無く、自車の高さのまま自分の道を経路に持つこと）と、保存済みタイルの都心環状線（expressway.jsonl）と芝公園のアンダーパス（underpass.jsonl）で停止を最後まで流した台本のログ・inspect",
       at: 2026-12-24T00:00:00Z,
     }
+  - {
+      by: "process:B8。drive-tests checkStoryFlow・checkStoryArt と B4・B5・B7 の検査の書き直し、ctest police-story-api（police-story.jsonl から撮影を除いて）と police-chase-api（police-flee.jsonl・police-chase.jsonl の物語の後）、police-story.jsonl の Metal の撮影 15 枚と逮捕画面を目で見た",
+      at: 2026-12-24T00:00:00Z,
+    }
 sources:
   - { resource: native/src/PoliceStop.cpp }
+  - { resource: native/src/PoliceStory.cpp }
+  - { resource: native/src/StoryArt.cpp }
+  - { resource: src/game/storyArt.ts }
+  - { resource: native/tests/police-story.jsonl }
   - { resource: native/tests/police-chase.jsonl }
   - { resource: src/style.css }
   - { resource: src/game/pursuitEscalation.ts }
@@ -630,7 +638,7 @@ Web の pursuitDirector.ts の updateGuide・updateStop・showStep・lineParams�
 | カットの画角                   | 追従カメラの 62°                                                               | Mac のカメラの既定の 56°                                                                                                                                                                                                        | Mac の追従カメラが 56° で、カットだけ変えると停止の前後で跳ぶ                                                                                               |
 | 案内の置き場所                 | top 190 px                                                                     | 190 px と通知・追跡チップの下の大きい方                                                                                                                                                                                         | Mac は通知とチップがそこにある                                                                                                                              |
 | 簡単操作                       | 自動のウインカー・ハザードと「（自動）」                                       | 無い（常にキーを示す）                                                                                                                                                                                                          | Mac に操作補助の設定が無い                                                                                                                                  |
-| 赤切符・任意同行・逮捕         | 物語へ                                                                         | 検挙して停止を終える                                                                                                                                                                                                            | 物語は B8                                                                                                                                                   |
+| 赤切符・任意同行・逮捕         | 物語へ                                                                         | 物語へ（B8）                                                                                                                                                                                                                    | 物語は B8                                                                                                                                                   |
 | API の停止の状態               | （計画は end・t）                                                              | pursuitEnd・elapsedS のまま                                                                                                                                                                                                     | 既存の台本と再生の比較が読む                                                                                                                                |
 
 ### 名前の無かった数（TS で名前を付けた。値と振る舞いは変えていない）
@@ -655,3 +663,62 @@ Web の pursuitDirector.ts の updateGuide・updateStop・showStep・lineParams�
 - 白バイの乗車姿を Web と同じにした根拠: policePatrol.ts の setOfficerOut は Vehicle.setOccupants（physics/vehicle.ts）で乗員の質量と重心だけを変え、src/game と src/world に police_shirobai.glb の Rider ノードを getObjectByName などで隠す所は無い（grep で確かめた。Chrome を開かないので Web の画面では見ていない）。
 - ctest police-chase-api: police-stop.jsonl を、4 月・昼に座席ベルトを見られ、左ウインカーで案内の 1 と 3 が済み、ハザードを点けて止まり（判定は合図あり・ハザードあり）、patrolShot → walk（地域の服）→ window・stand → ノック → 免許証 → 説明（映像を選ぶと replay、戻ると確認へ）→ 確認 → 処分（未検挙）→ 切符の画面 → 受け取ると検挙・1 点 → 見送り（丁寧な kind）→ 2400 tick 以内に停止が無くなり、取締りもハザードも終わる、の順に書き直した。続けて信号無視で止まり、「確認しました」・「納得できません」→ 異議 → 処分 → 切符 → 見送りに答えて終わる。police-chase.jsonl は検問での停止を逮捕として、厳しいノック・説明・処分まで答える。ログの stop_ は stop_begin・stop_ticket・stop_end の順（2 回）、両方の流れのスキーマ、再生で全要求の state が一致。just check-mac-police-routes（保存済みタイル）も通った（自動運転の 2 行程は止められず、巡回車は 13 台来た）。
 - 撮影（Metal、丸の内二丁目の同梱道路、4 月と 7 月の昼）: 追跡中の案内（済んだ 3 項目が緑、ハザードのキー）、パトカーのカット（自車のすぐ後ろから灯の点いたパトカー）、歩きのカット（地域の服の警察官が自車の右を歩く）、窓のカット（窓の横で少し前へ傾いて立つ）、答えのボタン（丁寧なら緑の枠）、青切符と赤切符の画面（窓のカットの上）、白バイ隊員の歩き、夏服で切符を書く姿と逃げた後の赤い枠。画像に実在の標章・組織名は無い。
+
+## B8: 物語パネル（赤切符・任意同行・逮捕・後日の訪問・後日の逮捕）と逮捕画面
+
+Web の pursuitDirector.ts の storyFor・captionOf・updateStory・storyNext・storySkip・endStory・primary・skip・debugStory と、pursuitScene.ts の showStory・drawStory（#pursuit-story）、storyArt.ts の drawPanel と 15 の絵、main.ts の showArrest（ひき逃げ）を移した。進行は新しい native/src/PoliceStory.cpp（Police のメンバー関数）、絵は native/src/StoryArt.cpp、画面は Overlay.cpp の storyPanel・arrestScreen。
+
+### 進み方（Police::Story）
+
+- 物語は道路の画面の副状態（Screen を変えると tick と読み上げが止まるため）。Police::direct はヘリの後、物語があればそれだけを進めて返す（Web の update と同じ順）。パネルはゲームの秒（交通の更新の dt）で進むので、一時停止で止まる。
+- 物語の間は holdCar（車は動かない）・enforcing（取締り中）・dealing、新しい違反は事件に加わったことにして追跡を始めない（witness）、startPursuit は加わらず、追跡と重なれば追跡を捨てて `pursuit_overlap`（`stop`・`story`）。
+- 停止は物語の間も残り（処分の段のまま）、物語の終わりに endStop。始めに停止のカットと警察官を消す（setShot(null)・officer.clear()）。dialogue() は物語の間は null なので、Enter と choose が処分を二度しない。
+- Enter（Accept）は Police::primary で物語の次へを先に見る。Esc（道路の画面の Back）は一時停止より先に Police::skip（main.ts の pursuitDirector.skip が先）。フォーカスを失った Pause は一時停止のまま（物語も止まる）。
+- 点数: game.record.points（検挙済み）＋ 事件の記録のうち後日通知（Status::Notice）の点数。処分は decideSanction(点数, record.prior)（main.ts の host.decideSanction は prior を渡す）。説明文の {charges} は吸収されていない記録の「名前（条文）」を 3 件まで（stop.offenceItem と同じ形）、{place} は game.address（main.ts の place: 区と町）。
+- 終わった後（Police::Then、Web の onDone）: 赤切符・任意同行は停止を終えて運転に戻る。逮捕は停止を終えて Game::endDay（1 日の終わり）。後日の逮捕は Game::endDay。事件にひき逃げがあれば Game::showArrest（その場なら taglineCaught、後日なら taglineLater）。API の story は何も続かない（debugStory と同じ。記録は今日の最後の DEBUG_STORY_RECORDS 件、段階は DEBUG_STORY_STAGE。どちらも main.ts・pursuitDirector.ts から読む）。
+- Police::clear（翌日・API の configure police=false・clear）は物語も消す（後に続くものも起きない）。
+- 交通が流れていない（交通オフ・警察オフ・警察車両なし）でも物語があれば交通の更新を回す（Driving.cpp の flows）。API の story を警察オフで呼ぶと、そうしないと車が止まったままになる。
+
+### 画面（Overlay.cpp storyPanel、#pursuit-story）
+
+- HUD の代わりに全面に描く（Web の #pursuit-story は z-index 25 で HUD を覆い、下の HUD のボタンが押せない。Mac は下の HUD を描かないことで同じにした）。HUD を隠すと物語も隠れる（Web も #hud の中）。
+- 余白・間隔・地の色、キャンバスの角と「100vh − 160px」の 160、説明の最大幅・文字の大きさ・行の高さ、バーの間隔を style.css から PursuitRules.cmake で読む。キャンバスは 16:9 で、幅 = min(画面 − 余白, (高さ − 160) × 16/9, 説明とバーを除いた行 × 16/9)、その行の中央。バーのボタンの高さ（38）と数字の大きさ（.sub の 12）は Mac の HUD のもの。
+- 絵は ART_W × ART_H（storyArt.ts から読む）の座標で描き、キャンバスの枠へ平行移動と拡大で貼る（オフスクリーンの絵を作らずに直接描く。テストは同じ関数をオフスクリーンの Canvas に描く）。ログ `story_panel`（`storyKind`・`art`・`index`・`durationUs`）はパネルごとに初めて描いたときの 1 回。
+
+### 絵（StoryArt.cpp）
+
+- storyArt.ts の sky・skyline（Lehmer 16807 の乱数を 64 bit 整数で）・figure・car・road・label・drawDocument と 15 の draw 関数を、同じ図形・色・寸法・順で書き写した。絵はコードで表ではないので cmake では読めない。どの関数を写したかはコードのコメントにある。
+- Canvas に足した: 楕円（ellipse）、多角形のクリップ（clipPolygon、patrolSeat のフロントガラス）、2 色の線形グラデーション（gradient、空）、角の尖る線（buttCaps と roundJoins(false)、書類と判の枠）。放射グラデーションは既存の radial に Web の内側の半径を位置 r0 / r1 の止まりとして渡す（警察署の赤い灯・パトカーの灯・周辺減光）。
+- 文字は ja.ts（story.art.*、tv.mark）から。ニュースの局番は tvRules.ts の CHANNELS の最初（架空の「げんしゅ」）。実在の標章・組織名・顔は描かない（Web と同じ）。
+- yFeed は Y が無いので並びに入らない（posted は常に false）。描けるようにはしてあり、投稿の無いフィード（story.art.noPosts）を描く。
+
+### 逮捕画面（Screen::Arrest、main.ts showArrest）
+
+- ひき逃げの事件の物語の後に出る。見出し arrest.titleHitAndRun、tagline（その場 taglineCaught / 後日 taglineLater）、救護義務・罰則・点数（arrest.hitAndRunPoints に今の累積点数）・助言の 4 行。ログ `arrest_shown`（`later`・`points`）。
+- Web のボタンは「最初からやり直す」（law.reset: 点数・反則金・記録を消し、その場で出直す）。Mac は点数を翌日へ持ち越し（items-decisions の ②③④）、違反の記録をディスクに持つので、消す操作を持たない。代わりに「今日の運転を終える」（Action::NextDay、Enter も）で 1 日の終わりへ進み、そこで取消の処分が決まる。ほかの操作は受けない（警察の取締り中の断りより先に見るので、取り残されることはない）。
+- Web の判子（「逮捕」「救護義務違反（ひき逃げ）」）は押していない。文字が main.ts の直書きで、名前の付いた表（STAMP_WORDS）に無いため。ひき逃げの流れ（B9）で入れる。
+- 計画（item-03.json）は「native に一日の終わりが無い」ので逮捕を全部この画面にする案だったが、② で Screen::DayEnd と Game::endDay が入ったので、Web と同じく逮捕と後日の逮捕は 1 日の終わり、ひき逃げだけ逮捕画面にした。
+
+### 描く手間
+
+- 1280 × 720 の絵 1 枚を描く時間（drive-tests の checkStoryArt に一時的に計時を入れて測った。他の worktree のビルドで負荷平均 40〜280 の中）は 21〜138 ms。空のグラデーションと周辺減光の放射グラデーションが絵の全面に掛かるため。HUD の 1080p に直接描いた最初の版も story_panel の durationUs で 35〜117 ms だった。
+- そこで Web の <canvas> と同じく 1280 × 720 の絵として描いて保持し、パネルの時間の 1/60 ごと（4.5 秒のパネルで約 13 回/秒、ランプの点滅 18 回/パネルより細かい）にだけ描き直し、HUD の毎回はその絵を枠へ縮めて貼るだけにした。負荷の無いときの時間は測れていない（計測の機会があれば story_panel の durationUs で直す）。
+
+### 確かめたこと
+
+- drive-tests checkStoryFlow（直線の検査道路）: 公務執行妨害の停止で処分の答え → 検挙・逮捕の物語（停止は処分の段のまま、カットも会話も無し、story_begin 1 回、choose は効かない）→ 次へでパネルごと → 最後の次へで停止の終わりと 1 日の終わり（day_end と stop_end が 1 回ずつ）。スキップした同じ事件は、読み終えたものと検挙・点数・画面が同じで、2 回目の Esc では何も起きない。逃げた信号無視の赤切符は切符の後に呼び出しの物語、無免許の任意同行はその物語（ニュースのパネル無し）、どちらも終わると運転に戻る。ひき逃げの逮捕は物語の後に逮捕画面（ニュースあり）、戻る・一時停止・ナビ・タイトル・移動・復帰・ドアは効かず、Enter で 1 日の終わり、翌日へでタイトルと警察の全消去。最後のパネルは検挙済み + 後日通知の点数で、処分の最初の段で停止の判、取消の点数で取消の判。API の story は段階 3 でニュースが入り、一時停止の間はパネルの時間が進まず、再開で進む。
+- drive-tests checkStoryArt: 16 の絵（yFeed を含む）を進み具合 0 と 1 で 1280 × 720 のオフスクリーンに描き、全画素が埋まり 5 色以上あること。
+- B4・B5・B7 の検査を物語に合わせて直した: 逃げ切りの後の特定は後日の訪問の物語（取締り中のまま）→ Esc で終わり、重い事件は後日の逮捕の物語 → 1 日の終わり。逃げた後の赤切符は切符の後に物語。answerStop は物語を次へで進める。
+- ctest police-story-api: police-story.jsonl（撮影を除く）で 5 種の物語を API で流し（パネルの数と絵の順、Enter と Esc）、後日の逮捕で 1 日の終わり、ひき逃げの停止で逮捕画面と 1 日の終わり。story_begin の種類の並び、arrest_shown 1 回、day_end 2 回。police-chase-api: police-flee.jsonl の特定の後と police-chase.jsonl の逮捕の後に物語が入り、ログの順と再生の一致はそのまま。
+- Metal の撮影（`just capture-police-story`、丸の内二丁目の同梱道路、4 月の昼）: 15 種の絵と逮捕画面を目で見た。実在の標章・組織名・顔は無い。ナンバーの伏せ字が板からはみ出していたので板の幅に収めた。違反の判子が物語の絵に重なっていたので、台本で判子が消えるまで待ってから流す。
+
+### Web と違う所と理由
+
+| 所                     | Web                            | Mac                                                 |
+| ---------------------- | ------------------------------ | --------------------------------------------------- |
+| 逮捕画面のボタン       | 最初からやり直す（law.reset）  | 今日の運転を終える（1 日の終わりへ）                |
+| 逮捕画面の判子         | 逮捕・救護義務違反（ひき逃げ） | 無い（B9）                                          |
+| Y のパネル・posted     | 通行人の投稿で出る             | 出ない（Y が無い。⑯ が口を用意したら ③ が結線する） |
+| 物語の画面の下の HUD   | #pursuit-story が覆う          | 描かない                                            |
+| 物語の時計             | フレームの dt                  | 交通の更新の dt（ゲームの秒。一時停止と再生で同じ） |
+| API の story の posted | true（Y のパネルが入る）       | false                                               |

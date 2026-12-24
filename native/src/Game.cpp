@@ -734,6 +734,13 @@ void Game::endDay() {
     setScreen(Screen::DayEnd);
     dayEndAt = menuTime;
 }
+void Game::showArrest(bool later) {
+    arrestLater = later;
+    log("arrest_shown", {{"later", later}, {"points", record.points}});
+    // The car stands as it is, as at the day's end: off the road screen the world is not stepped (the Web
+    // freezes the vehicle).
+    setScreen(Screen::Arrest);
+}
 vector<Ticket> Game::records() const {
     auto all = history;
     all.insert(all.end(), tickets.begin(), tickets.end());
@@ -921,6 +928,15 @@ void Game::action(Action a, int n) {
     // the stop, take the driver out of it, or take the units' traffic away under the pursuit. Those wait
     // only while a unit, the pursuit or the stop deals with the car (Police::dealing): during the wait for
     // the identification after a getaway there is no stop to leave, and the Web's list alone holds.
+    // 逮捕 is the Web's #suspended over everything: its one button, 今日の運転を終える (Enter too), and
+    // nothing else. Before the police's refusals below: it ends the day whatever is left of them (the units
+    // drive off), which NextDay alone would be refused for while they deal with the car.
+    if (screen == Screen::Arrest) {
+        const bool ends = a == NextDay || a == Accept;
+        if (ends)
+            endDay();
+        return;
+    }
     const bool warps = a == Warp || a == WarpHere || a == StartHere;
     const bool webRefuses = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Rules;
     const bool macRefuses = a == Home || a == Taxi || a == Pilot || a == Traffic;
@@ -987,6 +1003,7 @@ void Game::action(Action a, int n) {
             action(NextDay);
             return;
         case Screen::Ticket:
+        case Screen::Arrest:
             return;
         }
     }
@@ -1009,6 +1026,13 @@ void Game::action(Action a, int n) {
         const bool scrolls = a == Up || a == Down;
         if (reviewFrom == Screen::DayEnd && !scrolls)
             return;
+    }
+    // Esc skips the story told on the road before it would pause (main.ts: pursuitDirector.skip first); the
+    // window losing its focus (Pause) still pauses, the story held with the tick.
+    const bool skipsStory = a == Back && screen == Screen::Road && police.story;
+    if (skipsStory) {
+        police.skip(*this);
+        return;
     }
     if (a == Back || a == Pause) {
         if (playing()) {
