@@ -71,6 +71,8 @@ type Scene = {
   crossings?: (graph: RoadGraph) => DriveWorld["crossings"];
   /** Without the Rapier clearance the driver only knows its lists (the stuck tests). */
   blind?: boolean;
+  /** The street the car starts on is a single-file one (singleFile.ts), with nobody in it. */
+  isSingleFile?: boolean;
   /** Solid but unknown to the driver (not in any list, and blind). */
   hidden?: Box[];
   /** Traffic moving at a steady speed (in the list only; the test checks the distance kept). */
@@ -151,6 +153,24 @@ function build(scene: Scene) {
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
     isClear: scene.blind ? undefined : rapierClearance(world, () => 0),
+    singleFile: scene.isSingleFile
+      ? {
+          runs: new Map([
+            [
+              graph.segments[0],
+              {
+                id: 0,
+                ends: [0, 1],
+                toB: new Map([[graph.segments[0], 1]]),
+                length: graph.segments[0].length,
+              },
+            ],
+          ]),
+          now: () => 0,
+          isOpposed: () => false,
+          isWaitingInsideSafe: () => true,
+        }
+      : undefined,
   };
   const car = new Vehicle(world);
   const start = at(scene.start.x, scene.start.y);
@@ -748,17 +768,27 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(r.last.y).toBeGreaterThan(150);
   });
 
-  it("does not wait for ever for a car from the left that stands before the junction itself", () => {
+  it("coming out of a single-file street, does not wait for ever for a car from the left that stands before the junction itself", () => {
     // What it guarantees: a car standing on the crossing street (waiting for this one to come out of a
-    // narrow street) is let by only for a few seconds, then the car goes on.
+    // narrow street) is let by only for a few seconds, then the car goes on. Out of a wider street it
+    // stands for something else and may set off any moment: it is let by until it has gone.
     const standing = [{ x: -6.2, y: 102.25, heading: 90 }];
-    const r = run(
-      { lines: cross, standing, start: { x: -2.25, y: 5, heading: 0 }, target: { x: 0, y: 260 } },
-      60,
-      (f) => f.y > 150,
-    );
+    const out = (isSingleFile: boolean) =>
+      run(
+        {
+          lines: cross,
+          standing,
+          isSingleFile,
+          start: { x: -2.25, y: 5, heading: 0 },
+          target: { x: 0, y: 260 },
+        },
+        60,
+        (f) => f.y > 150,
+      );
+    const r = out(true);
     expect(r.hits).toBe(0);
     expect(r.last.y).toBeGreaterThan(150);
+    expect(out(false).last.y).toBeLessThan(100);
   });
 
   it("does not enter a junction it could not leave (第50条)", () => {
