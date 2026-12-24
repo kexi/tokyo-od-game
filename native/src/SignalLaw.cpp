@@ -4,21 +4,10 @@
 
 namespace tokyo {
 namespace {
-// The autopilot also signals a turn whose angle lies this close (degrees) inside a band that needs
-// none: the car runs a little off its path and the check measures its own heading. Why not the bands
-// alone: a 20° bend left by the path read 23° from the car and was booked. It is a margin of this
-// build's steering, not a threshold of the rule, so it is not read from TS.
-constexpr float turnMarginDegrees = 6;
-// The side the autopilot shows for a turn of `degrees`: the check's side, a slight right too (as
-// autoDriver.ts laneSignal does; harmless where none is needed), and within the margin of a band.
-int pilotTurnSide(float degrees) {
-    const bool uturn = std::abs(degrees) > law::uturnDegrees;
-    if (uturn)
-        return 1;
-    const float slight = law::slightDegrees - turnMarginDegrees;
-    if (degrees > slight)
-        return -1;
-    return degrees < -slight ? 1 : 0;
+// The side the autopilot shows for a turn: the check's side, and right for a slight right too (as
+// autoDriver.ts laneSignal does; harmless where none is needed).
+int pilotTurnSide(Turn turn) {
+    return turn == Turn::SlightRight ? 1 : signalSide(turn);
 }
 // sideOf (src/world/laneLinks.ts): where `branch` (a point on it) lies from the trunk arriving with
 // `sign`, -1 left, 1 right.
@@ -79,6 +68,129 @@ int laneOf(const Road& road, int sign, float side) {
     return best;
 }
 
+namespace {
+bool straight(float degrees) {
+    return turnClass(degrees) == Turn::Straight;
+}
+// turnOnto (junctionTurn.ts): a left turn onto another street stays one however sharp.
+Turn turnOnto(float degrees) {
+    const Turn turn = turnClass(degrees);
+    const bool sharpLeft = turn == Turn::Uturn && degrees > 0;
+    return sharpLeft ? Turn::Left : turn;
+}
+// reachOf (junctionTurn.ts): how far from the junction `j` a bend still belongs to it.
+float extentOf(float half, float other) {
+    return half + other + 2 * body::OWN_HALF;
+}
+float reachOf(const PathBend& j, const PathBend& bend) {
+    return std::min(extentOf(j.half, bend.half), bend.at > j.at ? law::turnJudgedM : law::turnWatchM);
+}
+} // namespace
+
+vector<JunctionTurn> junctionTurns(std::span<const PathBend> bends) {
+    // The junctions, with what each bends by at its node and what is added to it from around.
+    struct Junction {
+        const PathBend* bend;
+        float own, added = 0;
+        bool bending;
+        float degrees() const {
+            const bool against = own * added < 0 && !straight(own) && !straight(own + added);
+            return against ? own : own + added;
+        }
+    };
+    vector<Junction> junctions;
+    for (const auto& bend : bends)
+        if (bend.node >= 0)
+            junctions.push_back({&bend, bend.degrees, 0, !straight(bend.degrees)});
+    // The junction nearest to `bend` that it belongs to, of those that bend or of all.
+    const auto ownerOf = [&](const PathBend& bend, bool bendingOnly) {
+        Junction* owner = nullptr;
+        for (auto& j : junctions) {
+            if (bendingOnly && !j.bending)
+                continue;
+            const float gap = std::abs(bend.at - j.bend->at);
+            const bool nearer = !owner || gap < std::abs(bend.at - owner->bend->at);
+            if (nearer && gap <= reachOf(*j.bend, bend))
+                owner = &j;
+        }
+        return owner;
+    };
+    for (const auto& bend : bends) {
+        const auto self = std::find_if(junctions.begin(), junctions.end(),
+                                       [&](const Junction& j) { return j.bend == &bend; });
+        const bool isJunction = self != junctions.end();
+        if (isJunction && self->bending)
+            continue;
+        auto* owner = ownerOf(bend, true);
+        if (!owner && !isJunction)
+            owner = ownerOf(bend, false);
+        if (!owner)
+            continue;
+        owner->added += bend.degrees;
+        if (isJunction)
+            self->own = 0;
+    }
+    vector<JunctionTurn> turns;
+    vector<size_t> turning;
+    for (const auto& j : junctions) {
+        if (!straight(j.degrees()))
+            turning.push_back(turns.size());
+        turns.push_back({j.bend->at, j.bend->node, j.degrees(), turnOnto(j.degrees()), false});
+    }
+    for (size_t i = 0; i < turning.size();) {
+        const auto& first = junctions[turning[i]];
+        float total = first.degrees();
+        bool oneWay = true;
+        size_t end = i + 1;
+        for (; end < turning.size(); ++end) {
+            const auto& next = junctions[turning[end]];
+            const bool sameWay = next.degrees() * total > 0;
+            const float reach = sameWay ? law::turnJudgedM : reachOf(*first.bend, *next.bend);
+            if (next.bend->at - first.bend->at > reach)
+                break;
+            total += next.degrees();
+            oneWay &= sameWay;
+        }
+        if (end > i + 1) {
+            turns[turning[i]].degrees = total;
+            turns[turning[i]].turn = turnOnto(total);
+        }
+        for (size_t k = i + 1; k < end; ++k) {
+            auto& turn = turns[turning[k]];
+            turn.continued = true;
+            if (!oneWay) {
+                turn.degrees = 0;
+                turn.turn = Turn::Straight;
+            }
+        }
+        i = end;
+    }
+    return turns;
+}
+
+vector<PathBend> bendsAlong(const Graph& graph, std::span<const Step> steps) {
+    vector<PathBend> bends;
+    float at = 0;
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const auto& road = graph.roads[size_t(steps[i].edge)];
+        if (i > 0) {
+            const Step from = steps[i - 1];
+            const auto& in = graph.roads[size_t(from.edge)];
+            const int node = in.endNode(from.sign);
+            const auto& joint = graph.nodes[size_t(node)];
+            // Back along the same street: round to the right.
+            const bool back = from.edge == steps[i].edge;
+            const float degrees =
+                back ? -180.f : turnDegrees(in.direction(from.sign), road.direction(steps[i].sign));
+            const bool junction = joint.junction();
+            const float half = junction ? joint.radius : std::max(in.width, road.width) * .5f;
+            bends.push_back({at, degrees, half, junction ? node : -1});
+        }
+        at += road.length();
+    }
+    return bends;
+}
+
 Step onward(const Graph& graph, Step step) {
     const auto& node = graph.nodes[graph.roads[step.edge].endNode(step.sign)];
     const bool through = node.out.size() == 2;
@@ -137,6 +249,272 @@ bool sameStreet(const Graph& graph, const SignalLaw::HeldLane& held, const Signa
 }
 } // namespace
 
+namespace {
+struct Street {
+    int chain = -1, way = 1;
+};
+bool known(const Graph& graph, int chain) {
+    return chain >= 0 && size_t(chain) < graph.chainSpans.size();
+}
+int endNode(const Graph& graph, int chain, int way) {
+    const auto& span = graph.chainSpans[size_t(chain)];
+    return way > 0 ? span.last : span.first;
+}
+int startNode(const Graph& graph, int chain, int way) {
+    return endNode(graph, chain, -way);
+}
+float lengthOf(const Graph& graph, int chain) {
+    return graph.chainSpans[size_t(chain)].length;
+}
+bool junctionAt(const Graph& graph, int node) {
+    return node >= 0 && graph.nodes[size_t(node)].junction();
+}
+// The pieces of a street driven the way `way`.
+void appendSteps(const Graph& graph, int chain, int way, vector<Step>& steps) {
+    const auto& roads = graph.chainSpans[size_t(chain)].roads;
+    for (size_t k = 0; k < roads.size(); ++k) {
+        const int edge = way > 0 ? roads[k] : roads[roads.size() - 1 - k];
+        steps.push_back({edge, way * graph.chainOf(edge).sign});
+    }
+}
+vector<JunctionTurn> turnsDriven(const Graph& graph, const vector<SignalLaw::Leg>& trail) {
+    vector<Step> steps;
+    for (const auto& leg : trail)
+        appendSteps(graph, leg.chain, leg.way, steps);
+    return junctionTurns(bendsAlong(graph, steps));
+}
+// linkBetween (junctionTurn.ts): a street from node `from` to node `to` too short to run along between two
+// junctions of one crossing.
+Street linkBetween(const Graph& graph, int from, int to) {
+    if (from < 0 || to < 0)
+        return {};
+    const float reach = extentOf(graph.nodes[size_t(from)].radius, graph.nodes[size_t(to)].radius);
+    for (const auto out : graph.nodes[size_t(from)].out) {
+        const int chain = graph.chainOf(out.edge).chain, way = graph.chainWay(out.edge, out.sign);
+        const bool link =
+            known(graph, chain) && endNode(graph, chain, way) == to && lengthOf(graph, chain) <= reach;
+        if (link)
+            return {chain, way};
+    }
+    return {};
+}
+SignalLaw::Leg legOn(const Graph& graph, Street street, float reached) {
+    vector<Step> steps;
+    appendSteps(graph, street.chain, street.way, steps);
+    float left = lengthOf(graph, street.chain) * .5f;
+    for (const auto step : steps) {
+        const auto& road = graph.roads[size_t(step.edge)];
+        const bool within = left <= road.length() || step == steps.back();
+        if (within) {
+            const Point along = road.direction(step.sign);
+            return {street.chain, street.way, reached, road.start(step.sign) + along * left, along};
+        }
+        left -= road.length();
+    }
+    return {street.chain, street.way, reached, {}, {}};
+}
+} // namespace
+
+int SignalLaw::legOf(int chain, int way) const {
+    for (size_t k = trail.size(); k-- > 0;)
+        if (trail[k].chain == chain && trail[k].way == way)
+            return int(k);
+    return -1;
+}
+
+void SignalLaw::cutTo(size_t legs) {
+    std::erase_if(watches, [&](const Watch& watch) {
+        return watch.chain >= 0 && legOf(watch.chain, watch.way) >= int(legs);
+    });
+    trail.resize(std::min(legs, trail.size()));
+}
+
+bool SignalLaw::attach(const Graph& graph, int chain, int way, float run, float seconds) {
+    const int start = startNode(graph, chain, way);
+    const auto trim = [&] {
+        float behind = 0;
+        for (size_t k = trail.size() - 1; k-- > 0;) {
+            if (behind > law::trailM) {
+                trail.erase(trail.begin(), trail.begin() + std::ptrdiff_t(k + 1));
+                return;
+            }
+            behind += lengthOf(graph, trail[k].chain);
+        }
+    };
+    for (size_t k = trail.size(); k-- > 0;) {
+        if (endNode(graph, trail[k].chain, trail[k].way) != start)
+            continue;
+        cutTo(k + 1);
+        trail.push_back(legOn(graph, {chain, way}, 0));
+        trim();
+        return true;
+    }
+    for (size_t k = trail.size(); k-- > 0;) {
+        const auto link = linkBetween(graph, endNode(graph, trail[k].chain, trail[k].way), start);
+        if (link.chain < 0)
+            continue;
+        cutTo(k + 1);
+        const float since = watches.empty() ? seconds : watches.back().since;
+        trail.push_back(legOn(graph, link, lengthOf(graph, link.chain)));
+        if (junctionAt(graph, start) && start >= 0)
+            watches.push_back(
+                {trail.back().along, graph.nodes[size_t(start)].p, since, link.chain, link.way});
+        trail.push_back(legOn(graph, {chain, way}, 0));
+        trim();
+        return true;
+    }
+    const bool beside =
+        !trail.empty() && endNode(graph, trail.back().chain, trail.back().way) == endNode(graph, chain, way);
+    if (beside)
+        return false;
+    const bool sameStray = stray && stray->chain == chain && stray->way == way;
+    if (!sameStray)
+        stray = Stray{chain, way, run};
+    const bool driven = run - stray->from > 2 * body::OWN_HALF;
+    if (!trail.empty() && !driven)
+        return false;
+    // Only the oldest: the heading against its approach is the whole of the way turned since.
+    if (watches.size() > 1)
+        watches.resize(1);
+    for (auto& watch : watches)
+        watch.chain = -1;
+    trail.assign(1, legOn(graph, {chain, way}, 0));
+    return true;
+}
+
+bool SignalLaw::follow(const Graph& graph, int chain, int way, float run, float seconds) {
+    const bool onLast = !trail.empty() && trail.back().chain == chain && trail.back().way == way;
+    if (!onLast && !attach(graph, chain, way, run, seconds))
+        return false;
+    stray.reset();
+    trail.back().reached = std::max(trail.back().reached, run);
+    return true;
+}
+
+bool SignalLaw::leftBy(const Graph& graph, int i) const {
+    const size_t next = size_t(i + 1);
+    if (next >= trail.size())
+        return false;
+    const bool further = trail.size() > next + 1;
+    const auto& out = trail[next];
+    const auto& first = graph.chainSpans[size_t(out.chain)].roads;
+    const auto& road = graph.roads[size_t(out.way > 0 ? first.front() : first.back())];
+    const int node = startNode(graph, out.chain, out.way);
+    const float extent = extentOf(node >= 0 ? graph.nodes[size_t(node)].radius : 0.f, road.width * .5f);
+    return further || out.reached >= std::min({extent, law::turnWatchM, lengthOf(graph, out.chain) - 1});
+}
+
+void SignalLaw::settle(const Graph& graph, const Watch& watch, const SignalSample& sample) {
+    const int i = legOf(watch.chain, watch.way);
+    const bool last = i >= 0 && size_t(i + 2) == trail.size();
+    if (!last)
+        return;
+    const auto read = trail.back();
+    // The piece of a street under `p`, how far its middle lies, and how far its way lies off the nose.
+    struct Under {
+        float gap, half, offNose;
+    };
+    const auto under = [&](Street street) {
+        Under found{std::numeric_limits<float>::max(), 0, 180};
+        vector<Step> steps;
+        appendSteps(graph, street.chain, street.way, steps);
+        for (const auto step : steps) {
+            const auto& road = graph.roads[size_t(step.edge)];
+            const float gap = distance(sample.p, nearest(sample.p, road.a, road.b));
+            if (gap < found.gap)
+                found = {gap, road.width * .5f,
+                         std::abs(turnDegrees(road.direction(step.sign), sample.facing))};
+        }
+        return found;
+    };
+    Street best{read.chain, read.way};
+    float offNose = under(best).offNose;
+    const int node = endNode(graph, watch.chain, watch.way);
+    for (const auto out : graph.nodes[size_t(node)].out) {
+        const Street arm{graph.chainOf(out.edge).chain, graph.chainWay(out.edge, out.sign)};
+        if (!known(graph, arm.chain))
+            continue;
+        const auto found = under(arm);
+        const bool better = found.gap < found.half && found.offNose < offNose;
+        if (!better)
+            continue;
+        best = arm;
+        offNose = found.offNose;
+    }
+    const bool same = best.chain == read.chain && best.way == read.way;
+    if (!same)
+        trail.back() = legOn(graph, best, read.reached);
+}
+
+bool SignalLaw::undecided(const Graph& graph, const Watch& watch, Point p) const {
+    const int i = legOf(watch.chain, watch.way);
+    const bool entered = i >= 0 && size_t(i + 1) < trail.size();
+    if (!entered)
+        return false;
+    float metres = 0;
+    for (size_t k = size_t(i + 1); k < trail.size(); ++k)
+        metres += lengthOf(graph, trail[k].chain);
+    const int node = endNode(graph, trail.back().chain, trail.back().way);
+    return metres <= law::turnJudgedM && junctionAt(graph, node) &&
+           distance(p, graph.nodes[size_t(node)].p) <= law::turnJudgedM;
+}
+
+TurnJudged SignalLaw::judge(const Graph& graph, const Watch& watch, const SignalSample& sample) const {
+    const float gap = distance(sample.p, watch.node);
+    const int i = legOf(watch.chain, watch.way);
+    const bool streetKnown = i >= 0 && leftBy(graph, i);
+    if (!streetKnown) {
+        const float degrees = turnDegrees(watch.in, sample.facing);
+        const Turn turn = turnClass(degrees);
+        return {turn, signalSide(turn), degrees, watch.since, watch.node, gap};
+    }
+    const int node = endNode(graph, watch.chain, watch.way);
+    const auto turns = turnsDriven(graph, trail);
+    for (size_t k = turns.size(); k-- > 0;) {
+        const auto& turn = turns[k];
+        if (turn.node != node)
+            continue;
+        const Turn made = turn.continued ? Turn::Straight : turn.turn;
+        return {made, signalSide(made), turn.degrees, watch.since, watch.node, gap};
+    }
+    return {Turn::Straight, 0, 0, watch.since, watch.node, gap};
+}
+
+void SignalLaw::changeSurvey(const Graph& graph) {
+    laneHeld.reset();
+    stray.reset();
+    const auto old = trail;
+    bool whole = true;
+    for (auto& leg : trail) {
+        const auto m = graph.locate(leg.middle, law::sameStreetM, leg.along);
+        const Point way = m ? graph.roads[size_t(m.step.edge)].direction() : Point{};
+        const float align = dot(way, leg.along);
+        const bool found = m && std::abs(align) > law::turnWatchAlign;
+        if (!found) {
+            whole = false;
+            break;
+        }
+        const auto link = graph.chainOf(m.step.edge);
+        leg.chain = link.chain;
+        leg.way = link.sign * (align > 0 ? 1 : -1);
+        const bool joined = &leg == &trail.front() || endNode(graph, (&leg)[-1].chain, (&leg)[-1].way) ==
+                                                          startNode(graph, leg.chain, leg.way);
+        whole &= known(graph, leg.chain) && joined;
+        if (!whole)
+            break;
+    }
+    for (auto& watch : watches) {
+        int k = int(old.size()) - 1;
+        while (k >= 0 && (old[size_t(k)].chain != watch.chain || old[size_t(k)].way != watch.way))
+            --k;
+        const bool kept = whole && k >= 0;
+        watch.chain = kept ? trail[size_t(k)].chain : -1;
+        watch.way = kept ? trail[size_t(k)].way : 1;
+    }
+    if (!whole)
+        trail.clear();
+}
+
 SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     SignalEvents events;
     if (sample.jumped)
@@ -150,23 +528,38 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
     // against it the junction behind was watched and judged a U-turn 25 m on.
     const int dir = align > 0 ? 1 : -1;
     const int travel = m.step.sign * dir;
-    // A junction is watched from TURN_WATCH_M before its node, while the car runs along the street.
-    // Why along the street to the junction, not to the end of the piece: on the last piece before a
-    // junction, 1 m long, the watch began only there, and a side street that met the main line at 45°
-    // just before it began it first (押上: straight on was judged a left turn 25 m on).
-    const bool watching = road && std::abs(align) > law::turnWatchAlign;
-    if (watching && !turnWatch) {
+    const auto link = m ? graph.chainOf(m.step.edge) : Graph::ChainLink{};
+    const bool running = road && std::abs(align) > law::turnWatchAlign && known(graph, link.chain);
+    if (running) {
+        const int way = link.sign * travel;
+        const float into = m.step.sign > 0 ? m.along : road->length() - m.along;
+        const float at = link.start + (link.sign > 0 ? into : road->length() - into);
+        const float length = lengthOf(graph, link.chain);
+        const bool driven = follow(graph, link.chain, way, way > 0 ? at : length - at, sample.seconds);
+        // A junction is watched from TURN_WATCH_M before its node, while the car runs along the street.
+        // Why along the street to the junction, not to the end of the piece: on the last piece before a
+        // junction, 1 m long, the watch began only there, and a side street that met the main line at 45°
+        // just before it began it first (押上: straight on was judged a left turn 25 m on).
         const float toEnd = dir > 0 ? road->length() - m.along : m.along;
-        const auto ahead = junctionAhead(graph, {m.step.edge, travel}, toEnd, law::turnWatchM);
+        const bool watched = !driven || std::any_of(watches.begin(), watches.end(), [&](const Watch& watch) {
+            return watch.chain == link.chain && watch.way == way;
+        });
+        const auto ahead =
+            watched ? std::nullopt : junctionAhead(graph, {m.step.edge, travel}, toEnd, law::turnWatchM);
         if (ahead)
-            turnWatch = Watch{along * float(dir), graph.nodes[ahead->node].p, sample.seconds};
+            watches.push_back(
+                {along * float(dir), graph.nodes[ahead->node].p, sample.seconds, link.chain, way});
     }
-    const bool judged = turnWatch && distance(sample.p, turnWatch->node) > law::turnJudgedM;
-    if (judged) {
-        const float degrees = turnDegrees(turnWatch->in, sample.facing);
-        events.turn = TurnJudged{signalSide(turnClass(degrees)), degrees, turnWatch->since, turnWatch->node,
-                                 distance(sample.p, turnWatch->node)};
-        turnWatch.reset();
+    for (size_t k = 0; k < watches.size();) {
+        const auto watch = watches[k];
+        const bool past = distance(sample.p, watch.node) > law::turnJudgedM;
+        if (!past || undecided(graph, watch, sample.p)) {
+            ++k;
+            continue;
+        }
+        settle(graph, watch, sample);
+        events.turns.push_back(judge(graph, watch, sample));
+        watches.erase(watches.begin() + std::ptrdiff_t(k));
     }
     const auto counted = count(graph, sample);
     if (counted)
@@ -177,12 +570,14 @@ SignalEvents SignalLaw::step(const Graph& graph, const SignalSample& sample) {
 
 bool SignalLaw::turning(const Graph& graph, const SignalSample& sample) const {
     const auto& m = sample.road;
-    if (!m || !turnWatch)
+    if (!m)
         return false;
     const Point along = graph.roads[m.step.edge].direction(m.step.sign);
     const Point roadAlong = along * (dot(sample.facing, along) >= 0 ? 1.f : -1.f);
-    return distance(sample.p, turnWatch->node) <= law::turnJudgedM &&
-           turnClass(turnWatch->in, roadAlong) != Turn::Straight;
+    return std::any_of(watches.begin(), watches.end(), [&](const Watch& watch) {
+        return distance(sample.p, watch.node) <= law::turnJudgedM &&
+               turnClass(watch.in, roadAlong) != Turn::Straight;
+    });
 }
 
 CountedLane countedLane(const Graph& graph, const Match& m, Point facing) {
@@ -301,25 +696,26 @@ SignalSample routeSample(const Graph& graph, const Route& route, float at, float
     return sample;
 }
 
-// Each junction the route goes through, judged as a watch begun on the road that arrives there would
-// judge it: that road's direction against the route's 25 m past the node. Why not the replay alone:
-// the path bends a few metres before a node that ends a short piece of road, below the watch's
-// alignment there, while the car, which cuts the bend later, starts the watch on that piece (八重洲二丁目:
-// the replay watched the crossing street and found no turn, the car was judged 106° left).
+// Each junction the route goes through, with the turn the 合図 check judges there: the rule it reads the
+// streets driven by (junctionTurns), on the route's. Why not the replay alone: the path bends a few metres
+// before a node that ends a short piece of road, below the watch's alignment there, while the car, which
+// cuts the bend later, starts the watch on that piece (八重洲二丁目: the replay watched the crossing street
+// and found no turn, the car was judged 106° left).
 vector<RouteTurn> routeTurns(const Graph& graph, const Route& route) {
     vector<RouteTurn> turns;
-    int last = -1;
+    vector<Step> steps;
     for (size_t i = 1; i < route.path.size(); ++i) {
         const Step a = route.source[i - 1], b = route.source[i];
         const bool joins = a && b && a.edge != b.edge;
         if (!joins)
             continue;
+        if (steps.empty() || steps.back() != a)
+            steps.push_back(a);
+        steps.push_back(b);
         const auto& in = graph.roads[a.edge];
         const int node = in.endNode(a.sign);
-        const bool junction = graph.nodes[node].junction() && node != last;
-        if (!junction)
+        if (!graph.nodes[node].junction())
             continue;
-        last = node;
         const Point p = graph.nodes[node].p;
         const float at = route.project(p, route.at[i] - law::turnJudgedM, route.at[i] + law::turnJudgedM);
         float out = at;
@@ -328,9 +724,13 @@ vector<RouteTurn> routeTurns(const Graph& graph, const Route& route) {
         const bool reached = distance(route.sample(out), p) > law::turnJudgedM;
         const auto& onward = graph.roads[b.edge];
         const float nodeDegrees = turnDegrees(in.direction(a.sign), onward.direction(b.sign));
-        const float degrees = reached ? turnDegrees(in.direction(a.sign), route.tangent(out)) : nodeDegrees;
         const bool expressway = in.deck || onward.deck;
-        turns.push_back({at, out, node, degrees, turnClass(degrees), nodeDegrees, reached, expressway});
+        turns.push_back({at, out, node, 0, Turn::Straight, nodeDegrees, reached, expressway});
+    }
+    const auto judged = junctionTurns(bendsAlong(graph, steps));
+    for (size_t k = 0; k < std::min(turns.size(), judged.size()); ++k) {
+        turns[k].degrees = judged[k].degrees;
+        turns[k].turn = judged[k].turn;
     }
     return turns;
 }
@@ -370,25 +770,24 @@ void addJunctions(const Graph& graph, const Route& route, float along, vector<Si
     for (const auto& turn : routeTurns(graph, route)) {
         if (!turn.judged || turn.judgedAt < along)
             continue;
-        const int side = pilotTurnSide(turn.degrees);
-        if (side) {
+        const int side = pilotTurnSide(turn.turn);
+        if (side)
             spans.push_back(
                 {turn.at - law::signalBeforeM, turn.judgedAt, turn.at, side, SignalSpan::Turning});
-            continue;
-        }
-        // A turn at the node that the route has undone by TURN_JUDGED_M past it (a right turn into a wide
-        // street and straight away left out of it: 銀座四丁目, 127° right then 111° left 23 m on). The
-        // route reads straight on there, while the car, still rounding the first turn, is judged on it
-        // (95.7° right) and was booked. autoDriver.ts laneSignal signals each maneuver, classified at its
-        // node, from SIGNAL_BEFORE before it, so the node's own side is shown up to the node, ahead of the
-        // next turn's span (the nearer node's span takes precedence, and of one node's the earlier in the
-        // list, pilotSide). Why only turns of
-        // TURN_DEGREES or more at the node: a slight kink straightened out is driven as the route reads.
-        const Turn atNode = turnClass(turn.nodeDegrees);
-        const bool undone = atNode == Turn::Left || atNode == Turn::Right || atNode == Turn::Uturn;
-        if (undone)
-            spans.insert(spans.begin(), {turn.at - law::signalBeforeM, turn.at, turn.at, signalSide(atNode),
-                                         SignalSpan::Turning});
+    }
+}
+// Two turns to opposite sides whose junctions lie within TURN_JUDGED_M of each other (a right turn into a
+// street and a left turn out of it 23 m on, 銀座四丁目): the first one's side shows up to its own node and
+// the next one's from there, as autoDriver.ts laneSignal signals the maneuver ahead. Why not until the first
+// is judged: its side stayed on through the second turn, which was given its own only when it was over.
+void endAtNextTurn(vector<SignalSpan>& spans) {
+    for (auto& span : spans) {
+        const bool cut = std::any_of(spans.begin(), spans.end(), [&](const SignalSpan& next) {
+            const bool turns = span.cause == SignalSpan::Turning && next.cause == SignalSpan::Turning;
+            return turns && next.side != span.side && next.at > span.at + 1 && next.at < span.to;
+        });
+        if (cut)
+            span.to = span.at;
     }
 }
 // 合流 (laneLinks.ts buildLaneLinks isMerge): the route leaves one expressway run for another at a
@@ -493,10 +892,9 @@ vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, Signal
         }
         const auto& sample = samples[0];
         const auto events = laws[0].step(graph, sample);
-        if (events.turn) {
-            const int side = pilotTurnSide(events.turn->degrees);
-            const float node =
-                route.project(events.turn->node, s - 2 * law::turnJudgedM - law::turnWatchM, s);
+        for (const auto& turn : events.turns) {
+            const int side = pilotTurnSide(turn.turn);
+            const float node = route.project(turn.node, s - 2 * law::turnJudgedM - law::turnWatchM, s);
             if (side)
                 spans.push_back({node - law::signalBeforeM, s, node, side, SignalSpan::Turning});
         }
@@ -519,6 +917,7 @@ vector<SignalSpan> previewSignals(const Graph& graph, const Route& route, Signal
     }
     // After the replay's: where the two disagree on a stretch, the replay measured as the check does.
     addJunctions(graph, route, along, spans);
+    endAtNextTurn(spans);
     addMerges(graph, route, along, spans);
     return spans;
 }

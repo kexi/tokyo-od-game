@@ -66,6 +66,7 @@ import {
   sideGap,
   type KerbPass,
 } from "./kerbPass";
+import { signalSideOf } from "./junctionTurn";
 import { axisAt, laneAt, progressOn, type Route } from "./navigation";
 import { isOnGround } from "../world/roadClass";
 import { crossingArms } from "../world/roadMarkings";
@@ -2070,6 +2071,11 @@ export class AutoDriver {
    */
   private laneSignal(route: Route, world: DriveWorld, gap: number): "left" | "right" | null {
     const next = route.maneuvers.find((m) => m.at > this.at);
+    // A turn the 合図 check reads where the street at the node goes straight on and turns a corner
+    // within the junction's reach (junctionTurn.ts): no maneuver, but the check asks for its side.
+    const judged = route.turns?.find((t) => t.at > this.at && signalSideOf(t) !== null);
+    const isJudgedFirst = judged !== undefined && (next === undefined || judged.at < next.at - 1);
+    if (isJudgedFirst && judged.at - this.at < SIGNAL_BEFORE) return signalSideOf(judged);
     const isTurnAhead = next !== undefined && next.at - this.at < SIGNAL_BEFORE && next.turn !== "straight";
     if (isTurnAhead) return next.turn === "left" || next.turn === "slightLeft" ? "left" : "right";
     const isMovingAcross = Math.abs(gap) > MOVING_ACROSS_M;
