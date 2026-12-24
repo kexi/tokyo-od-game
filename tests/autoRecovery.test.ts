@@ -162,7 +162,7 @@ function build(scene: Scene) {
     vehicles,
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
-    isClear: scene.blind ? undefined : rapierClearance(world, () => 0),
+    isClear: scene.blind ? undefined : rapierClearance(world, (_x, z) => -z * (scene.climb ?? 0)),
     singleFile: scene.isSingleFile
       ? {
           runs: new Map([
@@ -719,6 +719,40 @@ describe("a building standing into a 4.3 m street", () => {
       expect(r.frames.every((f) => f.t < 5 || f.signal === null)).toBe(true);
       expect(Math.abs(r.last.x)).toBeLessThan(0.2);
     });
+});
+
+describe("room beside a wall on a slope (rapierClearance)", () => {
+  /** Ground banked by `bank` (up to the west, −x) and climbing north by `climb`; a wall `wallX` m east. */
+  const clearanceOn = (bank: number, climb: number, wallX: number) => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const y = (x: number, z: number) => -x * bank - z * climb;
+    const e = 60;
+    const corners = [-e, -e, e, -e, e, e, -e, e];
+    const vertices = [0, 1, 2, 3].flatMap((i) => {
+      const [x, z] = [corners[2 * i], corners[2 * i + 1]];
+      return [x, y(x, z), z];
+    });
+    const triangles = new Uint32Array([0, 2, 1, 0, 3, 2]);
+    world.createCollider(RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), triangles));
+    world.createCollider(RAPIER.ColliderDesc.cuboid(0.5, 20, 20).setTranslation(wallX + 0.5, 0, 0));
+    world.step();
+    return rapierClearance(world, y);
+  };
+
+  it("does not take the slope itself for a wall, and still sees a wall standing on it", () => {
+    // 西新宿 (2026-12): streets banked by 0.2–0.4 there; the car swung 1.2 m aside for nothing.
+    for (const [bank, climb] of [
+      [0, 0],
+      [0.4, 0.1],
+      [-0.4, 0.1],
+      [0.3, 0.17],
+    ]) {
+      for (const yaw of [0, Math.PI / 2, 2.5]) {
+        expect(clearanceOn(bank, climb, 8)(0, 0, yaw), `bank ${bank} climb ${climb} yaw ${yaw}`).toBe(true);
+      }
+      expect(clearanceOn(bank, climb, 0.5)(0, 0, 0), `wall, bank ${bank} climb ${climb}`).toBe(false);
+    }
+  });
 });
 
 describe("a steep street", () => {
