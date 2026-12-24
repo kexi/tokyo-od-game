@@ -223,6 +223,18 @@ const OFF_ROUTE = 14; // m from the route (bumped, spun): plan again from where 
 const DRAG_THROTTLE = 0.029;
 /** The ground under the car is asked this far (m) before and behind its middle. */
 const AXLE_M = WHEELBASE / 2;
+/** Someone near the car: their feet and velocity (m/s), as seen over the last looks. */
+type Walker = { feet: Vector3; x: number; z: number; vx: number; vz: number };
+/** From the car's body, its middle at `at` and heading `yaw`, to the body of someone at a place (m; 0 or below: touching). */
+const roomBeside = (at: { x: number; z: number }, yaw: number, x: number, z: number) => {
+  const dx = x - at.x;
+  const dz = z - at.z;
+  const along = Math.abs(dx * Math.sin(yaw) + dz * Math.cos(yaw)) - HALF_LENGTH;
+  const across = Math.abs(dx * Math.cos(yaw) - dz * Math.sin(yaw)) - HALF_WIDTH;
+  const isOutside = along > 0 || across > 0;
+  const toFeet = isOutside ? Math.hypot(Math.max(0, along), Math.max(0, across)) : Math.max(along, across);
+  return toFeet - PERSON_HALF;
+};
 /** The pull (m/s²) along a road falling by `fall` metres a metre. */
 const pullOf = (fall: number) => {
   const over = Math.max(0, Math.min(STEEPEST_FALL, fall) - LEVEL_FALL);
@@ -259,6 +271,30 @@ const PERSON_BESIDE_M = 1.7;
 const PERSON_STRAIGHT_M = 8;
 /** From the car's centre to its front, and a little (m). */
 const PERSON_FRONT_M = 2.4;
+/** People beside a turn (besideTurn): so far on along the path the body's sweep is followed, step by step (m). */
+const SWEEP_AHEAD_M = 8;
+const SWEEP_STEP_M = 0.4;
+/** Turning this far within the sweep it is a turn, its side and rear cutting inside the path; its last degrees too, for stopping. */
+const SWEEP_TURN = 10 * DEG;
+const SWEEP_TURN_END = 3 * DEG;
+/** Nearer to anyone's body than this (m) the car's does not go, */
+const SWEEP_STOP_ROOM = 0.3;
+/** and nearer than this, at a pace it stops from within a hand's breadth (m/s): it cuts up to 0.4 m inside its path. */
+const SWEEP_SLOW_ROOM = 0.9;
+const SWEEP_SLOW_MPS = 1;
+/** Someone who only stands there and is cleared by this (m) is gone by after so long (s), slower still. */
+const SWEEP_BARE_ROOM = 0.05;
+const SWEEP_PAST_ROOM = 0.6;
+const SWEEP_WAIT_S = 3;
+/** Further on than this (m) that is taken as so much more (m): the sweep is a guess there, and is asked again. */
+const SWEEP_SURE_M = 0.6;
+const SWEEP_UNSURE_ROOM = 0.2;
+const SWEEP_PAST_MPS = 0.6;
+/** Half a person's width (m): the capsule of pedestrians.ts. */
+const PERSON_HALF = 0.28;
+/** Slower than this (m/s) someone stands; and where someone walking is looked for goes no further on (s). */
+const WALKING_MPS = 0.3;
+const WALK_AHEAD_S = 1.5;
 const YIELD_MOST = 9; // s: …and on a wide road at most this close (oncoming)
 /** A crossing vehicle that has stood this long (s) is not let by any longer (crossing). */
 const STOOD_BY_S = 4;
@@ -1092,6 +1128,7 @@ export class AutoDriver {
     // Ease to a stop at the kerb at the end of the route.
     let want = Math.min(cruise, Math.sqrt(2 * this.eased(BRAKE * 0.6) * Math.max(0, remaining - 0.5)));
     want = Math.min(want, this.lookAtWalls(route, world, dt));
+    want = Math.min(want, this.besideTurn(route, world, dt));
     const block = this.blockAhead(route, world, dt);
     if (block < Infinity)
       want = Math.min(want, Math.sqrt(2 * this.eased(BRAKE * 0.7) * Math.max(0, block - STOP_GAP)));
@@ -1346,7 +1383,8 @@ export class AutoDriver {
     const here = this.position;
     const near = world.obstacles.filter((o) => {
       const d = Math.hypot(o.x - here.x, o.z - here.z);
-      return d > 1 && d < PERSON_LOOK_M + PERSON_BESIDE_M && isSameLevel(here, o);
+      const isNear = d > 1 && d < PERSON_LOOK_M + PERSON_BESIDE_M;
+      return isNear && isSameLevel(here, o) && !this.goneBy.has(o);
     });
     if (near.length === 0) return Infinity;
     let first = Infinity;
@@ -1379,6 +1417,120 @@ export class AutoDriver {
     }
     return first;
   }
+
+  /**
+   * The speed that keeps the car's sides and rear off the people beside a turn (m/s; Infinity: nobody near,
+   * or no turn). Turning, the body goes over a band inside its path, and its rear goes over places its nose
+   * has left behind; personAhead sees neither. Why (西新宿 35.69215,139.68371, 2026-12): at the corner of two
+   * 4.3 m streets someone stood 0.4 m off the side of the turning car, took a step, and was hit at 8 km/h.
+   * Only where the body comes nearer to them: someone it goes past in a straight line is personAhead's.
+   */
+  private besideTurn(route: Route, world: DriveWorld, dt: number): number {
+    const people = this.watchPeople(world, dt);
+    this.goneBy.clear();
+    if (people.length === 0) {
+      this.besideFor = 0;
+      return Infinity;
+    }
+    const own = this.position;
+    let yaw = this.yaw;
+    const body = { x: own.x, z: own.z };
+    /** The middle of the rear axle: drawn along behind the car's middle, which keeps to the path. */
+    const axle = { x: own.x - Math.sin(yaw) * AXLE_M, z: own.z - Math.cos(yaw) * AXLE_M };
+    const start = this.pathAt(route, this.at);
+    const off = { x: own.x - start.x, z: own.z - start.z };
+    const rooms = people.map((p) => roomBeside(body, yaw, p.x, p.z));
+    const poses: Array<{ d: number; x: number; z: number; yaw: number }> = [];
+    const end = Math.min(SWEEP_AHEAD_M, route.length - this.at);
+    for (let d = SWEEP_STEP_M; d <= end; d += SWEEP_STEP_M) {
+      const p = this.pathAt(route, this.at + d);
+      // Back from beside its path within the turn's first metres.
+      const share = Math.max(0, 1 - d / 5);
+      body.x = p.x + off.x * share;
+      body.z = p.z + off.z * share;
+      yaw = Math.atan2(body.x - axle.x, body.z - axle.z);
+      axle.x = body.x - Math.sin(yaw) * AXLE_M;
+      axle.z = body.z - Math.cos(yaw) * AXLE_M;
+      poses.push({ d, x: body.x, z: body.z, yaw });
+    }
+    const turnsBy = (angle: number) => poses.some((p) => Math.cos(p.yaw - this.yaw) < Math.cos(angle));
+    const isTurn = turnsBy(SWEEP_TURN);
+    if (!turnsBy(SWEEP_TURN_END)) {
+      this.besideFor = 0;
+      return Infinity;
+    }
+    let stopAt = Infinity;
+    let slowAt = Infinity;
+    const passable: Vector3[] = [];
+    for (const [n, q] of people.entries()) {
+      const isWalking = Math.hypot(q.vx, q.vz) > WALKING_MPS;
+      // On the pavement they only matter coming off it: people stand at every corner.
+      const isKept = !isWalking && (world.isPavement?.(q.x, q.z) ?? false);
+      let least = Infinity;
+      let nearAt = Infinity;
+      for (const pose of poses) {
+        const later = Math.min(WALK_AHEAD_S, pose.d / Math.max(SWEEP_SLOW_MPS, Math.abs(this.speed)));
+        const there = isWalking ? later : 0;
+        const room = roomBeside(pose, pose.yaw, q.x + q.vx * there, q.z + q.vz * there);
+        least = Math.min(least, pose.d > SWEEP_SURE_M ? room + SWEEP_UNSURE_ROOM : room);
+        // Still beside them, too: a step brings them to the side of a car already past its nearest.
+        const isBeside = Math.min(room, rooms[n]) < SWEEP_SLOW_ROOM;
+        if (isTurn && isBeside && !isKept) slowAt = Math.min(slowAt, pose.d);
+        // Nearer than it may be already: not a step nearer.
+        if (room < SWEEP_STOP_ROOM && room < rooms[n] - 0.02) nearAt = Math.min(nearAt, pose.d);
+      }
+      // Beside it already: someone further ahead is waited for where personAhead stops for them.
+      const isBesideNow = rooms[n] < SWEEP_PAST_ROOM;
+      const isPassable = isTurn && !isWalking && isBesideNow && least > SWEEP_BARE_ROOM;
+      if (isPassable) passable.push(q.feet);
+      const isGoneBy = isPassable && this.besideFor > SWEEP_WAIT_S;
+      const isTooNear = rooms[n] < SWEEP_STOP_ROOM && nearAt < Infinity;
+      if (!isGoneBy) stopAt = Math.min(stopAt, isTooNear ? 0 : nearAt);
+    }
+    // Why not wait for good: someone standing beside a car waits for it to go as well. personAhead, which
+    // stops for them too (a turning car points at them), leaves them out then.
+    const isHeld = Math.abs(this.speed) < WALKING_MPS || this.besideFor > SWEEP_WAIT_S;
+    this.besideFor = passable.length > 0 && isHeld ? this.besideFor + dt : 0;
+    if (this.besideFor > SWEEP_WAIT_S) for (const feet of passable) this.goneBy.add(feet);
+    const to = (mps: number, d: number) =>
+      Math.sqrt(mps * mps + 2 * this.eased(BRAKE * 0.7) * Math.max(0, d - SWEEP_STEP_M));
+    const pace = this.goneBy.size > 0 ? SWEEP_PAST_MPS : SWEEP_SLOW_MPS;
+    return Math.min(to(pace, slowAt), to(0, stopAt));
+  }
+  /** How long it has stood beside people standing at the turn, whom it clears (s), and those gone by now. */
+  private besideFor = 0;
+  private readonly goneBy = new Set<Vector3>();
+
+  /** The people near enough for the body's sweep, with the velocity each has had over the last looks. */
+  private watchPeople(world: DriveWorld, dt: number): readonly Walker[] {
+    const before = this.people;
+    const reach = SWEEP_AHEAD_M + HALF_LENGTH + 2;
+    this.people = [];
+    for (const o of world.obstacles) {
+      const d = Math.hypot(o.x - this.position.x, o.z - this.position.z);
+      // Under a metre off, too (personAhead leaves those out as the car itself): right at its side.
+      const isAbout = d > HALF_WIDTH * 0.9 && d < reach && isSameLevel(this.position, o);
+      if (!isAbout) continue;
+      // The list names nobody: the same person is the nearest of the last look, within a step.
+      let same: Walker | null = null;
+      let nearest = 0.4;
+      for (const w of before) {
+        const gap = Math.hypot(w.x - o.x, w.z - o.z);
+        if (gap < nearest) [same, nearest] = [w, gap];
+      }
+      const share = same && dt > 0 ? 1 - Math.exp(-dt / 0.2) : 0;
+      const eased = (v: number, moved: number) => v + (moved / Math.max(dt, 1e-3) - v) * share;
+      this.people.push({
+        feet: o,
+        x: o.x,
+        z: o.z,
+        vx: same ? eased(same.vx, o.x - same.x) : 0,
+        vz: same ? eased(same.vz, o.z - same.z) : 0,
+      });
+    }
+    return this.people;
+  }
+  private people: Walker[] = [];
 
   /**
    * A 踏切 ahead (a `rail` approach): whether it is barred now (alarm, arms down or moving), and

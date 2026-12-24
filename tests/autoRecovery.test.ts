@@ -955,6 +955,117 @@ describe("people past a bend", () => {
   });
 });
 
+describe("people beside a turn", () => {
+  /**
+   * From a 4.3 m street north, a turn of `degrees` (+ right) at (0, 60) into another, with someone at `person`,
+   * who walks at the car at `mps` once it is within `near` m, up to its side. The least room between them and
+   * the car's sides, front and back (m, 0 or below: touching) while it moves faster than 1 km/h, how far past the
+   * corner it came and when, and its speed at most within 0.3 m of them (`nearest`) and touching them (`met`).
+   */
+  const turnBeside = (
+    degrees: number,
+    person: { x: number; y: number },
+    walk?: { mps: number; near: number },
+    seconds = 40,
+    pavement?: Scene["pavement"],
+  ) => {
+    const a = (degrees * Math.PI) / 180;
+    const out = { x: Math.sin(a), y: Math.cos(a) };
+    const s = build({
+      lines: [
+        road(0, 0, 0, 60, 4.3),
+        road(0, 60, 80 * out.x, 60 + 80 * out.y, 4.3),
+        road(0, 60, -40 * out.x, 100, 4.3),
+      ],
+      people: [person],
+      pavement,
+      start: { x: 0, y: 30, heading: 0 },
+      target: { x: 60 * out.x, y: 60 + 60 * out.y },
+    });
+    s.driver.plan(s.drive, s.target);
+    const feet = { ...person };
+    let room = Infinity;
+    let past = 0;
+    let nearest = 0;
+    let took = 0;
+    let met = 0;
+    for (let t = 0; t < seconds; t += 1 / 30) {
+      const pose = { position: s.car.position(), yaw: s.car.yaw(), speed: s.car.forwardSpeed() };
+      const p = en(pose.position);
+      const h = (compass(pose.yaw) * Math.PI) / 180;
+      const dx = feet.x - p.x;
+      const dy = feet.y - p.y;
+      const along = Math.abs(dx * Math.sin(h) + dy * Math.cos(h)) - 2.15;
+      const across = Math.abs(dx * Math.cos(h) - dy * Math.sin(h)) - 0.92;
+      const isOutside = along > 0 || across > 0;
+      const toFeet = isOutside
+        ? Math.hypot(Math.max(0, along), Math.max(0, across))
+        : Math.max(along, across);
+      // Half a person's width (pedestrians.ts).
+      const gap = toFeet - 0.28;
+      if (Math.abs(pose.speed) > 1 / 3.6) room = Math.min(room, gap);
+      if (gap <= 0.02) met = Math.max(met, Math.abs(pose.speed));
+      if (gap < 0.32) nearest = Math.max(nearest, Math.abs(pose.speed));
+      took = t;
+      past = p.x * out.x + (p.y - 60) * out.y;
+      if (past > 25) break;
+      if (walk && Math.hypot(dx, dy) < walk.near && gap > 0.05) {
+        feet.x -= ((dx / Math.hypot(dx, dy)) * walk.mps) / 30;
+        feet.y -= ((dy / Math.hypot(dx, dy)) * walk.mps) / 30;
+        s.drive.obstacles[0].copy(at(feet.x, feet.y));
+      }
+      const drive = s.driver.update(1 / 30, s.drive, pose);
+      for (let k = 0; k < 2; k++) {
+        s.car.update(1 / 60, drive.input);
+        s.world.step();
+      }
+    }
+    return { room, past, nearest, took, met };
+  };
+
+  it.each([-90, -75, 90])(
+    "goes by someone standing on the inside of a turn of %i° slowly, touching nobody",
+    (deg) => {
+      // Before, it went by 7–14 cm off their body, or against it, at 15 km/h (西新宿 35.69215,139.68371, 2026-12).
+      for (const [x, y] of [
+        [2.6, 58],
+        [3, 59],
+        [3, 58],
+        [3.4, 58],
+      ]) {
+        const r = turnBeside(deg, { x: x * Math.sign(deg), y });
+        expect(r.room, `${x}, ${y}`).toBeGreaterThan(0.05);
+        expect(r.nearest, `${x}, ${y}`).toBeLessThan(1.7);
+      }
+    },
+  );
+
+  it.each([-90, -75, 90])("has slowed to a walk when someone beside a turn of %i° steps up to it", (deg) => {
+    // Before, they met its side at 12–14 km/h.
+    for (const [x, y] of [
+      [2.6, 58],
+      [3, 58],
+      [3.4, 58],
+      [3.4, 59],
+    ])
+      for (const near of [2.4, 3]) {
+        const r = turnBeside(deg, { x: x * Math.sign(deg), y }, { mps: 1.34, near });
+        expect(r.met, `${x}, ${y}, ${near}`).toBeLessThan(1.5);
+      }
+  });
+
+  it("does not wait for good for someone it clears, nor slow for people on the pavement", () => {
+    const beside = turnBeside(-90, { x: -3.4, y: 58 });
+    expect(beside.past).toBeGreaterThan(25);
+    expect(beside.took).toBeLessThan(30);
+    const alone = turnBeside(-90, { x: -30, y: 20 });
+    const onPavement = turnBeside(-90, { x: -3.4, y: 58 }, undefined, 40, [
+      { x0: -4.5, x1: -2.9, y0: 57, y1: 58.5 },
+    ]);
+    expect(onPavement.took).toBeLessThan(alone.took + 0.5);
+  });
+});
+
 describe("junctions (第36条・第37条・第50条)", () => {
   // A crossroads of two 9 m two-way streets at 100 m north, no signals.
   const cross = [
