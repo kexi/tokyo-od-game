@@ -2222,8 +2222,11 @@ export class AutoDriver {
    * crossing is over (施行令 第21条: 進路変更が終わるまで). The lanes are counted as main.ts counts
    * them (laneOfOffset on the street under the path, from its left edge line), on the step the car
    * is on: a lane index of the plan is no lane line (2 → 4 lanes at 浜崎橋 JCT keep the index 0 and
-   * move a lane). Null where a turn, a merge or a diverge lies in the window: they have their own
+   * move a lane). Null where a turn, a merge or a diverge lies ahead in the window: they have their own
    * 合図 (the curve, the 30 m, the merge's), and the lanes on either side of them are not one road's.
+   * A turn behind cuts the window at the end of its curve. Why not null for it too (as before): out of a
+   * right turn into the lane by the centre line of a 3-lane road the path eases back to the left lane
+   * at once and crosses the first lane line 19 m on, and that went unsignalled (丸の内二丁目, 2026-12).
    * Why not the gap between the car and its target alone: the target is the path's eased offset,
    * which the car keeps up with, so a planned change never opened a gap and went unsignalled.
    */
@@ -2231,6 +2234,7 @@ export class AutoDriver {
     let from = Math.max(0, this.at - LANE_CROSSING_M);
     let to = Math.min(route.length, this.at + Math.max(SIGNAL_BEFORE, 3 * Math.abs(this.speed)));
     const isIn = (at: number) => at > from && at < to;
+    for (const c of route.corners) if (c.to <= this.at) from = Math.max(from, c.to + 0.5);
     const isTurnInWindow =
       route.corners.some((c) => c.to > from && c.from < to) ||
       route.maneuvers.some((m) => m.turn !== "straight" && isIn(m.at));
