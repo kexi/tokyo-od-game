@@ -73,6 +73,8 @@ struct Traffic {
             float height;
         };
         std::optional<Foot> walker{};
+        // The level of the road the player drives on (Road::layer; Driver::layer), the street's on foot.
+        int layer = 0;
         Point focus() const { return walker ? walker->p : car.p; }
         BodySweep stoppingPath() const;
         bool occupied(const BodySweep& sweep) const;

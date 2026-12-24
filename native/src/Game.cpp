@@ -485,6 +485,7 @@ Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)
         user.walker = Traffic::Player::Foot{foot, footHeight(foot)};
+    user.layer = walking ? 0 : driver.layer;
     return user;
 }
 void Game::setLive(Live live) {

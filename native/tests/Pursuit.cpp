@@ -2347,6 +2347,47 @@ void checkStopScene(const Catalog& catalog) {
     ownLevel(-6, -1, "underpass");
     ownLevel(8, 1, "deck that ends just ahead", 12);
 
+    // A patrol driving on a one-way deck that sees the car from just ahead of it (within the all-round
+    // reach of its sight, past STOP_GAP_M): no way leads back to the car behind it, nor its own road. It
+    // stands where it saw the car, and the stop takes it as near as the roads go (pulledOver), rather than
+    // keeping the speed it had with no route to drive, which held the pursuit for good.
+    {
+        City oneWay;
+        Road deck;
+        deck.a = {0, -400};
+        deck.b = {0, 400};
+        deck.width = 12;
+        deck.limit = 80;
+        deck.y0 = deck.y1 = 8;
+        deck.deck = true;
+        deck.backward = 0;
+        oneWay.graph.build({deck});
+        oneWay.indexRoadSurfaces();
+        Game game(catalog, oneWay);
+        game.driver.layer = 1;
+        game.driver.car.height = 8;
+        game.setScreen(Screen::Road);
+        game.prefs.rules = true;
+        game.prefs.traffic = false;
+        game.traffic.clearAmbient();
+        game.driver.belt = true;
+        game.police.enabled = true;
+        const Traffic::Player player{game.driver.car, game.driver.speed};
+        const auto unitId = game.police.placeNear({*game.city, game.traffic, player, game.seconds},
+                                                  Police::Kind::patrol, 24, false, game.driver.layer);
+        require(unitId.has_value(), "the fixture: a patrol on the deck just ahead of the car");
+        auto* ahead = Police::carOf(game.traffic, *game.police.unit(*unitId));
+        require(ahead && std::abs(ahead->pose.height - 8) < .5f, "the fixture: the patrol on the deck");
+        // Driving on, as it would be (placeNear puts it down standing).
+        ahead->speed = 8;
+        game.keys.handbrake = true;
+        game.book(charge(law::Kind::signal), 0);
+        require(game.police.chase.has_value(), "the fixture: the patrol ahead saw the violation");
+        require(runUntil(game, STOP_HOLD_S + 8, [&] { return game.police.stop.has_value(); }) &&
+                    game.police.lastEnd == pursuit::End::pulledOver,
+                "a patrol with no way back to the car on a one-way deck stands, and the stop begins");
+    }
+
     // Stopped by a 白バイ: its rider walks up in the 乗車服 (officer-rider) and speaks as the 白バイ隊員.
     {
         Game game(catalog, city);

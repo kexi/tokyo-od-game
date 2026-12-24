@@ -261,7 +261,9 @@ Police::Chased Police::chaseTo(const World& world, Traffic::Driver& car, Point g
     const float at = ahead.project(goal);
     const bool alongside = distance(ahead.sample(at), goal) <= Route::arrivalRadius;
     const float end = at - STOP_GAP_M / 2;
-    const bool worthDriving = alongside && end > CRUISE_ARRIVED_M;
+    // Any way short of that end: why not only one longer than CRUISE_ARRIVED_M as a cruise's, a unit 22–31 m
+    // behind the car would stand there, held by the stop only as near as the roads go.
+    const bool worthDriving = alongside && end > 0;
     if (!worthDriving || driveAlong(world, car, dir, layer, true, end) <= 0) {
         car.guide = Guidance{};
         return Chased::none;
@@ -522,6 +524,8 @@ void Police::update(const World& world) {
         const bool pursuing = unit.state == State::pursuing;
         if (pursuing && !planned) {
             const Point goal = unit.target.value_or(focus);
+            // An unmarked car's quiet tail has no target yet (startPursuit sets it): the player's level.
+            const int goalLayer = unit.target ? unit.targetLayer : world.user.layer;
             const auto& route = car->guide.route;
             const bool closing = !route.empty() && !unit.chaseShort &&
                                  car->guide.remaining() < CHASE_REPLAN_closingM &&
@@ -534,7 +538,7 @@ void Police::update(const World& world) {
                 unit.chaseGoal = goal;
                 const auto began = Clock::now();
                 car->parked = false;
-                const auto chased = chaseTo(world, *car, goal, unit.targetLayer);
+                const auto chased = chaseTo(world, *car, goal, goalLayer);
                 const bool found = chased != Chased::none;
                 const Point end = found ? car->guide.route.path.back() : car->pose.p;
                 unit.chaseShort = distance(end, goal) > STOP_GAP_M;
