@@ -73,6 +73,8 @@ struct Traffic {
             float height;
         };
         std::optional<Foot> walker{};
+        // The level of the road the player drives on (Road::layer; Driver::layer), the street's on foot.
+        int layer = 0;
         Point focus() const { return walker ? walker->p : car.p; }
         BodySweep stoppingPath() const;
         bool occupied(const BodySweep& sweep) const;
@@ -101,6 +103,9 @@ struct Traffic {
         // Through a red at a crawl (Guidance::speedFor's emergency), held where it stands (target 0),
         // and its 赤色の警光灯 flashing (render).
         bool emergency = false, held = false, beacons = false;
+        // A unit whose officer got out at the roadside stop (policePatrol.ts setOfficerOut): one officer
+        // aboard a car, nobody on a 白バイ (mass).
+        bool officerOut = false;
         int id = 0;
         const char* constraint = "route";
         Point slideVelocity, routeOffset;

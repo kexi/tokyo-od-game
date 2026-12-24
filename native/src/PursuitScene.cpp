@@ -1,4 +1,5 @@
 #include "PursuitScene.hpp"
+#include "Geometry.hpp"
 #include <array>
 
 namespace tokyo::pursuit {
@@ -269,5 +270,36 @@ int wavePose(double seconds) {
 
 float wavePhase(int pose) {
     return turn * float(pose) / wavePoses;
+}
+
+BodyPose walking(float phase) {
+    auto pose = standing();
+    // Assets.cpp's walkers: the right leg forward as the left goes back, each arm against its leg (a
+    // positive turn takes a hanging limb back, as three.js's rotation.x).
+    const float swing = walkSwing * std::sin(phase);
+    pose.turn[legR] = F3{-swing, 0, 0};
+    pose.turn[legL] = F3{swing, 0, 0};
+    pose.turn[armR] = F3{swing * walkArmShare, 0, 0};
+    pose.turn[armL] = F3{-swing * walkArmShare, 0, 0};
+    return pose;
+}
+
+BodyPose writing() {
+    auto pose = standing();
+    pose.turn[armR] = F3{AT_WINDOW_armR, 0, 0};
+    pose.turn[forearmR] = F3{AT_WINDOW_forearmR, 0, 0};
+    pose.turn[armL] = F3{AT_WINDOW_armL, 0, 0};
+    pose.turn[forearmL] = F3{AT_WINDOW_forearmL, 0, 0};
+    return pose;
+}
+
+int walkPose(float phase) {
+    const float into = std::fmod(phase, turn);
+    const float positive = into < 0 ? into + turn : into;
+    return int(std::lround(positive / turn * walkPoses)) % walkPoses;
+}
+
+float walkPhase(int pose) {
+    return turn * float(pose) / walkPoses;
 }
 } // namespace tokyo::pursuit
