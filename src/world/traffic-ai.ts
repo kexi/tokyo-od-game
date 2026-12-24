@@ -23,7 +23,30 @@ import type { Assumption } from "../expressway/assumptions";
 import { movementOf } from "../signals/movement";
 import { driverAction, type Movement } from "../signals/plan";
 import { classOf, isDrivable } from "./roadClass";
-import { headingIn, singleFileRuns, type SingleFileRun } from "./singleFile";
+import {
+  guestEntry,
+  headingIn,
+  runEntries,
+  SINGLE_FILE_CHAIN_M,
+  singleFileRuns,
+  stepSingleFile,
+  waitLine,
+  type RunClaim,
+  type RunEntry,
+  type SingleFileBook,
+  type SingleFileGuest,
+  type SingleFileRun,
+  type SingleFileUser,
+} from "./singleFile";
+import {
+  distanceToBody,
+  noteTrail,
+  trailAt,
+  trailLength,
+  TRAIL_STEP_M,
+  type Body,
+  type TrailPoint,
+} from "./trafficBackOff";
 import { carriagewayWidth, laneCentreOffset } from "./laneChange";
 import {
   ENOUGH_GAP,
@@ -83,6 +106,22 @@ const XW_SPAWN_EVERY = 4;
 /** Before a diverge, the lane it leaves from is taken this far ahead (m, drivePath XW_PREPARE). */
 const DIVERGE_PREPARE = 300;
 
+/**
+ * Backing out along its trail: where it is on it (index, falling) and where it stops, seconds since it
+ * last got BACK_OFF_STEP places on (`mark`: where it had got to then), and the runs it leaves to the one it met, each with the way it was going in it.
+ * `leave`: the runs it has to be out of (planBackOff), to plan again; null: it makes room for another.
+ * `met`: the traffic car it met; null: a vehicle outside the traffic.
+ */
+type BackOff = {
+  at: number;
+  to: number;
+  mark: number;
+  heldS: number;
+  runs: RunClaim[];
+  leave: ReadonlySet<SingleFileRun> | null;
+  met: AiCar | null;
+};
+
 type AiCar = {
   /**
    * Its number in the order the cars appeared, never changed: what the logs tell cars apart by.
@@ -130,13 +169,26 @@ type AiCar = {
    * The single-file runs ahead it has claimed, and which end of each it heads for (singleFileWait,
    * #194): no car enters one of them the other way until it is through. Empty: none.
    */
-  claims: Array<{ run: SingleFileRun; heading: 0 | 1 }>;
+  claims: RunClaim[];
+  /** Every run on the way it has chosen, claimed or not (SingleFileUser). */
+  wants: RunClaim[];
   /**
    * The runs it stands waiting at a mouth to enter (the first and those joined on to it), the way it
    * would go, and since when (the traffic's clock): no car claims them the other way meanwhile unless
    * it came to wait earlier (singleFileWait, isOpposed). Null: not waiting at a mouth.
    */
-  mouthWait: { runs: Array<{ run: SingleFileRun; heading: 0 | 1 }>; since: number } | null;
+  mouthWait: { runs: RunClaim[]; since: number } | null;
+  /** The way it came, a place a metre (trafficBackOff.ts): what it backs out along. Pilots keep none. */
+  trail: TrailPoint[];
+  /** Backing out of a single-file street for one it met there (stepBackOff); null: not. */
+  backing: BackOff | null;
+  /** It does not back out again (one given up on), nor wait inside a run, before this (the traffic's clock). */
+  noBackUntil: number;
+  goesOnUntil: number;
+  /** Seconds it has stood head on with another in a single-file street (stepHeadOn). */
+  headOnS: number;
+  /** Having backed out: it stands until nobody is in these runs coming its way, at most until `until`. */
+  gaveWay: { runs: RunClaim[]; until: number; met: AiCar | null } | null;
   /** Its class, mass with driver, people and load, and motion for the collisions (massContacts). */
   massClass: MassClass;
   mass: MassiveBody;
@@ -161,6 +213,8 @@ type AiCar = {
   /** When it was last put back on its lane, and when it was last sliding from a shove (s). */
   putBackAt: number | null;
   shovedAt: number | null;
+  /** The blow (MassiveBody.impactStep) it has stood still for since (hold); −1: none. */
+  blowStoodOut: number;
   /** What drives it in place of the traffic's own rules (adopt()); null: an ordinary traffic car. */
   pilot: CarPilot | null;
   /** False once it is off the road (released, or lost when the graph was swapped). */
@@ -210,6 +264,17 @@ type CarTurn = {
  * start), its route distance to the junction's node (m; − past it), and CarTurn's `onLine`.
  */
 type TurnFrame = { path: TurnPath; at: number; toNode: number; onLine: boolean };
+
+/** Whether two claims are for one run, the other way round. */
+const isOtherWay = (k: RunClaim, e: RunClaim): boolean => k.run === e.run && k.heading !== e.heading;
+
+/** A traffic car's body where it stands. */
+const bodyOf = (c: AiCar): Body => ({
+  x: c.object.position.x,
+  z: c.object.position.z,
+  yaw: c.yaw,
+  half: c.half,
+});
 
 /** A rider at the left edge (AdoptSpec.kerbRider). */
 export type KerbRider = {
@@ -538,14 +603,56 @@ const WALK_ACROSS_MPS = 0.4;
 const FACING_GIVE_UP_S = 20;
 
 /**
- * How far ahead (m of route from the car's centre) runs joined end to end are claimed as one, and the
- * route chosen ahead through them (TrafficAI.singleFileWait). Past it a car goes on as before: from
- * inside a run, it claims what is free. Why not further (#255 took up to 8 roads ahead): a claim made
- * far ahead held the run's other mouth for a car not yet there, and at 高円寺南 (Node, seeds 37–38)
- * cars waited at mouths 103 times against 8 (27 of them 40 s or more, the longest 421 s), 16 of the 21
- * that headed such a queue held only by a claim of a car still on another road.
+ * Seconds two vehicles stand head on in a single-file street before one backs out (stepHeadOn). Why not
+ * at once: one of them may only be waiting for someone to step aside, or be about to back itself.
  */
-const SINGLE_FILE_CHAIN_M = 120;
+const HEAD_ON_S = 4;
+/** How near before its front (m, to the other's centre) a car standing the other way in the run is met. */
+const HEAD_ON_M = 9;
+/** …and one across its way at the junction ahead. */
+const ACROSS_M = 6;
+/** …and one so near on much the same heading (m) that it is beside it: a queue keeps 7 m. */
+const BESIDE_M = 2.4;
+/** The least it goes back (m) from one it met at a junction, in no street the other means to take. */
+const BACK_OFF_LEAST_M = 5;
+/** Having backed out for one across its way, it stands while that one is this near (m), at most so long (s). */
+const LET_ACROSS_M = 11;
+const LET_ACROSS_S = 15;
+/** A car in a run turns off from the next one being taken only this far (m) or more from its mouth. */
+const TURN_OFF_M = 8;
+/** Backing out: how fast (m/s, a walking pace) and how soon it is at it (m/s²). */
+const BACK_OFF_MPS = 1.4;
+const BACK_OFF_ACCEL = 0.8;
+/** Pushed no faster than this (m/s; its own speed and a little more), it goes on backing. */
+const BACK_OFF_BRUSH_MPS = 2;
+/** Two bodies at rest against each other push each other no faster than this (m/s). */
+const PRESSED_MPS = 0.3;
+/** Not half a place (m) on for this long (s), a car backing out gives it up and stands again. */
+const BACK_OFF_HELD_S = 12;
+const BACK_OFF_STEP = 0.5;
+/** Held, it asks those behind it for room every so long (s, askForRoom). */
+const BACK_OFF_ASK_S = 2;
+/** …and does not try again for this long (s): #186's give-up may take it off meanwhile (out of view). */
+const BACK_OFF_REST_S = 45;
+/**
+ * In a run already, it waits at its end for the next one at most this long (s), then goes on for this
+ * long: cars each waiting for the next one's street round a junction would stand for good.
+ */
+const INSIDE_WAIT_S = 20;
+const INSIDE_GO_ON_S = 15;
+/** No way back found: looked for again after this long (s). */
+const BACK_OFF_RETRY_S = 2;
+/** Room kept behind a car backing out (m): to the sides of other bodies, and to people on foot. */
+const BACK_OFF_CLEAR_M = 2;
+const BACK_OFF_PERSON_M = 1.9;
+/** One outside the traffic is going by a car backing out: this near its ends, this far off its middle (m). */
+const BACK_OFF_BESIDE_M = 1.8;
+const GUEST_BESIDE_FROM_M = 1.2;
+const GUEST_BESIDE_TO_M = 3.5;
+/** How many cars standing behind one another make room for the one backing out. */
+const BACK_OFF_QUEUE = 4;
+/** Having backed out it waits at most this long (s) for the street to clear. */
+const GAVE_WAY_S = 90;
 const FRONT_WHEEL = /^Wheel(F[LR]?|Front)$/;
 // The look targets a 7 m standstill gap to the next car's centre; a stop line is a "car" this far
 // beyond the line so the front bumper (2.15 m ahead of the centre) halts just short of it.
@@ -644,6 +751,19 @@ export class TrafficAI {
    * takes one coming the other way in by the two bodies' widths (look, PR B3).
    */
   extraObstacleForwards: Array<Vector3 | null> = [];
+  /**
+   * The vehicles outside the traffic that the single-file streets count (singleFile.ts): the player's
+   * car, the robotaxi, the patrols, set every frame. Empty (tests, tools): the traffic counts only itself,
+   * as before 2026-12.
+   */
+  singleFileGuests: SingleFileGuest[] = [];
+  /** Each guest's run this frame, by index: the one it is in or about to go into (guestEntry). */
+  private guestRuns: Array<RunClaim | null> = [];
+  /** People on foot (their feet), for a car backing out (stepBackOff). Null: nobody known of. */
+  people: (() => readonly Vector3[]) | null = null;
+  /** What fixedBodies() and peopleNow() listed, and the traffic's time then: once a frame at most. */
+  private fixedNow: { at: number; bodies: readonly Body[] } = { at: -1, bodies: [] };
+  private peopleAt: { at: number; feet: readonly Vector3[] } = { at: -1, feet: [] };
   private parked: ParkedCar[] = [];
   private graph: RoadGraph | null = null;
   /**
@@ -712,6 +832,10 @@ export class TrafficAI {
       c.route = [];
       c.claims = [];
       c.mouthWait = null;
+      // The way it came is on the old graph's roads: kept while each is in the new one, cut where not.
+      c.trail = this.trailOn(byGeometry, c.trail);
+      c.backing = null;
+      c.gaveWay = null;
       kept.push(c);
     }
     this.cars = kept;
@@ -734,6 +858,23 @@ export class TrafficAI {
         /* synchronous compatibility path */
       }
     }
+  }
+
+  /** The end of a trail whose roads are all in the new graph, on that graph's roads. */
+  private trailOn(byGeometry: ReadonlyMap<string, Segment>, trail: readonly TrailPoint[]): TrailPoint[] {
+    const kept: TrailPoint[] = [];
+    let from: Segment | null = null;
+    let to: Segment | null = null;
+    for (let i = trail.length - 1; i >= 0; i--) {
+      const p = trail[i];
+      if (p.seg !== from) {
+        from = p.seg;
+        to = byGeometry.get(p.seg.line.coords.join(",")) ?? null;
+      }
+      if (!to) break;
+      kept.push({ ...p, seg: to });
+    }
+    return kept.toReversed();
   }
 
   rebuildParkedAsync(graph: RoadGraph | null, work: FrameWork): Promise<void> {
@@ -812,6 +953,12 @@ export class TrafficAI {
       offset(c.rear);
       c.yaw += yawDelta;
       c.object.rotation.y += yawDelta;
+      for (const p of c.trail) {
+        const at = offset(this.tmpPose.set(p.x, 0, p.z));
+        p.x = at.x;
+        p.z = at.z;
+        p.yaw += yawDelta;
+      }
       if (c.body) this.dropBody(c);
     }
     const cos = Math.cos(yawDelta);
@@ -972,6 +1119,7 @@ export class TrafficAI {
     this.lastPlayerForward = playerForward;
     this.lastPlayerSpeed = playerSpeed;
     for (const p of this.parked) this.slideParked(p, dt);
+    this.guestRuns = this.singleFileGuests.map((g) => guestEntry(this.singleFile, graph, g));
     this.followClock();
     this.spawn(graph, focus);
     this.trimToTarget(focus);
@@ -991,10 +1139,24 @@ export class TrafficAI {
         this.cars.splice(i, 1);
         continue;
       }
+      // Backing out from a car it touches, a brush is no blow: it goes on, and is clear of it at once. Stopped
+      // by it, each push of the two resting bodies held it there anew, for good (西新宿, 136 s).
+      // Nor is the push of a body at rest against it, once the blow that brought them together is stood
+      // out (hold): the two press on each other every frame, and it never drove, nor backed off, again.
+      const isBlowNew = c.mass.impactStep !== c.blowStoodOut;
+      const pushed = Math.hypot(c.mass.vx, c.mass.vz);
+      const isBrushed = c.backing !== null ? pushed < BACK_OFF_BRUSH_MPS : !isBlowNew && pushed < PRESSED_MPS;
+      if (isBrushed && c.hold === 0) c.mass.shoved = false;
       const isShoved = c.mass.shoved || c.hold > 0;
+      // Given up, and not only forgotten: the road it is on is the one it backed to, and with its route kept
+      // it went on from that road's end into one that does not join it.
+      if (isShoved && c.backing) this.endBackOff(c, c.backing, false);
       const centre = isShoved
         ? this.shove(c, dt)
-        : this.follow(graph, c, pos, dir, dt, player, playerForward, playerSpeed);
+        : c.backing
+          ? this.stepBackOff(c, c.backing, dt)
+          : this.follow(graph, c, pos, dir, dt, player, playerForward, playerSpeed);
+      if (!c.pilot && !c.backing) this.noteWay(c, centre);
       const yaw = c.yaw;
       c.object.position.set(centre.x, c.ground + (c.vehicle ? 0 : 0.86), centre.z);
       for (const w of c.vehicle?.wheels ?? []) w.rotation.x += (c.speed * dt) / 0.45;
@@ -1045,6 +1207,7 @@ export class TrafficAI {
     const look = this.look(graph, c, pos, dir, player, playerForward, playerSpeed, kerb);
     this.noteLook(c, look.gap, look.playerAhead);
     this.noteFacing(c, look.facing, look.holder, dt);
+    this.stepHeadOn(graph, c, dir, look.facing, look.holder, dt);
     if (kerb) this.noteKerb(c, kerb);
     // With no rider about any longer, the follow it was on has ended. Why (PR B3, the round-8 review's
     // nit made check-bicycles read it every frame): kept, a car that stayed behind a rider for its own
@@ -1054,7 +1217,8 @@ export class TrafficAI {
     // The pilot's own stop (a bus stop) is a stop line: its front halts just short of the point.
     const halt = c.pilot ? c.pilot.haltAhead(c, dt) + STOP_LINE_GAP : Infinity;
     const isCarBeside = this.isHeldBeside(c, dt);
-    const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt, isCarBeside ? 0 : Infinity);
+    const isHeld = isCarBeside || this.isGivingWay(c);
+    const gap = Math.min(look.gap, this.stopGap(graph, c, dt), halt, isHeld ? 0 : Infinity);
     // 7 m centre to centre for cars; longer vehicles keep their own length clear.
     const standstill = 4.75 + c.half;
     const target =
@@ -1172,7 +1336,12 @@ export class TrafficAI {
       centre.z += m.vz * dt;
       c.yaw += m.w * dt;
       const isMoving = m.slow(dt);
-      if (!isMoving) c.hold = holdAfter(m.impact.dvOther);
+      // Once for each blow: pushes without one (a body at rest against it) let the time run out.
+      const isBlowNew = m.impactStep !== c.blowStoodOut;
+      if (!isMoving && isBlowNew) {
+        c.hold = holdAfter(m.impact.dvOther);
+        c.blowStoodOut = m.impactStep;
+      } else if (!isMoving) c.hold = Math.max(0, c.hold - dt);
     } else {
       c.hold = Math.max(0, c.hold - dt);
     }
@@ -2297,7 +2466,8 @@ export class TrafficAI {
       const isFacing = Math.sin(o.yaw) * dir.x + Math.cos(o.yaw) * dir.z < -0.5;
       const isAgainst = beyond > 0 && isFacing;
       const taken = consider(this.laneSpot(o), 2.2, fleeing, o.half - 2.25, lane, isAgainst);
-      const isStanding = taken !== null && !isRider && o.kerbRider === null && o.speed < 0.2;
+      const isAtRest = o.speed < 0.2 && o.backing === null;
+      const isStanding = taken !== null && !isRider && o.kerbRider === null && isAtRest;
       const isStandingAgainst = isStanding && isFacing;
       if (isStandingAgainst && taken - (o.half - 2.25) < nearestAgainstGap) {
         nearestAgainst = o;
@@ -2358,9 +2528,9 @@ export class TrafficAI {
    * under a pilot (its owner drives it; it counts as in a run all the same). Not while the street is
    * one-way at this hour (Segment.oneway), and not once the car could no longer stop short of the
    * mouth at its everyday braking: it is committed, and claims the run as it goes in.
-   * Why not wait inside a run for the next one: two cars each in a run either side of a junction,
-   * each waiting for the other's, would stand for good; a car already in a run goes on, claiming what
-   * it can (a meeting there is #186's standoff, given up out of view, as before).
+   * In a run already, it takes another way on where there is one (turnFromTaken), or waits at its end
+   * while nobody it waits for wants to come in there (isWaitingInsideSafe), at most INSIDE_WAIT_S; else it
+   * goes on, claiming what it can, and a meeting is stepHeadOn's.
    * Who goes first when cars come up to both mouths at once: the first the frame's loop drives (the
    * traffic's order of its cars), as the claim is made at once and the other sees it in the same frame.
    */
@@ -2371,9 +2541,9 @@ export class TrafficAI {
       c.mouthWait = null;
       return Infinity;
     }
-    const here = runs.get(c.seg) ?? null;
-    const was = c.mouthWait;
-    c.mouthWait = null;
+    // One-way at this hour, nobody comes the other way: at its end it waits as on any road.
+    const here = c.seg.oneway === 0 ? (runs.get(c.seg) ?? null) : null;
+    const isInside = here !== null;
     // The roads on through the runs it is coming to, chosen now (upcoming(): the same choices it would
     // make on getting there), so that runs joined end to end are claimed together. Why: laid only as
     // far as the look's reach, a car claimed the first run of a chain of 4.3 m streets and drove on into
@@ -2383,102 +2553,147 @@ export class TrafficAI {
     for (const step of c.route) ahead += step.seg.length;
     while (ahead < SINGLE_FILE_CHAIN_M) {
       const last = c.route.at(-1);
-      const isInRuns = last ? runs.has(last.seg) : here !== null;
+      const isInRuns = last ? runs.has(last.seg) : isInside;
       const step = isInRuns ? this.upcoming(graph, c, c.route.length) : null;
       if (step === null) break;
       ahead += step.seg.length;
     }
-    // The runs entered along the chosen roads: where (route distance from its centre to the mouth),
-    // which end it heads for, from which road, and in which group of runs joined end to end.
-    type Entry = { run: SingleFileRun; heading: 0 | 1; at: number; step: number; group: number };
-    const entries: Entry[] = [];
-    let at = c.seg.length - c.s;
-    let prev = here;
-    let group = 0;
-    for (let i = 0; i < c.route.length; i++) {
-      const step = c.route[i];
-      const run = runs.get(step.seg) ?? null;
-      const isOffRuns = run === null;
-      if (isOffRuns && entries.length > 0) group++;
-      const isEntry = run !== null && run !== prev && step.seg.oneway === 0;
-      if (isEntry) entries.push({ run, heading: headingIn(run, step.seg, step.dir), at, step: i, group });
-      prev = run;
-      at += step.seg.length;
+    const entriesNow = () => runEntries(runs, c.seg, c.seg.length - c.s, c.route);
+    let entries = entriesNow();
+    if (here && this.turnFromTaken(graph, c, entries[0], reach)) entries = entriesNow();
+    const isGoingOn = (joined: readonly RunClaim[]) => {
+      if (!here) return false;
+      const isTired = c.mouthWait === null && c.goesOnUntil > this.time;
+      if (isTired) return true;
+      return !this.isWaitingInsideSafe(c, { run: here, heading: headingIn(here, c.seg, c.dir) }, joined);
+    };
+    const since = c.mouthWait?.since ?? this.time;
+    const isWaitedOut = isInside && this.time - since > INSIDE_WAIT_S;
+    if (isWaitedOut) {
+      c.goesOnUntil = this.time + INSIDE_GO_ON_S;
+      c.mouthWait = null;
     }
-    const isClaimed = (e: { run: SingleFileRun; heading: 0 | 1 }) =>
-      c.claims.some((k) => k.run === e.run && k.heading === e.heading);
-    // The claims still ahead on its route; the rest given up.
-    const kept = c.claims.filter((k) => entries.some((e) => e.run === k.run && e.heading === k.heading));
-    c.claims.length = 0;
-    c.claims.push(...kept);
-    const first = entries[0];
-    const isNear = first !== undefined && first.at < reach;
-    if (!isNear) return Infinity;
-    const isInChain = (e: Entry) => e === first || e.at < SINGLE_FILE_CHAIN_M;
-    const joined = entries.filter((e) => e.group === first.group && isInChain(e) && !isClaimed(e));
-    if (joined.length === 0) return Infinity;
-    // Since when it waits (now: it does not), against cars come to wait at the other mouths before it.
-    const since = was?.since ?? this.time;
-    const isOpposedAny = joined.some((e) => this.isOpposed(c, e.run, e.heading, since));
-    // In a run already: on, claiming what is free (above).
-    const isInside = here !== null;
-    if (!isOpposedAny || isInside) {
-      for (const e of joined) if (!this.isOpposed(c, e.run, e.heading, since)) c.claims.push(e);
-      return Infinity;
-    }
-    const mouth = joined[0];
-    const stopAt = mouth.at - this.mouthSetback(graph, c, mouth.step);
-    const brakingM = (c.speed * c.speed) / (2 * Math.max(0.5, c.decel));
-    const isCommitted = stopAt - c.half - 0.25 < brakingM - 0.5;
-    if (isCommitted) {
-      for (const e of joined) c.claims.push(e);
-      return Infinity;
-    }
-    const isSameWait = was !== null && was.runs[0].run === mouth.run && was.runs[0].heading === mouth.heading;
-    const waited = joined.map((e) => ({ run: e.run, heading: e.heading }));
-    c.mouthWait = { runs: waited, since: isSameWait ? was.since : this.time };
-    return stopAt + STOP_LINE_GAP;
+    const stopAt = stepSingleFile(c, entries, {
+      reach,
+      now: this.time,
+      isGoingOn,
+      isOpposed: (run, heading, from) => this.isOpposed(c, run, heading, from),
+      lineAt: ({ step }) => waitLine(graph, c.seg, c.seg.length - c.s, c.route, step, 2 * c.half + 1),
+      isCommitted: (line) => {
+        const brakingM = (c.speed * c.speed) / (2 * Math.max(0.5, c.decel));
+        return line - c.half - 0.25 < brakingM - 0.5;
+      },
+    });
+    return stopAt === null ? Infinity : stopAt + STOP_LINE_GAP;
   }
+
+  /**
+   * In a run already, with the next one on its way taken by someone coming: another way on, where the
+   * junction has one that is free. The traffic has nowhere to be: which road it takes is a draw anyway.
+   * Only while it still has room to turn off. Returns whether it has chosen another.
+   */
+  private turnFromTaken(graph: RoadGraph, c: AiCar, mouth: RunEntry | undefined, reach: number): boolean {
+    const isNear = mouth !== undefined && mouth.at < reach;
+    if (!isNear || mouth.at < TURN_OFF_M || c.mouthWait !== null) return false;
+    const isClaimed = c.claims.some((k) => k.run === mouth.run && k.heading === mouth.heading);
+    if (isClaimed || !this.isOpposed(c, mouth.run, mouth.heading)) return false;
+    const before = mouth.step === 0 ? { seg: c.seg, dir: c.dir } : c.route[mouth.step - 1];
+    const node = before.dir === 1 ? before.seg.to : before.seg.from;
+    const isHeavy = isHeavyKind(c.vehicle?.kind);
+    const free = this.exitsAfter(graph, before.seg, before.dir).filter((seg) => {
+      const dir: 1 | -1 = seg.from === node ? 1 : -1;
+      const run = seg.oneway === 0 ? this.singleFile.get(seg) : undefined;
+      const isTaken = run !== undefined && this.isOpposed(c, run, headingIn(run, seg, dir));
+      const isRoomy = !isHeavy || seg.line.width >= WIDE_ROAD_M;
+      return !isTaken && isRoomy && runOf(seg) === null && this.exitsAfter(graph, seg, dir).length > 0;
+    });
+    if (free.length === 0) return false;
+    c.serial = (c.serial * 1103515245 + 12345) >>> 0;
+    const seg = free[(c.serial >>> 16) % free.length];
+    c.route.length = mouth.step;
+    c.route.push({ seg, dir: seg.from === node ? 1 : -1 });
+    return true;
+  }
+
+  /**
+   * Whether `user`, in `here`, may stand at its end until the runs `ahead` are free: none of those holding
+   * them against it wants `here` the other way. If one does, each would wait for the other for good: it
+   * goes on, and the two that meet are stepHeadOn's.
+   * Why wait there at all (as #237 did not): a car in a run went on into the next one whoever was in it,
+   * which is how the pairs left at 西新宿 met (five minutes and more, 2026-12), and how a traffic car
+   * met the autopilot that had claimed the street first.
+   */
+  private isWaitingInsideSafe(user: SingleFileUser, here: RunClaim, ahead: readonly RunClaim[]): boolean {
+    const wantsHere = (o: SingleFileUser) => o.wants.some((k) => isOtherWay(k, here));
+    const holds = (o: SingleFileUser, inRun: RunClaim | null) =>
+      ahead.some(
+        (e) =>
+          (inRun !== null && isOtherWay(inRun, e)) ||
+          o.claims.some((k) => isOtherWay(k, e)) ||
+          (o.mouthWait?.runs.some((k) => isOtherWay(k, e)) ?? false),
+      );
+    const isCarComing = this.cars.some((o) => {
+      if (o === user || !o.alive || !wantsHere(o)) return false;
+      const run = this.singleFile.get(o.seg);
+      return holds(o, run ? { run, heading: headingIn(run, o.seg, o.dir) } : null);
+    });
+    if (isCarComing) return false;
+    return !this.singleFileGuests.some(
+      ({ user: o }, i) => o !== null && o !== user && wantsHere(o) && holds(o, this.guestRuns[i] ?? null),
+    );
+  }
+
+  /** The runs and who holds them, for the vehicles outside the traffic that drive themselves. */
+  readonly singleFileBook: SingleFileBook = ((ai: TrafficAI) => ({
+    get runs() {
+      return ai.singleFile;
+    },
+    now: () => ai.time,
+    isOpposed: (user: SingleFileUser, run: SingleFileRun, heading: 0 | 1, since: number) =>
+      ai.isOpposed(user, run, heading, since),
+    isWaitingInsideSafe: (user: SingleFileUser, here: RunClaim, ahead: readonly RunClaim[]) =>
+      ai.isWaitingInsideSafe(user, here, ahead),
+  }))(this);
 
   /**
    * Whether a car other than `c` (null: any) is in `run` heading for its other end, or has claimed it
    * that way, or has stood waiting to go in that way since before `since` (when `c` came to wait; now
-   * for one not waiting): no car goes in heading for `heading` then. Riders at the left edge are no
+   * for one not waiting): no car goes in heading for `heading` then. The vehicles outside the traffic
+   * count the same way (singleFileGuests), one driven by hand by where it is or is about to go in. Riders at the left edge are no
    * such car (they go by one coming the other way). A car given up on a standoff (`stuck`) holds no
    * claim nor wait, only the run it is in.
    * Why the earlier wait: as each car through a run was followed by the next one claiming it, a car
    * at the other mouth was never let in (#255's measure at 高円寺南: a queue head waited 421 s).
    */
-  private isOpposed(c: AiCar | null, run: SingleFileRun, heading: 0 | 1, since = this.time): boolean {
+  private isOpposed(
+    c: SingleFileUser | null,
+    run: SingleFileRun,
+    heading: 0 | 1,
+    since = this.time,
+  ): boolean {
+    if (this.isMetIn(c, run, heading)) return true;
+    const way: RunClaim = { run, heading };
+    const goesFirst = (o: SingleFileUser) =>
+      o.claims.some((k) => isOtherWay(k, way)) ||
+      (o.mouthWait !== null && o.mouthWait.since < since && o.mouthWait.runs.some((k) => isOtherWay(k, way)));
     for (const o of this.cars) {
-      const isOther = o !== c && o.alive && o.kerbRider === null;
-      if (!isOther) continue;
-      const isInAgainst = this.singleFile.get(o.seg) === run && headingIn(run, o.seg, o.dir) !== heading;
-      if (isInAgainst) return true;
-      if (o.stuck) continue;
-      for (const k of o.claims) if (k.run === run && k.heading !== heading) return true;
-      const w = o.mouthWait;
-      const isEarlier = w !== null && w.since < since;
-      if (isEarlier && w.runs.some((k) => k.run === run && k.heading !== heading)) return true;
+      const isCounted = o !== c && o.alive && o.kerbRider === null && !o.stuck;
+      if (isCounted && goesFirst(o)) return true;
     }
-    return false;
+    return this.singleFileGuests.some((g) => g.user !== null && g.user !== c && goesFirst(g.user));
   }
 
-  /**
-   * How far short of the node where the car enters route step `step` it stands to wait for a run
-   * (singleFileWait): half the widest other carriageway there (out of the junction), at least 1 m.
-   */
-  private mouthSetback(graph: RoadGraph, c: AiCar, step: number): number {
-    const into = c.route[step];
-    const before = step === 0 ? c.seg : c.route[step - 1].seg;
-    const node = into.dir === 1 ? into.seg.from : into.seg.to;
-    let setback = 1;
-    for (const id of graph.nodes.get(node) ?? []) {
-      const x = graph.segments[id];
-      const isOther = x !== undefined && x !== into.seg && x !== before;
-      if (isOther) setback = Math.max(setback, carriagewayWidth(x) / 2);
+  /** Whether a vehicle other than `c` is in `run` (a guest: or about to go in) heading for its other end. */
+  private isMetIn(c: SingleFileUser | null, run: SingleFileRun, heading: 0 | 1): boolean {
+    for (const o of this.cars) {
+      const isOther = o !== c && o.alive && o.kerbRider === null;
+      if (!isOther || this.singleFile.get(o.seg) !== run) continue;
+      if (headingIn(run, o.seg, o.dir) !== heading) return true;
     }
-    return setback;
+    return this.guestRuns.some((k, i) => {
+      const isOther = this.singleFileGuests[i]?.user !== c || c === null;
+      return isOther && k !== null && k.run === run && k.heading !== heading;
+    });
   }
 
   /**
@@ -2994,6 +3209,429 @@ export class TrafficAI {
     if (!isStandoff || c.facing < FACING_GIVE_UP_S) return;
     const isTheOneToGo = c.id > other.id || other.facing === 0 || other.pilot !== null;
     if (isTheOneToGo) c.stuck = true;
+  }
+
+  /** Where the car is, onto the way it came (trafficBackOff.ts). */
+  private noteWay(c: AiCar, centre: Vector3): void {
+    const last = c.trail.at(-1);
+    const isNear = last !== undefined && Math.hypot(centre.x - last.x, centre.z - last.z) < TRAIL_STEP_M;
+    if (isNear) return;
+    const { yaw, steer, seg, dir } = c;
+    const s = Math.max(0, Math.min(seg.length, c.s));
+    const isInRun = this.singleFile.has(seg);
+    noteTrail(c.trail, { x: centre.x, z: centre.z, yaw, steer, seg, dir, s }, isInRun);
+  }
+
+  /**
+   * Two vehicles head on in a single-file street (`facing`, or `holder` with each held by the other, or a
+   * guest standing before it) for HEAD_ON_S: one backs out the way it came, so that the other gets by. Of
+   * two traffic cars the one with less far to go, whoever has the way behind it clear; before a vehicle
+   * outside the traffic, the traffic's car. With no way back for either they stand, as before, and
+   * #186's give-up takes one off once out of view.
+   * Why not where nobody sees them: one is taken off sooner than it can back out, and at 高円寺南 (Node,
+   * 4 seeds of 600 s) the queues behind the cars backing out made 38 stands of 40 s and more against 20.
+   * Why it is needed with the mouths' wait there: a car already in a run goes on into the next one
+   * unclaimed (singleFileWait), and one driven by hand goes in as it likes.
+   * Why the traffic's car and not the player's: by hand it is the player's to decide, and the autopilot
+   * has no more room behind it than the traffic's car has.
+   */
+  private stepHeadOn(
+    graph: RoadGraph,
+    c: AiCar,
+    dir: Vector3,
+    facing: AiCar | null,
+    holder: AiCar | null,
+    dt: number,
+  ): void {
+    const isStanding = !c.pilot && c.speed < 0.2 && this.singleFile.has(c.seg) && c.seg.oneway === 0;
+    const other = facing ?? (holder !== null && holder.heldBy === c ? holder : null);
+    const isOther = other !== null && other.backing === null;
+    const guest = isStanding && !isOther ? this.guestHeadOn(c, dir) : -1;
+    const isHeadOn = isStanding && (isOther || guest >= 0);
+    c.headOnS = isHeadOn ? c.headOnS + dt : 0;
+    if (c.headOnS < HEAD_ON_S) return;
+    c.headOnS = HEAD_ON_S - BACK_OFF_RETRY_S;
+    // Two of the traffic nobody sees: #186 takes one off after FACING_GIVE_UP_S.
+    const isLeftToGiveUp =
+      other !== null && !this.isSeen(c.object.position) && !this.isSeen(other.object.position);
+    if (isLeftToGiveUp) return;
+    const planFor = (car: AiCar, met: AiCar | null, by: number) =>
+      car.pilot || car.noBackUntil > this.time
+        ? null
+        : this.planBackOff(graph, car, this.runsLeftTo(car, met, by), met);
+    const mine = planFor(c, other, guest);
+    const theirs = other ? planFor(other, c, -1) : null;
+    const isTheirs = theirs !== null && (mine === null || theirs.metres < mine.metres);
+    const plan = isTheirs ? theirs : mine;
+    if (!plan) return;
+    for (const [car, back] of plan.cars) this.startBackOff(car, back);
+    const who = isTheirs && other ? other : c;
+    log("traffic_back_off", {
+      carId: who.id,
+      segId: who.seg.id,
+      metres: Math.round(plan.metres),
+      cars: plan.cars.size,
+      metGuest: other === null,
+      isSeen: this.isSeen(who.object.position),
+    });
+  }
+
+  /**
+   * The guest standing head on before `c` in its run (the index in singleFileGuests; −1: none): coming
+   * the other way along the run, just ahead. Why by the run and not by the two headings and the look's
+   * band: met as `c` came round the corner at the mouth, the two stood at 130° with the other 3 m beside
+   * its line (西新宿).
+   */
+  private guestHeadOn(c: AiCar, dir: Vector3): number {
+    const run = this.singleFile.get(c.seg);
+    if (!run) return -1;
+    const heading = headingIn(run, c.seg, c.dir);
+    const here = c.object.position;
+    return this.singleFileGuests.findIndex((g, i) => {
+      const isStanding = Math.abs(g.speed) < 0.5;
+      const met = this.guestRuns[i] ?? null;
+      const isAgainst = met !== null && met.run === run && met.heading !== heading;
+      const dx = g.position.x - here.x;
+      const dz = g.position.z - here.z;
+      const away = Math.hypot(dx, dz);
+      const isBefore = dx * dir.x + dz * dir.z > 0 && away < c.half + HEAD_ON_M;
+      if (!isStanding || !isBefore) return false;
+      if (isAgainst) return true;
+      // Across its way at the junction ahead, each held by the other: the self-driving car lets by a car
+      // from its left however long that stands (第36条), and that one stands for the car before it. Only
+      // one that drives itself: by hand it may simply have stopped there.
+      // Or it is working its way off a wall with the car close behind it, and needs the room, whatever that
+      // car stands for: caught on the pole of a corner, it waited to back off for a motorbike that stood
+      // there for a patrol caught on the same corner (西新宿, 89 s until the end).
+      if (g.user?.isWorkingFree) return away < c.half + ACROSS_M;
+      const isAcross = g.forward.x * dir.x + g.forward.z * dir.z < 0.5;
+      const isHeld = c.lookGap !== null && c.lookGap <= away + 0.5;
+      // Or beside it, the two turning into one street from two: as good as one heading, each behind the
+      // other by its own look (西新宿, a patrol: 73 s until the end).
+      const isMetThere = isAcross ? away < c.half + ACROSS_M : away < c.half + BESIDE_M;
+      return g.user !== null && isMetThere && isHeld;
+    });
+  }
+
+  /** The runs `c` has to be out of for the one it met to get by: that one's run, and those it goes on into. */
+  private runsLeftTo(c: AiCar, other: AiCar | null, guest: number): Set<SingleFileRun> {
+    const runs = new Set<SingleFileRun>();
+    const g = guest >= 0 ? this.singleFileGuests[guest] : null;
+    if (g) {
+      const own = this.singleFile.get(c.seg);
+      const met = this.guestRuns[guest] ?? null;
+      const isAgainst = own !== undefined && met?.run === own && met.heading !== headingIn(own, c.seg, c.dir);
+      // Of one working its way free, or beside it, only out of the way (BACK_OFF_LEAST_M), not out of the street.
+      const isBeside = g.position.distanceTo(c.object.position) < c.half + BESIDE_M;
+      if ((g.user?.isWorkingFree || isBeside) && !isAgainst) return runs;
+      if (own) runs.add(own);
+      // All it means to go through, not only what it has claimed: backed out of its street alone, the car
+      // stood in the next one on the other's way, and the two waited for each other there.
+      for (const k of g.user?.wants ?? []) runs.add(k.run);
+    }
+    if (!other) return runs;
+    const otherRun = this.singleFile.get(other.seg);
+    if (otherRun) runs.add(otherRun);
+    for (const step of other.route) {
+      const run = this.singleFile.get(step.seg);
+      if (!run) break;
+      runs.add(run);
+    }
+    return runs;
+  }
+
+  /**
+   * How `c` backs out of `leave` along its trail, and the cars behind it that make room (each back along
+   * its own); null: it cannot (its trail does not reach out of them, or something that does not move
+   * stands behind it).
+   */
+  private planBackOff(
+    graph: RoadGraph,
+    c: AiCar,
+    leave: ReadonlySet<SingleFileRun>,
+    met: AiCar | null,
+  ): { cars: Map<AiCar, BackOff>; metres: number } | null {
+    this.addWayEnd(c);
+    const to = this.wayOut(graph, c, leave);
+    if (to === null) return null;
+    const runs: RunClaim[] = [];
+    for (let i = to; i < c.trail.length; i++) {
+      const p = c.trail[i];
+      const run = this.singleFile.get(p.seg);
+      const isNew = run !== undefined && leave.has(run) && !runs.some((k) => k.run === run);
+      if (isNew) runs.push({ run, heading: headingIn(run, p.seg, p.dir) });
+    }
+    const last = c.trail.length - 1;
+    const cars = new Map<AiCar, BackOff>([[c, { at: last, to, mark: last, heldS: 0, runs, leave, met }]]);
+    const queue: AiCar[] = [c];
+    while (queue.length > 0) {
+      const car = queue.shift() as AiCar;
+      const back = cars.get(car) as BackOff;
+      // The way its body goes over: its trail from its tail on, and its own half beyond where it stops.
+      const swept = car.trail.slice(back.to, back.at + 1);
+      const stop = car.trail[back.to];
+      for (let m = 1; m <= car.half + 0.8; m += 1)
+        swept.push({ ...stop, x: stop.x - Math.sin(stop.yaw) * m, z: stop.z - Math.cos(stop.yaw) * m });
+      const isInWay = (b: Body) => swept.some((p) => distanceToBody(p.x, p.z, b) < BACK_OFF_CLEAR_M);
+      const isBehind = (b: Body) =>
+        (b.x - car.object.position.x) * Math.sin(car.yaw) +
+          (b.z - car.object.position.z) * Math.cos(car.yaw) <
+        0;
+      // Only what stands within the way's length of it is measured against every place of the way.
+      const reach = swept.length + 2 * car.half + BACK_OFF_CLEAR_M;
+      const isNearby = (b: Body) =>
+        Math.hypot(b.x - car.object.position.x, b.z - car.object.position.z) < reach + b.half;
+      const isFixedBehind = this.fixedBodies().some((b) => isNearby(b) && isBehind(b) && isInWay(b));
+      if (isFixedBehind) return null;
+      for (const q of this.cars) {
+        const isWeighed = !cars.has(q) && q.alive && Math.abs(q.speed) < 1;
+        if (!isWeighed) continue;
+        const body = bodyOf(q);
+        // One backing out already goes by itself.
+        if (q.backing || !isNearby(body) || !isBehind(body) || !isInWay(body)) continue;
+        // It has to make room itself: back along its trail until it is clear of where this one stops.
+        const isTooMany = cars.size > BACK_OFF_QUEUE || q.pilot !== null;
+        if (isTooMany) return null;
+        this.addWayEnd(q);
+        const room = car.half + q.half + 1.2;
+        const qTo = q.trail.findLastIndex((p) => Math.hypot(p.x - stop.x, p.z - stop.z) >= room);
+        const isRoomless = qTo < 0;
+        if (isRoomless) return null;
+        const qLast = q.trail.length - 1;
+        cars.set(q, { at: qLast, to: qTo, mark: qLast, heldS: 0, runs: [], leave: null, met: null });
+        queue.push(q);
+      }
+    }
+    return { cars, metres: trailLength(c.trail, to, last) };
+  }
+
+  /** Where the car stands now as the end of its trail. */
+  private addWayEnd(c: AiCar): void {
+    const at = c.object.position;
+    const { yaw, steer, seg, dir } = c;
+    const s = Math.max(0, Math.min(seg.length, c.s));
+    const last = c.trail.at(-1);
+    const isThere = last !== undefined && Math.hypot(at.x - last.x, at.z - last.z) < 0.05;
+    if (!isThere) c.trail.push({ x: at.x, z: at.z, yaw, steer, seg, dir, s });
+  }
+
+  /**
+   * The place on its trail (index) where `c` is out of `leave`, its front as far short of the mouth as a
+   * car waiting there stands (singleFileWait); null: the trail does not reach it.
+   */
+  private wayOut(graph: RoadGraph, c: AiCar, leave: ReadonlySet<SingleFileRun>): number | null {
+    const { trail } = c;
+    const isLeft = (p: TrailPoint) => {
+      const run = this.singleFile.get(p.seg);
+      return run !== undefined && leave.has(run);
+    };
+    const out = trail.findLastIndex((p) => !isLeft(p));
+    if (out < 0) return null;
+    // Not in any of them itself (they met where two runs join): clear of the junction ahead of it.
+    const into = trail[out + 1] ?? null;
+    const node = into ? (into.dir === 1 ? into.seg.from : into.seg.to) : c.dir === 1 ? c.seg.to : c.seg.from;
+    const at = this.nodeAt(graph, trail[out].seg, node);
+    const line = into ? -waitLine(graph, trail[out].seg, 0, [into], 0, 2 * c.half + 1) : 2.5;
+    const short = line + c.half + 0.25;
+    // In none of them, it goes back so far at least from where they met: clear of the junction already, it
+    // went back 0 m, rolled forward again and stopped the other as before, every 4 s for good (西新宿).
+    const last = trail[trail.length - 1];
+    const isFarEnough = (p: TrailPoint) =>
+      into !== null || Math.hypot(p.x - last.x, p.z - last.z) >= BACK_OFF_LEAST_M;
+    for (let i = out; i >= 0; i--) {
+      const isShort = Math.hypot(trail[i].x - at.x, trail[i].z - at.z) >= short;
+      if (isShort && isFarEnough(trail[i])) return i;
+    }
+    return null;
+  }
+
+  private nodeAt(graph: RoadGraph, seg: Segment, node: number): Vector3 {
+    return graph.sample(seg, seg.from === node ? 0 : seg.length).pos;
+  }
+
+  /**
+   * The bodies that do not make room for a car backing out: the parked cars, and those outside the
+   * traffic, the player's car too when it was left standing (no guest then). Listed once a frame.
+   */
+  private fixedBodies(): readonly Body[] {
+    if (this.fixedNow.at === this.time) return this.fixedNow.bodies;
+    const half = CAR_HALF.z;
+    const parked = this.parked.map(({ object: o }) => ({
+      x: o.position.x,
+      z: o.position.z,
+      yaw: o.rotation.y,
+      half,
+    }));
+    const guests = this.singleFileGuests.map(({ position: p, forward: f }) => ({
+      x: p.x,
+      z: p.z,
+      yaw: Math.atan2(f.x, f.z),
+      half,
+    }));
+    const at = this.lastPlayer;
+    const way = this.lastPlayerForward;
+    const own = at && way ? [{ x: at.x, z: at.z, yaw: Math.atan2(way.x, way.z), half }] : [];
+    this.fixedNow = { at: this.time, bodies: [...parked, ...guests, ...own] };
+    return this.fixedNow.bodies;
+  }
+
+  private peopleNow(): readonly Vector3[] {
+    if (this.peopleAt.at !== this.time) this.peopleAt = { at: this.time, feet: this.people?.() ?? [] };
+    return this.peopleAt.feet;
+  }
+
+  /** One frame of backing out along the trail; returns the centre. */
+  private stepBackOff(c: AiCar, back: BackOff, dt: number): Vector3 {
+    const isHeld = this.isBackOffHeld(c, back);
+    const wanted = isHeld ? 0 : -BACK_OFF_MPS;
+    // A stop is at once (walking pace), the start eased.
+    c.speed = isHeld ? 0 : Math.max(wanted, c.speed - BACK_OFF_ACCEL * dt);
+    // Since it last got on, not since it last stood: held off and on, it crept a few centimetres at a time
+    // and never gave up (高円寺南 in Node: 100 s with a queue on both sides).
+    const wasHeldS = back.heldS;
+    const isGettingOn = back.at <= back.mark - BACK_OFF_STEP;
+    if (isGettingOn) back.mark = back.at;
+    back.heldS = isGettingOn ? 0 : wasHeldS + dt;
+    const isAskDue = Math.floor(back.heldS / BACK_OFF_ASK_S) > Math.floor(wasHeldS / BACK_OFF_ASK_S);
+    if (isAskDue) this.askForRoom(c, back);
+    const from = trailAt(c.trail, back.at);
+    const before = trailAt(c.trail, Math.ceil(back.at) - 1);
+    // Its places lie a metre or so apart: the index falls by the share of the step it covers.
+    const stepM = Math.max(0.05, Math.hypot(from.x - before.x, from.z - before.z));
+    const share = Math.max(0.02, back.at - (Math.ceil(back.at) - 1));
+    const moved = Math.min(share, (-c.speed * dt * share) / stepM);
+    back.at = Math.max(back.to, back.at - moved);
+    const p = trailAt(c.trail, back.at);
+    c.seg = p.seg;
+    c.dir = p.dir;
+    c.s = p.s;
+    c.yaw = p.yaw;
+    c.steer = p.steer;
+    const centre = this.tmpPos.set(p.x, 0, p.z);
+    c.rear.copy(centre).addScaledVector(this.forwardOf(c.yaw), -c.wheelbase / 2);
+    c.ground = this.groundAt(p.x, p.z) ?? c.ground;
+    const isOut = back.at <= back.to + 1e-6;
+    const isGivenUp = back.heldS > BACK_OFF_HELD_S;
+    if (isOut || isGivenUp) this.endBackOff(c, back, isOut);
+    return centre;
+  }
+
+  /**
+   * Held by something behind it on its way out: planned again from here, so that a car come up behind it
+   * since makes room as those there at the start do. Why: a motorbike still rolling up when the way was
+   * planned stopped 5 m behind the car, which gave up and rolled forward again, over and over (西新宿).
+   */
+  private askForRoom(c: AiCar, back: BackOff): void {
+    const graph = this.graph;
+    if (!graph || !back.leave) return;
+    // Its trail up to here, and here as its end (addWayEnd): what lies ahead of it is no way back.
+    c.trail.length = Math.floor(back.at) + 1;
+    const plan = this.planBackOff(graph, c, back.leave, back.met);
+    back.at = c.trail.length - 1;
+    back.mark = back.at;
+    if (!plan) return;
+    for (const [car, way] of plan.cars) {
+      const isItself = car === c;
+      if (isItself) Object.assign(back, way, { heldS: back.heldS });
+      else this.startBackOff(car, way);
+    }
+  }
+
+  private startBackOff(c: AiCar, back: BackOff): void {
+    c.backing = back;
+    c.claims.length = 0;
+    c.mouthWait = null;
+    c.speed = 0;
+  }
+
+  /** Out of the street (or given up on the way): it stands, and chooses its way on anew. */
+  private endBackOff(c: AiCar, back: BackOff, isOut: boolean): void {
+    c.trail.length = Math.floor(back.at) + 1;
+    c.backing = null;
+    c.speed = 0;
+    c.route = [];
+    c.turn = null;
+    c.turned = null;
+    c.facing = 0;
+    c.headOnS = 0;
+    c.stuck = false;
+    if (!isOut) c.noBackUntil = this.time + BACK_OFF_REST_S;
+    const holdS = back.runs.length > 0 ? GAVE_WAY_S : LET_ACROSS_S;
+    c.gaveWay = isOut ? { runs: back.runs, until: this.time + holdS, met: back.met } : null;
+  }
+
+  /**
+   * Whether something behind keeps a car backing out where it is: a body or a person within its way over
+   * the next 1.5 m; and, before its tail leaves the street for the road it came from, a car moving there
+   * that would come by it (第25条の2第1項: 他の車両等の正常な交通を妨害するおそれがあるときは、後退してはならない).
+   */
+  private isBackOffHeld(c: AiCar, back: BackOff): boolean {
+    const next = trailAt(c.trail, Math.max(back.to, back.at - 1.5));
+    const bx = -Math.sin(next.yaw);
+    const bz = -Math.cos(next.yaw);
+    const tailX = next.x + bx * c.half;
+    const tailZ = next.z + bz * c.half;
+    const isTailOn = (b: Body) => distanceToBody(tailX, tailZ, b) < BACK_OFF_CLEAR_M - 0.4;
+    if (this.fixedBodies().some(isTailOn)) return true;
+    const isPersonOn = (p: Vector3) => Math.hypot(p.x - tailX, p.z - tailZ) < BACK_OFF_PERSON_M;
+    if (this.peopleNow().some(isPersonOn)) return true;
+    const isInRun = this.singleFile.has(trailAt(c.trail, back.at).seg);
+    const out = trailAt(c.trail, Math.max(back.to, back.at - c.half - 3));
+    const isLeaving = isInRun && !this.singleFile.has(out.seg);
+    const isComingBy = (at: Vector3, yaw: number, speed: number) => {
+      if (!isLeaving || speed < 1) return false;
+      const vx = Math.sin(yaw) * speed;
+      const vz = Math.cos(yaw) * speed;
+      for (let t = 0; t <= 5; t += 0.5)
+        if (Math.hypot(at.x + vx * t - out.x, at.z + vz * t - out.z) < c.half + 1.5) return true;
+      return false;
+    };
+    // Those outside the traffic too; not one before it, which only follows it back out of the street.
+    const here = c.object.position;
+    const isGuestComingBy = this.singleFileGuests.some(({ position: p, forward: f, speed }) => {
+      const isBefore = (here.x - p.x) * bx + (here.z - p.z) * bz > c.half;
+      return !isBefore && isComingBy(p, Math.atan2(f.x, f.z), speed);
+    });
+    if (isGuestComingBy) return true;
+    // Nor while one of them goes by beside it: backing round into the side street, its nose swings out
+    // (西新宿, 2026-12: the autopilot passed 0.2 m off a car still backing, and was brushed).
+    // Only one on the move: from one standing beside it, it backs away (guestHeadOn).
+    const isGuestBeside = this.singleFileGuests.some(({ position: p, speed }) => {
+      if (Math.abs(speed) < 0.3) return false;
+      const dx = p.x - here.x;
+      const dz = p.z - here.z;
+      const across = Math.abs(dx * bz - dz * bx);
+      const isAlongside = Math.abs(dx * bx + dz * bz) < c.half + BACK_OFF_BESIDE_M;
+      return isAlongside && across > GUEST_BESIDE_FROM_M && across < GUEST_BESIDE_TO_M;
+    });
+    if (isGuestBeside) return true;
+    return this.cars.some((q) => {
+      if (q === c || !q.alive) return false;
+      return isTailOn(bodyOf(q)) || isComingBy(q.object.position, q.yaw, q.speed);
+    });
+  }
+
+  /**
+   * Whether a car that has backed out still stands for those coming through the street it left: while it
+   * means to go in there again (it chose its way anew, `wants`); backed out of no street but only off
+   * the junction, while the one it let across is near.
+   */
+  private isGivingWay(c: AiCar): boolean {
+    const way = c.gaveWay;
+    if (!way) return false;
+    const here = c.object.position;
+    const isNear = (p: Vector3, m = LET_ACROSS_M) => Math.hypot(p.x - here.x, p.z - here.z) < m;
+    // One still at its manoeuvre is given the room it was backed off for as well.
+    const roomFor = (g: SingleFileGuest) => LET_ACROSS_M + (g.user?.isWorkingFree ? BACK_OFF_LEAST_M : 0);
+    const isMet =
+      way.runs.length > 0
+        ? way.runs.some((k) => c.wants.some((w) => w.run === k.run) && this.isMetIn(c, k.run, k.heading))
+        : way.met
+          ? way.met.alive && isNear(way.met.object.position)
+          : this.singleFileGuests.some((g) => g.user !== null && isNear(g.position, roomFor(g)));
+    const isOver = !isMet || this.time > way.until;
+    if (isOver) c.gaveWay = null;
+    return !isOver;
   }
 
   /**
@@ -3600,6 +4238,13 @@ export class TrafficAI {
       stuck: false,
       claims: [],
       mouthWait: null,
+      trail: [],
+      backing: null,
+      headOnS: 0,
+      wants: [],
+      noBackUntil: 0,
+      goesOnUntil: 0,
+      gaveWay: null,
       xwLane: 0,
       lookGap: null,
       firstSeen: null,
@@ -3607,6 +4252,7 @@ export class TrafficAI {
       placed: false,
       putBackAt: null,
       shovedAt: null,
+      blowStoodOut: -1,
       pilot: spec.pilot,
       shiftLag: 0,
       alive: true,
@@ -3834,6 +4480,13 @@ export class TrafficAI {
         stuck: false,
         claims: [],
         mouthWait: null,
+        trail: [],
+        backing: null,
+        headOnS: 0,
+        wants: [],
+        noBackUntil: 0,
+        goesOnUntil: 0,
+        gaveWay: null,
         xwLane: 0,
         lookGap: null,
         firstSeen: null,
@@ -3841,6 +4494,7 @@ export class TrafficAI {
         placed: placed !== null,
         putBackAt: null,
         shovedAt: null,
+        blowStoodOut: -1,
         pilot: null,
         shiftLag: 0,
         alive: true,

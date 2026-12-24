@@ -58,6 +58,26 @@ const BEND_MIN = 12 * DEG; // smaller kinks are mitred, not rounded
 const BEND_JOIN = 8; // m between vertices of one bend
 const ABSORB = 4; // m: kinks this close to a turn are part of its junction
 const UTURN_MIN = 150 * DEG;
+/**
+ * A turn from one street narrower than this (m) into another: the car swings out to the far edge first
+ * and goes round on NARROW_RADIUS (narrowSwing). Why (西新宿, 2026-12): from the middle of a 4.3 m street
+ * round MIN_RADIUS the line itself cut the inner corner by 0.4–0.9 m, and the car scraped the pole or the
+ * wall there on every pass.
+ */
+const NARROW_STREET_M = 5.5;
+/**
+ * The arc through one sharper than a right angle by NARROW_TIGHTENS or more (m, the car's centre): a little
+ * more than its least at a walking pace. Up to a right angle there is room for MIN_RADIUS.
+ */
+const NARROW_RADIUS = 4.9;
+const NARROW_TIGHTENS = 10 * DEG;
+/** It is all the way out this far (m) before the arc begins: looking ahead round it, it comes in early. */
+const NARROW_LEAD_M = 3.5;
+/** Half the car's width and what it keeps to the far edge (m). */
+const NARROW_KEEP_M = 0.92 + 0.28;
+/** Sharper than this it comes out off the middle too, by so much (m) for each degree more. */
+const NARROW_OUT_FROM = 70 * DEG;
+const NARROW_OUT_PER_DEG = 0.04;
 
 export type CornerKind = "left" | "right" | "bend" | "uturn";
 
@@ -88,6 +108,8 @@ export type CornerSpec = {
    * Absent: the car's MIN_RADIUS, as the autopilot and the navigation have it.
    */
   minRadius?: number;
+  /** The arc's radius as given (m), whatever the kind of turn asks; the room still wins (narrowSwing). */
+  radius?: number;
   /**
    * The least radius whatever `minRadius` says (m); absent: MIN_RADIUS. A bicycle at the left edge
    * passes its own tightest arc as `minRadius` and 0 here (trafficTurn.ts TurnVehicle.hugsKerb, PR B3).
@@ -178,7 +200,8 @@ export function cornerPath(c: CornerSpec): CornerPath | null {
   let radius: number;
   const isRight = theta < 0 && c.kind === "right";
   const minRadius = Math.max(c.radiusFloor ?? MIN_RADIUS, c.minRadius ?? 0);
-  if (c.kind === "left" && theta > 0) {
+  if (c.radius !== undefined) radius = c.radius;
+  else if (c.kind === "left" && theta > 0) {
     // Hugging the kerb: the kerb corner's radius plus the lane's distance from the kerb.
     const gap = Math.max(0.5, (c.inHalf - la + (c.outHalf - lb)) / 2);
     radius = Math.min(MAX_RADIUS, Math.max(minRadius, kerbRadius(c.inHalf, c.outHalf) + gap));
@@ -210,6 +233,29 @@ export function cornerPath(c: CornerSpec): CornerPath | null {
   const end = c.centre.clone().addScaledVector(b, ahead).addScaledVector(n2, lb);
   if (ahead > u + t + 1e-6) points.push(end);
   return { points, back, ahead, radius, inside: isRight ? insideAt(Math.max(0.05, radius)) : null };
+}
+
+/**
+ * A turn between two narrow streets (NARROW_STREET_M): how far to the outside of the turn the car is
+ * when it starts round (`before`) and as it comes out (`after`), m off the middle, and the arc's radius
+ * (m); null: not such a turn. Tried up to 107°: a sharper one has no line clear of both edges in one go.
+ */
+export function narrowSwing(
+  kind: CornerKind,
+  angle: number,
+  inWidth: number,
+  outWidth: number,
+): { before: number; after: number; radius: number } | null {
+  const isTurn = kind === "left" || kind === "right";
+  if (!isTurn || Math.max(inWidth, outWidth) >= NARROW_STREET_M) return null;
+  const room = (width: number) => Math.max(0, width / 2 - NARROW_KEEP_M);
+  const past = Math.max(0, Math.abs(angle) - NARROW_OUT_FROM) / DEG;
+  const sharp = Math.max(0, Math.min(1, (Math.abs(angle) - Math.PI / 2) / NARROW_TIGHTENS));
+  return {
+    before: room(inWidth),
+    after: Math.min(room(outWidth), past * NARROW_OUT_PER_DEG),
+    radius: MIN_RADIUS + (NARROW_RADIUS - MIN_RADIUS) * sharp,
+  };
 }
 
 /**
@@ -246,7 +292,15 @@ export type LanePlan = {
 };
 
 /** A rounded corner of the path, by route distance. */
-export type Corner = { from: number; to: number; kind: CornerKind; radius: number; inside: number | null };
+export type Corner = {
+  from: number;
+  to: number;
+  kind: CornerKind;
+  radius: number;
+  inside: number | null;
+  /** A turn between two narrow streets, swung out to (narrowSwing): followed closely. */
+  isNarrow?: boolean;
+};
 
 /**
  * Centre of lane `i` (0 = leftmost) left of the centreline, for traffic on this street. Lanes
@@ -687,6 +741,7 @@ export function drivePath(
     inPlan: Plan;
     outPlan: Plan;
     mid: number;
+    isNarrow: boolean;
   };
   /**
    * How far the centreline runs straight on (within 8° of its direction) from sample j, ahead or
@@ -723,12 +778,21 @@ export function drivePath(
     if (cum[g.first] < minFrom || cum[g.last] > maxTo) return null;
     const centre = axis[g.first].clone().addScaledVector(inDir, alpha);
     // Plans just before the first vertex (approach) and just after the last (exit).
-    const inPlan = planAt(Math.max(0, g.first - 1), cum[g.first] - 0.01);
+    let inPlan = planAt(Math.max(0, g.first - 1), cum[g.first] - 0.01);
     let outPlan = planAt(Math.min(axis.length - 1, g.last + 1), cum[g.last] + 0.01);
     const inSeg = steps[stepOf[Math.max(0, g.first - 1)]].seg;
     const outSeg = steps[stepOf[Math.min(axis.length - 1, g.last + 1)]].seg;
     // A bend rounds the street's centreline itself; the lane offset is applied along it after.
     const isBend = g.kind === "bend";
+    const angle = deflection(inDir, outDir);
+    const swing = narrowSwing(g.kind, angle, inSeg.line.width, outSeg.line.width);
+    if (swing) {
+      // To the outside of the turn: the right of a left turn (offsets are to the left).
+      const outside = -Math.sign(angle);
+      inPlan = { ...inPlan, offset: outside * swing.before };
+      outPlan = { ...outPlan, offset: outside * swing.after };
+    }
+    const roomBack = alpha + Math.max(0, cum[g.first] - minFrom);
     const curve = (outOffset: number) =>
       cornerPath({
         kind: g.kind,
@@ -740,8 +804,11 @@ export function drivePath(
         inHalf: inSeg.line.width / 2,
         outHalf: outSeg.line.width / 2,
         fromOneWay: inSeg.oneway !== 0,
-        minBack: alpha,
-        maxBack: alpha + Math.max(0, cum[g.first] - minFrom),
+        radius: swing?.radius,
+        minBack: swing
+          ? Math.min(roomBack, alpha + swing.radius * Math.tan(Math.abs(angle) / 2) + NARROW_LEAD_M)
+          : alpha,
+        maxBack: roomBack,
         minAhead: beta,
         maxAhead: beta + Math.max(0, maxTo - cum[g.last]),
       });
@@ -775,7 +842,8 @@ export function drivePath(
     if (!path) return null;
     const from = cum[g.first] - (path.back - alpha);
     const to = cum[g.last] + (path.ahead - beta);
-    return { from, to, kind: g.kind, path, inPlan, outPlan, mid: (cum[g.first] + cum[g.last]) / 2 };
+    const mid = (cum[g.first] + cum[g.last]) / 2;
+    return { from, to, kind: g.kind, path, inPlan, outPlan, mid, isNarrow: swing !== null };
   };
   // Turns first, each with room up to halfway to the next turn (bends in between give way: the
   // turn's curve replaces them); then the bends in the gaps left.
@@ -993,6 +1061,7 @@ export function drivePath(
     kind: c.kind,
     radius: c.path.radius,
     inside: c.path.inside,
+    ...(c.isNarrow ? { isNarrow: true } : {}),
   }));
   taperIntoMainLane(graph, route, links, points, outCum, outStep);
   return { points, cum: outCum, stepOf: outStep, lanes, corners, blocked };

@@ -236,6 +236,11 @@ export class Vehicle {
     const isMoving = !this.parked && this.body.isEnabled();
     if (!isMoving) return 0;
     if (this.coasting) return this.coastSpeed;
+    // Nor is one asleep, with the velocity it went to sleep with still on it. Why it matters: held on
+    // its brake on a slope, the body went to sleep with 0.08 m/s backwards on it; the accelerator then
+    // counted as the brake against that (driveControls.ts), no force woke the body, and the car stood
+    // for good (西新宿, 2026-12).
+    if (this.body.isSleeping()) return 0;
     // From the chassis velocity: the controller's cached speed goes stale while the body sleeps.
     const v = this.body.linvel();
     const f = new Vector3(0, 0, 1).applyQuaternion(this.quaternion());
@@ -412,14 +417,20 @@ export class Vehicle {
     if (!active) return;
     this.lastInput = input;
     const c = this.controls;
+    const isAsleep = this.body.isSleeping();
     const v = this.body.linvel();
-    const stopped = v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05;
+    const stopped =
+      isAsleep || (v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05);
     const speed = this.forwardSpeed();
     c.update(input, dt, this.spec, this.kg, speed, stopped, this.wetness);
     this.setGrip(c.grip);
     // After a long brake hold the chassis sleeps. Reverse thrust alone
     // did not wake it in a headless run.
-    if (c.force !== 0) this.body.wakeUp();
+    if (c.force !== 0) {
+      // Woken at rest, not with the velocity it went to sleep with.
+      if (isAsleep) this.stopBody();
+      this.body.wakeUp();
+    }
     // The two driven wheels share a force in newtons. The brakes take
     // impulses in N·s, including the timestep and the load per wheel.
     const impulse = (this.kg * dt) / 4;
@@ -541,6 +552,10 @@ export class Vehicle {
       this.body.setNextKinematicTranslation(position);
       this.body.setNextKinematicRotation(q);
     }
+    this.stopBody();
+  }
+
+  private stopBody(): void {
     this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
     this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
   }

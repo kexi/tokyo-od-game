@@ -5,6 +5,14 @@ import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
+import {
+  headingIn,
+  runEntries,
+  stepSingleFile,
+  waitLine,
+  type SingleFileBook,
+  type SingleFileUser,
+} from "../world/singleFile";
 import type { Approach, TrafficControl } from "../world/trafficControl";
 import { isRoomBeyondBlocked } from "../world/levelCrossingPlace";
 import { movementOf } from "../signals/movement";
@@ -51,7 +59,7 @@ import {
   type Verdict,
 } from "./autoTraffic";
 import { CrosswalkKeeper } from "./crosswalkKeeper";
-import { laneCentre } from "./drivePath";
+import { type Corner, laneCentre } from "./drivePath";
 import {
   AUTOPILOT_GAP_MARGIN,
   AUTOPILOT_LANE_LINE_KEEP,
@@ -155,6 +163,11 @@ export type DriveWorld = {
   /** People crossing or waiting to cross near a place (第38条). Absent: only those in its way stop it. */
   walkersNear?: (p: Vector3) => readonly CrosswalkWalker[];
   /**
+   * The single-file streets and who is in them (TrafficAI.singleFileBook): the car waits at the mouth of
+   * one taken the other way, as the traffic does. Absent: it drives in as on any street.
+   */
+  singleFile?: SingleFileBook;
+  /**
    * Whether the car's body at a pose (chassis centre x, z and heading) is clear of buildings, poles
    * and the other fixed colliders (autoRecovery.ts rapierClearance). Without it manoeuvres only
    * avoid the vehicles and people listed here.
@@ -173,6 +186,14 @@ export type DriveWorld = {
 };
 
 const ACCEL = 1.8; // m/s², gentle for passengers
+/**
+ * Not getting going (pressOn) for CLIMB_AFTER_S: so much more accelerator each second, at most (shares of
+ * the pedal). On the level ACCEL has the car going before that, so it pulls off as gently as ever; and
+ * well inside the 1.5 s after which a car pressing on against something backs off (StuckWatch).
+ */
+const CLIMB_AFTER_S = 0.65;
+const CLIMB_RATE = 0.8;
+const CLIMB_MOST = 0.35;
 const BRAKE = 4.5;
 /** m/s²: how firmly the speed is planned down before a corner, a turn or a junction it yields at. */
 const SLOWING_MPS2 = 2.5;
@@ -210,6 +231,15 @@ const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priori
 /** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
 const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
+/** People in the way (personAhead): looked for this far on (m), this near the path's middle, and straight on. */
+const PERSON_LOOK_M = 40;
+const PERSON_BESIDE_M = 1.7;
+const PERSON_STRAIGHT_M = 8;
+/** From the car's centre to its front, and a little (m). */
+const PERSON_FRONT_M = 2.4;
+const YIELD_MOST = 9; // s: …and on a wide road at most this close (oncoming)
+/** A crossing vehicle that has stood this long (s) is not let by any longer (crossing). */
+const STOOD_BY_S = 4;
 /** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
 const TURN_EXIT_M = 20;
 /** Traffic this far outside the junction box (m) is weighed for crossing the right turn. */
@@ -231,6 +261,22 @@ const PLAN_MS = 4; // ms of manoeuvre search per look
 const PASS_DECIDE = 25;
 /** Room (m) a gentle swing out by pure pursuit needs; closer, the pull-out is a manoeuvre. */
 const SWING_OUT = 14;
+
+/**
+ * Walls standing in a street narrower than this (m) are looked for (lookAtWalls): so far ahead, passed at
+ * the shift they need from WALL_SWING_M before to WALL_BEHIND_M past them, in steps up to the most (m).
+ */
+const WALL_STREET_M = 5.5;
+const WALL_AHEAD_M = 22;
+const WALL_SWING_M = 14;
+const WALL_BEHIND_M = 3;
+const WALL_STEP_M = 0.15;
+const WALL_MOST_M = 1.2;
+/** How far ahead (m) a single-file street is looked for, at least and by the way it takes to stop (m/s²). */
+const SINGLE_FILE_LOOK_M = 25;
+const SINGLE_FILE_SLOWING = 2.5;
+/** How far on (m) the streets it means to go through are told to the traffic (SingleFileUser.wants). */
+const SINGLE_FILE_WANTS_M = 300;
 
 /**
  * The page's clock, for planAsync's main-thread time in route_plan_applied only: a measurement for
@@ -432,10 +478,32 @@ const TIGHT_TURN_RADIUS = 5;
  * starts turning about 5 m short and gets round, 1.8 m wide.
  */
 const TIGHT_TURN_LEAST = 2;
+/** A turn driven slower and steered with a shorter look-ahead: tight, or between two narrow streets. */
+function isTightTurn(c: Corner): boolean {
+  const isTurn = c.kind === "left" || c.kind === "right";
+  const isTight = c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
+  return isTurn && (isTight || c.isNarrow === true);
+}
+/** Through a turn between narrow streets it looks ahead this share of the radius: 0.8 cut the corner 0.5 m. */
+const NARROW_LOOK_SHARE = 0.5;
 /** The shortest look-ahead (m) through a tight turn. */
 const TIGHT_LOOK_MIN = 2.5;
 /** The car's tightest circle at full lock (m, its centre line). */
 const LEAST_TURN_RADIUS = WHEELBASE / Math.tan(MAX_STEER);
+/** The least speed a tight turn is slowed to for its steering (m/s). */
+const STEERABLE_LEAST_MPS = 1.8;
+/**
+ * The speed (m/s) at which the wheels can still be turned a little more than an arc of `radius` m asks
+ * (the car's centre; the rear axle's is tighter). Why (西新宿, 2026-12): round a corner of two 4.3 m
+ * streets at 15 km/h the wheel stood at full lock and the car ran 0.8–1.1 m off its line.
+ */
+function steerableSpeed(radius: number): number {
+  const rear = Math.sqrt(Math.max(1, radius * radius - (WHEELBASE / 2) ** 2));
+  const need = Math.atan(WHEELBASE / rear) * 1.03;
+  let v = TURN_SPEED;
+  while (v > STEERABLE_LEAST_MPS && steerLimit(v) < need) v -= 0.1;
+  return v;
+}
 /**
  * Through a left turn's curve tighter than the car can turn (LEAST_TURN_RADIUS), the line is moved
  * out (right) by this share of the difference, eased in and out over TURN_WIDEN_RAMP_M. Why (三原橋,
@@ -459,12 +527,41 @@ export function kerbLeft(
   dir: Vector3,
   max: number,
   isPavement: ((x: number, z: number) => boolean) | undefined,
+  /** Paving nearer than this is no kerb (keepLeftOffset: a median's). */
+  from = 0.5,
 ): number {
   if (!isPavement) return Infinity;
-  for (let d = 0.5; d <= max; d += 0.25) {
+  for (let d = from; d <= max; d += 0.25) {
     if (isPavement(p.x + dir.z * d, p.z - dir.x * d)) return d;
   }
   return Infinity;
+}
+
+/** A median starts this near the centreline (m), reaches no farther left of it, and has this much road beyond. */
+const MEDIAN_FROM_M = 1;
+const MEDIAN_REACH_M = 3;
+const MEDIAN_ROAD_M = 2.5;
+
+/**
+ * How far left of the centreline the paving of a median (中央分離帯) reaches at `p` (m; 0: none there).
+ * PLATEAU maps it with the pavements: paving at the centreline that ends within MEDIAN_REACH_M, with
+ * MEDIAN_ROAD_M of road open beyond it. Paving that goes on farther is the street's pavement.
+ */
+export function medianLeft(
+  p: Vector3,
+  dir: Vector3,
+  isPavement: ((x: number, z: number) => boolean) | undefined,
+): number {
+  if (!isPavement) return 0;
+  const isPaved = (d: number) => isPavement(p.x + dir.z * d, p.z - dir.x * d);
+  let start = 0;
+  while (start <= MEDIAN_FROM_M && !isPaved(start)) start += 0.25;
+  if (start > MEDIAN_FROM_M) return 0;
+  let end = start;
+  while (end <= MEDIAN_REACH_M && isPaved(end)) end += 0.25;
+  if (end > MEDIAN_REACH_M) return 0;
+  for (let d = end; d < end + MEDIAN_ROAD_M; d += 0.25) if (isPaved(d)) return 0;
+  return end;
 }
 
 /** Lateral offset (left of the centreline) to drive at, kept clear of the kerb. */
@@ -478,8 +575,12 @@ export function keepLeftOffset(
   // Without 車両通行帯 the rule is 左側寄り (第18条第1項), one-way or not.
   wanted = lanes > 1 ? laneCentre(seg, lane, lanes) : laneOffset(seg),
 ): number {
-  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement);
   const isTwoWay = seg.oneway === 0;
+  // Past a median: looked for from the centreline, its edge was the nearest paving, read as the kerb.
+  // On 日比谷通り's 25 m by 丸の内二丁目 (2026-12) the line went to 1 m off the centreline whatever the
+  // lane, and the car left its lane 4.5 m to the right, was brought back by a manoeuvre, and left again.
+  const median = isTwoWay ? medianLeft(p, dir, isPavement) : 0;
+  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement, Math.max(0.5, median));
   // Two-way: stay left of the centreline even on a narrow carriageway.
   return Math.min(wanted, Math.max(isTwoWay ? 1 : -Infinity, kerb - KERB_CLEARANCE));
 }
@@ -668,6 +769,18 @@ export class AutoDriver {
       junction: null,
       merge: null,
     };
+
+  /** Where a wall stands in the way on the narrow streets ahead (lookAtWalls), and the path looked at so far. */
+  private readonly walls: { route: Route | null; upTo: number; past: Array<{ at: number; shift: number }> } =
+    {
+      route: null,
+      upTo: 0,
+      past: [],
+    };
+  /** How far left of its line the car goes for them now (m, eased). */
+  private wallShift = 0;
+  /** What the car holds of the single-file streets ahead (singleFile.ts), for the traffic to count. */
+  readonly singleFile: SingleFileUser = { claims: [], wants: [], mouthWait: null };
 
   get remaining(): number {
     return this.route ? this.route.length - this.at : 0;
@@ -889,6 +1002,15 @@ export class AutoDriver {
       this.lastSteer = input.steer;
       return { input, moved, done, gaveUp: this.gaveUp };
     };
+    // Not driving on along its route (given up, or at a manoeuvre): it holds no street for itself. Why
+    // not keep the claims: a 切り返し in front of a wall kept the traffic out of a street 60 m on.
+    const isOnItsWay = !this.gaveUp && this.mode.kind === "drive";
+    if (!isOnItsWay) {
+      this.singleFile.claims.length = 0;
+      this.singleFile.wants.length = 0;
+      this.singleFile.mouthWait = null;
+    }
+    this.singleFile.isWorkingFree = !this.gaveUp && this.mode.kind !== "drive";
     if (this.gaveUp) {
       this.signal = null;
       return out(HOLD);
@@ -946,6 +1068,7 @@ export class AutoDriver {
     const cruise = isAtEnd ? 0 : this.cruise(route);
     // Ease to a stop at the kerb at the end of the route.
     let want = Math.min(cruise, Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, remaining - 0.5)));
+    want = Math.min(want, this.lookAtWalls(route, world, dt));
     const block = this.blockAhead(route, world, dt);
     if (block < Infinity) want = Math.min(want, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, block - STOP_GAP)));
     want = Math.min(want, this.traffic(route, world, dt));
@@ -978,6 +1101,7 @@ export class AutoDriver {
     const isMovedOff = Math.abs(this.speed) > MOVING_MPS;
     if (isMovedOff || block <= MOVE_OFF_CLEAR_M || this.frontGap <= MOVE_OFF_CLEAR_M) this.moveOff = 0;
     if (isMovedOff) this.hasSignalledOff = false;
+    this.pressOn(want, dt);
     const input = this.pedals(want, steer);
     if (this.gaveUp) return out(HOLD);
     // Pressing on and not moving (a wall, a kerb, a pole, a car it did not know of): back off.
@@ -991,6 +1115,24 @@ export class AutoDriver {
     return out(input, isAtEnd && Math.abs(this.speed) < 0.3 && route.reachesTarget);
   }
 
+  /**
+   * The accelerator pressed on further while the car hardly gets going, let up once it is at speed: what
+   * the gentle ACCEL of the level lacks on a hill (`climb`, a share of the pedal). Why (西新宿, 2026-12):
+   * turning at a walking pace on a 17 % slope, 1.8 m/s² did not move it, and it stood there till it gave up.
+   */
+  private pressOn(want: number, dt: number): void {
+    const v = Math.abs(this.speed);
+    const isHardlyMoving = want > 0.5 && v < 0.4 * want && v < 1;
+    const isAtSpeed = want < 0.15 || v > want - 0.2;
+    this.hardlyFor = isHardlyMoving ? this.hardlyFor + dt : 0;
+    const isHeldBack = this.hardlyFor > CLIMB_AFTER_S;
+    const change = isHeldBack ? CLIMB_RATE : isAtSpeed ? -CLIMB_RATE : 0;
+    this.climb = Math.max(0, Math.min(CLIMB_MOST, this.climb + change * dt));
+  }
+  private climb = 0;
+  /** How long it has hardly been moving though it wants to (s). */
+  private hardlyFor = 0;
+
   /** Accelerator or brake toward the wanted speed; at a standstill, hold the brake. */
   private pedals(want: number, steer: number): DriveInput {
     const v = this.speed;
@@ -999,7 +1141,8 @@ export class AutoDriver {
     if (err > -0.5) {
       // Capped at a gentle ACCEL (m·a / engine force on top of the drag).
       const cap = DRAG_THROTTLE * v + (ACCEL * 1250) / 5200;
-      const throttle = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
+      const level = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
+      const throttle = Math.min(1, level + this.climb);
       return { throttle, brake: 0, steer, handbrake: false, brakeOnly: true };
     }
     const brake = Math.min(1, Math.max(0.05, -err * 0.3));
@@ -1019,8 +1162,9 @@ export class AutoDriver {
       const isTurn = c.kind === "left" || c.kind === "right" || c.kind === "uturn";
       // A tight turn's curve no faster than its radius allows (3.6 m: 11 km/h), others at TURN_SPEED.
       const vRadius = Math.sqrt(LATERAL_ACCEL * c.radius);
-      const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
-      const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
+      const isTight = isTightTurn(c);
+      // …nor faster than it can still steer round it: the lock lessens with speed (steerLimit).
+      const vTurn = isTight ? Math.min(TURN_SPEED, vRadius, steerableSpeed(c.radius)) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
       v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
     }
@@ -1105,19 +1249,57 @@ export class AutoDriver {
       if (block < Infinity) this.looked.blockBy = "stop";
     }
     const stopBlock = block;
-    const dir = this.heading();
-    for (const o of world.obstacles) {
-      const dx = o.x - this.position.x;
-      const dz = o.z - this.position.z;
-      const isItself = dx * dx + dz * dz < 1;
-      if (isItself || !isSameLevel(this.position, o)) continue;
-      const ahead = dx * dir.x + dz * dir.z;
-      const lateral = Math.abs(dx * dir.z - dz * dir.x);
-      if (ahead > 0.5 && ahead < 40 && lateral < 1.7) block = Math.min(block, ahead - 2.4);
-    }
+    block = Math.min(block, this.personAhead(route, world) - PERSON_FRONT_M);
     const isObstacleNearer = block < stopBlock;
     if (isObstacleNearer) this.looked.blockBy = "obstacle";
     return block;
+  }
+
+  /**
+   * How far on (m from the car's centre) the first person stands or walks in the way its body goes over:
+   * within PERSON_BESIDE_M of its path over the next PERSON_LOOK_M, or straight ahead of where it points
+   * for the first few metres (a car off its path goes there first).
+   * Why the path and not only straight ahead, as before (2026-12): past a bend the first is somewhere else;
+   * someone there came into the look only once the car had turned toward them, 3–8 m off at 25 km/h, and
+   * was run into (西新宿 35.6918,139.6831, three times in 20 runs). And one straight ahead beyond the
+   * bend, on the pavement, held it for nothing.
+   */
+  private personAhead(route: Route, world: DriveWorld): number {
+    const here = this.position;
+    const near = world.obstacles.filter((o) => {
+      const d = Math.hypot(o.x - here.x, o.z - here.z);
+      return d > 1 && d < PERSON_LOOK_M + PERSON_BESIDE_M && isSameLevel(here, o);
+    });
+    if (near.length === 0) return Infinity;
+    let first = Infinity;
+    const dir = this.heading();
+    for (const o of near) {
+      const dx = o.x - here.x;
+      const dz = o.z - here.z;
+      const ahead = dx * dir.x + dz * dir.z;
+      const isBefore = Math.abs(dx * dir.z - dz * dir.x) < PERSON_BESIDE_M;
+      if (isBefore && ahead > 0.5 && ahead < PERSON_STRAIGHT_M) first = Math.min(first, ahead);
+    }
+    const { points, cum } = route;
+    const end = Math.min(route.length, this.at + PERSON_LOOK_M);
+    let i = 1;
+    while (i < points.length - 1 && cum[i] <= this.at) i++;
+    for (; i < points.length && cum[i - 1] < end; i++) {
+      const a = points[i - 1];
+      const ex = points[i].x - a.x;
+      const ez = points[i].z - a.z;
+      const long = Math.hypot(ex, ez);
+      if (long < 1e-6) continue;
+      for (const o of near) {
+        const dx = o.x - a.x;
+        const dz = o.z - a.z;
+        const t = Math.max(0, Math.min(long, (dx * ex + dz * ez) / long));
+        const isInWay = Math.hypot(dx - (ex / long) * t, dz - (ez / long) * t) < PERSON_BESIDE_M;
+        const ahead = cum[i - 1] + t - this.at;
+        if (isInWay && ahead > 0.5 && ahead < PERSON_LOOK_M) first = Math.min(first, ahead);
+      }
+    }
+    return first;
   }
 
   /**
@@ -1360,9 +1542,10 @@ export class AutoDriver {
       this.crosswalks(dt, route, world, vehicles),
     );
     const merge = this.merge(route, world);
-    this.looked.junction = junction;
+    const mouth = this.singleFileCap(route, world);
+    this.looked.junction = Math.min(junction, mouth);
     this.looked.merge = merge;
-    cap = Math.min(cap, junction, merge);
+    cap = Math.min(cap, junction, merge, mouth);
     // Road users on this street (not on one alongside, within the 12 m the look takes in).
     const width = route.steps[this.stepIndex(route)].seg.line.width;
     const onStreet = seen.filter((s) => Math.abs(s.lateral) < width);
@@ -1892,10 +2075,15 @@ export class AutoDriver {
       const waitAt = Math.min(j.at - 1, curve ? curve.from + 1 : j.at - j.half);
       const isBeforeTurn = front < waitAt + 0.5;
       const isToYield =
-        isRight && isBeforeTurn && (this.oncoming(j, world).length > 0 || this.acrossTurn(route, j, world));
+        isRight &&
+        isBeforeTurn &&
+        (this.oncoming(route, j, waitAt, world).length > 0 || this.acrossTurn(route, j, world));
       if (isToYield) stopBefore(waitAt);
       if (j.signalled) continue;
-      const isEntered = front > j.at - j.half;
+      // Standing short of the way across, it has not gone in yet, box or no box: it waited there for the
+      // single-file street beyond (singleFileCap), and set off across a car from its left (西新宿).
+      const isShortOfIt = Math.abs(this.speed) < 0.5 && front < j.at - 1;
+      const isEntered = front > j.at - j.half && !isShortOfIt;
       if (isEntered) continue;
       const yieldTo = this.crossing(j, world, false);
       if (yieldTo.priority)
@@ -1906,6 +2094,47 @@ export class AutoDriver {
       if (yieldTo.must) stopBefore(j.at - j.half);
     }
     return cap;
+  }
+
+  /**
+   * The speed that stops it at the mouth of a single-file street (singleFile.ts) with a car in it, or
+   * going first into it, the other way; free, it claims the street for its own way, and the traffic waits.
+   * In one already, it waits at its end for the next as the traffic does (isWaitingInsideSafe). An emergency vehicle claims and does not wait (第41条の2:
+   * the others keep out of its way).
+   * Why here and not left to the car in front (第26条): that look sees a car coming only as something in
+   * its lane once both are in, and on 4.3 m neither can go by (西新宿, 2026-12: it stood there for good).
+   */
+  private singleFileCap(route: Route, world: DriveWorld): number {
+    const book = world.singleFile;
+    if (!book || book.runs.size === 0) return Infinity;
+    const k = this.stepIndex(route);
+    const here = route.steps[k].seg;
+    // Not the whole route: `wants` says what a car backing out has to leave free, and it was to clear
+    // streets kilometres on, which no way back reaches.
+    const isNear = (i: number) => route.stepStart[i] - this.at < SINGLE_FILE_WANTS_M;
+    let last = k + 1;
+    while (last < route.steps.length && isNear(last)) last++;
+    const steps = route.steps.slice(k + 1, last);
+    const toEnd = (route.stepStart[k + 1] ?? route.length) - this.at;
+    const v2 = this.speed * this.speed;
+    const stopAt = stepSingleFile(this.singleFile, runEntries(book.runs, here, toEnd, steps), {
+      reach: Math.max(SINGLE_FILE_LOOK_M, OWN_HALF + v2 / (2 * SINGLE_FILE_SLOWING) + 10),
+      now: book.now(),
+      isGoingOn: (joined) => {
+        if (world.isEmergency) return true;
+        const run = here.oneway === 0 ? book.runs.get(here) : undefined;
+        if (!run) return false;
+        const inside = { run, heading: headingIn(run, here, route.steps[k].dir) };
+        return !book.isWaitingInsideSafe(this.singleFile, inside, joined);
+      },
+      isOpposed: (run, heading, since) => book.isOpposed(this.singleFile, run, heading, since),
+      lineAt: ({ step }) => waitLine(world.graph, here, toEnd, steps, step, 2 * OWN_HALF + BOX_SHORT_M),
+      // Only past what its brakes can do: easing down to the line it is always nearer than at ease.
+      isCommitted: (line) => line - OWN_HALF < v2 / (2 * BRAKE) - 0.5,
+    });
+    if (stopAt === null) return Infinity;
+    const d = stopAt - BOX_SHORT_M - OWN_HALF;
+    return Math.sqrt(2 * SINGLE_FILE_SLOWING * Math.max(0, d));
   }
 
   /** The speed that keeps to 第38条 at the crosswalks ahead (crosswalkKeeper.ts). */
@@ -1955,8 +2184,20 @@ export class AutoDriver {
     );
   }
 
-  /** Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). */
-  private oncoming(j: JunctionAhead, world: DriveWorld): DriveObstacle[] {
+  /**
+   * Oncoming vehicles that will reach (or are in) junction `j` before the turn is over (第37条): within
+   * YIELD_TIME, or as long as the car takes from where it waits (`waitAt`, its front) until its rear is
+   * off the oncoming half of the road. Why not YIELD_TIME alone: over the 20 m of a 40 m road it takes
+   * about 8 s, and a truck 6 s away ran into its side (西新宿, 2026-12).
+   * One standing with its rear past the street turned into has gone by, wherever the box ends. Why: on
+   * that road the box is ±20 m, and a car standing between two mouths 10.6 m apart, waiting to turn into
+   * the other, kept the car from turning in behind it for good.
+   */
+  private oncoming(route: Route, j: JunctionAhead, waitAt: number, world: DriveWorld): DriveObstacle[] {
+    const crossing = j.at + j.inSeg.line.width / 2 + 2 * OWN_HALF - waitAt;
+    const yieldS = Math.min(YIELD_MOST, Math.max(YIELD_TIME, crossing / TURN_SPEED));
+    const into = route.steps[route.stepStart.findIndex((d) => Math.abs(d - j.at) < 1)]?.seg;
+    const mouthHalf = into ? into.line.width / 2 : j.half;
     return (world.vehicles ?? []).filter((o) => {
       if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
@@ -1969,7 +2210,9 @@ export class AutoDriver {
       const across = Math.abs(dx * hz - dz * hx);
       const isOnStreet = across < j.inSeg.line.width / 2 + 2;
       const v = Math.max(0, o.speed ?? 0);
-      const isComing = toNode > -j.half && (toNode < j.half + 2 || (v > 0.5 && toNode / v < YIELD_TIME));
+      // Only one that stands: creeping on past the mouth it may still be in the turn's way.
+      const past = v < 0.5 ? Math.min(j.half, mouthHalf + (o.halfLength ?? 2.25)) : j.half;
+      const isComing = toNode > -past && (toNode < j.half + 2 || (v > 0.5 && toNode / v < yieldS));
       return isOnStreet && isComing && toNode < 80;
     });
   }
@@ -1978,7 +2221,10 @@ export class AutoDriver {
    * Crossing traffic at an unsignalled junction (第36条): whether the crossing road has priority over
    * ours (a centre line — GSI 5.5 m and wider — against none, or clearly wider: 1.5×), and whether a
    * vehicle with the right of way is close enough in time that we must let it by. `all`: let every
-   * crossing vehicle by (after a 一時停止, 第43条).
+   * crossing vehicle by (after a 一時停止, 第43条). Coming out of a single-file street, not one that has
+   * stood there for STOOD_BY_S: it waits for this car to come out (西新宿, 2026-12: a patrol and the car
+   * waiting for it stood there for good). Why only there: elsewhere it stands for a light or a queue, and
+   * may set off as this car goes in.
    */
   private crossing(j: JunctionAhead, world: DriveWorld, all: boolean): { priority: boolean; must: boolean } {
     const ours = j.inSeg.line.width;
@@ -1986,12 +2232,14 @@ export class AutoDriver {
     const isOursPriority = ours >= 5.5 && widest < 5.5;
     const priority = !isOursPriority && ((widest >= 5.5 && ours < 5.5) || widest >= ours * 1.5);
     const left = leftOf(j.inDir, 1);
+    const isFromNarrow = world.singleFile?.runs.has(j.inSeg) === true;
     const must = (world.vehicles ?? []).some((o) => {
       if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
       const hz = Math.cos(o.heading);
       const isCrossing = Math.abs(hx * j.inDir.x + hz * j.inDir.z) < 0.7;
-      if (!isCrossing) return false;
+      const isWaitingForUs = isFromNarrow && o.key !== undefined && (this.stood.get(o.key) ?? 0) > STOOD_BY_S;
+      if (!isCrossing || isWaitingForUs) return false;
       const dx = j.pos.x - o.position.x;
       const dz = j.pos.z - o.position.z;
       const toNode = dx * hx + dz * hz;
@@ -2089,8 +2337,11 @@ export class AutoDriver {
    * crossing is over (施行令 第21条: 進路変更が終わるまで). The lanes are counted as main.ts counts
    * them (laneOfOffset on the street under the path, from its left edge line), on the step the car
    * is on: a lane index of the plan is no lane line (2 → 4 lanes at 浜崎橋 JCT keep the index 0 and
-   * move a lane). Null where a turn, a merge or a diverge lies in the window: they have their own
+   * move a lane). Null where a turn, a merge or a diverge lies ahead in the window: they have their own
    * 合図 (the curve, the 30 m, the merge's), and the lanes on either side of them are not one road's.
+   * A turn behind cuts the window at the end of its curve. Why not null for it too (as before): out of a
+   * right turn into the lane by the centre line of a 3-lane road the path eases back to the left lane
+   * at once and crosses the first lane line 19 m on, and that went unsignalled (丸の内二丁目, 2026-12).
    * Why not the gap between the car and its target alone: the target is the path's eased offset,
    * which the car keeps up with, so a planned change never opened a gap and went unsignalled.
    */
@@ -2098,6 +2349,7 @@ export class AutoDriver {
     let from = Math.max(0, this.at - LANE_CROSSING_M);
     let to = Math.min(route.length, this.at + Math.max(SIGNAL_BEFORE, 3 * Math.abs(this.speed)));
     const isIn = (at: number) => at > from && at < to;
+    for (const c of route.corners) if (c.to <= this.at) from = Math.max(from, c.to + 0.5);
     const isTurnInWindow =
       route.corners.some((c) => c.to > from && c.from < to) ||
       route.maneuvers.some((m) => m.turn !== "straight" && isIn(m.at));
@@ -2160,16 +2412,10 @@ export class AutoDriver {
     // farther round it than 0.8 of its radius.
     const nearest = this.pass?.phase === "out" ? 3.5 : 5;
     let lookahead = Math.min(18, Math.max(nearest, 4.5 + 0.55 * Math.abs(this.speed)));
-    const tight = route.corners.find(
-      (c) =>
-        (c.kind === "left" || c.kind === "right") &&
-        c.radius < TIGHT_TURN_RADIUS &&
-        c.radius >= TIGHT_TURN_LEAST &&
-        c.to > this.at &&
-        c.from - this.at < lookahead,
-    );
+    const tight = route.corners.find((c) => isTightTurn(c) && c.to > this.at && c.from - this.at < lookahead);
     if (tight) {
-      const round = Math.max(0, tight.from - this.at) + 0.8 * tight.radius;
+      const share = tight.isNarrow ? NARROW_LOOK_SHARE : 0.8;
+      const round = Math.max(0, tight.from - this.at) + share * tight.radius;
       lookahead = Math.min(lookahead, Math.max(TIGHT_LOOK_MIN, round));
     }
     const kept = plan.corner
@@ -2185,7 +2431,7 @@ export class AutoDriver {
     const target =
       isHeldBeside && this.lateral !== null
         ? Math.min(line + this.riderShift, this.lateral)
-        : line + this.riderShift;
+        : line + this.riderShift + this.wallShift;
     this.lateral ??= target;
     // Fast enough to keep up with the plan's own easing (1 m per 10 m travelled); on a curve the
     // planned offset is only interpolated between two streets, so the car simply follows the curve.
@@ -2230,6 +2476,54 @@ export class AutoDriver {
     const curvature = (2 * left) / Math.max(1, dx * dx + dz * dz);
     const angle = Math.atan(curvature * WHEELBASE);
     return Math.max(-1, Math.min(1, angle / steerLimit(this.speed)));
+  }
+
+  /**
+   * On a narrow street, where a wall or a pole stands in the way the car would go over (PLATEAU's
+   * buildings do not always keep off GSI's 4.3 m streets): how far beside its path the car goes there
+   * (wallShift, eased in and out), and the speed to go by at (m/s; Infinity: nothing in the way).
+   * Asked once for each metre of the path, WALL_AHEAD_M before the car is there, of the same query of the
+   * body the manoeuvres use (DriveWorld.isClear). Not in the turns: their curve is laid clear of the
+   * corners (drivePath.ts narrowSwing).
+   */
+  private lookAtWalls(route: Route, world: DriveWorld, dt: number): number {
+    const { walls } = this;
+    if (walls.route !== route) Object.assign(walls, { route, upTo: this.at, past: [] });
+    const isNarrow = (seg: Segment) => seg.line.width < WALL_STREET_M && isOnGround(seg.line);
+    const end = Math.min(route.length - 1, this.at + WALL_AHEAD_M);
+    for (let d = Math.max(walls.upTo + 1, this.at + 1); world.isClear && d <= end; d += 1) {
+      walls.upTo = d;
+      const isTurning = route.corners.some((c) => c.kind !== "bend" && c.from <= d && d <= c.to);
+      if (isTurning || !isNarrow(route.steps[this.stepAt(route, d)].seg)) continue;
+      const shift = this.clearBeside(route, world.isClear, d);
+      if (shift !== 0) walls.past.push({ at: d, shift });
+    }
+    walls.past = walls.past.filter((w) => w.at > this.at - WALL_BEHIND_M);
+    const near = walls.past.filter((w) => w.at < this.at + WALL_SWING_M);
+    const widest = near.reduce((most, w) => (Math.abs(w.shift) > Math.abs(most) ? w.shift : most), 0);
+    const step = Math.max(0.5, Math.abs(this.speed) * 0.12) * dt;
+    this.wallShift += Math.max(-step, Math.min(step, widest - this.wallShift));
+    const first = walls.past[0];
+    if (!first) return Infinity;
+    const toIt = Math.max(0, first.at - WALL_SWING_M / 2 - this.at);
+    return Math.sqrt(TURN_SPEED * TURN_SPEED + 2 * SLOWING_MPS2 * toIt);
+  }
+
+  /** The least shift beside the path (m, + left) with the car's body clear at route distance `d`; 0: none needed, or none found. */
+  private clearBeside(route: Route, isClear: NonNullable<DriveWorld["isClear"]>, d: number): number {
+    const p = this.pathAt(route, d);
+    const way = this.pathAt(route, d + 1).sub(this.pathAt(route, d - 1));
+    if (way.setY(0).lengthSq() < 1e-6) return 0;
+    way.normalize();
+    const yaw = Math.atan2(way.x, way.z);
+    const isFree = (shift: number) => {
+      const q = leftOf(way, shift).add(p);
+      return isClear(q.x, q.z, yaw);
+    };
+    if (isFree(0)) return 0;
+    for (let m = WALL_STEP_M; m <= WALL_MOST_M; m += WALL_STEP_M)
+      for (const side of [1, -1]) if (isFree(side * m)) return side * m;
+    return 0;
   }
 
   /**
