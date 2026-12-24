@@ -872,7 +872,12 @@ struct Input {
                 game.action(action);
             buttons |= mask;
         };
-        edge("buttonA", 1, game.playing() ? Action::Door : Action::Accept);
+        // The stop's talk at the window answers A with its first choice (padProfile.ts maps a button to
+        // Enter): why not the door there, it is refused while the police are dealing with the car, and
+        // without a keyboard the stop would wait at the knock for good.
+        const bool talking = game.playing() && game.police.dialogue();
+        const bool doorButton = game.playing() && !talking;
+        edge("buttonA", 1, doorButton ? Action::Door : Action::Accept);
         edge("buttonB", 2, game.playing() ? Action::Camera : Action::Back);
         edge("buttonY", 4, Action::Pilot);
         edge("buttonX", 8, Action::Nav);

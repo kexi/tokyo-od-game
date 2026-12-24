@@ -13,6 +13,7 @@ import {
 import { CAR_RIDE_HEIGHT } from "../physics/carBody";
 import { ADULT_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
+import type { SingleFileUser } from "../world/singleFile";
 import type { RoadGraph, Segment } from "../world/roads";
 import { laneCentreOffset } from "../world/laneChange";
 import { AutoDriver, type DriveWorld } from "./autoDriver";
@@ -83,6 +84,11 @@ export class RoboTaxi {
       if (m.name === "Vacancy") this.vacancy = m;
     });
     this.setDisplay("迎車");
+  }
+
+  /** What it holds of the single-file streets ahead (AutoDriver.singleFile), for the traffic to count. */
+  get singleFile(): SingleFileUser {
+    return this.driver.singleFile;
   }
 
   get position(): Vector3 {
