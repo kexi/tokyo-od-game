@@ -2679,7 +2679,7 @@
           "const": "info"
         },
         "reason": {
-          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned, nor on a road off the ground its own road ahead (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
           "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
         }
       },
