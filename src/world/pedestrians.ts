@@ -1338,12 +1338,15 @@ export class Pedestrians {
       const isPutRound = nx !== stepX || nz !== stepZ;
       const facing = isPutRound ? Math.atan2(nx - pos.x, nz - pos.z) : Math.atan2(dx, dz);
       // Only a crossing leg may step onto the carriageway; anyone else stops at the kerb (and, if
-      // that goes on, picks a walking line on their own side again).
+      // that goes on, takes a walking line on their own side back the way they came). Why back: joined
+      // again as anyone joins (attach), most took the line that had led them there, and stood at that
+      // kerb for good (minutes, 西新宿, 2026-12).
       const isStepOff = !step.crossing && network.isRoadway(nx, nz) && !network.isRoadway(pos.x, pos.z);
       if (isStepOff) {
         p.blocked += dt;
         if (p.blocked > 1.5) {
-          p.walk = null;
+          p.walk = network.attachBack(pos, p.profile.id, p.heading);
+          p.heading += Math.PI;
           p.blocked = 0;
         }
       } else if (gap > 0.02) {
