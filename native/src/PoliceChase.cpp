@@ -1,7 +1,6 @@
 // 警察 (item ③): the pursuit after a violation a unit saw, its 緊急配備 and radio, how it ends and the driver
 // identified after a getaway (src/game/pursuitDirector.ts with main.ts book, startPursuit and the units'
-// events of updatePatrol). The roadside scene is B7's: until then a stop holds the car SHOT_PATROL_S, says
-// what the case comes to and tickets it (knowledge/mac-police.md).
+// events of updatePatrol). The stop begins here; its scene is PoliceStop.cpp's (knowledge/mac-police.md).
 #include "Game.hpp"
 #include "ParkingLaw.hpp"
 #include <algorithm>
@@ -41,21 +40,6 @@ const char* escapedKey(Police::Kind kind) {
         return text::notify_escaped_patrol;
     }
 }
-const char* issueName(pursuit::Issue issue) {
-    switch (issue) {
-    case pursuit::Issue::junction:
-        return "junction";
-    case pursuit::Issue::crossing:
-        return "crossing";
-    case pursuit::Issue::noStopping:
-        return "noStopping";
-    case pursuit::Issue::notAtKerb:
-        return "notAtKerb";
-    case pursuit::Issue::rightLane:
-        return "rightLane";
-    }
-    return "junction";
-}
 // pursuitLaw.ts 危険運転致傷 by `item` (4 or 10) for an injury of `injuryPoints` 付加点数 (traffic.ts
 // dangerousInjuryViolation): the 特定違反行為 points, the label and the article from traffic.ts.
 Ticket dangerousTicket(int item, int injuryPoints) {
@@ -70,34 +54,18 @@ Ticket dangerousTicket(int item, int injuryPoints) {
     ticket.criminal = true;
     return ticket;
 }
-// main.ts stopSite: where the car stands, for the officer's judging of the stop (trafficStop.ts).
-pursuit::StopSite stopSite(const Game& game) {
-    const auto& graph = game.city->graph;
-    const auto& car = game.driver.car;
-    const auto m = graph.locate(car.p, STOP_SITE_REACH_M, heading(car.yaw), car.height);
-    if (!m)
-        return {};
-    const auto& road = graph.roads[size_t(m.step.edge)];
-    const auto near = noStoppingAt(*game.city, m, game.ruleClock());
-    // The carriageway's left edge for the way the car goes, less the car's half width (the Web's 0.92 m).
-    const float kerbGap = std::max(0.f, road.laneSpan() * .5f - m.side - body::OWN_WIDTH_HALF);
-    const float leftLane = road.laneOffset(m.step.sign, 0) - road.laneWidth(m.step.sign) * .5f;
-    const bool rightLane = road.lanes(m.step.sign) >= 2 && m.side < leftLane;
-    return {near.junction, near.crossing, near.posted, kerbGap, rightLane};
+Json idsOf(const vector<int>& ids) {
+    return Json(ids);
 }
-// An officer's line from the loudspeaker of the car at `from` (main.ts officerSay): its loudness falls off
-// as spatialAudio.ts loudnessAt has it, the cabin's insulation left out (the Mac has no cabin acoustics).
-Speech loudspeaker(const Game& game, Point from, std::string_view line) {
+} // namespace
+
+Speech Police::loudspeaker(const Game& game, Point from, std::string_view line) {
     const float d = distance(from, game.driver.car.p);
     const float near = std::max(d, LOUDSPEAKER_ref) - LOUDSPEAKER_ref;
     const float gain = LOUDSPEAKER_ref / (LOUDSPEAKER_ref + LOUDSPEAKER_rolloff * near);
     const float volume = d > LOUDSPEAKER_range ? 0.f : std::min(1.f, gain * SPEECH_FALLBACK_boost);
     return {string(line), volume, SPEECH_FALLBACK_rate, SPEECH_FALLBACK_pitch};
 }
-Json idsOf(const vector<int>& ids) {
-    return Json(ids);
-}
-} // namespace
 
 const char* Police::name(pursuit::End end) {
     switch (end) {
@@ -140,7 +108,8 @@ const char* Police::name(pursuit::Disposal disposal) {
 bool Police::enforcing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
-    // The Mac has no ticket dialog, arrest screen nor ひき逃げ chase yet (B7–B9): those stay false.
+    // The ticket of the stop is part of the stop (it waits for it); the Mac has no arrest screen nor ひき逃げ
+    // chase yet (B8, B9): those stay false.
     return pursuit::isEnforcing({engaged, chase || stop || identify, false, false, false});
 }
 bool Police::dealing() const {
@@ -314,10 +283,12 @@ void Police::startPursuit(Game& game, Unit& unit) {
     }
     unit.managed = true;
     unit.target = game.driver.car.p;
+    unit.targetLayer = game.driver.layer;
     Chase fresh;
     fresh.lead = unit.car;
     fresh.unitIds = {unit.car};
     fresh.lastSeen = game.driver.car.p;
+    fresh.lastSeenLayer = game.driver.layer;
     fresh.article67 = std::ranges::any_of(ids, [&](int id) {
         const auto* t = game.ticket(id);
         return t && t->kind == law::Kind::unlicensed;
@@ -367,6 +338,15 @@ void Police::direct(Game& game, float dt) {
             startPursuit(game, unit);
         else if (calls && unit.managed)
             callout(game, unit);
+    }
+    // pursuitDirector.ts update: one at a time, a pursuit never runs beside a stop (finish ends it before
+    // one begins, and startPursuit joins none while a stop is on: this guards the order, as the Web's).
+    const bool overlapping = chase && stop;
+    if (overlapping) {
+        const TraceResume scope(chase->span);
+        log("pursuit_overlap", {{"stop", true}});
+        chase.reset();
+        guide.clear();
     }
     // pursuitDirector.ts update: the helicopter flies whatever else is on, off after the pursuit too.
     updateHeli(game, dt);
@@ -421,10 +401,14 @@ void Police::updateChase(Game& game, float dt) {
         c.heliSees = heli.state == pursuit::HeliState::orbit && heliSight(game, heli.position);
     }
     c.inSight = nearest < LOST_M || c.heliSees;
-    if (c.inSight)
+    if (c.inSight) {
         c.lastSeen = car;
-    for (const int id : c.unitIds)
+        c.lastSeenLayer = game.driver.layer;
+    }
+    for (const int id : c.unitIds) {
         unit(id)->target = c.lastSeen;
+        unit(id)->targetLayer = c.lastSeenLayer;
+    }
     const float kmh = game.driver.speed * 3.6f;
     pursuit::Input input;
     input.dt = dt;
@@ -462,6 +446,7 @@ void Police::updateChase(Game& game, float dt) {
             return;
         }
     }
+    updateGuide(game);
     updateRadio(game);
 }
 
@@ -481,6 +466,7 @@ void Police::onStage(Game& game, int stage) {
     const auto* lead = unit(chase->lead);
     const vector<int> seen = lead ? lead->seen : vector<int>{};
     const Point target = chase->lastSeen;
+    const int targetLayer = chase->lastSeenLayer;
     const auto user = game.trafficPlayer();
     const World world{*game.city, game.traffic, user, game.seconds};
     int called = 0;
@@ -491,7 +477,7 @@ void Police::onStage(Game& game, int stage) {
             continue;
         auto& backup = *unit(*id);
         backup.seen = seen;
-        join(game.traffic, backup, target, game.seconds);
+        join(game.traffic, backup, target, targetLayer, game.seconds);
         chase->unitIds.push_back(*id);
         ++called;
     }
@@ -502,11 +488,12 @@ void Police::onStage(Game& game, int stage) {
     log("pursuit_stage", {{"pursuitStage", stage}, {"backupUnits", called}});
 }
 
-void Police::join(Traffic& traffic, Unit& unit, Point target, float now) {
+void Police::join(Traffic& traffic, Unit& unit, Point target, int targetLayer, float now) {
     unit.state = State::pursuing;
     unit.managed = true;
     unit.releasedAt.reset();
     unit.target = target;
+    unit.targetLayer = targetLayer;
     unit.lightsAt = now;
     unit.lastCallout = now;
     // The cruise spawnPatrol gave it is dropped (driver.cancelPlanning): the pursuing branch of update plans
@@ -611,6 +598,7 @@ void Police::finish(Game& game, pursuit::End end) {
     Chase c = std::move(*chase);
     chase.reset();
     lastEnd = end;
+    guide.clear();
     const bool fled = c.esc.fleeing;
     {
         const TraceResume scope(c.span);
@@ -660,6 +648,7 @@ void Police::giveUp(Traffic& traffic, Unit& unit) {
     unit.seen.clear();
     unit.managed = false;
     unit.target.reset();
+    unit.targetLayer = 0;
     unit.state = State::cruising;
     // A street to patrol to from where it is (policePatrol.ts cruise), drawn by the next update.
     unit.cruiseTarget.reset();
@@ -716,8 +705,11 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
             spot = at;
     }
     if (spot && car) {
-        // pursuitDirector.ts placeAt: put down there facing the car's way, standing.
-        const auto m = game.city->graph.locate(*spot, 10, back, player.height);
+        // pursuitDirector.ts placeAt: put down there facing the car's way, standing. On the road at the
+        // car's height on its layer (Game::environmentUpdate's lookup). Why not the Web's groundAt (the
+        // ground) or locate's street first: on a deck over a street the patrol car stood on the street under
+        // it, and the patrol car's shot showed the deck's pavement only (knowledge/mac-police.md).
+        const auto m = game.city->graph.locate(*spot, 10, back, player.height, false, game.driver.layer);
         const auto& road = m ? &game.city->graph.roads[size_t(m.step.edge)] : nullptr;
         car->pose.p = *spot;
         car->pose.yaw = player.yaw;
@@ -732,6 +724,7 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
             hold(game.traffic, *u, now);
     Stop fresh;
     fresh.unit = near->car;
+    fresh.rider = near->kind == Kind::shirobai;
     fresh.end = end;
     fresh.fled = fled;
     fresh.stage = stage;
@@ -750,18 +743,20 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
     const auto cases = caseOf(game, fresh.records);
     fresh.disposal = pursuit::decideDisposal(cases, fled, pursuit::isCaught(end));
     pursuit::PullOverInput judged;
-    judged.site = stopSite(game);
+    judged.site = stopSite(*game.city, game.driver.car, game.ruleClock());
     // pursuitDirector.ts beginStop: the left indicator within SIGNALLED_WITHIN_MS before the stop.
     judged.signalled = now - game.indicatorSeen[0] < SIGNALLED_WITHIN_MS / 1000;
     judged.hazards = game.driver.hazards;
     judged.secondsToStop = float(elapsed);
     judged.end = end;
     fresh.verdict = pursuit::judgePullOver(judged);
+    fresh.steps = pursuit::dialogueSteps(fresh.disposal, clipOf(game, fresh.records).has_value(), unlicensed);
+    fresh.shot = Shot::patrol;
     if (car)
         game.speak(loudspeaker(game, car->pose.p, fled ? text::police_callStayFled : text::police_callStay));
     auto issues = Json::array();
     for (const auto issue : fresh.verdict.issues)
-        issues.push_back(issueName(issue));
+        issues.push_back(name(issue));
     {
         const TraceResume scope(fresh.span);
         log("stop_begin", {{"pursuitEnd", name(end)},
@@ -771,78 +766,6 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
                            {"ticketIds", idsOf(fresh.records)}});
     }
     stop = std::move(fresh);
-}
-
-void Police::updateStop(Game& game, float dt) {
-    auto& s = *stop;
-    s.t += dt;
-    // B7 walks the officer up and talks at the window; until then the patrol shot's length, then the
-    // disposal's line (trafficStop.ts dialogueSteps' dispose step) and the ticket.
-    if (s.t < SHOT_PATROL_S)
-        return;
-    const bool unlicensed = std::ranges::any_of(s.records, [&](int id) {
-        const auto* t = game.ticket(id);
-        return t && t->kind == law::Kind::unlicensed;
-    });
-    const auto steps = pursuit::dialogueSteps(s.disposal, false, unlicensed);
-    const auto dispose = std::ranges::find(steps, pursuit::StepId::dispose, &pursuit::DialogueStep::id);
-    // pursuitDirector.ts showStep and lineParams: the stricter red line after a flight, the charges named.
-    const bool redFled = s.disposal == pursuit::Disposal::red && s.fled;
-    const std::string_view said = redFled                  ? text::stop_line_redFled
-                                  : dispose != steps.end() ? text::of(dispose->line)
-                                                           : text::stop_line_blue;
-    string charges, list;
-    int listed = 0, named = 0;
-    for (const int id : s.records) {
-        const auto* t = game.ticket(id);
-        if (!t || t->absorbedBy)
-            continue;
-        if (listed < STOP_LINE_MAX_offences)
-            list +=
-                (listed++ ? STOP_LINE_JOIN_offences : "") +
-                pursuit::text::fill(text::stop_offenceItem, {{"label", t->name}, {"article", t->article}});
-        if (t->criminal && named < STOP_LINE_MAX_charges)
-            charges += (named++ ? STOP_LINE_JOIN_charges : "") + t->name;
-    }
-    const char* speaker = s.unit && unit(s.unit) && unit(s.unit)->kind == Kind::shirobai
-                              ? text::stop_speaker_rider
-                              : text::stop_speaker_officer;
-    // pursuitDirector.ts lineParams: where the first record was booked, else where the car is.
-    const auto* first = s.records.empty() ? nullptr : game.ticket(s.records.front());
-    const string place = first && !first->place.empty() ? first->place : game.address;
-    const string line = pursuit::text::fill(said, {{"list", list.empty() ? STOP_LINE_NONE : list},
-                                                   {"place", place},
-                                                   {"charges", charges.empty() ? list : charges}});
-    game.say(string(speaker) + "「" + line + "」", true, 6);
-    game.speak({line, 1, SPEECH_FALLBACK_rate, SPEECH_FALLBACK_pitch});
-    {
-        const TraceResume scope(s.span);
-        for (const int id : s.records) {
-            const auto* t = game.ticket(id);
-            if (t && t->status != Ticket::Status::Caught)
-                game.cite(id, Ticket::Detector::Patrol);
-        }
-        log("stop_ticket", {{"disposal", name(s.disposal)},
-                            {"ticketIds", idsOf(s.records)},
-                            {"totalPoints", game.record.points}});
-    }
-    endStop(game);
-}
-
-void Police::endStop(Game& game) {
-    const Stop s = std::move(*stop);
-    stop.reset();
-    {
-        const TraceResume scope(s.span);
-        log("stop_end", {{"disposal", name(s.disposal)}});
-    }
-    // Whatever way the stop ended, the 検問 is taken down (pursuitDirector.ts endStop).
-    checkpoint.reset();
-    // Every unit of it drives on, siren off (pursuitDirector.ts endStop: the managed ones and the stop's).
-    for (auto& u : units)
-        if (u.managed || u.car == s.unit)
-            release(game.traffic, u, game.seconds);
-    game.driver.hazards = false;
 }
 
 void Police::unitHit(Game& game, int id, const pursuit::UnitImpact& facts) {

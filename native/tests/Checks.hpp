@@ -7,6 +7,7 @@ struct Catalog;
 struct City;
 struct Assets;
 struct Materials;
+struct Game;
 } // namespace tokyo
 
 inline void require(bool condition, const char* what) {
@@ -27,6 +28,9 @@ void checkRainGlass();
 // 警察's pure rules: stages, the law, the stop, the story, sight and the helicopter, and the ledger of
 // Game (Pursuit.cpp).
 void checkPursuit(const tokyo::Catalog& catalog);
+// The roadside stop of `game` answered as a driver taking every first answer (Enter) would, the ticket
+// taken and the moment's replay left at once; whether it is over within `seconds` of play.
+bool answerStop(tokyo::Game& game, float seconds);
 // 警察's stage 3: the helicopter, the 検問 and its officer (PursuitScene.cpp), and their models.
 void checkStageThree(const tokyo::Catalog& catalog);
 void checkStageThreeModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
@@ -52,6 +56,9 @@ void checkGlassWiring(const tokyo::Catalog& catalog);
 // (--no-web-roads) draw different ones, and a comparison needs the same.
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
                      int firstTrip = 1, const std::filesystem::path& tripsFile = {});
+// Every 可搬式 unit of `days` game days on the saved surveys of every departure out of the lanes by
+// LANE_CLEAR (drive-tests --check-portable-lanes, PortableLanes.cpp).
+void checkPortableLanes(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int days);
 // The web's streets kept off the pavements, in the native cuttings, and the pilot on its own
 // level there (WebStreets.cpp).
 void checkWebStreets(const tokyo::Catalog& catalog);
