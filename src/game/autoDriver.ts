@@ -481,12 +481,41 @@ export function kerbLeft(
   dir: Vector3,
   max: number,
   isPavement: ((x: number, z: number) => boolean) | undefined,
+  /** Paving nearer than this is no kerb (keepLeftOffset: a median's). */
+  from = 0.5,
 ): number {
   if (!isPavement) return Infinity;
-  for (let d = 0.5; d <= max; d += 0.25) {
+  for (let d = from; d <= max; d += 0.25) {
     if (isPavement(p.x + dir.z * d, p.z - dir.x * d)) return d;
   }
   return Infinity;
+}
+
+/** A median starts this near the centreline (m), reaches no farther left of it, and has this much road beyond. */
+const MEDIAN_FROM_M = 1;
+const MEDIAN_REACH_M = 3;
+const MEDIAN_ROAD_M = 2.5;
+
+/**
+ * How far left of the centreline the paving of a median (中央分離帯) reaches at `p` (m; 0: none there).
+ * PLATEAU maps it with the pavements: paving at the centreline that ends within MEDIAN_REACH_M, with
+ * MEDIAN_ROAD_M of road open beyond it. Paving that goes on farther is the street's pavement.
+ */
+export function medianLeft(
+  p: Vector3,
+  dir: Vector3,
+  isPavement: ((x: number, z: number) => boolean) | undefined,
+): number {
+  if (!isPavement) return 0;
+  const isPaved = (d: number) => isPavement(p.x + dir.z * d, p.z - dir.x * d);
+  let start = 0;
+  while (start <= MEDIAN_FROM_M && !isPaved(start)) start += 0.25;
+  if (start > MEDIAN_FROM_M) return 0;
+  let end = start;
+  while (end <= MEDIAN_REACH_M && isPaved(end)) end += 0.25;
+  if (end > MEDIAN_REACH_M) return 0;
+  for (let d = end; d < end + MEDIAN_ROAD_M; d += 0.25) if (isPaved(d)) return 0;
+  return end;
 }
 
 /** Lateral offset (left of the centreline) to drive at, kept clear of the kerb. */
@@ -500,8 +529,12 @@ export function keepLeftOffset(
   // Without 車両通行帯 the rule is 左側寄り (第18条第1項), one-way or not.
   wanted = lanes > 1 ? laneCentre(seg, lane, lanes) : laneOffset(seg),
 ): number {
-  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement);
   const isTwoWay = seg.oneway === 0;
+  // Past a median: looked for from the centreline, its edge was the nearest paving, read as the kerb.
+  // On 日比谷通り's 25 m by 丸の内二丁目 (2026-12) the line went to 1 m off the centreline whatever the
+  // lane, and the car left its lane 4.5 m to the right, was brought back by a manoeuvre, and left again.
+  const median = isTwoWay ? medianLeft(p, dir, isPavement) : 0;
+  const kerb = kerbLeft(p, dir, seg.line.width / 2 + 1, isPavement, Math.max(0.5, median));
   // Two-way: stay left of the centreline even on a narrow carriageway.
   return Math.min(wanted, Math.max(isTwoWay ? 1 : -Infinity, kerb - KERB_CLEARANCE));
 }
