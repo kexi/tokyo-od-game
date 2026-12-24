@@ -498,6 +498,7 @@ void Game::setLive(Live live) {
 }
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
+    driver.routed = -1;
     // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
     // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
     police.cityChanged(traffic);

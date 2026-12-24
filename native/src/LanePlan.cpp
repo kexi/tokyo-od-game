@@ -98,6 +98,8 @@ struct Turning {
     float s;
     Turn turn;
     bool expressway;
+    // The turn is made at the junction after, and the route goes straight over this one.
+    bool isAnothers;
 };
 } // namespace
 
@@ -118,15 +120,33 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     }
     // Each turn at the end of the step that arrives at its node, in order along the route.
     vector<Turning> maneuvers;
+    // A junction gone straight over, judged as a turn only by the turn at another junction that follows
+    // within TURN_JUDGED_M of it (Turning::isAnothers).
+    const auto isAnothers = [&](const RouteTurn& turn) {
+        const bool isStraight = std::abs(turn.nodeDegrees) < law::slightDegrees;
+        return isStraight && std::any_of(turns.begin(), turns.end(), [&](const RouteTurn& next) {
+                   const bool follows = next.at > turn.at && next.at - turn.at <= law::turnJudgedM;
+                   return follows && std::abs(next.nodeDegrees) >= law::slightDegrees &&
+                          next.nodeDegrees * turn.degrees > 0;
+               });
+    };
     size_t searchFrom = 0;
     for (const auto& turn : turns) {
-        if (turn.turn == Turn::Straight)
+        // A left turn at the node undone by a right turn soon after is judged straight on, but is still made
+        // from the kerb lane: read as none, the right lane held along yellow lines up to it was not marked as
+        // one it cannot be made from (晴海通り, start 1 trip 53 of check-mac-trips' recorded list). The Web
+        // classifies by the streets at the node (navigation.ts classifyTurn). Why not a right turn so too:
+        // the 通行帯違反 check, which reads the turn as judged, would not take the right lane before it as
+        // 右折の準備.
+        const bool isUndoneLeft = turn.turn == Turn::Straight && turn.nodeDegrees >= law::turnDegrees;
+        const auto made = isUndoneLeft ? Turn::Left : turn.turn;
+        if (made == Turn::Straight)
             continue;
         for (size_t i = searchFrom; i + 1 < steps.size(); ++i) {
             const bool arrives = graph.roads[steps[i].edge].endNode(steps[i].sign) == turn.node;
             if (!arrives)
                 continue;
-            maneuvers.push_back({i, legEnd[i], turn.turn, turn.expressway});
+            maneuvers.push_back({i, legEnd[i], made, turn.expressway, isAnothers(turn)});
             searchFrom = i + 1;
             break;
         }
@@ -240,7 +260,15 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     for (size_t j = 0; j < n; ++j) {
         if (!samples[j].banned)
             continue;
-        const bool continued = !holds.empty() && holds.back().b + 1 == j && !turnAt[j - 1];
+        // Yellow lines that go on past a junction the route goes straight over are one stretch, held in one
+        // lane, though the turn after it is judged there too. As two, the second was entered in the lane a
+        // turn there would end in, the rightmost, and the route set off in the kerb lane moved across the
+        // lines (外堀通り at あおぎり通り, 13 m between the two nodes in the web's roads, start 0 trip 45 of
+        // check-mac-trips). Why not leave such a junction out of the turns altogether: the plan got ready for
+        // the turn after it that much later, and three of check-mac-trips' trips from 銀座四丁目 came out
+        // worse (one booked, one given up, one long on the right side of its street).
+        const bool isTurned = j > 0 && turnAt[j - 1] && !turnAt[j - 1]->isAnothers;
+        const bool continued = !holds.empty() && holds.back().b + 1 == j && !isTurned;
         if (continued)
             holds.back().b = j;
         else
@@ -272,7 +300,17 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         const auto& [in, inSign, out, outSign] = *joint;
         const float offset = laneOffsetAt(in, inSign, float(lane), drivingOffset(in, inSign));
         const Point p = in.end(inSign) + left(in.direction(inSign)) * offset;
-        const int onto = laneOf(out, outSign, dot(p - out.start(outSign), left(out.direction(outSign))));
+        const float side = dot(p - out.start(outSign), left(out.direction(outSign)));
+        // Where a divider opens in an avenue, its rightmost lane lies over our half of the divider and goes
+        // on as the rightmost lane beside it. Why not as over no lane: 玉川通り, whose four lanes go on
+        // yellow about an 8 m divider in the web's roads, was held in the rightmost lane for the 270 m past
+        // the lines up to a left turn, and turned left from it (start 4 trip 43 of check-mac-trips' recorded
+        // list).
+        const bool isOverDivider =
+            lane == in.lanes(inSign) - 1 && in.lanes(-inSign) > 0 && side >= 0 && side < out.median * .5f;
+        if (isOverDivider)
+            return out.lanes(outSign) - 1;
+        const int onto = laneOf(out, outSign, side);
         const bool over = onto >= 0 && onto < out.lanes(outSign);
         return over ? std::optional(onto) : std::nullopt;
     };
@@ -454,7 +492,10 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
         size_t zone = a;
         if (a > 0) {
             zone = 1;
-            while (zone < a && samples[zone].s < zoneFrom)
+            // Not the last point of the stretch before, which lies at `anchor` too: that one is held in its
+            // own lane up to the end of its line (日比谷通り, 18 m between two stretches whose lanes lie 3 m
+            // apart, crossed the line in the first one's last metre, start 0 trip 5 of check-mac-trips).
+            while (zone < a && (samples[zone].s < zoneFrom || samples[zone].banned))
                 ++zone;
         }
         // Turned into, the lane the curve reaches first: from the centre line after a right turn, from
@@ -568,7 +609,10 @@ LanePlan planLanes(const Graph& graph, const vector<Step>& steps, float start, f
     // that the curve goes on into that lane without crossing, though it is not the lane the plain plan wants
     // before the turn.
     for (size_t node = 1; node < n; ++node) {
-        if (!turnAt[node])
+        // Nor at a junction gone straight over before that turn (Turning::isAnothers): barred there, the
+        // route planned again could not go on past the turn either.
+        const bool isTurn = turnAt[node] && !turnAt[node]->isAnothers;
+        if (!isTurn)
             continue;
         const size_t j = node - 1;
         const int lane = laneAt(j);

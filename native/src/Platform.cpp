@@ -8,9 +8,11 @@
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"
+#include "WebRoads.hpp"
 #include <QuartzCore/QuartzCore.hpp>
 #include <chrono>
 #include <cstdlib>
+#include <iostream>
 #include <sstream>
 #include <thread>
 
@@ -85,10 +87,17 @@ struct Journey {
     // The pending region's, shared with the thread that loads it.
     std::shared_ptr<arrival::Progress> progress;
     float waitLive = 0, retry = 0;
+    // The tile whose web streets were last begun early (prepareStreets).
+    std::optional<Tile> prepared;
     // driven: the first screen after the title has gone, so only a warp brings one up again.
     bool online = false, warping = false, driven = false;
     // The moment the installed or pending region was built for: its timed regulations and weekday.
     Moment built{};
+    // When the pending region was asked for, and what the last one installed took: from there to being ready
+    // on this thread, and the installing itself (for measureDrive).
+    Clock::time_point askedAt{};
+    int installs = 0;
+    float askedMs = 0, installMs = 0;
     // The aerial photo on the ground: its 25 chunks round the eye and their fetches in the background. Apart
     // from the region, which is built again every few hundred metres, and from game.refresh, which builds
     // the traffic again too: a photo outlives both, and a switch of style rebuilds neither. After the
@@ -106,8 +115,9 @@ struct Journey {
                             [this](const ground::Snapshot& shot) { renderer.setGround(shot); }};
     // The layer's clock (Layer::retryAfter): the wall's, as the other fetches' retries are.
     Clock::time_point groundEpoch = Clock::now();
-    Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first)
-        : catalog(catalog), renderer(renderer), stream(catalog), region(std::move(first)),
+    Journey(const Catalog& catalog, Renderer& renderer, std::unique_ptr<Region> first,
+            const fs::path& folder = {})
+        : catalog(catalog), renderer(renderer), stream(catalog, folder), region(std::move(first)),
           game(catalog, region->city) {
         renderer.setScene(region->scene, std::move(region->upload));
     }
@@ -205,6 +215,7 @@ struct Journey {
     }
     void start(Point p, bool load) {
         request = p;
+        askedAt = Clock::now();
         online = load;
         built = game.moment();
         warping = bool(game.relocation);
@@ -288,9 +299,15 @@ struct Journey {
                         return;
                     }
                     retry = online && !ready->city.survey.online() ? 60.f : 0.f;
+                    const auto taken = Clock::now();
                     renderer.setScene(ready->scene, std::move(ready->upload));
+                    if (web::enabled())
+                        ready->city.graph.keepLights(game.city->graph);
                     game.changeCity(ready->city, warping);
                     region = std::move(ready);
+                    ++installs;
+                    askedMs = std::chrono::duration<float, std::milli>(taken - askedAt).count();
+                    installMs = std::chrono::duration<float, std::milli>(Clock::now() - taken).count();
                     // A ring that came while this region loaded and that it picked up is drawn already.
                     const auto& ground = region->scene.farGround;
                     const bool standsOnRing = ground && ground == stream.farHeld(region->city.center);
@@ -328,7 +345,32 @@ struct Journey {
             const auto lookAhead = loc + game.direction() * clamp(game.driver.speed * 3.f, 0.f, recentreLead);
             const auto p = game.relocation ? game.relocation->p : moving ? lookAhead : game.city->center;
             start(p, game.streaming());
+            return;
         }
+        prepareStreets(loc);
+    }
+    // Lays the web's streets of the z16 tile the next region will be round before it is asked for. Why: a
+    // new tile's take a second, and 7 to 13 s with the machine's load average over 20, where the wait for
+    // them (Stream.cpp awaitWeb) ran out and the town came up with the native streets.
+    void prepareStreets(Point loc) {
+        // The way at 50 km/h of some 12 s.
+        constexpr float early = 170, driving = 2;
+        const float left = recentreDistance - distance(loc, game.city->center);
+        const float speed = std::abs(game.driver.speed);
+        const bool isNear = left < early && speed > driving && game.streaming() && game.city->survey.online();
+        if (!isNear)
+            return;
+        // Where update() will centre it: straight ahead of where the car then is.
+        const float lead = std::min(speed * 3, recentreLead);
+        const auto& route = game.guide.route;
+        const float at = std::min(game.guide.along + left, route.length());
+        const auto ahead = route.empty() ? loc + game.direction() * (left + lead)
+                                         : route.sample(at) + route.tangent(at) * lead;
+        const auto tile = Tile::at(ahead);
+        if (prepared == tile)
+            return;
+        prepared = tile;
+        stream.prepareStreets(ahead);
     }
     // The photo round the eye (ground::Feed): every loading frame, the window's own clock. Not in update():
     // that returns early while a region is pending, every few hundred metres. With the fetches turned off
@@ -1351,6 +1393,149 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     persist(game, savePath);
     game.keepHistory(recordPath);
     send<void>(window.window, "orderOut:", Obj{});
+    return 0;
+}
+
+int measureDrive(const Catalog& catalog, float seconds, const fs::path& tiles) {
+    using Ms = std::chrono::duration<double, std::milli>;
+    const auto renderer = std::make_unique<Renderer>(catalog, RenderMode::Auto, true);
+    arrival::Progress progress;
+    Journey drive(catalog, *renderer,
+                  std::make_unique<Region>(catalog, *renderer, Point{}, Survey{}, Moment{}, progress), tiles);
+    auto& game = drive.game;
+    game.streamingOverride = true;
+    game.prefs.muted = true;
+    game.prefs.speech = false;
+    game.action(Action::Start);
+    Overlay ui;
+    Hud hud;
+    // The central starts, in a round: each leg is one to three kilometres of 銀座, 芝 and 丸の内.
+    constexpr std::array<int, 6> legs{1, 2, 8, 1, 0, 6};
+    size_t leg = 0;
+    int arrivals = 0, givenUp = 0, seen = 0;
+    float redraw = 0, still = 0, nextMemory = 0;
+    struct Shown {
+        double at, work, interval;
+    };
+    vector<Shown> frames;
+    struct Swap {
+        double at;
+        float asked, install;
+    };
+    vector<Swap> swaps;
+    uint64_t mostFootprint = 0, mostResident = 0;
+    const auto percentile = [](vector<double> list, double share) {
+        if (list.empty())
+            return 0.;
+        std::sort(list.begin(), list.end());
+        return list[size_t(double(list.size() - 1) * share)];
+    };
+    const auto spread = [&](const vector<double>& list) {
+        return Json{
+            {"median", percentile(list, .5)}, {"p99", percentile(list, .99)}, {"worst", percentile(list, 1)}};
+    };
+    const auto depart = [&] {
+        still = 0;
+        game.driver.belt = true;
+        game.guideTo(catalog.starts.at(size_t(legs[leg])));
+        game.action(Action::Pilot);
+    };
+    const auto print = [](const Json& row) { std::cout << row.dump() << std::endl; };
+    // The town has to be in before the clock starts.
+    while (!game.city->survey.online()) {
+        const auto pool = autoreleasePool();
+        drive.update(1.f / 60);
+        std::this_thread::sleep_for(5ms);
+    }
+    depart();
+    const auto began = Clock::now();
+    const auto clock = [&] { return std::chrono::duration<double>(Clock::now() - began).count(); };
+    drive.installs = 0;
+    auto last = Clock::now();
+    while (clock() < seconds) {
+        const auto pool = autoreleasePool();
+        const auto now = Clock::now();
+        const double interval = Ms(now - last).count();
+        const float dt = std::min(.1f, float(interval) * 1e-3f);
+        last = now;
+        const float before = game.dayDistance;
+        drive.update(dt);
+        game.update(dt);
+        redraw -= dt;
+        if (redraw <= 0) {
+            hud = renderer->hud(ui, game, fullHD.width, fullHD.height, true);
+            redraw = 1.f / 30;
+        }
+        const auto view = game.frame();
+        renderer->draw(drive.region->scene, *game.city, view, fullHD.width, fullHD.height, &hud, false);
+        frames.push_back({clock(), Ms(Clock::now() - now).count(), interval});
+        if (drive.installs != seen) {
+            seen = drive.installs;
+            swaps.push_back({clock(), drive.askedMs, drive.installMs});
+        }
+        still = game.dayDistance - before > .001f ? 0.f : still + dt;
+        const bool arrived = game.record.trips > arrivals;
+        // A red light holds a car for some 90 s at most.
+        const bool stuck = still > 150 || (!game.automatic && still > 5);
+        if (arrived || stuck) {
+            arrivals = game.record.trips;
+            givenUp += stuck && !arrived;
+            print({{"event", arrived ? "arrived" : "given_up"},
+                   {"at", clock()},
+                   {"leg", catalog.starts.at(size_t(legs[leg])).name},
+                   {"x", game.driver.car.p.x},
+                   {"z", game.driver.car.p.z}});
+            leg = (leg + 1) % legs.size();
+            depart();
+        }
+        if (clock() >= nextMemory) {
+            const auto footprint = web::footprint(), resident = web::resident();
+            mostFootprint = std::max(mostFootprint, footprint);
+            mostResident = std::max(mostResident, resident);
+            if (int(nextMemory) % 60 == 0)
+                print({{"event", "memory"},
+                       {"at", clock()},
+                       {"footprintMB", double(footprint) / 1e6},
+                       {"residentMB", double(resident) / 1e6}});
+            nextMemory += 1;
+        }
+        std::this_thread::sleep_until(now + 16666us);
+    }
+    renderer->wait();
+    vector<double> work, intervals, near, nearIntervals, asked, install;
+    for (const auto& f : frames) {
+        work.push_back(f.work);
+        intervals.push_back(f.interval);
+        // Two seconds either side of an install, which is one frame among them.
+        const bool isNear =
+            std::any_of(swaps.begin(), swaps.end(), [&](const Swap& s) { return std::abs(s.at - f.at) < 2; });
+        if (isNear) {
+            near.push_back(f.work);
+            nearIntervals.push_back(f.interval);
+        }
+    }
+    for (const auto& s : swaps) {
+        asked.push_back(s.asked);
+        install.push_back(s.install);
+        print({{"event", "swap"}, {"at", s.at}, {"readyMs", s.asked}, {"installMs", s.install}});
+    }
+    print({{"event", "summary"},
+           {"webRoads", web::enabled()},
+           {"seconds", clock()},
+           {"distanceM", game.dayDistance},
+           {"arrivals", arrivals},
+           {"givenUp", givenUp},
+           {"violations", game.tickets.size()},
+           {"swaps", swaps.size()},
+           {"readyMs", spread(asked)},
+           {"installMs", spread(install)},
+           {"frames", frames.size()},
+           {"frameWorkMs", spread(work)},
+           {"frameIntervalMs", spread(intervals)},
+           {"swapFrameWorkMs", spread(near)},
+           {"swapFrameIntervalMs", spread(nearIntervals)},
+           {"mostFootprintMB", double(mostFootprint) / 1e6},
+           {"mostResidentMB", double(mostResident) / 1e6}});
     return 0;
 }
 } // namespace tokyo

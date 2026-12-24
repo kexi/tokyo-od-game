@@ -34,4 +34,9 @@ class TestWindow {
     std::pair<int, int> size(Resolution target) const;
 };
 int desktop(const Catalog& catalog, bool smoke, bool offline);
+// --measure-drive SECONDS TILES: the desktop's loop (its loader and its frame pace) without a window or a
+// save, the autopilot going from start to start in real time. Prints the regions' times from request to
+// install, the frames round each install and the memory, one JSON line each and a summary. Tiles are read
+// from the folder and fetched into it where it lacks them.
+int measureDrive(const Catalog& catalog, float seconds, const fs::path& tiles);
 } // namespace tokyo

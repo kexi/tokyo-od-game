@@ -63,6 +63,9 @@ class Stream {
     Stream& operator=(const Stream&) = delete;
     // `progress`, if any, is told each stage and each job done, for the loading screens.
     Survey load(Point center, bool buildings = true, arrival::Progress* progress = nullptr);
+    // Starts laying the web's streets for a load() round `center` to come, unless they are laid
+    // or under way; never waits.
+    void prepareStreets(Point center);
     // The live feeds: AMeDAS and the Toei buses, and the tide table of tideYear unless 0. The
     // desktop alone calls it; the API never downloads the tide (see knowledge/mac-tide.md).
     Live live(int tideYear = 0);

@@ -1227,6 +1227,7 @@ void Game::pilot(float dt) {
     auto& car = driver.car;
     if (mapped)
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
+    driver.routed = mapped ? guide.route.stepAt(guide.along).edge : -1;
     const float turn = driver.steerTowards(guide);
     guide.rulesAt = ruleClock();
     pilotHornAhead();
@@ -1260,6 +1261,13 @@ void Game::pilot(float dt) {
     const bool handover = (interrupted || atWall || gridlock) && stopped;
     if (!handover)
         return;
+    // A new survey that comes in the last metres plans no road on to the goal beside the car: it has brought
+    // the car there, and gives it back as at any other goal.
+    const bool isThere = !mapped && mission && mission->reaches(car.p, false);
+    if (isThere) {
+        arrive();
+        return;
+    }
     automatic = false;
     driver.halt();
     const auto reason = gridlock           ? "前方の渋滞が解消しないため自動運転を解除しました"
@@ -1445,6 +1453,8 @@ void Game::movement(float dt) {
     auto& car = driver.car;
     const Pose before = car;
     const auto previousRemainder = driver.positionRemainder;
+    if (!automatic)
+        driver.routed = -1;
     if (automatic)
         pilot(dt);
     else if (inTaxi())

@@ -50,9 +50,15 @@ void checkGround(const tokyo::Catalog& catalog);
 void checkGroundSurface(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
-// `firstTrip` of each departure on: the ones before are drawn and not driven.
+// `firstTrip` of each departure on: the ones before are drawn and not driven. `tripsFile`: the trips'
+// ends, written where the file is not there and driven as written where it is, with a line for each drive
+// (pilot_trip_result). The trips are drawn from the City's roads by number, so two builds of the streets
+// (--no-web-roads) draw different ones, and a comparison needs the same.
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
-                     int firstTrip = 1);
+                     int firstTrip = 1, const std::filesystem::path& tripsFile = {});
+// The web's streets kept off the pavements, in the native cuttings, and the pilot on its own
+// level there (WebStreets.cpp).
+void checkWebStreets(const tokyo::Catalog& catalog);
 void checkPoles();
 // The made-up chains' fronts, signs and canopies, their pages and a City's walls (ChainSpots.cpp).
 void checkChainSpots(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
