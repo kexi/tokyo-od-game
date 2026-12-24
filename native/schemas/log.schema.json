@@ -7,7 +7,7 @@
     "distanceM": {
       "type": "integer",
       "minimum": 0,
-      "description": "Metres driven today, rounded (day_end)."
+      "description": "Metres driven today, rounded (day_end); nav_notice, nav_notice_said: how far ahead the notice is, rounded."
     },
     "violations": {
       "type": "integer",
@@ -452,8 +452,13 @@
       "type": "string"
     },
     "planned": {
-      "description": "police_route: the route reaches the street to patrol to and can be driven; false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later.",
+      "description": "police_route: the route reaches the street to patrol to and can be driven (or, with followed, the unit's own road ahead is long enough to drive); false, the unit draws another street next or goes off duty (no_route), or, in the player's view within LINGER.nearM or held by the player's car, keeps the route it had and asks again BLOCKED_GIVE_UP s later. On a road off the ground (a deck, an underpass) a false is followed by a followed route along that road.",
       "type": "boolean"
+    },
+    "followed": {
+      "description": "police_route: the route is the unit's own road ahead on its layer (Police::driveAlong), taken where no street to patrol to could be planned from a road off the ground; absent for a way to a street.",
+      "type": "boolean",
+      "const": true
     },
     "steps": {
       "type": "integer"
@@ -962,6 +967,10 @@
     },
     "safe": {
       "description": "stop_begin: stopped safely, at the kerb, in the left lane (trafficStop.ts judgePullOver).",
+      "type": "boolean"
+    },
+    "stop": {
+      "description": "pursuit_overlap: a roadside stop was on beside the pursuit, which was dropped (pursuitDirector.ts update).",
       "type": "boolean"
     },
     "issues": {
@@ -2210,7 +2219,7 @@
     },
     "siteId": {
       "type": "integer",
-      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs)."
+      "description": "orbis_fired: the device photographing, by OSM node id (its 可搬式 units by theirs); nav_notice, nav_notice_said: the device the notice is of."
     },
     "limitKmh": {
       "type": "integer",
@@ -2282,6 +2291,22 @@
         "level": { "const": "info" }
       },
       "required": ["glows", "burst", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["nav_notice_said"] },
+        "level": { "const": "info" },
+        "kind": { "enum": ["orbis"] }
+      },
+      "required": ["kind", "siteId", "distanceM"]
     },
     {
       "properties": {
@@ -2709,7 +2734,7 @@
           "const": "info"
         },
         "reason": {
-          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned, nor on a road off the ground its own road ahead (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
           "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
         }
       },
@@ -2860,6 +2885,17 @@
     {
       "properties": {
         "event": {
+          "enum": ["pursuit_overlap"]
+        },
+        "level": {
+          "const": "warn"
+        }
+      },
+      "required": ["stop"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["contact"]
         },
         "level": {
@@ -2878,6 +2914,13 @@
         }
       },
       "required": ["textures", "models"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["pursuit_models_baked"] },
+        "level": { "const": "info" }
+      },
+      "required": ["models", "durationUs"]
     },
     {
       "properties": {

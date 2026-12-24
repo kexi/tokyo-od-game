@@ -1224,7 +1224,15 @@ Json pursuitState(const Game& g) {
         if (const auto* unit = g.police.unit(id))
             if (const auto* car = Police::carOf(g.traffic, *unit))
                 nearest = std::min(nearest, distance(car->pose.p, g.driver.car.p));
-    return {{"stage", c->esc.stage},
+    auto guide = Json::array();
+    for (const auto& step : g.police.guide) {
+        const auto action = guideAction(step.key);
+        guide.push_back({{"text", pursuit::text::of(step.key)},
+                         {"done", step.done},
+                         {"key", action ? Json(string(keyCap(*action, g.prefs.ccd))) : Json(nullptr)}});
+    }
+    return {{"guide", std::move(guide)},
+            {"stage", c->esc.stage},
             {"fleeing", c->esc.fleeing},
             {"elapsedS", rounded(c->esc.elapsed)},
             {"fledS", rounded(c->esc.fledFor)},
@@ -1234,18 +1242,59 @@ Json pursuitState(const Game& g) {
             {"unitIds", c->unitIds}};
 }
 // The stop at the roadside (Police::Stop): how the pursuit ended, what the case comes to, how the car was
-// stopped, the seconds since and the unit behind; null when none.
+// stopped, the seconds since and the unit behind; where the scene is, the talk at the window (its step, the
+// line and the answers on the panel) and the officer; null when none.
 Json stopState(const Game& g) {
     const auto& s = g.police.stop;
     if (!s)
         return nullptr;
+    const auto* shown = g.police.dialogue();
+    auto choices = Json::array();
+    if (shown)
+        for (const auto choice : shown->choices)
+            choices.push_back({{"id", Police::name(choice)}, {"label", Police::label(choice)}});
+    const bool atWindow = s->shot == Police::Shot::window || s->farewell;
+    const bool stepShown = atWindow && s->at < s->steps.size();
+    auto issues = Json::array();
+    for (const auto issue : s->verdict.issues)
+        issues.push_back(Police::name(issue));
+    const auto& o = s->officer;
+    const Json officer = o.state == Police::Officer::State::gone ? Json(nullptr)
+                                                                 : Json{{"state", Police::name(o.state)},
+                                                                        {"rider", o.rider},
+                                                                        {"dress", pursuit::name(o.dress)},
+                                                                        {"x", rounded(o.at.x)},
+                                                                        {"z", rounded(o.at.z)}};
+    const bool polite = pursuit::politeAtWindow(s->verdict, s->windowOpened, s->fled);
+    const auto tone = pursuit::toneOf(s->fled, polite);
+    const char* waiting = s->waiting == Police::Wait::ticket ? "ticket"
+                          : s->waiting == Police::Wait::clip ? "clip"
+                                                             : "none";
     return {{"pursuitEnd", Police::name(s->end)},
             {"disposal", Police::name(s->disposal)},
             {"fled", s->fled},
             {"safe", s->verdict.safe},
             {"elapsedS", rounded(s->t)},
             {"unitId", s->unit},
-            {"ticketIds", s->records}};
+            {"ticketIds", s->records},
+            {"phase", Police::name(g.police.phase())},
+            {"shot", Police::name(s->shot)},
+            {"step", stepShown ? Json(Police::name(s->steps[s->at].id)) : Json(nullptr)},
+            {"speaker", s->line.empty() ? Json(nullptr) : Json(s->speaker)},
+            {"line", s->line.empty() ? Json(nullptr) : Json(s->line)},
+            {"choices", std::move(choices)},
+            {"tone", tone == pursuit::Tone::kind    ? "kind"
+                     : tone == pursuit::Tone::stern ? "stern"
+                                                    : "plain"},
+            {"waiting", waiting},
+            {"verdict",
+             {{"safe", s->verdict.safe},
+              {"issues", std::move(issues)},
+              {"signalled", s->verdict.signalled},
+              {"hazards", s->verdict.hazards},
+              {"prompt", s->verdict.prompt},
+              {"courtesy", s->verdict.courtesy}}},
+            {"officer", officer}};
 }
 // The sirens heard (Game::sirens): how many sound, how far the nearest is and the pitch it is heard at (the
 // sound itself cannot be captured).
@@ -1347,6 +1396,13 @@ Json policeState(const Game& g) {
         {"heli", heliState(g)},
         {"checkpoint", checkpointState(g)},
         {"audio", audioState(g)}};
+}
+// 安全運転支援's notice the HUD shows (shownNotice of Game::notices), null for none.
+Json noticeState(const Game& g) {
+    const auto* shown = shownNotice(g.notices.list);
+    if (!shown)
+        return nullptr;
+    return {{"kind", shown->kind}, {"text", shown->text}, {"distanceM", rounded(shown->distance, 10)}};
 }
 // The オービス the City placed (Orbis.cpp): how many, and the nearest to the player's car.
 Json orbisState(const Game& g) {
@@ -1667,7 +1723,8 @@ Json Automation::state() const {
               {"turn", g.nav.text},
               {"turnM", rounded(g.nav.distance)},
               {"remainingM", rounded(g.nav.remaining)},
-              {"leftSeconds", rounded(g.leftTime())}}},
+              {"leftSeconds", rounded(g.leftTime())},
+              {"notice", noticeState(g)}}},
             {"signal", nextLight(g)},
             {"traffic", {{"cars", g.traffic.cars.size()}, {"pedestrians", g.traffic.people.size()}}},
             {"police", policeState(g)},
@@ -2412,6 +2469,20 @@ Json Automation::execute(const Json& request) {
             throw Failure("unknown_record",
                           "ticket needs the index of a caught record of 違反の記録 (review.total "
                           "records; not the owner's 放置違反金)");
+        // The stop's answer the same: with no talk at the window on the panel, or an answer it does not
+        // offer, nothing would change unasked.
+        const bool isChoose = name == "choose";
+        // Over the street alone (Game::action): paused, the panel is under the pause and waits.
+        const bool onStreet = g.screen == Screen::Road;
+        const auto* step = isChoose && onStreet ? g.police.dialogue() : nullptr;
+        if (isChoose && !step)
+            throw Failure(
+                "no_dialogue",
+                "No talk at the window shows now on the road screen (police.stop.step with choices)");
+        const bool choiceMissing =
+            isChoose && (!request.contains("index") || index < 0 || index >= int(step->choices.size()));
+        if (choiceMissing)
+            throw Failure("unknown_choice", "choose needs the index of one of police.stop.choices");
         g.action(actions.at(name), index);
     } else if (op == "query") {
         if (!g.typing() && !g.onAtlas())

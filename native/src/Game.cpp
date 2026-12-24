@@ -93,7 +93,8 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"course", Action::Course},
                                           {"review", Action::Review},
                                           {"replayRecord", Action::ReplayRecord},
-                                          {"ticket", Action::ViewTicket}};
+                                          {"ticket", Action::ViewTicket},
+                                          {"choose", Action::Choose}};
 
 namespace {
 string describeAction(Action action) {
@@ -336,7 +337,8 @@ void Game::resetTraffic() {
 }
 std::optional<int> Game::placePolice(Police::Kind kind, float offsetM, bool lights) {
     const auto user = trafficPlayer();
-    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights);
+    return police.placeNear({*city, traffic, user, seconds}, kind, offsetM, lights,
+                            walking ? 0 : driver.layer);
 }
 void Game::say(string text, bool alert, float duration) {
     notice = std::move(text);
@@ -483,6 +485,7 @@ Traffic::Player Game::trafficPlayer() const {
     Traffic::Player user{driver.car, driver.speed, parked ? &parked->car : nullptr};
     if (walking)
         user.walker = Traffic::Player::Foot{foot, footHeight(foot)};
+    user.layer = walking ? 0 : driver.layer;
     return user;
 }
 void Game::setLive(Live live) {
@@ -509,6 +512,8 @@ void Game::changeCity(const City& next, bool relocate, Match arrival) {
     segmentLaw.reset();
     noCrossingLaw.reset();
     hornLaw.renumbered();
+    // The devices are the new City's: the notices are collected from them on the next tick.
+    noticesAt = -1e9f;
     // A bar goes on from where it was where its gate still stands: a car waiting there when the region is
     // built again would else see it drop and rise.
     std::erase_if(gateBars, [&](const entrance::Bar& bar) {
@@ -683,6 +688,9 @@ void Game::resetOnRoad(const Match& spawn) {
     trafficWaitTicks = 0;
     wallSpeed = std::numeric_limits<float>::infinity();
     lastImpact = {};
+    // The notices of where the car was: collected afresh on the next tick from where it is now.
+    notices.list.clear();
+    noticesAt = -1e9f;
     if (mission)
         replan();
     environmentUpdate();
@@ -780,11 +788,19 @@ bool Game::issueTicket(std::span<const int> ids, bool mustAccept, Ticket::Detect
     return true;
 }
 void Game::closeTicket() {
-    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed).
-    if (ticketView.mustAccept)
+    // #ticket-accept: the roadside's records are cited as it is taken (stamped already when committed), under
+    // the stop's span when a stop waits for it; then the stop's talk goes on (pursuitDirector.ts openTicket's
+    // onAccept).
+    if (ticketView.mustAccept) {
+        const auto* span = police.ticketSpan();
+        std::optional<TraceResume> scope;
+        if (span)
+            scope.emplace(*span);
         for (const auto& t : ticketView.records)
             if (t.id > 0)
                 cite(t.id, ticketView.by);
+    }
+    const bool stopWaits = police.ticketSpan() != nullptr;
     ticketView.records.clear();
     ticketView.stops.clear();
     ticketView.mustAccept = false;
@@ -792,6 +808,8 @@ void Game::closeTicket() {
     setScreen(ticketView.from);
     if (ticketView.from == Screen::Review)
         selected = ticketView.page;
+    if (stopWaits)
+        police.ticketTaken(*this);
 }
 vector<DayRow> Game::dayRecord() const {
     // main.ts endDay: the 反則金 of what was caught, and how many of the day's records nobody caught.
@@ -959,6 +977,8 @@ void Game::action(Action a, int n) {
         case Screen::Road:
             if (walking)
                 talk();
+            else
+                police.primary(*this);
             return;
         case Screen::StartMap:
         case Screen::WideMap:
@@ -1225,6 +1245,11 @@ void Game::action(Action a, int n) {
     case Hazard:
         driver.hazards = !driver.hazards;
         driver.indicator = 0;
+        break;
+    case Choose:
+        // Only over the street: paused (or under any other screen) the talk waits, as its buttons do.
+        if (screen == Screen::Road)
+            police.choose(*this, n);
         break;
     case Belt:
         driver.belt = !driver.belt;
@@ -1628,6 +1653,8 @@ void Game::guideTo(const Place& place, bool timed, bool returning) {
     trafficWaitTicks = 0;
     wallSpeed = std::numeric_limits<float>::infinity();
     mission = Mission{place, seconds, d, timed ? std::round(d / 9 + 40) : 0.f, returning};
+    // navNotices.ts NoticeVoice.reset on a new target: everything may be said again.
+    notices.voice.reset();
     log("mission", {{"target", place.name}, {"distance", d}, {"limit", mission->seconds}});
     replan();
     say(place.name + " へ案内します");
