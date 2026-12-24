@@ -235,7 +235,7 @@ endif()
 
 enable_testing()
 add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp tests/OfflineRoutes.cpp
-    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/PursuitScene.cpp tests/StoryArt.cpp tests/Orbis.cpp tests/WebStreets.cpp)
+    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/PortableLanes.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/PursuitScene.cpp tests/StoryArt.cpp tests/Orbis.cpp tests/WebStreets.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 # The Web's rooftop rules and plans the unit checks compare with (tests/fixtures/rooftops.json).
 target_compile_definitions(drive-tests PRIVATE TOKYO_SOURCE_DIR="${ROOT}")
