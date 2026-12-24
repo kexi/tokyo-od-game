@@ -59,7 +59,7 @@ import {
   type Verdict,
 } from "./autoTraffic";
 import { CrosswalkKeeper } from "./crosswalkKeeper";
-import { laneCentre } from "./drivePath";
+import { type Corner, laneCentre } from "./drivePath";
 import {
   AUTOPILOT_GAP_MARGIN,
   AUTOPILOT_LANE_LINE_KEEP,
@@ -254,6 +254,16 @@ const PASS_DECIDE = 25;
 /** Room (m) a gentle swing out by pure pursuit needs; closer, the pull-out is a manoeuvre. */
 const SWING_OUT = 14;
 
+/**
+ * Walls standing in a street narrower than this (m) are looked for (lookAtWalls): so far ahead, passed at
+ * the shift they need from WALL_SWING_M before to WALL_BEHIND_M past them, in steps up to the most (m).
+ */
+const WALL_STREET_M = 5.5;
+const WALL_AHEAD_M = 22;
+const WALL_SWING_M = 14;
+const WALL_BEHIND_M = 3;
+const WALL_STEP_M = 0.15;
+const WALL_MOST_M = 1.2;
 /** How far ahead (m) a single-file street is looked for, at least and by the way it takes to stop (m/s²). */
 const SINGLE_FILE_LOOK_M = 25;
 const SINGLE_FILE_SLOWING = 2.5;
@@ -460,10 +470,32 @@ const TIGHT_TURN_RADIUS = 5;
  * starts turning about 5 m short and gets round, 1.8 m wide.
  */
 const TIGHT_TURN_LEAST = 2;
+/** A turn driven slower and steered with a shorter look-ahead: tight, or between two narrow streets. */
+function isTightTurn(c: Corner): boolean {
+  const isTurn = c.kind === "left" || c.kind === "right";
+  const isTight = c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
+  return isTurn && (isTight || c.isNarrow === true);
+}
+/** Through a turn between narrow streets it looks ahead this share of the radius: 0.8 cut the corner 0.5 m. */
+const NARROW_LOOK_SHARE = 0.5;
 /** The shortest look-ahead (m) through a tight turn. */
 const TIGHT_LOOK_MIN = 2.5;
 /** The car's tightest circle at full lock (m, its centre line). */
 const LEAST_TURN_RADIUS = WHEELBASE / Math.tan(MAX_STEER);
+/** The least speed a tight turn is slowed to for its steering (m/s). */
+const STEERABLE_LEAST_MPS = 1.8;
+/**
+ * The speed (m/s) at which the wheels can still be turned a little more than an arc of `radius` m asks
+ * (the car's centre; the rear axle's is tighter). Why (西新宿, 2026-12): round a corner of two 4.3 m
+ * streets at 15 km/h the wheel stood at full lock and the car ran 0.8–1.1 m off its line.
+ */
+function steerableSpeed(radius: number): number {
+  const rear = Math.sqrt(Math.max(1, radius * radius - (WHEELBASE / 2) ** 2));
+  const need = Math.atan(WHEELBASE / rear) * 1.03;
+  let v = TURN_SPEED;
+  while (v > STEERABLE_LEAST_MPS && steerLimit(v) < need) v -= 0.1;
+  return v;
+}
 /**
  * Through a left turn's curve tighter than the car can turn (LEAST_TURN_RADIUS), the line is moved
  * out (right) by this share of the difference, eased in and out over TURN_WIDEN_RAMP_M. Why (三原橋,
@@ -730,6 +762,15 @@ export class AutoDriver {
       merge: null,
     };
 
+  /** Where a wall stands in the way on the narrow streets ahead (lookAtWalls), and the path looked at so far. */
+  private readonly walls: { route: Route | null; upTo: number; past: Array<{ at: number; shift: number }> } =
+    {
+      route: null,
+      upTo: 0,
+      past: [],
+    };
+  /** How far left of its line the car goes for them now (m, eased). */
+  private wallShift = 0;
   /** What the car holds of the single-file streets ahead (singleFile.ts), for the traffic to count. */
   readonly singleFile: SingleFileUser = { claims: [], wants: [], mouthWait: null };
 
@@ -1019,6 +1060,7 @@ export class AutoDriver {
     const cruise = isAtEnd ? 0 : this.cruise(route);
     // Ease to a stop at the kerb at the end of the route.
     let want = Math.min(cruise, Math.sqrt(2 * BRAKE * 0.6 * Math.max(0, remaining - 0.5)));
+    want = Math.min(want, this.lookAtWalls(route, world, dt));
     const block = this.blockAhead(route, world, dt);
     if (block < Infinity) want = Math.min(want, Math.sqrt(2 * BRAKE * 0.7 * Math.max(0, block - STOP_GAP)));
     want = Math.min(want, this.traffic(route, world, dt));
@@ -1092,8 +1134,9 @@ export class AutoDriver {
       const isTurn = c.kind === "left" || c.kind === "right" || c.kind === "uturn";
       // A tight turn's curve no faster than its radius allows (3.6 m: 11 km/h), others at TURN_SPEED.
       const vRadius = Math.sqrt(LATERAL_ACCEL * c.radius);
-      const isTight = isTurn && c.radius < TIGHT_TURN_RADIUS && c.radius >= TIGHT_TURN_LEAST;
-      const vTurn = isTight ? Math.min(TURN_SPEED, vRadius) : TURN_SPEED;
+      const isTight = isTightTurn(c);
+      // …nor faster than it can still steer round it: the lock lessens with speed (steerLimit).
+      const vTurn = isTight ? Math.min(TURN_SPEED, vRadius, steerableSpeed(c.radius)) : TURN_SPEED;
       const vCorner = isTurn ? vTurn : Math.max(TURN_SPEED, vRadius);
       v = Math.min(v, Math.sqrt(vCorner * vCorner + 2 * SLOWING_MPS2 * Math.max(0, c.from - this.at)));
     }
@@ -2341,16 +2384,10 @@ export class AutoDriver {
     // farther round it than 0.8 of its radius.
     const nearest = this.pass?.phase === "out" ? 3.5 : 5;
     let lookahead = Math.min(18, Math.max(nearest, 4.5 + 0.55 * Math.abs(this.speed)));
-    const tight = route.corners.find(
-      (c) =>
-        (c.kind === "left" || c.kind === "right") &&
-        c.radius < TIGHT_TURN_RADIUS &&
-        c.radius >= TIGHT_TURN_LEAST &&
-        c.to > this.at &&
-        c.from - this.at < lookahead,
-    );
+    const tight = route.corners.find((c) => isTightTurn(c) && c.to > this.at && c.from - this.at < lookahead);
     if (tight) {
-      const round = Math.max(0, tight.from - this.at) + 0.8 * tight.radius;
+      const share = tight.isNarrow ? NARROW_LOOK_SHARE : 0.8;
+      const round = Math.max(0, tight.from - this.at) + share * tight.radius;
       lookahead = Math.min(lookahead, Math.max(TIGHT_LOOK_MIN, round));
     }
     const kept = plan.corner
@@ -2366,7 +2403,7 @@ export class AutoDriver {
     const target =
       isHeldBeside && this.lateral !== null
         ? Math.min(line + this.riderShift, this.lateral)
-        : line + this.riderShift;
+        : line + this.riderShift + this.wallShift;
     this.lateral ??= target;
     // Fast enough to keep up with the plan's own easing (1 m per 10 m travelled); on a curve the
     // planned offset is only interpolated between two streets, so the car simply follows the curve.
@@ -2411,6 +2448,54 @@ export class AutoDriver {
     const curvature = (2 * left) / Math.max(1, dx * dx + dz * dz);
     const angle = Math.atan(curvature * WHEELBASE);
     return Math.max(-1, Math.min(1, angle / steerLimit(this.speed)));
+  }
+
+  /**
+   * On a narrow street, where a wall or a pole stands in the way the car would go over (PLATEAU's
+   * buildings do not always keep off GSI's 4.3 m streets): how far beside its path the car goes there
+   * (wallShift, eased in and out), and the speed to go by at (m/s; Infinity: nothing in the way).
+   * Asked once for each metre of the path, WALL_AHEAD_M before the car is there, of the same query of the
+   * body the manoeuvres use (DriveWorld.isClear). Not in the turns: their curve is laid clear of the
+   * corners (drivePath.ts narrowSwing).
+   */
+  private lookAtWalls(route: Route, world: DriveWorld, dt: number): number {
+    const { walls } = this;
+    if (walls.route !== route) Object.assign(walls, { route, upTo: this.at, past: [] });
+    const isNarrow = (seg: Segment) => seg.line.width < WALL_STREET_M && isOnGround(seg.line);
+    const end = Math.min(route.length - 1, this.at + WALL_AHEAD_M);
+    for (let d = Math.max(walls.upTo + 1, this.at + 1); world.isClear && d <= end; d += 1) {
+      walls.upTo = d;
+      const isTurning = route.corners.some((c) => c.kind !== "bend" && c.from <= d && d <= c.to);
+      if (isTurning || !isNarrow(route.steps[this.stepAt(route, d)].seg)) continue;
+      const shift = this.clearBeside(route, world.isClear, d);
+      if (shift !== 0) walls.past.push({ at: d, shift });
+    }
+    walls.past = walls.past.filter((w) => w.at > this.at - WALL_BEHIND_M);
+    const near = walls.past.filter((w) => w.at < this.at + WALL_SWING_M);
+    const widest = near.reduce((most, w) => (Math.abs(w.shift) > Math.abs(most) ? w.shift : most), 0);
+    const step = Math.max(0.5, Math.abs(this.speed) * 0.12) * dt;
+    this.wallShift += Math.max(-step, Math.min(step, widest - this.wallShift));
+    const first = walls.past[0];
+    if (!first) return Infinity;
+    const toIt = Math.max(0, first.at - WALL_SWING_M / 2 - this.at);
+    return Math.sqrt(TURN_SPEED * TURN_SPEED + 2 * SLOWING_MPS2 * toIt);
+  }
+
+  /** The least shift beside the path (m, + left) with the car's body clear at route distance `d`; 0: none needed, or none found. */
+  private clearBeside(route: Route, isClear: NonNullable<DriveWorld["isClear"]>, d: number): number {
+    const p = this.pathAt(route, d);
+    const way = this.pathAt(route, d + 1).sub(this.pathAt(route, d - 1));
+    if (way.setY(0).lengthSq() < 1e-6) return 0;
+    way.normalize();
+    const yaw = Math.atan2(way.x, way.z);
+    const isFree = (shift: number) => {
+      const q = leftOf(way, shift).add(p);
+      return isClear(q.x, q.z, yaw);
+    };
+    if (isFree(0)) return 0;
+    for (let m = WALL_STEP_M; m <= WALL_MOST_M; m += WALL_STEP_M)
+      for (const side of [1, -1]) if (isFree(side * m)) return side * m;
+    return 0;
   }
 
   /**

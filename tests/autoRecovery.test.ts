@@ -681,6 +681,87 @@ describe("queues and blockages (autoTraffic.ts)", () => {
   });
 });
 
+describe("a building standing into a 4.3 m street", () => {
+  // What it guarantees: with the wall 0.5 to 0.9 m off the middle and the other side free, the car goes by
+  // beside it without touching (西新宿 35.69147,139.68252: it scraped it on every pass).
+  for (const [side, off] of [
+    [1, 0.5],
+    [-1, 0.5],
+    [1, 0.9],
+  ])
+    it(`${side > 0 ? "on the right" : "on the left"}, ${off} m off the middle: passes beside it`, () => {
+      const buildings = [
+        { x: side * (off + 1), y: 60, hx: 1, hy: 4 },
+        { x: -side * (1.95 + 0.5), y: 60, hx: 0.5, hy: 15 },
+      ];
+      const r = run(
+        {
+          lines: [road(0, 0, 0, 140, 4.3)],
+          buildings,
+          start: { x: 0, y: 5, heading: 0 },
+          target: { x: 0, y: 130 },
+        },
+        60,
+        (f) => f.y > 100,
+      );
+      expect(r.hits).toBe(0);
+      expect(r.last.y).toBeGreaterThan(100);
+      // No 進路変更: nothing signalled but the moving off.
+      expect(r.frames.every((f) => f.t < 5 || f.signal === null)).toBe(true);
+      expect(Math.abs(r.last.x)).toBeLessThan(0.2);
+    });
+});
+
+describe("a corner of two 4.3 m streets", () => {
+  // What it guarantees: with a pole 20 cm off the inner corner of the carriageway and a wall 20 cm beyond
+  // its far edges, the car turns without touching either (西新宿: it scraped such a pole or wall every time).
+  for (const angle of [75, 87, 90, 93, 100, 107])
+    for (const side of [1, -1])
+      it(`turns ${angle}° ${side > 0 ? "right" : "left"} without touching the pole at the inner corner nor the wall across`, () => {
+        const a = (angle * Math.PI) / 180;
+        const out = { x: Math.sin(a) * side, y: Math.cos(a) };
+        const lines = [
+          road(0, 0, 0, 60, 4.3),
+          road(0, 60, 80 * out.x, 60 + 80 * out.y, 4.3),
+          // A third street at it: a junction, as at those corners.
+          road(0, 60, -40 * out.x, 60 + 40, 4.3),
+        ];
+        // The inner corner: 2.15 m off both middles.
+        const inner = (Math.PI - a) / 2;
+        const reach = 2.15 / Math.sin(inner) + 0.2;
+        const corner = { x: Math.sin(inner) * reach * side, y: 60 - Math.cos(inner) * reach };
+        const buildings = [
+          { ...corner, hx: 0.12, hy: 0.12 },
+          // The wall along the far side of the street it comes from, past the corner's far edge.
+          { x: -side * (2.15 + 0.2 + 0.5), y: 55, hx: 0.5, hy: 12 },
+        ];
+        const r = run(
+          {
+            lines,
+            buildings,
+            start: { x: 0, y: 5, heading: 0 },
+            target: { x: 60 * out.x, y: 60 + 60 * out.y },
+          },
+          60,
+          (f) => Math.hypot(f.x, f.y - 60) > 30 && f.t > 10 && Math.abs(f.x) > 10,
+        );
+        expect(r.hits).toBe(0);
+        // Nor does its front go over the far edge of the street it turns into.
+        const beyond = r.frames.flatMap((f) => {
+          const h = (f.heading * Math.PI) / 180;
+          return [-0.92, 0.92].map((across) => {
+            const x = f.x + 2.15 * Math.sin(h) + across * Math.cos(h);
+            const y = f.y + 2.15 * Math.cos(h) - across * Math.sin(h) - 60;
+            const isPast = x * out.x + y * out.y > 0;
+            return isPast ? (x * out.y - y * out.x) * -side : -Infinity;
+          });
+        });
+        expect(Math.max(...beyond)).toBeLessThan(2.15 + 0.2);
+        expect(Math.abs(r.last.x)).toBeGreaterThan(10);
+        expect(r.gaveUp).toBeNull();
+      });
+});
+
 describe("people past a bend", () => {
   // A 4.3 m street north that turns right into another at (0, 100).
   const bend = [road(0, 0, 0, 100, 4.3), road(0, 100, 120, 100, 4.3)];
