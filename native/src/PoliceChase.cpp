@@ -108,14 +108,14 @@ const char* Police::name(pursuit::Disposal disposal) {
 bool Police::enforcing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
-    // The ticket of the stop is part of the stop (it waits for it); the Mac has no arrest screen nor ひき逃げ
-    // chase yet (B8, B9): those stay false.
-    return pursuit::isEnforcing({engaged, chase || stop || identify, false, false, false});
+    // The ticket of the stop is part of the stop (it waits for it). The arrest screen is a modal of its own
+    // (Game::action takes 今日の運転を終える alone there), and the ひき逃げ chase comes with B9: both false.
+    return pursuit::isEnforcing({engaged, chase || stop || story || identify, false, false, false});
 }
 bool Police::dealing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
-    return engaged || chase || stop;
+    return engaged || chase || stop || story;
 }
 vector<Police::Siren> Police::sirens(const Traffic& traffic, Point listener, Point facing, Point velocity,
                                      float now) const {
@@ -181,8 +181,11 @@ void Police::booked(Game& game, int id, bool accident) {
             chase->lastSpeedingAt = now;
         chase->conduct.onViolation(record->kind, chase->esc.fleeing);
     }
-    // pursuitDirector.witness: part of the case while a stop is on, or the pursuit can see the car.
+    // pursuitDirector.witness: part of the case while a story or a stop is on, or the pursuit can see the
+    // car.
     const auto joins = [&] {
+        if (story)
+            return true;
         if (stop) {
             stop->records.push_back(id);
             return true;
@@ -267,9 +270,9 @@ void Police::startPursuit(Game& game, Unit& unit) {
     // or the pursuit's span when one is on (the Web's span is the violation's, which the Mac's ledger
     // keeps no span of).
     const auto logged = [&] { log("patrol_pursuit", {{"unitKind", name(unit.kind)}, {"ticketIds", ids}}); };
-    // pursuitDirector.begin: not while a stop is on; a unit joins the pursuit that is.
-    if (stop) {
-        const TraceResume scope(stop->span);
+    // pursuitDirector.begin: not while a stop or a story is on; a unit joins the pursuit that is.
+    if (stop || story) {
+        const TraceResume scope(stop ? stop->span : story->span);
         logged();
         return;
     }
@@ -329,6 +332,15 @@ void Police::direct(Game& game, float dt) {
     for (auto& unit : units) {
         if (unit.state != State::pursuing)
             continue;
+        // A story told holds an unmarked car's quiet tail, as it holds the player's car. Why not the Web's
+        // (the tail runs on, and pursuitDirector.begin drops the pursuit it starts under a story): after an
+        // identification no endStop comes to release the unit, so it stayed pursuing with no pursuit and the
+        // 取締り中 refused everything for good (knowledge/mac-police.md).
+        const bool tailing = unit.kind == Kind::unmarked && unit.lastCallout < unit.lightsAt;
+        if (story && tailing) {
+            unit.lightsAt += dt;
+            continue;
+        }
         const bool lightsUp = now >= unit.lightsAt;
         const bool shows = unit.kind == Kind::unmarked && lightsUp && unit.lastCallout < unit.lightsAt;
         const bool calls = lightsUp && now - unit.lastCallout > CALLOUT_EVERY / 1000;
@@ -341,15 +353,26 @@ void Police::direct(Game& game, float dt) {
     }
     // pursuitDirector.ts update: one at a time, a pursuit never runs beside a stop (finish ends it before
     // one begins, and startPursuit joins none while a stop is on: this guards the order, as the Web's).
-    const bool overlapping = chase && stop;
+    const bool overlapping = chase && (stop || story);
     if (overlapping) {
         const TraceResume scope(chase->span);
-        log("pursuit_overlap", {{"stop", true}});
+        log("pursuit_overlap", {{"stop", stop.has_value()}, {"story", story.has_value()}});
+        // With no stop to release them at its end (the API's story over a pursuit), its units go back on
+        // patrol here, not left pursuing with no pursuit.
+        if (!stop)
+            for (const int id : chase->unitIds)
+                if (auto* u = unit(id))
+                    giveUp(game.traffic, *u);
         chase.reset();
         guide.clear();
     }
     // pursuitDirector.ts update: the helicopter flies whatever else is on, off after the pursuit too.
     updateHeli(game, dt);
+    // The story first, and nothing else while it is told: the stop waits for its end.
+    if (story) {
+        updateStory(game, dt);
+        return;
+    }
     if (stop)
         updateStop(game, dt);
     else if (chase)
@@ -534,7 +557,7 @@ void Police::showRadio(Game& game, string line) {
 }
 
 void Police::updateIdentify(Game& game, float dt) {
-    if (!identify || chase || stop)
+    if (!identify || chase || stop || story)
         return;
     identify->left -= dt;
     if (identify->left > 0)
@@ -547,10 +570,19 @@ void Police::updateIdentify(Game& game, float dt) {
     log("pursuit_identified",
         {{"laterKind", kind == pursuit::Later::laterArrest ? "laterArrest" : "laterVisit"},
          {"ticketIds", idsOf(named.records)}});
-    // The story of the visit or the arrest comes with B8; a grave case is caught now all the same.
-    if (kind == pursuit::Later::laterArrest)
+    // A grave case is caught now; then the story of the visit or the arrest, and an arrest ends the day (a
+    // ひき逃げ shows the arrest screen instead).
+    const bool later = kind == pursuit::Later::laterArrest;
+    if (later)
         for (const int id : named.records)
             game.cite(id, Ticket::Detector::Patrol);
+    const bool hitAndRun = std::ranges::any_of(named.records, [&](int id) {
+        const auto* t = game.ticket(id);
+        return t && t->kind == law::Kind::hitAndRun;
+    });
+    const Then then = hitAndRun ? Then::arrestLater : later ? Then::dayEnd : Then::nothing;
+    storyFor(game, later ? pursuit::StoryKind::laterArrest : pursuit::StoryKind::laterVisit, named.records,
+             named.stage, then, &named.span);
 }
 
 void Police::fleeing(Game& game) {

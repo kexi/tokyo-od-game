@@ -180,6 +180,8 @@ void Police::clear(Traffic& traffic, const char* reason) {
     // patrol (Game::closeTicket), as it was given before they went.
     chase.reset();
     stop.reset();
+    // A story told is dropped with what follows it (the day ends or the game is reset under it).
+    story.reset();
     // The pull-over guide with the pursuit (pursuitDirector.ts showGuide(null) wherever it is dropped).
     guide.clear();
     identify.reset();

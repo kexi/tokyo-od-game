@@ -56,13 +56,13 @@ export const PORTABLE = {
   slowFactor: 0.75,
   zoneFactor: 0.8,
   schoolFactor: 0.5,
-  /** The margin (m) the unit keeps out of other streets' carriageways. */
+  /** The margin (m) the unit keeps out of every street's carriageway, its own included. */
   standClear: 0.3,
   /** Narrower two-way streets have no centre line (m). */
   centreLineWidth: 5.5,
 } as const;
 
-/** Metres along the street tried in turn when the first place is in another street's carriageway. */
+/** Metres along the street tried in turn when the first place is in a carriageway. */
 export const PORTABLE_STEPS = [0, 6, -6, 12, -12, 18, -18] as const;
 
 export type GameDay = { y: number; m: number; d: number };
@@ -267,16 +267,18 @@ function placeInCell(
   const { seg } = best;
   const oneway = onewayAllDay(seg);
   const dir: 1 | -1 = oneway !== 0 ? oneway : unitOf(`${key}|dir`) < 0.5 ? 1 : -1;
-  // Out of other streets' carriageways (a parallel or crossing street close by): step along.
+  // Out of every carriageway (a parallel or crossing street close by, this one past a corner): step along.
   for (const step of PORTABLE_STEPS) {
     const s = best.s + step;
     if (s < PORTABLE.clear || s > seg.length - PORTABLE.clear) continue;
     const { pos, dir: along } = graph.sample(seg, s);
     const travel = along.clone().multiplyScalar(dir);
     const stand = pos.clone().add(leftOf(travel, seg.line.width / 2 + PORTABLE.kerbGap));
-    const isClear =
-      graph.carriagewaysAt(stand, PORTABLE.standClear, seg).length === 0 &&
-      graph.carriagewaysAt(pos, 0, seg).length === 0;
+    // Why not leave its own street out here, as for the line's point (which is on it): inside a corner
+    // kept sharp (SHAPE_LIMITS.hardCornerDeg) this kerb is in the street's next leg. On a straight leg
+    // the stand is kerbGap off its own carriageway, more than standClear, and passes.
+    const isStandClear = graph.carriagewaysAt(stand, PORTABLE.standClear).length === 0;
+    const isClear = isStandClear && graph.carriagewaysAt(pos, 0, seg).length === 0;
     if (isClear) return { seg, s, dir, line: pos, travel, stand };
   }
   return null;

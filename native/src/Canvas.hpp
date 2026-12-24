@@ -173,6 +173,39 @@ class Canvas {
         fill(c, opacity);
         CGContextFillEllipseInRect(ctx, CGRectMake(x - r, y - r, r * 2, r * 2));
     }
+    // An upright ellipse round (x, y) with radii rx, ry (a canvas ellipse() without rotation).
+    void ellipse(float x, float y, float rx, float ry, unsigned c, float opacity = 1) {
+        fill(c, opacity);
+        CGContextFillEllipseInRect(ctx, CGRectMake(x - rx, y - ry, rx * 2, ry * 2));
+    }
+    // What is drawn after it stays inside the polygon (a canvas clip() of a path), until restore().
+    void clipPolygon(std::span<const Point> points) {
+        if (points.empty())
+            return;
+        CGContextBeginPath(ctx);
+        CGContextMoveToPoint(ctx, points[0].x, points[0].z);
+        for (size_t i = 1; i < points.size(); i++)
+            CGContextAddLineToPoint(ctx, points[i].x, points[i].z);
+        CGContextClosePath(ctx);
+        CGContextClip(ctx);
+    }
+    // The clip filled with a linear gradient from (c0, a0) at `from` to (c1, a1) at `to` (a canvas
+    // createLinearGradient with two stops, filled over the clip). Why apart from shade(): that one fades a
+    // single colour, the story's skies run from one colour to another.
+    void gradient(Point from, Point to, unsigned c0, float a0, unsigned c1, float a1) {
+        const auto channel = [](unsigned c, int shift) { return CGFloat((c >> shift) & 255) / 255.; };
+        const CGFloat values[] = {channel(c0, 16), channel(c0, 8), channel(c0, 0), a0,
+                                  channel(c1, 16), channel(c1, 8), channel(c1, 0), a1};
+        const CGFloat positions[] = {0, 1};
+        auto space = CGColorSpaceCreateDeviceRGB();
+        auto shading = CGGradientCreateWithColorComponents(space, values, positions, 2);
+        CGContextDrawLinearGradient(ctx, shading, CGPointMake(from.x, from.z), CGPointMake(to.x, to.z),
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+        CGGradientRelease(shading);
+        CGColorSpaceRelease(space);
+    }
+    // Inside save()/restore(): a canvas's butt caps (the HUD rounds its line ends).
+    void buttCaps() { CGContextSetLineCap(ctx, kCGLineCapButt); }
     void arc(float x, float y, float r, float start, float end, unsigned c, float width, float opacity = 1) {
         if (end <= start)
             return;
