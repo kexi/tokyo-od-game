@@ -1904,14 +1904,14 @@
         },
         "charm": {
           "type": "object",
-          "description": "ミラーの飾り (charmRig.ts's CharmRig, solved by CharmRig.cpp), stepped each tick in the player's own car",
+          "description": "ミラーの飾り (charmRig.ts's CharmRig, solved by CharmRig.cpp), stepped every other tick (1/60 s) in the player's own car",
           "properties": {
             "choice": {
               "enum": ["none", "plush", "omamori", "both"]
             },
             "step": {
-              "enum": ["seat", "move", "shift", "teleport"],
-              "description": "What the last tick meant for the charms (charmRig.ts's frameStep): hung afresh, real motion, a re-anchored frame, or a teleport that hung them afresh"
+              "enum": ["none", "seat", "move", "shift", "teleport"],
+              "description": "What the last step meant for the charms (charmRig.ts's frameStep): nothing hangs, hung afresh, real motion, a re-anchored frame, or a teleport that hung them afresh"
             },
             "feltMps2": {
               "type": "array",

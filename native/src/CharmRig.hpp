@@ -79,10 +79,12 @@ struct FrameStep {
     Step kind = Step::Move;
     D3 accel{};
 };
-FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double dt);
-FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double dt, double limit);
+FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double dt, double limit = MAX_ACCEL);
 // The twist about local +Y of a rotation (the swing-twist split), in (−π, π].
 double twistAngle(DQ q);
+
+// The rest length of the cord `kind` hangs on, alone or beside the other (m).
+double cordLength(Kind kind, bool pair);
 
 // One chain as the renderer and the API read it, in the car's frame relative to the body origin:
 // the cord's joint points from the knot to the charm's loop, the loop (the charm's origin, which

@@ -59,6 +59,7 @@ constexpr std::array<double, 4> CORD_SAMPLES{.25, .5, .75, 1};
 // Contact proxies of the charms (spheres, metres in the charm's frame).
 constexpr double POUCH_BALL = .005;
 constexpr int POUCH_ACROSS = 3, POUCH_DOWN = 4;
+constexpr size_t maxBalls = size_t(POUCH_ACROSS) * POUCH_DOWN;
 
 std::vector<std::pair<D3, double>> proxiesOf(Kind kind) {
     const Body& body = bodyOf(kind);
@@ -118,9 +119,6 @@ CordLayout cordLayout(D3 top, D3 down, int segments, double segment) {
         result.centres.push_back(top + down * ((i + .5) * segment));
     return result;
 }
-FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double dt) {
-    return frameStep(prev, now, dt, MAX_ACCEL);
-}
 FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double dt, double limit) {
     const D3 travelled = (prev.velocity + now.velocity) * (dt / 2);
     const double offPath = simd_distance(now.at, prev.at + travelled);
@@ -142,6 +140,11 @@ FrameStep frameStep(const ChassisSample& prev, const ChassisSample& now, double 
 double twistAngle(DQ q) {
     const double a = 2 * std::atan2(simd_imag(q).y, simd_real(q));
     return std::atan2(std::sin(a), std::cos(a));
+}
+
+double cordLength(Kind kind, bool pair) {
+    const Cord& cord = cordOf(kind, pair);
+    return cord.segments * cord.segment;
 }
 
 CharmRig::CharmRig(const Cabin& cabin, int choice)
@@ -344,13 +347,19 @@ void CharmRig::collide(DQ rotation) {
         s.normal = simd_act(rotation, s.normal);
         return s;
     };
+    // On the stack: Why not vectors: this runs 1440 times a second of play, and an autopilot check plays
+    // hours of it.
     struct Ball {
-        size_t a, b;
-        double t;
-        D3 offset;
-        double radius;
+        size_t a = 0, b = 0;
+        double t = 0;
+        D3 offset{};
+        double radius = 0;
     };
-    std::vector<std::vector<Ball>> balls(links.size());
+    struct Balls {
+        std::array<Ball, maxBalls> at{};
+        size_t count = 0;
+    };
+    std::array<Balls, 2> balls;
     for (size_t c = 0; c < links.size(); ++c) {
         auto& chain = links[c];
         const size_t bob = chain.x.size() - 1, loop = bob - 1;
@@ -371,7 +380,7 @@ void CharmRig::collide(DQ rotation) {
         for (const auto& [local, radius] : chain.balls) {
             const double t = -local.y / chain.bobLength;
             const D3 offset = simd_act(face, D3{local.x, 0, local.z});
-            balls[c].push_back({loop, bob, t, offset, radius});
+            balls[c].at[balls[c].count++] = {loop, bob, t, offset, radius};
             const D3 p = chain.x[loop] * (1 - t) + chain.x[bob] * t + offset;
             const auto hit = towardCabin(p, radius);
             if (hit.depth < 0)
@@ -382,8 +391,9 @@ void CharmRig::collide(DQ rotation) {
     if (links.size() < 2)
         return;
     auto &first = links[0], &second = links[1];
-    for (const auto& p : balls[0])
-        for (const auto& q : balls[1]) {
+    for (size_t i = 0; i < balls[0].count; ++i)
+        for (size_t j = 0; j < balls[1].count; ++j) {
+            const auto &p = balls[0].at[i], &q = balls[1].at[j];
             const D3 a = first.x[p.a] * (1 - p.t) + first.x[p.b] * p.t + p.offset;
             const D3 b = second.x[q.a] * (1 - q.t) + second.x[q.b] * q.t + q.offset;
             const D3 delta = b - a;

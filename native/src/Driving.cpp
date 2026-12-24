@@ -1687,6 +1687,13 @@ void Game::hangCharms() {
         charms.reset();
         return;
     }
+    // Every other tick, the Web's 1/60 s physics step (two of the rig's own steps). Why not every tick:
+    // MAX_ACCEL and the smoothing act on one sample's acceleration, so a stop within one tick (a crash)
+    // would throw the charms half as hard as on the Web.
+    constexpr int ticksPerSample = int(charm::SAMPLE_S * frequency + .5);
+    const bool isBetweenSamples = ticks % ticksPerSample != 0;
+    if (isBetweenSamples)
+        return;
     // Only in the player's own car: in a taxi it stands parked, and the taxi has none of the player's.
     if (inTaxi())
         return;
@@ -1694,7 +1701,7 @@ void Game::hangCharms() {
     const bool chosenAgain = !charms || charms->choice() != prefs.charm;
     if (chosenAgain)
         charms = std::make_unique<charm::CharmRig>(charm::cabinOf(cabin), prefs.charm);
-    charms->follow(chassisAt(charms->cabin().hang), 1. / frequency);
+    charms->follow(chassisAt(charms->cabin().hang), charm::SAMPLE_S);
 }
 void Game::turnGateBars(float dt) {
     for (const auto& plan : city->entrances) {

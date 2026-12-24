@@ -410,7 +410,7 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
-    // ミラーの飾り, stepped each tick in the player's own car and built again when the choice
+    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
     // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
     // aligned doubles would align the whole Game to 32 and pad it.
     std::unique_ptr<charm::CharmRig> charms;
@@ -714,6 +714,8 @@ struct Game {
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
     bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
+    // The car at `point` of its body frame, as the charms follow it: read from the driver, never written.
+    charm::ChassisSample chassisAt(charm::D3 point) const;
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
@@ -989,7 +991,6 @@ struct Game {
     void tick(float dt);
     void rainOnGlass();
     void hangCharms();
-    charm::ChassisSample chassisAt(charm::D3 point) const;
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);
     void navigate();

@@ -12,7 +12,7 @@
 {"op":"expect","path":"/charm/chains/0/stretchM","lte":0.004}
 {"op":"configure","charm":"both","requestId":"both"}
 {"op":"expect","path":"/charm/choice","eq":"both"}
-{"op":"step","ticks":1,"brake":1,"requestId":"hung-both"}
+{"op":"step","ticks":2,"brake":1,"requestId":"hung-both"}
 {"op":"expect","path":"/charm/step","eq":"seat"}
 {"op":"expect","path":"/charm/chains/0/kind","eq":"omamori"}
 {"op":"expect","path":"/charm/chains/1/kind","eq":"plush"}
@@ -26,4 +26,5 @@
 {"op":"configure","charm":"none","requestId":"none"}
 {"op":"step","ticks":1,"requestId":"bare"}
 {"op":"expect","path":"/charm/choice","eq":"none"}
+{"op":"expect","path":"/charm/step","eq":"none"}
 {"op":"shutdown"}

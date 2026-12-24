@@ -115,6 +115,7 @@ string(APPEND cabinHeader "}\n")
 read_rules(charmRig physics/charmRig)
 read_rules(mirrorCharm game/mirrorCharm)
 read_rules(controlsHelp game/controlsHelp)
+read_rules(charmMain main)
 string(APPEND cabinHeader "namespace tokyo::charm {\n")
 # A number as the TypeScript writes it: 1, 0.35, -0.029, 7.5e-6. No groups inside (CMAKE_MATCH_n).
 set(charmNumber "-?[0-9]+[.]?[0-9]*e?-?[0-9]*")
@@ -145,6 +146,12 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read DT from physics/charmRig")
 endif()
 string(APPEND cabinHeader "inline constexpr double DT = double(${CMAKE_MATCH_1}) / double(${CMAKE_MATCH_2});\n")
+# main.ts's physics step: how often the Web samples the chassis for the charms.
+string(REGEX MATCH "\n  world[.]timestep = ([0-9]+) / ([0-9]+);" found "${charmMain}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read world.timestep from main")
+endif()
+string(APPEND cabinHeader "inline constexpr double SAMPLE_S = double(${CMAKE_MATCH_1}) / double(${CMAKE_MATCH_2});\n")
 # The two bodies, PLUSH and OMAMORI, each read out of its own object literal.
 string(APPEND cabinHeader "struct Body {\n    double mass;\n    std::array<double, 3> com, inertia, at;\n"
     "    bool capsule;\n    double halfHeight, radius;\n    std::array<double, 3> half;\n    double border, damping;\n};\n")

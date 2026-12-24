@@ -179,20 +179,18 @@ Json glassState(const RainSim& glass) {
 // ミラーの飾り for state.charm: the choice, what the last tick meant for the rig, the acceleration
 // the charms feel and each chain's swing from its knot in the car frame, as the vitest reads it
 // (tests/mirrorCharm.test.ts: forward and sideways in degrees, the cord's stretch along its joints).
+// step is "none" while nothing hangs, as mirrorCharm.ts's debug() has it.
 Json charmState(const Game& game) {
     Json chains = Json::array();
     Json felt = {0., 0., 0.};
-    string step = "seat";
+    string step = "none";
     if (game.charms) {
         const auto& rig = *game.charms;
         step = charm::stepNames[size_t(rig.lastStep)];
         const auto a = rig.feltAcceleration();
         felt = {rounded(a.x), rounded(a.y), rounded(a.z)};
         for (const auto& pose : rig.poses()) {
-            const auto& cord =
-                charm::choices[size_t(rig.choice())].count > 1
-                    ? (pose.kind == int(charm::Kind::Plush) ? charm::pair_plush : charm::pair_omamori)
-                    : (pose.kind == int(charm::Kind::Plush) ? charm::single_plush : charm::single_omamori);
+            const double rest = charm::cordLength(charm::Kind(pose.kind), rig.chains() > 1);
             const F3 d = pose.points[size_t(pose.count - 1)] - pose.points[0];
             double along = 0;
             for (int i = 1; i < pose.count; ++i)
@@ -200,7 +198,7 @@ Json charmState(const Game& game) {
             chains.push_back({{"kind", pose.kind == int(charm::Kind::Plush) ? "plush" : "omamori"},
                               {"forwardDeg", rounded(std::atan2(d.z, -d.y) / rad, 1e4)},
                               {"sideDeg", rounded(std::atan2(d.x, -d.y) / rad, 1e4)},
-                              {"stretchM", rounded(along - cord.segments * cord.segment, 1e6)}});
+                              {"stretchM", rounded(along - rest, 1e6)}});
         }
     }
     return {{"choice", charm::choiceNames[size_t(game.prefs.charm)]},

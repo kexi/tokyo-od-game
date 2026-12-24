@@ -340,7 +340,7 @@
         },
         "charm": {
           "enum": ["none", "plush", "omamori", "both"],
-          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh on the next tick"
+          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh within the next two ticks"
         },
         "paint": {
           "type": "integer",

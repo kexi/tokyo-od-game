@@ -4,6 +4,7 @@
 #include "Checks.hpp"
 #include "Data.hpp"
 #include "Game.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -236,6 +237,28 @@ void checkRig(const Cabin& cabin) {
         require(largest(recentred.rows, &Row::fwd) < .05, "a re-anchored frame does not swing the bear");
     }
     {
+        // The car turned on the spot, so nothing but the cord's torsion turns the bear: the same run on the
+        // Web's rig lags 3.3 degrees at most.
+        CharmRig rig(cabin, plush);
+        const DQ toRest = simd_inverse(yawed(cabin.faceYaw));
+        double yaw = 0, lag = 0, after = 0;
+        rig.follow(sample(), 0);
+        for (int i = 1; i <= 780; ++i) {
+            const double t = i * H, rate = t > 1 && t < 5 ? 40 / 3.6 / 30 : 0;
+            yaw += rate * H;
+            rig.follow(sample(D3{}, D3{}, yawed(yaw), D3{0, rate, 0}), H);
+            const auto q = rig.poses()[0].quaternion.vector;
+            const DQ turned = simd_quaternion(double(q.x), double(q.y), double(q.z), double(q.w));
+            const double twist = twistAngle(simd_mul(toRest, turned)) * DEG;
+            lag = std::min(lag, twist);
+            after = t > 11 ? std::max(after, std::abs(twist)) : after;
+        }
+        std::printf("charm turned: the bear's heading lags %.1f deg, 6 s after within %.2f deg\n", lag,
+                    after);
+        require(lag < -2 && lag > -5, "the bear's heading lags behind the car's as it turns");
+        require(after < .1, "the cord's torsion turns the bear back to face the driver");
+    }
+    {
         CharmRig rig(cabin, both);
         const auto still = sample();
         rig.follow(still, 0);
@@ -245,6 +268,11 @@ void checkRig(const Cabin& cabin) {
         for (int i = 0; i < 60; ++i)
             rig.follow(still, H);
         const auto later = rig.poses();
+        const auto begin = std::chrono::steady_clock::now();
+        for (int i = 0; i < 3600; ++i)
+            rig.follow(still, H);
+        const std::chrono::duration<double, std::micro> spent = std::chrono::steady_clock::now() - begin;
+        std::printf("charm cost: both, %.1f us a sample (1/60 s)\n", spent.count() / 3600);
         const double drift = std::max(simd_distance(later[0].position, settled[0].position),
                                       simd_distance(later[1].position, settled[1].position));
         std::printf("charm pair: drift %.4f mm, apart %.1f mm\n", drift * 1e3,
@@ -327,8 +355,69 @@ void checkSight(const Cabin& cabin, D3 eye) {
             "the pair hangs across the line of sight: the pouch hides no more than a fifth of the bear");
 }
 
+// How far a drawn chain's loop hangs forward of its knot (degrees).
+double forwardOf(const ChainPose& p) {
+    const F3 d = p.points[size_t(p.count - 1)] - p.points[0];
+    return std::atan2(d.z, -d.y) * DEG;
+}
+// The chassis at a point as the game samples it: where the body's drawing matrix puts it, moving as that
+// matrix does over a small time.
+void checkChassis(const Catalog& catalog, const City& city) {
+    Game game(catalog, city);
+    auto& d = game.driver;
+    d.car.yaw = .7f;
+    d.car.pitch = .05f;
+    d.car.roll = -.04f;
+    d.speed = 12;
+    d.lateralSpeed = 1;
+    d.yawRate = .5f;
+    d.pitchRate = .3f;
+    d.rollRate = -.2f;
+    d.verticalSpeed = .4f;
+    const D3 point{-.2, .5, .17};
+    const auto now = game.chassisAt(point);
+    const F4 drawn = simd_mul(d.car.body(), F4{float(point.x), float(point.y), float(point.z), 1});
+    require(simd_distance(now.at, D3{drawn.x, drawn.y, drawn.z}) < 1e-3,
+            "the charms hang where the car is drawn");
+    constexpr float h = 1.f / 64;
+    Game later(catalog, city);
+    later.driver = d;
+    auto& next = later.driver.car;
+    const Point v = d.velocity();
+    next.p.x += v.x * h;
+    next.p.z += v.z * h;
+    next.height += d.verticalSpeed * h;
+    next.yaw += d.yawRate * h;
+    next.pitch += d.pitchRate * h;
+    next.roll += d.rollRate * h;
+    const D3 moved = (later.chassisAt(point).at - now.at) / double(h);
+    require(simd_distance(moved, now.velocity) < .02, "the sampled velocity is the knot's own motion");
+}
+// The charms only watch the car: with and without them the same inputs drive it to the same place.
+void checkCharmsOnlyWatch(const Catalog& catalog, const City& city) {
+    const auto drive = [&](int choice) {
+        Game game(catalog, city);
+        game.setScreen(Screen::Road);
+        game.prefs.charm = choice;
+        game.keys.throttle = 1;
+        game.keys.turn = .2f;
+        for (int frame = 0; frame < 120; ++frame)
+            game.update(1.f / 60);
+        game.keys = {};
+        game.keys.brake = 1;
+        for (int frame = 0; frame < 30; ++frame)
+            game.update(1.f / 60);
+        return game.driver;
+    };
+    const Driver bare = drive(none), hung = drive(both);
+    const bool same = bare.car.p == hung.car.p && bare.car.yaw == hung.car.yaw && bare.speed == hung.speed &&
+                      bare.car.pitch == hung.car.pitch && bare.car.roll == hung.car.roll;
+    require(same && bare.speed != 0, "the charms never move the car: the same drive with and without them");
+}
 void checkGameCharms(const Catalog& catalog) {
     const City city = straightRoad();
+    checkChassis(catalog, city);
+    checkCharmsOnlyWatch(catalog, city);
     require(choiceNames[size_t(Preferences{}.charm)] == std::string_view(defaultChoice),
             "the default ミラーの飾り is the Web's DEFAULT_PREFS.charm");
     for (const int choice : {none, plush, omamori, both}) {
@@ -362,14 +451,24 @@ void checkGameCharms(const Catalog& catalog) {
             same = same &&
                    simd_equal(a.chains[size_t(c)].points[size_t(i)], b.chains[size_t(c)].points[size_t(i)]);
     require(same, "the same inputs played twice hang the charms the same way");
-    double fwd = 0;
-    {
-        const auto& p = a.chains[1];
-        const F3 d = p.points[size_t(p.count - 1)] - p.points[0];
-        fwd = std::atan2(d.z, -d.y) * DEG;
-    }
+    const double fwd = forwardOf(a.chains[1]);
     std::printf("charm game: braking after 2 s of throttle swings the bear %.1f deg\n", fwd);
     require(fwd > 5, "braking in the game swings the bear forward");
+    // A crash stops the car within one tick, half the Web's physics step.
+    Game crash(catalog, city);
+    crash.setScreen(Screen::Road);
+    crash.prefs.traffic = false;
+    crash.driver.speed = 50 / 3.6f;
+    for (int frame = 0; frame < 30; ++frame)
+        crash.update(1.f / 60);
+    crash.driver.halt();
+    double thrown = 0;
+    for (int frame = 0; frame < 60; ++frame) {
+        crash.update(1.f / 60);
+        thrown = std::max(thrown, forwardOf(crash.frame().charms.chains[0]));
+    }
+    std::printf("charm game: stopped dead from about 50 km/h, the bear flies %.1f deg\n", thrown);
+    require(thrown > 45, "a stop within one tick throws the bear as hard as the Web's one physics step does");
 }
 } // namespace
 } // namespace tokyo::charm
