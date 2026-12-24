@@ -611,6 +611,8 @@ const HEAD_ON_S = 4;
 const HEAD_ON_M = 9;
 /** …and one across its way at the junction ahead. */
 const ACROSS_M = 6;
+/** …and one so near on much the same heading (m) that it is beside it: a queue keeps 7 m. */
+const BESIDE_M = 2.4;
 /** The least it goes back (m) from one it met at a junction, in no street the other means to take. */
 const BACK_OFF_LEAST_M = 5;
 /** Having backed out for one across its way, it stands while that one is this near (m), at most so long (s). */
@@ -3300,7 +3302,10 @@ export class TrafficAI {
       if (g.user?.isWorkingFree) return away < c.half + ACROSS_M;
       const isAcross = g.forward.x * dir.x + g.forward.z * dir.z < 0.5;
       const isHeld = c.lookGap !== null && c.lookGap <= away + 0.5;
-      return g.user !== null && isAcross && isHeld && away < c.half + ACROSS_M;
+      // Or beside it, the two turning into one street from two: as good as one heading, each behind the
+      // other by its own look (西新宿, a patrol: 73 s until the end).
+      const isMetThere = isAcross ? away < c.half + ACROSS_M : away < c.half + BESIDE_M;
+      return g.user !== null && isMetThere && isHeld;
     });
   }
 
@@ -3312,8 +3317,9 @@ export class TrafficAI {
       const own = this.singleFile.get(c.seg);
       const met = this.guestRuns[guest] ?? null;
       const isAgainst = own !== undefined && met?.run === own && met.heading !== headingIn(own, c.seg, c.dir);
-      // Of one working its way free only out of the way (BACK_OFF_LEAST_M), not out of the street.
-      if (g.user?.isWorkingFree && !isAgainst) return runs;
+      // Of one working its way free, or beside it, only out of the way (BACK_OFF_LEAST_M), not out of the street.
+      const isBeside = g.position.distanceTo(c.object.position) < c.half + BESIDE_M;
+      if ((g.user?.isWorkingFree || isBeside) && !isAgainst) return runs;
       if (own) runs.add(own);
       // All it means to go through, not only what it has claimed: backed out of its street alone, the car
       // stood in the next one on the other's way, and the two waited for each other there.

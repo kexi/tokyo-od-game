@@ -477,6 +477,36 @@ describe("a car backing out", () => {
   });
 });
 
+describe("a traffic car and a self-driving one side by side, turning into one street from two", () => {
+  it("each held by the other: the traffic car backs off a little and lets it go first", () => {
+    const t = town();
+    try {
+      const car = t.place(t.eastIn, 30);
+      while (car.object.position.x > at(70, 0).x) t.step(null);
+      const user = { claims: [], wants: [], mouthWait: null };
+      // The car stops behind it; then it is there as if come in from the side: 20° off the car's way.
+      const yaw = -EAST + 0.35;
+      const guest: SingleFileGuest = {
+        position: car.object.position.clone().add(new Vector3(-25, 0, 0)),
+        forward: new Vector3(Math.sin(yaw), 0, Math.cos(yaw)),
+        speed: 0,
+        user,
+      };
+      for (let i = 0; i < 60 * 10; i++) t.step(guest);
+      guest.position.copy(car.object.position).add(new Vector3(-2.4, 0, 2));
+      let farthest = 0;
+      for (let i = 0; i < 60 * 14; i++) {
+        t.step(guest);
+        farthest = Math.max(farthest, car.object.position.distanceTo(guest.position));
+      }
+      expect(farthest).toBeGreaterThan(7);
+      expect(car.seg).toBe(t.narrow);
+    } finally {
+      t.world.free();
+    }
+  });
+});
+
 describe("a traffic car the player's car has come to rest against", () => {
   it("stands out the blow, then drives on once its way is clear, for all that the two still press on each other", () => {
     // Before: every push of the two resting bodies began the time to stand anew, for good (西新宿).
