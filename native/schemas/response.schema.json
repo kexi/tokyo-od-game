@@ -227,7 +227,10 @@
           "items": {
             "type": "object",
             "properties": {
-              "siteId": { "description": "The device's OSM node id (past 2^31).", "type": "integer" },
+              "siteId": {
+                "description": "The device's OSM node id (past 2^31); a 可搬式 unit's is negative, from its cell's hash.",
+                "type": "integer"
+              },
               "kind": { "enum": ["gantry", "pole", "portable"] },
               "lanes": { "type": "integer", "minimum": 0 },
               "limitKmh": { "type": "integer", "minimum": 0 },
@@ -257,8 +260,24 @@
               },
               "laneWidthM": { "type": "number", "minimum": 0 },
               "origin": {
-                "description": "The record it comes from (osm:node/<id>; empty in older data).",
+                "description": "The record it comes from (osm:node/<id>; game:portable/<day>|<i>|<j> for a 可搬式 unit, its day and lon/lat cell; empty in older data).",
                 "type": "string"
+              },
+              "stand": {
+                "description": "Where a 可搬式 unit's tripod stands (off the carriageway at the left kerb) and the height of its feet; null for a fixed device. Older traces omit this property.",
+                "oneOf": [
+                  { "type": "null" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "lat": { "type": "number" },
+                      "lon": { "type": "number" },
+                      "baseM": { "type": "number" }
+                    },
+                    "required": ["lat", "lon", "baseM"],
+                    "additionalProperties": false
+                  }
+                ]
               },
               "poles": {
                 "description": "The posts it stands on: a gantry's pole (two across a long one-way span) or a pole device's post, with their foot and top heights.",
@@ -1231,6 +1250,11 @@
             "fixed": { "type": "integer", "minimum": 0 },
             "signs": { "type": "integer", "minimum": 0 },
             "portable": { "type": "integer", "minimum": 0 },
+            "day": {
+              "description": "The game day (YYYY-MM-DD) the City placed its 可搬式 units for, or null for a City built with no day. Older traces omit this property.",
+              "type": ["string", "null"],
+              "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+            },
             "nearest": {
               "oneOf": [
                 { "type": "null" },

@@ -1808,6 +1808,12 @@ void checkRuleTimes() {
     const RuleTime sundays{{{0, 1440, 5}}, {}};
     require(sundays.inForce({720, 0}) && !sundays.inForce({720, 1}), "曜日コード 5 is Sunday alone");
     require(RuleTime{}.inForce({0, 0}) && RuleTime{}.inForce({1439, 6}), "a row without hours always holds");
+    // Round the clock as ruleTime.ts readTime + isAllDay read it (Road::closedAllDay, the units' one-way).
+    require(RuleTime{{}, {{0, 1440, 1}}}.allDay(),
+            "a row with no `on` is round the clock whatever its `off`");
+    require(RuleTime{{{0, 1440, 0}}, {}}.allDay(), "0–1440 of every day with no `off` is round the clock");
+    require(!RuleTime{{{0, 1440, 0}}, {{0, 1440, 1}}}.allDay(), "but not with an `off` beside it");
+    require(!rushHour.allDay(), "nor a row of some hours (7:00–9:30)");
     // Two of three points found by a 7:00–9:30 row and the third by an all-day one: the majority (2) is
     // reached only while the first holds.
     Road road;

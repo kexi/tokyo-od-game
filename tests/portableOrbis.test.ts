@@ -6,7 +6,17 @@ import { violationDetail } from "../src/i18n/law";
 import { inJapanese } from "../src/i18n/reverse";
 import { LocalFrame } from "../src/geo/frame";
 import { crossing, photographs, type OrbisSite } from "../src/world/orbis";
-import { PORTABLE, dayKey, onewayAllDay, planPortable, type GameDay } from "../src/world/portableOrbis";
+import {
+  PORTABLE,
+  dayKey,
+  hash32,
+  onewayAllDay,
+  planPortable,
+  portableId,
+  unitOf,
+  type GameDay,
+} from "../src/world/portableOrbis";
+import fixture from "./fixtures/portable-orbis.json";
 import { CLOSURE } from "../src/world/closures";
 import { RoadGraph, leftOf, type RoadLine } from "../src/world/roads";
 import { ALWAYS, gameClock } from "../src/world/ruleTime";
@@ -258,5 +268,22 @@ describe("portable orbis judgement and record", () => {
     expect(violationDetail(inJapanese("violationDetail.orbis", { kmh: 90, limit: 60 }))).not.toContain(
       "可搬式",
     );
+  });
+});
+
+describe("portable orbis hash shared with the Mac build", () => {
+  // tests/fixtures/portable-orbis.json is what native/tests/Orbis.cpp checks its own hash32 against: a
+  // change to the hash, the key or the cell grid that is not written back to it breaks this first.
+  it("matches tests/fixtures/portable-orbis.json key by key", () => {
+    for (const { key, hash } of fixture.hashes) expect(hash32(key)).toBe(hash);
+    expect(fixture.cells.length).toBeGreaterThan(0);
+    for (const cell of fixture.cells) {
+      const key = `${cell.day}|${cell.i}|${cell.j}`;
+      expect(hash32(key)).toBe(cell.hash);
+      expect(unitOf(`${key}|u`)).toBe(cell.u / 2 ** 32);
+      expect(unitOf(`${key}|v`)).toBe(cell.v / 2 ** 32);
+      expect(hash32(`${key}|dir`)).toBe(cell.dir);
+      expect(portableId(key)).toBe(cell.id);
+    }
   });
 });

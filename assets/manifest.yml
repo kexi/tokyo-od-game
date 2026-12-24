@@ -876,9 +876,9 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。三脚の測定部・別のストロボ・地面のケースという一般的な配置を Wikimedia Commons の写真で確かめただけで、特定の製品の形・写真・外部の 3D 素材は使わず、メーカー名・型番・警察の標章・組織名も入れていない）
     license: repo
-    used_by: [src/world/orbis.ts]
-    docs: [knowledge/orbis.md]
-    notes: 置く場所は実在の運用場所ではなく、src/world/portableOrbis.ts がゲームの日付と地点から決める。測定部は路面の方へ 10° 振ってある（extras の headYaw）。
+    used_by: [src/world/orbis.ts, native/src/Assets.cpp]
+    docs: [knowledge/orbis.md, knowledge/mac-orbis.md]
+    notes: 置く場所は実在の運用場所ではなく、src/world/portableOrbis.ts（Mac は native/src/Orbis.cpp の planPortable）がゲームの日付と地点から決める。測定部は路面の方へ 10° 振ってある（extras の headYaw）。
 
   - id: guide-sign-model
     name: 案内標識の支柱・腕・標示板
