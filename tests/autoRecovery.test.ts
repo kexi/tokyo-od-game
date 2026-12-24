@@ -698,6 +698,22 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(r.last.x).toBeGreaterThan(40);
   });
 
+  // What it guarantees: over the far half of a 40 m road the turn takes about 8 s; a car coming at 36 km/h
+  // that would be there meanwhile is let by first (西新宿: a truck 6 s away ran into the car's side).
+  for (const y of [262, 265, 268])
+    it(`turning right off a wide road, never in the way of a car coming from ${y - 100} m off (第37条)`, () => {
+      const lines = [road(0, -60, 0, 100, 40), road(0, 100, 0, 300, 40), road(0, 100, 120, 100, 4.3)];
+      const movers = [{ x: 16, y, heading: 180, speed: 10 }];
+      const r = run(
+        { lines, movers, start: { x: -2, y: 25, heading: 0 }, target: { x: 90, y: 100 } },
+        50,
+        (f) => f.x > 40,
+      );
+      // A 10 t truck's nose is 4 m before its centre.
+      expect(r.closest).toBeGreaterThan(6);
+      expect(r.last.x).toBeGreaterThan(40);
+    });
+
   it("at a junction without signals, lets a car from the left go first (第36条第1項)", () => {
     // What it guarantees: on equal roads the car coming from the left has the right of way: the
     // car stops before the junction while it crosses, then goes on north.

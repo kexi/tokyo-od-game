@@ -223,6 +223,7 @@ const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priori
 /** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
 const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
+const YIELD_MOST = 9; // s: …and on a wide road at most this close (oncoming)
 /** A crossing vehicle that has stood this long (s) is not let by any longer (crossing). */
 const STOOD_BY_S = 4;
 /** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
@@ -1927,7 +1928,7 @@ export class AutoDriver {
       const isToYield =
         isRight &&
         isBeforeTurn &&
-        (this.oncoming(route, j, world).length > 0 || this.acrossTurn(route, j, world));
+        (this.oncoming(route, j, waitAt, world).length > 0 || this.acrossTurn(route, j, world));
       if (isToYield) stopBefore(waitAt);
       if (j.signalled) continue;
       const isEntered = front > j.at - j.half;
@@ -2032,12 +2033,17 @@ export class AutoDriver {
   }
 
   /**
-   * Oncoming vehicles that will reach (or are in) junction `j` within YIELD_TIME (第37条). One whose
-   * rear is past the street turned into, standing, has gone by, wherever the box ends. Why: on a 40 m road the box
-   * is ±20 m, and a car standing between two mouths 10.6 m apart, waiting to turn into the other, kept
-   * the car from turning in behind it for good (西新宿, 2026-12).
+   * Oncoming vehicles that will reach (or are in) junction `j` before the turn is over (第37条): within
+   * YIELD_TIME, or as long as the car takes from where it waits (`waitAt`, its front) until its rear is
+   * off the oncoming half of the road. Why not YIELD_TIME alone: over the 20 m of a 40 m road it takes
+   * about 8 s, and a truck 6 s away ran into its side (西新宿, 2026-12).
+   * One standing with its rear past the street turned into has gone by, wherever the box ends. Why: on
+   * that road the box is ±20 m, and a car standing between two mouths 10.6 m apart, waiting to turn into
+   * the other, kept the car from turning in behind it for good.
    */
-  private oncoming(route: Route, j: JunctionAhead, world: DriveWorld): DriveObstacle[] {
+  private oncoming(route: Route, j: JunctionAhead, waitAt: number, world: DriveWorld): DriveObstacle[] {
+    const crossing = j.at + j.inSeg.line.width / 2 + 2 * OWN_HALF - waitAt;
+    const yieldS = Math.min(YIELD_MOST, Math.max(YIELD_TIME, crossing / TURN_SPEED));
     const into = route.steps[route.stepStart.findIndex((d) => Math.abs(d - j.at) < 1)]?.seg;
     const mouthHalf = into ? into.line.width / 2 : j.half;
     return (world.vehicles ?? []).filter((o) => {
@@ -2054,7 +2060,7 @@ export class AutoDriver {
       const v = Math.max(0, o.speed ?? 0);
       // Only one that stands: creeping on past the mouth it may still be in the turn's way.
       const past = v < 0.5 ? Math.min(j.half, mouthHalf + (o.halfLength ?? 2.25)) : j.half;
-      const isComing = toNode > -past && (toNode < j.half + 2 || (v > 0.5 && toNode / v < YIELD_TIME));
+      const isComing = toNode > -past && (toNode < j.half + 2 || (v > 0.5 && toNode / v < yieldS));
       return isOnStreet && isComing && toNode < 80;
     });
   }
