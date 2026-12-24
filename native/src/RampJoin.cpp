@@ -150,11 +150,13 @@ Ahead nearestAhead(const vector<Road>& roads, const vector<size_t>& near, const 
 // Cuts the street at the point p, at height y, both halves ending there.
 void cutStreet(vector<Road>& roads, size_t road, Point p, float y) {
     auto rest = roads[road];
+    rest.cutWeb(p, true);
     rest.a = p;
     rest.y0 = y;
     rest.landA = false;
     roads.push_back(std::move(rest));
     auto& head = roads[road];
+    head.cutWeb(p, false);
     head.b = p;
     head.y1 = y;
     head.landB = false;

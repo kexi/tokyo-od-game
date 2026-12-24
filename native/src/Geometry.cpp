@@ -9,6 +9,7 @@
 #include "PolePosters.hpp"
 #include "RoadPaint.hpp"
 #include "Sky.hpp"
+#include "WebRoads.hpp"
 #include <atomic>
 #include <earcut.hpp>
 #include <unordered_map>
@@ -958,6 +959,66 @@ class Builder {
             }
         }
     }
+    // The web's own lines (planMarkings) on a piece of its street, open where the web leaves them open. Why
+    // not cut back at the junctions as the native lines are: the plan stops them there already, and its
+    // dashes are counted from the line's own beginning. What the web's streets do not know still cuts them:
+    // a ramp's connector, and the native stop lines and crossings, which are placed on their own (trimStart).
+    template <class Paint> void webLines(const Road& r, F4 white, F4 yellow, Paint paint) const {
+        const auto& street = city.survey.web->streets[size_t(r.web)];
+        const float len = r.length(), span = r.webTo - r.webFrom;
+        if (len < .05f || span < .05f)
+            return;
+        const auto cutBack = [&](int id) {
+            const auto& node = city.graph.nodes[size_t(id)];
+            const bool meetsRamp = std::any_of(node.out.begin(), node.out.end(), [&](Step step) {
+                return city.graph.roads[size_t(step.edge)].connector;
+            });
+            return meetsRamp ? node.markingInset(0) : 0.f;
+        };
+        const float first = std::max(cutBack(r.from), r.trimStart),
+                    last = len - std::max(cutBack(r.to), r.trimEnd);
+        const bool isOneWay = !r.forward || !r.backward;
+        vector<web::Line> lines(street.linesFor(isOneWay));
+        for (size_t i = 0, count = lines.size(); i < count; ++i) {
+            const float x = lines[i].offset;
+            // A divider that opened round an island since parts the centre line in two.
+            const bool isParted = std::abs(x) < .05f && r.webSpan > 0 && r.webMedian <= 0 && r.median > 0;
+            lines[i].offset = isParted ? r.median * .5f : r.webLine(x);
+            if (!isParted)
+                continue;
+            auto other = lines[i];
+            other.offset = -other.offset;
+            lines.push_back(other);
+        }
+        for (const auto& line : lines) {
+            const auto tint = line.yellow ? yellow : white;
+            // One painted stretch, in metres along the street: what is left of it beside the gaps, a scrap
+            // under 0.1 m dropped as the web drops it (roadSurface.ts ribbon), and of that this piece's part.
+            const auto stretch = [&](float from, float to) {
+                vector<std::array<float, 2>> open{{from, to}};
+                for (const auto& gap : street.gaps) {
+                    vector<std::array<float, 2>> rest;
+                    for (const auto [a, b] : open) {
+                        rest.push_back({a, std::min(b, gap[0])});
+                        rest.push_back({std::max(a, gap[1]), b});
+                    }
+                    std::erase_if(rest, [](const auto& e) { return e[1] - e[0] < .1f; });
+                    open = std::move(rest);
+                }
+                for (const auto [a, b] : open)
+                    paint(line.offset, std::max(first, (std::max(a, r.webFrom) - r.webFrom) / span * len),
+                          std::min(last, (std::min(b, r.webTo) - r.webFrom) / span * len), line.width, tint);
+            };
+            if (line.dash <= 0) {
+                stretch(line.from, line.to);
+                continue;
+            }
+            const float pitch = line.dash + line.gap;
+            const float before = std::max(0.f, std::floor((r.webFrom - line.from) / pitch));
+            for (float s = line.from + before * pitch; s + 1 < line.to && s < r.webTo; s += pitch)
+                stretch(s, std::min(line.to, s + line.dash));
+        }
+    }
     void roadway(const Road& r) {
         const Point p = (r.a + r.b) * .5f;
         const float dist = distance(city.center, p);
@@ -1026,17 +1087,8 @@ class Builder {
             return;
         const float gapA = from.markingInset(r.trimStart);
         const float gapB = to.markingInset(r.trimEnd);
-        auto line = [&](float x, float begin, float end, float w, F4 tint) {
-            if (!r.deck) {
-                if (gapA == 0)
-                    begin = std::max(begin, start.trim(x));
-                if (gapB == 0)
-                    end = std::min(end, len - finish.trim(x));
-                while (end > begin && city.junctionGap(r.a + d * begin) < .12f)
-                    begin += .25f;
-                while (end > begin && city.junctionGap(r.a + d * end) < .12f)
-                    end -= .25f;
-            }
+        // A line `x` left of the centre line from `begin` to `end` metres along the piece.
+        const auto paint = [&](float x, float begin, float end, float w, F4 tint) {
             if (end <= begin + .05f)
                 return;
             const auto a = mix(r.a + l0 * x, r.b + l1 * x, begin / len),
@@ -1049,6 +1101,32 @@ class Builder {
                        mix(ya, yb, end / len) + Road::lineLift, w, tint, PaintLine);
             if (r.deck && r.tunnel)
                 tunnelLighting(mesh, first, r);
+        };
+        if (r.web >= 0) {
+            webLines(r, white, yellow, paint);
+            for (int side : {-1, 1}) {
+                // Only where the asphalt ends there: the web's 車道 can be narrower than PLATEAU's, and the
+                // gutter ran down the middle of 昭和通り.
+                const auto beyond = city.surfaceAt(p + left(d) * (side * (half + .4f)));
+                const bool isPaved = beyond == Feature::Carriageway || beyond == Feature::Junction;
+                if (r.width >= 4.6f && !isPaved && !from.junction() && !to.junction() &&
+                    city.junctionGap(p) > 1)
+                    strip((half - .115f) * side, .22f, .004f, rgb(0x949692), Concrete);
+            }
+            return;
+        }
+        auto line = [&](float x, float begin, float end, float w, F4 tint) {
+            if (!r.deck) {
+                if (gapA == 0)
+                    begin = std::max(begin, start.trim(x));
+                if (gapB == 0)
+                    end = std::min(end, len - finish.trim(x));
+                while (end > begin && city.junctionGap(r.a + d * begin) < .12f)
+                    begin += .25f;
+                while (end > begin && city.junctionGap(r.a + d * end) < .12f)
+                    end -= .25f;
+            }
+            paint(x, begin, end, w, tint);
         };
         if (r.width >= 4.6f)
             for (int side : {-1, 1}) {

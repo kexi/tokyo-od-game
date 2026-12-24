@@ -1,9 +1,9 @@
 import type { Vector3 } from "../gpu";
-import type { Route } from "../game/navigation";
+import type { Route, Turn } from "../game/navigation";
 import type { Violation, ViolationKind } from "../game/traffic";
 import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { AppliedRegulations } from "../world/regulations";
-import type { RoadGraph, RoadHit } from "../world/roads";
+import type { RoadGraph, RoadHit, Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
 
 /**
@@ -39,6 +39,11 @@ export type RuleContext = {
   limitKind: "sign" | "zone" | "statutory" | null;
   /** The car is going round a turn at a junction (signalOmission.ts isInTurn): no lane is counted. */
   isTurning: boolean;
+  /**
+   * The way the car went at the junction `seg` (driven `dir`) ends at, by the street it left on
+   * (junctionTurn.ts JunctionTurns.movementFrom); null where the streets do not tell.
+   */
+  movementFrom?: (seg: Segment, dir: 1 | -1) => Turn | null;
   /** The navigation's route and how far along it the car is (m), for 右折の準備 (第20条第3項). */
   route: Route | null;
   routeAt: number;

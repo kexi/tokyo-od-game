@@ -3,6 +3,7 @@
 #include "StreetRules.hpp"
 #include "Tiles.hpp"
 #include "Tileset.hpp"
+#include "WebRoads.hpp"
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -171,6 +172,17 @@ struct Stream::Cache {
     // (credits.gsi), and the game keeps what it fetched in RAM.
     Fetch photoFetch;
     Memory<Bytes> photoBytes{1024};
+    // The web's streets, by the middle z16 tile: they are the same for every centre in it and
+    // at every hour. `roadBytes` keeps the GSI and PLATEAU road tiles as they came, which the script reads
+    // for itself, so none is fetched twice. `laying`: the runs under way or done, a failed one until the
+    // next survey asks again.
+    using Laid = std::shared_ptr<const web::Network>;
+    std::unique_ptr<web::Engine> webEngine;
+    Fetch webFetch;
+    Memory<Bytes> roadBytes{160};
+    std::mutex webMutex;
+    std::map<string, std::shared_future<Laid>> laying;
+    vector<string> laidOrder;
     Cache(const Catalog& source, fs::path folder, bool readOnly)
         : catalog(source), fetch(folder, readOnly),
           roots(prefectures(catalog.root / "data/plateau/tileset.json")),
@@ -180,7 +192,8 @@ struct Stream::Cache {
           joinedAdds(readJson(catalog.root / "data/plateau/tileset.json").at("root").value("refine", "") ==
                      "ADD"),
           geoid(Geoid::read(catalog.root / "data/geoid.json")), farFetch(folder, readOnly),
-          skylineFetch(folder, readOnly), photoFetch(std::move(folder), readOnly) {
+          skylineFetch(folder, readOnly), photoFetch(folder, readOnly),
+          webFetch(std::move(folder), readOnly) {
         auto areas = readJson(catalog.root / "data/areas.json");
         std::ifstream file(catalog.root / "pavements.txt");
         for (const auto& ward : areas.at("wards")) {
@@ -190,7 +203,124 @@ struct Stream::Cache {
             streets[ward.get<string>()] = path;
         }
     }
-    Bytes download(const string& url) { return fetch.get(url); }
+    ~Cache() {
+        // The runs read the catalog and this cache's tiles.
+        for (const auto& [key, run] : laying)
+            run.wait();
+    }
+    Cache(const Cache&) = delete;
+    Cache& operator=(const Cache&) = delete;
+    Bytes download(const string& url) {
+        const bool isRoadTile = web::enabled() && (url.ends_with(".pbf") || url.ends_with(".mvt"));
+        return isRoadTile ? *roadBytes.get(url, [&] { return fetch.get(url); }) : fetch.get(url);
+    }
+    // Starts the web's streets of the tile unless they are under way or done. Never throws: a survey does
+    // without them.
+    std::shared_future<Laid> layWeb(Tile middle) {
+        const std::lock_guard guard(webMutex);
+        const auto key = middle.key();
+        const auto known = laying.find(key);
+        if (known != laying.end()) {
+            const bool isDone = known->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            if (!isDone || known->second.get())
+                return known->second;
+            laying.erase(known);
+            std::erase(laidOrder, key);
+        }
+        try {
+            if (!webEngine)
+                webEngine = std::make_unique<web::Engine>(catalog);
+            const auto run =
+                web::launch([this, middle, origin = Trace::current()] { return webStreets(middle, origin); });
+            laying[key] = run;
+            laidOrder.push_back(key);
+            // A drive crosses a tile every few hundred metres, and one kept is a few megabytes.
+            constexpr size_t keptTiles = 6;
+            for (size_t i = 0; laidOrder.size() > keptTiles && i < laidOrder.size();) {
+                const auto old = laying.find(laidOrder[i]);
+                const bool isDone =
+                    old->second.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                if (!isDone) {
+                    ++i;
+                    continue;
+                }
+                laying.erase(old);
+                laidOrder.erase(laidOrder.begin() + long(i));
+            }
+            return run;
+        } catch (const std::exception& e) {
+            log("web_roads_failed", {{"tile", middle.url()}, {"reason", e.what()}});
+            return {};
+        }
+    }
+    Laid webStreets(Tile middle, Trace origin) noexcept {
+        const TraceSpan span("web_roads", {}, origin);
+        try {
+            vector<web::Engine::Source> sources;
+            vector<string> urls;
+            for (const auto tile : web::tilesRound(middle)) {
+                sources.push_back({tile, 0, nullptr});
+                urls.push_back(string(gsi) + "experimental_bvmap/" + tile.url() + ".pbf");
+            }
+            for (const auto& w : webEngine->wanted(middle)) {
+                sources.push_back({w.tile, w.lod, nullptr});
+                urls.push_back(plateau + w.path);
+            }
+            std::atomic<int> absent = 0;
+            vector<Job> jobs;
+            jobs.reserve(sources.size());
+            for (size_t i = 0; i < sources.size(); ++i)
+                jobs.push_back([&, i] {
+                    auto& source = sources[i];
+                    const bool isStreets = source.lod == 0;
+                    // Its own fetch: a PLATEAU tile a recording lacks must not mark the survey incomplete.
+                    const bool unrecorded = webFetch.readOnly && !fs::exists(webFetch.snapshot(urls[i]));
+                    if (!unrecorded)
+                        try {
+                            source.bytes = roadBytes.get(urls[i], [&] { return webFetch.get(urls[i]); });
+                        } catch (const std::exception&) {
+                        }
+                    if (!source.bytes && !isStreets) {
+                        ++absent;
+                        source.bytes = std::make_shared<Bytes>();
+                    }
+                });
+            process(jobs, stop, nullptr);
+            if (stop)
+                throw std::runtime_error("cancelled");
+            for (const auto& s : sources)
+                if (!s.bytes)
+                    throw std::runtime_error("missing GSI tile " + s.tile.url());
+            if (absent)
+                log("web_roads_tiles_absent", {{"tile", middle.url()}, {"tilesSkipped", absent.load()}});
+            return webEngine->run(middle, sources);
+        } catch (const std::exception& e) {
+            log("web_roads_failed", {{"tile", middle.url()}, {"reason", e.what()}});
+            return nullptr;
+        }
+    }
+    // The streets once they are in, or none after the time a survey waits for them. A late run is used by
+    // the next survey round there.
+    Laid awaitWeb(const std::shared_future<Laid>& run, Tile middle) {
+        if (!run.valid())
+            return nullptr;
+        // A replay waits longer, so what it lays does not hang on the machine's load.
+        const auto* asked = std::getenv("TOKYO_WEB_ROADS_TIMEOUT_MS");
+        const auto limit = std::chrono::milliseconds(asked            ? std::atoi(asked)
+                                                     : fetch.readOnly ? 120'000
+                                                                      : 12'000);
+        const auto began = std::chrono::steady_clock::now();
+        const bool isIn = run.wait_for(limit) == std::future_status::ready;
+        const auto waited =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+                .count();
+        if (!isIn) {
+            log("web_roads_failed", {{"tile", middle.url()}, {"reason", "timeout"}});
+            return nullptr;
+        }
+        log("web_roads_waited", {{"tile", middle.url()}, {"durationUs", waited}});
+        return run.get();
+    }
     vector<File> nearby(Point p) {
         vector<File> wards, files;
         for (const auto& prefecture : this->roots) {
@@ -247,11 +377,17 @@ Stream::Stream(const Catalog& catalog, fs::path replayFolder, bool readOnly)
     : cache(std::make_unique<Cache>(catalog, std::move(replayFolder), readOnly)) {
 }
 Stream::~Stream() = default;
+void Stream::prepareStreets(Point center) {
+    const bool lays = web::enabled() && !cache->stop;
+    if (lays)
+        cache->layWeb(Tile::at(center));
+}
 void Stream::cancel() {
     cache->stop = true;
     cache->farFetch.stop = true;
     cache->skylineFetch.stop = true;
     cache->photoFetch.stop = true;
+    cache->webFetch.stop = true;
 }
 
 namespace {
@@ -603,6 +739,11 @@ Survey Stream::load(Point center, bool buildings, arrival::Progress* progress) {
     std::erase(out.terrain, nullptr);
     std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
     jobs.clear();
+    // Beside the town's buildings, which take about as long.
+    std::shared_future<Cache::Laid> webStreets;
+    const bool wantsWeb = web::enabled() && !c.stop && !out.blocks.empty();
+    if (wantsWeb)
+        webStreets = c.layWeb(middle);
     if (buildings && !c.stop && !out.blocks.empty()) {
         vector<File> files;
         // The wards' indexes come first, uncounted: how many buildings there are is not known yet.
@@ -669,6 +810,8 @@ Survey Stream::load(Point center, bool buildings, arrival::Progress* progress) {
         std::erase(out.models, nullptr);
         std::erase_if(out.blocks, [](const auto& ptr) { return !ptr || ptr->features.empty(); });
     }
+    if (wantsWeb)
+        out.web = c.awaitWeb(webStreets, middle);
     if (c.missing)
         throw std::runtime_error("Incomplete --tiles snapshot. Record with --live --tiles first.");
     log("survey_loaded", {{"vectors", out.blocks.size()},

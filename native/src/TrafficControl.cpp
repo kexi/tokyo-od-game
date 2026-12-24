@@ -216,6 +216,28 @@ int Signal::longestCycle() {
     return std::max(regular.period(), diagonal.period());
 }
 
+void Graph::keepLights(const Graph& before) {
+    Grid near(40);
+    for (size_t i = 0; i < before.signals.size(); ++i)
+        near.add(int(i), before.signals[i].p, before.signals[i].p);
+    for (auto& signal : signals) {
+        // A junction's middle moves by its streets' own shift between two surveys, a few metres at most.
+        float gap = 8;
+        const Signal* same = nullptr;
+        near.visit(signal.p, gap, [&](int i) {
+            const auto& old = before.signals[size_t(i)];
+            const float d = distance(old.p, signal.p);
+            if (d >= gap || old.scramble != signal.scramble)
+                return;
+            gap = d;
+            same = &old;
+        });
+        if (!same)
+            continue;
+        signal.offset = same->offset;
+        signal.axis = same->axis;
+    }
+}
 void Graph::controls(std::span<const SignalSite> lights, const Ring& stopSigns, std::span<Crossing> crossings,
                      std::span<const Point> painted) {
     using namespace rules;

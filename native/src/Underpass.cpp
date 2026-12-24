@@ -118,11 +118,7 @@ class Profiles {
             for (size_t i : chain) {
                 auto& road = roads[i];
                 road.width = width;
-                if (road.forward && road.backward && width > 11.8f) {
-                    road.forward = road.backward = 2;
-                    road.median = .55f;
-                    road.paintWidth = 2.85f;
-                }
+                road.layInCut();
             }
         }
     }

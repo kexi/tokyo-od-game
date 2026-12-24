@@ -1,7 +1,7 @@
 import { Vector3 } from "../src/gpu";
 import { describe, expect, it } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
-import { classifyTurn } from "../src/game/navigation";
+import { JunctionTurns } from "../src/game/junctionTurn";
 import {
   type IndicatorMemory,
   isInTurn,
@@ -89,7 +89,7 @@ const path = (parts: Array<{ to: [number, number] } | { arcRight: number }>, fro
 /**
  * The car along `pts` at `speedAt` (m/s, default 5: 18 km/h), with the indicators `signal` gives,
  * through main.ts's checks as they stand: the turn judged TURN_JUDGED_M past the junction
- * (isTurnSignalOmitted), the lane counted (laneCountedIn) for 合図 and 進路変更禁止 except while
+ * (JunctionTurns, isTurnSignalOmitted), the lane counted (laneCountedIn) for 合図 and 進路変更禁止 except while
  * isInTurn on the street under the car. Returns what was booked.
  */
 const drive = (
@@ -100,7 +100,7 @@ const drive = (
 ) => {
   const booked: string[] = [];
   const memory: IndicatorMemory = { left: -Infinity, right: -Infinity };
-  let turnAt: TurnWatch | null = null;
+  const junctions = new JunctionTurns();
   let held: HeldLane | null = null;
   let track: { seg: (typeof graph.segments)[number]; lane: number } | null = null;
   let now = 0;
@@ -115,7 +115,7 @@ const drive = (
     const ahead = at(...pts[Math.min(pts.length - 1, i + 1)]);
     const forward = (hasJumped ? ahead.sub(pos) : pos.clone().sub(prev)).normalize();
     if (hasJumped) {
-      turnAt = null;
+      junctions.reset();
       held = null;
       track = null;
     }
@@ -124,26 +124,12 @@ const drive = (
     const hit = graph.nearest(pos, 8);
     const onRoad = hit && Math.abs(hit.lateral) < hit.seg.line.width / 2 + 1.5 ? hit : null;
     const align = onRoad ? forward.dot(onRoad.dir) : 0;
-    if (onRoad && Math.abs(align) > 0.7) {
-      const dir = align > 0 ? 1 : -1;
-      const node = dir === 1 ? onRoad.seg.to : onRoad.seg.from;
-      const toNode = dir === 1 ? onRoad.seg.length - onRoad.s : onRoad.s;
-      const isJunction = (graph.nodes.get(node)?.length ?? 0) >= 3;
-      if (isJunction && toNode < 20 && !turnAt)
-        turnAt = {
-          tIn: onRoad.dir.clone().multiplyScalar(dir),
-          node: graph.sample(onRoad.seg, dir === 1 ? onRoad.seg.length : 0).pos,
-          since: now,
-        };
-    }
-    if (turnAt && Math.hypot(pos.x - turnAt.node.x, pos.z - turnAt.node.z) > TURN_JUDGED_M) {
-      const watch = turnAt;
-      const side = turnSignalSide(classifyTurn(watch.tIn, forward));
-      turnAt = null;
+    for (const { turn, watch } of junctions.step(graph, onRoad, pos, forward, now)) {
+      const side = turnSignalSide(turn);
       if (isTurnSignalOmitted(side, now, memory, watch)) booked.push(`turn ${side} no signal`);
     }
     const roadAlong = onRoad ? onRoad.dir.clone().multiplyScalar(align >= 0 ? 1 : -1) : null;
-    const isTurning = isInTurn(turnAt, pos, roadAlong);
+    const isTurning = junctions.isInTurn(pos, roadAlong);
     const counted: HeldLane | null =
       speed > 15 && !isTurning ? laneCountedIn(graph, pos, forward, held, onRoad, false, () => true) : null;
     const changedTo = counted ? laneChangeSide(held, counted) : null;

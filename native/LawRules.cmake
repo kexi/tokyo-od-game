@@ -371,6 +371,11 @@ law_number(centreLineWidthM roadRules CENTRE_LINE_WIDTH_M)
 read_rules(signalRule game/signalOmission)
 law_number(signalRecentMs signalRule SIGNAL_RECENT_MS)
 law_number(turnJudgedM signalRule TURN_JUDGED_M)
+# The turn at a junction by the streets driven (src/game/junctionTurn.ts): how much of them is kept, and how
+# near two surveys put the same street.
+read_rules(junctionTurnRule game/junctionTurn)
+law_number(trailM junctionTurnRule TRAIL_M)
+law_number(sameStreetM junctionTurnRule SAME_STREET_M)
 law_number(turnWatchM signalRule TURN_WATCH_M)
 law_number(turnWatchAlign signalRule TURN_WATCH_ALIGN)
 law_number(laneCountKmh signalRule LANE_COUNT_KMH)

@@ -35,6 +35,7 @@
 #include "Tiles.hpp"
 #include "Tileset.hpp"
 #include "Violations.hpp"
+#include "WebRoads.hpp"
 #include "Wording.hpp"
 #include <fstream>
 #include <unistd.h>
@@ -6192,6 +6193,7 @@ void checkCity(const Catalog& catalog, Survey survey, const Materials& materials
 }
 } // namespace
 int main(int argc, char** argv) try {
+    argc = web::takeOption(argc, argv);
     if (argc < 2)
         return 1;
     const fs::path root = argv[1];
@@ -6208,10 +6210,19 @@ int main(int argc, char** argv) try {
     Trace::begin({}, root, mode);
     const Catalog catalog(root);
     if (trips) {
-        const bool timed = argc >= 7 && *argv[6] != '\0';
+        // The 6th argument is the hour where it reads whole as a number (check-mac-trips passes it, empty
+        // for 13:00), and the trips' file after it; otherwise it is the trips' file. Why not one place for
+        // each: the hour came on the bus-lane branch and the file on main, both as the 6th, and either way
+        // of calling it is in knowledge/.
+        const char* sixth = argc >= 7 ? argv[6] : "";
+        char* end = nullptr;
+        const float parsed = std::strtof(sixth, &end);
+        const bool isHour = *sixth != '\0' && end != sixth && *end == '\0';
+        const bool isFileSixth = *sixth != '\0' && !isHour;
+        const char* tripsFile = isFileSixth ? sixth : argc >= 8 ? argv[7] : "";
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 80,
                         argc >= 6 ? std::atoi(argv[5]) : 1,
-                        timed ? std::optional<float>(std::strtof(argv[6], nullptr)) : std::nullopt);
+                        isHour ? std::optional<float>(parsed) : std::nullopt, tripsFile);
         Trace::end(0);
         return 0;
     }
@@ -6224,6 +6235,12 @@ int main(int argc, char** argv) try {
     // The 合図, lane and section rules' checks alone (Signals.cpp), for working on them.
     if (option == "--check-signals") {
         checkSignals(catalog);
+        Trace::end(0);
+        return 0;
+    }
+    // The web's streets' checks alone, for working on them.
+    if (option == "--check-web-streets") {
+        checkWebStreets(catalog);
         Trace::end(0);
         return 0;
     }
@@ -6346,6 +6363,7 @@ int main(int argc, char** argv) try {
     checkCrossingFit();
     checkRouteChoice();
     checkStreetFit();
+    checkWebStreets(catalog);
     checkLaneCounts();
     checkOpenStructures();
     checkPropertyTables();

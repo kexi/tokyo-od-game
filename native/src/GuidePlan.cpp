@@ -508,8 +508,12 @@ std::optional<KerbFoot> kerbFoot(const City& city, const Road& road, Point p, Po
     const auto pole = p + out * across;
     if (city.roadGap(pole) < LANE_CLEAR)
         return {};
-    const bool kerb = city.onSidewalk(pole) && city.onSidewalk(p + out * (drawn + .015f)) &&
-                      !city.onSidewalk(p + out * (drawn - .015f));
+    // kerbAcross finds the kerb to a sixteenth of its step. Why not a nearer look at 1.5 cm: a sixteenth is
+    // 1.56 cm, and a kerb in the last hair of it read as none, so its pole was measured from the road's
+    // nominal width (0.2 m inside it on 大名小路, 35.67995, 139.76397).
+    constexpr float beside = rules::SCAN_STEP / 16 + .004f;
+    const bool kerb = city.onSidewalk(pole) && city.onSidewalk(p + out * (drawn + beside)) &&
+                      !city.onSidewalk(p + out * (drawn - beside));
     const bool displaced = kerb && std::abs(across - drawn - GUIDE_POLE_KERB) > .025f;
     if (displaced)
         return {};

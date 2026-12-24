@@ -86,6 +86,9 @@
               cmake
               ninja
               just
+              # The app carries the web game's road computation, bundled from TypeScript (just build-web-roads).
+              nodejs_24
+              pnpm
             ];
           };
         }

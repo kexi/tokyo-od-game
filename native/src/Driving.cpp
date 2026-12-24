@@ -507,8 +507,11 @@ Match Game::lawLocate(Point p, Point d, std::optional<float> along) const {
     const auto& found = graph.roads[m.step.edge];
     const bool oneWay = (found.forward > 0) != (found.backward > 0);
     const bool against = oneWay && dot(d, found.direction(found.forward ? 1 : -1)) < -.5f;
-    if (!against)
-        return m;
+    return against ? routeRoad(m, p, d, along) : m;
+}
+Match Game::routeRoad(const Match& m, Point p, Point d, std::optional<float> along) const {
+    const auto& graph = city->graph;
+    const auto& found = graph.roads[m.step.edge];
     const Step step = guide.route.stepAt(along.value_or(guide.along));
     // A route put in by hand has no steps to read the carriageway from: the nearest one stands.
     const bool hasStep = bool(step);
@@ -521,8 +524,8 @@ Match Game::lawLocate(Point p, Point d, std::optional<float> along) const {
     const bool goesOurWay = own.lanes(step.sign) > 0 && dot(d, own.direction(step.sign)) > .5f;
     const bool inItsLanes = lane >= 0 && lane < own.lanes(step.sign);
     const bool onLevel = own.layer() == found.layer();
-    const bool routeRoad = goesOurWay && inItsLanes && onLevel;
-    if (!routeRoad)
+    const bool isOwn = goesOurWay && inItsLanes && onLevel;
+    if (!isOwn)
         return m;
     return {step, q, distance(p, q), distance(q, own.start(step.sign)), side};
 }
@@ -544,9 +547,9 @@ bool Game::checkSignals(const Match& m, float kmh, bool jumped) {
         const float seen = indicatorSeen[side < 0 ? 0 : 1];
         return seconds - seen > law::signalRecentS && seen < since;
     };
-    const bool turnOmitted = events.turn && omitted(events.turn->side, events.turn->since);
-    if (turnOmitted) {
-        const auto& turn = *events.turn;
+    for (const auto& turn : events.turns) {
+        if (!omitted(turn.side, turn.since))
+            continue;
         auto ticket = charge(law::Kind::signalOmission, turn.side < 0 ? "左折の合図なし" : "右折の合図なし");
         auto record = signalRecord(sample);
         record.fromNodeM = turn.fromNodeM;
@@ -847,10 +850,19 @@ void Game::checkRules() {
     // passes vehicle.speedKmh(), negative when reversing, so backing the right way out of a one-way
     // street is no 逆走). Off the carriageway they look at no road, so every condition stops there
     // and starts afresh on the road again, as the Web rules do with road null.
+    // A frontage street surveyed over the kerb lane of the avenue beside it: the autopilot in that lane lies
+    // 2.5 m right of the frontage street's centre line and 9 m left of its own road's, and held 右側通行 for
+    // 1.7 s of the 2 it is booked at (check-mac-trips 57 from the second departure). Its route says which
+    // street it drives, as lawLocate has it for a divided one. Why not in lawLocate, for every rule: the
+    // lanes are counted afresh where the road read changes, and that is not this rule's to change.
+    const bool wrongSide = onRoad && automatic && !guide.route.empty() &&
+                           graph.roads[m.step.edge].forward > 0 && graph.roads[m.step.edge].backward > 0 &&
+                           leftOfCentreLine(graph.roads[m.step.edge], m) < law::keepLeftOverM;
+    const auto under = wrongSide ? routeRoad(m, car.p, d) : m;
     const auto street = streetLaw.step(
-        streetSample(graph, onRoad ? m : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
+        streetSample(graph, onRoad ? under : Match{}, car.p, d, driver.speed * 3.6f, seconds, ruleClock()));
     if (street.speed) {
-        const auto& road = graph.roads[m.step.edge];
+        const auto& road = graph.roads[under.step.edge];
         auto ticket = speedTicket(int(std::floor(driver.speed * 3.6f - float(road.limit))), road.deck);
         ticket.limit = road.limit;
         ticket.limitPosted = road.posted;
@@ -1295,6 +1307,7 @@ void Game::pilot(float dt) {
     auto& car = driver.car;
     if (mapped)
         guide.along = guide.route.project(car.p, guide.along - 3, guide.along + 12);
+    driver.routed = mapped ? guide.route.stepAt(guide.along).edge : -1;
     const float turn = driver.steerTowards(guide);
     guide.rulesAt = ruleClock();
     pilotHornAhead();
@@ -1329,6 +1342,13 @@ void Game::pilot(float dt) {
     const bool handover = (interrupted || atWall || gridlock) && stopped;
     if (!handover)
         return;
+    // A new survey that comes in the last metres plans no road on to the goal beside the car: it has brought
+    // the car there, and gives it back as at any other goal.
+    const bool isThere = !mapped && mission && mission->reaches(car.p, false);
+    if (isThere) {
+        arrive();
+        return;
+    }
     automatic = false;
     driver.halt();
     const auto reason = gridlock           ? "前方の渋滞が解消しないため自動運転を解除しました"
@@ -1514,6 +1534,8 @@ void Game::movement(float dt) {
     auto& car = driver.car;
     const Pose before = car;
     const auto previousRemainder = driver.positionRemainder;
+    if (!automatic)
+        driver.routed = -1;
     if (automatic)
         pilot(dt);
     else if (inTaxi())
