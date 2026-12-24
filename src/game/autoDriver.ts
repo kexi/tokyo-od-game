@@ -2073,9 +2073,10 @@ export class AutoDriver {
    * Crossing traffic at an unsignalled junction (第36条): whether the crossing road has priority over
    * ours (a centre line — GSI 5.5 m and wider — against none, or clearly wider: 1.5×), and whether a
    * vehicle with the right of way is close enough in time that we must let it by. `all`: let every
-   * crossing vehicle by (after a 一時停止, 第43条). One that has stood there for STOOD_BY_S is not on
-   * its way in: it waits for something itself, and at a narrow street's mouth that is this car coming
-   * out of it (西新宿, 2026-12: a patrol and the car waiting for it stood there for good).
+   * crossing vehicle by (after a 一時停止, 第43条). Coming out of a single-file street, not one that has
+   * stood there for STOOD_BY_S: it waits for this car to come out (西新宿, 2026-12: a patrol and the car
+   * waiting for it stood there for good). Why only there: elsewhere it stands for a light or a queue, and
+   * may set off as this car goes in.
    */
   private crossing(j: JunctionAhead, world: DriveWorld, all: boolean): { priority: boolean; must: boolean } {
     const ours = j.inSeg.line.width;
@@ -2083,13 +2084,14 @@ export class AutoDriver {
     const isOursPriority = ours >= 5.5 && widest < 5.5;
     const priority = !isOursPriority && ((widest >= 5.5 && ours < 5.5) || widest >= ours * 1.5);
     const left = leftOf(j.inDir, 1);
+    const isFromNarrow = world.singleFile?.runs.has(j.inSeg) === true;
     const must = (world.vehicles ?? []).some((o) => {
       if (!isTraffic(o) || o.heading === undefined) return false;
       const hx = Math.sin(o.heading);
       const hz = Math.cos(o.heading);
       const isCrossing = Math.abs(hx * j.inDir.x + hz * j.inDir.z) < 0.7;
-      const isStoodBy = o.key !== undefined && (this.stood.get(o.key) ?? 0) > STOOD_BY_S;
-      if (!isCrossing || isStoodBy) return false;
+      const isWaitingForUs = isFromNarrow && o.key !== undefined && (this.stood.get(o.key) ?? 0) > STOOD_BY_S;
+      if (!isCrossing || isWaitingForUs) return false;
       const dx = j.pos.x - o.position.x;
       const dz = j.pos.z - o.position.z;
       const toNode = dx * hx + dz * hz;
