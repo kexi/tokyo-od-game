@@ -1,11 +1,12 @@
 ---
 type: Reference
 title: Mac 版のオービス（固定式の配置計画と予告看板、撮影の判定、モデルの設置、撮影とストロボ、可搬式の移植、ナビの予告）
-description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-5 ではナビの「この先 速度取締機」の帯と読み上げ（Web の NoticeVoice の間隔）、走行記録の検知者とポストの行を入れた。04-6 では三脚が車線に立つ問題（曲がって続く自分の道の車道を見ていなかった）を直し、保存済みのタイルの 365 日で数える検査を足した。Web 版にも同じ穴（自分の segment の中の 60° より急な角）がある。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
+description: Web 版のオービス（src/world/orbis.ts）を Mac 版に移す記録（項目 ④）。04-1 では police.json の orbis を Catalog で読み、City を組むたびに固定式と予告看板の置き場所を道路網から決め（描画なし）、撮影の判定（crossing / photographs）を純関数として入れた。04-2 では orbis.glb を取り込み、門型・柱型・予告看板を描き、足元を街路の柱として予約して当たりを付けた。04-3 では走る車を撮り、ストロボの窓・HUD 層のグロー・画面の閃光を光らせ、記録を未検挙から出頭通知に回すようにした。04-4 ではゲームの日ごとに可搬式を生活道路の路端に置いた（ハッシュとセルは Web とビット一致、道と位置は Mac の道路網、三脚の当たりあり）。04-5 ではナビの「この先 速度取締機」の帯と読み上げ（Web の NoticeVoice の間隔）、走行記録の検知者とポストの行を入れた。04-6 では三脚が車線に立つ問題（曲がって続く自分の道の車道を見ていなかった）を直し、保存済みのタイルの 365 日で数える検査を足した。Web 版の同じ穴（自分の segment の中の 60° より急な角）は 2026-12-25 に Web の側で直した。どの値を TS から読むか、Web と違う所とその理由、データ上置けない装置、確かめたこと。
 tags: [traffic-law, roads, assets, rendering, testing]
 status: draft
 stale_after: 2027-06-23T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-23T00:00:00Z }
+updated: { by: claude-code, at: 2026-12-24T18:42:11Z }
 verified:
   - {
       by: "process:drive-tests checkFeetEverywhere（非高架 20 台と看板点を中心に組んだ街の全柱）・checkSignFeet・checkDeckWalls、just check-mac-orbis（休止色の窓の画素）",
@@ -287,9 +288,10 @@ Web 版のオービス（`src/world/orbis.ts`、データは `public/data/police
 - `just check-mac-tripods [tiles] [days]`: 保存済みのタイルの全出発地で days 日（既定 365）の台を置き、`roadGap < LANE_CLEAR` の台が 1 台でもあれば落ちる。立った台は `.qa/mac/portable-lanes.jsonl` の `portable_lanes_unit`（車線のいちばん近い道の片・同じ chain か・橋・トンネル・高架・Web の道の番号）に出る。保存済みのタイルは CI に無いので ctest には入れていない。手元で 13 秒（負荷が低いとき）。
 - CI で走る分として、drive-tests の `checkPortableBends`: 60 m 間隔の東西の生活道路を 28 m の片の 90° のジグザグにした合成の街（1 本が 1 つの chain）で 120 日の台を置き、どの三脚も `roadGap ≥ LANE_CLEAR` で、どの片の車道（自分の道の次の片を含む）からも standClear 離れ、100 台より多く置かれることを確かめる。修正の 2 つのガードを外したビルドでは「a tripod keeps LANE_CLEAR off every lane」で落ちることを確かめた。
 
-### Web 版（src/world/portableOrbis.ts）にも同じ穴がある（直していない。統括へ）
+### Web 版（src/world/portableOrbis.ts）の同じ穴（2026-12-25 に直した）
 
-- Web の `placeInCell` も `graph.carriagewaysAt(stand, PORTABLE.standClear, seg)` で自分の segment を丸ごと外す。ただし Web の segment は 1 本の線（交差点で分けた GSI の線）なので、線の継ぎ目は別の segment として見ており、線の中の曲がりは `smoothedPieces` → `smoothCentreline` が丸める。丸めないのは `SHAPE_LIMITS.hardCornerDeg`（60°）より急な角と、GSI 以外・高さのある線。
+- Web の `placeInCell` も `graph.carriagewaysAt(stand, PORTABLE.standClear, seg)` で自分の segment を丸ごと外していた。ただし Web の segment は 1 本の線（交差点で分けた GSI の線）なので、線の継ぎ目は別の segment として見ており、線の中の曲がりは `smoothedPieces` → `smoothCentreline` が丸める。丸めないのは `SHAPE_LIMITS.hardCornerDeg`（60°）より急な角と、GSI 以外・高さのある線。
 - scratch の vitest（コミットしない。交差の無いジグザグの生活道路 1 本 = 1 segment、幅 5 m、60 日）: 約 53° の角では三脚は自分の車道の端から 0.32〜0.54 m 外で問題なし。約 106° と 136° の角では 165 台のうち 45・47 台が自分の segment の車道の中（最大 2.5 m 入る）。
-- 実データ: 修正前に Mac で車線に立った 276 台を、片の Web の道の番号（`Road::web`、Survey::web の街路）で分けると、16 台（9 か所、角は 60〜90°）は両方の片が同じ Web の街路の中の角で、Web もその場所で同じように立てる見込みが高い（例: 出発地 9 の 35.615995, 140.113235、出発地 3 の 35.703864, 139.808363）。20 台は 2 本の Web の街路の継ぎ目で、Web の carriagewaysAt なら捉える。240 台は Web の道の範囲の外（同梱の道路網の片）。
-- Web で実際の地図に `planPortable` を回して数えたわけではない（上の 16 台は Mac の道の上での推定）。Web を直すか（例: 自分の segment も、立つ点の近く以外の部分を standClear で見る）は統括が決める。
+- Mac の道からの推定（Web で測る前のもの。例の 2 か所は下の実測で当たり、台数とか所数は実測と違う）: 修正前に Mac で車線に立った 276 台を、片の Web の道の番号（`Road::web`、Survey::web の街路）で分けると、16 台（9 か所、角は 60〜90°）は両方の片が同じ Web の街路の中の角で、Web もその場所で同じように立てる見込みが高いと書いていた（例: 出発地 9 の 35.615995, 140.113235、出発地 3 の 35.703864, 139.808363）。20 台は 2 本の Web の街路の継ぎ目で、Web の carriagewaysAt なら捉える。240 台は Web の道の範囲の外（同梱の道路網の片）。
+- Web の実測と修正: 同じ保存済みのタイルから Web の道路網を作り、出発地 10 か所 × 2026 年の 365 日を `planPortable` にかけると、延べ 7,242 台のうち 23 台（15 か所）が車道の中にいた。推定の 16 台・9 か所とは、数えた窓の範囲も道路網も違うので、数はそのまま比べられない。三脚の点の検査で自分の segment を外すのをやめ、0 台になった（コミット 31d77143）。測り方と数は [orbis.md](orbis.md) の落とし穴 6。
+- 推定の例の 2 か所は、どちらも Web で車道の中に立っていた。35.615995, 140.113235 は出発地 9 の計測で、365 日のうち 5 日、車道に 2.14 m 入っていた → 修正後は 0.55 m 外。35.703864, 139.808363 のセル（42366|13223）は、Web の計測では出発地 3 の窓の外で、出発地 10 か所では測れていない。広い計測の窓 58219/25801 と 58220/25801（PLATEAU のタイルは一部欠け）では、365 日のうち 4 日、車道に 2.10 m 入っていた → 修正後は 0.55 m 外。

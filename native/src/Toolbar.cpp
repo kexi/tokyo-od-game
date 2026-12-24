@@ -128,7 +128,9 @@ ToolbarLayout toolbarLayout(float w, float h, bool walking) {
 bool toolbarVisible(const Game& game) {
     const bool driverSeat = game.camera == 1 && !game.walking;
     // Not under an opaque loading screen: render() draws the cover alone, and no button takes a click.
-    return game.playing() && game.prefs.hud && game.prefs.toolbar && !driverSeat && !game.covered();
+    // Nor under a story's panel, which stands in the HUD's place (Overlay's storyPanel).
+    return game.playing() && game.prefs.hud && game.prefs.toolbar && !driverSeat && !game.covered() &&
+           !game.police.story;
 }
 bool toolbarActive(const Game& game, Action action) {
     const auto& driver = game.driver;

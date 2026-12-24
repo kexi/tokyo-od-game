@@ -412,6 +412,43 @@ std::vector<Panel> storyPanels(StoryKind kind, const StoryFacts& f) {
     return out;
 }
 
+const char* artName(Art art) {
+    switch (art) {
+    case Art::arrested:
+        return "arrested";
+    case Art::patrolSeat:
+        return "patrolSeat";
+    case Art::redTicket:
+        return "redTicket";
+    case Art::court:
+        return "court";
+    case Art::fine:
+        return "fine";
+    case Art::station:
+        return "station";
+    case Art::interview:
+        return "interview";
+    case Art::transfer:
+        return "transfer";
+    case Art::detention:
+        return "detention";
+    case Art::release:
+        return "release";
+    case Art::tvNews:
+        return "tvNews";
+    case Art::yFeed:
+        return "yFeed";
+    case Art::licence:
+        return "licence";
+    case Art::plate:
+        return "plate";
+    case Art::home:
+        return "home";
+    case Art::warrant:
+        return "warrant";
+    }
+    return "arrested";
+}
 StoryPlayer::StoryPlayer(std::vector<Panel> list) : panels(std::move(list)), done(panels.empty()) {
 }
 
@@ -467,6 +504,17 @@ Stamp stampOf(const Sanction& s, int points) {
         return {text::fill(text::story_art_suspended, {{"days", std::to_string(s.days)}}),
                 text::fill(text::story_art_suspendedSub, {{"points", pointsText}})};
     return {text::fill(text::story_art_points, {{"points", pointsText}}), text::story_art_pointsSub};
+}
+
+std::string storyCaption(const Panel& panel, const StoryWords& words, int points) {
+    std::string charges;
+    const size_t shown = std::min<size_t>(words.charges.size(), 3);
+    for (size_t i = 0; i < shown; ++i)
+        charges += (i ? "、" : "") + words.charges[i];
+    return text::fill(text::of(panel.caption), {{"charges", charges},
+                                                {"place", words.place},
+                                                {"points", std::to_string(points)},
+                                                {"stamp", words.stamp.stamp}});
 }
 
 // ---------------------------------------------------------------- the patrol and the helicopter
