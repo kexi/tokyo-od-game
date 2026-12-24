@@ -181,7 +181,7 @@ describe("地形のコライダーの切り抜き（terrainCut.ts、P9 レビュ
     const cuts = new GroundCuts(null);
     for (const chunk of readExpresswayFiles(DEFAULT_DATA_DIR).chunks)
       if (cutsGround(chunk)) cuts.addChunk(chunk);
-    // The z15 chunk with the most holes, east of 銀座.
+    // The z15 chunk with the most holes, at 大井.
     const [x, y, segments] = [29103, 12913, 128];
     const exact = cuts.cutTest(x, y)!;
     const n = CUT_SUBDIVISIONS;

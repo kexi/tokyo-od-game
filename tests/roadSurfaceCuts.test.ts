@@ -168,7 +168,7 @@ describe("GroundCuts.touchesLonLat", () => {
 
 describe("GroundCuts over a z15 chunk", () => {
   const chunks = readExpresswayFiles().chunks.filter(cutsGround);
-  // The chunk with the most holes (twelve), east of 銀座.
+  // The chunk with the most holes (twelve), at 大井.
   const [x, y] = [29103, 12913];
 
   it("adds each hole that comes to the mask as if all had been there from the start", () => {
