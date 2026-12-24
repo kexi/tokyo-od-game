@@ -4,6 +4,7 @@ import { CAR_RIDE_HEIGHT } from "../physics/carBody";
 import { OFFICER_KG, RIDER_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import { createVehicle, setBeacons, type VehicleInstance } from "./vehicleModels";
+import type { SingleFileUser } from "../world/singleFile";
 import type { RoadGraph, Segment } from "../world/roads";
 import { laneCentreOffset } from "../world/laneChange";
 import { AutoDriver, type DriveWorld } from "./autoDriver";
@@ -88,6 +89,8 @@ export const CRUISE_ARRIVED_M = 20;
  * asked up to 25 times a second, 919 times in three minutes of 銀座 for 7 routes.
  */
 const CRUISE_RETRY_MS = 2000;
+/** Given up on its way this long (s), a patrol cruises to somewhere else. */
+const STALLED_S = 10;
 /** How long (ms) a unit released after a stop drives on as leaving before it patrols again. */
 export const LEAVE_MS = 20000;
 /** A 白バイ's physics body: half its width and half its length (m). */
@@ -110,6 +113,8 @@ export class PolicePatrol {
   private readonly bar: Mesh;
   private readonly model: VehicleInstance | null;
   private readonly barMaterial: MeshStandardMaterial;
+  /** Seconds since it gave up on its way while cruising (update). */
+  private stalledS = 0;
   private stoppedFor = 0;
   private lastCallout = -Infinity;
   private cruiseTarget: Vector3 | null = null;
@@ -170,6 +175,11 @@ export class PolicePatrol {
       this.car.object.add(this.bar);
     }
     scene.add(this.car.object);
+  }
+
+  /** What it holds of the single-file streets ahead (AutoDriver.singleFile), for the traffic to count. */
+  get singleFile(): SingleFileUser {
+    return this.driver.singleFile;
   }
 
   get position(): Vector3 {
@@ -375,7 +385,16 @@ export class PolicePatrol {
     this.car.setCoasting(!ground.hasCollider);
     const pose = { position: this.car.position(), yaw: this.car.yaw(), speed: this.car.forwardSpeed() };
     const drive = { ...world, isEmergency: isPursuing };
-    const { input } = this.driver.update(dt, drive, pose);
+    const { input, gaveUp } = this.driver.update(dt, drive, pose);
+    // Given up on its way (stuck after every go, or blocked for good): somewhere else, after a pause, as
+    // the robotaxi starts again. Why: it held its brake where it was for good, and the traffic and the
+    // player's car stood behind it in a street too narrow to go by (西新宿, 2026-12).
+    const isStalled = gaveUp !== null && this.state === "cruising";
+    this.stalledS = isStalled ? this.stalledS + dt : 0;
+    if (this.stalledS > STALLED_S) {
+      this.stalledS = 0;
+      this.cruise(world, player.position);
+    }
     // Ticketing: stand behind the stopped car.
     this.input = this.state === "ticketing" ? { ...input, throttle: 0, brake: 1, brakeOnly: true } : input;
     if (!ground.hasCollider) this.car.coast(dt, this.input, this.groundAt);

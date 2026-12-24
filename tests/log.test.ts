@@ -829,6 +829,7 @@ const SAMPLES: { [E in LogEventName]: LogFields<E> } = {
     busPct: 0,
     cars: 14,
   },
+  traffic_back_off: { carId: 8, segId: 479, metres: 24, cars: 1, metGuest: true, isSeen: true },
   traffic_car_put_back_held: { carId: 8, segId: 479, sM: 4.6, offLaneM: 8.1, playerDistM: 31.3 },
   traffic_kerb_pass: {
     carId: 12,

@@ -78,32 +78,32 @@ function stoppingDistance(coasting: boolean, hz: number, wetness: number, steer:
   return travel;
 }
 
-describe("a car asleep on a slope (西新宿, 2026-12: the autopilot held its brake 40 s there and never moved off again)", () => {
-  /** Held on the brake on a slope of `grade` (rise over run, nose up) until the physics puts it to sleep. */
-  function heldOnSlope(grade: number) {
-    const world = new RAPIER.World({ x: 0, y: -rules.gravity, z: 0 });
-    world.timestep = 1 / 60;
-    worlds.push(world);
-    const tilt = -Math.atan(grade);
-    const rotation = { x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) };
-    world.createCollider(
-      RAPIER.ColliderDesc.cuboid(500, 0.5, 500)
-        .setTranslation(0, -0.5 / Math.cos(tilt), 0)
-        .setRotation(rotation),
-    );
-    const car = new Vehicle(world);
-    car.setOccupants([{ seat: "driver", kg: ADULT_KG }]);
-    car.teleport(new Vector3(0, 0.9, 0), 0);
-    const step = (input: Partial<DriveInput>, n: number) => {
-      for (let i = 0; i < n; i++) {
-        car.update(1 / 60, { throttle: 0, steer: 0, brake: 0, handbrake: false, ...input });
-        world.step();
-      }
-    };
-    for (let s = 0; s < 40 && !car.body.isSleeping(); s++) step(hold, 60);
-    return { car, step };
-  }
+/** Held on the brake on a slope of `grade` (rise over run, nose up) until the physics puts it to sleep. */
+function heldOnSlope(grade: number) {
+  const world = new RAPIER.World({ x: 0, y: -rules.gravity, z: 0 });
+  world.timestep = 1 / 60;
+  worlds.push(world);
+  const tilt = -Math.atan(grade);
+  const rotation = { x: Math.sin(tilt / 2), y: 0, z: 0, w: Math.cos(tilt / 2) };
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(500, 0.5, 500)
+      .setTranslation(0, -0.5 / Math.cos(tilt), 0)
+      .setRotation(rotation),
+  );
+  const car = new Vehicle(world);
+  car.setOccupants([{ seat: "driver", kg: ADULT_KG }]);
+  car.teleport(new Vector3(0, 0.9, 0), 0);
+  const step = (input: Partial<DriveInput>, n: number) => {
+    for (let i = 0; i < n; i++) {
+      car.update(1 / 60, { throttle: 0, steer: 0, brake: 0, handbrake: false, ...input });
+      world.step();
+    }
+  };
+  for (let s = 0; s < 40 && !car.body.isSleeping(); s++) step(hold, 60);
+  return { car, step };
+}
 
+describe("a car asleep on a slope (西新宿, 2026-12: the autopilot held its brake 40 s there and never moved off again)", () => {
   it("asleep it is not moving, whatever velocity the body went to sleep with, and the accelerator moves it off", () => {
     for (const grade of [0, 0.04, 0.08, 0.12]) {
       const { car, step } = heldOnSlope(grade);

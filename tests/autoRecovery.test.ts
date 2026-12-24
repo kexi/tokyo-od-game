@@ -713,6 +713,19 @@ describe("junctions (第36条・第37条・第50条)", () => {
     expect(r.last.y).toBeGreaterThan(150);
   });
 
+  it("does not wait for ever for a car from the left that stands before the junction itself", () => {
+    // What it guarantees: a car standing on the crossing street (waiting for this one to come out of a
+    // narrow street) is let by only for a few seconds, then the car goes on.
+    const standing = [{ x: -6.2, y: 102.25, heading: 90 }];
+    const r = run(
+      { lines: cross, standing, start: { x: -2.25, y: 5, heading: 0 }, target: { x: 0, y: 260 } },
+      60,
+      (f) => f.y > 150,
+    );
+    expect(r.hits).toBe(0);
+    expect(r.last.y).toBeGreaterThan(150);
+  });
+
   it("does not enter a junction it could not leave (第50条)", () => {
     // What it guarantees: a car standing just past the junction leaves no room beyond it, so the
     // car waits before the junction box instead of stopping inside it.

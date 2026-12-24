@@ -5,6 +5,14 @@ import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
 import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
+import {
+  headingIn,
+  runEntries,
+  stepSingleFile,
+  waitLine,
+  type SingleFileBook,
+  type SingleFileUser,
+} from "../world/singleFile";
 import type { Approach, TrafficControl } from "../world/trafficControl";
 import { isRoomBeyondBlocked } from "../world/levelCrossingPlace";
 import { movementOf } from "../signals/movement";
@@ -155,6 +163,11 @@ export type DriveWorld = {
   /** People crossing or waiting to cross near a place (第38条). Absent: only those in its way stop it. */
   walkersNear?: (p: Vector3) => readonly CrosswalkWalker[];
   /**
+   * The single-file streets and who is in them (TrafficAI.singleFileBook): the car waits at the mouth of
+   * one taken the other way, as the traffic does. Absent: it drives in as on any street.
+   */
+  singleFile?: SingleFileBook;
+  /**
    * Whether the car's body at a pose (chassis centre x, z and heading) is clear of buildings, poles
    * and the other fixed colliders (autoRecovery.ts rapierClearance). Without it manoeuvres only
    * avoid the vehicles and people listed here.
@@ -210,6 +223,8 @@ const SLOW = 10 / 3.6; // 徐行 into a junction where the other road has priori
 /** km/h at most through a red as an emergency vehicle (緊急自動車, 第39条第2項): slow enough to stop for anyone crossing. */
 const EMERGENCY_CREEP_KMH = 15;
 const YIELD_TIME = 4.5; // s: a vehicle this close in time to the junction has to be let by
+/** A crossing vehicle that has stood this long (s) is not let by any longer (crossing). */
+const STOOD_BY_S = 4;
 /** The right turn's stretch weighed for traffic across it (acrossTurn): this far past the node (m). */
 const TURN_EXIT_M = 20;
 /** Traffic this far outside the junction box (m) is weighed for crossing the right turn. */
@@ -231,6 +246,10 @@ const PLAN_MS = 4; // ms of manoeuvre search per look
 const PASS_DECIDE = 25;
 /** Room (m) a gentle swing out by pure pursuit needs; closer, the pull-out is a manoeuvre. */
 const SWING_OUT = 14;
+
+/** How far ahead (m) a single-file street is looked for, at least and by the way it takes to stop (m/s²). */
+const SINGLE_FILE_LOOK_M = 25;
+const SINGLE_FILE_SLOWING = 2.5;
 
 /**
  * The page's clock, for planAsync's main-thread time in route_plan_applied only: a measurement for
@@ -669,6 +688,9 @@ export class AutoDriver {
       merge: null,
     };
 
+  /** What the car holds of the single-file streets ahead (singleFile.ts), for the traffic to count. */
+  readonly singleFile: SingleFileUser = { claims: [], wants: [], mouthWait: null };
+
   get remaining(): number {
     return this.route ? this.route.length - this.at : 0;
   }
@@ -889,6 +911,14 @@ export class AutoDriver {
       this.lastSteer = input.steer;
       return { input, moved, done, gaveUp: this.gaveUp };
     };
+    // Not driving on along its route (given up, or at a manoeuvre): it holds no street for itself. Why
+    // not keep the claims: a 切り返し in front of a wall kept the traffic out of a street 60 m on.
+    const isOnItsWay = !this.gaveUp && this.mode.kind === "drive";
+    if (!isOnItsWay) {
+      this.singleFile.claims.length = 0;
+      this.singleFile.wants.length = 0;
+      this.singleFile.mouthWait = null;
+    }
     if (this.gaveUp) {
       this.signal = null;
       return out(HOLD);
@@ -1360,9 +1390,10 @@ export class AutoDriver {
       this.crosswalks(dt, route, world, vehicles),
     );
     const merge = this.merge(route, world);
-    this.looked.junction = junction;
+    const mouth = this.singleFileCap(route, world);
+    this.looked.junction = Math.min(junction, mouth);
     this.looked.merge = merge;
-    cap = Math.min(cap, junction, merge);
+    cap = Math.min(cap, junction, merge, mouth);
     // Road users on this street (not on one alongside, within the 12 m the look takes in).
     const width = route.steps[this.stepIndex(route)].seg.line.width;
     const onStreet = seen.filter((s) => Math.abs(s.lateral) < width);
@@ -1910,6 +1941,42 @@ export class AutoDriver {
     return cap;
   }
 
+  /**
+   * The speed that stops it at the mouth of a single-file street (singleFile.ts) with a car in it, or
+   * going first into it, the other way; free, it claims the street for its own way, and the traffic waits.
+   * In one already, it waits at its end for the next as the traffic does (isWaitingInsideSafe). An emergency vehicle claims and does not wait (第41条の2:
+   * the others keep out of its way).
+   * Why here and not left to the car in front (第26条): that look sees a car coming only as something in
+   * its lane once both are in, and on 4.3 m neither can go by (西新宿, 2026-12: it stood there for good).
+   */
+  private singleFileCap(route: Route, world: DriveWorld): number {
+    const book = world.singleFile;
+    if (!book || book.runs.size === 0) return Infinity;
+    const k = this.stepIndex(route);
+    const here = route.steps[k].seg;
+    const steps = route.steps.slice(k + 1);
+    const toEnd = (route.stepStart[k + 1] ?? route.length) - this.at;
+    const v2 = this.speed * this.speed;
+    const stopAt = stepSingleFile(this.singleFile, runEntries(book.runs, here, toEnd, steps), {
+      reach: Math.max(SINGLE_FILE_LOOK_M, OWN_HALF + v2 / (2 * SINGLE_FILE_SLOWING) + 10),
+      now: book.now(),
+      isGoingOn: (joined) => {
+        if (world.isEmergency) return true;
+        const run = here.oneway === 0 ? book.runs.get(here) : undefined;
+        if (!run) return false;
+        const inside = { run, heading: headingIn(run, here, route.steps[k].dir) };
+        return !book.isWaitingInsideSafe(this.singleFile, inside, joined);
+      },
+      isOpposed: (run, heading, since) => book.isOpposed(this.singleFile, run, heading, since),
+      lineAt: ({ step }) => waitLine(world.graph, here, toEnd, steps, step, 2 * OWN_HALF + BOX_SHORT_M),
+      // Only past what its brakes can do: easing down to the line it is always nearer than at ease.
+      isCommitted: (line) => line - OWN_HALF < v2 / (2 * BRAKE) - 0.5,
+    });
+    if (stopAt === null) return Infinity;
+    const d = stopAt - BOX_SHORT_M - OWN_HALF;
+    return Math.sqrt(2 * SINGLE_FILE_SLOWING * Math.max(0, d));
+  }
+
   /** The speed that keeps to 第38条 at the crosswalks ahead (crosswalkKeeper.ts). */
   private crosswalks(dt: number, route: Route, world: DriveWorld, vehicles: readonly Seen[]): number {
     // An ambulance or a patrol on a call goes on past waiting people, who keep back for it (第41条の2).
@@ -1988,7 +2055,9 @@ export class AutoDriver {
    * Crossing traffic at an unsignalled junction (第36条): whether the crossing road has priority over
    * ours (a centre line — GSI 5.5 m and wider — against none, or clearly wider: 1.5×), and whether a
    * vehicle with the right of way is close enough in time that we must let it by. `all`: let every
-   * crossing vehicle by (after a 一時停止, 第43条).
+   * crossing vehicle by (after a 一時停止, 第43条). One that has stood there for STOOD_BY_S is not on
+   * its way in: it waits for something itself, and at a narrow street's mouth that is this car coming
+   * out of it (西新宿, 2026-12: a patrol and the car waiting for it stood there for good).
    */
   private crossing(j: JunctionAhead, world: DriveWorld, all: boolean): { priority: boolean; must: boolean } {
     const ours = j.inSeg.line.width;
@@ -2001,7 +2070,8 @@ export class AutoDriver {
       const hx = Math.sin(o.heading);
       const hz = Math.cos(o.heading);
       const isCrossing = Math.abs(hx * j.inDir.x + hz * j.inDir.z) < 0.7;
-      if (!isCrossing) return false;
+      const isStoodBy = o.key !== undefined && (this.stood.get(o.key) ?? 0) > STOOD_BY_S;
+      if (!isCrossing || isStoodBy) return false;
       const dx = j.pos.x - o.position.x;
       const dz = j.pos.z - o.position.z;
       const toNode = dx * hx + dz * hz;
