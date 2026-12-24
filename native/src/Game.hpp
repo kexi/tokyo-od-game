@@ -384,8 +384,13 @@ struct Game {
     // weekday the City was built for (a new day builds a new City).
     RuleClock ruleClock() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
-    // (tideOverride below) over them.
+    // (tideOverride) over them.
     tide::Tides tides;
+    // configure tideM over the tables. Here, beside them, its 8 bytes fill the 8 that tides' 24 leave before
+    // driver's 16-byte alignment. Why not after accident as before: Route::busHeld (b10) made guide 24 bytes
+    // longer, so the gap before parked became 9 bytes there with it and 1 without, and Game's padding went
+    // past clang-tidy's bound (optin.performance.Padding, 34 bytes where 2 is optimal).
+    std::optional<float> tideOverride;
     // The tide at moment(), in metres above the mean level the water is built at.
     float tideNow() const;
     Driver driver;
@@ -395,9 +400,6 @@ struct Game {
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
-    // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
-    // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
-    std::optional<float> tideOverride;
     // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
     // the autopilot's tap before a 警笛鳴らせ goes on sounding. Here, not beside hornHeld: their 8 bytes
     // with the flags below fill the gap before parked's 16-byte alignment, which kept Game under
