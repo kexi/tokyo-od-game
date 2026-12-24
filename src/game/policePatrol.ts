@@ -121,6 +121,8 @@ export class PolicePatrol {
   private leaveUntil = 0;
   /** When the red lights go on in a pursuit (later for an unmarked car tailing first). */
   private lightsAt = 0;
+  /** The game's clock (ms) up to which an unmarked car's quiet tail has run, or was held. */
+  private tailedAt = 0;
   /**
    * In a pursuit run by pursuitScene.ts (緊急配備, the 検問): the scene decides when the car is
    * stopped or lost, so this unit neither opens the ticket nor gives up on its own. `target` is
@@ -247,7 +249,8 @@ export class PolicePatrol {
     // The pursuit's end (stopped, lost) is decided by pursuitDirector.ts, also during an unmarked
     // car's quiet tail: a stop then waits for its lights rather than opening a ticket at once.
     this.managed = true;
-    this.lightsAt = this.clock() + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
+    this.tailedAt = this.clock();
+    this.lightsAt = this.tailedAt + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
     return this.kind === "unmarked" ? null : "pursuit";
   }
 
@@ -361,7 +364,10 @@ export class PolicePatrol {
       // lights and siren on and no pursuit, and 移動, 復帰 and the day's end were refused from then on.
       const isTailing = this.kind === "unmarked" && this.lastCallout < this.lightsAt;
       const isTailHeld = isStoryOn && isTailing;
-      if (isTailHeld) this.lightsAt += dt * 1000;
+      // Why not put it off by dt: the game's clock also runs on frames that update no unit (paused, 設定,
+      // the map, a replay). A pause in the story ran the tail out, and the unit was left as above.
+      if (isTailHeld) this.lightsAt += now - this.tailedAt;
+      this.tailedAt = now;
       // The unmarked car's beacon comes up when its tail is done: that is when the pursuit shows.
       const isLightsUp = now >= this.lightsAt;
       if (this.kind === "unmarked" && isLightsUp && this.lastCallout < this.lightsAt) event = "pursuit";

@@ -439,6 +439,11 @@ describe("an unmarked car's quiet tail and the story or the stop it ends under",
     }
   }
 
+  /** The game paused (or 設定, the map, a replay): its clock runs on, and nothing of the world is updated. */
+  function pause(seconds: number): void {
+    for (let t = 0; t < seconds; t += FRAME_S) game = gameStep(game, FRAME_S);
+  }
+
   /** The driver got away from a pursuit for `kind`, and is not yet identified. */
   function getAway(kind: "signal" | "obstruction"): void {
     const chaser = new FakeUnit("patrol", new Vector3(0, 0, -20));
@@ -483,6 +488,29 @@ describe("an unmarked car's quiet tail and the story or the stop it ends under",
   });
 
   it.each([
+    ["on the story's first frame", 0],
+    ["in the middle of the story", 1],
+  ])("begins its pursuit after the story also when the game is paused %s", (_when, toldS) => {
+    getAway("signal");
+    tail();
+    w.director.debugIdentifyNow();
+    play(FRAME_S);
+    expect(w.director.story?.kind).toBe("laterVisit");
+    play(toldS);
+    pause(PAST_THE_TAIL_S);
+    play(1);
+    expect(unit.lightsOn).toBe(false);
+
+    w.director.skip();
+    // The pause took nothing of the tail either: most of its 6 s is still to run.
+    play(3);
+    expect(unit.lightsOn).toBe(false);
+    play(PAST_THE_TAIL_S);
+    expect(unit.lightsOn).toBe(true);
+    expect(w.director.chase?.lead).toBe(unit);
+  });
+
+  it.each([
     ["the later arrest, which ends the day", "obstruction"],
     ["a ひき逃げ's arrest, which ends on the arrest screen", "hitAndRun"],
   ] as const)("lets the driver go at %s: no pursuit begins on a car nobody drives", (_what, kind) => {
@@ -500,6 +528,19 @@ describe("an unmarked car's quiet tail and the story or the stop it ends under",
     expect(unit.state).toBe("cruising");
     expect(unit.lightsOn).toBe(false);
     expect(w.director.busy).toBe(false);
+  });
+
+  it("leaves the unit of a stop behind the car when a ひき逃げ's arrest comes during it", () => {
+    const stopping = pursue(w);
+    tail();
+    w.player.speedKmh = 0;
+    play(3);
+    expect(w.director.stop).not.toBeNull();
+    w.director.hitAndRunArrest(false, w.law.commit(VIOLATIONS.hitAndRun, game, 0));
+    w.director.skip();
+    expect(arrestScreen).toHaveBeenCalledTimes(1);
+    expect(w.director.stop).not.toBeNull();
+    expect(stopping.state).toBe("ticketing");
   });
 
   it("starts no pursuit of its own during a stop, whose end sends it off with the others", () => {
