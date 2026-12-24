@@ -71,6 +71,8 @@ type Scene = {
   crossings?: (graph: RoadGraph) => DriveWorld["crossings"];
   /** Without the Rapier clearance the driver only knows its lists (the stuck tests). */
   blind?: boolean;
+  /** People standing (their feet). */
+  people?: Array<{ x: number; y: number }>;
   /** The street the car starts on is a single-file one (singleFile.ts), with nobody in it. */
   isSingleFile?: boolean;
   /** Solid but unknown to the driver (not in any list, and blind). */
@@ -148,7 +150,7 @@ function build(scene: Scene) {
     control: scene.control?.(graph) ?? noSignals,
     turnRules: [],
     clock: gameClock(2026, 10, 1, 600),
-    obstacles: [],
+    obstacles: (scene.people ?? []).map((p) => at(p.x, p.y)),
     vehicles,
     isPavement: scene.pavement ? isPavement : undefined,
     crossings: scene.crossings?.(graph),
@@ -675,6 +677,72 @@ describe("queues and blockages (autoTraffic.ts)", () => {
     const front = r.last.y + 2.15;
     expect(front).toBeLessThan(89.5 - 2.15 - 1.5);
     expect(front).toBeGreaterThan(89.5 - 2.15 - 5);
+    expect(r.gaveUp).toBeNull();
+  });
+});
+
+describe("people past a bend", () => {
+  // A 4.3 m street north that turns right into another at (0, 100).
+  const bend = [road(0, 0, 0, 100, 4.3), road(0, 100, 120, 100, 4.3)];
+  const drive = (people: Array<{ x: number; y: number }>) =>
+    run(
+      { lines: bend, people, start: { x: -0.9, y: 5, heading: 0 }, target: { x: 110, y: 100 } },
+      40,
+      (f) => f.x > 60,
+    );
+  /** The least distance from the car's middle line, nose to tail, to a place (m). */
+  const leastTo = (r: ReturnType<typeof drive>, p: { x: number; y: number }) =>
+    Math.min(
+      ...r.frames.map((f) => {
+        const a = (f.heading * Math.PI) / 180;
+        const dx = p.x - f.x;
+        const dy = p.y - f.y;
+        const along = Math.max(-2.15, Math.min(2.15, dx * Math.sin(a) + dy * Math.cos(a)));
+        return Math.hypot(dx - along * Math.sin(a), dy - along * Math.cos(a));
+      }),
+    );
+
+  it("stops well short of someone standing past a bend, seen before it has turned toward them", () => {
+    // What it guarantees: whoever stands in the way it is about to go is seen round the bend. Before, only
+    // straight ahead of where the car pointed was looked at, and it came to 0.9–1.2 m of them from its middle
+    // line, its side touching.
+    for (const [degrees, past] of [
+      [45, 3],
+      [60, 5],
+      [60, 7],
+      [75, 5],
+      [75, 9],
+    ]) {
+      const a = (degrees * Math.PI) / 180;
+      const ahead = (m: number, right = 0) => ({
+        x: m * Math.sin(a) + right * Math.cos(a),
+        y: 60 + m * Math.cos(a) - right * Math.sin(a),
+      });
+      const end = ahead(90);
+      const person = ahead(past, 1);
+      const r = run(
+        {
+          lines: [road(0, 0, 0, 60, 4.3), road(0, 60, end.x, end.y, 4.3)],
+          people: [person],
+          start: { x: 0, y: 5, heading: 0 },
+          target: ahead(80),
+        },
+        25,
+      );
+      const label = `${past} m past a bend of ${degrees}°`;
+      expect(leastTo(r, person), label).toBeGreaterThan(2);
+      expect(Math.abs(r.last.speed), label).toBeLessThan(0.3);
+    }
+  });
+
+  it("drives on past people on the pavements either side of the bend", () => {
+    const r = drive([
+      { x: -3.5, y: 100 },
+      { x: -2.5, y: 104 },
+      { x: 5, y: 103.6 },
+      { x: 8, y: 96.4 },
+    ]);
+    expect(r.last.x).toBeGreaterThan(60);
     expect(r.gaveUp).toBeNull();
   });
 });
