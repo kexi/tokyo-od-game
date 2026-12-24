@@ -290,6 +290,25 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read STOP_LINE_NONE from pursuitDirector.ts")
 endif()
 string(APPEND pursuitHeader "inline constexpr char STOP_LINE_NONE[] = \"${CMAKE_MATCH_1}\";\n")
+# CHOICE_KEY: each answer's label is the message stop.choice.<id>, in pursuit::Choice's order (Pursuit.hpp),
+# which Police::label follows as text::stop_choice_<id>. Why a check, not the table generated: the enum and
+# the switch are the Mac's own, and the build stops here if the Web's pairs or order change.
+pursuit_block(choiceKeys directorTs CHOICE_KEY "{" "}")
+string(REGEX MATCHALL "[A-Za-z]+: \"[^\"]+\"" choicePairs "${choiceKeys}")
+set(rest "${choiceKeys}")
+set(choiceIds "")
+foreach(pair IN LISTS choicePairs)
+    string(REPLACE "${pair}" "" rest "${rest}")
+    string(REGEX MATCH "^([A-Za-z]+): \"([^\"]+)\"$" found "${pair}")
+    if(NOT CMAKE_MATCH_2 STREQUAL "stop.choice.${CMAKE_MATCH_1}")
+        message(FATAL_ERROR "CHOICE_KEY in pursuitDirector.ts no longer labels ${CMAKE_MATCH_1} stop.choice.${CMAKE_MATCH_1}")
+    endif()
+    list(APPEND choiceIds "${CMAKE_MATCH_1}")
+endforeach()
+set(macChoices openWindow showLicence watch seen agree disagree understood next thanks)
+if(NOT rest MATCHES "^[ \r\n,]*$" OR NOT choiceIds STREQUAL macChoices)
+    message(FATAL_ERROR "CHOICE_KEY in pursuitDirector.ts is no longer ${macChoices} (read: ${choiceIds}, left: ${rest})")
+endif()
 
 # ---- main.ts stopSite: how far from the car the street a pull-over is judged on may lie.
 read_rules(mainTs main)
@@ -315,6 +334,15 @@ if(NOT found)
 endif()
 string(APPEND pursuitHeader "inline constexpr float DOOR_CAR[] = {${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}, ${CMAKE_MATCH_3}};\n"
     "inline constexpr float DOOR_BIKE[] = {${CMAKE_MATCH_4}, ${CMAKE_MATCH_5}, ${CMAKE_MATCH_6}};\n")
+# The roadside stop's scene (B7): where the officer stands at the window, the farewell's cut and give-up, and
+# what the pull-over guide counts as signalling and as stopped.
+pursuit_object(directorTs WINDOW_AT WINDOW_AT)
+foreach(key FAREWELL_SHOT_S FAREWELL_GIVE_UP_S GUIDE_SIGNALLING_MS GUIDE_STOPPED_KMH)
+    pursuit_number(directorTs ${key})
+endforeach()
+if(NOT directorTs MATCHES "atKerb: site[.]kerbGap <= KERB_GAP_M,")
+    message(FATAL_ERROR "updateGuide in pursuitDirector.ts no longer counts the car at the kerb within KERB_GAP_M")
+endif()
 
 # ---- pursuitScene.ts
 pursuit_object(pursuitSceneTs HELI HELI)
@@ -328,6 +356,28 @@ pursuit_object(pursuitSceneTs HELI_LAMPS HELI_LAMPS)
 pursuit_object(pursuitSceneTs CHECKPOINT_LAYOUT CHECKPOINT_LAYOUT)
 pursuit_object(pursuitSceneTs BATON_WAVE BATON_WAVE)
 pursuit_object(pursuitSceneTs BATON_GRIP BATON_GRIP)
+# The roadside stop (B7): the three shots' cameras in the player's car's frame, the officer at the window and
+# when its walk counts as there.
+foreach(shot SHOT_PATROL SHOT_WALK SHOT_WINDOW AT_WINDOW)
+    pursuit_object(pursuitSceneTs ${shot} ${shot})
+endforeach()
+pursuit_number(pursuitSceneTs WALK_THERE_M)
+# showDialogue: the first answer's button names Enter after its words.
+string(REGEX MATCH "b[.]textContent = i === 0 [?] `[$][{]c[.]label[}]([^`$]+)` : c[.]label;" found "${pursuitSceneTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the first answer's Enter in showDialogue from pursuitScene.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr char PRIMARY_CHOICE_SUFFIX[] = \"${CMAKE_MATCH_1}\";\n")
+# showGuide: the marks of a step done and not yet.
+string(REGEX MATCH "li[.]textContent = `[$][{]s[.]done [?] \"([^\"]+)\" : \"([^\"]+)\"[}] " found "${pursuitSceneTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the guide's marks in showGuide from pursuitScene.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr char GUIDE_MARK_done[] = \"${CMAKE_MATCH_1}\";\n"
+    "inline constexpr char GUIDE_MARK_open[] = \"${CMAKE_MATCH_2}\";\n")
+if(NOT pursuitSceneTs MATCHES "this[.]walked [+] dt [*] OFFICER_WALK_SPEED")
+    message(FATAL_ERROR "StopOfficer in pursuitScene.ts no longer walks at OFFICER_WALK_SPEED")
+endif()
 if(NOT pursuitSceneTs MATCHES "baton[.]rotation[.]set[(]Math[.]PI, 0, 0[)];")
     message(FATAL_ERROR "Checkpoint.place in pursuitScene.ts no longer turns the light half round about x in the hand")
 endif()
@@ -356,7 +406,7 @@ read_rules(officerTs world/officer)
 pursuit_object(officerTs SUMMER_MONTHS SUMMER_MONTHS)
 # The parts a foot officer always shows (BASE_FOOT) and the one-skin bodies among the parts (BODIES), as
 # OFFICER_ string arrays (the dresses' own parts are police.glb's extras, read with the model).
-foreach(list BASE_FOOT BODIES)
+foreach(list BASE_FOOT BASE_RIDER BODIES)
     pursuit_block(block officerTs ${list} "[" "]")
     string(REGEX MATCHALL "\"[A-Za-z]+\"" names "${block}")
     set(rest "${block}")
@@ -510,6 +560,84 @@ string(APPEND pursuitHeader "inline constexpr float RADIO_PANEL_bottom = float($
     "inline constexpr float RADIO_PANEL_fontSize = float(${CMAKE_MATCH_4});\n"
     "inline constexpr float RADIO_PANEL_border = float(${CMAKE_MATCH_5});\n"
     "inline constexpr unsigned RADIO_PANEL_blue = 0x${CMAKE_MATCH_6}u;\n")
+
+# The pull-over guide (#stop-guide) and the conversation at the window (#stop-dialogue, B7): the guide's top
+# and widest, its type and the green of a step done; the dialogue's bottom and width, and the borders of the
+# kind and the stern tone.
+string(REGEX MATCH "\n#stop-guide [{][ \r\n]*left: 50%;[ \r\n]*top: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*max-width: min[(]([0-9]+)px, calc[(]100vw - ([0-9]+)px[)][)];[ \r\n]*font-size: ([0-9]+)px;"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-guide from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float GUIDE_PANEL_top = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float GUIDE_PANEL_width = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float GUIDE_PANEL_margin = float(${CMAKE_MATCH_3});\n"
+    "inline constexpr float GUIDE_PANEL_fontSize = float(${CMAKE_MATCH_4});\n")
+# Its box and the dialogue's are a .panel (the corner, and the padding above and beside); the guide's title
+# the gap under it.
+string(REGEX MATCH "\n[.]panel [{][^}]*border-radius: ([0-9]+)px;[ \r\n]*padding: ([0-9]+)px ([0-9]+)px;[ \r\n]*[}]"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read .panel from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float PANEL_radius = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float PANEL_padY = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float PANEL_padX = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#stop-guide header [{][ \r\n]*font-weight: [0-9]+;[ \r\n]*margin-bottom: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-guide header from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float GUIDE_HEADER_below = float(${CMAKE_MATCH_1});\n")
+string(REGEX MATCH "\n#stop-guide li[.]done [{][ \r\n]*color: #([0-9a-fA-F]+);" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-guide li.done from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr unsigned GUIDE_DONE = 0x${CMAKE_MATCH_1}u;\n")
+string(REGEX MATCH "\n#stop-dialogue [{][ \r\n]*left: 50%;[ \r\n]*bottom: ([0-9]+)px;[ \r\n]*transform: translateX[(]-50%[)];[ \r\n]*width: min[(]([0-9]+)px, calc[(]100vw - ([0-9]+)px[)][)];"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_PANEL_bottom = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float DIALOGUE_PANEL_width = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_PANEL_margin = float(${CMAKE_MATCH_3});\n")
+# Inside it: the speaker's type, the line's margins above and below and its line height, the moment's
+# picture (.stop-shot: its width, corner and the gap under it) and the gap between the answers.
+string(REGEX MATCH "\n#stop-dialogue [.]stop-speaker [{][^}]*font-size: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-speaker from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_SPEAKER_fontSize = float(${CMAKE_MATCH_1});\n")
+string(REGEX MATCH "\n#stop-dialogue [.]stop-line [{][ \r\n]*margin: ([0-9]+)px 0 ([0-9]+)px;[ \r\n]*line-height: ([0-9.]+);"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-line from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_LINE_above = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float DIALOGUE_LINE_below = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_LINE_height = float(${CMAKE_MATCH_3});\n")
+# Why each declaration in its place, not [^}]* between them: max-width would be read as the width once it
+# is in px.
+string(REGEX MATCH "\n#stop-dialogue [.]stop-shot [{][ \r\n]*display: block;[ \r\n]*width: ([0-9]+)px;[ \r\n]*max-width: 100%;[ \r\n]*border-radius: ([0-9]+)px;[ \r\n]*margin-bottom: ([0-9]+)px;"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-shot from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_SHOT_width = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float DIALOGUE_SHOT_radius = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float DIALOGUE_SHOT_below = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#stop-dialogue [.]stop-choices [{][^}]*gap: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #stop-dialogue .stop-choices from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float DIALOGUE_CHOICES_gap = float(${CMAKE_MATCH_1});\n")
+foreach(tone kind stern)
+    string(REGEX MATCH "\n#stop-dialogue\\[data-tone=\"${tone}\"\\] [{][ \r\n]*border-color: #([0-9a-fA-F]+);" found "${chipCss}")
+    if(NOT found)
+        message(FATAL_ERROR "Cannot read the ${tone} tone of #stop-dialogue from style.css")
+    endif()
+    string(APPEND pursuitHeader "inline constexpr unsigned DIALOGUE_TONE_${tone} = 0x${CMAKE_MATCH_1}u;\n")
+endforeach()
 
 string(APPEND pursuitHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)
