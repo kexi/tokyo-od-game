@@ -6198,6 +6198,7 @@ int main(int argc, char** argv) try {
         return 1;
     const fs::path root = argv[1];
     const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
+    const bool tripods = argc >= 4 && string(argv[2]) == "--check-portable-lanes";
     const string option = argc == 3 ? argv[2] : "";
     const bool sweep = option == "--measure-physics";
     const bool offline = option == "--measure-offline-routes";
@@ -6206,12 +6207,20 @@ int main(int argc, char** argv) try {
     // bundle's build. Why not keep the plain test run out of the session: Trace::begin refuses earlier
     // events, and only this run reaches CI, so it is what holds the order in place.
     const bool measuring = sweep || offline;
-    const string mode = trips ? "check-pilot-trips" : measuring ? option.substr(2) : "native-tests";
+    const string mode = trips       ? "check-pilot-trips"
+                        : tripods   ? "check-portable-lanes"
+                        : measuring ? option.substr(2)
+                                    : "native-tests";
     Trace::begin({}, root, mode);
     const Catalog catalog(root);
     if (trips) {
         checkPilotTrips(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 80,
                         argc >= 6 ? std::atoi(argv[5]) : 1, argc >= 7 ? argv[6] : "");
+        Trace::end(0);
+        return 0;
+    }
+    if (tripods) {
+        checkPortableLanes(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 365);
         Trace::end(0);
         return 0;
     }

@@ -1100,6 +1100,49 @@ void checkPortableDensity() {
     require(double(near) > double(without) * 1.5, "cells by a 小学校 get a unit more often");
 }
 
+// Residential streets 60 m apart from west to east, each a zigzag of 28 m pieces turning 90° at every node of
+// two roads, so that each street is one chain bending round all along it (the saved cities' streets whose
+// chain runs on round a bend: knowledge/mac-orbis.md).
+City zigzags() {
+    const Point c = project(gridLon, gridLat);
+    std::vector<Road> roads;
+    for (int k = 0; k <= 26; ++k) {
+        const float z = -800.f + 60.f * float(k);
+        for (int x = -800, n = 0; x < 800; x += 20, ++n) {
+            Road road;
+            road.a = c + Point{float(x), z + (n % 2 ? 20.f : 0.f)};
+            road.b = c + Point{float(x + 20), z + (n % 2 ? 0.f : 20.f)};
+            road.width = 5;
+            road.limit = 30;
+            road.guideClass = 3;
+            roads.push_back(road);
+        }
+    }
+    City city;
+    city.center = c;
+    city.graph.build(roads);
+    city.indexRoadSurfaces();
+    return city;
+}
+// A street that bends round: no tripod on the inside of a bend, in the next piece's carriageway or within
+// LANE_CLEAR of its lanes, and the unit steps along to a spot clear of both.
+void checkPortableBends() {
+    const auto city = zigzags();
+    size_t units = 0;
+    for (int k = 0; k < 120; ++k)
+        for (const auto& site : planPortable(city, addDays({2026, 1, 1}, k), {})) {
+            ++units;
+            const Point stand = *site.stand;
+            require(city.roadGap(stand) >= tokyo::rules::LANE_CLEAR,
+                    "a tripod keeps LANE_CLEAR off every lane, its own street's round a bend too");
+            for (const auto& road : city.graph.roads)
+                require(distance(stand, nearest(stand, road.a, road.b)) >=
+                            road.width * .5f + float(portable::standClear) - 1e-3f,
+                        "and standClear off every piece's carriageway, its own street's next pieces too");
+        }
+    require(units > 100, "the bending streets still take units");
+}
+
 // portableOrbis.test.ts judgement and record: 15 over is photographed (the fixed devices: 30), a 反則行為
 // with its 反則金 below 30 over and a 非反則行為 from 30, by the 可搬式 unit, waiting for its notice by post.
 void checkPortablePhotographs(const Catalog& catalog) {
@@ -1385,6 +1428,7 @@ void checkOrbis(const Catalog& catalog) {
     checkPortableHash();
     checkPortablePlacement();
     checkPortableDensity();
+    checkPortableBends();
     checkPortablePhotographs(catalog);
     checkRealPortable(catalog);
     checkRealDerivation(catalog);
