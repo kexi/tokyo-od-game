@@ -86,6 +86,7 @@ void fitLaneClearance(const City& city, Route& route, VehicleBody body) {
     corrected.leftmostEnd = route.leftmostEnd;
     corrected.laneTurns = route.laneTurns;
     corrected.rightHeld = route.rightHeld;
+    corrected.busHeld = route.busHeld;
     corrected.append(route.path.front(), route.source.front());
     size_t first = 0;
     for (size_t i = 1; i < route.path.size(); ++i) {
@@ -209,6 +210,7 @@ void finishTurn(const City& city, Route& path, const Guidance& prior, const Pose
         joined.leftmostEnd = path.leftmostEnd;
         joined.laneTurns = std::move(path.laneTurns);
         joined.rightHeld = std::move(path.rightHeld);
+        joined.busHeld = std::move(path.busHeld);
         const auto next = std::upper_bound(path.at.begin(), path.at.end(), t);
         for (size_t j = next - path.at.begin(); j < path.at.size(); ++j)
             joined.append(path.path[j], path.source[j]);
@@ -238,6 +240,9 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
                          const Pose* parked) {
     const Point d = heading(car.yaw);
     const auto& graph = city.graph;
+    // The player's game clock where the caller set one (Game::replan): its plan keeps out of the bus lanes in
+    // force then (RouteLanes::busLanesAt). Kept here, as each try below starts from a Guidance of its own.
+    const auto clock = rulesAt;
     vector<Step> blocked;
     // The graph can extend well beyond the loaded buildings. Recheck with
     // fresh edge indices whenever the city is replaced.
@@ -248,8 +253,9 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
         // The route around the same blocked steps, across the lanes as `lanes` says; empty where it ends
         // farther from the goal than the first.
         const auto attemptRoute = [&](RouteLanes lanes) {
+            lanes.busLanesAt = clock;
             auto path = goal ? graph.plan(car.p, d, *goal, car.height, layer, blocked, lanes)
-                             : graph.follow(car.p, d, 720, car.height, false, layer);
+                             : graph.follow(car.p, d, 720, car.height, false, layer, lanes.busLanesAt);
             const bool endsOnStreet = goal && !goal->onDeck;
             if (endsOnStreet)
                 city.prepareArrival(path, goal->p);
@@ -263,6 +269,7 @@ void Guidance::planDrive(const City& city, const Pose& car, int layer, std::opti
             if (first)
                 finishTurn(city, path, *this, car);
             std::optional<Guidance> candidate{Guidance{}};
+            candidate->rulesAt = clock;
             candidate->install(city, std::move(path));
             return candidate;
         };

@@ -62,4 +62,13 @@
 {"op":"expect","path":"/violations","eq":0}
 {"op":"expect","path":"/accident","eq":false}
 {"op":"expect","path":"/driver/autopilot","eq":false}
+{"op":"reset"}
+{"op":"configure","hour":7.7667,"weekday":1}
+{"op":"warp","lat":35.6901,"lon":139.78505,"bearing":150}
+{"op":"route","lat":35.6861,"lon":139.788}
+{"op":"action","name":"pilot"}
+{"op":"until","path":"/tripCount","eq":1,"maxTicks":40000,"requestId":"nihonbashi-bus-lane"}
+{"op":"expect","path":"/violations","eq":0}
+{"op":"expect","path":"/accident","eq":false}
+{"op":"expect","path":"/driver/autopilot","eq":false}
 {"op":"shutdown"}

@@ -1,5 +1,6 @@
 #pragma once
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 
 namespace tokyo {
@@ -56,12 +57,14 @@ void checkCharm(const tokyo::Catalog& catalog);
 void checkTilt(const tokyo::Catalog& catalog);
 void checkCharmDrawing(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
-// `firstTrip` of each departure on: the ones before are drawn and not driven. `tripsFile`: the trips'
+// `firstTrip` of each departure on: the ones before are drawn and not driven. At `hour` (the rules in force
+// then, such as the 路線バス等専用通行帯 of 7:00–9:30), 13:00 without one. `tripsFile`: the trips'
 // ends, written where the file is not there and driven as written where it is, with a line for each drive
 // (pilot_trip_result). The trips are drawn from the City's roads by number, so two builds of the streets
 // (--no-web-roads) draw different ones, and a comparison needs the same.
 void checkPilotTrips(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int tripsPerStart,
-                     int firstTrip = 1, const std::filesystem::path& tripsFile = {});
+                     int firstTrip = 1, std::optional<float> hour = {},
+                     const std::filesystem::path& tripsFile = {});
 // Every 可搬式 unit of `days` game days on the saved surveys of every departure out of the lanes by
 // LANE_CLEAR (drive-tests --check-portable-lanes, PortableLanes.cpp).
 void checkPortableLanes(const tokyo::Catalog& catalog, const std::filesystem::path& tiles, int days);

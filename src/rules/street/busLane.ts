@@ -7,8 +7,16 @@ import { JARTIC } from "../sections";
 import { violation, type Rule, type RuleContext, type RuleEvent } from "../types";
 
 /** Before a left turn (route) or a junction this near (m), being in the bus lane is 左折の準備. */
-const LEFT_TURN_PREP_M = 50;
-const JUNCTION_M = 30;
+export const LEFT_TURN_PREP_M = 50;
+export const JUNCTION_M = 30;
+/** The car runs along the street: |forward · the segment's direction| above this. */
+export const BUS_LANE_ALIGN = 0.8;
+/** Only above this speed (km/h) does being in the 専用通行帯 count. */
+export const BUS_LANE_MIN_KMH = 10;
+/** In the 専用通行帯 longer than this (ms), it is booked. */
+export const BUS_LANE_HELD_MS = 3000;
+/** One 通行帯違反 of the 専用通行帯 is booked at most once in this long (game ms). */
+export const BUS_LANE_COOLDOWN_MS = 60000;
 
 /**
  * Whether the car is in a bus lane of this code now: the code in force on the segment for the car's
@@ -19,7 +27,7 @@ const JUNCTION_M = 30;
  */
 export function inBusLane(ctx: RuleContext, code: number): boolean {
   const { road, align, clock } = ctx;
-  if (!road || Math.abs(align) <= 0.8 || road.seg.lanes < 2) return false;
+  if (!road || Math.abs(align) <= BUS_LANE_ALIGN || road.seg.lanes < 2) return false;
   const dir = align > 0 ? 1 : -1;
   const rule = road.seg.rules.find(
     (r) => r.code === code && isInForce(r, clock) && (r.side === undefined || r.side === dir),
@@ -48,9 +56,9 @@ export class BusLaneRule implements Rule {
   private since: number | null = null;
 
   step(ctx: RuleContext, out: RuleEvent[]): void {
-    const isIn = ctx.kmh > 10 && inBusLane(ctx, JARTIC.busLane) && !isTurningLeftSoon(ctx);
+    const isIn = ctx.kmh > BUS_LANE_MIN_KMH && inBusLane(ctx, JARTIC.busLane) && !isTurningLeftSoon(ctx);
     this.since = heldSince(isIn, this.since, ctx.now);
-    if (hasHeldOver(this.since, ctx.now, 3000))
-      out.push(violation(VIOLATIONS.busLane, 60000, inJapanese("violationDetail.busLane")));
+    if (hasHeldOver(this.since, ctx.now, BUS_LANE_HELD_MS))
+      out.push(violation(VIOLATIONS.busLane, BUS_LANE_COOLDOWN_MS, inJapanese("violationDetail.busLane")));
   }
 }

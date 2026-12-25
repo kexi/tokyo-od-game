@@ -435,14 +435,16 @@ struct Game {
     std::unique_ptr<charm::CharmRig> charms;
     // The controller turned like a steering wheel, fed by the desktop's PadMotion or the API's motion.
     tilt::Wheel gyro;
-    // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
+    // configure tideM over the tables (tides). Why not beside them: tides ends on driver's 16-byte
+    // alignment by itself, so either place leaves one gap of 8 bytes, here before cabin. Game stays under
+    // clang-tidy's bound (optin.performance.Padding: 16 bytes where 0 is optimal, of 24 allowed).
+    std::optional<float> tideOverride;
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also starts
-    // each visit on today's date. Both before record: the 12 and 4 bytes bring the 56 above to the 8
-    // that record aligns to.
+    // each visit on today's date. Together: the 4 bytes of `days` fit after the 12 of the date.
     Date firstDay = fixedDate;
     int days = 0;
     Record record;
@@ -452,7 +454,7 @@ struct Game {
     // weekday the City was built for (a new day builds a new City).
     RuleClock ruleClock() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
-    // (tideOverride below) over them.
+    // (tideOverride) over them.
     tide::Tides tides;
     // The tide at moment(), in metres above the mean level the water is built at.
     float tideNow() const;
@@ -463,9 +465,6 @@ struct Game {
     Guidance guide;
     std::optional<Mission> mission;
     std::optional<Call> accident;
-    // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
-    // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
-    std::optional<float> tideOverride;
     // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
     // the autopilot's tap before a 警笛鳴らせ goes on sounding. Here, not beside hornHeld: their 8 bytes
     // with the flags below fill the gap before parked's 16-byte alignment, which kept Game under
@@ -643,6 +642,9 @@ struct Game {
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    float busLaneHeld() const { return busLaneLaw.laneHeldFor(seconds); }
+    // How long the 優先通行帯's condition has held, 0 while it does not.
+    float busPriorityHeld() const { return busLaneLaw.priorityHeldFor(seconds); }
     bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
@@ -955,6 +957,8 @@ struct Game {
     HornLaw hornLaw;
     // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
     LaneUseLaw laneUseLaw;
+    // 路線バス等専用通行帯・優先通行帯: since when the car has kept to the bus lane (LanePlan.hpp).
+    BusLaneLaw busLaneLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
@@ -975,6 +979,14 @@ struct Game {
     Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
     // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
     float keepBehind() const;
+    // The autopilot's speed that keeps the 専用通行帯 and the 優先通行帯 from counting it (∞: counted by
+    // neither where it is).
+    float keepOutOfBusLane() const;
+    // The traffic's buses as the bus lane rules see them (model "bus"), for the rules and the autopilot
+    // alike.
+    vector<BusSeen> busesSeen() const;
+    // The route the 専用通行帯 rule reads 左折の準備 on (checkBusLanes), none without one.
+    const Route* busLaneRoute() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
@@ -1000,6 +1012,9 @@ struct Game {
     void checkOvertaking(const Match& m, bool jumped);
     // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
     void checkLaneUse(const Match& m);
+    // 路線バス等専用通行帯 and 優先通行帯 on the road `m` (lawRoad), against the next turn of the route being
+    // followed and the traffic's buses.
+    void checkBusLanes(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
