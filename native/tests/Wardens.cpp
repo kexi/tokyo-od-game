@@ -5,8 +5,8 @@
 #include "Schemas.hpp"
 #include "Tiles.hpp"
 #include <algorithm>
-#include <chrono>
 #include <cmath>
+#include <ctime>
 #include <iostream>
 #include <memory>
 #include <set>
@@ -39,6 +39,20 @@ void post(City& city, Point p, float r = .15f) {
     const Point corners[] = {p + Point{-r, -r}, p + Point{r, -r}, p + Point{r, r}, p + Point{-r, r}};
     for (size_t k = 0; k < 4; ++k)
         city.addWall(corners[k], corners[(k + 1) % 4], -1, 8, Struck::Post);
+}
+// How far from `p` the middle of the nearest trunk is.
+float trunkGap(const City& city, Point p) {
+    float gap = 1e9f;
+    for (const auto& tree : city.trees)
+        if (tree.kind)
+            gap = std::min(gap, distance(tree.p, p));
+    return gap;
+}
+// This thread's own time (ms). Why not the wall clock's: other builds on the Mac take the core away.
+double threadMs() {
+    timespec at{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &at);
+    return double(at.tv_sec) * 1e3 + double(at.tv_nsec) * 1e-6;
 }
 // The car left at `p` on a street running north, its driver at `foot`.
 std::unique_ptr<Game> leftAt(const Catalog& catalog, const City& city, Point p, Point foot) {
@@ -212,6 +226,15 @@ void checkObstacles() {
     const auto stand = pair->at(0);
     require(!city.blocked(stand.p, 0, .25f) && distance(stand.p, car) < 5,
             "the first stands beside the post");
+    // Street trees on the same line: their trunks are no walls, so only the list of trees tells of them.
+    auto lined = network({street({0, -200}, {0, 200})});
+    for (const float z : {-68.f, -30.f, 0.f, 25.f})
+        lined.trees.push_back({{4.3f, z}, 6, 3, 0, season::TreeKind{}});
+    const auto under = Wardens::lay(lined, pose, 0, laid);
+    require(under && laid.cameM > 70 && laid.onM > 45, "trees along the pavement leave a way round them");
+    for (const auto& place : under->places())
+        require(trunkGap(lined, place.p) > .4f && place.p.x > 3.5f - .11f,
+                "past every trunk as far as the way goes, and not by way of the lane");
     // Along a wall that leaves no pavement at all nobody can stand.
     auto walled = network({street({0, -200}, {0, 200})});
     walled.addWall({3.75f, -200}, {3.75f, 200}, -1, 8);
@@ -243,6 +266,15 @@ void checkCorners() {
     }
     require(farthest > 60 && farthest < 100, "over the side street and as far as the avenue's kerb");
     require(inLane < 8, "with no more of the carriageway than the side street");
+    // The car left right at the side street's corner, on either side of it: the pair comes from the side
+    // where the second, too, has the pavement to stand on.
+    for (const float z : {25.2f, 25.8f, 26.4f, 33.6f, 34.2f, 34.8f}) {
+        pose.p = {2, z};
+        const auto corner = Wardens::lay(city, pose, 0, laid);
+        require(corner.has_value(), "the fixture: a car at the corner");
+        require(city.roadGap(corner->at(0).p) > 0 && city.roadGap(corner->at(-Wardens::apart()).p) > 0,
+                "neither waits out the check in the side street");
+    }
     // Round a bend the way keeps to its side of the street.
     const auto bent =
         network({street({0, -200}, {0, 30}), street({0, 30}, {-60, 90}), street({-60, 90}, {-200, 90})});
@@ -366,11 +398,13 @@ void checkWardenModels(const Assets& assets) {
         require(!assets.models.at(prop).empty(), "the flash and the sticker have their models");
 }
 
+// A trunk's own thickness and a shoulder's: the way keeps farther off its middle (Wardens.cpp treeM).
+constexpr float treeClearM = .3f;
 void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles) {
     Stream stream(catalog, tiles, true);
     size_t cities = 0, cars = 0, shown = 0, whole = 0, near = 0, places = 0, webBlocked = 0, webLines = 0;
     vector<double> took;
-    size_t webPosts = 0;
+    size_t webPosts = 0, secondInLanes = 0, trunksPassed = 0;
     for (const auto& start : catalog.starts) {
         Survey data = stream.load(start.p);
         if (!data.online())
@@ -403,11 +437,9 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                     continue;
                 ++cityCars;
                 Wardens::Laid laid;
-                const auto began = std::chrono::steady_clock::now();
+                const double began = threadMs();
                 const auto pair = Wardens::lay(city, car, 0, laid);
-                took.push_back(
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began)
-                        .count());
+                took.push_back(threadMs() - began);
                 // The Web's own line past the same car, for the record: straight along the street.
                 const Point beside = middle + left(road.direction()) * side * (road.width * .5f + KERB_OUT_M);
                 constexpr int metres = int(law::patrolFromM + law::patrolLeaveM);
@@ -427,6 +459,11 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                 const BodySweep body(car.p, heading(car.yaw), car.height);
                 float crossing = 0;
                 const auto& way = pair->places();
+                vector<Point> trunks;
+                for (const auto& tree : city.trees)
+                    if (tree.kind && distance(tree.p, car.p) < 200)
+                        trunks.push_back(tree.p);
+                trunksPassed += trunks.size();
                 for (size_t k = 0; k < way.size(); ++k) {
                     const auto& at = way[k];
                     ++places;
@@ -442,10 +479,21 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                                          .dump()
                                   << '\n';
                     require(clear, "nobody walks through a wall, a post, a building, a cut or the car");
+                    require(
+                        std::ranges::none_of(trunks, [&](Point t) { return distance(t, at.p) < treeClearM; }),
+                        "nor through the trunk of a street tree");
                     crossing = city.roadGap(at.p) <= 0 && k ? crossing + distance(way[k - 1].p, at.p) : 0;
                     require(crossing < 13, "and in the carriageway no farther than over a side street");
                 }
                 require(city.roadGap(pair->at(0).p) > 0, "the first stands off the lanes");
+                const bool secondOff = city.roadGap(pair->at(-Wardens::apart()).p) > 0;
+                if (!secondOff) {
+                    const Geo geo = unproject(pair->at(0).p);
+                    std::cout
+                        << Json{{"event", "warden_second_in_lane"}, {"lat", geo.lat}, {"lon", geo.lon}}.dump()
+                        << '\n';
+                }
+                secondInLanes += !secondOff;
             }
         }
         cars += cityCars;
@@ -466,6 +514,8 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                       {"wholeWalk", share(whole, cars)},
                       {"cameUnder20m", share(near, cars)},
                       {"places", places},
+                      {"secondInLanes", secondInLanes},
+                      {"trunksNear", trunksPassed},
                       {"webInWalls", share(webBlocked, webLines)},
                       {"webInPosts", share(webPosts, webLines)},
                       {"medianMs", took.empty() ? 0 : took[took.size() / 2]},
@@ -473,5 +523,7 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                       {"maxMs", took.empty() ? 0 : took.back()}}
                      .dump()
               << '\n';
+    require(secondInLanes == 0, "and so does the second, who stands there as long");
+    require(trunksPassed > 0, "the saved surveys hold street trees to pass");
     require(cities > 0 && cars > 100, "the saved surveys hold streets where a car may not be left");
 }

@@ -80,7 +80,8 @@ class Import {
         if (uniformed) {
             if (dye.contains(name))
                 m.color = dye.at(name);
-            if (name == tinted)
+            const bool byInstance = !tinted.empty() && name == tinted;
+            if (byInstance)
                 m.kind = Clothing;
             materials[index] = m;
             return m;
@@ -466,7 +467,7 @@ void loadWarden(Assets& assets, const fs::path& root) {
                  {"Hair", rgb(WARDEN_hair)},
                  {"Shoes", rgb(WARDEN_shoes)}},
                 "Skin");
-    bakeOfficer(human, model, {"Upper", "Lower", "Head", "HairShort"}, false, true, false);
+    bakeOfficer(human, model, {std::begin(WARDEN_PARTS), std::end(WARDEN_PARTS)}, false, true, false);
     Import gear(assets, root, "models/street_gear.glb");
     gear.part(model, "WardenCap");
     gear.part(model + "-rigid", "WardenCap");

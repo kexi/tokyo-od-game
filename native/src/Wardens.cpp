@@ -128,13 +128,15 @@ class Kerbway {
     };
     Kerbway(const City& c, const Pose& parked, vector<Axis> line)
         : city(c), car(parked), axis(std::move(line)) {
-        float widest = 0;
-        for (const auto& at : axis)
+        float widest = 0, farthest = 0;
+        for (const auto& at : axis) {
             widest = std::max(widest, at.half);
+            farthest = std::max(farthest, distance(at.p, car.p));
+        }
         lanes = int((widest + outsideM) / acrossM) + 1;
         cells.resize(axis.size() * size_t(lanes));
         for (const auto& tree : city.trees)
-            if (tree.kind && distance(tree.p, car.p) < law::patrolFromM + outsideM)
+            if (tree.kind && distance(tree.p, car.p) < farthest + widest + outsideM + treeM)
                 trunks.push_back(tree.p);
     }
     int length() const { return int(axis.size()); }
@@ -302,6 +304,17 @@ float lengthOf(const vector<Kerbway::Cell>& cells) {
         metres += distance(cells[i - 1].p, cells[i].p);
     return metres;
 }
+// Whether the second, apartM back along `cells` from the stand, is off the lanes there too: beside a corner
+// the way back may already be over the side street, where they would stand through the whole check.
+bool secondStands(const vector<Kerbway::Cell>& cells) {
+    float metres = 0;
+    for (size_t i = 1; i < cells.size() && metres < apartM; ++i) {
+        metres += distance(cells[i - 1].p, cells[i].p);
+        if (cells[i].inLanes)
+            return false;
+    }
+    return true;
+}
 } // namespace
 
 std::optional<Wardens> Wardens::lay(const City& city, const Pose& car, int layer, Laid& laid) {
@@ -383,6 +396,11 @@ std::optional<Wardens> Wardens::lay(const City& city, const Pose& car, int layer
     const bool otherIsLonger = drawn < cameNeedsM && lengthOf(ways[1 - came]) > drawn;
     if (otherIsLonger)
         came = 1 - came;
+    if (!secondStands(ways[came]))
+        came = 1 - came;
+    // On an island no wider than the two there is no place for the pair.
+    if (!secondStands(ways[came]))
+        return std::nullopt;
     Wardens pair;
     pair.car = car.p;
     float u = 0;
@@ -471,7 +489,7 @@ std::array<std::optional<Wardens::Figure>, 2> Wardens::figures() const {
     return out;
 }
 
-std::optional<Wardens::Flash> Wardens::flash() const {
+std::optional<F3> Wardens::flash() const {
     if (state != ParkingPatrol::State::Confirming)
         return std::nullopt;
     for (const float shot : PHOTO_TIMES) {
@@ -485,7 +503,7 @@ std::optional<Wardens::Flash> Wardens::flash() const {
         constexpr float heldOutM = .32f;
         const auto place = at(0);
         const Point p = place.p + unit(car - place.p) * heldOutM;
-        return Flash{F3{p.x, place.height + WARDEN_FLASH_up, p.z}, light / WARDEN_FLASH_intensity};
+        return F3{p.x, place.height + WARDEN_FLASH_up, p.z};
     }
     return std::nullopt;
 }

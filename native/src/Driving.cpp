@@ -828,10 +828,12 @@ void Game::renderWardens(Frame& frame) const {
     const auto flash = wardens->flash();
     if (!flash)
         return;
-    frame.props.push_back({"wardenFlash", translate(flash->at)});
-    // The one lamp a frame may add; the helicopter's searchlight keeps it.
+    frame.props.push_back({"wardenFlash", translate(*flash)});
+    // The one lamp a frame may add; the helicopter's searchlight keeps it. Its fourth is the kind of lamp, 1
+    // a street lamp's. Why not the Web's white light of FLASH.reachM: a third kind would be asked of every
+    // lamp at every pixel, for a light on for under 0.1 s of a check.
     if (!frame.spotlight)
-        frame.spotlight = F4{flash->at.x, flash->at.y, flash->at.z, flash->share};
+        frame.spotlight = F4{flash->x, flash->y, flash->z, 1};
 }
 void Game::checkCabin() {
     checkHorn();

@@ -31,13 +31,8 @@ class Wardens {
     // The two as they are now, each none while out of sight: where the way is shorter than their walk, before
     // it begins or past its end.
     std::array<std::optional<Figure>, 2> figures() const;
-    // How bright the camera's flash is now, as a share of a shot's first moment, and from where; none while
-    // its bulb is out.
-    struct Flash {
-        F3 at;
-        float share = 0;
-    };
-    std::optional<Flash> flash() const;
+    // Where the camera's flash is lit; none while its bulb is out.
+    std::optional<F3> flash() const;
     // A place of the way, `u` metres along it from where the first stands at the car: less than 0 on the side
     // they come from.
     struct Place {
