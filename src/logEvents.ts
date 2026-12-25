@@ -2219,6 +2219,8 @@ export const LOG_EVENTS = {
   rooftop_fixture_written: info({ file: z.string() }),
   /** scripts/signboardFixture.ts wrote what the Web's 袖看板 rules give, for the Mac edition's checks. */
   signboard_fixture_written: info({ file: z.string() }),
+  /** scripts/photoFixture.ts wrote what the Web's developing of a photo gives, for the Mac edition's checks. */
+  photo_fixture_written: info({ file: z.string() }),
   grade_lut_written: info({ file: z.string(), size: count }),
   /**
    * scripts/streetTrees.ts cut the 街路樹 survey into public/data/trees: `rows` read, of them `medium`

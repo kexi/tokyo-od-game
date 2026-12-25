@@ -6,6 +6,8 @@
 #include "Kerbs.hpp"
 #include "Keys.hpp"
 #include "Optics.hpp"
+#include "PhotoDevelop.hpp"
+#include "PhotoRules.hpp"
 #include "Platform.hpp"
 #include "PolePosters.hpp"
 #include "TicketForm.hpp"
@@ -2174,13 +2176,79 @@ void Automation::syncGround(F3 eye) {
     game->environment.groundPhoto = std::any_of(groundShown.handles.begin(), groundShown.handles.end(),
                                                 [](const ground::Handle& h) { return bool(h); });
 }
+namespace {
+photo::Look lookOf(const Json& photo) {
+    const Json given = photo.value("look", Json::object());
+    photo::Look look;
+    look.exposure = given.value("exposure", look.exposure);
+    look.warmth = given.value("warmth", look.warmth);
+    look.noise = given.value("noise", look.noise);
+    look.tilt = given.value("tilt", look.tilt);
+    look.barrel = given.value("barrel", look.barrel);
+    look.blur = given.value("blur", look.blur);
+    look.streak = given.value("streak", look.streak);
+    look.seed = given.value("seed", look.seed);
+    look.stamp = given.value("stamp", look.stamp);
+    return look;
+}
+// The frame drawn, developed into the photo asked for and written as the Web's JPEG: `image` becomes the
+// photo. Here and not in the darkroom: the answer names the file and tells what became of it.
+Json developPhoto(Picture& image, const Json& request, const photo::PhotoSize& size, const fs::path& path) {
+    const auto began = Clock::now();
+    const auto since = [](Clock::time_point from) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - from).count();
+    };
+    auto photo = photo::develop(image, size.width, size.height, lookOf(request));
+    const auto developUs = since(began);
+    image = std::move(photo.picture);
+    const auto encoding = Clock::now();
+    const auto bytes = encodeImage(image, true, float(photo::quality));
+    writeWhole(path, bytes);
+    const Json result = {{"aspect", request.at("aspect")},
+                         {"sourceWidth", size.frameWidth},
+                         {"sourceHeight", size.frameHeight},
+                         {"meanLuma", rounded(photo.tone.mean, 1e6)},
+                         {"meanOut", rounded(photo::toneOf(image, {}).mean, 1e6)},
+                         {"autoExposure", rounded(photo.tone.automatic, 1e6)},
+                         {"gain", rounded(photo.tone.green, 1e6)},
+                         {"grain", rounded(photo.tone.grain, 1e6)},
+                         {"seedAfter", photo.seedAfter},
+                         {"developUs", developUs},
+                         {"encodeUs", since(encoding)},
+                         {"bytes", bytes.size()}};
+    Json line = result;
+    line.update({{"path", path.string()},
+                 {"width", image.width},
+                 {"height", image.height},
+                 {"durationUs", since(began)}});
+    log("photo_developed", line);
+    return result;
+}
+} // namespace
 Json Automation::capture(const Json& request) {
     const TraceSpan span("capture");
-    const int w = request.value("width", fullHD.width), h = request.value("height", fullHD.height);
+    const bool isPhoto = request.contains("photo");
+    // A photo has the sizes of its aspect, and no poster's phone shows this game's HUD.
+    const bool isAtOdds =
+        isPhoto && (request.contains("width") || request.contains("height") || request.value("hud", false));
+    if (isAtOdds)
+        throw Failure("invalid_photo", "photo takes its size from its aspect and no hud");
+    photo::PhotoSize size{};
+    if (isPhoto)
+        size = photo::photoSize(request.at("photo").at("aspect").get<string>());
+    const int w = isPhoto ? size.frameWidth : request.value("width", fullHD.width),
+              h = isPhoto ? size.frameHeight : request.value("height", fullHD.height);
     auto frame = game->frame();
+    // The Web's photo is of the street alone (witnessShot.ts draw): none of the screen's street passes.
+    if (isPhoto) {
+        frame.blurOn = false;
+        frame.effects.bloom = optics::bloomIndex("off");
+        frame.effects.lensFlare = optics::flareIndex("off");
+    }
     Json view;
     try {
-        view = frameView(frame, *city, w, h, request);
+        // The photo's size and not the larger frame's: the probes' pixels are the answered picture's.
+        view = frameView(frame, *city, isPhoto ? size.width : w, isPhoto ? size.height : h, request);
     } catch (const std::invalid_argument& e) {
         throw Failure("invalid_view", e.what());
     }
@@ -2190,32 +2258,35 @@ Json Automation::capture(const Json& request) {
     // The map is laid out at this capture's size and its tiles are in before the HUD is drawn, so a
     // replay draws what the recording drew.
     layMap(w, h);
-    const bool show = request.value("hud", !request.contains("view"));
+    const bool show = request.value("hud", !isPhoto && !request.contains("view"));
     Hud hud;
     if (show)
         hud = renderer->hud(ui, *game, w, h);
-    const auto image = renderer->draw(*scene, *city, frame, w, h, show ? &hud : nullptr, true);
+    auto image = renderer->draw(*scene, *city, frame, w, h, show ? &hud : nullptr, true);
     if (!image)
         throw Failure("empty_capture", "No rendered Metal frame");
     const string base = std::to_string(++shots) + "-" + request.value("name", "frame");
-    const auto path = options.output / (base + ".png"), metadata = options.output / (base + ".json");
-    writeImage(path, image);
+    const auto path = options.output / (base + (isPhoto ? ".jpg" : ".png")),
+               metadata = options.output / (base + ".json");
+    Json developed;
+    if (isPhoto)
+        developed = developPhoto(image, request.at("photo"), size, path);
+    else
+        writeImage(path, image);
     const auto& stats = renderer->captureStats();
     log("captured", {{"path", path.string()},
-                     {"width", w},
-                     {"height", h},
+                     {"width", image.width},
+                     {"height", image.height},
                      {"gameTime", game->seconds},
                      {"backend", renderer->backend()},
                      {"gpuMs", stats.gpuMs},
                      {"triangles", stats.triangles}});
-    Json result = {{"path", path.string()},
-                   {"metadata", metadata.string()},
-                   {"width", w},
-                   {"height", h},
-                   {"gpu", renderer->deviceName()},
-                   {"render", renderer->captureReport()},
-                   {"view", std::move(view)},
-                   {"captureSpanId", Trace::current().spanId}};
+    Json result = {{"path", path.string()},         {"metadata", metadata.string()},
+                   {"width", image.width},          {"height", image.height},
+                   {"gpu", renderer->deviceName()}, {"render", renderer->captureReport()},
+                   {"view", std::move(view)},       {"captureSpanId", Trace::current().spanId}};
+    if (isPhoto)
+        result["photo"] = std::move(developed);
     if (request.contains("measure"))
         result["measures"] = measures(image, request);
     return result;

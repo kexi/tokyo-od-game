@@ -3293,7 +3293,7 @@
           },
           "minItems": 2,
           "maxItems": 2,
-          "description": "Image coordinates with origin at the top left. Null behind the near plane."
+          "description": "Coordinates in the picture answered (its width and height) with origin at the top left. Null behind the near plane."
         }
       },
       "required": ["id", "point", "depthM", "inFrame", "uv", "pixel"],
@@ -4221,6 +4221,85 @@
           },
           "view": {
             "$ref": "#/definitions/view"
+          },
+          "photo": {
+            "type": "object",
+            "description": "How the photo was developed (capture with photo). width and height above are the photo's.",
+            "properties": {
+              "aspect": {
+                "enum": ["16:9", "4:3", "9:16"]
+              },
+              "sourceWidth": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The drawn frame the photo was made of"
+              },
+              "sourceHeight": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "meanLuma": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "Mean luma of the drawn frame, as the auto exposure read it"
+              },
+              "meanOut": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1,
+                "description": "The same of the developed photo"
+              },
+              "autoExposure": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "The auto exposure's gain"
+              },
+              "gain": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "The gain on green: autoExposure times the look's exposure"
+              },
+              "grain": {
+                "type": "number",
+                "minimum": 0,
+                "description": "Height of the grain (0 to 255)"
+              },
+              "seedAfter": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295,
+                "description": "The grain's random state after the last row"
+              },
+              "developUs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "encodeUs": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Microseconds to encode the JPEG and write it"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "required": [
+              "aspect",
+              "sourceWidth",
+              "sourceHeight",
+              "meanLuma",
+              "meanOut",
+              "autoExposure",
+              "gain",
+              "grain",
+              "seedAfter",
+              "developUs",
+              "encodeUs",
+              "bytes"
+            ],
+            "additionalProperties": false
           },
           "measures": {
             "type": "array",

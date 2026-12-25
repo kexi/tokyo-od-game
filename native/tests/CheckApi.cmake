@@ -149,6 +149,9 @@ file(WRITE "${dir}/bad.jsonl" [=[{"op":"start"}
 {"op":"capture","view":{"eye":{"lat":35.68,"lat":35.68,"lon":139.76},"lookAt":{"lat":35.68075,"lon":139.76345}}}
 {"op":"capture","requestId":"far","view":{"eye":{"lat":33,"lon":135},"lookAt":{"lat":35.68075,"lon":139.76345}}}
 {"op":"capture","requestId":"repeated","probes":[{"id":"A","point":{"lat":35.68,"lon":139.76345}},{"id":"A","point":{"lat":35.68,"lon":139.76345}}]}
+{"op":"capture","requestId":"photo-hud","photo":{"aspect":"16:9"},"hud":true}
+{"op":"capture","requestId":"photo-size","photo":{"aspect":"16:9"},"width":640}
+{"op":"capture","requestId":"photo-aspect","photo":{"aspect":"1:1"}}
 {"op":"warp","start":0,"layer":"underpass","bearing":35}
 broken
 {"op":"expect","path":"/screen","eq":"title"}
@@ -163,12 +166,12 @@ endif()
 check_trace(errors)
 check(response "${dir}/rejected.jsonl")
 file(STRINGS "${dir}/rejected.jsonl" answers ENCODING UTF-8)
-set(expected ON OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF ON)
+set(expected ON OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF OFF ON)
 foreach(answer ok IN ZIP_LISTS answers expected)
     string(JSON actual GET "${answer}" ok)
     string(JSON operation GET "${answer}" op)
     string(JSON id GET "${answer}" requestId)
-    if(id MATCHES "^(degenerate|repeated|far)$" OR operation STREQUAL "warp")
+    if(id MATCHES "^(degenerate|repeated|far|photo-hud|photo-size)$" OR operation STREQUAL "warp")
         string(JSON reason GET "${answer}" error code)
         list(GET answers 0 first)
         string(JSON before GET "${first}" state)
@@ -176,6 +179,8 @@ foreach(answer ok IN ZIP_LISTS answers expected)
         string(JSON same EQUAL "${before}" "${after}")
         if(operation STREQUAL "warp")
             set(code "no_road")
+        elseif(id MATCHES "^photo-")
+            set(code "invalid_photo")
         else()
             set(code "invalid_view")
         endif()

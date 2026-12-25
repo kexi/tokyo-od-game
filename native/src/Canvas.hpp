@@ -487,5 +487,21 @@ class Canvas {
         restore();
         CFRelease(line);
     }
+    // The outlines of `value`'s glyphs stroked `width` wide (a canvas strokeText), from x along the baseline.
+    void outline(const string& value, float x, float y, float size, unsigned c, float width, Font font,
+                 float opacity = 1) {
+        const auto line = typeset(value, size, font);
+        if (!line)
+            return;
+        save();
+        stroke(c, opacity, width);
+        CGContextSetTextDrawingMode(ctx, kCGTextStroke);
+        CGContextTranslateCTM(ctx, x, y);
+        CGContextScaleCTM(ctx, 1, -1);
+        CGContextSetTextPosition(ctx, 0, 0);
+        CTLineDraw(line, ctx);
+        restore();
+        CFRelease(line);
+    }
 };
 } // namespace tokyo

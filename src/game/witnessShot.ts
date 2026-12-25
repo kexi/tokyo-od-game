@@ -124,11 +124,15 @@ export function viewpointFor(account: SocialAccount, postId: number, hasWitness:
   return "far";
 }
 
-/** The photo's size in pixels: 640 on the long side. */
-export function frameSize(aspect: CameraSpec["aspect"]): { w: number; h: number } {
-  if (aspect === "4:3") return { w: 640, h: 480 };
-  if (aspect === "9:16") return { w: 360, h: 640 };
-  return { w: 640, h: 360 };
+/** The photo's size in pixels: 640 on the long side. Read by the Mac edition's build (native/PhotoRules.cmake). */
+export const FRAME_SIZES = {
+  "16:9": { w: 640, h: 360 },
+  "4:3": { w: 640, h: 480 },
+  "9:16": { w: 360, h: 640 },
+} as const satisfies Record<CameraSpec["aspect"], { w: number; h: number }>;
+
+export function frameSize(aspect: CameraSpec["aspect"]): Readonly<{ w: number; h: number }> {
+  return FRAME_SIZES[aspect];
 }
 
 const HALF_DIAGONAL_35MM = Math.hypot(36, 24) / 2;
