@@ -288,3 +288,69 @@ describe("the speed a traffic car can stop from (D3 (e))", () => {
     expect(followTarget(Infinity, 7, 15, 5)).toBe(15);
   });
 });
+
+describe("the player's car aslant beside the way round a corner", () => {
+  /**
+   * A traffic car comes out of a 6 m street (north) and turns left or right into a 12 m one, where the player's
+   * car stands at `player` (m) heading `deg`: the least room between the bodies (m, 0: touching) in 25 s.
+   */
+  const roundTo = (side: 1 | -1, player: XY, deg: number) => {
+    const { world, ai, inside, graph } = traffic([
+      line(
+        [
+          [0, -60],
+          [0, 0],
+        ],
+        1,
+        6,
+      ),
+      line(
+        [
+          [0, 0],
+          [side * 80, 0],
+        ],
+        1,
+        12,
+      ),
+    ]);
+    const p = at(player);
+    const pf = go([0, 0], deg, 1);
+    const forward = at(pf)
+      .sub(at([0, 0]))
+      .setY(0)
+      .normalize();
+    ai.placeCar(graph.segments[0], 20, 6);
+    let room = Infinity;
+    for (let t = 0; t < 25; t += 1 / 30) {
+      ai.update(1 / 30, p, p, forward, 0);
+      world.step();
+      const c = inside.cars[0];
+      if (!c) continue;
+      const yaw = c.object.rotation.y;
+      for (const a of [-1, -0.5, 0, 0.5, 1])
+        for (const b of [-1, 0, 1]) {
+          const x = c.object.position.x + Math.sin(yaw) * c.half * a + Math.cos(yaw) * 0.9 * b - p.x;
+          const z = c.object.position.z + Math.cos(yaw) * c.half * a - Math.sin(yaw) * 0.9 * b - p.z;
+          const along = Math.max(0, Math.abs(x * forward.x + z * forward.z) - 2.15);
+          const beside = Math.max(0, Math.abs(x * forward.z - z * forward.x) - 0.92);
+          room = Math.min(room, Math.hypot(along, beside));
+        }
+    }
+    world.free();
+    return room;
+  };
+  // Its middle lies more than 2.2 m off the lane's line, its nose or tail on the way round (西新宿
+  // 35.6908,139.6817, 2026-12: a car out of the side street drove into the player's, working its way out).
+  it.each([
+    [1, 4, -5, 0],
+    [1, 4, -4, 30],
+    [1, 4, -3, 330],
+    [1, 6, -3, 0],
+    [1, 8, -3, 330],
+    [-1, 4, -3, 0],
+    [-1, 4, -3, 60],
+    [-1, 11, -3, 330],
+  ] as const)("does not drive into its body (turning %i, at %i, %i, heading %i)", (side, x, y, deg) => {
+    expect(roundTo(side, [side * x, y], deg)).toBeGreaterThan(0.1);
+  });
+});
