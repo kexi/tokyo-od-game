@@ -29,6 +29,11 @@
 {"op":"police","identify":true,"requestId":"identify"}
 {"op":"step","seconds":0.5,"throttle":0,"handbrake":true}
 {"op":"expect","path":"/police/identify","eq":null}
+{"op":"expect","path":"/police/story/kind","eq":"laterVisit"}
+{"op":"expect","path":"/police/enforcing","eq":true}
+{"op":"action","name":"back","requestId":"visit-skipped"}
+{"op":"expect","path":"/police/story","eq":null}
+{"op":"expect","path":"/screen","eq":"road"}
 {"op":"expect","path":"/police/enforcing","eq":false}
 {"op":"expect","path":"/lastTicket/status","eq":"notice"}
 {"op":"action","name":"newDay","requestId":"day-end"}
@@ -59,5 +64,7 @@
 {"op":"police","identify":true,"requestId":"manhunt-identify"}
 {"op":"step","seconds":0.1,"throttle":0,"handbrake":true,"requestId":"manhunt-identified"}
 {"op":"expect","path":"/police/identify","eq":null}
+{"op":"expect","path":"/police/story/kind","eq":"laterVisit"}
+{"op":"action","name":"back","requestId":"manhunt-visit-skipped"}
 {"op":"expect","path":"/police/enforcing","eq":false}
 {"op":"state","requestId":"identified-state"}

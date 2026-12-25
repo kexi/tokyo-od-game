@@ -405,7 +405,10 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
 string Game::openLink(const Link& link) {
     // An accident report or the parking warden must be answered first, as with the keys.
     const bool ticketHeld = screen == Screen::Ticket && ticketView.mustAccept;
-    if (screen == Screen::Report || screen == Screen::Parking || dayEndOpen() || ticketHeld) {
+    // The arrest screen is a modal of its button alone (main.ts counts arrestShown as enforcing).
+    const bool modal = screen == Screen::Report || screen == Screen::Parking || screen == Screen::Arrest ||
+                       dayEndOpen() || ticketHeld;
+    if (modal) {
         say("いまはリンクを開けません", true);
         return "busy";
     }
@@ -734,6 +737,13 @@ void Game::endDay() {
     setScreen(Screen::DayEnd);
     dayEndAt = menuTime;
 }
+void Game::showArrest(bool later) {
+    arrestLater = later;
+    log("arrest_shown", {{"later", later}, {"points", record.points}});
+    // The car stands as it is, as at the day's end: off the road screen the world is not stepped (the Web
+    // freezes the vehicle).
+    setScreen(Screen::Arrest);
+}
 vector<Ticket> Game::records() const {
     auto all = history;
     all.insert(all.end(), tickets.begin(), tickets.end());
@@ -921,10 +931,24 @@ void Game::action(Action a, int n) {
     // the stop, take the driver out of it, or take the units' traffic away under the pursuit. Those wait
     // only while a unit, the pursuit or the stop deals with the car (Police::dealing): during the wait for
     // the identification after a getaway there is no stop to leave, and the Web's list alone holds.
+    // 逮捕 is the Web's #suspended over everything: its one button, 今日の運転を終える (Enter too), and
+    // nothing else. Before the police's refusals below: it ends the day whatever is left of them (the units
+    // drive off), which NextDay alone would be refused for while they deal with the car.
+    if (screen == Screen::Arrest) {
+        const bool ends = a == NextDay || a == Accept;
+        if (ends)
+            endDay();
+        return;
+    }
     const bool warps = a == Warp || a == WarpHere || a == StartHere;
     const bool webRefuses = warps || a == Reset || a == Door || a == Title || a == NextDay || a == Rules;
     const bool macRefuses = a == Home || a == Taxi || a == Pilot || a == Traffic;
-    const bool endsIt = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    // Not over 1 日の終わり: an arrest's story ends the day whatever is left of the police (another case's
+    // identification to come, an unmarked car's tail), and with the world held there it would never be over,
+    // so 翌日へ would be refused for good. The Web's #day-next asks for no isEnforcing either, and nextDay
+    // clears the police. The modal's own filter below still lets nothing else through.
+    const bool policeWait = (webRefuses && police.enforcing()) || (macRefuses && police.dealing());
+    const bool endsIt = policeWait && !dayEndOpen();
     if (endsIt) {
         say(warps ? pursuit::text::toast_warpBusy : pursuit::text::toast_enforcingBusy, true);
         return;
@@ -987,6 +1011,7 @@ void Game::action(Action a, int n) {
             action(NextDay);
             return;
         case Screen::Ticket:
+        case Screen::Arrest:
             return;
         }
     }
@@ -1009,6 +1034,13 @@ void Game::action(Action a, int n) {
         const bool scrolls = a == Up || a == Down;
         if (reviewFrom == Screen::DayEnd && !scrolls)
             return;
+    }
+    // Esc skips the story told on the road before it would pause (main.ts: pursuitDirector.skip first); the
+    // window losing its focus (Pause) still pauses, the story held with the tick.
+    const bool skipsStory = a == Back && screen == Screen::Road && police.story;
+    if (skipsStory) {
+        police.skip(*this);
+        return;
     }
     if (a == Back || a == Pause) {
         if (playing()) {

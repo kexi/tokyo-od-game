@@ -11,6 +11,8 @@ read_rules(patrolTs game/policePatrol)
 read_rules(directorTs game/pursuitDirector)
 read_rules(pursuitSceneTs game/pursuitScene)
 read_rules(storyTs game/arrestStory)
+read_rules(storyArtTs game/storyArt)
+read_rules(tvRulesTs game/tvRules)
 read_rules(sanctionsTs game/sanctions)
 
 set(pursuitHeader "#pragma once\n#include \"LawRules.hpp\"\n#include \"PhysicsRules.hpp\"\n#include <string_view>\nnamespace tokyo::pursuit::rules {\n")
@@ -254,6 +256,12 @@ foreach(key RADIO_GAP_S SPOT_CLEAR_M FAREWELL_WAIT_S DEBUG_HOLD_S OTHERS_NEAR_M 
     pursuit_number(directorTs ${key})
 endforeach()
 pursuit_object(directorTs IDENTIFY_S IDENTIFY_S)
+# debugStory's stage (the news panel follows from it).
+string(REGEX MATCH "debugStory[(][^)]*[)]: void [{][ \r\n]*this[.]storyFor[(]kind, records, ([0-9]+), " found "${directorTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read debugStory's stage from pursuitDirector.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr int DEBUG_STORY_STAGE = ${CMAKE_MATCH_1};\n")
 # 緊急配備 (B5): the kinds called in (the first MANHUNT_UNITS of BACKUP_KINDS), the units answering on the
 # radio and how long the radio stays up after the end.
 foreach(key MANHUNT_UNITS HELI_SIGHT_MS)
@@ -317,6 +325,12 @@ pursuit_number(mainTs PURSUIT_NIGHT_FACTOR)
 # main.ts lineOfSight, which the helicopter's sight of the car takes (pursuitDirector.ts host.sight).
 pursuit_number(mainTs EYE_HEIGHT)
 pursuit_object(mainTs SIGHT_LINE SIGHT_LINE)
+# The API's story (main.ts debug.pursuit.story): the last records of the log it tells.
+string(REGEX MATCH "pursuitDirector[.]debugStory[(]kind, law[.]state[.]log[.]slice[(]-([0-9]+)[)][)]" found "${mainTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read how many records main.ts gives debugStory")
+endif()
+string(APPEND pursuitHeader "inline constexpr int DEBUG_STORY_RECORDS = ${CMAKE_MATCH_1};\n")
 # main.ts radioVoice's speechSynthesis line (the Mac speaks the radio with AVSpeechUtterance).
 pursuit_object(mainTs RADIO_FALLBACK RADIO_FALLBACK)
 if(NOT mainTs MATCHES "u[.]rate = RADIO_FALLBACK[.]rate;[ \r\n]+u[.]volume = RADIO_FALLBACK[.]volume;")
@@ -465,6 +479,17 @@ endif()
 foreach(key PANEL_MS LONG_MS)
     pursuit_number(storyTs ${key})
 endforeach()
+# ---- storyArt.ts: the panels' canvas (B8). Its shapes and colours are code, not a table: StoryArt.cpp copies
+# them with the function each came from.
+foreach(key ART_W ART_H)
+    pursuit_number(storyArtTs ${key})
+endforeach()
+# The news panel's channel mark is tv.mark of CHANNELS[0] (tvRules.ts), a fictional station.
+string(REGEX MATCH "export const CHANNELS: readonly Channel[[][]] = [[][ \r\n]*[{] number: ([0-9]+)," found "${tvRulesTs}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read the first of CHANNELS from tvRules.ts")
+endif()
+string(APPEND pursuitHeader "inline constexpr int NEWS_CHANNEL = ${CMAKE_MATCH_1};\n")
 
 # ---- sanctions.ts: SUSPENSION per 前歴 (0, 1, 2, 3+), SHORTENED, REVOCATION_YEARS. `[` and `]` read as
 # `{` and `}` first: an unclosed `[` in a cmake list element joins it with the next. The game decides the
@@ -631,6 +656,39 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read #stop-dialogue .stop-choices from style.css")
 endif()
 string(APPEND pursuitHeader "inline constexpr float DIALOGUE_CHOICES_gap = float(${CMAKE_MATCH_1});\n")
+# The story (#pursuit-story, B8): its padding and gaps and the ground over the scene; the canvas's corner and
+# the height it leaves for the caption and the bar (width: min(100%, calc((100vh - Npx) * 16 / 9))); the
+# caption's widest, type and line height; the gap between the bar's counter and buttons.
+string(REGEX MATCH "\n#pursuit-story [{][^}]*gap: ([0-9]+)px;[ \r\n]*padding: ([0-9]+)px;[ \r\n]*background: rgba[(]([0-9]+), ([0-9]+), ([0-9]+), ([0-9.]+)[)];"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #pursuit-story from style.css")
+endif()
+math(EXPR storyGround "(${CMAKE_MATCH_3} << 16) | (${CMAKE_MATCH_4} << 8) | ${CMAKE_MATCH_5}" OUTPUT_FORMAT HEXADECIMAL)
+string(APPEND pursuitHeader "inline constexpr float STORY_gap = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float STORY_padding = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr unsigned STORY_ground = ${storyGround}u;\n"
+    "inline constexpr float STORY_groundAlpha = float(${CMAKE_MATCH_6});\n")
+string(REGEX MATCH "\n#pursuit-story canvas [{][ \r\n]*width: min[(]100%, calc[(][(]100vh - ([0-9]+)px[)] [*] 16 / 9[)][)];[^}]*border-radius: ([0-9]+)px;"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #pursuit-story canvas from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float STORY_CANVAS_below = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float STORY_CANVAS_radius = float(${CMAKE_MATCH_2});\n")
+string(REGEX MATCH "\n#pursuit-story [.]story-caption [{][ \r\n]*max-width: min[(]([0-9]+)px, 100%[)];[^}]*font-size: ([0-9]+)px;[ \r\n]*line-height: ([0-9.]+);"
+    found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #pursuit-story .story-caption from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float STORY_CAPTION_width = float(${CMAKE_MATCH_1});\n"
+    "inline constexpr float STORY_CAPTION_fontSize = float(${CMAKE_MATCH_2});\n"
+    "inline constexpr float STORY_CAPTION_lineHeight = float(${CMAKE_MATCH_3});\n")
+string(REGEX MATCH "\n#pursuit-story [.]story-bar [{][^}]*gap: ([0-9]+)px;" found "${chipCss}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read #pursuit-story .story-bar from style.css")
+endif()
+string(APPEND pursuitHeader "inline constexpr float STORY_BAR_gap = float(${CMAKE_MATCH_1});\n")
 foreach(tone kind stern)
     string(REGEX MATCH "\n#stop-dialogue\\[data-tone=\"${tone}\"\\] [{][ \r\n]*border-color: #([0-9a-fA-F]+);" found "${chipCss}")
     if(NOT found)
@@ -646,11 +704,11 @@ file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitH
 # functions can return which sentence (two keys may say the same thing).
 set(policeKeys notify.uncaught notify.manhunt notify.heli notify.checkpoint notify.fledProcedure
     notify.article67 notify.identified toast.rammed toast.hitAndRun toast.enforcingBusy toast.warpBusy
-    toast.autopilotOff hud.pursuit
+    toast.autopilotOff hud.pursuit tv.mark
     ticket.intro ticket.noteRed ticket.noteBlue review.caught review.notice review.uncaught)
 # Every key of the groups, then a stop for one that is no C++ name (AtlasRules.cmake's way).
 foreach(group police[.] radio[.] stop[.] story[.] procedure[.] incident[.] violationDetail[.] notify[.]seenBy[.]
-        notify[.]escaped[.] arrest[.]hitAndRun review[.]by[.])
+        notify[.]escaped[.] arrest[.] review[.]by[.])
     string(REGEX MATCHALL "\"${group}[^\";]+\":" found "${words}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read the ${group} texts from i18n/ja")

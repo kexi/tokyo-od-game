@@ -148,7 +148,9 @@ enum class Screen {
     Review,
     // 交通切符 (index.html #ticket-dialog, ticketForm.ts): the form of Game::ticketView's records; a modal
     // while it must be taken (切符を受け取る alone leaves it).
-    Ticket
+    Ticket,
+    // 逮捕 for a ひき逃げ (main.ts showArrest over #suspended): a modal, left by 今日の運転を終える alone.
+    Arrest
 };
 struct Controls {
     float throttle = 0, brake = 0, turn = 0;
@@ -596,6 +598,8 @@ struct Game {
     // Home was reached while the police were dealing with the car (main.ts dayEndDue): 走行記録 opens once
     // they are done (Driving.cpp), not over a pursuit or a stop the closed road screen would freeze.
     bool dayEndDue = false;
+    // The arrest screen tells of a driver named after a getaway (arrest.taglineLater), not caught at once.
+    bool arrestLater = false;
     static constexpr float dayEndSettleS = .5f;
     bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
@@ -1019,6 +1023,9 @@ struct Game {
     void environmentUpdate();
     // 今日の運転を終える (main.ts endDay): the 行政処分 decided, day_end logged, 1 日の終わり shown.
     void endDay();
+    // The arrest screen for a ひき逃げ (main.ts showArrest): caught there and then, or `later` after a
+    // getaway.
+    void showArrest(bool later);
     // 翌日へ (main.ts #day-next): the 行政処分 carried out, a day of suspension served, the next date.
     void nextDay();
     // The オービス the car's move from `before` crossed (main.ts's orbis.check): within CHECK_REACH of the
