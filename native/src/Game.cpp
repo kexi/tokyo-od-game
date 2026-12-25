@@ -8,6 +8,7 @@
 #include "TicketForm.hpp"
 #include "TreeRules.hpp"
 #include "Violations.hpp"
+#include "VolumeCredits.hpp"
 #include "Wording.hpp"
 #include <chrono>
 #include <ctime>
@@ -193,6 +194,7 @@ vector<string> creditLines(const Catalog& catalog) {
         "Apple metal-cpp ・ Draco ・ nlohmann/json ・ earcut.hpp　同梱の Resources/licenses "
         "に各ライセンスを収録",
         "ゲーム内の経路・規制・違反判定はシミュレーション用です。"};
+    sources.insert(sources.end() - 2, std::begin(rules::volume::credits), std::end(rules::volume::credits));
     if (!catalog.release.empty())
         sources.insert(sources.begin() + 1, catalog.release);
     sources.insert(sources.end(), catalog.attribution.begin(), catalog.attribution.end());

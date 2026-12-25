@@ -1,6 +1,6 @@
-# The far traffic's lights (src/world/farLights*.ts): the assumptions, the slots' layout, the hour's
-# traffic, the darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts);
-# and the ground they stand on to the horizon (farGround.ts), hazed by the same air.
+# The far traffic's lights (src/world/farLights*.ts): the assumptions, the slots' layout, the
+# darkness they come up at and the haze they shine through (atmosphere.ts, environment.ts); and the ground
+# they stand on to the horizon (farGround.ts), hazed by the same air. The hour's traffic is VolumeRules.cmake's.
 # Read from the Web game at configure time. After OpticsRules.cmake, whose optics_row reads the 画質 row.
 # Why not a build-time step: lint-mac only configures, and clang-tidy needs the header to exist.
 # Why a file of its own rather than StreetRules.cmake: the far-lights batches touch it, the streets do not.
@@ -8,7 +8,6 @@ read_rules(farAssumptionsTs world/farLightsAssumptions)
 read_rules(farPlanTs world/farLightsPlan)
 read_rules(farLightsTs world/farLights)
 read_rules(farDataTs world/farLightsData)
-read_rules(volumeTableTs world/trafficVolumeTable)
 read_rules(streetLightsTs world/streetLights)
 read_rules(atmosphereTs world/atmosphere)
 read_rules(environmentTs world/environment)
@@ -222,21 +221,6 @@ string(APPEND header "inline constexpr char modeLabel[] = \"${farLightsLabel}\";
 far_double(FAR_ROAD_UNIT farDataTs "export const FAR_ROAD_UNIT = ([0-9.eE-]+);")
 far_integer(FAR_ROADS_VERSION farDataTs "export const FAR_ROADS_VERSION = ([0-9]+);")
 far_integer(SECTION_STRIDE farDataTs "const SECTION_STRIDE = ([0-9]+);")
-
-# trafficVolumeTable.ts: each clock hour's traffic over the busiest hour's (the census).
-string(REGEX MATCH "export const HOURLY_VOLUME: readonly number[[][]] = [[]([^]]+)[]];" volume "${volumeTableTs}")
-if(NOT volume)
-    message(FATAL_ERROR "Cannot read HOURLY_VOLUME from trafficVolumeTable.ts")
-endif()
-string(REGEX MATCHALL "[0-9]+([.][0-9]+)?" hours "${CMAKE_MATCH_1}")
-list(LENGTH hours hourCount)
-if(NOT hourCount EQUAL 24)
-    message(FATAL_ERROR "Expected 24 hours in HOURLY_VOLUME, read ${hourCount}")
-endif()
-list(TRANSFORM hours PREPEND "float(")
-list(TRANSFORM hours APPEND ")")
-list(JOIN hours ", " hourList)
-string(APPEND header "inline constexpr float HOURLY_VOLUME[24] = {${hourList}};\n")
 
 # streetLights.ts darkness(): what rain clouds add to the night factor.
 far_number(RAIN_DARKNESS streetLightsTs "export const RAIN_DARKNESS = ([0-9.]+);")
