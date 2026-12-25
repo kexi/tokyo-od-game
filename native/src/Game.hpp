@@ -22,6 +22,7 @@
 #include "Tide.hpp"
 #include "Tilt.hpp"
 #include "Traffic.hpp"
+#include "Wardens.hpp"
 #include <deque>
 #include <map>
 
@@ -430,9 +431,13 @@ struct Game {
     std::unique_ptr<charm::CharmRig> charms;
     // The controller turned like a steering wheel, fed by the desktop's PadMotion or the API's motion.
     tilt::Wheel gyro;
+    // The 駐車監視員 in the street, from their setting out until they are gone (checkParked, Wardens.hpp):
+    // nothing at all while no car is left where it may not be. Beside tideOverride: the 8 bytes of each fill
+    // the 16 before cabin's alignment.
+    std::unique_ptr<Wardens> wardens;
     // configure tideM over the tables (tides). Why not beside them: tides ends on driver's 16-byte
-    // alignment by itself, so either place leaves one gap of 8 bytes, here before cabin. Game stays under
-    // clang-tidy's bound (optin.performance.Padding: 16 bytes where 0 is optimal, of 24 allowed).
+    // alignment by itself, so its 8 bytes would open a gap there. Why no count of Game's padding here: each
+    // member added moves it, and lint-mac (clang-tidy's optin.performance.Padding) is what holds it down.
     std::optional<float> tideOverride;
     CabinLayout cabin;
     Environment environment;
@@ -909,6 +914,9 @@ struct Game {
     bool laneUseRightLaneAt(float along, const Route* judged = nullptr) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
+    // 放置駐車 (checkParked): what stops the car left behind from standing there, and the 駐車監視員's round.
+    std::optional<law::Kind> parkedBan() const { return leftCar.ban; }
+    const ParkingPatrol& parkingPatrol() const { return patrol; }
 
   private:
     // The pursuit books what the units see and judges the stop by the indicators (PoliceChase.cpp), as
@@ -979,6 +987,10 @@ struct Game {
         bool judged = false;
         std::optional<law::Kind> ban;
     } leftCar;
+    // They set out, or went on to the next part of their round, which `before` was not: laid, moved, logged.
+    void walkWardens(ParkingPatrol::State before);
+    // They and the 確認標章 on the car, into the frame.
+    void renderWardens(Frame& frame) const;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;

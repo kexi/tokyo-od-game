@@ -100,6 +100,10 @@ float City::walkingHeight(Point p, bool crossing) const {
     return h;
 }
 
+float City::footHeight(Point p) const {
+    return walkingHeight(p, roadGap(p) <= 0 || junctionGap(p) <= 0);
+}
+
 float City::crossingGap(Point p) const {
     float gap = 100;
     for (const auto& crossing : crossings) {

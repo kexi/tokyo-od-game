@@ -6199,6 +6199,7 @@ int main(int argc, char** argv) try {
     const fs::path root = argv[1];
     const bool trips = argc >= 4 && string(argv[2]) == "--check-pilot-trips";
     const bool tripods = argc >= 4 && string(argv[2]) == "--check-portable-lanes";
+    const bool wardens = argc >= 4 && string(argv[2]) == "--check-wardens";
     const string option = argc == 3 ? argv[2] : "";
     const bool sweep = option == "--measure-physics";
     const bool offline = option == "--measure-offline-routes";
@@ -6209,6 +6210,7 @@ int main(int argc, char** argv) try {
     const bool measuring = sweep || offline;
     const string mode = trips       ? "check-pilot-trips"
                         : tripods   ? "check-portable-lanes"
+                        : wardens   ? "check-wardens"
                         : measuring ? option.substr(2)
                                     : "native-tests";
     Trace::begin({}, root, mode);
@@ -6232,6 +6234,18 @@ int main(int argc, char** argv) try {
     }
     if (tripods) {
         checkPortableLanes(catalog, argv[3], argc >= 5 ? std::atoi(argv[4]) : 365);
+        Trace::end(0);
+        return 0;
+    }
+    if (wardens) {
+        checkWardenWays(catalog, argv[3]);
+        Trace::end(0);
+        return 0;
+    }
+    // The 駐車監視員's checks alone, for working on them.
+    if (option == "--check-wardens") {
+        checkWardens(catalog);
+        checkWardenModels(Assets(catalog));
         Trace::end(0);
         return 0;
     }
@@ -6345,6 +6359,7 @@ int main(int argc, char** argv) try {
     checkRainGlass();
     checkPursuit(catalog);
     checkHitAndRun(catalog);
+    checkWardens(catalog);
     checkStageThree(catalog);
     checkOrbis(catalog);
     checkGlassWiring(catalog);
@@ -6354,6 +6369,7 @@ int main(int argc, char** argv) try {
     const Assets assets(catalog);
     checkCharmDrawing(catalog, assets);
     checkStageThreeModels(catalog, assets);
+    checkWardenModels(assets);
     checkOrbisModels(catalog, assets);
     checkTreeModels(assets);
     checkGroundSurface(catalog, assets.textures);

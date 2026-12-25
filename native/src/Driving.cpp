@@ -753,7 +753,12 @@ void Game::checkParked() {
     }
     const bool away = outside && distance(position(), own.car.p) > law::leftCarM;
     const bool abandoned = away && leftCar.ban && !accident && !penalty && prefs.rules;
-    switch (patrol.step(abandoned, own.car.p, seconds)) {
+    const auto before = patrol.state();
+    const auto event = patrol.step(abandoned, own.car.p, seconds);
+    const bool onRound = wardens || patrol.state() != before;
+    if (onRound)
+        walkWardens(before);
+    switch (event) {
     case ParkingPatrol::Event::None:
         return;
     case ParkingPatrol::Event::Aborted:
@@ -767,6 +772,66 @@ void Game::checkParked() {
         say(law::parkingTicketedToast, true, 6);
         return;
     }
+}
+void Game::walkWardens(ParkingPatrol::State before) {
+    using State = ParkingPatrol::State;
+    const auto state = patrol.state();
+    const bool turned = state != before;
+    if (turned)
+        log("parking_patrol",
+            {{"patrolState", ParkingPatrol::name(state)}, {"leftS", patrol.left(seconds).value_or(0)}});
+    const bool setsOut = turned && state == State::Approaching;
+    if (setsOut) {
+        const auto began = std::chrono::steady_clock::now();
+        const Driver& own = parked ? *parked : driver;
+        Wardens::Laid laid;
+        auto pair = Wardens::lay(*city, own.car, own.layer, laid);
+        wardens = pair ? std::make_unique<Wardens>(std::move(*pair)) : nullptr;
+        log("wardens_laid", {{"drawn", bool(wardens)},
+                             {"cameM", laid.cameM},
+                             {"onM", laid.onM},
+                             {"cells", laid.cells},
+                             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                                                std::chrono::steady_clock::now() - began)
+                                                .count()}});
+    }
+    if (state == State::Idle)
+        wardens.reset();
+    if (wardens)
+        wardens->follow(patrol, seconds);
+}
+void Game::renderWardens(Frame& frame) const {
+    using namespace pursuit::rules;
+    if (penalty) {
+        // main.ts `ticket`: on the car's own frame, until its driver is back in it.
+        const Mat body = (parked ? *parked : driver).car.body();
+        const Mat stuck =
+            simd_mul(translate(F3{STICKER_x, STICKER_y, STICKER_z}), rotate(STICKER_tilt, F3{1, 0, 0}));
+        Prop sticker{"parkingSticker", simd_mul(body, stuck), unlit(STICKER_COLOR)};
+        // From a taxi the car left behind is one of the traffic's (frame).
+        sticker.onCar = !parked;
+        frame.props.push_back(std::move(sticker));
+    }
+    if (!wardens)
+        return;
+    const auto figures = wardens->figures();
+    for (size_t k = 0; k < figures.size(); ++k) {
+        const auto& figure = figures[k];
+        if (!figure)
+            continue;
+        const unsigned skin = k ? WARDEN_skinSecond : WARDEN_skinFirst;
+        WalkerPose drawn{figure->p,     figure->height, figure->yaw,     0,
+                         WARDEN_height, rgb(skin),      "officer-warden"};
+        drawn.walk = figure->phase ? pursuit::walkPose(*figure->phase) : -1;
+        frame.walkers.push_back(std::move(drawn));
+    }
+    const auto flash = wardens->flash();
+    if (!flash)
+        return;
+    frame.props.push_back({"wardenFlash", translate(flash->at)});
+    // The one lamp a frame may add; the helicopter's searchlight keeps it.
+    if (!frame.spotlight)
+        frame.spotlight = F4{flash->at.x, flash->at.y, flash->at.z, flash->share};
 }
 void Game::checkCabin() {
     checkHorn();
@@ -2057,6 +2122,8 @@ Frame Game::frame() const {
     if (parked)
         result.traffic.push_back(parked->car);
     police.render(result, *this);
+    if (wardens || penalty)
+        renderWardens(result);
     if (accident)
         for (const auto* vehicle : {&accident->ambulance, &accident->police})
             if (vehicle->shown())

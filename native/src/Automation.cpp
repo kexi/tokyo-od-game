@@ -1458,6 +1458,35 @@ Json incidentState(const Game& g) {
             {"patrol", way(scene.police)},
             {"chase", chase}};
 }
+// 放置駐車 (Game::checkParked): what stops the car left behind from standing there, the 駐車監視員's round
+// and the seconds until its next part (idle: until they set out), the 確認標章 on the car, and the two in the
+// street (those in sight; capture's eye and lookAt take their place) with the camera's flash.
+Json parkingState(const Game& g) {
+    const auto& patrol = g.parkingPatrol();
+    const auto left = patrol.left(g.seconds);
+    const auto* seen = g.wardens.get();
+    auto pair = Json::array();
+    if (seen)
+        for (const auto& figure : seen->figures()) {
+            if (!figure)
+                continue;
+            const auto geo = unproject(figure->p);
+            pair.push_back({{"x", rounded(figure->p.x)},
+                            {"z", rounded(figure->p.z)},
+                            {"lat", geo.lat},
+                            {"lon", geo.lon},
+                            {"heightM", rounded(figure->height)},
+                            {"walking", figure->phase.has_value()}});
+        }
+    const auto ban = g.parkedBan();
+    return {{"ban", ban ? Json(lawKey(*ban)) : Json(nullptr)},
+            {"patrol", ParkingPatrol::name(patrol.state())},
+            {"leftS", left ? Json(rounded(*left)) : Json(nullptr)},
+            {"sticker", g.penalty.has_value()},
+            {"inSight", pair.size()},
+            {"wardens", std::move(pair)},
+            {"flash", seen && seen->flash()}};
+}
 // The story told (Police::Story): its kind, the panel shown (0 first) of how many, its picture and caption,
 // and how far through the panel it is (0–1), or null.
 Json storyState(const Game& g) {
@@ -1887,6 +1916,7 @@ Json Automation::state() const {
               {"run", keys.run}}},
             {"accident", bool(g.accident)},
             {"incident", incidentState(g)},
+            {"parking", parkingState(g)},
             {"tripCount", g.record.trips},
             {"score", g.record.score},
             {"points", g.record.points},

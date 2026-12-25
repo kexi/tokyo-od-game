@@ -198,6 +198,9 @@ struct Pose {
     }
     void rollWheels(float along, float across, float turn, bool handbrake = false);
 };
+// The tint of a Light part that shows `colour` (0xRRGGBB) as the Web's unlit material does, whatever the
+// hour (Assets.cpp).
+F4 unlit(unsigned colour);
 // How the Mac's walkers swing their limbs: the leg's turn at the top of its swing (rad), how far the cycle
 // goes on per metre walked (rad), and the arm's share of the leg's turn, against it. The Mac's own: Why not
 // the Web's gait.ts (the foot standing on the ground while the hip and knee follow): no Mac walker has it
@@ -212,7 +215,8 @@ struct WalkerPose {
     // pose (pursuit::wavePose), -1 for none, and the light's glow (its PropLampX).
     int wave = -1;
     float glow = 0;
-    // An officer of the roadside stop (pursuitScene.ts StopOfficer): walking in the baked pose `walk`
+    // An officer of the roadside stop (pursuitScene.ts StopOfficer), or a 駐車監視員 (officer-warden, `tint`
+    // their skin): walking in the baked pose `walk`
     // (pursuit::walkPose), -1 standing; standing, bent `lean` (rad) toward the window and `writing` the
     // ticket.
     int walk = -1;
@@ -228,6 +232,8 @@ struct Prop {
     Mat transform = matrix_identity_float4x4;
     F4 tint{1, 1, 1, 1};
     F4 lights{};
+    // Stuck on the player's car: drawn only where the frame shows it (a capture's own view may not).
+    bool onCar = false;
 };
 // The police helicopter (pursuitScene.ts Heli): its body's matrix, how far each rotor has turned, what its
 // searchlight is turned to (when lit) and its lamps' glows (PropLampX to W: the anti-collision beacon, the

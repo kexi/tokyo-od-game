@@ -536,8 +536,7 @@ void Game::pauseAt(Screen next) {
     setScreen(next);
 }
 float Game::footHeight(Point p) const {
-    const bool onStreet = city->roadGap(p) <= 0 || city->junctionGap(p) <= 0;
-    return city->walkingHeight(p, onStreet);
+    return city->footHeight(p);
 }
 vector<Police::Siren> Game::sirens() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
@@ -763,6 +762,8 @@ void Game::resetOnRoad(const Match& spawn) {
     orbit = tilt = 0;
     automatic = walking = false;
     parked.reset();
+    // Nobody walks on round a car that is no longer there; the patrol itself goes by its times.
+    wardens.reset();
     if (prefs.traffic)
         resetTraffic();
     lastStood.reset();
@@ -978,6 +979,7 @@ void Game::nextDay() {
     dayDistance = 0;
     penalty.reset();
     patrol = {};
+    wardens.reset();
     leftCar = {};
     police.clear(traffic, "cleared");
     closeIncident();
