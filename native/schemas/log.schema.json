@@ -1153,6 +1153,44 @@
       "type": "number",
       "minimum": 0
     },
+    "patrolState": {
+      "description": "parking_patrol: the part of the 駐車監視員's round that begins now (src/game/parkingPatrol.ts): walking up, checking the car, walking off, or gone (idle).",
+      "enum": ["idle", "approaching", "confirming", "leaving"]
+    },
+    "leftS": {
+      "description": "parking_patrol: seconds this part of the round takes, 0 for idle.",
+      "type": "number",
+      "minimum": 0
+    },
+    "drawn": {
+      "description": "wardens_laid: the pair is seen (false: nobody can stand beside the car, which is judged all the same).",
+      "type": "boolean"
+    },
+    "cameM": {
+      "description": "wardens_laid: metres of the pair's way on the side they come from, 0 when they are not drawn.",
+      "type": "number",
+      "minimum": 0
+    },
+    "onM": {
+      "description": "wardens_laid: metres of the pair's way past the car, 0 when they are not drawn.",
+      "type": "number",
+      "minimum": 0
+    },
+    "cells": {
+      "description": "wardens_laid: places looked at to lay the way.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "goes": {
+      "description": "wardens_laid: over how many ticks the way was laid, before the pair set out (durationUs is all of them).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "longestUs": {
+      "description": "wardens_laid: the time of the longest of them.",
+      "type": "integer",
+      "minimum": 0
+    },
     "chased": {
       "description": "hit_and_run: a patrol car comes after the driver (not with the police off, whose violations are caught as committed, nor with the rules off).",
       "type": "boolean"
@@ -3178,6 +3216,28 @@
     {
       "properties": {
         "event": {
+          "enum": ["parking_patrol"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["patrolState", "leftS"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["wardens_laid"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["drawn", "cameM", "onM", "cells", "goes", "longestUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["incident_begin"]
         },
         "level": {
@@ -3250,8 +3310,8 @@
           "const": "info"
         },
         "reason": {
-          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts).",
-          "enum": ["left", "overdue"]
+          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts); day: the driver ended the day without calling 119 (the Mac's own, Game::leaveSceneForDay).",
+          "enum": ["left", "overdue", "day"]
         }
       },
       "required": ["reason", "gapM", "chased"]

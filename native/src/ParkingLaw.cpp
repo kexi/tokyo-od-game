@@ -94,13 +94,30 @@ float ParkingPatrol::delay(Point car) {
     return (law::patrolSoonestMs + random01(seedAt(car)) * law::patrolSpreadMs) / 1000;
 }
 
+std::optional<float> ParkingPatrol::left(float now) const {
+    return until ? std::optional(std::max(0.f, *until - now)) : std::nullopt;
+}
+const char* ParkingPatrol::name(State state) {
+    switch (state) {
+    case State::Idle:
+        return "idle";
+    case State::Approaching:
+        return "approaching";
+    case State::Confirming:
+        return "confirming";
+    case State::Leaving:
+        return "leaving";
+    }
+    return "idle";
+}
+
 void ParkingPatrol::leave(float now) {
-    state = State::Leaving;
+    at = State::Leaving;
     until = now + (law::patrolLeaveM - law::patrolGoneM) / law::patrolWalkMps;
 }
 
 ParkingPatrol::Event ParkingPatrol::step(bool abandoned, Point car, float now) {
-    if (state == State::Idle) {
+    if (at == State::Idle) {
         if (!abandoned) {
             until.reset();
             return Event::None;
@@ -109,17 +126,17 @@ ParkingPatrol::Event ParkingPatrol::step(bool abandoned, Point car, float now) {
             until = now + delay(car);
         if (now < *until)
             return Event::None;
-        state = State::Approaching;
+        at = State::Approaching;
         until = now + (law::patrolFromM - law::patrolArrivedM) / law::patrolWalkMps;
         return Event::None;
     }
     const bool over = now >= *until;
-    if (state == State::Leaving) {
+    if (at == State::Leaving) {
         if (over)
             *this = {};
         return Event::None;
     }
-    const bool confirming = state == State::Confirming;
+    const bool confirming = at == State::Confirming;
     if (!abandoned) {
         leave(now);
         // Before their check began there was nothing to call off.
@@ -131,7 +148,7 @@ ParkingPatrol::Event ParkingPatrol::step(bool abandoned, Point car, float now) {
         leave(now);
         return Event::Ticketed;
     }
-    state = State::Confirming;
+    at = State::Confirming;
     until = now + law::patrolStickerS;
     return Event::None;
 }

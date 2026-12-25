@@ -538,8 +538,7 @@ void Game::pauseAt(Screen next) {
     setScreen(next);
 }
 float Game::footHeight(Point p) const {
-    const bool onStreet = city->roadGap(p) <= 0 || city->junctionGap(p) <= 0;
-    return city->walkingHeight(p, onStreet);
+    return city->footHeight(p);
 }
 vector<Police::Siren> Game::sirens() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
@@ -585,6 +584,8 @@ void Game::setLive(Live live) {
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     driver.routed = -1;
+    // Begun again on the new survey: the old one's City is not kept.
+    layingWardens.reset();
     // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
     // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
     police.cityChanged(traffic);
@@ -765,6 +766,9 @@ void Game::resetOnRoad(const Match& spawn) {
     orbit = tilt = 0;
     automatic = walking = false;
     parked.reset();
+    // Nobody walks on round a car that is no longer there; the patrol itself goes by its times.
+    wardens.reset();
+    layingWardens.reset();
     if (prefs.traffic)
         resetTraffic();
     lastStood.reset();
@@ -980,6 +984,8 @@ void Game::nextDay() {
     dayDistance = 0;
     penalty.reset();
     patrol = {};
+    wardens.reset();
+    layingWardens.reset();
     leftCar = {};
     police.clear(traffic, "cleared");
     closeIncident();
@@ -1245,10 +1251,14 @@ void Game::action(Action a, int n) {
         pauseAt(Screen::Settings);
         break;
     case NextDay:
-        if (screen == Screen::DayEnd)
+        if (screen == Screen::DayEnd) {
             nextDay();
-        else
-            endDay();
+            break;
+        }
+        // Here and not in endDay: an arrest ends the day through that too, with the driver in the hands of
+        // the police and not gone from the scene.
+        leaveSceneForDay();
+        endDay();
         break;
     case Course: {
         // main.ts #day-course: the days shortened once, the button then disabled.
@@ -1320,13 +1330,21 @@ void Game::action(Action a, int n) {
         setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
         break;
     }
-    case Reset:
+    case Reset: {
         if (!playing() || inTaxi())
             break;
+        // On foot this seats the driver, which the Web's leaves standing (respawnHere): getting in is where
+        // the 確認標章 has to be answered (door). Not from behind the wheel, after a 移動: nobody gets in
+        // there, and the sticker stays until somebody does, as on the Web.
+        const bool wasOnFoot = walking;
         replaceOnRoad();
         didMove = true;
         say("道路に戻りました");
+        const bool isAsked = wasOnFoot && !walking && penalty;
+        if (isAsked)
+            setScreen(Screen::Parking);
         break;
+    }
     case Door:
         if (playing())
             door();

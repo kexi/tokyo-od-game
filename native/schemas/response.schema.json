@@ -2619,6 +2619,37 @@
             }
           ]
         },
+        "parking": {
+          "description": "放置駐車 (src/game/parkingPatrol.ts): the law's key of what stops the car left behind from standing there (null: nothing, or nobody has left it), the 駐車監視員's round and the seconds until its next part (idle: until they set out; null with no car to come for), whether the 確認標章 is on the car, how many of the two are in sight in the street and where (capture's eye and lookAt take lat, lon) and whether their camera's flash is lit.",
+          "type": "object",
+          "properties": {
+            "ban": { "type": ["string", "null"] },
+            "patrol": { "enum": ["idle", "approaching", "confirming", "leaving"] },
+            "leftS": { "type": ["number", "null"], "minimum": 0 },
+            "sticker": { "type": "boolean" },
+            "inSight": { "type": "integer", "minimum": 0, "maximum": 2 },
+            "wardens": {
+              "type": "array",
+              "maxItems": 2,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "x": { "type": "number" },
+                  "z": { "type": "number" },
+                  "lat": { "type": "number" },
+                  "lon": { "type": "number" },
+                  "heightM": { "type": "number" },
+                  "walking": { "type": "boolean" }
+                },
+                "required": ["x", "z", "lat", "lon", "heightM", "walking"],
+                "additionalProperties": false
+              }
+            },
+            "flash": { "type": "boolean" }
+          },
+          "required": ["ban", "patrol", "leftS", "sticker", "inSight", "wardens", "flash"],
+          "additionalProperties": false
+        },
         "tripCount": {
           "type": "integer"
         },
@@ -2707,6 +2738,7 @@
         "toolbar",
         "accident",
         "incident",
+        "parking",
         "tripCount",
         "weekday",
         "date",

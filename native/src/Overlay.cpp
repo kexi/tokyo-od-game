@@ -269,19 +269,18 @@ struct Overlay::Painter {
             paint.rect({w - 153, 30, 115, 42}, ink, .65f, 10);
         paint.text("出典・権利", w - 95, 57, 14, white, Font::Strong, Middle);
     }
-    // The accident's scene and the vehicles on their way to it (minimap.ts), held inside the map's edge so
-    // that one still far off shows the way it comes from.
-    void accidentMarks(const Rect& r, Point pos, const auto& project) {
+    // A place of the accident on the map (`at`, projected), held inside the map's edge so that one still far
+    // off shows the way it comes from (minimap.ts clamp).
+    static Point heldInside(const Rect& r, Point pos, Point at) {
+        constexpr float rim = pursuit::rules::INCIDENT_MARK_rim;
+        const Point off = at - pos;
+        const float across = (off.x < 0 ? pos.x - r.x : r.x + r.w - pos.x) - rim;
+        const float down = (off.z < 0 ? pos.z - r.y : r.y + r.h - pos.z) - rim;
+        return pos + off / std::max({1.f, std::abs(off.x) / across, std::abs(off.z) / down});
+    }
+    // The accident's scene.
+    void sceneMark(Point at) {
         namespace rules = pursuit::rules;
-        const auto inside = [&](Point world) {
-            constexpr float rim = rules::INCIDENT_MARK_rim;
-            const Point off = project(world) - pos;
-            const float across = (off.x < 0 ? pos.x - r.x : r.x + r.w - pos.x) - rim;
-            const float down = (off.z < 0 ? pos.z - r.y : r.y + r.h - pos.z) - rim;
-            return pos + off / std::max({1.f, std::abs(off.x) / across, std::abs(off.z) / down});
-        };
-        const auto& scene = *game.accident;
-        const Point at = inside(scene.at);
         const std::array corners = {at + Point{0, -rules::INCIDENT_MARK_up},
                                     at + Point{rules::INCIDENT_MARK_side, rules::INCIDENT_MARK_down},
                                     at + Point{-rules::INCIDENT_MARK_side, rules::INCIDENT_MARK_down}};
@@ -296,6 +295,11 @@ struct Overlay::Painter {
         paint.rect({left, at.z + rules::INCIDENT_MARK_dotTop, rules::INCIDENT_MARK_bangWide,
                     rules::INCIDENT_MARK_dotLong},
                    rules::INCIDENT_COLOR_plate);
+    }
+    // The vehicles on their way to it.
+    void calledMarks(const Rect& r, Point pos, const auto& project) {
+        namespace rules = pursuit::rules;
+        const auto& scene = *game.accident;
         // By the game's seconds, not the Web's page clock: a picture repeats.
         const bool blink = int(game.seconds * 1000 / rules::RESPONDER_MARK_blinkMs) % 2 == 0;
         for (const auto service : {Incident::Service::ambulance, Incident::Service::police}) {
@@ -306,7 +310,7 @@ struct Overlay::Painter {
             constexpr float along = rules::RESPONDER_MARK_long, wide = rules::RESPONDER_MARK_wide;
             const bool medical = service == Incident::Service::ambulance;
             const unsigned color = medical ? rules::INCIDENT_COLOR_ambulance : rules::INCIDENT_COLOR_police;
-            const Point p = inside(vehicle.pose.p);
+            const Point p = heldInside(r, pos, project(vehicle.pose.p));
             const Rect plate{p.x - size / 2, p.z - size / 2, size, size};
             paint.rect(plate, rules::INCIDENT_COLOR_plate, 1, rules::RESPONDER_MARK_corner);
             paint.border(plate, color, 1, line, rules::RESPONDER_MARK_corner);
@@ -418,13 +422,18 @@ struct Overlay::Painter {
             }
         }
         if (game.accident)
-            accidentMarks(r, pos, project);
+            calledMarks(r, pos, project);
+        paint.circle(pos.x, pos.z, 15, 0x091d2d, .92f);
         const auto front = unit(project(center + game.direction() * 15) - pos);
         const auto l = left(front);
-        paint.circle(pos.x, pos.z, 15, 0x091d2d, .92f);
         const std::array arrow = {pos + front * 11, pos - front * 9 + l * 8, pos - front * 5,
                                   pos - front * 9 - l * 8};
         paint.polygon(arrow, accent);
+        // Over the player's mark, not under it as the Web's: that arrow is smaller than the triangle and has
+        // no disc, so beside the scene both show; under the Mac's the triangle was gone just where it is
+        // needed.
+        if (game.accident)
+            sceneMark(heldInside(r, pos, project(game.accident->at)));
         const Point north = unit(project(center + Point{0, -30}) - pos);
         const Point rose = {r.x + r.w - 23, r.y + 23};
         paint.circle(rose.x, rose.z, 15, ink, .93f);

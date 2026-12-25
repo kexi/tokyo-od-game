@@ -753,7 +753,13 @@ void Game::checkParked() {
     }
     const bool away = outside && distance(position(), own.car.p) > law::leftCarM;
     const bool abandoned = away && leftCar.ban && !accident && !penalty && prefs.rules;
-    switch (patrol.step(abandoned, own.car.p, seconds)) {
+    const auto before = patrol.state();
+    const auto event = patrol.step(abandoned, own.car.p, seconds);
+    layWardensAhead();
+    const bool onRound = wardens || patrol.state() != before;
+    if (onRound)
+        walkWardens(before);
+    switch (event) {
     case ParkingPatrol::Event::None:
         return;
     case ParkingPatrol::Event::Aborted:
@@ -767,6 +773,84 @@ void Game::checkParked() {
         say(law::parkingTicketedToast, true, 6);
         return;
     }
+}
+void Game::layWardensAhead() {
+    const bool isIdle = patrol.state() == ParkingPatrol::State::Idle;
+    const bool isWaiting = isIdle && patrol.left(seconds);
+    if (!isWaiting) {
+        // With the driver back there is nobody to come; once they set out walkWardens has taken it.
+        if (isIdle)
+            layingWardens.reset();
+        return;
+    }
+    if (!layingWardens) {
+        const Driver& own = parked ? *parked : driver;
+        layingWardens = std::make_unique<Wardens::Laying>(*city, own.car, own.layer);
+    }
+    layingWardens->go(Wardens::placesPerTick);
+}
+void Game::walkWardens(ParkingPatrol::State before) {
+    using State = ParkingPatrol::State;
+    const auto state = patrol.state();
+    const bool turned = state != before;
+    if (turned)
+        log("parking_patrol",
+            {{"patrolState", ParkingPatrol::name(state)}, {"leftS", patrol.left(seconds).value_or(0)}});
+    const bool setsOut = turned && state == State::Approaching;
+    if (setsOut) {
+        const Driver& own = parked ? *parked : driver;
+        const bool isLaid = layingWardens && layingWardens->isFor(own.car, own.layer);
+        Wardens::Laid laid;
+        auto pair = isLaid ? layingWardens->finish(laid) : Wardens::lay(*city, own.car, own.layer, laid);
+        wardens = pair ? std::make_unique<Wardens>(std::move(*pair)) : nullptr;
+        layingWardens.reset();
+        log("wardens_laid", {{"drawn", bool(wardens)},
+                             {"cameM", laid.cameM},
+                             {"onM", laid.onM},
+                             {"cells", laid.cells},
+                             {"goes", laid.goes},
+                             {"longestUs", laid.longestUs},
+                             {"durationUs", laid.durationUs}});
+    }
+    if (state == State::Idle)
+        wardens.reset();
+    if (wardens)
+        wardens->follow(patrol, seconds);
+}
+void Game::renderWardens(Frame& frame) const {
+    using namespace pursuit::rules;
+    if (tagShown()) {
+        // main.ts `ticket`: on the car's own frame.
+        const Mat body = (parked ? *parked : driver).car.body();
+        const Mat stuck =
+            simd_mul(translate(F3{STICKER_x, STICKER_y, STICKER_z}), rotate(STICKER_tilt, F3{1, 0, 0}));
+        Prop sticker{"parkingSticker", simd_mul(body, stuck), unlit(STICKER_COLOR)};
+        // From a taxi the car left behind is one of the traffic's (frame).
+        sticker.onCar = !parked;
+        frame.props.push_back(std::move(sticker));
+    }
+    if (!wardens)
+        return;
+    const auto figures = wardens->figures();
+    for (size_t k = 0; k < figures.size(); ++k) {
+        const auto& figure = figures[k];
+        if (!figure)
+            continue;
+        const unsigned skin = k ? WARDEN_skinSecond : WARDEN_skinFirst;
+        WalkerPose drawn{figure->p,     figure->height, figure->yaw,     0,
+                         WARDEN_height, rgb(skin),      "officer-warden"};
+        drawn.walk = figure->phase ? pursuit::walkPose(*figure->phase) : -1;
+        frame.walkers.push_back(std::move(drawn));
+    }
+    const auto flash = wardens->flash();
+    if (!flash)
+        return;
+    frame.props.push_back({"wardenFlash", translate(*flash)});
+    // The one lamp a frame may add; the helicopter's searchlight keeps it. Its fourth is the kind of lamp, 1
+    // a street lamp's. Why not the Web's white light of FLASH.reachM: a third kind would be asked of every
+    // lamp at every pixel, for a light on for under 0.1 s of a check.
+    if (!frame.spotlight)
+        frame.spotlight = F4{flash->x, flash->y, flash->z, 1};
 }
 void Game::checkCabin() {
     checkHorn();
@@ -2057,6 +2141,8 @@ Frame Game::frame() const {
     if (parked)
         result.traffic.push_back(parked->car);
     police.render(result, *this);
+    if (wardens || tagShown())
+        renderWardens(result);
     if (accident)
         for (const auto* vehicle : {&accident->ambulance, &accident->police})
             if (vehicle->shown())

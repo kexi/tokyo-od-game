@@ -751,6 +751,8 @@ struct City {
     float kerbAcross(Point center, Point out, float halfWidth, float laneEdge, float setback,
                      float least) const;
     float walkingHeight(Point p, bool crossing) const;
+    // The height a person at `p` stands at: the lane's within one or a junction, else the pavement's.
+    float footHeight(Point p) const;
     void buildWalkways();
     float crossingGap(Point p) const;
     void prepareArrival(Route& route, Point goal) const;

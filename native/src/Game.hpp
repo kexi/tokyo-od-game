@@ -22,6 +22,7 @@
 #include "Tide.hpp"
 #include "Tilt.hpp"
 #include "Traffic.hpp"
+#include "Wardens.hpp"
 #include <deque>
 #include <map>
 
@@ -430,9 +431,15 @@ struct Game {
     std::unique_ptr<charm::CharmRig> charms;
     // The controller turned like a steering wheel, fed by the desktop's PadMotion or the API's motion.
     tilt::Wheel gyro;
+    // The 駐車監視員 in the street, from their setting out until they are gone (checkParked, Wardens.hpp):
+    // nothing at all while no car is left where it may not be. Beside tideOverride: the 8 bytes of each fill
+    // the 16 before cabin's alignment.
+    std::unique_ptr<Wardens> wardens;
+    // Their way, worked out while the car waits for them; none otherwise (layWardensAhead).
+    std::unique_ptr<Wardens::Laying> layingWardens;
     // configure tideM over the tables (tides). Why not beside them: tides ends on driver's 16-byte
-    // alignment by itself, so either place leaves one gap of 8 bytes, here before cabin. Game stays under
-    // clang-tidy's bound (optin.performance.Padding: 16 bytes where 0 is optimal, of 24 allowed).
+    // alignment by itself, so its 8 bytes would open a gap there. Why no count of Game's padding here: each
+    // member added moves it, and lint-mac (clang-tidy's optin.performance.Padding) is what holds it down.
     std::optional<float> tideOverride;
     CabinLayout cabin;
     Environment environment;
@@ -634,6 +641,9 @@ struct Game {
     bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
     std::optional<law::Kind> penalty;
+    // Whether it is seen on the windshield: the driver takes it off as they get in to the choice (main.ts
+    // openParkingDialog).
+    bool tagShown() const { return penalty && screen != Screen::Parking; }
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
@@ -909,6 +919,9 @@ struct Game {
     bool laneUseRightLaneAt(float along, const Route* judged = nullptr) const;
     // The 画質 rows as the Preferences hold them now (Frame::effects), for the live view and a replay.
     Effects effects() const;
+    // 放置駐車 (checkParked): what stops the car left behind from standing there, and the 駐車監視員's round.
+    std::optional<law::Kind> parkedBan() const { return leftCar.ban; }
+    const ParkingPatrol& parkingPatrol() const { return patrol; }
 
   private:
     // The pursuit books what the units see and judges the stop by the indicators (PoliceChase.cpp), as
@@ -979,6 +992,12 @@ struct Game {
         bool judged = false;
         std::optional<law::Kind> ban;
     } leftCar;
+    // They set out, or went on to the next part of their round, which `before` was not: laid, moved, logged.
+    void walkWardens(ParkingPatrol::State before);
+    // A little of their way, on each tick from the car's being left until they set out.
+    void layWardensAhead();
+    // They and the 確認標章 on the car, into the frame.
+    void renderWardens(Frame& frame) const;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
     // in Guidance, so a new route does not restart it.
     float moveOff = 0;
@@ -1095,6 +1114,9 @@ struct Game {
     void visit();
     void arrive();
     void environmentUpdate();
+    // Before the driver ends the day themself: with someone hurt still lying there and 119 not called, they
+    // are leaving the scene (第72条第1項). Booked, and logged hit_and_run with reason day (Emergency.cpp).
+    void leaveSceneForDay();
     // 今日の運転を終える (main.ts endDay): the 行政処分 decided, day_end logged, 1 日の終わり shown.
     void endDay();
     // The arrest screen for a ひき逃げ (main.ts showArrest): caught there and then, or `later` after a

@@ -1,6 +1,7 @@
 // 事故対応 (src/game/emergency.ts EmergencyResponse with main.ts's part): see Emergency.hpp.
 #include "Emergency.hpp"
 #include "Game.hpp"
+#include "StampRules.hpp"
 #include <algorithm>
 #include <chrono>
 #include <unordered_set>
@@ -318,6 +319,30 @@ void Game::flee(bool left, float gap) {
     scene.police.arrivedAt.reset();
     police.startHitAndRun(*this, scene.span);
     say(text::toast_hitAndRun, true, 6);
+}
+
+void Game::leaveSceneForDay() {
+    // Also while away by a jump. Why not spared as in updateIncident: that only stops the clock until the
+    // driver is back, and the next day has no scene to come back to.
+    const bool leaves = accident && !accident->ambulance.called && !accident->fled && prefs.rules;
+    if (!leaves)
+        return;
+    auto& scene = *accident;
+    scene.fled = true;
+    const TraceResume scope(scene.span);
+    log("hit_and_run", {{"reason", "day"}, {"gapM", distance(position(), scene.at)}, {"chased", false}});
+    // The Web's accident goes on the next day, to the 60 s and the chase. Here the next day begins at home
+    // from the title, away from the scene, and Game::nextDay closes it: so the driver is named from the plate
+    // as after a getaway (notified by post, the day's points with it), or caught as committed with no police.
+    const auto ticket = charge(law::Kind::hitAndRun);
+    const int id = commit(ticket, 0);
+    if (!id)
+        return;
+    stamp(stampRules::violationWord, shortLabel(ticket.name));
+    if (police.enabled)
+        noticeTicket(id, Ticket::Detector::Patrol);
+    else
+        cite(id, Ticket::Detector::Spot);
 }
 
 void Game::updateIncident(float dt) {

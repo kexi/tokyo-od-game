@@ -31,6 +31,12 @@ void checkRainGlass();
 void checkPursuit(const tokyo::Catalog& catalog);
 // 事故対応 and ひき逃げ (HitAndRun.cpp).
 void checkHitAndRun(const tokyo::Catalog& catalog);
+// The 駐車監視員 in the street (Wardens.cpp): their walk by the patrol's times and round what stands in the
+// way, when they go, and their model.
+void checkWardens(const tokyo::Catalog& catalog);
+void checkWardenModels(const tokyo::Assets& assets);
+// The ways laid for cars left all over the saved surveys of every departure (drive-tests --check-wardens).
+void checkWardenWays(const tokyo::Catalog& catalog, const std::filesystem::path& tiles);
 // The story panels' pictures (tests/StoryArt.cpp), called by checkPursuit.
 void checkStoryArt();
 // The roadside stop of `game` answered as a driver taking every first answer (Enter) would, the ticket

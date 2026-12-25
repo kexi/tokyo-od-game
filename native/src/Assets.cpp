@@ -45,8 +45,10 @@ class Import {
     Bytes data;
     Glb model;
     std::map<int, Material> materials;
-    // The colours a dress puts on materials by name (officer.ts dressColour), over the file's own.
+    // The colours a dress puts on materials by name (officer.ts dressColour), over the file's own, and the
+    // material that takes the instance's tint instead (the 駐車監視員's skin, one each).
     std::map<string, F4> dye;
+    string tinted;
     Material material(int index) {
         if (index < 0)
             return {};
@@ -73,10 +75,14 @@ class Import {
         // The officers keep their own cloth (officer.ts: the file's materials, recoloured by dress only).
         // Why not the pedestrians' names below: police.glb's Shirt, Pants and Skin are the uniform's, and
         // a Clothing shirt would take the instance's tint.
-        const bool uniformed = file == "models/police.glb" || file == "models/police_rider.glb";
+        const bool uniformed =
+            file == "models/police.glb" || file == "models/police_rider.glb" || !dye.empty();
         if (uniformed) {
             if (dye.contains(name))
                 m.color = dye.at(name);
+            const bool byInstance = !tinted.empty() && name == tinted;
+            if (byInstance)
+                m.kind = Clothing;
             materials[index] = m;
             return m;
         }
@@ -267,8 +273,9 @@ class Import {
     // While set, the parts imported are bent into this pose (officer.ts BODIES).
     std::optional<pursuit::BodyRows> bending;
     // Recolours the materials named for the parts imported from now on.
-    void dress(std::map<string, F4> colours) {
+    void dress(std::map<string, F4> colours, string byInstance = {}) {
         dye = std::move(colours);
+        tinted = std::move(byInstance);
         materials.clear();
     }
     // The scene's extras (police.glb: its dresses and colours).
@@ -289,9 +296,10 @@ class Import {
         if (mesh.empty())
             throw std::runtime_error("Model has no triangles " + name);
     }
-    void part(const string& out, const string& name, bool taxi = false) {
+    // `at`: where the part goes in the model it joins (what a hand holds), its own place without one.
+    void part(const string& out, const string& name, bool taxi = false, Mat at = matrix_identity_float4x4) {
         auto& mesh = assets.models[out];
-        add(mesh, model.find(name), matrix_identity_float4x4, taxi, 0);
+        add(mesh, model.find(name), at, taxi, 0);
         if (mesh.empty())
             throw std::runtime_error("Model has no triangles " + name);
     }
@@ -375,10 +383,11 @@ namespace {
 // An officer standing, model `model` (the rigid parts and the legs' body standing), its upper body waving the
 // light in pursuit::wavePoses poses when `waves` (`<model>-upper-<pose>`, the 検問's), and when `stops` what
 // the roadside stop draws (pursuitScene.ts StopOfficer): the rigid parts alone (`<model>-rigid`), the upper
-// body standing and writing the ticket (`<model>-upper-stand`, `-upper-write`), and both bodies in
-// pursuit::walkPoses poses of the walk (`<model>-walk-<pose>`). `shown`: the parts officer.ts shownParts
-// gives, the bodies bent (body.ts).
-void bakeOfficer(Import& file, const string& model, const vector<string>& shown, bool waves, bool stops) {
+// body standing (`<model>-upper-stand`), and both bodies in pursuit::walkPoses poses of the walk
+// (`<model>-walk-<pose>`); with `writes` the upper body writing the ticket too (`<model>-upper-write`).
+// `shown`: the parts officer.ts shownParts gives, the bodies bent (body.ts).
+void bakeOfficer(Import& file, const string& model, const vector<string>& shown, bool waves, bool stops,
+                 bool writes = true) {
     using namespace pursuit::rules;
     const auto isBody = [](const string& part) {
         return std::ranges::find(OFFICER_BODIES, part) != std::end(OFFICER_BODIES);
@@ -413,7 +422,8 @@ void bakeOfficer(Import& file, const string& model, const vector<string>& shown,
         return;
     }
     bent(model + "-upper-stand", *upper, pursuit::standing());
-    bent(model + "-upper-write", *upper, pursuit::writing());
+    if (writes)
+        bent(model + "-upper-write", *upper, pursuit::writing());
     for (int pose = 0; pose < pursuit::walkPoses; ++pose) {
         const auto walk = pursuit::walking(pursuit::walkPhase(pose));
         const string out = model + "-walk-" + std::to_string(pose);
@@ -445,6 +455,54 @@ void loadOfficer(Import& police, pursuit::Dress dress, bool waves, bool stops) {
         shown.push_back(part.get<string>());
     bakeOfficer(police, string("officer-") + pursuit::name(dress), shown, waves, stops);
 }
+// The 駐車監視員 (parkingPatrol.ts spawn: human.ts createHuman's plain figure in their green,
+// street_gear.glb's cap on the head and the terminal in the right hand), baked as an officer who walks and
+// stands. One model for the two: the skin, all they differ by, is the instance's tint.
+void loadWarden(Assets& assets, const fs::path& root) {
+    using namespace pursuit::rules;
+    const string model = "officer-warden";
+    Import human(assets, root, "models/human.glb");
+    human.dress({{"Shirt", rgb(WARDEN_uniform)},
+                 {"Pants", rgb(WARDEN_trousers)},
+                 {"Hair", rgb(WARDEN_hair)},
+                 {"Shoes", rgb(WARDEN_shoes)}},
+                "Skin");
+    bakeOfficer(human, model, {std::begin(WARDEN_PARTS), std::end(WARDEN_PARTS)}, false, true, false);
+    Import gear(assets, root, "models/street_gear.glb");
+    gear.part(model, "WardenCap");
+    gear.part(model + "-rigid", "WardenCap");
+    const auto held = [&](const string& out, const pursuit::BodyPose& pose) {
+        gear.part(out, "WardenTerminal", false,
+                  pursuit::jointFrame(pursuit::rowsOf(pose), pursuit::forearmR));
+    };
+    held(model + "-upper-stand", pursuit::standing());
+    for (int pose = 0; pose < pursuit::walkPoses; ++pose)
+        held(model + "-walk-" + std::to_string(pose), pursuit::walking(pursuit::walkPhase(pose)));
+}
+// The camera's flash (parkingPatrol.ts flashBulb) and the 確認標章 (main.ts `ticket`), each a light of its
+// own.
+void addParkingProps(std::map<string, Mesh>& models) {
+    using namespace pursuit::rules;
+    auto& bulb = models["wardenFlash"];
+    constexpr int around = 8, up = 6;
+    for (int j = 0; j <= up; ++j)
+        for (int i = 0; i <= around; ++i) {
+            const float polar = pi * float(j) / up, turn = 2 * pi * float(i) / around;
+            const F3 out{std::sin(polar) * std::cos(turn), std::cos(polar), std::sin(polar) * std::sin(turn)};
+            bulb.vertices.push_back({out * WARDEN_FLASH_bulbM, out, F4{1, 1, 1, 1}, {}, Light, 0});
+        }
+    for (int j = 0; j < up; ++j)
+        for (int i = 0; i < around; ++i) {
+            const auto a = uint32_t(j * (around + 1) + i), b = a + around + 1;
+            for (const uint32_t k : {a, a + 1, b, a + 1, b + 1, b})
+                bulb.indices.push_back(k);
+        }
+    auto& sticker = models["parkingSticker"];
+    constexpr float x = STICKER_width / 2, y = STICKER_height / 2;
+    const F4 white{1, 1, 1, 1};
+    sticker.quad(F3{-x, y, 0}, F3{x, y, 0}, F3{x, -y, 0}, F3{-x, -y, 0}, white, Light, F3{0, 0, 1});
+    sticker.quad(F3{x, y, 0}, F3{-x, y, 0}, F3{-x, -y, 0}, F3{x, -y, 0}, white, Light, F3{0, 0, -1});
+}
 } // namespace
 // 段階 3 (pursuitScene.ts loadPursuitModels): the helicopter's parts to turn apart, the 検問's pieces as the
 // Web clones them, the board's face, the officer in the 交通整理 and 夏服 dresses with the light, and the
@@ -469,6 +527,8 @@ void Assets::loadStageThree(Assets& assets, const fs::path& root) {
     using namespace pursuit::rules;
     bakeOfficer(rider, "officer-rider", {std::begin(OFFICER_BASE_RIDER), std::end(OFFICER_BASE_RIDER)}, false,
                 true);
+    loadWarden(assets, root);
+    addParkingProps(assets.models);
 }
 Assets::Assets(const Catalog& catalog) {
     const auto& root = catalog.root;
@@ -788,6 +848,10 @@ F4 lightTint(const orbis::Linear& colour) {
 }
 } // namespace
 
+F4 unlit(unsigned colour) {
+    return lightTint(orbis::linear(colour));
+}
+
 const string& Placement::modelAt(float hour) const {
     const bool trading = hour >= district::retailOpens && hour < district::retailCloses;
     if (trading)
@@ -933,17 +997,19 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
         }
         // The roadside stop's officer (pursuitScene.ts StopOfficer): walking, the rigid parts and both bodies
         // in the walk's baked pose; standing at the window, bent toward it (the body's rotation.x about the
-        // feet), the upper body standing or writing the ticket.
+        // feet), the upper body standing or writing the ticket. The 駐車監視員 the same way, in their tint.
         if (person.model.starts_with("officer-")) {
-            auto m = pose(person.p, person.height, person.yaw);
+            const float s = person.scale;
+            auto m = resize(pose(person.p, person.height, person.yaw), s, s, s);
             if (person.walk >= 0) {
-                objects[person.model + "-rigid"].push_back({m});
-                objects[person.model + "-walk-" + std::to_string(person.walk)].push_back({m});
+                objects[person.model + "-rigid"].push_back({m, person.tint});
+                objects[person.model + "-walk-" + std::to_string(person.walk)].push_back({m, person.tint});
                 continue;
             }
             m = simd_mul(m, rotate(person.lean, F3{1, 0, 0}));
-            objects[person.model].push_back({m});
-            objects[person.model + (person.writing ? "-upper-write" : "-upper-stand")].push_back({m});
+            objects[person.model].push_back({m, person.tint});
+            objects[person.model + (person.writing ? "-upper-write" : "-upper-stand")].push_back(
+                {m, person.tint});
             continue;
         }
         const float s = person.scale;
@@ -997,7 +1063,8 @@ void objectsFor(Instances& objects, const Scene& scene, const City& city, const 
     for (const auto& prop : frame.props) {
         const Point at{prop.transform.columns[3].x, prop.transform.columns[3].z};
         // As far as the traffic's cars.
-        if (squared(eye - at) < 490 * 490)
+        const bool shown = squared(eye - at) < 490 * 490 && (!prop.onCar || frame.showCar);
+        if (shown)
             objects[prop.model].push_back({prop.transform, prop.tint, prop.lights});
     }
     if (frame.heli) {

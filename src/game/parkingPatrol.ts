@@ -18,7 +18,7 @@ export type PatrolEvent = "ticketed" | "aborted" | "photo" | null;
 
 const WALK = 1.25; // m/s
 const SPAWN_DISTANCE = 70;
-const PHOTO_TIMES = [3, 8, 13]; // seconds into the check; three shots as the terminal requires
+const PHOTO_TIMES = [3, 8, 13] as const; // seconds into the check; three shots as the terminal requires
 const STICKER_AT = 17;
 /** Patrols pass every so often: the first after this long, or up to PATROL_SPREAD_MS later. */
 const PATROL_SOONEST_MS = 30_000;
@@ -29,7 +29,28 @@ const ARRIVED_M = 0.6;
 const LEAVE_M = 45;
 const GONE_M = 1;
 
-const UNIFORM = 0x9be3c4; // peppermint green
+/** How far outside the carriageway's edge, beside the car, they stand (m). */
+export const KERB_OUT_M = 0.8;
+/**
+ * The pair: how tall they are (human.ts createHuman's height); the second sets out `aheadM` ahead of the
+ * first and stands `asideM` east and south of it (m), its walk cycle `stepsAhead` on (rad).
+ */
+const PAIR = { height: 0.98, aheadM: 1.2, asideM: 0.9, stepsAhead: 1.7 } as const;
+/** What they wear, and a skin each. */
+const LOOK = {
+  uniform: 0x9be3c4, // peppermint green
+  trousers: 0x2d3640,
+  skinFirst: 0xd9b08c,
+  skinSecond: 0xe8c3a0,
+  hair: 0x1a1612,
+  umbrella: 0x223355,
+} as const;
+/** The camera's flash: its light, how fast it fades (per s), the light its bulb shows above, and where (m). */
+const FLASH = { intensity: 40, reachM: 6, fadePerS: 400, bulbAbove: 5, bulbM: 0.06, up: 1.3 } as const;
+
+/** 確認標章: the yellow notice stuck on the car, in the car's frame (m, rad). */
+export const STICKER = { width: 0.34, height: 0.22, x: 0.3, y: 0.32, z: 0.72, tilt: -0.95 } as const;
+export const STICKER_COLOR = 0xffd400;
 
 export class ParkingPatrol {
   private officers: Officer[] = [];
@@ -39,9 +60,9 @@ export class ParkingPatrol {
   private photosTaken = 0;
   private readonly target = new Vector3();
   private readonly exit = new Vector3();
-  private readonly flash = new PointLight(0xffffff, 0, 6);
+  private readonly flash = new PointLight(0xffffff, 0, FLASH.reachM);
   private readonly flashBulb = new Mesh(
-    new SphereGeometry(0.06, 8, 6),
+    new SphereGeometry(FLASH.bulbM, 8, 6),
     new MeshBasicMaterial({ color: 0xffffff }),
   );
 
@@ -106,9 +127,9 @@ export class ParkingPatrol {
       }
       if (this.photosTaken < PHOTO_TIMES.length && t >= PHOTO_TIMES[this.photosTaken]) {
         this.photosTaken++;
-        this.flash.position.copy(lead.model.root.position).add(new Vector3(0, 1.3, 0));
+        this.flash.position.copy(lead.model.root.position).add(new Vector3(0, FLASH.up, 0));
         this.flashBulb.position.copy(this.flash.position);
-        this.flash.intensity = 40;
+        this.flash.intensity = FLASH.intensity;
         this.flashBulb.visible = true;
         event = "photo";
       }
@@ -120,8 +141,8 @@ export class ParkingPatrol {
       if (this.walkTo(dt, this.exit, GONE_M)) this.clear();
     }
     // Flash decays within a fraction of a second.
-    this.flash.intensity = Math.max(0, this.flash.intensity - dt * 400);
-    this.flashBulb.visible = this.flash.intensity > 5;
+    this.flash.intensity = Math.max(0, this.flash.intensity - dt * FLASH.fadePerS);
+    this.flashBulb.visible = this.flash.intensity > FLASH.bulbAbove;
     return event;
   }
 
@@ -148,13 +169,13 @@ export class ParkingPatrol {
     for (const k of [0, 1]) {
       const model = createHuman(
         {
-          shirt: UNIFORM,
-          pants: 0x2d3640,
-          skin: k ? 0xe8c3a0 : 0xd9b08c,
-          hair: 0x1a1612,
-          umbrella: 0x223355,
+          shirt: LOOK.uniform,
+          pants: LOOK.trousers,
+          skin: k ? LOOK.skinSecond : LOOK.skinFirst,
+          hair: LOOK.hair,
+          umbrella: LOOK.umbrella,
         },
-        0.98,
+        PAIR.height,
       );
       for (const [name, on] of [
         ["WardenCap", model.root],
@@ -166,9 +187,9 @@ export class ParkingPatrol {
           part.userData.shared = true;
           on.add(part);
         }
-      model.root.position.copy(start).addScaledVector(along, -side * k * 1.2);
+      model.root.position.copy(start).addScaledVector(along, -side * k * PAIR.aheadM);
       this.scene.add(model.root);
-      this.officers.push({ model, phase: k * 1.7 });
+      this.officers.push({ model, phase: k * PAIR.stepsAhead });
     }
     this.target.copy(kerb);
     this.state = "approaching";
@@ -185,7 +206,7 @@ export class ParkingPatrol {
     this.officers.forEach((o, k) => {
       const root = o.model.root;
       const aim = goal.clone();
-      if (k === 1) aim.add(new Vector3(0.9, 0, 0.9));
+      if (k === 1) aim.add(new Vector3(PAIR.asideM, 0, PAIR.asideM));
       const d = new Vector3(aim.x - root.position.x, 0, aim.z - root.position.z);
       const dist = d.length();
       if (dist > within) {

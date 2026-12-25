@@ -204,6 +204,12 @@ check-mac-tripods tiles=".qa/mac/tiles" days="365": build-mac-tests
     @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-portable-lanes {{ quote(tiles) }} {{ days }} >.qa/mac/portable-lanes.jsonl 2>.qa/mac/portable-lanes.log || { grep '"portable_lanes_unit"' .qa/mac/portable-lanes.jsonl | head -n 5 >&2; tail -n 1 .qa/mac/portable-lanes.jsonl >&2; tail -n 1 .qa/mac/portable-lanes.log >&2; exit 1; }
     @tail -n 1 .qa/mac/portable-lanes.jsonl
 
+# 保存済みの地図の全出発地で駐車・駐停車禁止の路上に車を置き、駐車監視員の道が壁・柱・建物・車に入らないこと、立つ所が車道でないこと、車道を渡るのが脇道の幅までなことを検査し、描ける割合と計画の時間を出す
+check-mac-wardens tiles=".qa/mac/tiles": build-mac-tests
+    @mkdir -p .qa/mac
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-wardens {{ quote(tiles) }} >.qa/mac/wardens.jsonl 2>.qa/mac/wardens.log || { tail -n 5 .qa/mac/wardens.jsonl >&2; tail -n 1 .qa/mac/wardens.log >&2; exit 1; }
+    @tail -n 1 .qa/mac/wardens.jsonl
+
 # 出発地の地図と広域地図（地理院の標準地図・遊べる範囲・印・検索・範囲外の拒否）を撮り、使った地図タイルを保存する
 record-mac-maps tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
@@ -251,6 +257,15 @@ capture-mac-hit-and-run: build-mac
     @out/drive --check-schema response .qa/mac/hit-and-run.jsonl
     @out/drive --check-schema log .qa/mac/hit-and-run/latest.jsonl
     @test "$(ls .qa/mac/hit-and-run-shots/*/*.png | wc -l)" -eq 8
+
+# 駐車監視員が来る・車の横で確かめる・撮影する・標章を貼る・去るのを昼と夜に wardens.jsonl で撮り、応答とログのスキーマと PNG が 11 枚あることを確かめる
+capture-mac-wardens: build-mac
+    @mkdir -p .qa/mac
+    @rm -rf .qa/mac/wardens-logs .qa/mac/wardens-shots
+    @out/drive --script native/tests/wardens.jsonl --logs .qa/mac/wardens-logs --out .qa/mac/wardens-shots >.qa/mac/wardens-run.jsonl
+    @out/drive --check-schema response .qa/mac/wardens-run.jsonl
+    @out/drive --check-schema log .qa/mac/wardens-logs/latest.jsonl
+    @test "$(ls .qa/mac/wardens-shots/*/*.png | wc -l)" -eq 11
 
 # 警察の物語パネル 15 種と逮捕画面を police-story.jsonl で撮り、応答とログのスキーマと story-*.png が 15 枚以上あることを確かめる
 capture-police-story: build-mac

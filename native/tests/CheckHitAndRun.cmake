@@ -3,8 +3,9 @@ cmake_minimum_required(VERSION 3.24)
 # out): someone struck leaves the road on screen; with 119 and 110 called the ambulance and the patrol car
 # arrive, in that order, and the accident is over with no ひき逃げ; without 119 for 60 s a patrol car chases the
 # driver, who is arrested there and then, and the arrest screen ends the day; one who drives 80 m off is chased
-# and arrested where they stopped; the rules switched off, or the car put elsewhere, ends the chase with nothing
-# left of it. The logs say so in the order it happened, each way in with the time it took to plan, both streams follow their schemas, and a replay answers
+# and arrested where they stopped; the rules switched off end the chase with nothing left of it, and the car put
+# elsewhere ends it with the ひき逃げ on the record, caught by nobody; one who ends the day without calling 119
+# finds it in that day's post. The logs say so in the order it happened, each way in with the time it took to plan, both streams follow their schemas, and a replay answers
 # every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/hit-and-run")
 file(REMOVE_RECURSE "${dir}")
@@ -57,7 +58,8 @@ set(expected incident_begin incident_called:ambulance incident_called:police inc
     incident_arrested:OFF incident_closed arrest_shown:OFF day_end incident_begin incident_called:ambulance
     hit_and_run:left incident_arrested:OFF incident_closed incident_begin incident_called:ambulance
     hit_and_run:overdue hit_and_run_dropped:rules incident_arrived:ambulance incident_closed incident_begin
-    incident_called:ambulance hit_and_run:overdue hit_and_run_dropped:warp incident_closed)
+    incident_called:ambulance hit_and_run:overdue hit_and_run_dropped:warp incident_closed incident_begin
+    hit_and_run:day day_end incident_closed)
 if(NOT events STREQUAL expected)
     message(FATAL_ERROR "hit-and-run.jsonl logged\n  ${events}\nnot\n  ${expected}")
 endif()
