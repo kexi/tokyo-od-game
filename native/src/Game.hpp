@@ -432,11 +432,8 @@ struct Game {
     Police police;
     Guidance guide;
     std::optional<Mission> mission;
-    // Someone hurt by the player's car, from the blow until the ambulance and the police are done with the
-    // scene (Emergency.hpp); the road stays under the driver's hands meanwhile.
-    std::optional<Incident> accident;
     // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
-    // padding to driver's 16-byte alignment, and here they fill the gap accident leaves before parked.
+    // padding to driver's 16-byte alignment, and here they fill the gap before parked.
     std::optional<float> tideOverride;
     // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
     // the autopilot's tap before a 警笛鳴らせ goes on sounding. Here, not beside hornHeld: their 8 bytes
@@ -451,6 +448,11 @@ struct Game {
     // in the gap before parked, not among the flags: there they put Game over clang-tidy's padding limit.
     bool historyDirty = false, realClock = false, historyBlocked = false;
     std::optional<Driver> parked;
+    // Someone hurt by the player's car, from the blow until the ambulance and the police are done with the
+    // scene (Emergency.hpp); the road stays under the driver's hands meanwhile. Beside parked: its poses give
+    // it the same 16-byte alignment, and between the smaller members it put Game over clang-tidy's padding
+    // limit.
+    std::optional<Incident> accident;
     std::optional<Place> relocation;
     Place home;
     // The last place a 移動 or a start put the car (state /arrival): its name, how it landed and the lane.
