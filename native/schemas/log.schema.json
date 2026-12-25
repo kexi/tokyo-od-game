@@ -4,6 +4,42 @@
   "type": "object",
   "required": ["ts", "seq", "elapsedUs", "event", "level", "build", "traceId", "spanId"],
   "properties": {
+    "enabled": {
+      "type": "boolean",
+      "description": "設定 › コントローラー › ジャイロ操作 is on (gyro_changed)."
+    },
+    "rangeDeg": {
+      "type": "number",
+      "description": "The controller's tilt of full lock in degrees (gyro_changed)."
+    },
+    "inverted": {
+      "type": "boolean",
+      "description": "ジャイロ操作's tilt is inverted (gyro_changed)."
+    },
+    "live": {
+      "type": "boolean",
+      "description": "The controller's sensors were reporting when 中央を合わせる was asked for; if not, the next reading becomes the centre (gyro_centred)."
+    },
+    "pad": {
+      "type": "string",
+      "description": "The game controller's name (GCController.vendorName), empty when it gives none (pad_connected)."
+    },
+    "padCategory": {
+      "type": "string",
+      "description": "The game controller's kind (GCController.productCategory) (pad_connected)."
+    },
+    "motion": {
+      "type": "boolean",
+      "description": "The game controller has the motion sensors ジャイロ操作 needs (pad_connected)."
+    },
+    "active": {
+      "type": "boolean",
+      "description": "The game controller's motion sensors are on: while ジャイロ操作 is, or its page is up (pad_sensors)."
+    },
+    "manual": {
+      "type": "boolean",
+      "description": "The game controller's sensors are switched by the app; else they run by themselves (pad_sensors)."
+    },
     "distanceM": {
       "type": "integer",
       "minimum": 0,
@@ -2694,6 +2730,60 @@
         }
       },
       "required": ["kind"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["gyro_changed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["enabled", "rangeDeg", "inverted"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["gyro_centred"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["live"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pad_connected"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["pad", "padCategory", "motion"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pad_disconnected"]
+        },
+        "level": {
+          "const": "info"
+        }
+      }
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["pad_sensors"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["active", "manual"]
     },
     {
       "properties": {

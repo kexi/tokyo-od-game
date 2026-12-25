@@ -90,6 +90,11 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"expressway", Action::Expressway},
                                           {"rainGlass", Action::RainGlass},
                                           {"charm", Action::Charm},
+                                          {"controller", Action::Controller},
+                                          {"gyro", Action::Gyro},
+                                          {"gyroRange", Action::GyroRange},
+                                          {"gyroInvert", Action::GyroInvert},
+                                          {"gyroCentre", Action::GyroCentre},
                                           {"toolbar", Action::Toolbar},
                                           {"course", Action::Course},
                                           {"review", Action::Review},
@@ -333,6 +338,31 @@ void Game::setCharm(int choice) {
     // it again.
     charms = std::make_unique<charm::CharmRig>(charm::cabinOf(cabin), choice);
     charms->seat(chassisAt(charms->cabin().hang).rotation);
+}
+void Game::setGyro(tilt::Settings next) {
+    next.rangeDeg = tilt::clampRange(next.rangeDeg);
+    if (next == prefs.gyro)
+        return;
+    const bool isSwitchedOn = next.enabled && !prefs.gyro.enabled;
+    prefs.gyro = next;
+    log("gyro_changed", {{"enabled", next.enabled}, {"rangeDeg", next.rangeDeg}, {"inverted", next.invert}});
+    if (isSwitchedOn)
+        centreGyro();
+}
+void Game::centreGyro() {
+    gyro.calibrate();
+    log("gyro_centred", {{"live", gyro.live()}});
+}
+std::optional<float> Game::gyroTurn() const {
+    const bool isDriven = prefs.gyro.enabled && gyro.live() && !walking && !inTaxi();
+    if (!isDriven)
+        return std::nullopt;
+    const auto turn = float(tilt::steer(gyro.roll(), prefs.gyro.rangeDeg, prefs.gyro.invert));
+    // Under the autopilot a pad resting in the hands is never level: only a turn as wide as main.ts asks
+    // of any input (isOverride) takes the wheel back. Why here and not in Controls::manual: the keys and
+    // the stick keep the Mac's own, finer threshold.
+    const bool isResting = automatic && std::abs(turn) <= float(tilt::OVERRIDE_STEER);
+    return isResting ? 0 : turn;
 }
 void Game::hintCharm(float dt) {
     if (charmHintIn <= 0)
@@ -1022,6 +1052,7 @@ void Game::action(Action a, int n) {
         case Screen::Help:
         case Screen::Settings:
         case Screen::Graphics:
+        case Screen::Controller:
         case Screen::Credits:
         case Screen::Notes:
         case Screen::Record:
@@ -1088,7 +1119,7 @@ void Game::action(Action a, int n) {
             setScreen(Screen::Paused);
         } else if (screen == Screen::Paused || screen == Screen::Replay)
             setScreen(Screen::Road);
-        else if (screen == Screen::Graphics && graphicsFromSettings)
+        else if ((screen == Screen::Graphics || screen == Screen::Controller) && pageFromSettings)
             setScreen(Screen::Settings);
         else if (screen != Screen::Title)
             setScreen(previous);
@@ -1424,10 +1455,41 @@ void Game::action(Action a, int n) {
             action(Back);
             return;
         }
-        graphicsFromSettings = screen == Screen::Settings;
+        pageFromSettings = screen == Screen::Settings;
         pauseAt(Screen::Graphics);
         break;
     }
+    case Controller: {
+        const bool isOpen = screen == Screen::Controller;
+        if (isOpen) {
+            action(Back);
+            return;
+        }
+        pageFromSettings = screen == Screen::Settings;
+        pauseAt(Screen::Controller);
+        break;
+    }
+    case Gyro: {
+        auto next = prefs.gyro;
+        next.enabled = !next.enabled;
+        setGyro(next);
+        break;
+    }
+    case GyroRange: {
+        auto next = prefs.gyro;
+        next.rangeDeg += n == 0 ? tilt::RANGE_STEP_DEG : -tilt::RANGE_STEP_DEG;
+        setGyro(next);
+        break;
+    }
+    case GyroInvert: {
+        auto next = prefs.gyro;
+        next.invert = !next.invert;
+        setGyro(next);
+        break;
+    }
+    case GyroCentre:
+        centreGyro();
+        break;
     case GraphicsPreset:
         setGraphics(nextPreset(prefs.graphics));
         break;
@@ -1856,6 +1918,8 @@ void Game::save(const fs::path& path) const {
                  {"prior", record.prior},
                  {"suspendedDays", record.suspendedDays},
                  {"visited", record.visited}};
+    dict["gyro"] = {
+        {"enabled", prefs.gyro.enabled}, {"rangeDeg", prefs.gyro.rangeDeg}, {"invert", prefs.gyro.invert}};
     // Version 1 still: an older build ignores the key and keeps the listed start.
     if (startPoint)
         dict["startPoint"] = {{"lat", startPoint->lat}, {"lon", startPoint->lon}};
@@ -1901,6 +1965,19 @@ void Game::restore(const fs::path& path) {
         const bool knownCharm = savedCharm >= 0;
         p.charm = knownCharm ? savedCharm : charm::defaultCharm;
         const bool isTipSeen = dict.value("charmTip", false);
+        // Each field falls back on its own, as padProfile.ts's schema has it.
+        const auto gyroSave = dict.value("gyro", Json::object());
+        const auto gyroFlag = [&](const char* key, bool fallback) {
+            const bool isKept =
+                gyroSave.is_object() && gyroSave.contains(key) && gyroSave.at(key).is_boolean();
+            return isKept ? gyroSave.at(key).get<bool>() : fallback;
+        };
+        p.gyro.enabled = gyroFlag("enabled", tilt::defaultEnabled);
+        p.gyro.invert = gyroFlag("invert", tilt::defaultInvert);
+        const bool isRangeKept =
+            gyroSave.is_object() && gyroSave.contains("rangeDeg") && gyroSave.at("rangeDeg").is_number();
+        if (isRangeKept)
+            p.gyro.rangeDeg = tilt::clampRange(gyroSave.at("rangeDeg").get<double>());
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.toolbar = dict.value("toolbar", true);

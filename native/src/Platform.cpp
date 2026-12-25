@@ -4,6 +4,7 @@
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "Overlay.hpp"
+#include "PadMotion.hpp"
 #include "RecordRules.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
@@ -724,6 +725,8 @@ struct Input {
     Clock::time_point pressTime{};
     Screen last = Screen::Title;
     int padFlags = 0;
+    PadMotion motion;
+    Clock::time_point padAt = Clock::now();
     void clear() {
         keys.fill(false);
         modifiers = 0;
@@ -855,9 +858,27 @@ struct Input {
             game.action(act);
         return true;
     }
+    // ジャイロ操作: the pad's sensors handed to the game. They run while it is on, and while its page is
+    // up so that the angle can be seen before it is switched on (padSettings.ts liveReadout).
+    void gyro(Game& game, Obj controller) {
+        const auto now = Clock::now();
+        const double elapsed = std::chrono::duration<double>(now - padAt).count();
+        padAt = now;
+        const bool wanted = game.prefs.gyro.enabled || game.screen == Screen::Controller;
+        const auto reading = motion.read(controller, wanted);
+        if (reading.changed) {
+            game.gyro.drop();
+            game.environment.padName = motion.name();
+            game.environment.padCategory = motion.category();
+            game.environment.padMotion = motion.available();
+        }
+        game.gyro.follow(reading.sample, elapsed);
+    }
     void gamepad(Game& game) {
         auto pads = send(type("GCController"), "controllers");
-        auto pad = send(send(pads, "firstObject"), "extendedGamepad");
+        const auto controller = send(pads, "firstObject");
+        auto pad = send(controller, "extendedGamepad");
+        gyro(game, pad ? controller : nullptr);
         if (!pad) {
             padFlags = 0;
             return;
@@ -889,8 +910,8 @@ struct Input {
             const auto right = send(pad, "rightThumbstick");
             const float steer = send<float>(send(left, "xAxis"), "value");
             const float look = send<float>(send(right, "xAxis"), "value");
-            if (std::abs(steer) > .075f)
-                game.keys.turn = -steer;
+            const float pushed = std::abs(steer) > .075f ? -steer : 0;
+            game.keys.turn = tilt::turnOf(pushed, game.gyroTurn(), game.keys.turn);
             if (std::abs(look) > .1f)
                 game.orbitBy(look * 6, 0);
             game.keys.throttle = std::max(game.keys.throttle, value("rightTrigger"));
@@ -996,6 +1017,8 @@ struct Input {
         const bool pollController = interactive && desk.active();
         if (pollController)
             gamepad(game);
+        else
+            motion.rest();
         // Nor while another window has the pointer's events (AppKit sends this one no more moves).
         const bool elsewhere = interactive && !desk.active();
         if (elsewhere)
@@ -1389,6 +1412,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             std::this_thread::sleep_until(now + cap);
         }
     }
+    input.motion.rest();
     renderer.wait();
     persist(game, savePath);
     game.keepHistory(recordPath);

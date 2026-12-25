@@ -1,13 +1,17 @@
 ---
 type: Reference
 title: ゲームパッドと Nintendo Switch Pro コントローラー（Gamepad API の割り当て・WebHID のジャイロと HD 振動）
-description: ゲームパッドの対応（Gamepad API）と、Switch Pro コントローラーを WebHID で開いてジャイロのハンドル操作と HD 振動を使う仕組み。Chrome が Pro コントローラーを W3C の標準配置に並べ替えて渡すこと（Chromium nintendo_controller.cc）、既定の配置と理由、設定 › コントローラーの割り当て（取り込み・重なりの入れ替え/解除・コントローラーごとの保存）、スティックの曲線とデジタルの ZL/ZR の踏み込み、WebHID で使ったレポート・サブコマンド・USB と Bluetooth の見分け方・ボタンとスティックと IMU のバイト、Chrome 自身のドライバが IMU を切る落とし穴、相補フィルタでの傾き、HD 振動の周波数と振幅の符号化。テストは資料から作ったバイト列。実機ではユーザーがジャイロの操作を確かめ、振動が弱かったので効果を共振の近くに寄せて強めた（2026-10-05 訂正）。
+description: ゲームパッドの対応（Gamepad API）と、Switch Pro コントローラーを WebHID で開いてジャイロのハンドル操作と HD 振動を使う仕組み。Chrome が Pro コントローラーを W3C の標準配置に並べ替えて渡すこと（Chromium nintendo_controller.cc）、既定の配置と理由、設定 › コントローラーの割り当て（取り込み・重なりの入れ替え/解除・コントローラーごとの保存）、スティックの曲線とデジタルの ZL/ZR の踏み込み、WebHID で使ったレポート・サブコマンド・USB と Bluetooth の見分け方・ボタンとスティックと IMU のバイト、Chrome 自身のドライバが IMU を切る落とし穴、相補フィルタでの傾き、HD 振動の周波数と振幅の符号化。テストは資料から作ったバイト列。実機ではユーザーがジャイロの操作を確かめ、振動が弱かったので効果を共振の近くに寄せて強めた（2026-10-05 訂正）。Mac 版のジャイロ操作（GameController.framework の GCMotion、⑮ 15-G）は、2 つのセンサーの軸が違うことと、実機で試していないことを最後の節に書いた。
 tags: [input, testing]
 status: draft
 stale_after: 2027-04-01T00:00:00Z
 generated: { by: claude-opus-5-5/1m, at: 2026-10-05T20:45:00+09:00 }
-updated: { by: claude-opus-5-5/1m, at: 2026-12-19T01:20:00Z }
+updated: { by: "process:drive-tests checkTilt", at: 2026-12-25T00:00:00Z }
 verified:
+  - {
+      by: "process:drive-tests checkTilt（Web の試験と同じ場合・軸の向き・フレームワークが作る GCController の読み取り・設定と保存）と ctest gyro-steering（API の motion で車が曲がる、自動運転は 10° では続き 30° で手動に戻る）。コントローラーの実機では試していない",
+      at: 2026-12-25T00:00:00Z,
+    }
   - { by: human:kexi, at: 2026-10-05T20:30:00+09:00 }
   - { by: process:vitest, at: 2026-10-05T20:45:00+09:00 }
   - { by: process:vitest, at: 2026-10-05T14:55:00+09:00 }
@@ -36,6 +40,16 @@ sources:
   - id: sdl
     resource: https://github.com/libsdl-org/SDL/blob/0ce29152334db1eae84c8059e0066ea8a1a845dd/src/joystick/hidapi/SDL_hidapi_switch.c
     title: SDL の Switch ドライバ（SendSensorUpdate の軸の並べ替えから Pro コントローラーの IMU の軸の向きを読んだ）
+  - id: gcmotion
+    resource: https://developer.apple.com/documentation/gamecontroller/gcmotion
+    title: Apple GCMotion（2026-12-25 取得）と macOS SDK の GCMotion.h（値の単位・取れないときの nil・sensorsActive・hasRotationRate・hasGravityAndUserAcceleration）
+    author: Apple
+  - id: sdl-mfi
+    resource: https://github.com/libsdl-org/SDL/blob/d9ef2339f5e5d8da15873e7c0de545d0b7b8adfc/src/joystick/apple/SDL_mfijoystick.m
+    title: SDL の GameController.framework のドライバ（IOS_MFIJoystickUpdate の軸の並べ替え）
+  - id: moonlight
+    resource: https://github.com/moonlight-stream/moonlight-ios/blob/d31febf1b09afa465986e4a1589fa406f71b5c47/Limelight/Input/ControllerSupport.m
+    title: Moonlight iOS のコントローラーのセンサー（同じ並べ替えと sensorsActive の扱い）
 ---
 
 # 構成
@@ -233,6 +247,50 @@ WebUSB を使わなかったのは、Chrome が HID クラスのインターフ�
 - WebHID の `inputreport` の `data` には report ID が入っていない。資料のバイト番号から 1 を引く。`sendReport(id, data)` も同じ。
 - Chrome は Pro コンを押すまで `getGamepads()` に出さない（指紋採取対策の「ボタンを押すまで見せない」）。設定には「ボタンを押すと認識」と書いた。
 - 振動の振幅の上限は表の 1.0（a = 100）。それより上の値は資料が危険としているので、符号化で超えない。
+
+# Mac 版のジャイロ操作（⑮ 15-G、2026-12-25）
+
+Mac 本体に傾きのセンサーは無いので、`tilt.ts` の操作はゲームコントローラーのセンサーだけで成り立つ。Apple の GameController.framework が `GCController.motion`（`GCMotion`）で加速度（g）と角速度（rad/s）を渡すので、使えると判断して入れた。センサーを持たないコントローラーでは `motion` が nil になる。[^gcmotion] **コントローラーの実機では試していない**（この Mac につながっていない）。どの製品で `motion` が渡るかも確かめていない。
+
+- `native/src/Tilt.{hpp,cpp}` — `tilt.ts` を double のまま移した純粋な計算（`Estimator`・`gravityRoll`・`wheelAxis`・`steer`）と、最後の値からの時間を持つ `Wheel`、同じ値と全部 0 の値を読み飛ばす `Sieve`。定数は `native/TiltRules.cmake` が Web のソースから読む。
+- `native/src/PadMotion.{hpp,cpp}` — フレームワークに触る所はここだけ。軸の並べ替えと、センサーのオン・オフ。
+- 設定 › コントローラー（`Screen::Controller`）— オン・オフ（既定はオフ）、フルに切る傾き、反転、中央を合わせる、いまの傾き。`drive.json` の `gyro` に残る。
+- API — `configure` の `gyro` と、`step` の `motion`（センサーの値を Web と同じ軸で渡す）。コントローラー無しで経路の全体を試せる。
+
+## 2 つのセンサーの軸が違う
+
+`GCMotion.h` は、z が上を向けば重力は (0, 0, −1) と書くだけで、コントローラーのどちらが x・y・z かを書いていない。SDL と Moonlight はどちらも、加速度と角速度に**別々の**並べ替えを使っている。[^sdl-mfi][^moonlight] それに従うと、平らに置いたコントローラーでの軸は次になる。
+
+|        | x   | y          | z      | 静止時の値                             |
+| ------ | --- | ---------- | ------ | -------------------------------------- |
+| 加速度 | 右  | 面の上     | 手前   | (0, −1, 0)。重力の向きで、加速度計の逆 |
+| 角速度 | 右  | 奥（前方） | 面の上 | (0, 0, 0)                              |
+
+`tilt.ts` の軸（+X 前・+Y 左・+Z 上、静止時に上へ +1 g）へは、加速度 (z, x, −y)、角速度 (y, −x, z)。どちらかを取り違えると、ジャイロが右へ回した角度を重力が左へ引き戻す形になる。`checkTilt` は、同じ回転から作った 2 つの値が同じ向きになることを確かめる。並べ替えの元が実機と合うことは、SDL と Moonlight が一致していることだけが根拠である。
+
+## Web と違う所
+
+- 値の時刻も番号も無い。ゲームのループで読み、6 つの数がすべて前と同じなら「新しい値ではない」とみなす。止まったコントローラーは Web と同じ `GYRO_FRESH_MS`（200 ms）で操作から外れる。本物のセンサーは静止中も最後の桁が揺れるという前提。
+- 重力の無い値（加速度が 0）は中央に取らず、次の値を待つ。中央が 0 だと、合わせ直すまで重力からの角度が出ない。Web は IMU がゼロのレポートを `procon.ts` で落とすので起きにくい。
+- センサーを止めると `GCMotion` は更新されなくなる（`GCMotion.h`）ので、最後の値がそのまま残ると見て、`Sieve` は止める前の値を覚えたままにする。動かし直した直後に、古い値を新しい値と取り違えない。
+- `hasRotationRate` が無ければ使わない。重力だけでは `TAU_S`（0.6 秒）遅れて曲がる。
+- 重力と手の加速度を分けた `gravity` は使わず、合計の `acceleration` を使う。分けられないコントローラーがあり、`tilt.ts` は 1 g から離れた値をもともと信用しない。
+- センサーは、オンの間か設定のページを開いている間だけ動かし、ウインドウが後ろに回ると止める（電池と Bluetooth の帯域。Apple の勧め）。
+- コントローラーごとの保存とボタンの割り当て（`gyroCenter`）は無い。設定は 1 つで、中央は設定のページでマウスで合わせる（`gyroCenter` は Web でも既定では割り当てが無い）。コントローラーのボタンで合わせるには割り当ての画面が要る。
+- 自動運転中は、傾きの操舵が Web の `isOverride` と同じ 0.3 を超えるまで切り替えない。Mac の `Controls::manual` は 0.06 で手動に戻すので、そのままだと約 5° の傾きで自動運転が切れる。
+
+## 実機で確かめる手順
+
+1. コントローラーをつなぐ。設定 › コントローラーに「使用中」と名前が出て、アプリのログに `pad_connected`（`motion` が true）と `pad_sensors` が出る。
+2. ページを開いたまま、右手を下げて「いまの傾き」が正になり、手を止めても符号が変わらないこと（変われば 2 つの軸が食い違っている）。平らに持っても、立てて持っても。
+3. オンにして走る。右に傾けて右へ曲がる。スティックを倒している間はスティックが勝つ。電源を切ると直進に戻る。
+4. 「中央を合わせる」と、オンにした直後の両方で傾きが効くこと。効かなければ、最初に加速度だけ 0 の値が来ていないかを見る。平らな机に置いたまま 10 秒待ち、「待っています」に変わらないこと（変われば、静止中に同じ値が続いて途絶えたと判定されている）。
+
+[^gcmotion]: Apple の GCMotion の資料と macOS SDK の GCMotion.h
+
+[^sdl-mfi]: SDL の GameController.framework のドライバ（加速度と角速度の並べ替え）
+
+[^moonlight]: Moonlight iOS（同じ並べ替え、`sensorsRequireManualActivation` のときだけ `sensorsActive` を切り替える）
 
 [^tests]: tests/gamepad.test.ts・tests/procon.test.ts（資料から書いたバイト列。実機の読み取りは無い）
 

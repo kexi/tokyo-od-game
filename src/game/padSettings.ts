@@ -107,8 +107,13 @@ export function mountPadSettings(root: HTMLElement, pad: PadInput): void {
         if (v) pad.procon.centre();
         save({ ...profile, gyro: { ...profile.gyro, enabled: v } });
       }),
-      slider("pad.gyroRange", profile.gyro.rangeDeg, RANGES.gyroRangeDeg, 5, degrees, (v, fin) =>
-        save({ ...profile, gyro: { ...profile.gyro, rangeDeg: v } }, fin),
+      slider(
+        "pad.gyroRange",
+        profile.gyro.rangeDeg,
+        RANGES.gyroRangeDeg,
+        GYRO_RANGE_STEP_DEG,
+        degrees,
+        (v, fin) => save({ ...profile, gyro: { ...profile.gyro, rangeDeg: v } }, fin),
       ),
       check("pad.gyroInvert", profile.gyro.invert, (v) =>
         save({ ...profile, gyro: { ...profile.gyro, invert: v } }),
@@ -248,7 +253,7 @@ function liveReadout(root: HTMLElement, pad: PadInput): void {
     if (!isShown) return;
     const out = root.querySelector<HTMLElement>("[data-pad-gyro]");
     if (!out) return;
-    const isLive = pad.procon.connected && performance.now() - pad.procon.imuAt < 300;
+    const isLive = pad.procon.connected && performance.now() - pad.procon.imuAt < READOUT_FRESH_MS;
     out.textContent = isLive
       ? t("pad.gyroAngle", { deg: Math.round((pad.procon.tilt.roll * 180) / Math.PI) })
       : pad.procon.connected
@@ -258,6 +263,10 @@ function liveReadout(root: HTMLElement, pad: PadInput): void {
   requestAnimationFrame(tick);
 }
 
+/** A step of フルに切る傾き (deg). */
+const GYRO_RANGE_STEP_DEG = 5;
+/** How long the readout keeps the angle of the last sample (ms). */
+const READOUT_FRESH_MS = 300;
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const times = (v: number) => `×${v.toFixed(2)}`;
 const seconds = (v: number) => `${v.toFixed(2)} s`;
