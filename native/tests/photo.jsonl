@@ -11,4 +11,7 @@
 {"op":"capture","name":"night-neutral","requestId":"night-neutral","photo":{"aspect":"16:9"}}
 {"op":"capture","name":"night-noisy","requestId":"night-noisy","photo":{"aspect":"4:3","look":{"exposure":1.1,"warmth":-0.06,"noise":0.5,"seed":7}}}
 {"op":"capture","name":"night-again","requestId":"night-again","photo":{"aspect":"4:3","look":{"exposure":1.1,"warmth":-0.06,"noise":0.5,"seed":7}}}
+{"op":"configure","time":"morning","requestId":"early"}
+{"op":"capture","name":"sun-plain","requestId":"sun-plain","width":640,"height":360,"hud":false,"view":{"eye":{"lat":35.68056080145442,"lon":139.76338910412593,"h":150},"lookAt":{"lat":35.6738640675304,"lon":139.7706137944095,"h":282.2},"fov":50},"probes":[{"id":"right-low","point":{"lat":35.6738640675304,"lon":139.7682,"h":40}}]}
+{"op":"capture","name":"sun-photo","requestId":"sun-photo","photo":{"aspect":"16:9"},"view":{"eye":{"lat":35.68056080145442,"lon":139.76338910412593,"h":150},"lookAt":{"lat":35.6738640675304,"lon":139.7706137944095,"h":282.2},"fov":50},"probes":[{"id":"right-low","point":{"lat":35.6738640675304,"lon":139.7682,"h":40}}]}
 {"op":"shutdown"}

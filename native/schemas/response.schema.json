@@ -3293,7 +3293,7 @@
           },
           "minItems": 2,
           "maxItems": 2,
-          "description": "Image coordinates with origin at the top left. Null behind the near plane."
+          "description": "Coordinates in the picture answered (its width and height) with origin at the top left. Null behind the near plane."
         }
       },
       "required": ["id", "point", "depthM", "inFrame", "uv", "pixel"],

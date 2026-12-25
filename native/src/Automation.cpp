@@ -2239,12 +2239,16 @@ Json Automation::capture(const Json& request) {
     const int w = isPhoto ? size.frameWidth : request.value("width", fullHD.width),
               h = isPhoto ? size.frameHeight : request.value("height", fullHD.height);
     auto frame = game->frame();
-    // As frameView does for a view of its own: the Web stops the blur for photos.
-    if (isPhoto)
+    // The Web's photo is of the street alone (witnessShot.ts draw): none of the screen's street passes.
+    if (isPhoto) {
         frame.blurOn = false;
+        frame.effects.bloom = optics::bloomIndex("off");
+        frame.effects.lensFlare = optics::flareIndex("off");
+    }
     Json view;
     try {
-        view = frameView(frame, *city, w, h, request);
+        // The photo's size and not the larger frame's: the probes' pixels are the answered picture's.
+        view = frameView(frame, *city, isPhoto ? size.width : w, isPhoto ? size.height : h, request);
     } catch (const std::invalid_argument& e) {
         throw Failure("invalid_view", e.what());
     }

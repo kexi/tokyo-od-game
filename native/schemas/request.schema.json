@@ -730,7 +730,7 @@
         },
         "photo": {
           "type": "object",
-          "description": "Take a bystander's photo instead: the frame without the HUD, drawn 1.5 times larger, developed at the aspect's size (photoDevelop.ts) and written as a JPEG. Not with width, height or hud: true (invalid_photo). Probes tell where a point would be with no tilt or barrel.",
+          "description": "Take a bystander's photo instead: the frame without the HUD, motion blur, bloom or lens flare, drawn 1.5 times larger, developed at the aspect's size (photoDevelop.ts) and written as a JPEG. Not with width, height or hud: true (invalid_photo). Probes tell where a point would be with no tilt or barrel.",
           "properties": {
             "aspect": {
               "enum": ["16:9", "4:3", "9:16"]

@@ -349,10 +349,34 @@ void checkTone() {
     for (const auto& [x, y] : {std::pair{0, 0}, {63, 0}, {0, 35}, {63, 35}})
         falls = falls && channel(neutral, x, y) < channel(neutral, 32, 18) * 8 / 10;
     require(falls, "the four corners are darker than the middle");
-    look = {};
-    look.tilt = .3;
-    const auto rolled = photo::develop(grey, 64, 36, look).picture;
-    require(rolled.rgba == neutral.rgba, "a rolled frame fills its corners: nothing from outside it shows");
+}
+// Places outside the frame read its edge: a rolled picture that did not fill the photo would drag the edge
+// into wedges at the corners. An edge of its own shade shows them.
+void checkRolledCorners() {
+    constexpr int w = 96, h = 54;
+    auto edged = flat(w, h, 60);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const bool isInside = x >= 2 && x < w - 2 && y >= 2 && y < h - 2;
+            for (size_t c = 0; c < 3 && !isInside; ++c)
+                edged.rgba[(size_t(y) * w + size_t(x)) * 4 + c] = 240;
+        }
+    const auto edgeShown = [&](double tilt) {
+        photo::Look look;
+        look.tilt = tilt;
+        const auto photo = photo::develop(edged, 64, 36, look).picture;
+        const int middle = channel(photo, 32, 18);
+        int shown = 0;
+        for (int y = 0; y < photo.height; ++y)
+            for (int x = 0; x < photo.width; ++x)
+                shown += channel(photo, x, y) > middle * 5 / 4;
+        return shown;
+    };
+    const int level = edgeShown(0);
+    require(level > 0, "the level photo shows the frame's edge");
+    for (const double tilt : {.3, -.3})
+        require(edgeShown(tilt) * 5 < level,
+                "a rolled frame fills the photo: its edge is not dragged into the corners");
 }
 // The frame's top is the photo's top, and a positive tilt turns the picture clockwise.
 void checkUpright() {
@@ -452,6 +476,7 @@ void checkPhoto(const Catalog& catalog) {
     checkDarkroom(folder);
     checkDevelopedAsWeb();
     checkTone();
+    checkRolledCorners();
     checkUpright();
     checkFinish();
     checkPhotoSizes();
