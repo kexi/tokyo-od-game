@@ -447,10 +447,21 @@ void checkDayEndedAtScene(const Catalog& catalog) {
     none("119 called, ending the day leaves nobody behind",
          [](Game& game) { game.callService(Incident::Service::ambulance); });
     none("with the rules off nothing is booked", [](Game& game) { game.prefs.rules = false; });
-    none("put far off by a jump the driver has not left", [](Game& game) {
-        run(game, 1);
-        game.driver.car.p = game.driver.car.p + Point{0, 200};
-    });
+    // Away by a jump the clock waits for the driver to come back; the day ended there, nobody will.
+    Game game(catalog, city);
+    start(game, true);
+    strike(game);
+    game.keys.handbrake = true;
+    run(game, 1);
+    game.driver.car.p = game.driver.car.p + Point{0, 200};
+    run(game, 1);
+    require(game.accident->awaySince && count(game, law::Kind::hitAndRun) == 0,
+            "the fixture: put far off by a jump, which alone is not leaving");
+    endsDay(game);
+    require(count(game, law::Kind::hitAndRun) == 1, "ending the day away by a jump leaves them too");
+    game.action(Action::NextDay);
+    require(!game.accident && std::ranges::count(game.history, law::Kind::hitAndRun, &Ticket::kind) == 1,
+            "and it is on the record the next day");
 }
 
 // Home reached during the chase: the arrest's screen is not covered by 走行記録, whose 戻る would lead back

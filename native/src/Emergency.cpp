@@ -322,9 +322,9 @@ void Game::flee(bool left, float gap) {
 }
 
 void Game::leaveSceneForDay() {
-    // Put elsewhere by a jump (followJumps), the driver is not leaving, as while driving.
-    const bool leaves =
-        accident && !accident->ambulance.called && !accident->fled && !accident->awaySince && prefs.rules;
+    // Also while away by a jump. Why not spared as in updateIncident: that only stops the clock until the
+    // driver is back, and the next day has no scene to come back to.
+    const bool leaves = accident && !accident->ambulance.called && !accident->fled && prefs.rules;
     if (!leaves)
         return;
     auto& scene = *accident;
