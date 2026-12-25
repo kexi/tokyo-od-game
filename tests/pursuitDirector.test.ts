@@ -552,6 +552,7 @@ describe("an unmarked car's quiet tail and the story or the stop it ends under",
     expect(w.director.stop).not.toBeNull();
     expect(unit.lightsOn).toBe(true);
     expect(w.director.chase).toBeNull();
+    // The director's own chip only: the one startPursuit lit is main.ts's, whose wiring is read below.
     expect(chip).toBe(false);
     for (let i = 0; i < 60 && w.director.stop; i++) {
       play(1);
