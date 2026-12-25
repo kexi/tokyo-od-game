@@ -55,6 +55,8 @@ void checkGround(const tokyo::Catalog& catalog);
 void checkGroundSurface(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 void checkGlassWiring(const tokyo::Catalog& catalog);
 void checkCharm(const tokyo::Catalog& catalog);
+// ジャイロ操作: the filter, the settings and GCMotion's readings (Tilt.cpp).
+void checkTilt(const tokyo::Catalog& catalog);
 void checkCharmDrawing(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
 // `firstTrip` of each departure on: the ones before are drawn and not driven. At `hour` (the rules in force

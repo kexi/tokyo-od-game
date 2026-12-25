@@ -554,6 +554,8 @@ const DEAD_END_STOP_REACH_M = 30;
 const DEAD_END_STOP_MS = 2500;
 /** A wood's tree keeps this off a street's carriageway (m): an OSM wood drawn over the road's edge. */
 const WOOD_STREET_CLEAR_M = 1.5;
+/** How far the wheel is turned (of 1) before the hands take over from the autopilot. */
+const OVERRIDE_STEER = 0.3;
 
 /** Whether (x, z) is inside the ring of [x, z] points (even–odd). */
 function isInRing(ring: ReadonlyArray<readonly [number, number]>, x: number, z: number): boolean {
@@ -5044,7 +5046,8 @@ async function main(): Promise<void> {
     const manual = isInCar ? input.read(dt) : { throttle: 0, brake: 0, steer: 0, handbrake: false };
     playerThrottle = manual.throttle;
     // Any steering, accelerator or brake input takes the car back, as with a real driver-assist system.
-    const isOverride = Math.abs(manual.throttle) > 0.2 || manual.brake > 0.2 || Math.abs(manual.steer) > 0.3;
+    const isOverride =
+      Math.abs(manual.throttle) > 0.2 || manual.brake > 0.2 || Math.abs(manual.steer) > OVERRIDE_STEER;
     if (autopilot && isOverride) stopAutopilot(i18n.t("toast.autopilotOverride"));
     // With the engine off the accelerator does nothing (E starts it again).
     // A dev hook may drive (debug.expressway.cruise): steady speed over the decks for the checks.

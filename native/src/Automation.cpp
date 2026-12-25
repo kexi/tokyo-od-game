@@ -25,10 +25,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",     "road",   "paused",   "settings", "map",
-                                   "locations", "phone",  "help",     "credits",  "parking",
-                                   "record",    "replay", "startMap", "wideMap",  "notes",
-                                   "graphics",  "dayEnd", "review",   "ticket",   "arrest"};
+constexpr const char* screens[] = {"title",    "road",    "paused",  "settings", "map",        "locations",
+                                   "phone",    "help",    "credits", "parking",  "record",     "replay",
+                                   "startMap", "wideMap", "notes",   "graphics", "controller", "dayEnd",
+                                   "review",   "ticket",  "arrest"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -205,6 +205,18 @@ Json charmState(const Game& game) {
             {"step", step},
             {"feltMps2", std::move(felt)},
             {"chains", std::move(chains)}};
+}
+// ジャイロ操作 for state.gyro: its settings, the wheel's angle and the turn it asks for (null while it
+// does not steer).
+Json gyroState(const Game& game) {
+    const auto& set = game.prefs.gyro;
+    const auto turn = game.gyroTurn();
+    return {{"enabled", set.enabled},
+            {"rangeDeg", set.rangeDeg},
+            {"invert", set.invert},
+            {"live", game.gyro.live()},
+            {"angleDeg", rounded(game.gyro.roll() / rad, 1e3)},
+            {"steer", turn ? Json(rounded(*turn, 1e4)) : Json(nullptr)}};
 }
 Json nextLight(const Game& game) {
     if (game.deck || game.underpass)
@@ -1218,6 +1230,24 @@ void input(Controls& keys, const Json& request) {
     keys.run = request.value("run", keys.run);
     keys.reverseView = request.value("rear", keys.reverseView);
 }
+// A step's motion: what a controller's sensors read all through it, in the pad's axes of Tilt.hpp.
+std::optional<tilt::Motion> heldMotion(const Json& request) {
+    if (!request.contains("motion"))
+        return std::nullopt;
+    const auto& motion = request.at("motion");
+    return tilt::Motion{motion.at("accel").get<tilt::Vec3>(), motion.at("gyro").get<tilt::Vec3>()};
+}
+// 設定 › コントローラー's ジャイロ操作 with the request's fields over it.
+tilt::Settings configuredGyro(tilt::Settings s, const Json& request) {
+    s.enabled = request.value("enabled", s.enabled);
+    s.invert = request.value("invert", s.invert);
+    s.rangeDeg = request.value("rangeDeg", s.rangeDeg);
+    // Why not clamp as a save is: a scenario asking for a range there is none of would test another one.
+    const bool isInRange = s.rangeDeg == tilt::clampRange(s.rangeDeg);
+    if (!isInRange)
+        throw Failure("invalid_value", "gyro.rangeDeg is out of RANGES.gyroRangeDeg (padProfile.ts)");
+    return s;
+}
 Json readState(const Json& state, const string& path) {
     try {
         return state.at(Json::json_pointer(path));
@@ -1844,6 +1874,7 @@ Json Automation::state() const {
             {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
             {"charm", charmState(g)},
+            {"gyro", gyroState(g)},
             {"optics", opticsState(g)},
             {"farLights", farLightsState(g)},
             {"inputs",
@@ -2233,6 +2264,8 @@ void Automation::configure(const Json& request) {
     if (request.contains("rainGlass"))
         graphics = withItem(graphics.value_or(prefs.graphics), "rainGlass",
                             request.at("rainGlass").get<bool>() ? "on" : "off");
+    const auto gyro = request.contains("gyro") ? std::optional{configuredGyro(prefs.gyro, request.at("gyro"))}
+                                               : std::nullopt;
     // orbisFlash: a strobe of this City's, checked before anything changes.
     std::optional<std::pair<std::int64_t, int>> orbisFlash;
     if (request.contains("orbisFlash")) {
@@ -2354,6 +2387,8 @@ void Automation::configure(const Json& request) {
     }
     if (graphics)
         g.setGraphics(*graphics);
+    if (gyro)
+        g.setGyro(*gyro);
     prefs.paint = request.value("paint", prefs.paint);
     if (request.contains("charm")) {
         const auto name = request.at("charm").get<string>();
@@ -2602,8 +2637,18 @@ Json Automation::execute(const Json& request) {
             const auto count = request.contains("seconds")
                                    ? int(std::lround(request.at("seconds").get<double>() * Game::frequency))
                                    : request.value("ticks", 1);
+            // The request's steer stands for the stick, which goes over the tilt as on the desktop.
+            const auto motion = heldMotion(request);
             for (int i = 0; i < count; ++i) {
+                g.gyro.follow(motion, 1. / Game::frequency);
+                const float stick = g.keys.turn;
+                const auto tilted = g.gyroTurn();
+                if (tilted)
+                    g.keys.turn = tilt::turnOf(stick, tilted, 0);
                 g.update(1.f / Game::frequency);
+                // The input held is the request's: a later step without motion goes on with it.
+                if (tilted)
+                    g.keys.turn = stick;
                 sync();
                 // The moment's frame, as the desktop takes it after the tick that booked the record.
                 shoot();

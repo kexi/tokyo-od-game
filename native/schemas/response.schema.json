@@ -1000,6 +1000,7 @@
             "wideMap",
             "notes",
             "graphics",
+            "controller",
             "dayEnd",
             "review",
             "ticket",
@@ -1954,6 +1955,32 @@
           "required": ["drops", "dropVolumeMm3", "wetShare", "film", "dry"],
           "additionalProperties": false
         },
+        "gyro": {
+          "type": "object",
+          "description": "ジャイロ操作 (tilt.ts, Tilt.cpp): a controller tilted like a steering wheel",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "rangeDeg": {
+              "type": "number",
+              "description": "The tilt of full lock in degrees"
+            },
+            "invert": { "type": "boolean" },
+            "live": {
+              "type": "boolean",
+              "description": "The pad's sensors reported within GYRO_FRESH_MS (gamepad.ts)"
+            },
+            "angleDeg": {
+              "type": "number",
+              "description": "The wheel's angle from its centre in degrees, positive turned right, rounded to 0.001. The last one while not live"
+            },
+            "steer": {
+              "type": ["number", "null"],
+              "description": "The turn the tilt asks for (positive left, as inputs.steer), rounded to 0.0001; null while it does not steer: off, not live, on foot or in a taxi"
+            }
+          },
+          "required": ["enabled", "rangeDeg", "invert", "live", "angleDeg", "steer"],
+          "additionalProperties": false
+        },
         "charm": {
           "type": "object",
           "description": "ミラーの飾り (charmRig.ts's CharmRig, solved by CharmRig.cpp), stepped every other tick (1/60 s) in the player's own car",
@@ -2663,6 +2690,7 @@
         "expressway",
         "glass",
         "charm",
+        "gyro",
         "hour",
         "score",
         "points",

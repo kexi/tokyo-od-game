@@ -152,6 +152,11 @@
             "flare",
             "farLights",
             "charm",
+            "controller",
+            "gyro",
+            "gyroRange",
+            "gyroInvert",
+            "gyroCentre",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -260,6 +265,16 @@
         },
         "rear": {
           "type": "boolean"
+        },
+        "motion": {
+          "type": "object",
+          "description": "What a controller's motion sensors read all through the step, for ジャイロ操作: accel in g (at rest 1 g up) and gyro in rad/s, both in the pad's axes of tilt.ts (x forward towards the triggers, y left, z up out of the face). Without it the pad reports nothing and stops steering after GYRO_FRESH_MS (gamepad.ts). steer, when not 0, is the stick and goes over it",
+          "properties": {
+            "accel": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+            "gyro": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+          },
+          "required": ["accel", "gyro"],
+          "additionalProperties": false
         }
       },
       "required": ["op"],
@@ -342,6 +357,17 @@
         "charm": {
           "enum": ["none", "plush", "omamori", "both"],
           "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh at once, also while the game is paused. The action charm steps through them in this order"
+        },
+        "gyro": {
+          "type": "object",
+          "description": "設定 › コントローラー's ジャイロ操作 (padProfile.ts gyro): enabled (off by default; switched on, the next motion becomes the centre), rangeDeg (the tilt of full lock) and invert. A rangeDeg out of padProfile.ts's RANGES fails at run time with invalid_value",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "rangeDeg": { "type": "number" },
+            "invert": { "type": "boolean" }
+          },
+          "minProperties": 1,
+          "additionalProperties": false
         },
         "paint": {
           "type": "integer",

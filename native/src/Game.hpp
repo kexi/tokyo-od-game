@@ -20,6 +20,7 @@
 #include "Stamp.hpp"
 #include "StreetLaw.hpp"
 #include "Tide.hpp"
+#include "Tilt.hpp"
 #include "Traffic.hpp"
 #include <deque>
 #include <map>
@@ -106,6 +107,13 @@ enum class Action {
     Expressway,
     RainGlass,
     Charm,
+    // 設定 › コントローラー (padSettings.ts) and its ジャイロ操作; GyroRange's argument is 0 for a wider
+    // tilt, 1 for a narrower one.
+    Controller,
+    Gyro,
+    GyroRange,
+    GyroInvert,
+    GyroCentre,
     Notes,
     Toolbar,
     Elevation,
@@ -143,6 +151,8 @@ enum class Screen {
     WideMap,
     Notes,
     Graphics,
+    // 設定 › コントローラー (padSettings.ts): ジャイロ操作.
+    Controller,
     // 1 日の終わり (main.ts endDay, #day-end): a modal, left by 翌日へ alone.
     DayEnd,
     // 違反の記録 (index.html #violations, violationReview.ts renderReview): every record, two cards a page.
@@ -171,6 +181,8 @@ struct Preferences {
     int paint = 0, weather = 0, moment = 1, volume = 6;
     // ミラーの飾り: an index into charm::choiceNames (なし, ぬいぐるみ, お守り, 両方), the Web's default.
     int charm = charm::defaultCharm;
+    // ジャイロ操作 (padProfile.ts gyro). One for every controller: the Mac keeps no profile a pad.
+    tilt::Settings gyro;
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     int lensFlare =
         rules::optics::defaultFlare;        // 画質 › レンズフレア, an index into rules::optics::flareModes
@@ -368,7 +380,11 @@ struct Environment {
     // API builds its regions between two answers and never shows one.
     std::optional<arrival::Cover> arrival;
     string hardware;
+    // The game controller in use (GCController's names), empty without one, and whether its sensors can
+    // steer: the desktop's alone, for 設定 › コントローラー.
+    string padName, padCategory;
     float fps = 0;
+    bool padMotion = false;
     // An aerial photo is drawn on the ground (the desktop's Journey and the API's syncGround say so), for
     // the HUD's sources line.
     bool groundPhoto = false;
@@ -412,12 +428,12 @@ struct Game {
     // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
     // aligned doubles would align the whole Game to 32 and pad it.
     std::unique_ptr<charm::CharmRig> charms;
-    // configure tideM over the tables (tides). Why not beside them: with charms the third pointer above, 8
-    // bytes are left before cabin's 16-byte alignment, and tides ends on driver's by itself. There it left
-    // both gaps open and put Game past clang-tidy's bound (optin.performance.Padding, 33 bytes where 1 is
-    // optimal; 17 here).
+    // The controller turned like a steering wheel, fed by the desktop's PadMotion or the API's motion.
+    tilt::Wheel gyro;
+    // configure tideM over the tables (tides). Why not beside them: tides ends on driver's 16-byte
+    // alignment by itself, so either place leaves one gap of 8 bytes, here before cabin. Game stays under
+    // clang-tidy's bound (optin.performance.Padding: 16 bytes where 0 is optimal, of 24 allowed).
     std::optional<float> tideOverride;
-    // After the three pointers and tideOverride: its 16-byte vectors need no padding there.
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
@@ -654,9 +670,9 @@ struct Game {
     bool photo = false, quit = false, refresh = false, didMove = false, warn = false;
     // 1 日の終わり's 停止処分者講習 was taken (once a day end, main.ts disables its button).
     bool courseTaken = false;
-    // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
-    // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
-    bool graphicsFromSettings = false;
+    // 画質 or コントローラー was opened from 設定, so leaving it goes back there. Why not `previous`: it
+    // holds what lies under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
+    bool pageFromSettings = false;
     // Whether ミラーの飾り's first-time hint was told (mirrorCharm.ts TIP_KEY), kept in drive.json.
     bool charmTip = false;
     // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
@@ -750,6 +766,13 @@ struct Game {
     void setGraphics(const GraphicsSettings& next);
     // ミラーの飾り: an index into charm::choiceNames, hung there and then.
     void setCharm(int choice);
+    // ジャイロ操作 from 設定 or the API: logged (gyro_changed) when it differs. Switched on, how the pad is
+    // held then becomes the centre (padSettings.ts).
+    void setGyro(tilt::Settings next);
+    void centreGyro();
+    // The turn the pad's tilt asks for (+ left, as Controls::turn); none when ジャイロ操作 is off, the
+    // pad reports no motion, or the player is not at the wheel.
+    std::optional<float> gyroTurn() const;
     // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
     // traffic_spawned.
     void resetTraffic();

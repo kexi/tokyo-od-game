@@ -6286,6 +6286,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // ジャイロ操作's checks alone, for working on them.
+    if (option == "--check-tilt") {
+        checkTilt(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The 袖看板's checks alone, for working on them.
     if (option == "--check-signboards") {
         checkSignboards(catalog, Assets(catalog));
@@ -6343,6 +6349,7 @@ int main(int argc, char** argv) try {
     checkOrbis(catalog);
     checkGlassWiring(catalog);
     checkCharm(catalog);
+    checkTilt(catalog);
     // Once for the run: the street-tree check builds scenes of the city further down.
     const Assets assets(catalog);
     checkCharmDrawing(catalog, assets);

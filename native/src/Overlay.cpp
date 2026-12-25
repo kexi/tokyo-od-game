@@ -1298,6 +1298,7 @@ struct Overlay::Painter {
             {"ミニマップ", on(prefs.map), Action::MiniMap},
             {"ツールバー", on(prefs.toolbar), Action::Toolbar},
             {words::settings_charm, charmLabel(prefs.charm), Action::Charm},
+            {words::settings_pad, "変更  ›", Action::Controller},
         };
         // Two cells a row; the box grows with the rows until it would touch the edges of the virtual
         // canvas (860 high), and from there the rows move closer. Why not a fixed pitch: the ninth row
@@ -1381,6 +1382,65 @@ struct Overlay::Painter {
         else if (anyRestart)
             paint.text("＊ の項目は次回の起動で反映されます", r.x + 32, r.y + cellsEnd + 22, 13, dim);
         button({r.x + 32, r.y + cellsEnd + note + 14, r.w - 64, 48}, "完了", Action::Back, "", true);
+    }
+
+    // 設定 › コントローラー (padSettings.ts): the pad found and its ジャイロ操作. Why not the Web's feel,
+    // rumble and button list: the Mac's pad has none of those settings yet.
+    void controller() {
+        const auto& set = game.prefs.gyro;
+        const auto& pad = game.environment;
+        const bool isFound = !pad.padName.empty() || !pad.padCategory.empty();
+        const string found = isFound
+                                 ? fill(words::pad_found, {{"name", pad.padName}, {"id", pad.padCategory}})
+                                 : string(words::pad_none);
+        constexpr float above = 122, pitch = 67, noteLine = 21, noteSize = 14;
+        const auto r = box(723, above + 3 * pitch + 200);
+        panel(r, words::settings_pad, found);
+        const float x = r.x + 32, wide = r.w - 64, half = 321;
+        const auto cell = [&](Rect b, const char* name, const string& value, Action action) {
+            const bool hot = region(b, action);
+            paint.rect(b, hot ? 0x194250 : muted, 1, 10);
+            paint.text(name, b.x + 17, b.midY() + 6, 15, white, Font::Strong, Start, b.w - 120);
+            paint.text(value, b.x + b.w - 17, b.midY() + 6, 14, accent, Font::Strong, End, 90);
+        };
+        float y = r.y + above;
+        cell({x, y, wide, pitch - 12}, words::pad_gyro, on(set.enabled), Action::Gyro);
+        y += pitch;
+        // The Web's slider as two buttons: a cell that steps round its 21 values would take 18 presses
+        // from 60° to 45°.
+        const Rect range{x, y, half, pitch - 12};
+        paint.rect(range, muted, 1, 10);
+        paint.text(words::pad_gyroRange, range.x + 17, range.midY() + 6, 15, white, Font::Strong, Start, 140);
+        button({range.x + 168, range.y + 10, 36, 35}, "−", Action::GyroRange, "", false, 1);
+        paint.text(num(int(std::lround(set.rangeDeg))) + "°", range.x + 238, range.midY() + 6, 14, accent,
+                   Font::Strong, Middle);
+        button({range.x + 272, range.y + 10, 36, 35}, "＋", Action::GyroRange);
+        cell({x + 337, y, half, pitch - 12}, words::pad_gyroInvert, on(set.invert), Action::GyroInvert);
+        y += pitch;
+        // Centred on a reading, so there is nothing to press without a pad that gives them.
+        if (pad.padMotion)
+            button({x, y, wide, pitch - 12}, words::pad_gyroCentre, Action::GyroCentre);
+        else {
+            paint.rect({x, y, wide, pitch - 12}, muted, .5f, 10);
+            paint.text(words::pad_gyroCentre, x + wide / 2, y + (pitch - 12) / 2 + 6, 18, dim, Font::Strong,
+                       Middle);
+        }
+        y += pitch + 16;
+        for (const auto& line : Canvas::breakLines(words::pad_gyroNote, wide, noteSize)) {
+            paint.text(line, x, y, noteSize, dim);
+            y += noteLine;
+        }
+        const bool isShown = game.gyro.live(tilt::READOUT_FRESH_MS);
+        const auto angle = std::lround(game.gyro.roll() / rad);
+        const bool isWithout = isFound && !pad.padMotion;
+        const string readout =
+            isShown     ? fill(words::pad_gyroAngle, {{"deg", std::to_string(angle)}})
+            : isWithout ? string("このコントローラーのジャイロは使えません（ボタンとスティックは使えます）。")
+            : pad.padMotion ? string(words::pad_gyroWaiting)
+                            : string{};
+        if (!readout.empty())
+            paint.text(readout, x, r.y + r.h - 98, 15, isShown ? accent : yellow, Font::Strong);
+        button({x, r.y + r.h - 77, wide, 48}, "完了", Action::Back, "", true);
     }
 
     void help() {
@@ -2103,6 +2163,9 @@ struct Overlay::Painter {
             break;
         case Screen::Graphics:
             graphics();
+            break;
+        case Screen::Controller:
+            controller();
             break;
         case Screen::Phone:
             phone();
