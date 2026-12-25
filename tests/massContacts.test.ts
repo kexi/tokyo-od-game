@@ -173,8 +173,9 @@ describe("collisions by both masses (massContacts.ts)", () => {
 /**
  * A person walking at `walkKmh` along −Z into the player's vehicle standing on its brakes (at a red
  * light), the game's way round as in crash(); the blows massContacts reported to the game.
+ * `asleepWith`: the car stood until its body slept, with this velocity left on it.
  */
-function walkInto(massClass: MassClass, walkKmh: number) {
+function walkInto(massClass: MassClass, walkKmh: number, asleepWith?: { x: number; y: number; z: number }) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = DT;
   world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0));
@@ -186,6 +187,14 @@ function walkInto(massClass: MassClass, walkKmh: number) {
   for (let i = 0; i < 90; i++) {
     car.update(DT, held);
     world.step();
+  }
+  if (asleepWith) {
+    for (let i = 0; i < 40 / DT && !car.body.isSleeping(); i++) {
+      car.update(DT, held);
+      world.step();
+    }
+    car.body.setLinvel(asleepWith, false);
+    expect(car.body.isSleeping()).toBe(true);
   }
   const target = pedestrian(60)(world);
   target.body.setTranslation({ x: 0, y: 0.9, z: 4 }, true);
@@ -225,6 +234,18 @@ describe("whether a blow with a person is the driver's accident (pedestrianBlow.
       // The blow itself is real (they bounce off at about their walking pace)…
       expect(blow.impact.closing * 3.6).toBeGreaterThan(3);
       // …but the car stood going into it.
+      expect(judged.carKmh).toBeLessThan(STANDING_KMH);
+      expect(judged.isAccident).toBe(false);
+    }
+  });
+
+  // The velocity is the one read in the game (vehicleControls.test.ts): 1.2 km/h over the ground, more
+  // than a standing car may have, and people beside a car held in a narrow street were booked as hit.
+  it("is not an accident when a person walks into a car asleep, whatever velocity its body kept", () => {
+    const blows = walkInto("playerCar", 5, { x: -0.227, y: 0.787, z: -0.235 });
+    expect(blows.length).toBeGreaterThan(0);
+    for (const blow of blows) {
+      const judged = judgePedestrianBlow(blow.impact);
       expect(judged.carKmh).toBeLessThan(STANDING_KMH);
       expect(judged.isAccident).toBe(false);
     }

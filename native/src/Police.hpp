@@ -170,8 +170,23 @@ class Police {
         int unit = 0;
         float distance = 0, gain = 0, pan = 0, doppler = 1, hz = 0;
     };
+    // What follows a story's last panel (pursuitDirector.ts storyFor's onDone): the stop ended, then the
+    // day's end or the arrest screen (ひき逃げ, `later` after a getaway), or nothing (the API's story).
+    enum class Then { nothing, endStop, endStopDayEnd, endStopArrest, dayEnd, arrest, arrestLater };
+    // A story being told (pursuitDirector.ts Story): its panels and the player through them, the words the
+    // pictures and captions show, the points the last panel counts, what follows it and its span (story,
+    // under the stop's or the pursuit's).
+    struct Story {
+        pursuit::StoryPlayer player{{}};
+        pursuit::StoryKind kind = pursuit::StoryKind::redSummons;
+        pursuit::StoryWords words;
+        int points = 0;
+        Then then = Then::nothing;
+        Trace span;
+    };
     std::optional<Chase> chase;
     std::optional<Stop> stop;
+    std::optional<Story> story;
     std::optional<Checkpoint> checkpoint;
     // The police helicopter: called in at stage 3, it outlives the pursuit while it flies off.
     pursuit::Heli heli;
@@ -223,8 +238,21 @@ class Police {
     // `velocity` (m/s) with the camera looking along `facing`.
     vector<Siren> sirens(const Traffic& traffic, Point listener, Point facing, Point velocity,
                          float now) const;
-    // The car is held where it stopped (pursuitDirector.ts holdCar).
-    bool holdCar() const { return stop.has_value(); }
+    // The car is held where it stopped (pursuitDirector.ts holdCar): the stop and the story.
+    bool holdCar() const { return stop.has_value() || story.has_value(); }
+
+    // ---- the story (pursuitDirector.ts storyFor to endStory)
+    // 次へ (Enter, the button): the next panel, or the end of the story; false when none is told.
+    bool storyNext(Game& game);
+    // スキップ (Esc, the button): the story ends now, its consequences all the same; false when none is told.
+    bool skip(Game& game);
+    // The API's story (pursuitDirector.ts debugStory): `kind` with the last DEBUG_STORY_RECORDS records at
+    // stage 3, nothing following it (no day's end nor arrest screen).
+    void debugStory(Game& game, pursuit::StoryKind kind);
+    // The current panel's caption (captionOf), empty while none is told.
+    string storyCaption() const;
+    static const char* name(pursuit::StoryKind kind);
+    static std::optional<pursuit::StoryKind> storyNamed(const string& text);
 
     // ---- the roadside stop's scene (PoliceStop.cpp)
     // main.ts stopSite: where `car` stands for the officer's judging of the stop (trafficStop.ts).
@@ -242,8 +270,8 @@ class Police {
     // The driver's answer: the `option`-th choice of the step showing (pursuitScene.ts choose). False when
     // none shows or it has no such choice.
     bool choose(Game& game, int option);
-    // Enter: the first choice (pursuitScene.ts choosePrimary).
-    bool primary(Game& game) { return choose(game, 0); }
+    // Enter: the story's next panel, else the first choice (pursuitDirector.ts primary, choosePrimary).
+    bool primary(Game& game) { return story ? storyNext(game) : choose(game, 0); }
     // The stop's shot as the camera (pursuitScene.ts placeCamera), none when the chase camera goes on.
     std::optional<Camera> shotCamera(const Game& game) const;
     // Where the stop's officer at `p` stands (m up): on the street and a street bridge the walkway's height
@@ -425,5 +453,12 @@ class Police {
     void release(Traffic& traffic, Unit& unit, float now);
     // The unit stops where it is with its lights on (policePatrol.ts hold).
     void hold(Traffic& traffic, Unit& unit, float now);
+    // pursuitDirector.ts storyFor: the story of `records` told now (the stop's shot and officer cleared),
+    // logged story_begin under `parent`.
+    void storyFor(Game& game, pursuit::StoryKind kind, const vector<int>& records, int stage, Then then,
+                  const Trace* parent);
+    void updateStory(Game& game, float dt);
+    // endStory: the story gone, then what follows it.
+    void endStory(Game& game);
 };
 } // namespace tokyo

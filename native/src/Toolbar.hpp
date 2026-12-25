@@ -30,8 +30,8 @@ struct ToolbarLayout {
 // button 自動運転's cell is 乗降, as the bottom buttons the toolbar replaces had it.
 ToolbarLayout toolbarLayout(float w, float h, bool walking = false);
 // Whether the HUD draws the toolbar now: on the road with the HUD and the toolbar on, hidden from the
-// driver's seat (the view keeps the windshield clear, as it does for the bottom buttons) and under an
-// opaque loading screen.
+// driver's seat (the view keeps the windshield clear, as it does for the bottom buttons), under an opaque
+// loading screen and under a story's panel.
 bool toolbarVisible(const Game& game);
 // Whether a button's switch is on (自動運転, the lamps, the indicators, 消音, the small map, …), drawn lit.
 bool toolbarActive(const Game& game, Action action);

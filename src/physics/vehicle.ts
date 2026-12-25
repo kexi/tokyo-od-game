@@ -418,6 +418,10 @@ export class Vehicle {
     this.lastInput = input;
     const c = this.controls;
     const isAsleep = this.body.isSleeping();
+    // The velocity it went to sleep with comes off, without waking it. Why not only when the
+    // accelerator wakes it, as before: a person walking into the sleeping car woke it too, and was
+    // booked as hit by a car doing 1.2 km/h (massContacts.ts reads the body's velocity).
+    if (isAsleep) this.stopBody(false);
     const v = this.body.linvel();
     const stopped =
       isAsleep || (v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05);
@@ -426,11 +430,7 @@ export class Vehicle {
     this.setGrip(c.grip);
     // After a long brake hold the chassis sleeps. Reverse thrust alone
     // did not wake it in a headless run.
-    if (c.force !== 0) {
-      // Woken at rest, not with the velocity it went to sleep with.
-      if (isAsleep) this.stopBody();
-      this.body.wakeUp();
-    }
+    if (c.force !== 0) this.body.wakeUp();
     // The two driven wheels share a force in newtons. The brakes take
     // impulses in N·s, including the timestep and the load per wheel.
     const impulse = (this.kg * dt) / 4;
@@ -555,9 +555,9 @@ export class Vehicle {
     this.stopBody();
   }
 
-  private stopBody(): void {
-    this.body.setLinvel({ x: 0, y: 0, z: 0 }, true);
-    this.body.setAngvel({ x: 0, y: 0, z: 0 }, true);
+  private stopBody(wakes = true): void {
+    this.body.setLinvel({ x: 0, y: 0, z: 0 }, wakes);
+    this.body.setAngvel({ x: 0, y: 0, z: 0 }, wakes);
   }
 
   /** Apply a rigid transform (frame re-anchoring) without disturbing the motion. */
