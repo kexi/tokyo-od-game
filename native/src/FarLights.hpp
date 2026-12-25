@@ -75,8 +75,6 @@ struct DeckChunk {
 // road goes underground (ramps, tunnels and cuts are left out). Runs are one-way, along their stations.
 vector<LightPath> deckPaths(const vector<DeckChunk>& chunks, int firstId);
 
-// The hour's traffic over the busiest hour's (0–1): linear between the whole hours, each standing at h:00.
-float volumeAtHour(float hour);
 struct LaneFlow {
     float kmh = 0, perKm = 0;
 };

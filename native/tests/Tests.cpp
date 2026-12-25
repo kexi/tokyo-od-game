@@ -6255,6 +6255,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The hour's cars, people and bicycles alone, for working on them.
+    if (option == "--check-demand") {
+        checkStreetDemand(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // 事故対応 and ひき逃げ alone, for working on them.
     if (option == "--check-hit-and-run") {
         checkHitAndRun(catalog);
@@ -6330,6 +6336,7 @@ int main(int argc, char** argv) try {
     checkClock();
     checkSeasons();
     checkTide();
+    checkStreetDemand(catalog);
     checkReleaseNotes(catalog, root);
     checkTreeKinds(catalog);
     checkGeoid(root);

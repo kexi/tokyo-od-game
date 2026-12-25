@@ -1,5 +1,6 @@
 #include "FarLights.hpp"
 #include "Data.hpp"
+#include "StreetDemand.hpp"
 #include "StreetRules.hpp"
 #include <chrono>
 #include <map>
@@ -260,12 +261,6 @@ vector<LightPath> deckPaths(const vector<DeckChunk>& chunks, int firstId) {
     return out;
 }
 
-float volumeAtHour(float hour) {
-    const float h = std::fmod(std::fmod(hour, 24.f) + 24.f, 24.f);
-    const int i = int(std::floor(h));
-    const float t = h - float(i);
-    return rule::HOURLY_VOLUME[i % 24] * (1 - t) + rule::HOURLY_VOLUME[(i + 1) % 24] * t;
-}
 LaneFlow flowAt(Flow kind, float share) {
     const auto& f = flows[kind];
     const float held = saturate(share);
@@ -273,7 +268,7 @@ LaneFlow flowAt(Flow kind, float share) {
     return {kmh, f.peakPerHour * held / kmh};
 }
 Stream streamAt(Flow kind, float hour) {
-    const auto [kmh, perKm] = flowAt(kind, volumeAtHour(hour));
+    const auto [kmh, perKm] = flowAt(kind, float(volume::volumeAtHour(hour)));
     return {std::min(1.f, perKm * rule::SLOT_M / 1000), kmh / 3.6f};
 }
 

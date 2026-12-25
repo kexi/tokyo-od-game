@@ -38,7 +38,8 @@ struct Town {
     Box box;
     vector<Ring> rings;
     string name, ward;
-    int density = 0;
+    // People per km² (areas.json d and dd): those who live here and those here in the daytime.
+    int residents = 0, daytime = 0;
     // The rings as areas.json has them (1e-5° integers): the play area's outline needs corners
     // that meet exactly, which the projected floats above no longer do.
     vector<atlas::IntRing> corners;
