@@ -47,6 +47,9 @@ void checkStageThree(const tokyo::Catalog& catalog);
 void checkStageThreeModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // オービス: placing police.json's devices and their 予告看板 on the roads, and the camera line (Orbis.cpp).
 void checkOrbis(const tokyo::Catalog& catalog);
+// The screenshot: its name, the darkroom that writes it and a violation's screen, what the player is told and
+// the shutter's flash (Photo.cpp).
+void checkPhoto(const tokyo::Catalog& catalog);
 // オービス stood: the parts' layout, the models Assets imports, and the feet a real City reserves and walls.
 void checkOrbisModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
 // How many cars, people and bicycles the hour, the town and the rain ask for, the towns' densities they

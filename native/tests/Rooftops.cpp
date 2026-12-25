@@ -175,7 +175,8 @@ void checkShapes() {
     require(walls && near(walls->area, 160) && walls->edges.size() == 4 && isOverRoof(walls->edges, 8, 5) &&
                 roofSides(walls->edges).has_value(),
             "a block with no faces has its walls' ring for a roof");
-    const auto& sides = *roofSides(walls->edges);
+    // Not a reference: the optional it would point into is gone at the end of the line.
+    const auto sides = roofSides(walls->edges).value();
     for (const auto& s : sides)
         require(isOverRoof(walls->edges, s.ax + s.dx * s.length / 2 - s.dz * .5,
                            s.az + s.dz * s.length / 2 + s.dx * .5),

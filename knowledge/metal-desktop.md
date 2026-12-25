@@ -6,8 +6,11 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law, input]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude-opus-5-5, at: 2026-12-22T23:05:00Z }
+updated: { by: claude-code, at: 2026-12-25T08:10:00Z }
 verified:
+  - { by: "process:drive-tests-photo-darkroom-flash-and-fail-first", at: 2026-12-25T08:10:00Z }
+  - { by: "process:smoke-screenshot-drawus-encodeus-6-runs", at: 2026-12-25T07:40:00Z }
+  - { by: "process:screenshot-toast-flash-help-hud-pictures-eyeball", at: 2026-12-25T07:34:00Z }
   - { by: "process:serve-window-violation-shot-durationus-6-shots", at: 2026-12-23T03:50:00Z }
   - { by: "process:toolbar-on-foot-unique-ids-fail-first-and-api-walk", at: 2026-12-22T15:50:00Z }
   - { by: "process:drive-tests-toolbar-picture-hover-press-pixels-and-fail-first", at: 2026-12-22T14:46:00Z }
@@ -304,13 +307,40 @@ API: `state.toolbar`（`visible`、`wide`、表示中のボタンの `id`（Web 
 
 ## 違反の瞬間の画面の追加描画（② 02-4、2026-12-23）
 
-違反を計上したフレームで、HUD なしの絵をもう 1 回描いて読み戻し、480 × 270 の JPEG（品質 0.7）にする（Render.cpp `keepShots`、記録は [違反の記録](mac-violation-records.md)）。窓の大きさのまま描いて CPU で縮める。480 × 270 で描くと `resize` が描画先と窓の drawable をその大きさで作り直し、次のフレームで窓の大きさに戻すので、GPU の待ちと確保が 2 回ずつ入るため（この案は計測していない。コードからの判断）。
+違反を計上したフレームで、HUD なしの絵をもう 1 回描いて読み戻し、480 × 270 の JPEG（品質 0.7）にする（Render.cpp `keepShots`。読み戻した後は別スレッドで、下の「スクリーンショットと写真の保存」に書いた。記録は [違反の記録](mac-violation-records.md)）。窓の大きさのまま描いて CPU で縮める。480 × 270 で描くと `resize` が描画先と窓の drawable をその大きさで作り直し、次のフレームで窓の大きさに戻すので、GPU の待ちと確保が 2 回ずつ入るため（この案は計測していない。コードからの判断）。
 
 計測（M2 Max、`--serve --window` の 1920 × 1080、交通なし、昼、東京駅前の `.qa/mac/tiles`。ログ `violation_shot`）: 6 枚で、描画と読み戻し `drawUs` 9.6〜28.0 ms（最初の 1 枚が最も重い）、縮小・JPEG・書き込みを足した `durationUs` 13.5〜32.7 ms（後半は毎回 4.0〜4.7 ms）、JPEG は 38〜41 KB。同じ場面の通常の capture の GPU は 3.8〜4.9 ms で、描画の大半は読み戻しのための完了待ちと CPU 側の命令作成。
 
 計測の経路: 上の 6 枚は API の `--serve --window`（`Automation::shoot`）で、窓も 1920 × 1080 だったので描画先の作り直しは入っていない。デスクトップのループ（Platform.cpp）と、解像度 200%（2560 × 1440）の値はまだ測っていない。② 02-4 のレビューで、`Automation::shoot` が窓の大きさでなく 1920 × 1080 固定で描いていたため、1080p 以外の窓では撮るたびに描画先と drawable を 2 回作り直していた（ログ `drawable_resized` が 2560 × 1440 → 1920 × 1080 → 2560 × 1440）。`display()` と同じく `window->size(renderTarget(...))` の大きさで描くよう直した。直した後に同じ経路で解像度 200%（2560 × 1440）の窓で 2 件撮ると、撮影の前後に `drawable_resized` は出ず、`drawUs` 31.9・16.2 ms、`durationUs` 37.8・22.0 ms だった（交通なし、昼、ほかの worktree のビルドと並走の可能性あり）。レビューの別の計測（同じ経路・1080p・ほかの worktree のビルドと並走）では `drawUs` 27.9〜30.0 ms・`durationUs` 32.2〜34.2 ms だった。
 
 判断: 違反 1 件につき 1 フレームだけ 16.6 ms の予算を超えることがある。同じ種類の違反には数秒以上の間隔（cooldown）があり、続けて毎フレーム起きることはないので、このまま入れた。次のフレームへ遅らせても重さは変わらず、絵が違反の瞬間からずれるだけなので遅らせない（Web も違反のフレームで grab する）。縮小と JPEG の約 4 ms は別スレッドへ移せるが、記録への反映（`keptShot`）をメインスレッドへ戻す仕組みが要るので見送った（Web は worker で encode する。差として残す）。
+
+## スクリーンショットと写真の保存（⑰ 17-1、2026-12-25）
+
+キー 0・F12・ツールバーの「スクショ」の撮影を Web（`src/game/screenshot.ts`）にそろえた。
+
+- **絵を作って書く所は 1 つ**: [Photo.cpp](../native/src/Photo.cpp) の `Darkroom`（Web の `src/game/darkroom.ts` に当たる）。描画ループは HUD なしの描画と読み戻しだけを行い、縮小・PNG か JPEG への変換・書き込みは 1 本の作業スレッドが順に行う。違反の瞬間の画面（`keepShots`）もここを通る。結果は `drain()` で次のフレーム以降に受け取り、知らせ・ログ・記録への印は `tellPicture` がループの側で行う。作業スレッドからはログもゲームの状態も触らない。
+- 一時ファイル（`<名前>.tmp`）に書いてから改名する（`writeWhole`、Images.cpp）。終了のときは、渡した絵を書き終えてから閉じる。スレッドは最初の 1 枚で作る（撮らない実行には無い）。
+- **名前**は `tokyo-open-drive-YYYYMMDD-HHMMSS.png`（現地時刻）。前はエポックのミリ秒だった。接頭辞と並びは [PhotoRules.cmake](../native/PhotoRules.cmake) が screenshot.ts から読む。
+- **文言**は ja.ts の `toast.screenshot`・`toast.screenshotFailed`・`help.screenshot`（WordingRules.cmake）。先頭の絵文字 📷 は、ほかの文言と同じく落とす（HUD の書体に無い）。
+- **シャッターの白**（`.shutter-flash`: 0.7 から 0.25 秒の ease-out で消える）は style.css から読み、書き終えた後に始める（Web の `flashShutter` も保存の後）。残り秒は `Overlay::shutter` に置き、窓のループが実時間で減らす。`Game` に置かないのは、窓だけの見た目で `state` に出ないことと、ゲームの tick は一時停止で止まり白が残ることのため。保存した絵には入らない。
+
+Web と違う所と理由:
+
+| 所                 | Web                                      | Mac                                                                                       | 理由                                                                                              |
+| ------------------ | ---------------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| 同じ秒の 2 枚目    | 同じ名前のまま。番号はブラウザが付ける   | `_2`〜`_9`（9 枚を超えたら失敗の知らせ）                                                  | 自分で書くので、付けないと前の絵を上書きする。`-2` は「-」が「.」より前に並び、撮った順が崩れる   |
+| 保存先の知らせ     | ダウンロード                             | 知らせはファイル名だけ（Web の文）。保存先（ピクチャの Tokyo Open Drive）は README に書く | 文言を Web と 1 つにそろえるため。前は「ピクチャの Tokyo Open Drive に保存しました」だった        |
+| 大きさ             | canvas の実寸                            | 1920 × 1080 で描き直す                                                                    | 前からの Mac の決まり（README）                                                                   |
+| 白が掛かる範囲     | 開いているダイアログの下、ほかの画面の上 | どの画面でも全面の一番上（HUD を隠していても）                                            | Mac の知らせは道路の HUD にしか出ない。一時停止や地図で撮ったときは、白だけがキーへの手応えになる |
+| 視差効果を減らす   | 撮るたびに `prefers-reduced-motion`      | 起動時に読んだ値（判子と同じ `Overlay::still`）                                           | 同じ設定を 2 通りに扱わないため                                                                   |
+| 窓が前面でないとき | 光る                                     | 光らず、光っている途中なら消してから止まる                                                | 前面でない窓は 1 枚描いて止まるので、白いまま残る                                                 |
+
+ログ `captured` は、窓の撮影で `file`・`drawUs`（ループで描画と読み戻しに使った時間）・`encodeUs`（ループの外の時間）・`bytes`・`flash` を持つ。API の `capture` は前と同じ項目で、今もその場で書く（応答が絵のパスを返すため）。失敗は `photo_failed`。
+
+計測（M2 Max、`out/drive --smoke` を 6 回、1920 × 1080・同梱の道路・昼、ほかの worktree のビルドと並走で load average 7〜8）: `drawUs` 11.3〜18.4 ms、`encodeUs` 78.6〜81.1 ms、PNG は 3.01 MB。前は両方がループの中にあったので、1 枚で約 90〜100 ms 止まっていた計算になる（前のビルドでは計っていない）。今ループに残るのは描画と読み戻しの分だけ。違反の画面は `--serve --window` の 2 枚で `drawUs` 9.9・13.0 ms、`encodeUs` 4.0・4.4 ms。
+
+検証: `drive-tests` の checkPhoto（Photo.cpp。`--check-photo` で単独でも走る）が、名前、同じ秒の名前の並び、ディスクにある名前を避けること、PNG が画素まで同じこと、書けないときの理由、終了のときに書き終えること、知らせとログ、白の始まり・減り方・どの画面でも出ることを見る。番号を `-2` にする、終了のときに残りを捨てる、の 2 通りで落ちることを確かめた。`--smoke` は 0 のキーで 1 枚撮り、一時フォルダに Web の名前の 1920 × 1080 が 1 枚だけあることを見る。白が窓のループで 0.25 秒で消え、消えた後に HUD が描き直されることは、HUD の描画ごとに残り秒を一時的に出力して見た。知らせと操作一覧と白は、HUD を PNG に書き出して目で見た。通常起動の窓で「視差効果を減らす」を切り替えて見ることはしていない。
 
 ## 描画の比較
 

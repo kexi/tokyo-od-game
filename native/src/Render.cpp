@@ -8,6 +8,7 @@
 #include "GroundRules.hpp"
 #include "MetalRenderer.hpp"
 #include "Overlay.hpp"
+#include "Photo.hpp"
 #include "Projection.hpp"
 #include "PursuitRules.hpp"
 #include "RecordRules.hpp"
@@ -1551,50 +1552,41 @@ bool Renderer::unifiedMemory() const {
 }
 // 違反の瞬間の画面 (main.ts takeShots): the frame about to be shown, without the HUD (the Web grabs the 3D
 // canvas alone), stretched to SHOT_WIDTH × SHOT_HEIGHT as the Web's grab and kept as a JPEG for every record
-// booked since the last frame. Drawn at the window's own size and scaled on the CPU. Why not a draw at
+// booked since the last frame, all of it after the readback in the darkroom (tellPicture marks the records
+// once it is written). Drawn at the window's own size and scaled on the CPU. Why not a draw at
 // 480 × 270: the renderer's targets (and the window's drawable) would be made for that size and again for
 // the window's on the next frame, which waits for the GPU twice. A failure is logged and the record stays
 // 画面なし, as the Web's.
-void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& frame, int width,
-               int height) {
-    const auto keys = std::exchange(game.shotsDue, {});
+void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& frame, int width, int height,
+               Darkroom& darkroom) {
+    Darkroom::Job job;
+    job.records = std::exchange(game.shotsDue, {});
     const auto began = std::chrono::steady_clock::now();
-    const auto since = [&](std::chrono::steady_clock::time_point at) {
-        return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - at)
-            .count();
-    };
     try {
         // The flare as shown, its reading left where it was. Why not the frame's own settle (1 before the
         // window sets it): the extra draw would overwrite the settled reading with a raw one, and the frame
         // shown after it would lose the lens flare's 0.08 s (a pole crossing the sun would blank it).
         auto held = frame;
         held.flareSettle = 0;
-        const auto picture = renderer.draw(scene, *game.city, held, width, height, nullptr, true);
-        if (!picture)
+        job.picture = renderer.draw(scene, *game.city, held, width, height, nullptr, true);
+        if (!job.picture)
             throw std::runtime_error("Metal screen grab");
-        const auto drawUs = since(began);
-        const auto scaled = scaledImage(picture, record::shotWidth, record::shotHeight);
-        // One picture for all of them, as main.ts grabs once for its pending records.
-        fs::path first;
-        for (const auto& key : keys) {
-            Ticket named;
-            named.key = key;
-            const auto path = game.shotPath(named);
-            if (first.empty())
-                writeJpeg(path, scaled, record::shotQuality);
-            else
-                fs::copy_file(first, path, fs::copy_options::overwrite_existing);
-            first = first.empty() ? path : first;
-            game.keptShot(key);
-        }
-        log("violation_shot", {{"records", keys.size()},
-                               {"width", record::shotWidth},
-                               {"height", record::shotHeight},
-                               {"bytes", fs::file_size(first)},
-                               {"drawUs", drawUs},
-                               {"durationUs", since(began)}});
+        job.drawUs =
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+                .count();
     } catch (const std::exception& e) {
         log("screen_grab_failed", {{"reason", e.what()}});
+        return;
     }
+    // One picture for all of them, as main.ts grabs once for its pending records.
+    for (const auto& key : job.records) {
+        Ticket named;
+        named.key = key;
+        job.paths.push_back(game.shotPath(named));
+    }
+    job.width = record::shotWidth;
+    job.height = record::shotHeight;
+    job.quality = record::shotQuality;
+    darkroom.save(std::move(job));
 }
 } // namespace tokyo

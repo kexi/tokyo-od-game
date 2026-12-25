@@ -16,6 +16,7 @@ verified:
   - { by: "process:api-review-script-02-4", at: 2026-12-23T03:40:00Z }
   - { by: "process:serve-window-shot-and-replay-captures-02-4", at: 2026-12-23T03:43:00Z }
   - { by: "process:drive-tests-02-4-recording-cadence-mutation", at: 2026-12-23T05:40:00Z }
+  - { by: "process:serve-window-violation-shot-darkroom-17-1", at: 2026-12-25T07:52:00Z }
 sources:
   - { resource: src/game/violationReview.ts }
   - { resource: src/game/violationStore.ts }
@@ -40,6 +41,7 @@ sources:
   - { resource: src/game/darkroom.ts }
   - { resource: native/src/Render.cpp }
   - { resource: native/src/Images.cpp }
+  - { resource: native/src/Photo.cpp }
 ---
 
 # Mac 版の違反の記録と運転のアドバイス（履歴の保存・記録の画面・違反の瞬間の画面とリプレイ）
@@ -83,7 +85,7 @@ Web は #day-end（modal）の上に #violations（modal）を重ねる。Mac �
 ## 違反の瞬間の画面とリプレイ（② 02-4）
 
 - 大きさと品質は violationReview.ts に括り出した `SHOT_WIDTH`・`SHOT_HEIGHT`・`SHOT_QUALITY`（480・270・0.7）を、再生の前置きは `REPLAY_LEAD_MS`（6000）を RecordRules.cmake で読む。main.ts の `darkroom.grab(…, 480, 270, 0.7)` と `r.at - 6000` は値を変えずにこの名前を使うようにした。
-- 計上（`Game::commit`）が記録の鍵を `Game::shotsDue` に積み、デスクトップ（Platform.cpp）は次に見せるフレームを `keepShots`（Render.cpp）で HUD なしでもう 1 回描いて読み戻し、480 × 270 へ引き伸ばして JPEG にし、`shots/<key>.jpg` に書く。同じフレームで計上した記録は 1 枚を写す（main.ts の pendingShots と同じ）。Web も 3D のキャンバスだけを drawImage で 480 × 270 に引き伸ばす（darkroom.ts）。読み込み画面の間は撮らない。失敗はログ `screen_grab_failed` を出して「画面なし」のまま。追加の描画はレンズフレアの読みを動かさない（`flareSettle` 0）。生の読みで上書きすると、次に見せるフレームでフレアの 0.08 秒のなじませが飛ぶため。
+- 計上（`Game::commit`）が記録の鍵を `Game::shotsDue` に積み、デスクトップ（Platform.cpp）は次に見せるフレームを `keepShots`（Render.cpp）で HUD なしでもう 1 回描いて読み戻す。480 × 270 への引き伸ばし・JPEG 化・`shots/<key>.jpg` への書き込みは、スクリーンショットと同じ別スレッドの `Darkroom`（Photo.cpp、⑰ 17-1）が行い、書き終えた記録に `tellPicture` が印（`Game::keptShot`）を付ける。はじめは描画ループの中で全部行っていた。API（`--serve --window`）だけは、`state` の `snapshot` が書き終わりの時期で変わらないよう、その場で書き終わりを待つ。同じフレームで計上した記録は 1 枚を写す（main.ts の pendingShots と同じ）。Web も 3D のキャンバスだけを drawImage で 480 × 270 に引き伸ばす（darkroom.ts）。読み込み画面の間は撮らない。失敗はログ `screen_grab_failed` を出して「画面なし」のまま。追加の描画はレンズフレアの読みを動かさない（`flareSettle` 0）。生の読みで上書きすると、次に見せるフレームでフレアの 0.08 秒のなじませが飛ぶため。
 - 記録に絵があるかは保存せず、起動時に `shots/<key>.jpg` があるかで決める。同じフォルダを使う古いビルドが項目を落として書き直しても、絵を書いた直後に落ちて保存が無くても、取りこぼさないため。KEEP を超えて落とす記録は絵も消す。読めない行（別のビルドの記録）の絵は消さず、フォルダの掃除もしない。
 - API とスモークテストは撮らない（置き場所が空）。撮れば `state` の `snapshot` が再生で変わるため。窓のある `--serve --window` だけは、その回の出力フォルダの shots に撮る（目で確かめるため。プレイヤーのフォルダには書かない）。
 - 違反の記録のカードは 240 × 135 の枠に絵を描き（Overlay の ShotPictures が鍵ごとに最大 8 枚を保持。読めない絵は「画面なし」で覚え、毎フレーム読み直さない）、その下に「リプレイで見る」を置く。
