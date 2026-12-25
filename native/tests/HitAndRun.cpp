@@ -105,6 +105,19 @@ void checkScene(const Catalog& catalog) {
     require(!offers(Action::Emergency) && offers(Action::Police), "then only 110 is left to call");
     game.action(Action::Accept);
     require(game.accident->police.called && !offers(Action::Police), "and Enter again calls 110");
+
+    // With the HUD hidden the card is all the page draws: gone once there is nothing left to say in it.
+    const auto drawn = [&] {
+        vector<uint8_t> pixels(size_t(960) * 540 * 4);
+        Overlay ui;
+        ui.draw(game, 960, 540, false, pixels.data(), 960 * 4);
+        return std::ranges::any_of(pixels, [](uint8_t v) { return v != 0; });
+    };
+    game.prefs.hud = false;
+    game.stamps.clear();
+    require(drawn(), "the card stays while the vehicles come");
+    game.accident->fled = game.accident->rescued = true;
+    require(!drawn(), "a driver who left is told nothing more once those hurt are taken away");
 }
 
 void checkRescue(const Catalog& catalog) {

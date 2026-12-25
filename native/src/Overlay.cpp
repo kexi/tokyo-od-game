@@ -489,7 +489,7 @@ struct Overlay::Painter {
             storyPanel();
         else if (hud)
             driving();
-        else if (game.accident)
+        else if (accidentToDealWith())
             // With the HUD hidden too: the deadline would pass with nothing on screen to say it runs.
             incidentCard(0);
         const auto resumed = std::chrono::steady_clock::now();
@@ -559,6 +559,11 @@ struct Overlay::Painter {
                                 ? filled(text::incident_minutes, {{"m", num(int(std::round(seconds / 60)))}})
                                 : filled(text::incident_seconds, {{"s", num(int(seconds))}});
         return filled(text::incident_onTheWay, {{"label", who}, {"distance", distance}, {"time", time}});
+    }
+    // Whether the card has anything left to say: not to a driver who left once the ambulance has taken those
+    // hurt, chased or not.
+    bool accidentToDealWith() const {
+        return game.accident && !(game.accident->fled && game.accident->rescued);
     }
     // The accident's card (#incident, main.ts updateIncidentPanel): what to do, both calls and how each
     // vehicle gets on, with the seconds left to call 119; the calls not made yet as buttons, the next taking
@@ -946,7 +951,7 @@ struct Overlay::Painter {
             paint.text(chip, r.midX(), r.y + 26, 15, white, Font::Strong, Middle, width - 28);
             below = r.y + r.h + 10;
         }
-        if (game.accident)
+        if (accidentToDealWith())
             below = incidentCard(std::max(below, noticeY + 51)) + 10;
         if (!game.police.radioLines.empty())
             radioPanel(left);

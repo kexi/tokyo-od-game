@@ -788,6 +788,7 @@ Web の src/game/emergency.ts（EmergencyResponse）と main.ts の結線（事�
 - ctest hit-and-run-api: 丸の内二丁目の同梱道路で歩道の人に当て、通報して救護が終わるまでと、60 秒の後に逮捕画面と翌日まで。ログの順、スキーマ、再生の一致。
 - 撮影（`just capture-mac-hit-and-run`、Metal）: 札と残り秒、倒れた負傷者、出動中の距離と秒、車列の後ろに着いた救急車、到着、追ってくるパトカー、逮捕画面と判子。負傷者が自車の先に倒れていて、追従の視点では自車と札に隠れることがある。
 - 経路の計画: incident_called の durationUs は 7〜17 µs。
+- `just measure-physics` の歩行者の横断は 11,488 件・重なり 0・時間切れ 0・急停止 158 で、[車の計測](vehicle-physics.md) に残る値と同じ。`just check-mac-routes`（8 経路）と `check-mac-police-routes` は違反・接触 0 で、web_roads_failed は 0。8 経路は Web の道に変わってから保存済みタイルが足りず、`just record-mac-routes` で録り足してから通した。
 
 ## 全バッチのまとめ（B1〜B9）
 
