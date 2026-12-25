@@ -228,11 +228,11 @@ void checkConsecutiveContacts(const Catalog& catalog) {
     walker.end = walker.start - Point{8, 0};
     walker.speed = 0;
     float remaining = 0;
-    for (int i = 0; i < 30 && game.playing(); ++i) {
+    for (int i = 0; i < 30 && !game.accident; ++i) {
         remaining = game.driver.groundSpeed();
         game.update(dt);
     }
-    require(game.accident && game.screen == Screen::Report && game.driver.groundSpeed() == 0,
+    require(game.accident && game.screen == Screen::Road && game.driver.groundSpeed() == 0,
             "a prior vehicle contact cannot suppress the pedestrian incident workflow");
     require(game.tickets.size() == 2 && game.tickets.back().kind == law::Kind::injury &&
                 std::abs(game.tickets.back().speedKmh - 3.6f * remaining) < .1f && game.record.points == 5 &&
@@ -436,7 +436,7 @@ PersonBlow strike(const Catalog& catalog, const City& city, float kmh, float wal
     person.pose.stride = walkKmh > 0 ? .1f : 0.f;
     game.update(dt);
     PersonBlow result{booked(game, law::Kind::safeDriving), booked(game, law::Kind::injury)};
-    result.report = game.accident && game.screen == Screen::Report;
+    result.report = game.accident && game.screen == Screen::Road;
     for (const auto& ticket : game.tickets)
         if (ticket.kind == law::Kind::injury) {
             result.points = ticket.points;

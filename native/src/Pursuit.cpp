@@ -568,6 +568,22 @@ float sirenHz(double t) {
     return POLICE_SIREN_highHz - span * float(down);
 }
 
+float ambulanceHz(double t) {
+    const double into = std::fmod(std::max(0.0, t), 2 * double(AMBULANCE_SIREN_toneS));
+    return into < AMBULANCE_SIREN_toneS ? AMBULANCE_SIREN_highHz : AMBULANCE_SIREN_lowHz;
+}
+float toneHz(SirenTone tone, double t) {
+    switch (tone) {
+    case SirenTone::ambulance:
+        return ambulanceHz(t);
+    case SirenTone::rotor:
+        return ROTOR_TONE_HZ;
+    case SirenTone::police:
+        break;
+    }
+    return sirenHz(t);
+}
+
 float sirenGain(float distance) {
     const bool heard = distance <= SIREN_range;
     if (!heard)
@@ -591,7 +607,8 @@ float doppler(Point source, Point sourceVelocity, Point listener, Point listener
                       DOPPLER_MAX);
 }
 
-SirenVoice::SirenVoice(float sampleRate, bool rotor) : rate(sampleRate), steady(rotor) {
+SirenVoice::SirenVoice(float sampleRate, bool rotor)
+    : rate(sampleRate), tone(rotor ? SirenTone::rotor : SirenTone::police) {
     // The Audio EQ Cookbook's low-pass, as WebAudio's BiquadFilterNode computes it. Q is WebAudio's default
     // of 1, which it reads in dB for a low-pass. Why not read Q from the TS: spatialAudio.ts leaves it at the
     // node's default, a WebAudio constant no source file names.
@@ -608,8 +625,15 @@ SirenVoice::SirenVoice(float sampleRate, bool rotor) : rate(sampleRate), steady(
     a2 = (1 - alpha) / a0;
 }
 
+void SirenVoice::sound(SirenTone next) {
+    if (next == tone)
+        return;
+    tone = next;
+    t = 0;
+}
+
 float SirenVoice::next(float dopplerFactor) {
-    const float hz = (steady ? ROTOR_TONE_HZ : sirenHz(t)) * dopplerFactor;
+    const float hz = toneHz(tone, t) * dopplerFactor;
     phase += hz / rate;
     phase -= std::floor(phase);
     const float x = phase < .5f ? 1.f : -1.f;
@@ -620,8 +644,10 @@ float SirenVoice::next(float dopplerFactor) {
     y1 = y;
     t += 1.0 / rate;
     // A long run keeps its precision: the cycle repeats.
-    if (t >= POLICE_SIREN_cycleS)
-        t -= POLICE_SIREN_cycleS;
+    const double cycle =
+        tone == SirenTone::ambulance ? 2 * double(AMBULANCE_SIREN_toneS) : double(POLICE_SIREN_cycleS);
+    if (t >= cycle)
+        t -= cycle;
     return y;
 }
 

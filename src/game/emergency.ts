@@ -55,6 +55,27 @@ export const REPORT_LIMIT_MS = 60_000; // time to call 119 before it counts as l
 export const LEAVE_DISTANCE = 80; // metres from the scene
 const SPEED: Record<ResponderKind, number> = { ambulance: 11, police: 12 }; // m/s
 const APPROACH: Record<ResponderKind, number> = { ambulance: 260, police: 320 };
+/** The patrol car stops this far short of the scene, behind the ambulance (m). */
+const POLICE_SHORT_M = 9;
+/**
+ * The way in (approachPath): the street within `reachM` of the scene, walked outward over at most
+ * `streets` streets at least `widthM` wide, a point every `stepM`, `leftM` left of the axis coming in.
+ */
+const WAY_IN = { reachM: 60, streets: 24, widthM: 4, stepM: 8, leftM: 2.5 } as const;
+/** After it got there: the ambulance leaves with the victim, the police are done with the scene. */
+const RESCUE_AFTER_MS = 5000;
+const POLICE_DONE_MS = 6000;
+/** ひき逃げ: the patrol car this near (m) for this long (s) catches the driver; past IDENTIFIED_AFTER_MS they are identified later. */
+const CATCH_M = 8;
+/** The called vehicles' two lamps change over this often (ms). */
+const RESPONDER_BLINK_MS = 250;
+/** The patrol car sets off this far east and as far south of the driver (m). */
+const CHASE_FROM_M = 70;
+const CATCH_S = 1.5;
+const IDENTIFIED_AFTER_MS = 90_000;
+
+/** How the card says a way still to go: in km from `kmFromM`, else to the next `roundM`; in minutes from `minutesFromS`. */
+export const EN_ROUTE = { kmFromM: 950, roundM: 10, minutesFromS: 90 } as const;
 
 /** Which of the patrol cars' wear and dirt it has (vehicleModels.ts). */
 const PATROL_LOOK = 3;
@@ -169,7 +190,7 @@ export class EmergencyResponse {
     if (kind === "ambulance") inc.ambulanceCalled = true;
     else inc.policeCalled = true;
     const r = this.responders[kind];
-    r.path = approachPath(graph, inc.at, APPROACH[kind], kind === "police" ? 9 : 0);
+    r.path = approachPath(graph, inc.at, APPROACH[kind], kind === "police" ? POLICE_SHORT_M : 0);
     r.progress = 0;
     r.arrivedAt = null;
     r.root.visible = true;
@@ -235,7 +256,7 @@ export class EmergencyResponse {
     if (chase) return chase;
     const inc = this.incident;
     if (!inc) return null;
-    const blink = Math.floor(now / 250) % 2;
+    const blink = Math.floor(now / RESPONDER_BLINK_MS) % 2;
     for (const r of Object.values(this.responders)) {
       r.beacons.forEach((side, i) => {
         for (const m of side) m.emissiveIntensity = (i === 0) === (blink === 1) ? 3 : 0.2;
@@ -274,14 +295,14 @@ export class EmergencyResponse {
     }
 
     const amb = this.responders.ambulance;
-    if (!inc.rescued && amb.arrivedAt !== null && now - amb.arrivedAt > 5000) {
+    if (!inc.rescued && amb.arrivedAt !== null && now - amb.arrivedAt > RESCUE_AFTER_MS) {
       inc.rescued = true;
       rescue(inc.victim);
       amb.root.visible = false;
       return { type: "rescued" };
     }
     const pol = this.responders.police;
-    const isPoliceDone = pol.arrivedAt !== null && now - pol.arrivedAt > 6000;
+    const isPoliceDone = pol.arrivedAt !== null && now - pol.arrivedAt > POLICE_DONE_MS;
     if (inc.rescued && (isPoliceDone || hasLeft)) {
       const unreported = !inc.policeCalled;
       this.close();
@@ -354,7 +375,7 @@ export class EmergencyResponse {
     const pol = this.responders.police;
     this.pursuit = { startedAt: now, closeFor: 0 };
     if (this.incident) this.incident.policeCalled = true;
-    const from = player.clone().add(new Vector3(70, 0, 70));
+    const from = player.clone().add(new Vector3(CHASE_FROM_M, 0, CHASE_FROM_M));
     pol.root.position.copy(from);
     pol.root.visible = true;
     pol.arrivedAt = null;
@@ -377,9 +398,9 @@ export class EmergencyResponse {
     const g = this.groundAt(pol.root.position.x, pol.root.position.z);
     if (g !== null) pol.root.position.y = g;
     this.updateSiren(pol);
-    chase.closeFor = dist < 8 ? chase.closeFor + dt : 0;
-    const isCaught = chase.closeFor > 1.5;
-    const isIdentifiedLater = now - chase.startedAt > 90_000;
+    chase.closeFor = dist < CATCH_M ? chase.closeFor + dt : 0;
+    const isCaught = chase.closeFor > CATCH_S;
+    const isIdentifiedLater = now - chase.startedAt > IDENTIFIED_AFTER_MS;
     if (!isCaught && !isIdentifiedLater) return null;
     this.pursuit = null;
     this.close();
@@ -413,7 +434,7 @@ export class EmergencyResponse {
 
 /** Road route ending at the scene: walk the graph outward, then reverse it. */
 function approachPath(graph: RoadGraph | null, scene: Vector3, length: number, stopShort: number): Vector3[] {
-  const hit = graph?.nearest(scene, 60);
+  const hit = graph?.nearest(scene, WAY_IN.reachM);
   if (!graph || !hit) return [scene.clone().add(new Vector3(length * 0.5, 0, 0)), scene.clone()];
   const points: Vector3[] = [];
   let seg: Segment = hit.seg;
@@ -421,15 +442,15 @@ function approachPath(graph: RoadGraph | null, scene: Vector3, length: number, s
   let start = hit.s;
   let node = seg.to;
   let total = 0;
-  for (let guard = 0; guard < 24 && total < length; guard++) {
+  for (let guard = 0; guard < WAY_IN.streets && total < length; guard++) {
     const span = towardsEnd ? seg.length - start : start;
-    const steps = Math.max(2, Math.ceil(span / 8));
+    const steps = Math.max(2, Math.ceil(span / WAY_IN.stepM));
     for (let k = 0; k <= steps; k++) {
       const s = towardsEnd ? start + (span * k) / steps : start - (span * k) / steps;
       points.push(graph.sample(seg, s).pos.clone());
     }
     total += span;
-    const exits = graph.exits(node, seg.id).filter((x) => x.line.width >= 4);
+    const exits = graph.exits(node, seg.id).filter((x) => x.line.width >= WAY_IN.widthM);
     if (exits.length === 0) break;
     const next = exits[(guard * 7 + seg.id) % exits.length];
     towardsEnd = next.from === node;
@@ -444,7 +465,7 @@ function approachPath(graph: RoadGraph | null, scene: Vector3, length: number, s
       .sub(points[Math.max(0, i - 1)])
       .setY(0)
       .normalize();
-    return p.clone().add(leftOf(dir, 2.5)); // keep left on the way in
+    return p.clone().add(leftOf(dir, WAY_IN.leftM)); // keep left on the way in
   });
   // Police stop a little short of the ambulance.
   if (stopShort > 0 && out.length >= 2) {

@@ -326,13 +326,19 @@ float stepHeli(Air& position, Air& velocity, Air desired, float dt);
 // The パトカー's 「ウー」 `t` seconds into its sounding: up from POLICE_SIREN.lowHz to highHz in riseS, back
 // down by cycleS, over and over (scheduleSiren's ramps).
 float sirenHz(double t);
+// The 救急車's 「ピーポー」 `t` seconds into its sounding: AMBULANCE_SIREN's high tone, then the low, toneS
+// each.
+float ambulanceHz(double t);
+// Whose sound it is: spatialAudio.ts SirenKind (its 踏切 bell apart).
+enum class SirenTone { police, ambulance, rotor };
+float toneHz(SirenTone tone, double t);
 // Its level heard `distance` m off: LEVEL.siren × inverseGain(PLACE.siren) within the range, nothing past it
 // (Emitter.update's isHeard).
 float sirenGain(float distance);
 // f′/f of a source at `source` moving `sourceVelocity` (m/s) heard at `listener` moving `listenerVelocity`
 // (spatialMath.ts dopplerFactor, on the ground plane).
 float doppler(Point source, Point sourceVelocity, Point listener, Point listenerVelocity);
-// One siren's sound, sample by sample: the square wave at sirenHz × the Doppler factor through the low-pass
+// One siren's sound, sample by sample: the square wave at toneHz × the Doppler factor through the low-pass
 // at SIREN_CUTOFF_HZ.tone (spatialAudio.ts siren's oscillator and BiquadFilterNode); for the helicopter's
 // rotor (`rotor`), the steady ROTOR_TONE_HZ through SIREN_CUTOFF_HZ.rotor. Apart from Sound.cpp so
 // drive-tests can render it without an audio device.
@@ -341,12 +347,15 @@ class SirenVoice {
     explicit SirenVoice(float sampleRate, bool rotor = false);
     // The next sample (about ±1) and the clock on by one sample.
     float next(float dopplerFactor);
+    // A パトカー's or an 救急車's from here on, from the start of its cycle when it changes (the two share
+    // the low-pass; a rotor's voice stays one).
+    void sound(SirenTone next);
     // Seconds into the cycle.
     double t = 0;
 
   private:
     float rate, phase = 0;
-    bool steady = false;
+    SirenTone tone = SirenTone::police;
     float b0 = 0, b1 = 0, b2 = 0, a1 = 0, a2 = 0;
     float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
 };

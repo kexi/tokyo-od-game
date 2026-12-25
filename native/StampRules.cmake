@@ -50,7 +50,7 @@ foreach(key startHz startHzSevere endHz sweepS gain gainSevere floorGain decayS 
 endforeach()
 string(APPEND stampHeader "// stamp.ts STAMP_WORDS.\n")
 stamp_table(stamp_words STAMP_WORDS)
-foreach(key violation parkingTag noStopping noParking parkingFine yen)
+foreach(key violation parkingTag noStopping noParking parkingFine yen arrest hitAndRun)
     string(REGEX MATCH "\n  ${key}: \"([^\"\\\\]+)\",\n" found "${stamp_words}")
     if(NOT found)
         message(FATAL_ERROR "Cannot read STAMP_WORDS.${key} from stamp.ts")

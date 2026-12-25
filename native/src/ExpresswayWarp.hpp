@@ -29,8 +29,8 @@ struct Arrival {
 // Why by the chunk and not the nearest deck: where a ramp runs beside the main line the nearest deck
 // is the other road's (expresswayWarp.ts, 汐留).
 Match deckLanding(const City& city, int chunk, Point p);
-// The car on the deck piece `road`'s chunk at the point nearest `p`, as deckLanding (R's 床版復帰, the
-// put-back after an accident); where a wall stands there, at the nearest point along the chunk clear of
+// The car on the deck piece `road`'s chunk at the point nearest `p`, as deckLanding (R's 床版復帰);
+// where a wall stands there, at the nearest point along the chunk clear of
 // walls, behind before ahead. Empty when none is within reach.
 Match deckLaneAt(const City& city, int road, Point p);
 // An entrance ramp `run`'s deck near its ground end `foot`: the chunk start within GROUND_END_REACH_M

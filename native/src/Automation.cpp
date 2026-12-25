@@ -25,10 +25,10 @@ struct Failure : std::runtime_error {
     string code;
     Failure(string id, const string& message) : std::runtime_error(message), code(std::move(id)) {}
 };
-constexpr const char* screens[] = {"title",  "road",     "paused",  "settings", "map",      "locations",
-                                   "phone",  "help",     "credits", "parking",  "report",   "record",
-                                   "replay", "startMap", "wideMap", "notes",    "graphics", "controller",
-                                   "dayEnd", "review",   "ticket",  "arrest"};
+constexpr const char* screens[] = {"title",    "road",    "paused",  "settings", "map",        "locations",
+                                   "phone",    "help",    "credits", "parking",  "record",     "replay",
+                                   "startMap", "wideMap", "notes",   "graphics", "controller", "dayEnd",
+                                   "review",   "ticket",  "arrest"};
 constexpr const char* structures[] = {"street", "bridge", "viaduct", "embankment", "cut", "tunnel"};
 constexpr const char* cameras[] = {"chase", "cockpit", "hood", "overhead", "far"};
 constexpr const char* skies[] = {"clear", "drizzle", "rain", "amedas"};
@@ -1422,6 +1422,42 @@ Json checkpointState(const Game& g) {
              {{"x", rounded(officer.x)}, {"z", rounded(officer.z)}, {"dress", pursuit::name(c->dress)}}},
             {"inside", c->site.contains(g.driver.car.p)}};
 }
+// The accident (Game::accident, Emergency.hpp): the seconds left to call 119 (held: a jump put the player far
+// off), whether 119 and 110 are called, whether the driver left (ひき逃げ), how far the player is from the
+// scene, each called vehicle's way in and the ひき逃げ's chase; null when none.
+Json incidentState(const Game& g) {
+    if (!g.accident)
+        return nullptr;
+    const auto& scene = *g.accident;
+    const auto geoAt = [&](Point p, float up) {
+        const auto geo = unproject(p);
+        return Json{{"lat", geo.lat}, {"lon", geo.lon}, {"h", up}};
+    };
+    const auto way = [&](const Responder& vehicle) -> Json {
+        if (!vehicle.shown())
+            return nullptr;
+        return {{"arrived", vehicle.arrivedAt.has_value()},
+                {"leftM", rounded(vehicle.left())},
+                {"x", rounded(vehicle.pose.p.x)},
+                {"z", rounded(vehicle.pose.p.z)}};
+    };
+    const auto& h = g.police.hitAndRun;
+    const Json chase = h ? Json{{"unitId", h->unit ? Json(h->unit) : Json(nullptr)},
+                                {"closeS", rounded(h->closeFor)},
+                                {"elapsedS", rounded(g.seconds - h->startedAt)}}
+                         : Json(nullptr);
+    return {{"secondsLeft", scene.ambulance.called ? Json(nullptr) : Json(scene.secondsLeft(g.seconds))},
+            {"held", scene.awaySince.has_value()},
+            {"medical", scene.ambulance.called},
+            {"police", scene.police.called},
+            {"fled", scene.fled},
+            {"rescued", scene.rescued},
+            {"gapM", rounded(distance(g.position(), scene.at))},
+            {"at", geoAt(scene.at, 0)},
+            {"ambulance", way(scene.ambulance)},
+            {"patrol", way(scene.police)},
+            {"chase", chase}};
+}
 // The story told (Police::Story): its kind, the panel shown (0 first) of how many, its picture and caption,
 // and how far through the panel it is (0–1), or null.
 Json storyState(const Game& g) {
@@ -1850,6 +1886,7 @@ Json Automation::state() const {
               {"horn", keys.horn},
               {"run", keys.run}}},
             {"accident", bool(g.accident)},
+            {"incident", incidentState(g)},
             {"tripCount", g.record.trips},
             {"score", g.record.score},
             {"points", g.record.points},
@@ -1875,7 +1912,7 @@ Json Automation::state() const {
 Json Automation::policeCommand(const Json& request) {
     auto& g = *game;
     if (request.value("clear", false)) {
-        g.police.clear(g.traffic, "cleared");
+        g.police.callOff(g);
         return Json::object();
     }
     // A unit that sees the car witnesses a violation of the kind (main.ts debug pursuit start): booked as
@@ -2312,11 +2349,15 @@ void Automation::configure(const Json& request) {
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
+    // Before the police: with both off at once nothing is booked, as from the start (Game::flee).
+    prefs.rules = request.value("rules", prefs.rules);
+    if (!prefs.rules)
+        g.police.waiveHitAndRun(g);
     // The patrols come by (the desktop's default); off, every unit goes at once.
     if (request.contains("police")) {
         g.police.enabled = request.at("police").get<bool>();
         if (!g.police.enabled)
-            g.police.clear(g.traffic, "cleared");
+            g.police.callOff(g);
     }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);
@@ -2348,7 +2389,6 @@ void Automation::configure(const Json& request) {
         g.setGraphics(*graphics);
     if (gyro)
         g.setGyro(*gyro);
-    prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     if (request.contains("charm")) {
         const auto name = request.at("charm").get<string>();
@@ -2509,7 +2549,7 @@ Json Automation::execute(const Json& request) {
         g.relocation = destination;
         g.didMove = false;
         g.keys = {};
-        g.accident.reset();
+        g.police.leaveHitAndRun(g);
         g.changeCity(*next, true, isSpot ? Match{} : choice);
         city = std::move(next);
         scene.reset();
