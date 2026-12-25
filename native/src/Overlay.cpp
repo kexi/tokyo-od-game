@@ -6,6 +6,8 @@
 #include "LoadingScreen.hpp"
 #include "Optics.hpp"
 #include "OrbisRules.hpp"
+#include "Photo.hpp"
+#include "PhotoRules.hpp"
 #include "Projection.hpp"
 #include "StampArt.hpp"
 #include "StoryArt.hpp"
@@ -1316,7 +1318,7 @@ struct Overlay::Painter {
             {"F   U", "スマホ・タクシー"},
             {"X   R", "出発地変更・道路に復帰"},
             {"T   Y", "時間帯・天気"},
-            {"0   5", "スクリーンショット・リプレイ"},
+            {"0   5", words::help_screenshot + string("・リプレイ")},
             {"8   2   6", "消音・地面の写真・標高"},
             {"P   ESC", "一時停止・戻る"},
             {"1   I", "操作方法・出典"},
@@ -1910,6 +1912,14 @@ struct Overlay::Painter {
                      {screen.title(), stage, hint, screen.progress, screen.clock, screen.still, false});
     }
     void render() {
+        layers();
+        // Over every page, the HUD shown or not: the toast is drawn on the road alone, so elsewhere the flash
+        // is all that answers the key. The Web's lies under an open dialog and over the rest of the page.
+        const float flash = photo::flashOpacity(ui.shutter);
+        if (flash > 0)
+            paint.rect({0, 0, w, h}, photo::flashColour, flash);
+    }
+    void layers() {
         const auto& arrival = game.environment.arrival;
         // Not the page under it: its buttons would still take clicks.
         const bool covered = arrival && arrival->opaque();

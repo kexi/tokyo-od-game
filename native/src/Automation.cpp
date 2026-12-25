@@ -2104,7 +2104,10 @@ void Automation::shoot() {
     int w = fullHD.width, h = fullHD.height;
     if (window)
         std::tie(w, h) = window->size(renderTarget(game->prefs.graphics));
-    keepShots(*renderer, *scene, *game, frame, w, h);
+    keepShots(*renderer, *scene, *game, frame, w, h, darkroom);
+    // Waited for, unlike the desktop: the answer's state tells whether a record has its picture.
+    for (const auto& done : darkroom.finish())
+        tellPicture(*game, done, true);
 }
 void Automation::display() {
     if (!window || done)

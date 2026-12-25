@@ -8,6 +8,7 @@ class MetalLayer;
 namespace tokyo {
 class Overlay;
 struct Game;
+class Darkroom;
 struct HudStorage;
 struct Hud {
     int width = 0, height = 0;
@@ -96,8 +97,10 @@ class Renderer {
 ground::Snapshot settleGround(Renderer& renderer, ground::Layer& layer, Stream* stream, Point eye,
                               ground::Style style, int maxZoom, double now);
 // 違反の瞬間の画面 (main.ts takeShots): the frame `frame` drawn once more without the HUD at width × height,
-// stretched to the Web's shot size and kept as a JPEG for each of game.shotsDue (Render.cpp).
-void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& frame, int width, int height);
+// handed to the darkroom to be stretched to the Web's shot size and kept as a JPEG for each of game.shotsDue
+// (Render.cpp).
+void keepShots(Renderer& renderer, const Scene& scene, Game& game, const Frame& frame, int width, int height,
+               Darkroom& darkroom);
 int compareRenderers(const Catalog& catalog, std::span<char*> args);
 int benchmark(const Catalog& catalog, std::span<char*> args);
 } // namespace tokyo

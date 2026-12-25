@@ -108,23 +108,6 @@ Picture tileMosaic(std::span<const Bytes> tiles, int n, int side, std::array<uin
     return picture;
 }
 
-void writeImage(const fs::path& file, const Picture& image) {
-    if (!file.parent_path().empty())
-        fs::create_directories(file.parent_path());
-    auto url = CFURLCreateFromFileSystemRepresentation(nullptr, reinterpret_cast<const UInt8*>(file.c_str()),
-                                                       std::strlen(file.c_str()), false);
-    const auto type = file.extension() == ".jpg" ? CFSTR("public.jpeg") : CFSTR("public.png");
-    auto dest = CGImageDestinationCreateWithURL(url, type, 1, nullptr);
-    CFRelease(url);
-    if (!dest)
-        throw std::runtime_error("Cannot write " + file.string());
-    const auto cg = wrap(image);
-    CGImageDestinationAddImage(dest, cg.get(), nullptr);
-    const bool saved = CGImageDestinationFinalize(dest);
-    CFRelease(dest);
-    if (!saved)
-        throw std::runtime_error("Cannot finish " + file.string());
-}
 Picture scaledImage(const Picture& image, int width, int height) {
     const bool sized = image && width > 0 && height > 0 && width <= 8192 && height <= 8192;
     if (!sized)
@@ -134,27 +117,31 @@ Picture scaledImage(const Picture& image, int width, int height) {
         throw std::runtime_error("Cannot wrap image");
     return draw(whole.get(), width, height, kCGInterpolationHigh);
 }
-namespace {
-Bytes jpegBytes(const Picture& image, float quality) {
+Bytes encodeImage(const Picture& image, bool jpeg, std::optional<float> quality) {
     if (!image)
         throw std::runtime_error("Empty image");
     auto data = CFDataCreateMutable(nullptr, 0);
-    auto dest = CGImageDestinationCreateWithData(data, CFSTR("public.jpeg"), 1, nullptr);
+    auto dest =
+        CGImageDestinationCreateWithData(data, jpeg ? CFSTR("public.jpeg") : CFSTR("public.png"), 1, nullptr);
     if (!dest) {
         CFRelease(data);
-        throw std::runtime_error("No JPEG encoder");
+        throw std::runtime_error("No image encoder");
     }
     const auto cg = wrap(image);
-    const double level = std::clamp(double(quality), 0., 1.);
-    auto number = CFNumberCreate(nullptr, kCFNumberDoubleType, &level);
-    const void* keys[] = {kCGImageDestinationLossyCompressionQuality};
-    const void* values[] = {number};
-    auto options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
-                                      &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryRef options = nullptr;
+    if (quality) {
+        const double level = std::clamp(double(*quality), 0., 1.);
+        auto number = CFNumberCreate(nullptr, kCFNumberDoubleType, &level);
+        const void* keys[] = {kCGImageDestinationLossyCompressionQuality};
+        const void* values[] = {number};
+        options = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+        CFRelease(number);
+    }
     CGImageDestinationAddImage(dest, cg.get(), options);
     const bool encoded = CGImageDestinationFinalize(dest);
-    CFRelease(options);
-    CFRelease(number);
+    if (options)
+        CFRelease(options);
     CFRelease(dest);
     Bytes bytes;
     if (encoded) {
@@ -163,23 +150,29 @@ Bytes jpegBytes(const Picture& image, float quality) {
     }
     CFRelease(data);
     if (!encoded)
-        throw std::runtime_error("Cannot encode JPEG");
+        throw std::runtime_error("Cannot encode image");
     return bytes;
 }
-} // namespace
-void writeJpeg(const fs::path& file, const Picture& image, float quality) {
-    const auto bytes = jpegBytes(image, quality);
+bool isJpeg(const fs::path& file) {
+    return file.extension() == ".jpg";
+}
+void writeWhole(const fs::path& file, std::span<const uint8_t> bytes) {
     if (!file.parent_path().empty())
         fs::create_directories(file.parent_path());
-    // Through a temporary file, as the history: a crash mid-write leaves no half picture under the name.
     fs::path tmp = file;
     tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
-        if (!out)
-            throw std::runtime_error("Cannot write " + file.string());
+    std::ofstream out(tmp, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+    // Closed before it is looked at: a full disk may only tell on the last flush.
+    out.close();
+    if (!out) {
+        std::error_code gone;
+        fs::remove(tmp, gone);
+        throw std::runtime_error("Cannot write " + file.string());
     }
     fs::rename(tmp, file);
+}
+void writeImage(const fs::path& file, const Picture& image) {
+    writeWhole(file, encodeImage(image, isJpeg(file)));
 }
 } // namespace tokyo

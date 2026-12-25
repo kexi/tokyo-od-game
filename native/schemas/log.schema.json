@@ -82,7 +82,21 @@
     "drawUs": {
       "type": "integer",
       "minimum": 0,
-      "description": "Microseconds the extra draw of the frame with its readback took, before it was scaled and encoded (violation_shot)."
+      "description": "Microseconds the extra draw of the frame with its readback took on the draw loop, before the picture was scaled and encoded (violation_shot, captured)."
+    },
+    "encodeUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Microseconds the picture took off the draw loop to be scaled, encoded and written, without its wait for the pictures before it (violation_shot, captured)."
+    },
+    "file": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The screenshot's file name, as its toast tells it (captured)."
+    },
+    "flash": {
+      "type": "boolean",
+      "description": "Whether the shutter flashed white over the window: not with macOS's 視差効果を減らす, nor behind another window (captured)."
     },
     "movedTo": {
       "type": "string",
@@ -1331,7 +1345,7 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot), the PNG of a screenshot (captured)."
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
@@ -2546,7 +2560,7 @@
         "event": { "enum": ["violation_shot"] },
         "level": { "const": "info" }
       },
-      "required": ["records", "width", "height", "bytes", "drawUs", "durationUs"]
+      "required": ["records", "width", "height", "bytes", "drawUs", "encodeUs", "durationUs"]
     },
     {
       "properties": {

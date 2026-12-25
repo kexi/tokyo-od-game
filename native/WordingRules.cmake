@@ -4,7 +4,7 @@
 # 違反の記録 (#violations, violationReview.ts), 運転のアドバイス (#day-advice) and 交通切符 (#ticket-dialog) too.
 # ナビの安全運転支援's 速度取締機 notice and its distance units (navNotices.ts, formatDistance) as well, and ミラーの飾り's row, note and first-time hint, which quote
 # the law (#opt-charm, mirrorCharm.ts CHARM_TIP), and 設定 › コントローラー's ジャイロ操作
-# (padSettings.ts). Each key becomes
+# (padSettings.ts), and the screenshot's toasts and its row of the key list. Each key becomes
 # tokyo::words::<key with _ for .>; Licence.cpp and Violations.cpp fill their {name}s.
 set(wordingHeader "#pragma once\n\nnamespace tokyo::words {\n")
 set(wordingKeys
@@ -19,7 +19,8 @@ set(wordingKeys
     dayEnd.byOrbis dayEnd.byOrbisPortable notice.orbis notice.orbisSay unit.m unit.km
     settings.charm settings.charmNone settings.charmPlush settings.charmOmamori settings.charmBoth settings.charmNote
     toast.charmTip settings.pad pad.found pad.gyro pad.gyroRange pad.gyroInvert pad.gyroCentre pad.gyroNote
-    pad.gyroAngle pad.gyroWaiting)
+    pad.gyroAngle pad.gyroWaiting
+    toast.screenshot toast.screenshotFailed help.screenshot)
 foreach(key IN LISTS wordingKeys)
     atlas_text(text "${key}")
     string(REPLACE "." "_" name "${key}")
