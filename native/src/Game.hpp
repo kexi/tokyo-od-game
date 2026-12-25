@@ -416,14 +416,18 @@ struct Game {
     // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
     // aligned doubles would align the whole Game to 32 and pad it.
     std::unique_ptr<charm::CharmRig> charms;
-    // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
+    // configure tideM over the tables (tides). Why not beside them: with charms the third pointer above, 8
+    // bytes are left before cabin's 16-byte alignment, and tides ends on driver's by itself. There it left
+    // both gaps open and put Game past clang-tidy's bound (optin.performance.Padding, 33 bytes where 1 is
+    // optimal; 17 here).
+    std::optional<float> tideOverride;
+    // After the three pointers and tideOverride: its 16-byte vectors need no padding there.
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also starts
-    // each visit on today's date. Both before record: the 12 and 4 bytes bring the 56 above to the 8
-    // that record aligns to.
+    // each visit on today's date. Together: the 4 bytes of `days` fit after the 12 of the date.
     Date firstDay = fixedDate;
     int days = 0;
     Record record;
@@ -435,11 +439,6 @@ struct Game {
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
     // (tideOverride) over them.
     tide::Tides tides;
-    // configure tideM over the tables. Here, beside them, its 8 bytes fill the 8 that tides' 24 leave before
-    // driver's 16-byte alignment. Why not after accident as before: Route::busHeld (b10) made guide 24 bytes
-    // longer, so the gap before parked became 9 bytes there with it and 1 without, and Game's padding went
-    // past clang-tidy's bound (optin.performance.Padding, 34 bytes where 2 is optimal).
-    std::optional<float> tideOverride;
     // The tide at moment(), in metres above the mean level the water is built at.
     float tideNow() const;
     Driver driver;
