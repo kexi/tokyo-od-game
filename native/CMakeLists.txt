@@ -29,6 +29,8 @@ include(LawRules.cmake)
 include(PursuitRules.cmake)
 include(OpticsRules.cmake)
 include(FarLightRules.cmake)
+include(VolumeRules.cmake)
+include(VolumeCredits.cmake)
 include(GroundRules.cmake)
 include(GraphicsRules.cmake)
 include(ToolbarRules.cmake)
@@ -237,7 +239,7 @@ endif()
 
 enable_testing()
 add_executable(drive-tests EXCLUDE_FROM_ALL tests/Tests.cpp tests/Atlas.cpp tests/Physics.cpp tests/Collisions.cpp tests/PhysicsSweep.cpp tests/OfflineRoutes.cpp
-    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/PortableLanes.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Charm.cpp tests/Tilt.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/HitAndRun.cpp tests/PursuitScene.cpp tests/StoryArt.cpp tests/Orbis.cpp tests/WebStreets.cpp tests/Photo.cpp)
+    tests/Poles.cpp tests/ChainSpots.cpp tests/Rooftops.cpp tests/Signboards.cpp tests/Signals.cpp tests/PilotTrips.cpp tests/PortableLanes.cpp tests/ExpresswaySpots.cpp tests/ExpresswayWarp.cpp tests/Entrance.cpp tests/EntranceBoards.cpp tests/RampJoin.cpp tests/DeckCuts.cpp tests/RainGlass.cpp tests/Charm.cpp tests/Tilt.cpp tests/Arrival.cpp tests/Settings.cpp tests/Ground.cpp tests/Pursuit.cpp tests/HitAndRun.cpp tests/PursuitScene.cpp tests/StoryArt.cpp tests/Orbis.cpp tests/WebStreets.cpp tests/StreetDemand.cpp tests/Photo.cpp)
 target_link_libraries(drive-tests PRIVATE drive)
 # As the app: a warning alone went by in the build log while a check read a temporary already gone.
 target_compile_options(drive-tests PRIVATE -Werror=dangling)
@@ -270,6 +272,9 @@ add_test(NAME build-id COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR
 
 # The far lights' rules stop the configure when the Web writes a value they cannot read whole.
 add_test(NAME farlight-rules COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckFarLightRules.cmake")
+
+# The hour's cars, people and bicycles: the configure stops on a table or a value it cannot read whole.
+add_test(NAME volume-rules COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/CheckVolumeRules.cmake")
 
 add_test(NAME schema-lint COMMAND TokyoOpenDrive --check-schema)
 

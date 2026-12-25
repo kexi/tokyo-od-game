@@ -21,6 +21,11 @@ struct AtlasLayout {
     Rect box, back, search, chosen, go, map, zoomIn, zoomOut, credit, warp, here;
 };
 AtlasLayout atlasLayout(float w, float h, bool wide = false);
+// 出典・ライセンス's panel at its widest, the margin each side of a row and the row's text: shared with the
+// test that no row of VolumeCredits.cmake is squeezed into its line.
+namespace credits {
+inline constexpr float panelWidth = 1012, margin = 34, textSize = 14;
+}
 class AtlasTiles;
 struct ToolbarPicture;
 struct StampPictures;
