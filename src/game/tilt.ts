@@ -42,6 +42,14 @@ const TRUST_SPAN_G = 0.35;
 /** The gyro's bias is learnt as a running mean over about this long while held still (s). */
 const BIAS_TAU_S = 2;
 const STILL_RAD_S = 0.1;
+/** Gravity is steady while it changes by less than this between two samples (g). */
+const STEADY_G = 0.02;
+/** A longer gap between samples is taken as this long (s). */
+const MAX_STEP_S = 0.1;
+/** Below this length L × g0 names no axis: the pad is held on its side. */
+const MIN_AXIS = 0.5;
+/** The tilt either side of the centre that still steers straight ahead (°). */
+const STEER_DEAD_DEG = 1.5;
 
 /** The roll angle gravity alone gives, about `axis`, from `g0` to `g` (rad, + = right hand down). */
 export function gravityRoll(g: Vec3, g0: Vec3, axis: Vec3): number {
@@ -56,7 +64,7 @@ export function gravityRoll(g: Vec3, g0: Vec3, axis: Vec3): number {
 export function wheelAxis(g0: Vec3): Vec3 {
   const axis = normalize(cross(LATERAL, normalize(g0)));
   // Held on its side (the left–right axis vertical): no wheel to turn; the forward axis.
-  const isDegenerate = length(axis) < 0.5;
+  const isDegenerate = length(axis) < MIN_AXIS;
   return isDegenerate ? [1, 0, 0] : axis;
 }
 
@@ -79,7 +87,7 @@ export class TiltEstimator {
   }
 
   update(accel: Vec3, gyro: Vec3, dt: number): number {
-    const step = Math.min(0.1, Math.max(0, dt));
+    const step = Math.min(MAX_STEP_S, Math.max(0, dt));
     const isCentring = this.wantsCentre || this.g0 === null;
     if (isCentring) {
       this.g0 = normalize(accel);
@@ -91,7 +99,7 @@ export class TiltEstimator {
     const rate = sub(gyro, this.bias);
     // Held still (no turn felt, gravity steady): the reading is the gyro's own bias; learn it.
     const isStill =
-      length(rate) < STILL_RAD_S && this.lastAccel !== null && length(sub(accel, this.lastAccel)) < 0.02;
+      length(rate) < STILL_RAD_S && this.lastAccel !== null && length(sub(accel, this.lastAccel)) < STEADY_G;
     if (isStill) {
       const k = step / BIAS_TAU_S;
       this.bias = [
@@ -112,12 +120,12 @@ export class TiltEstimator {
 
 /**
  * The steering the wheel's angle asks for: + is left as DriveInput has it, so a turn to the right
- * steers right (negative). Full lock at `rangeDeg`, with a 1.5° dead band so a still pad is straight.
+ * steers right (negative). Full lock at `rangeDeg`, with a dead band (STEER_DEAD_DEG) so a still pad
+ * is straight.
  */
 export function tiltSteer(rollRad: number, rangeDeg: number, invert = false): number {
   const deg = (rollRad * 180) / Math.PI;
-  const dead = 1.5;
-  const mag = Math.max(0, Math.abs(deg) - dead) / Math.max(1, rangeDeg - dead);
+  const mag = Math.max(0, Math.abs(deg) - STEER_DEAD_DEG) / Math.max(1, rangeDeg - STEER_DEAD_DEG);
   const steer = -Math.sign(deg) * Math.min(1, mag);
   return invert ? -steer : steer;
 }
