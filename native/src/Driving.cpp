@@ -592,6 +592,7 @@ void Game::forgetSignals() {
     hornLaw.reset();
     overtakeLaw.reset();
     laneUseLaw.reset();
+    busLaneLaw.reset();
     lawPrevious.reset();
     indicatorSeen = {neverSeen, neverSeen};
     moveOff = 0;
@@ -653,10 +654,42 @@ void Game::checkLaneUse(const Match& m) {
     // navigate() no longer moves `along` on it, so a right turn near where it was let go would keep the
     // right lane 右折の準備 wherever the car went.
     const bool guided = mission && !guide.route.empty();
-    const LaneUseSample sample{
-        m, direction(), driver.speed * 3.6f, seconds, guided ? &guide.route : nullptr, guide.along};
+    const bool piloted = automatic && !guide.route.empty();
+    const LaneUseSample sample{m,
+                               direction(),
+                               driver.speed * 3.6f,
+                               seconds,
+                               guided ? &guide.route : nullptr,
+                               guide.along,
+                               piloted ? &guide.route.busHeld : nullptr};
     if (laneUseLaw.step(city->graph, sample))
         book(charge(law::Kind::laneUse), law::laneUseCooldownMs / 1000);
+}
+const Route* Game::busLaneRoute() const {
+    // The route to the destination, as checkLaneUse reads it (busLane.ts reads the navigation's route), and
+    // the autopilot's way with no destination while it drives it: its plan moves back into the leftmost lane
+    // LEFT_TURN_PREP_M before a left turn (Graph::follow's `busLanesAt`), 左折の準備 there. Why not that
+    // way once let go: it stays until the next plan, and `along` no longer moves on it (checkLaneUse).
+    const bool guided = (mission || automatic) && !guide.route.empty();
+    return guided ? &guide.route : nullptr;
+}
+vector<BusSeen> Game::busesSeen() const {
+    vector<BusSeen> buses;
+    for (const auto& other : traffic.cars) {
+        const bool isBus = other.pose.model == "bus";
+        if (isBus)
+            buses.push_back({other.pose.p, heading(other.pose.yaw)});
+    }
+    return buses;
+}
+void Game::checkBusLanes(const Match& m) {
+    const BusLaneSample sample{m,       driver.car.p, direction(),    driver.speed * 3.6f,
+                               seconds, ruleClock(),  busLaneRoute(), guide.along};
+    const auto events = busLaneLaw.step(city->graph, sample, busesSeen());
+    if (events.busLane)
+        book(charge(law::Kind::busLane, law::busLaneDetail), law::busLaneCooldownMs / 1000);
+    if (events.busPriority)
+        book(charge(law::Kind::busPriority, law::busPriorityDetail), law::busPriorityCooldownMs / 1000);
 }
 bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
     const bool guided = mission && !guide.route.empty();
@@ -665,7 +698,8 @@ bool Game::laneUseRightLaneAt(float along, const Route* judged) const {
     const Route& route = judged ? *judged : guide.route;
     const Point p = route.sample(along), d = route.tangent(along);
     LaneUseLaw rule;
-    rule.step(city->graph, {lawRoad(p, d, along), d, 0, seconds, &route, along});
+    rule.step(city->graph,
+              {lawRoad(p, d, along), d, 0, seconds, &route, along, automatic ? &route.busHeld : nullptr});
     return rule.inRightLane();
 }
 void Game::pilotHornAhead() {
@@ -782,6 +816,7 @@ void Game::checkRules() {
         noCrossingLaw.reset();
         overtakeLaw.reset();
         laneUseLaw.reset();
+        busLaneLaw.reset();
         return;
     }
     // noteIndicators: with the autopilot on, the indicator it gives (main.ts reads autopilot.driver.signal);
@@ -809,6 +844,7 @@ void Game::checkRules() {
     checkSections(lawMatch, jumped);
     checkOvertaking(lawMatch, jumped);
     checkLaneUse(lawMatch);
+    checkBusLanes(lawMatch);
     checkCabin();
     const bool turning = checkSignals(lawMatch, kmh, jumped);
     checkSegments(lawMatch, turning, jumped);
@@ -936,6 +972,11 @@ bool Mission::repeats(const Approach& leg) {
 void Game::replan(bool survey) {
     const auto p = position(), d = direction();
     repeatedApproach = false;
+    // The autopilot's lanes keep out of the bus lanes in force now (RouteLanes::busLanesAt), read at the
+    // moment of this plan: the city is built again when the minute changes (configure hour), and a route
+    // planned before keeps the lanes of its own moment until the next plan.
+    if (automatic)
+        guide.rulesAt = ruleClock();
     if (automatic)
         guide.planDrive(*city, driver.car, driver.layer,
                         mission ? std::optional(mission->goal()) : std::nullopt,
@@ -966,6 +1007,9 @@ void Game::replan(bool survey) {
         const auto end = path.empty() ? p : path.back();
         repeatedApproach =
             automatic && mission && !path.empty() && mission->repeats({p, d, end, driver.layer, dayDistance});
+        float busHeldM = 0;
+        for (const auto& span : guide.route.busHeld)
+            busHeldM += span.to - span.from;
         log("route_planned", {{"length", guide.route.length()},
                               {"steps", guide.route.steps.size()},
                               {"pilot", automatic},
@@ -978,7 +1022,8 @@ void Game::replan(bool survey) {
                               {"laneGapM", path.empty() ? 0.f : distance(p, path.front())},
                               {"goalGapM", mission ? distance(end, mission->destination.p) : 0.f},
                               {"laneBlocked", guide.route.laneBlocked},
-                              {"laneFallback", bool(guide.route.leftmostEnd)}});
+                              {"laneFallback", bool(guide.route.leftmostEnd)},
+                              {"busHeldM", busHeldM}});
     }
     routeTime = 2;
     navigate();
@@ -1175,6 +1220,8 @@ namespace {
 constexpr float pilotNose = 2.16f;
 // How often the pilot looks ahead for walls (speedPastWalls).
 constexpr int lookTicks = Game::frequency / 10;
+// How far (m/s) under a speed the law reads the pilot aims, for the car overshooting the speed it is given.
+constexpr float underLimit = .31f;
 } // namespace
 float Game::stopAhead() const {
     for (const auto& entry : guide.lines) {
@@ -1360,6 +1407,39 @@ float Game::keepBehind() const {
     }
     return cap;
 }
+// 路線バス等専用通行帯 (第20条の2第1項): where the rule counts the car in the leftmost lane
+// (countedInBusLane), the autopilot keeps to BUS_LANE_MIN_KMH, which the rule does not count, until it is
+// across in lane 1. The lane plan takes lane 1 there (RouteLanes::busLanesAt), but it starts the move where
+// the car is: setting off from the kerb, the plan's slope leaves 16–17.5 m counted in the leftmost lane,
+// 2.26 s with the way clear and over BUS_LANE_HELD_MS behind a car pulling away slowly (the b10 review: a car
+// at 10 km/h 10 m ahead held it 4.5 s). Why not a plan that leaves the lane sooner: the slope is the move the
+// lane-change checks allow, and a car ahead sets the speed whatever the plan. Why not hold back only once the
+// time has nearly run: slowing from speed takes most of the 3 s itself. The Web's autopilot keeps to the
+// leftmost lane and is booked there (knowledge/mac-bus-lane-law.md).
+// 優先通行帯 (第20条の2第2項) the same way, to BUS_PRIORITY_MIN_KMH where that rule counts the car
+// (countedInBusPriority: a bus behind in its line): from the kerb behind a car at 7 km/h with a bus 10–18 m
+// behind, the pilot was held in the leftmost lane over MOVE_OUT_MS and booked (the b10 review's third look).
+// Why not whenever the car is in the leftmost lane of a 24: the rule counts nothing without a bus behind,
+// and crawling off every kerb of one would be slow for no rule. Why not moving out faster: the plan's slope
+// and SIGNAL_LEAD fix how soon the car is across (checkBusPriorityMoveOut).
+float Game::keepOutOfBusLane() const {
+    const Point facing = direction();
+    const auto m = lawRoad(driver.car.p, facing);
+    const auto at = ruleClock();
+    const Route* route = busLaneRoute();
+    // Both read, not the first that holds: where the two rows cover the same way, BUS_LANE_MIN_KMH alone
+    // still counts the car in the 優先通行帯 with a bus behind.
+    float cap = std::numeric_limits<float>::infinity();
+    const bool isCountedInLane =
+        countedInBusLane(city->graph, m, driver.car.p, facing, at, route, guide.along);
+    if (isCountedInLane)
+        cap = std::min(cap, law::busLaneMinKmh / 3.6f - underLimit);
+    const bool isCountedInPriority =
+        countedInBusPriority(city->graph, m, driver.car.p, facing, at, route, guide.along, busesSeen());
+    if (isCountedInPriority)
+        cap = std::min(cap, law::busPriorityMinKmh / 3.6f - underLimit);
+    return cap;
+}
 void Game::pilot(float dt) {
     // Every tick, not once as the pilot starts: the Web's 簡単操作 (carControls.ts autoOperate) keeps the
     // belt fastened the same way, so taking it off with the pilot on does not leave it off.
@@ -1380,7 +1460,8 @@ void Game::pilot(float dt) {
         mapped ? guide.speedFor(*city, seconds, driver.speed, pilotNose, dt, 1, true) : braking;
     const float safe = traffic.safeSpeed(car, driver.speed, pilotNose, nullptr, mapped ? &guide : nullptr);
     const float request = interrupted ? std::min(braking, desired) : desired;
-    const float wanted = std::min({request, safe, limit > 0 ? limit / 3.6f - .31f : 6.5f, keepBehind()});
+    const float wanted = std::min(
+        {request, safe, limit > 0 ? limit / 3.6f - underLimit : 6.5f, keepBehind(), keepOutOfBusLane()});
     const bool look = ticks % lookTicks == 0;
     if (look)
         wallSpeed = mapped ? speedPastWalls(wanted) : std::numeric_limits<float>::infinity();

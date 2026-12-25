@@ -99,7 +99,7 @@ out/drive --cli --session demo shutdown
 {"op":"shutdown"}
 ```
 
-- 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[8 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
+- 1 tick はシミュレーション時間で 1/120 秒です。`input` で入力を保持し、`step` で進めます。`expect` は現在の状態を検査します。`until` は最初に条件が成立した tick で止まります。[9 経路の例](tests/city-routes.jsonl) は `/tripCount` が 1 になるまで最大 108000 tick 待ちます。
 - 時刻は `time`（`morning`・`day`・`dusk`・`night` = 7:00・13:00・17:27・21:15）か `hour`（0〜24 の小数。18.2 は 18:12、24 は 0 時）で指定します。後から送った方が有効で、1 つの要求に両方は書けません。日付は `date`（日本の日付、`YYYY-MM-DD`）で、曜日は日付から決まります。`weekday` だけを送ると、同じ週（日曜〜土曜）のその曜日へ日付を動かします（`date` と一緒なら `weekday` は使いません）。指定しなければ 2026-06-15（月曜）の 13:00 です。`state` の `hour`・`date`・`weekday`・`dayOfYear`（1 月 1 日を 0 とする日数。2 月 29 日は 3 月 1 日と同じ）で確かめられ、`action` の `newDay` は 1 回目で 1 日の終わり（`state.screen` が `dayEnd`）を開き、そこでもう 1 回送る（翌日へ）と日付が 1 日進みます。デスクトップは起動した日の日本の日付で始まり、「今日の運転を終える」→「翌日へ」ごとに 1 日進みます（記録には残しません）。[clock.jsonl](tests/clock.jsonl) は 3:00・18:12・17:45 を撮影します。
 - 街路樹の葉は日付で決まります（Web 版の streetTreeSeason.ts と同じ表と気象庁の東京の平年値）。`inspect` に `"trees":true` を付けると、半径 `radius` の中の木の本数、葉が無い本数 `bare`、細枝が見える薄さの本数 `thin`、葉の量の平均 `meanShare` と、葉の暦の種類（`ginkgo`・`cherry` など）ごとの本数・葉の量・平均の色 `#rrggbb` を返します。[seasons.jsonl](tests/seasons.jsonl) は 6 月 15 日・1 月 25 日・11 月 23 日（いちょうの黄葉日）を数えます。木は樹種の樹形（いちょうの円錐形、桜の傘形、枝垂れなど 6 形）で立ち、その日の葉の色と量で描かれます（落ちた葉と、葉の多い季節の細枝は影ごと畳む）。[seasons-capture.jsonl](tests/seasons-capture.jsonl) は同梱の地図で 1 月 25 日・3 月 31 日・6 月 15 日・11 月 23 日・11 月 28 日・12 月 10 日を 3 視点で、1 月 25 日の夕方を 2 視点で撮影します。`just check-mac-seasons` はこれに加えて丸の内の中央分離帯のいちょうの並木を 3 日付で撮り、`measure` の矩形で 1 月に葉が畳まれて緑も黄も無く、木の脇の車道に日が当たること（影のパスの畳み）、6 月の緑、11 月の黄を画素で検査します（Metal で撮影するので ctest には入れず、`just check-mac` に含めています）。
 - 潮位は気象庁の潮位表（東京）の毎時の推算潮位で、Web 版の tide.ts と同じ URL・書式・基準面を読みます。デスクトップはストリーミングが有効なとき、ゲームの日付の年の表を live の周回で 1 回だけ取り（ログ `tide_table_loaded`、取れなければ `tide_table_failed` でその年は平均水位のまま）、`Game::moment()` の時刻の潮位を使います。API は潮位表をダウンロードしません（録画の再現性と `--tiles` の再生のため）。`configure` の `tideM`（平均水位からの m、-1.5〜1.5、`null` で解除）で与え、`state.water` の `tideM` と `source`（`mean`・`table`・`fixed`）で確かめます。感潮の水（岸の低い川・運河・海）の水面はその潮位だけ上下し、岸の高い水（閘門や堰で保たれた水）は動きません。護岸はその水の満潮（平均水位 + 潮位表の最高の上がり幅）より 0.2 m 高く立ち、満潮の 0.3 m 上までが濡れた色です。`inspect` に `"water":true` を付けると、半径 `radius` の中の最寄りの水の `point`・`distanceM`・平均水位 `levelM`・潮の受け方 `tidal`（1 か 0）・満潮 `highM`・今の水面 `surfaceM`（`levelM + tidal × tideM`）を返します（無ければ `null`）。ctest の `tide-api` は同梱の地図で（出発地の近くに水が無いので値の検査は飛ばす）、`just check-mac-tide` は保存済みの地図で水面の高さを検査し、続けて芝の古川の水際を +0.9 m と −1.2 m で撮って、水面が画面上で護岸を上下すること（水際の矩形の青 − 赤）を画素で検査します。[tide.jsonl](tests/tide.jsonl)、[tide-capture.jsonl](tests/tide-capture.jsonl)、[knowledge](../knowledge/mac-tide.md)。
@@ -252,7 +252,9 @@ just check-mac-chiba
 
 `record-mac-chiba` / `check-mac-chiba` は千葉駅（出発地の 10 番目、`warp` の `start: 9`）から千葉県庁まで自動運転し、千葉駅前大通りの規制速度 40 km/h と道路名を確かめます（[chiba.jsonl](tests/chiba.jsonl)）。`check-mac-departures` の千葉駅もこの地図で走ります。
 
-`check-mac-weather` は銀座往復と市内 8 経路の出発時に天候を設定し、一般車と歩行者を有効にします。合格条件は各経路を 900 秒以内に完走し、接触・違反がなく、到着時に速さが 0.01 m/s 以下、横断歩道から 2.25 m 以上離れていることです。各回の入力と応答は `.qa/mac/weather/` に残ります。地図の保存先を変えた場合は `just check-mac-weather 保存先` で指定できます。
+`record-mac-routes` / `check-mac-routes` の 9 本目は、日本橋浜町の路線バス等専用通行帯（7:00〜9:30）を 7:46（月曜）に自動運転で通る走行です（b10）。到着 9 件・違反 0 に加えて、自動運転の経路のどれかが専用通行帯を避けた（`route_planned` の `busHeldM > 0`）ことを確かめます。この走行の地図は 8 経路の範囲の外にあるので、初めて使う保存先では先に `just record-mac-routes 保存先` で録ってください（録っていないと `warp` が「Incomplete --tiles snapshot」で失敗し、`check-mac-routes` と `check-mac-weather` が落ちます）。
+
+`check-mac-weather` は銀座往復と市内 9 経路の出発時に天候を設定し、一般車と歩行者を有効にします。合格条件は各経路を 900 秒以内に完走し、接触・違反がなく、到着時に速さが 0.01 m/s 以下、横断歩道から 2.25 m 以上離れていることです。各回の入力と応答は `.qa/mac/weather/` に残ります。地図の保存先を変えた場合は `just check-mac-weather 保存先` で指定できます。
 
 自動運転では経路の終端で減速し、停車してから到着を判定します。時間制限のあるミッションでは目的地まで 22 m 未満、時間制限のない案内では 180 m 未満で到着です。先に進める道が見つからないときや、地図更新のたびに同じ区間を周回してしまうときは、車を止めて到着には数えません。自動運転を入れ直すと、それまでに通った区間の履歴を消して再探索します。
 

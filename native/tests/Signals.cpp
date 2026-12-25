@@ -3929,6 +3929,755 @@ void checkTurnSpanOrder(const Catalog& catalog) {
             "right, left and right within 50 m are driven to the goal booked for no 合図");
 }
 
+// A two-way avenue of two lanes each way north from z = -400, with side streets at z = 200 (avenueWithTurn),
+// whose approach carries `code` at `time` for the way north (`sign` 1) or south (-1) alone.
+City busAvenue(int code, RuleTime time = {}, int sign = 1) {
+    auto city = avenueWithTurn(2);
+    for (auto& road : city.graph.roads) {
+        const bool isApproach =
+            std::abs(road.a.x) < 1 && std::abs(road.b.x) < 1 && std::min(road.a.z, road.b.z) < 0;
+        if (isApproach)
+            road.addSection(code, time, dot(road.direction(), {0, 1}) > 0 ? sign : -sign);
+    }
+    return city;
+}
+// 7:46, within the 7:00–9:30 rows of rushHour.
+constexpr float rushHourAt = 7 + 46.f / 60;
+// The left turn off the avenue north (the side street to the east, as checkLaneUse's).
+const Point eastbound{150, 200 - 1.75f};
+
+// busLane.ts: 通行帯違反 in the leftmost lane of a 路線バス等専用通行帯 in force, judged by hand.
+void checkBusLane(const Catalog& catalog) {
+    // By hand in `lane` of the avenue north from `fromZ` at `kmh` for `seconds`, at `hour`, following a
+    // route to `goal` if any: the 専用通行帯 tickets booked.
+    const auto drive = [&](const City& city, int lane, float hour, float fromZ, float kmh, float seconds,
+                           std::optional<Point> goal = std::nullopt) {
+        Game g(catalog, city);
+        prepare(g);
+        g.prefs.clock = hour;
+        const auto& road = roadAt(city, {0, fromZ + 1});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float metres = kmh / 3.6f * seconds;
+        Route path;
+        for (int metre = 0; float(metre) < metres + 20; ++metre)
+            path.append({road.laneOffset(north, lane), fromZ + float(metre)});
+        g.driver.car.p = path.path.front();
+        g.driver.car.yaw = yawOf({0, 1});
+        if (goal)
+            g.guideTo({*goal, "終点", "point", ""});
+        driveAlong(g, path, 0, metres, kmh, noIndicator);
+        return countKind(g, law::Kind::busLane);
+    };
+    const auto rush = busAvenue(rules::busLaneCode, rushHour);
+    require(drive(rush, 0, rushHourAt, -300, 20, 4) == 1,
+            "4 s at 20 km/h in the leftmost lane of a 7:00–9:30 専用通行帯 at 7:46 is one 通行帯違反");
+    require(drive(rush, 0, rushHourAt, -300, 20, 2.8f) == 0, "under BUS_LANE_HELD_MS it is none");
+    require(drive(rush, 1, rushHourAt, -300, 20, 4) == 0, "in the lane next to it it is none");
+    require(drive(rush, 0, 10, -300, 20, 4) == 0, "at 10:00, out of its hours, it is none");
+    require(drive(rush, 0, rushHourAt, -300, 9.5f, 6) == 0, "at 10 km/h or less it is none");
+    // 22 m at 20 km/h ending 7 m short of the junction at z = 200, the end of the avenue's first street.
+    require(drive(rush, 0, rushHourAt, 200 - law::busJunctionM + 1, 20, 4) == 0,
+            "within JUNCTION_M of the end of the street (the chain, not the piece under the car) it is none");
+    // 18.9 m from 49.5 m before the route's left turn, ending 30.6 m before it: off the junction's reach.
+    require(drive(rush, 0, rushHourAt, 200 - law::busLeftTurnPrepM + .5f, 20, 3.4f, eastbound) == 0,
+            "within LEFT_TURN_PREP_M of the route's left turn the leftmost lane is 左折の準備, none");
+    require(drive(rush, 0, rushHourAt, 200 - law::busLeftTurnPrepM + .5f, 20, 3.4f) == 1,
+            "the same metres with no left turn ahead are one");
+    require(drive(rush, 0, rushHourAt, 200 - law::busLeftTurnPrepM + .5f, 20, 3.4f, westbound(-150)) == 1,
+            "and with a right turn ahead, one: only a turn to the left is 左折の準備");
+    {
+        // The avenue's approach cut into pieces of 19.5 m (as this build cuts streets at bends): mid-street,
+        // every piece's own end is within JUNCTION_M, the street's (the chain's) is not.
+        auto roads = pieces({0, -400}, {0, 200}, 2 * 7 + .55f, 2, 19.5f, 50);
+        for (auto& road : roads)
+            road.addSection(rules::busLaneCode, rushHour, dot(road.direction(), {0, 1}) > 0 ? 1 : -1);
+        roads.push_back(street({0, 200}, {0, 400}, 2 * 7 + .55f, 2, 50));
+        roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+        roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+        const auto cut = network(roads);
+        require(drive(cut, 0, rushHourAt, -300, 20, 4) == 1,
+                "on a street of short pieces, 4 s in the leftmost lane mid-street is one: the end within "
+                "JUNCTION_M "
+                "is the street's, not the piece's");
+    }
+    require(drive(busAvenue(rules::busLaneCode, rushHour, -1), 0, rushHourAt, -300, 20, 4) == 0,
+            "a one-sided row that covers the way south does not hold for the way north");
+    {
+        // A street of one lane each way under the row all day: busLane.ts judges none.
+        auto narrow = street({0, -400}, {0, 400}, 7, 1, 50);
+        narrow.addSection(rules::busLaneCode);
+        const auto city = network({narrow});
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, northAt(1.75f, -300, -100), 0, 100, 20, noIndicator);
+        require(countKind(g, law::Kind::busLane) == 0, "on a street of one lane each way it is none");
+    }
+}
+
+// busPriority.ts: 路線バス等優先通行帯違反, a bus coming up behind in the leftmost lane, judged by hand.
+void checkBusPriority(const Catalog& catalog) {
+    // 20 km/h north in `lane` of the avenue at 7:46 for `seconds`, a bus (if any) `behind` metres back in the
+    // line `busLane` going as fast.
+    const auto drive = [&](int lane, float seconds, std::optional<int> busLane, float behind = 20) {
+        const auto city = busAvenue(rules::busPriorityCode, rushHour);
+        Game g(catalog, city);
+        prepare(g);
+        g.prefs.clock = rushHourAt;
+        const auto& road = roadAt(city, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float x = road.laneOffset(north, lane);
+        const float v = 20 / 3.6f;
+        const auto at = [&](float t) { return Point{x, -300 + v * t}; };
+        auto bus = northbound(7, road.laneOffset(north, busLane.value_or(0)), -300 - behind, 20);
+        bus.pose.model = "bus";
+        if (busLane)
+            passBy(g, at, bus, seconds);
+        else
+            driveAlong(g, northAt(x, -300, 0), 0, v * seconds, 20, noIndicator);
+        return countKind(g, law::Kind::busPriority);
+    };
+    require(drive(0, 6, 0) == 1,
+            "6 s in the leftmost lane of a 優先通行帯 at 7:46 with a bus 20 m behind in its line is one");
+    require(drive(0, 4.5f, 0) == 0, "within MOVE_OUT_MS it is none");
+    require(drive(0, 6, std::nullopt) == 0, "with no bus behind it is none");
+    require(drive(0, 6, 1) == 0, "with the bus in the lane next to it (3.5 m across) it is none");
+    require(drive(0, 6, 0, law::busBehindM + 5) == 0,
+            "with the bus further back than BUS_BEHIND_M it is none");
+    require(drive(1, 6, 1) == 0, "in the lane next to it with a bus behind it is none");
+    {
+        // The same bus 20 m behind, a moving truck of another model: no 路線バス等.
+        const auto city = busAvenue(rules::busPriorityCode, rushHour);
+        Game g(catalog, city);
+        prepare(g);
+        g.prefs.clock = rushHourAt;
+        const auto& road = roadAt(city, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const float x = road.laneOffset(north, 0);
+        auto truck = northbound(7, x, -320, 20);
+        truck.pose.model = "truck10t";
+        passBy(g, [&](float t) { return Point{x, -300 + 20 / 3.6f * t}; }, truck, 6);
+        require(countKind(g, law::Kind::busPriority) == 0, "behind a truck it is none: only a bus counts");
+    }
+}
+
+// Why the autopilot keeps out of a 優先通行帯 from the start rather than leaving it for a bus behind: the
+// 合図 SIGNAL_LEAD before moving across and half a lane's move at LANE_SLOPE (where the lane counted turns
+// over) do not fit in MOVE_OUT_MS at the speeds of a street.
+void checkBusPriorityMoveOut() {
+    constexpr float laneWidth = 3.25f;
+    const auto moveOutS = [&](float kmh) {
+        return law::signalLeadS + laneWidth * .5f / law::laneSlope / (kmh / 3.6f);
+    };
+    require(moveOutS(20) > law::busMoveOutMs / 1000 &&
+                moveOutS(law::busPriorityMinKmh + 1) > law::busMoveOutMs / 1000,
+            "at 20 km/h (and just over BUS_PRIORITY_MIN_KMH) a 3 s 合図 and half a 3.25 m lane at LANE_SLOPE "
+            "take "
+            "longer than MOVE_OUT_MS: moving out once a bus is behind would be booked");
+    require(moveOutS(30) < law::busMoveOutMs / 1000, "only from about 29 km/h on would it fit");
+}
+
+// The lane each metre of `route` lies in along the avenue's approach north, by z (south of z = 180).
+float laneOnApproach(const City& city, const Route& route, float z) {
+    const float s = route.project({route.sample(0).x, z});
+    const Point p = route.sample(s);
+    const auto m = city.graph.locate(p, 15, {0, 1});
+    const auto& road = city.graph.roads[m.step.edge];
+    return laneAtSide(road, m.step.sign, m.side);
+}
+
+// planLanes with `busLanesAt`: lane 1 along a bus lane in force, the leftmost within LEFT_TURN_PREP_M of a
+// left turn; without, or out of its hours, as drivePath.ts plans it.
+void checkBusLanePlan() {
+    const auto rush = busAvenue(rules::busLaneCode, rushHour);
+    const auto& road = roadAt(rush, {0, -299});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const Point start{road.laneOffset(north, 0), -350};
+    const Point ahead{road.laneOffset(north, 0), 350};
+    const RuleClock at{466, 1};
+    const auto plan = [&](const City& city, Point goal, std::optional<RuleClock> clock) {
+        return city.graph.plan(start, {0, 1}, goal, 0, 0, {}, RouteLanes{true, {}, clock});
+    };
+    const auto kept = plan(rush, ahead, at);
+    require(std::abs(laneOnApproach(rush, kept, -200) - 1) < .01f &&
+                std::abs(laneOnApproach(rush, kept, 150) - 1) < .01f,
+            "the autopilot's plan keeps lane 1 along a 専用通行帯 in force, through to the junction it goes "
+            "straight "
+            "over");
+    const bool isHeld = std::any_of(kept.busHeld.begin(), kept.busHeld.end(),
+                                    [&](const RoadSpan& span) { return span.to - span.from > 300; });
+    require(isHeld, "and lists those pieces for the 通行帯違反 check (Route::busHeld)");
+    require(std::abs(laneOnApproach(rush, plan(rush, ahead, std::nullopt), -200)) < .01f,
+            "a plan without the clock (by hand, the traffic, the police) keeps the leftmost lane as "
+            "drivePath.ts");
+    require(std::abs(laneOnApproach(rush, plan(rush, ahead, RuleClock{600, 1}), -200)) < .01f,
+            "out of the row's hours the plan keeps the leftmost lane");
+    const auto left = plan(rush, eastbound, at);
+    // From LEFT_TURN_PREP_M it moves across at LANE_SLOPE (35 m for a 3.5 m lane), counted in the leftmost
+    // lane halfway: 32.5 m before the junction, within JUNCTION_M soon after.
+    require(std::abs(laneOnApproach(rush, left, -200) - 1) < .01f &&
+                laneOnApproach(rush, left, 200 - law::busJunctionM) < .5f,
+            "before a left turn it keeps lane 1 until LEFT_TURN_PREP_M and is counted in the leftmost by "
+            "JUNCTION_M "
+            "before the junction");
+    require(std::abs(laneOnApproach(rush, left, 200 - law::busLeftTurnPrepM - 2) - 1) < .01f,
+            "and does not leave lane 1 before LEFT_TURN_PREP_M");
+    require(std::abs(laneOnApproach(rush, plan(busAvenue(rules::busPriorityCode), ahead, at), -200) - 1) <
+                .01f,
+            "along a 優先通行帯 in force it keeps lane 1 too");
+    {
+        // Guidance::planDrive's fallback in the leftmost lanes (RouteLanes::leftmostTo), walled on the first
+        // step, turning right at the junction: the leftmost lane everywhere but along the bus lane.
+        const auto right = plan(rush, westbound(-150), at);
+        require(!right.steps.empty(), "the test route turning right can be planned");
+        const auto fallback = rush.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {},
+                                              RouteLanes{true, right.steps.front(), at});
+        require(std::abs(laneOnApproach(rush, fallback, -200) - 1) < .01f && !fallback.busHeld.empty(),
+                "the fallback in the leftmost lanes keeps lane 1 along a 専用通行帯 in force too");
+        const auto plain =
+            rush.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {}, RouteLanes{true, right.steps.front()});
+        require(std::abs(laneOnApproach(rush, plain, -200)) < .01f,
+                "and without the clock it is the leftmost lane, as before");
+    }
+}
+
+// The autopilot along a bus lane in force: it keeps out of the leftmost lane, signals before it moves
+// across, and is booked for nothing, the 通行帯違反 of the right lane over 20 s included.
+void checkPilotBusLane(const Catalog& catalog) {
+    const auto rush = busAvenue(rules::busLaneCode, rushHour);
+    const auto& road = roadAt(rush, {0, -299});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const Point start{road.laneOffset(north, 0), -380};
+    {
+        Game g(catalog, rush);
+        g.prefs.clock = rushHourAt;
+        const Point goal{road.laneOffset(north, 0), 380};
+        const auto trace = pilotTo(g, start, {0, 1}, goal, 120);
+        // The lane the car is in each tick, and the first tick it is counted in lane 1.
+        const auto laneOf = [&](Point p) {
+            return laneAtSide(road, north, dot(p - road.start(north), left(road.direction(north))));
+        };
+        size_t crossed = 0;
+        while (crossed < trace.at.size() && laneOf(trace.at[crossed]) < .5f)
+            ++crossed;
+        bool signalled = crossed < trace.at.size();
+        const auto lead = size_t(law::signalLeadS * Game::frequency);
+        for (size_t i = crossed > lead ? crossed - lead : 0; signalled && i <= crossed; ++i)
+            signalled &= trace.signal[i] == 1;
+        require(signalled,
+                "setting off in the leftmost lane of a 専用通行帯, the pilot shows the right indicator for "
+                "SIGNAL_LEAD before it is counted in lane 1");
+        bool inLaneOne = true;
+        for (const Point p : trace.at) {
+            const bool isAlong = p.z > -250 && p.z < 150;
+            if (isAlong)
+                inLaneOne &= std::abs(laneOf(p) - 1) < .3f;
+        }
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(inLaneOne && arrived && g.tickets.empty(), "the pilot drives 400 m of the 専用通行帯 street "
+                                                           "in lane 1 at 7:46 and is booked for nothing (専用"
+                                                           "通行帯, 通行帯違反 of the right lane, 合図)");
+    }
+    {
+        Game g(catalog, rush);
+        g.prefs.clock = rushHourAt;
+        const auto trace = pilotTo(g, start, {0, 1}, eastbound, 120);
+        const bool arrived = distance(trace.at.back(), eastbound) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(),
+                "turning left off it, the pilot moves back into the leftmost lane before the junction and is "
+                "booked for nothing");
+    }
+    {
+        // Into the avenue south from the side street to the west, turning left onto its way south, which
+        // carries the row: the curve ends in lane 1.
+        const auto south = busAvenue(rules::busLaneCode, rushHour, -1);
+        Game g(catalog, south);
+        g.prefs.clock = rushHourAt;
+        const auto& avenue = roadAt(south, {0, -299});
+        const int way = dot(avenue.direction(), {0, -1}) > 0 ? 1 : -1;
+        const Point goal{avenue.laneOffset(way, 0), -350};
+        const auto trace = pilotTo(g, {-150, 200 - 1.75f}, {1, 0}, goal, 120);
+        bool inLaneOne = true;
+        for (const Point p : trace.at) {
+            const bool isAlong = p.z > -300 && p.z < 160;
+            if (isAlong)
+                inLaneOne &= std::abs(laneAtSide(avenue, way,
+                                                 dot(p - avenue.start(way), left(avenue.direction(way)))) -
+                                      1) < .3f;
+        }
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        require(inLaneOne && arrived && g.tickets.empty(),
+                "turning left onto a 専用通行帯 street, the pilot's curve ends in lane 1, and it is booked "
+                "for nothing");
+    }
+    // Setting off from the kerb of `city` at 7:46 behind a car `gap` m ahead (centre to centre) in the
+    // leftmost lane, going `kmh` or pulling away from rest at `accel` m/s² (to 50 km/h), with a bus kept
+    // `busGap` m behind the car on the leftmost lane's line if any: the tickets of `kind`, the longest the
+    // condition of the rule `kind` held, and whether it got 200 m on (past where it has moved across) still
+    // driving, booked for nothing and with no accident. The bus keeps to the leftmost lane's line, not the
+    // car's: the rule stops counting it once the car is across in lane 1.
+    const auto behind = [&](const City& city, law::Kind kind, float gap, float kmh, float accel,
+                            std::optional<float> busGap = std::nullopt) {
+        Game g(catalog, city);
+        prepare(g);
+        g.prefs.clock = rushHourAt;
+        g.reset(start, {0, 1});
+        g.setScreen(Screen::Road);
+        g.guideTo({{road.laneOffset(north, 0), 380}, "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic, "the test route can be driven by the pilot");
+        auto lead = northbound(7, road.laneOffset(north, 0), start.z + gap, kmh);
+        lead.pose.model = "traffic";
+        g.traffic.cars = {lead};
+        if (busGap) {
+            auto bus = northbound(8, road.laneOffset(north, 0), start.z - *busGap, 0);
+            bus.pose.model = "bus";
+            g.traffic.cars.push_back(bus);
+        }
+        const bool isLane = kind == law::Kind::busLane;
+        float held = 0;
+        for (int tick = 0; tick < 90 * Game::frequency && g.automatic && g.position().z < start.z + 200;
+             ++tick) {
+            auto& car = g.traffic.cars.front();
+            car.speed = std::min(car.speed + accel * dt, 50 / 3.6f);
+            car.pose.p.z += car.speed * dt;
+            if (busGap) {
+                auto& bus = g.traffic.cars.back();
+                bus.pose.p.z = g.driver.car.p.z - *busGap;
+                bus.speed = g.driver.speed;
+            }
+            g.update(dt);
+            held = std::max(held, isLane ? g.busLaneHeld() : g.busPriorityHeld());
+        }
+        const bool clean = g.automatic && g.position().z >= start.z + 200 && g.tickets.empty() && !g.accident;
+        return std::tuple{countKind(g, kind), held, clean};
+    };
+    // The b10 review's cars: 10–16 km/h 8–12 m ahead and pulling away at 1–1.5 m/s² 12–14 m ahead held the
+    // condition 3.4–4.5 s and were booked before the pilot kept to BUS_LANE_MIN_KMH in the leftmost lane.
+    struct Lead {
+        float gap, kmh, accel;
+    };
+    for (const auto lead : {Lead{10, 10, 0}, Lead{8, 12, 0}, Lead{12, 11, 0}, Lead{8, 16, 0}, Lead{16, 6, 0},
+                            Lead{12, 0, 1.5f}, Lead{14, 0, 1}}) {
+        const auto [tickets, held, clean] = behind(rush, law::Kind::busLane, lead.gap, lead.kmh, lead.accel);
+        require(
+            tickets == 0 && held < .75f * law::busLaneHeldMs / 1000 && clean,
+            "setting off from the kerb of a 専用通行帯 behind a slow car, the pilot gets 200 m on booked for "
+            "nothing, with no accident, and the rule's condition holds under 3/4 of BUS_LANE_HELD_MS");
+    }
+    // The b10 review's third look: from the kerb of a 優先通行帯 behind a car at 7 km/h 10 m ahead, or one
+    // pulling away at 0.5 m/s², with a bus 10–18 m behind on the leftmost lane's line, the pilot was booked
+    // 5.4–5.5 s on, held to 7–10 km/h in the leftmost lane, before it kept to BUS_PRIORITY_MIN_KMH there.
+    const auto priority = busAvenue(rules::busPriorityCode);
+    for (const auto lead : {Lead{10, 7, 0}, Lead{10, 0, .5f}}) {
+        for (const float busGap : {10.f, 12.f, 18.f}) {
+            const auto [tickets, held, clean] =
+                behind(priority, law::Kind::busPriority, lead.gap, lead.kmh, lead.accel, busGap);
+            require(tickets == 0 && held < .75f * law::busMoveOutMs / 1000 && clean,
+                    "setting off from the kerb of a 優先通行帯 behind a slow car with a bus behind in the "
+                    "leftmost lane's line, the pilot gets 200 m on booked for nothing, with no accident, and "
+                    "the rule's condition holds under 3/4 of MOVE_OUT_MS");
+        }
+    }
+    // Both rows on the same way at 7:46: the bus lane's BUS_LANE_MIN_KMH alone still counts the car in the
+    // 優先通行帯 with a bus behind (over BUS_PRIORITY_MIN_KMH), so the slower of the two holds.
+    auto both = busAvenue(rules::busLaneCode, rushHour);
+    for (auto& r : both.graph.roads) {
+        const bool isApproach = std::abs(r.a.x) < 1 && std::abs(r.b.x) < 1 && std::min(r.a.z, r.b.z) < 0;
+        if (isApproach)
+            r.addSection(rules::busPriorityCode, rushHour, dot(r.direction(), {0, 1}) > 0 ? 1 : -1);
+    }
+    for (const auto kind : {law::Kind::busPriority, law::Kind::busLane}) {
+        const auto [tickets, held, clean] = behind(both, kind, 10, 7, 0, 12);
+        require(tickets == 0 && clean, "where a 専用通行帯 and a 優先通行帯 hold on the same way, setting "
+                                       "off from the kerb behind a slow "
+                                       "car with a bus behind, the pilot gets 200 m on booked for neither");
+    }
+    {
+        // A 優先通行帯 all day with a bus kept 20 m behind the car in the leftmost lane's line.
+        Game g(catalog, priority);
+        prepare(g);
+        g.reset(start, {0, 1});
+        g.setScreen(Screen::Road);
+        const Point goal{road.laneOffset(north, 0), 380};
+        g.guideTo({goal, "終点", "point", ""});
+        g.action(Action::Pilot);
+        require(g.automatic, "the test route can be driven by the pilot");
+        auto bus = northbound(7, road.laneOffset(north, 0), -400, 0);
+        bus.pose.model = "bus";
+        g.traffic.cars = {bus};
+        for (int tick = 0; tick < 120 * Game::frequency && g.automatic; ++tick) {
+            g.traffic.cars.front().pose.p = {road.laneOffset(north, 0), g.driver.car.p.z - 20};
+            g.update(dt);
+        }
+        const bool arrived = distance(g.driver.car.p, goal) < Route::arrivalRadius;
+        require(arrived && g.tickets.empty(), "along a 優先通行帯 with a bus behind in the leftmost lane's "
+                                              "line, the pilot is booked for nothing");
+    }
+}
+
+// The lane `p` lies in on `road` going the way `sign`.
+float laneAtPoint(const Road& road, int sign, Point p) {
+    return laneAtSide(road, sign, dot(p - road.start(sign), left(road.direction(sign))));
+}
+// The avenue south of checkPilotBusLane's turn onto it, cut into pieces of 19.5 m as the surveys cut theirs,
+// the row 1112 all day for the way south, the pieces whose middle lies `from` to `to` metres past the
+// junction at z = 200 marked 進路変更禁止.
+City busAvenueYellowPast(float from, float to) {
+    const float width = 2 * 7 + .55f;
+    auto roads = pieces({0, -400}, {0, 200}, width, 2, 19.5f, 50);
+    for (auto& road : roads) {
+        road.addSection(rules::busLaneCode, {}, dot(road.direction(), {0, -1}) > 0 ? 1 : -1);
+        const float past = 200 - (road.a.z + road.b.z) / 2;
+        road.noChange = past > from && past < to;
+    }
+    roads.push_back(street({0, 200}, {0, 400}, width, 2, 50));
+    roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+    roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+    return network(roads);
+}
+
+// Yellow lane lines (進路変更禁止) where a bus lane in force holds: the autopilot reaches lane 1 without
+// crossing them, or plans round where it cannot, and is booked for neither.
+void checkPilotBusLaneYellow(const Catalog& catalog) {
+    // Turned left onto the avenue south with yellow lines `from`..`to` m past the junction (国道246
+    // 大橋二丁目: 26 m of them just past a left turn): the pilot's lanes along the stretch, and its tickets.
+    for (const auto& [from, to] : std::vector<std::pair<float, float>>{{0, 40}, {40, 80}, {1e9f, 1e9f}}) {
+        const auto city = busAvenueYellowPast(from, to);
+        Game g(catalog, city);
+        const auto& avenue = roadAt(city, {0, -299});
+        const int way = dot(avenue.direction(), {0, -1}) > 0 ? 1 : -1;
+        const Point goal{avenue.laneOffset(way, 0), -350};
+        const auto trace = pilotTo(g, {-150, 200 - 1.75f}, {1, 0}, goal, 150);
+        bool inLaneOne = true;
+        for (const Point p : trace.at) {
+            const float past = 200 - p.z;
+            const bool isAlong = std::abs(p.x) < 8 && past > law::turnJudgedM && past < 500;
+            if (isAlong)
+                inLaneOne &= std::abs(laneAtPoint(roadAt(city, {0, p.z}), way, p) - 1) < .3f;
+        }
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        const auto what =
+            "turned left onto a 専用通行帯 street with yellow lane lines " + std::to_string(int(from)) +
+            ".." + std::to_string(int(to)) +
+            " m past the junction, the pilot's curve ends in lane 1 and it keeps it along them, "
+            "booked for nothing (専用通行帯, 進路変更禁止)";
+        require(inLaneOne && arrived && g.tickets.empty(), what.c_str());
+    }
+    {
+        // A street heading south that jogs 13 m east into a one-way avenue of five lanes south
+        // (北区王子三丁目): a left turn of 67° at the node, straight on to the 合図 check, which watches the
+        // junction from TURN_WATCH_M back.
+        auto roads = pieces({0, 200}, {0, -400}, 17.25f, 5, 19.5f, 50);
+        roads.push_back(street({0, 400}, {0, 200}, 17.25f, 5, 50));
+        for (auto& road : roads) {
+            road.backward = 0;
+            road.addSection(rules::busLaneCode);
+            road.noChange = road.a.z <= 200 && 200 - (road.a.z + road.b.z) / 2 < 40;
+        }
+        roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+        roads.push_back(street({-12, 400}, {-12, 205}, 7, 1));
+        roads.push_back(street({-12, 205}, {0, 200}, 7, 1));
+        const auto city = network(roads);
+        Game g(catalog, city);
+        const auto& avenue = roadAt(city, {0, -299});
+        const Point goal{avenue.laneOffset(1, 0), -350};
+        const auto& approach = roadAt(city, {-12, 350});
+        const int south = dot(approach.direction(), {0, -1}) > 0 ? 1 : -1;
+        const auto trace = pilotTo(g, {-12 + approach.laneOffset(south, 0), 380}, {0, -1}, goal, 150);
+        bool reached = false;
+        for (const Point p : trace.at)
+            reached |= std::abs(p.x) < 8 && p.z < 100;
+        require(reached && countKind(g, law::Kind::laneChange) == 0,
+                "jogged into a 専用通行帯 street whose yellow lines start at the junction, the pilot's curve "
+                "does "
+                "not move across them where the turn is not judged (the kerb lane: no 進路変更禁止)");
+    }
+    // A street of one lane each way that goes straight on as a one-way carriageway of two lanes with yellow
+    // lane lines under 1112 all day (上馬四丁目): its lane 1 lies over none of the street's lanes, so the
+    // move into it would cross the lines, and its leftmost is the bus lane. With `detour`, a way round to
+    // the west.
+    const auto narrowInto = [&](bool yellow, bool bus, bool detour) {
+        vector<Road> roads;
+        roads.push_back(street({0, -400}, {0, -300}, 7.5f, 1, 50));
+        roads.push_back(street({0, -300}, {0, -100}, 7.5f, 1, 50));
+        auto oneWay = pieces({0, -100}, {0, 300}, 7.5f, 2, 19.5f, 50);
+        for (auto& road : oneWay) {
+            road.backward = 0;
+            road.noChange = yellow;
+            if (bus)
+                road.addSection(rules::busLaneCode);
+        }
+        roads.insert(roads.end(), oneWay.begin(), oneWay.end());
+        roads.push_back(street({0, 300}, {0, 400}, 7.5f, 1, 50));
+        if (detour) {
+            roads.push_back(street({0, -300}, {-100, -300}, 7, 1));
+            roads.push_back(street({-100, -300}, {-100, 300}, 7, 1));
+            roads.push_back(street({-100, 300}, {0, 300}, 7, 1));
+        }
+        return network(roads);
+    };
+    const auto driveNarrow = [&](const City& city, float seconds = 150) {
+        auto g = std::make_unique<Game>(catalog, city);
+        const auto& first = roadAt(city, {0, -350});
+        const int north = dot(first.direction(), {0, 1}) > 0 ? 1 : -1;
+        const auto& last = roadAt(city, {0, 350});
+        const int lastNorth = dot(last.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point goal{last.laneOffset(lastNorth, 0), 360};
+        const auto trace = pilotTo(*g, {first.laneOffset(north, 0), -380}, {0, 1}, goal, seconds);
+        const bool arrived = distance(trace.at.back(), goal) < Route::arrivalRadius;
+        bool alongOneWay = false;
+        for (const Point p : trace.at)
+            alongOneWay |= std::abs(p.x) < 5 && p.z > 0 && p.z < 250;
+        return std::tuple{std::move(g), arrived, alongOneWay};
+    };
+    {
+        const auto [g, arrived, alongOneWay] = driveNarrow(narrowInto(true, false, false));
+        require(arrived && alongOneWay && g->tickets.empty(),
+                "the one-way carriageway with yellow lines and no bus lane is driven in its leftmost lane, "
+                "booked for nothing");
+    }
+    {
+        const auto [g, arrived, alongOneWay] = driveNarrow(narrowInto(false, true, false));
+        require(
+            arrived && alongOneWay && g->tickets.empty(),
+            "with the bus lane and no yellow lines the pilot moves into lane 1 past the joint, booked for "
+            "nothing");
+    }
+    {
+        const auto [g, arrived, alongOneWay] = driveNarrow(narrowInto(true, true, true));
+        require(arrived && !alongOneWay && g->tickets.empty(),
+                "with both, the move into lane 1 across the lines is planned round: the pilot takes the way "
+                "round and is booked for nothing");
+    }
+    {
+        // No way round: the route stands, its joint still blocked, in the leftmost lane (the Web's lane):
+        // never across the yellow line, and kept to BUS_LANE_MIN_KMH along the 400 m the bus lane counts it.
+        const auto [g, arrived, alongOneWay] = driveNarrow(narrowInto(true, true, false), 240);
+        require(
+            arrived && alongOneWay && g->tickets.empty(),
+            "with both and no way round, the pilot keeps the leftmost lane, does not cross the yellow line "
+            "and keeps slow enough there for the bus lane not to count it, booked for nothing");
+    }
+    {
+        // Guidance::planDrive's fallback in the leftmost lanes along a bus avenue north with yellow lines
+        // over z 0..60 and a right turn at z = 200, driven by hand along it with no indicator.
+        auto roads = pieces({0, -400}, {0, 200}, 2 * 7 + .55f, 2, 19.5f, 50);
+        for (auto& road : roads) {
+            road.addSection(rules::busLaneCode, {}, dot(road.direction(), {0, 1}) > 0 ? 1 : -1);
+            const float mid = (road.a.z + road.b.z) / 2;
+            road.noChange = mid > 0 && mid < 60;
+        }
+        roads.push_back(street({0, 200}, {0, 400}, 2 * 7 + .55f, 2, 50));
+        roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+        roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+        const auto city = network(roads);
+        const auto& road = roadAt(city, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        const Point start{road.laneOffset(north, 0), -350};
+        const RuleClock at{466, 1};
+        const auto right =
+            city.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {}, RouteLanes{true, {}, at});
+        const auto fallback = city.graph.plan(start, {0, 1}, westbound(-150), 0, 0, {},
+                                              RouteLanes{true, right.steps.front(), at});
+        bool kept = true;
+        for (int z = -20; z <= 80; z += 5)
+            kept &= std::abs(laneOnApproach(city, fallback, float(z)) - 1) < .01f;
+        require(kept, "the fallback enters yellow lines in lane 1 off the bus lane and keeps lane 1 along "
+                      "them: it neither crosses them nor moves into the bus lane");
+        Game g(catalog, city);
+        prepare(g);
+        driveAlong(g, fallback, 0, 480, 40, noIndicator);
+        require(countKind(g, law::Kind::laneChange) == 0 && countKind(g, law::Kind::busLane) == 0,
+                "driven along it, it is booked for neither 進路変更禁止 nor 専用通行帯");
+    }
+}
+
+// The autopilot turning left off a 優先通行帯 in force whose pieces are 25 m and 18 m wide by turns, each 25
+// m long, the narrow pieces' kerb lane lying over the wide pieces' lane 1 (築地六丁目, edge 4324 into 4325,
+// check-mac-trips 137 and 139 from the second departure at 7:46): its move back for 左折の準備 crosses no
+// lane line twice at a joint, and it is booked for nothing, 合図 included.
+void checkPilotBusLaneJoints(const Catalog& catalog) {
+    // Three lanes each way on both: 3.5 m lanes on the wide pieces (their lane 0/1 line 7.0 m left of the
+    // axis), 2.7 m on the narrow (lane 0 6.75 m left, lane 1 4.05 m), so lane 1 goes on into lane 1 by
+    // where it lies and the narrow kerb lane starts over the wide lane 1.
+    vector<Road> roads;
+    for (int k = 0; k < 24; ++k) {
+        const bool isNarrow = k % 2 == 1;
+        roads.push_back(
+            street({0, -400 + 25.f * float(k)}, {0, -375 + 25.f * float(k)}, isNarrow ? 18 : 25, 3, 50));
+        if (isNarrow)
+            roads.back().paintWidth = 2.7f;
+        roads.back().addSection(rules::busPriorityCode, rushHour, 1);
+    }
+    roads.push_back(street({0, 200}, {0, 400}, 18, 3, 50));
+    roads.back().paintWidth = 2.7f;
+    roads.push_back(street({0, 200}, {-200, 200}, 7, 1));
+    roads.push_back(street({0, 200}, {200, 200}, 7, 1));
+    const auto city = network(roads);
+    const auto& wide = roadAt(city, {0, 162});
+    const auto& narrow = roadAt(city, {0, 188});
+    require(wide.width > 24 && narrow.width < 19,
+            "the last two pieces before the junction are wide and narrow");
+    const float kerbOver = narrow.laneOffset(1, 0);
+    require(laneAtSide(wide, 1, kerbOver) > .5f && laneAtSide(narrow, 1, wide.laneOffset(1, 1)) > .5f,
+            "the narrow kerb lane starts over the wide lane 1, and the wide lane 1 goes on over the narrow "
+            "lane 1");
+    Game g(catalog, city);
+    g.prefs.clock = rushHourAt;
+    const auto trace = pilotTo(g, {wide.laneOffset(1, 0), -380}, {0, 1}, eastbound, 120);
+    const bool arrived = distance(trace.at.back(), eastbound) < Route::arrivalRadius;
+    require(arrived && g.tickets.empty(),
+            "turning left off it at 7:46, the pilot moves back for 左折の準備 across no line twice and is "
+            "booked for nothing (合図, 優先通行帯)");
+}
+
+// The autopilot with no destination (Graph::follow) along a bus lane in force keeps lane 1 too (decision 1
+// makes no exception for it), and the exemption of that lane from 通行帯違反 ends when the pilot is let go.
+void checkPilotBusLaneFollow(const Catalog& catalog) {
+    {
+        auto city = avenueWithTurn(2);
+        for (auto& road : city.graph.roads)
+            road.addSection(rules::busLaneCode);
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.traffic = {};
+        const auto& road = roadAt(city, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        g.reset({road.laneOffset(north, 0), -380}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.action(Action::Pilot);
+        require(g.automatic, "the pilot can set off with no destination");
+        bool inLaneOne = true;
+        for (int tick = 0; tick < 40 * Game::frequency && g.automatic; ++tick) {
+            g.update(dt);
+            const Point p = g.driver.car.p;
+            const bool isAlong = p.z > -250 && p.z < 150;
+            if (isAlong)
+                inLaneOne &= std::abs(laneAtPoint(road, north, p) - 1) < .3f;
+        }
+        require(g.automatic && inLaneOne && g.tickets.empty(),
+                "with no destination the pilot keeps lane 1 along a 専用通行帯 in force for 40 s, booked for "
+                "nothing (専用通行帯, 通行帯違反 of the right lane, 合図)");
+    }
+    // Let go once in lane 1, then 26 s by hand in it: the right lane of two judged as the Web judges it.
+    for (const bool piloted : {true, false}) {
+        const auto city = busAvenue(rules::busLaneCode);
+        Game g(catalog, city);
+        g.prefs.traffic = false;
+        g.traffic = {};
+        const auto& road = roadAt(city, {0, -299});
+        const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+        g.reset({road.laneOffset(north, 0), -380}, {0, 1});
+        g.setScreen(Screen::Road);
+        g.guideTo({Point{road.laneOffset(north, 0), 380}, "終点", "point", ""});
+        if (piloted) {
+            g.action(Action::Pilot);
+            for (int tick = 0; tick < 60 * Game::frequency && g.automatic && g.driver.car.p.z < -230; ++tick)
+                g.update(dt);
+            require(!g.guide.route.busHeld.empty(), "the pilot's route keeps out of the bus lane");
+            g.automatic = false;
+        }
+        Route path;
+        for (int metre = 0; metre < 300; ++metre)
+            path.append({road.laneOffset(north, 1), g.driver.car.p.z + float(metre)});
+        g.driver.belt = true;
+        driveAlong(g, path, 0, 260, 36, noIndicator);
+        const auto what =
+            std::string(piloted ? "let go by the pilot" : "never piloted") +
+            ", 26 s by hand in lane 1 beside the bus lane is one 通行帯違反: the pilot's exemption "
+            "(Route::busHeld) is the pilot's alone";
+        require(countKind(g, law::Kind::laneUse) == 1, what.c_str());
+    }
+}
+
+// The cases of busLane.ts and busPriority.ts the checks above leave out: a bus going the other way, the
+// speed floor, 左折の準備 on a 優先通行帯 (a slight left included), and the cooldown.
+void checkBusLaneEdges(const Catalog& catalog) {
+    const auto city = busAvenue(rules::busPriorityCode, rushHour);
+    const auto& road = roadAt(city, {0, -299});
+    const int north = dot(road.direction(), {0, 1}) > 0 ? 1 : -1;
+    const float x = road.laneOffset(north, 0);
+    // `kmh` north in the leftmost lane at 7:46 for `seconds`, a bus 20 m behind in its line going as fast and
+    // facing `busFacing`.
+    const auto behind = [&](float kmh, float seconds, Point busFacing) {
+        Game g(catalog, city);
+        prepare(g);
+        g.prefs.clock = rushHourAt;
+        auto bus = northbound(7, x, -320, kmh);
+        bus.pose.model = "bus";
+        bus.pose.yaw = yawOf(busFacing);
+        passBy(g, [&](float t) { return Point{x, -300 + kmh / 3.6f * t}; }, bus, seconds);
+        return countKind(g, law::Kind::busPriority);
+    };
+    require(behind(20, 6, {0, -1}) == 0, "a bus behind facing the other way (under BUS_SAME_WAY) is none");
+    require(behind(law::busPriorityMinKmh - .5f, 8, {0, 1}) == 0,
+            "at BUS_PRIORITY_MIN_KMH or less it is none");
+    require(behind(law::busPriorityMinKmh + 2, 8, {0, 1}) == 1,
+            "just over it, held past MOVE_OUT_MS, it is one");
+    // BusLaneLaw on its own with a route whose next turn is `turn` `ahead` metres on.
+    const auto withTurn = [&](Turn turn, float ahead) {
+        Route route;
+        RouteTurn next;
+        next.at = 100 + ahead;
+        next.judgedAt = next.at + law::turnJudgedM;
+        next.turn = turn;
+        route.turns = {next};
+        BusLaneLaw rule;
+        const vector<BusSeen> buses{{{x, -320}, {0, 1}}};
+        bool booked = false;
+        for (int tick = 0; tick < 7 * Game::frequency; ++tick) {
+            const Point p{x, -300};
+            const auto m = city.graph.locate(p, 15, {0, 1});
+            const BusLaneSample sample{m, p, {0, 1}, 20, float(tick) * dt, RuleClock{466, 1}, &route, 100};
+            booked |= rule.step(city.graph, sample, {buses.data(), buses.size()}).busPriority;
+        }
+        return booked;
+    };
+    require(!withTurn(Turn::Left, law::busLeftTurnPrepM - 5) &&
+                !withTurn(Turn::SlightLeft, law::busLeftTurnPrepM - 5),
+            "on a 優先通行帯 within LEFT_TURN_PREP_M of a left turn (or a slight left) the leftmost lane is "
+            "左折の準備: a bus behind books none");
+    require(withTurn(Turn::Right, law::busLeftTurnPrepM - 5) &&
+                withTurn(Turn::Left, law::busLeftTurnPrepM + 5),
+            "before a right turn, or a left turn past LEFT_TURN_PREP_M, it is one");
+    {
+        // 70 s along the leftmost lane of a 専用通行帯 all day: one at 3 s, the next once the cooldown is
+        // over.
+        const auto lane = busAvenue(rules::busLaneCode);
+        Game g(catalog, lane);
+        prepare(g);
+        driveAlong(g, northAt(x, -395, 0), 0, 20 / 3.6f * 70, 20, noIndicator);
+        const auto tickets = countKind(g, law::Kind::busLane);
+        require(tickets == 2,
+                "70 s in the leftmost lane of a 専用通行帯 is two 通行帯違反, BUS_LANE_COOLDOWN_MS "
+                "apart");
+    }
+    // 2.5 s along the leftmost lane of a 専用通行帯 all day at 20 km/h, `between`, then 2.5 s more: the
+    // 通行帯違反 booked.
+    const auto twice = [&](const std::function<void(Game&)>& between) {
+        const auto lane = busAvenue(rules::busLaneCode);
+        const auto path = northAt(x, -395, 0);
+        const float half = 20 / 3.6f * 2.5f;
+        Game g(catalog, lane);
+        prepare(g);
+        driveAlong(g, path, 0, half, 20, noIndicator);
+        require(g.busLaneHeld() > 2, "2.5 s in the leftmost lane holds the condition over 2 s");
+        between(g);
+        driveAlong(g, path, half, 2 * half, 20, noIndicator);
+        return countKind(g, law::Kind::busLane);
+    };
+    require(twice([](Game&) {}) == 1, "5 s in the leftmost lane in two halves with nothing between is one");
+    require(twice([&](Game& g) { g.reset({x, -395 + 20 / 3.6f * 2.5f}, {0, 1}); }) == 0,
+            "placed again on the road between the halves, the time held is forgotten: none");
+    require(twice([](Game& g) {
+                g.action(Action::NextDay);
+                g.action(Action::NextDay);
+                g.relocation.reset();
+                g.setScreen(Screen::Road);
+            }) == 0,
+            "on a new day between the halves, the time held the day before is forgotten: none");
+}
+
 void checkSignals(const Catalog& catalog) {
     checkTable();
     checkTurnClasses();
@@ -4001,4 +4750,13 @@ void checkSignals(const Catalog& catalog) {
     checkPilotLanePlan(catalog);
     checkPilotKeepsBehind(catalog);
     checkDividedCarriageways(catalog);
+    checkBusLane(catalog);
+    checkBusPriority(catalog);
+    checkBusPriorityMoveOut();
+    checkBusLanePlan();
+    checkPilotBusLane(catalog);
+    checkPilotBusLaneYellow(catalog);
+    checkPilotBusLaneJoints(catalog);
+    checkPilotBusLaneFollow(catalog);
+    checkBusLaneEdges(catalog);
 }
