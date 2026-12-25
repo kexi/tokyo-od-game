@@ -2583,6 +2583,48 @@ void checkStoryFlow(const Catalog& catalog) {
                 "past the last panel the stop ends and the day ends (1 日の終わり), once");
     }
 
+    // A story left to run out by itself comes to the same end, once: the day's for an arrest, the arrest
+    // screen for a ひき逃げ, caught at the stop or named after a getaway.
+    const auto runsOut = [&](Game& game) {
+        require(game.police.story.has_value(), "the fixture: a story told");
+        for (int tick = 0; tick < 120 * Game::frequency && game.police.story; ++tick)
+            game.update(dt);
+        const auto shown = game.screen;
+        run(game, 2);
+        require(!game.police.story && !game.police.stop && game.screen == shown,
+                "the story runs out, and the screen it opens stays");
+    };
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        atDispose(game, law::Kind::obstruction);
+        game.action(Action::Accept);
+        runsOut(game);
+        require(game.screen == Screen::DayEnd && log.rows("day_end").size() == 1 &&
+                    log.rows("arrest_shown").empty(),
+                "an arrest's story run out: 1 日の終わり, day_end once");
+    }
+    for (const bool later : {false, true}) {
+        const LogCapture log;
+        Game game(catalog, city);
+        if (later) {
+            gotAway(game, law::Kind::hitAndRun);
+            game.police.identifyNow();
+            run(game, .05f);
+        } else {
+            atDispose(game, law::Kind::hitAndRun);
+            game.action(Action::Accept);
+        }
+        runsOut(game);
+        require(game.screen == Screen::Arrest && game.arrestLater == later &&
+                    log.rows("arrest_shown").size() == 1 && log.rows("day_end").empty(),
+                "a ひき逃げ's story run out: the arrest screen, arrest_shown once and no day_end yet");
+        game.action(Action::Accept);
+        require(game.screen == Screen::DayEnd && log.rows("day_end").size() == 1, "then the day's end, once");
+        game.action(Action::NextDay);
+        require(game.screen == Screen::Title, "and the next day");
+    }
+
     // スキップ: the same case caught, the same points, the same end, as one read to the end.
     {
         const LogCapture log;

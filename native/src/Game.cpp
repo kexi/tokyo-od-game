@@ -468,11 +468,10 @@ void Game::departFrom(const Place& place, int startIndex, std::optional<atlas::L
     say(place.name + " から出発します");
 }
 string Game::openLink(const Link& link) {
-    // An accident report or the parking warden must be answered first, as with the keys.
+    // The parking warden must be answered first, as with the keys.
     const bool ticketHeld = screen == Screen::Ticket && ticketView.mustAccept;
     // The arrest screen is a modal of its button alone (main.ts counts arrestShown as enforcing).
-    const bool modal = screen == Screen::Report || screen == Screen::Parking || screen == Screen::Arrest ||
-                       dayEndOpen() || ticketHeld;
+    const bool modal = screen == Screen::Parking || screen == Screen::Arrest || dayEndOpen() || ticketHeld;
     if (modal) {
         say("いまはリンクを開けません", true);
         return "busy";
@@ -542,7 +541,24 @@ float Game::footHeight(Point p) const {
 }
 vector<Police::Siren> Game::sirens() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
-    return police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
+    auto heard = police.sirens(traffic, position(), heading(viewAngle()), velocity, seconds);
+    if (!accident)
+        return heard;
+    // The vehicles called to the accident sound on their way in, not once there (emergency.ts stopSiren).
+    for (const auto service : {Incident::Service::ambulance, Incident::Service::police}) {
+        const auto& vehicle = accident->responder(service);
+        if (!vehicle.coming())
+            continue;
+        const bool medical = service == Incident::Service::ambulance;
+        using namespace pursuit::rules;
+        const float speed = medical ? RESPONDER_SPEED_ambulance : RESPONDER_SPEED_police;
+        heard.push_back(tokyo::Police::sirenOf(
+            vehicle.pose.p, heading(vehicle.pose.yaw) * speed, seconds - vehicle.calledAt,
+            medical ? pursuit::SirenTone::ambulance : pursuit::SirenTone::police, position(),
+            heading(viewAngle()), velocity));
+    }
+    std::ranges::sort(heard, {}, &tokyo::Police::Siren::distance);
+    return heard;
 }
 std::optional<Police::Siren> Game::rotor() const {
     const Point velocity = walking ? Point{} : heading(driver.car.yaw) * driver.speed;
@@ -809,7 +825,14 @@ void Game::endDay() {
 }
 void Game::showArrest(bool later) {
     arrestLater = later;
+    // Home reached before the arrest asks for no 走行記録 any more: this screen's one button ends the day.
+    // Left up, the flag opened it over the arrest on the very tick (tick's policeDone): with the story over
+    // the police are done. Why not count the screen in Police::enforcing as main.ts does (arrestShown): the
+    // Web's button goes back to the road, where the flag still has a day to end; the Mac's ends the day
+    // itself.
+    dayEndDue = false;
     log("arrest_shown", {{"later", later}, {"points", record.points}});
+    stamp(stampRules::arrestWord, stampRules::hitAndRunWord, true);
     // The car stands as it is, as at the day's end: off the road screen the world is not stepped (the Web
     // freezes the vehicle).
     setScreen(Screen::Arrest);
@@ -957,7 +980,7 @@ void Game::nextDay() {
     patrol = {};
     leftCar = {};
     police.clear(traffic, "cleared");
-    accident.reset();
+    closeIncident();
     setScreen(Screen::Title);
     didMove = false;
     relocation = home;
@@ -1066,14 +1089,17 @@ void Game::action(Action a, int n) {
         case Screen::Parking:
             action(Appear);
             return;
-        case Screen::Report:
-            action(accident && !accident->medical ? Emergency : Police);
-            return;
         case Screen::Road:
-            if (walking)
+            // The story and the talk at the window first, then the accident's call not made yet, 119 before
+            // 110 (also on foot, before talking to someone).
+            if (police.primary(*this))
+                return;
+            if (accident && !accident->ambulance.called)
+                action(Emergency);
+            else if (accident && !accident->police.called)
+                action(Police);
+            else if (walking)
                 talk();
-            else
-                police.primary(*this);
             return;
         case Screen::StartMap:
         case Screen::WideMap:
@@ -1086,8 +1112,6 @@ void Game::action(Action a, int n) {
             return;
         }
     }
-    if (screen == Screen::Report && a != Emergency && a != Police)
-        return;
     if (screen == Screen::Parking && a != Pay && a != Appear)
         return;
     // 1 日の終わり is the Web's modal dialog: neither Esc nor the window losing focus leaves it. Its
@@ -1548,17 +1572,7 @@ void Game::action(Action a, int n) {
         break;
     case Emergency:
     case Police:
-        if (!accident)
-            break;
-        if (a == Emergency)
-            accident->medical = true;
-        else
-            accident->police = true;
-        if (accident->medical && accident->police) {
-            accident->wait = 12;
-            setScreen(Screen::Road);
-            say("通報を受理しました。救急車とパトカーが到着するまで停車します", true, 10);
-        }
+        callService(a == Emergency ? Incident::Service::ambulance : Incident::Service::police);
         break;
     case Pay:
     case Appear: {
@@ -1771,8 +1785,9 @@ void Game::taxi() {
     say("自動運転タクシー　" + mission->destination.name + " へ向かいます");
 }
 void Game::talk() {
-    const bool nearby = std::any_of(traffic.people.begin(), traffic.people.end(),
-                                    [&](const auto& who) { return distance(who.pose.p, foot) < 5.5f; });
+    const bool nearby = std::any_of(traffic.people.begin(), traffic.people.end(), [&](const auto& who) {
+        return !who.hurt && distance(who.pose.p, foot) < 5.5f;
+    });
     if (!nearby) {
         say("近くの歩行者に E で話しかけられます");
         return;

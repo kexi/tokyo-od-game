@@ -88,6 +88,8 @@ export const SPEECH_FALLBACK = { rate: 0.95, pitch: 0.8, boost: 1.6 } as const;
 
 /** パトカー 「ウー」: up from lowHz to highHz in riseS, back down to lowHz by cycleS (one cycle). */
 export const POLICE_SIREN = { lowHz: 450, highHz: 1200, riseS: 1.5, cycleS: 2.6 } as const;
+/** 救急車 「ピーポー」: the high tone, then the low, toneS each. */
+export const AMBULANCE_SIREN = { highHz: 960, lowHz: 770, toneS: 0.65 } as const;
 /** The low-pass on a siren's square wave, and on the rotor's (only its low thump gets through). */
 export const SIREN_CUTOFF_HZ = { tone: 2400, rotor: 260 } as const;
 /** The rotor's square wave (Hz): five blades at about 4.6 turns a second pass 23 times a second. */
@@ -738,8 +740,9 @@ export class SpatialAudio {
         s.until = t + 2;
       } else if (s.kind === "ambulance") {
         // 救急車 「ピーポー」: ~960 Hz / ~770 Hz, 0.65 s each.
-        f.setValueAtTime(s.step % 2 ? 770 : 960, t);
-        s.until = t + 0.65;
+        const { highHz, lowHz, toneS } = AMBULANCE_SIREN;
+        f.setValueAtTime(s.step % 2 ? lowHz : highHz, t);
+        s.until = t + toneS;
       } else {
         // パトカー 「ウー」: up from ~450 to ~1,200 Hz in 1.5 s, back down in 1.1 s.
         const { lowHz, highHz, riseS, cycleS } = POLICE_SIREN;

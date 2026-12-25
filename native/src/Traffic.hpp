@@ -122,6 +122,10 @@ struct Traffic {
         bool crossing = false;
         int id = 0;
         float blockedFor = 0;
+        // Hurt by the player's car (pedestrians.ts knockDown): lies where struck, met by the car no more, and
+        // the town's cars still stop for them. awaited: until the ambulance takes them (rescue), so a new
+        // survey, the 車・歩行者 switch and the distance keep them.
+        bool hurt = false, awaited = false;
     };
     // 車と歩行者の数 (device.ts TRAFFIC as shares of the Mac's caps, Graphics.hpp).
     using Density = TrafficDensity;
@@ -141,12 +145,21 @@ struct Traffic {
     // people neither walk nor are topped up, nor are cars.
     void tick(const City& city, const Player& user, float seconds, float dt, const Guidance* pilot = nullptr,
               float rain = 0, bool ambient = true);
+    // Someone struck by the player's car (Pedestrian::hurt), taken away by the ambulance, or waited for no
+    // more (the accident closed without one): then they go as the town's people do.
+    const Pedestrian* person(int id) const;
+    void knockDown(int id, bool awaited);
+    void rescue(int id);
+    void release(int id);
     // The town's cars and people gone, the police units kept (the 車・歩行者 switch turned off).
     void clearAmbient();
     bool hasOfficial() const;
     Driver* find(int id);
     const Driver* find(int id) const;
     void render(Frame& frame) const;
+    // `pose` with its beacons at the frame's clock, changing sides every `flashMs` (vehicleModels.ts
+    // setBeacons with BEACON_FLASH_MS), and its lamps at its hour.
+    static Pose emergencyLit(Pose pose, const Frame& frame, float flashMs);
     // `waitsOn`, when given, gets the id of the car that sets the limit (0 for none, or people).
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr, int* waitsOn = nullptr) const;

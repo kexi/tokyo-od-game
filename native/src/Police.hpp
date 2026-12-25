@@ -163,12 +163,28 @@ class Police {
         int stage = 1;
         Trace span;
     };
-    // A siren heard now (spatialAudio.ts siren for a unit pursuing with its lights on): the unit, how far
-    // from the listener, its level (sirenGain), where it sounds from (-1 left to 1 right of where the
-    // camera looks), its Doppler factor and the pitch heard (sirenHz × doppler).
+    // A siren heard now (spatialAudio.ts siren for a unit pursuing with its lights on, or a vehicle called to
+    // an accident): the unit (0 for a called one), how far from the listener, its level (sirenGain), where it
+    // sounds from (-1 left to 1 right of where the camera looks), its Doppler factor, the pitch heard
+    // (sirenHz or ambulanceHz × doppler) and whose tone it is.
     struct Siren {
         int unit = 0;
         float distance = 0, gain = 0, pan = 0, doppler = 1, hz = 0;
+        pursuit::SirenTone tone = pursuit::SirenTone::police;
+    };
+    // ひき逃げ (emergency.ts pursuit): a patrol car sent after a driver who left someone hurt without calling
+    // 119, apart from the pursuit after a violation a unit saw. The unit (0 while none could be sent), the
+    // game seconds it began and those a unit may be tried again at, and how long it has had the driver.
+    // Logs under the accident's span.
+    struct HitAndRun {
+        int unit = 0;
+        float startedAt = 0, sendAt = 0, closeFor = 0;
+        // The spots asked so far for a car to take over from a unit gone a long way round, one a step, and
+        // what the round's steps came to (police_spawn_missed, logged once a round). Narrow, to fill the 8
+        // bytes before the span: wider, they put Game's parked 8 bytes off its alignment.
+        uint16_t asked = 0, tries = 0;
+        int askingUs = 0;
+        Trace span;
     };
     // What follows a story's last panel (pursuitDirector.ts storyFor's onDone): the stop ended, then the
     // day's end or the arrest screen (ひき逃げ, `later` after a getaway), or nothing (the API's story).
@@ -187,6 +203,7 @@ class Police {
     std::optional<Chase> chase;
     std::optional<Stop> stop;
     std::optional<Story> story;
+    std::optional<HitAndRun> hitAndRun;
     std::optional<Checkpoint> checkpoint;
     // The police helicopter: called in at stage 3, it outlives the pursuit while it flies off.
     pursuit::Heli heli;
@@ -223,6 +240,9 @@ class Police {
                                  std::optional<int> layer = {});
     // Every unit and its car gone (logged police_off_duty with `reason`).
     void clear(Traffic& traffic, const char* reason);
+    // The API's clear and configure police=false: cleared, and a ひき逃げ chased until then is booked all the
+    // same (Game::flee has it so with no police): caught on the spot with the police off, else uncaught.
+    void callOff(Game& game);
     // A new survey numbered its roads afresh: every unit plans again from where it stands, to the street
     // it was heading for. A pursuit holds its stop check meanwhile (holdStop).
     void cityChanged(Traffic& traffic);
@@ -240,6 +260,25 @@ class Police {
                          float now) const;
     // The car is held where it stopped (pursuitDirector.ts holdCar): the stop and the story.
     bool holdCar() const { return stop.has_value() || story.has_value(); }
+
+    // ---- ひき逃げ (Emergency.cpp; emergency.ts startPursuit, updatePursuit, pursuitDirector.ts
+    // hitAndRunArrest)
+    void startHitAndRun(Game& game, const Trace& span);
+    // One step: the patrol car sent (another nearer by road once its way has grown long), near the driver for
+    // CATCH_S (the arrest) or IDENTIFIED_AFTER_MS gone
+    // (the arrest later); either closes the accident.
+    void updateHitAndRun(Game& game, float dt);
+    // The API's configure rules=false during the chase: as with the rules off from the start (Game::flee),
+    // nobody follows and nothing is booked, and the ambulance still comes (main.ts refuses ゴッドモード then,
+    // as the Mac's own 判定 is refused).
+    void waiveHitAndRun(Game& game);
+    // The API's warp: the accident is over as the car is put elsewhere, and a ひき逃げ chased until then
+    // stays on the record, caught by nobody (as callOff's with the police still on).
+    void leaveHitAndRun(Game& game);
+    // The siren heard at `listener` from `source` heading `facing` at `speed`, `t` seconds into its sounding
+    // (sirens' part for one car; an ambulance's too).
+    static Siren sirenOf(Point source, Point sourceVelocity, double t, pursuit::SirenTone tone,
+                         Point listener, Point facing, Point velocity);
 
     // ---- the story (pursuitDirector.ts storyFor to endStory)
     // 次へ (Enter, the button): the next panel, or the end of the story; false when none is told.
@@ -349,6 +388,13 @@ class Police {
     // Mac's own (the Web asks its worker every CHASE_REPLAN.everyMs whatever the goal did). Why not 0: a car
     // held on the handbrake settles by millimetres, and each would buy a plan.
     static constexpr float chaseGoalStillM = .5f;
+    // Seconds before the ひき逃げ's patrol car is tried again when no spot took it. The Mac's own.
+    static constexpr float sendAgainS = 3;
+    // Seconds one sent has before another may take over from it, and what part of its way left the other's
+    // must come under (updateHitAndRun): at half, two about as far never take turns.
+    static constexpr float takeOverS = 5, takeOverPart = .5f;
+    // And how long the queue behind the driver holds it before its officers walk the rest (updateHitAndRun).
+    static constexpr float heldUpS = 5;
     // Metres of its own road a unit is sent along (placeNear, driveAlong): the Mac's, as the town's cars'
     // (Traffic::spawn); the Web's patrol never drives a road it did not plan.
     static constexpr float followM = 450;
@@ -366,6 +412,20 @@ class Police {
     // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route
     // (logged police_spawn_missed with the time the tries took).
     std::optional<int> spawnPatrol(const World& world, Kind kind);
+    // The ひき逃げ's patrol car, on a street the roads lead from to the player: of `probes` ways on the
+    // streets from CHASE_FROM_M's distance on out to SPAWN.nearM, nearest first past the first `skip`, the
+    // one with the shortest route; no id when no spot is clear and has one shorter than `under` m, which
+    // sendChaser logs (police_spawn_missed).
+    struct Sent {
+        std::optional<int> id;
+        int tries = 0;
+        size_t streets = 0;
+        long long durationUs = 0;
+    };
+    Sent sendAfter(const World& world, float under, int skip, int probes);
+    // The Mac's own: each asks for a synchronous plan. Six at once took under 3 ms at the scene, but up to
+    // 19 ms for a driver gone down one-way streets, so a car taking over is asked for one a step.
+    static constexpr int sendProbes = 6;
     // A street to patrol toward and the route there; false when none can be planned. `logged` false
     // leaves police_route to the caller (a spawn's candidate that may not come).
     bool cruise(const World& world, Unit& unit, Traffic::Driver& car, bool logged = true);
@@ -422,6 +482,20 @@ class Police {
     void updateIdentify(Game& game, float dt);
     void finish(Game& game, pursuit::End end);
     vector<int> caseRecords() const;
+    // The unit stands at the end of the nearest way the roads give to `goal`, short of it by more than
+    // STOP_GAP_M and within LOST_M (updateChase says why it then counts as there).
+    static bool asNearAsRoadsGo(const Unit& unit, const Traffic::Driver& body, Point goal, float gap);
+    // A patrol car sent after the driver with a way under `under` m and pursuing; the one before it goes back
+    // on patrol, or off the road where the player would not see it go. False when none can come.
+    bool sendChaser(Game& game, float under);
+    // The ひき逃げ's record, caught by the patrol (0 when the rules are off).
+    static int chargeHitAndRun(Game& game);
+    void hitAndRunArrest(Game& game, bool later);
+    // The driver was caught another way (emergency.ts cancelPursuit): the unit back on patrol, the accident
+    // closed.
+    void endHitAndRun(Game& game);
+    // The chase alone over, its unit back on patrol; the accident stays as it is.
+    void dropHitAndRun(Game& game);
     // `elapsed`: the pursuit's seconds, how long the driver took to stop (trafficStop.ts secondsToStop).
     void beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed, vector<int> records);
     void updateStop(Game& game, float dt);

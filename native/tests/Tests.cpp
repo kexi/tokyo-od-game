@@ -6241,6 +6241,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // 事故対応 and ひき逃げ alone, for working on them.
+    if (option == "--check-hit-and-run") {
+        checkHitAndRun(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The 合図, lane and section rules' checks alone (Signals.cpp), for working on them.
     if (option == "--check-signals") {
         checkSignals(catalog);
@@ -6338,6 +6344,7 @@ int main(int argc, char** argv) try {
     checkRainRate();
     checkRainGlass();
     checkPursuit(catalog);
+    checkHitAndRun(catalog);
     checkStageThree(catalog);
     checkOrbis(catalog);
     checkGlassWiring(catalog);

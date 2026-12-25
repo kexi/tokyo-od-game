@@ -381,6 +381,10 @@ const SIGHT_STEP = 2.5;
 // Someone shoved hard enough falls (and a car's blow throws them): above this speed (m/s) of the
 // push they cannot keep their feet. Assumed, about a brisk step.
 const BOWLED = 1.5;
+// Knocked down, they are on the ground this many seconds later; a hurt cyclist's bike lies this far (m)
+// to the side of them.
+const FALL_S = 0.4;
+const BIKE_ASIDE_M = 0.5;
 // A body sliding and tumbling on asphalt slows at about 0.6 g (assumed; throw-distance studies use
 // 0.5–0.8).
 const BODY_GRIP = 0.6 * 9.81;
@@ -1045,7 +1049,7 @@ export class Pedestrians {
       // Half a metre to their left, on its left side away from them: the kerb's side of a roadway
       // rider, who keeps to the left edge (第18条第1項). Why not a ridden pavement bike's right
       // (leaveBike): on the carriageway that lays it out toward the lane, where the cars come.
-      this.layBike(p, p.bike, 1, 0.5);
+      this.layBike(p, p.bike, 1, BIKE_ASIDE_M);
     }
     this.list.push(p);
     p.mass.setMotion(c.at.x, c.at.z, 0, 0, 0);
@@ -1214,7 +1218,7 @@ export class Pedestrians {
     }
     if (m.shoved) this.slide(p, dt);
     if (p.state === "injured") {
-      const t = Math.min(1, p.stateTime / 0.4);
+      const t = Math.min(1, p.stateTime / FALL_S);
       p.object.rotation.set(t * (Math.PI / 2), p.heading, 0);
       return;
     }
@@ -1222,7 +1226,11 @@ export class Pedestrians {
       // Tip over, lie for a moment, then get back up.
       const t = p.stateTime;
       const tip =
-        t < 0.4 ? (t / 0.4) * (Math.PI / 2) : t < 3 ? Math.PI / 2 : Math.max(0, Math.PI / 2 - (t - 3) * 2);
+        t < FALL_S
+          ? (t / FALL_S) * (Math.PI / 2)
+          : t < 3
+            ? Math.PI / 2
+            : Math.max(0, Math.PI / 2 - (t - 3) * 2);
       const isUp = t > 3.8;
       if (isUp) p.state = "walk";
       // With a bike they go over sideways together with it (and get up with it).
@@ -1984,7 +1992,7 @@ export class Pedestrians {
     // The bike's middle now (riding: under them; pushing: PUSH_SIDE to the side it was on), then half a
     // metre further out (riding: to their right), so it lies beside them rather than under them.
     const side = wasRiding ? -1 : bike.pushSide;
-    const out = side * ((wasRiding ? 0 : PAVEMENT_BICYCLE_PUSH_SIDE.value) + 0.5);
+    const out = side * ((wasRiding ? 0 : PAVEMENT_BICYCLE_PUSH_SIDE.value) + BIKE_ASIDE_M);
     this.layBike(p, bike, side, out);
     const blow = p.mass.impact;
     log("pavement_cyclist_injured", {

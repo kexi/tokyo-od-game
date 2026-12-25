@@ -421,8 +421,17 @@ void Traffic::reset(const City& city, const Player& user, std::span<const BusLoc
         lastId = std::max(lastId, car.id);
         units.push_back(std::move(car));
     }
+    // So do those hurt and waiting for the ambulance.
+    vector<Pedestrian> hurt;
+    for (auto& who : people) {
+        if (!who.awaited)
+            continue;
+        lastId = std::max(lastId, who.id);
+        hurt.push_back(std::move(who));
+    }
     *this = Traffic{};
     cars = std::move(units);
+    people = std::move(hurt);
     // No part of the town's share below (the Web counts its patrols apart from the traffic).
     const size_t policeCars = cars.size();
     nextId = lastId;
@@ -677,7 +686,32 @@ vector<size_t> Traffic::boxRingReleases(std::span<const Driver> cars, std::span<
 
 void Traffic::clearAmbient() {
     std::erase_if(cars, [](const Driver& car) { return !car.official; });
-    people.clear();
+    std::erase_if(people, [](const Pedestrian& who) { return !who.awaited; });
+}
+const Traffic::Pedestrian* Traffic::person(int id) const {
+    const auto found = std::ranges::find(people, id, &Pedestrian::id);
+    return found == people.end() ? nullptr : &*found;
+}
+void Traffic::knockDown(int id, bool awaited) {
+    const auto found = std::ranges::find(people, id, &Pedestrian::id);
+    if (found == people.end())
+        return;
+    auto& who = *found;
+    who.hurt = true;
+    who.awaited = awaited;
+    // On no crossing any more: the cars stop for where they lie, not for where they were walking to.
+    who.crossing = false;
+    who.signal = -1;
+    who.speed = 0;
+    who.pose.stride = 0;
+}
+void Traffic::rescue(int id) {
+    std::erase_if(people, [&](const Pedestrian& who) { return who.id == id; });
+}
+void Traffic::release(int id) {
+    for (auto& who : people)
+        if (who.id == id)
+            who.awaited = false;
 }
 bool Traffic::hasOfficial() const {
     return std::ranges::any_of(cars, &Driver::official);
@@ -811,6 +845,10 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const float delta = angleDelta(pose.yaw, yawOf(guide.direction(11)));
         pose.lights.z = std::abs(delta) > .64f && std::fmod(seconds, .74f) < .38f ? (delta > 0 ? -1 : 1) : 0;
     }
+    // Going down takes FALL_S (pedestrians.ts step), with the town's traffic off too.
+    for (auto& who : people)
+        if (who.hurt)
+            who.pose.fallen = std::min(1.f, who.pose.fallen + dt / pursuit::rules::FALL_S);
     if (ambient)
         movePeople(city, user, pilot, seconds, dt);
     replenish -= dt;
@@ -842,7 +880,8 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         const float gap = distance(other.pose.p, user.focus());
         return gap > 455 || ((other.guide.remaining() < .5f || other.wait > 70) && gap > 50);
     });
-    std::erase_if(people, [&](const auto& who) { return distance(who.pose.p, user.focus()) > 200; });
+    std::erase_if(people,
+                  [&](const auto& who) { return !who.awaited && distance(who.pose.p, user.focus()) > 200; });
     if (!ambient)
         return;
     if (people.size() < capped(peopleKept, density.people))
@@ -854,16 +893,21 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
     }
 }
+Pose Traffic::emergencyLit(Pose pose, const Frame& frame, float flashMs) {
+    pose.lights.x = lampsLit(frame.hour, frame.rain);
+    // vehicleModels.ts setBeacons: the left half lit in the even flashMs slots, the right in the odd.
+    // Drive.metal reads the beacon as w's fours (4 left, 8 right) over the reversing lamp's w.
+    const bool leftLit = int(std::floor(frame.clock * 1000 / flashMs)) % 2 == 0;
+    pose.lights.w += leftLit ? 4.f : 8.f;
+    return pose;
+}
 void Traffic::render(Frame& frame) const {
     for (const auto& agent : cars) {
-        auto& pose = frame.traffic.emplace_back(agent.pose);
-        pose.lights.x = lampsLit(frame.hour, frame.rain);
-        if (!agent.beacons)
+        if (agent.beacons) {
+            frame.traffic.push_back(emergencyLit(agent.pose, frame, pursuit::rules::BEACON_FLASH_MS));
             continue;
-        // vehicleModels.ts setBeacons: the left half lit in the even BEACON_FLASH_MS slots, the right in
-        // the odd. Drive.metal reads the beacon as w's fours (4 left, 8 right) over the reversing lamp's w.
-        const bool leftLit = int(std::floor(frame.clock * 1000 / pursuit::rules::BEACON_FLASH_MS)) % 2 == 0;
-        pose.lights.w += leftLit ? 4.f : 8.f;
+        }
+        frame.traffic.emplace_back(agent.pose).lights.x = lampsLit(frame.hour, frame.rain);
     }
     for (const auto& person : people)
         frame.walkers.push_back(person.pose);
