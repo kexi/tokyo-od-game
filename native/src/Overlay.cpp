@@ -29,6 +29,13 @@ constexpr const char* endDayLabel = "今日の運転を終える";
 string num(int n) {
     return std::to_string(n);
 }
+// ミラーの飾り's options in charm::choiceNames' order (index.html #opt-charm).
+string charmLabel(int choice) {
+    constexpr std::array<const char*, charm::choiceNames.size()> labels{
+        words::settings_charmNone, words::settings_charmPlush, words::settings_charmOmamori,
+        words::settings_charmBoth};
+    return labels[size_t(choice)];
+}
 string on(bool enabled) {
     return enabled ? "ON" : "OFF";
 }
@@ -836,9 +843,19 @@ struct Overlay::Painter {
         }
         if (game.noticeTime > 0) {
             const float width = std::min(w - 430.f, clamp(64.f + game.notice.size() * 6.f, 244.f, 650.f));
-            plate({w * .5f - width / 2, noticeY, width, 43}, 11, .9f);
-            paint.text(game.notice, w * .5f, noticeY + 28, 16, game.warn ? yellow : white, Font::Strong,
-                       Middle, width - 28);
+            // A line a little too long is still set narrower to fit, as before; one that would lose more
+            // than a fifth of its width (ミラーの飾り's hint, 85 characters) takes more lines.
+            constexpr float size = 16, lineHeight = 23, squeeze = 1.25f;
+            const float inside = width - 28;
+            const bool isLong = Canvas::textWidth(game.notice, size, Font::Strong) > inside * squeeze;
+            const auto lines = isLong ? Canvas::breakLines(game.notice, inside, size, Font::Strong)
+                                      : vector<string>{game.notice};
+            const float more = float(lines.size() - 1) * lineHeight;
+            plate({w * .5f - width / 2, noticeY, width, 43 + more}, 11, .9f);
+            for (size_t i = 0; i < lines.size(); ++i)
+                paint.text(lines[i], w * .5f, noticeY + 28 + float(i) * lineHeight, size,
+                           game.warn ? yellow : white, Font::Strong, Middle, inside);
+            noticeY += more;
         }
         // The pursuit chip (#pursuit-chip): its border flashing red and blue, under the notice. Why not at
         // the Web's 140 px: the Mac's notice stands there, and a call over it would hide the chip.
@@ -1128,11 +1145,15 @@ struct Overlay::Painter {
             {"ナビ音声", on(prefs.speech), Action::Speech},
             {"ミニマップ", on(prefs.map), Action::MiniMap},
             {"ツールバー", on(prefs.toolbar), Action::Toolbar},
+            {words::settings_charm, charmLabel(prefs.charm), Action::Charm},
         };
         // Two cells a row; the box grows with the rows until it would touch the edges of the virtual
         // canvas (860 high), and from there the rows move closer. Why not a fixed pitch: the ninth row
         // left 1 above and below the box, and a tenth would push 完了 off the screen.
-        constexpr float above = 110, below = 145, tallest = 860 - 2 * 24;
+        constexpr float noteLine = 18, noteSize = 12;
+        const auto charmNote = Canvas::breakLines(words::settings_charmNote, 723 - 64, noteSize);
+        const float below = 145 + float(charmNote.size()) * noteLine;
+        constexpr float above = 110, tallest = 860 - 2 * 24;
         const float rows = float((cells.size() + 1) / 2);
         const float pitch = std::min(67.f, (tallest - above - below) / rows);
         const float cellsEnd = above + rows * pitch;
@@ -1153,7 +1174,10 @@ struct Overlay::Painter {
         }
         paint.text("通信中は、走行地点周辺の地形や建物、東京の気象・バス情報を取得します。", r.x + 32,
                    r.y + cellsEnd + 39, 13, dim);
-        button({r.x + 32, r.y + cellsEnd + 68, r.w - 64, 48}, "完了", Action::Back, "", true);
+        // What the law says of ミラーの飾り, as the Web's note under its row.
+        for (size_t i = 0; i < charmNote.size(); ++i)
+            paint.text(charmNote[i], r.x + 32, r.y + cellsEnd + 60 + float(i) * noteLine, noteSize, dim);
+        button({r.x + 32, r.y + cellsEnd + below - 77, r.w - 64, 48}, "完了", Action::Back, "", true);
     }
 
     // 設定 › 画質 (graphicsPanel.ts buildGraphicsPanel): the preset, then a cell per row of

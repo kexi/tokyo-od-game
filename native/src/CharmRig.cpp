@@ -146,6 +146,26 @@ double cordLength(Kind kind, bool pair) {
     const Cord& cord = cordOf(kind, pair);
     return cord.segments * cord.segment;
 }
+double cordRadius(Kind kind, bool pair) {
+    return cordOf(kind, pair).radius;
+}
+CordCurve cordCurve(const ChainPose& chain) {
+    CordCurve curve;
+    const int last = chain.count - 1;
+    if (last < 1)
+        return curve;
+    const auto joint = [&](int i) { return chain.points[size_t(clamp(i, 0, last))]; };
+    for (int i = 0; i < last; ++i) {
+        const F3 a = joint(i - 1), b = joint(i), c = joint(i + 1), d = joint(i + 2);
+        for (int k = 0; k < PER_SEGMENT; ++k) {
+            const float t = float(k) / PER_SEGMENT, t2 = t * t, t3 = t2 * t;
+            curve.at[curve.count++] =
+                .5f * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (3 * b - a - 3 * c + d) * t3);
+        }
+    }
+    curve.at[curve.count++] = joint(last);
+    return curve;
+}
 
 CharmRig::CharmRig(const Cabin& cabin, int choice)
     : room(cabin), chosen(clamp(choice, 0, int(choices.size()) - 1)) {

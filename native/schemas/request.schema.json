@@ -151,6 +151,7 @@
             "blur",
             "flare",
             "farLights",
+            "charm",
             "startMap",
             "mapZoomIn",
             "mapZoomOut",
@@ -340,7 +341,7 @@
         },
         "charm": {
           "enum": ["none", "plush", "omamori", "both"],
-          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh within the next two ticks"
+          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh at once, also while the game is paused. The action charm steps through them in this order"
         },
         "paint": {
           "type": "integer",

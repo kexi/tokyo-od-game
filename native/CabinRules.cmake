@@ -259,5 +259,31 @@ if(NOT found)
     message(FATAL_ERROR "Cannot read the default charm from DEFAULT_PREFS in game/controlsHelp")
 endif()
 string(APPEND cabinHeader "inline constexpr char defaultChoice[] = \"${CMAKE_MATCH_1}\";\n")
+# How mirrorCharm.ts draws them: the nodes of mirror_charms.glb, the cords' colours and the cord's tube.
+# Each by Kind (0 the bear, 1 the お守り).
+macro(charm_drawing name pattern)
+    string(REGEX MATCH "${pattern}" found "${mirrorCharm}")
+    if(NOT found OR "${CMAKE_MATCH_1}" STREQUAL "")
+        message(FATAL_ERROR "Cannot read ${name} from game/mirrorCharm")
+    endif()
+endmacro()
+charm_drawing(NODE "const NODE: Record<CharmKind, string> = [{] plush: \"([A-Za-z_]+)\", omamori: \"([A-Za-z_]+)\" [}];")
+string(APPEND cabinHeader
+    "inline constexpr std::array<const char*, 2> NODE{\"${CMAKE_MATCH_1}\", \"${CMAKE_MATCH_2}\"};\n")
+charm_drawing(CORD_COLOUR
+    "const CORD_COLOUR: Record<CharmKind, number> = [{] plush: (0x[0-9a-f]+), omamori: (0x[0-9a-f]+) [}];")
+string(APPEND cabinHeader
+    "inline constexpr std::array<unsigned, 2> CORD_COLOUR{${CMAKE_MATCH_1}, ${CMAKE_MATCH_2}};\n")
+foreach(name SIDES PER_SEGMENT)
+    charm_drawing(${name} "const ${name} = ([0-9]+);")
+    string(APPEND cabinHeader "inline constexpr int ${name} = ${CMAKE_MATCH_1};\n")
+endforeach()
+# How long after the drive begins the first-time hint (CHARM_TIP) comes.
+string(REGEX MATCH "firstCharmTip[(][)][)]\n      setTimeout[(][(][)] => toast[(]i18n[.]t[(]CHARM_TIP[)], \"#ffe14d\"[)], ([0-9]+)[)];"
+    found "${charmMain}")
+if(NOT found)
+    message(FATAL_ERROR "Cannot read when main shows CHARM_TIP")
+endif()
+string(APPEND cabinHeader "inline constexpr float TIP_AFTER_S = float(${CMAKE_MATCH_1}) / 1000;\n")
 string(APPEND cabinHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/CabinRules.hpp" CONTENT "${cabinHeader}" @ONLY)

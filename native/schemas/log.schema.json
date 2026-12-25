@@ -2683,6 +2683,21 @@
     {
       "properties": {
         "event": {
+          "enum": ["charm_changed"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": {
+          "enum": ["none", "plush", "omamori", "both"],
+          "description": "設定 › ミラーの飾り: what hangs from the mirror now"
+        }
+      },
+      "required": ["kind"]
+    },
+    {
+      "properties": {
+        "event": {
           "enum": ["traffic_spawned"]
         },
         "level": {
