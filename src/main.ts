@@ -86,7 +86,7 @@ import { ChaseCamera } from "./game/camera";
 import { createLowCar, loadCarModels } from "./game/carModel";
 import { Speedometer } from "./game/speedometer";
 import { CROSSWALK_HALF_M, LEFT_CAR_M, NO_STOPPING_M, PARKED_ROAD_M } from "./game/parkingLaw";
-import { ParkingPatrol } from "./game/parkingPatrol";
+import { KERB_OUT_M, ParkingPatrol, STICKER, STICKER_COLOR } from "./game/parkingPatrol";
 import { GROUND_QUERY_GROUPS } from "./physics/groups";
 import { CollisionStarts } from "./physics/collisionStarts";
 import { centralImpact, massContactsFor, restitution, type Impact } from "./physics/massContacts";
@@ -4627,11 +4627,11 @@ async function main(): Promise<void> {
   let stoppedSince: number | null = null;
   // 確認標章: the yellow notice police stick on an illegally parked car.
   const ticket = new Mesh(
-    new PlaneGeometry(0.34, 0.22),
-    new MeshBasicMaterial({ color: 0xffd400, side: DoubleSide }),
+    new PlaneGeometry(STICKER.width, STICKER.height),
+    new MeshBasicMaterial({ color: STICKER_COLOR, side: DoubleSide }),
   );
-  ticket.position.set(0.3, 0.32, 0.72);
-  ticket.rotation.x = -0.95;
+  ticket.position.set(STICKER.x, STICKER.y, STICKER.z);
+  ticket.rotation.x = STICKER.tilt;
   ticket.visible = false;
   vehicle.object.add(ticket);
   let idlingAnnounced = false;
@@ -5746,7 +5746,9 @@ async function main(): Promise<void> {
     if (carHit && roadGraph) {
       const { pos, dir } = roadGraph.sample(carHit.seg, carHit.s);
       along = dir.clone();
-      kerb = pos.clone().add(leftOf(dir, Math.sign(carHit.lateral || 1) * (carHit.seg.line.width / 2 + 0.8)));
+      kerb = pos
+        .clone()
+        .add(leftOf(dir, Math.sign(carHit.lateral || 1) * (carHit.seg.line.width / 2 + KERB_OUT_M)));
     }
     const patrolEvent = patrol.update(dt, now, carPos, kerb, along, isAbandoned);
     if (patrolEvent === "ticketed" && place) {
