@@ -9,7 +9,7 @@ generated: { by: claude-opus-5-5, at: 2026-12-04T15:10:00Z }
 verified:
   - {
       by: "process:drive-tests checkStreetDemand・ctest volume-rules（Mac 版の表と式）",
-      at: 2026-12-25T07:33:00Z,
+      at: 2026-12-25T08:34:00Z,
     }
   - { by: process:vitest, at: 2026-12-04T15:10:00Z }
   - { by: process:make-bicycle-volume, at: 2026-12-04T15:05:00Z }
@@ -199,7 +199,7 @@ src/world/streetLifeAssumptions.ts に `verified: false` と理由つきで置�
 
 - [VolumeRules.cmake](../native/VolumeRules.cmake) が `bicycleVolumeTable.ts` の `MPD_HOURS`・`ROADWAY_BICYCLE_SHAPE`・`ALL_BICYCLE_SHAPE` と、`streetLifeAssumptions.ts` の仮定（上の表）を読む。`MPD_HOURS` が 1 時間ずつ続いていなければ構成を止める。夜の値の数は `MPD_HOURS` の始まりの時刻（7）と同じでなければならない。
 - [StreetDemand.hpp](../native/src/StreetDemand.hpp) の `withNight`（コンパイル時に 24 時間の表を作る）・`roadwayBicycleTarget`・`pavementBicycleChance`・`pavementBicycleShareOfCrowd`・`pavementBicycleCapAt` が Web と同じ式。
-- 表の読み方・double にした理由・出典の行は [時刻による交通量と大型車の比率](traffic-volume-by-hour.md)「Mac 版」。
+- 表の読み方・double にした理由・出典の行は [時刻による交通量と大型車の比率](traffic-volume-by-hour.md)「Mac 版」。出典の `credits.mpdVolume.use` は最後の文だけを載せていて、13-B4 で全文にする。
 
 確かめたこと: drive-tests の checkStreetDemand が tests/bicycleVolume.test.ts と同じ値（8:00 の車道 1/2/3 台、雨で 1/1/2 台、3:00 で 0 台、歩道の上限 2/3/4 台など）を見る。人数 × 確率が自転車の形 × 0.65 に比例すること（上の P1 の訂正）も 24 時間 × 晴雨で見る。仮定の値は Web 版と同じく未検証。
 

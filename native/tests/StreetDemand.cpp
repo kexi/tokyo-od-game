@@ -36,6 +36,17 @@ void checkCars() {
     require(targetCars(22, volumeAtHour(17)) == 22 && targetCars(22, volumeAtHour(3)) == 6 &&
                 targetCars(34, volumeAtHour(3)) == 9,
             "demand: the whole cap drives at 17:00 and about a quarter of it at 3:00");
+    // What trafficVolume.ts gives at minutes whose product lies on a half or a last bit beside one.
+    struct Edge {
+        int minute, cap, cars;
+    };
+    for (const auto& [minute, cap, cars] : {Edge{18 * 60 + 44, 10, 8},
+                                            {18 * 60 + 44, 30, 25},
+                                            {60 + 40, 30, 9},
+                                            {10 * 60 + 20, 75, 71},
+                                            {18 * 60 + 22, 100, 91}})
+        require(targetCars(cap, volumeAtHour(minute / 60.)) == cars,
+                "demand: a target on the edge between two whole cars falls on the Web's side");
     require(targetCars(34, 1.4) == 34 && targetCars(34, -.2) == 0, "demand: no volume passes the cap or 0");
 }
 
@@ -189,6 +200,9 @@ void checkBicycles() {
             require(near(riders, .2 * allBicycleShapeAt(hour) * (raining ? .65 : 1)),
                     "demand: the riders follow the bicycles' hour and rain, not the crowd's too");
         }
+    // 5:45 gives a last bit less than half a bicycle to both.
+    require(pavementBicycleCapAt(.5, 5.75) == 0 && roadwayBicycleTarget(25, 5.75, false) == 0,
+            "demand: just under half a bicycle is none, as Math.round has it");
     const int peak[] = {2, 3, 4};
     for (size_t i = 0; i < 3; ++i)
         require(pavementBicycleCap(scales[i]) == peak[i] && pavementBicycleCapAt(scales[i], 8) == peak[i] &&
@@ -196,13 +210,14 @@ void checkBicycles() {
                 "demand: at most 2, 3 and 4 bicycles on the pavements at 8:00, one at 22:00, none at 3:00");
 }
 
-// Every row on its line at the size 出典 draws it, not squeezed (Overlay.cpp credits: 14 px in a 1012 px
-// panel less its margins).
+// Every row on its line at the size 出典 draws it, not squeezed (Overlay.cpp credits).
 void checkCredits(const Catalog& catalog) {
     const auto lines = creditLines(catalog);
     for (const auto* row : rules::volume::credits) {
         require(std::ranges::find(lines, row) != lines.end(), "demand: 出典 lists the row");
-        require(Canvas::textWidth(row, 14, Font::Normal) <= 1012 - 68, "demand: the row fits its line");
+        require(Canvas::textWidth(row, credits::textSize, Font::Normal) <=
+                    credits::panelWidth - 2 * credits::margin,
+                "demand: the row fits its line");
     }
     string all;
     for (const auto* row : rules::volume::credits)

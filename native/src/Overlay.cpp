@@ -1714,20 +1714,22 @@ struct Overlay::Painter {
         button({x, b.y + b.h - 72, width, 50}, words::ticket_accept, Action::Accept, "", true);
     }
     void credits() {
-        auto b = box(std::min(w - 75, 1012.f), 725);
+        auto b = box(std::min(w - 75, tokyo::credits::panelWidth), 725);
         panel(b, "出典・ライセンス",
               "↑ ↓ またはスクロールで移動できます。各データを加工してゲーム内で使用しています。");
+        const float margin = tokyo::credits::margin;
+        const float width = b.w - 2 * margin;
         const auto lines = creditLines(game.catalog);
         const int total = int(lines.size());
         const int first = std::min(game.selected, std::max(0, total - 12));
         for (int i = first; i < std::min(first + 12, total); i++) {
             const auto& value = lines[i];
             const auto y = b.y + 137 + (i - first) * 45.f;
-            paint.text(value, b.x + 34, y, 14, white, Font::Normal, Start, b.w - 68);
-            paint.rect({b.x + 34, y + 16, b.w - 68, .6f}, white, .15f);
+            paint.text(value, b.x + margin, y, tokyo::credits::textSize, white, Font::Normal, Start, width);
+            paint.rect({b.x + margin, y + 16, width, .6f}, white, .15f);
         }
-        paint.text(num(first + 1) + " — " + num(std::min(first + 12, total)) + "  /  " + num(total), b.x + 34,
-                   b.y + 693, 13, dim, Font::Mono);
+        paint.text(num(first + 1) + " — " + num(std::min(first + 12, total)) + "  /  " + num(total),
+                   b.x + margin, b.y + 693, 13, dim, Font::Mono);
     }
     // リリースノート: every version newest first, 13 lines a page, as the credits scroll (ReleaseNotes.hpp).
     void releaseNotes() {

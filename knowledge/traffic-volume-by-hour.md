@@ -9,7 +9,7 @@ generated: { by: claude-opus-5-5, at: 2026-12-04T00:01:00Z }
 verified:
   - {
       by: "process:drive-tests checkStreetDemand・ctest volume-rules（Mac 版の表と式）",
-      at: 2026-12-25T07:33:00Z,
+      at: 2026-12-25T08:34:00Z,
     }
   - { by: process:vitest, at: 2026-12-04T00:01:00Z }
   - { by: process:vitest, at: 2026-12-02T23:45:00Z }
@@ -172,12 +172,15 @@ sources:
 
 - 表は [VolumeRules.cmake](../native/VolumeRules.cmake) が構成時に `trafficVolumeTable.ts` と `trafficVolume.ts` から読み、`VolumeRules.hpp`（`tokyo::rules::volume`）に書く。24 個でない表、式で書かれた値（`4.5 * 2` など）は構成を止める（`ctest -R volume-rules`）。
 - 式は [StreetDemand.hpp](../native/src/StreetDemand.hpp)（`tokyo::volume`）に Web と同じ名前で置いた: `volumeAtHour`・`heavyPctAt`・`targetCars`・`wideMixAt`・`kindRoll`・`pickKind`。ほかの規則の表は float だが、ここは double。人数と台数は `Math.round` と同じ丸めで整数にするので、float では境目（x.5）が別の側に落ちうる。
+- **double だけでは Web と同じ整数にならない**（2026-12-25 訂正。最初は「double にしたので境目が Web と同じ側に落ちる」と書いていた）。食い違いの原因は 2 つあった。
+  - clang の既定（`-ffp-contract=on`）は、1 つの式の中の「積 + 積」を FMA（丸めが 1 回）にまとめる。JavaScript は 2 回丸めるので `hourlyAt` の最後の 1 ビットがずれ、上限 10 台の 18:44 に Mac は 9 台、Web は 8 台になっていた。`hourlyAt`・`crowdBase`・`blendedBase` の中だけ `#pragma clang fp contract(off)` で止めた。同じ形の式を足すときはここにも要る。
+  - `floor(x + 0.5)` は `Math.round` と同じではない。0.5 のすぐ下（0.49999999999999994）は足し算で 1.0 に丸まる。5:45 の歩道の自転車の上限（crowdScale 0.5）が Mac 1 台・Web 0 台になっていた。`wholeOf` は `floor` を先に取り、残りを 0.5 と比べる。
 - `jstHourOfMs` は移していない。Mac の時刻は `Game::moment()`（[Mac 版のゲームの時計と日付](mac-game-clock.md)）が日本時間で返す。
 - 遠くの車の光（[夜に遠くを流れる車の光](far-lights.md)）は同じ表を別に読んで float で補間していた。表も補間も `tokyo::volume` に一本化した。毎時ちょうどは同じ値、間の分は float の最後の桁（1e-7 ほど）だけ変わりうる。
 - 台数の上限をどうするか（Mac の今の上限のままか、Web の `device.ts` TRAFFIC の台数か）は 13-B2 で決めて書く。
-- 出典・ライセンスの画面に、国土交通省・東京都・警視庁と e-Stat の行を足した。文は ja.ts と credits.ts から読む（[VolumeCredits.cmake](../native/VolumeCredits.cmake)）。1 行に収まる所で区切り、幅は drive-tests が測る。`credits.census.use`・`credits.daytime.use` の「…を決めるのに使用」は、まだ使っていないので載せていない（最後の「数値はゲームが集計したもの…」だけ）。使い始める 13-B2 で全文にする。
+- 出典・ライセンスの画面に、国土交通省・東京都・警視庁と e-Stat の行を足した。文は ja.ts と credits.ts から読む（[VolumeCredits.cmake](../native/VolumeCredits.cmake)）。1 行に収まる所で区切り、幅は drive-tests が測る。`credits.census.use`・`credits.daytime.use` の「…を決めるのに使用」は、まだ使っていないので載せていない（最後の「数値はゲームが集計したもの…」だけ）。使い始める 13-B2 で全文にする。`credits.mpdVolume.use`（自転車の台数の表）も同じく最後の文だけで、使い始める 13-B4 で全文にする。
 
-確かめたこと: drive-tests の checkStreetDemand が tests/trafficVolume.test.ts と同じ値（17:00 で上限、3:00 で 22 台中 6 台、4時台の大型 36 %、20 万回の抽選で表と 0.5 ポイント以内など）を見る。確かめていないこと: Mac の街での台数・車種（まだ使っていない）。
+確かめたこと: drive-tests の checkStreetDemand が tests/trafficVolume.test.ts と同じ値（17:00 で上限、3:00 で 22 台中 6 台、4時台の大型 36 %、20 万回の抽選で表と 0.5 ポイント以内など）と、上の 2 つの食い違いが出た時刻の台数を見る（直す前のヘッダーで落ちることを確かめた）。加えて 2026-12-25 に、アプリと同じコンパイラとフラグで作った StreetDemand.hpp と、tsx で動かした Web の TS を 1,440 分すべてで比べた（使い捨てのスクリプト）。車と車道の自転車は上限 1〜120、歩道の自転車は crowdScale 0.5・1・1.4・95/44、人は同梱の `d`・`dd` の組 3,273 通り × 同じ 4 段階 × 晴雨。整数はすべて一致し、係数・割合・車種の比もビットまで一致した。確かめていないこと: Mac の街での台数・車種（まだ使っていない）。
 
 # まだのこと
 

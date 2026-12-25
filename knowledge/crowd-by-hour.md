@@ -9,7 +9,7 @@ generated: { by: claude-opus-5-5, at: 2026-12-03T23:38:00Z }
 verified:
   - {
       by: "process:drive-tests checkStreetDemand・ctest volume-rules（Mac 版の表と式）",
-      at: 2026-12-25T07:33:00Z,
+      at: 2026-12-25T08:34:00Z,
     }
   - { by: process:vitest, at: 2026-12-03T00:35:00Z }
   - { by: process:headless-chrome, at: 2026-12-03T00:35:00Z }
@@ -192,6 +192,7 @@ crowdScale 1（画質「普通」）の採用した式: 丸の内1 は 12:00 42�
 - 式は [StreetDemand.hpp](../native/src/StreetDemand.hpp) の `crowdAt`・`legacyCrowd`・`crowdCap`・`extraWitnesses`、値は [VolumeRules.cmake](../native/VolumeRules.cmake) が `crowdVolume.ts` から読む。`legacyCrowd` の除数 600 は式の中の数なので、式の形ごと一致しなければ構成を止める。
 - `extraWitnesses` は Mac ではまだ誰も呼ばない（違反の目撃者の側が使う）。`CrowdPlanner`（決め直す時機）は人数を使う 13-B2 で移す。
 - 表の読み方・double にした理由・出典の行は [時刻による交通量と大型車の比率](traffic-volume-by-hour.md)「Mac 版」。
+- `densityScale` の `log10` は、数学ライブラリの違いで V8 と最後の 1 ビットが違うことがある（同梱の 3,273 組のうち 610 組）。FMA を止めても直らない。人数は全組 × 4 段階 × 晴雨 × 1,440 分で Web と一致したので、そのままにした。areas.json を作り直すと、境目に落ちる町丁が出るかもしれない。
 
 確かめたこと: drive-tests の checkStreetDemand が、同梱の全町丁 × 30 分おき × 3 段階で上限を超えないこと、23 区の 3,149 町丁で「角の先に誰もいない」町丁の数が Web のテストと同じ（3:00 で 3,148、雨の 21:30 で 2,305、晴れの 21:30 で 274、12:00 で 0）ことを見る。仮定（車の係数で人を代用、雨の 0.7）は Web 版と同じで、Mac で確かめたものは無い。
 

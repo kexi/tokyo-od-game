@@ -4,6 +4,7 @@
 # holds the formulas.
 # Why double and not the float of the other rules: the targets are whole people and cars, rounded as the
 # Web's Math.round does; a float's x.5 would fall on the other side for some towns and hours.
+# double alone does not do it: StreetDemand.hpp also keeps the compiler from fusing a product and a sum.
 # Why a file of its own rather than StreetRules.cmake: tests/CheckVolumeRules.cmake runs it on changed sources.
 read_rules(volumeTableTs world/trafficVolumeTable)
 read_rules(volumeTs world/trafficVolume)

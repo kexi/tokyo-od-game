@@ -13,16 +13,23 @@
 namespace tokyo::volume {
 namespace rule = rules::volume;
 
-// Math.round: halves go up. Why not std::round: it takes a negative half away from zero.
+// Math.round: halves go up. Why not std::round: it takes a negative half away from zero. Why not
+// floor(x + .5): the last double below a half sums to 1.
 inline int wholeOf(double x) {
-    return int(std::floor(x + .5));
+    const double whole = std::floor(x);
+    const bool isUp = x - whole >= .5;
+    return int(isUp ? whole + 1 : whole);
 }
 // An hour of any day as 0 <= h < 24.
 inline double clockHour(double hour) {
     return std::fmod(std::fmod(hour, 24.) + 24., 24.);
 }
 // Linear between the whole hours, each hour's value standing at h:00, 23:30 halfway to 0時台.
+// Why no contraction, here and in the crowd's bases: clang makes a product and a sum one step (FMA),
+// rounded once where JavaScript rounds twice, and a last bit moves a target on a half by a whole car.
+// Why in each function and not over the header: a file-wide pragma would reach whatever includes it.
 inline double hourlyAt(std::span<const double, 24> table, double hour) {
+#pragma clang fp contract(off)
     const double h = clockHour(hour);
     const auto i = size_t(h);
     const double t = h - double(i);
@@ -100,6 +107,7 @@ inline double densityScale(double density) {
 }
 // The people for a density before the hour, the rain and the scale.
 inline double crowdBase(double density) {
+#pragma clang fp contract(off)
     return rule::BASE_MIN + (rule::BASE_MAX - rule::BASE_MIN) * densityScale(density);
 }
 // How far the day has gone from the residents (0, the quietest hour) to the daytime's people (1).
@@ -110,6 +118,7 @@ inline double dayWeight(double hour) {
 }
 // Why the bases are mixed and not the densities: crowdVolume.ts blendedBase.
 inline double blendedBase(double nightDensity, double dayDensity, double hour) {
+#pragma clang fp contract(off)
     const double w = dayWeight(hour);
     return (1 - w) * crowdBase(nightDensity) + w * crowdBase(dayDensity);
 }
