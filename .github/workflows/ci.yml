@@ -51,7 +51,12 @@ jobs:
       - name: Install what bundles the web's road computation into the app
         run: nix develop .#mac --command pnpm install --frozen-lockfile
       - name: Build the app and check driving, JSON schemas and replay
+        id: test-mac
         run: nix develop .#mac --command just test-mac
+      # まれにしか落ちない不具合は手元で再現しないことがある。ctest が残すのは SegFault の一言だけなので、場所を出す
+      - name: Show where a test crashed
+        if: failure() && steps.test-mac.outcome == 'failure'
+        run: bash bin/print-crash-reports.sh
       - name: Verify the packaged application
         run: codesign --verify --strict "out/Tokyo Open Drive.app"
 
