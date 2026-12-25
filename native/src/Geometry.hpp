@@ -1,5 +1,6 @@
 #pragma once
 #include "Cabin.hpp"
+#include "CharmRig.hpp"
 #include "City.hpp"
 #include "FarGround.hpp"
 #include "FarSkyline.hpp"
@@ -294,6 +295,8 @@ struct Frame {
     vector<orbis::Flash> flashes;
     std::optional<Point> destination;
     Effects effects;
+    // ミラーの飾り as the tick left them, in the car's frame (none outside a drive, or with なし).
+    charm::CharmView charms;
 };
 class Instances {
     std::pmr::memory_resource* memory;

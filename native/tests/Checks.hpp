@@ -51,6 +51,7 @@ void checkGround(const tokyo::Catalog& catalog);
 // The city's ground's top is Terrain, laid out as the paving was (Ground.cpp).
 void checkGroundSurface(const tokyo::Catalog& catalog, const tokyo::Materials& materials);
 void checkGlassWiring(const tokyo::Catalog& catalog);
+void checkCharm(const tokyo::Catalog& catalog);
 // Random autopilot trips on the recorded streets of every departure (drive-tests --check-pilot-trips).
 // `firstTrip` of each departure on: the ones before are drawn and not driven. `tripsFile`: the trips'
 // ends, written where the file is not there and driven as written where it is, with a line for each drive

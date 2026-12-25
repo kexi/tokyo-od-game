@@ -1938,6 +1938,55 @@
           "required": ["drops", "dropVolumeMm3", "wetShare", "film", "dry"],
           "additionalProperties": false
         },
+        "charm": {
+          "type": "object",
+          "description": "ミラーの飾り (charmRig.ts's CharmRig, solved by CharmRig.cpp), stepped every other tick (1/60 s) in the player's own car",
+          "properties": {
+            "choice": {
+              "enum": ["none", "plush", "omamori", "both"]
+            },
+            "step": {
+              "enum": ["none", "seat", "move", "shift", "teleport"],
+              "description": "What the last step meant for the charms (charmRig.ts's frameStep): nothing hangs, hung afresh, real motion, a re-anchored frame, or a teleport that hung them afresh"
+            },
+            "feltMps2": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "The knot's acceleration the charms feel (smoothed and capped), world axes, m/s² rounded to 0.001"
+            },
+            "chains": {
+              "type": "array",
+              "maxItems": 2,
+              "description": "Each hanging charm, the お守り first when both hang",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "enum": ["plush", "omamori"]
+                  },
+                  "forwardDeg": {
+                    "type": "number",
+                    "description": "Swing of the loop from the knot toward the car's front (positive) in degrees, rounded to 0.0001"
+                  },
+                  "sideDeg": {
+                    "type": "number",
+                    "description": "Swing of the loop from the knot toward the car's left (positive) in degrees, rounded to 0.0001"
+                  },
+                  "stretchM": {
+                    "type": "number",
+                    "description": "The cord's length along its joints beyond its rest length, m rounded to 0.000001"
+                  }
+                },
+                "required": ["kind", "forwardDeg", "sideDeg", "stretchM"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["choice", "step", "feltMps2", "chains"],
+          "additionalProperties": false
+        },
         "hour": {
           "type": "number",
           "minimum": 0,
@@ -2538,6 +2587,7 @@
         "rainMmH",
         "expressway",
         "glass",
+        "charm",
         "hour",
         "score",
         "points",
