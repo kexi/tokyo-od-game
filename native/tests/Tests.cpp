@@ -5481,9 +5481,12 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
             }
         return p;
     };
+    const auto keepJpeg = [](const fs::path& file, const Picture& image, float quality) {
+        writeWhole(file, encodeImage(image, true, quality));
+    };
     const auto picture = halves(record::shotWidth, record::shotHeight);
-    writeJpeg(folder / "q.jpg", picture, record::shotQuality);
-    writeJpeg(folder / "full.jpg", picture, 1);
+    keepJpeg(folder / "q.jpg", picture, record::shotQuality);
+    keepJpeg(folder / "full.jpg", picture, 1);
     const auto back = decodeImage(readBytes(folder / "q.jpg"));
     const auto at = [&](int x, int y) {
         return &back.rgba[(size_t(y) * size_t(back.width) + size_t(x)) * 4];
@@ -5695,9 +5698,9 @@ void checkViolationMoment(const Catalog& catalog, const City& city) {
             t.snapshot = i == 0 || i == record::keep;
             many.push_back(t);
         }
-        writeJpeg(shots / (many.front().key + ".jpg"), picture, record::shotQuality);
-        writeJpeg(shots / (many.back().key + ".jpg"), picture, record::shotQuality);
-        writeJpeg(shots / "another-build.jpg", picture, record::shotQuality);
+        keepJpeg(shots / (many.front().key + ".jpg"), picture, record::shotQuality);
+        keepJpeg(shots / (many.back().key + ".jpg"), picture, record::shotQuality);
+        keepJpeg(shots / "another-build.jpg", picture, record::shotQuality);
         require(ViolationStore::save(path, many) && !fs::exists(shots / (many.front().key + ".jpg")) &&
                     fs::exists(shots / (many.back().key + ".jpg")) && fs::exists(shots / "another-build.jpg"),
                 "the record past KEEP goes with its picture; the other pictures stay");
@@ -6259,6 +6262,12 @@ int main(int argc, char** argv) try {
         Trace::end(0);
         return 0;
     }
+    // The screenshot's checks alone (Photo.cpp), for working on them.
+    if (option == "--check-photo") {
+        checkPhoto(catalog);
+        Trace::end(0);
+        return 0;
+    }
     // The police's checks alone (the rules, the units, the pursuit and the stop), for working on them.
     if (option == "--check-pursuit") {
         checkPursuit(catalog);
@@ -6354,6 +6363,7 @@ int main(int argc, char** argv) try {
     checkHitAndRun(catalog);
     checkStageThree(catalog);
     checkOrbis(catalog);
+    checkPhoto(catalog);
     checkGlassWiring(catalog);
     checkCharm(catalog);
     checkTilt(catalog);

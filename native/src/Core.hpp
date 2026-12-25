@@ -231,12 +231,16 @@ struct Picture {
 Picture decodeImage(std::span<const uint8_t> data, int side = 0);
 // The region `px` (x, y from the top left, width, height) of a picture, drawn over `side` × `side`.
 Picture cropImage(const Picture& image, const std::array<int, 4>& px, int side);
+// The picture as a PNG, or as a JPEG at `quality` (0 to 1, as canvas.toDataURL's; ImageIO's own without).
+Bytes encodeImage(const Picture& image, bool jpeg, std::optional<float> quality = {});
+bool isJpeg(const fs::path& file);
+// The bytes under the name at once, through a temporary file beside it: a crash mid-write leaves no half
+// file there. Its folder is made.
+void writeWhole(const fs::path& file, std::span<const uint8_t> bytes);
+// Encoded by its name's extension (.jpg, else PNG) and written.
 void writeImage(const fs::path& file, const Picture& image);
 // The picture stretched over width × height, smoothly resampled (a canvas's drawImage into another size).
 Picture scaledImage(const Picture& image, int width, int height);
-// The picture written to `file` as a JPEG at `quality` (0 to 1, as canvas.toDataURL's), through a
-// temporary file.
-void writeJpeg(const fs::path& file, const Picture& image, float quality);
 // Tiles drawn on one picture, n × n of `side` pixels, tile i + j·n at column i and row j from the top left,
 // each over `backing` (source over, as a canvas's drawImage). `holes` counts the tiles with no bytes or that
 // do not decode, which leave the backing.

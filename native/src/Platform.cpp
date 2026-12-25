@@ -5,17 +5,21 @@
 #include "Optics.hpp"
 #include "Overlay.hpp"
 #include "PadMotion.hpp"
+#include "Photo.hpp"
+#include "PhotoRules.hpp"
 #include "RecordRules.hpp"
 #include "Render.hpp"
 #include "Runtime.hpp"
 #include "Sound.hpp"
 #include "WebRoads.hpp"
+#include "Wording.hpp"
 #include <QuartzCore/QuartzCore.hpp>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <unistd.h>
 
 namespace tokyo {
 namespace {
@@ -1062,6 +1066,9 @@ void exercise(Desktop& desk, Game& game, int frame) {
     case 52:
         testEvent(desk, 49, " ", false);
         break;
+    case 54:
+        testEvent(desk, 29, "0");
+        break;
     case 55:
         testEvent(desk, 8, "c");
         break;
@@ -1105,17 +1112,41 @@ void exercise(Desktop& desk, Game& game, int frame) {
         break;
     }
 }
-void screenshot(Renderer& renderer, const Frame& frame, const Journey& drive, int width, int height) {
-    const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::system_clock::now().time_since_epoch())
-                           .count();
-    const auto path = homePath() / "Pictures/Tokyo Open Drive" / (std::to_string(stamp) + ".png");
-    auto picture = renderer.draw(drive.region->scene, *drive.game.city, frame, width, height, nullptr, true);
-    if (!picture)
+// The screenshot: the frame drawn again without the HUD at 1920 × 1080 and read back here, the PNG made and
+// written in the darkroom.
+void screenshot(Renderer& renderer, Darkroom& darkroom, const fs::path& folder, const Frame& frame,
+                const Journey& drive) {
+    const auto pressed = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&pressed, &local);
+    const auto began = Clock::now();
+    Darkroom::Job job;
+    job.picture = renderer.draw(drive.region->scene, *drive.game.city, frame, fullHD.width, fullHD.height,
+                                nullptr, true);
+    if (!job.picture)
         throw std::runtime_error("Metal screenshot");
-    writeImage(path, picture);
-    log("captured",
-        {{"path", path.string()}, {"width", width}, {"height", height}, {"gameTime", drive.game.seconds}});
+    job.drawUs = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - began).count();
+    job.gameTime = drive.game.seconds;
+    job.paths = {darkroom.reserve(folder, local)};
+    darkroom.save(std::move(job));
+}
+// The smoke test's screenshot: the one file of its folder, under the Web's name, whole and of its size. The
+// folder goes with it.
+void checkScreenshot(const fs::path& folder) {
+    vector<fs::path> files;
+    for (const auto& entry : fs::directory_iterator(folder))
+        files.push_back(entry.path());
+    if (files.size() != 1)
+        throw std::runtime_error("The smoke test must leave one screenshot and nothing beside it, not " +
+                                 std::to_string(files.size()) + " files");
+    const auto file = files.front().filename().string();
+    const bool isNamed = file.starts_with(photo::filePrefix) && file.ends_with(photo::fileSuffix) &&
+                         file.size() == std::strlen(photo::filePrefix) + 15 + std::strlen(photo::fileSuffix);
+    const auto picture = decodeImage(readBytes(files.front()));
+    const bool isWhole = Resolution{picture.width, picture.height} == fullHD;
+    if (!isNamed || !isWhole)
+        throw std::runtime_error("Desktop screenshot smoke test failed: " + file);
+    fs::remove_all(folder);
 }
 // What a map screen shows, as one value to compare between frames.
 string mapLook(const Game& game, const AtlasTiles& tiles, const Overlay& ui) {
@@ -1211,6 +1242,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     const bool still = reduceMotion();
     const fs::path savePath =
         smoke ? fs::path{} : homePath() / "Library/Application Support/dev.kexi.tokyo-open-drive/drive.json";
+    // The smoke test's screenshot goes to a folder of its own, not among the player's pictures.
+    const fs::path photoFolder =
+        smoke ? fs::temp_directory_path() / ("tokyo-open-drive-smoke-" + std::to_string(::getpid()))
+              : homePath() / "Pictures/Tokyo Open Drive";
     // The smoke test draws the default 画質 whatever the player saved.
     const auto launched = smoke ? defaultGraphics() : savedGraphics(savePath);
     auto [prepared, region] = launch(catalog, window, still, antialiasOn(launched));
@@ -1256,6 +1291,9 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     ui.still = still;
     // Whether a seal was on the screen at the last HUD drawing, so a map draws once more as it goes.
     bool stamped = false;
+    // Whether the shutter's flash was: the HUD is drawn once more without it.
+    bool flashed = false;
+    Darkroom darkroom;
     while (!game.quit && window.open()) {
         const auto pool = autoreleasePool();
         const auto now = Clock::now();
@@ -1290,6 +1328,20 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             pendingFrame = true;
         }
         active = focused;
+        ui.shutter = std::max(0.f, ui.shutter - dt);
+        // Not while another window is in front, where the frame left on the screen would stay white: the one
+        // painted as the focus goes has its HUD drawn anew.
+        if (!active) {
+            ui.shutter = 0;
+            redraw = flashed ? 0 : redraw;
+        }
+        for (const auto& done : darkroom.drain()) {
+            const bool flashes = tellPicture(game, done, still || !active);
+            if (flashes)
+                ui.shutter = photo::flashSeconds;
+            // The flash, and on the road the toast, at the next drawing: now.
+            redraw = 0;
+        }
         // AppKit can show the window before it becomes key. Waiting for focus here
         // would leave a visible Metal layer empty until the first click.
         const bool loading = !smoke && drive.busy();
@@ -1336,7 +1388,8 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         const bool mapChanged = game.onAtlas() && look != shownLook;
         // A seal moves on every frame until it is gone, a map's own drawing waiting for a change or not.
         const bool stamping = stamped || !game.stamps.empty();
-        const bool mapDue = mapChanged || (stamping && redraw <= 0);
+        const bool flashing = flashed || ui.shutter > 0;
+        const bool mapDue = mapChanged || ((stamping || flashing) && redraw <= 0);
         const bool due = game.onAtlas() ? mapDue : redraw <= 0 || game.typing();
         if (due || changed) {
             screen = game.screen;
@@ -1344,6 +1397,7 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
             shownLook = look;
             hud = renderer.hud(ui, game, ow, oh, true);
             stamped = !game.stamps.empty();
+            flashed = ui.shutter > 0;
             if (game.onAtlas()) {
                 const auto [mapW, mapH] = ui.atlasSize();
                 game.layMap(mapW, mapH);
@@ -1357,15 +1411,14 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
         // Under the loading screen the frame is not the moment's: the shots wait for the first shown.
         const bool shotsDue = !game.shotsDue.empty() && !game.covered();
         if (shotsDue)
-            keepShots(renderer, drive.region->scene, game, view, width, height);
+            keepShots(renderer, drive.region->scene, game, view, width, height, darkroom);
         const bool capture = animate && game.photo;
         if (capture) {
             game.photo = false;
             try {
-                screenshot(renderer, view, drive, fullHD.width, fullHD.height);
-                game.say("ピクチャの Tokyo Open Drive に保存しました");
+                screenshot(renderer, darkroom, photoFolder, view, drive);
             } catch (const std::exception& e) {
-                game.say("画像を保存できませんでした", true);
+                game.say(words::toast_screenshotFailed, true);
                 log("photo_failed", {{"reason", e.what()}});
             }
         }
@@ -1414,6 +1467,10 @@ int desktop(const Catalog& catalog, bool smoke, bool offline) {
     }
     input.motion.rest();
     renderer.wait();
+    for (const auto& done : darkroom.finish())
+        tellPicture(game, done, true);
+    if (smoke)
+        checkScreenshot(photoFolder);
     persist(game, savePath);
     game.keepHistory(recordPath);
     send<void>(window.window, "orderOut:", Obj{});

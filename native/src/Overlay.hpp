@@ -56,6 +56,10 @@ class Overlay {
     AtlasTiles* tiles = nullptr;
     // macOS's 視差効果を減らす (the Web's prefers-reduced-motion): the seals neither slam nor shake.
     bool still = false;
+    // The shutter's flash (screenshot.ts flashShutter): the seconds of it to go, counted down by the window's
+    // loop. Why here and not in Game: it belongs to the window alone (no state tells of it), and it goes on
+    // while the game is held, where Game's own notice does not.
+    float shutter = 0;
     // A new Game under this Overlay (the API's reset): its seals and its 1 日の終わり are drawn and logged
     // anew, even one that repeats the old game's to the moment.
     void forgetGame() {

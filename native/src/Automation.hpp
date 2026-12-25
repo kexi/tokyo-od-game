@@ -1,6 +1,7 @@
 #pragma once
 #include "AtlasTiles.hpp"
 #include "Overlay.hpp"
+#include "Photo.hpp"
 #include "Render.hpp"
 #include "Schemas.hpp"
 
@@ -36,6 +37,7 @@ class Automation {
     // picture (syncGround), so a capture or a replay never waits on a fetch.
     ground::Layer groundLayer;
     ground::Snapshot groundShown;
+    Darkroom darkroom;
     Json execute(const Json& request);
     Json state() const;
     Json mapState() const;
