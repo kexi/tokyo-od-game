@@ -290,6 +290,8 @@ out/drive --benchmark --tiles .qa/mac/tiles --renderer direct --preset drive --m
 
 アプリ本体とテストは C++20 です。[AppKit の呼び出し](src/Apple.hpp) には Objective-C ランタイムを使い、GPU 部分は [描画](src/Drive.metal) と [カリング](src/Cull.metal) の Metal Shading Language です。[Metal 4 経路](src/GpuDriven.cpp) ではフレームを多重化し、共有メモリにインスタンスを書き、Argument Table と GPU 生成の Indirect Command Buffer を使います。非対応環境では直接描画を選びます。
 
+時刻ごとの車・歩行者・自転車の数は、国土交通省の道路交通センサス、東京都の昼間人口、警視庁の交通量統計表を Web 版が集計した表から決めます。表と係数は [VolumeRules.cmake](VolumeRules.cmake) がビルドの構成時に `src/world/` の TypeScript から読み、式は [StreetDemand.hpp](src/StreetDemand.hpp) にあります。いまは式までで、街を走る台数と人数はまだ時刻で変わりません（[交通量](../knowledge/traffic-volume-by-hour.md)、[歩行者](../knowledge/crowd-by-hour.md)、[自転車](../knowledge/bicycle-volume.md) の「Mac 版」）。
+
 地図を組み立てるとき、建物の高さから空の遮蔽を計算します。`coremlcompiler` があるときは C++ で生成したモデルを同梱し、Core ML に CPU と Neural Engine の利用を許可します。実行先は Core ML が決めます。モデルを使えない場合は同じ処理を CPU で行います。
 
 Web 版とデータやルールを共有していますが、ゲーム全機能の一致は未確認です。特に道路の全地点、小型の案内標識、店舗ごとの営業時間、交通参加者の全組み合わせは検証範囲に含みません。[検証記録](../knowledge/metal-desktop.md) に測定条件と制約を残しています。

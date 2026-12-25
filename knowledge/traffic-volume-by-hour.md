@@ -7,6 +7,10 @@ status: draft
 stale_after: 2027-06-01T00:00:00Z
 generated: { by: claude-opus-5-5, at: 2026-12-04T00:01:00Z }
 verified:
+  - {
+      by: "process:drive-tests checkStreetDemand・ctest volume-rules（Mac 版の表と式）",
+      at: 2026-12-25T07:33:00Z,
+    }
   - { by: process:vitest, at: 2026-12-04T00:01:00Z }
   - { by: process:vitest, at: 2026-12-02T23:45:00Z }
   - { by: process:headless-chrome, at: 2026-12-02T23:42:00Z }
@@ -161,6 +165,19 @@ sources:
   - 続けて 17:00 に跳ぶ: 3 秒後に 11 → 34 台。
   - ログ `traffic_target_changed` が目標の変わるたびに 1 行（夜の 40 秒で 4 行）。
 - 時計の 60 倍への追従: 夕方から夜の目標の下がり方は実時間 1 分に 3〜5 台で、1 フレーム 1 台の減らし方で十分に追いつく。増える方も spawn() が 1 フレーム 4 回試すので 3 秒以内に埋まった。追いつかないのは、自車が止まっていて 200 m より遠い見えない車が尽きたときだけ（目標より 1〜数台多いまま、自然に消えるのを待つ）。
+
+# Mac 版（native/）
+
+2026-12-25、表と式だけを入れた（13-B1）。**街の車の数と車種はまだ変わらない**（Traffic は読んでいない。台数は 13-B2、車種は 13-B3）。
+
+- 表は [VolumeRules.cmake](../native/VolumeRules.cmake) が構成時に `trafficVolumeTable.ts` と `trafficVolume.ts` から読み、`VolumeRules.hpp`（`tokyo::rules::volume`）に書く。24 個でない表、式で書かれた値（`4.5 * 2` など）は構成を止める（`ctest -R volume-rules`）。
+- 式は [StreetDemand.hpp](../native/src/StreetDemand.hpp)（`tokyo::volume`）に Web と同じ名前で置いた: `volumeAtHour`・`heavyPctAt`・`targetCars`・`wideMixAt`・`kindRoll`・`pickKind`。ほかの規則の表は float だが、ここは double。人数と台数は `Math.round` と同じ丸めで整数にするので、float では境目（x.5）が別の側に落ちうる。
+- `jstHourOfMs` は移していない。Mac の時刻は `Game::moment()`（[Mac 版のゲームの時計と日付](mac-game-clock.md)）が日本時間で返す。
+- 遠くの車の光（[夜に遠くを流れる車の光](far-lights.md)）は同じ表を別に読んで float で補間していた。表も補間も `tokyo::volume` に一本化した。毎時ちょうどは同じ値、間の分は float の最後の桁（1e-7 ほど）だけ変わりうる。
+- 台数の上限をどうするか（Mac の今の上限のままか、Web の `device.ts` TRAFFIC の台数か）は 13-B2 で決めて書く。
+- 出典・ライセンスの画面に、国土交通省・東京都・警視庁と e-Stat の行を足した。文は ja.ts と credits.ts から読む（[VolumeCredits.cmake](../native/VolumeCredits.cmake)）。1 行に収まる所で区切り、幅は drive-tests が測る。`credits.census.use`・`credits.daytime.use` の「…を決めるのに使用」は、まだ使っていないので載せていない（最後の「数値はゲームが集計したもの…」だけ）。使い始める 13-B2 で全文にする。
+
+確かめたこと: drive-tests の checkStreetDemand が tests/trafficVolume.test.ts と同じ値（17:00 で上限、3:00 で 22 台中 6 台、4時台の大型 36 %、20 万回の抽選で表と 0.5 ポイント以内など）を見る。確かめていないこと: Mac の街での台数・車種（まだ使っていない）。
 
 # まだのこと
 

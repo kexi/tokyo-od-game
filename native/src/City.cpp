@@ -919,7 +919,9 @@ Catalog::Catalog(fs::path assets) : root(std::move(assets)), street(root) {
         t.ward = areas.at("wards").at(a.at("w").get<int>());
         t.local = a.at("n").get<string>();
         t.name = t.ward + t.local;
-        t.density = a.value("dd", 0);
+        t.residents = a.at("d");
+        // Without the daytime's (an older file), the residents day and night alike, as areas.ts.
+        t.daytime = a.value("dd", t.residents);
         for (const auto& ring : a.at("r")) {
             auto& points = t.rings.emplace_back();
             auto& corners = t.corners.emplace_back();

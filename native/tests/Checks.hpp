@@ -41,6 +41,9 @@ void checkStageThreeModels(const tokyo::Catalog& catalog, const tokyo::Assets& a
 void checkOrbis(const tokyo::Catalog& catalog);
 // オービス stood: the parts' layout, the models Assets imports, and the feet a real City reserves and walls.
 void checkOrbisModels(const tokyo::Catalog& catalog, const tokyo::Assets& assets);
+// How many cars, people and bicycles the hour, the town and the rain ask for, the towns' densities they
+// start from and the sources' credits (StreetDemand.cpp).
+void checkStreetDemand(const tokyo::Catalog& catalog);
 // 画質: presets, rows, the stored settings and the old quality (Settings.cpp).
 void checkGraphics(const tokyo::Catalog& catalog);
 // The toolbar and the key table it reads its keycaps from (Settings.cpp).
