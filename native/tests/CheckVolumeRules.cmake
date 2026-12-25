@@ -1,0 +1,95 @@
+cmake_minimum_required(VERSION 3.24)
+# What reading the hour's cars, people and bicycles from the Web guarantees (VolumeRules.cmake): the
+# sources as they stand read, and a table short of an hour, or a value rewritten as anything but a plain
+# number, stops the configure instead of handing C++ the part that looked like a number. The same for the
+# sources' credits (VolumeCredits.cmake): a sentence or an address that has changed its form is not shown
+# cut in the wrong place or with a hole in it.
+# Run with FILE, FROM and TO it is one such configure, that file's FROM replaced by TO.
+set(native "${CMAKE_CURRENT_LIST_DIR}/..")
+if(FILE)
+    function(read_rules name path)
+        file(READ "${native}/../src/${path}.ts" rules)
+        if(path STREQUAL FILE)
+            string(FIND "${rules}" "${FROM}" at)
+            if(at LESS 0)
+                message(FATAL_ERROR "NOTHING TO REPLACE: ${FROM} is not in ${path}.ts")
+            endif()
+            string(REPLACE "${FROM}" "${TO}" rules "${rules}")
+        endif()
+        set(${name} "${rules}" PARENT_SCOPE)
+    endfunction()
+    include("${native}/VolumeRules.cmake")
+    # For atlas_text, which VolumeCredits.cmake reads ja.ts with. A few of the map's own numbers are
+    # left out: their readers stand in StreetRules.cmake, which would bring every rule of the streets along.
+    macro(extract)
+    endmacro()
+    macro(decimal)
+    endmacro()
+    include("${native}/AtlasRules.cmake")
+    include("${native}/VolumeCredits.cmake")
+    return()
+endif()
+
+set(dir "${CMAKE_CURRENT_BINARY_DIR}/volume-rules-test")
+file(MAKE_DIRECTORY "${dir}")
+function(configure file from to)
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DFILE=${file}" "-DFROM=${from}" "-DTO=${to}"
+        -P "${CMAKE_CURRENT_LIST_FILE}" WORKING_DIRECTORY "${dir}" RESULT_VARIABLE status ERROR_VARIABLE error
+        OUTPUT_QUIET)
+    # A stale FROM would fail for the wrong reason and pass as a refusal.
+    if(error MATCHES "NOTHING TO REPLACE")
+        message(FATAL_ERROR "${error}")
+    endif()
+    set(status "${status}" PARENT_SCOPE)
+    set(error "${error}" PARENT_SCOPE)
+endfunction()
+function(refuse file from to)
+    configure("${file}" "${from}" "${to}")
+    if(status EQUAL 0)
+        message(FATAL_ERROR "${file}.ts with \"${to}\" for \"${from}\" was read without a word")
+    endif()
+endfunction()
+# Why the reason is asked for here: AtlasRules.cmake reads ja.ts too, and a stop of its own would pass.
+function(refuse_credit file from to reason)
+    configure("${file}" "${from}" "${to}")
+    # CMake folds a long message over lines.
+    string(REGEX REPLACE "[ \n]+" " " error "${error}")
+    if(status EQUAL 0 OR NOT error MATCHES "${reason}")
+        message(FATAL_ERROR "${file}.ts with \"${to}\" for \"${from}\" did not stop with \"${reason}\": ${error}")
+    endif()
+endfunction()
+
+# The replacement that changes nothing: the refusals below are the mutation's, not the harness's.
+configure(world/trafficVolume "WIDE_ROAD_M = 9;" "WIDE_ROAD_M = 9;")
+if(NOT status EQUAL 0)
+    message(FATAL_ERROR "The Web's values as they stand must read: ${error}")
+endif()
+file(READ "${dir}/VolumeRules.hpp" header)
+if(NOT header MATCHES "double WIDE_ROAD_M = 9;" OR NOT header MATCHES "double HOURLY_VOLUME[[]24[]] = [{]0.33, 0.31, ")
+    message(FATAL_ERROR "The header does not hold the Web's values")
+endif()
+
+refuse(world/trafficVolumeTable "0.33, 0.31, " "0.33, ")
+refuse(world/trafficVolumeTable "0.33, 0.31, " "0.33, 0.31, 0.31, ")
+refuse(world/trafficVolumeTable "0.33, 0.31, " "0.33, 0.62 / 2, ")
+refuse(world/trafficVolumeTable "17, 19, " "17, ")
+refuse(world/trafficVolume "bus: 6," "bus: 3 * 2,")
+refuse(world/trafficVolume "WIDE_ROAD_M = 9;" "WIDE_ROAD_M = 4.5 * 2;")
+refuse(world/trafficVolume "BUS_FIRST_HOUR = 6;" "BUS_FIRST_HOUR = FIRST;")
+refuse(world/crowdVolume "RAIN_SHARE = 0.7;" "RAIN_SHARE = 1 - 0.3;")
+refuse(world/crowdVolume "density / 600)" "density / PER_PERSON)")
+refuse(world/bicycleVolumeTable "[7, 8, 9," "[7, 9, 8,")
+refuse(world/bicycleVolumeTable "0.64, 1, 0.72, 0.53," "0.64, 1, 0.72,")
+refuse(world/bicycleVolume "BUSIEST_BICYCLE_HOUR = 8;" "BUSIEST_BICYCLE_HOUR = MPD_HOURS[1];")
+refuse(world/streetLifeAssumptions "[0.1, 0.05, 0.05, 0.05, 0.05, 0.1, 0.3]" "[0.1, 0.05, 0.05, 0.05, 0.05, 0.1]")
+refuse(world/streetLifeAssumptions "value: 0.08," "value: 8 / 100,")
+
+file(READ "${dir}/VolumeCredits.hpp" header)
+if(NOT header MATCHES "出典：国土交通省" OR NOT header MATCHES "出典：警視庁" OR header MATCHES "[{](url|license|census|estat|terms)[}]")
+    message(FATAL_ERROR "The credits do not hold the Web's sentences with their addresses and licences")
+endif()
+refuse_credit(i18n/ja "境界データ 東京都・千葉県」を加工して作成" "境界データ 東京都・千葉県」から作成" "no longer has")
+refuse_credit(i18n/ja "時間帯別交通量表（東京都）」（{url}）" "時間帯別交通量表（東京都）」（{url}、{year}）" "Not the 出典 sentence")
+refuse_credit(i18n/ja "国土交通省が作成したものではありません。" "国土交通省は作成していません。" "no longer ends")
+refuse_credit(game/credits "const CENSUS_URL = " "const CENSUS_PAGE = " "Cannot read censusUrl")
+refuse_credit(game/credits "const MPD_VOLUME_URL = " "const MPD_PAGE = " "Cannot read url")
