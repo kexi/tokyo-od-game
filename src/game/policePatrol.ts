@@ -121,6 +121,8 @@ export class PolicePatrol {
   private leaveUntil = 0;
   /** When the red lights go on in a pursuit (later for an unmarked car tailing first). */
   private lightsAt = 0;
+  /** The game's clock (ms) up to which an unmarked car's quiet tail has run, or was held. */
+  private tailedAt = 0;
   /**
    * In a pursuit run by pursuitScene.ts (緊急配備, the 検問): the scene decides when the car is
    * stopped or lost, so this unit neither opens the ticket nor gives up on its own. `target` is
@@ -247,11 +249,15 @@ export class PolicePatrol {
     // The pursuit's end (stopped, lost) is decided by pursuitDirector.ts, also during an unmarked
     // car's quiet tail: a stop then waits for its lights rather than opening a ticket at once.
     this.managed = true;
-    this.lightsAt = this.clock() + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
+    this.tailedAt = this.clock();
+    this.lightsAt = this.tailedAt + (this.kind === "unmarked" ? UNMARKED_TAIL_MS : 0);
     return this.kind === "unmarked" ? null : "pursuit";
   }
 
-  /** Red lights on (pursuing past the quiet tail, or ticketing). */
+  /**
+   * Red lights on (pursuing past the quiet tail, or ticketing). As of the last `update`: a tail held under a
+   * story is put off there, so read during a pause this may tell lights the car does not show.
+   */
   get lightsOn(): boolean {
     const isPursuing = this.state === "pursuing" || this.state === "ticketing";
     return isPursuing && this.clock() >= this.lightsAt;
@@ -325,6 +331,8 @@ export class PolicePatrol {
     ground: { hasCollider: boolean; night: boolean },
     player: { position: Vector3; speed: number },
     now: number,
+    /** A story is told (pursuitDirector.story): the player's car is held, and with it a quiet tail. */
+    isStoryOn: boolean,
   ): PatrolEvent {
     let event: PatrolEvent = null;
     const isPursuing = this.state === "pursuing" || this.state === "ticketing";
@@ -354,6 +362,15 @@ export class PolicePatrol {
         if (isClosingIn || !hasPlanner) this.driver.plan(drive, goal);
         else void this.driver.planAsync(drive, goal);
       }
+      // Why not let the tail run on under a story: pursuitDirector.begin refuses the pursuit it ends in, and
+      // after an identification no stop's end comes to send the unit off. It stayed on the car with its
+      // lights and siren on and no pursuit, and 移動, 復帰 and the day's end were refused from then on.
+      const isTailing = this.kind === "unmarked" && this.lastCallout < this.lightsAt;
+      const isTailHeld = isStoryOn && isTailing;
+      // Why not put it off by dt: the game's clock also runs on frames that update no unit (paused, 設定,
+      // the map, a replay). A pause in the story ran the tail out, and the unit was left as above.
+      if (isTailHeld) this.lightsAt += now - this.tailedAt;
+      this.tailedAt = now;
       // The unmarked car's beacon comes up when its tail is done: that is when the pursuit shows.
       const isLightsUp = now >= this.lightsAt;
       if (this.kind === "unmarked" && isLightsUp && this.lastCallout < this.lightsAt) event = "pursuit";
