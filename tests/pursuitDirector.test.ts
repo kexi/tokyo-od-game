@@ -1,7 +1,11 @@
-import { Object3D, Quaternion, Vector3 } from "../src/gpu";
-import { beforeEach, describe, expect, it } from "vitest";
+import RAPIER from "@dimforge/rapier3d-compat";
+import { Group, Object3D, Quaternion, Scene, Vector3 } from "../src/gpu";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocalFrame } from "../src/geo/frame";
+import type { DriveWorld } from "../src/game/autoDriver";
+import { gameStep } from "../src/game/frameClock";
 import { decideSanction } from "../src/game/sanctions";
-import type { PolicePatrol } from "../src/game/policePatrol";
+import { PolicePatrol } from "../src/game/policePatrol";
 import { BEHIND_M, PursuitDirector, SPOT_CLEAR_M, type PursuitHost } from "../src/game/pursuitDirector";
 import type { PursuitScene } from "../src/game/pursuitScene";
 import { HELI, heliStation, stepHeli } from "../src/game/pursuitScene";
@@ -9,6 +13,20 @@ import type { StopPhase } from "../src/game/socialTexts";
 import type { ChoiceId } from "../src/game/trafficStop";
 import { TrafficLaw, VIOLATIONS } from "../src/game/traffic";
 import { recentLogs } from "../src/log";
+import { RoadGraph } from "../src/world/roads";
+import { gameClock } from "../src/world/ruleTime";
+import type { TrafficControl } from "../src/world/trafficControl";
+import { sourceFiles } from "./sourceCode";
+
+// The police unit's physics car without its glTF body (loaded by the browser), as
+// tests/gameClock.test.ts does.
+vi.mock("../src/game/carModel", () => ({
+  WHEEL_RADIUS: 0.36,
+  createCarModel: () => {
+    const wheels = [0, 1, 2, 3].map(() => new Group().add(new Group()));
+    return { root: new Group(), wheels, headlights: [], setLights: () => {} };
+  },
+}));
 
 /** A police unit as the director drives it (no physics): where it is and what state it is in. */
 class FakeUnit {
@@ -136,7 +154,7 @@ type World = {
   posts: StopPhase[];
 };
 
-function world(): World {
+function world(overrides: Partial<PursuitHost> = {}): World {
   const scene = new FakeScene();
   const units: FakeUnit[] = [];
   const law = new TrafficLaw();
@@ -219,6 +237,7 @@ function world(): World {
     arrestScreen: () => undefined,
     decideSanction: (points) => decideSanction(points, 0),
     keyOf: () => "G",
+    ...overrides,
   };
   w.director = new PursuitDirector(host);
   return w;
@@ -365,6 +384,204 @@ describe("the pursuit's director (pursuitDirector.ts)", () => {
     const another = new FakeUnit("patrol", new Vector3(0, 0, -40));
     w.director.begin(another as unknown as PolicePatrol);
     expect(w.director.chase).toBeNull();
+  });
+});
+
+describe("an unmarked car's quiet tail and the story or the stop it ends under", () => {
+  /** Longer than the tail (policePatrol.ts UNMARKED_TAIL_MS, 6 s). */
+  const PAST_THE_TAIL_S = 8;
+  const FRAME_S = 0.05;
+  const lines = [
+    { coords: [139.76, 35.68, 139.76, 35.69], kind: "local" as const, width: 8, oneway: 0 as const },
+  ];
+  const drive: DriveWorld = {
+    graph: new RoadGraph(lines, new LocalFrame(35.68, 139.76, 40)),
+    clock: gameClock(2026, 10, 1, 600),
+    turnRules: [],
+    obstacles: [],
+    control: { nextStop: () => null, state: () => "green" } as unknown as TrafficControl,
+  };
+  let game: number;
+  let w: World;
+  let unit: PolicePatrol;
+  let endDay: ReturnType<typeof vi.fn<() => void>>;
+  let arrestScreen: ReturnType<typeof vi.fn<() => void>>;
+  let chip: boolean;
+
+  beforeAll(async () => {
+    await RAPIER.init();
+  });
+  beforeEach(() => {
+    game = 90_000;
+    endDay = vi.fn<() => void>();
+    arrestScreen = vi.fn<() => void>();
+    chip = false;
+    w = world({
+      now: () => game,
+      driveWorld: () => drive,
+      endDay,
+      arrestScreen,
+      chip: (on) => (chip = on),
+    });
+    w.player.speedKmh = 40;
+  });
+  afterEach(() => unit.dispose());
+
+  /** The frames as main.ts runs them: the unit first, what it calls out for, then the director. */
+  function play(seconds: number): void {
+    const player = { position: w.player.position, speed: w.player.speedKmh / 3.6 };
+    for (let t = 0; t < seconds; t += FRAME_S) {
+      game = gameStep(game, FRAME_S);
+      const ground = { hasCollider: false, night: false };
+      const isStoryOn = w.director.story !== null;
+      const event = unit.update(FRAME_S, drive, ground, player, game, isStoryOn);
+      if (event === "pursuit") w.director.begin(unit);
+      w.director.update(FRAME_S, game);
+    }
+  }
+
+  /** The game paused (or 設定, the map, a replay): its clock runs on, and nothing of the world is updated. */
+  function pause(seconds: number): void {
+    for (let t = 0; t < seconds; t += FRAME_S) game = gameStep(game, FRAME_S);
+  }
+
+  /** The driver got away from a pursuit for `kind`, and is not yet identified. */
+  function getAway(kind: "signal" | "obstruction"): void {
+    const chaser = new FakeUnit("patrol", new Vector3(0, 0, -20));
+    w.units.push(chaser);
+    chaser.seen.push(w.law.commit(VIOLATIONS[kind], game, 0)!);
+    w.director.begin(chaser as unknown as PolicePatrol);
+    w.director.debugEnd("escaped");
+    expect(w.director.identify).not.toBeNull();
+  }
+
+  /** A real unmarked car beside the driver sees them on the phone and tails them without its lights. */
+  function tail(): void {
+    unit = new PolicePatrol(
+      new Scene(),
+      new RAPIER.World({ x: 0, y: -9.81, z: 0 }),
+      () => 0,
+      () => game,
+      "unmarked",
+    );
+    w.units.push(unit as unknown as FakeUnit);
+    expect(unit.witness(w.law.commit(VIOLATIONS.phone, game, 0)!)).toBeNull();
+    play(1);
+    expect(unit.lightsOn).toBe(false);
+  }
+
+  it("waits while the later visit is told, and its pursuit begins after the story", () => {
+    getAway("signal");
+    tail();
+    w.director.debugIdentifyNow();
+    play(PAST_THE_TAIL_S);
+    expect(w.director.story?.kind).toBe("laterVisit");
+    expect(unit.lightsOn).toBe(false);
+    expect(w.director.chase).toBeNull();
+
+    w.director.skip();
+    // What was left of the tail still runs: the lights do not come on with the story's end.
+    play(FRAME_S);
+    expect(unit.lightsOn).toBe(false);
+    play(PAST_THE_TAIL_S);
+    expect(unit.lightsOn).toBe(true);
+    expect(w.director.chase?.lead).toBe(unit);
+  });
+
+  it.each([
+    ["on the story's first frame", 0],
+    ["in the middle of the story", 1],
+  ])("begins its pursuit after the story also when the game is paused %s", (_when, toldS) => {
+    getAway("signal");
+    tail();
+    w.director.debugIdentifyNow();
+    play(FRAME_S);
+    expect(w.director.story?.kind).toBe("laterVisit");
+    play(toldS);
+    pause(PAST_THE_TAIL_S);
+    play(1);
+    expect(unit.lightsOn).toBe(false);
+
+    w.director.skip();
+    // The pause took nothing of the tail either: most of its 6 s is still to run.
+    play(3);
+    expect(unit.lightsOn).toBe(false);
+    play(PAST_THE_TAIL_S);
+    expect(unit.lightsOn).toBe(true);
+    expect(w.director.chase?.lead).toBe(unit);
+  });
+
+  it.each([
+    ["the later arrest, which ends the day", "obstruction"],
+    ["a ひき逃げ's arrest, which ends on the arrest screen", "hitAndRun"],
+  ] as const)("lets the driver go at %s: no pursuit begins on a car nobody drives", (_what, kind) => {
+    if (kind === "obstruction") getAway(kind);
+    tail();
+    if (kind === "obstruction") w.director.debugIdentifyNow();
+    else w.director.hitAndRunArrest(true, w.law.commit(VIOLATIONS.hitAndRun, game, 0));
+    play(PAST_THE_TAIL_S);
+    expect(w.director.story?.kind).toBe("laterArrest");
+    expect(unit.lightsOn).toBe(false);
+
+    w.director.skip();
+    expect(kind === "obstruction" ? endDay : arrestScreen).toHaveBeenCalledTimes(1);
+    play(PAST_THE_TAIL_S);
+    expect(unit.state).toBe("cruising");
+    expect(unit.lightsOn).toBe(false);
+    expect(w.director.busy).toBe(false);
+  });
+
+  it("leaves the unit of a stop behind the car when a ひき逃げ's arrest comes during it", () => {
+    const stopping = pursue(w);
+    tail();
+    w.player.speedKmh = 0;
+    play(3);
+    expect(w.director.stop).not.toBeNull();
+    w.director.hitAndRunArrest(false, w.law.commit(VIOLATIONS.hitAndRun, game, 0));
+    w.director.skip();
+    expect(arrestScreen).toHaveBeenCalledTimes(1);
+    expect(w.director.stop).not.toBeNull();
+    expect(stopping.state).toBe("ticketing");
+  });
+
+  it("starts no pursuit of its own during a stop, whose end sends it off with the others", () => {
+    pursue(w);
+    tail();
+    w.player.speedKmh = 0;
+    play(PAST_THE_TAIL_S);
+    expect(w.director.stop).not.toBeNull();
+    expect(unit.lightsOn).toBe(true);
+    expect(w.director.chase).toBeNull();
+    // The director's own chip only: the one startPursuit lit is main.ts's, whose wiring is read below.
+    expect(chip).toBe(false);
+    for (let i = 0; i < 60 && w.director.stop; i++) {
+      play(1);
+      w.ticket?.();
+      w.ticket = null;
+      const first = w.scene.choices[0];
+      if (first) w.scene.onChoice?.(first);
+    }
+    expect(w.director.stop).toBeNull();
+    expect(unit.state).toBe("leaving");
+    expect(w.director.busy).toBe(false);
+  });
+});
+
+// main.ts runs in no test: these read its source.
+describe("main.ts's wiring of the police units to the pursuit's director", () => {
+  const main = sourceFiles("src").find((f) => f.path === "src/main.ts")?.code ?? "";
+  it("tells every unit it updates whether a story is on", () => {
+    const calls = main.match(/= p\.update\([\s\S]*?\n    \);/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/pursuitDirector\.story !== null,\n    \);$/);
+  });
+
+  it("leaves the pursuit's chip to begin, which shows none during a stop", () => {
+    const start = main.indexOf("const startPursuit = () => {");
+    const body = main.slice(start, main.indexOf("\n  };\n", start));
+    expect(start).toBeGreaterThan(0);
+    expect(body).toContain("pursuitDirector.begin(police);");
+    expect(body).not.toContain("#pursuit-chip");
   });
 });
 
