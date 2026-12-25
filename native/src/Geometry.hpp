@@ -91,6 +91,14 @@ struct Assets {
     int addImage(const string& name, Picture picture);
     static void loadStageThree(Assets& assets, const fs::path& root);
 };
+// ミラーの飾り's models by charm::Kind: mirror_charms.glb's two charms, and one piece of each cord
+// (radius 1, from the origin 1 down −Y) that cordPieces lays along the curve.
+inline constexpr std::array<const char*, 2> charmModels{"charmPlush", "charmOmamori"};
+inline constexpr std::array<const char*, 2> cordModels{"charmCordPlush", "charmCordOmamori"};
+// Drawn from the driver's seat alone, the view it belongs to: the cockpit, its moving parts and ミラーの飾り.
+// They cast no shadow into the street and the rear-view mirror does not show them. One answer for both
+// renderers.
+bool cabinModel(const string& key, const Materials& materials);
 struct Placement {
     string model;
     Object object;

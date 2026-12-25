@@ -2357,7 +2357,7 @@ void Automation::configure(const Json& request) {
         const int choice = charm::choiceIndex(name);
         if (choice < 0)
             throw Failure("invalid_value", "Unsupported value " + name);
-        prefs.charm = choice;
+        g.setCharm(choice);
     }
     g.driver.car.tint = prefs.color();
     if (request.contains("camera"))

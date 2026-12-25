@@ -1983,6 +1983,11 @@
       "type": "boolean",
       "description": "The route is drawn in the leftmost lanes past a wall the planned lanes met, planned again past the turn after it (Route::leftmostEnd; route_planned)."
     },
+    "busHeldM": {
+      "type": "number",
+      "minimum": 0,
+      "description": "The metres the autopilot's lanes keep out of the leftmost lane of a bus lane in force (Route::busHeld; route_planned)."
+    },
     "crosswalkGapM": {
       "type": "number",
       "maximum": 100
@@ -2696,6 +2701,21 @@
         }
       },
       "required": ["graphics", "changed", "restart"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["charm_changed"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "kind": {
+          "enum": ["none", "plush", "omamori", "both"],
+          "description": "設定 › ミラーの飾り: what hangs from the mirror now"
+        }
+      },
+      "required": ["kind"]
     },
     {
       "properties": {

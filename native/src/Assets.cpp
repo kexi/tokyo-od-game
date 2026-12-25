@@ -1,3 +1,4 @@
+#include "CabinRules.hpp"
 #include "Entrance.hpp"
 #include "EntranceRules.hpp"
 #include "FacadeRules.hpp"
@@ -185,6 +186,10 @@ class Import {
                 m.color = rgb(0xffffff);
             }
         }
+        // Lit as the cockpit's own parts, which leave the windshield's drops out of them (Drive.metal's
+        // coverage). Why not the Web's fur sheen and brocade normals: the cabin's shading has neither.
+        if (file == "models/mirror_charms.glb")
+            m.kind = Cabin;
         materials[index] = m;
         return m;
     }
@@ -347,6 +352,22 @@ Mesh gateBar(uint32_t layer) {
     face(F3{0, -y, z}, F3{1, -y, z}, F3{1, -y, -z}, F3{0, -y, -z}, F3{0, -1, 0}, 1);
     face(F3{1, y, z}, F3{1, y, -z}, F3{1, -y, -z}, F3{1, -y, z}, F3{1, 0, 0}, end);
     face(F3{0, y, -z}, F3{0, y, z}, F3{0, -y, z}, F3{0, -y, -z}, F3{-1, 0, 0}, end);
+    return mesh;
+}
+// One piece of a charm's cord: a tube of mirrorCharm.ts's SIDES sides round, its ends open. The colour
+// is the mesh's. Why not the instance's tint: the cabin's surfaces take none (the cockpit passes the
+// car's paint in it), and inCabin uses it for the place.
+Mesh cordPiece(unsigned colour) {
+    Mesh mesh;
+    for (int k = 0; k < charm::SIDES; ++k) {
+        const float angle = float(k) / charm::SIDES * 2 * pi;
+        const F3 out{std::cos(angle), 0, std::sin(angle)};
+        for (const float y : {0.f, -1.f})
+            mesh.vertices.push_back({out + F3{0, y, 0}, out, rgb(colour), {}, Cabin, 0});
+        const auto top = uint32_t(k) * 2, next = uint32_t((k + 1) % charm::SIDES) * 2;
+        for (const uint32_t i : {top, top + 1, next, next, top + 1, next + 1})
+            mesh.indices.push_back(i);
+    }
     return mesh;
 }
 } // namespace
@@ -571,6 +592,11 @@ Assets::Assets(const Catalog& catalog) {
     for (const string model : {"bus", "truck10t", "ambulance", "police_patrol", "police_unmarked",
                                "police_shirobai", "cockpit", "motorbike"})
         Import(*this, root, "models/" + model + ".glb").whole(model);
+    Import charms(*this, root, "models/mirror_charms.glb");
+    for (size_t kind = 0; kind < charmModels.size(); ++kind) {
+        charms.part(charmModels[kind], charm::NODE[kind]);
+        models[cordModels[kind]] = cordPiece(charm::CORD_COLOUR[kind]);
+    }
     Import(*this, root, "models/bicycle.glb").part("bicycle", "CityBike");
     {
         // The 段階 3 bake (the officers' poses above all) timed alone: models_ready gives counts only.
@@ -649,6 +675,12 @@ Assets::Assets(const Catalog& catalog) {
     log("models_ready", {{"textures", images.size()}, {"models", models.size()}});
 }
 
+bool cabinModel(const string& key, const Materials& materials) {
+    const bool isCharm = key.starts_with("charm");
+    return isCharm || key == "cockpit" ||
+           std::ranges::any_of(materials.joints, [&](const Joint& part) { return key == part.name; });
+}
+
 namespace {
 float reading(const string& name, const Frame& f) {
     if (name == "SteeringWheel")
@@ -672,6 +704,41 @@ float reading(const string& name, const Frame& f) {
 // How far over the ground a person and a bicycle lie once down: about half as thick as they are, so neither
 // sinks into the street. The Web tips them about the feet and leaves them half in it.
 constexpr float lyingM = .13f, lyingBikeM = .2f;
+// Something small at `local` in the car's frame. The place in the world is rounded at the float's step
+// (2 mm past 16 km from 東京駅, 4 mm in 千葉市), which would scatter the cord's 8 mm pieces and shake the
+// charm against the mirror it hangs from; what the rounding lost goes in the tint, w −1 to say so, and
+// Drive.metal's fromEye adds it back from the eye.
+Object inCabin(const Mat& body, const Mat& local) {
+    const Mat placed = simd_mul(body, local);
+    const F3 origin = xyz(body.columns[3]), off = xyz(simd_mul(body, extend(xyz(local.columns[3]), 0)));
+    Mat matrix = placed;
+    matrix.columns[3] = extend(origin + off, 1);
+    const F3 lost = off - (xyz(matrix.columns[3]) - origin);
+    return {matrix, extend(lost, -1)};
+}
+// ミラーの飾り on the mirror's stay: each charm at its loop, and its cord a piece per sample of the curve.
+// Why pieces and not the Web's one tube rewritten every frame: the Metal 4 renderer's models are laid in
+// one buffer when it starts (GpuDriven.cpp), so what moves must move by its instances.
+void addCharms(Instances& list, const Mat& body, const charm::CharmView& view) {
+    for (int c = 0; c < view.count; ++c) {
+        const auto& chain = view.chains[size_t(c)];
+        const auto kind = size_t(chain.kind);
+        list[charmModels[kind]].push_back(
+            inCabin(body, simd_mul(translate(chain.position), simd_matrix4x4(chain.quaternion))));
+        const auto radius = float(charm::cordRadius(charm::Kind(chain.kind), view.count > 1));
+        const auto curve = charm::cordCurve(chain);
+        auto& cord = list[cordModels[kind]];
+        for (size_t i = 1; i < curve.count; ++i) {
+            const F3 from = curve.at[i - 1], along = curve.at[i] - from;
+            const float length = simd_length(along);
+            if (length < 1e-6f)
+                continue;
+            const auto turn = simd_matrix4x4(simd_quaternion(F3{0, -1, 0}, along / length));
+            cord.push_back(inCabin(
+                body, resize(simd_mul(translate(from), turn), radius, length * charm::cordOverlap, radius)));
+        }
+    }
+}
 void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             std::span<const Joint> joints = {}) {
     auto body = car.body();
@@ -689,6 +756,7 @@ void addCar(Instances& list, const Pose& car, const Frame* interior = nullptr,
             const auto local = simd_mul(joint.origin, rotate(angle, F3{0, 0, 1}));
             list[joint.name].push_back({simd_mul(body, local), car.tint, lamps});
         }
+        addCharms(list, body, interior->charms);
         return;
     }
     list[car.model].push_back({body, car.tint, car.lights});

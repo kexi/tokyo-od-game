@@ -54,19 +54,19 @@ check-mac-route tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/survey-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/survey-replay/latest.jsonl -P native/tests/CheckRoute.cmake
 
-# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路を走り地図を記録する
+# 東京駅・秋葉原・銀座・東京タワー・芝公園の8経路と日本橋浜町の専用通行帯の1経路（計9経路）を走り地図を記録する
 record-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --live --tiles {{ quote(tiles) }} --logs .qa/mac/city-live >.qa/mac/city-live.jsonl
     @out/drive --check-schema response .qa/mac/city-live.jsonl
-    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-live/latest.jsonl -DEXPECTED=9 -DBUS_HELD=ON -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の8経路で到着・停車位置・接触・違反を検査する
+# 保存済み地図の9経路で到着・停車位置・接触・違反と専用通行帯を避けた経路を検査する
 check-mac-routes tiles=".qa/mac/tiles": build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/city-routes.jsonl --tiles {{ quote(tiles) }} --logs .qa/mac/city-replay >.qa/mac/city-replay.jsonl
     @out/drive --check-schema response .qa/mac/city-replay.jsonl
-    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=8 -P native/tests/CheckRoute.cmake
+    @cmake -DAPP=out/drive -DLOG=.qa/mac/city-replay/latest.jsonl -DEXPECTED=9 -DBUS_HELD=ON -P native/tests/CheckRoute.cmake
 
 # 保存済み地図で巡回車ありの東京駅・銀座の往復を走り、到着・接触・違反と巡回車の出現数を検査する
 check-mac-police-routes tiles=".qa/mac/tiles": build-mac
@@ -75,7 +75,7 @@ check-mac-police-routes tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/police-routes.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/police-routes/latest.jsonl -DMIN_POLICE_SPAWNS=6 -P native/tests/CheckRoute.cmake
 
-# 小雨・雨の各10経路で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
+# 小雨・雨の各11経路（銀座往復と市内9経路）で一般車と歩行者を有効にし、到着・停車位置・接触・違反を検査する
 check-mac-weather tiles=".qa/mac/tiles": build-mac
     @cmake -DAPP=out/drive -DTILES={{ quote(tiles) }} -P native/tests/CheckWeather.cmake
 
@@ -188,10 +188,10 @@ check-mac-chiba tiles=".qa/mac/tiles": build-mac
     @out/drive --check-schema response .qa/mac/chiba-replay.jsonl
     @cmake -DAPP=out/drive -DLOG=.qa/mac/chiba-replay/latest.jsonl -DEXPECTED=1 -P native/tests/CheckRoute.cmake
 
-# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件が閾値の 3/4 まで続かないことを検査する（出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ）
-check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1": build-mac-tests
+# 保存済み地図の全出発地で無作為な行程を晴れと雨で自動運転し、合図不履行・進路変更禁止・信号無視・一時不停止・安全運転義務違反・街路の 6 規則（速度超過・逆走・通行止め・右側通行・徐行・通行帯違反）を自分で記録せず、条件（専用通行帯の左端に数えられる時間を含む）が閾値の 3/4 まで続かないことを検査する（交通を切って走るので優先通行帯は見ない。出発地ごとに first 番目から trips 番目まで。調整に使っていない行程は first で選ぶ。hour を渡すとその時刻の規制で走る。例: 7.7667 でバスの専用通行帯が有効な 7:46。既定は 13:00）
+check-mac-trips tiles=".qa/mac/tiles" trips="80" first="1" hour="": build-mac-tests
     @mkdir -p .qa/mac
-    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
+    @.cache/mac/build/drive-tests "out/Tokyo Open Drive.app/Contents/Resources" --check-pilot-trips {{ quote(tiles) }} {{ trips }} {{ first }} {{ quote(hour) }} >.qa/mac/pilot-trips.jsonl 2>.qa/mac/pilot-trips.log || { grep -Ev '"pilot_trips_start"|"pilot_trip_driven"' .qa/mac/pilot-trips.jsonl | tail -n 5 >&2; tail -n 1 .qa/mac/pilot-trips.log >&2; exit 1; }
     @tail -n 1 .qa/mac/pilot-trips.jsonl
 
 # 保存済みの地図の全出発地で days 日分（2026-01-01 から）の可搬式オービスを置き、三脚が車線の中や車線から LANE_CLEAR（0.3 m）以内に立たないことを検査する（立った台は portable_lanes_unit の行に、どの道の車線かと共に出る）

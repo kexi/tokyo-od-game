@@ -223,8 +223,12 @@ Varying cityVertex(Vertex a) {
 // at 東京駅, 4 mm past 32 km, as in 千葉市中央区), and so is the eye, apart, every frame: the cabin
 // round the driver's eye then shook by up to two steps (several pixels at 4 mm). Both places are
 // near each other, so their difference is exact and only the eye's own rounding is left.
+// A part hung in the cabin (ミラーの飾り, Assets.cpp inCabin) has a place of its own, rounded apart from the
+// body's: its tint carries what the rounding lost (w −1), added here once the places are near each other.
 float3 fromEye(Vertex a,Instance model,constant Globals& g) {
-    const float3 offset=model.transform[3].xyz-g.eye.xyz;
+    const bool hung=a.kind==Cabin&&model.tint.w<0.;
+    const float3 lost=hung?model.tint.xyz:float3(0);
+    const float3 offset=model.transform[3].xyz-g.eye.xyz+lost;
     return folded(a,model)?offset:offset+(model.transform*float4(a.point,0)).xyz;
 }
 // A wire's pair of vertices lies on its centreline (Geometry.cpp Mesh::wire): normal = the tangent,

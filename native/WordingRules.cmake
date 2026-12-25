@@ -2,7 +2,8 @@
 # it tells and the warnings while the licence is suspended. After AtlasRules.cmake, whose atlas_text
 # reads one sentence of ja.ts (a value folded onto the next line too, the leading emoji dropped).
 # 違反の記録 (#violations, violationReview.ts), 運転のアドバイス (#day-advice) and 交通切符 (#ticket-dialog) too.
-# ナビの安全運転支援's 速度取締機 notice and its distance units (navNotices.ts, formatDistance) as well. Each key becomes
+# ナビの安全運転支援's 速度取締機 notice and its distance units (navNotices.ts, formatDistance) as well, and ミラーの飾り's row, note and first-time hint, which quote
+# the law (#opt-charm, mirrorCharm.ts CHARM_TIP). Each key becomes
 # tokyo::words::<key with _ for .>; Licence.cpp and Violations.cpp fill their {name}s.
 set(wordingHeader "#pragma once\n\nnamespace tokyo::words {\n")
 set(wordingKeys
@@ -14,7 +15,9 @@ set(wordingKeys
     review.when review.where review.speed review.what review.procedure review.kmh review.kmhSign
     review.kmhStatutory violation.points fine.criminal fine.amount dialog.reviewSummary dialog.reviewSummaryEarlier
     review.replay ticket.title ticket.accept ticket.noteBlue ticket.noteRed dayEnd.mailNotice dayEnd.byPlate hud.points hud.pointOne
-    dayEnd.byOrbis dayEnd.byOrbisPortable notice.orbis notice.orbisSay unit.m unit.km)
+    dayEnd.byOrbis dayEnd.byOrbisPortable notice.orbis notice.orbisSay unit.m unit.km
+    settings.charm settings.charmNone settings.charmPlush settings.charmOmamori settings.charmBoth settings.charmNote
+    toast.charmTip)
 foreach(key IN LISTS wordingKeys)
     atlas_text(text "${key}")
     string(REPLACE "." "_" name "${key}")

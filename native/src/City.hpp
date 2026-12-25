@@ -544,6 +544,10 @@ struct RouteLanes {
     // this step), only the turns up to and through the first past it planned again round; none if it is
     // not on the route.
     Step leftmostTo{};
+    // The moment the lanes keep out of the 路線バス等専用通行帯 and 優先通行帯 in force at (planLanes'
+    // `busLanesAt`): the autopilot's plan alone. Why not every plan: the Web's drivePath.ts keeps out of
+    // none, and the route by hand, the traffic's and the police's are drawn as the Web draws them.
+    std::optional<RuleClock> busLanesAt{};
 };
 struct Route {
     static constexpr float arrivalRadius = 22;
@@ -565,6 +569,10 @@ struct Route {
     // (LanePlan::rightHeld). The 通行帯違反 check does not take the right lane there as one, whichever way
     // the next turn goes.
     vector<RoadSpan> rightHeld;
+    // Graph::plan's lanes: where the autopilot's plan keeps out of the leftmost lane of a bus lane in force
+    // (LanePlan::busHeld). The 通行帯違反 check does not take the right lane there as one: the lane left of
+    // it is one the car may not drive in (第20条の2第1項) or must leave for a bus at once (第2項).
+    vector<RoadSpan> busHeld;
     // Graph::plan found no way round a turn or a joint its lanes cannot reach without crossing a yellow lane
     // line (LanePlan::blocked), or, in the leftmost lanes, the car sets off where they have it cross one
     // (LanePlan::crossesAtStart): the route still takes it.
@@ -645,8 +653,10 @@ struct Graph {
     // The route to `goal` without the steps `blocked`, across the lanes as `lanes` says.
     Route plan(Point p, Point dir, RouteGoal goal, float y = 0, std::optional<int> layer = {},
                std::span<const Step> blocked = {}, RouteLanes lanes = {}) const;
+    // With `busLanesAt` (the autopilot's way with no destination), in the lanes the lane plan takes off the
+    // bus lanes in force then, where it keeps out of any.
     Route follow(Point p, Point dir, float metres, float y = 0, bool continuous = false,
-                 std::optional<int> layer = {}) const;
+                 std::optional<int> layer = {}, std::optional<RuleClock> busLanesAt = {}) const;
     // The path along `steps` from `start` along the first to `end` along the last, in the lanes `lanes`
     // plans (LanePlan.hpp); without a plan in the leftmost lane of every road.
     Route trace(const vector<Step>& steps, float start, float end, const LanePlan* lanes = nullptr) const;

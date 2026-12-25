@@ -2,8 +2,11 @@
 #include "Game.hpp"
 #include "Tiles.hpp"
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <random>
 
 using namespace tokyo;
@@ -56,6 +59,8 @@ float heldTime(const string& id) {
         return law::keepLeftHeldS;
     if (id == "laneUse")
         return law::laneUseHeldMs / 1000;
+    if (id == "busLane")
+        return law::busLaneHeldMs / 1000;
     return law::slowHeldMs / 1000;
 }
 
@@ -137,8 +142,9 @@ bool nextTurnRight(const Route& route, float s) {
     return false;
 }
 
-void depart(Game& game, Point start, Point dir, Point goal, int weather) {
+void depart(Game& game, Point start, Point dir, Point goal, int weather, std::optional<float> hour) {
     game.prefs.weather = weather;
+    game.prefs.clock = hour;
     game.prefs.traffic = false;
     game.prefs.rules = true;
     game.prefs.muted = true;
@@ -154,16 +160,18 @@ bool planned(const Game& game) {
     return game.automatic && !game.guide.route.empty();
 }
 // Whether the trip counts as one, without driving it.
-bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal) {
+bool starts(const Catalog& catalog, const City& city, Point start, Point dir, Point goal,
+            std::optional<float> hour) {
     Game game(catalog, city);
-    depart(game, start, dir, goal, weathers[0].setting);
+    depart(game, start, dir, goal, weathers[0].setting, hour);
     return planned(game);
 }
 
-Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather) {
+Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, Point goal, int weather,
+              std::optional<float> hour) {
     Outcome result;
     Game game(catalog, city);
-    depart(game, start, dir, goal, weather);
+    depart(game, start, dir, goal, weather, hour);
     if (!planned(game))
         return result;
     result.started = true;
@@ -217,8 +225,9 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
         touch("ground", before.ground, after.ground);
         const auto holds = game.streetHolds();
         const std::pair<const char*, float> held[] = {
-            {"speed", holds.speed},       {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
-            {"keepLeft", holds.keepLeft}, {"slow", holds.slow},       {"laneUse", game.laneUseHeld()}};
+            {"speed", holds.speed},         {"noEntry", holds.noEntry}, {"closedRoad", holds.closedRoad},
+            {"keepLeft", holds.keepLeft},   {"slow", holds.slow},       {"laneUse", game.laneUseHeld()},
+            {"busLane", game.busLaneHeld()}};
         rightLaneM = game.laneUseRightLane() ? rightLaneM + game.driver.groundSpeed() * dt : 0;
         const bool isFurther = rightLaneM > result.rightLaneM;
         if (isFurther) {
@@ -276,7 +285,16 @@ Outcome drive(const Catalog& catalog, const City& city, Point start, Point dir, 
 // its axis as a one-way one of four with yellow lines (edges 12667 to 12671 into 12659), whose lane 1, the
 // one wanted at the lines' end, lies over the avenue's rightmost lane: the lanes held that lane 64.7 m with a
 // left turn ahead, and were booked when driven at 10.3 km/h, until the check took every hold of the right
-// lane off a yellow line as none (Route::rightHeld; the b9 review after 28c84982).
+// lane off a yellow line as none (Route::rightHeld; the b9 review after 28c84982). From 銀座四丁目 at 7:46 on
+// a Monday (the 137th random trip there), the route turns left 26 m past where a 優先通行帯 in force on a
+// piece 25 m wide (edge 4324) goes on as one 18 m wide whose kerb lane starts over its lane 1: the move back
+// into the kerb lanes for 左折の準備 crossed the wide piece's line and back at the joint, booked as
+// 進路変更の 合図なし with the left indicator on, until that move was carried by where the lanes lie (b10's
+// fourth review). The edge numbers and widths are those of the native streets (--no-web-roads), where the
+// trip was found: on the web's streets, the default since #475, the pieces before that turn are all of one
+// width and the trip meets no such joint, so there checkPilotBusLaneJoints's built road holds the fix.
+// Why not drive this trip on the native streets: the web's streets are switched once per program, before
+// the first Stream (WebRoads.hpp), and a City of the other kind beside them is not something it builds.
 struct FixedTrip {
     const char* name;
     const char* start;
@@ -284,7 +302,11 @@ struct FixedTrip {
     bool laneBlocked;
     // The 進路変更禁止 bookings it comes to; none for anything else.
     int laneChanges;
+    // The hour (a Monday's) its rules and clock are read at, whatever hour the run is at; none: the run's.
+    std::optional<float> hour = std::nullopt;
 };
+// 7:46, within the 7:00–9:30 rows of the 優先通行帯 at 築地六丁目.
+constexpr float rushHourAt = 7 + 46.f / 60;
 constexpr FixedTrip fixedTrips[] = {
     {"akihabara-5455", "秋葉原駅", 35.69493780267928, 139.77749833502816, 72.14, 35.69514105515191,
      139.77874542301072, false, 0},
@@ -302,6 +324,8 @@ constexpr FixedTrip fixedTrips[] = {
      35.6939454821437, 139.78057826070844, false, 0},
     {"nishishinjuku-12667", "西新宿・都庁前", 35.682216422771845, 139.68895934470984, 324.6509210350673,
      35.68955487444871, 139.69642352328881, false, 0},
+    {"tsukiji-4324", "銀座四丁目", 35.667576627737965, 139.76723695137085, 226.38, 35.66660604409324,
+     139.77506272536144, false, 0, rushHourAt},
 };
 } // namespace
 
@@ -317,7 +341,7 @@ constexpr FixedTrip fixedTrips[] = {
 // knowledge/mac-accident-law.md). slowRoadTrips counts the trips whose route runs on a 徐行 road: on the
 // saved surveys none does, so 徐行 is held to its rule here only by checkPilotSlowsAhead's built road.
 void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPerStart, int firstTrip,
-                     const fs::path& tripsFile) {
+                     std::optional<float> hour, const fs::path& tripsFile) {
     Stream stream(catalog, tiles, true);
     struct Listed {
         size_t start;
@@ -446,7 +470,10 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                       << '\n';
             continue;
         }
-        const City city(catalog, place.p, std::move(data), 780, 1);
+        // The rules of `hour` (prefs.clock and the city's rulesAt alike), 13:00 when none is given.
+        const auto minutesOf = [](std::optional<float> at) { return at ? int(std::lround(*at * 60)) : 780; };
+        const int minutes = minutesOf(hour);
+        const City city(catalog, place.p, std::move(data), minutes, 1);
         const auto& graph = city.graph;
         vector<int> usable;
         for (size_t i = 0; i < graph.roads.size(); ++i) {
@@ -482,12 +509,12 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 continue;
             const bool before = !isGiven && done + 1 < firstTrip;
             if (before) {
-                done += starts(catalog, city, p, dir, goal);
+                done += starts(catalog, city, p, dir, goal, hour);
                 continue;
             }
             bool counted = false;
             for (const auto& weather : weathers) {
-                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                const auto run = drive(catalog, city, p, dir, goal, weather.setting, hour);
                 if (keepsList)
                     std::cout << Json{{"event", "pilot_trip_result"},
                                       {"start", si},
@@ -536,8 +563,18 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                 continue;
             const Point p = project(fixed.lon, fixed.lat), goal = project(fixed.goalLon, fixed.goalLat);
             const Point dir = heading(float((180. - fixed.bearing) * rad));
+            // A trip of its own hour is driven on the departure's streets built for that hour. Why not skip
+            // it at other hours: its rows hold at that hour alone, and the run at 13:00 is the one every
+            // change is checked with.
+            const auto tripHour = fixed.hour ? fixed.hour : hour;
+            const bool isOwnHour = minutesOf(tripHour) != minutes;
+            std::unique_ptr<City> ownCity;
+            if (isOwnHour)
+                ownCity =
+                    std::make_unique<City>(catalog, place.p, stream.load(place.p), minutesOf(tripHour), 1);
+            const City& tripCity = ownCity ? *ownCity : city;
             for (const auto& weather : weathers) {
-                const auto run = drive(catalog, city, p, dir, goal, weather.setting);
+                const auto run = drive(catalog, tripCity, p, dir, goal, weather.setting, tripHour);
                 const string trip = string("the fixed trip ") + fixed.name;
                 require(run.started, (trip + " is planned").c_str());
                 ++fixedRuns;
@@ -572,6 +609,7 @@ void checkPilotTrips(const Catalog& catalog, const fs::path& tiles, int tripsPer
                     {"trips", trips},
                     {"slowRoadTrips", slowRoadTrips},
                     {"fixedTripRuns", fixedRuns},
+                    {"hour", hour ? Json(*hour) : Json(nullptr)},
                     {"missingStarts", missing}};
     for (const auto& weather : weathers) {
         const auto& tally = tallies[weather.name];

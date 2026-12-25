@@ -105,6 +105,7 @@ enum class Action {
     WarpHere,
     Expressway,
     RainGlass,
+    Charm,
     Notes,
     Toolbar,
     Elevation,
@@ -407,16 +408,28 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
-    // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
+    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
+    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
+    // aligned doubles would align the whole Game to 32 and pad it.
+    std::unique_ptr<charm::CharmRig> charms;
+    // configure tideM over the tables (tides). Why not beside them: with charms the third pointer above, 8
+    // bytes are left before cabin's 16-byte alignment, and tides ends on driver's by itself. There it left
+    // both gaps open and put Game past clang-tidy's bound (optin.performance.Padding, 33 bytes where 1 is
+    // optimal; 17 here).
+    std::optional<float> tideOverride;
+    // After the three pointers and tideOverride: its 16-byte vectors need no padding there.
     CabinLayout cabin;
     Environment environment;
     Preferences prefs;
     // The first day of this run: the launch day in Japan on the desktop, the configured or fixed
     // day through the API. `days` counts the days ended since; neither is saved, as the Web also starts
-    // each visit on today's date. Both before record: the 12 and 4 bytes bring the 56 above to the 8
-    // that record aligns to.
+    // each visit on today's date. Together: the 4 bytes of `days` fit after the 12 of the date.
     Date firstDay = fixedDate;
     int days = 0;
+    // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
+    // names one record for the whole trace (ticketId in the logs). Here, not among the ints below: its 4
+    // bytes fill the gap `days` leaves before record.
+    int ticketCount = 0;
     Record record;
     // The one place that says what day and hour it is in the game.
     Moment moment() const;
@@ -424,7 +437,7 @@ struct Game {
     // weekday the City was built for (a new day builds a new City).
     RuleClock ruleClock() const;
     // The tide tables the desktop fetched (none through the API), and a tide set through the API
-    // (tideOverride below) over them.
+    // (tideOverride) over them.
     tide::Tides tides;
     // The tide at moment(), in metres above the mean level the water is built at.
     float tideNow() const;
@@ -434,13 +447,10 @@ struct Game {
     Police police;
     Guidance guide;
     std::optional<Mission> mission;
-    // configure tideM over the tables. Here rather than beside them: before driver its 8 bytes cost 8 of
-    // padding to driver's 16-byte alignment, and here they fill the gap before parked.
-    std::optional<float> tideOverride;
     // When the horn last sounded, at the wheel or by the autopilot (main.ts lastHornAt), and how long
     // the autopilot's tap before a 警笛鳴らせ goes on sounding. Here, not beside hornHeld: their 8 bytes
-    // with the flags below fill the gap before parked's 16-byte alignment, which kept Game under
-    // clang-tidy's padding limit once the police and the オービス added their members.
+    // with the members down to dayDistance fill the gap before parked's 16-byte alignment, which keeps Game
+    // under clang-tidy's padding limit.
     float hornAt = -1e9f, pilotHorn = 0;
     // A record was booked, the ledger changed one (cite, noticeTicket, toCriminal, absorb) or a day moved
     // them since the history was last written (keepHistory, which Platform.cpp
@@ -449,12 +459,10 @@ struct Game {
     // the saved file was unreadable and could not be moved aside, so this run never writes over it. Here
     // in the gap before parked, not among the flags: there they put Game over clang-tidy's padding limit.
     bool historyDirty = false, realClock = false, historyBlocked = false;
-    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
-    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
-    // aligned doubles would align the whole Game to 32 and pad it. Why here and not by the other pointers:
-    // it fills the gap before parked's 16-byte vectors, and there it opened one before the cabin's (with the
-    // accident below, past clang-tidy's padding limit).
-    std::unique_ptr<charm::CharmRig> charms;
+    // The metres the taxi's fare counts, and the day's distance. Here, not among the floats and doubles
+    // below: these 12 bytes close the gap the flags above leave before parked.
+    float taxiDistance = 0;
+    double dayDistance = 0;
     std::optional<Driver> parked;
     // Someone hurt by the player's car, from the blow until the ambulance and the police are done with the
     // scene (Emergency.hpp); the road stays under the driver's hands meanwhile. Beside parked: its poses give
@@ -573,9 +581,8 @@ struct Game {
     // The navigation's turn call (navigate): said inside this many metres of the turn, and not again within
     // this many seconds of the last guidance line.
     static constexpr float turnCallM = 92, turnCallGapS = 10;
-    double dayDistance = 0;
     // 広域地図's zoom as last left, apart from the start map's; not saved, as the Web keeps it in memory.
-    // Beside the other double: after startPoint it padded the Driver that follows by 8 bytes.
+    // Among the 8-byte members, where it pads nothing.
     double wideZoom = atlas::OPEN_ZOOM;
     // The far lights' slots gone by per flow (farLights.ts gone), summed so a change of pace moves
     // nobody. Why here rather than in the renderer: a capture and both renderers must see the same cars.
@@ -590,7 +597,7 @@ struct Game {
     // Why here rather than in the renderer: a capture draws one frame and check-renderers gives one
     // frame to two renderers, so a rate the renderer smoothed would not repeat.
     float viewSwing = 0;
-    float mapScale = 1, taxiDistance = 0;
+    float mapScale = 1;
     int selected = 0, start = 0, camera = 0, limit = 0;
     // On 1 日の終わり: the 行政処分 the day's points came to (main.ts pendingSanction), carried out by
     // 翌日へ; none on every other screen.
@@ -616,15 +623,15 @@ struct Game {
     int pilotSignal = 0;
     // The 判子 stamped in this run, which places the next (stamp.ts Stamps.count).
     int stampCount = 0;
-    // The ledger's records so far in this run, the last id given (commit). Not reset by a new day: an id
-    // names one record for the whole trace (ticketId in the logs).
-    int ticketCount = 0;
     // The aerial photo on the ground (src/world/terrain.ts groundStyle), not saved as the Web's is not: the
     // desktop starts each launch on the photo, the API's sessions on none (Automation::reset).
     ground::Style groundStyle = ground::Style::Photo;
     // How long each street rule's condition has held at this look (checkRules), and 通行帯違反's.
     StreetHolds streetHolds() const { return streetLaw.holds(seconds); }
     float laneUseHeld() const { return laneUseLaw.heldFor(seconds); }
+    float busLaneHeld() const { return busLaneLaw.laneHeldFor(seconds); }
+    // How long the 優先通行帯's condition has held, 0 while it does not.
+    float busPriorityHeld() const { return busLaneLaw.priorityHeldFor(seconds); }
     bool laneUseRightLane() const { return laneUseLaw.inRightLane(); }
     // When each class was last touched, and last told and booked (reportContact). A post and the ground
     // apart from the walls: a parapet scraped, or a wall run into, hid the pole struck right after it.
@@ -650,6 +657,8 @@ struct Game {
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
+    // Whether ミラーの飾り's first-time hint was told (mirrorCharm.ts TIP_KEY), kept in drive.json.
+    bool charmTip = false;
     // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
     // differs from it there (needsRestart). Among the flags: a byte a row, its size moves with
     // nativeGraphics, and beside prefs each row added cost padding.
@@ -739,6 +748,8 @@ struct Game {
     // 画質 changed from the 設定 row or the API: logged (graphics_changed) when a row differs.
     // Changing 車と歩行者の数 with the traffic on spawns it again at once (resetTraffic).
     void setGraphics(const GraphicsSettings& next);
+    // ミラーの飾り: an index into charm::choiceNames, hung there and then.
+    void setCharm(int choice);
     // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
     // traffic_spawned.
     void resetTraffic();
@@ -913,6 +924,10 @@ struct Game {
     // When getting in while suspended was last warned (menuTime; main.ts unlicensedWarnedAt): a second
     // press within suspendedAskS gets in.
     float unlicensedWarnedAt = -1e9f;
+    // ミラーの飾り's first-time hint (main.ts firstCharmTip): seconds of driving until it is told, 0 for
+    // none to come. Here, not beside noticeTime: there its 4 bytes shifted the 16-byte members after it and
+    // put Game over clang-tidy's padding limit; here they fill the gap before signalLaw.
+    float charmHintIn = 0;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
     StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
@@ -927,6 +942,8 @@ struct Game {
     HornLaw hornLaw;
     // 通行帯違反: since when the car has kept to the right lane (LanePlan.hpp).
     LaneUseLaw laneUseLaw;
+    // 路線バス等専用通行帯・優先通行帯: since when the car has kept to the bus lane (LanePlan.hpp).
+    BusLaneLaw busLaneLaw;
     // 追越し禁止・はみ出し禁止: the cars seen ahead, the sideways positions and a pass waiting
     // (Overtake.hpp).
     OvertakeLaw overtakeLaw;
@@ -947,6 +964,14 @@ struct Game {
     Match lawRoad(Point p, Point d, std::optional<float> along = {}) const;
     // The autopilot's speed that keeps it from passing where 追越し禁止 is in force (∞: no such car).
     float keepBehind() const;
+    // The autopilot's speed that keeps the 専用通行帯 and the 優先通行帯 from counting it (∞: counted by
+    // neither where it is).
+    float keepOutOfBusLane() const;
+    // The traffic's buses as the bus lane rules see them (model "bus"), for the rules and the autopilot
+    // alike.
+    vector<BusSeen> busesSeen() const;
+    // The route the 専用通行帯 rule reads 左折の準備 on (checkBusLanes), none without one.
+    const Route* busLaneRoute() const;
     // Returns the 合図 check's isInTurn after this look, which 進路変更禁止 reads.
     bool checkSignals(const Match& m, float kmh, bool jumped);
     // 進路変更禁止 and 転回禁止 on the road `m` (lawRoad), `turning` as checkSignals returned it.
@@ -972,6 +997,9 @@ struct Game {
     void checkOvertaking(const Match& m, bool jumped);
     // 通行帯違反 on the road `m` (lawRoad), against the next turn of the route being followed.
     void checkLaneUse(const Match& m);
+    // 路線バス等専用通行帯 and 優先通行帯 on the road `m` (lawRoad), against the next turn of the route being
+    // followed and the traffic's buses.
+    void checkBusLanes(const Match& m);
     // The autopilot's horn before a street under 警笛鳴らせ (Game::pilot).
     void pilotHornAhead();
     // 放置駐車: a car left where parking or stopping is prohibited, and the 駐車監視員 who find it.
@@ -1007,6 +1035,8 @@ struct Game {
     void flee(bool left, float gap);
     void rainOnGlass();
     void hangCharms();
+    // Tells ミラーの飾り's first-time hint once its wait is over (charmHintIn).
+    void hintCharm(float dt);
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);
     void navigate();
