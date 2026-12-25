@@ -176,6 +176,36 @@ Json glassState(const RainSim& glass) {
             {"film", rounded(glass.mostFilm())},
             {"dry", glass.isDry()}};
 }
+// ミラーの飾り for state.charm: the choice, what the last tick meant for the rig, the acceleration
+// the charms feel and each chain's swing from its knot in the car frame, as the vitest reads it
+// (tests/mirrorCharm.test.ts: forward and sideways in degrees, the cord's stretch along its joints).
+// step is "none" while nothing hangs, as mirrorCharm.ts's debug() has it.
+Json charmState(const Game& game) {
+    Json chains = Json::array();
+    Json felt = {0., 0., 0.};
+    string step = "none";
+    if (game.charms) {
+        const auto& rig = *game.charms;
+        step = charm::stepNames[size_t(rig.lastStep)];
+        const auto a = rig.feltAcceleration();
+        felt = {rounded(a.x), rounded(a.y), rounded(a.z)};
+        for (const auto& pose : rig.poses()) {
+            const double rest = charm::cordLength(charm::Kind(pose.kind), rig.chains() > 1);
+            const F3 d = pose.points[size_t(pose.count - 1)] - pose.points[0];
+            double along = 0;
+            for (int i = 1; i < pose.count; ++i)
+                along += double(simd_distance(pose.points[size_t(i)], pose.points[size_t(i - 1)]));
+            chains.push_back({{"kind", pose.kind == int(charm::Kind::Plush) ? "plush" : "omamori"},
+                              {"forwardDeg", rounded(std::atan2(d.z, -d.y) / rad, 1e4)},
+                              {"sideDeg", rounded(std::atan2(d.x, -d.y) / rad, 1e4)},
+                              {"stretchM", rounded(along - rest, 1e6)}});
+        }
+    }
+    return {{"choice", charm::choiceNames[size_t(game.prefs.charm)]},
+            {"step", step},
+            {"feltMps2", std::move(felt)},
+            {"chains", std::move(chains)}};
+}
 Json nextLight(const Game& game) {
     if (game.deck || game.underpass)
         return nullptr;
@@ -1777,6 +1807,7 @@ Json Automation::state() const {
             {"toolbar", toolbarState(g, width, height)},
             {"expressway", gatesState(g)},
             {"glass", glassState(g.glassRain)},
+            {"charm", charmState(g)},
             {"optics", opticsState(g)},
             {"farLights", farLightsState(g)},
             {"inputs",
@@ -2284,6 +2315,13 @@ void Automation::configure(const Json& request) {
         g.setGraphics(*graphics);
     prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
+    if (request.contains("charm")) {
+        const auto name = request.at("charm").get<string>();
+        const int choice = charm::choiceIndex(name);
+        if (choice < 0)
+            throw Failure("invalid_value", "Unsupported value " + name);
+        prefs.charm = choice;
+    }
     g.driver.car.tint = prefs.color();
     if (request.contains("camera"))
         g.camera = indexOf(cameras, request.at("camera").get<string>());
