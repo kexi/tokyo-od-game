@@ -389,10 +389,33 @@ int Police::chargeHitAndRun(Game& game) {
     return id;
 }
 void Police::endHitAndRun(Game& game) {
+    dropHitAndRun(game);
+    game.closeIncident();
+}
+void Police::dropHitAndRun(Game& game) {
     if (auto* car = hitAndRun ? unit(hitAndRun->unit) : nullptr)
         giveUp(game.traffic, *car);
     hitAndRun.reset();
-    game.closeIncident();
+}
+void Police::waiveHitAndRun(Game& game) {
+    if (!hitAndRun)
+        return;
+    {
+        const TraceResume scope(hitAndRun->span);
+        log("hit_and_run_dropped", {{"reason", "rules"}});
+    }
+    dropHitAndRun(game);
+    game.say(text::toast_hitAndRunWaived, true, 6);
+}
+void Police::leaveHitAndRun(Game& game) {
+    if (hitAndRun) {
+        // Entered, not booked: a unit that sees the car would take it for a violation of that place and
+        // begin a pursuit there.
+        const TraceResume scope(hitAndRun->span);
+        game.commit(charge(law::Kind::hitAndRun), 0);
+        log("hit_and_run_dropped", {{"reason", "warp"}});
+    }
+    endHitAndRun(game);
 }
 
 bool Police::sendChaser(Game& game, float under) {
@@ -402,14 +425,22 @@ bool Police::sendChaser(Game& game, float under) {
     const TraceResume scope(c.span);
     // At once where nobody chases yet; one spot a step where a car already does (sendProbes).
     const bool takesOver = unit(c.unit) != nullptr;
-    const auto id = sendAfter({*game.city, game.traffic, user, now}, under, takesOver ? c.asked : 0,
-                              takesOver ? 1 : sendProbes);
-    c.asked = takesOver && !id ? c.asked + 1 : 0;
+    const auto sent = sendAfter({*game.city, game.traffic, user, now}, under, takesOver ? c.asked : 0,
+                                takesOver ? 1 : sendProbes);
+    const auto& id = sent.id;
+    c.tries = uint16_t(c.tries + sent.tries);
+    c.askingUs += int(sent.durationUs);
+    c.asked = uint16_t(takesOver && !id ? c.asked + 1 : 0);
     const bool asksOn = c.asked > 0 && c.asked < sendProbes;
     if (asksOn)
         return false;
+    // Once a round, with what its steps came to: a line a step was six in a row every few seconds.
+    if (!id)
+        log("police_spawn_missed",
+            {{"tries", c.tries}, {"streets", sent.streets}, {"durationUs", c.askingUs}});
     // With no spot free it is tried again; the 90 s run on.
-    c.asked = 0;
+    c.asked = c.tries = 0;
+    c.askingUs = 0;
     c.sendAt = now + (id ? takeOverS : sendAgainS);
     if (!id)
         return false;

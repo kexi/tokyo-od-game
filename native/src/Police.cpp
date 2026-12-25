@@ -412,7 +412,7 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
     return std::nullopt;
 }
 
-std::optional<int> Police::sendAfter(const World& world, float under, int skip, int probes) {
+Police::Sent Police::sendAfter(const World& world, float under, int skip, int probes) {
     // Why not spawnPatrol: its spot is drawn 250–450 m off and faces either way, and on one-way streets the
     // way to the driver was 2.7 km for 353 m, so one standing at the scene was never caught in the 90 s. The
     // Web's car drives straight from CHASE_FROM_M east and south, through whatever stands there.
@@ -453,11 +453,8 @@ std::optional<int> Police::sendAfter(const World& world, float under, int skip, 
         for (const int sign : {1, -1})
             if (tries < probes)
                 probeAt(mid, sign);
-    if (!best) {
-        log("police_spawn_missed",
-            {{"tries", tries}, {"streets", streets.size()}, {"durationUs", microsSince(began)}});
-        return std::nullopt;
-    }
+    if (!best)
+        return {{}, tries, streets.size(), microsSince(began)};
     const auto& pose = best->pose;
     const int id = addCar(world, Kind::patrol, pose.p, pose.height, pose.yaw);
     units.push_back({.car = id, .kind = Kind::patrol});
@@ -467,7 +464,7 @@ std::optional<int> Police::sendAfter(const World& world, float under, int skip, 
                          {"z", pose.p.z},
                          {"gapM", distance(pose.p, goal)},
                          {"durationUs", microsSince(began)}});
-    return id;
+    return {id, tries, streets.size(), microsSince(began)};
 }
 
 std::optional<int> Police::placeNear(const World& world, Kind kind, float offsetM, bool lights,

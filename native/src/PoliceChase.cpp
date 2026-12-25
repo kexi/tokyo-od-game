@@ -342,10 +342,11 @@ void Police::direct(Game& game, float dt) {
     for (auto& unit : units) {
         if (unit.state != State::pursuing)
             continue;
-        // A story told holds an unmarked car's quiet tail, as it holds the player's car. Why not the Web's
-        // (the tail runs on, and pursuitDirector.begin drops the pursuit it starts under a story): after an
-        // identification no endStop comes to release the unit, so it stayed pursuing with no pursuit and the
-        // 取締り中 refused everything for good (knowledge/mac-police.md).
+        // A story told holds an unmarked car's quiet tail, as it holds the player's car (policePatrol.ts
+        // update's isStoryOn). Why not let it run out: startPursuit joins nothing under a story, and after an
+        // identification no endStop comes to release the unit, so it would stay pursuing with no pursuit and
+        // the 取締り中 refuse everything for good (knowledge/pursuit-and-aftermath.md). By dt, not by the
+        // clock's difference as the Web's: the Mac's game seconds stand still while a page is up.
         const bool tailing = unit.kind == Kind::unmarked && unit.lastCallout < unit.lightsAt;
         if (story && tailing) {
             unit.lightsAt += dt;

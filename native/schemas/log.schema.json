@@ -2010,7 +2010,7 @@
       "minimum": 0
     },
     "tries": {
-      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES; for a ひき逃げ up to six, or one a step for a car to take over from the one chasing), every one taken, without a route or no nearer by road.",
+      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), or for a ひき逃げ in the round (up to six, one a step for a car to take over from the one chasing; durationUs is the round's), every one taken, without a route or no nearer by road.",
       "type": "integer",
       "minimum": 0
     },
@@ -3075,6 +3075,21 @@
         }
       },
       "required": ["reason", "gapM", "chased"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["hit_and_run_dropped"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "What ended the chase through the API with the driver not caught: rules (configure rules=false: nothing is booked), warp (the car put elsewhere: booked, uncaught).",
+          "enum": ["rules", "warp"]
+        }
+      },
+      "required": ["reason"]
     },
     {
       "properties": {

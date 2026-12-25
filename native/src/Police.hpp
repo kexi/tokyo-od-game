@@ -179,8 +179,11 @@ class Police {
     struct HitAndRun {
         int unit = 0;
         float startedAt = 0, sendAt = 0, closeFor = 0;
-        // The spots asked so far for a car to take over from a unit gone a long way round, one a step.
-        int asked = 0;
+        // The spots asked so far for a car to take over from a unit gone a long way round, one a step, and
+        // what the round's steps came to (police_spawn_missed, logged once a round). Narrow, to fill the 8
+        // bytes before the span: wider, they put Game's parked 8 bytes off its alignment.
+        uint16_t asked = 0, tries = 0;
+        int askingUs = 0;
         Trace span;
     };
     // What follows a story's last panel (pursuitDirector.ts storyFor's onDone): the stop ended, then the
@@ -265,6 +268,13 @@ class Police {
     // CATCH_S (the arrest) or IDENTIFIED_AFTER_MS gone
     // (the arrest later); either closes the accident.
     void updateHitAndRun(Game& game, float dt);
+    // The API's configure rules=false during the chase: as with the rules off from the start (Game::flee),
+    // nobody follows and nothing is booked, and the ambulance still comes (main.ts refuses ゴッドモード then,
+    // as the Mac's own 判定 is refused).
+    void waiveHitAndRun(Game& game);
+    // The API's warp: the accident is over as the car is put elsewhere, and a ひき逃げ chased until then
+    // stays on the record, caught by nobody (as callOff's with the police still on).
+    void leaveHitAndRun(Game& game);
     // The siren heard at `listener` from `source` heading `facing` at `speed`, `t` seconds into its sounding
     // (sirens' part for one car; an ambulance's too).
     static Siren sirenOf(Point source, Point sourceVelocity, double t, pursuit::SirenTone tone,
@@ -404,9 +414,15 @@ class Police {
     std::optional<int> spawnPatrol(const World& world, Kind kind);
     // The ひき逃げ's patrol car, on a street the roads lead from to the player: of `probes` ways on the
     // streets from CHASE_FROM_M's distance on out to SPAWN.nearM, nearest first past the first `skip`, the
-    // one with the shortest route; none when no spot is clear and has one shorter than `under` m
-    // (police_spawn_missed).
-    std::optional<int> sendAfter(const World& world, float under, int skip, int probes);
+    // one with the shortest route; no id when no spot is clear and has one shorter than `under` m, which
+    // sendChaser logs (police_spawn_missed).
+    struct Sent {
+        std::optional<int> id;
+        int tries = 0;
+        size_t streets = 0;
+        long long durationUs = 0;
+    };
+    Sent sendAfter(const World& world, float under, int skip, int probes);
     // The Mac's own: each asks for a synchronous plan. Six at once took under 3 ms at the scene, but up to
     // 19 ms for a driver gone down one-way streets, so a car taking over is asked for one a step.
     static constexpr int sendProbes = 6;
@@ -478,6 +494,8 @@ class Police {
     // The driver was caught another way (emergency.ts cancelPursuit): the unit back on patrol, the accident
     // closed.
     void endHitAndRun(Game& game);
+    // The chase alone over, its unit back on patrol; the accident stays as it is.
+    void dropHitAndRun(Game& game);
     // `elapsed`: the pursuit's seconds, how long the driver took to stop (trafficStop.ts secondsToStop).
     void beginStop(Game& game, pursuit::End end, bool fled, int stage, double elapsed, vector<int> records);
     void updateStop(Game& game, float dt);

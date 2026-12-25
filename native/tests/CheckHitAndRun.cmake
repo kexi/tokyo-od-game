@@ -3,8 +3,8 @@ cmake_minimum_required(VERSION 3.24)
 # out): someone struck leaves the road on screen; with 119 and 110 called the ambulance and the patrol car
 # arrive, in that order, and the accident is over with no ひき逃げ; without 119 for 60 s a patrol car chases the
 # driver, who is arrested there and then, and the arrest screen ends the day; one who drives 80 m off is chased
-# and arrested where they stopped. The logs say so in the order it
-# happened, each way in with the time it took to plan, both streams follow their schemas, and a replay answers
+# and arrested where they stopped; the rules switched off, or the car put elsewhere, ends the chase with nothing
+# left of it. The logs say so in the order it happened, each way in with the time it took to plan, both streams follow their schemas, and a replay answers
 # every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/hit-and-run")
 file(REMOVE_RECURSE "${dir}")
@@ -32,13 +32,13 @@ file(STRINGS "${dir}/logs/latest.jsonl" rows ENCODING UTF-8)
 set(events "")
 foreach(row IN LISTS rows)
     string(JSON event GET "${row}" event)
-    if(NOT event MATCHES "^(incident_[a-z]+|hit_and_run|arrest_shown|day_end)$")
+    if(NOT event MATCHES "^(incident_[a-z]+|hit_and_run|hit_and_run_dropped|arrest_shown|day_end)$")
         continue()
     endif()
     if(event MATCHES "^incident_(called|arrived)$")
         string(JSON what GET "${row}" service)
         set(event "${event}:${what}")
-    elseif(event STREQUAL "hit_and_run")
+    elseif(event MATCHES "^hit_and_run(_dropped)?$")
         string(JSON what GET "${row}" reason)
         set(event "${event}:${what}")
     elseif(event MATCHES "^(incident_arrested|arrest_shown)$")
@@ -47,14 +47,17 @@ foreach(row IN LISTS rows)
     endif()
     list(APPEND events "${event}")
 endforeach()
-# The bystander's ambulance may or may not arrive before the arrest closes the scene.
+# The bystander's ambulance may or may not arrive before the arrest closes the scene. The rules are switched
+# off the step after the chase begins, so there it always comes after.
 foreach(reason overdue left)
     string(REPLACE "hit_and_run:${reason};incident_arrived:ambulance" "hit_and_run:${reason}" events "${events}")
 endforeach()
 set(expected incident_begin incident_called:ambulance incident_called:police incident_arrived:ambulance
     incident_arrived:police incident_closed incident_begin incident_called:ambulance hit_and_run:overdue
     incident_arrested:OFF incident_closed arrest_shown:OFF day_end incident_begin incident_called:ambulance
-    hit_and_run:left incident_arrested:OFF incident_closed)
+    hit_and_run:left incident_arrested:OFF incident_closed incident_begin incident_called:ambulance
+    hit_and_run:overdue hit_and_run_dropped:rules incident_arrived:ambulance incident_closed incident_begin
+    incident_called:ambulance hit_and_run:overdue hit_and_run_dropped:warp incident_closed)
 if(NOT events STREQUAL expected)
     message(FATAL_ERROR "hit-and-run.jsonl logged\n  ${events}\nnot\n  ${expected}")
 endif()

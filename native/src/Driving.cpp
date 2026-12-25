@@ -602,7 +602,7 @@ void Game::forgetSignals() {
     pilotSignal = 0;
 }
 void Game::timeHorn(float dt) {
-    // Why not in checkRules: on foot and while an accident is dealt with the tick never gets there, and
+    // Why not in checkRules: on foot and while the police hold the car the tick never gets there, and
     // a horn let go meanwhile would leave its time to be added to the next tap.
     const bool judged = prefs.rules && !walking && !inTaxi();
     const bool sounding = judged && keys.horn;
@@ -1557,11 +1557,14 @@ void Game::reportContact(float own, Impact impact, Struck what, const std::optio
     // main.ts onAccident tells the pursuit of every accident (a stop right after one is a crash stop).
     if (accidental)
         police.crashed(seconds);
-    const bool violation = prefs.rules && accidental && !inTaxi();
-    if (!violation) {
+    const bool ours = accidental && !inTaxi();
+    // With the rules off nothing is booked (enter refuses it), but the one hurt still needs an ambulance:
+    // main.ts starts the accident whatever ゴッドモード says.
+    const bool isAccident = ours && (prefs.rules || person);
+    if (!isAccident || !prefs.rules)
         say("接触しました　後退または R で復帰", true);
+    if (!isAccident)
         return;
-    }
     constexpr float cooldown = law::accidentCooldownMs / 1000;
     const int careless = book(charge(law::Kind::safeDriving), cooldown, own, Ticket::Detector::Accident);
     if (!person)
@@ -1876,7 +1879,10 @@ void Game::tick(float dt) {
         far::advance(farGone, farHour, dt);
     statusTime -= dt;
     routeTime -= dt;
-    if (statusTime <= 0) {
+    // Not once the police took the driver off the road on this tick (a story's end shows 逮捕 or the day's
+    // end, a stop its ticket): what it does with a place reached would open 走行記録 over that page.
+    const bool looks = statusTime <= 0 && playing();
+    if (looks) {
         statusTime = .155f;
         environmentUpdate();
         visit();

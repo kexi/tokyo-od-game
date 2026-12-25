@@ -2316,6 +2316,10 @@ void Automation::configure(const Json& request) {
     }
     if (request.contains("traffic") && request.at("traffic") != prefs.traffic)
         g.action(Action::Traffic);
+    // Before the police: with both off at once nothing is booked, as from the start (Game::flee).
+    prefs.rules = request.value("rules", prefs.rules);
+    if (!prefs.rules)
+        g.police.waiveHitAndRun(g);
     // The patrols come by (the desktop's default); off, every unit goes at once.
     if (request.contains("police")) {
         g.police.enabled = request.at("police").get<bool>();
@@ -2350,7 +2354,6 @@ void Automation::configure(const Json& request) {
     }
     if (graphics)
         g.setGraphics(*graphics);
-    prefs.rules = request.value("rules", prefs.rules);
     prefs.paint = request.value("paint", prefs.paint);
     if (request.contains("charm")) {
         const auto name = request.at("charm").get<string>();
@@ -2511,7 +2514,7 @@ Json Automation::execute(const Json& request) {
         g.relocation = destination;
         g.didMove = false;
         g.keys = {};
-        g.closeIncident();
+        g.police.leaveHitAndRun(g);
         g.changeCity(*next, true, isSpot ? Match{} : choice);
         city = std::move(next);
         scene.reset();

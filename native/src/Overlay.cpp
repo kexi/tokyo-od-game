@@ -267,6 +267,57 @@ struct Overlay::Painter {
             paint.rect({w - 153, 30, 115, 42}, ink, .65f, 10);
         paint.text("出典・権利", w - 95, 57, 14, white, Font::Strong, Middle);
     }
+    // The accident's scene and the vehicles on their way to it (minimap.ts), held inside the map's edge so
+    // that one still far off shows the way it comes from.
+    void accidentMarks(const Rect& r, Point pos, const auto& project) {
+        namespace rules = pursuit::rules;
+        const auto inside = [&](Point world) {
+            constexpr float rim = rules::INCIDENT_MARK_rim;
+            const Point off = project(world) - pos;
+            const float across = (off.x < 0 ? pos.x - r.x : r.x + r.w - pos.x) - rim;
+            const float down = (off.z < 0 ? pos.z - r.y : r.y + r.h - pos.z) - rim;
+            return pos + off / std::max({1.f, std::abs(off.x) / across, std::abs(off.z) / down});
+        };
+        const auto& scene = *game.accident;
+        const Point at = inside(scene.at);
+        const std::array corners = {at + Point{0, -rules::INCIDENT_MARK_up},
+                                    at + Point{rules::INCIDENT_MARK_side, rules::INCIDENT_MARK_down},
+                                    at + Point{-rules::INCIDENT_MARK_side, rules::INCIDENT_MARK_down}};
+        paint.polygon(corners, rules::INCIDENT_COLOR_scene);
+        for (size_t i = 0; i < corners.size(); ++i)
+            paint.line(corners[i], corners[(i + 1) % corners.size()], rules::INCIDENT_COLOR_plate,
+                       rules::INCIDENT_MARK_line);
+        const float left = at.x - rules::INCIDENT_MARK_bangWide / 2;
+        paint.rect({left, at.z - rules::INCIDENT_MARK_bangTop, rules::INCIDENT_MARK_bangWide,
+                    rules::INCIDENT_MARK_bangLong},
+                   rules::INCIDENT_COLOR_plate);
+        paint.rect({left, at.z + rules::INCIDENT_MARK_dotTop, rules::INCIDENT_MARK_bangWide,
+                    rules::INCIDENT_MARK_dotLong},
+                   rules::INCIDENT_COLOR_plate);
+        // By the game's seconds, not the Web's page clock: a picture repeats.
+        const bool blink = int(game.seconds * 1000 / rules::RESPONDER_MARK_blinkMs) % 2 == 0;
+        for (const auto service : {Incident::Service::ambulance, Incident::Service::police}) {
+            const auto& vehicle = scene.responder(service);
+            if (!vehicle.coming())
+                continue;
+            constexpr float size = rules::RESPONDER_MARK_size, line = rules::RESPONDER_MARK_line;
+            constexpr float along = rules::RESPONDER_MARK_long, wide = rules::RESPONDER_MARK_wide;
+            const bool medical = service == Incident::Service::ambulance;
+            const unsigned color = medical ? rules::INCIDENT_COLOR_ambulance : rules::INCIDENT_COLOR_police;
+            const Point p = inside(vehicle.pose.p);
+            const Rect plate{p.x - size / 2, p.z - size / 2, size, size};
+            paint.rect(plate, rules::INCIDENT_COLOR_plate, 1, rules::RESPONDER_MARK_corner);
+            paint.border(plate, color, 1, line, rules::RESPONDER_MARK_corner);
+            if (medical) {
+                paint.rect({p.x - wide / 2, p.z - along / 2, wide, along}, color);
+                paint.rect({p.x - along / 2, p.z - wide / 2, along, wide}, color);
+                continue;
+            }
+            paint.rect({p.x - along / 2, p.z - rules::RESPONDER_MARK_barTop, along, wide},
+                       blink ? rules::INCIDENT_COLOR_siren : color);
+            paint.rect({p.x - along / 2, p.z + rules::RESPONDER_MARK_barLow, along, wide}, color);
+        }
+    }
     void map(Rect r, bool large) {
         paint.save();
         paint.clip(r, large ? 13 : 18);
@@ -364,6 +415,8 @@ struct Overlay::Painter {
                 }
             }
         }
+        if (game.accident)
+            accidentMarks(r, pos, project);
         const auto front = unit(project(center + game.direction() * 15) - pos);
         const auto l = left(front);
         paint.circle(pos.x, pos.z, 15, 0x091d2d, .92f);
@@ -590,14 +643,12 @@ struct Overlay::Painter {
         const bool chased = game.police.hitAndRun.has_value();
         string status =
             responderLine(scene.ambulance, text::incident_ambulance, "119", rules::RESPONDER_SPEED_ambulance);
-        if (scene.rescued)
-            status.clear();
         if (!scene.ambulance.called)
             status += text::fill(text::incident_left, {{"s", num(scene.secondsLeft(game.seconds))}});
         // Not while the patrol car is after the driver: it neither comes to the scene nor has arrived there.
         if (!chased && !scene.fled)
-            status += (status.empty() ? "" : "　") + responderLine(scene.police, text::incident_police, "110",
-                                                                   rules::RESPONDER_SPEED_police);
+            status += "　" + responderLine(scene.police, text::incident_police, "110",
+                                           rules::RESPONDER_SPEED_police);
         const bool calls = !scene.ambulance.called || !scene.police.called;
         const float height = 2 * padY + titleSize * 1.5f + lineHeight * float(lines.size()) +
                              rules::INCIDENT_STATUS_above + statusSize * 1.5f +

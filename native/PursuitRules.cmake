@@ -754,6 +754,18 @@ endif()
 string(APPEND pursuitHeader "inline constexpr float INCIDENT_CALLS_gap = float(${CMAKE_MATCH_1});\n"
     "inline constexpr float INCIDENT_CALLS_above = float(${CMAKE_MATCH_2});\n")
 
+# The accident on the map (minimap.ts): the scene's mark, the called vehicles' plates and their colours.
+read_rules(minimapTs game/minimap)
+pursuit_object(minimapTs INCIDENT_MARK INCIDENT_MARK)
+pursuit_object(minimapTs RESPONDER_MARK RESPONDER_MARK)
+pursuit_block(incidentColors minimapTs INCIDENT_COLORS "{" "}")
+foreach(key scene plate ambulance police siren)
+    if(NOT incidentColors MATCHES "[ \n]${key}: \"#([0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f])\"")
+        message(FATAL_ERROR "Cannot read INCIDENT_COLORS.${key} from minimap.ts")
+    endif()
+    string(APPEND pursuitHeader "inline constexpr unsigned INCIDENT_COLOR_${key} = 0x${CMAKE_MATCH_1}u;\n")
+endforeach()
+
 string(APPEND pursuitHeader "}\n")
 file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/PursuitRules.hpp" CONTENT "${pursuitHeader}" @ONLY)
 

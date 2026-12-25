@@ -87,6 +87,16 @@ void checkScene(const Catalog& catalog) {
                 "a new survey and 車・歩行者 off keep someone waiting for the ambulance");
     }
 
+    // With the rules off the one hurt still needs an ambulance (main.ts whatever ゴッドモード says).
+    {
+        Game game(catalog, city);
+        start(game, true);
+        game.prefs.rules = false;
+        const int id = strike(game);
+        require(game.accident && game.traffic.person(id)->hurt && game.tickets.empty() && game.driver.hazards,
+                "with 交通違反の判定 off someone struck is an accident all the same, and nothing is booked");
+    }
+
     // The card: both calls offered, the next one's key Enter; after a call the one left; then none.
     Game game(catalog, city);
     start(game, false);
@@ -113,6 +123,39 @@ void checkScene(const Catalog& catalog) {
         ui.draw(game, 960, 540, false, pixels.data(), 960 * 4);
         return std::ranges::any_of(pixels, [](uint8_t v) { return v != 0; });
     };
+    // The map (minimap.ts): the scene's mark, and a plate for each vehicle on its way in.
+    const auto shows = [&](unsigned color) {
+        vector<uint8_t> pixels(size_t(1920) * 1080 * 4);
+        Overlay ui;
+        ui.draw(game, 1920, 1080, false, pixels.data(), 1920 * 4);
+        // The map's corner of the window; the card stands at the top.
+        for (size_t y = 600; y < 1080; ++y)
+            for (size_t x = 0; x < 700; ++x) {
+                const auto* p = &pixels[(y * 1920 + x) * 4];
+                const auto near = [&](int channel, unsigned value) {
+                    return std::abs(int(p[channel]) - int(value & 255)) <= 3;
+                };
+                if (near(0, color >> 16) && near(1, color >> 8) && near(2, color))
+                    return true;
+            }
+        return false;
+    };
+    // From up the road: beside the scene the player's own arrow lies over its mark.
+    const Point stood = game.driver.car.p;
+    game.driver.car.p = stood + Point{0, 100};
+    require(shows(INCIDENT_COLOR_scene) && shows(INCIDENT_COLOR_police),
+            "the map marks the scene and the patrol car on its way");
+    // Both come down the one street here, and past the map's edge the later plate lies over the other.
+    const auto called = game.accident;
+    game.accident->police.path.clear();
+    require(shows(INCIDENT_COLOR_ambulance), "and the ambulance");
+    game.accident->ambulance.path.clear();
+    require(shows(INCIDENT_COLOR_scene) && !shows(INCIDENT_COLOR_ambulance) && !shows(INCIDENT_COLOR_police),
+            "a vehicle that is not driving in has no mark");
+    game.accident.reset();
+    require(!shows(INCIDENT_COLOR_scene), "and nothing is marked without an accident");
+    game.accident = called;
+    game.driver.car.p = stood;
     game.prefs.hud = false;
     game.stamps.clear();
     require(drawn(), "the card stays while the vehicles come");
@@ -144,9 +187,14 @@ void checkRescue(const Catalog& catalog) {
     // Along the street, on its left lane coming in, at its speed.
     const Point before = ambulance.pose.p;
     run(game, 1);
-    require(std::abs(distance(ambulance.pose.p, before) - RESPONDER_SPEED_ambulance) < .5f &&
-                std::abs(std::abs(ambulance.pose.p.x) - city.graph.roads[0].laneOffset(1)) < .5f,
-            "it drives in along the lane at SPEED.ambulance");
+    require(std::abs(distance(ambulance.pose.p, before) - RESPONDER_SPEED_ambulance) < .5f,
+            "it drives in at SPEED.ambulance");
+    // The axis is x = 0, so what lies to its left as it goes is its own lane; signed, since the oncoming lane
+    // is as far from the axis.
+    const Point onward = unit(ambulance.pose.p - before);
+    require(dot(onward, scene - ambulance.pose.p) > 0 &&
+                std::abs(dot(ambulance.pose.p, left(onward)) - city.graph.roads[0].laneOffset(1)) < .5f,
+            "toward the scene, in the left lane of the street");
     const Frame coming = game.frame();
     require(std::ranges::count(coming.traffic, "ambulance", &Pose::model) == 1 &&
                 std::ranges::any_of(coming.traffic,
@@ -316,6 +364,90 @@ void checkFleeing(const Catalog& catalog) {
         require(!game.police.hitAndRun && count(game, law::Kind::hitAndRun) == 1 && record->status == status,
                 "called off, the ひき逃げ is booked: caught with the police off, else left uncaught");
     }
+    // The rules switched off while they chase (the API's configure): as with the rules off from the start.
+    {
+        const LogCapture log;
+        Game game(catalog, city);
+        start(game, true);
+        strike(game);
+        game.keys.handbrake = true;
+        run(game, limitS + 1);
+        require(game.police.hitAndRun.has_value(), "the fixture: ひき逃げ");
+        game.prefs.rules = false;
+        game.police.waiveHitAndRun(game);
+        require(!game.police.hitAndRun && !game.police.enforcing() && game.accident &&
+                    game.notice == text::toast_hitAndRunWaived && log.rows("hit_and_run_dropped").size() == 1,
+                "the chase is over at once, told as waived, the ambulance still on its way");
+        run(game, IDENTIFIED_AFTER_MS / 1000 + 5);
+        require(!game.accident && !game.police.story && game.screen == Screen::Road &&
+                    count(game, law::Kind::hitAndRun) == 0,
+                "the accident ends as the ambulance leaves, with no arrest told for what was not booked");
+    }
+    // Put elsewhere while they chase (the API's warp).
+    {
+        Game game(catalog, city);
+        start(game, true);
+        strike(game);
+        game.keys.handbrake = true;
+        run(game, limitS + 1);
+        require(game.police.hitAndRun.has_value(), "the fixture: ひき逃げ");
+        game.police.leaveHitAndRun(game);
+        const auto* record = recordOf(game, law::Kind::hitAndRun);
+        require(!game.police.hitAndRun && !game.accident && !game.police.enforcing() && record &&
+                    record->status == Ticket::Status::Uncaught,
+                "the chase and the accident are over together, the ひき逃げ on the record, uncaught");
+        game.police.leaveHitAndRun(game);
+        require(count(game, law::Kind::hitAndRun) == 1, "once");
+    }
+}
+
+// Home reached during the chase: the arrest's screen is not covered by 走行記録, whose 戻る would lead back
+// to the road. The story runs out by itself, on ticks 1/30 s apart, so that its end meets the tick that looks
+// at what was reached (every 0.155 s). Odd steps set the way home again and again under the story, so that
+// home is also reached on that very tick.
+void checkArrestAfterHome(const Catalog& catalog) {
+    const auto city = straightRoad();
+    for (int step = 0; step < 40; ++step) {
+        const bool homeAgain = step % 2 == 1;
+        const LogCapture log;
+        Game game(catalog, city);
+        start(game, true);
+        strike(game);
+        game.keys.handbrake = true;
+        game.accident->startedAt -= limitS - 1;
+        require(runUntil(game, 3, [&] { return game.police.hitAndRun.has_value(); }),
+                "the fixture: ひき逃げ");
+        Place home;
+        home.p = game.driver.car.p;
+        home.name = "自宅";
+        game.guideTo(home, false, true);
+        run(game, .5f);
+        require(!game.mission && game.screen == Screen::Road && game.dayEndDue,
+                "the fixture: home reached during the chase");
+        // Named IDENTIFIED_AFTER_MS after it began, which the test brings near.
+        game.police.hitAndRun->startedAt =
+            game.seconds + .5f + float(step / 2) / 30 - IDENTIFIED_AFTER_MS / 1000;
+        require(runUntil(game, 3, [&] { return game.police.story.has_value(); }), "the fixture: the story");
+        const auto told = [&] {
+            const bool sets = homeAgain && game.police.story && !game.mission;
+            if (sets)
+                game.guideTo(home, false, true);
+            return !game.police.story;
+        };
+        require(runUntil(game, 120, told), "the story runs out by itself");
+        require(game.screen == Screen::Arrest && game.arrestLater && !game.dayEndDue,
+                "and the arrest screen is up, with no 走行記録 over it");
+        run(game, 2);
+        game.action(Action::Back);
+        require(game.screen == Screen::Arrest && log.rows("arrest_shown").size() == 1 &&
+                    log.rows("day_end").empty(),
+                "it stays until its button, shown once");
+        game.action(Action::Accept);
+        require(game.screen == Screen::DayEnd && log.rows("day_end").size() == 1, "then 1 日の終わり, once");
+        game.action(Action::NextDay);
+        require(game.screen == Screen::Title && game.days == 1 && !game.police.enforcing(),
+                "and the next day");
+    }
 }
 
 // The patrol car on real streets (the bundled roads round the start).
@@ -397,6 +529,7 @@ void checkTakeOver(const Catalog& catalog) {
     require(game.accident->fled && game.police.hitAndRun && game.police.hitAndRun->unit,
             "the fixture: left the scene, a patrol car sent");
     const int first = game.police.hitAndRun->unit;
+    const float fledAt = game.seconds;
     carry({213, 149});
     game.keys.handbrake = true;
     const float stoppedAt = game.seconds;
@@ -404,6 +537,10 @@ void checkTakeOver(const Catalog& catalog) {
     require(game.police.story && game.police.story->kind == pursuit::StoryKind::arrest &&
                 game.seconds - stoppedAt < 45,
             "stopped streets away, the driver is caught there, not named 90 s later");
+    // A round asks one spot a step, and rounds are sendAgainS (3 s) apart at the least: one line a round.
+    const auto misses = log.rows("police_spawn_missed");
+    require(float(misses.size()) <= (game.seconds - fledAt) / 3 + 1,
+            "a round that found no car is logged once, not once a spot");
     const auto gone = log.rows("police_off_duty");
     require(std::ranges::any_of(gone,
                                 [&](const Json& row) {
@@ -579,6 +716,7 @@ void checkHitAndRun(const Catalog& catalog) {
     checkRescue(catalog);
     checkUnreported(catalog);
     checkFleeing(catalog);
+    checkArrestAfterHome(catalog);
     checkStopFirst(catalog);
     checkChaseOnStreets(catalog);
     checkTakeOver(catalog);

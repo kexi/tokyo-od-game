@@ -795,6 +795,12 @@ void Game::endDay() {
 }
 void Game::showArrest(bool later) {
     arrestLater = later;
+    // Home reached before the arrest asks for no 走行記録 any more: this screen's one button ends the day.
+    // Left up, the flag opened it over the arrest on the very tick (tick's policeDone): with the story over
+    // the police are done. Why not count the screen in Police::enforcing as main.ts does (arrestShown): the
+    // Web's button goes back to the road, where the flag still has a day to end; the Mac's ends the day
+    // itself.
+    dayEndDue = false;
     log("arrest_shown", {{"later", later}, {"points", record.points}});
     stamp(stampRules::arrestWord, stampRules::hitAndRunWord, true);
     // The car stands as it is, as at the day's end: off the road screen the world is not stepped (the Web
