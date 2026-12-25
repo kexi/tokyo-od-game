@@ -3160,8 +3160,8 @@
           "const": "info"
         },
         "reason": {
-          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts).",
-          "enum": ["left", "overdue"]
+          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts); day: the driver ended the day without calling 119 (the Mac's own, Game::endDay).",
+          "enum": ["left", "overdue", "day"]
         }
       },
       "required": ["reason", "gapM", "chased"]

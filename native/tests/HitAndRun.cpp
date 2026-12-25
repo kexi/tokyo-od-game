@@ -140,8 +140,9 @@ void checkScene(const Catalog& catalog) {
             }
         return false;
     };
-    // From up the road: beside the scene the player's own arrow lies over its mark.
     const Point stood = game.driver.car.p;
+    require(shows(INCIDENT_COLOR_scene), "beside the scene its mark shows round the player's own arrow");
+    // From up the road, clear of the player's own mark.
     game.driver.car.p = stood + Point{0, 100};
     require(shows(INCIDENT_COLOR_scene) && shows(INCIDENT_COLOR_police),
             "the map marks the scene and the patrol car on its way");
@@ -401,12 +402,65 @@ void checkFleeing(const Catalog& catalog) {
     }
 }
 
+// 今日の運転を終える with someone lying there and 119 never called: the driver leaves them (the Web's
+// accident goes on the next day, to the chase and the arrest; here the next day begins at home).
+void checkDayEndedAtScene(const Catalog& catalog) {
+    const auto city = straightRoad();
+    const int points = lawSpec(law::Kind::hitAndRun).points;
+    const auto endsDay = [](Game& game) {
+        run(game, 10);
+        game.action(Action::NextDay);
+        require(game.screen == Screen::DayEnd, "the fixture: 1 日の終わり");
+    };
+    for (const bool police : {true, false}) {
+        const LogCapture log;
+        Game game(catalog, city);
+        start(game, police);
+        strike(game);
+        game.keys.handbrake = true;
+        const int before = game.record.points;
+        endsDay(game);
+        const auto* record = recordOf(game, law::Kind::hitAndRun);
+        require(record && record->status == Ticket::Status::Caught && game.record.points == before + points &&
+                    game.pending.any(),
+                "ひき逃げ is on that day's record, its points in the 処分 the day comes to");
+        require((std::ranges::count(game.mailed, record->id) == 1) == police &&
+                    record->by == (police ? Ticket::Detector::Patrol : Ticket::Detector::Spot),
+                "named from the plate it comes by post; with no police it is caught as committed");
+        const auto rows = log.rows("hit_and_run");
+        require(rows.size() == 1 && rows[0].value("reason", "") == "day" && !rows[0].value("chased", true),
+                "logged once as left by ending the day, with nobody after them");
+        game.action(Action::NextDay);
+        require(game.screen == Screen::Title && !game.accident && !game.police.enforcing() &&
+                    std::ranges::count(game.history, law::Kind::hitAndRun, &Ticket::kind) == 1,
+                "and the next day begins with the accident over and the record kept");
+    }
+    const auto none = [&](const char* what, const auto& before) {
+        Game game(catalog, city);
+        start(game, true);
+        strike(game);
+        game.keys.handbrake = true;
+        before(game);
+        endsDay(game);
+        require(count(game, law::Kind::hitAndRun) == 0, what);
+    };
+    none("119 called, ending the day leaves nobody behind",
+         [](Game& game) { game.callService(Incident::Service::ambulance); });
+    none("with the rules off nothing is booked", [](Game& game) { game.prefs.rules = false; });
+    none("put far off by a jump the driver has not left", [](Game& game) {
+        run(game, 1);
+        game.driver.car.p = game.driver.car.p + Point{0, 200};
+    });
+}
+
 // Home reached during the chase: the arrest's screen is not covered by 走行記録, whose 戻る would lead back
 // to the road. The story runs out by itself, on ticks 1/30 s apart, so that its end meets the tick that looks
-// at what was reached (every 0.155 s). Odd steps set the way home again and again under the story, so that
-// home is also reached on that very tick.
+// at what was reached (every 0.155 s): the steps shift its end until one does, which is counted. Odd steps
+// set the way home again and again under the story, so that home is also reached on that very tick.
 void checkArrestAfterHome(const Catalog& catalog) {
     const auto city = straightRoad();
+    // How often the story's end met the look, by whether home was reached again under it.
+    std::array<int, 2> met{};
     for (int step = 0; step < 40; ++step) {
         const bool homeAgain = step % 2 == 1;
         const LogCapture log;
@@ -428,13 +482,25 @@ void checkArrestAfterHome(const Catalog& catalog) {
         game.police.hitAndRun->startedAt =
             game.seconds + .5f + float(step / 2) / 30 - IDENTIFIED_AFTER_MS / 1000;
         require(runUntil(game, 3, [&] { return game.police.story.has_value(); }), "the fixture: the story");
+        // Each look at what was reached reads the address afresh, which tells the ticks it runs on.
+        const std::string unread = "?";
+        uint64_t looked = 0, every = 0;
         const auto told = [&] {
+            const bool looks = game.address != unread;
+            if (looks) {
+                every = game.ticks - looked;
+                looked = game.ticks;
+                game.address = unread;
+            }
             const bool sets = homeAgain && game.police.story && !game.mission;
             if (sets)
                 game.guideTo(home, false, true);
             return !game.police.story;
         };
         require(runUntil(game, 120, told), "the story runs out by itself");
+        // On the tick the arrest screen comes up the look is passed over: due then, it came `every` after the
+        // last.
+        met[size_t(homeAgain)] += game.ticks - looked == every ? 1 : 0;
         require(game.screen == Screen::Arrest && game.arrestLater && !game.dayEndDue,
                 "and the arrest screen is up, with no 走行記録 over it");
         run(game, 2);
@@ -448,6 +514,8 @@ void checkArrestAfterHome(const Catalog& catalog) {
         require(game.screen == Screen::Title && game.days == 1 && !game.police.enforcing(),
                 "and the next day");
     }
+    require(met[0] > 0 && met[1] > 0,
+            "the story ended on a tick due to look at what was reached, with home reached again and without");
 }
 
 // The patrol car on real streets (the bundled roads round the start).
@@ -716,6 +784,7 @@ void checkHitAndRun(const Catalog& catalog) {
     checkRescue(catalog);
     checkUnreported(catalog);
     checkFleeing(catalog);
+    checkDayEndedAtScene(catalog);
     checkArrestAfterHome(catalog);
     checkStopFirst(catalog);
     checkChaseOnStreets(catalog);

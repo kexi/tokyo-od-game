@@ -1095,6 +1095,9 @@ struct Game {
     void visit();
     void arrive();
     void environmentUpdate();
+    // Before the driver ends the day themself: with someone hurt still lying there and 119 not called, they
+    // are leaving the scene (第72条第1項). Booked, and logged hit_and_run with reason day (Emergency.cpp).
+    void leaveSceneForDay();
     // 今日の運転を終える (main.ts endDay): the 行政処分 decided, day_end logged, 1 日の終わり shown.
     void endDay();
     // The arrest screen for a ひき逃げ (main.ts showArrest): caught there and then, or `later` after a

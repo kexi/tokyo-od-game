@@ -1243,10 +1243,14 @@ void Game::action(Action a, int n) {
         pauseAt(Screen::Settings);
         break;
     case NextDay:
-        if (screen == Screen::DayEnd)
+        if (screen == Screen::DayEnd) {
             nextDay();
-        else
-            endDay();
+            break;
+        }
+        // Here and not in endDay: an arrest ends the day through that too, with the driver in the hands of
+        // the police and not gone from the scene.
+        leaveSceneForDay();
+        endDay();
         break;
     case Course: {
         // main.ts #day-course: the days shortened once, the button then disabled.
