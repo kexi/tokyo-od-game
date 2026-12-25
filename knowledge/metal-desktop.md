@@ -6,8 +6,10 @@ tags: [rendering, roads, testing, logging, plateau, physics, traffic-law, input]
 status: draft
 stale_after: 2027-06-14T00:00:00Z
 generated: { by: codex, at: 2026-12-13T21:05:00Z }
-updated: { by: claude-code, at: 2026-12-25T08:10:00Z }
+updated: { by: claude-code, at: 2026-12-25T10:32:00Z }
 verified:
+  - { by: "process:drive-tests-photo-developed-as-web-fixture", at: 2026-12-25T10:26:00Z }
+  - { by: "process:check-mac-photo-and-8-captures-eyeball", at: 2026-12-25T10:32:00Z }
   - { by: "process:drive-tests-photo-darkroom-flash-and-fail-first", at: 2026-12-25T08:10:00Z }
   - { by: "process:smoke-screenshot-drawus-encodeus-6-runs", at: 2026-12-25T07:40:00Z }
   - { by: "process:screenshot-toast-flash-help-hud-pictures-eyeball", at: 2026-12-25T07:34:00Z }
@@ -341,6 +343,30 @@ Web と違う所と理由:
 計測（M2 Max、`out/drive --smoke` を 6 回、1920 × 1080・同梱の道路・昼、ほかの worktree のビルドと並走で load average 7〜8）: `drawUs` 11.3〜18.4 ms、`encodeUs` 78.6〜81.1 ms、PNG は 3.01 MB。前は両方がループの中にあったので、1 枚で約 90〜100 ms 止まっていた計算になる（前のビルドでは計っていない）。今ループに残るのは描画と読み戻しの分だけ。違反の画面は `--serve --window` の 2 枚で `drawUs` 9.9・13.0 ms、`encodeUs` 4.0・4.4 ms。
 
 検証: `drive-tests` の checkPhoto（Photo.cpp。`--check-photo` で単独でも走る）が、名前、同じ秒の名前の並び、ディスクにある名前を避けること、PNG が画素まで同じこと、書けないときの理由、終了のときに書き終えること、知らせとログ、白の始まり・減り方・どの画面でも出ることを見る。番号を `-2` にする、終了のときに残りを捨てる、の 2 通りで落ちることを確かめた。`--smoke` は 0 のキーで 1 枚撮り、一時フォルダに Web の名前の 1920 × 1080 が 1 枚だけあることを見る。白が窓のループで 0.25 秒で消え、消えた後に HUD が描き直されることは、HUD の描画ごとに残り秒を一時的に出力して見た。知らせと操作一覧と白は、HUD を PNG に書き出して目で見た。通常起動の窓で「視差効果を減らす」を切り替えて見ることはしていない。
+
+## 通行人の写真の現像（⑰ 17-2、2026-12-25）
+
+「フィルムの色」は Web の `Look`（`src/game/photoDevelop.ts`: 露出・ホワイトバランス・粒状・傾き・樽・ぼかし・流し・ドラレコの刻印）と読んだ（オーナーの決定）。[PhotoDevelop.cpp](../native/src/PhotoDevelop.cpp) の `photo::develop` が、HUD なしで 1.5 倍に描いた絵を 640 px の写真にする。
+
+- **使う所はまだ API だけ**: `capture` の `photo`（[photo.jsonl](../native/tests/photo.jsonl)）。Web で現像するのは Y の投稿写真で、撮り手・立ち位置・刻印の文字列を決める部分（`cameraFor`・`witnessShot.ts`）は Mac に無い（⑯ SNS の持ち物）。アプリの画面からは見えない。⑯ は `develop()` を `Darkroom` の作業スレッドで呼べばよい。API がその場で現像するのは、応答が結果を返すため。
+- **値は 1 つ**: 式の中の数に photoDevelop.ts で名前を付け（`AUTO_EXPOSURE`・`GRAIN`・`VIGNETTE`・`EDGE`・`STREAK`・`STAMP`）、写真の大きさは witnessShot.ts の `FRAME_SIZES` にまとめ、[PhotoRules.cmake](../native/PhotoRules.cmake) が読む。名前を付ける前と後のコードで控えのファイルは同じ（SHA-1 で比べた）。
+- **画素は Web と同じ**: `just make-photo-fixture` が TS の `developRows` の結果を `tests/fixtures/photoDevelop.json` に書き、vitest が今の TS と、drive-tests が C++ と比べる。傾きも樽も無い 4 件は完全一致、ある 3 件は 1 チャンネル ±1 まで許す（cos の最下位が V8 と libm で違いうる）。そのために double で計算し、積和の融合（FP_CONTRACT）を切り、半分は偶数へ丸め、明るさの和は Web と同じく下の行から足す。
+- ぼかし・流し・刻印（`finishPhoto`）は CoreGraphics で描くので、Web の Canvas 2D とビット一致はしない。
+
+Web と違う所と理由:
+
+| 所                         | Web                                                                                                                                                        | Mac                                                                                                                                                   | 理由                                                                                  |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 現像の元の絵               | `Composer.toDisplay`（frame.ts）: 街だけを描き、画面と同じ出力（レンズの色収差と周辺減光・トーンマップ・色調整・粒子）に通す。ブルームとフレアは掛からない | 画面と同じ最後のパスを通した絵。Mac の周辺減光に加えてブルームとフレアも入る。色収差・粒子・色調整は Mac の画面に無いので写真にも無い（ブラーは切る） | Mac の読み戻しは最後のパスの後だけ。写真用のパスは、写真が画面に出る ⑯ で要否を決める |
+| 縮めるときの補間（ぼかし） | canvas の既定（低）                                                                                                                                        | 高                                                                                                                                                    | `scaledImage` を使い回す。戻すときはどちらも高品質                                    |
+
+縦長（9:16）は四隅がほぼ黒くなる。周辺減光を幅の半分を 1 として測る Web の式のままで（四隅で 1 − 0.22 × 4.16）、Mac の誤りではない。
+
+画面全体の色調整（Web の `graphics.grading`: AgX と `assets/grade/street.cube`、[トーンマップと色調整](tone-mapping.md)）は Mac に無い。`Drive.metal` の resolve は固定の曲線（`film`）だけで、`nativeGraphics` にも `grading` の行が無い。⑳ で扱う。「フィルム」の名を持つ設定 `graphics.film`（フィルムの質感、`src/render/lens.ts` の色収差・粒子・ハレーション）も Mac に無く、これは `Look` とは別のもの。⑳ で色調整と一緒に見る。
+
+計測（M2 Max、保存した地図の丸の内、ほかの worktree のビルドと並走）: 1 枚の現像 `developUs` は 640 × 360 で 3.9〜5.7 ms、640 × 480 で 5.2〜5.4 ms、ぼかしと流しのある 360 × 640 で 9.2 ms、JPEG と書き込みの `encodeUs` は 1.3〜2.4 ms（45〜135 KB）。自動露出は昼 1.27、夜 1.82。
+
+検証: `just check-mac-photo` が、JPEG の実寸、自動露出の上下限、夜の方が大きく持ち上がること、粒状、同じ要求で同じファイルになること、ログ `photo_developed` の数を見る。drive-tests の checkPhoto は控えとの一致のほか、10 行ずつの現像、傾きの向き、流しの重ね順、刻印の範囲を見る。撮った 8 枚は目でも見た（刻印が読める、樽・傾き・流し・粒が出ている）。
 
 ## 描画の比較
 

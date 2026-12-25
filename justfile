@@ -27,6 +27,10 @@ build-mac-tests: build-mac
 test-mac: build-mac-tests
     ctest --test-dir .cache/mac/build --output-on-failure
 
+# Web 版の現像（photoDevelop.ts）の結果を、Mac 版の単体検査が比べる控え tests/fixtures/photoDevelop.json に書き出す
+make-photo-fixture:
+    pnpm exec tsx scripts/photoFixture.ts
+
 # 加減速・旋回・坂のすれ違い・衝突・合流・歩行者の横断を反復計測し、結果を JSON で出力する
 measure-physics:
     @just build-mac-tests >&2
@@ -231,6 +235,13 @@ check-mac-seasons: build-mac
     @mkdir -p .qa/mac
     @out/drive --script native/tests/seasons-capture.jsonl --logs .qa/mac/seasons-logs >.qa/mac/seasons.jsonl
     @cmake -DAPP=out/drive -DRESULTS=.qa/mac/seasons.jsonl -DLOG=.qa/mac/seasons-logs/latest.jsonl -P native/tests/CheckSeasonsCapture.cmake
+
+# 通行人の写真の現像（photo.jsonl: 昼・ドラレコ・縦長のスマホ・夜）を保存済みの地図で撮り、JPEG の大きさ・自動露出の上下限と夜の持ち上げ・粒状・同じ要求で同じ写真になることを検査する
+check-mac-photo tiles=".qa/mac/tiles": build-mac
+    @mkdir -p .qa/mac
+    @rm -rf .qa/mac/photo-shots
+    @out/drive --script native/tests/photo.jsonl --tiles {{ quote(tiles) }} --out .qa/mac/photo-shots --logs .qa/mac/photo-logs >.qa/mac/photo.jsonl
+    @cmake -DAPP=out/drive -DRESULTS=.qa/mac/photo.jsonl -DLOG=.qa/mac/photo-logs/latest.jsonl -P native/tests/CheckPhoto.cmake
 
 # 事故対応の札・倒れた負傷者・来る救急車・ひき逃げの追跡・逮捕画面を hit-and-run.jsonl で撮り、応答とログのスキーマと PNG が 8 枚あることを確かめる
 capture-mac-hit-and-run: build-mac
