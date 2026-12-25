@@ -3,6 +3,41 @@ import { t, type MessageKey } from "../i18n";
 
 const METERS_PER_DEG_LAT = 111_320;
 
+/**
+ * An accident on the map (px, y down): the scene's triangle from its middle (`up`, `down`, half its width
+ * `side`, its edge `line`) with its exclamation mark, no nearer the rim than `rim`. The Mac draws the same.
+ */
+export const INCIDENT_MARK = {
+  up: 8,
+  side: 7,
+  down: 5,
+  line: 1.5,
+  rim: 10,
+  bangTop: 3,
+  bangLong: 4,
+  dotTop: 2,
+  dotLong: 1.5,
+  bangWide: 2,
+} as const;
+/** A called vehicle's plate: a cross for the ambulance, two bars for the patrol car, the upper one blinking. */
+export const RESPONDER_MARK = {
+  size: 12,
+  corner: 3,
+  line: 2,
+  long: 8,
+  wide: 3,
+  barTop: 4,
+  barLow: 1,
+  blinkMs: 300,
+} as const;
+export const INCIDENT_COLORS = {
+  scene: "#ff4d4d",
+  plate: "#ffffff",
+  ambulance: "#dd2222",
+  police: "#1d2a4a",
+  siren: "#ff3030",
+} as const;
+
 /** Heading-up radar of nearby POIs, the mission target and live buses. */
 export class Minimap {
   private readonly ctx: CanvasRenderingContext2D;
@@ -147,45 +182,47 @@ export class Minimap {
     const clamp = (lat: number, lon: number): [number, number] => {
       const [x, y] = project(lat, lon);
       const d = Math.hypot(x - half, y - half);
-      const edge = half - 10;
+      const edge = half - INCIDENT_MARK.rim;
       return d > edge ? [half + ((x - half) / d) * edge, half + ((y - half) / d) * edge] : [x, y];
     };
     if (opts.incident) {
       const [x, y] = clamp(opts.incident.lat, opts.incident.lon);
-      ctx.fillStyle = "#ff4d4d";
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 1.5;
+      const m = INCIDENT_MARK;
+      ctx.fillStyle = INCIDENT_COLORS.scene;
+      ctx.strokeStyle = INCIDENT_COLORS.plate;
+      ctx.lineWidth = m.line;
       ctx.beginPath();
-      ctx.moveTo(x, y - 8);
-      ctx.lineTo(x + 7, y + 5);
-      ctx.lineTo(x - 7, y + 5);
+      ctx.moveTo(x, y - m.up);
+      ctx.lineTo(x + m.side, y + m.down);
+      ctx.lineTo(x - m.side, y + m.down);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = "#fff";
-      ctx.fillRect(x - 1, y - 3, 2, 4);
-      ctx.fillRect(x - 1, y + 2, 2, 1.5);
+      ctx.fillStyle = INCIDENT_COLORS.plate;
+      ctx.fillRect(x - m.bangWide / 2, y - m.bangTop, m.bangWide, m.bangLong);
+      ctx.fillRect(x - m.bangWide / 2, y + m.dotTop, m.bangWide, m.dotLong);
     }
-    const blink = Math.floor(performance.now() / 300) % 2 === 0;
+    const blink = Math.floor(performance.now() / RESPONDER_MARK.blinkMs) % 2 === 0;
     for (const r of opts.responders ?? []) {
       const [x, y] = clamp(r.lat, r.lon);
-      ctx.fillStyle = "#fff";
-      ctx.strokeStyle = r.kind === "police" ? "#1d2a4a" : "#d22";
-      ctx.lineWidth = 2;
+      const { size: plate, corner, line, long, wide, barTop, barLow } = RESPONDER_MARK;
+      ctx.fillStyle = INCIDENT_COLORS.plate;
+      ctx.strokeStyle = INCIDENT_COLORS[r.kind];
+      ctx.lineWidth = line;
       ctx.beginPath();
-      ctx.roundRect(x - 6, y - 6, 12, 12, 3);
+      ctx.roundRect(x - plate / 2, y - plate / 2, plate, plate, corner);
       ctx.fill();
       ctx.stroke();
       if (r.kind === "ambulance") {
         // A red cross on white.
-        ctx.fillStyle = "#d22";
-        ctx.fillRect(x - 1.5, y - 4, 3, 8);
-        ctx.fillRect(x - 4, y - 1.5, 8, 3);
+        ctx.fillStyle = INCIDENT_COLORS.ambulance;
+        ctx.fillRect(x - wide / 2, y - long / 2, wide, long);
+        ctx.fillRect(x - long / 2, y - wide / 2, long, wide);
       } else {
-        ctx.fillStyle = blink ? "#ff3030" : "#1d2a4a";
-        ctx.fillRect(x - 4, y - 4, 8, 3);
-        ctx.fillStyle = "#1d2a4a";
-        ctx.fillRect(x - 4, y + 1, 8, 3);
+        ctx.fillStyle = blink ? INCIDENT_COLORS.siren : INCIDENT_COLORS.police;
+        ctx.fillRect(x - long / 2, y - barTop, long, wide);
+        ctx.fillStyle = INCIDENT_COLORS.police;
+        ctx.fillRect(x - long / 2, y + barLow, long, wide);
       }
     }
     this.drawCompass(half, view, opts.heading);
