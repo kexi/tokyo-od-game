@@ -338,6 +338,10 @@
           "type": "boolean",
           "description": "Raindrops on the windshield: the 画質 row rainGlass (graphics rainGlass on/off) under its earlier name. Switching it off dries the glass on the next tick"
         },
+        "charm": {
+          "enum": ["none", "plush", "omamori", "both"],
+          "description": "ミラーの飾り (mirrorCharm.ts's CHARM_KINDS): what hangs from the rear-view mirror. A new choice is hung afresh within the next two ticks"
+        },
         "paint": {
           "type": "integer",
           "minimum": 0,

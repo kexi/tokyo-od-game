@@ -375,7 +375,7 @@ describe("a patrol looking for its next street", () => {
     driver.plan({ ...world, planner: undefined }, graph.sample(graph.segments[0], 15).pos);
     const player = { position: pos.clone(), speed: 0 };
     for (let step = 0; step < 600; step++) {
-      unit.update(1 / 60, world, { hasCollider: false, night: false }, player, (step * 1000) / 60);
+      unit.update(1 / 60, world, { hasCollider: false, night: false }, player, (step * 1000) / 60, false);
       await Promise.resolve();
       await new Promise((resolve) => setImmediate(resolve));
     }
@@ -411,13 +411,13 @@ describe("a patrol closing in on the car it chases", () => {
     const player = { position: world.graph.sample(seg, 30).pos, speed: 0 };
     unit.join(player.position);
     const ground = { hasCollider: false, night: false };
-    unit.update(1 / 60, world, ground, player, 0);
+    unit.update(1 / 60, world, ground, player, 0, false);
     expect(worker.sent).toHaveLength(1);
     worker.reply(0);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(driver.route).not.toBeNull();
     for (let step = 1; step <= 30; step++) {
-      unit.update(1 / 60, world, ground, player, step * 16);
+      unit.update(1 / 60, world, ground, player, step * 16, false);
       expect(driver.planning).toBe(false);
     }
     expect(worker.sent).toHaveLength(1);
@@ -425,11 +425,11 @@ describe("a patrol closing in on the car it chases", () => {
 
     // Standing still it is not planned for again; moving off at 10 m/s, only once it is 2 m on.
     const plan = vi.spyOn(driver, "plan");
-    for (let step = 31; step <= 60; step++) unit.update(1 / 60, world, ground, player, step * 16);
+    for (let step = 31; step <= 60; step++) unit.update(1 / 60, world, ground, player, step * 16, false);
     expect(plan).not.toHaveBeenCalled();
     for (let step = 0; step < 60; step++) {
       player.position.copy(world.graph.sample(seg, 30 + step / 6).pos);
-      unit.update(1 / 60, world, ground, player, (61 + step) * 16);
+      unit.update(1 / 60, world, ground, player, (61 + step) * 16, false);
     }
     expect(plan.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(plan.mock.calls.length).toBeLessThanOrEqual(5);
@@ -458,7 +458,8 @@ describe("a patrol closing in on the car it chases", () => {
     const alone: DriveWorld = { ...world, planner: undefined };
     const ground = { hasCollider: false, night: false };
     // Two turns of CHASE_REPLAN.everyMs and the first way.
-    for (let step = 0; step < 240; step++) unit.update(1 / 60, alone, ground, player, 1 + (step * 1000) / 60);
+    for (let step = 0; step < 240; step++)
+      unit.update(1 / 60, alone, ground, player, 1 + (step * 1000) / 60, false);
     expect(plan.mock.calls.length).toBeGreaterThanOrEqual(1);
     expect(plan.mock.calls.length).toBeLessThanOrEqual(4);
     unit.dispose();

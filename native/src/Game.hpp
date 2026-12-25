@@ -168,6 +168,8 @@ struct Preferences {
     // rainGlass()) rather than fields of their own, so a preset sets them as graphics.ts's does.
     GraphicsSettings graphics = defaultGraphics();
     int paint = 0, weather = 0, moment = 1, volume = 6;
+    // ミラーの飾り: an index into charm::choiceNames (なし, ぬいぐるみ, お守り, 両方), the Web's default.
+    int charm = charm::defaultCharm;
     int motionBlur = rules::optics::defaultBlur; // 画質 › ブラー, an index into rules::optics::blurModes
     int lensFlare =
         rules::optics::defaultFlare;        // 画質 › レンズフレア, an index into rules::optics::flareModes
@@ -405,6 +407,10 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
+    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
+    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
+    // aligned doubles would align the whole Game to 32 and pad it.
+    std::unique_ptr<charm::CharmRig> charms;
     // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
     CabinLayout cabin;
     Environment environment;
@@ -711,6 +717,8 @@ struct Game {
     // At the wheel, seen from the driver's seat (looking back included, as the Web's cockpit stays
     // active then): the view the frame draws the cabin for, and the glass's drops are stepped in.
     bool driverSeat() const { return camera == 1 && !walking && !inTaxi() && screen != Screen::Title; }
+    // The car at `point` of its body frame, as the charms follow it: read from the driver, never written.
+    charm::ChassisSample chassisAt(charm::D3 point) const;
     bool typing() const { return screen == Screen::Map || screen == Screen::Locations; }
     bool onAtlas() const { return screen == Screen::StartMap || screen == Screen::WideMap; }
     // Whether keys belong to a text field: the old lists' field, or a map's search while it has focus.
@@ -996,6 +1004,7 @@ struct Game {
     void driveResponder(Incident::Service service, float dt);
     void flee(bool left, float gap);
     void rainOnGlass();
+    void hangCharms();
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);
     void navigate();

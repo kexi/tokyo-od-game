@@ -1279,11 +1279,24 @@ export class PursuitDirector {
       id.stage,
       id.posted,
       () => {
+        if (kind === "laterArrest") this.standDown();
         if (isHitAndRun) this.host.arrestScreen("hitAndRunLater");
         else if (kind === "laterArrest") this.host.endDay();
       },
       id.span,
     );
+  }
+
+  /**
+   * An arrest with no stop, so with no endStop to send the units off: one still tailing the car goes back
+   * on patrol. Why not leave its tail to run on: the world goes on under 一日の終わり and the arrest screen,
+   * and its pursuit would begin there, on a car nobody drives. A ひき逃げ's arrest can come during a stop:
+   * its units, the one standing behind the car among them, stay endStop's to send off.
+   */
+  private standDown(): void {
+    if (this.stop) return;
+    const near = this.host.player().position;
+    for (const u of this.host.units()) if (u.managed) u.giveUp(this.host.driveWorld(), near);
   }
 
   /**
@@ -1307,7 +1320,10 @@ export class PursuitDirector {
       records,
       c?.esc.stage ?? 0,
       c?.posted ?? false,
-      () => this.host.arrestScreen(later ? "hitAndRunLater" : "hitAndRun"),
+      () => {
+        this.standDown();
+        this.host.arrestScreen(later ? "hitAndRunLater" : "hitAndRun");
+      },
       c?.span ?? (record ? violationSpan(record) : undefined),
     );
   }
