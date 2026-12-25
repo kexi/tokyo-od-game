@@ -112,6 +112,27 @@ void checkWheel() {
     wheel.follow(Motion{turned(30 * RAD), still}, .01);
     require(near(wheel.roll(), 0, 1e-9), "the next pad's centre is how it is held then");
 
+    wheel.drop();
+    wheel.follow(Motion{still, {.1, 0, 0}}, .01);
+    require(!wheel.live(), "a reading without gravity is no centre");
+    wheel.follow(Motion{flat, still}, .01);
+    for (int i = 0; i < 300; ++i)
+        wheel.follow(Motion{turned(30 * RAD), still}, .01);
+    require(near(wheel.roll() / RAD, 30, .5), "the first with gravity is, and the tilt from it is felt");
+    wheel.follow(Motion{still, {.1, 0, 0}}, .01);
+    require(wheel.live(), "once centred, a pad in free fall goes on steering from its gyro");
+    wheel.follow(std::nullopt, (GYRO_FRESH_MS + READOUT_FRESH_MS) / 2000);
+    require(!wheel.live() && wheel.live(READOUT_FRESH_MS),
+            "the page shows the last angle a little longer than it steers, as the Web's does");
+
+    Sieve sieve;
+    require(!sieve.pass({}), "sensors that have not started, all zeros, give no reading");
+    require(sieve.pass({flat, still}) && !sieve.pass({flat, still}), "a reading is new once");
+    require(sieve.pass({flat, {0, 0, .001}}) && sieve.pass({turned(.001), {0, 0, .001}}),
+            "one that differs in either sensor is new");
+    require(!sieve.pass({}) && !sieve.pass({turned(.001), {0, 0, .001}}),
+            "the one left from before the sensors stopped is not new when they start again");
+
     require(turnOf(.4f, -.7f, 1) == .4f, "the stick goes over the tilt and the keys while it is pushed");
     require(turnOf(0, -.7f, 1) == -.7f, "a tilted pad goes over the keys");
     require(turnOf(0, 0.f, 1) == 1 && turnOf(0, std::nullopt, 1) == 1 && turnOf(0, std::nullopt, 0) == 0,
@@ -261,8 +282,8 @@ void checkPage(const Catalog& catalog) {
                 "設定's コントローラー cell opens its page");
         ui.draw(game, width, height);
         require(!press(Action::GyroCentre), "without a pad there is nothing to centre");
-        game.environment.padName = "Wireless Controller";
-        game.environment.padCategory = "DualSense";
+        game.environment.padName = "Test Pad";
+        game.environment.padCategory = "Gamepad";
         game.environment.padMotion = true;
         ui.draw(game, width, height);
         const auto& buttons = ui.regions();

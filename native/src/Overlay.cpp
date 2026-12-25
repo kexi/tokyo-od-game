@@ -1278,15 +1278,16 @@ struct Overlay::Painter {
             paint.text(line, x, y, noteSize, dim);
             y += noteLine;
         }
+        const bool isShown = game.gyro.live(tilt::READOUT_FRESH_MS);
         const auto angle = std::lround(game.gyro.roll() / rad);
         const bool isWithout = isFound && !pad.padMotion;
         const string readout =
-            game.gyro.live() ? fill(words::pad_gyroAngle, {{"deg", std::to_string(angle)}})
+            isShown     ? fill(words::pad_gyroAngle, {{"deg", std::to_string(angle)}})
             : isWithout ? string("このコントローラーのジャイロは使えません（ボタンとスティックは使えます）。")
             : pad.padMotion ? string(words::pad_gyroWaiting)
                             : string{};
         if (!readout.empty())
-            paint.text(readout, x, r.y + r.h - 98, 15, game.gyro.live() ? accent : yellow, Font::Strong);
+            paint.text(readout, x, r.y + r.h - 98, 15, isShown ? accent : yellow, Font::Strong);
         button({x, r.y + r.h - 77, wide, 48}, "完了", Action::Back, "", true);
     }
 

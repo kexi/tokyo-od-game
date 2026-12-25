@@ -81,9 +81,21 @@ double Estimator::update(const Motion& motion, double dt) {
     return angle;
 }
 
+std::optional<Motion> Sieve::pass(const Motion& reading) {
+    const bool isSeen = last && last->accel == reading.accel && last->gyro == reading.gyro;
+    const bool isOff = reading.accel == Vec3{} && reading.gyro == Vec3{};
+    if (isSeen || isOff)
+        return std::nullopt;
+    last = reading;
+    return reading;
+}
+
 void Wheel::follow(const std::optional<Motion>& sample, double elapsed) {
     age += elapsed;
     if (!sample)
+        return;
+    const bool isWeightless = normalize(sample->accel) == Vec3{};
+    if (isWeightless && estimator.awaitsCentre())
         return;
     estimator.update(*sample, age);
     age = 0;

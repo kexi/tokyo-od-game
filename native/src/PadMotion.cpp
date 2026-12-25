@@ -54,7 +54,7 @@ void PadMotion::hold(void* controller) {
         cocoa::release(pad);
     pad = controller;
     motion = nullptr;
-    last.reset();
+    sieve = {};
     vendor.clear();
     product.clear();
     if (!pad)
@@ -80,8 +80,9 @@ void PadMotion::power(bool on) {
 }
 
 void PadMotion::rest() {
+    // Why the sieve keeps what it saw: switched off, GCMotion is no longer updated (GCMotion.h), so it holds
+    // the last reading, which would pass for a new one when the sensors start again.
     power(false);
-    last.reset();
 }
 
 PadMotion::Reading PadMotion::read(void* controller, bool wanted) {
@@ -101,17 +102,7 @@ PadMotion::Reading PadMotion::read(void* controller, bool wanted) {
         return out;
     }
     power(true);
-    // The framework gives neither a time nor a count with a reading. Real sensors never repeat all six
-    // numbers for long, so an unchanged reading is one already seen, and a pad that stopped reporting
-    // goes stale (Wheel::live) instead of holding the wheel turned.
-    const auto now = readMotion(motion);
-    const bool isSeen = last && last->accel == now.accel && last->gyro == now.gyro;
-    // All zeros: the sensors have not started yet (procon.ts imuMean).
-    const bool isOff = now.accel == tilt::Vec3{} && now.gyro == tilt::Vec3{};
-    if (isSeen || isOff)
-        return out;
-    last = now;
-    out.sample = now;
+    out.sample = sieve.pass(readMotion(motion));
     return out;
 }
 } // namespace tokyo

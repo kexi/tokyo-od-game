@@ -41,6 +41,8 @@ class Estimator {
     // The next sample becomes the centre.
     void calibrate() { wantsCentre = true; }
     bool calibrated() const { return centre.has_value(); }
+    // The next sample is to be the centre.
+    bool awaitsCentre() const { return wantsCentre; }
     double update(const Motion& motion, double dt);
     // The wheel's angle (rad), + turned right.
     double roll() const { return angle; }
@@ -52,16 +54,29 @@ class Estimator {
     bool wantsCentre = true;
 };
 
+// Which of a sensor's readings are new. The framework gives neither a time nor a count with a reading.
+// Real sensors never repeat all six numbers for long, so an unchanged reading is one already seen, and a
+// pad that stopped reporting goes stale (Wheel::live) instead of holding the wheel turned.
+class Sieve {
+  public:
+    // The reading, unless it was seen or the sensors have not started yet (all zeros, procon.ts imuMean).
+    std::optional<Motion> pass(const Motion& reading);
+
+  private:
+    std::optional<Motion> last;
+};
+
 // The estimator with the age of its last sample: a pad that stopped reporting does not go on steering
 // with the angle it had (gamepad.ts GYRO_FRESH_MS).
 class Wheel {
   public:
-    // `elapsed` seconds went by, and `sample` came in when there was a new one.
+    // `elapsed` seconds went by, and `sample` came in when there was a new one. One without gravity is
+    // passed over while the centre is awaited: centred on no direction, no tilt would ever be felt.
     void follow(const std::optional<Motion>& sample, double elapsed);
     void calibrate() { estimator.calibrate(); }
     // The pad is gone: the next one starts from how it is held then.
     void drop();
-    bool live() const { return age * 1000 < GYRO_FRESH_MS; }
+    bool live(double withinMs = GYRO_FRESH_MS) const { return age * 1000 < withinMs; }
     double roll() const { return estimator.roll(); }
 
   private:

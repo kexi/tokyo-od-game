@@ -43,7 +43,7 @@ class PadMotion {
     void* pad = nullptr;
     // The pad's own, alive with it; null when it cannot steer.
     void* motion = nullptr;
-    std::optional<tilt::Motion> last;
+    tilt::Sieve sieve;
     std::string vendor, product;
     bool running = false;
 };

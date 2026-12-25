@@ -9,6 +9,13 @@
 {"op":"step","seconds":0.5,"motion":{"accel":[0,0,1],"gyro":[0,0,0]},"requestId":"centred"}
 {"op":"expect","path":"/gyro/live","eq":true}
 {"op":"expect","path":"/gyro/steer","eq":0}
+{"op":"action","name":"pilot","requestId":"autopilot"}
+{"op":"step","seconds":3,"throttle":0,"motion":{"accel":[0,0.1736482,0.9848078],"gyro":[0,0,0]},"requestId":"resting-off-level"}
+{"op":"expect","path":"/driver/autopilot","eq":true}
+{"op":"expect","path":"/gyro/steer","eq":0}
+{"op":"step","seconds":3,"motion":{"accel":[0,0.5,0.8660254],"gyro":[0,0,0]},"requestId":"hands-take-over"}
+{"op":"expect","path":"/driver/autopilot","eq":false}
+{"op":"expect","path":"/gyro/steer","lte":-0.45}
 {"op":"step","seconds":3,"motion":{"accel":[0,0.5,0.8660254],"gyro":[0,0,0]},"requestId":"right-hand-down"}
 {"op":"expect","path":"/gyro/angleDeg","gte":29,"lte":30.1}
 {"op":"expect","path":"/gyro/steer","gte":-0.5,"lte":-0.45}

@@ -9,7 +9,7 @@ generated: { by: claude-opus-5-5/1m, at: 2026-10-05T20:45:00+09:00 }
 updated: { by: "process:drive-tests checkTilt", at: 2026-12-25T00:00:00Z }
 verified:
   - {
-      by: "process:drive-tests checkTilt（Web の試験と同じ場合・軸の向き・フレームワークが作る GCController の読み取り・設定と保存）と ctest gyro-steering（API の motion で車が曲がる）。コントローラーの実機では試していない",
+      by: "process:drive-tests checkTilt（Web の試験と同じ場合・軸の向き・フレームワークが作る GCController の読み取り・設定と保存）と ctest gyro-steering（API の motion で車が曲がる、自動運転は 10° では続き 30° で手動に戻る）。コントローラーの実機では試していない",
       at: 2026-12-25T00:00:00Z,
     }
   - { by: human:kexi, at: 2026-10-05T20:30:00+09:00 }
@@ -252,8 +252,8 @@ WebUSB を使わなかったのは、Chrome が HID クラスのインターフ�
 
 Mac 本体に傾きのセンサーは無いので、`tilt.ts` の操作はゲームコントローラーのセンサーだけで成り立つ。Apple の GameController.framework が `GCController.motion`（`GCMotion`）で加速度（g）と角速度（rad/s）を渡すので、使えると判断して入れた。センサーを持たないコントローラーでは `motion` が nil になる。[^gcmotion] **コントローラーの実機では試していない**（この Mac につながっていない）。どの製品で `motion` が渡るかも確かめていない。
 
-- `native/src/Tilt.{hpp,cpp}` — `tilt.ts` を double のまま移した純粋な計算（`Estimator`・`gravityRoll`・`wheelAxis`・`steer`）と、最後の値からの時間を持つ `Wheel`。定数は `native/TiltRules.cmake` が Web のソースから読む。
-- `native/src/PadMotion.{hpp,cpp}` — フレームワークに触る所はここだけ。軸の並べ替え、センサーのオン・オフ、同じ値の読み飛ばし。
+- `native/src/Tilt.{hpp,cpp}` — `tilt.ts` を double のまま移した純粋な計算（`Estimator`・`gravityRoll`・`wheelAxis`・`steer`）と、最後の値からの時間を持つ `Wheel`、同じ値と全部 0 の値を読み飛ばす `Sieve`。定数は `native/TiltRules.cmake` が Web のソースから読む。
+- `native/src/PadMotion.{hpp,cpp}` — フレームワークに触る所はここだけ。軸の並べ替えと、センサーのオン・オフ。
 - 設定 › コントローラー（`Screen::Controller`）— オン・オフ（既定はオフ）、フルに切る傾き、反転、中央を合わせる、いまの傾き。`drive.json` の `gyro` に残る。
 - API — `configure` の `gyro` と、`step` の `motion`（センサーの値を Web と同じ軸で渡す）。コントローラー無しで経路の全体を試せる。
 
@@ -271,10 +271,12 @@ Mac 本体に傾きのセンサーは無いので、`tilt.ts` の操作はゲー
 ## Web と違う所
 
 - 値の時刻も番号も無い。ゲームのループで読み、6 つの数がすべて前と同じなら「新しい値ではない」とみなす。止まったコントローラーは Web と同じ `GYRO_FRESH_MS`（200 ms）で操作から外れる。本物のセンサーは静止中も最後の桁が揺れるという前提。
+- 重力の無い値（加速度が 0）は中央に取らず、次の値を待つ。中央が 0 だと、合わせ直すまで重力からの角度が出ない。Web は IMU がゼロのレポートを `procon.ts` で落とすので起きにくい。
+- センサーを止めると `GCMotion` は更新されなくなる（`GCMotion.h`）ので、最後の値がそのまま残ると見て、`Sieve` は止める前の値を覚えたままにする。動かし直した直後に、古い値を新しい値と取り違えない。
 - `hasRotationRate` が無ければ使わない。重力だけでは `TAU_S`（0.6 秒）遅れて曲がる。
 - 重力と手の加速度を分けた `gravity` は使わず、合計の `acceleration` を使う。分けられないコントローラーがあり、`tilt.ts` は 1 g から離れた値をもともと信用しない。
 - センサーは、オンの間か設定のページを開いている間だけ動かし、ウインドウが後ろに回ると止める（電池と Bluetooth の帯域。Apple の勧め）。
-- コントローラーごとの保存とボタンの割り当て（`gyroCenter`）は無い。設定は 1 つで、中央は設定のページで合わせる。
+- コントローラーごとの保存とボタンの割り当て（`gyroCenter`）は無い。設定は 1 つで、中央は設定のページでマウスで合わせる（`gyroCenter` は Web でも既定では割り当てが無い）。コントローラーのボタンで合わせるには割り当ての画面が要る。
 - 自動運転中は、傾きの操舵が Web の `isOverride` と同じ 0.3 を超えるまで切り替えない。Mac の `Controls::manual` は 0.06 で手動に戻すので、そのままだと約 5° の傾きで自動運転が切れる。
 
 ## 実機で確かめる手順
@@ -282,6 +284,7 @@ Mac 本体に傾きのセンサーは無いので、`tilt.ts` の操作はゲー
 1. コントローラーをつなぐ。設定 › コントローラーに「使用中」と名前が出て、アプリのログに `pad_connected`（`motion` が true）と `pad_sensors` が出る。
 2. ページを開いたまま、右手を下げて「いまの傾き」が正になり、手を止めても符号が変わらないこと（変われば 2 つの軸が食い違っている）。平らに持っても、立てて持っても。
 3. オンにして走る。右に傾けて右へ曲がる。スティックを倒している間はスティックが勝つ。電源を切ると直進に戻る。
+4. 「中央を合わせる」と、オンにした直後の両方で傾きが効くこと。効かなければ、最初に加速度だけ 0 の値が来ていないかを見る。平らな机に置いたまま 10 秒待ち、「待っています」に変わらないこと（変われば、静止中に同じ値が続いて途絶えたと判定されている）。
 
 [^gcmotion]: Apple の GCMotion の資料と macOS SDK の GCMotion.h
 
