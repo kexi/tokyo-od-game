@@ -648,7 +648,7 @@ export type CameraSpec = {
   /** 35 mm equivalent focal length: 13 ultra-wide, 24–26 main, 48–77 tele. */
   focal: number;
   aspect: "16:9" | "4:3" | "9:16";
-  /** Roll, radians (+ turns the picture counter-clockwise). */
+  /** Roll, radians (+ turns the picture clockwise). */
   tilt: number;
   /** Exposure bias (1 neutral). */
   exposure: number;

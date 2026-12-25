@@ -26,6 +26,54 @@ export type Look = {
   stamp: string | null;
 };
 
+// The numbers of the processing below, one a line: the Mac edition's build reads them from here
+// (native/PhotoRules.cmake), so each keeps its name and its plain `key: number,` form.
+
+/** Auto exposure: the gain that brings the frame's mean brightness (0…1) to `target`, within limits. */
+export const AUTO_EXPOSURE = {
+  /** Every so many pixels are read for the mean. */
+  stride: 53,
+  /** Rec. 709 luma. */
+  lumaRed: 0.2126,
+  lumaGreen: 0.7152,
+  lumaBlue: 0.0722,
+  target: 0.42,
+  least: 0.85,
+  most: 2.2,
+  /** A darker mean counts as this. */
+  darkest: 0.03,
+} as const;
+
+/** The grain: its height (0…255) at noise 1, more for each unit the exposure was lifted past the least. */
+export const GRAIN = {
+  base: 5,
+  lifted: 16,
+  /** Its random numbers: s = s · multiplier + increment (mod 2³²), of which the bits above `shift` count. */
+  multiplier: 1664525,
+  increment: 1013904223,
+  shift: 8,
+  range: 0x1000000,
+} as const;
+
+/** How much darker the ends of the picture's middle row are than its middle. */
+export const VIGNETTE = 0.22;
+
+/** A place read between four pixels stays this far inside the frame's far edges. */
+export const EDGE = 1.001;
+
+/** The pan streak: past `least` px, the picture drawn over itself at `alpha`, `streak` px to each side. */
+export const STREAK = { least: 0.5, alpha: 0.3 } as const;
+
+/** A dashcam's stamp: its size (the picture's width / `perWidth`), its place from the lower left, its ink. */
+export const STAMP = {
+  perWidth: 40,
+  left: 12,
+  bottom: 10,
+  outline: 3,
+  outlineAlpha: 0.8,
+  fill: "#f4f4f4",
+} as const;
+
 type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 type Canvas = HTMLCanvasElement | OffscreenCanvas;
 
@@ -56,6 +104,8 @@ export function developRows(
   const corner = 1 + (h / w) ** 2;
   const half = w / 2;
   const scale = rw / w;
+  // Out of the object once, not at each pixel.
+  const { multiplier, increment, shift, range } = GRAIN;
   let s = seed >>> 0;
   for (let y = from; y < to; y++) {
     for (let x = 0; x < w; x++) {
@@ -67,9 +117,9 @@ export function developRows(
       // Image y runs down, so the roll turns the other way round on screen.
       const su = ((u * cos + v * sin) / zoom) * b;
       const sv = ((-u * sin + v * cos) / zoom) * b;
-      const sx = Math.min(rw - 1.001, Math.max(0, rw / 2 + su * half * scale - 0.5));
+      const sx = Math.min(rw - EDGE, Math.max(0, rw / 2 + su * half * scale - 0.5));
       // GL rows run bottom-up.
-      const sy = Math.min(rh - 1.001, Math.max(0, rh / 2 - sv * half * scale - 0.5));
+      const sy = Math.min(rh - EDGE, Math.max(0, rh / 2 - sv * half * scale - 0.5));
       const x0 = Math.floor(sx);
       const y0 = Math.floor(sy);
       const fx = sx - x0;
@@ -78,9 +128,9 @@ export function developRows(
       const i10 = i00 + 4;
       const i01 = i00 + rw * 4;
       const i11 = i01 + 4;
-      s = (s * 1664525 + 1013904223) >>> 0;
-      const n = ((s >>> 8) / 0x1000000 - 0.5) * grain;
-      const vignette = 1 - 0.22 * r2;
+      s = (s * multiplier + increment) >>> 0;
+      const n = ((s >>> shift) / range - 0.5) * grain;
+      const vignette = 1 - VIGNETTE * r2;
       const k = (y * w + x) * 4;
       for (let c = 0; c < 3; c++) {
         const top = src[i00 + c] * (1 - fx) + src[i10 + c] * fx;
@@ -94,22 +144,23 @@ export function developRows(
   return s;
 }
 
-/** Auto exposure from the frame's mean brightness (every 53rd pixel), white balance and grain. */
+/** Auto exposure from the frame's mean brightness (every `stride`th pixel), white balance and grain. */
 function toneOf(src: Uint8Array, look: Look): { gr: number; gain: number; gb: number; grain: number } {
+  const { stride, lumaRed, lumaGreen, lumaBlue, target, least, most, darkest } = AUTO_EXPOSURE;
   let luma = 0;
   let samples = 0;
-  for (let i = 0; i < src.length; i += 4 * 53) {
-    luma += 0.2126 * src[i] + 0.7152 * src[i + 1] + 0.0722 * src[i + 2];
+  for (let i = 0; i < src.length; i += 4 * stride) {
+    luma += lumaRed * src[i] + lumaGreen * src[i + 1] + lumaBlue * src[i + 2];
     samples++;
   }
   const mean = luma / Math.max(1, samples) / 255;
-  const auto = Math.min(2.2, Math.max(0.85, 0.42 / Math.max(0.03, mean)));
+  const auto = Math.min(most, Math.max(least, target / Math.max(darkest, mean)));
   const gain = auto * look.exposure;
   return {
     gr: gain * (1 + look.warmth),
     gain,
     gb: gain * (1 - look.warmth),
-    grain: look.noise * (5 + 16 * (auto - 0.85)),
+    grain: look.noise * (GRAIN.base + GRAIN.lifted * (auto - least)),
   };
 }
 
@@ -125,20 +176,20 @@ export function finishPhoto(
 ): void {
   const { width: w, height: h } = canvas;
   if (look.blur > 0) soften(ctx, canvas, look.blur, blank);
-  if (look.streak > 0.5) {
-    ctx.globalAlpha = 0.3;
+  if (look.streak > STREAK.least) {
+    ctx.globalAlpha = STREAK.alpha;
     ctx.drawImage(canvas, look.streak, 0);
     ctx.drawImage(canvas, -look.streak, 0);
     ctx.globalAlpha = 1;
   }
   if (!look.stamp) return;
-  ctx.font = `700 ${Math.round(w / 40)}px ui-monospace, Menlo, monospace`;
+  ctx.font = `700 ${Math.round(w / STAMP.perWidth)}px ui-monospace, Menlo, monospace`;
   ctx.textBaseline = "bottom";
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = "rgba(0,0,0,0.8)";
-  ctx.fillStyle = "#f4f4f4";
-  ctx.strokeText(look.stamp, 12, h - 10);
-  ctx.fillText(look.stamp, 12, h - 10);
+  ctx.lineWidth = STAMP.outline;
+  ctx.strokeStyle = `rgba(0,0,0,${STAMP.outlineAlpha})`;
+  ctx.fillStyle = STAMP.fill;
+  ctx.strokeText(look.stamp, STAMP.left, h - STAMP.bottom);
+  ctx.fillText(look.stamp, STAMP.left, h - STAMP.bottom);
 }
 
 /** Box-softens the picture by drawing it smaller and back (cheap, like an out-of-focus zoom). */

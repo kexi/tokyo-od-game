@@ -65,6 +65,58 @@
       "minimum": 0,
       "description": "pursuit_end: the records of the case. 違反の記録: records read from (violations_loaded), written to (violations_saved), listed on the page (review_drawn), on the 交通切符 drawn (ticket_drawn) or whose screen was kept (violation_shot)."
     },
+    "aspect": {
+      "enum": ["16:9", "4:3", "9:16"],
+      "description": "A bystander's photo's aspect (photo_developed)."
+    },
+    "sourceWidth": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Width of the drawn frame a photo was developed from (photo_developed)."
+    },
+    "sourceHeight": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Its height (photo_developed)."
+    },
+    "meanLuma": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Mean luma of the drawn frame, as the auto exposure read it (photo_developed)."
+    },
+    "meanOut": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "description": "The same of the developed photo (photo_developed)."
+    },
+    "autoExposure": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "The auto exposure's gain (photo_developed)."
+    },
+    "gain": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "description": "The gain on green: autoExposure times the look's exposure (photo_developed)."
+    },
+    "grain": {
+      "type": "number",
+      "minimum": 0,
+      "description": "Height of a photo's grain, 0 to 255 (photo_developed)."
+    },
+    "seedAfter": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "The grain's random state after the photo's last row (photo_developed)."
+    },
+    "developUs": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Microseconds to develop the photo, before its JPEG (photo_developed)."
+    },
     "red": {
       "type": "boolean",
       "description": "交通切符 drawn as a 赤切符 (a criminal record among them), else a 青切符 (ticket_drawn)."
@@ -87,7 +139,7 @@
     "encodeUs": {
       "type": "integer",
       "minimum": 0,
-      "description": "Microseconds the picture took off the draw loop to be scaled, encoded and written, without its wait for the pictures before it (violation_shot, captured)."
+      "description": "Microseconds the picture took off the draw loop to be scaled, encoded and written, without its wait for the pictures before it (violation_shot, captured); to encode and write the photo (photo_developed)."
     },
     "file": {
       "type": "string",
@@ -1395,7 +1447,7 @@
     "bytes": {
       "type": "integer",
       "minimum": 0,
-      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot), the PNG of a screenshot (captured)."
+      "description": "Bytes held in memory: the far ground's mesh and photos (far_ground_ready), an aerial photo chunk's texture levels (imagery_loaded); the JPEG of a violation's screen (violation_shot), the PNG of a screenshot (captured), the JPEG of a photo (photo_developed)."
     },
     "style": {
       "enum": ["none", "photo", "plateau", "pattern"],
@@ -2611,6 +2663,30 @@
         "level": { "const": "info" }
       },
       "required": ["records", "width", "height", "bytes", "drawUs", "encodeUs", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": { "enum": ["photo_developed"] },
+        "level": { "const": "info" }
+      },
+      "required": [
+        "path",
+        "width",
+        "height",
+        "aspect",
+        "sourceWidth",
+        "sourceHeight",
+        "meanLuma",
+        "meanOut",
+        "autoExposure",
+        "gain",
+        "grain",
+        "seedAfter",
+        "developUs",
+        "encodeUs",
+        "bytes",
+        "durationUs"
+      ]
     },
     {
       "properties": {

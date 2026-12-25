@@ -728,6 +728,87 @@
         "hud": {
           "type": "boolean"
         },
+        "photo": {
+          "type": "object",
+          "description": "Take a bystander's photo instead: the frame without the HUD, motion blur, bloom or lens flare, drawn 1.5 times larger, developed at the aspect's size (photoDevelop.ts) and written as a JPEG. Not with width, height or hud: true (invalid_photo). Probes tell where a point would be with no tilt or barrel.",
+          "properties": {
+            "aspect": {
+              "enum": ["16:9", "4:3", "9:16"]
+            },
+            "look": {
+              "type": "object",
+              "description": "How the poster's device renders it (photoDevelop.ts Look): the auto exposure and the vignette alone by default.",
+              "properties": {
+                "exposure": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 4,
+                  "default": 1,
+                  "description": "Exposure compensation (1 = none)."
+                },
+                "warmth": {
+                  "type": "number",
+                  "minimum": -0.5,
+                  "maximum": 0.5,
+                  "default": 0,
+                  "description": "White balance: + warm (red up, blue down), - cool."
+                },
+                "noise": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "default": 0,
+                  "description": "Sensor noise: the darker the frame, the grainier."
+                },
+                "tilt": {
+                  "type": "number",
+                  "minimum": -0.5,
+                  "maximum": 0.5,
+                  "default": 0,
+                  "description": "Roll in radians, + turning the picture clockwise."
+                },
+                "barrel": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 0.5,
+                  "default": 0,
+                  "description": "Barrel distortion (0.22 for a dashcam)."
+                },
+                "blur": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 8,
+                  "default": 0,
+                  "description": "Softness in pixels."
+                },
+                "streak": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 16,
+                  "default": 0,
+                  "description": "Panning streak to each side in pixels, drawn past 0.5."
+                },
+                "seed": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "default": 0,
+                  "description": "Start of the grain's random numbers."
+                },
+                "stamp": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "pattern": "^[^\\u0000-\\u001f\\u007f]*$",
+                  "description": "A dashcam's time stamp, burnt in at the lower left as it is written here."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["aspect"],
+          "additionalProperties": false
+        },
         "view": {
           "$ref": "#/definitions/view"
         },
