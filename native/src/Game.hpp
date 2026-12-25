@@ -407,10 +407,6 @@ struct Game {
     explicit Game(const Catalog& source, const City& initial);
     const Catalog& catalog;
     const City* city;
-    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
-    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
-    // aligned doubles would align the whole Game to 32 and pad it.
-    std::unique_ptr<charm::CharmRig> charms;
     // Not next to catalog alone: after both pointers its 16-byte vectors need no padding.
     CabinLayout cabin;
     Environment environment;
@@ -453,6 +449,12 @@ struct Game {
     // the saved file was unreadable and could not be moved aside, so this run never writes over it. Here
     // in the gap before parked, not among the flags: there they put Game over clang-tidy's padding limit.
     bool historyDirty = false, realClock = false, historyBlocked = false;
+    // ミラーの飾り, stepped every other tick in the player's own car and built again when the choice
+    // changes (hangCharms); none with なし. Why not a std::optional in place: the rig's 32-byte
+    // aligned doubles would align the whole Game to 32 and pad it. Why here and not by the other pointers:
+    // it fills the gap before parked's 16-byte vectors, and there it opened one before the cabin's (with the
+    // accident below, past clang-tidy's padding limit).
+    std::unique_ptr<charm::CharmRig> charms;
     std::optional<Driver> parked;
     // Someone hurt by the player's car, from the blow until the ambulance and the police are done with the
     // scene (Emergency.hpp); the road stays under the driver's hands meanwhile. Beside parked: its poses give
