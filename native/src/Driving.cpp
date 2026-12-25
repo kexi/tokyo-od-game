@@ -1748,6 +1748,7 @@ void Game::tick(float dt) {
     else
         movement(dt);
     hangCharms();
+    hintCharm(dt);
     // A strobe done is let go (orbis.ts update), so the frame and the state list only those still lit.
     std::erase_if(orbisWatch.flashes,
                   [&](const OrbisWatch::Lit& f) { return seconds - f.at >= orbis::rules::FLASH_MS / 1000; });

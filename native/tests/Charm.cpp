@@ -4,11 +4,13 @@
 #include "Checks.hpp"
 #include "Data.hpp"
 #include "Game.hpp"
+#include "Wording.hpp"
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <functional>
 #include <numbers>
+#include <unistd.h>
 
 namespace tokyo::charm {
 namespace {
@@ -470,8 +472,164 @@ void checkGameCharms(const Catalog& catalog) {
     std::printf("charm game: stopped dead from about 50 km/h, the bear flies %.1f deg\n", thrown);
     require(thrown > 45, "a stop within one tick throws the bear as hard as the Web's one physics step does");
 }
+// The seat at `p` with `choice` hung: what a frame draws in the cabin.
+Instances cabinObjects(Game& game, const Scene& scene, const Assets& assets) {
+    Instances objects;
+    objectsFor(objects, scene, *game.city, game.frame(), assets.textures);
+    return objects;
+}
+size_t drawn(Instances& objects, const char* model) {
+    return objects[model].size();
+}
+// Where a part of the cabin is drawn from the body's own origin, as Drive.metal's fromEye puts it: the
+// place, less the body's, and what the float's step lost of it.
+F3 fromBody(const Object& part, const Mat& body) {
+    return xyz(part.transform.columns[3]) - xyz(body.columns[3]) + xyz(part.tint);
+}
+void checkModels(const Assets& assets) {
+    for (const auto& models : {charmModels, cordModels})
+        for (const char* model : models) {
+            const auto& mesh = assets.models.at(model);
+            require(mesh.indices.size() >= 3, "each charm and its cord have a model with triangles");
+            require(
+                std::ranges::all_of(mesh.vertices, [](const Vertex& v) { return v.kind == tokyo::Cabin; }),
+                "a charm is drawn as a part of the cabin: the windshield's drops never refract over it");
+            require(cabinModel(model, assets.textures),
+                    "neither the sun's shadow map nor the rear-view mirror draws a charm");
+        }
+    require(cabinModel("cockpit", assets.textures) && cabinModel("SteeringWheel", assets.textures) &&
+                !cabinModel("car", assets.textures) && !cabinModel("human", assets.textures),
+            "the cockpit and its moving parts are the cabin's, the street's models are not");
+    // The bear and the pouch hang below their loops, as the rig hangs them.
+    for (const char* model : charmModels)
+        for (const auto& v : assets.models.at(model).vertices)
+            require(v.p.y < .012f && v.p.y > -.1f,
+                    "a charm hangs down from its loop, a few centimetres long");
+}
+void checkDrawing(const Catalog& catalog, const Assets& assets, Point at) {
+    const City city = straightRoad();
+    const Scene scene(city, catalog, assets.textures, Scene::Usage::Inspect);
+    Game game(catalog, city);
+    game.setScreen(Screen::Road);
+    game.prefs.traffic = false;
+    game.camera = 1;
+    game.setCharm(both);
+    game.update(1.f / 30);
+    // Far from the map's origin, where a float's step is millimetres.
+    game.driver.car.p = game.driver.car.p + at;
+    const auto frame = game.frame();
+    auto objects = cabinObjects(game, scene, assets);
+    require(frame.cockpit && drawn(objects, charmModels[0]) == 1 && drawn(objects, charmModels[1]) == 1,
+            "from the driver's seat both charms are drawn, once each");
+    const Mat body = frame.car.body();
+    const Mat toCar = simd_transpose(body);
+    const auto inCar = [&](F3 v) { return xyz(simd_mul(toCar, extend(v, 0))); };
+    for (const auto& chain : frame.charms.chains) {
+        const auto& charm = objects[charmModels[size_t(chain.kind)]].front();
+        require(simd_distance(inCar(fromBody(charm, body)), chain.position) < 2e-5f,
+                "a charm is drawn at its cord's loop, wherever in the Kanto the car is");
+        const auto& cord = objects[cordModels[size_t(chain.kind)]];
+        require(cord.size() == size_t(chain.count - 1) * PER_SEGMENT,
+                "a cord is drawn in PER_SEGMENT pieces a segment");
+        F3 end = chain.points[0];
+        for (const auto& piece : cord) {
+            const F3 start = inCar(fromBody(piece, body));
+            require(simd_distance(start, end) < 2e-4f, "each piece of a cord starts where the last one ends");
+            end = start - inCar(xyz(piece.transform.columns[1])) / cordOverlap;
+        }
+        require(simd_distance(end, chain.position) < 2e-4f, "the cord ends at the charm's loop");
+    }
+    game.setCharm(none);
+    objects = cabinObjects(game, scene, assets);
+    const auto pieces = [&] {
+        size_t count = 0;
+        for (size_t kind = 0; kind < charmModels.size(); ++kind)
+            count += drawn(objects, charmModels[kind]) + drawn(objects, cordModels[kind]);
+        return count;
+    };
+    require(pieces() == 0, "なし draws no charm and no cord");
+    game.setCharm(both);
+    require(game.frame().charms.count == 2,
+            "a new choice hangs at once, also on a page that stops the world");
+    game.camera = 0;
+    objects = cabinObjects(game, scene, assets);
+    require(pieces() == 0, "the chase view draws no charm: the car's glass is opaque from outside");
+}
+void checkSettings(const Catalog& catalog) {
+    const City city = straightRoad();
+    const auto file = fs::temp_directory_path() / ("tokyo-charm-" + std::to_string(::getpid()) + ".json");
+    Game game(catalog, city);
+    require(actions.at("charm") == Action::Charm, "the API names the action charm");
+    for (const int next : {omamori, both, none, plush}) {
+        game.action(Action::Charm);
+        require(game.prefs.charm == next, "設定's row steps ぬいぐるみ, お守り, 両方, なし and round again");
+    }
+    game.setCharm(both);
+    game.charmTip = true;
+    game.save(file);
+    const auto restored = [&] {
+        Game other(catalog, city);
+        other.restore(file);
+        return std::pair{other.prefs.charm, other.charmTip};
+    };
+    require(restored() == std::pair{int(both), true},
+            "drive.json keeps the choice and that the hint was told");
+    for (const Json& odd : {Json("sunglasses"), Json(7), Json(nullptr)}) {
+        auto saved = readJson(file);
+        saved["charm"] = odd;
+        std::ofstream(file) << saved.dump();
+        require(restored().first == defaultCharm, "a save with an unknown charm falls back to the default");
+    }
+    fs::remove(file);
+}
+void checkHint(const Catalog& catalog) {
+    const City city = straightRoad();
+    const auto wait = [](Game& game, float s) {
+        for (int i = 0; i < int(s * 60 + .5f); ++i)
+            game.update(1.f / 60);
+    };
+    const auto told = [](const Game& game) {
+        return game.noticeTime > 0 && game.notice == words::toast_charmTip;
+    };
+    const auto start = [&](Game& game) {
+        game.prefs.traffic = false;
+        game.action(Action::Start);
+    };
+    Game game(catalog, city);
+    start(game);
+    wait(game, TIP_AFTER_S - .5f);
+    require(!told(game) && !game.charmTip, "the hint waits until the opening lines are gone");
+    wait(game, 1);
+    require(told(game) && game.charmTip, "TIP_AFTER_S into the first drive the hint on ミラーの飾り is told");
+    wait(game, 20);
+    game.action(Action::Title);
+    start(game);
+    wait(game, TIP_AFTER_S + 1);
+    require(!told(game), "the hint is told once, not on every drive");
+    Game bare(catalog, city);
+    bare.setCharm(none);
+    start(bare);
+    wait(bare, TIP_AFTER_S + 1);
+    require(!told(bare) && !bare.charmTip, "with nothing on the mirror there is no hint");
+    Game busy(catalog, city);
+    start(busy);
+    wait(busy, TIP_AFTER_S - .5f);
+    busy.say("別のお知らせ", true, 2);
+    wait(busy, 1);
+    require(!told(busy) && busy.notice == "別のお知らせ",
+            "the hint does not take the place of another notice");
+    wait(busy, 1.2f);
+    require(told(busy), "it comes once the other notice is gone");
+}
 } // namespace
 } // namespace tokyo::charm
+
+void checkCharmDrawing(const tokyo::Catalog& catalog, const tokyo::Assets& assets) {
+    using namespace tokyo::charm;
+    checkModels(assets);
+    checkDrawing(catalog, assets, {});
+    checkDrawing(catalog, assets, {33000, 21000});
+}
 
 void checkCharm(const tokyo::Catalog& catalog) {
     using namespace tokyo::charm;
@@ -482,4 +640,6 @@ void checkCharm(const tokyo::Catalog& catalog) {
     checkRig(cabin);
     checkSight(cabin, wide(readCabin(catalog.root).eye));
     checkGameCharms(catalog);
+    checkSettings(catalog);
+    checkHint(catalog);
 }
