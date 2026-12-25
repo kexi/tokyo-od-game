@@ -254,7 +254,10 @@ export class PolicePatrol {
     return this.kind === "unmarked" ? null : "pursuit";
   }
 
-  /** Red lights on (pursuing past the quiet tail, or ticketing). */
+  /**
+   * Red lights on (pursuing past the quiet tail, or ticketing). As of the last `update`: a tail held under a
+   * story is put off there, so read during a pause this may tell lights the car does not show.
+   */
   get lightsOn(): boolean {
     const isPursuing = this.state === "pursuing" || this.state === "ticketing";
     return isPursuing && this.clock() >= this.lightsAt;

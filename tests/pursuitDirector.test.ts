@@ -16,6 +16,7 @@ import { recentLogs } from "../src/log";
 import { RoadGraph } from "../src/world/roads";
 import { gameClock } from "../src/world/ruleTime";
 import type { TrafficControl } from "../src/world/trafficControl";
+import { sourceFiles } from "./sourceCode";
 
 // The police unit's physics car without its glTF body (loaded by the browser), as
 // tests/gameClock.test.ts does.
@@ -562,6 +563,24 @@ describe("an unmarked car's quiet tail and the story or the stop it ends under",
     expect(w.director.stop).toBeNull();
     expect(unit.state).toBe("leaving");
     expect(w.director.busy).toBe(false);
+  });
+});
+
+// main.ts runs in no test: these read its source.
+describe("main.ts's wiring of the police units to the pursuit's director", () => {
+  const main = sourceFiles("src").find((f) => f.path === "src/main.ts")?.code ?? "";
+  it("tells every unit it updates whether a story is on", () => {
+    const calls = main.match(/= p\.update\([\s\S]*?\n    \);/g) ?? [];
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatch(/pursuitDirector\.story !== null,\n    \);$/);
+  });
+
+  it("leaves the pursuit's chip to begin, which shows none during a stop", () => {
+    const start = main.indexOf("const startPursuit = () => {");
+    const body = main.slice(start, main.indexOf("\n  };\n", start));
+    expect(start).toBeGreaterThan(0);
+    expect(body).toContain("pursuitDirector.begin(police);");
+    expect(body).not.toContain("#pursuit-chip");
   });
 });
 
