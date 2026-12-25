@@ -108,14 +108,15 @@ const char* Police::name(pursuit::Disposal disposal) {
 bool Police::enforcing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
-    // The ticket of the stop is part of the stop (it waits for it). The arrest screen is a modal of its own
-    // (Game::action takes 今日の運転を終える alone there), and the ひき逃げ chase comes with B9: both false.
-    return pursuit::isEnforcing({engaged, chase || stop || story || identify, false, false, false});
+    // The ticket of the stop is part of the stop (it waits for it), and the arrest screen is a modal of its
+    // own (Game::action takes 今日の運転を終える alone there): both false.
+    return pursuit::isEnforcing(
+        {engaged, chase || stop || story || identify, false, false, hitAndRun.has_value()});
 }
 bool Police::dealing() const {
     const bool engaged = std::ranges::any_of(
         units, [](const Unit& u) { return u.state == State::pursuing || u.state == State::ticketing; });
-    return engaged || chase || stop || story;
+    return engaged || chase || stop || story || hitAndRun;
 }
 vector<Police::Siren> Police::sirens(const Traffic& traffic, Point listener, Point facing, Point velocity,
                                      float now) const {
@@ -126,17 +127,21 @@ vector<Police::Siren> Police::sirens(const Traffic& traffic, Point listener, Poi
         const auto* car = sounding ? carOf(traffic, u) : nullptr;
         if (!car)
             continue;
-        const Point to = car->pose.p - listener;
-        const float d = length(to);
-        const float factor =
-            pursuit::doppler(car->pose.p, heading(car->pose.yaw) * car->speed, listener, velocity);
-        // Where it sounds from across the view: its bearing's sine off the way the camera looks.
-        const float pan = d > 0 ? -dot(to, left(facing)) / d : 0.f;
-        heard.push_back(
-            {u.car, d, pursuit::sirenGain(d), pan, factor, pursuit::sirenHz(now - u.lightsAt) * factor});
+        heard.push_back(sirenOf(car->pose.p, heading(car->pose.yaw) * car->speed, now - u.lightsAt,
+                                pursuit::SirenTone::police, listener, facing, velocity));
+        heard.back().unit = u.car;
     }
     std::ranges::sort(heard, {}, &Siren::distance);
     return heard;
+}
+Police::Siren Police::sirenOf(Point source, Point sourceVelocity, double t, pursuit::SirenTone tone,
+                              Point listener, Point facing, Point velocity) {
+    const Point to = source - listener;
+    const float d = length(to);
+    const float factor = pursuit::doppler(source, sourceVelocity, listener, velocity);
+    // Where it sounds from across the view: its bearing's sine off the way the camera looks.
+    const float pan = d > 0 ? -dot(to, left(facing)) / d : 0.f;
+    return {0, d, pursuit::sirenGain(d), pan, factor, pursuit::toneHz(tone, t) * factor, tone};
 }
 bool Police::identifyNow() {
     if (!identify)
@@ -217,8 +222,11 @@ void Police::booked(Game& game, int id, bool accident) {
     // A unit that sees the car: the one dealing with it (pursuing or ticketing, else the nearest, as main.ts
     // `police`), else the first that saw it.
     const Point car = game.driver.car.p;
+    // The ひき逃げ's patrol car watches for nobody: it has the driver to catch, and the Web's is no patrol of
+    // policePatrol.ts.
+    const auto chasesHitAndRun = [&](const Unit& u) { return hitAndRun && hitAndRun->unit == u.car; };
     const auto sees = [&](const Unit& u) {
-        const auto* body = carOf(game.traffic, u);
+        const auto* body = chasesHitAndRun(u) ? nullptr : carOf(game.traffic, u);
         return body && pursuit::sees(body->pose.p, body->pose.yaw, car, u.state == State::ticketing);
     };
     const auto gap = [&](const Unit& u) {
@@ -227,6 +235,8 @@ void Police::booked(Game& game, int id, bool accident) {
     };
     Unit* dealing = nullptr;
     for (auto& u : units) {
+        if (chasesHitAndRun(u))
+            continue;
         const bool engaged = u.state == State::pursuing || u.state == State::ticketing;
         const bool nearer = !dealing || gap(u) < gap(*dealing);
         if (engaged) {
@@ -332,10 +342,11 @@ void Police::direct(Game& game, float dt) {
     for (auto& unit : units) {
         if (unit.state != State::pursuing)
             continue;
-        // A story told holds an unmarked car's quiet tail, as it holds the player's car. Why not the Web's
-        // (the tail runs on, and pursuitDirector.begin drops the pursuit it starts under a story): after an
-        // identification no endStop comes to release the unit, so it stayed pursuing with no pursuit and the
-        // 取締り中 refused everything for good (knowledge/mac-police.md).
+        // A story told holds an unmarked car's quiet tail, as it holds the player's car (policePatrol.ts
+        // update's isStoryOn). Why not let it run out: startPursuit joins nothing under a story, and after an
+        // identification no endStop comes to release the unit, so it would stay pursuing with no pursuit and
+        // the 取締り中 refuse everything for good (knowledge/pursuit-and-aftermath.md). By dt, not by the
+        // clock's difference as the Web's: the Mac's game seconds stand still while a page is up.
         const bool tailing = unit.kind == Kind::unmarked && unit.lastCallout < unit.lightsAt;
         if (story && tailing) {
             unit.lightsAt += dt;
@@ -412,11 +423,7 @@ void Police::updateChase(Game& game, float dt) {
         // and a unit stopped at the road's end to look for the car turns to it, its car often beside it,
         // where that field does not reach. A unit across a river seldom gets here: where a bridge leads
         // over, its way ends on the car's bank.
-        const bool atGoal = u.chaseGoal && distance(*u.chaseGoal, c.lastSeen) <= chaseGoalStillM;
-        const bool arrived = body.guide.route.empty() || body.guide.remaining() < CRUISE_ARRIVED_M;
-        const bool standing = std::abs(body.speed) * 3.6f < STOPPED_KMH;
-        const bool asNearAsRoadsGo = u.chaseShort && atGoal && arrived && standing && d < LOST_M;
-        counted = std::min(counted, asNearAsRoadsGo ? 0.f : d);
+        counted = std::min(counted, asNearAsRoadsGo(u, body, c.lastSeen, d) ? 0.f : d);
     }
     // The helicopter keeps the car in sight unless buildings or a deck come between (asked twice a second).
     if (now - c.heliCheckAt > HELI_SIGHT_MS / 1000) {
@@ -471,6 +478,13 @@ void Police::updateChase(Game& game, float dt) {
     }
     updateGuide(game);
     updateRadio(game);
+}
+
+bool Police::asNearAsRoadsGo(const Unit& unit, const Traffic::Driver& body, Point goal, float gap) {
+    const bool atGoal = unit.chaseGoal && distance(*unit.chaseGoal, goal) <= chaseGoalStillM;
+    const bool arrived = body.guide.route.empty() || body.guide.remaining() < CRUISE_ARRIVED_M;
+    const bool standing = std::abs(body.speed) * 3.6f < STOPPED_KMH;
+    return unit.chaseShort && atGoal && arrived && standing && gap < LOST_M;
 }
 
 void Police::onStage(Game& game, int stage) {
@@ -557,7 +571,9 @@ void Police::showRadio(Game& game, string line) {
 }
 
 void Police::updateIdentify(Game& game, float dt) {
-    if (!identify || chase || stop || story)
+    // Nor while a ひき逃げ is chased (the Web asks only for no pursuit nor stop): a story told over that
+    // chase would end the day with its case never made.
+    if (!identify || chase || stop || story || hitAndRun)
         return;
     identify->left -= dt;
     if (identify->left > 0)
@@ -754,6 +770,12 @@ void Police::beginStop(Game& game, pursuit::End end, bool fled, int stage, doubl
     for (const int id : ids)
         if (auto* u = unit(id))
             hold(game.traffic, *u, now);
+    // pursuitDirector.ts beginStop: a ひき逃げ still chased joins this stop's case, and its chase is over.
+    if (hitAndRun) {
+        if (const int id = chargeHitAndRun(game))
+            records.push_back(id);
+        endHitAndRun(game);
+    }
     Stop fresh;
     fresh.unit = near->car;
     fresh.rider = near->kind == Kind::shirobai;

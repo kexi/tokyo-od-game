@@ -1063,7 +1063,7 @@
       "minimum": 0
     },
     "later": {
-      "description": "arrest_shown: the driver was named after a getaway (arrest.taglineLater), not caught there and then.",
+      "description": "arrest_shown, incident_arrested: the driver was named after a getaway (arrest.taglineLater), not caught there and then.",
       "type": "boolean"
     },
     "issues": {
@@ -1083,9 +1083,31 @@
       "enum": ["patrol", "unmarked", "shirobai"]
     },
     "gapM": {
-      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put.",
+      "description": "police_spawn: metres from the player's car (on foot, from the player) to where the unit was put; hit_and_run, incident_jump: from the player to the accident's scene; incident_arrived: from where the vehicle stands to it.",
       "type": "number",
       "minimum": 0
+    },
+    "service": {
+      "description": "incident_called, incident_arrived: who was called to the accident (119 or 110).",
+      "enum": ["ambulance", "police"]
+    },
+    "jumpM": {
+      "description": "incident_jump: how far the step was that put the player away from the accident's scene (a 移動, 復帰 or a new start).",
+      "type": "number",
+      "minimum": 0
+    },
+    "heldS": {
+      "description": "incident_resumed: seconds the 119 deadline was held while the player was away by a jump.",
+      "type": "number",
+      "minimum": 0
+    },
+    "chased": {
+      "description": "hit_and_run: a patrol car comes after the driver (not with the police off, whose violations are caught as committed, nor with the rules off).",
+      "type": "boolean"
+    },
+    "reported": {
+      "description": "incident_closed: 110 was called (or a bystander told the police).",
+      "type": "boolean"
     },
     "law": {
       "description": "violation: the VIOLATIONS key of src/game/traffic.ts, or speed. Older logs omit it.",
@@ -2038,7 +2060,7 @@
       "minimum": 0
     },
     "tries": {
-      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), every one taken or without a route.",
+      "description": "police_spawn_missed: the spots tried in the step (at most SPAWN_TRIES), or for a ひき逃げ in the round (up to six, one a step for a car to take over from the one chasing; durationUs is the round's), every one taken, without a route or no nearer by road.",
       "type": "integer",
       "minimum": 0
     },
@@ -2896,8 +2918,8 @@
           "const": "info"
         },
         "reason": {
-          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned, nor on a road off the ground its own road ahead (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; cleared: the API's police clear, the new day or configure police=false.",
-          "enum": ["far", "no_route", "stuck", "lingering", "cleared"]
+          "description": "far: past OFF_DUTY_M from the player; no_route: no street to patrol to could be planned, nor on a road off the ground its own road ahead (never in the player's view within LINGER.nearM nor held by the player's car); stuck: stood BLOCKED_GIVE_UP s again within its own length of where it planned anew (time at a light that is not green not counted; never in the player's view within LINGER.nearM nor held by the player's car); lingering: sent off after a stop and still beside the player; relieved: chased a ひき逃げ, and another patrol car nearer by road took over (not in the player's view within LINGER.nearM); cleared: the API's police clear, the new day or configure police=false.",
+          "enum": ["far", "no_route", "stuck", "lingering", "relieved", "cleared"]
         }
       },
       "required": ["unitId", "unitKind", "reason"]
@@ -3076,6 +3098,113 @@
         }
       },
       "required": ["later", "points"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_begin"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["x", "z"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_jump"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["jumpM", "gapM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_resumed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["heldS"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_called"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["service", "length", "durationUs"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_arrived"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["service", "gapM"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_closed"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["fled", "reported"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["hit_and_run"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts).",
+          "enum": ["left", "overdue"]
+        }
+      },
+      "required": ["reason", "gapM", "chased"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["hit_and_run_dropped"]
+        },
+        "level": {
+          "const": "info"
+        },
+        "reason": {
+          "description": "What ended the chase through the API with the driver not caught: rules (configure rules=false: nothing is booked), warp (the car put elsewhere: booked, uncaught).",
+          "enum": ["rules", "warp"]
+        }
+      },
+      "required": ["reason"]
+    },
+    {
+      "properties": {
+        "event": {
+          "enum": ["incident_arrested"]
+        },
+        "level": {
+          "const": "info"
+        }
+      },
+      "required": ["later", "ticketIds"]
     },
     {
       "properties": {

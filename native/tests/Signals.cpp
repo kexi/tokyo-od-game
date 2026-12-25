@@ -1522,18 +1522,17 @@ void checkHornMisuse(const Catalog& catalog) {
     paged->keys.horn = true;
     SeatDrive::hold(*paged, 0, .2f);
     require(paged->tickets.empty(), "nor is a tap before a page was opened added to one after it");
-    // Nor while an accident is dealt with, when the car is held and no rule is looked at.
+    // Nor while the police hold the car (a story told), when no rule is looked at.
     const auto held = seat.game();
     held->keys.horn = true;
     SeatDrive::hold(*held, 0, .3f);
-    held->accident = Call{};
-    held->accident->wait = 10;
+    held->police.debugStory(*held, pursuit::StoryKind::laterVisit);
     held->keys.horn = false;
     SeatDrive::hold(*held, 0, 1);
-    held->accident.reset();
+    held->police.skip(*held);
     held->keys.horn = true;
     SeatDrive::hold(*held, 0, .2f);
-    require(held->tickets.empty(), "nor is one before the wait for the ambulance added to one after it");
+    require(held->tickets.empty(), "nor is one before the story added to one after it");
 }
 
 void checkPhoneUse(const Catalog& catalog) {
@@ -1551,7 +1550,7 @@ void checkPhoneUse(const Catalog& catalog) {
     require(open(4, asIs) == 0, "at 4 km/h it is not");
     require(open(-6, asIs) == 1, "backing up at 6 km/h is moving too");
     require(open(30, [](Game& g) { g.automatic = true; }) == 0, "nor under the pilot");
-    require(open(30, [](Game& g) { g.accident = Call{}; }) == 0, "nor to call for the injured");
+    require(open(30, [](Game& g) { g.accident.emplace(); }) == 0, "nor to call for the injured");
     const auto g = seat.game();
     const auto again = [&](float after) {
         g->setScreen(Screen::Road);
@@ -1884,7 +1883,9 @@ void checkParkedCar(const Catalog& catalog) {
         wait(*g, stickerS(car) + 1);
         require(!g->penalty, "with the rules off the 監視員 pass the car by");
         g->prefs.rules = true;
-        g->accident = Call{true, true, stickerS(car) + 10, car};
+        g->accident.emplace();
+        g->accident->at = car;
+        g->accident->ambulance.called = true;
         wait(*g, stickerS(car) + 1);
         require(!g->penalty, "while an accident is dealt with the car is not abandoned");
     }

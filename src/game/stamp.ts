@@ -49,6 +49,9 @@ export const STAMP_WORDS = {
   noParking: "駐車禁止場所",
   parkingFine: "放置違反金",
   yen: "円",
+  arrest: "逮捕",
+  hitAndRun: "救護義務違反（ひき逃げ）",
+  arrestSummons: "出頭要請に応じず",
 } as const;
 
 /** The n-th seal's offset from the centre (px) and its angle (°). */

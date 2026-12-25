@@ -86,8 +86,12 @@ void gpu::gatherLights(Lighting& lights, Uniforms& args, const Scene& scene, con
         const float length = large ? 5.35f : bike ? BIKE_BODY_halfLength : 2.16f;
         contact(car.p, car.height, car.yaw, radius, length, car.lights.y);
     }
-    for (const auto& person : frame.walkers)
-        contact(person.p, person.height, person.yaw, .41f, .45f, 0);
+    for (const auto& person : frame.walkers) {
+        // Lying, the shadow is under the body, ahead of the feet the pose stands on (Assets.cpp).
+        constexpr float bodyM = .85f;
+        const Point under = person.p + heading(person.yaw) * (bodyM * person.fallen);
+        contact(under, person.height, person.yaw, .41f, .45f + (bodyM - .45f) * person.fallen, 0);
+    }
     args.controls.z = float(used);
 }
 Uniforms gpu::mirror(Uniforms args) {

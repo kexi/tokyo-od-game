@@ -26,6 +26,8 @@ struct Mix {
     std::atomic<float> thudGain = 0;
     // Each siren voice's level (sirenGain × the volume), Doppler factor and pan (-1 left to 1 right).
     std::array<std::atomic<float>, sirenVoices> sirenGain{}, sirenPitch{}, sirenPan{};
+    // Whose siren each voice plays (pursuit::SirenTone).
+    std::array<std::atomic<pursuit::SirenTone>, sirenVoices> sirenTone{};
     // The helicopter's rotor, the same three (Game::rotor).
     std::atomic<float> rotorGain = 0, rotorPitch = 1, rotorPan = 0;
 };
@@ -72,6 +74,8 @@ struct Sound::Impl {
         for (size_t v = 0; v < sirenVoices; ++v) {
             sirenTarget[v] = mix.sirenGain[v];
             sirenPitch[v] = mix.sirenPitch[v];
+            // A voice fading out keeps the tone it had: the main thread changes it only for one heard.
+            sirens[v].sound(mix.sirenTone[v]);
             // An equal-power pan, as a PannerNode's sound straight to one side keeps its loudness.
             const float angle = (clamp(float(mix.sirenPan[v]), -1.f, 1.f) + 1) * pi / 4;
             sirenLeft[v] = std::cos(angle);
@@ -204,6 +208,8 @@ struct Sound::Impl {
         const auto heard = sound ? game.sirens() : vector<Police::Siren>{};
         for (size_t v = 0; v < sirenVoices; ++v) {
             const bool on = v < heard.size();
+            if (on)
+                mix.sirenTone[v] = heard[v].tone;
             mix.sirenGain[v] = on ? heard[v].gain * float(game.prefs.volume) / 10 : 0.f;
             mix.sirenPitch[v] = on ? heard[v].doppler : 1.f;
             mix.sirenPan[v] = on ? heard[v].pan : 0.f;
