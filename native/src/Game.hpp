@@ -104,6 +104,7 @@ enum class Action {
     WarpHere,
     Expressway,
     RainGlass,
+    Charm,
     Notes,
     Toolbar,
     Elevation,
@@ -649,6 +650,8 @@ struct Game {
     // 画質 was opened from 設定, so leaving it goes back there. Why not `previous`: it holds what lies
     // under 設定 (the title, the pause or the road), which 設定's own 戻る returns to.
     bool graphicsFromSettings = false;
+    // Whether ミラーの飾り's first-time hint was told (mirrorCharm.ts TIP_KEY), kept in drive.json.
+    bool charmTip = false;
     // 画質 as the launch read it: a row that applies on the next launch has changed when prefs.graphics
     // differs from it there (needsRestart). Among the flags: a byte a row, its size moves with
     // nativeGraphics, and beside prefs each row added cost padding.
@@ -738,6 +741,8 @@ struct Game {
     // 画質 changed from the 設定 row or the API: logged (graphics_changed) when a row differs.
     // Changing 車と歩行者の数 with the traffic on spawns it again at once (resetTraffic).
     void setGraphics(const GraphicsSettings& next);
+    // ミラーの飾り: an index into charm::choiceNames, hung there and then.
+    void setCharm(int choice);
     // Spawns the town's traffic again at the 画質's 車と歩行者の数 (Traffic::reset), logged as
     // traffic_spawned.
     void resetTraffic();
@@ -907,6 +912,10 @@ struct Game {
     // When getting in while suspended was last warned (menuTime; main.ts unlicensedWarnedAt): a second
     // press within suspendedAskS gets in.
     float unlicensedWarnedAt = -1e9f;
+    // ミラーの飾り's first-time hint (main.ts firstCharmTip): seconds of driving until it is told, 0 for
+    // none to come. Here, not beside noticeTime: there its 4 bytes shifted the 16-byte members after it and
+    // put Game over clang-tidy's padding limit; here they fill the gap before signalLaw.
+    float charmHintIn = 0;
     // 速度超過・逆走・通行止め・右側通行・徐行: how long each condition has held (StreetLaw.hpp).
     StreetLaw streetLaw;
     // 合図 (第53条, src/game/signalOmission.ts): when each indicator was last on (never: lowest), the
@@ -995,6 +1004,8 @@ struct Game {
     void tick(float dt);
     void rainOnGlass();
     void hangCharms();
+    // Tells ミラーの飾り's first-time hint once its wait is over (charmHintIn).
+    void hintCharm(float dt);
     // The ETC gates' bars up while a car is at them, else down.
     void turnGateBars(float dt);
     void navigate();

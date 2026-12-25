@@ -436,9 +436,7 @@ struct GpuDriven::Impl {
         }
         models.reserve(r.device.get(), vertices, indices);
         for (const auto& [key, mesh] : assets.models) {
-            const bool cabin =
-                key == "cockpit" || std::any_of(r.materials.joints.begin(), r.materials.joints.end(),
-                                                [&](const Joint& part) { return key == part.name; });
+            const bool cabin = cabinModel(key, r.materials);
             const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
             const bool faceCamera = cabin || key == "arrow";
             const bool shadowless = faceCamera || lens || key == poles::farModel || rooftop::shadowless(key);

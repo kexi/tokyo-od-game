@@ -997,9 +997,7 @@ struct Renderer::Impl : gpu::Resources {
                 const bool main = key == "car" || key == "wheel" || key == "caliper";
                 const bool landmark = key.starts_with("models/");
                 const bool far = landmark || key == "bus" || key == "truck10t";
-                const bool cabin =
-                    key == "cockpit" || std::any_of(materials.joints.begin(), materials.joints.end(),
-                                                    [&](const Joint& part) { return key == part.name; });
+                const bool cabin = cabinModel(key, materials);
                 const bool lens = key == "lamp" || key == "pedGo" || key == "pedStop";
                 const bool shadowless =
                     cabin || lens || key == "arrow" || key == poles::farModel || rooftop::shadowless(key);

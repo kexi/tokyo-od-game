@@ -912,7 +912,7 @@ assets:
     made_by: blender-cli
     source: 自作（bpy で手続きモデリング。クマは独自のデザインで実在のキャラクターに似せていない。お守りの文字は「交通安全」だけで、寺社名・紋・商標は入れない）
     license: repo
-    used_by: [src/game/mirrorCharm.ts]
+    used_by: [src/game/mirrorCharm.ts, native/src/Assets.cpp]
     inputs: [charm-textures]
     docs: [knowledge/mirror-charms.md]
 

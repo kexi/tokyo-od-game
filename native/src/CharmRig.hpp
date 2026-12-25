@@ -103,6 +103,19 @@ struct CharmView {
     int count = 0;
 };
 
+// The cord as mirrorCharm.ts's tube goes: PER_SEGMENT samples a segment along a Catmull-Rom curve through
+// the joints, from the knot to the charm's loop.
+struct CordCurve {
+    static constexpr size_t maxSamples = size_t(ChainPose::maxPoints - 1) * PER_SEGMENT + 1;
+    std::array<F3, maxSamples> at{};
+    size_t count = 0;
+};
+// Each piece drawn 5 % long, over the start of the next: the bend between two would show a gap.
+inline constexpr float cordOverlap = 1.05f;
+CordCurve cordCurve(const ChainPose& chain);
+// The radius of the cord `kind` hangs on, alone or beside the other (m).
+double cordRadius(Kind kind, bool pair);
+
 class CharmRig {
   public:
     // `choice` is one of none, plush, omamori, both (CabinRules' charm::choices).

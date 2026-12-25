@@ -27,4 +27,12 @@
 {"op":"step","ticks":1,"requestId":"bare"}
 {"op":"expect","path":"/charm/choice","eq":"none"}
 {"op":"expect","path":"/charm/step","eq":"none"}
+{"op":"action","name":"charm","requestId":"row-plush"}
+{"op":"expect","path":"/charm/choice","eq":"plush"}
+{"op":"expect","path":"/charm/step","eq":"seat"}
+{"op":"action","name":"charm","requestId":"row-omamori"}
+{"op":"expect","path":"/charm/choice","eq":"omamori"}
+{"op":"expect","path":"/charm/chains/0/kind","eq":"omamori"}
+{"op":"step","seconds":7.5,"requestId":"first-drive"}
+{"op":"expect","path":"/notice","eq":"ミラーの飾りは小さく。視野やミラーの効用を妨げる飾りは違反になりえます（道交法第55条第2項・都規則第8条第8号）。設定で「なし」にできます"}
 {"op":"shutdown"}

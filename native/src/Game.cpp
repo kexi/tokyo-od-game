@@ -89,6 +89,7 @@ const std::map<string, Action> actions = {{"start", Action::Start},
                                           {"warpHere", Action::WarpHere},
                                           {"expressway", Action::Expressway},
                                           {"rainGlass", Action::RainGlass},
+                                          {"charm", Action::Charm},
                                           {"toolbar", Action::Toolbar},
                                           {"course", Action::Course},
                                           {"review", Action::Review},
@@ -317,6 +318,40 @@ void Game::setGraphics(const GraphicsSettings& next) {
         return;
     resetTraffic();
     overtakeLaw.forgetCars();
+}
+void Game::setCharm(int choice) {
+    if (choice == prefs.charm)
+        return;
+    prefs.charm = choice;
+    log("charm_changed", {{"kind", charm::choiceNames[size_t(choice)]}});
+    charms.reset();
+    const bool isBare = choice == charm::none;
+    if (isBare)
+        return;
+    // Hung at once, as mirrorCharm.ts setChoice, and not left to the next tick: the row is on a page that
+    // stops the world, and the cabin behind it would show the old charm until 完了. The next sample seats
+    // it again.
+    charms = std::make_unique<charm::CharmRig>(charm::cabinOf(cabin), choice);
+    charms->seat(chassisAt(charms->cabin().hang).rotation);
+}
+void Game::hintCharm(float dt) {
+    if (charmHintIn <= 0)
+        return;
+    charmHintIn = std::max(0.f, charmHintIn - dt);
+    // Not over another notice, which the Web would stack below: here one line replaces the other, and a
+    // violation's must be read. It waits its turn instead.
+    const bool isDue = charmHintIn <= 0;
+    const bool isWaiting = isDue && noticeTime > 0;
+    if (isWaiting) {
+        charmHintIn = dt;
+        return;
+    }
+    const bool isTold = isDue && prefs.charm != charm::none;
+    if (!isTold)
+        return;
+    charmTip = true;
+    // 85 characters: the 3.3 s of a usual line would be gone before it is read.
+    say(words::toast_charmTip, true, 9);
 }
 void Game::resetTraffic() {
     const auto began = std::chrono::steady_clock::now();
@@ -1081,6 +1116,9 @@ void Game::action(Action a, int n) {
     switch (a) {
     case Start: {
         setScreen(Screen::Road);
+        // main.ts, once per browser: the hint a while after the opening lines, and never with なし.
+        const bool isHintDue = !charmTip && prefs.charm != charm::none;
+        charmHintIn = isHintDue ? charm::TIP_AFTER_S : 0;
         const auto now = moment();
         log("drive_started", {{"hour", now.hour},
                               {"date", formatDate(now.date)},
@@ -1407,6 +1445,10 @@ void Game::action(Action a, int n) {
     case RainGlass:
         // Off dries the glass on the next tick (Game::rainOnGlass), whichever way it was switched.
         setGraphics(nextOption(prefs.graphics, "rainGlass"));
+        break;
+    case Charm:
+        // The row's own order: なし → ぬいぐるみ → お守り → 両方 → なし.
+        setCharm((prefs.charm + 1) % int(charm::choiceNames.size()));
         break;
     case Blur:
         // The row's own order: 強 → 弱 → なし → 強.
@@ -1793,6 +1835,8 @@ void Game::save(const fs::path& path) const {
                  {"motionBlur", optics::blurMode(prefs.motionBlur).name},
                  {"lensFlare", optics::flareMode(prefs.lensFlare).name},
                  {"farLights", far::mode(prefs.farLights).name},
+                 {"charm", charm::choiceNames[size_t(prefs.charm)]},
+                 {"charmTip", charmTip},
                  {"speech", prefs.speech},
                  {"map", prefs.map},
                  {"toolbar", prefs.toolbar},
@@ -1849,6 +1893,14 @@ void Game::restore(const fs::path& path) {
         const auto farLights = dict.value("farLights", string());
         const bool knownFar = far::modeIndex(farLights) >= 0;
         p.farLights = knownFar ? far::modeIndex(farLights) : far::rule::defaultMode;
+        // Older saves have none, and a save by hand may hold anything: the default, as charmOf in
+        // controlsHelp.ts.
+        const int savedCharm = dict.contains("charm") && dict.at("charm").is_string()
+                                   ? charm::choiceIndex(dict.at("charm").get<string>())
+                                   : -1;
+        const bool knownCharm = savedCharm >= 0;
+        p.charm = knownCharm ? savedCharm : charm::defaultCharm;
+        const bool isTipSeen = dict.value("charmTip", false);
         p.speech = dict.value("speech", true);
         p.map = dict.value("map", true);
         p.toolbar = dict.value("toolbar", true);
@@ -1873,6 +1925,7 @@ void Game::restore(const fs::path& path) {
                 stats.visited.insert(i);
         start = number("start", int(catalog.starts.size() - 1));
         prefs = p;
+        charmTip = isTipSeen;
         graphicsLoaded = p.graphics;
         record = std::move(stats);
         home = catalog.starts[start];
