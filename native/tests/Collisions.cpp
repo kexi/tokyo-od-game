@@ -228,7 +228,7 @@ void checkConsecutiveContacts(const Catalog& catalog) {
     walker.end = walker.start - Point{8, 0};
     walker.speed = 0;
     float remaining = 0;
-    for (int i = 0; i < 30 && game.playing(); ++i) {
+    for (int i = 0; i < 30 && !game.accident; ++i) {
         remaining = game.driver.groundSpeed();
         game.update(dt);
     }

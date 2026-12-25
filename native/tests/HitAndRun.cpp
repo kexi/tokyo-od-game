@@ -97,6 +97,9 @@ void checkScene(const Catalog& catalog) {
         return std::ranges::count(ui.regions(), action, &Button::action) == 1;
     };
     require(offers(Action::Emergency) && offers(Action::Police), "the card offers 119 and 110");
+    game.prefs.hud = false;
+    require(offers(Action::Emergency) && offers(Action::Police), "with the HUD hidden too");
+    game.prefs.hud = true;
     game.action(Action::Accept);
     require(game.accident->ambulance.called && !game.accident->police.called, "Enter calls 119 first");
     require(!offers(Action::Emergency) && offers(Action::Police), "then only 110 is left to call");
@@ -266,6 +269,8 @@ void checkFleeing(const Catalog& catalog) {
         require(game.accident->ambulance.called && !game.police.hitAndRun && !game.police.enforcing() &&
                     count(game, law::Kind::hitAndRun) == 0 && game.notice == text::toast_hitAndRunWaived,
                 "with the rules off leaving is told and no more");
+        require(runUntil(game, 60, [&] { return !game.accident; }) && game.notice == text::toast_rescued,
+                "and the accident is over once the ambulance has taken them, with nobody else to come");
     }
     // The police off: caught as committed, as every violation is then.
     {

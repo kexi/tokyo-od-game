@@ -489,6 +489,9 @@ struct Overlay::Painter {
             storyPanel();
         else if (hud)
             driving();
+        else if (game.accident)
+            // With the HUD hidden too: the deadline would pass with nothing on screen to say it runs.
+            incidentCard(0);
         const auto resumed = std::chrono::steady_clock::now();
         const bool burst = orbisBurst();
         const bool isNew = (glows > 0 || burst) && ui.flashLogged != game.orbisWatch.screenAt;

@@ -336,8 +336,15 @@ void Game::updateIncident(float dt) {
     // While the driver is chased the scene stays open (the Web closes it once they are away, and hides the
     // patrol car behind them with it).
     const bool over = done(scene.police, POLICE_DONE_MS) || left;
-    if (!scene.rescued || !over || police.hitAndRun)
+    // A driver who left with nobody after them (the rules or the police off) and no patrol car on its way:
+    // the ambulance's was the last call on the scene, and the card would stand there with nothing to say.
+    const bool nobodyComes = scene.fled && !scene.police.shown();
+    if (!scene.rescued || police.hitAndRun || !(over || nobodyComes))
         return;
+    if (nobodyComes) {
+        closeIncident();
+        return;
+    }
     // Not after a ひき逃げ: the bystander's call told the police.
     const bool reported = scene.police.called || scene.fled;
     closeIncident();

@@ -748,7 +748,7 @@ Web の src/game/emergency.ts（EmergencyResponse）と main.ts の結線（事�
 ### 事故対応（Game::accident、Incident）
 
 - 人に当てて負傷させると、画面は道路のまま、負傷者はその場に倒れる（Traffic::Pedestrian の hurt と awaited。FALL_S で前へ倒れ、自転車は横に寝かせる）。自車の当たりは倒れた人をもう拾わない（Web の dropBody と同じ）ので、二度記録しない。周囲の車は手前で止まる。awaited の人は、街の差し替え・車と歩行者の OFF・200 m の間引きでも消えない。
-- 札（Overlay の incidentCard、#incident）: 題・文・状態の 1 行・119 と 110 のボタン。文は incident.* から、置き場所と色は style.css から読む。Enter は未通報の 119、次に 110（物語と窓口の会話があればそちらが先）。
+- 札（Overlay の incidentCard、#incident）: 題・文・状態の 1 行・119 と 110 のボタン。文は incident.* から、置き場所と色は style.css から読む。Enter は未通報の 119、次に 110（物語と窓口の会話があればそちらが先）。HUD を隠していても札は出す（隠したまま時計だけが進むのを避ける）。
 - 通報すると、救急車（260 m、11 m/s）とパトカー（320 m、12 m/s）が道をたどって来る（統括の決め: emergency.ts の到着も ③ に含める。計画の「12 秒の待ちと静止した車」は採らなかった）。着いて 5 秒で負傷者を運び、パトカーは 6 秒で処理を終える。通報せずに運ばれた後で 80 m 離れると、報告義務違反の文だけが出る。
 - 飛び移り: 1 回の更新で JUMP_METRES（10 m）より動いて 80 m より遠くなったら、戻るまで距離も時計も数えない（followJumps）。計画の「reset や relocation の経路で印を付ける」ではなく Web と同じく動きを見る。印を付け忘れた経路が 1 つあると、その移動がひき逃げになるため。
 - 救急車のサイレンは AMBULANCE_SIREN（960 Hz と 770 Hz を 0.65 秒ずつ）。パトカーと同じ声（SirenVoice）で、近い 2 つだけ鳴る。
