@@ -755,6 +755,7 @@ void Game::checkParked() {
     const bool abandoned = away && leftCar.ban && !accident && !penalty && prefs.rules;
     const auto before = patrol.state();
     const auto event = patrol.step(abandoned, own.car.p, seconds);
+    layWardensAhead();
     const bool onRound = wardens || patrol.state() != before;
     if (onRound)
         walkWardens(before);
@@ -773,6 +774,21 @@ void Game::checkParked() {
         return;
     }
 }
+void Game::layWardensAhead() {
+    const bool isIdle = patrol.state() == ParkingPatrol::State::Idle;
+    const bool isWaiting = isIdle && patrol.left(seconds);
+    if (!isWaiting) {
+        // With the driver back there is nobody to come; once they set out walkWardens has taken it.
+        if (isIdle)
+            layingWardens.reset();
+        return;
+    }
+    if (!layingWardens) {
+        const Driver& own = parked ? *parked : driver;
+        layingWardens = std::make_unique<Wardens::Laying>(*city, own.car, own.layer);
+    }
+    layingWardens->go(Wardens::placesPerTick);
+}
 void Game::walkWardens(ParkingPatrol::State before) {
     using State = ParkingPatrol::State;
     const auto state = patrol.state();
@@ -782,18 +798,19 @@ void Game::walkWardens(ParkingPatrol::State before) {
             {{"patrolState", ParkingPatrol::name(state)}, {"leftS", patrol.left(seconds).value_or(0)}});
     const bool setsOut = turned && state == State::Approaching;
     if (setsOut) {
-        const auto began = std::chrono::steady_clock::now();
         const Driver& own = parked ? *parked : driver;
+        const bool isLaid = layingWardens && layingWardens->isFor(own.car, own.layer);
         Wardens::Laid laid;
-        auto pair = Wardens::lay(*city, own.car, own.layer, laid);
+        auto pair = isLaid ? layingWardens->finish(laid) : Wardens::lay(*city, own.car, own.layer, laid);
         wardens = pair ? std::make_unique<Wardens>(std::move(*pair)) : nullptr;
+        layingWardens.reset();
         log("wardens_laid", {{"drawn", bool(wardens)},
                              {"cameM", laid.cameM},
                              {"onM", laid.onM},
                              {"cells", laid.cells},
-                             {"durationUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                                                std::chrono::steady_clock::now() - began)
-                                                .count()}});
+                             {"goes", laid.goes},
+                             {"longestUs", laid.longestUs},
+                             {"durationUs", laid.durationUs}});
     }
     if (state == State::Idle)
         wardens.reset();
@@ -802,8 +819,8 @@ void Game::walkWardens(ParkingPatrol::State before) {
 }
 void Game::renderWardens(Frame& frame) const {
     using namespace pursuit::rules;
-    if (penalty) {
-        // main.ts `ticket`: on the car's own frame, until its driver is back in it.
+    if (tagShown()) {
+        // main.ts `ticket`: on the car's own frame.
         const Mat body = (parked ? *parked : driver).car.body();
         const Mat stuck =
             simd_mul(translate(F3{STICKER_x, STICKER_y, STICKER_z}), rotate(STICKER_tilt, F3{1, 0, 0}));
@@ -2124,7 +2141,7 @@ Frame Game::frame() const {
     if (parked)
         result.traffic.push_back(parked->car);
     police.render(result, *this);
-    if (wardens || penalty)
+    if (wardens || tagShown())
         renderWardens(result);
     if (accident)
         for (const auto* vehicle : {&accident->ambulance, &accident->police})

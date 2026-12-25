@@ -1484,7 +1484,7 @@ Json parkingState(const Game& g) {
     return {{"ban", ban ? Json(lawKey(*ban)) : Json(nullptr)},
             {"patrol", ParkingPatrol::name(patrol.state())},
             {"leftS", left ? Json(rounded(*left)) : Json(nullptr)},
-            {"sticker", g.penalty.has_value()},
+            {"sticker", g.tagShown()},
             {"inSight", pair.size()},
             {"wardens", std::move(pair)},
             {"flash", seen && seen->flash()}};

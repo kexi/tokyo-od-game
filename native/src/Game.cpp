@@ -584,6 +584,8 @@ void Game::setLive(Live live) {
 void Game::changeCity(const City& next, bool relocate, Match arrival) {
     city = &next;
     driver.routed = -1;
+    // Begun again on the new survey: the old one's City is not kept.
+    layingWardens.reset();
     // Before the landings below return: a unit's route holds the old survey's road numbers whether or not
     // the traffic is spawned again (Traffic::reset also empties them, but only with the traffic on).
     police.cityChanged(traffic);
@@ -766,6 +768,7 @@ void Game::resetOnRoad(const Match& spawn) {
     parked.reset();
     // Nobody walks on round a car that is no longer there; the patrol itself goes by its times.
     wardens.reset();
+    layingWardens.reset();
     if (prefs.traffic)
         resetTraffic();
     lastStood.reset();
@@ -982,6 +985,7 @@ void Game::nextDay() {
     penalty.reset();
     patrol = {};
     wardens.reset();
+    layingWardens.reset();
     leftCar = {};
     police.clear(traffic, "cleared");
     closeIncident();
@@ -1326,13 +1330,21 @@ void Game::action(Action a, int n) {
         setScreen(previous == Screen::Title ? Screen::Title : Screen::Road);
         break;
     }
-    case Reset:
+    case Reset: {
         if (!playing() || inTaxi())
             break;
+        // On foot this seats the driver, which the Web's leaves standing (respawnHere): getting in is where
+        // the 確認標章 has to be answered (door). Not from behind the wheel, after a 移動: nobody gets in
+        // there, and the sticker stays until somebody does, as on the Web.
+        const bool wasOnFoot = walking;
         replaceOnRoad();
         didMove = true;
         say("道路に戻りました");
+        const bool isAsked = wasOnFoot && !walking && penalty;
+        if (isAsked)
+            setScreen(Screen::Parking);
         break;
+    }
     case Door:
         if (playing())
             door();

@@ -6,6 +6,7 @@
 #include "City.hpp"
 #include "Geometry.hpp"
 #include "ParkingLaw.hpp"
+#include <memory>
 
 namespace tokyo {
 class Wardens {
@@ -21,11 +22,38 @@ class Wardens {
         // Metres of it on the side they come from and past the car, and the places tried.
         float cameM = 0, onM = 0;
         int cells = 0;
+        // How many times it was gone on with, the time of all of them, and of the longest.
+        int goes = 0;
+        int64_t durationUs = 0, longestUs = 0;
     };
     // The way of the pair to a car left at `car` on `layer` (Driver::layer): along the pavement of its
     // street, round what stands there. None where nobody can stand beside the car: up on a deck, down in a
     // cutting or a tunnel (no pavement there), off the survey, between the carriageway and a wall.
     static std::optional<Wardens> lay(const City& city, const Pose& car, int layer, Laid& laid);
+    // How much of the way the game lays on each tick: the longest take some 440 of them, under 4 s.
+    static constexpr int placesPerTick = 24;
+    // The same way, a little at a time while the car waits for them. Why not at once as they set out: the
+    // slowest places take most of a frame. Why not on a thread: `city` is replaced under it as the survey
+    // moves on, and there is over 30 s of ticks to do it in.
+    class Laying {
+      public:
+        // Keeps to `city`, which must outlive it.
+        Laying(const City& city, const Pose& car, int layer);
+        ~Laying();
+        Laying(const Laying&) = delete;
+        Laying& operator=(const Laying&) = delete;
+        // Goes on by `places` of the way at most.
+        void go(int places);
+        bool isDone() const;
+        // Whether this is the way to a car standing exactly so.
+        bool isFor(const Pose& car, int layer) const;
+        // Does what is left of it, and gives what lay gives, once.
+        std::optional<Wardens> finish(Laid& laid);
+
+      private:
+        struct Work;
+        std::unique_ptr<Work> work;
+    };
     // Moves them to where `patrol` has them at `now`.
     void follow(const ParkingPatrol& patrol, float now);
     // The two as they are now, each none while out of sight: where the way is shorter than their walk, before

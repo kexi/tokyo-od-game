@@ -1181,6 +1181,16 @@
       "type": "integer",
       "minimum": 0
     },
+    "goes": {
+      "description": "wardens_laid: over how many ticks the way was laid, before the pair set out (durationUs is all of them).",
+      "type": "integer",
+      "minimum": 1
+    },
+    "longestUs": {
+      "description": "wardens_laid: the time of the longest of them.",
+      "type": "integer",
+      "minimum": 0
+    },
     "chased": {
       "description": "hit_and_run: a patrol car comes after the driver (not with the police off, whose violations are caught as committed, nor with the rules off).",
       "type": "boolean"
@@ -3223,7 +3233,7 @@
           "const": "info"
         }
       },
-      "required": ["drawn", "cameM", "onM", "cells", "durationUs"]
+      "required": ["drawn", "cameM", "onM", "cells", "goes", "longestUs", "durationUs"]
     },
     {
       "properties": {
@@ -3300,7 +3310,7 @@
           "const": "info"
         },
         "reason": {
-          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts); day: the driver ended the day without calling 119 (the Mac's own, Game::endDay).",
+          "description": "left: past LEAVE_DISTANCE from the scene; overdue: REPORT_LIMIT_MS without 119 (src/game/emergency.ts); day: the driver ended the day without calling 119 (the Mac's own, Game::leaveSceneForDay).",
           "enum": ["left", "overdue", "day"]
         }
       },

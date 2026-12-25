@@ -163,6 +163,7 @@ void checkRound(const Catalog& catalog) {
     require(laid.size() == 1 && laid[0].at("drawn") == true && laid[0].at("cameM") > 70.f &&
                 laid[0].at("onM") > 45.f,
             "and the way once, long enough for the whole walk");
+    require(laid[0].at("goes") > 5, "laid a little on each of many ticks");
     const Schemas schemas(catalog.root / "schemas");
     for (const auto* rows : {&rounds, &laid})
         for (const auto& row : *rows)
@@ -343,11 +344,125 @@ void checkGone(const Catalog& catalog) {
                 "the next day there is neither the pair nor the sticker");
     }
     {
-        // An accident takes the driver's mind off the car (isAbandoned): they leave.
         auto g = checking();
         g->prefs.rules = false;
         g->update(dt);
         require(g->parkingPatrol().state() == State::Leaving, "the rules off call them off");
+    }
+    {
+        // An accident takes the driver's mind off the car (isAbandoned): they leave.
+        auto g = checking();
+        g->accident.emplace();
+        g->update(dt);
+        require(g->parkingPatrol().state() == State::Leaving, "and so does an accident to deal with");
+    }
+}
+
+// The 確認標章 is on and the pair gone: what becomes of it, and of the choice it asks for, however the driver
+// goes on from there.
+void checkSticker(const Catalog& catalog) {
+    const auto city = network({street({0, -200}, {0, 200}), street({600, -200}, {600, 200})});
+    const auto ticketed = [&] {
+        auto g = leftAt(catalog, city, {2, 0}, {2, 30});
+        require(runUntil(*g, 200, [&] { return g->penalty.has_value(); }) && reaches(*g, State::Idle) &&
+                    propsOf(*g, "parkingSticker") == 1 && g->tickets.empty(),
+                "the fixture: the sticker on the car, the driver away on foot");
+        return g;
+    };
+    // Paid or appeared for, once.
+    const auto answers = [](Game& g, Action how) {
+        g.action(how);
+        require(!g.penalty && propsOf(g, "parkingSticker") == 0 && !g.walking && g.tickets.size() == 1,
+                "answered, the sticker is gone and the violation on the record");
+    };
+    // Out of the car and in again.
+    const auto getsBackIn = [](Game& g) {
+        g.driver.halt();
+        g.action(Action::Door);
+        require(g.walking, "the fixture: out of the car");
+        g.action(Action::Door);
+    };
+    for (const auto how : {Action::Appear, Action::Pay}) {
+        // 復帰 seats the driver on foot: getting in asks, whichever way it is done.
+        auto g = ticketed();
+        g->action(Action::Reset);
+        require(!g->walking && g->screen == Screen::Parking && g->penalty == law::Kind::parking,
+                "復帰 on foot opens the choice at once, as getting in does");
+        require(propsOf(*g, "parkingSticker") == 0, "and the sticker is off the windshield as it opens");
+        g->action(Action::Back);
+        g->action(Action::Reset);
+        require(g->screen == Screen::Parking, "nor is there a way round it");
+        answers(*g, how);
+    }
+    {
+        // Without one there is nothing to ask.
+        auto g = leftAt(catalog, city, {2, 0}, {2, 30});
+        g->action(Action::Reset);
+        require(!g->walking && g->screen == Screen::Road, "復帰 with no sticker on the car just drives on");
+    }
+    // A 移動 on foot, on the same streets or on another town's: the Web's warpTo brings the car along with
+    // its sticker, and asks when the driver next gets in.
+    for (const bool elsewhere : {false, true}) {
+        const auto town = network({street({600, -200}, {600, 200})});
+        auto g = ticketed();
+        if (elsewhere) {
+            g->relocation = Place{{600, 0}, "", "", ""};
+            g->changeCity(town, true);
+        } else
+            g->reset({600, 0});
+        g->update(dt);
+        require(!g->walking && g->driver.car.p.x > 500 && g->screen == Screen::Road,
+                "the fixture: put there");
+        require(g->penalty == law::Kind::parking && propsOf(*g, "parkingSticker") == 1,
+                "the car goes there with the sticker on it: a 移動 is no way out of it");
+        g->action(Action::Reset);
+        require(g->screen == Screen::Road && propsOf(*g, "parkingSticker") == 1,
+                "復帰 from behind the wheel gets nobody in, and asks nothing");
+        getsBackIn(*g);
+        require(g->screen == Screen::Parking && propsOf(*g, "parkingSticker") == 0,
+                "the choice comes as the driver next gets in");
+        answers(*g, Action::Pay);
+    }
+    {
+        auto g = ticketed();
+        g->action(Action::NextDay);
+        g->action(Action::NextDay);
+        require(!g->penalty && propsOf(*g, "parkingSticker") == 0, "the next day clears the sticker");
+        g->setScreen(Screen::Road);
+        g->reset({600, 0});
+        getsBackIn(*g);
+        require(!g->walking && g->screen == Screen::Road && g->tickets.empty(), "and the choice with it");
+    }
+}
+
+// The way laid a little on each tick while the car waits is the way laid at once, on the survey of the
+// moment they set out.
+void checkLaidAhead(const Catalog& catalog) {
+    const auto same = [](const Wardens& a, const Wardens& b) {
+        return std::ranges::equal(a.places(), b.places(), [](const auto& p, const auto& q) {
+            return p.p.x == q.p.x && p.p.z == q.p.z && p.height == q.height && p.u == q.u;
+        });
+    };
+    auto first = std::make_unique<City>(network({street({0, -200}, {0, 200})}));
+    auto next = network({street({0, -200}, {0, 200})});
+    for (const float z : {-40.f, -21.f, 18.f, 33.f})
+        post(next, {4.3f, z});
+    Pose pose;
+    pose.p = {2, 0};
+    Wardens::Laid laid;
+    const auto clear = Wardens::lay(*first, pose, 0, laid), round = Wardens::lay(next, pose, 0, laid);
+    require(clear && round && !same(*clear, *round), "the fixture: the posts change the way");
+    for (const bool moves : {false, true}) {
+        auto g = leftAt(catalog, *first, pose.p, {2, 30});
+        runUntil(*g, 10, [] { return false; });
+        if (moves) {
+            g->changeCity(next);
+            first.reset();
+        }
+        require(reaches(*g, State::Approaching) && g->wardens, "the fixture: they set out");
+        const Pose& car = g->driver.car;
+        const auto atOnce = Wardens::lay(*g->city, car, 0, laid);
+        require(same(*g->wardens, *atOnce), "the way is the one laid at once");
     }
 }
 } // namespace
@@ -358,6 +473,8 @@ void checkWardens(const Catalog& catalog) {
     checkObstacles();
     checkCorners();
     checkGone(catalog);
+    checkSticker(catalog);
+    checkLaidAhead(catalog);
 }
 
 void checkWardenModels(const Assets& assets) {
@@ -403,7 +520,8 @@ constexpr float treeClearM = .3f;
 void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles) {
     Stream stream(catalog, tiles, true);
     size_t cities = 0, cars = 0, shown = 0, whole = 0, near = 0, places = 0, webBlocked = 0, webLines = 0;
-    vector<double> took;
+    vector<double> took, longest;
+    int mostGoes = 0;
     size_t webPosts = 0, secondInLanes = 0, trunksPassed = 0;
     for (const auto& start : catalog.starts) {
         Survey data = stream.load(start.p);
@@ -440,6 +558,26 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                 const double began = threadMs();
                 const auto pair = Wardens::lay(city, car, 0, laid);
                 took.push_back(threadMs() - began);
+                // And as the game lays it, a little on each tick (Game::layWardensAhead).
+                Wardens::Laying laying(city, car, 0);
+                double most = 0;
+                int goes = 0;
+                while (!laying.isDone()) {
+                    const double from = threadMs();
+                    laying.go(Wardens::placesPerTick);
+                    most = std::max(most, threadMs() - from);
+                    ++goes;
+                }
+                longest.push_back(most);
+                mostGoes = std::max(mostGoes, goes);
+                Wardens::Laid again;
+                const auto ahead = laying.finish(again);
+                const bool isSame =
+                    bool(ahead) == bool(pair) && again.cells == laid.cells &&
+                    (!pair || std::ranges::equal(ahead->places(), pair->places(), [](auto& a, auto& b) {
+                        return a.p.x == b.p.x && a.p.z == b.p.z && a.height == b.height && a.u == b.u;
+                    }));
+                require(isSame, "laid tick by tick the way is the one laid at once");
                 // The Web's own line past the same car, for the record: straight along the street.
                 const Point beside = middle + left(road.direction()) * side * (road.width * .5f + KERB_OUT_M);
                 constexpr int metres = int(law::patrolFromM + law::patrolLeaveM);
@@ -506,6 +644,7 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                   << '\n';
     }
     std::ranges::sort(took);
+    std::ranges::sort(longest);
     const auto share = [](size_t a, size_t b) { return b ? double(a) / double(b) : 0; };
     std::cout << Json{{"event", "wardens_checked"},
                       {"cities", cities},
@@ -520,10 +659,16 @@ void checkWardenWays(const Catalog& catalog, const std::filesystem::path& tiles)
                       {"webInPosts", share(webPosts, webLines)},
                       {"medianMs", took.empty() ? 0 : took[took.size() / 2]},
                       {"p99Ms", took.empty() ? 0 : took[took.size() * 99 / 100]},
-                      {"maxMs", took.empty() ? 0 : took.back()}}
+                      {"maxMs", took.empty() ? 0 : took.back()},
+                      {"tickMedianMs", longest.empty() ? 0 : longest[longest.size() / 2]},
+                      {"tickP99Ms", longest.empty() ? 0 : longest[longest.size() * 99 / 100]},
+                      {"tickMaxMs", longest.empty() ? 0 : longest.back()},
+                      {"mostTicks", mostGoes}}
                      .dump()
               << '\n';
     require(secondInLanes == 0, "and so does the second, who stands there as long");
     require(trunksPassed > 0, "the saved surveys hold street trees to pass");
+    require(float(mostGoes) < law::patrolSoonestMs / 1000 * float(Game::frequency),
+            "the way is laid before the soonest a pair sets out");
     require(cities > 0 && cars > 100, "the saved surveys hold streets where a car may not be left");
 }

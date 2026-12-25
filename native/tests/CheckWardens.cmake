@@ -1,7 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 # What the 駐車監視員 guarantee through the API without a GPU (wardens.jsonl with its captures left out): the
 # pair comes into sight as they set out, stands by the car while they check it, puts the 確認標章 on it and walks
-# off out of sight, by day and by night; a driver back before that sees them turn away with no sticker; put
+# off out of sight, by day and by night; the sticker is answered for before the car is driven after a 復帰, and
+# as the driver next gets in after a 移動; a driver back before that sees them turn away with no sticker; put
 # elsewhere, nobody is left. The logs say so in the order it happened, with the time each way took to lay, both
 # streams follow their schemas, and a replay answers every request with the same state.
 set(dir "${CMAKE_CURRENT_BINARY_DIR}/wardens")

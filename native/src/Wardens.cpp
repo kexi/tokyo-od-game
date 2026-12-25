@@ -3,6 +3,8 @@
 #include "PursuitRules.hpp"
 #include "SignalLaw.hpp"
 #include <algorithm>
+#include <chrono>
+#include <limits>
 #include <queue>
 
 namespace tokyo {
@@ -119,6 +121,9 @@ vector<Axis> axisFrom(const Graph& graph, Step step, float along, float side, fl
 // The places a person may stand at along the axis, looked at as the search comes to them.
 class Kerbway {
   public:
+    // The search below keeps a reference to it over the ticks it takes.
+    Kerbway(const Kerbway&) = delete;
+    Kerbway& operator=(const Kerbway&) = delete;
     struct Cell {
         Point p;
         float height = 0;
@@ -184,7 +189,7 @@ class Kerbway {
 
   private:
     const City& city;
-    const Pose& car;
+    const Pose car;
     vector<Axis> axis;
     vector<Cell> cells;
     vector<Point> trunks;
@@ -225,7 +230,20 @@ class Kerbway {
 };
 
 // The places from (`i`, `j`) on along the axis (`way` ±1), as far as they go, the cheapest way.
-vector<Kerbway::Cell> walk(Kerbway& kerbway, int i, int j, int way) {
+class Walk {
+  public:
+    Walk(Kerbway& on, int i, int j, int towards)
+        : kerbway(on), start(i), way(towards), width(on.width()), count(way > 0 ? on.length() - i : i + 1),
+          best(size_t(count) * size_t(width), 1e9f), from(best.size(), -1), lane(j) {
+        open.push({0, 0, j});
+        best[slot(0, j)] = 0;
+    }
+    // Goes on from place to place, `places` of them at most and taken off it; true once at its end.
+    bool search(int& places);
+    // The way found, once at its end.
+    vector<Kerbway::Cell> found();
+
+  private:
     struct Node {
         float cost;
         int i, j;
@@ -234,16 +252,16 @@ vector<Kerbway::Cell> walk(Kerbway& kerbway, int i, int j, int way) {
             return cost != b.cost ? cost > b.cost : (i != b.i ? i < b.i : j < b.j);
         }
     };
-    const int width = kerbway.width();
-    const int count = way > 0 ? kerbway.length() - i : i + 1;
-    const auto slot = [&](int step, int lane) { return size_t(step) * size_t(width) + size_t(lane); };
-    vector<float> best(size_t(count) * size_t(width), 1e9f);
-    vector<int> from(best.size(), -1);
+    size_t slot(int step, int at) const { return size_t(step) * size_t(width) + size_t(at); }
+    Kerbway& kerbway;
+    int start, way, width, count;
+    vector<float> best;
+    vector<int> from;
     std::priority_queue<Node> open;
-    open.push({0, 0, j});
-    best[slot(0, j)] = 0;
-    int farthest = 0, lane = j;
-    while (!open.empty()) {
+    int farthest = 0, lane;
+};
+bool Walk::search(int& places) {
+    for (; !open.empty() && places > 0; --places) {
         const auto node = open.top();
         open.pop();
         if (node.cost > best[slot(node.i, node.j)])
@@ -252,14 +270,16 @@ vector<Kerbway::Cell> walk(Kerbway& kerbway, int i, int j, int way) {
             farthest = node.i;
             lane = node.j;
         }
-        if (node.i == count - 1)
+        if (node.i == count - 1) {
+            open = {};
             break;
-        const auto& here = kerbway.cell(i + way * node.i, node.j);
+        }
+        const auto& here = kerbway.cell(start + way * node.i, node.j);
         for (const int side : {0, -1, 1}) {
             const int next = node.j + side;
             if (next < 0 || next >= width)
                 continue;
-            const auto& there = kerbway.cell(i + way * (node.i + 1), next);
+            const auto& there = kerbway.cell(start + way * (node.i + 1), next);
             if (!there.cost)
                 continue;
             const float cost = node.cost + *there.cost + (side ? .15f : 0.f);
@@ -272,9 +292,12 @@ vector<Kerbway::Cell> walk(Kerbway& kerbway, int i, int j, int way) {
             open.push({cost, node.i + 1, next});
         }
     }
+    return open.empty();
+}
+vector<Kerbway::Cell> Walk::found() {
     vector<Kerbway::Cell> out(size_t(farthest) + 1);
     for (int step = farthest; step >= 0; --step) {
-        out[size_t(step)] = kerbway.cell(i + way * step, lane);
+        out[size_t(step)] = kerbway.cell(start + way * step, lane);
         lane = from[slot(step, lane)];
     }
     // The inside of a bend, where the places run past the corner and back: cut across where they meet.
@@ -317,78 +340,132 @@ bool secondStands(const vector<Kerbway::Cell>& cells) {
 }
 } // namespace
 
-std::optional<Wardens> Wardens::lay(const City& city, const Pose& car, int layer, Laid& laid) {
+// The way as it is worked out, part by part: beside the car, both ways from there, both round the corners
+// where those are short, and the pair put on it.
+struct Wardens::Laying::Work {
+    enum class Part { Stand, Straight, Corners, Done };
+    Work(const City& c, const Pose& parked, int on) : city(c), car(parked), layer(on) {}
+    const City& city;
+    const Pose car;
+    const int layer;
+    Part part = Part::Stand;
+    Match m;
+    float side = 1;
+    // The place to stand, and the car's on the axis.
+    int standI = 0, standJ = 0, middle = 0;
+    // Kept where they are: the walks go over them.
+    std::optional<Kerbway> kerbway, corners;
+    std::array<std::optional<Walk>, 2> walks;
+    std::array<vector<Kerbway::Cell>, 2> ways;
+    std::optional<Wardens> pair;
+    Laid laid;
+
+    std::pair<vector<Axis>, int> lineOf(Onward onwardBy) const;
+    // Each does its part and says what comes after it.
+    Part stand();
+    Part straight();
+    Part round();
+    Part done();
+    // Both walks on by `places` at most; true once both are at their ends.
+    bool walk(int& places) {
+        return std::ranges::all_of(walks, [&](auto& one) { return !one || one->search(places); });
+    }
+    void begin(Kerbway& on, int i) {
+        for (const size_t k : {0u, 1u})
+            walks[k].emplace(on, i, standJ, k ? 1 : -1);
+    }
+};
+
+std::pair<vector<Axis>, int> Wardens::Laying::Work::lineOf(Onward onwardBy) const {
     const auto& graph = city.graph;
-    const auto m = parkedRoad(graph, car, layer);
-    const bool onGround = m && graph.roads[size_t(m.step.edge)].layer() == 0;
-    if (!onGround)
-        return std::nullopt;
-    const float side = m.side < 0 ? -1.f : 1.f;
     const float reach = std::max(cameNeedsM, onNeedsM) + standReachM;
     const auto& road = graph.roads[size_t(m.step.edge)];
-    const auto lineOf = [&](Onward onwardBy) {
-        // From the far end behind the car to the one ahead of it.
-        const Step back{m.step.edge, -m.step.sign};
-        auto axis = axisFrom(graph, back, road.length() - m.along, -side, reach, onwardBy);
-        std::ranges::reverse(axis);
-        const int middle = int(axis.size()) - 1;
-        const auto on = axisFrom(graph, m.step, m.along, side, reach, onwardBy);
-        if (!on.empty())
-            axis.insert(axis.end(), on.begin() + 1, on.end());
-        return std::pair{std::move(axis), middle};
-    };
-    auto [axis, middle] = lineOf(Onward::Straight);
+    // From the far end behind the car to the one ahead of it.
+    const Step back{m.step.edge, -m.step.sign};
+    auto axis = axisFrom(graph, back, road.length() - m.along, -side, reach, onwardBy);
+    std::ranges::reverse(axis);
+    const int here = int(axis.size()) - 1;
+    const auto on = axisFrom(graph, m.step, m.along, side, reach, onwardBy);
+    if (!on.empty())
+        axis.insert(axis.end(), on.begin() + 1, on.end());
+    return {std::move(axis), here};
+}
+
+Wardens::Laying::Work::Part Wardens::Laying::Work::stand() {
+    m = parkedRoad(city.graph, car, layer);
+    const bool onGround = m && city.graph.roads[size_t(m.step.edge)].layer() == 0;
+    if (!onGround)
+        return Part::Done;
+    side = m.side < 0 ? -1.f : 1.f;
+    auto [axis, here] = lineOf(Onward::Straight);
+    middle = here;
     if (middle < 0)
-        return std::nullopt;
+        return Part::Done;
     const float half = axis[size_t(middle)].half;
-    Kerbway kerbway(city, car, std::move(axis));
+    kerbway.emplace(city, car, std::move(axis));
 
     // The place to stand: beside the car KERB_OUT_M off the carriageway, else the nearest to there.
-    struct Stand {
-        int i = 0, j = 0;
-        float cost = 1e9f;
-    } stand;
+    float least = 1e9f;
     const int along = int(standReachM / alongM);
     for (int d = 0; d <= along; ++d)
         for (const int i : {middle + d, middle - d}) {
-            const bool nearer = float(d) * alongM < stand.cost;
-            if (i < 0 || i >= kerbway.length() || !nearer)
+            const bool nearer = float(d) * alongM < least;
+            if (i < 0 || i >= kerbway->length() || !nearer)
                 continue;
-            for (int j = std::max(0, int((half - insideM) / acrossM)); j < kerbway.width(); ++j) {
+            for (int j = std::max(0, int((half - insideM) / acrossM)); j < kerbway->width(); ++j) {
                 const float off = std::abs(float(j) * acrossM - half - KERB_OUT_M);
                 const float cost = float(d) * alongM + off;
-                if (cost >= stand.cost)
+                if (cost >= least)
                     continue;
-                const auto& cell = kerbway.cell(i, j);
-                const bool stands = cell.cost && !cell.inLanes && kerbway.byTheRoad(i, cell);
-                if (stands)
-                    stand = {i, j, cost};
+                const auto& cell = kerbway->cell(i, j);
+                const bool stands = cell.cost && !cell.inLanes && kerbway->byTheRoad(i, cell);
+                if (stands) {
+                    standI = i;
+                    standJ = j;
+                    least = cost;
+                }
             }
         }
-    laid.cells = kerbway.looked;
-    if (stand.cost > 1e8f)
-        return std::nullopt;
-    std::array ways{walk(kerbway, stand.i, stand.j, -1), walk(kerbway, stand.i, stand.j, 1)};
+    laid.cells = kerbway->looked;
+    if (least > 1e8f)
+        return Part::Done;
+    begin(*kerbway, standI);
+    return Part::Straight;
+}
+
+Wardens::Laying::Work::Part Wardens::Laying::Work::straight() {
+    ways = {walks[0]->found(), walks[1]->found()};
+    walks[0].reset();
+    walks[1].reset();
     // Where the way straight on ends short, at an avenue say, they come and go round its corner. Why not
     // round every corner: over a side street the Web's walk straight on, and so does anyone.
     const bool isShort = std::min(lengthOf(ways[0]), lengthOf(ways[1])) < std::min(cameNeedsM, onNeedsM) ||
                          std::max(lengthOf(ways[0]), lengthOf(ways[1])) < cameNeedsM;
-    if (isShort) {
-        auto [round, roundMiddle] = lineOf(Onward::Round);
-        Kerbway corners(city, car, std::move(round));
-        const int i = roundMiddle + stand.i - middle;
-        const bool sameStand = i >= 0 && i < corners.length() && stand.j < corners.width() &&
-                               corners.cell(i, stand.j).cost &&
-                               distance(corners.cell(i, stand.j).p, ways[0].front().p) < .01f;
-        for (const size_t k : {0u, 1u}) {
-            if (!sameStand)
-                break;
-            auto other = walk(corners, i, stand.j, k ? 1 : -1);
-            if (lengthOf(other) > lengthOf(ways[k]))
-                ways[k] = std::move(other);
-        }
-        laid.cells += corners.looked;
+    if (!isShort)
+        return done();
+    auto [axis, here] = lineOf(Onward::Round);
+    corners.emplace(city, car, std::move(axis));
+    const int i = here + standI - middle;
+    const bool sameStand = i >= 0 && i < corners->length() && standJ < corners->width() &&
+                           corners->cell(i, standJ).cost &&
+                           distance(corners->cell(i, standJ).p, ways[0].front().p) < .01f;
+    if (!sameStand)
+        return done();
+    begin(*corners, i);
+    return Part::Corners;
+}
+
+Wardens::Laying::Work::Part Wardens::Laying::Work::round() {
+    for (const size_t k : {0u, 1u}) {
+        auto other = walks[k]->found();
+        if (lengthOf(other) > lengthOf(ways[k]))
+            ways[k] = std::move(other);
     }
+    return done();
+}
+
+Wardens::Laying::Work::Part Wardens::Laying::Work::done() {
+    laid.cells = kerbway->looked + (corners ? corners->looked : 0);
     // From either end by the place's draw (Math.random on the Web), but from the one with the longer way
     // where the one drawn is short: they come into sight at its beginning.
     size_t came = random01(hash32(seedAt(car.p) + 1)) < .5f ? 0 : 1;
@@ -400,26 +477,73 @@ std::optional<Wardens> Wardens::lay(const City& city, const Pose& car, int layer
         came = 1 - came;
     // On an island no wider than the two there is no place for the pair.
     if (!secondStands(ways[came]))
-        return std::nullopt;
-    Wardens pair;
-    pair.car = car.p;
+        return Part::Done;
+    Wardens put;
+    put.car = car.p;
     float u = 0;
     for (size_t k = 1; k < ways[came].size(); ++k) {
         u -= distance(ways[came][k - 1].p, ways[came][k].p);
-        pair.way.push_back({ways[came][k].p, ways[came][k].height, u});
+        put.way.push_back({ways[came][k].p, ways[came][k].height, u});
     }
     laid.cameM = -u;
-    std::ranges::reverse(pair.way);
+    std::ranges::reverse(put.way);
     u = 0;
     const auto& past = ways[1 - came];
-    pair.way.push_back({past.front().p, past.front().height, 0});
+    put.way.push_back({past.front().p, past.front().height, 0});
     for (size_t k = 1; k < past.size(); ++k) {
         u += distance(past[k - 1].p, past[k].p);
-        pair.way.push_back({past[k].p, past[k].height, u});
+        put.way.push_back({past[k].p, past[k].height, u});
     }
     laid.onM = u;
-    pair.u = -(law::patrolFromM - law::patrolArrivedM);
-    return pair;
+    put.u = -(law::patrolFromM - law::patrolArrivedM);
+    pair = std::move(put);
+    return Part::Done;
+}
+
+Wardens::Laying::Laying(const City& city, const Pose& car, int layer)
+    : work(std::make_unique<Work>(city, car, layer)) {
+}
+Wardens::Laying::~Laying() = default;
+
+bool Wardens::Laying::isDone() const {
+    return work->part == Work::Part::Done;
+}
+
+bool Wardens::Laying::isFor(const Pose& car, int layer) const {
+    const auto& laid = work->car;
+    return laid.p.x == car.p.x && laid.p.z == car.p.z && laid.yaw == car.yaw && laid.height == car.height &&
+           work->layer == layer;
+}
+
+void Wardens::Laying::go(int places) {
+    using Part = Work::Part;
+    if (isDone())
+        return;
+    const auto began = std::chrono::steady_clock::now();
+    auto& laid = work->laid;
+    // Beside the car in one go; from there `places` at a time.
+    if (work->part == Part::Stand)
+        work->part = work->stand();
+    else if (work->walk(places))
+        work->part = work->part == Part::Straight ? work->straight() : work->round();
+    const auto spentUs =
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - began)
+            .count();
+    ++laid.goes;
+    laid.durationUs += spentUs;
+    laid.longestUs = std::max(laid.longestUs, spentUs);
+}
+
+std::optional<Wardens> Wardens::Laying::finish(Laid& laid) {
+    constexpr int whole = std::numeric_limits<int>::max();
+    while (!isDone())
+        go(whole);
+    laid = work->laid;
+    return std::move(work->pair);
+}
+
+std::optional<Wardens> Wardens::lay(const City& city, const Pose& car, int layer, Laid& laid) {
+    return Laying(city, car, layer).finish(laid);
 }
 
 float Wardens::apart() {

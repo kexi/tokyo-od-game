@@ -435,6 +435,8 @@ struct Game {
     // nothing at all while no car is left where it may not be. Beside tideOverride: the 8 bytes of each fill
     // the 16 before cabin's alignment.
     std::unique_ptr<Wardens> wardens;
+    // Their way, worked out while the car waits for them; none otherwise (layWardensAhead).
+    std::unique_ptr<Wardens::Laying> layingWardens;
     // configure tideM over the tables (tides). Why not beside them: tides ends on driver's 16-byte
     // alignment by itself, so its 8 bytes would open a gap there. Why no count of Game's padding here: each
     // member added moves it, and lint-mac (clang-tidy's optin.performance.Padding) is what holds it down.
@@ -639,6 +641,9 @@ struct Game {
     bool dayEndSettling() const { return screen == Screen::DayEnd && menuTime - dayEndAt < dayEndSettleS; }
     // The 確認標章 on the car, until the driver is back and chooses (main.ts pendingParking).
     std::optional<law::Kind> penalty;
+    // Whether it is seen on the windshield: the driver takes it off as they get in to the choice (main.ts
+    // openParkingDialog).
+    bool tagShown() const { return penalty && screen != Screen::Parking; }
     // The indicator the autopilot gives (-1 left, 1 right, 0 none). The 合図 check remembers it, not
     // the lamp: the car cancels its lamp as the wheel comes back (Driver::advance).
     int pilotSignal = 0;
@@ -989,6 +994,8 @@ struct Game {
     } leftCar;
     // They set out, or went on to the next part of their round, which `before` was not: laid, moved, logged.
     void walkWardens(ParkingPatrol::State before);
+    // A little of their way, on each tick from the car's being left until they set out.
+    void layWardensAhead();
     // They and the 確認標章 on the car, into the frame.
     void renderWardens(Frame& frame) const;
     // 発進 (autoDriver.ts moveOff): seconds of 合図 still to give before moving off. Kept here, not
