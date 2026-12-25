@@ -1881,7 +1881,7 @@ Json Automation::state() const {
 Json Automation::policeCommand(const Json& request) {
     auto& g = *game;
     if (request.value("clear", false)) {
-        g.police.clear(g.traffic, "cleared");
+        g.police.callOff(g);
         return Json::object();
     }
     // A unit that sees the car witnesses a violation of the kind (main.ts debug pursuit start): booked as
@@ -2320,7 +2320,7 @@ void Automation::configure(const Json& request) {
     if (request.contains("police")) {
         g.police.enabled = request.at("police").get<bool>();
         if (!g.police.enabled)
-            g.police.clear(g.traffic, "cleared");
+            g.police.callOff(g);
     }
     prefs.hud = request.value("hud", prefs.hud);
     prefs.toolbar = request.value("toolbar", prefs.toolbar);

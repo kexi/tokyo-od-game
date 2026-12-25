@@ -67,6 +67,8 @@ const RESCUE_AFTER_MS = 5000;
 const POLICE_DONE_MS = 6000;
 /** ひき逃げ: the patrol car this near (m) for this long (s) catches the driver; past IDENTIFIED_AFTER_MS they are identified later. */
 const CATCH_M = 8;
+/** The called vehicles' two lamps change over this often (ms). */
+const RESPONDER_BLINK_MS = 250;
 /** The patrol car sets off this far east and as far south of the driver (m). */
 const CHASE_FROM_M = 70;
 const CATCH_S = 1.5;
@@ -254,7 +256,7 @@ export class EmergencyResponse {
     if (chase) return chase;
     const inc = this.incident;
     if (!inc) return null;
-    const blink = Math.floor(now / 250) % 2;
+    const blink = Math.floor(now / RESPONDER_BLINK_MS) % 2;
     for (const r of Object.values(this.responders)) {
       r.beacons.forEach((side, i) => {
         for (const m of side) m.emissiveIntensity = (i === 0) === (blink === 1) ? 3 : 0.2;

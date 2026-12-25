@@ -157,8 +157,9 @@ struct Traffic {
     Driver* find(int id);
     const Driver* find(int id) const;
     void render(Frame& frame) const;
-    // `pose` with its beacons at the frame's clock (vehicleModels.ts setBeacons) and its lamps at its hour.
-    static Pose emergencyLit(Pose pose, const Frame& frame);
+    // `pose` with its beacons at the frame's clock, changing sides every `flashMs` (vehicleModels.ts
+    // setBeacons with BEACON_FLASH_MS), and its lamps at its hour.
+    static Pose emergencyLit(Pose pose, const Frame& frame, float flashMs);
     // `waitsOn`, when given, gets the id of the car that sets the limit (0 for none, or people).
     float safeSpeed(const Pose& car, float speed, float nose, const Driver* me = nullptr,
                     const Guidance* pilot = nullptr, int* waitsOn = nullptr) const;

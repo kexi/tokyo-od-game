@@ -179,6 +179,8 @@ class Police {
     struct HitAndRun {
         int unit = 0;
         float startedAt = 0, sendAt = 0, closeFor = 0;
+        // The spots asked so far for a car to take over from a unit gone a long way round, one a step.
+        int asked = 0;
         Trace span;
     };
     // What follows a story's last panel (pursuitDirector.ts storyFor's onDone): the stop ended, then the
@@ -235,6 +237,9 @@ class Police {
                                  std::optional<int> layer = {});
     // Every unit and its car gone (logged police_off_duty with `reason`).
     void clear(Traffic& traffic, const char* reason);
+    // The API's clear and configure police=false: cleared, and a ひき逃げ chased until then is booked all the
+    // same (Game::flee has it so with no police): caught on the spot with the police off, else uncaught.
+    void callOff(Game& game);
     // A new survey numbered its roads afresh: every unit plans again from where it stands, to the street
     // it was heading for. A pursuit holds its stop check meanwhile (holdStop).
     void cityChanged(Traffic& traffic);
@@ -256,7 +261,8 @@ class Police {
     // ---- ひき逃げ (Emergency.cpp; emergency.ts startPursuit, updatePursuit, pursuitDirector.ts
     // hitAndRunArrest)
     void startHitAndRun(Game& game, const Trace& span);
-    // One step: the patrol car sent, near the driver for CATCH_S (the arrest) or IDENTIFIED_AFTER_MS gone
+    // One step: the patrol car sent (another nearer by road once its way has grown long), near the driver for
+    // CATCH_S (the arrest) or IDENTIFIED_AFTER_MS gone
     // (the arrest later); either closes the accident.
     void updateHitAndRun(Game& game, float dt);
     // The siren heard at `listener` from `source` heading `facing` at `speed`, `t` seconds into its sounding
@@ -374,6 +380,9 @@ class Police {
     static constexpr float chaseGoalStillM = .5f;
     // Seconds before the ひき逃げ's patrol car is tried again when no spot took it. The Mac's own.
     static constexpr float sendAgainS = 3;
+    // Seconds one sent has before another may take over from it, and what part of its way left the other's
+    // must come under (updateHitAndRun): at half, two about as far never take turns.
+    static constexpr float takeOverS = 5, takeOverPart = .5f;
     // And how long the queue behind the driver holds it before its officers walk the rest (updateHitAndRun).
     static constexpr float heldUpS = 5;
     // Metres of its own road a unit is sent along (placeNear, driveAlong): the Mac's, as the town's cars'
@@ -393,11 +402,13 @@ class Police {
     // A patrol of `kind` on one of SPAWN_TRIES spots; none when every spot was taken or had no route
     // (logged police_spawn_missed with the time the tries took).
     std::optional<int> spawnPatrol(const World& world, Kind kind);
-    // The ひき逃げ's patrol car, on a street the roads lead from to the player: of the first sendProbes ways
-    // on the streets from CHASE_FROM_M's distance on out to SPAWN.nearM, nearest first, the one with the
-    // shortest route; none when no spot is clear and has one (police_spawn_missed).
-    std::optional<int> sendAfter(const World& world);
-    // The Mac's own: each asks for a synchronous plan, the step's as a spawn's SPAWN_TRIES.
+    // The ひき逃げ's patrol car, on a street the roads lead from to the player: of `probes` ways on the
+    // streets from CHASE_FROM_M's distance on out to SPAWN.nearM, nearest first past the first `skip`, the
+    // one with the shortest route; none when no spot is clear and has one shorter than `under` m
+    // (police_spawn_missed).
+    std::optional<int> sendAfter(const World& world, float under, int skip, int probes);
+    // The Mac's own: each asks for a synchronous plan. Six at once took under 3 ms at the scene, but up to
+    // 19 ms for a driver gone down one-way streets, so a car taking over is asked for one a step.
     static constexpr int sendProbes = 6;
     // A street to patrol toward and the route there; false when none can be planned. `logged` false
     // leaves police_route to the caller (a spawn's candidate that may not come).
@@ -458,6 +469,9 @@ class Police {
     // The unit stands at the end of the nearest way the roads give to `goal`, short of it by more than
     // STOP_GAP_M and within LOST_M (updateChase says why it then counts as there).
     static bool asNearAsRoadsGo(const Unit& unit, const Traffic::Driver& body, Point goal, float gap);
+    // A patrol car sent after the driver with a way under `under` m and pursuing; the one before it goes back
+    // on patrol, or off the road where the player would not see it go. False when none can come.
+    bool sendChaser(Game& game, float under);
     // The ひき逃げ's record, caught by the patrol (0 when the rules are off).
     static int chargeHitAndRun(Game& game);
     void hitAndRunArrest(Game& game, bool later);

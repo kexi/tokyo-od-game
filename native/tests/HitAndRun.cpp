@@ -211,10 +211,14 @@ void checkFleeing(const Catalog& catalog) {
         require(game.police.hitAndRun && game.police.enforcing() && game.police.dealing() &&
                     game.notice == text::toast_hitAndRun,
                 "and the police are after the driver");
-        // No street of this road has a patrol's spot: named 90 s later all the same.
+        // No street of this road has a patrol's spot: named 90 s later all the same. The driver of an earlier
+        // getaway is not named meanwhile, whose story would end the day with the ひき逃げ never booked.
+        game.police.identify = Police::Identify{.left = 5};
         require(count(game, law::Kind::hitAndRun) == 0, "nothing is booked until the driver is caught");
         run(game, IDENTIFIED_AFTER_MS / 1000 - 5);
         require(game.police.hitAndRun.has_value(), "not before IDENTIFIED_AFTER_MS");
+        require(game.police.identify && game.police.identify->left == 5 && !game.police.story,
+                "and an identification waits for the chase to end");
         run(game, 6);
         require(!game.police.hitAndRun && !game.accident && game.police.story &&
                     game.police.story->kind == pursuit::StoryKind::laterArrest,
@@ -297,6 +301,21 @@ void checkFleeing(const Catalog& catalog) {
                     !game.police.hitAndRun,
                 "with no police on the road ひき逃げ is caught on the spot and nobody chases");
     }
+    // The police sent away (the API's) while they chase: the ひき逃げ is not forgotten with them.
+    for (const bool stays : {false, true}) {
+        Game game(catalog, city);
+        start(game, true);
+        strike(game);
+        game.keys.handbrake = true;
+        run(game, limitS + 1);
+        require(game.police.hitAndRun.has_value(), "the fixture: ひき逃げ");
+        game.police.enabled = stays;
+        game.police.callOff(game);
+        const auto* record = recordOf(game, law::Kind::hitAndRun);
+        const auto status = stays ? Ticket::Status::Uncaught : Ticket::Status::Caught;
+        require(!game.police.hitAndRun && count(game, law::Kind::hitAndRun) == 1 && record->status == status,
+                "called off, the ひき逃げ is booked: caught with the police off, else left uncaught");
+    }
 }
 
 // The patrol car on real streets (the bundled roads round the start).
@@ -325,11 +344,18 @@ void checkChaseOnStreets(const Catalog& catalog) {
         game.action(action);
     require(game.driver.car.p == before && !game.walking && !game.automatic && game.screen == Screen::Road,
             "取り締まり中: 復帰, getting out, 移動, タイトルへ and the autopilot are refused");
-    // It is no witness: what the driver does meanwhile starts no pursuit.
+    // It is no witness: what the driver does right before it is told as seen by nobody and kept for no case.
+    auto* chaser = Police::carOf(game.traffic, *game.police.unit(id));
+    const Pose there = chaser->pose;
+    chaser->pose.p = before - heading(game.driver.car.yaw) * 20;
+    chaser->pose.yaw = game.driver.car.yaw;
+    require(pursuit::sees(chaser->pose.p, chaser->pose.yaw, before, false), "the fixture: it sees the car");
     const int other = game.book(charge(law::Kind::signal), 0);
-    const int patrols =
-        int(std::ranges::count(game.police.units, Police::State::pursuing, &Police::Unit::state));
-    require(patrols == 1 || game.ticket(other), "the fixture: a violation meanwhile");
+    require(!game.police.chase && game.police.unit(id)->seen.empty() &&
+                game.ticket(other)->status == Ticket::Status::Uncaught &&
+                game.notice == text::fill(text::notify_uncaught, {{"label", game.ticket(other)->name}}),
+            "a violation the ひき逃げ's patrol car alone sees stays uncaught");
+    chaser->pose = there;
     require(runUntil(game, IDENTIFIED_AFTER_MS / 1000 + 1, [&] { return !game.police.hitAndRun; }),
             "the chase ends");
     require(game.police.story && game.police.story->kind == pursuit::StoryKind::arrest &&
@@ -344,6 +370,50 @@ void checkChaseOnStreets(const Catalog& catalog) {
     game.action(Action::Back);
     require(game.screen == Screen::Arrest && !game.arrestLater,
             "then the arrest screen, caught there and then");
+}
+
+// The driver goes on down one-way streets, and stops where the car sent at the scene has a long way round.
+void checkTakeOver(const Catalog& catalog) {
+    const City city(catalog, {}, {}, 780, 0);
+    const LogCapture log;
+    Game game(catalog, city);
+    start(game, true);
+    strike(game);
+    game.police.enabled = false;
+    // Carried along the streets at 65 km/h: no step is a jump.
+    const auto carry = [&](Point to) {
+        constexpr float mps = 65 / 3.6f;
+        while (distance(game.driver.car.p, to) > mps * dt) {
+            if (!game.accident->fled && distance(game.driver.car.p, game.accident->at) > LEAVE_DISTANCE - 5)
+                game.police.enabled = true;
+            const Point way = unit(to - game.driver.car.p);
+            game.driver.car.p = game.driver.car.p + way * (mps * dt);
+            game.driver.car.yaw = yawOf(way);
+            game.driver.speed = 0;
+            game.update(dt);
+        }
+    };
+    carry({187, 64});
+    require(game.accident->fled && game.police.hitAndRun && game.police.hitAndRun->unit,
+            "the fixture: left the scene, a patrol car sent");
+    const int first = game.police.hitAndRun->unit;
+    carry({213, 149});
+    game.keys.handbrake = true;
+    const float stoppedAt = game.seconds;
+    require(runUntil(game, 60, [&] { return !game.police.hitAndRun; }), "the chase ends");
+    require(game.police.story && game.police.story->kind == pursuit::StoryKind::arrest &&
+                game.seconds - stoppedAt < 45,
+            "stopped streets away, the driver is caught there, not named 90 s later");
+    const auto gone = log.rows("police_off_duty");
+    require(std::ranges::any_of(gone,
+                                [&](const Json& row) {
+                                    return row.value("reason", "") == "relieved" &&
+                                           row.value("unitId", 0) == first;
+                                }) &&
+                !game.police.unit(first),
+            "a patrol car nearer by road took over from the first, out of the driver's view");
+    require(std::ranges::count(game.police.units, Police::State::ticketing, &Police::Unit::state) == 1,
+            "and it alone has the driver");
 }
 
 void checkStopFirst(const Catalog& catalog) {
@@ -432,6 +502,47 @@ void checkApproach(const Catalog& catalog) {
             "with no street within WAY_IN.reachM a straight way (the Web's)");
 }
 
+// Someone struck past the end of a street, on either side of it: the vehicles come and the accident ends.
+void checkDeadEnd(const Catalog& catalog) {
+    const auto city = straightRoad();
+    for (const Point scene : {Point{2, 405}, {-2, 405}, {2, -405}, {-2, -405}, {-2, 399}, {2, -399}})
+        for (const float shorter : {0.f, POLICE_SHORT_M}) {
+            const auto path = approachPath(city.graph, scene, APPROACH_ambulance, 5 + shorter);
+            float metres = 0;
+            for (size_t i = 1; i < path.size(); ++i)
+                metres += distance(path[i - 1], path[i]);
+            require(metres > APPROACH_ambulance * .9f && distance(path.back(), scene) < 25 &&
+                        std::abs(path.front().x) < 6,
+                    "beyond a dead end the way in comes down the whole street");
+        }
+    for (const float side : {2.f, -2.f}) {
+        Game game(catalog, city);
+        start(game, false);
+        game.driver.car.p = {side, 402};
+        game.driver.car.yaw = 0;
+        strike(game);
+        require(game.accident && game.accident->at.z > 400, "the fixture: struck past the street's end");
+        game.keys.handbrake = true;
+        game.action(Action::Emergency);
+        game.action(Action::Police);
+        require(game.accident->ambulance.coming() && game.accident->police.coming(),
+                "both vehicles are on their way");
+        require(runUntil(game, 90, [&] { return !game.accident; }) &&
+                    game.notice == text::toast_incidentClosed,
+                "and they arrive, take the one hurt and close the accident");
+    }
+    // A street too short to drive in along: straight over, as where there is none.
+    City scrap;
+    Road road;
+    road.a = {0, 0};
+    road.b = {0, 6};
+    road.width = 6;
+    scrap.graph.build({road});
+    require(approachPath(scrap.graph, {0, 3}, 100, 0).size() == 2 &&
+                approachPath(scrap.graph, {0, 3}, 100, 0).front() == Point{50, 3},
+            "a scrap of a street gives the straight way");
+}
+
 void checkAmbulanceSiren() {
     using pursuit::ambulanceHz;
     require(ambulanceHz(0) == AMBULANCE_SIREN_highHz &&
@@ -463,10 +574,12 @@ void checkAmbulanceSiren() {
 void checkHitAndRun(const Catalog& catalog) {
     checkAmbulanceSiren();
     checkApproach(catalog);
+    checkDeadEnd(catalog);
     checkScene(catalog);
     checkRescue(catalog);
     checkUnreported(catalog);
     checkFleeing(catalog);
     checkStopFirst(catalog);
     checkChaseOnStreets(catalog);
+    checkTakeOver(catalog);
 }

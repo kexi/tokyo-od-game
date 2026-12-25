@@ -893,18 +893,18 @@ void Traffic::tick(const City& city, const Player& user, float seconds, float dt
         spawn(city, p, heading(random01(seed + 2) * 2 * pi), user, seed % 6 == 0 ? "taxi" : "traffic", 98);
     }
 }
-Pose Traffic::emergencyLit(Pose pose, const Frame& frame) {
+Pose Traffic::emergencyLit(Pose pose, const Frame& frame, float flashMs) {
     pose.lights.x = lampsLit(frame.hour, frame.rain);
-    // vehicleModels.ts setBeacons: the left half lit in the even BEACON_FLASH_MS slots, the right in the odd.
+    // vehicleModels.ts setBeacons: the left half lit in the even flashMs slots, the right in the odd.
     // Drive.metal reads the beacon as w's fours (4 left, 8 right) over the reversing lamp's w.
-    const bool leftLit = int(std::floor(frame.clock * 1000 / pursuit::rules::BEACON_FLASH_MS)) % 2 == 0;
+    const bool leftLit = int(std::floor(frame.clock * 1000 / flashMs)) % 2 == 0;
     pose.lights.w += leftLit ? 4.f : 8.f;
     return pose;
 }
 void Traffic::render(Frame& frame) const {
     for (const auto& agent : cars) {
         if (agent.beacons) {
-            frame.traffic.push_back(emergencyLit(agent.pose, frame));
+            frame.traffic.push_back(emergencyLit(agent.pose, frame, pursuit::rules::BEACON_FLASH_MS));
             continue;
         }
         frame.traffic.emplace_back(agent.pose).lights.x = lampsLit(frame.hour, frame.rain);

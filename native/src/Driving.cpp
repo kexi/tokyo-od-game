@@ -1972,7 +1972,8 @@ Frame Game::frame() const {
     if (accident)
         for (const auto* vehicle : {&accident->ambulance, &accident->police})
             if (vehicle->shown())
-                result.traffic.push_back(Traffic::emergencyLit(vehicle->pose, result));
+                result.traffic.push_back(
+                    Traffic::emergencyLit(vehicle->pose, result, pursuit::rules::RESPONDER_BLINK_MS));
     for (const auto& plan : city->entrances) {
         if (!plan.gate)
             continue;

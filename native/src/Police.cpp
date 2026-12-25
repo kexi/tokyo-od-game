@@ -412,7 +412,7 @@ std::optional<int> Police::spawnPatrol(const World& world, Kind kind) {
     return std::nullopt;
 }
 
-std::optional<int> Police::sendAfter(const World& world) {
+std::optional<int> Police::sendAfter(const World& world, float under, int skip, int probes) {
     // Why not spawnPatrol: its spot is drawn 250–450 m off and faces either way, and on one-way streets the
     // way to the driver was 2.7 km for 353 m, so one standing at the scene was never caught in the 90 s. The
     // Web's car drives straight from CHASE_FROM_M east and south, through whatever stands there.
@@ -427,7 +427,7 @@ std::optional<int> Police::sendAfter(const World& world) {
             streets.emplace_back(gap, mid);
     }
     std::ranges::stable_sort(streets, {}, &std::pair<float, Middle>::first);
-    int tries = 0;
+    int tries = 0, passed = 0;
     std::optional<Traffic::Driver> best;
     const auto probeAt = [&](const Middle& mid, int sign) {
         const auto& road = roads[size_t(mid.road)];
@@ -440,17 +440,18 @@ std::optional<int> Police::sendAfter(const World& world) {
         probe.pose.p = p;
         probe.pose.height = road.height(p) + road.pavementLift();
         probe.pose.yaw = yawOf(dir);
-        if (!clearAt(world, p, dir, probe))
+        const bool asked = !clearAt(world, p, dir, probe) || passed++ < skip;
+        if (asked)
             return;
         ++tries;
-        const bool shorter =
-            planTo(world, probe, goal) && (!best || probe.guide.route.length() < best->guide.route.length());
+        const float most = best ? best->guide.route.length() : under;
+        const bool shorter = planTo(world, probe, goal) && probe.guide.route.length() < most;
         if (shorter)
             best = std::move(probe);
     };
     for (const auto& [gap, mid] : streets)
         for (const int sign : {1, -1})
-            if (tries < sendProbes)
+            if (tries < probes)
                 probeAt(mid, sign);
     if (!best) {
         log("police_spawn_missed",
