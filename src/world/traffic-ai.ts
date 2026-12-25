@@ -446,6 +446,16 @@ export type CarPilot = {
 const ONCOMING_RIDER_KEEP = 0.2;
 /** Half the player's car's width (m; carBody.ts CAR_HALF.x), and the robotaxi's (the same body). */
 const PLAYER_HALF_WIDTH = 0.92;
+/** The player's car near a traffic car is taken in by its body as well (playerAcross): half its length, */
+const PLAYER_HALF_LENGTH = 2.15;
+/**
+ * looked for over this much of the car's own way (m), with this much room beside it (m). Why not
+ * 0.3 m: a bus stood at its stop for good behind the player's car it cleared by 0.23 m.
+ */
+const PLAYER_ACROSS_M = 14;
+const PLAYER_ACROSS_KEEP = 0.2;
+/** and this much where its way turns (m): round a corner its body cuts inside its middle's way. */
+const PLAYER_ACROSS_TURN_KEEP = 0.5;
 
 /**
  * A car turning right yields to what comes the other way into the junction (第37条, rightTurnWait):
@@ -2500,9 +2510,12 @@ export class TrafficAI {
     // stood face to face 0.5 m apart for good (104 s) when the band took it in.
     const isPlayerFleeing = (along: Vector3) => ps > c.speed + 2 && pf.dot(along) > 0.8;
     const isPlayerMeeting = isRider && isComingAt(pf);
-    const playerAhead = isPlayerMeeting
+    const playerSeen = isPlayerMeeting
       ? consider(player, ownHalfWidth + PLAYER_HALF_WIDTH + ONCOMING_RIDER_KEEP, isPlayerFleeing, 0, ownLine)
       : consider(player, 2.2, isPlayerFleeing, 0, lane, beyond > 0 && pf.dot(dir) < -0.5);
+    const across = isRider || !isPlaced ? null : this.playerAcross(graph, c, player, pf, isPlayerFleeing);
+    if (across !== null) gap = Math.min(gap, across);
+    const playerAhead = playerSeen === null ? across : Math.min(playerSeen, across ?? Infinity);
     gap = Math.min(gap, this.rightTurnWait(graph, c), this.turnInWait(graph, c));
     gap = Math.min(gap, this.entryWait(graph, c, player, pf, ps));
     if (!isRider) gap = Math.min(gap, this.riderYieldWait(graph, c), this.singleFileWait(graph, c, reach));
@@ -3169,6 +3182,46 @@ export class TrafficAI {
       cum.push(done);
     }
     return { points, cum, selfAt: 0 };
+  }
+
+  /**
+   * How far on along the way the car's body goes (drivePath) the player's car lies across it, as the
+   * distance to a sedan's centre (the look's gap), or null where it does not within PLAYER_ACROSS_M.
+   * Why (西新宿 35.6908,139.6817, 2026-12): the look takes the player's car in by its centre, within 2.2 m
+   * of the lane's line. Standing aslant, working its way out from the kerb, its nose lay across the way of a
+   * car coming round out of the side street with its centre 3–4 m off that line, and the car first saw it 3 m
+   * off, or drove into it. Why not for the traffic's own cars: they keep to their lanes, where the centre tells.
+   */
+  private playerAcross(
+    graph: RoadGraph,
+    c: AiCar,
+    player: Vector3,
+    pf: Vector3,
+    isFleeing: (along: Vector3) => boolean,
+  ): number | null {
+    const own = c.object.position;
+    const isNear = Math.hypot(player.x - own.x, player.z - own.z) < PLAYER_ACROSS_M + PLAYER_HALF_LENGTH;
+    const isSameLevel = Math.abs(player.y - (c.ground + 0.86)) < 3.5;
+    if (!isNear || !isSameLevel || isFleeing(this.forwardOf(c.yaw))) return null;
+    const { points, cum } = this.drivePath(graph, c, PLAYER_ACROSS_M);
+    const half = c.vehicle ? c.vehicle.width / 2 : 0.92;
+    const heading = this.forwardOf(c.yaw).clone();
+    for (const [n, p] of points.entries()) {
+      // Beside or under it already: standing would not help, and it is not ahead.
+      if (cum[n] <= c.half) continue;
+      const q = points[n - 1];
+      const turned = (p.x - q.x) * heading.z - (p.z - q.z) * heading.x;
+      const isTurning = Math.abs(turned) > 0.17 * Math.hypot(p.x - q.x, p.z - q.z);
+      const width = half + (isTurning ? PLAYER_ACROSS_TURN_KEEP : PLAYER_ACROSS_KEEP);
+      const dx = p.x - player.x;
+      const dz = p.z - player.z;
+      const along = Math.max(0, Math.abs(dx * pf.x + dz * pf.z) - PLAYER_HALF_LENGTH);
+      const beside = Math.max(0, Math.abs(dx * pf.z - dz * pf.x) - PLAYER_HALF_WIDTH);
+      // The half width counts ahead as well as beside: taken off again, so that one straight ahead is as
+      // far as the look's own reading of its centre has it (it stopped 1 m shorter in the 4.3 m streets).
+      if (Math.hypot(along, beside) < width) return cum[n] + width + 2.25;
+    }
+    return null;
   }
 
   /**
