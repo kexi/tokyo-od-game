@@ -6,9 +6,10 @@
     <meta name="theme-color" content="#0b1320" />
     <meta
       name="description"
-      content="東京都のオープンデータと PLATEAU 3D 都市モデルで 23 区を、道路交通法と東京都の条例を守って走る 3D ドライブ探索ゲーム"
+      data-i18n-content="app.description"
+      content="東京駅の赤レンガ駅舎を眺めながら、雪の丸の内をドライブ。東京都のオープンデータとPLATEAUの3D都市モデルで描いた東京23区を、信号や制限速度を守って走るゲームです。WebGPU対応ブラウザで遊べます。"
     />
-    <title>法令厳守 TOKYO OPEN DRIVE</title>
+    <title>法令厳守 TOKYO OPEN DRIVE｜東京23区を走る3Dドライブゲーム</title>
     <!-- Tab / home-screen icons (scripts/textures/favicon.py). Vite adds the base path at build. -->
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="icon" type="image/png" href="/icon-192.png" sizes="192x192" />
@@ -17,10 +18,10 @@
     <!-- Open Graph / X (Twitter) card. Absolute URLs: crawlers do not resolve relative ones. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="法令厳守 TOKYO OPEN DRIVE" />
-    <meta property="og:title" content="法令厳守 TOKYO OPEN DRIVE" />
+    <meta property="og:title" content="法令厳守 TOKYO OPEN DRIVE｜東京23区を走る3Dドライブゲーム" />
     <meta
       property="og:description"
-      content="東京都のオープンデータと PLATEAU 3D 都市モデルで 23 区を、道路交通法と東京都の条例を守って走る 3D ドライブ探索ゲーム。標識・信号・規制速度は JARTIC 交通規制情報に基づきます。"
+      content="東京駅の赤レンガ駅舎を眺めながら、雪の丸の内をドライブ。東京都のオープンデータとPLATEAUの3D都市モデルで描いた東京23区を、信号や制限速度を守って走るゲームです。WebGPU対応ブラウザで遊べます。"
     />
     <meta property="og:url" content="https://kexi.github.io/tokyo-od-game/" />
     <meta property="og:image" content="https://kexi.github.io/tokyo-od-game/og.png" />
@@ -33,16 +34,29 @@
     />
     <meta property="og:locale" content="ja_JP" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="法令厳守 TOKYO OPEN DRIVE" />
+    <meta name="twitter:title" content="法令厳守 TOKYO OPEN DRIVE｜東京23区を走る3Dドライブゲーム" />
     <meta
       name="twitter:description"
-      content="東京都のオープンデータと PLATEAU 3D 都市モデルで 23 区を、道路交通法と東京都の条例を守って走る 3D ドライブ探索ゲーム。標識・信号・規制速度は JARTIC 交通規制情報に基づきます。"
+      content="東京駅の赤レンガ駅舎を眺めながら、雪の丸の内をドライブ。東京都のオープンデータとPLATEAUの3D都市モデルで描いた東京23区を、信号や制限速度を守って走るゲームです。WebGPU対応ブラウザで遊べます。"
     />
     <meta name="twitter:image" content="https://kexi.github.io/tokyo-od-game/og.png" />
     <meta
       name="twitter:image:alt"
       content="雨の夜、運転席からフロントガラス越しに見る東京駅。法令厳守 TOKYO OPEN DRIVE の題字。"
     />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "VideoGame",
+        "name": "法令厳守 TOKYO OPEN DRIVE",
+        "url": "https://kexi.github.io/tokyo-od-game/",
+        "image": "https://kexi.github.io/tokyo-od-game/og.png",
+        "description": "東京駅の赤レンガ駅舎を眺めながら、雪の丸の内をドライブ。東京都のオープンデータとPLATEAUの3D都市モデルで描いた東京23区を、信号や制限速度を守って走るゲームです。WebGPU対応ブラウザで遊べます。",
+        "inLanguage": ["ja", "en", "zh-Hans"],
+        "gamePlatform": "Web browser",
+        "softwareRequirements": "WebGPU"
+      }
+    </script>
     <link rel="stylesheet" href="./src/style.css" />
     <link rel="stylesheet" href="./src/social.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />

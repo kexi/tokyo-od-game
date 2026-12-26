@@ -5,7 +5,9 @@ import type { Messages } from "./ja";
  * English titles (Road Traffic Act), toolbar labels short enough for the 120 px buttons.
  */
 export const en: Messages = {
-  "app.title": "Law-Abiding TOKYO OPEN DRIVE",
+  "app.title": "Law-Abiding TOKYO OPEN DRIVE | Drive through Tokyo’s 23 wards in 3D",
+  "app.description":
+    "Drive past Tokyo Station in the snow, obey traffic lights and speed limits, and explore all 23 wards in a WebGPU browser. Built with Tokyo open data and PLATEAU 3D city models.",
   "title.badge": "LAW-ABIDING",
   "title.tagline":
     "Drive Tokyo's 23 wards by the letter of the law — built from Tokyo open data × PLATEAU 3D city models",

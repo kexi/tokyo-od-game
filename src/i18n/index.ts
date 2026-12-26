@@ -30,6 +30,7 @@ const FALLBACK: Record<Locale, readonly Locale[]> = { ja: ["ja"], en: ["en", "ja
 const BCP47: Record<Locale, string> = { ja: "ja", en: "en", zh: "zh-Hans" };
 /** data-i18n-<x> → the attribute it fills. */
 const ATTRIBUTES = [
+  ["data-i18n-content", "content"],
   ["data-i18n-title", "title"],
   ["data-i18n-placeholder", "placeholder"],
   ["data-i18n-aria-label", "aria-label"],
@@ -118,7 +119,7 @@ export function onLocaleChange(fn: (locale: Locale) => void): () => void {
 
 /**
  * Translate what `root` marks: data-i18n (the text — only on elements without child elements,
- * it replaces them), data-i18n-title / -placeholder / -aria-label (those attributes), and the
+ * it replaces them), data-i18n-content / -title / -placeholder / -aria-label (those attributes), and the
  * elements given to bindText.
  */
 export function applyI18n(root: ParentNode = document): void {

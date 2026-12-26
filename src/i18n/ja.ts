@@ -9,7 +9,9 @@
  */
 export const ja = {
   // タイトル画面
-  "app.title": "法令厳守 TOKYO OPEN DRIVE",
+  "app.title": "法令厳守 TOKYO OPEN DRIVE｜東京23区を走る3Dドライブゲーム",
+  "app.description":
+    "東京駅の赤レンガ駅舎を眺めながら、雪の丸の内をドライブ。東京都のオープンデータとPLATEAUの3D都市モデルで描いた東京23区を、信号や制限速度を守って走るゲームです。WebGPU対応ブラウザで遊べます。",
   "title.badge": "法令厳守",
   "title.tagline": "東京都オープンデータ × PLATEAU 3D 都市モデルで 23 区を走る",
   "title.startPlace": "スタート地点",
