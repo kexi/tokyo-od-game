@@ -5,9 +5,10 @@ import { OFFICER_KG, RIDER_KG } from "../physics/masses";
 import { Vehicle, type DriveInput } from "../physics/vehicle";
 import { createVehicle, setBeacons, type VehicleInstance } from "./vehicleModels";
 import type { SingleFileUser } from "../world/singleFile";
-import type { RoadGraph, Segment } from "../world/roads";
+import { SURFACE_GATE, type RoadGraph, type Segment } from "../world/roads";
 import { laneCentreOffset } from "../world/laneChange";
 import { AutoDriver, type DriveWorld } from "./autoDriver";
+import { patrolRoadAhead } from "./patrolRoad";
 import type { ViolationRecord } from "./traffic";
 import { isPatrolStreet } from "../world/roadClass";
 import { retireObject } from "../render/retire";
@@ -38,7 +39,7 @@ export const PATROL_LABEL: Record<PatrolKind, string> = {
 const UNMARKED_TAIL_MS = 6000;
 export type PatrolEvent = "pursuit" | "callout" | "ticket" | "lost" | null;
 
-const SIGHT = 70; // m: how far an officer in the car notices a violation ahead
+const SIGHT = 100; // m: how far an officer in the car notices a violation ahead on a clear road
 const SIGHT_NEAR = 25; // m: noticed in any direction (mirrors, side windows)
 const FIELD_DEG = 75; // half the field of view ahead the officers watch beyond SIGHT_NEAR
 const FIELD = Math.cos((FIELD_DEG * Math.PI) / 180);
@@ -54,15 +55,19 @@ export const CHASE_REPLAN = { everyMs: 2000, closingM: 15 } as const;
 const CLOSING_MOVED_M = 2;
 /** A way that ends farther than this (m) from the car stops short of it: the car stands off the roads. */
 const CLOSING_SHORT_M = 25;
+/** Look along the same street for the next plan's interval; never guess through a junction. */
+const LEAD = { minSpeed: 5, maxM: 45, endMargin: 2, alignment: 0.85 } as const;
 
 /** Units on patrol around the player at most, the first one due this long (ms) into the drive and the next every PATROL_EVERY_MS. */
 export const MAX_PATROLS = 3;
-export const PATROL_FIRST_MS = 15000;
-export const PATROL_EVERY_MS = 12000;
+export const PATROL_FIRST_MS = 7000;
+export const PATROL_EVERY_MS = 10000;
+/** Keep some units on side streets and others passing along the same corridor as the driver. */
+export const ONCOMING_SHARE = 0.6;
 /** The draw (0–1) under which a new unit is a パトカー, else under which a 白バイ, else a 覆面パトカー. */
 export const PATROL_KIND_AT = { patrol: 0.5, shirobai: 0.8 } as const;
 /** A unit not dealing with the player goes off duty this far (m) from them. */
-export const OFF_DUTY_M = 1100;
+export const OFF_DUTY_M = 800;
 /**
  * A unit sent off after a stop still within LINGER_NEAR_M of the player LINGER_AFTER_MS later goes off
  * duty once out of view, or after LINGER_MAX_MS whatever (main.ts updatePolice).
@@ -134,6 +139,8 @@ export class PolicePatrol {
   releasedAt: number | null = null;
   /** Where the last way of a pursuit was planned to. */
   private readonly chaseGoal = new Vector3(Infinity, 0, 0);
+  private nextPlanAt = -Infinity;
+  private ledTarget = false;
   /** No next street is looked for before this (the game's clock, ms). */
   private cruiseAgainAt = -Infinity;
   /** A newly placed car with no legal route goes off duty after the asynchronous reply. */
@@ -203,7 +210,29 @@ export class PolicePatrol {
   }
 
   /** Put the patrol on a street 250–450 m from `near`, cruising. */
-  spawn(graph: RoadGraph, world: DriveWorld, near: Vector3): boolean {
+  spawn(graph: RoadGraph, world: DriveWorld, near: Vector3, forward?: Vector3): boolean {
+    if (forward) {
+      const spot = patrolRoadAhead(
+        graph,
+        near,
+        forward,
+        {
+          min: SPAWN.nearM + Math.random() * 100,
+          max: SPAWN.farM,
+          width: SPAWN.widthM,
+          before: SPAWN.lengthM / 2,
+          after: SPAWN.lengthM / 2,
+          oncoming: true,
+        },
+        world,
+      );
+      const isOncoming = spot && spot.pos.distanceTo(near) > SPAWN.nearM;
+      if (isOncoming) {
+        this.enterLane(spot.seg, spot.pos, spot.along.negate());
+        // The original point on this street, never a moving target while on patrol.
+        return this.cruise(world, near, near.clone());
+      }
+    }
     const streets = graph.segments.filter((seg) => {
       const isTooSmall = seg.line.width < SPAWN.widthM || seg.length < SPAWN.lengthM;
       if (!isPatrolStreet(seg.line) || isTooSmall || seg.closed) return false;
@@ -214,7 +243,11 @@ export class PolicePatrol {
     if (!seg) return false;
     const dir: 1 | -1 = seg.oneway !== 0 ? (seg.oneway as 1 | -1) : Math.random() < 0.5 ? 1 : -1;
     const { pos, dir: d } = graph.sample(seg, seg.length / 2);
-    const travel = d.multiplyScalar(dir);
+    this.enterLane(seg, pos, d.multiplyScalar(dir));
+    return this.cruise(world, near);
+  }
+
+  private enterLane(seg: Segment, pos: Vector3, travel: Vector3): void {
     // The left lane's centre (laneChange.ts), not a quarter of the GSI 幅員 (which may hold the pavement).
     const at = pos.add(new Vector3(travel.z, 0, -travel.x).multiplyScalar(laneCentreOffset(seg, 0)));
     at.y = (this.groundAt(at.x, at.z) ?? at.y) + CAR_RIDE_HEIGHT;
@@ -222,20 +255,20 @@ export class PolicePatrol {
     this.car.teleport(at, Math.atan2(travel.x, travel.z));
     this.car.syncVisuals();
     this.driver.place(at, Math.atan2(travel.x, travel.z));
-    return this.cruise(world, near);
   }
 
   /** Whether the officers would notice something happening at `p`. */
-  sees(p: Vector3): boolean {
+  sees(p: Vector3, sight?: (from: Vector3, to: Vector3) => boolean): boolean {
     if (this.state === "ticketing") return false;
     const here = this.car.position();
     const dx = p.x - here.x;
     const dz = p.z - here.z;
     const d = Math.hypot(dx, dz);
-    if (d < SIGHT_NEAR) return true;
-    if (d > SIGHT) return false;
+    const isBeyond = d > SIGHT || Math.abs(p.y - here.y) > SURFACE_GATE + 0.08 * d;
+    if (isBeyond) return false;
     const yaw = this.car.yaw();
-    return (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / d > FIELD;
+    const inView = d < SIGHT_NEAR || dx * Math.sin(yaw) + dz * Math.cos(yaw) > FIELD * d;
+    return inView && (sight?.(here, p) ?? true);
   }
 
   /** A violation it saw: chase the car (an unmarked car tails it quietly first). */
@@ -243,6 +276,7 @@ export class PolicePatrol {
     this.seen.push(record);
     if (this.state === "pursuing") return null;
     this.driver.cancelPlanning();
+    this.nextPlanAt = -Infinity;
     this.state = "pursuing";
     this.stoppedFor = 0;
     this.releasedAt = null;
@@ -269,6 +303,7 @@ export class PolicePatrol {
    */
   join(target: Vector3): void {
     this.driver.cancelPlanning();
+    this.nextPlanAt = -Infinity;
     this.state = "pursuing";
     this.managed = true;
     this.releasedAt = null;
@@ -325,6 +360,29 @@ export class PolicePatrol {
     this.car.dispose();
   }
 
+  /**
+   * A moving car's last position would be a destination to brake to a standstill at.
+   * Lead it only along the last leg that both cars are following, up to its end.
+   */
+  private chaseAim(world: DriveWorld, goal: Vector3, speed: number): Vector3 {
+    const step = this.driver.route?.steps.at(-1);
+    const canLead = step && speed > LEAD.minSpeed && Number.isFinite(this.nextPlanAt);
+    if (!canLead) return goal;
+    const { seg, dir } = step;
+    const on = world.graph.nearestOn(seg, goal);
+    const isOnLeg = on.dist <= seg.line.width / 2;
+    if (!isOnLeg) return goal;
+    const movement = goal.clone().sub(this.chaseGoal).setY(0);
+    const along = world.graph.sample(seg, on.s).dir.multiplyScalar(dir);
+    const isFollowing =
+      movement.length() > CLOSING_MOVED_M && movement.normalize().dot(along) >= LEAD.alignment;
+    if (!isFollowing) return goal;
+    const room = (dir === 1 ? seg.length - on.s : on.s) - LEAD.endMargin;
+    const lead = Math.min(room, LEAD.maxM, (speed * CHASE_REPLAN.everyMs) / 1000);
+    const hasRoom = lead > CLOSING_MOVED_M;
+    return hasRoom ? world.graph.sample(seg, on.s + dir * lead).pos.setY(goal.y) : goal;
+  }
+
   update(
     dt: number,
     world: DriveWorld,
@@ -341,7 +399,7 @@ export class PolicePatrol {
     if (this.state === "pursuing") {
       // Follow the car: re-plan toward it as it moves (a managed unit toward where it was seen).
       const goal = this.managed && this.target ? this.target : player.position;
-      const drive = { ...world, isEmergency: true };
+      const drive = { ...world, isEmergency: now >= this.lightsAt };
       // Within 15 m of the route's end it is planned again at once, on the page, as the car moves on:
       // each new route is that short again. Why not ask the worker there too: the car holds the brake
       // until a reply, the next frame asks again, and it stood 15 m short of the car it chased, posting
@@ -354,13 +412,17 @@ export class PolicePatrol {
       const isShort = isNearEnd && route.points.at(-1)!.distanceTo(goal) > CLOSING_SHORT_M;
       const isClosingIn = isNearEnd && !isShort;
       const hasMoved = this.chaseGoal.distanceTo(goal) > CLOSING_MOVED_M;
-      const isDue = !this.driver.planning && (!route || now % CHASE_REPLAN.everyMs < dt * 1000);
+      const hasSlowed = this.ledTarget && player.speed <= LEAD.minSpeed;
+      const isDue = !this.driver.planning && (now >= this.nextPlanAt || hasSlowed);
       const hasPlanner = world.planner !== undefined;
-      const isPlanning = isClosingIn ? hasMoved : isDue;
+      const isPlanning = isClosingIn ? hasMoved || hasSlowed : isDue;
       if (isPlanning) {
+        const aim = drive.isEmergency ? this.chaseAim(world, goal, player.speed) : goal;
+        this.ledTarget = aim !== goal;
+        this.nextPlanAt = now + CHASE_REPLAN.everyMs;
         this.chaseGoal.copy(goal);
-        if (isClosingIn || !hasPlanner) this.driver.plan(drive, goal);
-        else void this.driver.planAsync(drive, goal);
+        if (isClosingIn || !hasPlanner) this.driver.plan(drive, aim);
+        else void this.driver.planAsync(drive, aim);
       }
       // Why not let the tail run on under a story: pursuitDirector.begin refuses the pursuit it ends in, and
       // after an identification no stop's end comes to send the unit off. It stayed on the car with its
@@ -401,7 +463,7 @@ export class PolicePatrol {
     }
     this.car.setCoasting(!ground.hasCollider);
     const pose = { position: this.car.position(), yaw: this.car.yaw(), speed: this.car.forwardSpeed() };
-    const drive = { ...world, isEmergency: isPursuing };
+    const drive = { ...world, isEmergency: this.state === "pursuing" && now >= this.lightsAt };
     const { input, gaveUp } = this.driver.update(dt, drive, pose);
     // Given up on its way (stuck after every go, or blocked for good): somewhere else, after a pause, as
     // the robotaxi starts again. Why: it held its brake where it was for good, and the traffic and the
@@ -434,7 +496,7 @@ export class PolicePatrol {
   }
 
   /** A random street 300–900 m away to patrol toward. */
-  private cruise(world: DriveWorld, near: Vector3): boolean {
+  private nextStreet(world: DriveWorld, near: Vector3): Vector3 | null {
     const graph = world.graph;
     const here = this.car.position();
     const streets = graph.segments.filter((seg) => {
@@ -444,8 +506,12 @@ export class PolicePatrol {
       return d > CRUISE.nearM && d < CRUISE.farM && p.distanceTo(near) < CRUISE.reachM;
     });
     const seg = streets[Math.floor(Math.random() * streets.length)];
-    if (!seg) return false;
-    this.cruiseTarget = graph.sample(seg, seg.length / 2).pos.clone();
+    return seg ? graph.sample(seg, seg.length / 2).pos : null;
+  }
+
+  private cruise(world: DriveWorld, near: Vector3, target = this.nextStreet(world, near)): boolean {
+    if (!target) return false;
+    this.cruiseTarget = target;
     const hasPlanner = world.planner !== undefined;
     if (hasPlanner) {
       this.routeUnavailable = false;

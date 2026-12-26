@@ -92,7 +92,7 @@ function build(
     if (!(mesh instanceof InstancedMesh)) throw new Error("no instanced mesh");
     return mesh;
   };
-  return { scene, world, control, meshOf, graph, side, crossingPos: regs.crossings[0].pos };
+  return { scene, world, control, meshOf, graph, regs, side, crossingPos: regs.crossings[0].pos };
 }
 
 const OFF = new Color(LAMP_COLOURS.off);
@@ -132,6 +132,45 @@ function driverCamera(ap: Approach): PerspectiveCamera {
   camera.updateMatrixWorld();
   return camera;
 }
+
+describe("driving across a road tile boundary", () => {
+  it("keeps poles, lit lenses and their phases on screen across every frame of a network change", () => {
+    const { scene, world, control, meshOf, graph, regs } = build();
+    try {
+      const heads = meshOf(kit.head[0].material);
+      const lenses = meshOf(kit.lens);
+      const pedestrian = meshOf(kit.pedStop);
+      const poles = world.colliders.len();
+      const lit = () => Array.from({ length: lenses.count }, (_, i) => isLit(lenses, i));
+      const initial = lit();
+      const check = () => {
+        for (const mesh of [heads, lenses, pedestrian]) {
+          expect(mesh.parent === scene && mesh.visible).toBe(true);
+          expect(mesh.count).toBeGreaterThan(0);
+        }
+        expect(lit().filter(Boolean)).toHaveLength(4);
+        expect(world.colliders.len()).toBeGreaterThanOrEqual(poles);
+      };
+      const steps = control.setNetwork(graph, regs);
+      // The game also builds parking and kerbs before it can start the model generator.
+      check();
+      for (let i = 0; i <= CYCLE; i++) {
+        control.update(i);
+        check();
+        if (i === CYCLE / 2) expect(lit()).not.toEqual(initial);
+      }
+      for (const _ of steps) check();
+      check();
+      expect(world.colliders.len()).toBe(poles);
+      expect(world.bodies.len()).toBe(1);
+      control.rebuild(null, null);
+      expect(scene.children).toHaveLength(0);
+      expect(world.bodies.len()).toBe(0);
+    } finally {
+      world.free();
+    }
+  });
+});
 
 describe("施行令第3条 in the run-time placement, projected to a driver's view", () => {
   it("lights, for every approach, the right-hand lamp of its head in red, the middle in yellow, the left in green (横型は右から赤・黄・青)", () => {

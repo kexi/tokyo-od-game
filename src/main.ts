@@ -273,6 +273,7 @@ import {
   LINGER,
   MAX_PATROLS,
   OFF_DUTY_M,
+  ONCOMING_SHARE,
   PATROL_EVERY_MS,
   PATROL_FIRST_MS,
   PolicePatrol,
@@ -2896,6 +2897,7 @@ async function main(): Promise<void> {
           if (expressway) anchorStage("expressway", () => expressway.setFrame(next));
           roadSurface.reanchor(m);
           roadAreaSurface.reanchor(m);
+          control.reanchor(m, q);
           signs.reanchor(m, q);
           deckPlates?.reanchor(m, q);
           expresswaySigns?.reanchor();
@@ -6328,16 +6330,18 @@ async function main(): Promise<void> {
       } else if (pursuitDirector.witness(booked)) {
         // The units on the car (or the helicopter over it) see it: the line names the article.
         notify("caught", () => formatViolation(booked));
-      } else if (patrols.some((u) => u.sees(carPos))) {
-        // The unit already on the car takes it; otherwise the first that saw it.
-        const unit = police?.sees(carPos) ? police : (patrols.find((u) => u.sees(carPos)) ?? null);
-        if (unit) {
-          police = unit;
-          if (unit.witness(booked) === "pursuit") startPursuit();
-          notify("caught", () => i18n.t(SEEN_BY_KEY[unit.kind], { label: violationName(booked.label) }));
-        }
       } else {
-        notify("violation", () => i18n.t("notify.uncaught", { label: violationName(booked.label) }));
+        // The unit already on the car takes it; otherwise the first that saw it.
+        const unit = police?.sees(carPos, lineOfSight)
+          ? police
+          : patrols.find((u) => u !== police && u.sees(carPos, lineOfSight));
+        if (!unit) {
+          notify("violation", () => i18n.t("notify.uncaught", { label: violationName(booked.label) }));
+          return;
+        }
+        police = unit;
+        if (unit.witness(booked) === "pursuit") startPursuit();
+        notify("caught", () => i18n.t(SEEN_BY_KEY[unit.kind], { label: violationName(booked.label) }));
       }
     });
     // Bystanders and dashcams nearby: someone may film it and post it, a few seconds from now.
@@ -6684,7 +6688,8 @@ async function main(): Promise<void> {
     if (!tw || !roadGraph) return;
     const focus = focusPos();
     if (patrols.length < MAX_PATROLS && now > policeDueAt) {
-      spawnPatrol(patrolKind(), focus);
+      const alongStreet = mode === "car" && Math.random() < ONCOMING_SHARE;
+      spawnPatrol(patrolKind(), focus, alongStreet ? headingVector(vehicle.quaternion()) : undefined);
       policeDueAt = now + PATROL_EVERY_MS;
     }
     // Out of the area: it goes off duty here and another comes by later. A unit sent off after a
@@ -6818,13 +6823,15 @@ async function main(): Promise<void> {
     return !(taxi && isNear(taxi.position));
   };
   /** A unit of `kind` on a street 250–450 m from `near`, on a clear spot (a few tries), or null. */
-  const spawnPatrol = (kind: PatrolKind, near: Vector3): PolicePatrol | null => {
+  const spawnPatrol = (kind: PatrolKind, near: Vector3, forward?: Vector3): PolicePatrol | null => {
     const tw = taxiWorld();
     if (!tw || !roadGraph) return null;
     for (let attempt = 0; attempt < SPAWN_TRIES; attempt++) {
       const unit = new PolicePatrol(scene, world, (x, z) => groundY(x, z), gameNow, kind);
       // Disposed in the same frame, before the physics steps, when the spot is taken.
-      const isPlaced = unit.spawn(roadGraph, tw, near) && isSpotClear(unit.position, SPAWN_CLEAR_M, unit);
+      const isPlaced =
+        unit.spawn(roadGraph, tw, near, attempt === 0 ? forward : undefined) &&
+        isSpotClear(unit.position, SPAWN_CLEAR_M, unit);
       if (isPlaced) {
         patrols.push(unit);
         return unit;
@@ -6875,7 +6882,7 @@ async function main(): Promise<void> {
     graph: () => roadGraph,
     driveWorld: () => taxiWorld(),
     units: () => patrols,
-    spawnUnit: (kind, near) => spawnPatrol(kind, near),
+    spawnUnit: spawnPatrol,
     isClear: (p, radius, except) => isSpotClear(p, radius, except),
     stopPost: (phase) => {
       const at = env.now().getTime();

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { VEHICLE_HEAD } from "./heads";
 
 /**
  * How a signal head is held up (取付). The game uses `arm` (車両用, hung over the lane) and
@@ -40,3 +41,15 @@ export const PED_POLE_MOUNT = SignalMountSchema.parse({
 
 /** The mounts by the name a head's `mount` gives (src/signals/heads.ts). */
 export const SIGNAL_MOUNTS: Record<"arm" | "pole", SignalMount> = { arm: ARM_MOUNT, pole: PED_POLE_MOUNT };
+
+/**
+ * Fraction along the arm from the pole towards the head, or null to mount above it.
+ * Arm length alone overstates the gap on a skew arm. Leave room for the housing and
+ * the extra overlap a driver sees up to 30° off the approach axis (八重洲中央口前).
+ */
+export function namePlateFraction(acrossM: number, alongM: number, widthM: number): number | null {
+  const usable = Math.abs(acrossM) - Math.abs(alongM) * Math.tan(Math.PI / 6);
+  const clearance = (VEHICLE_HEAD.housing.wM * ARM_MOUNT.drawScale) / 2 + 0.3;
+  const fits = usable > clearance + widthM + 0.4;
+  return fits ? 1 - (clearance + widthM / 2) / usable : null;
+}

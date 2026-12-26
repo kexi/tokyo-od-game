@@ -4,7 +4,14 @@ import { isLaneChangeBanned, laneOfOffset, laneWidth } from "../world/laneChange
 import rules from "../physics/vehicleRules.json";
 import type { CrosswalkWalker } from "../world/crosswalkYield";
 import type { LaneUse, TurnRule } from "../world/regulations";
-import { laneOffset, leftOf, speedLimit, type RoadGraph, type Segment } from "../world/roads";
+import {
+  CENTRE_LINE_WIDTH_M,
+  laneOffset,
+  leftOf,
+  speedLimit,
+  type RoadGraph,
+  type Segment,
+} from "../world/roads";
 import type { GameClock } from "../world/ruleTime";
 import {
   headingIn,
@@ -192,6 +199,8 @@ export type DriveWorld = {
 };
 
 const ACCEL = 1.8; // m/s², gentle for passengers
+/** Game tuning for a lit pursuit on an open main road. Narrow streets and 30 zones keep their pace. */
+const PURSUIT = { accel: 3, extraKmh: 25, maxKmh: 80, minLimit: 40 } as const;
 /**
  * Not getting going (pressOn) for CLIMB_AFTER_S: so much more accelerator each second, at most (shares of
  * the pedal). On the level ACCEL has the car going before that, so it pulls off as gently as ever; and
@@ -1131,7 +1140,8 @@ export class AutoDriver {
     this.feelSlope(world, route);
     const remaining = route.length - this.at;
     const isAtEnd = remaining < 1;
-    const cruise = isAtEnd ? 0 : this.cruise(route);
+    const inPursuit = world.isEmergency === true;
+    const cruise = isAtEnd ? 0 : this.cruise(route, inPursuit);
     // Ease to a stop at the kerb at the end of the route.
     let want = Math.min(cruise, Math.sqrt(2 * this.eased(BRAKE * 0.6) * Math.max(0, remaining - 0.5)));
     want = Math.min(want, this.lookAtWalls(route, world, dt));
@@ -1171,7 +1181,7 @@ export class AutoDriver {
     if (isMovedOff || block <= MOVE_OFF_CLEAR_M || this.frontGap <= MOVE_OFF_CLEAR_M) this.moveOff = 0;
     if (isMovedOff) this.hasSignalledOff = false;
     this.pressOn(want, dt);
-    const input = this.pedals(want, steer);
+    const input = this.pedals(want, steer, inPursuit ? PURSUIT.accel : ACCEL);
     if (this.gaveUp) return out(HOLD);
     // Pressing on and not moving (a wall, a kerb, a pole, a car it did not know of): back off.
     if (this.watch.update(dt, this.position, isPushing(input))) {
@@ -1250,7 +1260,7 @@ export class AutoDriver {
   }
 
   /** Accelerator or brake toward the wanted speed; at a standstill, hold the brake. */
-  private pedals(want: number, steer: number): DriveInput {
+  private pedals(want: number, steer: number, acceleration = ACCEL): DriveInput {
     const v = this.speed;
     if (want < 0.15 && v < 0.8) return { ...HOLD, steer };
     const err = want - v;
@@ -1259,8 +1269,8 @@ export class AutoDriver {
     const holding = Math.min(1, Math.max(0, -err / 0.5)) * (this.pullHere / rules.brakeCar);
     if (err > -0.5) {
       if (holding > 0) return { throttle: 0, brake: holding, steer, handbrake: false, brakeOnly: true };
-      // Capped at a gentle ACCEL (m·a / engine force on top of the drag).
-      const cap = DRAG_THROTTLE * v + (ACCEL * 1250) / 5200;
+      // m·a / engine force on top of the drag.
+      const cap = DRAG_THROTTLE * v + (acceleration * 1250) / 5200;
       const level = Math.min(cap, Math.max(0, DRAG_THROTTLE * want + 0.28 * err));
       const throttle = Math.min(1, level + this.climb);
       return { throttle, brake: 0, steer, handbrake: false, brakeOnly: true };
@@ -1270,10 +1280,14 @@ export class AutoDriver {
   }
 
   /** Speed to aim for on this stretch: the limit, less for the next turn. */
-  private cruise(route: Route): number {
+  private cruise(route: Route, inPursuit: boolean): number {
     const k = this.stepIndex(route);
     const seg = route.steps[k].seg;
-    let v = Math.max(5, speedLimit(seg) / 3.6 - 1.5);
+    const limit = speedLimit(seg);
+    const canClose = inPursuit && limit >= PURSUIT.minLimit && seg.line.width >= CENTRE_LINE_WIDTH_M;
+    let v = canClose
+      ? Math.min(limit + PURSUIT.extraKmh, PURSUIT.maxKmh) / 3.6
+      : Math.max(5, limit / 3.6 - 1.5);
     // At turn speed (徐行, 第34条) where each turn's curve starts, and through it; along a bend of
     // the street no faster than its radius allows.
     for (const c of route.corners) {

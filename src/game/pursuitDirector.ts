@@ -5,7 +5,7 @@ import { lawRef, violationName } from "../i18n/law";
 import { inJapanese } from "../i18n/reverse";
 import { log, newSpan, type Span } from "../log";
 import type { RoadGraph } from "../world/roads";
-import { leftOf } from "../world/roads";
+import { leftOf, SURFACE_GATE } from "../world/roads";
 import { carriagewayWidth } from "../world/laneChange";
 import { storyPanels, StoryPlayer, type StoryFacts, type StoryKind } from "./arrestStory";
 import type { DriveWorld } from "./autoDriver";
@@ -17,6 +17,8 @@ import {
   calloutKey,
   isCaught,
   LOST_M,
+  STOP_GAP_M,
+  STOPPED_KMH,
   PursuitEscalation,
   type PursuitEnd,
   type PursuitStage,
@@ -61,7 +63,7 @@ import {
   type ViolationRecord,
   violationSpan,
 } from "./traffic";
-import { allowsRoadsideStop, isOnGround } from "../world/roadClass";
+import { patrolRoadAhead } from "./patrolRoad";
 
 /**
  * Runs the pursuit and what follows it, between the world (main.ts, through PursuitHost) and the
@@ -97,7 +99,7 @@ export type PursuitHost = {
   driveWorld(): DriveWorld | null;
   units(): readonly PolicePatrol[];
   /** A unit of `kind` put on a street 200–450 m from `near` (null when none could be). */
-  spawnUnit(kind: PatrolKind, near: Vector3): PolicePatrol | null;
+  spawnUnit(kind: PatrolKind, near: Vector3, forward?: Vector3): PolicePatrol | null;
   /**
    * Nothing within `radius` m of `p` that a car put there would land on: the other police units
    * (not `except`), the traffic, the player's car.
@@ -168,6 +170,7 @@ type Chase = {
   lastSeen: Vector3;
   heliSees: boolean;
   heliCheckAt: number;
+  checkpointAt: number;
   /** A unit is within LOST_M or the helicopter sees the car: what the car does now is seen. */
   inSight: boolean;
   /** A 第67条 stop: the unit saw the car driven while the licence is suspended. */
@@ -281,12 +284,7 @@ const RADIO_ACK_UNITS = [12, 7] as const;
 const RADIO_CLEAR_MS = { caught: 6000, lost: 8000 } as const;
 /** How often (ms) the pursuit asks whether the helicopter on station sees the car. */
 const HELI_SIGHT_MS = 500;
-/**
- * The way setCheckpoint walks the streets: a deck within `deckReach` m under the car puts no 検問 up;
- * the street to start from within `streetReach` m; exits narrower than `minWidth` m left out; at most
- * `steps` streets; set up `past` m beyond CHECKPOINT_AHEAD.min, kept `endMargin` m from either end of
- * its street; and the half the car drives in at least `minHalf` m wide.
- */
+/** native/PursuitRules.cmake reads the numeric route limits for the Mac street walker. */
 const CHECKPOINT_ROUTE = {
   deckReach: 15,
   streetReach: 40,
@@ -296,6 +294,15 @@ const CHECKPOINT_ROUTE = {
   endMargin: 8,
   minHalf: 2.5,
 } as const;
+const CHECKPOINT_SEARCH = {
+  ...CHECKPOINT_AHEAD,
+  width: 5.5,
+  before: 31,
+  after: CHECKPOINT_ROUTE.endMargin,
+  oncoming: false,
+} as const;
+/** Try a new street once off a deck, or after the driver has left the old post well behind. */
+const CHECKPOINT_RETRY_S = { unavailable: 8, deployed: 30 } as const;
 /** debug flee(): seconds the stop check waits, so the stages show even with the car standing. */
 export const DEBUG_HOLD_S = 12;
 /** Traffic and people within this many metres of the car count as put in danger by a fleeing driver. */
@@ -359,6 +366,7 @@ export class PursuitDirector {
       lastSeen: p.position.clone(),
       heliSees: false,
       heliCheckAt: 0,
+      checkpointAt: Infinity,
       inSight: true,
       article67: unit.seen.some((r) => r.kind === "unlicensed"),
       ignoredBooked: false,
@@ -548,7 +556,11 @@ export class PursuitDirector {
     const units = [...c.units];
     const distances = units.map((u) => u.position.distanceTo(p.position));
     const nearest = distances.length ? Math.min(...distances) : Infinity;
-    const close = distances.filter((d) => d < BOXED_RANGE_M).length;
+    const isStanding = Math.abs(p.speedKmh) < STOPPED_KMH;
+    const contact = isStanding
+      ? distances.filter((d, k) => d < STOP_GAP_M && this.canReach(units[k], p.position))
+      : [];
+    const close = contact.filter((d) => d < BOXED_RANGE_M).length;
     // The helicopter keeps the car in sight unless buildings or a deck come between (checked twice a second).
     if (now - c.heliCheckAt > HELI_SIGHT_MS) {
       c.heliCheckAt = now;
@@ -559,14 +571,19 @@ export class PursuitDirector {
     c.inSight = isSeen;
     if (isSeen) c.lastSeen.copy(p.position);
     for (const u of units) u.target = c.lastSeen;
+    const atCheckpoint =
+      this.host.scene.checkpoint.contains(p.position) &&
+      Math.abs(p.position.y - (this.host.groundAt(p.position.x, p.position.z) ?? p.position.y)) <
+        SURFACE_GATE;
     const events = c.esc.update({
       dt,
       speedKmh: p.speedKmh,
       throttle: p.throttle,
       nearestUnit: nearest,
+      canStop: contact.length > 0,
       unitsClose: close,
       heliSees: c.heliSees,
-      atCheckpoint: this.host.scene.checkpoint.contains(p.position),
+      atCheckpoint,
       sinceCrash: (now - this.lastCrashAt) / 1000,
     });
     c.conduct.observe(dt, {
@@ -585,6 +602,8 @@ export class PursuitDirector {
         return;
       }
     }
+    const retry = isSeen && !isStanding && c.esc.elapsed >= c.checkpointAt;
+    if (retry) this.deployCheckpoint(c, p);
     this.updateGuide(p.speedKmh);
     this.updateRadio(c, now);
     if (now - c.navAt > 1000) {
@@ -601,10 +620,26 @@ export class PursuitDirector {
     }
   }
 
+  /** The officer must be able to get to the car. A unit under a viaduct can be just metres away. */
+  private canReach(unit: PolicePatrol, p: Vector3): boolean {
+    const blocked = Math.abs(unit.position.y - p.y) > SURFACE_GATE || !this.host.sight(unit.position, p);
+    if (blocked) return false;
+    const graph = this.host.graph();
+    const a = graph?.nearest(unit.position, STOP_GAP_M)?.seg;
+    const b = graph?.nearest(p, STOP_GAP_M)?.seg;
+    // Two parallel streets can be within calling distance through a gap between buildings.
+    // Permit a stop around a junction shared by both, but not across a separate street.
+    const sameStreet = !a || !b || a === b;
+    if (sameStreet) return true;
+    return a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to;
+  }
+
   /** Driving at the 検問's officer (pursuitLaw.isDrivingAtOfficer): 公務執行妨害, once. */
   private checkOfficer(c: Chase, p: ReturnType<PursuitHost["player"]>): void {
     const officer = this.host.scene.checkpoint.officerPosition();
     if (!officer || c.officerCharged) return;
+    const isOtherLevel = Math.abs(officer.y - p.position.y) > SURFACE_GATE;
+    if (isOtherLevel) return;
     const to = officer.clone().sub(p.position).setY(0);
     const distance = to.length();
     const headingDot = distance > 0 ? to.normalize().dot(p.forward) : 1;
@@ -630,7 +665,7 @@ export class PursuitDirector {
     const place = this.host.place();
     if (stage === 2) {
       for (const kind of BACKUP_KINDS.slice(0, MANHUNT_UNITS)) {
-        const u = this.host.spawnUnit(kind, p.position);
+        const u = this.host.spawnUnit(kind, c.lastSeen, kind === "shirobai" ? p.forward : undefined);
         if (!u) continue;
         u.seen.push(...c.lead.seen);
         u.join(c.lastSeen);
@@ -646,13 +681,11 @@ export class PursuitDirector {
     } else if (stage === 3) {
       const ground = this.host.groundAt(p.position.x, p.position.z) ?? p.position.y;
       this.host.scene.heli.enter(p.position, p.forward, ground);
-      const isSet = this.setCheckpoint(p.position, p.forward);
       c.radio.push({ key: "radio.heli" });
-      if (isSet) c.radio.push({ key: "radio.checkpoint" });
       this.host.notify("police", () => i18n.t("notify.heli"));
-      if (isSet) this.host.notify("police", () => i18n.t("notify.checkpoint"));
       this.host.social("heli");
-      if (isSet) this.host.social("checkpoint");
+      c.checkpointAt = c.esc.elapsed;
+      if (c.inSight) this.deployCheckpoint(c, p);
       c.posted = this.host.social("chasePost", 3) || c.posted;
       const ward = place.split(" ")[0] ?? "";
       this.host.tv({
@@ -663,79 +696,45 @@ export class PursuitDirector {
     log("pursuit_stage", { stage }, c.span);
   }
 
-  /**
-   * The 検問 on the likely route: walk the road graph forward from the car along the way it is
-   * going, keeping as straight as the streets allow, and set it up 220–420 m ahead.
-   */
-  private setCheckpoint(from: Vector3, forward: Vector3): boolean {
+  /** Mark a real approach, leaving room for the sign and the whole cone taper on that street. */
+  private deployCheckpoint(c: Chase, p: ReturnType<PursuitHost["player"]>): void {
+    c.checkpointAt = c.esc.elapsed + CHECKPOINT_RETRY_S.unavailable;
+    const post = this.host.scene.checkpoint;
+    const isNearby = post.active && post.carSpot().at.distanceTo(p.position) < LOST_M;
+    if (isNearby) return;
     const graph = this.host.graph();
-    if (!graph) return false;
-    // Up on the expressway there is no street ahead to set it on (nearest would answer the street
-    // under the viaduct): none until the car comes down.
-    const R = CHECKPOINT_ROUTE;
-    const isOnDeck = graph.nearestOnSurface(from, R.deckReach, (s) => !isOnGround(s.line)) !== null;
-    if (isOnDeck) return false;
-    const hit = graph.nearest(from, R.streetReach, (s) => allowsRoadsideStop(s.line));
-    if (!hit) return false;
-    let seg = hit.seg;
-    let dir: 1 | -1 = hit.dir.dot(forward) >= 0 ? 1 : -1;
-    let travelled = dir === 1 ? seg.length - hit.s : hit.s;
-    for (let guard = 0; guard < R.steps; guard++) {
-      const node = dir === 1 ? seg.to : seg.from;
-      const into = graph.sample(seg, dir === 1 ? seg.length : 0).dir.multiplyScalar(dir);
-      const exits = graph
-        .exits(node, seg.id)
-        .filter((x) => allowsRoadsideStop(x.line) && x.line.width >= R.minWidth && !x.closed);
-      if (exits.length === 0) return false;
-      // The straightest way on.
-      const scored = exits.map((x) => {
-        const out = x.from === node ? 1 : -1;
-        const d = graph.sample(x, out === 1 ? 0 : x.length).dir.multiplyScalar(out);
-        return { x, out: out as 1 | -1, score: d.dot(into) };
-      });
-      scored.sort((a, b) => b.score - a.score);
-      const best = scored[0];
-      if (!best) return false;
-      seg = best.x;
-      dir = best.out;
-      const isFar = travelled + seg.length >= CHECKPOINT_AHEAD.min;
-      if (isFar) {
-        const past = CHECKPOINT_AHEAD.min - travelled + R.past;
-        const want = Math.min(seg.length - R.endMargin, Math.max(R.endMargin, past));
-        const s = dir === 1 ? want : seg.length - want;
-        const sample = graph.sample(seg, s);
-        const along = sample.dir.clone().multiplyScalar(dir);
-        // The half the car drives in: from the centreline to the left kerb on a two-way street,
-        // the whole width (from its right edge) on a one-way one.
-        const isOneWay = seg.oneway !== 0;
-        const carriageway = carriagewayWidth(seg);
-        const travelHalf = isOneWay ? carriageway : carriageway / 2;
-        const centre = isOneWay
-          ? sample.pos.clone().add(leftOf(along, -carriageway / 2))
-          : sample.pos.clone();
-        this.host.scene.checkpoint.place(
-          centre,
-          along,
-          Math.max(R.minHalf, travelHalf),
-          this.host.month(),
-          (x, z) => this.host.groundAt(x, z),
-        );
-        // The patrol car across the lane is a real unit (it can be hit; it holds with its lights on).
-        const spot = this.host.scene.checkpoint.carSpot();
-        const isFree = this.host.isClear(spot.at, SPOT_CLEAR_M);
-        const u = isFree ? this.host.spawnUnit("patrol", spot.at) : null;
-        if (u) {
-          u.placeAt(spot.at, spot.yaw);
-          u.managed = true;
-          this.chase?.units.add(u);
-        }
-        log("pursuit_checkpoint", { aheadM: Math.round(travelled + want) }, this.chase?.span);
-        return true;
-      }
-      travelled += seg.length;
-      if (travelled > CHECKPOINT_AHEAD.max) return false;
+    if (!graph) return;
+    const world = this.host.driveWorld();
+    const spot = patrolRoadAhead(graph, p.position, p.forward, CHECKPOINT_SEARCH, world);
+    if (!spot) return;
+    const { seg, pos, along, ahead } = spot;
+    const width = carriagewayWidth(seg);
+    const oneWay = seg.oneway !== 0;
+    const travelHalf = oneWay ? width : width / 2;
+    const centre = oneWay ? pos.add(leftOf(along, -width / 2)) : pos;
+    const isTooNarrow = travelHalf < CHECKPOINT_ROUTE.minHalf;
+    if (isTooNarrow) return;
+    // Only the unit across the carriageway holds during a pursuit. Let it drive away rather
+    // than teleporting it with the post or leaving it across the road indefinitely.
+    const previous = [...c.units].find((u) => u.state === "ticketing");
+    if (previous) {
+      previous.giveUp(world, p.position);
+      c.units.delete(previous);
     }
-    return false;
+    post.place(centre, along, travelHalf, this.host.month(), (x, z) => this.host.groundAt(x, z));
+    const car = post.carSpot();
+    const isFree = this.host.isClear(car.at, SPOT_CLEAR_M);
+    const unit = isFree ? this.host.spawnUnit("patrol", car.at) : null;
+    if (unit) {
+      unit.placeAt(car.at, car.yaw);
+      unit.managed = true;
+      c.units.add(unit);
+    }
+    c.checkpointAt = c.esc.elapsed + CHECKPOINT_RETRY_S.deployed;
+    c.radio.push({ key: "radio.checkpoint" });
+    this.host.notify("police", () => i18n.t("notify.checkpoint"));
+    this.host.social("checkpoint");
+    log("pursuit_checkpoint", { aheadM: Math.round(ahead) }, c.span);
   }
 
   private updateGuide(kmh: number): void {
@@ -846,7 +845,7 @@ export class PursuitDirector {
     const units = [...c.units].toSorted(
       (a, b) => a.position.distanceTo(p.position) - b.position.distanceTo(p.position),
     );
-    const unit = units[0] ?? c.lead;
+    const unit = units.find((u) => this.canReach(u, p.position)) ?? units[0] ?? c.lead;
     // Behind the car on the first clear spot; none clear: it stops where it is.
     const spot = BEHIND_M.map((d) => p.position.clone().addScaledVector(p.forward, -d)).find((at) =>
       this.host.isClear(at, SPOT_CLEAR_M, unit),

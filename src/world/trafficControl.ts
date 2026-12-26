@@ -4,6 +4,8 @@ import {
   CanvasTexture,
   Color,
   type InstancedMesh,
+  type Matrix4,
+  type Quaternion,
   type BufferGeometry,
   type Material,
   Mesh,
@@ -16,6 +18,7 @@ import {
 import { RoadInstances } from "./roadInstances";
 import { FrameWork } from "../game/frameWork";
 import { RoadPlates } from "./roadPlates";
+import { reanchorBody } from "../physics/reanchor";
 import { PROP_GROUPS } from "../physics/groups";
 import type { AppliedRegulations, Crossing, StopLine } from "./regulations";
 import { signalKit, type Part } from "./signalModels";
@@ -34,7 +37,7 @@ import {
   type ArrowDirection,
   type LampColour,
 } from "../signals/heads";
-import { SIGNAL_MOUNTS } from "../signals/mounts";
+import { namePlateFraction, SIGNAL_MOUNTS } from "../signals/mounts";
 import { PED_HEAD_CLEAR, PED_NEAR_POLE, SIGNAL_POLE_KERB } from "../signs/mountAssumptions";
 import {
   groupsOf,
@@ -142,9 +145,7 @@ export type Approach = {
 
 /**
  * One signal controller: its junction nodes, its 現示表 and the step it shows now. `step` is a cache
- * refreshed by TrafficControl.update for the controllers of the current network only: an Approach
- * kept from before a rebuild (streetLights.ts holds approaches between its own rebuilds) points at
- * a controller that is no longer updated, so its lamps and permits stay frozen until it is replaced.
+ * refreshed while either the active network or a lamp still on screen refers to the controller.
  */
 type Controller = {
   id: number;
@@ -303,6 +304,19 @@ type ButtonBox = {
   controller: Controller;
   /** The walkers it calls (a 単路 crossing's run has one walk, so any group calls it). */
   walkers: GroupId;
+};
+
+/** Segment IDs can be reused by the incoming roads before their signal heads have been built. */
+type DrawnSignals = {
+  controllers: Controller[];
+  lamps: InstancedMesh;
+  lampOwners: { approach: Approach; colour: LightState }[];
+  arrows: InstancedMesh | null;
+  arrowOwners: { approach: Approach; dir: ArrowDirection }[];
+  ped: { stop: InstancedMesh; go: InstancedMesh };
+  crossings: Approach[];
+  wait: InstancedMesh | null;
+  buttons: ButtonBox[];
 };
 const UP = new Vector3(0, 1, 0);
 
@@ -485,16 +499,11 @@ export class TrafficControl {
   private meshes: InstancedMesh[] = [];
   private readonly instances = new RoadInstances();
   private controllers: Controller[] = [];
-  private lamps: InstancedMesh | null = null;
-  private lampOwners: { approach: Approach; colour: LightState }[] = [];
-  private arrowLamps: InstancedMesh | null = null;
-  private arrowOwners: { approach: Approach; dir: ArrowDirection }[] = [];
-  private pedLamps: { stop: InstancedMesh; go: InstancedMesh } | null = null;
+  private drawn: DrawnSignals | null = null;
   private pedOwners: PedHead[] = [];
   private buttons: ButtonBox[] = [];
   /** The records with an OSM traffic_signals:sound tag, for the crosswalks' 音響式 (buildModels). */
   private soundRecords: TaggedSignal[] = [];
-  private waitLamps: InstancedMesh | null = null;
   /**
    * Every controller's run by its key (`x:` and a hash of a 単路 crossing's OSM nodes' lon/lat, `j:`
    * and the smallest node hash of a junction), kept across rebuilds: a walk under way must not snap
@@ -565,7 +574,8 @@ export class TrafficControl {
     regs: AppliedRegulations | null,
     records: readonly SignalRecord[] = [],
   ): Generator<void | boolean> {
-    this.clear(true);
+    const replacing = graph !== null && regs !== null;
+    this.resetNetwork(true, replacing);
     if (!graph || !regs) {
       this.instances.end();
       this.platePool.end();
@@ -621,35 +631,36 @@ export class TrafficControl {
       if (!replay) this.advanceRun(c, seconds);
       this.refresh(c, seconds);
     }
-    const lamps = this.lamps;
-    if (!lamps) return;
+    const shown = this.drawn;
+    if (!shown) return;
+    // The outgoing lights can span a phase boundary while parking and kerbs are built.
+    // Read the shared schedule, but advance each run only on its active road network.
+    const replacing = shown.controllers !== this.controllers;
+    if (replacing) for (const c of shown.controllers) this.refresh(c, seconds);
+    const { lamps, arrows, ped, wait } = shown;
     const blinkOn = Math.floor(seconds * 2) % 2 === 0;
-    this.lampOwners.forEach(({ approach, colour }, i) => {
+    shown.lampOwners.forEach(({ approach, colour }, i) => {
       const lamp = LAMP_OF[this.state(approach)];
       const isLit = lamp.colour === colour && (!lamp.isFlashing || blinkOn);
       lamps.setColorAt(i, isLit ? LAMP_ON[colour] : LAMP_OFF);
     });
     if (lamps.instanceColor) lamps.instanceColor.needsUpdate = true;
-    const arrows = this.arrowLamps;
     if (arrows) {
-      this.arrowOwners.forEach(({ approach, dir }, i) => {
+      shown.arrowOwners.forEach(({ approach, dir }, i) => {
         const isLit = approach.controller?.step.arrows[approach.group]?.includes(dir) ?? false;
         arrows.setColorAt(i, isLit ? LAMP_ON.green : LAMP_OFF);
       });
       if (arrows.instanceColor) arrows.instanceColor.needsUpdate = true;
     }
-    const ped = this.pedLamps;
-    if (!ped) return;
-    this.pedOwners.forEach(({ seg, near }, i) => {
-      const light = this.pedLight(seg, near) ?? "stop";
+    shown.crossings.forEach((approach, i) => {
+      const light = this.walkLight(approach) ?? "stop";
       ped.stop.setColorAt(i, light === "stop" ? PED_ON.stop : LAMP_OFF);
       const isGo = light === "go" || (light === "flash" && blinkOn);
       ped.go.setColorAt(i, isGo ? PED_ON.go : LAMP_OFF);
     });
     for (const m of [ped.stop, ped.go]) if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    const wait = this.waitLamps;
     if (!wait) return;
-    this.buttons.forEach(({ controller, walkers }, i) => {
+    shown.buttons.forEach(({ controller, walkers }, i) => {
       const isWaiting = controller.run.isWaiting(walkers, seconds);
       wait.setColorAt(i, isWaiting ? WAIT_ON : LAMP_OFF);
     });
@@ -744,7 +755,10 @@ export class TrafficControl {
    * nobody should start across.
    */
   pedLight(seg: Segment, near: Vector3): PedLight | null {
-    const best = this.governing(seg, near);
+    return this.walkLight(this.governing(seg, near));
+  }
+
+  private walkLight(best: Approach | null): PedLight | null {
     if (!best?.controller) return null;
     const walkers = best.controller.walkersAcross.get(best.group);
     return walkers === undefined ? "stop" : (best.controller.step.ped[walkers] ?? "stop");
@@ -924,10 +938,19 @@ export class TrafficControl {
     return new Set(junctions.map((a) => a.controller?.id)).size;
   }
 
+  reanchor(matrix: Matrix4, rotation: Quaternion): void {
+    this.instances.reanchor(matrix);
+    for (const plate of this.plates) plate.applyMatrix4(matrix);
+    if (this.body) reanchorBody(this.body, matrix, rotation);
+    if (this.leavingBody) reanchorBody(this.leavingBody, matrix, rotation);
+  }
+
   clear(reuse = false): void {
-    this.clearModels(reuse);
-    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
-    this.leavingBody = null;
+    this.resetNetwork(reuse, false);
+  }
+
+  private resetNetwork(reuse: boolean, keepDrawn: boolean): void {
+    this.clearModels(reuse, keepDrawn);
     this.controllers = [];
     this.approaches = [];
     this.bySegment.clear();
@@ -945,21 +968,21 @@ export class TrafficControl {
     // Geometry and materials belong to the shared signal kit: only the instances go.
     if (!isKeepingDrawn) for (const m of this.meshes) this.scene.remove(m);
     this.meshes = [];
-    this.lamps = null;
-    this.lampOwners = [];
-    this.arrowLamps = null;
-    this.arrowOwners = [];
-    this.pedLamps = null;
+    if (!isKeepingDrawn) this.drawn = null;
     this.pedOwners = [];
     this.signalPoles = [];
     this.standingPoles = [];
     this.poleOf.clear();
     this.crosswalkMouths = CrosswalkMouths.none;
     this.buttons = [];
-    this.waitLamps = null;
     if (!isKeepingDrawn) for (const p of this.plates) this.scene.remove(p);
     this.plates = [];
-    if (this.body && isKeepingDrawn) this.leavingBody = this.body;
+    if (!isKeepingDrawn && this.leavingBody) {
+      this.world.removeRigidBody(this.leavingBody);
+      this.leavingBody = null;
+    }
+    const keepBody = isKeepingDrawn && !this.leavingBody;
+    if (this.body && keepBody) this.leavingBody = this.body;
     else if (this.body) this.world.removeRigidBody(this.body);
     this.body = null;
   }
@@ -1524,7 +1547,13 @@ export class TrafficControl {
 
   private *buildModels(graph: RoadGraph, crossings: Crossing[]): Generator<void | boolean> {
     const kit = signalKit();
-    if (!kit) return;
+    if (!kit) {
+      this.drawn = null;
+      return;
+    }
+    const lampOwners: DrawnSignals["lampOwners"] = [];
+    const arrowOwners: DrawnSignals["arrowOwners"] = [];
+    const walks: Approach[] = [];
     const signals = this.approaches.filter((a) => a.kind === "signal");
     const ground = (p: Vector3) => this.groundAt(p.x, p.z) ?? 0;
     const kerb = this.kerb;
@@ -1658,11 +1687,11 @@ export class TrafficControl {
         o.updateMatrix();
         if (isArrow(lamp)) {
           arrowLamps.push(o.matrix.clone());
-          this.arrowOwners.push({ approach: ap, dir: arrowDirection(lamp) });
+          arrowOwners.push({ approach: ap, dir: arrowDirection(lamp) });
           continue;
         }
         lamps.push(o.matrix.clone());
-        this.lampOwners.push({ approach: ap, colour: lamp });
+        lampOwners.push({ approach: ap, colour: lamp });
       }
     }
 
@@ -1675,8 +1704,8 @@ export class TrafficControl {
     const waitLamps: Object3D["matrix"][] = [];
     for (const c of crossings) {
       yield;
-      if (this.pedLight(c.seg, c.pos) === null) continue;
       const governing = this.governing(c.seg, c.pos);
+      if (!governing?.controller) continue;
       const controller = governing?.controller ?? null;
       const sounds = this.soundsAt(c.pos, controller, sound);
       const isScramble = controller !== null && diagonalOf(controller.day) !== null;
@@ -1743,6 +1772,7 @@ export class TrafficControl {
           o.updateMatrix();
           list.push(o.matrix.clone());
         }
+        walks.push(governing);
         this.pedOwners.push({
           seg: c.seg,
           near: c.pos,
@@ -1810,7 +1840,7 @@ export class TrafficControl {
       o.updateMatrix();
       return o.matrix.clone();
     });
-    this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed());
+    this.body = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setEnabled(false));
     const decks = new DeckOverhead(graph);
     for (const { pos, height } of poles) {
       yield;
@@ -1830,38 +1860,35 @@ export class TrafficControl {
       );
     }
 
+    if (this.leavingBody) this.world.removeRigidBody(this.leavingBody);
+    this.leavingBody = null;
+    this.body.setEnabled(true);
     yield* this.instancedPart(kit.pole, poleMatrices, true);
     yield* this.instancedPart(kit.arm, arms, true);
     yield* this.instancedPart(kit.head, heads, true);
     // Only when a plan here has an arrow: no empty meshes (and no extra pipeline) elsewhere.
     if (arrowHeads.length > 0) yield* this.instancedPart(kit.headRightArrow, arrowHeads, true);
     yield* this.instancedPart(kit.pedHead, pedHeads, true);
-    const lampMesh = this.instanced(kit.lamp, kit.lens, lamps, false);
-    for (let i = 0; i < lamps.length; i++) lampMesh.setColorAt(i, LAMP_OFF);
-    this.lamps = lampMesh;
-    if (arrowLamps.length > 0) {
-      const arrowMesh = this.instanced(kit.arrowLamp, kit.lens, arrowLamps, false);
-      for (let i = 0; i < arrowLamps.length; i++) arrowMesh.setColorAt(i, LAMP_OFF);
-      this.arrowLamps = arrowMesh;
-    }
-    // Lit as now before the frame is drawn: made unlit, every light went dark for a frame (the
-    // Mac, each re-placing of the poles: main.ts replacePoles).
-    this.update(this.time, true);
-    yield true;
-    const stop = this.instanced(kit.pedLamp, kit.pedStop, pedStops, false);
-    const go = this.instanced(kit.pedLamp, kit.pedGo, pedGos, false);
-    for (let i = 0; i < pedStops.length; i++) {
-      stop.setColorAt(i, LAMP_OFF);
-      go.setColorAt(i, LAMP_OFF);
-    }
-    this.pedLamps = { stop, go };
-    this.update(this.time, true);
-    yield true;
-    if (boxes.length === 0) return;
-    yield* this.instancedPart(kit.buttonBox, boxes, true);
-    const wait = this.instanced(kit.waitLamp, kit.waitLens, waitLamps, false);
-    for (let i = 0; i < waitLamps.length; i++) wait.setColorAt(i, LAMP_OFF);
-    this.waitLamps = wait;
+    const hasButtons = boxes.length > 0;
+    if (hasButtons) yield* this.instancedPart(kit.buttonBox, boxes, true);
+
+    // Pool.take reuses live buffers. Install all the new lens positions, owners and colours
+    // without yielding so no frame can draw one junction's lights on another junction's heads.
+    this.drawn = {
+      controllers: this.controllers,
+      lamps: this.instanced(kit.lamp, kit.lens, lamps, false),
+      lampOwners,
+      arrows: arrowLamps.length ? this.instanced(kit.arrowLamp, kit.lens, arrowLamps, false) : null,
+      arrowOwners,
+      ped: {
+        stop: this.instanced(kit.pedLamp, kit.pedStop, pedStops, false),
+        go: this.instanced(kit.pedLamp, kit.pedGo, pedGos, false),
+      },
+      crossings: walks,
+      wait: hasButtons ? this.instanced(kit.waitLamp, kit.waitLens, waitLamps, false) : null,
+      buttons: this.buttons,
+    };
+    this.instances.end();
     this.update(this.time, true);
     yield true;
   }
@@ -1910,19 +1937,19 @@ export class TrafficControl {
       const base = this.poleOf.get(ap) ?? ap.headBase.clone().add(leftOf(ap.travel, half + POLE_KERB));
       const head = ap.head;
       const toHead = head.clone().sub(base).setY(0);
-      const armLen = toHead.length();
       const { name, en } = best;
       const plate = this.platePool.take(`${name}\n${en}`, () => namePlate(name, en));
       const width = (plate.geometry as BoxGeometry).parameters.width;
-      // Between the pole and the head when the arm is long enough, else above the head.
-      const room = armLen - (0.58 * HEAD_SCALE + 0.3);
+      const fraction = namePlateFraction(toHead.dot(leftOf(ap.travel, 1)), toHead.dot(ap.travel), width);
       const g = this.groundAt(base.x, base.z) ?? 0;
       const yaw = Math.atan2(-ap.travel.x, -ap.travel.z);
-      if (room > width + 0.4) {
-        const at = base.clone().addScaledVector(toHead.normalize(), room - width / 2);
+      const fitsBeside = fraction !== null;
+      if (fitsBeside) {
+        const at = base.clone().addScaledVector(toHead, fraction);
         plate.position.set(at.x, g + SIGNAL_HEIGHT + 0.05, at.z);
       } else {
-        plate.position.set(head.x, g + SIGNAL_HEIGHT + 0.95, head.z);
+        const halfHeight = (plate.geometry as BoxGeometry).parameters.height / 2;
+        plate.position.set(head.x, g + SIGNAL_HEIGHT + HEAD_HANG * HEAD_SCALE + halfHeight, head.z);
       }
       plate.rotation.y = yaw;
       this.scene.add(plate);

@@ -2,7 +2,7 @@ import RAPIER from "@dimforge/rapier3d-compat";
 import { Group, Object3D, Quaternion, Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
-import type { DriveWorld } from "../src/game/autoDriver";
+import { AutoDriver, type DriveWorld } from "../src/game/autoDriver";
 import { gameStep } from "../src/game/frameClock";
 import { decideSanction } from "../src/game/sanctions";
 import { PolicePatrol } from "../src/game/policePatrol";
@@ -90,10 +90,14 @@ class FakeScene {
   };
   readonly checkpoint = {
     active: false,
+    at: new Vector3(),
     update: () => undefined,
-    contains: () => false,
-    place: () => (this.checkpoint.active = true),
-    carSpot: () => ({ at: new Vector3(0, 0, 300), yaw: 0 }),
+    contains: (p: Vector3) => this.checkpoint.active && this.checkpoint.at.distanceTo(p) < 12,
+    place: (at: Vector3) => {
+      this.checkpoint.at.copy(at);
+      this.checkpoint.active = true;
+    },
+    carSpot: () => ({ at: this.checkpoint.at.clone(), yaw: 0 }),
     clear: () => (this.checkpoint.active = false),
     officerPosition: () => null,
   };
@@ -384,6 +388,223 @@ describe("the pursuit's director (pursuitDirector.ts)", () => {
     const another = new FakeUnit("patrol", new Vector3(0, 0, -40));
     w.director.begin(another as unknown as PolicePatrol);
     expect(w.director.chase).toBeNull();
+  });
+});
+
+/** A level, clear two-way street running south for 1.1 km, with a posted 40 km/h limit. */
+function boulevard(): DriveWorld {
+  const graph = new RoadGraph(
+    [{ coords: [139.76, 35.68, 139.76, 35.67], kind: "local", width: 8, oneway: 0 }],
+    new LocalFrame(35.68, 139.76, 40),
+  );
+  graph.segments[0].limit = 40;
+  return {
+    graph,
+    clock: gameClock(2026, 10, 1, 600),
+    turnRules: [],
+    obstacles: [],
+    control: { nextStop: () => null, state: () => "green" } as unknown as TrafficControl,
+  };
+}
+
+describe("patrol coverage and pursuit on the road", () => {
+  beforeAll(async () => {
+    await RAPIER.init();
+  });
+
+  it("passes on the same two-way road without targeting lawful traffic or seeing through walls", () => {
+    const drive = boulevard();
+    const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const unit = new PolicePatrol(
+      new Scene(),
+      physics,
+      () => 0,
+      () => 0,
+    );
+    const forward = new Vector3(0, 0, 1);
+    expect(unit.spawn(drive.graph, drive, new Vector3(2, 0, 20), forward)).toBe(true);
+    expect(unit.position.z).toBeGreaterThan(270);
+    expect(unit.position.z).toBeLessThan(470);
+    expect(unit.position.x).toBeLessThan(0);
+    const ahead = unit.position.clone().addScaledVector(forward, -90);
+    expect(unit.sees(ahead, () => true)).toBe(true);
+    expect(unit.sees(ahead, () => false)).toBe(false);
+    expect(unit.sees(unit.position.clone().addScaledVector(forward, 90))).toBe(false);
+    expect(unit.sees(unit.position.clone().setY(8))).toBe(false);
+    expect(unit.state).toBe("cruising");
+    expect(unit.lightsOn).toBe(false);
+    expect(unit.seen).toHaveLength(0);
+    unit.dispose();
+    physics.free();
+  });
+
+  it("closes on a car fleeing at 50 km/h in a 40, then reaches its crash before the stop expires", async ({
+    annotate,
+  }) => {
+    const drive = boulevard();
+    let now = 0;
+    const w = world({ driveWorld: () => drive, graph: () => drive.graph, now: () => now });
+    const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    physics.timestep = 0.05;
+    const unit = new PolicePatrol(
+      new Scene(),
+      physics,
+      () => 0,
+      () => now,
+    );
+    unit.placeAt(new Vector3(2, 0, 40), 0);
+    unit.giveUp(null, unit.position);
+    w.units.push(unit as unknown as FakeUnit);
+    const player = w.player;
+    player.position.set(2, unit.position.y, 90);
+    player.speedKmh = 50;
+    const car = { kind: "vehicle" as const, position: player.position, speed: 50 / 3.6, heading: 0 };
+    drive.vehicles = [car];
+    expect(unit.sees(player.position)).toBe(true);
+    expect(unit.witness(w.law.commit(VIOLATIONS.signal, now, 0)!)).toBe("pursuit");
+    w.director.begin(unit);
+    const step = () => {
+      now += 50;
+      physics.step();
+      player.position.z += car.speed * 0.05;
+      unit.update(0.05, drive, { hasCollider: false, night: false }, car, now, false);
+      w.director.update(0.05, now);
+    };
+    for (let i = 0; i < 800; i++) step();
+    const gap = player.position.z - unit.position.z;
+    expect(w.director.stop).toBeNull();
+    expect(gap).toBeGreaterThan(6);
+    expect(gap).toBeLessThan(48);
+    player.speedKmh = car.speed = 0;
+    w.director.onCrash();
+    for (let i = 0; i < 118 && !w.director.stop; i++) step();
+    await annotate(`Gap at 40 s: ${gap.toFixed(2)} m. Stop after crash: ${now - 40000} ms.`);
+    expect(w.director.stop?.end).toBe("crashed");
+    expect(w.director.stop?.disposal).toBe("arrest");
+    unit.dispose();
+    physics.free();
+  });
+
+  it("keeps ordinary driving under the posted limit", () => {
+    const drive = boulevard();
+    const driver = new AutoDriver();
+    const position = new Vector3(2, 0, 40);
+    driver.place(position, 0);
+    expect(driver.plan(drive, new Vector3(2, 0, 600))).toBe(true);
+    driver.update(0.05, drive, { position, yaw: 0, speed: 10 });
+    expect(driver.why?.cruise).toBeCloseTo(40 / 3.6 - 1.5);
+    drive.graph.segments[0].limit = 30;
+    driver.update(0.05, { ...drive, isEmergency: true }, { position, yaw: 0, speed: 8 });
+    expect(driver.why?.cruise).toBeCloseTo(30 / 3.6 - 1.5);
+  });
+
+  it("does not take a stop across a wall or on a viaduct, then gives an ordinary ticket after pulling over", () => {
+    let blocked = true;
+    const w = world({ sight: () => !blocked });
+    pursue(w, 10);
+    run(w, 3);
+    expect(w.director.stop).toBeNull();
+    blocked = false;
+    w.player.position.y = 6;
+    run(w, 3);
+    expect(w.director.stop).toBeNull();
+    w.player.position.y = 0;
+    run(w, 3);
+    expect(w.director.stop?.end).toBe("pulledOver");
+    expect(w.director.stop?.disposal).toBe("blue");
+  });
+
+  it("calls backup before a sustained breakaway outruns the first unit, without arresting a moving car", () => {
+    const w = world();
+    pursue(w, 40);
+    w.player.speedKmh = 90;
+    for (let i = 0; i < 400; i++) {
+      w.player.position.z += 1.25;
+      w.director.update(0.05, 50 * i);
+    }
+    expect(w.director.chase?.esc.stage).toBe(2);
+    expect(w.director.chase?.units.size).toBe(3);
+    expect(w.director.stop).toBeNull();
+  });
+
+  it("does not stop the car from a parallel street even through a gap in the buildings", () => {
+    const graph = new RoadGraph(
+      [139.76, 139.76015].map((lon) => ({
+        coords: [lon, 35.68, lon, 35.67],
+        kind: "local" as const,
+        width: 8,
+        oneway: 0 as const,
+      })),
+      new LocalFrame(35.68, 139.76, 40),
+    );
+    const w = world({ graph: () => graph });
+    const unit = pursue(w);
+    unit.position.copy(graph.sample(graph.segments[0], 60).pos);
+    w.player.position.copy(graph.sample(graph.segments[1], 60).pos);
+    run(w, 3);
+    expect(w.director.stop).toBeNull();
+    unit.position.copy(graph.sample(graph.segments[1], 50).pos);
+    run(w, 3);
+    expect(w.director.stop?.end).toBe("pulledOver");
+  });
+
+  it("waits out a closure and keeps a post on the street from stopping a car on a deck", () => {
+    const drive = boulevard();
+    const w = world({ graph: () => drive.graph, driveWorld: () => drive });
+    pursue(w);
+    drive.graph.segments[0].closed = true;
+    w.player.speedKmh = 50;
+    run(w, 61);
+    expect(w.scene.checkpoint.active).toBe(false);
+    drive.graph.segments[0].closed = false;
+    run(w, 9);
+    expect(w.scene.checkpoint.active).toBe(true);
+    w.player.position.copy(w.scene.checkpoint.at).setY(7);
+    w.player.speedKmh = 0;
+    run(w, 3);
+    expect(w.director.stop).toBeNull();
+  });
+
+  it("cannot send an oncoming unit down a one-way street or double back at its end", () => {
+    const drive = boulevard();
+    drive.graph.segments[0].oneway = 1;
+    const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    const unit = new PolicePatrol(
+      new Scene(),
+      physics,
+      () => 0,
+      () => 0,
+    );
+    expect(unit.spawn(drive.graph, drive, new Vector3(2, 0, 20), new Vector3(0, 0, 1))).toBe(false);
+    unit.dispose();
+    physics.free();
+    drive.graph.segments[0].oneway = 0;
+    const w = world({ graph: () => drive.graph, driveWorld: () => drive });
+    const lead = pursue(w);
+    w.player.position.set(2, 0, 1020);
+    lead.position.set(2, 0, 1000);
+    w.player.speedKmh = 50;
+    run(w, 61);
+    expect(w.scene.checkpoint.active).toBe(false);
+  });
+
+  it("intercepts a fleeing driver on the current long street, only after stopping at the checkpoint", () => {
+    const drive = boulevard();
+    const w = world({ graph: () => drive.graph, driveWorld: () => drive });
+    pursue(w);
+    w.player.speedKmh = 50;
+    run(w, 61);
+    expect(w.scene.checkpoint.active).toBe(true);
+    const ahead = w.scene.checkpoint.at.z;
+    expect(ahead).toBeGreaterThanOrEqual(220);
+    expect(ahead).toBeLessThanOrEqual(420);
+    w.player.position.set(2, 0, ahead - 8);
+    run(w, 3);
+    expect(w.director.stop).toBeNull();
+    w.player.speedKmh = 0;
+    run(w, 3);
+    expect(w.director.stop?.end).toBe("checkpoint");
+    expect(w.director.stop?.disposal).toBe("arrest");
   });
 });
 
