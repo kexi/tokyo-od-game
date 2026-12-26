@@ -27,9 +27,10 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm exec vitest run
-      - run: pnpm exec vite build
+      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - run: just install-deps
+      - run: just run-tests
+      - run: just build-app
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
