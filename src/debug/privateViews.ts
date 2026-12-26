@@ -1,18 +1,7 @@
 import { InstancedMesh, Matrix4, Vector3, type Object3D } from "../gpu";
+import type { SignalHeadDebug } from "../world/trafficControl";
 
-/**
- * How the review hooks (viewHooks.ts) read the sign posts (through TrafficSigns.debugPlates(), a
- * public read-only view since G4) and what TrafficControl keeps private: the signal lamps with the
- * approach each belongs to.
- * Each reader checks the shape it relies on and says why it cannot read (`not-built`: the list is
- * there but empty; `renamed`: a field it reads is gone or of another type), instead of a TypeError
- * deep in a lookup that the shooting script would only see as "target not found".
- *
- * Why the lamps are still read privately: TrafficControl gets debugHeads() after T3
- * (knowledge/review-loop.md, 残課題). READ_FIELDS names every field read, and
- * tests/viewHooks.test.ts checks that those sources still declare them.
- */
-
+/** QA reports missing views separately from empty ones, without reading live GPU buffers. */
 export const READ_FIELDS = {
   /** world/signs.ts: TrafficSigns.debugPlates() (type PostDebug) and the face meshes' userData.faceKeys. */
   signs: {
@@ -22,8 +11,7 @@ export const READ_FIELDS = {
     /** src/signs/auxPlates.ts AuxPlate: a 補助標識 hung under a plate (G2). */
     aux: ["sign", "lines"],
   },
-  /** world/trafficControl.ts: the lamp meshes and their owners (the approach of each instance). */
-  control: { lists: ["lamps", "lampOwners", "arrowLamps", "arrowOwners"], owner: ["approach"] },
+  control: { method: "debugHeads", item: ["id", "point", "hasArrow", "mainLamps"] },
 } as const;
 
 export type Unreadable = { ok: false; reason: "not-built" | "renamed"; detail: string };
@@ -42,13 +30,6 @@ export type PostView = {
 
 /** A post's 補助標識 as texts (their lines joined), all plates' together. */
 export const notesOf = (p: PostView): string[] => p.auxOf.flat().map((a) => a.lines.join("\n"));
-
-export type LampView = {
-  lamps: InstancedMesh;
-  lampOwners: Array<{ approach: { id: number } }>;
-  arrowLamps: InstancedMesh | null;
-  arrowOwners: Array<{ approach: { id: number } }>;
-};
 
 const isVec = (v: unknown): v is Vector3 =>
   typeof v === "object" &&
@@ -80,19 +61,23 @@ export function readPosts(signs: unknown): Readable<PostView[]> | Unreadable {
   return { ok: true, value: posts as PostView[] };
 }
 
-/** TrafficControl's lamps and their owners, checked the same way. */
-export function readLamps(control: unknown): Readable<LampView> | Unreadable {
-  const c = control as Record<string, unknown> | null;
-  const isListed = c !== null && READ_FIELDS.control.lists.every((k) => k in c);
-  if (!isListed) return renamed(`TrafficControl lacks one of ${READ_FIELDS.control.lists.join(", ")}`);
-  if (!Array.isArray(c.lampOwners) || !Array.isArray(c.arrowOwners))
-    return renamed("lampOwners / arrowOwners are not arrays");
-  if (c.lamps === null) return { ok: false, reason: "not-built", detail: "no signal lamps yet" };
-  if (!(c.lamps instanceof InstancedMesh)) return renamed("TrafficControl.lamps is not an InstancedMesh");
-  const owner = c.lampOwners[0] as { approach?: { id?: unknown } } | undefined;
-  const isOwnerOk = owner === undefined || typeof owner.approach?.id === "number";
-  if (!isOwnerOk) return renamed("lampOwners[].approach.id changed");
-  return { ok: true, value: c as unknown as LampView };
+/** Check the geometry and lens count of each head before pointing a camera at it. */
+export function readHeads(control: unknown): Readable<SignalHeadDebug[]> | Unreadable {
+  const view = (control as Record<string, unknown> | null)?.[READ_FIELDS.control.method];
+  if (typeof view !== "function") return renamed("TrafficControl.debugHeads() is gone");
+  const heads: unknown = view.call(control);
+  if (!Array.isArray(heads)) return renamed("TrafficControl.debugHeads() did not return an array");
+  if (!heads.length) return { ok: false, reason: "not-built", detail: "no matching signal heads yet" };
+  const matches = heads.every(
+    (h) =>
+      Number.isInteger(h?.id) &&
+      isVec(h.point) &&
+      typeof h.hasArrow === "boolean" &&
+      Number.isInteger(h.mainLamps) &&
+      h.mainLamps > 0,
+  );
+  if (!matches) return renamed("SignalHeadDebug changed");
+  return { ok: true, value: heads };
 }
 
 export type FaceInstance = { pos: Vector3; normal: Vector3 };

@@ -1,4 +1,4 @@
-import { Box3, Matrix4, Mesh, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "../gpu";
+import { Box3, Mesh, Vector3, type Object3D, type PerspectiveCamera, type Scene } from "../gpu";
 import type { DeckSignView } from "../world/expresswaySigns";
 import { BICYCLE_BOX } from "../world/bicycleModel";
 import { createBicycleHook, type BicyclePlacement } from "./bicycleHook";
@@ -13,7 +13,7 @@ import { MOVEMENTS, crossingVerdict } from "../signals/plan";
 import {
   faceInstances,
   nearestInstance,
-  readLamps,
+  readHeads,
   readPosts,
   screenShare,
   notesOf,
@@ -498,25 +498,10 @@ export function createViewHooks(deps: ViewHookDeps) {
 
   /** Signal heads (one per approach), nearest `near` first; `arrow` keeps the right-arrow ones. */
   const signals = (q: { near?: Vec3; arrow?: boolean; limit?: number } = {}) => {
-    const read = readLamps(deps.control);
+    const read = readHeads(deps.control);
     if (!read.ok) return read;
-    const lv = read.value;
     const from = q.near ?? plain(deps.carPosition());
-    const centres = new Map<number, { sum: Vector3; n: number; hasArrow: boolean }>();
-    const m = new Matrix4();
-    const add = (mesh: typeof lv.lamps | null, owners: typeof lv.lampOwners, isArrow: boolean) => {
-      if (!mesh) return;
-      owners.forEach(({ approach }, i) => {
-        mesh.getMatrixAt(i, m);
-        const c = centres.get(approach.id) ?? { sum: new Vector3(), n: 0, hasArrow: false };
-        c.sum.add(new Vector3().setFromMatrixPosition(m));
-        c.n++;
-        c.hasArrow ||= isArrow;
-        centres.set(approach.id, c);
-      });
-    };
-    add(lv.lamps, lv.lampOwners, false);
-    add(lv.arrowLamps, lv.arrowOwners, true);
+    const centres = new Map(read.value.map((head) => [head.id, head]));
     const found: ViewTarget[] = [];
     for (const ap of deps.control.approaches) {
       const c = centres.get(ap.id);
@@ -524,7 +509,7 @@ export function createViewHooks(deps: ViewHookDeps) {
       if (!isSignal) continue;
       const isArrowWanted = q.arrow === undefined || q.arrow === c.hasArrow;
       if (!isArrowWanted) continue;
-      const point = c.sum.clone().divideScalar(c.n);
+      const point = c.point;
       found.push({
         kind: "signal",
         id: String(ap.id),
@@ -833,10 +818,12 @@ export function createViewHooks(deps: ViewHookDeps) {
   /** Whether each kind of target can be read at all now (before any view asks for one). */
   const health = () => {
     const posts = readPosts(deps.signs);
-    const lamps = readLamps(deps.control);
+    const lamps = readHeads(deps.control);
     return {
       signs: brief(posts),
-      signals: lamps.ok ? { ok: true, count: lamps.value.lampOwners.length } : brief(lamps),
+      signals: lamps.ok
+        ? { ok: true, count: lamps.value.reduce((n, h) => n + h.mainLamps, 0) }
+        : brief(lamps),
       landmarks: { ok: deps.landmarks.length > 0, count: deps.landmarks.length },
       guides: {
         ok: (deps.guide?.debugTargets().length ?? 0) > 0,

@@ -28,6 +28,9 @@ import { WALL_AC, wallAircon } from "./wallAircon";
 // Depth and profile are design choices, not measured dimensions of the building.
 const BAY = 3.2;
 const RANGE = 108;
+// The slab remains visible beyond the façade details. A 21 cm canopy pier still
+// covers a pixel at 140 m (720 px high, 54° vertical field of view).
+const CANOPY_RANGE = 140;
 const LIMIT = 12288;
 const UNIT_LIMIT = 112;
 const SIGN_LIMIT = 700;
@@ -498,7 +501,9 @@ export class FacadeRelief {
   ) {
     const visible: Array<{ front: Front; d: number; blocked: boolean; neighbours?: Nearby[] }> = [];
     const near = roofs.filter(
-      (roof) => Math.hypot(eye.x - roof.x, eye.z - roof.z) <= RANGE + roof.reach + 1.1,
+      (roof) =>
+        Math.hypot(eye.x - roof.x, eye.z - roof.z) <=
+        (roof.shape.canopyHeight ? CANOPY_RANGE : RANGE) + roof.reach + 1.1,
     );
     for (const roof of near) {
       // A survey camera or a third-person chase camera can be on the inner side
@@ -516,7 +521,8 @@ export class FacadeRelief {
       let neighbours: Nearby[] | undefined;
       for (const front of fronts) {
         const d = distance(front.side, eye);
-        if (d >= RANGE) continue;
+        const outOfRange = d >= (roof.shape.canopyHeight ? CANOPY_RANGE : RANGE);
+        if (outOfRange) continue;
         const needsClearance = front.projection || front.office?.length;
         if (needsClearance)
           neighbours ??= near.filter(

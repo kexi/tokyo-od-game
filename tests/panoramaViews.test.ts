@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { haversineMeters } from "../src/geo/ellipsoid";
 import { regionAt } from "../src/geo/playArea";
 import { panoramaSweep, panoramaTables } from "../scripts/qa/panoramaViews";
-import { matchesCapture } from "../scripts/qa/panoramaAlbum";
+import { albumTables, matchesCapture } from "../scripts/qa/panoramaAlbum";
 import { readViewTable } from "../scripts/qa/readViewTable";
 import { isCompleteRun } from "../scripts/qa/runRecord";
 import { loadLook, loadsOf, shotKeys } from "../scripts/qa/viewTable";
@@ -15,6 +15,23 @@ const regions = (sites: Set<string>) =>
   });
 
 describe("360° street reviews", () => {
+  it("includes six fixed bearings from each of the three signal junctions in the reviewed album", () => {
+    const junctions = albumTables().find((table) => table.name === "tokyo-junctions");
+    if (!junctions) throw new Error("missing signal review");
+    const sites = loadsOf(junctions).map((load) => load.session);
+    expect(sites.map((site) => site.id)).toEqual(["yaesu", "otemachi", "gofuku"]);
+    for (const { start, views } of sites) {
+      const cameras = views.map((v) => v.camera === "pedestrian" && v.at);
+      const expected = [0, 60, 120, 180, 240, 300].map((headingDeg) => ({
+        lat: start[0],
+        lon: start[1],
+        headingDeg,
+        lookAheadM: 40,
+      }));
+      expect(cameras).toEqual(expected);
+    }
+  });
+
   it("rejects stale or unsettled frames even when their image name is unchanged", () => {
     const table = tables[0];
     const load = loadsOf(table)[0];
@@ -38,6 +55,7 @@ describe("360° street reviews", () => {
       { look: { ...look, seed: 0 } },
       { settled: { isSettled: false } },
       { view: { ...view, at: { ...view.at, headingDeg: 120 } } },
+      { view: { ...view, at: { ...view.at, lookAheadM: 20 } } },
       { view: { ...view, at: { ...view.at, lon: 0 } } },
       { view: { ...view, eyeHeightM: 6 } },
     ])

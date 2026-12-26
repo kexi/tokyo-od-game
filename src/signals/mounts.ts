@@ -44,12 +44,15 @@ export const SIGNAL_MOUNTS: Record<"arm" | "pole", SignalMount> = { arm: ARM_MOU
 
 /**
  * Fraction along the arm from the pole towards the head, or null to mount above it.
- * Arm length alone overstates the gap on a skew arm. Leave room for the housing and
- * the extra overlap a driver sees up to 30° off the approach axis (八重洲中央口前).
+ * At a skew junction the visor can hide the end of the name even when the housing fits.
+ * Reserve its projected depth out to 60° either side of the approach axis.
  */
 export function namePlateFraction(acrossM: number, alongM: number, widthM: number): number | null {
-  const usable = Math.abs(acrossM) - Math.abs(alongM) * Math.tan(Math.PI / 6);
-  const clearance = (VEHICLE_HEAD.housing.wM * ARM_MOUNT.drawScale) / 2 + 0.3;
+  const slope = Math.tan(Math.PI / 3);
+  const usable = Math.abs(acrossM) - Math.abs(alongM) * slope;
+  const { housing, visor } = VEHICLE_HEAD;
+  const depth = housing.dM / 2 + (visor?.depthM ?? 0);
+  const clearance = (housing.wM / 2 + depth * slope) * ARM_MOUNT.drawScale + 0.3;
   const fits = usable > clearance + widthM + 0.4;
   return fits ? 1 - (clearance + widthM / 2) / usable : null;
 }

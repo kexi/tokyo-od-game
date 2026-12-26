@@ -6,6 +6,8 @@ import {
   SHOULDER,
 } from "../law/roadStandards";
 import { CROSSWALK_DEPTH, DIAMOND_LENGTH, DIAMOND_LINE } from "./streetAssumptions";
+import type { KerbLine } from "./kerbLine";
+import { ribbonRows } from "./ribbon";
 import { carriagewayWidth, isLaneChangeBanned, laneLeftEdge, sectionOf } from "./laneChange";
 import type { AppliedRegulations } from "./regulations";
 import { Vector3 } from "../gpu";
@@ -275,14 +277,72 @@ function junctionCut(graph: RoadGraph, seg: Segment, end: "from" | "to", applied
   return Math.min(seg.length / 2, cut);
 }
 
+/**
+ * The lane section can stop well inside the kerbs (呉服橋). The 幅員 alone also includes
+ * sidewalks, so only extend across known 車道部・車道交差部 to the first paving on each side.
+ * Keep the old pitch and phase: loading a kerb must not shift paint across the travel lanes.
+ */
+function extraCrosswalkBars(
+  graph: RoadGraph,
+  seg: Segment,
+  s: number,
+  kerb: KerbLine,
+  side: 1 | -1,
+  edge: number,
+): number {
+  const { crosswalkPitch: pitch, crosswalkDepth: depth, crosswalkEdge } = MARKING;
+  const limit = seg.line.width / 2;
+  const clearance = crosswalkEdge / 2;
+  const canExtend = limit >= edge + pitch + clearance;
+  if (!canExtend) return 0;
+  // Use the same bisectors and end points as the drawn strip. Skip a tight turn
+  // where the inside of the strip would be trimmed to prevent a fold.
+  const spansLink = s < depth / 2 || s + depth / 2 > seg.length;
+  if (spansLink) return 0;
+  const rows = ribbonRows(graph, seg, s - depth / 2, s + depth / 2, {
+    left: side > 0 ? limit : 0,
+    right: side < 0 ? limit : 0,
+  });
+  const folds = rows.some((row) => row.keepL < 1 || row.keepR < 1);
+  if (folds) return 0;
+  const { pos, dir } = graph.sample(seg, s);
+  const across = leftOf(dir, side);
+  const step = pitch / 4;
+  let fullDepth = true;
+  let supported = edge;
+  for (let d = edge; d <= limit + step; d += step) {
+    const x = pos.x + across.x * Math.min(d, limit);
+    const z = pos.z + across.z * Math.min(d, limit);
+    const atKerb = kerb.isPaving(x, z);
+    if (atKerb) return Math.max(0, Math.floor((supported - edge - clearance) / pitch));
+    const missingRoad = !kerb.isAsphalt(x, z);
+    if (missingRoad) return 0;
+    // A slanting kerb or an island may meet a corner of the stripe before its middle.
+    fullDepth &&= rows.every((row) => {
+      const distance = d * side * row.miter;
+      return kerb.isOnAsphalt(row.pos.x + row.dir.z * distance, row.pos.z - row.dir.x * distance);
+    });
+    if (fullDepth) supported = d;
+  }
+  return 0;
+}
+
 /** The bars of a 横断歩道 centred `s` along the segment, across the whole carriageway. */
-export function planCrosswalk(seg: Segment, s: number): MarkingBar[] {
+export function planCrosswalk(
+  seg: Segment,
+  s: number,
+  street?: { graph: RoadGraph; kerb: KerbLine },
+): MarkingBar[] {
   const w = carriagewayWidth(seg);
   const count = Math.max(1, Math.floor((w - MARKING.crosswalkEdge) / MARKING.crosswalkPitch));
   const first = -((count - 1) * MARKING.crosswalkPitch) / 2;
   const half = MARKING.crosswalkDepth / 2;
   const bars: MarkingBar[] = [];
-  for (let i = 0; i < count; i++) {
+  const edge = -first + MARKING.crosswalkBar / 2;
+  const extra = (side: 1 | -1) =>
+    street ? extraCrosswalkBars(street.graph, seg, s, street.kerb, side, edge) : 0;
+  const end = count + extra(1);
+  for (let i = -extra(-1); i < end; i++) {
     const offset = first + i * MARKING.crosswalkPitch;
     bars.push({ kind: "crosswalk", from: s - half, to: s + half, offset, width: MARKING.crosswalkBar });
   }
@@ -316,6 +376,7 @@ export function planMarkings(
   graph: RoadGraph,
   seg: Segment,
   applied: AppliedRegulations | null,
+  kerb?: KerbLine,
 ): MarkingPlan {
   const w = carriagewayWidth(seg);
   const startCut = isJunction(graph, seg.from) ? junctionCut(graph, seg, "from", applied) : 0;
@@ -392,7 +453,7 @@ export function planMarkings(
   for (const [isEnd, at, side] of ends) {
     const isRoom = isEnd && at >= 4 && at <= seg.length - 4;
     if (!isRoom) continue;
-    bars.push(...planCrosswalk(seg, at));
+    bars.push(...planCrosswalk(seg, at, kerb && { graph, kerb }));
     // The traffic heading into the junction moves along −side.
     bars.push(planStopLine(seg, at + side * (MARKING.crosswalkDepth / 2 + 2), side === 1 ? -1 : 1));
   }

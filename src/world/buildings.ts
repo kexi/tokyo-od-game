@@ -59,7 +59,7 @@ import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin, type FeetSurveyRow } from "./buildingFacadePlugin";
 import type { FeetGround } from "./buildingFeet";
-import { canopyHeight } from "./openStructures";
+import { canopyHeight, type IslandCheck } from "./openStructures";
 import { BuildingFootprints } from "./buildingFootprints";
 import { roofShapeSteps, type RoofShape } from "./rooftopPlan";
 import { prepareBuildingShaders } from "./buildingShaders";
@@ -493,6 +493,7 @@ export class Buildings {
     private readonly ground: FeetGround | null = null,
     /** Keep every building the feet rule read, for scripts/qa/building-feet.ts (the dev build). */
     private readonly feetSurveyOn = false,
+    private readonly isOnIsland?: IslandCheck,
   ) {
     this.frame = frame;
     this.facadeShaders = new FacadeShaderLayouts(camera, scene, renderer);
@@ -1128,6 +1129,7 @@ export class Buildings {
       this.nearGround(),
       {
         survey: this.feetSurveyOn,
+        isOnIsland: this.isOnIsland,
         hasSupports: () => posts && GRAPHICS.settings.rooftops === "full",
         tiers: QUALITY.isMobile ? undefined : new BuildingTiers(),
       },

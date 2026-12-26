@@ -9,6 +9,8 @@ import {
   canopyHeight,
   type WaysOf,
   isOpenClass,
+  islandCovers,
+  type LonLat,
   liftOpenStructures,
   openFeatures,
   openOverStreets,
@@ -141,6 +143,42 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     const h = heights(geometry, matrix);
     expect(h.get(0)![0]).toBeCloseTo(12 - OPEN_SLAB.value, 2);
     expect(h.get(1)![0]).toBeCloseTo(3, 2);
+  });
+
+  it("opens a low shelter entirely on a surveyed island even on the centreline, never on a viaduct", async () => {
+    for (const onRail of [false, true]) {
+      const { geometry, matrix } = tile([[0, -4, -2, 4, 2, 3, 6]]);
+      const covered = new Uint8Array(1);
+      const road = street(0, -20, 20);
+      const lift = await openOverStreets(
+        geometry,
+        matrix,
+        new Uint8Array([1]),
+        async () => ({ streets: [road], viaducts: onRail ? [road] : [] }),
+        undefined,
+        undefined,
+        covered,
+        async () => true,
+      );
+      liftOpenStructures(geometry, matrix, lift ?? new Uint8Array(1), undefined, covered);
+      const bottom = heights(geometry, matrix).get(0)![0];
+      expect(bottom).toBeCloseTo(onRail ? 3 : 6 - CANOPY_SLAB, 2);
+      expect(covered[0]).toBe(onRail ? 0 : 1);
+    }
+  });
+
+  it("requires one uninterrupted island around the roof, including between its corners", () => {
+    const roof: LonLat[] = [
+      [1, 1],
+      [9, 1],
+      [9, 5],
+      [1, 5],
+    ];
+    const island = [0, 0, 10, 0, 10, 6, 0, 6];
+    expect(islandCovers(roof, [island])).toBe(true);
+    expect(islandCovers(roof, [island, [2, 2, 4, 2, 4, 4, 2, 4]])).toBe(false);
+    expect(islandCovers(roof, [[0, 0, 10, 0, 10, 6, 6, 6, 6, 4, 4, 4, 4, 6, 0, 6]])).toBe(false);
+    expect(islandCovers(roof, [[0, 0, 8, 0, 8, 6, 0, 6]])).toBe(false);
   });
 
   it("keeps a long 5.2 m footway open under a supported roof and a small carport intact", async () => {

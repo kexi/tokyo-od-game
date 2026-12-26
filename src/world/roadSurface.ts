@@ -44,6 +44,7 @@ import { QUALITY } from "../device";
 import { FrameWork } from "../game/frameWork";
 import { roadGeometrySteps } from "./roadGeometrySteps";
 import { updateRoadGeometry } from "./roadGeometry";
+import { KerbLine } from "./kerbLine";
 import { laneCentreOffset, laneLeftEdge, laneWidth as laneWidthOf, sectionOf } from "./laneChange";
 import { SIGN, type AppliedRegulations, type LaneDirection } from "./regulations";
 import {
@@ -395,6 +396,7 @@ export class RoadSurface {
    * not sink under the asphalt over a ridge (shape rule L5). Null: on their rows only.
    */
   gridOf: GridOf | null = null;
+  kerb: KerbLine = KerbLine.none;
 
   constructor(
     private readonly scene: Scene,
@@ -428,6 +430,7 @@ export class RoadSurface {
   ): Promise<SurfacePart[]> {
     const draft = new RoadSurface(this.scene, surfaceAt);
     draft.gridOf = this.gridOf;
+    draft.kerb = this.kerb;
     // The holes too: without them the streets the game lays (main.ts, always through here) lidded
     // 麻布台's cut from end to end, the car hidden under the asphalt (2026-12-13).
     draft.cutAt = this.cutAt;
@@ -467,7 +470,7 @@ export class RoadSurface {
       // Asphalt to the GSI 幅員's edge: where it includes the pavement, PLATEAU's pavements sit on
       // top (pavements.ts); the lanes and their lines take the carriageway inside it.
       yield* this.ribbon(road, graph, seg, 0, seg.length, 0, seg.line.width, 0);
-      const plan = planMarkings(graph, seg, regs);
+      const plan = planMarkings(graph, seg, regs, this.kerb);
       // The asphalt's rows just laid: the lines keep above it where it sags between them.
       const half = seg.line.width / 2;
       const street = ribbonRows(graph, seg, 0, seg.length, { left: half, right: half });
@@ -682,7 +685,7 @@ export class RoadSurface {
     const signalStops = approaches.filter((a) => a.kind === "signal");
     for (const c of regs.crossings) {
       yield;
-      yield* this.bars(b, graph, c.seg, planCrosswalk(c.seg, c.s));
+      yield* this.bars(b, graph, c.seg, planCrosswalk(c.seg, c.s, { graph, kerb: this.kerb }));
       // 横断歩道又は自転車横断帯あり (210): ◇ about 30 m and 50 m ahead of crossings without signals.
       const isSignalled = signalStops.some(
         (a) => a.a.clone().add(a.b).multiplyScalar(0.5).distanceTo(c.pos) < 30,

@@ -276,14 +276,18 @@ describe("junction name plates", () => {
   it("keeps the letters clear of the housing from an oblique approach", () => {
     const width = 2.6;
     const head = (VEHICLE_HEAD.housing.wM * ARM_MOUNT.drawScale) / 2;
-    const t = namePlateFraction(6, 2, width);
+    const t = namePlateFraction(9, 2, width);
     if (t === null) throw new Error("a wide arm has room");
-    expect(t * 6).toBeGreaterThan(width / 2);
-    expect((1 - t) * (6 - 2 / Math.sqrt(3)) - width / 2).toBeGreaterThan(head);
-    expect(namePlateFraction(-6, -2, width)).toBe(t);
+    expect(t * 9).toBeGreaterThan(width / 2);
+    const depth = VEHICLE_HEAD.housing.dM / 2 + VEHICLE_HEAD.visor!.depthM;
+    const slope = Math.sqrt(3);
+    const gap = (1 - t) * (9 - 2 * slope) - width / 2;
+    expect(gap).toBeGreaterThan(head + depth * ARM_MOUNT.drawScale * slope);
+    expect(namePlateFraction(-9, -2, width)).toBe(t);
   });
   it("puts the plate above the head on short arms and long arms pointing towards the driver", () => {
     expect(namePlateFraction(3, 0, 2.6)).toBeNull();
+    expect(namePlateFraction(6, 2, 2.6)).toBeNull();
     expect(namePlateFraction(4.5, 5, 2.6)).toBeNull();
     expect(namePlateFraction(0, 0, 2.6)).toBeNull();
   });

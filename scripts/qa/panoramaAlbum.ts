@@ -2,11 +2,13 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { readReviews } from "./readReviews.ts";
+import { readViewTable } from "./readViewTable.ts";
 import { panoramaTables } from "./panoramaViews.ts";
 import { isCompleteRun } from "./runRecord.ts";
 import { loadsOf, loadLook, shotKey, shotKeys, type ViewTable } from "./viewTable.ts";
 
 const areas: Record<string, string> = {
+  "tokyo-junctions": "東京駅周辺の信号交差点",
   central: "丸の内・水道橋",
   shinjuku: "新宿",
   koenji: "高円寺",
@@ -19,6 +21,9 @@ const areas: Record<string, string> = {
 
 // Keep the machine-readable shot keys in URLs and review logs.
 const placeNames: Record<string, string> = {
+  "view-yaesu": "八重洲中央口前",
+  "view-otemachi": "大手町駅前",
+  "view-gofuku": "呉服橋",
   "citylook-marunouchi-3chome": "丸の内三丁目",
   "citylook-marunouchi-plaza": "東京駅 丸の内駅前広場",
   "citylook-suidobashi-hakusan": "水道橋 白山通り",
@@ -96,6 +101,7 @@ export function matchesCapture(meta: unknown, table: ViewTable, round: number, k
       actual.at?.lat === view.at.lat &&
       actual.at.lon === view.at.lon &&
       actual.at.headingDeg === view.at.headingDeg &&
+      actual.at.lookAheadM === view.at.lookAheadM &&
       actual.eyeHeightM === view.eyeHeightM &&
       shot.look?.weather === look.weather &&
       shot.look.time === look.time &&
@@ -134,8 +140,12 @@ export function collected(root: string, table: ViewTable) {
   return { rounds, newest };
 }
 
+export function albumTables() {
+  return [...panoramaTables(), readViewTable("tokyo-junctions")];
+}
+
 function album(root: string) {
-  return panoramaTables().flatMap((table) => {
+  return albumTables().flatMap((table) => {
     const { rounds, newest } = collected(root, table);
     const last = readReviews(table, join(root, "reviews", table.name), join(root, "views", table.name));
     const latest = last?.diffs.at(-1);
@@ -153,7 +163,7 @@ function album(root: string) {
       load.session.views.flatMap((v) => {
         const at = v.camera === "pedestrian" ? v.at : undefined;
         if (!at || at.headingDeg !== 0) return [];
-        const area = areas[table.name.slice(9)] ?? table.name;
+        const area = areas[table.name.replace(/^panorama-/, "")] ?? table.name;
         const rain = loadLook(table, load).weather === "rain";
         const stem = shotKey(load, v).slice(0, -3);
         const notes = pending

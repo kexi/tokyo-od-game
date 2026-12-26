@@ -7,7 +7,7 @@ import { holdOverStreets, retryFeet } from "./buildingFeetMain";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
 import type { BuildingTiers } from "./buildingTiers";
 import { monorailStationRoofs } from "./monorailStations";
-import { liftOpenStructures, openOverStreets, type LonLat } from "./openStructures";
+import { liftOpenStructures, openOverStreets, type IslandCheck, type LonLat } from "./openStructures";
 import { markElevatedStations } from "./stationBuildings";
 import { fillUseDistricts } from "./useDistricts";
 import type { SignWalls } from "./signWalls";
@@ -192,6 +192,7 @@ export type FeetSurveyRow = {
 export class BuildingFacadePlugin {
   private readonly tiers?: BuildingTiers;
   private readonly hasSupports?: () => boolean;
+  private readonly isOnIsland?: IslandCheck;
   readonly name = "BUILDING_FACADE_PLUGIN";
   private readonly prepared = new WeakMap<Mesh, Prepared>();
   private readonly pending = new Map<Tile, AbortController>();
@@ -235,10 +236,16 @@ export class BuildingFacadePlugin {
     private readonly prepareScene?: PrepareScene,
     /** The drawn ground the feet rule takes walls down to (buildingFeet.ts); null: the rule is off. */
     private readonly ground: FeetGround | null = null,
-    options: { survey?: boolean; tiers?: BuildingTiers; hasSupports?: () => boolean } = {},
+    options: {
+      survey?: boolean;
+      tiers?: BuildingTiers;
+      hasSupports?: () => boolean;
+      isOnIsland?: IslandCheck;
+    } = {},
   ) {
     this.tiers = options.tiers;
     this.hasSupports = options.hasSupports;
+    this.isOnIsland = options.isOnIsland;
     compute.onPrepared = (metrics) => this.tally.add(metrics);
     this.survey = options.survey ? new Map() : null;
   }
@@ -275,6 +282,7 @@ export class BuildingFacadePlugin {
               undefined,
               stations,
               canopies,
+              this.isOnIsland,
             )
           : null;
         const undersides = new Map<number, number>();

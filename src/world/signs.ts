@@ -419,6 +419,7 @@ export function* gatherPostSteps(
   approaches: Approach[],
   posts: PostPlan[],
   kerb: KerbLine = KerbLine.none,
+  poles: readonly SignalPole[] = [],
 ): Generator<void> {
   const mouths = crosswalkMouthsOf(graph, regs.crossings, kerb);
   /**
@@ -516,6 +517,30 @@ export function* gatherPostSteps(
       add(atKerb(c.pos.clone().add(offset), seg, c.s), travel, design(SIGN.crosswalk, 0));
     }
   }
+  if (kerb === KerbLine.none) return;
+  // Resolve after grouping, so moving a post to a nearby island cannot split a stack of signs.
+  for (const post of posts) {
+    yield;
+    // A movable sign may already shift by SIGNAL_SHARE_RADIUS to use a signal pole.
+    const fixed = post.plates.some((d) => d.fixedPlace);
+    const paved = kerb.nearbyPaving(
+      graph,
+      post.pos,
+      POST_KERB_LEAST,
+      (p) => {
+        // Keep a stop or crosswalk plate by its line, within the same two steps as apart().
+        const along = (p.x - post.pos.x) * post.travel.x + (p.z - post.pos.z) * post.travel.z;
+        const tooFar = fixed && Math.abs(along) > 2 * POST_APART_M;
+        if (tooFar) return false;
+        const free = mouths.isClear(p.x, p.z, POST_FOOT_M) && !isCrowded(p);
+        return free && poles.every(({ pos }) => Math.hypot(p.x - pos.x, p.z - pos.z) >= POST_APART_M);
+      },
+      fixed ? undefined : SIGNAL_SHARE_RADIUS.value,
+    );
+    if (!paved) continue;
+    post.pos = paved;
+    file(post);
+  }
 }
 
 /** gatherPostSteps all at once (tests). */
@@ -524,9 +549,10 @@ export function gatherPosts(
   regs: AppliedRegulations,
   approaches: Approach[],
   kerb: KerbLine = KerbLine.none,
+  poles: readonly SignalPole[] = [],
 ): PostPlan[] {
   const posts: PostPlan[] = [];
-  for (const _ of gatherPostSteps(graph, regs, approaches, posts, kerb)) {
+  for (const _ of gatherPostSteps(graph, regs, approaches, posts, kerb, poles)) {
     /* run to the end */
   }
   return posts;
@@ -651,7 +677,7 @@ export class TrafficSigns {
       return;
     }
     const plans: PostPlan[] = [];
-    yield* gatherPostSteps(graph, regs, approaches, plans, kerb);
+    yield* gatherPostSteps(graph, regs, approaches, plans, kerb, poles);
     const shared = sharedPoles(plans, poles);
     const isInRoad = (p: Vector3) => kerb.inRoad(graph, p, 0.3);
     const posts: Post[] = [];

@@ -861,6 +861,7 @@ async function main(): Promise<void> {
     frame,
     isFeetOff ? null : dem,
     import.meta.env.DEV,
+    (hull) => pavementTiles.isOnIsland(hull),
   );
   // A phone opened with `?phoneTown=…` reads its own run off the screen (no logs reach a published
   // build). Why not on every phone: the readout is for a trial, not for play.
@@ -2126,6 +2127,7 @@ async function main(): Promise<void> {
     // The kerb the signal poles, lamps and sign posts stand behind: the 歩道 drawn, planned now (W7).
     const kerbLine = await measure("kerbLine", () => streetKerbLine(graph, load, work), true);
     control.kerb = kerbLine;
+    roadSurface.kerb = kerbLine;
     await measure("control", () => work.run(models), true);
     await measure("levelCrossings", () =>
       levelCrossings.rebuild(graph, placedCrossings.crossings, placedCrossings.counts),

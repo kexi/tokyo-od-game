@@ -148,6 +148,18 @@ export function liftOpenStructures(
 
 /** [lon, lat]. */
 export type LonLat = [number, number];
+export type IslandCheck = (hull: LonLat[]) => Promise<boolean>;
+
+/** A complete roof on one raised island. Corners alone miss a notch or a road in a hole. */
+export function islandCovers(hull: LonLat[], rings: number[][]): boolean {
+  const simple = hull.length >= 3 && rings.length === 1 && rings[0].length >= 6;
+  if (!simple) return false;
+  const ring = rings[0];
+  const outline: LonLat[] = [];
+  for (let i = 0; i < ring.length; i += 2) outline.push([ring[i], ring[i + 1]]);
+  const inside = hull.every(([x, y]) => isInside(outline, x, y));
+  return inside && !crossesLine(hull, [{ coords: [...ring, ring[0], ring[1]] }]);
+}
 
 /**
  * Each 無壁舎's outline seen from above: the convex hull (lon/lat) of its vertices. Why a hull, not
@@ -381,6 +393,7 @@ export async function openOverStreets(
   drawsMonorailAt: (lat: number, lon: number) => boolean = isSuspendedMonorailAt,
   stations?: Map<number, LonLat[]>,
   canopies?: Uint8Array,
+  isOnIsland?: IslandCheck,
 ): Promise<Uint8Array | null> {
   const hulls = openHulls(geometry, matrixWorld, open);
   if (hulls.size === 0) return null;
@@ -403,14 +416,19 @@ export async function openOverStreets(
     // Only one the track runs along (MONORAIL_ROOF_SHARE): one it only clips stays solid, as below.
     const isMonorailRoof =
       crossesLine(hull, drawnMonorails) && alongShare(hull, drawnMonorails) >= MONORAIL_ROOF_SHARE;
-    const isOverWay = crossesLine(hull, streets) || crossesLine(hull, viaducts) || isMonorailRoof;
+    const overRail = crossesLine(hull, viaducts) || isMonorailRoof;
+    const overStreet = crossesLine(hull, streets);
     // An undrawn one's (Tokyo's 特殊鉄道), or a drawn one clipping it: nothing carries a slab there, so
     // it stays solid, standing in for the station, as the stations on rail viaducts did before
     // railViaducts.ts drew them.
     const isUnderMonorail =
       crossesLine(hull, undrawnMonorails) || (crossesLine(hull, drawnMonorails) && !isMonorailRoof);
     if (isUnderMonorail) continue;
-    if (!isOverWay) {
+    // One GSI line represents both carriageways of a divided avenue. A roof standing
+    // entirely on its surveyed median is a pedestrian shelter, even on that centreline.
+    const onIsland = !overRail && overStreet && canopies && isOnIsland && (await isOnIsland(hull));
+    const besideRoad = !overRail && (!overStreet || onIsland);
+    if (besideRoad) {
       // Only long, walkable shelters. A small awning has no room for a row of piers.
       const candidate =
         canopies &&

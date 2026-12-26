@@ -30,6 +30,46 @@ export class KerbLine {
     readonly isAsphalt: (x: number, z: number) => boolean = () => false,
   ) {}
 
+  /**
+   * A nearby foot on known paving when the perpendicular misses the tip of an island or an
+   * angled corner. Unknown land may be an unloaded building. Even at a wide junction never
+   * move a post across a lane to reach the opposite kerb.
+   */
+  nearbyPaving(
+    graph: Pick<RoadGraph, "carriagewaysAt" | "nearestOn">,
+    foot: Vector3,
+    setback: number,
+    fits: (p: Vector3) => boolean,
+    reach = ASPHALT_REACH,
+  ): Vector3 | null {
+    const onRoad = this.isOnAsphalt(foot.x, foot.z);
+    if (!onRoad) return null;
+    for (const [dx, dz] of pavingSteps(reach)) {
+      const x = foot.x + dx;
+      const z = foot.z + dz;
+      const paved =
+        this.isPaving(x, z) &&
+        this.isPaving(x - setback, z) &&
+        this.isPaving(x + setback, z) &&
+        this.isPaving(x, z - setback) &&
+        this.isPaving(x, z + setback);
+      if (!paved) continue;
+      const p = new Vector3(x, foot.y, z);
+      const canStand = fits(p) && !this.inRoad(graph, p, LANE_CLEAR);
+      if (!canStand) continue;
+      // Test the actual lanes all the way to the kerb. The 幅員 alone can include the
+      // island itself and the shoulder between the kerb and the original spot.
+      const crossesRoad = [0.25, 0.5, 0.75].some((t) => {
+        const q = foot.clone().lerp(p, t);
+        return graph
+          .carriagewaysAt(q, LANE_CLEAR)
+          .some(({ seg }) => graph.nearestOn(seg, q).dist < carriagewayWidth(seg) / 2 + LANE_CLEAR);
+      });
+      if (!crossesRoad) return p;
+    }
+    return null;
+  }
+
   /** The same kerb with no asphalt known: things placed by the paving drawn alone. */
   withoutAsphalt(): KerbLine {
     return this === KerbLine.none ? this : new KerbLine(this.isPaving);
@@ -78,7 +118,7 @@ export class KerbLine {
         for (let e = begins + SCAN_STEP; e < look + SCAN_STEP; e += SCAN_STEP)
           if (!on(e)) {
             // To a couple of centimetres too: a 2.1 m 歩道 read as 2.25 m kept the thing 0.65 m out.
-            ends = edgeBetween((d) => !on(d), e - SCAN_STEP, e);
+            ends = edgeBetween((distance) => !on(distance), e - SCAN_STEP, e);
             break;
           }
         const set = Math.min(kerbM, Math.max(least, ends - begins - WALK_CLEAR - FOOT));
@@ -162,6 +202,21 @@ const SCAN_STEP = 0.25;
  * moved anywhere).
  */
 const ASPHALT_REACH = 4;
+// Cached per equipment type. Only unresolved feet need a search, nearest first.
+const walks = new Map<number, [number, number][]>();
+function pavingSteps(reach: number): [number, number][] {
+  const known = walks.get(reach);
+  if (known) return known;
+  const steps: [number, number][] = [];
+  for (let x = -reach; x <= reach; x += 0.5)
+    for (let z = -reach; z <= reach; z += 0.5) {
+      const near = Math.hypot(x, z) <= reach && (x !== 0 || z !== 0);
+      if (near) steps.push([x, z]);
+    }
+  steps.sort(([x, z], [u, v]) => x * x + z * z - u * u - v * v);
+  walks.set(reach, steps);
+  return steps;
+}
 /**
  * The walkway a thing on a 歩道 leaves behind it (m): 1.5 m, the 有効幅員 構造令 第11条第3項 asks
  * at the least (移動等円滑化基準 第4条's 2 m with its 経過措置). On a 歩道 narrower than kerbM plus

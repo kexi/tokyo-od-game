@@ -76,6 +76,7 @@
 - カメラと対象の位置は開発ビルドの `window.__game.debug.camera` / `.targets` / `.signals` / `.settled`（`src/debug/viewHooks.ts`）で扱う。撮影スクリプトで private なフィールドを直接触らない。
 
 - 建物と路上設備の 360° レビューでは `just make-panorama-views` で 7 表から地上の視点を集める。`just shoot-views panorama-central` のように各地区を撮り、`just check-convergence panorama-central` で上記と同じ基準で判定する。`just make-panorama-album` で撮影済みの全方位を `.qa/panorama.html` にまとめ、初回と最新を見比べる。`just verify-webgpu` で実機の描画を検証する。
+- 信号機は `just shoot-views tokyo-junctions` で八重洲中央口前・大手町駅前・呉服橋を各 6 方向から撮り、`just check-convergence tokyo-junctions` で判定する。走行中の消失は静止画だけでは分からないため、道路の先読みをまたいで灯器と灯色が連続することも確かめる。
 - 仕上げに `just check-panorama-review` で全地区の撮影座標・方角・時刻と目視記録を再照合する。画像の抜けや最新周の未判定を残したまま収束と扱わない。手順と写真の扱いは [WebGPU の全周確認](knowledge/webgpu-street-review.md) を参照。
 - 東京駅周辺の比較は `just make-tokyo-footprints` → `just make-tokyo-views` でゲーム側の 500 地点を決め、同じ表のまま `tokyo-west`、`tokyo-east`、`tokyo-oblique`、`winter` を撮影・レビューする。`just make-tokyo-album` で初回と最新を比較し、最後に `just check-tokyo-review` で撮影位置と収束を確認する。
 - Street View の確認は手動の `just check-tokyo-coverage` と `just check-streetview-coverage` に分ける。鍵は macOS Keychain から実行時だけ読み、ゲーム、コマンド引数、ログ、成果物には含めない。比較できる範囲は [東京駅の検証](knowledge/tokyo-camera-and-snow.md) を参照。
