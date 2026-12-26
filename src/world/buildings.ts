@@ -20,7 +20,7 @@ import {
   type Scene,
 } from "../gpu";
 import { BUILDING_COLLIDER_RADIUS, PLATEAU_TILESET, TERRAIN_ZOOM } from "../config";
-import { QUALITY } from "../device";
+import { GRAPHICS, QUALITY } from "../device";
 import { latToTileY, lonToTileX } from "../geo/tiles";
 import type { LocalFrame } from "../geo/frame";
 import {
@@ -59,9 +59,11 @@ import type { DeckCutGeodetic } from "./deckCuts";
 import type { Tile } from "3d-tiles-renderer/core";
 import { BuildingFacadePlugin, type FeetSurveyRow } from "./buildingFacadePlugin";
 import type { FeetGround } from "./buildingFeet";
+import { canopyHeight } from "./openStructures";
 import { BuildingFootprints } from "./buildingFootprints";
 import { roofShapeSteps, type RoofShape } from "./rooftopPlan";
 import { prepareBuildingShaders } from "./buildingShaders";
+import { BuildingTiers, tierState } from "./buildingTiers";
 import type { SignWalls } from "./signWalls";
 import { SerialWork } from "../game/serialWork";
 import { FacadeShaderLayouts } from "./facadeShaderLayouts";
@@ -944,15 +946,21 @@ export class Buildings {
         for (let k = 0; k < 3; k++) into[k] = m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
       };
       const idAt = (i: number) => Math.round(ids.getX(i));
-      const index = geometry.getIndex()?.array ?? null;
+      const tiers = tierState(geometry);
+      const triangles = geometry.getIndex()?.array;
+      const index = tiers ? triangles?.subarray(0, tiers.indices) : triangles;
       const shapes = yield* roofShapeSteps(
-        { count: position.count, at, idAt, index },
+        { count: tiers?.vertices ?? position.count, at, idAt, index: index ?? null },
         (id) => (records.seed[id] ?? 0) !== 0 && isUsageWanted(records.usage[id]),
       );
       // The height PLATEAU gives: the feet rule's skirt (buildingFeet.ts) is not the building's.
       const feet = this.preparation?.feetOf(mesh) ?? null;
       for (const shape of shapes) {
         const { id } = shape;
+        const canopy = canopyHeight(geometry, id);
+        if (canopy) shape.canopyHeight = canopy;
+        const measuredHeight = tiers?.heights.get(id);
+        if (measuredHeight) shape.measuredHeight = measuredHeight;
         const drop = feet && id < feet.length ? feet[id] : 0;
         const tallM = shape.y - shape.base - drop;
         const facts = {
@@ -1112,11 +1120,17 @@ export class Buildings {
     // of scripts/qa/building-shader-parity.html). In play that was not seen (0 in the night-rain warps
     // before this change too): BuildingGpuUnloadPlugin keeps hidden tiles' façades, and the loading
     // screen's precompile likely builds the first ones.
+    const params = new URLSearchParams(globalThis.location?.search);
+    const posts = !QUALITY.isMobile && params.get("relief") !== "off" && params.get("rooftops") !== "off";
     const preparation = new BuildingFacadePlugin(
       undefined,
       (model, tile, signal) => this.shaderWork.run(() => this.prepareTile(model, tile, signal)),
       this.nearGround(),
-      { survey: this.feetSurveyOn },
+      {
+        survey: this.feetSurveyOn,
+        hasSupports: () => posts && GRAPHICS.settings.rooftops === "full",
+        tiers: QUALITY.isMobile ? undefined : new BuildingTiers(),
+      },
     );
     this.preparation = preparation;
     tiles.registerPlugin(new GLTFExtensionsPlugin({ rtc: true, dracoLoader: this.draco }));

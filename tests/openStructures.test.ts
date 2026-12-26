@@ -5,6 +5,8 @@ import { RECORD_KEYS, readBuildingRecords } from "../src/world/buildingRecords";
 import type { RoadLine } from "../src/world/roads";
 import {
   OPEN_SLAB,
+  CANOPY_SLAB,
+  canopyHeight,
   type WaysOf,
   isOpenClass,
   liftOpenStructures,
@@ -139,6 +141,46 @@ describe("only a 無壁舎 a street runs under is raised", () => {
     const h = heights(geometry, matrix);
     expect(h.get(0)![0]).toBeCloseTo(12 - OPEN_SLAB.value, 2);
     expect(h.get(1)![0]).toBeCloseTo(3, 2);
+  });
+
+  it("keeps a long 5.2 m footway open under a supported roof and a small carport intact", async () => {
+    const { geometry, matrix } = tile([
+      [0, 0, 0, 5, 86, 3, 8.2],
+      [1, 18, 0, 21, 4, 3, 6],
+      [2, 42, 0, 48, 35, 3, 9],
+    ]);
+    const selected = new Uint8Array(3);
+    const over = await openOverStreets(
+      geometry,
+      matrix,
+      new Uint8Array([1, 1, 0]),
+      onlyStreets(),
+      undefined,
+      undefined,
+      selected,
+    );
+    expect(over).toBeNull();
+    expect(selected).toEqual(new Uint8Array([1, 0, 0]));
+    const undersides = new Map<number, number>();
+    expect(liftOpenStructures(geometry, matrix, new Uint8Array(3), undersides, selected)).toBe(1);
+    const h = heights(geometry, matrix);
+    expect(h.get(0)![0]).toBeCloseTo(8.2 - CANOPY_SLAB, 2);
+    expect(canopyHeight(geometry, 0)).toBeCloseTo(5.2);
+    expect(h.get(1)![0]).toBeCloseTo(3);
+    expect(h.get(2)![0]).toBeCloseTo(3);
+    expect(undersides.size).toEqual(1);
+  });
+  it("clears a 5.2 m canopy over a street with a shallow fascia, without introducing a pier on the road", () => {
+    const { geometry, matrix } = tile([
+      [0, 0, 0, 12, 36, 3, 8.2],
+      [1, 12, 0, 24, 36, 3, 7.7],
+    ]);
+    const count = liftOpenStructures(geometry, matrix, new Uint8Array([1, 1]));
+    const h = heights(geometry, matrix);
+    expect(count).toEqual(1);
+    expect(h.get(0)![0]).toBeCloseTo(8.2 - CANOPY_SLAB, 2);
+    expect(h.get(1)![0]).toBeCloseTo(3, 2);
+    expect(canopyHeight(geometry, 0)).toBeUndefined();
   });
 
   it("counts a street that ends under the deck, not one that passes by", async () => {

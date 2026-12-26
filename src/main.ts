@@ -96,6 +96,7 @@ import { NavGuide } from "./game/navGuide";
 import { StreetFurniture, type Places } from "./world/streetFurniture";
 import { Rooftops } from "./world/rooftops";
 import { StreetLights } from "./world/streetLights";
+import { wheelPrints, resetTracks } from "./world/snowTracks";
 import { loadStationPlazas, StationPlazas } from "./world/stationLight";
 import { loadLevelCrossings } from "./world/levelCrossingData";
 import { placeLevelCrossings } from "./world/levelCrossingPlace";
@@ -108,6 +109,7 @@ import { COLUMN_SIDE } from "./world/railViaductAssumptions";
 import { Signboards } from "./world/signboards";
 import { SIGNBOARD_CLEARANCE } from "./world/signboardAssumptions";
 import { StreetTrees } from "./world/streetTrees";
+import { plazaBeds } from "./world/plazaHedges";
 import { WoodsTiles } from "./world/woodsData";
 import { planWoodTreesSteps, WOOD_REACH } from "./world/woodTrees";
 import { StreetTreeTiles } from "./world/streetTreeData";
@@ -183,7 +185,10 @@ import {
   TIME_LABEL,
   TIME_MODES,
   type TimeMode,
+  WEATHER_LABEL,
+  WEATHER_MODES,
   type WeatherMode,
+  type WeatherMoment,
 } from "./world/environment";
 import { LAMPS_NIGHT } from "./world/skyLight";
 import { Terrain } from "./world/terrain";
@@ -413,6 +418,8 @@ const WEATHER_KEY: Record<WeatherMode, i18n.MessageKey> = {
   auto: "weather.label.auto",
   clear: "weather.label.clear",
   rain: "weather.label.rain",
+  snow: "weather.label.snow",
+  snowpack: "weather.label.snowpack",
 };
 const CAMERA_KEY = {
   chase: "camera.chase",
@@ -803,8 +810,9 @@ async function main(): Promise<void> {
   // The ground off the road: materials chosen by OSM land use near the camera (groundMaterials.ts).
   // ?ground=photo draws the aerial photo alone, as before: the A/B of the look.
   const isGroundPhoto = new URLSearchParams(location.search).get("ground") === "photo";
-  if (isGroundPhoto) groundDetail.value = 0;
-  else terrain.setLanduse(new LanduseStore());
+  const landuse = isGroundPhoto ? null : new LanduseStore();
+  if (landuse) terrain.setLanduse(landuse);
+  else groundDetail.value = 0;
   // Rivers, canals and the bay: their surface replaces the ground there, bridges get decks.
   const water = new WaterLayer(scene, world, dem, new TokyoTide(), frame);
   const expressway =
@@ -872,6 +880,10 @@ async function main(): Promise<void> {
   // 屋上の設備 on the near town's roofs. ?rooftops=off leaves them out: the A/B of the pictures and the frames.
   const rooftops = new Rooftops(scene, {
     source: buildings,
+    facadeRelief: new URLSearchParams(location.search).get("relief") !== "off",
+    shopShades: () => kerbside.shopShades,
+    chainBands: () => chainSpots.frontBands,
+    pavement: (x, z) => drawnGroundY(dem, frame, x, z),
     frame: () => frame,
     isOff: new URLSearchParams(location.search).get("rooftops") === "off",
   });
@@ -905,8 +917,12 @@ async function main(): Promise<void> {
   const env = new Environment(scene, renderer);
   // Grip follows the surface under each car. The chase camera can still
   // be in the rain while the car is already inside the tunnel.
-  const roadWetness = (car: Vehicle) =>
-    env.wetness > 0 ? env.wetness * (1 - tunnelShelter(car.position())) : 0;
+  const applyRoadSurface = (car: Vehicle) => {
+    const snow = env.outdoorSnow;
+    const exposed = env.wetness > 0 || snow > 0 ? 1 - tunnelShelter(car.position()) : 1;
+    car.wetness = env.wetness * exposed;
+    car.snowCover = snow * exposed;
+  };
   // The sun's shadow map is drawn for the main view; the other views reuse it.
   drawShadowsOf(env.sun);
   const vehicle = new Vehicle(world);
@@ -956,7 +972,11 @@ async function main(): Promise<void> {
       sun: env.sun,
       hasShadows: renderer.shadowMap.enabled,
       openness: env.openness,
-      headlamps: vehicle.headlights,
+      street: isDebugCameraPlaced
+        ? (groundY(camera.position.x, camera.position.z) ?? vehicle.position().y)
+        : vehicle.position().y,
+      moment: env.shownNow().getTime(),
+      headlamps: vehicle.object.visible ? vehicle.headlights : [],
     });
     lensFlare.update(camera, {
       direction: sunDir.copy(env.sun.position).sub(env.sun.target.position).normalize(),
@@ -1771,6 +1791,7 @@ async function main(): Promise<void> {
   // trunks and all: the A/B of the pictures, the frames and the drives.
   const isTreesOff = new URLSearchParams(location.search).get("trees") === "off";
   const treeTiles = new StreetTreeTiles();
+  const stationRows = loadStationPlazas();
   /** The bus stops' posts near the road network, in its frame; none until the bus network has loaded. */
   let stopsNear: { frame: LocalFrame; poles: ReturnType<typeof transit.stopPoles>; near: Vector3[] } | null =
     null;
@@ -1830,7 +1851,10 @@ async function main(): Promise<void> {
     source: { centre: { lat: number; lon: number }; areas: RoadAreaPolygon[] | null },
   ) => {
     if (isTreesOff) return;
-    const survey = await treeTiles.around(source.centre.lat, source.centre.lon);
+    const [survey, beds] = await Promise.all([
+      treeTiles.around(source.centre.lat, source.centre.lon),
+      plazaBeds(landuse, stationRows, source.centre),
+    ]);
     if (!survey) return;
     const planted = frame;
     const isCurrent = () => roadGraph === graph && frame === planted;
@@ -1850,6 +1874,7 @@ async function main(): Promise<void> {
         {
           frame: planted,
           survey,
+          beds,
           isCarriageway: (x, z) => carriageways.has(x, z),
           posts: [
             // Hidden ones too: which are hidden changes as the buildings come in, and the trees with it.
@@ -1960,7 +1985,7 @@ async function main(): Promise<void> {
   const levelCrossings = new LevelCrossings(scene, (x, z) => groundY(x, z), world);
   /** The 駅前広場's light over their areas (stationLight.ts, public/data/station-plazas.json). */
   const stationPlazas = new StationPlazas();
-  void loadStationPlazas().then((rows) => {
+  void stationRows.then((rows) => {
     stationPlazas.setAreas(rows);
     const tierOf = new Map(rows.map((r) => [r.station, r.tier]));
     const stationsOf = (tier: string) => [...tierOf.values()].filter((t) => t === tier).length;
@@ -2165,6 +2190,7 @@ async function main(): Promise<void> {
         utilityPoles.rebuildAsync(
           isPolesOff ? null : graph,
           {
+            kerb: kerbLine,
             furniture: [
               ...signs.postPositions(),
               ...control.signalPoles.map((p) => p.pos),
@@ -2876,6 +2902,7 @@ async function main(): Promise<void> {
           entranceMarks?.reanchor();
           guideSigns.reanchor(m, q, network.graph);
           streetLights.reanchor(m, q);
+          resetTracks();
           utilityPoles.reanchor(m, q);
           signboards.reanchor(m, q);
           streetTrees.reanchor(m, q);
@@ -3474,8 +3501,7 @@ async function main(): Promise<void> {
   for (const b of weatherButtons)
     b.addEventListener("click", () => setWeather(b.dataset.weather as WeatherMode));
   input.on("weather", () => {
-    const order: WeatherMode[] = ["real", "auto", "clear", "rain"];
-    setWeather(order[(order.indexOf(env.weather) + 1) % order.length]);
+    setWeather(WEATHER_MODES[(WEATHER_MODES.indexOf(env.weather) + 1) % WEATHER_MODES.length]);
     toast(i18n.t("toast.weather", { label: i18n.t(WEATHER_KEY[env.weather]) }));
   });
   input.on("ground", () => {
@@ -3782,9 +3808,7 @@ async function main(): Promise<void> {
     const weather =
       env.weather === "real" && obs
         ? `${sky}で、気温は${Math.round(obs.temp ?? 20)}度くらい`
-        : env.weather === "rain"
-          ? "雨"
-          : "晴れ";
+        : WEATHER_LABEL[env.skyMode];
     const bus = transit.nearest(lastGeo.lat, lastGeo.lon);
     return {
       ward: wardName === "—" ? "東京" : wardName,
@@ -3864,7 +3888,7 @@ async function main(): Promise<void> {
   type ReplaySource = {
     rec: ReplayRecorder;
     marks: Replay["marks"];
-    moment: { ms: number; raining: boolean };
+    moment: WeatherMoment;
   };
   let replay: Replay | null = null;
   const replayCamera = $<HTMLSelectElement>("#replay-camera");
@@ -4280,6 +4304,7 @@ async function main(): Promise<void> {
       lon: lastGeo.lon,
       weather: {
         raining: env.isRaining(),
+        snow: env.snowMode,
         fixedSky: env.weather !== "real" || obs === null,
         sun1h: obs?.sun1h ?? null,
         night: env.nightFactor > 0.5,
@@ -4721,7 +4746,7 @@ async function main(): Promise<void> {
     // A reproduction URL (drive_started.reproUrl) names the time and the weather it started with.
     const asked = new URLSearchParams(location.search);
     const askedTime = TIME_MODES.find((m) => m === asked.get("time"));
-    const askedWeather = (["real", "auto", "clear", "rain"] as const).find((m) => m === asked.get("weather"));
+    const askedWeather = WEATHER_MODES.find((m) => m === asked.get("weather"));
     const time: TimeMode =
       askedTime ?? (roll < 0.2 ? "morning" : roll < 0.6 ? "day" : roll < 0.8 ? "evening" : "night");
     setTime(time);
@@ -4742,10 +4767,10 @@ async function main(): Promise<void> {
       reproUrl: reproUrl({
         start: `${spawn.lat},${spawn.lon}`,
         time,
-        weather: env.isRaining() ? "rain" : "clear",
+        weather: env.skyMode,
       }),
     });
-    const sky = i18n.t(env.isRaining() ? "weather.label.rain" : "weather.label.clear");
+    const sky = i18n.t(WEATHER_KEY[env.skyMode]);
     toast(i18n.t("toast.dayStart", { time: i18n.t(TIME_KEY[time]), weather: sky }), "#4dd2ff");
     // The phone starts in its holder, on screens wide enough to keep the road in view beside it.
     const isWideScreen = window.innerWidth >= 900;
@@ -4981,6 +5006,7 @@ async function main(): Promise<void> {
       env.update(dt, focus, camera.position, geo.lat, geo.lon);
       water.update(dt, env);
       water.renderReflection(renderer, scene, camera, wall);
+      kerbside.renderMirrors(renderer, camera, wall);
       drawPlain();
       return;
     }
@@ -5091,7 +5117,7 @@ async function main(): Promise<void> {
     input.onFoot = isOnFoot;
     const walk = input.readWalk();
     accumulator += dt;
-    vehicle.wetness = roadWetness(vehicle);
+    applyRoadSurface(vehicle);
     noteVelocitiesBeforeSteps();
     let steps = 0;
     while (accumulator >= world.timestep && steps < maxPhysicsSteps) {
@@ -5902,6 +5928,20 @@ async function main(): Promise<void> {
     // Stepped by the frame's dt: the game clock runs 60× in the presets (GAME_TIME_SCALE).
     railViaducts.trains.update(camera, dt);
     streetLights.update(dt, camera, env, wall);
+    wheelPrints(dt, camera.position, roadGraph, env.outdoorSnow, env.isSnowing(), (tracks) => {
+      const driving = !isDebugCameraPlaced && vehicle.snowCover > 0;
+      if (driving) tracks.trace(vehicle, carPos, vehicle.yaw());
+      if (isDebugCameraPlaced) return;
+      traffic.forEachCar((o, speed, kind, width) => {
+        const moving = kind !== "bicycle" && Math.abs(speed) > 0.1;
+        if (!moving) return;
+        const halfTrack = Math.max(0, width - 0.12);
+        tracks.trace(o, o.position, o.rotation.y, [
+          [-halfTrack, 0],
+          [halfTrack, 0],
+        ]);
+      });
+    });
     stationPlazas.update(
       frame,
       (lat, lon) => frame.toLocal(lat, lon, frame.origin.h),
@@ -5925,7 +5965,7 @@ async function main(): Promise<void> {
     buildings.setFacadeClock(env.shownNow(), env.wetness);
     // After the clock: the signs are lit by the hour it set.
     signboards.update(camera, wall);
-    const isDark = env.nightFactor > LAMPS_NIGHT || env.isRaining();
+    const isDark = env.nightFactor > LAMPS_NIGHT || env.isRaining() || env.isSnowing();
     const lamps = controls.lamps();
     vehicle.updateLights(controls.headlightsOn(isDark), { ...lamps, highBeam: controls.highBeam });
     // The indicator relay clicks, and the law checks remember when each side last blinked.
@@ -5997,6 +6037,7 @@ async function main(): Promise<void> {
       parkingBrake: drive.handbrake,
       wipers: controls.wipers,
       rainMmH: env.rainMmH(),
+      snowy: env.snowMode !== null,
       night: env.nightFactor,
     });
     audio.update(isEngineOff ? 0 : speed, isEngineOff ? 0 : drive.throttle, isEngineOff);
@@ -6079,7 +6120,10 @@ async function main(): Promise<void> {
     // first): the town within 300 m took 9.3–12.1 s to load instead of 9.0–10.0 s.
     const isDrawn = !isCovered() || arriving?.isDrawing === true;
     // The water's reflection (only with water in view), then the frame.
-    if (isDrawn) water.renderReflection(renderer, scene, camera, wall);
+    if (isDrawn) {
+      water.renderReflection(renderer, scene, camera, wall);
+      kerbside.renderMirrors(renderer, camera, wall);
+    }
     // ブラー: the car's speed (toward the vanishing point ahead) and the view's turn, smeared over the
     // street only — a street pass of the frame, before the wipers and the interior are drawn.
     camera.getWorldDirection(viewDir);
@@ -6146,8 +6190,9 @@ async function main(): Promise<void> {
       turn === "left" || turn === "slightLeft" ? "left" : turn === "straight" ? null : "right";
     return {
       raining: env.isRaining(),
-      // The observed amount only when it is really raining (the 雨 preset has no amount).
-      rain10m: (env.getObservation()?.precip10m ?? 0) > 0 ? (env.getObservation()?.precip10m ?? null) : null,
+      snowing: env.isSnowing() && tunnelShelter(vehicle.position()) < 0.5,
+      // A fixed sky has no measured rate, even when Tokyo's actual weather is a downpour.
+      rain10m: env.weather === "real" ? (env.getObservation()?.precip10m ?? null) : null,
       nextTurn: next ? { side: side(next.turn), metres: next.at - nav.lastAt } : null,
       offRoute: nav.isOffRoute,
       kmh: vehicle.speedKmh(),
@@ -6681,7 +6726,7 @@ async function main(): Promise<void> {
   ) => {
     tw.obstacles = tw.obstacles.filter((o) => o.distanceTo(p.position) > 1);
     const geo = frame.toGeodetic(p.position);
-    p.car.wetness = roadWetness(p.car);
+    applyRoadSurface(p.car);
     const ground = {
       hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
       night: env.nightFactor > LAMPS_NIGHT,
@@ -7618,10 +7663,10 @@ async function main(): Promise<void> {
     const tw = taxiWorld();
     if (!tw) return;
     const geo = frame.toGeodetic(t.position);
-    t.car.wetness = roadWetness(t.car);
+    applyRoadSurface(t.car);
     const ground = {
       hasCollider: terrain.hasColliderAt(geo.lat, geo.lon),
-      night: env.nightFactor > LAMPS_NIGHT || env.isRaining(),
+      night: env.nightFactor > LAMPS_NIGHT || env.isRaining() || env.isSnowing(),
     };
     const done = t.update(dt, tw, ground);
     if (t.state === "coming" && !done && now - taxiStatusAt > 1000) {
@@ -8113,7 +8158,7 @@ async function main(): Promise<void> {
     for (const r of law.state.log) {
       const isReady = !r.replay && r.session === SESSION && now >= r.at + CLIP_AFTER_MS;
       if (!isReady) continue;
-      const moment = { ms: env.now().getTime() - (now - r.at), raining: env.isRaining() };
+      const moment = { ms: env.now().getTime() - (now - r.at), raining: env.isRaining(), snow: env.snowMode };
       r.replay =
         perf.time("clip.cut", () => cutClip(recorder.frames, r.at, frame, { onFoot: false, moment })) ??
         undefined;

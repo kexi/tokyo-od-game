@@ -11,6 +11,7 @@ import {
 import { GLTFLoader } from "../gpu/gltf";
 import { sharedDraco } from "../render/draco";
 import { BodyPose, prepareBody, wearBody } from "./body";
+import { detailClothing } from "./clothDetail";
 import { type Foot, footAt, HIP_HEIGHT, hipRise, type Leg, runShare, solveLeg, strideLength } from "./gait";
 import { lookFor, PLAIN_LOOK, type HumanLook } from "./humanLook";
 import { canopyCloth, gearParts } from "./streetGear";
@@ -64,6 +65,7 @@ let parts: Record<PartName, Object3D> | null = null;
 export async function loadHumanModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/human.glb`);
+  detailClothing(gltf.scene);
   const found = {} as Record<PartName, Object3D>;
   for (const name of PARTS) {
     const o = gltf.scene.getObjectByName(name);

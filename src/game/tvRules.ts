@@ -150,10 +150,11 @@ export function programmeAt(channel: number, hour: number): Programme {
 
 // ---------- the news: a ticker from what the game knows ----------
 
-export type Sky = "晴れ" | "くもり" | "雨" | "雨なし";
+export type Sky = "晴れ" | "くもり" | "雨" | "雨なし" | "降雪" | "積雪";
 
 export type TvWeather = {
   raining: boolean;
+  snow?: "snow" | "snowpack" | null;
   /** The sky is the game's setting (晴れ / 雨 / おまかせ), not the observation's. */
   fixedSky: boolean;
   night: boolean;
@@ -214,6 +215,8 @@ const SKY_KEY: Record<Sky, MessageKey> = {
   晴れ: "tv.sky.clear",
   くもり: "tv.sky.cloudy",
   雨: "tv.sky.rain",
+  降雪: "weather.label.snow",
+  積雪: "weather.label.snowpack",
   雨なし: "tv.sky.dry",
 };
 
@@ -227,6 +230,7 @@ export function skyWord(sky: Sky): string {
  * rains (why not くもり at night: the observation cannot tell).
  */
 export function skyOf(w: TvWeather): Sky {
+  if (w.snow) return w.snow === "snow" ? "降雪" : "積雪";
   if (w.raining) return "雨";
   if (w.fixedSky) return "晴れ";
   if (w.night || w.sun1h === null) return "雨なし";

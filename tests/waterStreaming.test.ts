@@ -5,6 +5,7 @@ import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
 import { latToTileY, lonToTileX, tileXToLon, tileYToLat } from "../src/geo/tiles";
 import type { DemStore } from "../src/world/dem";
+import { RoadGraph } from "../src/world/roads";
 import type { Tide } from "../src/world/tide";
 import { WaterLayer } from "../src/world/water";
 import { WaterCompute } from "../src/world/waterCompute";
@@ -24,8 +25,11 @@ function setup() {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
   const scene = new Scene();
   const frame = new LocalFrame(35.68, 139.76, 40);
-  const dem = { ellipsoidal: (_lat: number, _lon: number, h: number) => h } as DemStore;
-  const water = new WaterLayer(scene, world, dem, { meanLevel: 0 } as Tide, frame);
+  const dem = {
+    ellipsoidal: (_lat: number, _lon: number, h: number) => h,
+    sampleGlobal: (_gx: number, _gy: number) => 5,
+  } as DemStore;
+  const water = new WaterLayer(scene, world, dem, { meanLevel: 0, amplitude: 0 } as Tide, frame);
   const gx = lonToTileX(139.76, WATER_ZOOM),
     gy = latToTileY(35.68, WATER_ZOOM);
   const pts = [gx, gy, gx + 0.05, gy, gx + 0.05, gy + 0.05, gx, gy + 0.05];
@@ -55,6 +59,32 @@ function setup() {
   internal.centre = { x: tile.x, y: tile.y };
   return { water, world, scene, frame, internal, tile, old, key, pts };
 }
+
+it("cuts the raised bank across a street past a deck end, leaving the shore below and beside it solid", () => {
+  const { water, world, frame, pts } = setup();
+  try {
+    // About 5 m across: a 2 m street intersects only the middle of each north-south edge.
+    const [x, y] = pts;
+    pts.splice(0, 8, x, y, x + 0.01, y, x + 0.01, y + 0.01, x, y + 0.01);
+    const lat = tileYToLat(y + 0.005, WATER_ZOOM);
+    const graph = new RoadGraph(
+      [{ kind: "local", width: 2, oneway: 0, coords: [139.7599, lat, 139.7601, lat] }],
+      frame,
+    );
+    water.setRoads(graph);
+    expect(water.deckSpans).toBe(0);
+    world.step();
+    const across = (height: number) =>
+      world.castRay(new RAPIER.Ray({ x: -2, y: height, z: 2.5 }, { x: 1, y: 0, z: 0 }), 10, true);
+    const along = new RAPIER.Ray({ x: 2.5, y: -34.5, z: -2 }, { x: 0, y: 0, z: 1 });
+    expect(across(-34.5)).toBeNull();
+    expect(across(-36)).not.toBeNull();
+    expect(world.castRay(along, 10, true)).not.toBeNull();
+  } finally {
+    water.dispose();
+    world.free();
+  }
+});
 
 it("keeps the old surface until publication and restarts in the new local frame", async () => {
   const { water, world, scene, internal, tile, old, pts } = setup();

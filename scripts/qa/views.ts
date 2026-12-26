@@ -7,6 +7,7 @@
 //   just shoot-views signals                       (the next round; the dev server: just serve-dev)
 //   pnpm exec tsx scripts/qa/views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N]
 //     [--graphics JSON]  (画質の設定を上書きして撮る、例 '{"windows":"flat"}'; --out と)
+//     [--cold-panorama]  (方位の予読みと同じ表内でのブラウザ再利用を無効にする)
 //
 // Output: .qa/views/<name>/round-NN/<shot>.jpg + .json, run.json, contact-sheet.jpg,
 // review-template.json. The round number is the one after the last complete round; an incomplete
@@ -21,6 +22,9 @@ import { writeContactSheet } from "./contactSheet.ts";
 import { deriveMetrics, probePixels, probeStats, type ProbeRecord, type ProbeStats } from "./pixelProbes.ts";
 import { freePort } from "./ports.ts";
 import { waitQuiet } from "./quietWatch.ts";
+import { panoramaSweep } from "./panoramaViews.ts";
+import { BEGIN_PANORAMA, END_PANORAMA, HOLD_BEARING } from "./panoramaWarmup.ts";
+import { readViewTable } from "./readViewTable.ts";
 import { nextRound, type RunRecord } from "./runRecord.ts";
 import { CENTRED_WITHIN, offCentre, placeView, type Vec3 } from "./viewGeometry.ts";
 import { WET_RETRO } from "../../src/signs/retroAssumptions";
@@ -63,11 +67,14 @@ if (!tableArg)
   throw new Error(
     "usage: views.ts <name|path.json> [--round N] [--out DIR] [--only ids] [--base URL] [--port N] [--graphics JSON]",
   );
-const tableFile = tableArg.endsWith(".json")
-  ? tableArg
-  : join(ROOT, "scripts", "qa", "views", `${tableArg}.json`);
-const table = parseViewTable(JSON.parse(readFileSync(tableFile, "utf8")));
+const fromFile = tableArg.endsWith(".json");
+const tableFile = fromFile ? tableArg : `${tableArg}.json`;
+const table = fromFile
+  ? parseViewTable(JSON.parse(readFileSync(tableFile, "utf8")))
+  : readViewTable(tableArg);
 const expected = shotKeys(table);
+const isSurvey = table.name === "tokyo-west" || table.name === "tokyo-east";
+const warmPanorama = (isSurvey || table.name.startsWith("panorama-")) && !argv.includes("--cold-panorama");
 const base = flag("base") || process.env.QA_URL || "http://localhost:5173/tokyo-od-game/";
 const fixedPort = flag("port") ? Number(flag("port")) : null;
 /**
@@ -79,6 +86,18 @@ const graphics = flag("graphics") ? (JSON.parse(flag("graphics")!) as Record<str
 const graphicsPreload = graphics
   ? `localStorage.setItem("tod.graphics", ${JSON.stringify(JSON.stringify(graphics))});`
   : null;
+// Only in the temporary QA profile. Each new game gets its own settings and start point.
+// Keep the notice that launch() has just acknowledged, and the browser's HTTP cache.
+const preload = warmPanorama
+  ? `if (window === top && location.origin === ${JSON.stringify(new URL(base).origin)}) {
+       for (const storage of [localStorage, sessionStorage]) {
+         for (const key of Object.keys(storage)) {
+           if (key.startsWith("tod.") && key !== "tod.dataNotice") storage.removeItem(key);
+         }
+       }
+     }
+     ${graphicsPreload ?? ""}`
+  : graphicsPreload;
 /** --png: lossless shots, for reading a small lamp's colour (a JPEG spreads its chroma). Use it with --out. */
 const extension = argv.includes("--png") ? "png" : "jpg";
 const only = flag("only")?.split(",").filter(Boolean) ?? null;
@@ -173,7 +192,7 @@ async function settle(b: Browser, seconds: number, quietS = 0): Promise<Settled>
   const from = Date.now();
   const isTwice = await until<boolean>(
     b,
-    "(async () => { const a = __game.debug.settled().isSettled; await new Promise((r) => setTimeout(r, 300)); return a && __game.debug.settled().isSettled; })()",
+    `(async () => { const a = __game.debug.settled().isSettled; await new Promise((r) => setTimeout(r, ${isSurvey ? 85 : 300})); return a && __game.debug.settled().isSettled; })()`,
     seconds,
     200,
   );
@@ -239,6 +258,7 @@ type Shot = Record<string, unknown> & { image: string; shot: string };
 const shots: Shot[] = [];
 const probeRecords: ProbeRecord[] = [];
 const failed: RunRecord["failed"] = [];
+let shared: Browser | undefined;
 
 for (const load of loadsOf(table)) {
   const views = load.session.views.filter(
@@ -248,18 +268,35 @@ for (const load of loadsOf(table)) {
   const look = loadLook(table, load);
   const url = loadUrl(base, table, load);
   const started = performance.now();
-  const b = await launch(url, {
-    port: fixedPort ?? (await freePort()),
-    width: table.defaults.width,
-    height: table.defaults.height,
-    preload: graphicsPreload,
-  });
+  const b: Browser =
+    shared ??
+    (await launch(url, {
+      port: fixedPort ?? (await freePort()),
+      width: table.defaults.width,
+      height: table.defaults.height,
+      preload,
+      extraArgs: warmPanorama ? ["--disable-features=BackForwardCache"] : [],
+    }));
   const failAll = (error: string) => {
     for (const v of views) failed.push({ shot: shotKey(load, v), error });
     warn("views_shot_failed", { viewTable: table.name, viewId: `${load.prefix}/*`, error });
   };
   try {
-    const isReady = await until<boolean>(b, "window.__game?.getState() === 'ready'", 180, 1000);
+    const reused = shared === b;
+    shared = undefined;
+    if (reused) {
+      // A new document, not a warp. The old page can still answer during navigation.
+      await evaluateWithin(b, "window.__qaLeaving = true");
+      const { result } = await b.send("Page.navigate", { url });
+      const failedNavigation = !result?.loaderId || result.errorText;
+      if (failedNavigation) throw new Error(`navigation failed: ${result?.errorText ?? url}`);
+    }
+    const isReady = await until<boolean>(
+      b,
+      "!window.__qaLeaving && window.__game?.getState() === 'ready'",
+      180,
+      1000,
+    );
     if (!isReady) throw new Error(`page not ready: ${url}`);
     await evaluateWithin(b, "window.__game.start()");
     const startedAt = Date.now();
@@ -302,10 +339,16 @@ for (const load of loadsOf(table)) {
       views: views.length,
       loadS: Math.round((performance.now() - started) / 100) / 10,
     });
+    if (isSurvey && warmPanorama) {
+      await evaluateWithin(b, BEGIN_PANORAMA);
+      await evaluateWithin(b, END_PANORAMA);
+    }
+    const failuresBefore = failed.length;
     for (const view of views) {
       const key = shotKey(load, view);
       try {
-        const shot = await shoot(b, load, view, look);
+        const sweep = warmPanorama ? panoramaSweep(views, view) : [];
+        const shot = await shoot(b, load, view, look, sweep);
         shots.push(shot);
         const p = shot.projection as { isInView: boolean; offCentre: number } | null;
         log("views_shot", {
@@ -321,6 +364,8 @@ for (const load of loadsOf(table)) {
         warn("views_shot_failed", { viewTable: table.name, viewId: key, error: String(error) });
       }
     }
+    const reusable = warmPanorama && failed.length === failuresBefore;
+    if (reusable) shared = b;
   } catch (error) {
     failAll(String(error));
   } finally {
@@ -328,9 +373,12 @@ for (const load of loadsOf(table)) {
       join(out, `console-${load.prefix}.txt`),
       b.logs.filter((l) => /error|exception|warn/i.test(l)).join("\n"),
     );
-    await b.close();
+    b.logs.length = 0;
+    const keep = shared === b;
+    if (!keep) await b.close();
   }
 }
+await shared?.close();
 
 /**
  * The luminance statistics of each probe's rectangle in the saved frame. How: the page decodes the
@@ -468,7 +516,13 @@ async function plateLuminance(
   );
 }
 
-async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof loadLook>): Promise<Shot> {
+async function shoot(
+  b: Browser,
+  load: Load,
+  view: View,
+  look: ReturnType<typeof loadLook>,
+  sweep: View[],
+): Promise<Shot> {
   const key = shotKey(load, view);
   const spec = view.target as TargetQuery | undefined;
   const start = load.session.start;
@@ -513,6 +567,9 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
     if (!ctx.atLocal) throw new Error("at: ground not loaded there");
   }
   const placement = placeView(view, found, ctx);
+  // A station elevation is measured from the lens. DEM variation at the foot of the building must not tilt the camera.
+  if (isSurvey && view.camera === "free" && placement.eye.y !== undefined)
+    placement.lookAt.y = placement.eye.y + view.lookAt.h - view.eye.h;
   const hide = view.hide ?? look.hide;
   const placed = await evaluateWithin<{ error?: string }>(
     b,
@@ -553,6 +610,36 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
   })()`,
   );
   if (placed.error) throw new Error(placed.error);
+  // Hold the five other frusta until the real camera is back at north and the tile
+  // queues have drained. Only the real camera takes part in the actual settle and shot.
+  let panoramaWarmup;
+  const isRing = sweep.length > 0 && table.defaults.quietS > 0;
+  if (isRing) {
+    await evaluateWithin(b, BEGIN_PANORAMA);
+    let drained = false;
+    try {
+      for (const other of sweep) {
+        const { eye, lookAt: target, fov } = placeView(other, null, ctx);
+        const pose = { eye, target, fov, hide: other.hide ?? look.hide };
+        const next = await evaluateWithin<{ error?: string }>(
+          b,
+          `__game.debug.camera.place(${JSON.stringify(pose)})`,
+        );
+        if (next.error) throw new Error(next.error);
+        // Tile selection runs before the debug camera is applied in each frame.
+        await waitDrawn(b);
+        const keepBearing = other !== view;
+        if (keepBearing) await evaluateWithin(b, HOLD_BEARING);
+      }
+      // A slow prefetch must not hold up an ordinary single-camera shot indefinitely.
+      const budget = Math.min(20, table.defaults.settleTimeoutS);
+      drained = (await until<boolean>(b, "__game.debug.settled().isSettled", budget, 200)) === true;
+    } finally {
+      const stats = await evaluateWithin<Record<string, unknown>>(b, END_PANORAMA);
+      panoramaWarmup = { ...stats, drained };
+    }
+    await waitDrawn(b);
+  }
   const settled = await settle(b, table.defaults.settleTimeoutS, table.defaults.quietS);
   if (!settled.isSettled)
     throw new Error(`the world did not settle around the view: ${JSON.stringify(settled)}`);
@@ -610,6 +697,7 @@ async function shoot(b: Browser, load: Load, view: View, look: ReturnType<typeof
     projection,
     scene,
     settled,
+    ...(panoramaWarmup ? { panoramaWarmup } : {}),
     probes,
     expect: view.expect ?? null,
   };

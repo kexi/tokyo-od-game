@@ -707,8 +707,11 @@ export class WaterLayer implements GroundWater {
         quad(down(a.r), down(b.r), down(b.l), down(a.l), false); // soffit
         quad(down(a.l), down(b.l), b.l, a.l, false); // girder faces
         quad(a.r, b.r, down(b.r), down(a.r), false);
-        if (a.railL && b.railL) quad(a.l, b.l, up(b.l), up(a.l), true);
-        if (a.railR && b.railR) quad(up(a.r), up(b.r), b.r, a.r, true);
+        // A bank road meeting the bridge can run through its side before it has a deck of its own.
+        const railL = a.railL && b.railL && !crossesStreet(graph, a.l, b.l, 0);
+        const railR = a.railR && b.railR && !crossesStreet(graph, a.r, b.r, 0);
+        if (railL) quad(a.l, b.l, up(b.l), up(a.l), true);
+        if (railR) quad(up(a.r), up(b.r), b.r, a.r, true);
       }
     }
     const g = new BufferGeometry();
@@ -1096,15 +1099,28 @@ export class WaterLayer implements GroundWater {
             const top = Math.max(crest[k] + 0.03, high + WALL_CLEAR);
             const at = this.local(gx, gy, top);
             decks.push(this.deckAt(at.x, at.z));
-            return { gx, gy, top, still, high };
+            return { gx, gy, top, still, high, ground: ground[k], at };
           });
           const deckYs = decks.filter((d): d is number => d !== null);
           const isUnderDeck = deckYs.length > 0;
+          // At a skew landing the shoreline may cross the asphalt beyond the slab's end.
+          // A raised crest or a 胸壁 there would block the crossing in both the mesh and the collider.
+          const onStreet =
+            !isUnderDeck &&
+            graph !== null &&
+            crossesStreet(
+              graph,
+              raw[0].at.applyMatrix4(this.currentToDeck),
+              raw[1].at.applyMatrix4(this.currentToDeck),
+              PARAPET_THICK,
+            );
           const pieces = raw.map((p) => {
             const capped = isUnderDeck
               ? Math.min(p.top, this.orthometricOf(p.gx, p.gy, Math.min(...deckYs) - 0.4))
-              : p.top;
-            const hasParapet = !isUnderDeck && p.top - p.still > PARAPET_ABOVE;
+              : onStreet
+                ? p.ground - 0.03
+                : p.top;
+            const hasParapet = !isUnderDeck && !onStreet && p.top - p.still > PARAPET_ABOVE;
             return { ...p, top: capped, bottom: p.still - WALL_DEPTH, hasParapet };
           });
           const [a, b] = pieces;
@@ -1431,6 +1447,21 @@ type GaugeFile = { bay: { mean: number; range: number }; gauges: Gauge[] };
 const CELL = 32;
 const gridKey = (x: number, z: number) =>
   (Math.floor(x / CELL) + 32768) * 65536 + (Math.floor(z / CELL) + 32768);
+
+/** In the road graph's frame. Endpoints alone miss a narrow street crossing a 6 m shore edge. */
+function crossesStreet(graph: RoadGraph, a: Vector3, b: Vector3, thickness: number): boolean {
+  const length = Math.hypot(a.x - b.x, a.z - b.z);
+  const steps = Math.max(1, Math.ceil(length));
+  // Each query covers the whole subinterval and the thickness of the wall on its land side.
+  const margin = thickness + length / (2 * steps);
+  const probe = new Vector3();
+  for (let i = 0; i < steps; i++) {
+    probe.lerpVectors(a, b, (i + 0.5) / steps);
+    const onStreet = graph.carriagewaysAt(probe, margin).length > 0;
+    if (onStreet) return true;
+  }
+  return false;
+}
 
 /** Unit direction of a segment leaving one of its end nodes. */
 function leavingDir(seg: Segment, node: number): Vector3 {

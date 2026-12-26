@@ -55,6 +55,7 @@ import type { StreetPass } from "../render/frame";
 import { HALF_MAX } from "../render/shaderMath";
 import { HAZE_G } from "./airModel";
 import { ATMOSPHERE, FOG_UNIFORMS } from "./atmosphere";
+import { cityEast, cityOrigin, citySouth } from "./cityOrigin";
 import { alike, averageOffsets, metresAhead, offsetNode } from "./viewDepth";
 import { luminaireNode, STREET_LIGHT_UNIFORMS } from "./streetLights";
 
@@ -136,6 +137,13 @@ export function streetHaze(extinction: number, visibility: number): number {
   return Math.max(0, 3.912 / visibility / Math.max(extinction, 1e-9) - 1);
 }
 
+/** Excess extinction near the pavement. Cap the local layer separately from the
+ * visibility already integrated by the distant atmosphere. */
+export function mistExtinction(extinction: number, openness: number) {
+  const damp = Math.max(0, extinction - 3.912 / 14000);
+  return Math.min(0.0032, damp * 1.15) * openness;
+}
+
 type F = Node<"float">;
 type V3 = Node<"vec3">;
 type V4 = Node<"vec4">;
@@ -158,6 +166,8 @@ export type AirLights = {
   hasShadows: boolean;
   /** How much of the sky is open over the camera, 0 deep in a tunnel (Environment.openness). */
   openness: number;
+  street?: number;
+  moment?: number;
   headlamps: readonly SpotLight[];
 };
 
@@ -194,6 +204,8 @@ export class StreetAir implements StreetPass {
   private readonly haze = uniform(new Vector3());
   /** streetHaze by day and by night. */
   private readonly extra = uniform(new Vector2());
+  /** Street elevation, wind phase and the low layer's excess extinction. */
+  private readonly mist = uniform(new Vector3());
   /** The headlamps: xyz and reach; where they point and the cosine of the cone's edge; colour and the inner cosine. */
   private readonly beamAt = [new Vector4(), new Vector4()];
   private readonly beamAim = [new Vector4(), new Vector4()];
@@ -230,12 +242,16 @@ export class StreetAir implements StreetPass {
     const { x: lamps, y: glints } = STREET_LIGHT_UNIFORMS.stState.value;
     this.hasLamps = lamps + glints > 0;
     this.hasBeams = lights.headlamps.some((l) => l.intensity > 0);
+    const extinction =
+      lights.street === undefined ? 0 : mistExtinction(ATMOSPHERE.fogHaze.y, lights.openness);
+    const phase = ((lights.moment ?? 0) % 576000) * ((2 * Math.PI) / 576000);
+    this.mist.value.set(lights.street ?? 0, phase, extinction);
   }
 
   /** Nothing under a dry overcast sky by day (in the rain the cars' lamps are lit), nor with 画質 なし: the street's depth is not kept then. */
   isActive(): boolean {
     if (GRAPHICS.settings.streetAir === "off" || !this.camera) return false;
-    return this.hasSun || this.hasLamps || this.hasBeams;
+    return this.hasSun || this.hasLamps || this.hasBeams || this.mist.value.z > 0;
   }
 
   /** Built even where nothing is lit yet: the lamps come on in the middle of a drive. */
@@ -334,8 +350,52 @@ export class StreetAir implements StreetPass {
         sum.addAssign(vec4(air.rgb.mul(share), 1).mul(weight));
       }
       const light = sum.rgb.div(max(sum.w, 1e-6));
-      return vec4(min(max(base.rgb.add(light), vec3(0)), vec3(HALF_MAX)), base.a);
+      const through = base.rgb.toVar();
+      If(this.mist.z.greaterThan(0), () => {
+        const ray = this.viewRay(screenUV);
+        const reach = min(here.mul(length(ray)), SHAFT_REACH);
+        const delta = ray.mul(reach.div(length(ray))).toVar();
+        // Three midpoints for the slow-changing extinction. Keep the full-resolution
+        // depth here so the fog behind a sign or a windscreen pillar stays behind it.
+        const column = this.density(this.eye.add(delta.mul(1 / 6)))
+          .add(this.density(this.eye.add(delta.mul(0.5))))
+          .add(this.density(this.eye.add(delta.mul(5 / 6))));
+        const transmission = exp(column.mul(reach).mul(this.mist.z).div(-3));
+        through.assign(mix(FOG_UNIFORMS.around, base.rgb, transmission));
+      });
+      return vec4(min(max(through.add(light), vec3(0)), vec3(HALF_MAX)), base.a);
     })();
+  }
+
+  private viewRay(uv: Node<"vec2">) {
+    return this.ahead
+      .add(this.right.mul(uv.x.mul(2).sub(1)))
+      .add(this.up.mul(uv.y.mul(-2).add(1)))
+      .toVar();
+  }
+
+  /** Two crossing fronts of mist, in the city's frame. Integer wave numbers
+   * make the 576 m origin wrap and the wind clock wrap continuous. */
+  private density(point: V3) {
+    const x = dot(cityEast, point)
+      .add(cityOrigin.x)
+      .mul((2 * Math.PI) / 576);
+    const z = dot(citySouth, point)
+      .add(cityOrigin.z)
+      .mul((2 * Math.PI) / 576);
+    const height = point.y.sub(this.mist.x).toVar();
+    const low = smoothstep(0.5, 17, height).oneMinus();
+    const gust = cos(x.mul(5).add(z.mul(3)).add(height.mul(0.21)).sub(this.mist.y.mul(5)));
+    const wake = cos(z.mul(11).sub(x.mul(3)).sub(height.mul(0.35)).add(this.mist.y.mul(3)));
+    return low.mul(gust.mul(0.32).add(wake.mul(0.18)).add(0.52));
+  }
+
+  private localHaze(point: V3, haze: F) {
+    const local = haze.toVar();
+    If(this.mist.z.greaterThan(0), () => {
+      local.addAssign(this.density(point).mul(this.mist.z));
+    });
+    return local;
   }
 
   /** How far ahead of the camera (m) a depth lies. */
@@ -354,10 +414,7 @@ export class StreetAir implements StreetPass {
       const depth = this.metres(this.depth.load(pixel.mul(this.divisor))).toVar();
       // The ray through the picture's pixel whose depth was read.
       const uv = pixel.mul(this.divisor).add(0.5).div(screenSize.mul(this.divisor));
-      const ray = this.ahead
-        .add(this.right.mul(uv.x.mul(2).sub(1)))
-        .add(this.up.mul(uv.y.mul(-2).add(1)))
-        .toVar();
+      const ray = this.viewRay(uv);
       const perMetre = length(ray).toVar();
       const direction = ray.div(perMetre).toVar();
       const distance = depth.mul(perMetre).toVar();
@@ -385,12 +442,18 @@ export class StreetAir implements StreetPass {
     const sum = float(0).toVar();
     // Thicker air shades itself: what is left of the light on its way to the eye.
     const thickness = this.haze.y.mul(extra.add(1)).toVar();
+    const opticalDepth = float(0).toVar();
     Loop({ start: int(0), end: this.steps.x.toInt(), type: "int", condition: "<" }, ({ i }) => {
       const x = i.toFloat().add(offset).mul(step).toVar();
-      const lit = sunVisibility(this.eye.add(direction.mul(x)));
+      const point = this.eye.add(direction.mul(x)).toVar();
+      const lit = sunVisibility(point).toVar();
+      const local = this.localHaze(point, thickness);
+      const layer = local.sub(thickness).div(max(this.haze.y, 1e-7));
       const fade = smoothstep(SHAFT_FADE_FROM, SHAFT_REACH, x).oneMinus();
-      const weight = extra.mul(fade).mul(lit).sub(lit.oneMinus().mul(SHADE_TAKEN));
-      sum.addAssign(weight.mul(exp(thickness.mul(x).negate())));
+      const weight = extra.add(layer).mul(fade).mul(lit).sub(lit.oneMinus().mul(SHADE_TAKEN));
+      const depth = opticalDepth.add(local.mul(offset).mul(step));
+      sum.addAssign(weight.mul(exp(depth.negate())));
+      opticalDepth.addAssign(local.mul(step));
     });
     const phase = phaseNode(dot(direction, FOG_UNIFORMS.sun));
     return this.sunlight.mul(this.haze).mul(phase).mul(sum.mul(step));
@@ -428,14 +491,20 @@ export class StreetAir implements StreetPass {
           // A deck's lamp lights its deck and not the street under it (streetLights.ts lightDepth).
           const isReached = colour.w.lessThanEqual(0).or(drop.lessThan(colour.w));
           const shape = select(isLamp, select(isReached, luminaireNode(toLamp.y), float(0)), float(1));
-          const left = exp(haze.mul(x.add(away)).negate());
-          sum.addAssign(shape.mul(left).mul(phaseNode(dot(toLamp, direction))));
+          const local = this.localHaze(this.eye.add(direction.mul(x)), haze);
+          const left = exp(local.mul(x.add(away)).negate());
+          sum.addAssign(
+            shape
+              .mul(local)
+              .mul(left)
+              .mul(phaseNode(dot(toLamp, direction))),
+          );
         });
         const whole = smoothstep(GLOW_FROM, GLOW_FULL, strength);
         total.addAssign(colour.xyz.mul(source.w.div(aside).mul(span).mul(sum.div(count)).mul(whole)));
       });
     });
-    return total.mul(haze.mul(GLOW_GAIN));
+    return total.mul(GLOW_GAIN);
   }
 
   /** The player's headlamps in the air ahead, sampled closer together near the eye. */
@@ -450,7 +519,8 @@ export class StreetAir implements StreetPass {
       Loop({ start: int(0), end: count.toInt(), type: "int", condition: "<" }, ({ i }) => {
         const x = pow(ratio, i.toFloat().add(offset).div(count)).mul(BEAM_FROM).toVar();
         const point = this.eye.add(direction.mul(x)).toVar();
-        const left = exp(haze.mul(x).negate()).mul(x).toVar();
+        const local = this.localHaze(point, haze);
+        const left = exp(local.mul(x).negate()).mul(x).mul(local).toVar();
         Loop({ start: int(0), end: this.beams.toInt(), type: "int", condition: "<" }, ({ i: k }) => {
           const lamp = at.element(k).toVar();
           const pointing = aim.element(k).toVar();
@@ -469,7 +539,7 @@ export class StreetAir implements StreetPass {
       });
       total.mulAssign(log(ratio).div(count).mul(BEAM_GAIN));
     });
-    return total.mul(haze);
+    return total;
   }
 }
 

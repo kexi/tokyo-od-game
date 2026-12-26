@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>街路の全方位レビュー</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0 auto;
+      padding: 24px clamp(12px, 3vw, 42px);
+      max-width: 1500px;
+      color: #f4f2ed;
+      background: #141718;
+      font:
+        14px/1.55 system-ui,
+        sans-serif;
+    }
+    header,
+    nav,
+    .line {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    header,
+    .line {
+      justify-content: space-between;
+    }
+    h1 {
+      font-size: 22px;
+      letter-spacing: 0.05em;
+      margin: 0;
+    }
+    #meta,
+    small {
+      font-variant-numeric: tabular-nums;
+      color: #b4bdc1;
+    }
+    nav {
+      margin: 18px 0 12px;
+    }
+    select,
+    button,
+    a {
+      border-radius: 6px;
+      border: 1px solid #41494b;
+      color: inherit;
+      background: #202626;
+      padding: 0.5em 0.8em;
+      font: inherit;
+      text-decoration: none;
+      cursor: pointer;
+      max-width: 100%;
+    }
+    button:hover,
+    a:hover,
+    button.active {
+      border-color: #89dcbc;
+      color: #89dcbc;
+    }
+    button.active {
+      background: #213731;
+    }
+    #site {
+      flex: 1;
+      min-width: 180px;
+    }
+    figure {
+      margin: 0;
+      position: relative;
+      aspect-ratio: 16/9;
+      background: #202425;
+      overflow: hidden;
+      border-radius: 6px;
+    }
+    figure img {
+      width: 100%;
+      height: 100%;
+      position: absolute;
+      inset: 0;
+    }
+    figure {
+      touch-action: pan-y;
+    }
+    figure.drag {
+      cursor: ew-resize;
+    }
+    #cut {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border-left: 2px solid white;
+      pointer-events: none;
+    }
+    #compare {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #91d4c0;
+      width: 100%;
+    }
+    #split {
+      flex: 1;
+      accent-color: #91d4c0;
+    }
+    #strip {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 8px;
+      margin: 12px 0;
+    }
+    #strip button {
+      padding: 3px;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    #strip img {
+      display: block;
+      width: 100%;
+      margin-bottom: 4px;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 640px) {
+      #strip {
+        grid-template-columns: repeat(3, 1fr);
+      }
+      nav {
+        gap: 6px;
+      }
+      #site {
+        flex-basis: 100%;
+      }
+      body {
+        padding-top: 12px;
+      }
+    }
+  </style>
+  <header>
+    <h1>街路の全方位レビュー</h1>
+    <span id="summary"></span>
+  </header>
+  <nav>
+    <select id="area" aria-label="地区"></select
+    ><select id="site" aria-label="視点"></select>
+    <button id="prev" aria-label="左に60度">←</button><button id="next" aria-label="右に60度">→</button>
+    <a id="sheet">一覧</a>
+  </nav>
+  <main hidden>
+    <figure>
+      <img id="latest" alt="最新の撮影" /><img id="earlier" alt="初回の撮影" />
+      <div id="cut"></div>
+    </figure>
+    <div id="compare">
+      <span>初回</span><input id="split" type="range" aria-label="初回と最新の境界" value="0" /><span
+        >最新</span
+      >
+    </div>
+    <div id="strip"></div>
+    <div id="notes" aria-live="polite"></div>
+    <div class="line"><span id="meta"></span><a id="open">原寸を開く</a></div>
+  </main>
+  <p>
+    <small
+      >左右キーで60°ずつ回転。複数周のある地点では画像をドラッグすると左に初回、右に最新を表示します。交通と歩行者を除いたゲーム画面で、全コマを撮影できた周のみを掲載しています。収束は地区別のレビュー記録に基づきます。</small
+    >
+  </p>
+  <script type="application/json" id="catalog">
+    /*DATA*/
+  </script>
+  <script>
+    const el = (id) => document.getElementById(id),
+      data = JSON.parse(el("catalog").textContent);
+    const sites = data.filter((s) => s.rounds.length),
+      unique = (list) => new Set(list.map((s) => s.lat + "," + s.lon)).size;
+    const area = el("area"),
+      site = el("site"),
+      degrees = ["000", "060", "120", "180", "240", "300"];
+    let direction = 0;
+    el("summary").textContent = unique(sites) + " / " + unique(data) + " 地点　" + sites.length * 6 + " コマ";
+    function split() {
+      const x = el("split").value + "%";
+      el("earlier").style.clipPath = "inset(0 calc(100% - " + x + ") 0 0)";
+      el("cut").style.left = x;
+      el("cut").style.opacity = x === "0%" || x === "100%" ? 0 : 1;
+    }
+    function show() {
+      const s = sites[Number(site.value)];
+      if (!s) return;
+      const root = "views/" + s.table + "/",
+        latest = s.rounds.at(-1);
+      const path = (round, i) => root + round + "/" + s.stem + degrees[i] + ".jpg";
+      const compare = s.rounds.length > 1;
+      document.querySelector("figure").classList.toggle("drag", compare);
+      el("latest").src = el("open").href = path(latest, direction);
+      el("sheet").href = root + latest + "/contact-sheet.html";
+      for (const key of ["cut", "compare", "earlier"]) el(key).hidden = !compare;
+      if (compare) el("earlier").src = path(s.rounds[0], direction);
+      split();
+      el("meta").textContent =
+        degrees[direction] + "°　" + s.lat + " / " + s.lon + "　" + latest + "　" + s.status;
+      location.replace("#" + s.stem + degrees[direction]);
+      const notes = el("notes");
+      notes.replaceChildren();
+      for (const note of s.notes) {
+        if (note.angle !== degrees[direction]) continue;
+        const line = document.createElement("p");
+        line.textContent = (note.severity === "Info" ? "確認メモ" : note.severity) + "　" + note.text;
+        notes.append(line);
+      }
+      const strip = el("strip");
+      strip.replaceChildren();
+      degrees.forEach((angle, i) => {
+        const btn = document.createElement("button"),
+          image = new Image();
+        image.src = path(latest, i);
+        image.alt = "";
+        const mark = s.notes.some((note) => note.angle === angle) ? " •" : "";
+        btn.append(image, angle + "°" + mark);
+        btn.onclick = () => {
+          direction = i;
+          show();
+        };
+        btn.classList.toggle("active", direction === i);
+        strip.append(btn);
+      });
+    }
+    function selectArea() {
+      site.replaceChildren();
+      sites.forEach((s, i) => {
+        if (s.area === area.value) site.add(new Option((s.rain ? "夜・雨" : "昼・晴れ") + "　" + s.place, i));
+      });
+      show();
+    }
+    for (const name of new Set(sites.map((s) => s.area))) area.add(new Option(name));
+    const turn = (n) => {
+      direction = (direction + n + 6) % 6;
+      show();
+    };
+    el("prev").onclick = () => turn(-1);
+    el("next").onclick = () => turn(1);
+    el("split").oninput = split;
+    area.onchange = selectArea;
+    site.onchange = show;
+    document.addEventListener("keydown", (e) => {
+      if (e.target.matches("input,select")) return;
+      if (e.key === "ArrowLeft") turn(-1);
+      if (e.key === "ArrowRight") turn(1);
+    });
+    document.querySelector("main").hidden = !sites.length;
+    const figure = document.querySelector("figure");
+    function drag(e) {
+      if (!figure.hasPointerCapture(e.pointerId)) return;
+      const rect = figure.getBoundingClientRect();
+      el("split").value = (100 * (e.clientX - rect.left)) / rect.width;
+      split();
+    }
+    figure.addEventListener("pointerdown", (e) => {
+      if (e.button || el("compare").hidden) return;
+      figure.setPointerCapture(e.pointerId);
+      drag(e);
+    });
+    figure.addEventListener("dragstart", (e) => e.preventDefault());
+    figure.addEventListener("pointermove", drag);
+    const initial = location.hash.slice(1);
+    const index = sites.findIndex((s) => s.stem === initial.slice(0, -3));
+    if (index >= 0) {
+      direction = Math.max(0, degrees.indexOf(initial.slice(-3)));
+      area.value = sites[index].area;
+      selectArea();
+      site.value = String(index);
+      show();
+    } else if (sites.length) selectArea();
+  </script>
+</html>

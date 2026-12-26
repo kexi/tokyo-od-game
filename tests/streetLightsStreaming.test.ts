@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { type InstancedMesh, Object3D, PerspectiveCamera, Scene } from "../src/gpu";
+import { type InstancedMesh, MAX_BOUNCE_PATCHES, Object3D, PerspectiveCamera, Scene } from "../src/gpu";
 import { beforeAll, expect, it } from "vitest";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
@@ -68,6 +68,10 @@ it("keeps every lamp lit, drawn and solid at night until the next road network's
     lights.rebuild(street(0.004));
     const before = draw(100);
     expect(before.lit).toBeGreaterThan(5);
+    expect(scene.bounce.length).toBeGreaterThan(0);
+    expect(scene.bounce.length).toBeLessThanOrEqual(MAX_BOUNCE_PATCHES);
+    expect(scene.bounce.every((p) => p.y === 0 && p.radius > 0)).toBe(true);
+    expect(scene.bounce.some((p) => p.r > 0)).toBe(true);
     expect(before).toMatchObject({ isDrawn: true, isLensLit: true, poles: before.count });
     const during: Array<ReturnType<typeof draw>> = [];
     const lens = internals.lens;
@@ -96,6 +100,9 @@ it("keeps every lamp lit, drawn and solid at night until the next road network's
     // The hole that came meanwhile is out of the new lamps too, and the old lamps' poles are gone.
     expect(lights.hiddenCount).toBeGreaterThan(0);
     expect(after.poles).toBe(after.count - lights.hiddenCount);
+    lights.enabled = false;
+    draw(1001);
+    expect(scene.bounce).toHaveLength(0);
   } finally {
     lights.rebuild(null);
     expect(world.bodies.len()).toBe(0);

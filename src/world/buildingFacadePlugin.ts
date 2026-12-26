@@ -5,6 +5,7 @@ import { BuildingFacadeCompute, type BuildingFacadeMetrics, type RecordRead } fr
 import { type FeetGround, type FeetOutput, applyFeet, feetInput } from "./buildingFeet";
 import { holdOverStreets, retryFeet } from "./buildingFeetMain";
 import { countRecords, readBuildingRecords } from "./buildingRecords";
+import type { BuildingTiers } from "./buildingTiers";
 import { monorailStationRoofs } from "./monorailStations";
 import { liftOpenStructures, openOverStreets, type LonLat } from "./openStructures";
 import { markElevatedStations } from "./stationBuildings";
@@ -189,6 +190,8 @@ export type FeetSurveyRow = {
  * for it are ready before the frame that first draws the tile.
  */
 export class BuildingFacadePlugin {
+  private readonly tiers?: BuildingTiers;
+  private readonly hasSupports?: () => boolean;
   readonly name = "BUILDING_FACADE_PLUGIN";
   private readonly prepared = new WeakMap<Mesh, Prepared>();
   private readonly pending = new Map<Tile, AbortController>();
@@ -232,8 +235,10 @@ export class BuildingFacadePlugin {
     private readonly prepareScene?: PrepareScene,
     /** The drawn ground the feet rule takes walls down to (buildingFeet.ts); null: the rule is off. */
     private readonly ground: FeetGround | null = null,
-    options: { survey?: boolean } = {},
+    options: { survey?: boolean; tiers?: BuildingTiers; hasSupports?: () => boolean } = {},
   ) {
+    this.tiers = options.tiers;
+    this.hasSupports = options.hasSupports;
     compute.onPrepared = (metrics) => this.tally.add(metrics);
     this.survey = options.survey ? new Map() : null;
   }
@@ -260,11 +265,28 @@ export class BuildingFacadePlugin {
         const readMs = performance.now() - readStart;
         // 無壁舎 a street runs under (decks, platform roofs) become slabs before anything reads the walls.
         const stations = new Map<number, LonLat[]>();
+        const canopies = open && this.hasSupports?.() ? new Uint8Array(open.length) : undefined;
         const lift = open
-          ? await openOverStreets(mesh.geometry, mesh.matrixWorld, open, undefined, undefined, stations)
+          ? await openOverStreets(
+              mesh.geometry,
+              mesh.matrixWorld,
+              open,
+              undefined,
+              undefined,
+              stations,
+              canopies,
+            )
           : null;
         const undersides = new Map<number, number>();
-        if (lift) liftOpenStructures(mesh.geometry, mesh.matrixWorld, lift, undersides);
+        const shells = lift ?? canopies;
+        if (shells)
+          liftOpenStructures(
+            mesh.geometry,
+            mesh.matrixWorld,
+            lift ?? new Uint8Array(shells.length),
+            undersides,
+            canopies,
+          );
         // The drawn monorail's station roofs: its girders are hung from them (railViaducts.ts, M4).
         for (const [id, hull] of stations) {
           const underside = undersides.get(id);
@@ -272,7 +294,7 @@ export class BuildingFacadePlugin {
             monorailStationRoofs.add(`${tile.content?.uri ?? "building"}#${id}`, { hull, underside });
         }
         // The slabs it raised (their undersides), which the feet rule leaves alone (buildingFeet.ts).
-        const raised = lift ? new Uint8Array(lift.length) : null;
+        const raised = shells ? new Uint8Array(shells.length) : null;
         if (raised) for (const id of undersides.keys()) if (id < raised.length) raised[id] = 1;
         // The unnamed stations on an elevated line read as stations too (stationBuildings.ts), before the
         // façade (the worker) and the roofs and the kerbside (this.records) read the usage.
@@ -280,6 +302,12 @@ export class BuildingFacadePlugin {
         // 用途地域 where the tile's records carry none (千葉市, useDistricts.ts), before the façade, the
         // signs, the roofs and the kerbside read the zone.
         if (records) await fillUseDistricts(mesh.geometry, mesh.matrixWorld, records);
+        // Append upper storeys before the worker computes per-building storey
+        // heights. All cuts still run on the joined mesh at load-model.
+        if (records && this.tiers) {
+          await this.tiers.install(mesh.geometry, mesh.matrixWorld, records.seed);
+          this.throwIfCancelled(controller);
+        }
 
         // The ground the walls go down to where it is lower than the base (the worker moves them).
         const ground = this.ground

@@ -739,6 +739,10 @@ export const ja = {
   "weather.label.auto": "おまかせ",
   "weather.label.clear": "晴れ",
   "weather.label.rain": "雨",
+  "weather.label.snow": "降雪",
+  "weather.label.snowpack": "積雪",
+  "weather.title.snow": "雪が降り、雪道では滑りやすくなります",
+  "weather.title.snowpack": "雪がやみ、路面に雪が残ります",
   "weather.button.real": "実況",
   "weather.title.real": "気象庁アメダスの実況",
   "weather.title.auto": "晴れと雨がときどき入れ替わる",
@@ -1383,7 +1387,7 @@ export const ja = {
   "credits.h.plateau": "3D 都市モデル",
   "credits.link.plateauSite": "PLATEAUウェブサイト",
   "credits.plateau.source":
-    "出典：国土交通省 {site}「3D都市モデル（Project PLATEAU）東京都・神奈川県・埼玉県・千葉県」（建築物 LOD1）、「3D都市モデル（Project PLATEAU）東京都」（道路 LOD2 の歩道部・島）を加工して作成",
+    "出典：国土交通省 {site}「3D都市モデル（Project PLATEAU）東京都・神奈川県・埼玉県・千葉県」（建築物 LOD1）、「3D都市モデル（Project PLATEAU）東京都」（道路 LOD2 の歩道部・島、東京駅周辺の建築物 LOD2）を加工して作成",
   "credits.plateau.drawn":
     "（外観の窓・色、歩道の舗装と縁石の高さはゲーム側で描画。路面と高架のテクスチャはゲームが手続き生成し、色と寸法の目安だけを橋梁モデルから読んだ）。",
   "credits.plateau.zones":

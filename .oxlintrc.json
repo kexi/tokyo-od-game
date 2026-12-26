@@ -1,5 +1,18 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "ignorePatterns": ["dist/**", "node_modules/**", "public/**"],
-  "categories": { "correctness": "error", "suspicious": "warn" }
+  "categories": { "correctness": "error", "suspicious": "warn" },
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          {
+            "group": ["three", "three/*", "@react-three/*"],
+            "message": "WebGPU の描画には src/gpu を使ってください。"
+          }
+        ]
+      }
+    ]
+  }
 }

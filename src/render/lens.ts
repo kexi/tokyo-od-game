@@ -1,6 +1,10 @@
 import type { Node, TextureNode } from "../gpu";
 import {
   dot,
+  Fn,
+  If,
+  min,
+  toneMappingExposure,
   float,
   hash,
   max,
@@ -33,13 +37,13 @@ import {
  */
 
 /** Red's and blue's radial shift at the frame's corner, as a share of the distance from the centre. */
-export const ABERRATION = 0.0015;
+export const ABERRATION = 0.00062;
 /** How much darker the corners are (0: not at all). */
-export const VIGNETTE = 0.22;
+export const VIGNETTE = 0.14;
 /** The grain's spread in display values (sRGB, 0–1), at the mid-tones. */
-export const GRAIN = 0.018;
+export const GRAIN = 0.01;
 /** How much of the bloom glows red round the brightest lights (bloom.ts). */
-export const HALATION = 0.3;
+export const HALATION = 0.18;
 /** The glow's colour: film's red layer lies deepest, so the light it scatters back is red-orange. */
 export const HALATION_TINT = [1, 0.3, 0.08] as const;
 
@@ -61,17 +65,49 @@ export function advanceFilm(isOn: boolean): void {
  * corners' fall-off. Opaque: the frame's alpha marks the sun for the lens flare, not coverage.
  */
 export function throughLens(frame: TextureNode): Node<"vec4"> {
-  const aspect = screenSize.x.div(screenSize.y);
-  const fromCentre = screenUV.sub(0.5);
-  const scaled = fromCentre.mul(vec2(aspect, 1));
-  // 0 at the centre, about 1 at the corner of a 16:9 frame.
-  const r2 = dot(scaled, scaled).div(aspect.mul(aspect).mul(0.25).add(0.25));
-  const shift = r2.mul(ABERRATION).mul(film);
-  const centre = frame.sample(screenUV);
-  const red = frame.sample(fromCentre.mul(shift.add(1)).add(0.5)).r;
-  const blue = frame.sample(fromCentre.mul(float(1).sub(shift)).add(0.5)).b;
-  const fall = float(1).sub(smoothstep(0.1, 1.0, r2).mul(VIGNETTE).mul(film));
-  return vec4(vec3(red, centre.g, blue).mul(fall), 1) as Node<"vec4">;
+  return Fn(() => {
+    const centre = frame.sample(screenUV).rgb.toVar();
+    If(film.greaterThan(0.5), () => {
+      const aspect = screenSize.x.div(screenSize.y);
+      const fromCentre = screenUV.sub(0.5);
+      const scaled = fromCentre.mul(vec2(aspect, 1));
+      // 0 at the centre, about 1 at the corner of a 16:9 frame.
+      const r2 = dot(scaled, scaled).div(aspect.mul(aspect).mul(0.25).add(0.25));
+      const shift = r2.mul(ABERRATION);
+      // Restore texture contrast in the linear frame. One scalar gain preserves material hue.
+      // Reduce it on silhouettes, near black and on luminous signs: sharpening those produces
+      // dark rings against the sky or pumps the noise in a dim shop window.
+      const weights = vec3(0.2126, 0.7152, 0.0722);
+      const y = max(dot(centre, weights), 0).toVar();
+      const stepX = vec2(float(1).div(screenSize.x), 0);
+      const stepY = vec2(0, float(1).div(screenSize.y));
+      const tap = (step: Node<"vec2">) =>
+        max(dot(frame.sample(screenUV.add(step)).level(float(0)).rgb, weights), 0);
+      const a = tap(stepX).toVar(),
+        b = tap(stepX.negate()).toVar();
+      const c = tap(stepY).toVar(),
+        d = tap(stepY.negate()).toVar();
+      const average = a.add(b).add(c).add(d).mul(0.25);
+      const hi = max(y, max(max(a, b), max(c, d)));
+      const lo = min(y, min(min(a, b), min(c, d)));
+      const span = hi.sub(lo).div(hi.add(0.00001));
+      const exposed = y.mul(toneMappingExposure).toVar();
+      const middle = smoothstep(0.004, 0.038, exposed).mul(smoothstep(0.65, 2.8, exposed).oneMinus());
+      const detail = y.sub(average).div(y.add(0.00001)).mul(0.44);
+      const sharpen = min(max(detail, -0.095), 0.095)
+        .mul(smoothstep(0.25, 0.85, span).oneMinus())
+        .mul(middle);
+      // A very bright daylight facade keeps its texture under AgX. Keep the response monotone
+      // through the shoulder and leave the sky's absolute white point in reach.
+      const shoulder = smoothstep(1.1, 6.5, exposed).mul(0.11);
+      const gain = float(1).add(sharpen.sub(shoulder));
+      const red = frame.sample(fromCentre.mul(shift.add(1)).add(0.5)).level(float(0)).r;
+      const blue = frame.sample(fromCentre.mul(float(1).sub(shift)).add(0.5)).level(float(0)).b;
+      const fall = float(1).sub(smoothstep(0.1, 1.0, r2).mul(VIGNETTE));
+      centre.assign(vec3(red, centre.g, blue).mul(fall).mul(gain));
+    });
+    return vec4(centre, 1);
+  })() as Node<"vec4">;
 }
 
 /** The finished display colour with the frame's grain. */

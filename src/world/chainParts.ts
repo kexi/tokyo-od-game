@@ -3,6 +3,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
 import { cellUv, type Chunk, GeometryWriter, linear } from "./chainGeometry";
+import { chainDetail } from "./chainDetail";
 import { CHAIN_IDS, CHAIN_SHEET, CHAINS, type ChainSpot } from "./chainSpotsData";
 import { artGlow, type BoxPart, GLASS, type PartRole } from "./chainSpotsPlan";
 import { texturedParts } from "./modelParts";
@@ -17,7 +18,7 @@ import { isWorn, wornStuff } from "./postLook";
  */
 
 type Vec3 = [number, number, number];
-type Face = {
+export type Face = {
   /** What it shows: a material's name in the glb. */
   mat: string;
   isWorn: boolean;
@@ -70,6 +71,7 @@ export function chainParts(scene: Object3D): ChainParts {
         idx: geometry.index!.array,
       };
     });
+    chainDetail(name, faces);
     parts.set(name, faces);
   }
   return parts;

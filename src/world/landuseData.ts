@@ -109,13 +109,19 @@ export class LanduseStore {
   private index: Promise<Set<string>> | null = null;
   private readonly tiles = new Map<string, Promise<LanduseRow[]>>();
 
-  /** The chunk's mask, or null where no area of a known class lies (or the data is missing). */
-  async maskAt(x: number, y: number): Promise<Uint8Array | null> {
+  /** The source polygons for a z15 chunk. Narrow planted strips disappear in a 3.9 m mask. */
+  async rowsAt(x: number, y: number): Promise<LanduseRow[]> {
     const shift = CHUNK_ZOOM - LANDUSE_ZOOM;
     const key = `${x >> shift}-${y >> shift}`;
     const index = await this.tileIndex();
-    if (!index.has(key)) return null;
-    const rows = await this.tile(key);
+    return index.has(key) ? this.tile(key) : [];
+  }
+
+  /** The chunk's mask, or null where no area of a known class lies (or the data is missing). */
+  async maskAt(x: number, y: number): Promise<Uint8Array | null> {
+    const rows = await this.rowsAt(x, y);
+    const empty = rows.length === 0;
+    if (empty) return null;
     // A few milliseconds of areas at a time, then the frame goes on (a dense chunk is ~15 ms).
     const steps = landuseMaskSteps(rows, x, y, LANDUSE_MASK_SIZE);
     let started = performance.now();

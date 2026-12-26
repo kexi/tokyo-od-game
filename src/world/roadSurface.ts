@@ -94,6 +94,7 @@ const RAIL_PIECE_M = 1.5;
 type SurfacePart = { geometry: BufferGeometry; material: StreetMaterial; order: number };
 
 type Builder = { pos: number[]; idx: number[]; uv?: number[]; st: number[] };
+type WhitePaint = Builder & { barsByApproach: Map<Segment, MarkingBar[]> };
 
 // 密粒度アスファルト textures (scripts/textures/asphalt_textures.py; 1 tile = 4 m), laid in world
 // XZ so every street shares one seamless surface without per-road UVs (the road geometry has none).
@@ -301,7 +302,7 @@ const arrowMaterials = new Map<string, StreetMaterial>();
  * approaching driver: up = farther along the lane.
  */
 function arrowMaterial(set: readonly LaneDirection[]): StreetMaterial {
-  const key = [...set].sort().join(",");
+  const key = set.toSorted().join(",");
   let m = arrowMaterials.get(key);
   if (m) return m;
   const canvas = document.createElement("canvas");
@@ -441,7 +442,12 @@ export class RoadSurface {
   ): Generator<void, SurfacePart[]> {
     const isSurveyed = regs?.hasMarkings ?? false;
     const road: Builder = { pos: [], idx: [], st: [] };
-    const whites: Builder = { pos: [], idx: [], st: [] };
+    const whites: WhitePaint = {
+      pos: [],
+      idx: [],
+      st: [],
+      barsByApproach: new Map(regs?.laneUse.map(({ seg }) => [seg, []])),
+    };
     const yellows: Builder = { pos: [], idx: [], st: [] };
     const digits = new Map<number, Builder>();
     const arrows = new Map<string, { set: LaneDirection[]; b: Builder }>();
@@ -473,7 +479,6 @@ export class RoadSurface {
       yield* this.bars(whites, graph, seg, plan.bars);
     }
     if (regs && isSurveyed) yield* this.surveyed(whites, digits, graph, regs, approaches);
-    if (regs) yield* this.laneArrows(arrows, graph, regs, approaches);
     const panels: Builder = { pos: [], idx: [], st: [] };
     const rails: Builder = { pos: [], idx: [], st: [] };
     const grooves: Builder = { pos: [], idx: [], st: [] };
@@ -486,6 +491,7 @@ export class RoadSurface {
         const sAt = ap.dir === 1 ? ap.at : ap.seg.length - ap.at;
         yield* this.bars(whites, graph, ap.seg, [planStopLine(ap.seg, sAt, ap.dir)]);
       }
+    if (regs) yield* this.laneArrows(arrows, graph, regs, approaches, whites.barsByApproach);
     const parts: Array<[Builder, StreetMaterial, number]> = [
       [road, asphalt, 1],
       [whites, white, 2],
@@ -583,7 +589,10 @@ export class RoadSurface {
   }
 
   /** Painted strips across the street (停止線, 横断歩道 bars) from the plan. */
-  private *bars(b: Builder, graph: RoadGraph, seg: Segment, bars: readonly MarkingBar[]): Generator<void> {
+  private *bars(b: WhitePaint, graph: RoadGraph, seg: Segment, bars: readonly MarkingBar[]): Generator<void> {
+    // The previous junction's zebra may be synthetic. The surveyed crossings alone
+    // would leave the repeat arrow on its stripes on short blocks (千葉・妙見通り).
+    b.barsByApproach.get(seg)?.push(...bars);
     for (const bar of bars) yield* this.ribbon(b, graph, seg, bar.from, bar.to, bar.offset, bar.width, PAINT);
   }
 
@@ -664,7 +673,7 @@ export class RoadSurface {
 
   /** JARTIC 横断歩道 / 停止線 / speed numerals, plus stop lines at signals JARTIC lacks. */
   private *surveyed(
-    b: Builder,
+    b: WhitePaint,
     digits: Map<number, Builder>,
     graph: RoadGraph,
     regs: AppliedRegulations,
@@ -735,6 +744,7 @@ export class RoadSurface {
     graph: RoadGraph,
     regs: AppliedRegulations,
     approaches: Approach[],
+    barsByApproach: ReadonlyMap<Segment, readonly MarkingBar[]>,
   ): Generator<void> {
     for (const use of regs.laneUse) {
       yield;
@@ -743,17 +753,38 @@ export class RoadSurface {
       const laneWidth = laneWidthOf(seg, n);
       if (laneWidth < 2.2) continue;
       const stop = approaches.find((a) => a.seg === seg && a.dir === use.dir);
-      // Travel distance of the stop line along the approach; without one, near the junction.
-      const stopAt = stop ? stop.at : seg.length - 6;
+      const bars = barsByApproach.get(seg) ?? [];
+      // A generated crossing and its stop line can extend well beyond the fallback 6 m
+      // cut at either end of this block. Do not slide a repeat into the previous junction.
+      let stopAt = stop ? stop.at : seg.length - 6;
+      let first = 2;
+      if (!regs.hasMarkings) {
+        for (const bar of bars) {
+          const isStop = bar.kind === "stop";
+          if (!isStop) continue;
+          const s = (bar.from + bar.to) / 2;
+          const at = use.dir === 1 ? s : seg.length - s;
+          const isAhead = at > seg.length / 2;
+          if (isAhead) stopAt = Math.min(stopAt, at);
+          else first = Math.max(first, at);
+        }
+      }
       for (const back of [8, 38]) {
         const far = stopAt - back;
         const near = far - 5;
-        if (near < 2) continue;
+        const isBeforeBlock = near < first;
+        if (isBeforeBlock) continue;
         // Segment coordinates (s grows from → to); travel −1 runs the other way.
         const [a, z] = use.dir === 1 ? [near, far] : [seg.length - far, seg.length - near];
+        // Do not clip a direction off the symbol, or move the arrow into the preceding
+        // junction. A stop line on the opposite half of the road does not cover this row.
+        const overlaps = bars.some(
+          (bar) => bar.from < z && bar.to > a && (bar.kind === "crosswalk" || use.dir * bar.offset >= 0),
+        );
+        if (overlaps) continue;
         for (let k = 0; k < n; k++) {
           const set = use.lanes[k];
-          const key = [...set].sort().join(",");
+          const key = set.toSorted().join(",");
           const entry = arrows.get(key) ?? { set, b: { pos: [], idx: [], uv: [], st: [] } };
           arrows.set(key, entry);
           const offset = use.dir * laneCentreOffset(seg, k, n);

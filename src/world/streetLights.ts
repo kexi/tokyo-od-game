@@ -1,9 +1,11 @@
 import { reanchorBody } from "../physics/reanchor";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
+  type BouncePatch,
   type Camera,
   Color,
   InstancedMesh,
+  MAX_BOUNCE_PATCHES,
   MeshBasicMaterial,
   Object3D,
   Quaternion,
@@ -18,6 +20,7 @@ import {
   type Node,
   type NodeBuilder,
 } from "../gpu";
+import { snowCover, snowNodes } from "./snowSurface";
 import { CrosswalkMouths } from "./crosswalkMouths";
 import { KerbLine } from "./kerbLine";
 import {
@@ -293,6 +296,58 @@ export type LampKerb = { kerb?: KerbLine; mouths?: CrosswalkMouths };
 /** Half the pole's foot (m): the 横断歩道's mouth is kept clear of it. */
 const POLE_FOOT = 0.15;
 
+// The perpendicular through a lamp can miss the tapered end of a traffic island
+// (高円寺駅). Try nearby paving along the street and outwards, nearest first.
+// A longer search could jump to a different street or into another lamp's bay.
+const ISLAND_STEPS = (() => {
+  const steps = [];
+  for (let out = 0; out <= 3; out += 0.5)
+    for (let along = -3; along <= 3; along += 0.5) {
+      const distance = Math.hypot(along, out);
+      const nearby = distance > 0 && distance <= 3;
+      if (nearby) steps.push({ along, out, distance });
+    }
+  return steps.toSorted((a, b) => a.distance - b.distance);
+})();
+
+function moveLampOffAsphalt(
+  graph: PlaceGraph,
+  kerb: KerbLine,
+  mouths: CrosswalkMouths,
+  foot: Vector3,
+  out: Vector3,
+): boolean {
+  const onRoad = kerb.isOnAsphalt(foot.x, foot.z);
+  if (!onRoad) return true;
+  const len = Math.hypot(out.x, out.z) || 1;
+  const dx = out.x / len;
+  const dz = out.z / len;
+  const x0 = foot.x;
+  const z0 = foot.z;
+  let hasIsland = false;
+  for (const shift of ISLAND_STEPS) {
+    const x = x0 + dx * shift.out - dz * shift.along;
+    const z = z0 + dz * shift.out + dx * shift.along;
+    const isPaving = kerb.isPaving(x, z);
+    if (!isPaving) continue;
+    hasIsland = true;
+    // Moving off asphalt alone may put the pole into an unstreamed building.
+    // Keep the whole base on the island, including where its edge runs diagonally.
+    const paved =
+      kerb.isPaving(x - SETBACK_LEAST, z) &&
+      kerb.isPaving(x + SETBACK_LEAST, z) &&
+      kerb.isPaving(x, z - SETBACK_LEAST) &&
+      kerb.isPaving(x, z + SETBACK_LEAST);
+    if (!paved) continue;
+    foot.set(x, 0, z);
+    const safe = mouths.isClear(x, z, POLE_FOOT) && !kerb.inRoad(graph, foot, 0.3);
+    if (safe) return true;
+  }
+  // Without a nearby island or sidewalk the asphalt includes the shoulder.
+  // Preserve the existing roadside positions of the residential 防犯灯 there.
+  return !hasIsland;
+}
+
 export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator<void, LampSite[]> {
   const kerb = at.kerb ?? KerbLine.none;
   const mouths = at.mouths ?? CrosswalkMouths.none;
@@ -347,6 +402,8 @@ export function* placeLampSteps(graph: PlaceGraph, at: LampKerb = {}): Generator
         const isMoved = spot.x !== probe.x || spot.z !== probe.z;
         probe.set(spot.x, 0, spot.z);
         if (isMoved && kerb.inRoad(graph, probe, 0.3)) continue;
+        const hasFooting = moveLampOffAsphalt(graph, kerb, mouths, probe, out);
+        if (!hasFooting) continue;
         const x = probe.x;
         const z = probe.z;
         if (isCrowded(x, z, spec.spacing * 0.4)) continue;
@@ -522,6 +579,16 @@ export function groundLux(spec: Pick<LampSpec, "height" | "candela">, d: number)
   const r = Math.hypot(d, spec.height);
   const c = spec.height / r;
   return (spec.candela * luminaire(c) * c) / (r * r);
+}
+
+/** Representative linear road albedo across a whole pool, including wheel paths.
+ * A wet film redirects energy into the road's specular lobe, away from diffuse return. */
+export function roadBounce(spec: Pick<LampSpec, "height" | "candela">, wetness: number, snow: number) {
+  const cover = clamp(snow, 0, 1);
+  const road = 0.09 * (1 - 0.5 * clamp(wetness, 0, 1));
+  const albedo = road * (1 - cover) + 0.56 * cover;
+  // Sample halfway out in area on a disc of radius 0.85 H.
+  return (groundLux(spec, 0.6 * spec.height) * LUX * albedo) / Math.PI;
 }
 
 /**
@@ -914,6 +981,7 @@ export type StreetBase = {
 type StreetNodes = Pick<MeshStandardNodeMaterial, "colorNode" | "roughnessNode" | "normalNode">;
 
 const graphs = new Map<string, StreetNodes>();
+let winter = false;
 
 /**
  * The colour, roughness and normal stages for one surface and 雨の路面 setting. Materials without
@@ -925,10 +993,12 @@ function streetNodes(kind: SurfaceKind, hasStreet: boolean, mode: WetMode, base:
     base.roughness === undefined &&
     base.normal === undefined &&
     base.exposure === undefined;
-  const key = `${kind}:${hasStreet}:${mode}`;
+  const key = `${kind}:${hasStreet}:${mode}:${winter}`;
   const shared = isShared ? graphs.get(key) : undefined;
   if (shared) return shared;
-  const nodes = buildStreetNodes(kind, hasStreet, mode, base);
+  const nodes = winter
+    ? snowNodes(kind, hasStreet ? aStreet : undefined, base, stFilm, stPuddle)
+    : buildStreetNodes(kind, hasStreet, mode, base);
   if (isShared) graphs.set(key, nodes);
   return nodes;
 }
@@ -1241,6 +1311,7 @@ export class StreetMaterial extends MeshStandardNodeMaterial {
   readonly surface: SurfaceKind;
   readonly hasStreet: boolean;
   wetRoads: WetMode;
+  private snow = winter;
   private readonly base: StreetBase;
 
   constructor(
@@ -1259,9 +1330,10 @@ export class StreetMaterial extends MeshStandardNodeMaterial {
 
   /** Switches the wet shading (rebuilt on the next draw). */
   setWetRoads(mode: WetMode): void {
-    const isSame = mode === this.wetRoads;
+    const isSame = mode === this.wetRoads && this.snow === winter;
     if (isSame) return;
     this.wetRoads = mode;
+    this.snow = winter;
     Object.assign(this, streetNodes(this.surface, this.hasStreet, mode, this.base));
     this.needsUpdate = true;
   }
@@ -1272,7 +1344,7 @@ export class StreetMaterial extends MeshStandardNodeMaterial {
 
   // The lighting model is not a node, so the surface goes into the key: kinds must not share one.
   override customProgramCacheKey(): string {
-    return `${super.customProgramCacheKey()}:street-${this.surface}-${this.hasStreet}-${this.wetRoads}`;
+    return `${super.customProgramCacheKey()}:street-${this.surface}-${this.hasStreet}-${this.wetRoads}${this.snow ? "-snow" : ""}`;
   }
 }
 
@@ -1292,6 +1364,8 @@ const LENS_DROP = 0.07; // lens centre below the arm's end
 // ---------- the lights in the world ----------
 
 type EnvLike = {
+  snowCover?: number;
+  outdoorSnow?: number;
   wetness: number;
   nightFactor: number;
   weather: string;
@@ -1408,6 +1482,15 @@ export class StreetLights {
   private rain = 0;
   private readonly picked = new Int32Array(MAX_LAMPS);
   private readonly pickedDist = new Float32Array(MAX_LAMPS);
+  private readonly patches = Array.from({ length: MAX_BOUNCE_PATCHES }, (): BouncePatch => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    radius: 0,
+    r: 0,
+    g: 0,
+    b: 0,
+  }));
   private readonly tmp = new Object3D();
   private readonly forward = new Vector3();
   private readonly colour = new Color();
@@ -1494,7 +1577,14 @@ export class StreetLights {
       this.settle(camera.position);
     }
     const raining = env.isRaining();
-    const dark = darkness(env.nightFactor, raining);
+    snowCover.value = env.snowCover ?? 0;
+    const packed = (env.outdoorSnow ?? snowCover.value) > 0;
+    const changingSeason = packed !== winter;
+    if (changingSeason) {
+      winter = packed;
+      for (const m of shaded) m.setWetRoads(m.wetRoads);
+    }
+    const dark = darkness(env.nightFactor, raining || env.weather === "snow");
     if (Math.abs(dark - this.lastDark) > 0.004) {
       this.lastDark = dark;
       this.paintLenses(dark, env.nightFactor);
@@ -1513,6 +1603,7 @@ export class StreetLights {
     const setting = GRAPHICS.settings.streetLights;
     const lamps = this.limit ?? Number(setting);
     const glints = GLINTS[String(this.limit ?? setting)] ?? GLINTS["32"];
+    this.scene.bounce.length = 0;
     const [lit, glinting] = this.enabled ? this.fillLights(camera, dark, env, lamps, glints) : [0, 0];
     if (!this.enabled) UNIFORMS.stFarLight.value.set(0, 0, 0, 0);
     state.x = lit;
@@ -1817,6 +1908,8 @@ export class StreetLights {
       const { xs, zs } = this.set;
       const { count, cutoff } = nearestLamps(xs, zs, this.live, fx, fz, wanted, picked, dist);
       this.fillFar(fx, fz, dark, count, cutoff);
+      // A smaller list needs its own fade before a different lamp takes the last slot.
+      const end = count > MAX_BOUNCE_PATCHES ? dist[MAX_BOUNCE_PATCHES] : Infinity;
       for (let k = 0; k < count; k++) {
         const i = picked[k];
         const lamp = this.lamps[i];
@@ -1824,6 +1917,20 @@ export class StreetLights {
         const y = (lamp.ground ?? 0) + lamp.spec.height - LENS_DROP * (lamp.spec.height / MODEL_HEIGHT);
         const colour = lamp.sodium ? this.sodium : this.led;
         push(xs[i], y, zs[i], lamp.spec.candela * LUX * on, colour, lightDepth(lamp));
+        const ground = lamp.ground;
+        const outside = k >= MAX_BOUNCE_PATCHES || on <= 0 || ground === null;
+        if (outside) continue;
+        const fade = edgeFade(dist[k], end);
+        const reflected = on * fade * roadBounce(lamp.spec, env.wetness, snowCover.value);
+        const p = this.patches[k];
+        p.x = xs[i];
+        p.y = ground;
+        p.z = zs[i];
+        p.radius = lamp.spec.height * 0.85;
+        p.r = colour.r * reflected;
+        p.g = colour.g * reflected;
+        p.b = colour.b * reflected;
+        this.scene.bounce.push(p);
       }
     }
     const lamps = n;
@@ -1851,9 +1958,11 @@ export class StreetLights {
     }
     // Car lamps: the nearest cars (traffic and the player's, when its lights are on).
     const cars: Array<{ o: Object3D; half: number; gauge: number; d: number; isHeadOn: boolean }> = [];
-    const isPlayerLit = this.deps.player.headlights.some((l) => l.intensity > 0);
+    const isPlayerLit =
+      this.deps.player.object.visible && this.deps.player.headlights.some((l) => l.intensity > 0);
     const isNight = env.nightFactor > 0.3;
     this.deps.traffic.forEachCar((o, _speed, kind) => {
+      if (!o.visible) return;
       const d = Math.hypot(o.position.x - eye.x, o.position.z - eye.z);
       const half = HALF_LENGTH[kind ?? ""] ?? 2.2;
       if (d < 160) cars.push({ o, half, gauge: LAMP_HALF_GAUGE[kind ?? ""] ?? 0.65, d, isHeadOn: isNight });

@@ -1,5 +1,5 @@
 import { MeshStandardMaterial, type Material } from "./material";
-import { InstancedMesh, Sprite, type Mesh } from "./scene";
+import { InstancedMesh, MAX_BOUNCE_PATCHES, Sprite, type Mesh } from "./scene";
 import {
   PASS_SLOTS,
   type UniformLayout,
@@ -23,10 +23,12 @@ export const STUDIO = { floor: 0.18, ceiling: [0.68, 0.72, 0.79] } as const;
 // draw's instance index, so meshes that share a geometry and a material are one instanced draw.
 const common = `
 struct Light{ pos:vec4f, color:vec4f, direction:vec4f, cone:vec4f }
+struct DiffusePatch{ center:vec4f, radiance:vec4f }
 struct Frame{
  view:mat4x4f, proj:mat4x4f, eye:vec4f, screen:vec4f,
  sky:vec4f, ground:vec4f, sun:vec4f, sunlight:vec4f,
- lightVP:mat4x4f, options:vec4f, lights:array<Light,16>, sharedValues:array<vec4f,${PASS_SLOTS}>
+ lightVP:mat4x4f, options:vec4f, lights:array<Light,16>, sharedValues:array<vec4f,${PASS_SLOTS}>,
+ bounce:array<DiffusePatch,${MAX_BOUNCE_PATCHES}>
 }
 @group(0) @binding(0) var<uniform> frame:Frame;
 @group(0) @binding(1) var<storage,read> params:array<vec4f>;
@@ -93,7 +95,18 @@ fn visibility(p:vec3f,n:vec3f)->f32{
  let q=frame.lightVP*vec4f(p+n*frame.options.z,1);
  let st=q.xy*vec2f(0.5,-0.5)+0.5;
  if(any(st<vec2f(0))||any(st>vec2f(1))||q.z<0||q.z>1){return 1.;}
- return textureSampleCompareLevel(depthMap,depthSampler,st,q.z+frame.options.y);
+ // Four bilinear comparisons on a rotated grid. Fade a caster out over the last 2% of
+ // the light frustum so that the shadow edge does not travel with the camera.
+ let texel=1./vec2f(textureDimensions(depthMap));
+ let a=vec2f(.69,.26)*texel;
+ let b=vec2f(-.26,.69)*texel;
+ let depth=q.z+frame.options.y;
+ let edge=min(st,1.-st);
+ let pcf=textureSampleCompareLevel(depthMap,depthSampler,st+a,depth)
+         +textureSampleCompareLevel(depthMap,depthSampler,st-a,depth)
+         +textureSampleCompareLevel(depthMap,depthSampler,st+b,depth)
+         +textureSampleCompareLevel(depthMap,depthSampler,st-b,depth);
+ return mix(1.,pcf*.25,smoothstep(0.,.02,min(edge.x,edge.y)));
 }
 fn environment(d:vec3f,roughness:f32)->vec3f{
  if(frame.screen.w<0){
@@ -124,31 +137,76 @@ fn sampleSky(d:vec3f,level:f32)->vec3f{
  let p=vec2f(atan2(d.z,d.x)/6.2831853+.5,acos(clamp(d.y,-1.,1.))/3.14159265);
  return textureSampleLevel(skyMap,skySampler,p,level).rgb*frame.screen.w;
 }
+// Projected solid angle of a disc divided by pi, with two cosine terms for
+// oblique views. Finite area keeps the result bounded even at the kerb.
+fn reflectedDiffuse(p:vec3f,n:vec3f)->vec3f{
+ var incoming=vec3f(0);
+ for(var i=0u;i<u32(frame.sky.w);i++){
+   let disc=frame.bounce[i];
+   let d=disc.center.xyz-p;
+   let d2=max(dot(d,d),.0001);
+   let r2=disc.center.w;
+   let facing=max(0.,dot(d,n))*max(0.,-d.y);
+   let extent=1.-smoothstep(4.*r2,16.*r2,d2);
+   incoming+=disc.radiance.rgb*(extent*facing*r2/(d2*(d2+r2)));
+ }
+ return incoming;
+}
+fn fifth(x:f32)->f32{return x*x*x*x*x;}
+fn halfVector(v:vec3f,l:vec3f)->vec3f{
+ let h=v+l;
+ return h*inverseSqrt(max(dot(h,h),1e-8));
+}
+// Height-correlated Smith GGX. The cross product keeps 1 - (n.h)^2 precise near the peak.
 fn ggx(n:vec3f,v:vec3f,l:vec3f,rough:f32,f0:vec3f)->vec3f{
- let h=normalize(v+l);
- let a2=rough*rough*rough*rough;
+ let h=halfVector(v,l);
+ let alpha=rough*rough;
  let nh=saturate(dot(n,h));
  let nv=saturate(dot(n,v));
  let nl=saturate(dot(n,l));
- let d=nh*nh*(a2-1.)+1.;
- let masking=nl*sqrt(nv*nv*(1.-a2)+a2)+nv*sqrt(nl*nl*(1.-a2)+a2);
- let f=f0+(1.-f0)*pow(1.-saturate(dot(v,h)),5.);
- return f*(0.5*a2/(3.14159265*max(d*d,1e-9)*max(masking,1e-5)));
+ let tangent=cross(n,h);
+ let denom=dot(tangent,tangent)+nh*nh*alpha*alpha;
+ let peak=select(0.,alpha/max(denom,1e-6),nh>0. && dot(h,h)>.999);
+ let masking=nl*sqrt(mix(nv*nv,1.,alpha*alpha))+nv*sqrt(mix(nl*nl,1.,alpha*alpha));
+ let f=f0+(1.-f0)*fifth(1.-saturate(dot(v,h)));
+ return f*(.5*peak*peak/(3.14159265*max(masking,1e-5)));
+}
+// Burley diffuse: a matte wall and a polished one return different amounts at grazing angles.
+fn diffuseLobe(n:vec3f,v:vec3f,l:vec3f,r:f32)->f32{
+ let lh=saturate(dot(l,halfVector(v,l)));
+ let edge=2.*r*lh*lh-.5;
+ return (1.+edge*fifth(1.-saturate(dot(n,l))))*(1.+edge*fifth(1.-saturate(dot(n,v))))/3.14159265;
+}
+// Analytic split-sum approximation (Karis). Keep the scale and bias together for the
+// coloured conductor, dielectric and clear coat paths.
+fn integratedSpecular(f0:vec3f,nv:f32,r:f32)->vec3f{
+ let c=vec4f(1.,.0425,1.04,-.04)+r*vec4f(-1.,-.0275,-.572,.022);
+ let a=min(c.x*c.x,exp2(-9.28*nv))*c.x+c.y;
+ let ab=vec2f(-1.04,1.04)*a+c.zw;
+ return saturate(f0*ab.x+ab.y);
 }
 `;
 const lighting = (marked: boolean) => `
- let diffuse=albedo.rgb*(1.-metal);
  let f0=mix(vec3f(.04),albedo.rgb,metal);
  let V=normalize(frame.eye.xyz-io.world);
  let sky=mix(frame.ground.rgb,frame.sky.rgb,N.y*.5+.5);
  let R=reflect(-V,N);
- let fresnel=f0+(max(vec3f(1.-rough),f0)-f0)*pow(1.-saturate(dot(V,N)),5.);
- var indirectDiffuse=diffuse*(sky/3.14159265+irradiance(N));
- var mirrored=max(fresnel.r,max(fresnel.g,fresnel.b))*(1.-.5*rough);
- var indirectSpecular=environment(R,rough)*fresnel*(1.-.5*rough);
+ let nv=saturate(dot(N,V));
+ // Variance of the final shading normal, including relief smaller than a pixel.
+ let nx=dpdx(N);
+ let ny=dpdy(N);
+ let variance=min(.12,.16*(dot(nx,nx)+dot(ny,ny)));
+ let rough=sqrt(sqrt(min(1.,baseRough*baseRough*baseRough*baseRough+variance)));
+ let fresnel=integratedSpecular(f0,nv,rough);
+ let diffuse=albedo.rgb*(1.-metal)*(1.-fresnel);
+ let horizon=saturate(1.+dot(R,geomNormal));
+ let reflection=fresnel*horizon*horizon;
+ var indirectDiffuse=diffuse*(sky/3.14159265+irradiance(N)+reflectedDiffuse(io.world,N));
+ var mirrored=max(reflection.r,max(reflection.g,reflection.b));
+ var indirectSpecular=environment(R,rough)*reflection;
  let L=frame.sun.xyz;
  let direct=frame.sunlight.rgb*saturate(dot(N,L))*visibility(io.world,geomNormal);
- var directDiffuse=direct*diffuse/3.14159265;
+ var directDiffuse=direct*diffuse*diffuseLobe(N,V,L,rough);
  var directSpecular=direct*ggx(N,V,L,rough,f0);
  for(var k=0u;k<u32(frame.options.w);k++){
    let light=frame.lights[k];
@@ -165,7 +223,7 @@ const lighting = (marked: boolean) => `
     if(light.cone.x>0){gain*=smoothstep(light.direction.w,light.cone.x,dot(-delta,light.direction.xyz));}
    }
    let radiance=light.color.rgb*gain*saturate(dot(N,delta));
-   directDiffuse+=radiance*diffuse/3.14159265;
+   directDiffuse+=radiance*diffuse*diffuseLobe(N,V,delta,rough);
    ${marked ? "if(light.cone.y>0.){continue;}" : ""}
    directSpecular+=radiance*ggx(N,V,delta,rough,f0);
  }
@@ -302,7 +360,7 @@ export function program(
           m.roughnessMap && m.roughnessMap === m.metalnessMap ? f.emit(texture(m.roughnessMap)) : null;
         const r = m.roughnessMap ? "*" + (packed ?? f.emit(texture(m.roughnessMap))) + ".g" : "";
         const b = m.metalnessMap ? "*" + (packed ?? f.emit(texture(m.metalnessMap))) + ".b" : "";
-        f.line(`let rough=clamp(${rough}${r},.052,1.);let metal=saturate(${metal}${b});`);
+        f.line(`let baseRough=clamp(${rough}${r},.052,1.);let metal=saturate(${metal}${b});`);
         if (m.normalNode) f.line("viewN=" + f.emit(m.normalNode) + "; N=normalize(transpose(view)*viewN);");
         if (m.normalMap) {
           const bump = f.emit(texture(m.normalMap));
@@ -324,7 +382,7 @@ export function program(
  if(params[8].x>0.){
    let coat=params[8].x;
    let gloss=max(.052,params[8].y);
-   let reflectance=.04+.96*pow(1.-saturate(dot(V,geomNormal)),5.);
+   let reflectance=integratedSpecular(vec3f(.04),saturate(dot(V,geomNormal)),gloss).x;
    let gain=1.-coat*reflectance;
    directDiffuse*=gain; indirectDiffuse*=gain;
    directSpecular=directSpecular*gain+coat*direct*ggx(geomNormal,V,L,gloss,vec3f(.04));
@@ -333,7 +391,7 @@ export function program(
  }
  if(any(params[9].rgb>vec3f(0))){
    let invR=1./max(.07,params[9].w*params[9].w);
-   let nh=saturate(dot(N,normalize(V+L)));
+   let nh=saturate(dot(N,halfVector(V,L)));
    let distribution=(2.+invR)*pow(max(0.,1.-nh*nh),.5*invR)/6.2831853;
    directSpecular+=params[9].rgb*direct*distribution/max(.1,4.*(saturate(dot(N,V))+saturate(dot(N,L))-saturate(dot(N,V))*saturate(dot(N,L))));
  }
@@ -407,8 +465,8 @@ export function program(
  ${properties}
  ${shadow ? fragmentCode + "\nreturn vec4f(0);" : fragmentCode}
  }`;
-  // An opaque caster's shadow is its placement alone: with no value of its material's read there, all
-  // such casters draw alike.
-  const readsParams = shaded || vertexCode.includes("params[");
+  // Even a fully opaque caster can move vertices using its own displacement map.
+  // Equal shader code alone cannot guarantee the same bound texture.
+  const readsParams = shaded || inputs.textures.length > 0 || vertexCode.includes("params[");
   return { code, inputs, names, buffers, blockPerMesh, readsParams };
 }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import RAPIER from "@dimforge/rapier3d-compat";
 import {
@@ -16,7 +17,9 @@ import {
   Texture,
   Vector3,
 } from "../src/gpu";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { decodeDraco, type DracoModule } from "../src/gpu/decodeDraco";
+import { GLTFLoader } from "../src/gpu/gltf";
 import { GRAPHICS } from "../src/device";
 import { FrameWork } from "../src/game/frameWork";
 import { LocalFrame } from "../src/geo/frame";
@@ -642,6 +645,90 @@ describe("the trees in the world", () => {
     expect(trees.stats()).toMatchObject({ instances: [1, 1, 1], pits: 2 });
     expect(drawn()).toHaveLength(4);
     expect(far).toBeGreaterThan(middle);
+  });
+
+  it("keeps a large ginkgo's rotated and scaled roots inside the soil throughout the near range", async () => {
+    set("full");
+    const survey = surveyOf(tree(100, 12, { height: 22, spread: 10.5, girth: 1.9 }));
+    const { physics, camera, step, drawn } = await world({}, survey);
+    try {
+      step(10_000);
+      const treeMesh = drawn().find((m) => m.castShadow)!;
+      const pit = drawn().find((m) => !m.castShadow)!;
+      const treeMatrix = new Matrix4();
+      const pitMatrix = new Matrix4();
+      treeMesh.getMatrixAt(0, treeMatrix);
+      pit.getMatrixAt(0, pitMatrix);
+      const intoSoil = pitMatrix.clone().invert().multiply(treeMatrix);
+      const pos = treeMesh.geometry.getAttribute("position");
+      for (let i = pos.count - 25; i < pos.count; i++) {
+        const tip = new Vector3().fromBufferAttribute(pos, i).applyMatrix4(intoSoil);
+        expect(Math.hypot(tip.x, tip.z)).toBeLessThan(TREE_PIT.side / 2 - TREE_PIT.kerb);
+      }
+      camera.position.x += TREE_LOD.full.near + 2;
+      step(20_000);
+      const middle = new Matrix4();
+      expect(pit.count).toBe(1);
+      pit.getMatrixAt(0, middle);
+      expect(middle.elements).toEqual(pitMatrix.elements);
+    } finally {
+      physics.free();
+    }
+  });
+
+  it("keeps the trunk but omits an enlarged kerb that would extend into the traffic lane", async () => {
+    set("full");
+    const half = carriagewayWidth(new RoadGraph([along(22)], frame).segments[0]) / 2;
+    const survey = surveyOf(tree(100, half + 0.85, { height: 22, spread: 10.5, girth: 1.9 }));
+    const { physics, trees, step } = await world({}, survey);
+    try {
+      step(10_000);
+      expect(trees.sites()[0].kerb!.d).toBeLessThan(1);
+      expect(trees.stats()).toMatchObject({ instances: [1, 0, 0], pits: 0 });
+    } finally {
+      physics.free();
+    }
+  });
+
+  it("gives only the near meshes a root flare, on the same bark tile and within the tree budget", async ({
+    onTestFinished,
+  }) => {
+    set("full");
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1 }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const draco: DracoModule = await createRequire(import.meta.url)("draco3dgltf").createDecoderModule({});
+    const loader = new GLTFLoader().setDRACOLoader({ decode: async (data) => decodeDraco(draco, data) });
+    const root = (await loader.parseAsync(readFileSync(join(ROOT, "public/models/street_trees.glb")))).scene;
+    const { physics, scene } = await world({ model: async () => root });
+    try {
+      const instances = scene.children.filter((o): o is InstancedMesh => o instanceof InstancedMesh);
+      for (const form of TREE_FORMS) {
+        const source = (root.getObjectByName(treeNode(form, 0)) as Mesh).geometry;
+        const start = source.getAttribute("position").count;
+        const near = instances.find(
+          (o) => o.geometry.getAttribute("position").count === start + 25,
+        )!.geometry;
+        expect(near.index!.count / 3).toBeLessThan(520);
+        expect(near.index!.count - source.index!.count).toBe(60);
+        const uv = near.getAttribute("uv");
+        const marks = near.getAttribute("uv1");
+        const pos = near.getAttribute("position");
+        for (let i = start; i < pos.count; i++) {
+          expect(marks.getX(i)).toBe(0);
+          expect(Math.floor(uv.getX(i) * 4)).toBe(2);
+          expect(Math.floor(uv.getY(i) * 4)).toBe(2);
+          expect(Math.hypot(pos.getX(i), pos.getZ(i))).toBeLessThan(TREE_PIT.side / 2 - TREE_PIT.kerb);
+        }
+        for (const lod of [1, 2] as const) {
+          const other = (root.getObjectByName(treeNode(form, lod)) as Mesh).geometry;
+          expect(instances.some((o) => o.geometry.index === other.index)).toBe(true);
+        }
+      }
+    } finally {
+      physics.free();
+    }
   });
 
   it("casts shadows as far as the sun's map reaches, and none on 近", async () => {

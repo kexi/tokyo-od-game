@@ -296,7 +296,8 @@ button:disabled {
 .segmented button {
   border: none;
   background: transparent;
-  padding: 6px 12px;
+  padding: 6px 6px;
+  white-space: nowrap;
 }
 
 .segmented button[aria-pressed="true"] {
@@ -1564,8 +1565,9 @@ pre.notice {
     padding: 2px;
   }
   .segmented button {
-    padding: 3px 8px;
+    padding: 3px 3px;
     font-size: 12px;
+    min-width: 24px;
   }
   #hud-score {
     display: none;
@@ -3990,7 +3992,18 @@ html:lang(zh) [lang="ja"] {
 /* 時間帯 | 天気: two groups in one bar */
 #hud-time > span[role="group"] {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+}
+/* Keep the full weather selector in reach on narrow screens, with the time controls above it. */
+@media (max-width: 720px) and (pointer: fine), (max-width: 600px) and (pointer: coarse) {
+  #hud-time {
+    flex-direction: column;
+    align-items: center;
+    max-width: calc(100vw - 16px);
+  }
+  #hud-time > .segmented-sep {
+    display: none;
+  }
 }
 .segmented-sep {
   width: 1px;

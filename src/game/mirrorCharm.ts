@@ -11,6 +11,7 @@ import {
   Vector3,
 } from "../gpu";
 import { wearCharms } from "../world/propWear";
+import { detailCharms } from "../world/personalDetail";
 import { GLTFLoader } from "../gpu/gltf";
 import type { MessageKey } from "../i18n";
 import { warn } from "../log";
@@ -74,6 +75,7 @@ export class MirrorCharms {
     try {
       const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
       const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/mirror_charms.glb`);
+      detailCharms(gltf.scene);
       wearCharms(gltf.materials);
       for (const kind of ["plush", "omamori"] as const) {
         const node = gltf.scene.getObjectByName(NODE[kind]);

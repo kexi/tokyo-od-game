@@ -2,6 +2,7 @@ import {
   clamp,
   context,
   Fn,
+  If,
   materialColor,
   materialReference,
   normalWorld,
@@ -20,6 +21,7 @@ import {
   type Texture,
 } from "../gpu";
 import { MeshStandardNodeMaterial, type Node } from "../gpu";
+import { snowCover, groundSnow } from "./snowSurface";
 import { groundColour, groundWeights, type GroundWeights } from "./groundMaterials";
 import { groundNightLuxNode, lampSpill } from "./nightSpill";
 
@@ -113,7 +115,11 @@ function terrainColour(): Node<"vec4"> {
     const photo = vec3(materialColor as unknown as Node<"vec3">);
     const weights = groundWeights(photo, landuseMask);
     terrainHard.assign(hardShare(weights));
-    return vec4(groundColour(photo, weights), 1);
+    const colour = groundColour(photo, weights).toVar();
+    If(snowCover.greaterThan(0), () => {
+      colour.assign(groundSnow(colour, terrainHard.oneMinus()));
+    });
+    return vec4(colour, 1);
   })();
   return groundNode;
 }

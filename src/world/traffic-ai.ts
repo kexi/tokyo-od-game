@@ -1142,6 +1142,7 @@ export class TrafficAI {
       // Never vanish in front of the camera: only out of view, or very far (or stuck at a dead end).
       // An adopted car leaves only when its owner releases it.
       const away = pos.distanceTo(focus);
+      c.vehicle?.setDetail?.(away);
       const isGoneUnseen = (away > DESPAWN_RADIUS || c.deadEnd > 0 || c.stuck) && !this.isSeen(pos);
       const isLeaving = !c.pilot && (away > FAR || isGoneUnseen);
       if (isLeaving) {

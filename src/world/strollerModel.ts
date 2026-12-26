@@ -3,6 +3,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
 import { wearStroller } from "./propWear";
+import { detailStroller } from "./personalDetail";
 
 /**
  * The stroller (A 形) pushed by some of the street crowd: public/models/stroller.glb from
@@ -104,6 +105,7 @@ export async function loadStrollerModel(): Promise<void> {
     const stroller = gltf.scene.getObjectByName("Stroller");
     if (!stroller) throw new Error("stroller.glb has no Stroller");
     stroller.removeFromParent();
+    detailStroller(stroller);
     stroller.traverse((o) => {
       if (!(o instanceof Mesh)) return;
       o.castShadow = true;

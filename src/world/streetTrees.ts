@@ -4,9 +4,11 @@ import {
   type Camera,
   Color,
   DoubleSide,
+  Float32BufferAttribute,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  mergeGeometries,
   Mesh,
   type MeshStandardMaterial,
   type Object3D,
@@ -41,7 +43,7 @@ import {
   vec4,
 } from "../gpu/shader";
 import { MeshStandardNodeMaterial, type Node } from "../gpu";
-import { GRAPHICS } from "../device";
+import { GRAPHICS, QUALITY } from "../device";
 import type { FrameWork } from "../game/frameWork";
 import type { GraphicsSettings } from "../graphics";
 import { log, warn } from "../log";
@@ -53,6 +55,7 @@ import type { RoadGraph, Segment } from "./roads";
 import { postPart } from "./signClash/gather";
 import type { ClashPart } from "./signClash/rules";
 import { STREET_LIFT_M } from "./terrainSurface";
+import { hedgeGround, planHedges, type PlazaBed, type Shrub } from "./plazaHedges";
 import {
   BARK,
   CROWN_CLEAR,
@@ -75,6 +78,7 @@ import {
 } from "./streetTreePlan";
 import { leavesOn, type Leaves } from "./streetTreeSeason";
 import { PIT_NODE, TREE_MARKS, TREE_PIT, TREE_SPEC, treeNode } from "./streetTreeSpec";
+import { relief } from "./streetWear";
 
 /**
  * 街路樹 along the streets: the survey's own trees on the 都道 and added rows on the 国道 and the wide
@@ -171,6 +175,7 @@ export type StreetTreeDeps = {
 
 /** A place on the ground (local x, z). */
 type Spot = { x: number; z: number };
+type Planting = TreeInput & { beds?: readonly PlazaBed[] };
 
 type Tree = TreeSite & {
   /** Where the plan put it; x, z is where it stands, set aside from the walkers' line. */
@@ -216,6 +221,44 @@ class LeafMaterial extends MeshStandardNodeMaterial {
   override customProgramCacheKey(): string {
     return `${super.customProgramCacheKey()}:leaf`;
   }
+}
+
+// In trunk radii. A tree turns independently of its square pit, so any tip may face the nearest edge.
+const ROOT_REACH = 1.75;
+
+/** Low ridges running from inside the trunk into the soil. The near tree already rotates by its seed. */
+function trunkRoots(radius: number): BufferGeometry {
+  const pos: number[] = [];
+  const barkUv: number[] = [];
+  const marks: number[] = [];
+  const faces: number[] = [];
+  for (let k = 0; k < 5; k++) {
+    const angle = k * ((Math.PI * 2) / 5) + Math.sin(4 * k) * 0.13;
+    const x = Math.cos(angle) * radius;
+    const z = Math.sin(angle) * radius;
+    const vertex = (along: number, across: number, height: number, u: number, v: number) => {
+      pos.push(x * along - z * across, height, z * along + x * across);
+      // Bark occupies cell (2, 2) of the four-by-four atlas. Keep the second UV's wood mark.
+      barkUv.push(0.51 + 0.043 * (k + u), 0.51 + 0.23 * v);
+      marks.push(0, 0.8);
+    };
+    const i = pos.length / 3;
+    vertex(0.78, -0.6, -0.05, 0, 0.76);
+    vertex(0.82, 0, radius * (2.4 + 0.45 * Math.cos(k)), 0.5, 0);
+    vertex(1.39, Math.sin(k) * 0.1, radius * 0.77, 0.5, 0.64);
+    vertex(0.78, 0.6, -0.05, 1, 0.76);
+    const reach = ROOT_REACH - 0.1 * (1 - Math.cos(3 * k));
+    const turn = Math.sin(2 * k) * 0.12;
+    vertex(reach * Math.cos(turn), reach * Math.sin(turn), -0.05, 0.5, 1);
+    faces.push(i, i + 1, i + 2, i, i + 2, i + 4, i + 2, i + 1, i + 3, i + 4, i + 2, i + 3);
+  }
+  const g = new BufferGeometry();
+  g.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  g.setAttribute("uv", new Float32BufferAttribute(barkUv, 2));
+  g.setAttribute("uv1", new Float32BufferAttribute(marks, 2));
+  g.setIndex(faces);
+  g.computeVertexNormals();
+  return g;
 }
 
 /** The one material of every tree. */
@@ -297,7 +340,10 @@ function treeMaterial(atlas: Texture): MeshStandardNodeMaterial {
   const isSolid = isCrown.add(isPit).lessThan(0.5).or(isPit.greaterThan(0.5));
   m.colorNode = vec4(colour, select(isSolid, float(1), cover));
   // Both sides of a card are lit as the crown's outside (the model's normals), not by their own facing.
-  m.normalNode = normalViewGeometry;
+  const barkHeight = texel.r.mul(0.012).mul(isCrown.add(isPit).oneMinus());
+  m.normalNode = QUALITY.isMobile
+    ? normalViewGeometry
+    : relief(normalViewGeometry, barkHeight.mul(smoothstep(5, 26, distance).oneMinus()));
   // The street lights light the road alone (streetLights.ts): what of it reaches a crown, from below.
   m.emissiveNode = colour.mul(glow).mul(varying(clamp(float(1.15).sub(up.mul(0.9)), 0.12, 1)));
   return m;
@@ -345,6 +391,8 @@ export class StreetTrees {
    * for they are planned round the camera and not with a road network, and a new network must not drop them.
    */
   private woods: Tree[] = [];
+  private shrubs: Shrub[] = [];
+  private shrubQueue: Shrub[] = [];
   private readonly body: RAPIER.RigidBody;
   private pavingSeen = -1;
   private queue: Tree[] = [];
@@ -379,8 +427,11 @@ export class StreetTrees {
       if (!(o instanceof Mesh)) throw new Error(`street_trees.glb has no mesh ${name}`);
       return o;
     };
-    const geometry = (form: TreeForm, lod: 0 | 1 | 2) =>
-      meshOf(treeNode(form, lod)).geometry as BufferGeometry;
+    const geometry = (form: TreeForm, lod: 0 | 1 | 2) => {
+      const source = meshOf(treeNode(form, lod)).geometry as BufferGeometry;
+      const near = lod === 0;
+      return near ? mergeGeometries([source, trunkRoots(TREE_SPEC[form].trunk)]) : source;
+    };
     this.geometries = Object.fromEntries(
       TREE_FORMS.map((form) => [form, [geometry(form, 0), geometry(form, 1), geometry(form, 2)]]),
     ) as Record<TreeForm, [BufferGeometry, BufferGeometry, BufferGeometry]>;
@@ -509,7 +560,7 @@ export class StreetTrees {
   /** `isCurrent`: asked once the plan is made; false (the origin moved, another network came) drops it. */
   rebuildAsync(
     graph: RoadGraph | null,
-    input: TreeInput,
+    input: Planting,
     work: FrameWork,
     isCurrent: () => boolean = () => true,
   ): Promise<void> {
@@ -517,17 +568,14 @@ export class StreetTrees {
   }
 
   /** The new plan is made while the trees of the last one stand; then they are swapped. */
-  private *rebuildSteps(
-    graph: RoadGraph | null,
-    input: TreeInput,
-    isCurrent: () => boolean,
-  ): Generator<void> {
+  private *rebuildSteps(graph: RoadGraph | null, input: Planting, isCurrent: () => boolean): Generator<void> {
     if (!graph) {
       this.clear();
       return;
     }
     const t0 = performance.now();
     const plan = yield* planStreetTreeSteps(graph, input);
+    const shrubs = yield* planHedges(input.beds ?? [], input.frame, graph, plan.isFree);
     const trees: Tree[] = [];
     for (const [i, site] of plan.trees.entries()) {
       if (i % 64 === 0) yield;
@@ -556,6 +604,8 @@ export class StreetTrees {
     this.clear();
     this.network = network;
     this.trees = trees;
+    this.shrubs = shrubs;
+    this.shrubQueue = shrubs.slice();
     this.ensureRoom();
     for (const tree of trees) this.placeCollider(tree);
     this.pavingSeen = -1;
@@ -584,6 +634,8 @@ export class StreetTrees {
   private clear(): void {
     for (const tree of this.trees) this.dropCollider(tree);
     this.trees = [];
+    this.shrubs = [];
+    this.shrubQueue = [];
     this.queue = [];
     this.network = null;
     this.isDirty = true;
@@ -675,6 +727,7 @@ export class StreetTrees {
     // slice before a street tree (by the walkers, a bus stop, a new pavement) was stood again.
     const isNear = (tree: Tree) => Math.hypot(tree.x - at.x, tree.z - at.z) < SETTLE_RADIUS;
     this.queue = [...this.woods.filter(isNear), ...this.trees.filter(isNear)];
+    this.shrubQueue = this.shrubs.filter((p) => Math.hypot(p.x - at.x, p.z - at.z) < SETTLE_RADIUS);
   }
 
   private settleSome(): void {
@@ -694,6 +747,15 @@ export class StreetTrees {
       this.changed.push(before);
       const hasMoved = tree.x !== before.x || tree.z !== before.z;
       if (hasMoved) this.changed.push({ x: tree.x, z: tree.z });
+    }
+    if (network) {
+      while (this.shrubQueue.length > 0 && performance.now() - t0 < SETTLE_SLICE_MS) {
+        const shrub = this.shrubQueue.pop()!;
+        const g = hedgeGround(shrub, deps, (seg, side) => this.walkersOf(network, seg, side));
+        const changed = shrub.ground !== g;
+        if (changed) this.isDirty = true;
+        shrub.ground = g;
+      }
     }
     if (this.changed.length === 0) return;
     const spots = this.changed;
@@ -901,10 +963,20 @@ export class StreetTrees {
         level.own.treeKerb.setXYZW(i, kerb.x, kerb.z, edge, ground);
       } else level.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
       // A wood's tree has no 植樹桝.
-      const n = d < lod.pits && !tree.isWood ? take(pits) : null;
+      const needsPit = d < lod.pits && !tree.isWood;
+      if (!needsPit) continue;
+      // The collider follows surveyed girth. The drawn trunk and its roots scale with the crown.
+      // Keep the same opening at middle distance so the kerb doesn't jump with the near mesh.
+      const trunk = TREE_SPEC[tree.kind.form].trunk * scale.across;
+      const wide = Math.max(1, (ROOT_REACH * trunk + 0.02) / (TREE_PIT.side / 2 - TREE_PIT.kerb));
+      const wideningByRoad = wide > 1 && kerb !== null;
+      if (wideningByRoad) {
+        const clearance = kerb.d + (tree.planned.x - tree.x) * kerb.x + (tree.planned.y - tree.z) * kerb.z;
+        const reachesLane = (TREE_PIT.side / 2) * wide > clearance;
+        if (reachesLane) continue;
+      }
+      const n = take(pits);
       if (n === null) continue;
-      // Wider round a trunk that fills it.
-      const wide = Math.max(1, (tree.radius * 2 + 0.5) / TREE_PIT.side);
       pits.mesh.setMatrixAt(
         n,
         matrix
@@ -913,6 +985,24 @@ export class StreetTrees {
           .setPosition(tree.x, ground, tree.z),
       );
       pits.own.treeKerb.setXYZW(n, 0, 0, 1, ground);
+    }
+    // A low clipped evergreen uses just the crown of the middle-distance Small model.
+    // Fill spare slots last, so the beds displace no street tree and add no solid obstacle.
+    const shrubLevel = levels.small[1];
+    const shrubReach = Math.min(120, lod?.middle ?? 0);
+    for (const { x, z, ground, seed } of lod ? this.shrubs : []) {
+      const far = Math.hypot(x - at.x, z - at.z) > shrubReach;
+      if (ground === null || far) continue;
+      const i = take(shrubLevel);
+      if (i === null) break;
+      const scale = 0.26 + seed * 0.025;
+      matrix.makeRotationY(seed * 2 * Math.PI).scale(size.set(scale, 0.19 + seed * 0.013, scale));
+      shrubLevel.mesh.setMatrixAt(i, matrix.setPosition(x, ground - 0.37, z));
+      leavesOn("evergreen", day, seed, leaves);
+      const { r, g, b } = leaves.colour;
+      shrubLevel.own.treeLeaves.setXYZW(i, r, g, b, leaves.share);
+      shrubLevel.own.treeWood.setXYZW(i, 0.26, 0.18, 0.11, seed * 0.99);
+      shrubLevel.own.treeKerb.setXYZW(i, 0, 0, 1, ground);
     }
     for (const form of TREE_FORMS)
       levels[form].forEach(({ mesh }, k) => {
@@ -982,6 +1072,8 @@ export class StreetTrees {
     }
     // The graph and the walkers' lines are of the old frame until the new network comes.
     this.network = null;
+    this.shrubs = [];
+    this.shrubQueue = [];
     this.queue = [];
     this.isDirty = true;
     this.lastFill = -Infinity;

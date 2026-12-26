@@ -12,6 +12,7 @@ import { GLTFLoader } from "../gpu/gltf";
 import { z } from "zod";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
+import { detailVehicle } from "../game/vehicleDetail";
 import type { HumanModel } from "./human";
 import {
   BICYCLE_CRANK_PARK_RATE,
@@ -142,6 +143,7 @@ export async function loadBicycleModels(): Promise<void> {
   try {
     const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
     const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/bicycle.glb`);
+    detailVehicle(gltf.scene, "bicycle");
     registerBicycleModels(gltf.scene);
   } catch (error) {
     templates.clear();

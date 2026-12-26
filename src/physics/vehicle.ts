@@ -57,6 +57,8 @@ export class Vehicle {
   private readonly controls = new DriveControls();
   /** Water on this car's patch of road, from dry (0) to soaked (1). */
   wetness = 0;
+  /** Snow under the wheels. Tunnel portals clear it independently of the chase camera. */
+  snowCover = 0;
   private wheelGrip = 0;
   private parked = false;
   private coasting = false;
@@ -320,7 +322,7 @@ export class Vehicle {
     this.lastInput = input;
     const v = this.coastSpeed;
     const c = this.controls;
-    c.update(input, dt, this.spec, this.kg, v, Math.abs(v) < 0.05, this.wetness);
+    c.update(input, dt, this.spec, this.kg, v, Math.abs(v) < 0.05, this.wetness, this.snowCover);
     const pushed = v + (c.force / this.kg) * dt;
     const decel = (c.frontBrake + c.rearBrake) * 0.5;
     const slowed = Math.sign(pushed) * Math.max(0, Math.abs(pushed) - decel * dt);
@@ -426,7 +428,7 @@ export class Vehicle {
     const stopped =
       isAsleep || (v.x * v.x + v.z * v.z < 0.05 * 0.05 && Math.abs(this.body.angvel().y) < 0.05);
     const speed = this.forwardSpeed();
-    c.update(input, dt, this.spec, this.kg, speed, stopped, this.wetness);
+    c.update(input, dt, this.spec, this.kg, speed, stopped, this.wetness, this.snowCover);
     this.setGrip(c.grip);
     // After a long brake hold the chassis sleeps. Reverse thrust alone
     // did not wake it in a headless run.

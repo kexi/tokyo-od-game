@@ -15,6 +15,16 @@ const still = (speed = 0): RainEnv => ({ rainMmH: 0, speed, blades: PARKED });
 const run = (sim: RainSim, seconds: number, env: RainEnv, dt = 1 / 60) => {
   for (let t = 0; t < seconds - 1e-9; t += dt) sim.step(dt, env);
 };
+it("clears old raindrops and film for snow without leaving water for the next wipe", () => {
+  const sim = new RainSim();
+  run(sim, 1, { ...still(), rainMmH: 20 });
+  expect(sim.isDry()).toBe(false);
+  sim.clearWater();
+  run(sim, 1, still());
+  expect(sim.isDry()).toBe(true);
+  expect(sim.fieldBytes.some(Boolean)).toBe(false);
+});
+
 /** Where a 4 mm drop has slid to after a second of frames dt apart. */
 const slidAfterOneSecond = (dt: number) => {
   const sim = new RainSim({ seed: 6 });

@@ -3,7 +3,7 @@ import { Scene, Vector3 } from "../src/gpu";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { LocalFrame } from "../src/geo/frame";
 import type { DemStore } from "../src/world/dem";
-import type { RoadGraph, Segment } from "../src/world/roads";
+import { RoadGraph, type Segment } from "../src/world/roads";
 import type { Tide } from "../src/world/tide";
 import { WaterLayer } from "../src/world/water";
 
@@ -29,7 +29,8 @@ function streetsThrough(
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 });
   const dem = { ellipsoidal: (_lat: number, _lon: number, h: number) => h } as DemStore;
   const tide = { meanLevel: 0, amplitude: 0 } as unknown as Tide;
-  const water = new WaterLayer(new Scene(), world, dem, tide, new LocalFrame(35.68, 139.76, 0));
+  const frame = new LocalFrame(35.68, 139.76, 0);
+  const water = new WaterLayer(new Scene(), world, dem, tide, frame);
   const segments = points.slice(1).map(([x1, z1], i) => {
     const [x0, z0] = points[i];
     const length = Math.hypot(x1 - x0, z1 - z0);
@@ -44,21 +45,13 @@ function streetsThrough(
       line: { kind: "local", width: 8, bridge: true },
     } as unknown as Segment & { x0: number };
   });
-  const nodes = new Map<number, number[]>();
+  const graph = new RoadGraph([], frame);
+  const nodes = graph.nodes;
   for (const seg of segments) {
+    graph.segments.push(seg);
     nodes.set(seg.from, [...(nodes.get(seg.from) ?? []), seg.id]);
     nodes.set(seg.to, [...(nodes.get(seg.to) ?? []), seg.id]);
   }
-  const graph = {
-    segments,
-    nodes,
-    sample: (seg: Segment, s: number, pos = new Vector3(), dir = new Vector3()) => {
-      const [a, b] = seg.pts;
-      dir.copy(b).sub(a).normalize();
-      pos.copy(a).addScaledVector(dir, s);
-      return { pos, dir };
-    },
-  } as unknown as RoadGraph;
   const internal = water as unknown as {
     spansOf(graph: RoadGraph, seg: Segment): Span[];
     groundLocal(x: number, z: number): number | null;
@@ -155,6 +148,30 @@ describe("a bridge's deck lands on the ground at its end (water.ts bankFrom)", (
 });
 
 describe("deckAt answers past a span's end only where another span goes on (water.ts deckHit)", () => {
+  it("opens a rail where a bank road meets the deck, keeping the opposite rail solid", () => {
+    const { water, world, graph } = streetsThrough(
+      [
+        [0, 20],
+        [0, 0],
+        [60, 0],
+      ],
+      (x) => x > 1.5 && x < 40,
+      () => 4,
+    );
+    try {
+      water.setRoads(graph);
+      world.step();
+      const hit = (x: number, z: number) =>
+        world.castRay(new RAPIER.Ray({ x, y: 4.5, z: 0 }, { x: 0, y: 0, z }), 8, true);
+      expect(hit(1, 1)).toBeNull();
+      expect(hit(1, -1)).not.toBeNull();
+      expect(hit(9, 1)).not.toBeNull();
+    } finally {
+      water.dispose();
+      world.free();
+    }
+  });
+
   it("is the street past a deck's end at a node no other span reaches, the deck just after it", () => {
     // The land ends 1.5 m past the node at x = 0, so the deck starts at the node exactly (s0 = 0).
     const { water, world, graph, spansOf } = riverAcross(

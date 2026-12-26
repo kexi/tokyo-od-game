@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>東京駅 500地点｜ゲーム画面の比較</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        color-scheme: dark;
+        --base: #101519;
+        --card: #181f25;
+        --line: #344049;
+        --dim: #a6b5c1;
+        --mint: #93e6ca;
+      }
+      body {
+        margin: auto;
+        padding: 18px clamp(12px, 3vw, 46px) 30px;
+        max-width: 1570px;
+        background: var(--base);
+        color: #eef4f6;
+        font:
+          14px/1.55 system-ui,
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      header,
+      nav,
+      .row,
+      .tools,
+      .steps,
+      .modes,
+      footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header,
+      .tools,
+      footer,
+      .row {
+        justify-content: space-between;
+      }
+      header {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 18px;
+      }
+      h1,
+      h2,
+      p,
+      figure,
+      dl,
+      dd {
+        margin: 0;
+      }
+      h1 {
+        font-size: 22px;
+        letter-spacing: 0.08em;
+      }
+      h2 {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      small,
+      dt,
+      footer,
+      .hint {
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      svg,
+      a {
+        color: var(--mint);
+      }
+      button,
+      select,
+      a {
+        font: inherit;
+        cursor: pointer;
+      }
+      button,
+      select {
+        background: var(--card);
+        color: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 8px 13px;
+      }
+      button:hover,
+      select:hover {
+        border-color: var(--mint);
+      }
+      button[aria-pressed="true"] {
+        background: var(--mint);
+        color: #102b24;
+        border-color: var(--mint);
+        font-weight: 650;
+      }
+      button:focus-visible,
+      select:focus-visible,
+      a:focus-visible,
+      figure:focus-within {
+        outline: 2px solid var(--mint);
+        outline-offset: 3px;
+      }
+      nav,
+      .steps,
+      .modes {
+        gap: 5px;
+      }
+      .tools {
+        margin: 16px 0;
+      }
+      .steps {
+        flex: 1;
+      }
+      .steps button {
+        font-size: 18px;
+        line-height: 22px;
+      }
+      select {
+        min-width: 220px;
+        max-width: 100%;
+        min-height: 40px;
+      }
+      #count {
+        margin-left: 6px;
+      }
+      .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 295px;
+        gap: 18px;
+        align-items: start;
+      }
+      figure {
+        --split: 50%;
+        position: relative;
+        overflow: hidden;
+        aspect-ratio: 16/9;
+        border-radius: 10px;
+        background: #06090a;
+        user-select: none;
+      }
+      figure img,
+      #split {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+      }
+      #first {
+        clip-path: inset(0 calc(100% - var(--split)) 0 0);
+      }
+      figure span {
+        position: absolute;
+        top: 12px;
+        padding: 4px 10px;
+        background: #0a121cda;
+        border-radius: 5px;
+        font-weight: 600;
+        font-size: 12px;
+      }
+      #before {
+        left: 12px;
+      }
+      #after {
+        right: 12px;
+        color: var(--mint);
+      }
+      #divider {
+        position: absolute;
+        left: var(--split);
+        height: 100%;
+        width: 2px;
+        background: white;
+        transform: translateX(-50%);
+        box-shadow: 0 0 6px #0008;
+      }
+      #divider:after {
+        content: "↔";
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        border-radius: 100%;
+        width: 40px;
+        height: 40px;
+        color: #18262d;
+        background: white;
+        font: 24px system-ui;
+        box-shadow: 0 2px 10px #0006;
+      }
+      #split {
+        cursor: ew-resize;
+        opacity: 0;
+        touch-action: pan-y;
+      }
+      #strip {
+        display: grid;
+        grid-template-columns: repeat(var(--tiles), minmax(0, 1fr));
+        gap: 7px;
+        margin-top: 12px;
+      }
+      #strip button {
+        position: relative;
+        padding: 2px;
+        line-height: 0;
+        overflow: hidden;
+      }
+      #strip img {
+        width: 100%;
+        aspect-ratio: 16/9;
+        border-radius: 5px;
+      }
+      #strip span {
+        position: absolute;
+        left: 4px;
+        bottom: 4px;
+        background: #131b22de;
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 11px;
+        line-height: 1.5;
+        color: white;
+      }
+      #strip button[aria-pressed="true"] span {
+        color: #102b24;
+        background: var(--mint);
+      }
+      aside {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 18px;
+        min-width: 0;
+      }
+      #title {
+        color: var(--mint);
+        font-size: 18px;
+      }
+      #links,
+      .related {
+        display: flex;
+        gap: 15px;
+        margin-top: 12px;
+        font-size: 13px;
+      }
+      #links a {
+        text-decoration: none;
+      }
+      .camera {
+        padding: 15px 0;
+        border-top: 1px solid var(--line);
+        margin-top: 15px;
+      }
+      #external {
+        display: grid;
+        gap: 6px;
+        margin-top: 14px;
+      }
+      #panorama {
+        color: var(--mint);
+      }
+      dl {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 10px;
+        margin-top: 12px;
+      }
+      .wide {
+        grid-column: 1/-1;
+      }
+      dd {
+        font-size: 16px;
+      }
+      .wide dd {
+        font-size: 14px;
+      }
+      code {
+        display: block;
+        overflow-wrap: anywhere;
+        font-size: 12px;
+        color: #d0dce6;
+      }
+      .review {
+        border-top: 1px solid var(--line);
+        padding-top: 12px;
+      }
+      #status {
+        font-size: 13px;
+      }
+      #notes p {
+        margin-top: 8px;
+        font-size: 13px;
+        color: #ffdfaf;
+      }
+      footer {
+        margin-top: 16px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 1020px) {
+        .layout {
+          grid-template-columns: 1fr;
+        }
+        aside {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+        }
+        .camera {
+          grid-row: span 2;
+          padding: 0;
+          border: 0;
+          margin: 0;
+        }
+        .hint {
+          display: none;
+        }
+      }
+      @media (max-width: 680px) {
+        body {
+          padding-top: 12px;
+        }
+        h1 {
+          font-size: 19px;
+        }
+        header {
+          padding-bottom: 12px;
+        }
+        nav,
+        .modes,
+        .steps {
+          width: 100%;
+        }
+        nav button,
+        .modes button,
+        select {
+          flex: 1;
+          min-width: 0;
+          padding: 8px 4px;
+        }
+        button,
+        select {
+          font-size: 13px;
+        }
+        .tools {
+          margin: 12px 0;
+        }
+        .steps {
+          flex-basis: 100%;
+        }
+        aside {
+          display: block;
+          padding: 14px;
+        }
+        .camera {
+          margin: 12px 0;
+          border-top: 1px solid var(--line);
+          padding-top: 10px;
+        }
+        #strip {
+          gap: 3px;
+        }
+        #strip span {
+          font-size: 10px;
+          padding: 0 2px;
+          left: 2px;
+          bottom: 2px;
+        }
+        figure span {
+          top: 6px;
+          font-size: 10px;
+        }
+        #divider:after {
+          height: 32px;
+          width: 32px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 54 42"
+          width="52"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M2 38h50M5 38V18h12v20m20 0V18h12v20M3 18l3-5a5 5 0 0 1 10 0l3 5m16 0 3-5a5 5 0 0 1 10 0l3 5M11 8V4m32 4V4M17 25h20m-20-5 10-8 10 8M23 38v-6a4 4 0 0 1 8 0v6M9 23v4m4-4v4m28-4v4m4-4v4M9 30v4m4-4v4m28-4v4m4-4v4"
+          />
+        </svg>
+        <div>
+          <h1>東京駅周辺の街並み</h1>
+          <small>ゲーム画面の定点比較　初回と最新の撮影</small>
+        </div>
+      </div>
+      <nav aria-label="撮影セット">
+        <button id="points">東京駅 500地点</button><button id="winter">冬景 16枚</button
+        ><button id="angles">別角度 4枚</button>
+      </nav>
+    </header>
+    <div class="tools">
+      <div class="steps">
+        <button id="prev" aria-label="前の地点">←</button
+        ><select id="site" aria-label="撮影地点"></select
+        ><button id="next" aria-label="次の地点">→</button><small id="count"></small>
+      </div>
+      <span class="hint">左右キーで移動　画像をドラッグして比較</span>
+      <div class="modes" id="modes">
+        <button id="start">初回</button><button id="both">比較</button><button id="end">最新</button>
+      </div>
+    </div>
+    <main class="layout">
+      <section aria-label="ゲーム内の撮影画像">
+        <figure id="stage">
+          <img id="last" alt="最新のゲーム画面" /><img id="first" alt="初回のゲーム画面" />
+          <span id="before"></span><span id="after"></span>
+          <div id="divider"></div>
+          <input type="range" id="split" min="0" max="100" value="50" aria-label="初回の表示割合" />
+        </figure>
+        <div id="strip" aria-label="近くの番号の最新画像"></div>
+      </section>
+      <aside>
+        <div>
+          <h2 id="title" aria-live="polite"></h2>
+          <div id="links"></div>
+          <div id="related" class="related"></div>
+        </div>
+        <div class="camera">
+          <div class="row">
+            <h2 id="camera"></h2>
+            <svg aria-hidden="true" width="42" height="42" viewBox="0 0 44 44">
+              <circle cx="22" cy="22" r="20" fill="none" stroke="#596a77" />
+              <path d="M22 2v5m0 30v5M2 22h5m30 0h5" stroke="#aac2c8" />
+              <path id="needle" fill="currentColor" d="M22 8l7 24-7-5-7 5Z" />
+            </svg>
+          </div>
+          <dl>
+            <div>
+              <dt>方位</dt>
+              <dd id="heading"></dd>
+            </div>
+            <div>
+              <dt>仰角</dt>
+              <dd id="pitch"></dd>
+            </div>
+            <div>
+              <dt>垂直画角</dt>
+              <dd id="fov"></dd>
+            </div>
+            <div class="wide">
+              <dt>緯度・経度</dt>
+              <dd id="geo"></dd>
+              <dd><small id="height"></small></dd>
+            </div>
+            <div class="wide" id="building">
+              <dt>PLATEAU 建物ID</dt>
+              <dd><code id="key"></code></dd>
+            </div>
+          </dl>
+          <div id="external" hidden>
+            <button id="panorama" type="button">Google ストリートビューで見る ↗</button>
+            <small>同じ方位・仰角で最寄りの実写を別タブに開きます。撮影位置や画角には差があります。</small>
+          </div>
+        </div>
+        <div class="review">
+          <div class="row"><small id="table"></small><span id="status"></span></div>
+          <div id="notes"></div>
+        </div>
+      </aside>
+    </main>
+    <footer>
+      <span>表示はゲーム内の撮影画像です。実写や Street View 画像は含みません。</span
+      ><span>方位は北から時計回り　仰角は水平から上が正</span>
+    </footer>
+    <script type="application/json" id="data">
+      /*DATA*/
+    </script>
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const put = (id, value) => {
+        $(id).textContent = value;
+      };
+      const data = JSON.parse($("data").textContent);
+      const selected = { points: "p026", winter: data.winter[0].id, angles: data.angles[0].id };
+      const site = $("site"),
+        split = $("split"),
+        strip = $("strip");
+      const compact = matchMedia("(max-width:680px)");
+      let group,
+        index,
+        rows,
+        mode = "both",
+        point;
+
+      function camera(frame, which) {
+        put("camera", which + "のカメラ");
+        put("heading", frame.heading.toFixed(1) + "°");
+        put("pitch", (frame.pitch > 0 ? "+" : "") + frame.pitch.toFixed(1) + "°");
+        put("fov", frame.fov + "°");
+        put("geo", frame.lat.toFixed(7) + ", " + frame.lon.toFixed(7));
+        put("height", "楕円体高 " + frame.h.toFixed(2) + " m");
+        $("external").hidden = !frame.panorama;
+        $("panorama").onclick = frame.panorama
+          ? () => window.open(frame.panorama, "_blank", "noopener,noreferrer")
+          : null;
+        $("needle").setAttribute("transform", "rotate(" + frame.heading + " 22 22)");
+      }
+      function reveal() {
+        const pos = Number(split.value);
+        $("stage").style.setProperty("--split", pos + "%");
+        $("before").hidden = pos < 27;
+        $("after").hidden = pos > 73;
+        $("divider").hidden = pos === 0 || pos === 100;
+        split.setAttribute("aria-valuetext", "初回 " + pos + "%、最新 " + (100 - pos) + "%");
+        for (const id of ["start", "both", "end"]) $(id).setAttribute("aria-pressed", String(id === mode));
+        const isFirst = mode === "start";
+        camera(isFirst ? point.frames[0] : point.frames.at(-1), isFirst ? "初回" : "最新");
+      }
+      function compare(next) {
+        const single = point.frames.length === 1;
+        $("modes").hidden = single;
+        split.hidden = single;
+        mode = single ? "end" : next;
+        split.value = mode === "start" ? 100 : mode === "end" ? 0 : 50;
+        reveal();
+      }
+      function thumbnails() {
+        strip.replaceChildren();
+        const count = Math.min(compact.matches ? 5 : 7, rows.length);
+        const first = Math.max(0, Math.min(rows.length - count, index - Math.floor(count / 2)));
+        strip.style.setProperty("--tiles", count);
+        for (let k = first; k < first + count; k++) {
+          const item = rows[k],
+            btn = document.createElement("button"),
+            label = document.createElement("span");
+          btn.setAttribute("aria-label", item.title);
+          btn.setAttribute("aria-pressed", String(index === k));
+          btn.title = item.title;
+          const img = new Image();
+          img.alt = "";
+          img.src = item.frames.at(-1).src;
+          label.textContent =
+            group === "points"
+              ? item.id
+              : group === "winter"
+                ? k + 1
+                : item.id.split("-")[0] + (item.id.endsWith("road") ? " 通り" : " 棟");
+          btn.append(img, label);
+          btn.onclick = () => show(item.id);
+          strip.append(btn);
+        }
+      }
+      function link(parent, href, title) {
+        const a = document.createElement("a");
+        a.href = href;
+        a.textContent = title;
+        if (parent === "links") {
+          a.target = "_blank";
+          a.rel = "noopener";
+        }
+        $(parent).append(a);
+      }
+      function show(id) {
+        const next = Object.keys(data).find((k) => data[k].some((s) => s.id === id));
+        if (!next) return show(selected.points);
+        if (next !== group) {
+          group = next;
+          rows = data[group];
+          site.replaceChildren(...rows.map((s) => new Option(s.title, s.id)));
+          for (const name of Object.keys(data)) $(name).setAttribute("aria-pressed", String(group === name));
+        }
+        selected[group] = site.value = id;
+        index = site.selectedIndex;
+        point = rows[index];
+        if (location.hash !== "#" + id) location.replace("#" + id);
+        put("count", index + 1 + " / " + rows.length);
+        put("title", point.title);
+        put("table", point.group + "の判定");
+        put("status", point.status);
+        $("notes").replaceChildren(
+          ...point.notes.map((note) => {
+            const p = document.createElement("p");
+            p.textContent = note;
+            return p;
+          }),
+        );
+        $("building").hidden = !point.building;
+        put("key", point.building ?? "");
+        const a = point.frames[0],
+          b = point.frames.at(-1);
+        $("first").src = a.src;
+        $("last").src = b.src;
+        put("before", "初回 · 第" + a.round + "周");
+        put("after", "最新 · 第" + b.round + "周");
+        $("links").replaceChildren();
+        if (a !== b) link("links", a.src, "初回を原寸で ↗");
+        link("links", b.src, "最新を原寸で ↗");
+        $("related").replaceChildren();
+        const origin = id.split("-")[0];
+        if (group === "angles") link("related", "#" + origin, "元の " + origin);
+        for (const extra of data.angles) {
+          if (extra.id !== id && extra.id.startsWith(origin + "-"))
+            link("related", "#" + extra.id, extra.id.endsWith("road") ? "通りの方向" : "別地点から");
+        }
+        $("related").hidden = !$("related").childElementCount;
+        compare("both");
+        thumbnails();
+      }
+      function move(delta) {
+        show(rows[(index + delta + rows.length) % rows.length].id);
+      }
+      for (const name of Object.keys(data)) $(name).onclick = () => show(selected[name]);
+      for (const name of ["start", "both", "end"]) $(name).onclick = () => compare(name);
+      site.onchange = () => show(site.value);
+      $("prev").onclick = () => move(-1);
+      $("next").onclick = () => move(1);
+      split.oninput = () => {
+        mode = split.value === "0" ? "end" : split.value === "100" ? "start" : "both";
+        reveal();
+      };
+      split.onpointerup = () => split.blur();
+      compact.onchange = thumbnails;
+      window.onkeydown = (e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey || e.target === site || e.target === split) return;
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault();
+          move(e.key === "ArrowLeft" ? -1 : 1);
+        }
+      };
+      window.onhashchange = () => {
+        const id = location.hash.slice(1);
+        if (id !== point.id) show(id);
+      };
+      show(location.hash.slice(1) || selected.points);
+    </script>
+  </body>
+</html>

@@ -696,6 +696,10 @@ export const zh: Messages = {
   "weather.label.auto": "自动",
   "weather.label.clear": "晴",
   "weather.label.rain": "雨",
+  "weather.label.snow": "降雪",
+  "weather.label.snowpack": "积雪",
+  "weather.title.snow": "正在下雪，路面湿滑",
+  "weather.title.snowpack": "雪已停，路面仍有积雪",
   "weather.button.real": "实况",
   "weather.title.real": "日本气象厅 AMeDAS 的实况",
   "weather.title.auto": "晴天和雨天不时交替",
@@ -1326,7 +1330,7 @@ export const zh: Messages = {
   "credits.h.plateau": "3D 城市模型",
   "credits.link.plateauSite": "PLATEAU 网站",
   "credits.plateau.source":
-    "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛），经加工制作",
+    "来源：国土交通省 {site}“3D 城市模型（Project PLATEAU）东京都・神奈川县・埼玉县・千叶县”（建筑物 LOD1）与“3D 城市模型（Project PLATEAU）东京都”（道路 LOD2 的人行道与安全岛、东京站周边的建筑物 LOD2），经加工制作",
   "credits.plateau.drawn":
     "（外墙的窗户与颜色、人行道铺装与路缘石高度由游戏绘制。路面与高架的纹理由游戏程序生成，仅参考了桥梁模型的颜色与尺寸。）",
   "credits.plateau.zones":

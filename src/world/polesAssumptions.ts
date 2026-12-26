@@ -27,7 +27,7 @@ export const MAX_SPAN: Assumption<number> = {
     "未確認。径間の標準 30〜40 m（約款）の上に、交差点を斜めに渡る径間の余裕を足した。これより遠い柱どうしは電線で結ばない（並行する別の道の柱を結ばないため）",
 };
 
-/** How far behind the road edge (GSI 幅員 / 2) the pole's axis stands. */
+/** Setback from the GSI edge, or from the drawn kerb where the carriageway reaches farther. */
 export const POLE_SETBACK: Assumption<number> = {
   value: 0.3,
   verified: false,
@@ -171,7 +171,7 @@ export const MOVE_IN_SETBACK: Assumption<number> = {
   value: 0.05,
   verified: false,
   reason:
-    "未確認。地理院の幅員の縁に建物が建っている道で、柱を路端ぎりぎり（柱の半径 0.17 m が路面に 0.12 m かかる）まで寄せる。それでも建物の中なら柱を隠す",
+    "未確認。地理院の幅員の縁に建物が建っている道で、柱の足元が車道や交差部にかからなければ路端に寄せる。寄せられない場合や、寄せても建物の中に残る場合は柱を隠す",
 };
 
 /** Widest GSI 幅員 still taken as a residential street with poles (wider: an arterial). */

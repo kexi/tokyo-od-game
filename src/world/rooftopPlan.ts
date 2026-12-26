@@ -34,6 +34,10 @@ export type RoofMesh = {
 
 export type RoofShape = {
   id: number;
+  /** Height of the whole measured tower when y is the top of its street-facing podium. */
+  measuredHeight?: number;
+  /** Original height of an open pedestrian canopy, after its shell became a thin slab. */
+  canopyHeight?: number;
   /** The roof's height, and the building's foot. */
   y: number;
   base: number;
@@ -155,6 +159,11 @@ export type Rect = { x: number; z: number; ux: number; uz: number; hx: number; h
 
 /** Whether `rect`, widened by `margin`, lies in the roof. */
 export function isRectOnRoof(edges: readonly number[], rect: Rect, margin: number): boolean {
+  return !boundaryHitsRect(edges, rect, margin) && isOverRoof(edges, rect.x, rect.z);
+}
+
+/** Touching an edge is allowed. Crossing it would put a balcony through a neighbouring wall. */
+export function boundaryHitsRect(edges: readonly number[], rect: Rect, margin = 0): boolean {
   const { x, z, ux, uz } = rect;
   const hx = rect.hx + margin;
   const hz = rect.hz + margin;
@@ -185,9 +194,9 @@ export function isRectOnRoof(edges: readonly number[], rect: Rect, margin: numbe
       to = Math.min(to, Math.max(a, b));
     }
     const isInside = from < to;
-    if (isInside) return false;
+    if (isInside) return true;
   }
-  return isOverRoof(edges, x, z);
+  return false;
 }
 
 /** Whether two rectangles stand at least `gap` apart along one of their axes. */

@@ -38,7 +38,7 @@ for (const file of ["src/world/terrain.ts", "src/world/dem.ts", "src/geo/geoid.t
       end = source.indexOf("    const material =", begin);
     const isMissing = begin < 0 || end < 0;
     if (isMissing) throw new Error("fixed original terrain preparation not found");
-    module = `import {BufferAttribute,BufferGeometry,Vector3} from 'three';
+    module = `import {BufferAttribute,BufferGeometry,Vector3} from '../../src/gpu/index.ts';
       import {TERRAIN_SEGMENTS as S,TERRAIN_ZOOM} from '../../src/config';
       import {geodeticToEcef} from '../../src/geo/ellipsoid';
       import {tileXToLon,tileYToLat} from '../../src/geo/tiles';

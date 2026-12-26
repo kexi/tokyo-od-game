@@ -5,6 +5,7 @@ import { CAR_RIDE_HEIGHT, WHEEL_LAYOUT } from "../physics/carBody";
 import rules from "../physics/vehicleRules.json";
 import { sharedDraco } from "../render/draco";
 import { bodyMirrorsSky, CAR_DIRT, dirtyPaint } from "./carPaint";
+import { detailVehicle } from "./vehicleDetail";
 
 /**
  * Cars modelled in Blender by scripts/blender/car.py (public/models/car.glb): a detailed compact
@@ -55,6 +56,7 @@ let templates: Templates | null = null;
 export async function loadCarModels(): Promise<void> {
   const loader = new GLTFLoader().setDRACOLoader(sharedDraco());
   const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}models/car.glb`);
+  detailVehicle(gltf.scene, "car");
   for (const m of gltf.materials) {
     wearFittings(m);
     bodyMirrorsSky(m);

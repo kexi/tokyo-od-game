@@ -1,6 +1,13 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
+import { describe, expect, it, vi } from "vitest";
 import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from "../src/gpu";
+import { decodeDraco, type DracoModule } from "../src/gpu/decodeDraco";
+import { GLTFLoader } from "../src/gpu/gltf";
+import { program } from "../src/gpu/program";
+import { UniformLayout } from "../src/gpu/shader";
+import { SIGNAL_HEADS } from "../src/signals/heads";
+import { texturedParts } from "../src/world/modelParts";
 import { postParts } from "../src/world/postLook";
 import { ROOFTOP_PARTS, ROOFTOP_PART_NAMES } from "../src/world/rooftopSpec";
 
@@ -45,9 +52,157 @@ describe("postParts", () => {
     expect(postParts(model("WornWall"))[0].material).toBe(hung);
     expect(postParts(model("WornWall"), { stands: true })[0].material).not.toBe(hung);
   });
+
+  it("shares the post's three projections between colour, gloss and relief, with no work in its shadow", () => {
+    const [{ geometry, material }] = postParts(model("WornIron", "WornPorcelain"), { stands: true });
+    const post = new Mesh(geometry, material);
+    const { code, inputs, names } = program(post, material, "mesh", null, false, new UniformLayout());
+    expect(names).toContain("rusts");
+    expect(material.roughnessNode).toBeTruthy();
+    expect(material.metalnessNode).toBeTruthy();
+    // The two atlases, the wear tile and the neighbourhood's age. Three views all use one binding.
+    expect(inputs.textures).toHaveLength(4);
+    expect(code.match(/textureSample\(tex\d+,/g)).toHaveLength(6);
+    expect(code).toContain("dpdx(");
+    expect(code).toContain("dpdy(");
+    const shadow = program(post, material, "shadow", null, false, new UniformLayout());
+    expect(shadow.inputs.textures).toHaveLength(0);
+    expect(shadow.code).not.toContain("dpdx(");
+  });
+
+  it("keeps a crossing arm's relief on the swinging arm as it moves through the city", () => {
+    const [{ geometry, material }] = postParts(model("WornIron"), { swings: true });
+    const mesh = new Mesh(geometry, material);
+    const shared = new UniformLayout();
+    const { code, inputs } = program(mesh, material, "mesh", null, false, shared);
+    expect(shared.slots).toBe(0); // no city origin or age
+    expect(inputs.textures).toHaveLength(3);
+    expect(code).toContain("dpdx(");
+  });
 });
 
 describe("the models that share the picture", () => {
+  it("keeps each model's fittings in the same batch, within its bounds and behind the sign face", async ({
+    onTestFinished,
+  }) => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1 }));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const draco: DracoModule = await createRequire(import.meta.url)("draco3dgltf").createDecoderModule({});
+    const loader = new GLTFLoader().setDRACOLoader({ decode: async (data) => decodeDraco(draco, data) });
+    const equipment = {
+      utility_pole: [
+        "PoleBody",
+        "PoleBand",
+        "PoleHardware",
+        "PoleInsulators",
+        "PoleTransformer",
+        "PoleClosure",
+      ],
+      rooftop_parts: Object.values(ROOFTOP_PARTS).map((part) => part.node),
+      signs: [
+        "SignRail",
+        "SignBand",
+        "SignalBand",
+        "SignPostUnit",
+        "SignPostCap",
+        "BarrierBracket",
+        "GirderHanger",
+      ],
+      guide_signs: [
+        "GuideBoard",
+        "GuidePole",
+        "GuidePost",
+        "GuideArm",
+        "GuideFlange",
+        "GantryLeg",
+        "GantryFoot",
+        "GantryTruss",
+      ],
+      signals: [
+        ...Object.values(SIGNAL_HEADS).map((head) => head.node),
+        "SignalPole",
+        "SignalArm",
+        "PushButtonBox",
+      ],
+      street_gear: [
+        "Lamp",
+        "CrossingPost",
+        "CrossingPostShort",
+        "CrossingBoard",
+        "CrossingLamps",
+        "CrossingGate",
+        "CrossingArm",
+        "CrossingTrack",
+        "Hydrant",
+      ],
+    };
+    for (const [file, nodes] of Object.entries(equipment)) {
+      const { scene } = await loader.parseAsync(readFileSync(`public/models/${file}.glb`));
+      for (const name of nodes) {
+        const root = scene.getObjectByName(name)!;
+        const parts = texturedParts(root);
+        const original = parts.filter((p) => p.material.name.startsWith("Worn"));
+        const initial = original.reduce((n, p) => n + p.geometry.index!.count, 0);
+        const detailed = postParts(root, { swings: name === "CrossingArm" });
+        const worn = detailed.filter((p) => p.material.name.startsWith("Worn"));
+        expect(worn, name).toHaveLength(1);
+        const { geometry } = worn[0];
+        const added = (geometry.index!.count - initial) / 3;
+        expect(added, name).toBeGreaterThan(0);
+        expect(added, name).toBeLessThanOrEqual(192);
+        const count = geometry.getAttribute("position").count;
+        for (const attribute of ["normal", "uv", "rusts"])
+          expect(geometry.getAttribute(attribute).count, name).toBe(count);
+        const roof = Object.values(ROOFTOP_PARTS).find((part) => part.node === name);
+        const start = original.reduce((n, p) => n + p.geometry.getAttribute("position").count, 0);
+        const pos = geometry.getAttribute("position");
+        if (roof) {
+          const [w, h, d] = roof.size;
+          let excess = 0;
+          for (let i = start; i < count; i++)
+            excess = Math.max(
+              excess,
+              Math.abs(pos.getX(i)) - w / 2,
+              Math.abs(pos.getZ(i)) - d / 2,
+              -pos.getY(i),
+              pos.getY(i) - h,
+            );
+          expect(excess, name).toBeLessThan(1e-5);
+          const far = scene.getObjectByName(`${name}Far`);
+          if (far) {
+            const plain = texturedParts(far).reduce((n, p) => n + p.geometry.index!.count, 0);
+            expect(postParts(far)[0].geometry.index!.count).toBe(plain);
+          }
+        }
+        const sign = ["GuideBoard", "SignRail", "SignBand", "SignalBand"].includes(name);
+        if (sign) {
+          for (let i = start; i < count; i++) expect(pos.getZ(i)).toBeLessThan(0);
+          const board = name === "GuideBoard";
+          if (board) {
+            const face = parts.find((p) => p.material.name === "GuideFace")!;
+            for (let i = start; i < count; i++) {
+              expect(pos.getZ(i)).toBeGreaterThanOrEqual(-0.043);
+              expect(Math.max(Math.abs(pos.getX(i)), Math.abs(pos.getY(i)))).toBeLessThanOrEqual(0.5);
+            }
+            const front = detailed.find((p) => p.material.name === "GuideFace")!.geometry;
+            for (const attr of ["position", "uv", "normal"])
+              expect(front.getAttribute(attr).array).toEqual(face.geometry.getAttribute(attr).array);
+          }
+        }
+        const isLamp = name === "Lamp";
+        if (isLamp) expect(geometry.index!.count / 3).toBeLessThan(400);
+        const swings = name === "CrossingArm";
+        if (swings) {
+          geometry.computeBoundingBox();
+          expect(geometry.boundingBox!.min.x).toBeCloseTo(0, 3);
+          expect(geometry.boundingBox!.max.x).toBeCloseTo(1, 3);
+        }
+      }
+    }
+  });
+
   const files = ["utility_pole", "signals", "signs", "guide_signs", "rooftop_parts"];
   // Drawn by the game itself: the faces and the lamps.
   const OWN = ["SignFace", "GuideFace", "Lens", "PedLens", "WaitLens"];

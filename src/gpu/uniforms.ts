@@ -3,6 +3,8 @@ import {
   AmbientLight,
   DirectionalLight,
   HemisphereLight,
+  MAX_BOUNCE_PATCHES,
+  type BouncePatch,
   PointLight,
   SpotLight,
   Sprite,
@@ -17,7 +19,8 @@ import { PASS_SLOTS, type ShaderInputs, type UniformLayout } from "./shader";
 // The queue receives two writes, even when a view has thousands of objects.
 export const DRAW_BYTES = 4096;
 const SHARED_OFFSET = 76 + 16 * 16;
-export const FRAME_FLOATS = SHARED_OFFSET + 4 * PASS_SLOTS;
+const BOUNCE_OFFSET = SHARED_OFFSET + 4 * PASS_SLOTS;
+export const FRAME_FLOATS = BOUNCE_OFFSET + MAX_BOUNCE_PATCHES * 8;
 
 function rgb(a: Float32Array, o: number, color: Color, gain = 1) {
   a[o] = color.r * gain;
@@ -103,6 +106,7 @@ export function frameData(
   sun?: DirectionalLight,
   shadows = false,
   marksMirrors = false,
+  bounce?: readonly BouncePatch[],
 ) {
   a.fill(0);
   camera.matrixWorldInverse.toArray(a);
@@ -164,4 +168,18 @@ export function frameData(
   a[47] = Number(marksMirrors);
   a[75] = n;
   writeUniforms(a, SHARED_OFFSET, shared);
+  if (!bounce) return;
+  const count = Math.min(bounce.length, MAX_BOUNCE_PATCHES);
+  a[43] = count;
+  for (let i = 0; i < count; i++) {
+    const p = bounce[i];
+    const o = BOUNCE_OFFSET + i * 8;
+    a[o] = p.x;
+    a[o + 1] = p.y;
+    a[o + 2] = p.z;
+    a[o + 3] = p.radius * p.radius;
+    a[o + 4] = p.r;
+    a[o + 5] = p.g;
+    a[o + 6] = p.b;
+  }
 }

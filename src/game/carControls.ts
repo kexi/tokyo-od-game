@@ -12,6 +12,7 @@ export type Assist = "easy" | "real";
 /** What 簡単操作 needs to know to work the switches. */
 export type AutoContext = {
   raining: boolean;
+  snowing?: boolean;
   /** Rain in the last 10 minutes (mm), when observed. */
   rain10m: number | null;
   /** The next turn on the navigation's route and how far ahead it is (m). */
@@ -105,7 +106,7 @@ export class CarControls {
     this.highBeam = false;
     // Rain sensor: 間欠 in a drizzle, LO in steady rain, HI in a downpour (mm per 10 min).
     const rate = c.rain10m ?? 0.5;
-    this.wipers = !c.raining ? 0 : rate >= 3 ? 3 : rate >= 0.5 ? 2 : 1;
+    this.wipers = c.snowing ? 1 : !c.raining ? 0 : rate >= 3 ? 3 : rate >= 0.5 ? 2 : 1;
     const turn = c.nextTurn;
     const isSignalling = turn !== null && turn.side !== null && turn.metres <= SIGNAL_AHEAD_M;
     if (isSignalling && turn.side && this.indicator !== turn.side && !this.hazard) {

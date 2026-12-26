@@ -1,9 +1,11 @@
 import { Color, Group, Mesh, MeshStandardMaterial, type Material, type Object3D } from "../gpu";
 import { wearFittings } from "../world/propWear";
+import { detailClothing } from "../world/clothDetail";
 import { GLTFLoader } from "../gpu/gltf";
 import { warn } from "../log";
 import { sharedDraco } from "../render/draco";
 import { bodyMirrorsSky, CAR_DIRT, dirtyPaint } from "./carPaint";
+import { detailVehicle, vehicleDetailAt } from "./vehicleDetail";
 
 /**
  * Blender-built vehicles other than the player's car (scripts/blender/{bus,truck,motorbike,
@@ -63,6 +65,9 @@ export async function loadVehicleModels(): Promise<void> {
     (Object.keys(FILES) as ModelKind[]).map(async (kind) => {
       try {
         const gltf = await loader.loadAsync(`${import.meta.env.BASE_URL}${FILES[kind]}`);
+        detailVehicle(gltf.scene, kind);
+        const hasRider = kind === "motorbike" || kind === "shirobai";
+        if (hasRider) detailClothing(gltf.scene);
         const extras = (gltf.scene.children[0]?.userData ?? {}) as {
           length?: number;
           width?: number;
@@ -106,6 +111,7 @@ export type VehicleInstance = {
   beacons: MeshStandardMaterial[][];
   /** Lamps by role, for brake lights and indicators. */
   lamps: Map<string, MeshStandardMaterial>;
+  setDetail?: (distanceM: number) => void;
 };
 
 /** What the cabs, the bikes and the unmarked cars are painted (the models' own colour first). */
@@ -182,9 +188,12 @@ export function createVehicle(kind: VehicleKind, look?: number): VehicleInstance
   const left: MeshStandardMaterial[] = [];
   const right: MeshStandardMaterial[] = [];
   const lamps = new Map<string, MeshStandardMaterial>();
+  const details: ((distanceM: number) => void)[] = [];
   scene.traverse((o) => {
     if (o.name.startsWith("Wheel")) wheels.push(o);
     if (!(o instanceof Mesh)) return;
+    const detail = vehicleDetailAt(o);
+    if (detail) details.push(detail);
     const mats = [o.material].flat() as Material[];
     const mapped = mats.map((m) => {
       const isOwn = /^(Beacon|HeadLamp|TailLamp|Indicator|Reverse|Dest)/.test(m.name);
@@ -220,6 +229,9 @@ export function createVehicle(kind: VehicleKind, look?: number): VehicleInstance
     wheels,
     beacons: [left, right],
     lamps,
+    setDetail(distanceM) {
+      for (const detail of details) detail(distanceM);
+    },
   };
 }
 

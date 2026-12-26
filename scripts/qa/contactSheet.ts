@@ -98,7 +98,7 @@ export const isShotFlagged = (p: ShotRecord["projection"]) =>
   p !== null && (!p.isCentred || p.screenShare < 0.0005);
 
 /** The contact sheet of a round dir (views.ts output). */
-export function writeContactSheet(
+export async function writeContactSheet(
   dir: string,
   opts: { port?: number; title?: string } = {},
 ): Promise<string> {
@@ -107,7 +107,19 @@ export function writeContactSheet(
     isFlagged: isShotFlagged(s.projection),
     captionHtml: `<b>${escape(s.shot)}</b> ${escape(s.view.camera)} · ${escape(s.target?.id ?? "")} · off ${s.projection?.offCentre ?? "–"} · screen ${s.projection?.screenShare ?? "–"}`,
   }));
-  return writeSheet(dir, items, opts);
+  const long = items.length > 100;
+  if (!long) return writeSheet(dir, items, opts);
+  let first = "";
+  for (let i = 0; i < items.length; i += 25) {
+    const name = "sheet-" + String(1 + i / 25).padStart(2, "0");
+    const page = await writeSheet(
+      dir,
+      items.slice(i, i + 25).map((x) => ({ ...x, captionHtml: x.captionHtml.split("</b>")[0] + "</b>" })),
+      { ...opts, name, columns: 5, thumbW: 312 },
+    );
+    first ||= page;
+  }
+  return first;
 }
 
 const isMain = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;

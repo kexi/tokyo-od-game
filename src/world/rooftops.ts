@@ -17,6 +17,7 @@ import { type LookPart, postParts } from "./postLook";
 import { sharedDraco } from "../render/draco";
 import type { LocalCutPoint } from "./buildingCut";
 import type { BuildingFacts } from "./districtRules";
+import { FacadeRelief, type ShopShade, type ChainBand } from "./facadeRelief";
 import { ROOFTOP_DECK_GAP } from "./rooftopAssumptions";
 import { planEdging, planThings, rectOf, roofRandom, type RoofItem, type RoofShape } from "./rooftopPlan";
 import { hasRooftop } from "./rooftopRules";
@@ -85,6 +86,9 @@ const PLAN_BUDGET_MS = 0.5;
 const FILL_EVERY_MS = 400;
 /** The camera's way (m) after which the instances are gathered again. */
 const FILL_MOVED_M = 8;
+/** A jump in one frame, not the travel accumulated between normal fills. */
+const JUMP_M = 32;
+const LOOK_EVERY_MS = 500;
 /** The decks' cut points lie up to this far apart (deckCuts.ts): a part asks this much round itself. */
 const DECK_POINT_GAP = 2.6;
 
@@ -99,6 +103,11 @@ export type RooftopSource = {
 };
 export type RooftopDeps = {
   source: RooftopSource;
+  /** Reuse the measured edges for near façade trim without a second read of the tiles. */
+  facadeRelief?: boolean;
+  pavement?: (x: number, z: number) => number | null;
+  shopShades?: () => readonly ShopShade[];
+  chainBands?: () => readonly ChainBand[];
   frame: () => LocalFrame;
   /** ?rooftops=off: nothing is loaded, read or drawn. */
   isOff?: boolean;
@@ -138,6 +147,9 @@ const UNDERGROUND = new Matrix4().makeTranslation(0, -60, 0);
 const LOG_EVERY_MS = 30_000;
 
 export class Rooftops {
+  private readonly relief?: FacadeRelief;
+  private shades?: ReturnType<NonNullable<RooftopDeps["shopShades"]>>;
+  private bands?: readonly ChainBand[];
   /** Debug switch (window.__game.rooftops.enabled): off hides them. */
   enabled = true;
   private meshes: PartMesh[] | null = null;
@@ -158,6 +170,8 @@ export class Rooftops {
   private isPrewarming = false;
   private lastFill = -Infinity;
   private lastLook = -Infinity;
+  private readonly previousEye = new Vector3(Infinity, 0, Infinity);
+  private jumpUntil = -Infinity;
   private readonly filledAt = new Vector3(Infinity, 0, Infinity);
   private quality: RooftopQuality = GRAPHICS.settings.rooftops;
   private readMs = 0;
@@ -170,6 +184,8 @@ export class Rooftops {
     private readonly scene: Scene,
     private readonly deps: RooftopDeps,
   ) {
+    const showRelief = deps.facadeRelief && !deps.isOff && !QUALITY.isMobile;
+    if (showRelief) this.relief = new FacadeRelief(scene, deps.pavement);
     this.loading = deps.isOff
       ? Promise.resolve()
       : this.load().catch((error: unknown) => warn("rooftop_model_failed", { error: String(error) }));
@@ -239,12 +255,16 @@ export class Rooftops {
     if (!meshes) return;
     const { rooftops: quality } = GRAPHICS.settings;
     if (quality !== this.quality) {
+      const reloadHouses = this.relief && quality === "full";
+      if (reloadHouses) this.forget();
       this.quality = quality;
       this.isDirty = true;
       this.lastLook = -Infinity;
     }
     if (!this.isShown) {
       for (const { mesh } of meshes) mesh.visible = false;
+      if (this.relief?.mesh.visible || this.relief?.units.visible || this.relief?.panels.visible)
+        this.relief.reset();
       this.forget();
       return;
     }
@@ -257,14 +277,37 @@ export class Rooftops {
       this.lastLook = -Infinity; // the decks may have cut buildings read before
     }
     const eye = camera.position;
+    const jumped = (eye.x - this.previousEye.x) ** 2 + (eye.z - this.previousEye.z) ** 2 > JUMP_M ** 2;
+    this.previousEye.copy(eye);
+    if (jumped) {
+      this.lastLook = -Infinity;
+      this.jumpUntil = now + LOOK_EVERY_MS;
+    }
     this.look(eye, now);
+    const previousTiles = this.tiles.size;
     this.read();
     const hasMoved = Math.hypot(eye.x - this.filledAt.x, eye.z - this.filledAt.z) > FILL_MOVED_M;
-    const isFillDue = now - this.lastFill > FILL_EVERY_MS && (hasMoved || this.isDirty);
-    if (!isFillDue) return;
-    this.lastFill = now;
+    const shades = this.deps.shopShades?.();
+    const bands = this.deps.chainBands?.();
+    const mountsChanged = this.shades !== shades || this.bands !== bands;
+    this.isDirty ||= mountsChanged;
+    this.shades = shades;
+    this.bands = bands;
+    const isFillDue = jumped || (now - this.lastFill > FILL_EVERY_MS && (hasMoved || this.isDirty));
+    // Kerbside and chains publish the destination's mounts after this update. A tile
+    // can also take several frames to read. Only the street-facing meshes need to
+    // follow those arrivals between fills, without resetting the equipment timer.
+    const catchUp =
+      now <= this.jumpUntil &&
+      this.relief &&
+      this.quality === "full" &&
+      (mountsChanged || this.tiles.size > previousTiles);
+    if (!isFillDue && !catchUp) return;
     const start = performance.now();
-    this.fill(eye, meshes);
+    if (isFillDue) {
+      this.lastFill = now;
+      this.fill(eye, meshes);
+    } else this.fillFronts(eye);
     this.maxFillMs = Math.max(this.maxFillMs, performance.now() - start);
   }
 
@@ -276,6 +319,7 @@ export class Rooftops {
     this.plans = [];
     this.roofs = [];
     this.reading = null;
+    this.previousEye.setX(Infinity);
     this.isDirty = true;
     this.lastLook = -Infinity;
   }
@@ -287,6 +331,7 @@ export class Rooftops {
     this.frame = frame;
     const isSame = before === null || before === frame;
     if (isSame) return;
+    this.relief?.reset();
     const m = frame.transformFrom(before);
     const p = new Vector3();
     for (const tile of this.tiles.values())
@@ -313,7 +358,7 @@ export class Rooftops {
 
   /** Which tiles are in reach, twice a second: those new or reshaped are queued, in the order given (nearest first). */
   private look(eye: Vector3, now: number): void {
-    const isDue = now - this.lastLook > 500;
+    const isDue = now - this.lastLook > LOOK_EVERY_MS;
     if (!isDue) return;
     this.lastLook = now;
     this.eye.copy(eye);
@@ -377,11 +422,16 @@ export class Rooftops {
   }
 
   private *roofSteps(scene: Object3D): Generator<void, Roof[]> {
-    const found = yield* this.deps.source.roofsOf(scene, hasRooftop);
+    const found = yield* this.deps.source.roofsOf(
+      scene,
+      this.relief && this.quality === "full" ? () => true : hasRooftop,
+    );
     return found.map((roof) => ({
       ...roof,
-      things: null,
-      edging: null,
+      // A measured upper mesh already carries its penthouses and parapets.
+      // The podium beneath it is still needed by the street-facing trim.
+      things: roof.shape.measuredHeight || roof.shape.canopyHeight ? [] : null,
+      edging: roof.shape.measuredHeight || roof.shape.canopyHeight ? [] : null,
       hidden: new Set(),
       decks: -1,
       ...boxOf(roof.shape),
@@ -462,11 +512,34 @@ export class Rooftops {
     }
   }
 
+  private fillFronts(eye: Vector3): void {
+    if (this.relief) {
+      const detailed = this.quality === "full";
+      if (detailed) {
+        const source = this.deps.source;
+        this.relief.fill(
+          eye,
+          this.roofs,
+          (roof) =>
+            source.deckCutCount > 0 &&
+            standsIntoDeck(
+              source.decksNear(roof.x, roof.z, roof.reach + DECK_POINT_GAP + 1),
+              roof.shape.base,
+              roof.shape.y,
+            ),
+          this.shades,
+          this.bands,
+        );
+      } else this.relief.reset();
+    }
+  }
+
   /** Write the items in reach into the parts' instances, the nearest first when there are too many. */
   private fill(eye: Vector3, meshes: readonly PartMesh[]): void {
     this.filledAt.copy(eye);
     this.isDirty = false;
     this.chooseRoofs();
+    this.fillFronts(eye);
     const reach = Object.fromEntries(
       ROOFTOP_PART_NAMES.map((part) => [part, rooftopReach(part, this.quality)]),
     ) as Record<RooftopPart, number>;
@@ -539,6 +612,23 @@ export class Rooftops {
       const count = mesh.visible ? mesh.count : 0;
       drawn[part] += count;
       triangles += (count * (mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position").count)) / 3;
+    }
+    const relief = this.relief?.mesh;
+    const hasTrim = relief?.visible;
+    if (hasTrim) {
+      drawn.facadeRelief = relief.count;
+      triangles += (relief.count * relief.geometry.index!.count) / 3;
+    }
+    const signs = this.relief?.panels;
+    if (signs?.visible) {
+      drawn.shopFascia = signs.count;
+      triangles += signs.count * 12;
+    }
+    const units = this.relief?.units;
+    if (units?.visible) {
+      drawn.wallAircon = units.count;
+      const count = units.geometry.index?.count ?? units.geometry.getAttribute("position").count;
+      triangles += (units.count * count) / 3;
     }
     const { tiles, queue, reading, roofs, readMs, maxReadMs, maxFillMs } = this;
     const pending = queue.length + (reading ? 1 : 0);

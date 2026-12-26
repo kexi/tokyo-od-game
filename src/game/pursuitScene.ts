@@ -23,6 +23,7 @@ import { animateHuman, disposeHuman, type HumanModel } from "../world/human";
 import { phasePerMetre } from "../world/gait";
 import { createOfficer, dressFor, loadOfficerModels, type OfficerKind } from "../world/officer";
 import { wearBoard, wearCheckpoint, wearHeli } from "../world/propWear";
+import { detailCheckpoint, detailPoliceHeli } from "../world/enforcementDetails";
 import { leftOf } from "../world/roads";
 import type { StoryPanel } from "./arrestStory";
 import { ART_H, ART_W, drawPanel, type ArtWords } from "./storyArt";
@@ -168,6 +169,7 @@ export async function loadPursuitModels(): Promise<void> {
         if (o instanceof Mesh) o.castShadow = true;
       });
       wearHeli(g.materials);
+      detailPoliceHeli(g.scene);
       heliTemplate = g.scene;
     })
     .catch((error: unknown) => warn("heli_model_failed", { error: String(error) }));
@@ -175,6 +177,7 @@ export async function loadPursuitModels(): Promise<void> {
     .loadAsync(`${import.meta.env.BASE_URL}models/checkpoint.glb`)
     .then((g) => {
       wearCheckpoint(g.materials);
+      detailCheckpoint(g.scene);
       const map = new Map<string, Object3D>();
       for (const name of ["Cone", "ConeBar", "Baton", "Sign", "Lamp"]) {
         const o = g.scene.getObjectByName(name);

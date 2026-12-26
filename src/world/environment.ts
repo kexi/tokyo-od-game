@@ -27,6 +27,7 @@ import { FAR_GROUND_REACH } from "./farGround";
 import { GRAPHICS, QUALITY } from "../device";
 import { jstDateAt, jstHour, sunPosition } from "../geo/sun";
 import { spellMinutes, rainRateMmH } from "./weatherSpells";
+import { Snowfall } from "./snowfall";
 import { SkyEnvMap, type EnvState } from "./skyEnvMap";
 import { SKY_MAX, type SkyLook, TokyoSky } from "./skyShader";
 import { SkyView } from "./skyView";
@@ -43,12 +44,17 @@ export const TIME_LABEL: Record<TimeMode, string> = {
   night: "夜",
 };
 
-export type WeatherMode = "real" | "auto" | "clear" | "rain";
+export const WEATHER_MODES = ["real", "auto", "clear", "rain", "snow", "snowpack"] as const;
+export type WeatherMode = (typeof WEATHER_MODES)[number];
+export type SnowMode = "snow" | "snowpack";
+export type WeatherMoment = { ms: number; raining: boolean; snow?: SnowMode | null };
 export const WEATHER_LABEL: Record<WeatherMode, string> = {
   real: "リアル天気",
   auto: "おまかせ",
   clear: "晴れ",
   rain: "雨",
+  snow: "降雪",
+  snowpack: "積雪",
 };
 
 /**
@@ -71,7 +77,7 @@ export type Observation = {
 };
 
 /** Typical visibility (m) where none is observed: a clear Tokyo day, steady rain. */
-export const VISIBILITY = { clear: 25000, rain: 4000 };
+export const VISIBILITY = { clear: 25000, rain: 4000, snow: 1300, snowpack: 11000 };
 /** Scale height (m) of the haze under a clear sky and a full overcast (the cloud's share between). */
 export const HAZE_HEIGHT = { dry: 1100, overcast: 2500 };
 /**
@@ -145,6 +151,7 @@ export class Environment {
   envMap: SkyEnvMap | null = null;
   private readonly fog = new Fog(0xbfd2e4, 400, 3200);
   private readonly rain: LineSegments;
+  private snowfall: Snowfall | null = null;
   private readonly sunDir = new Vector3();
   private mode: TimeMode = "real";
   private weatherMode: WeatherMode = "real";
@@ -258,11 +265,11 @@ export class Environment {
    * A saved replay shows its own moment: the sun, sky and rain of when it happened, while the game
    * clock runs on underneath. null goes back to the game's own time and weather.
    */
-  showMoment(moment: { ms: number; raining: boolean } | null): void {
+  showMoment(moment: WeatherMoment | null): void {
     this.moment = moment;
   }
 
-  private moment: { ms: number; raining: boolean } | null = null;
+  private moment: WeatherMoment | null = null;
 
   /** The next morning at `hour` (JST), the clock running on from there (after the day ends). */
   startNextDay(hour = 8): void {
@@ -280,6 +287,34 @@ export class Environment {
     const isAutoStart = mode === "auto" && this.weatherMode !== "auto";
     this.weatherMode = mode;
     if (isAutoStart) this.startAutoWeather(Math.random() < 0.3);
+  }
+
+  /** A camera time fix leaves the selected snow in place. Saved clips set it explicitly. */
+  get snowMode(): SnowMode | null {
+    const saved = this.moment?.snow;
+    if (saved !== undefined) return saved;
+    const mode = this.weatherMode;
+    const snowy = mode === "snow" || mode === "snowpack";
+    return snowy ? mode : null;
+  }
+
+  isSnowing(): boolean {
+    return this.snowMode === "snow";
+  }
+
+  /** The same fixed sky for the HUD and for the URL to reproduce the start. */
+  get skyMode(): "clear" | "rain" | SnowMode {
+    return this.snowMode ?? (this.isRaining() ? "rain" : "clear");
+  }
+
+  /** The road under a car may be inside a tunnel while the eye is outside. */
+  get outdoorSnow(): number {
+    const mode = this.snowMode;
+    return mode === "snow" ? 1 : mode === "snowpack" ? 0.86 : 0;
+  }
+
+  get snowCover(): number {
+    return this.outdoorSnow * (1 - this.shelter);
   }
 
   /** おまかせ from fair weather or rain now; it turns by itself after a spell (weatherSpells.ts). */
@@ -302,6 +337,8 @@ export class Environment {
    * otherwise typical values (VISIBILITY).
    */
   visibility(raining = this.isRaining()): number {
+    const snow = this.snowMode;
+    if (snow) return VISIBILITY[snow];
     const observed = this.weatherMode === "real" ? this.observation?.visibility : null;
     // 20000 is the instrument's ceiling ("20 km or more"): read it as a clear day.
     if (observed != null) return observed >= 20000 ? VISIBILITY.clear : observed;
@@ -315,6 +352,7 @@ export class Environment {
   }
 
   isRaining(): boolean {
+    if (this.snowMode) return false;
     if (this.moment) return this.moment.raining;
     if (this.weatherMode === "rain") return true;
     if (this.weatherMode === "clear") return false;
@@ -348,12 +386,14 @@ export class Environment {
     this.sunDir.set(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
 
     const raining = this.isRaining();
-    const isFirstOrReplay = !this.isWetnessSet || this.moment !== null;
+    const snow = this.snowMode;
+    // A snow preset is already covered at the start. Never carry over wet reflections from rain.
+    const isFirstOrReplay = !this.isWetnessSet || this.moment !== null || snow !== null;
     this.isWetnessSet = true;
     if (isFirstOrReplay) this.wetness = raining ? 1 : 0;
     else this.wetness = MathUtils.clamp(this.wetness + (raining ? dt / 20 : -dt / 300), 0, 1);
     // The sky turns with the weather over WEATHER_TURN_S (eased), at once when a game or replay starts.
-    const cloudTarget = raining ? 1 : 0;
+    const cloudTarget = snow === "snowpack" ? 0.48 : raining || snow === "snow" ? 1 : 0;
     const cloudStep = (Math.sign(cloudTarget - this.overcast) * dt) / WEATHER_TURN_S;
     this.overcast = isFirstOrReplay ? cloudTarget : MathUtils.clamp(this.overcast + cloudStep, 0, 1);
     const cloud = MathUtils.smoothstep(this.overcast, 0, 1);
@@ -368,7 +408,7 @@ export class Environment {
     const day = 1 - this.nightFactor;
     const golden = MathUtils.smoothstep(elevation, -2, 4) * (1 - MathUtils.smoothstep(elevation, 8, 22));
     // Sun, skylight, haze and exposure by the sun's elevation and the cloud (skyLight.ts).
-    const light = lightBalance(elevation, cloud);
+    const light = lightBalance(elevation, cloud, this.snowCover);
     const isSunUp = elevation > -4;
     const lightDir = isSunUp ? this.sunDir : MOON_DIR;
     const sunColor = light.sunColor;
@@ -428,6 +468,9 @@ export class Environment {
 
     this.rain.visible = raining && this.shelter < 0.5;
     if (raining) this.animateRain(dt, camera);
+    const snowing = snow === "snow";
+    if (snowing && !this.snowfall) this.snowfall = new Snowfall(this.scene);
+    this.snowfall?.update(dt, snowing ? 1 - this.shelter : 0, this.nightFactor);
   }
 
   /**

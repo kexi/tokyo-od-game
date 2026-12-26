@@ -9,6 +9,7 @@ import {
   LinearFilter,
   type Material,
   Matrix4,
+  mergeGeometries,
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
@@ -17,6 +18,7 @@ import {
   type Scene,
   SRGBColorSpace,
   Vector3,
+  type WebGPURenderer,
 } from "../gpu";
 import { GLTFLoader } from "../gpu/gltf";
 import { GRAPHICS } from "../device";
@@ -67,6 +69,8 @@ import {
   type Wall,
 } from "./kerbsidePlan";
 import { KERBSIDE_SPEC } from "./kerbsideSpec";
+import { kerbsideDetail } from "./kerbsideDetail";
+import { RoadMirrors } from "./roadMirrors";
 import { partClass, type ClashPart } from "./signClash/rules";
 
 /** What does not stand on the ground by itself (the clash rules judge what stands). */
@@ -406,6 +410,8 @@ export class Kerbside {
   private far: Group | null = null;
   private close: Partial<Record<KerbKind, Slotted[]>> = {};
   private glow: InstancedMesh | null = null;
+  private reflections: RoadMirrors | null = null;
+  private readonly mirrorFaces: Matrix4[] = [];
   private readonly body: RAPIER.RigidBody;
   private isPrewarming = false;
   private isDirty = true;
@@ -459,6 +465,8 @@ export class Kerbside {
     const low = models.lowCar;
     if (!low) throw new Error("car.glb's BodyLow is not loaded");
     const glow = new PlaneGeometry(2.6, 2.2).rotateX(-Math.PI / 2);
+    const mirrorGlass = parts("MirrorGlass");
+    this.reflections = new RoadMirrors(this.scene, mirrorGlass[0].geometry);
     this.kit = {
       vending: parts("Vending"),
       bin: parts("RecycleBin"),
@@ -499,7 +507,7 @@ export class Kerbside {
       taxiSign: parts("TaxiSign"),
       mapBoard: parts("MapBoard"),
       mirrorPole: parts("MirrorPole"),
-      mirrorFace: [...parts("MirrorHead"), ...parts("MirrorGlass")],
+      mirrorFace: [...parts("MirrorHead"), ...mirrorGlass],
       displays: [only("VendingDisplayA"), only("VendingDisplayB")],
       glow: {
         geometry: glow,
@@ -525,14 +533,18 @@ export class Kerbside {
   private makeMeshes(): void {
     const kit = this.kit;
     if (!kit) return;
-    const take = (part: Part, shadow: boolean): Slotted => {
-      const mesh = instanced(part.geometry, part.material, CAPACITY, part.tinted);
+    const take = (part: Part, shadow: boolean, detailKind?: KerbKind): Slotted => {
+      // Reuse the close or shadow-casting batch. A separate mesh per fitting would multiply draws in a shop row.
+      const detail = detailKind ? kerbsideDetail(detailKind, part.material.name) : null;
+      const geometry = detail ? mergeGeometries([part.geometry, detail]) : part.geometry;
+      const mesh = instanced(geometry, part.material, CAPACITY, part.tinted);
       mesh.castShadow = shadow;
       this.scene.add(mesh);
       return { mesh, tinted: part.tinted };
     };
     const group = (shadow: boolean): Group => {
-      const of = (kind: KerbKind) => kit[kind].map((part) => take(part, shadow));
+      const of = (kind: KerbKind) =>
+        kit[kind].map((part) => take(part, shadow, shadow && !kit.close[kind] ? kind : undefined));
       const kinds = Object.fromEntries(KINDS.map((kind) => [kind, of(kind)])) as Record<KerbKind, Slotted[]>;
       return { ...kinds, displays: [take(kit.displays[0], false), take(kit.displays[1], false)] };
     };
@@ -540,7 +552,7 @@ export class Kerbside {
     this.far = group(false);
     this.close = {};
     for (const kind of KINDS)
-      if (kit.close[kind]) this.close[kind] = kit.close[kind].map((part) => take(part, true));
+      if (kit.close[kind]) this.close[kind] = kit.close[kind].map((part) => take(part, true, kind));
     this.glow = take(kit.glow, false).mesh;
     this.glow.receiveShadow = false;
     this.glow.renderOrder = 1;
@@ -748,6 +760,12 @@ export class Kerbside {
 
   private get isShown(): boolean {
     return this.enabled && (this.quality !== "off" || this.isPrewarming);
+  }
+
+  renderMirrors(renderer: WebGPURenderer, camera: Camera, now: number) {
+    const hidden = !this.isShown || this.isPrewarming || this.isPaused;
+    if (hidden) return this.reflections?.reset();
+    this.reflections?.render(renderer, camera, this.mirrorFaces, now, this.quality === "simple");
   }
 
   private judgeSome(eye: Vector3, now: number): void {
@@ -1027,6 +1045,9 @@ export class Kerbside {
     );
   }
 
+  /** Roller shades and shutter boxes occupy the same space as lightboxes. */
+  shopShades: readonly Pick<Thing, "x" | "y" | "z" | "kind" | "yaw" | "wide">[] = [];
+
   /** Sort what stands near the camera into the near and the far parts. */
   private fill(eye: Vector3): void {
     const { near, far, glow } = this;
@@ -1041,8 +1062,10 @@ export class Kerbside {
       near: new Map(),
       far: new Map(),
     };
+    const shades: Thing[] = [];
     const lit: Thing[] = [];
     this.cars = [];
+    this.mirrorFaces.length = 0;
     if (lod)
       for (const place of this.standing)
         for (const thing of place.things) {
@@ -1050,6 +1073,8 @@ export class Kerbside {
           const isCarOnRoad = place.kerb !== null && d < JUDGE_RADIUS;
           if (isCarOnRoad) this.cars.push(...carsFor(thing));
           if (d > lod[thing.kind]) continue;
+          const mirror = thing.kind === "mirrorFace";
+          if (mirror) this.mirrorFaces.push(thing.matrix);
           const isNear = hasShadows && (d < SHADOW_WITHIN || ONE_GROUP.has(thing.kind));
           const isClose = d < (CLOSE_WITHIN[thing.kind] ?? 0);
           const group = picked[isClose ? "close" : isNear ? "near" : "far"];
@@ -1057,7 +1082,12 @@ export class Kerbside {
           if (list) list.push(thing);
           else group.set(thing.kind, [thing]);
           if (thing.kind === "vending" && d < 120) lit.push(thing);
+          const isShade = HUNG.has(thing.kind);
+          if (isShade) shades.push(thing);
         }
+    const shadesChanged =
+      shades.length !== this.shopShades.length || shades.some((s, i) => s !== this.shopShades[i]);
+    if (shadesChanged) this.shopShades = shades;
     const tint = new Color();
     const write = (slot: Slotted, things: readonly Thing[]) => {
       const mesh = this.roomFor(slot, things.length);
@@ -1213,6 +1243,7 @@ export class Kerbside {
 
   reanchor(matrix: Matrix4, rotation: Quaternion): void {
     this.isPaused = true;
+    this.reflections?.reset();
     const turn = new Vector3(0, 0, 1).applyQuaternion(rotation);
     const yaw = Math.atan2(turn.x, turn.z);
     const point = new Vector3();
